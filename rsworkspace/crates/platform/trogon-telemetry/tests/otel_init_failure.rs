@@ -27,6 +27,8 @@ fn logging_starts_without_otel_when_the_exporters_cannot_be_built() {
             .env("RUST_LOG", "info")
     }) else {
         support::init_test_logger("/tmp/test-otel-init-failure", &MemFs::new());
+        trogon_telemetry::shutdown_otel().expect("shutdown succeeds after exporter setup fails");
+        trogon_telemetry::shutdown_otel().expect("failed setup leaves no providers to shut down twice");
         return;
     };
     let stderr = String::from_utf8_lossy(&output.stderr);
