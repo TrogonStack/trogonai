@@ -1,13 +1,16 @@
 use super::Bridge;
 use crate::AgentHandler;
 use crate::agent::test_support::{
-    MockJs, has_request_metric, mock_bridge, mock_bridge_with_metrics, set_json_response,
+    MockJs, has_request_metric, mock_bridge, mock_bridge_with_metrics, set_js_response, set_json_response,
 };
 use crate::config::Config;
 use crate::error::AGENT_UNAVAILABLE;
 use agent_client_protocol::ErrorCode;
 use agent_client_protocol::schema::ProtocolVersion;
-use agent_client_protocol::v1::schema::{Implementation, InitializeRequest, InitializeResponse};
+use agent_client_protocol::v1::schema::{
+    Implementation, InitializeRequest, InitializeResponse, LoadSessionRequest, LoadSessionResponse, NewSessionRequest,
+    NewSessionResponse,
+};
 use trogon_nats::AdvancedMockNatsClient;
 
 #[tokio::test]
@@ -112,4 +115,53 @@ async fn handlers_use_custom_prefix() {
     let request = InitializeRequest::new(ProtocolVersion::LATEST);
     let result = bridge.initialize(request).await;
     assert!(result.is_ok());
+}
+
+#[tokio::test]
+async fn the_initialize_and_every_later_request_name_the_client() {
+    let (mock, js, bridge) = mock_bridge();
+    set_json_response(
+        &mock,
+        "acp.v1.global.agent.initialize",
+        &InitializeResponse::new(ProtocolVersion::LATEST),
+    );
+    set_json_response(&mock, "acp.v1.global.agent.session.new", &NewSessionResponse::new("s1"));
+    set_js_response(&js, &LoadSessionResponse::new());
+
+    bridge
+        .initialize(
+            InitializeRequest::new(ProtocolVersion::LATEST).client_info(Implementation::new("discord", "1.0.0")),
+        )
+        .await
+        .expect("initialize");
+    bridge
+        .new_session(NewSessionRequest::new("."))
+        .await
+        .expect("session/new");
+    bridge
+        .load_session(LoadSessionRequest::new("s1", "."))
+        .await
+        .expect("session/load");
+
+    let requested = mock.requested_headers();
+    assert_eq!(requested.len(), 2);
+    for headers in &requested {
+        assert_eq!(crate::requesting_client(Some(headers)), Some("discord"));
+    }
+    let commands = js.publisher.published_messages();
+    assert_eq!(commands.len(), 1);
+    assert_eq!(crate::requesting_client(Some(&commands[0].headers)), Some("discord"));
+}
+
+#[tokio::test]
+async fn a_client_that_never_initializes_sends_no_name() {
+    let (mock, _js, bridge) = mock_bridge();
+    set_json_response(&mock, "acp.v1.global.agent.session.new", &NewSessionResponse::new("s1"));
+
+    bridge
+        .new_session(NewSessionRequest::new("."))
+        .await
+        .expect("session/new");
+
+    assert_eq!(crate::requesting_client(mock.requested_headers().first()), None);
 }
