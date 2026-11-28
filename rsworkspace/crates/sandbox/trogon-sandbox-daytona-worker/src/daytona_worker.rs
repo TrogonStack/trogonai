@@ -41,11 +41,11 @@ pub async fn run(
     let provider: Arc<dyn Provider> = daytona.clone();
     serve_lease_verbs(&client, &daytona, &cancel).await?;
     serve_snapshot_export(&client, worker_id, &cancel).await?;
-    serve_targeted(&client, &daytona, &cancel).await?;
     let shell = Arc::new(RusshGatewayShell::new(Arc::new(DaytonaGatewayAccess::new(Arc::clone(
         &daytona,
     )))));
     let terminals = Arc::new(DaytonaTerminals::new(shell, client.clone()));
+    serve_targeted(&client, &daytona, &terminals, &cancel).await?;
     serve_terminals(&client, &terminals, &cancel);
     let mut leases = queue_subscribe_verified(&client, subjects::LEASE, subjects::LEASE_QUEUE_GROUP).await?;
     let mut cancels = subscribe_verified(&client, subjects::CANCEL).await?;

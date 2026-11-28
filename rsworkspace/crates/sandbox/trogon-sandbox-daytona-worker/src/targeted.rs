@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use crate::{DaytonaWorkerError, DaytonaWorkerProvider};
+use crate::{DaytonaTerminals, DaytonaWorkerError, DaytonaWorkerProvider};
 use async_nats::Client;
 use futures::StreamExt;
 use tokio_util::sync::CancellationToken;
@@ -19,6 +19,7 @@ use trogon_sandbox_protocol::{
 pub(crate) async fn serve_targeted(
     client: &Client,
     daytona: &Arc<DaytonaWorkerProvider>,
+    terminals: &Arc<DaytonaTerminals>,
     cancel: &CancellationToken,
 ) -> Result<(), DaytonaWorkerError> {
     let Some(ledger) = daytona.dispatch_ledger() else {
@@ -29,7 +30,12 @@ pub(crate) async fn serve_targeted(
         subscribe_verified(client, subjects::worker_dispatch(ProviderKind::Daytona, &worker_id)).await?;
     let mut cleanups =
         subscribe_verified_context(client, subjects::worker_cleanup(ProviderKind::Daytona, &worker_id)).await?;
-    let (client, daytona, cancel) = (client.clone(), Arc::clone(daytona), cancel.clone());
+    let (client, daytona, terminals, cancel) = (
+        client.clone(),
+        Arc::clone(daytona),
+        Arc::clone(terminals),
+        cancel.clone(),
+    );
     tokio::spawn(async move {
         loop {
             tokio::select! {
@@ -45,9 +51,9 @@ pub(crate) async fn serve_targeted(
                 }
                 next = cleanups.next() => {
                     let Some(verified) = next else { break };
-                    let (client, daytona) = (client.clone(), Arc::clone(&daytona));
+                    let (client, daytona, terminals) = (client.clone(), Arc::clone(&daytona), Arc::clone(&terminals));
                     tokio::spawn(async move {
-                        let _ = answer_cleanup(&client, &daytona, verified)
+                        let _ = answer_cleanup(&client, &daytona, &terminals, verified)
                             .await
                             .inspect_err(|error| warn!(%error, "failed to answer a targeted cleanup"));
                     });
@@ -83,10 +89,12 @@ async fn answer_dispatch(
 
 /// Answers one cleanup for an assignment of this worker. A cleanup deletes the sandbox its receipt names, even after a
 /// restart lost the worker's own record of it, so it runs only for a request signed for exactly the lease, worker,
-/// attempt and epoch it names; any other gets a failure.
+/// attempt and epoch it names; any other gets a failure. Like a legacy cancel, it first ends the lease's terminals and
+/// guest session, so no client is left on a hung terminal once the sandbox is gone.
 async fn answer_cleanup(
     client: &Client,
     daytona: &DaytonaWorkerProvider,
+    terminals: &DaytonaTerminals,
     verified: VerifiedRequest,
 ) -> Result<(), DaytonaWorkerError> {
     let VerifiedRequest { message, scope } = verified;
@@ -99,6 +107,7 @@ async fn answer_cleanup(
         scope.matches(message.subject.as_str(), &bytes) && scope.scope().names_assignment(&request)
     });
     let response = if exact {
+        terminals.close_lease(&request.identity.lease_id).await;
         daytona.cleanup_dispatch(&request).await
     } else {
         ProviderCleanupResponse::Failed {

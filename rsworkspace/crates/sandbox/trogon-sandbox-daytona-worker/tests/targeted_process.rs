@@ -1,23 +1,31 @@
 //! The worker binary with a dispatch ledger and required dispatch signatures: it announces targeted dispatch, answers
 //! a signed dispatch once per attempt, refuses a cleanup signed for another assignment, and confirms a cleanup only
-//! once the sandbox is deleted, so a failed delete is retried.
+//! once the sandbox is deleted, so a failed delete is retried. Like a legacy cancel, a cleanup ends the lease's
+//! terminals.
 
 #![cfg(unix)]
 
+mod gateway_support;
 mod support;
 
+use std::collections::BTreeMap;
 use std::process::Stdio;
 use std::time::Duration;
 
 use futures::StreamExt;
+use gateway_support::{GatewayServer, request_until_answered};
 use serde_json::{Value, json};
 use support::{Boxed, Fake, SANDBOX, TestResult, key, request_json};
-use tokio::process::Command;
+use tokio::process::{Child, Command};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_sandbox_contract::{
-    DispatchAttemptId, LeaseEpoch, LeaseId, ProviderKind, TenantId, WorkerDispatchProtocol, WorkerHeartbeat, WorkerId,
+    DispatchAttemptId, LeaseEpoch, LeaseId, ProviderKind, TenantId, TerminalDimension, TerminalId, TerminalOp,
+    TerminalOutput, TerminalRequest, TerminalResponse, WorkerDispatchProtocol, WorkerHeartbeat, WorkerId,
 };
-use trogon_sandbox_protocol::{AUTH_HEADER, DispatchSigner, OP_LEASE_DISPATCH, VerbScope, subjects};
+use trogon_sandbox_protocol::subjects::{provider_terminal, terminal_output};
+use trogon_sandbox_protocol::{
+    AUTH_HEADER, DispatchSigner, OP_LEASE_DISPATCH, VerbScope, subjects, terminal_output_bytes,
+};
 use trogon_std::env::{ReadEnv, SystemEnv};
 
 const BINARY: &str = env!("CARGO_BIN_EXE_trogon-sandbox-daytona-worker");
@@ -35,6 +43,8 @@ struct Worker {
     client: async_nats::Client,
     signer: DispatchSigner,
     worker_id: WorkerId,
+    _child: Child,
+    _ledger: tempfile::TempDir,
 }
 
 impl Worker {
@@ -81,25 +91,29 @@ impl Worker {
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_signed_targeted_lease_is_dispatched_once_and_cleaned_up_only_when_exactly_signed() -> TestResult {
-    let nats = JetStreamTestServer::start().await;
-    let client = nats.client().await;
+/// The fake as the binary sees it: snapshot custody confirms the account owning a sandbox before deleting it.
+async fn fake() -> Result<Fake, Boxed> {
     let fake = Fake::with_sandbox().await?;
-    // The binary keeps snapshot custody, which confirms the account owning a sandbox before deleting it.
     fake.json(
         "GET",
         &sandbox_route(),
         200,
         json!({"id": SANDBOX, "state": "started", "target": "us", "organizationId": "org-1"}),
     );
-    let directory = tempfile::tempdir()?;
+    Ok(fake)
+}
+
+/// Starts the worker binary against `fake` with a dispatch ledger and required signatures, and waits for its first
+/// heartbeat.
+async fn start(nats: &JetStreamTestServer, fake: &Fake) -> Result<Worker, Boxed> {
+    let client = nats.client().await;
+    let ledger = tempfile::tempdir()?;
     let signer = DispatchSigner::new("daytona-process", [7; 32]);
     let mut beats = client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::Daytona))
         .await?;
     client.flush().await?;
-    let _child = Command::new(BINARY)
+    let child = Command::new(BINARY)
         .env_clear()
         .env("PATH", SystemEnv.var("PATH").unwrap_or_default())
         .env("DAYTONA_API_KEY", key())
@@ -108,7 +122,7 @@ async fn a_signed_targeted_lease_is_dispatched_once_and_cleaned_up_only_when_exa
         .env("DAYTONA_BASE_URL", &fake.url)
         .env(
             "SANDBOX_DAYTONA_DISPATCH_LEDGER_FILE",
-            directory.path().join("ledger.sqlite3"),
+            ledger.path().join("ledger.sqlite3"),
         )
         .env("SANDBOX_DISPATCH_VERIFY", "require")
         .env(
@@ -125,11 +139,20 @@ async fn a_signed_targeted_lease_is_dispatched_once_and_cleaned_up_only_when_exa
     let beat: WorkerHeartbeat = serde_json::from_slice(&beat.payload)?;
     assert_eq!(beat.dispatch_protocol, WorkerDispatchProtocol::TargetedV1);
     assert!(beat.supports_lease_epoch.is_supported());
-    let worker = Worker {
+    Ok(Worker {
         client,
         signer,
         worker_id: beat.worker_id,
-    };
+        _child: child,
+        _ledger: ledger,
+    })
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_signed_targeted_lease_is_dispatched_once_and_cleaned_up_only_when_exactly_signed() -> TestResult {
+    let nats = JetStreamTestServer::start().await;
+    let fake = fake().await?;
+    let worker = start(&nats, &fake).await?;
 
     let granted = worker.dispatch().await?;
     let again = worker.dispatch().await?;
@@ -156,5 +179,68 @@ async fn a_signed_targeted_lease_is_dispatched_once_and_cleaned_up_only_when_exa
     let cleaned = worker.cleanup(ATTEMPT, ATTEMPT).await?;
     assert_eq!(cleaned["outcome"], "cleaned", "{cleaned}");
     assert_eq!(fake.count("DELETE", &sandbox_route()), 2);
+    Ok(())
+}
+
+fn open_terminal(id: &str) -> Result<Vec<u8>, Boxed> {
+    Ok(serde_json::to_vec(&TerminalRequest {
+        lease_id: LeaseId::new(LEASE),
+        terminal_id: TerminalId::new(id)?,
+        op: TerminalOp::Open {
+            cols: TerminalDimension::new(80)?,
+            rows: TerminalDimension::new(24)?,
+            cmd: Vec::new(),
+            env: BTreeMap::new(),
+            cwd: None,
+            resume_from: None,
+        },
+    })?)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_signed_targeted_cleanup_ends_the_lease_terminals() -> TestResult {
+    let nats = JetStreamTestServer::start().await;
+    let fake = fake().await?;
+    let gateway = GatewayServer::start().await?;
+    gateway.accept_token("tok-1");
+    fake.json(
+        "POST",
+        &format!("{}/ssh-access", sandbox_route()),
+        200,
+        json!({
+            "token": "tok-1",
+            "sshCommand": format!("ssh -p {} tok-1@127.0.0.1", gateway.addr.port()),
+            "expiresAt": "2099-01-01T00:00:00Z",
+        }),
+    );
+    let worker = start(&nats, &fake).await?;
+    worker.dispatch().await?;
+    let id = TerminalId::new("term-1")?;
+    let mut output = worker.client.subscribe(terminal_output(&id)).await?;
+    let subject = provider_terminal(ProviderKind::Daytona, &LeaseId::new(LEASE));
+    let reply = request_until_answered(&worker.client, &subject, open_terminal("term-1")?).await?;
+    let opened: TerminalResponse = serde_json::from_slice(&reply.payload)?;
+    assert_eq!(opened, TerminalResponse::Opened { terminal_id: id });
+    let mut seen = String::new();
+    while !seen.contains("ready") {
+        let message = output.next().await.ok_or("the output ended")?;
+        let frame: TerminalOutput = serde_json::from_slice(&message.payload)?;
+        let bytes = terminal_output_bytes(&frame).ok_or("the terminal ended early")?;
+        seen.push_str(&String::from_utf8_lossy(&bytes));
+    }
+
+    fake.json("DELETE", &sandbox_route(), 200, json!({}));
+    let cleaned = worker.cleanup(ATTEMPT, ATTEMPT).await?;
+    assert_eq!(cleaned["outcome"], "cleaned", "{cleaned}");
+
+    let ended = async {
+        loop {
+            let message = output.next().await.ok_or("the output ended without an exit frame")?;
+            if matches!(serde_json::from_slice(&message.payload)?, TerminalOutput::Exit { .. }) {
+                return Ok::<_, Boxed>(());
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), ended).await??;
     Ok(())
 }
