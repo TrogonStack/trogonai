@@ -59,11 +59,12 @@ pub use strict_kv::{
 };
 pub use traits::{
     JetStreamConsumer, JetStreamContext, JetStreamCreateConsumer, JetStreamCreateKeyValue, JetStreamDeleteConsumer,
-    JetStreamFirstRawMessageBySubject, JetStreamGetKeyValue, JetStreamGetOrCreateConsumer, JetStreamGetRawMessage,
-    JetStreamGetStream, JetStreamGetStreamInfo, JetStreamKeyValueCreateWithTtl, JetStreamKeyValueDeleteExpectRevision,
-    JetStreamKeyValueStatus, JetStreamKeyValueUpdate, JetStreamKvCreate, JetStreamKvEntry, JetStreamKvGet,
-    JetStreamKvKeys, JetStreamLastRawMessageBySubject, JetStreamPublishMessage, JetStreamPublisher,
-    JetStreamSubjectPurger, JsMessageOf, ProvisionedStreamField, PurgeOutcome, reconciled_stream_config,
+    JetStreamDeleteStream, JetStreamFirstRawMessageBySubject, JetStreamGetKeyValue, JetStreamGetOrCreateConsumer,
+    JetStreamGetRawMessage, JetStreamGetStream, JetStreamGetStreamInfo, JetStreamKeyValueCreateWithTtl,
+    JetStreamKeyValueDeleteExpectRevision, JetStreamKeyValueStatus, JetStreamKeyValueUpdate, JetStreamKvCreate,
+    JetStreamKvEntry, JetStreamKvGet, JetStreamKvKeys, JetStreamLastRawMessageBySubject, JetStreamPublishMessage,
+    JetStreamPublisher, JetStreamSubjectPurger, JsMessageOf, ProvisionedStreamField, PurgeOutcome,
+    reconciled_stream_config,
 };
 
 #[cfg(any(test, feature = "test-support"))]
@@ -71,7 +72,7 @@ pub use mocks::{
     AckKindSnapshot, AckKindValue, MockJetStreamClient, MockJetStreamConsumer, MockJetStreamConsumerFactory,
     MockJetStreamContext, MockJetStreamKvClient, MockJetStreamKvStore, MockJetStreamPublishMessage,
     MockJetStreamPublisher, MockJetStreamPurger, MockJetStreamStream, MockJsMessage, MockKvEntryOutcome,
-    MockKvGetOutcome, MockObjectStore, MockPublishedOutboundMessage, MockStreamProvisionError,
+    MockKvGetOutcome, MockObjectStore, MockPublishedOutboundMessage, MockStreamProvisionError, mock_stream_info,
 };
 
 mod strict_stream;

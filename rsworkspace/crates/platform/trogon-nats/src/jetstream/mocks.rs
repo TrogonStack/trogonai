@@ -29,11 +29,11 @@ use super::message::{JsAck, JsAckWith, JsDoubleAck, JsDoubleAckWith, JsMessageRe
 use super::object_store::{ObjectStoreGet, ObjectStorePut};
 use super::traits::{
     JetStreamConsumer, JetStreamContext, JetStreamCreateConsumer, JetStreamCreateKeyValue, JetStreamDeleteConsumer,
-    JetStreamFirstRawMessageBySubject, JetStreamGetKeyValue, JetStreamGetOrCreateConsumer, JetStreamGetRawMessage,
-    JetStreamGetStream, JetStreamGetStreamInfo, JetStreamKeyValueCreateWithTtl, JetStreamKeyValueDeleteExpectRevision,
-    JetStreamKeyValueStatus, JetStreamKeyValueUpdate, JetStreamKvCreate, JetStreamKvEntry, JetStreamKvGet,
-    JetStreamKvKeys, JetStreamLastRawMessageBySubject, JetStreamPublishMessage, JetStreamPublisher,
-    JetStreamSubjectPurger, ProvisionedStreamField, reconciled_stream_config,
+    JetStreamDeleteStream, JetStreamFirstRawMessageBySubject, JetStreamGetKeyValue, JetStreamGetOrCreateConsumer,
+    JetStreamGetRawMessage, JetStreamGetStream, JetStreamGetStreamInfo, JetStreamKeyValueCreateWithTtl,
+    JetStreamKeyValueDeleteExpectRevision, JetStreamKeyValueStatus, JetStreamKeyValueUpdate, JetStreamKvCreate,
+    JetStreamKvEntry, JetStreamKvGet, JetStreamKvKeys, JetStreamLastRawMessageBySubject, JetStreamPublishMessage,
+    JetStreamPublisher, JetStreamSubjectPurger, ProvisionedStreamField, reconciled_stream_config,
 };
 use crate::mocks::MockError;
 
@@ -286,6 +286,22 @@ impl MockJetStreamContext {
 impl Default for MockJetStreamContext {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+impl JetStreamDeleteStream for MockJetStreamContext {
+    type Error = MockStreamProvisionError;
+
+    async fn delete_stream(&self, name: &str) -> Result<(), MockStreamProvisionError> {
+        if self.take_failure() {
+            return Err(MockStreamProvisionError::Reconciliation);
+        }
+        self.created_streams
+            .lock()
+            .unwrap()
+            .retain(|config| config.name != name);
+        *self.stream_writes.lock().unwrap() += 1;
+        Ok(())
     }
 }
 
@@ -1288,7 +1304,8 @@ fn status_from_settings(bucket: &str, settings: MockKeyValueSettings) -> async_n
     }
 }
 
-fn mock_stream_info(messages: u64, last_sequence: u64) -> stream::Info {
+/// Stream info holding `messages` messages up to `last_sequence`.
+pub fn mock_stream_info(messages: u64, last_sequence: u64) -> stream::Info {
     let first_sequence = if messages == 0 { 0 } else { 1 };
     serde_json::from_value(serde_json::json!({
         "config": {

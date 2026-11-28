@@ -1,10 +1,10 @@
-//! The agent side must run each COMMANDS entry once.
+//! The agent side must run each COMMANDS entry once, and every one of them.
 //!
-//! COMMANDS is a `Limits` stream kept for days, so a consumer that started
-//! from the beginning re-delivered every past prompt and cancel each time the
-//! agent host relaunched. JetStream also redelivers a command whose acks are
-//! lost (a partition longer than `ack_wait`) while the host is still running
-//! it, and the consumer or the stream can disappear under a running host.
+//! COMMANDS is a `WorkQueue` stream: an ack deletes a command, and the durable
+//! delivers every command still in it (ADR#0100). JetStream also redelivers a
+//! command whose acks are lost (a partition longer than `ack_wait`) while the
+//! host is still running it, and the consumer or the stream can disappear
+//! under a running host.
 
 use std::error::Error;
 use std::future::Future;
@@ -241,8 +241,8 @@ async fn restart_does_not_redeliver_acked_commands() -> TestResult {
     let prefix = AcpPrefix::new("replay")?;
     provision_streams(&NatsJetStreamClient::new(js.clone()), &prefix).await?;
 
-    // A command already in the stream before the agent side ever ran is history,
-    // not work: the first start must not pick it up.
+    // A command already in the stream before the agent side ever ran is
+    // unsettled work: the first start runs it.
     publish_cancel(&js, &prefix, "before-first-start").await?;
 
     let first = RecordingAgent::default();
@@ -254,12 +254,12 @@ async fn restart_does_not_redeliver_acked_commands() -> TestResult {
             // The consumer is created asynchronously; wait for it before publishing.
             wait_for_consumer(&js, &prefix).await?;
             let sequence = publish_cancel(&js, &prefix, "first-run").await?;
-            wait_for_cancels(&first, 1).await?;
+            wait_for_cancels(&first, 2).await?;
             wait_for_ack_floor(&js, &prefix, sequence).await
         }
     })
     .await?;
-    assert_eq!(first.cancelled(), ["first-run"]);
+    assert_eq!(first.cancelled(), ["before-first-start", "first-run"]);
 
     // Published while no agent side is running: kept for the next start.
     publish_cancel(&js, &prefix, "while-down").await?;
@@ -509,6 +509,72 @@ async fn recreated_consumer_replays_no_command_this_host_settled() -> TestResult
     .await?;
     assert_eq!(agent.prompts(), 1);
     assert_eq!(agent.cancelled(), ["settled", "after-loss"]);
+    let remaining = js
+        .get_stream(commands_stream_name(&prefix))
+        .await?
+        .info()
+        .await?
+        .state
+        .messages;
+    assert_eq!(remaining, 0, "every command settled, so the work queue is empty");
+    Ok(())
+}
+
+#[tokio::test]
+async fn host_starting_while_the_durable_is_gone_runs_what_was_left() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let client = server.client().await;
+    let js = server.jetstream().await;
+    let prefix = AcpPrefix::new("gonedurable")?;
+    provision_streams(&NatsJetStreamClient::new(js.clone()), &prefix).await?;
+    let mut responses = subscribe_responses(&client, &prefix).await?;
+
+    // The first host stops while the prompt runs, leaving it unsettled.
+    let first = RecordingAgent::holding_prompts(Duration::from_secs(600));
+    run_agent_side(client.clone(), js.clone(), prefix.clone(), first.clone(), || {
+        let js = js.clone();
+        let prefix = prefix.clone();
+        let first = first.clone();
+        async move {
+            wait_for_consumer(&js, &prefix).await?;
+            publish_prompt(&js, &prefix, "prompt-1").await?;
+            wait_for_prompts(&first, 1).await
+        }
+    })
+    .await?;
+
+    // The durable is lost with no host running, and a command arrives meanwhile.
+    let stream = js.get_stream(commands_stream_name(&prefix)).await?;
+    stream.delete_consumer(COMMANDS_CONSUMER_DURABLE).await?;
+    publish_cancel(&js, &prefix, "while-gone").await?;
+
+    let second = RecordingAgent::default();
+    run_agent_side(client, js.clone(), prefix.clone(), second.clone(), || {
+        let js = js.clone();
+        let prefix = prefix.clone();
+        let second = second.clone();
+        let responses = &mut responses;
+        async move {
+            wait_for_prompts(&second, 1).await?;
+            wait_for_cancels(&second, 1).await?;
+            let received = responses_within(responses, Duration::from_secs(1)).await;
+            assert_eq!(received.len(), 1, "the next host answers the prompt once");
+            // Both are settled, so the work queue is empty.
+            wait_until(|| async {
+                Ok(js
+                    .get_stream(commands_stream_name(&prefix))
+                    .await?
+                    .info()
+                    .await?
+                    .state
+                    .messages
+                    == 0)
+            })
+            .await
+        }
+    })
+    .await?;
+    assert_eq!(second.cancelled(), ["while-gone"]);
     Ok(())
 }
 

@@ -7,8 +7,8 @@ use async_nats::jetstream::context::GetStreamError;
 use std::future::Future;
 use tracing::warn;
 use trogon_nats::jetstream::{
-    ConsumerLoss, JetStreamContext, JetStreamGetOrCreateConsumer, JetStreamGetStream, JetStreamGetStreamInfo,
-    JsDispatchMessage, JsMessageOf,
+    ConsumerLoss, JetStreamContext, JetStreamCreateConsumer, JetStreamDeleteStream, JetStreamGetRawMessage,
+    JetStreamGetStream, JetStreamGetStreamInfo, JsDispatchMessage, JsMessageOf,
 };
 use trogon_nats::{FlushClient, PublishClient, RequestClient, SubscribeClient};
 
@@ -36,8 +36,8 @@ pub async fn serve_and_reprovision<A, N, J>(
 where
     A: AgentHandler + Send + Sync + 'static,
     N: SubscribeClient + RequestClient + PublishClient + FlushClient + Clone + 'static,
-    J: JetStreamContext + JetStreamGetStream<Error = GetStreamError> + 'static,
-    <J as JetStreamGetStream>::Stream: JetStreamGetStreamInfo + JetStreamGetOrCreateConsumer,
+    J: JetStreamContext + JetStreamDeleteStream + JetStreamGetStream<Error = GetStreamError> + 'static,
+    <J as JetStreamGetStream>::Stream: JetStreamGetStreamInfo + JetStreamCreateConsumer + JetStreamGetRawMessage,
     CommandsMessagesError<J>: ConsumerLoss,
     JsMessageOf<J>: JsDispatchMessage,
 {
@@ -75,7 +75,7 @@ where
     A: AgentHandler + Send + Sync + 'static,
     N: SubscribeClient + RequestClient + PublishClient + FlushClient + Clone + 'static,
     J: JetStreamGetStream<Error = GetStreamError> + 'static,
-    J::Stream: JetStreamGetOrCreateConsumer,
+    J::Stream: JetStreamCreateConsumer + JetStreamGetRawMessage + JetStreamGetStreamInfo,
     CommandsMessagesError<J>: ConsumerLoss,
     JsMessageOf<J>: JsDispatchMessage,
 {

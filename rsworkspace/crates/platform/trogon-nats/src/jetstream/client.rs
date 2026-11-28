@@ -9,8 +9,8 @@ use bytes::Bytes;
 
 use super::message::{JsAck, JsAckWith, JsDoubleAck, JsDoubleAckWith, JsMessageRef};
 use super::traits::{
-    JetStreamContext, JetStreamCreateKeyValue, JetStreamGetKeyValue, JetStreamGetStream, JetStreamPublishMessage,
-    JetStreamPublisher, ProvisionedStreamField, reconciled_stream_config,
+    JetStreamContext, JetStreamCreateKeyValue, JetStreamDeleteStream, JetStreamGetKeyValue, JetStreamGetStream,
+    JetStreamPublishMessage, JetStreamPublisher, ProvisionedStreamField, reconciled_stream_config,
 };
 
 #[derive(Clone)]
@@ -118,6 +118,14 @@ impl JetStreamPublishMessage for NatsJetStreamClient {
 
     async fn publish_message(&self, message: OutboundMessage) -> Result<Self::AckFuture, Self::PublishError> {
         self.context.publish_message(message).await
+    }
+}
+
+impl JetStreamDeleteStream for NatsJetStreamClient {
+    type Error = async_nats::jetstream::context::DeleteStreamError;
+
+    async fn delete_stream(&self, name: &str) -> Result<(), Self::Error> {
+        self.context.delete_stream(name).await.map(drop)
     }
 }
 

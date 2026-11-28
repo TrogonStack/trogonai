@@ -9,8 +9,8 @@ use async_nats::jetstream::context::{GetStreamError, GetStreamErrorKind};
 use async_nats::jetstream::stream::{self, StorageType};
 use bytes::Bytes;
 use trogon_nats::jetstream::{
-    JetStreamContext, JetStreamGetStream, JetStreamGetStreamInfo, MockJetStreamConsumerFactory, MockJetStreamContext,
-    MockJetStreamStream, MockStreamProvisionError, NatsJetStreamClient, ProvisionedStreamField,
+    JetStreamContext, JetStreamDeleteStream, JetStreamGetStream, JetStreamGetStreamInfo, MockJetStreamConsumerFactory,
+    MockJetStreamContext, MockJetStreamStream, MockStreamProvisionError, NatsJetStreamClient, ProvisionedStreamField,
     is_get_stream_not_found,
 };
 use trogon_nats::test_support::JetStreamTestServer;
@@ -157,6 +157,14 @@ impl JetStreamContext for InspectionContext {
         self.writes
             .create_or_reconcile_stream_if_owned(config, owned, subject_namespace)
             .await
+    }
+}
+
+impl JetStreamDeleteStream for InspectionContext {
+    type Error = MockStreamProvisionError;
+
+    async fn delete_stream(&self, name: &str) -> Result<(), Self::Error> {
+        self.writes.delete_stream(name).await
     }
 }
 

@@ -219,6 +219,12 @@ pub trait JetStreamFirstRawMessageBySubject: Send + Sync + 'static {
     ) -> impl Future<Output = Result<StreamMessage, stream::RawMessageError>> + Send;
 }
 
+pub trait JetStreamDeleteStream: Send + Sync + Clone + 'static {
+    type Error: Error + Send + Sync + 'static;
+
+    fn delete_stream(&self, name: &str) -> impl Future<Output = Result<(), Self::Error>> + Send;
+}
+
 pub trait JetStreamGetStreamInfo: Send + Sync + Clone + 'static {
     fn get_info(&self) -> impl Future<Output = Result<stream::Info, stream::InfoError>> + Send;
 }

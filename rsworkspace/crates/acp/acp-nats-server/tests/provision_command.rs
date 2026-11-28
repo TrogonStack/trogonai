@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use acp_nats::{AcpPrefix, nats::AcpStream};
 use async_nats::jetstream::context::GetStreamErrorKind;
-use async_nats::jetstream::stream::{Config, Source, StorageType};
+use async_nats::jetstream::stream::{Config, RetentionPolicy, Source, StorageType};
 use bytes::Bytes;
 use tokio::process::Command;
 use trogon_nats::test_support::{CoreTestServer, JetStreamTestServer};
@@ -143,6 +143,27 @@ async fn provisioning_upgrades_an_existing_stream_without_replacing_operator_set
     let repeated = provision(server.address(), prefix.as_str()).await?;
     assert!(repeated.status.success());
     assert_eq!(js.get_stream(&old.name).await?.cached_info().created, created);
+    Ok(())
+}
+
+#[tokio::test]
+async fn provisioning_recreates_a_limits_commands_stream_as_a_work_queue() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let prefix = AcpPrefix::new("cli_limits")?;
+    let mut old = AcpStream::Commands.config(&prefix);
+    old.retention = RetentionPolicy::Limits;
+    let stream = js.create_stream(old.clone()).await?;
+    let created = stream.cached_info().created;
+
+    let result = provision(server.address(), prefix.as_str()).await?;
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let info = js.get_stream(&old.name).await?.cached_info().clone();
+    assert_eq!(info.config.retention, RetentionPolicy::WorkQueue);
+    assert_ne!(
+        info.created, created,
+        "recreated, since retention cannot change in place"
+    );
     Ok(())
 }
 

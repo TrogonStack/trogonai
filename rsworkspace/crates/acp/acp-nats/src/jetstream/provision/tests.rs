@@ -63,3 +63,37 @@ async fn provision_reports_a_mutation_time_ownership_refusal() {
 
     assert!(matches!(error, ProvisionError::OwnershipMismatch { stream, .. } if stream == "ACP_COMMANDS"));
 }
+
+#[tokio::test]
+async fn provision_recreates_a_stream_provisioned_with_another_retention() {
+    let ctx = MockJetStreamContext::new();
+    let mut limits = crate::nats::AcpStream::Commands.config(&p("acp"));
+    limits.retention = async_nats::jetstream::stream::RetentionPolicy::Limits;
+    ctx.get_or_create_stream(limits).await.unwrap();
+
+    provision_streams(&ctx, &p("acp")).await.unwrap();
+
+    let commands = ctx
+        .created_streams()
+        .into_iter()
+        .find(|config| config.name == "ACP_COMMANDS")
+        .unwrap();
+    assert_eq!(
+        commands.retention,
+        async_nats::jetstream::stream::RetentionPolicy::WorkQueue
+    );
+}
+
+#[tokio::test]
+async fn provision_deletes_nothing_it_does_not_own() {
+    let ctx = MockJetStreamContext::new();
+    let mut foreign = crate::nats::AcpStream::Commands.config(&p("acp"));
+    foreign.retention = async_nats::jetstream::stream::RetentionPolicy::Limits;
+    foreign.subjects = vec!["other.v1.>".to_owned()];
+    ctx.get_or_create_stream(foreign.clone()).await.unwrap();
+
+    let result = provision_streams(&ctx, &p("acp")).await;
+
+    assert!(matches!(result, Err(ProvisionError::OwnershipMismatch { .. })));
+    assert_eq!(ctx.created_streams(), [foreign]);
+}

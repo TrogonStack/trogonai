@@ -70,12 +70,22 @@ impl AcpStream {
         }
     }
 
+    /// COMMANDS is consumed once, by the agent durable, so an ack deletes a
+    /// command and the stream holds exactly the unsettled ones (ADR#0055,
+    /// ADR#0100). The others are replayable.
+    pub fn retention(&self) -> RetentionPolicy {
+        match self {
+            Self::Commands => RetentionPolicy::WorkQueue,
+            _ => RetentionPolicy::Limits,
+        }
+    }
+
     pub fn config(&self, prefix: &AcpPrefix) -> Config {
         Config {
             name: self.stream_name(prefix),
             subjects: self.subject_patterns(prefix),
             storage: StorageType::File,
-            retention: RetentionPolicy::Limits,
+            retention: self.retention(),
             max_age: DEFAULT_STREAM_MAX_AGE,
             discard: DiscardPolicy::Old,
             ..Default::default()
