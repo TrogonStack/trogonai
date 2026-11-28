@@ -16,7 +16,7 @@ use crate::generated_ulid::generated_ulid;
 use crate::operations::{NatsKvOperationStore, OPERATIONS_BUCKET, Operations};
 
 /// Adds the optional parts of the broker. Command logs, durable operations and the entity mirror
-/// each fall back to running without them when their stream or bucket cannot be opened; only a bad
+/// each fall back to running without them when their stream or bucket cannot be opened; only a missing or bad
 /// dispatch signer configuration stops the broker.
 pub(super) async fn attach(
     broker: BrokerCore,
@@ -27,7 +27,7 @@ pub(super) async fn attach(
     let broker = with_command_logs(broker, cli, jetstream).await;
     let broker = with_operations(broker, cli, jetstream).await;
     let broker = broker
-        .with_dispatch_signer_from_env(env)
+        .with_dispatch_signer_from_env(env, cli.allow_unsigned_dispatch.into())
         .map_err(|source| ServeError::DispatchSigner { source: source.into() })?;
     Ok(with_entity_shadow(broker, cli, jetstream).await)
 }

@@ -35,7 +35,8 @@ async fn free_addr() -> TestResult<SocketAddr> {
     Ok(addr)
 }
 
-fn gateway(nats_url: &str, listen: SocketAddr, host_key: &Path) -> Command {
+/// The gateway as an operator who sets no signing key and no opt-in would start it.
+fn bare_gateway(nats_url: &str, listen: SocketAddr, host_key: &Path) -> Command {
     let mut command = Command::new(BINARY);
     command
         .args(["--nats-url", nats_url])
@@ -48,6 +49,13 @@ fn gateway(nats_url: &str, listen: SocketAddr, host_key: &Path) -> Command {
         .env_remove("SANDBOX_DISPATCH_VERIFY")
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    command
+}
+
+/// The gateway with the explicit opt-in to unsigned dispatch, for tests about something else.
+fn gateway(nats_url: &str, listen: SocketAddr, host_key: &Path) -> Command {
+    let mut command = bare_gateway(nats_url, listen, host_key);
+    command.arg("--allow-unsigned-dispatch");
     command
 }
 
@@ -115,6 +123,20 @@ async fn an_unusable_host_key_path_stops_the_gateway() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_missing_signing_key_stops_the_gateway_without_the_explicit_opt_in() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let dir = tempfile::tempdir()?;
+    let mut command = bare_gateway(
+        &format!("nats://{}", server.address()),
+        free_addr().await?,
+        &dir.path().join("key"),
+    );
+    let status = failing_start(&mut command).await?;
+    assert!(!status.success());
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_invalid_signing_key_stops_the_gateway() -> TestResult {
     let server = JetStreamTestServer::start().await;
     let dir = tempfile::tempdir()?;
@@ -132,14 +154,28 @@ async fn an_invalid_signing_key_stops_the_gateway() -> TestResult {
 }
 
 #[tokio::test]
-async fn an_occupied_port_stops_the_gateway_and_an_absent_broker_is_tolerated() -> TestResult {
+async fn an_occupied_port_stops_the_gateway() -> TestResult {
     let server = JetStreamTestServer::start().await;
     let dir = tempfile::tempdir()?;
     let occupied = TcpListener::bind("127.0.0.1:0").await?;
+    let status = failing_start(&mut gateway(
+        &format!("nats://{}", server.address()),
+        occupied.local_addr()?,
+        &dir.path().join("key"),
+    ))
+    .await?;
+    assert!(!status.success());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_configured_but_unreachable_broker_stops_the_gateway() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let dir = tempfile::tempdir()?;
     let status = failing_start(
         gateway(
             &format!("nats://{}", server.address()),
-            occupied.local_addr()?,
+            free_addr().await?,
             &dir.path().join("key"),
         )
         .args(["--credential-broker-url", "nats://127.0.0.1:1"]),

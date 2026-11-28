@@ -3,7 +3,7 @@ use axum::response::{IntoResponse, Response};
 use trogon_sandbox_auth::{ApiKeyStoreError, BearerTokenError};
 
 use crate::deny::deny;
-use crate::{EntropyError, SessionStoreError};
+use crate::{ClockError, EntropyError, SessionStoreError};
 
 /// Why a session or socket request was refused.
 #[derive(Debug, thiserror::Error)]
@@ -24,6 +24,8 @@ pub enum HttpError {
     SessionStore(#[from] SessionStoreError),
     #[error("a session token could not be minted: {0}")]
     Entropy(#[from] EntropyError),
+    #[error("the session expiry could not be computed: {0}")]
+    Clock(#[from] ClockError),
 }
 
 impl HttpError {
@@ -34,7 +36,9 @@ impl HttpError {
             Self::ApiKeyBackend(_) => (StatusCode::INTERNAL_SERVER_ERROR, "api_key_backend_failure"),
             Self::MissingToken | Self::InvalidToken(_) => (StatusCode::UNAUTHORIZED, "missing_or_invalid_token"),
             Self::InvalidSession => (StatusCode::UNAUTHORIZED, "invalid_session"),
-            Self::SessionStore(_) | Self::Entropy(_) => (StatusCode::INTERNAL_SERVER_ERROR, "session_store_failure"),
+            Self::SessionStore(_) | Self::Entropy(_) | Self::Clock(_) => {
+                (StatusCode::INTERNAL_SERVER_ERROR, "session_store_failure")
+            }
         }
     }
 }

@@ -1,5 +1,6 @@
 use super::*;
 use trogon_sandbox_contract::{DeniedDomain, DomainPattern, DomainRule, DomainRuleAction, GlobPattern};
+#[cfg(unix)]
 use trogon_std::env::ReadEnv;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -191,7 +192,7 @@ fn network_hosts_come_from_the_rules_and_the_denies() -> TestResult {
         allow_ranges: Vec::new(),
         deny_ranges: Vec::new(),
         denied_domains: vec![DeniedDomain::new("evil.example.com")?],
-        opaque_tunnels: Default::default(),
+        opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Allow,
         request_rules: Vec::new(),
     };
     let restriction = NetworkRestriction::of(&policy);
@@ -268,5 +269,24 @@ fn real_path_reads_a_relative_path_from_the_working_directory() -> TestResult {
     assert_eq!(real_path_of("..")?, parent);
     assert_eq!(real_path_of(Path::new("..").join(name))?, cwd);
     assert_eq!(real_path_of(Path::new(".").join("..").join(name).join("."))?, cwd);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn store_deny_fails_when_the_directory_cannot_be_resolved() {
+    let missing = std::env::temp_dir().join("trogon-no-such-credential-store-dir");
+    assert!(matches!(
+        store_deny_entry(&missing),
+        Err(crate::error::RuntimeError::Invalid(_))
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn store_deny_names_the_resolved_directory() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let entry = store_deny_entry(dir.path())?;
+    assert_eq!(entry, literal(&dir.path().canonicalize()?.to_string_lossy())?);
     Ok(())
 }

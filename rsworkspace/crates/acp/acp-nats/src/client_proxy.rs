@@ -1,6 +1,6 @@
 use crate::acp_prefix::AcpPrefix;
 use crate::client_handler::ClientHandler;
-use crate::ext_method_name::{ExtMethodName, ext_wire_method};
+use crate::ext_method_name::{ExtMethodName, ext_protocol_method};
 use crate::nats::ClientMethod;
 use crate::nats::client_ops;
 use crate::nats::{FlushClient, PublishClient, RequestClient, headers_with_trace_context};
@@ -84,12 +84,9 @@ impl<N: RequestClient + PublishClient + FlushClient> NatsClientProxy<N> {
     /// subject, so the two always agree.
     fn ext_route(&self, method: &str) -> Result<(client_ops::ExtSubject, String)> {
         let name =
-            ExtMethodName::new(ext_wire_method(method)).map_err(|e| Error::invalid_params().data(e.to_string()))?;
-        let body_method = ClientMethod::Ext(name.to_string()).protocol_method();
-        Ok((
-            client_ops::ExtSubject::new(self.prefix(), self.session_id(), &name),
-            body_method,
-        ))
+            ExtMethodName::new(ext_protocol_method(method)).map_err(|e| Error::invalid_params().data(e.to_string()))?;
+        let subject = client_ops::ExtSubject::new(self.prefix(), self.session_id(), &name);
+        Ok((subject, ClientMethod::Ext(name).protocol_method()))
     }
 }
 

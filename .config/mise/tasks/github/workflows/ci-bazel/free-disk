@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+#MISE description="Free the disk a hosted runner spends on toolchains Bazel never uses"
+set -euo pipefail
+
+# A hosted runner starts with about 14 GB free, and the sandbox crates (v8
+# among them) grew the build and test outputs past that, so verify died with
+# "No space left on device" before Bazel could report a single result. The
+# image ships SDKs this workflow never touches; deleting them gives Bazel the
+# room back. Self-hosted runners keep their disks, since those directories may
+# belong to other jobs.
+if [[ ${RUNNER_ENVIRONMENT:-} != "github-hosted" ]]; then
+  echo "Not a GitHub-hosted runner, so nothing is removed."
+  exit 0
+fi
+
+df -h /
+
+unused=(
+  /opt/ghc
+  /opt/hostedtoolcache/CodeQL
+  /usr/local/.ghcup
+  /usr/local/lib/android
+  /usr/local/share/boost
+  /usr/local/share/powershell
+  /usr/share/dotnet
+  /usr/share/swift
+)
+
+pids=()
+for path in "${unused[@]}"; do
+  sudo rm -rf "$path" &
+  pids+=("$!")
+done
+# Under set -e a bare failing wait would exit while the other deletions are
+# still running, so every one is waited on before the step reports a failure.
+failed=0
+for pid in "${pids[@]}"; do
+  wait "$pid" || failed=1
+done
+if ((failed)); then
+  echo "::error::Could not remove every unused toolchain directory."
+  exit 1
+fi
+
+sudo docker image prune --all --force >/dev/null
+
+# Freeing the root disk was not enough: coverage still filled it partway
+# through the tests. Hosted Linux runners also carry a separate temporary disk
+# at /mnt with several times the room, so Bazel's output tree goes there.
+# cache-config turns BAZEL_OUTPUT_USER_ROOT into a startup flag.
+if [[ -d /mnt && -n ${GITHUB_ENV:-} ]]; then
+  sudo mkdir -p /mnt/bazel
+  sudo chown "$(id -u):$(id -g)" /mnt/bazel
+  echo "BAZEL_OUTPUT_USER_ROOT=/mnt/bazel" >>"$GITHUB_ENV"
+
+  # The disk and repository caches still sat under RUNNER_TEMP on the root
+  # disk, and a cold build writes every output into the disk cache a second
+  # time, so root filled up anyway. Bind mounts keep the RUNNER_TEMP paths the
+  # cache restore and save steps use while the bytes land on /mnt; a symlink
+  # would not survive the restore, since tar replaces it with a directory.
+  for cache in bazel-disk-cache bazel-repository-cache; do
+    sudo mkdir -p "/mnt/$cache" "${RUNNER_TEMP:?}/$cache"
+    sudo chown "$(id -u):$(id -g)" "/mnt/$cache" "$RUNNER_TEMP/$cache"
+    sudo mount --bind "/mnt/$cache" "$RUNNER_TEMP/$cache"
+  done
+
+  # With Bazel's outputs and caches on /mnt, the test step still filled root
+  # until the runner could not write its own log. The NATS and sandbox tests
+  # run Docker containers, whose images, writable layers and logs live under
+  # Docker's data root on the root disk, and a test Bazel kills at its timeout can
+  # leave its container behind. Docker's data root moves to /mnt as well.
+  sudo systemctl stop docker.socket docker.service
+  daemon_json=/etc/docker/daemon.json
+  { sudo cat "$daemon_json" 2>/dev/null || echo '{}'; } |
+    jq '. + {"data-root": "/mnt/docker"}' | sudo tee "$daemon_json.new" >/dev/null
+  sudo mv "$daemon_json.new" "$daemon_json"
+  sudo systemctl start docker.service
+  docker info --format 'Docker data root: {{.DockerRootDir}}'
+fi
+
+df -h / /mnt 2>/dev/null || df -h /

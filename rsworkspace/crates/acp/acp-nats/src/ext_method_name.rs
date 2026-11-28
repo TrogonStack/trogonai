@@ -4,6 +4,10 @@
 //! Validation follows [NATS subject naming](https://docs.nats.io/nats-concepts/subjects#characters-allowed-and-recommended-for-subject-names):
 //! rejects `*`, `>`, whitespace; allows dotted namespaces (e.g. `vendor.operation`) but rejects
 //! malformed dots (consecutive, leading, trailing). Validity is guaranteed at construction.
+//!
+//! The name is carried exactly as the ACP SDK hands it over, see [`ext_protocol_method`].
+
+use std::borrow::Cow;
 
 use trogon_nats::DottedNatsToken;
 use trogon_nats::SubjectTokenViolationError;
@@ -43,6 +47,25 @@ impl ExtMethodName {
     pub fn as_str(&self) -> &str {
         self.0.as_str()
     }
+
+    /// The ACP JSON-RPC method for this extension, see [`ext_protocol_method`].
+    pub fn protocol_method(&self) -> Cow<'_, str> {
+        ext_protocol_method(self.as_str())
+    }
+}
+
+/// The ACP JSON-RPC method for an extension name: the name itself when it
+/// already starts with `_`, otherwise the name with `_` in front.
+///
+/// The SDK keeps the `_` in `ExtRequest::method` and `ExtNotification::method`,
+/// so a client call to `_vendor/method` travels as the subject token
+/// `ext._vendor/method` and must not become `__vendor/method` on the way back.
+pub(crate) fn ext_protocol_method(name: &str) -> Cow<'_, str> {
+    if name.starts_with('_') {
+        Cow::Borrowed(name)
+    } else {
+        Cow::Owned(format!("_{name}"))
+    }
 }
 
 impl std::fmt::Display for ExtMethodName {
@@ -56,19 +79,6 @@ impl std::ops::Deref for ExtMethodName {
 
     fn deref(&self) -> &Self::Target {
         &self.0
-    }
-}
-
-/// The JSON-RPC method for an extension call: ACP extension methods start with
-/// `_`. The SDK hands a handler the name with its `_` already on, so a call
-/// relayed from one peer to another must not add a second one.
-// TODO(#1376): switch to `crate::ext_protocol_method` once
-// https://github.com/TrogonStack/trogonai/pull/1376 lands.
-pub(crate) fn ext_wire_method(method: &str) -> std::borrow::Cow<'_, str> {
-    if method.starts_with('_') {
-        std::borrow::Cow::Borrowed(method)
-    } else {
-        std::borrow::Cow::Owned(format!("_{method}"))
     }
 }
 

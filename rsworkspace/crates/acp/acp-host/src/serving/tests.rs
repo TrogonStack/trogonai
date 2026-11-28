@@ -12,6 +12,7 @@ use agent_client_protocol::{Error, ErrorCode, Result};
 use async_nats::{HeaderMap, Message};
 use futures::channel::mpsc::UnboundedSender;
 use jsonrpc_nats::RequestId;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use trogon_nats::MockNatsClient;
 use trogon_nats::jetstream::{MockJetStreamConsumer, MockJetStreamConsumerFactory, MockJsMessage};
@@ -231,7 +232,6 @@ impl Host {
 }
 
 fn uuid() -> String {
-    use std::sync::atomic::{AtomicU32, Ordering};
     static NEXT: AtomicU32 = AtomicU32::new(0);
     NEXT.fetch_add(1, Ordering::SeqCst).to_string()
 }

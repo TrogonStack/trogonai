@@ -19,8 +19,8 @@ use trogon_sandbox_contract::Port;
 use trogon_sandbox_contract::{AllowRange, DomainRule, DomainRuleAction, IpRange, NetworkPolicy, OpaqueTunnelPolicy};
 use trogon_sandbox_contract::{
     AllowedTlsTermination, CaFiles, DeniedDomainReasons, DenyReason, ExternalProxy, ExtraCaCertPaths, LoopbackNames,
-    MitmUnixSocket, NamesMatchedByName, NetworkOptions, NoProxy, ParentProxy, ParentProxyUrl, PatternTarget,
-    PlaintextHeaderSet, PrivateRangesByName, ReasonedRefusals, TlsExclusions, TunnelCap, UnlistedDestinations,
+    MitmUnixSocket, NamesMatchedByName, NetworkOptions, ParentProxyUrl, PatternTarget, PlaintextHeaderSet,
+    PrivateRangesByName, ReasonedRefusals, TlsExclusions, TunnelCap, UnlistedDestinations,
 };
 use trogon_sandbox_contract::{
     DeniedDomain, DomainPattern, FsPathEntry, FsPolicy, GlobPattern, LiteralPath, MachServiceName,
@@ -961,12 +961,13 @@ impl SandboxSettings {
             options.unlisted = UnlistedDestinations::Refuse;
         }
         if let Some(parent) = &network.parent_proxy {
-            options.parent_proxy = resolve_parent_proxy(
+            options.parent_proxy = trogon_sandbox_protocol::resolve_parent_proxy(
                 parent.http.as_ref().map(|url| url.0.as_str()),
                 parent.https.as_ref().map(|url| url.0.as_str()),
                 parent.no_proxy.as_deref(),
-                env,
-            );
+                |name| env.var(name).ok(),
+            )
+            .map_err(|error| SettingsError::new("network.parentProxy", error.to_string()))?;
         }
         if let Some(mitm) = &network.mitm_proxy {
             options.mitm = Some(MitmUnixSocket {
@@ -1006,6 +1007,7 @@ impl SandboxSettings {
         if let Some(mode) = &network.ambiguous_request_target {
             options.ambiguous_targets = mode.0;
         }
+        options.host_match = self.host_match().unwrap_or(options.host_match);
         if !network.strip_response_headers.is_empty() {
             options.strip_response_headers = ResponseHeaderStrip::new(network.strip_response_headers.iter().cloned());
         }
@@ -1128,9 +1130,8 @@ impl SandboxSettings {
         self.network.allow_local_binding
     }
 
-    /// The explicit `network.requireHostMatch`, when the settings give one. The
-    /// network options cannot carry it, so the caller applies it to the proxy's
-    /// request guard and picks its own default when this is `None`.
+    /// The explicit `network.requireHostMatch`, or `None` when the settings leave it
+    /// unset; the network options carry it too, defaulting to requiring the match.
     pub fn host_match(&self) -> Option<HostMatch> {
         self.network.require_host_match.as_ref().map(|host_match| host_match.0)
     }
@@ -1184,8 +1185,8 @@ impl SandboxSettings {
     /// key reaches, and the Linux scan for protected names three levels deep
     /// when the settings leave that unset. The filesystem is the host's when
     /// the settings were loaded for a host. Whether the Host header must match
-    /// the TLS server name is not a network option; read it with
-    /// [`Self::host_match`]. Pair the config with
+    /// the TLS server name is carried by the network options' `host_match`.
+    /// Pair the config with
     /// [`PolicyExecBuilder::tool_proxy_env_from`](crate::PolicyExecBuilder::tool_proxy_env_from)
     /// for the tool proxy variables, or use
     /// [`PolicyExec::standard_builder`](crate::PolicyExec::standard_builder).
@@ -1293,32 +1294,6 @@ impl SandboxSettings {
         }
         Ok(config)
     }
-}
-
-/// Resolves explicit settings first and the environment second (`HTTP_PROXY`,
-/// `HTTPS_PROXY`, `NO_PROXY`, either case). `https` falls back to `http`. A URL
-/// that does not parse is ignored; with none left there is no parent proxy.
-fn resolve_parent_proxy(
-    http: Option<&str>,
-    https: Option<&str>,
-    no_proxy: Option<&str>,
-    env: &impl ReadEnv,
-) -> Option<ParentProxy> {
-    let lookup = |upper: &str, lower: &str| env.var(upper).ok().or_else(|| env.var(lower).ok());
-    let http = http.map(str::to_string).or_else(|| lookup("HTTP_PROXY", "http_proxy"));
-    let https = https
-        .map(str::to_string)
-        .or_else(|| lookup("HTTPS_PROXY", "https_proxy"))
-        .or_else(|| http.clone());
-    let no_proxy = no_proxy
-        .map(str::to_string)
-        .or_else(|| lookup("NO_PROXY", "no_proxy"))
-        .unwrap_or_default();
-    let parse = |raw: Option<String>| {
-        raw.filter(|raw| !raw.is_empty())
-            .and_then(|raw| ParentProxyUrl::new(&raw).ok())
-    };
-    ParentProxy::new(parse(http), parse(https), NoProxy::new(&no_proxy)).ok()
 }
 
 fn dropped_key(err: &serde_path_to_error::Error<serde_json::Error>) -> Option<(String, String)> {

@@ -2,12 +2,13 @@ use crate::initialized_agent::InitializedAgent;
 use crate::streams;
 use acp_nats::jetstream::provision::ProvisionError;
 use acp_nats::{AcpPrefix, AgentHandler};
-use acp_nats_agent::{AgentSideNatsConnection, ConnectionError};
+use acp_nats_agent::{AgentSideNatsConnection, CommandsMessagesError, ConnectionError};
 use async_nats::jetstream::context::GetStreamError;
 use std::future::Future;
 use tracing::warn;
 use trogon_nats::jetstream::{
-    JetStreamContext, JetStreamGetStream, JetStreamGetStreamInfo, JsDispatchMessage, JsMessageOf,
+    ConsumerLoss, JetStreamContext, JetStreamGetOrCreateConsumer, JetStreamGetStream, JetStreamGetStreamInfo,
+    JsDispatchMessage, JsMessageOf,
 };
 use trogon_nats::{FlushClient, PublishClient, RequestClient, SubscribeClient};
 
@@ -36,7 +37,8 @@ where
     A: AgentHandler + Send + Sync + 'static,
     N: SubscribeClient + RequestClient + PublishClient + FlushClient + Clone + 'static,
     J: JetStreamContext + JetStreamGetStream<Error = GetStreamError> + 'static,
-    <J as JetStreamGetStream>::Stream: JetStreamGetStreamInfo,
+    <J as JetStreamGetStream>::Stream: JetStreamGetStreamInfo + JetStreamGetOrCreateConsumer,
+    CommandsMessagesError<J>: ConsumerLoss,
     JsMessageOf<J>: JsDispatchMessage,
 {
     let Err(error) = serve(agent, nats, js.clone(), prefix.clone(), stop).await else {
@@ -72,7 +74,9 @@ pub fn serve<A, N, J>(
 where
     A: AgentHandler + Send + Sync + 'static,
     N: SubscribeClient + RequestClient + PublishClient + FlushClient + Clone + 'static,
-    J: JetStreamGetStream + 'static,
+    J: JetStreamGetStream<Error = GetStreamError> + 'static,
+    J::Stream: JetStreamGetOrCreateConsumer,
+    CommandsMessagesError<J>: ConsumerLoss,
     JsMessageOf<J>: JsDispatchMessage,
 {
     let gate = agent.claim();

@@ -6,10 +6,10 @@ use agent_client_protocol::v1::schema::{
     InitializeRequest, InitializeResponse, NewSessionRequest, NewSessionResponse, PromptRequest, PromptResponse,
     RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse, SessionNotification, StopReason,
 };
-use agent_client_protocol::{ByteStreams, Error, Result};
+use agent_client_protocol::{ByteStreams, Error, ErrorCode, Result};
 use async_compat::Compat;
 use std::sync::atomic::{AtomicU32, Ordering};
-use tokio::io::{DuplexStream, ReadHalf, WriteHalf};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, DuplexStream, ReadHalf, WriteHalf};
 use tokio_util::sync::CancellationToken;
 
 /// The child: it records every `initialize` exactly as it arrives over the
@@ -456,7 +456,6 @@ impl LaunchAgent for RawLauncher {
     type Transport = ByteStreams<Compat<WriteHalf<DuplexStream>>, Compat<ReadHalf<DuplexStream>>>;
 
     fn launch(&self) -> Self::Transport {
-        use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
         let (host_io, agent_io) = tokio::io::duplex(64 * 1024);
         let (host_read, host_write) = tokio::io::split(host_io);
         let (agent_read, mut agent_write) = tokio::io::split(agent_io);
@@ -531,12 +530,14 @@ async fn a_relaunched_child_that_never_answers_initialize_fails_the_run_and_keep
     let _pending = handshake.relaunch_with(discord("1").into());
     let serve = async |_agent: InitializedAgent<ConnectionAgent>, _stop: RunStop| Ok::<(), Error>(());
 
+    let started = Instant::now();
     let exit = run(&SilentLauncher, Arc::default(), handshake.clone(), &serve).await;
 
     assert!(
-        matches!(&exit, RunExit::AgentFailed(_)) && exit.to_string().contains("did not answer initialize"),
+        matches!(&exit, RunExit::AgentFailed(error) if error.code == ErrorCode::INTERNAL_ERROR),
         "got {exit}"
     );
+    assert!(started.elapsed() >= INITIALIZE_TIMEOUT);
     assert_eq!(
         handshake.next(),
         Some(discord("1").into()),

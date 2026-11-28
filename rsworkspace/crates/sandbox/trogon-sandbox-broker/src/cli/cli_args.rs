@@ -93,6 +93,12 @@ pub struct Cli {
     #[arg(long, env = "SANDBOX_INSECURE_DEV", default_value_t = false)]
     pub insecure_dev: bool,
 
+    /// Development-only: lets the broker start without a dispatch signing key, so lease dispatches
+    /// are sent unsigned. Without it a missing `SANDBOX_DISPATCH_SIGNING_KEY` or
+    /// `SANDBOX_DISPATCH_SIGNING_KEY_FILE` stops the broker at startup.
+    #[arg(long, env = "SANDBOX_ALLOW_UNSIGNED_DISPATCH", default_value_t = false)]
+    pub allow_unsigned_dispatch: bool,
+
     #[arg(long, env = "SANDBOX_AUTHZ_ENFORCE", default_value_t = true)]
     pub authz_enforce: bool,
 

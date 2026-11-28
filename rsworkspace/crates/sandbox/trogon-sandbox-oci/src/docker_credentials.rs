@@ -12,6 +12,10 @@ use crate::{DockerConfigSource, OciError, RegistryCredentials};
 #[derive(Deserialize)]
 struct DockerConfigFile {
     auths: Option<BTreeMap<String, DockerAuthEntry>>,
+    #[serde(rename = "credsStore")]
+    creds_store: Option<String>,
+    #[serde(rename = "credHelpers")]
+    cred_helpers: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Deserialize)]
@@ -23,14 +27,22 @@ struct DockerAuthEntry {
 
 impl DockerAuthEntry {
     /// The encoded `auth` pair wins over separate `username` and `password` fields.
-    fn into_credentials(self) -> Option<RegistryCredentials> {
-        if let Some((username, password)) = self.auth.as_deref().and_then(decode_basic_auth) {
-            return Some(RegistryCredentials::new(username, SecretString::from(password)));
+    ///
+    /// An `auth` value that is present but not a base64 `user:password` pair is refused, not
+    /// skipped: skipping it would send the request anonymously under the wrong identity.
+    fn into_credentials(self, registry: &str) -> Result<Option<RegistryCredentials>, OciError> {
+        if let Some(encoded) = self.auth.as_deref().filter(|encoded| !encoded.is_empty()) {
+            let (username, password) = decode_basic_auth(encoded).ok_or_else(|| {
+                OciError::Config(format!(
+                    "docker config.json auth for {registry} is not a base64 user:password pair"
+                ))
+            })?;
+            return Ok(Some(RegistryCredentials::new(username, SecretString::from(password))));
         }
-        match (self.username, self.password) {
+        Ok(match (self.username, self.password) {
             (Some(username), Some(password)) => Some(RegistryCredentials::new(username, SecretString::from(password))),
             _ => None,
-        }
+        })
     }
 }
 
@@ -38,6 +50,9 @@ impl DockerAuthEntry {
 #[derive(Debug, Default)]
 pub(crate) struct DockerCredentials {
     by_registry: BTreeMap<String, RegistryCredentials>,
+    /// The helper for every registry that has no `credHelpers` entry of its own.
+    store: Option<String>,
+    helpers: BTreeMap<String, String>,
 }
 
 impl DockerCredentials {
@@ -45,7 +60,7 @@ impl DockerCredentials {
         let path = match source {
             DockerConfigSource::Disabled => return Ok(Self::default()),
             DockerConfigSource::Directory(directory) => directory.join("config.json"),
-            DockerConfigSource::Environment => config_path(env.var_os("DOCKER_CONFIG"), env.var_os("HOME")),
+            DockerConfigSource::Environment => config_path(env.var_os("DOCKER_CONFIG"), env.var_os("HOME"))?,
         };
         Self::load_file(&path)
     }
@@ -57,32 +72,53 @@ impl DockerCredentials {
         let raw = std::fs::read_to_string(path)?;
         let parsed: DockerConfigFile = serde_json::from_str(&raw)
             .map_err(|error| OciError::Config(format!("invalid docker config.json: {error}")))?;
-        let by_registry = parsed
-            .auths
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|(registry, entry)| Some((registry, entry.into_credentials()?)))
-            .collect();
-        Ok(Self { by_registry })
+        let mut by_registry = BTreeMap::new();
+        for (registry, entry) in parsed.auths.unwrap_or_default() {
+            if let Some(credentials) = entry.into_credentials(&registry)? {
+                by_registry.insert(registry, credentials);
+            }
+        }
+        Ok(Self {
+            by_registry,
+            store: parsed.creds_store.filter(|store| !store.is_empty()),
+            helpers: parsed.cred_helpers.unwrap_or_default(),
+        })
     }
 
     /// Looks up a registry by its bare name, its `https://` URL, or its legacy `/v1/` URL.
-    pub(crate) fn lookup(&self, registry: &str) -> Option<&RegistryCredentials> {
-        self.by_registry
+    ///
+    /// Credential helpers are not supported. When the config names a helper or store that serves
+    /// `registry` and has no inline `auths` entry for it, the lookup fails: answering `None`
+    /// would send the request anonymously although the config says credentials exist.
+    pub(crate) fn lookup(&self, registry: &str) -> Result<Option<&RegistryCredentials>, OciError> {
+        let inline = self
+            .by_registry
             .get(registry)
             .or_else(|| self.by_registry.get(&format!("https://{registry}/")))
-            .or_else(|| self.by_registry.get(&format!("https://{registry}/v1/")))
+            .or_else(|| self.by_registry.get(&format!("https://{registry}/v1/")));
+        if inline.is_some() {
+            return Ok(inline);
+        }
+        match self.helpers.get(registry).or(self.store.as_ref()) {
+            Some(helper) => Err(OciError::Config(format!(
+                "docker config.json delegates credentials for {registry} to the credential helper \
+                 {helper:?}, which is not supported: add an inline auths entry for {registry}"
+            ))),
+            None => Ok(None),
+        }
     }
 }
 
-fn config_path(docker_config: Option<OsString>, home: Option<OsString>) -> PathBuf {
-    match docker_config {
-        Some(directory) => PathBuf::from(directory).join("config.json"),
-        None => home
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join(".docker")
-            .join("config.json"),
+/// Where the Docker config file lives. Without `DOCKER_CONFIG` or `HOME` there is no place to
+/// look: the working directory is never searched, because credentials would then come from
+/// whatever directory the process started in.
+fn config_path(docker_config: Option<OsString>, home: Option<OsString>) -> Result<PathBuf, OciError> {
+    match (docker_config, home) {
+        (Some(directory), _) => Ok(PathBuf::from(directory).join("config.json")),
+        (None, Some(home)) => Ok(PathBuf::from(home).join(".docker").join("config.json")),
+        (None, None) => Err(OciError::Config(
+            "cannot locate the docker config: neither DOCKER_CONFIG nor HOME is set".into(),
+        )),
     }
 }
 

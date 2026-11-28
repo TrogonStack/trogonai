@@ -27,3 +27,6 @@ impl RecordBinding<'_> {
         out
     }
 }
+
+#[cfg(test)]
+mod tests;

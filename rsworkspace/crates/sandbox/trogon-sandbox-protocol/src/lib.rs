@@ -26,6 +26,7 @@ mod classify_subject;
 mod cleanup_state;
 mod command_exit;
 mod command_exit_error;
+mod command_reply_fit;
 mod compiled_fs_entry;
 mod constants;
 mod context_verified_subscriber;
@@ -87,7 +88,6 @@ mod guest_exec;
 mod handoff_error;
 mod heartbeat;
 mod held_lease;
-mod host_match;
 mod illegal_transition_error;
 mod inject_scope_matching;
 mod js_regex;
@@ -169,6 +169,7 @@ mod thaw_outcome;
 mod tls_trust;
 mod unknown_provider_kind_error;
 mod unpaired_reason;
+mod unsigned_dispatch;
 mod verb_scope;
 mod verified_request;
 mod verified_subscriber;
@@ -200,14 +201,16 @@ pub use command_exit::{
     DETACHED_EXIT_POLL_FAILURES, DETACHED_EXIT_POLL_INTERVAL, await_detached_exit, publish_command_exit,
 };
 pub use command_exit_error::CommandExitError;
+pub use command_reply_fit::{fit_poll_command_response, fit_run_command_response};
 pub use compiled_fs_entry::CompiledFsEntry;
 pub use constants::{
-    AUTH_FIELD, AUTH_HEADER, ENV_FENCE_EPOCH, ENV_FENCE_FILE, ENV_PUBLIC_KEYS, ENV_PUBLIC_KEYS_FILE, ENV_SIGNING_KEY,
-    ENV_SIGNING_KEY_FILE, ENV_SIGNING_KEY_ID, ENV_SIGNING_TTL_SECS, ENV_VERIFY_MODE, OP_LEASE_DISPATCH,
+    AUTH_FIELD, AUTH_HEADER, ENV_ALLOW_UNSIGNED_DISPATCH, ENV_FENCE_EPOCH, ENV_FENCE_FILE, ENV_PUBLIC_KEYS,
+    ENV_PUBLIC_KEYS_FILE, ENV_SIGNING_KEY, ENV_SIGNING_KEY_FILE, ENV_SIGNING_KEY_ID, ENV_SIGNING_TTL_SECS,
+    ENV_VERIFY_MODE, OP_LEASE_DISPATCH,
 };
 pub use constants::{
-    CONFIRMATIONS, DEFAULT_CHECK_INTERVAL, DEFAULT_GRACE, DEFAULT_PARTITION_AFTER, ENV_WORKER_AUTHORITY,
-    MAX_LEASES_PER_REQUEST, MIN_LEASE_AGE,
+    COMMAND_REPLY_MARKER_ROOM, CONFIRMATIONS, DEFAULT_CHECK_INTERVAL, DEFAULT_GRACE, DEFAULT_PARTITION_AFTER,
+    ENV_WORKER_AUTHORITY, INVALID_CLEANUP_SCOPE, MAX_LEASES_PER_REQUEST, MIN_LEASE_AGE,
 };
 pub use context_verified_subscriber::ContextVerifiedSubscriber;
 pub use conventional_aws_pair::ConventionalAwsPair;
@@ -272,7 +275,6 @@ pub use guest_exec::{
 pub use handoff_error::HandoffError;
 pub use heartbeat::{DEFAULT_HEARTBEAT_INTERVAL, spawn_heartbeat_loop};
 pub use held_lease::HeldLease;
-pub use host_match::HostMatch;
 pub use illegal_transition_error::IllegalTransitionError;
 pub use inject_scope_matching::{
     DEFAULT_INJECT_PORT, inject_effective_pattern, inject_host_matches, inject_omitted_port, inject_path_matches,
@@ -326,7 +328,7 @@ pub use proxy_routing::{
 };
 pub use purge_outcome::PurgeOutcome;
 pub use read_file_error::ReadFileError;
-pub use read_file_response::read_file_response;
+pub use read_file_response::{encode_read_file_response_within, read_file_response};
 pub use real_value::RealValue;
 pub use redaction_set::{MIN_REDACTABLE_LEN, REDACTION_MARKER, RedactionSet};
 pub use redispatch_guard::RedispatchGuard;
@@ -368,8 +370,10 @@ pub use terminal_limits::{
 pub use terminal_replay_ring::TerminalReplayRing;
 pub use thaw_outcome::ThawOutcome;
 pub use tls_trust::{CA_TRUST_ENV_VARS, ca_trust_env};
+pub use trogon_sandbox_contract::HostMatch;
 pub use unknown_provider_kind_error::UnknownProviderKindError;
 pub use unpaired_reason::UnpairedReason;
+pub use unsigned_dispatch::UnsignedDispatch;
 pub use verb_scope::VerbScope;
 pub use verified_request::VerifiedRequest;
 pub use verified_subscriber::VerifiedSubscriber;

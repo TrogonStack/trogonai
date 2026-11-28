@@ -1,13 +1,16 @@
 use super::Bridge;
 use crate::AgentHandler;
 use crate::agent::test_support::{
-    MockJs, has_request_metric, mock_bridge, mock_bridge_with_metrics, set_json_response,
+    MockJs, has_request_metric, mock_bridge, mock_bridge_with_metrics, set_js_response, set_json_response,
 };
 use crate::config::Config;
 use crate::error::AGENT_UNAVAILABLE;
 use agent_client_protocol::ErrorCode;
 use agent_client_protocol::schema::ProtocolVersion;
-use agent_client_protocol::v1::schema::{Implementation, InitializeRequest, InitializeResponse};
+use agent_client_protocol::v1::schema::{
+    Implementation, InitializeRequest, InitializeResponse, LoadSessionRequest, LoadSessionResponse, NewSessionRequest,
+    NewSessionResponse,
+};
 use trogon_nats::AdvancedMockNatsClient;
 
 #[tokio::test]
@@ -116,11 +119,6 @@ async fn handlers_use_custom_prefix() {
 
 #[tokio::test]
 async fn the_initialize_and_every_later_request_name_the_client() {
-    use crate::agent::test_support::set_js_response;
-    use agent_client_protocol::v1::schema::{
-        LoadSessionRequest, LoadSessionResponse, NewSessionRequest, NewSessionResponse,
-    };
-
     let (mock, js, bridge) = mock_bridge();
     set_json_response(
         &mock,
@@ -157,8 +155,6 @@ async fn the_initialize_and_every_later_request_name_the_client() {
 
 #[tokio::test]
 async fn a_client_that_never_initializes_sends_no_name() {
-    use agent_client_protocol::v1::schema::{NewSessionRequest, NewSessionResponse};
-
     let (mock, _js, bridge) = mock_bridge();
     set_json_response(&mock, "acp.v1.global.agent.session.new", &NewSessionResponse::new("s1"));
 

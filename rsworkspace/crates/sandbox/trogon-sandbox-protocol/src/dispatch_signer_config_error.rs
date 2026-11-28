@@ -1,4 +1,6 @@
-use crate::constants::{ENV_SIGNING_KEY_FILE, ENV_SIGNING_KEY_ID, ENV_SIGNING_TTL_SECS};
+use crate::constants::{
+    ENV_ALLOW_UNSIGNED_DISPATCH, ENV_SIGNING_KEY, ENV_SIGNING_KEY_FILE, ENV_SIGNING_KEY_ID, ENV_SIGNING_TTL_SECS,
+};
 
 /// Why the dispatch signer could not be built from its configuration.
 #[derive(Debug, thiserror::Error)]
@@ -20,4 +22,10 @@ pub enum DispatchSignerConfigError {
     /// The envelope lifetime is not a positive integer number of seconds.
     #[error("{ENV_SIGNING_TTL_SECS} must be a positive integer")]
     InvalidTtl,
+    /// No signing key is configured and unsigned dispatch was not explicitly allowed.
+    #[error(
+        "no dispatch signing key: set {ENV_SIGNING_KEY_FILE} or {ENV_SIGNING_KEY}, or pass \
+         --allow-unsigned-dispatch ({ENV_ALLOW_UNSIGNED_DISPATCH}) to send dispatches unsigned"
+    )]
+    KeyRequired,
 }

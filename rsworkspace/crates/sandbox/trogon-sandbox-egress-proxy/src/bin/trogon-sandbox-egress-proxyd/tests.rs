@@ -209,7 +209,7 @@ fn user_defined_policy_parses() -> TestResult {
 }
 
 #[test]
-fn policy_file_opaque_tunnels_refuse_is_parsed_and_defaults_to_allow() -> TestResult {
+fn policy_file_opaque_tunnels_default_to_refuse_and_allow_is_an_explicit_opt_in() -> TestResult {
     let parse = |json: &str| -> Result<NetworkPolicy, String> {
         let get_env = env_map(&[(POLICY_FILE_ENV_VAR, "/policy.json")]);
         let files = [("/policy.json", json)];
@@ -219,11 +219,10 @@ fn policy_file_opaque_tunnels_refuse_is_parsed_and_defaults_to_allow() -> TestRe
         NetworkPolicy::UserDefined { opaque_tunnels, .. } => opaque_tunnels.refuses(),
         _ => false,
     };
-    let refusing =
-        parse(r#"{"user_defined":{"rules":[],"allow_ranges":[],"deny_ranges":[],"opaque_tunnels":"refuse"}}"#)?;
-    assert!(refuses(&refusing));
-    let default = parse(r#"{"user_defined":{"rules":[],"allow_ranges":[],"deny_ranges":[]}}"#)?;
-    assert!(!refuses(&default));
+    let base = r#"{"user_defined":{"rules":[],"allow_ranges":[],"deny_ranges":[]"#;
+    assert!(refuses(&parse(&format!(r#"{base},"opaque_tunnels":"refuse"}}}}"#))?));
+    assert!(refuses(&parse(&format!("{base}}}}}"))?));
+    assert!(!refuses(&parse(&format!(r#"{base},"opaque_tunnels":"allow"}}}}"#))?));
     Ok(())
 }
 
@@ -498,7 +497,7 @@ async fn hot_reload_applies_updated_policy_without_restart() -> TestResult {
     let updated_policy_file = unique_temp_path("sandbox-egress-policy-hot-reload-test-swap");
     std::fs::write(
         &updated_policy_file,
-        r#"{"user_defined": {"rules": [], "allow_ranges": ["127.0.0.0/8"], "deny_ranges": []}}"#,
+        r#"{"user_defined": {"rules": [], "allow_ranges": ["127.0.0.0/8"], "deny_ranges": [], "opaque_tunnels": "allow"}}"#,
     )?;
     std::fs::rename(&updated_policy_file, &policy_file)?;
 
@@ -971,6 +970,7 @@ async fn serving_exits_with_failure_when_the_proxy_cannot_start() -> TestResult 
     Ok(())
 }
 
+#[cfg(unix)]
 async fn crl_is_served<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(mut stream: S) -> io::Result<bool> {
     stream
         .write_all(b"GET /ca.crl HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
@@ -1189,61 +1189,7 @@ async fn an_inherited_listening_descriptor_serves_the_explicit_proxy() -> TestRe
 }
 
 #[cfg(unix)]
-#[tokio::test]
-async fn a_secret_handoff_is_loaded_before_serving() -> TestResult {
-    let wire = RegistryHandoff::from_registry(&SentinelRegistry::new())?;
-    let fd = secret_pipe(wire.expose_wire().as_bytes())?.to_string();
-    serves(&[(SECRETS_FD_ENV_VAR, &fd)], r#""allow_all""#).await
-}
-
-#[tokio::test]
-async fn a_secret_handoff_that_does_not_decode_stops_the_proxy() -> TestResult {
-    let _logs = sink_logs();
-    let fd = secret_pipe(b"not a handoff")?.to_string();
-    let config = config_with(&[(SECRETS_FD_ENV_VAR, &fd)], r#""allow_all""#)?;
-    assert!(run(config).await.is_err());
-    Ok(())
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn a_proxy_with_a_broker_decider_and_violation_reporting_serves() -> TestResult {
-    let server = trogon_nats::test_support::JetStreamTestServer::start().await;
-    let url = format!("nats://{}", server.address());
-    let wire = RegistryHandoff::from_registry(&SentinelRegistry::new())?;
-    let fd = secret_pipe(wire.expose_wire().as_bytes())?.to_string();
-    let policy = policy_json_with_rule("api.example.com", TRANSFORM_ACTION_JSON);
-    serves(
-        &[
-            (CREDENTIAL_BROKER_NATS_URL_ENV_VAR, &url),
-            (CREDENTIAL_BROKER_TENANT_ID_ENV_VAR, "tenant-1"),
-            (VIOLATION_NATS_URL_ENV_VAR, &url),
-            (VIOLATION_LEASE_ID_ENV_VAR, "lease-1"),
-            (DECIDER_TIMEOUT_MS_ENV_VAR, "1000"),
-            (SECRETS_FD_ENV_VAR, &fd),
-        ],
-        &policy,
-    )
-    .await
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn a_fenced_broker_connection_serves() -> TestResult {
-    let server = trogon_nats::test_support::JetStreamTestServer::start().await;
-    let url = format!("nats://{}", server.address());
-    let policy = policy_json_with_rule("api.example.com", TRANSFORM_ACTION_JSON);
-    serves(
-        &[
-            (CREDENTIAL_BROKER_NATS_URL_ENV_VAR, &url),
-            (CREDENTIAL_BROKER_TENANT_ID_ENV_VAR, "tenant-1"),
-            (CREDENTIAL_BROKER_LEASE_ID_ENV_VAR, "lease-1"),
-            (CREDENTIAL_BROKER_POLICY_REVISION_ENV_VAR, "2"),
-        ],
-        &policy,
-    )
-    .await
-}
+mod secret_handoff_and_broker_tests;
 
 #[tokio::test]
 async fn nats_endpoints_that_cannot_be_reached_stop_the_proxy() -> TestResult {

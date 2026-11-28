@@ -6,4 +6,4 @@ mod connection;
 pub mod constants;
 
 pub use client_gate::{AdmitAll, ClientGate};
-pub use connection::{AgentSideNatsConnection, ConnectionError};
+pub use connection::{AgentSideNatsConnection, CommandsMessagesError, ConnectionError};

@@ -1,6 +1,6 @@
 use trogon_sandbox_auth::BearerTokenError;
 
-use crate::{PreviewTokenError, SessionStoreError};
+use crate::{ClockError, PreviewTokenError, SessionStoreError};
 
 /// Why a preview grant could not be made or stored.
 #[derive(Debug, thiserror::Error)]
@@ -11,4 +11,6 @@ pub enum PreviewGrantError {
     Key(#[from] BearerTokenError),
     #[error("preview grant could not be stored: {0}")]
     Store(#[from] SessionStoreError),
+    #[error("preview grant expiry could not be computed: {0}")]
+    Clock(#[from] ClockError),
 }

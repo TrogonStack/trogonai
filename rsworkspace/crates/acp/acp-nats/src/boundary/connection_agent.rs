@@ -1,5 +1,5 @@
 use crate::agent_handler::AgentHandler;
-use crate::ext_method_name::ext_wire_method;
+use crate::ext_method_name::ext_protocol_method;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
     AGENT_METHOD_NAMES, ArchiveSessionRequest, ArchiveSessionResponse, AuthStatusRequest, AuthStatusResponse,
@@ -126,7 +126,7 @@ impl AgentHandler for ConnectionAgent {
     }
 
     async fn ext_method(&self, args: ExtRequest) -> Result<ExtResponse> {
-        let wire_method = ext_wire_method(&args.method);
+        let wire_method = ext_protocol_method(&args.method);
         let value = self
             .cx
             .send_request(UntypedMessage::new(&wire_method, args.params)?)
@@ -137,7 +137,7 @@ impl AgentHandler for ConnectionAgent {
     }
 
     async fn ext_notification(&self, args: ExtNotification) -> Result<()> {
-        let wire_method = ext_wire_method(&args.method);
+        let wire_method = ext_protocol_method(&args.method);
         self.cx
             .send_notification(UntypedMessage::new(&wire_method, args.params)?)
     }

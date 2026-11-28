@@ -29,7 +29,7 @@ function selected(name, files) {
 test('canary and automation changes skip CodeQL', () => {
   const files = [
     '.config/mise/tasks/github/workflows/canary-container-images/canary-is-branch-tip',
-    'tests/github_actions/test_canary_is_branch_tip.py', 'buf.gen.yaml',
+    'tests/github_actions/test_canary_is_branch_tip.py', '.config/buf/buf.gen.yaml',
     '.github/workflows/codeql.yml', '.github/workflows/ci-selection.yml',
     '.github/filters/codeql.yml', 'tests/github_actions/test_ci_selection.mjs',
   ];
@@ -182,6 +182,8 @@ const pythonTasks = new Set([
   '.config/mise/tasks/github/workflows/ci-bazel-fork-coverage/compare',
   '.config/mise/tasks/github/workflows/ci-bazel-fork-coverage/publish',
   '.config/mise/tasks/github/workflows/ci-cargo/bazel-manual-tests',
+  '.config/mise/tasks/github/workflows/ci-sandbox-ratchets/file-sizes',
+  '.config/mise/tasks/github/workflows/ci-sandbox-ratchets/ignored-tests',
 ]);
 
 function assertOwnedTask(run, kind, owner, where) {

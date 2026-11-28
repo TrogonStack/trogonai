@@ -1,11 +1,13 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
 use async_nats::Client;
 use futures::StreamExt;
 use tokio::sync::RwLock;
 use tokio_util::sync::CancellationToken;
+use tracing::{error, warn};
 use trogon_sandbox_contract::{ProviderKind, WorkerHeartbeat};
 use trogon_sandbox_protocol::subjects;
 
@@ -16,6 +18,7 @@ use crate::{CapabilitiesResponse, ProviderCapabilityEntry};
 #[derive(Default)]
 pub struct CapabilityRegistry {
     live: RwLock<HashMap<ProviderKind, (u32, u32, SystemTime)>>,
+    malformed_heartbeats: AtomicU64,
 }
 
 impl CapabilityRegistry {
@@ -42,6 +45,11 @@ impl CapabilityRegistry {
             })
             .collect();
         CapabilitiesResponse { providers }
+    }
+
+    /// Heartbeats received that did not decode, since the registry was created.
+    pub fn malformed_heartbeats(&self) -> u64 {
+        self.malformed_heartbeats.load(Ordering::Relaxed)
     }
 
     pub async fn record_heartbeat(&self, heartbeat: WorkerHeartbeat) {
@@ -71,16 +79,24 @@ async fn watch_provider(
     cancel: CancellationToken,
     provider: ProviderKind,
 ) {
-    let Ok(mut subscription) = client.subscribe(subjects::worker_heartbeat_filter(provider)).await else {
-        return;
+    let mut subscription = match client.subscribe(subjects::worker_heartbeat_filter(provider)).await {
+        Ok(subscription) => subscription,
+        Err(source) => {
+            error!(provider = ?provider, error = %source, "subscribing to worker heartbeats failed; capabilities for this provider will read as offline");
+            return;
+        }
     };
     loop {
         tokio::select! {
             () = cancel.cancelled() => break,
             message = subscription.next() => {
                 let Some(message) = message else { break };
-                if let Ok(heartbeat) = serde_json::from_slice::<WorkerHeartbeat>(&message.payload) {
-                    registry.record_heartbeat(heartbeat).await;
+                match serde_json::from_slice::<WorkerHeartbeat>(&message.payload) {
+                    Ok(heartbeat) => registry.record_heartbeat(heartbeat).await,
+                    Err(source) => {
+                        registry.malformed_heartbeats.fetch_add(1, Ordering::Relaxed);
+                        warn!(provider = ?provider, error = %source, "dropped a worker heartbeat that did not decode");
+                    }
                 }
             }
         }
