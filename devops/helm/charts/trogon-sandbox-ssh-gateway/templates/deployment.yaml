@@ -26,13 +26,19 @@ spec:
           envFrom:
             - configMapRef:
                 name: {{ include "trogon-sandbox-ssh-gateway.fullname" . }}
-          {{- with .Values.global.dispatchAuth }}
           env:
+          {{- with .Values.global.dispatchAuth }}
             - name: SANDBOX_DISPATCH_SIGNING_KEY
               valueFrom:
                 secretKeyRef:
                   name: {{ .secretName }}
                   key: {{ .signingKeyKey }}
+          {{- else }}
+          {{- if not .Values.global.allowUnsignedDispatch }}
+          {{- fail "global.dispatchAuth is required: the ssh gateway refuses to start without a dispatch signing key. Set global.allowUnsignedDispatch=true to run unsigned" }}
+          {{- end }}
+            - name: SANDBOX_ALLOW_UNSIGNED_DISPATCH
+              value: "true"
           {{- end }}
           # Audience: public serves clients; private serves /-/liveness, /-/readiness and /metrics to the cluster only.
           ports:

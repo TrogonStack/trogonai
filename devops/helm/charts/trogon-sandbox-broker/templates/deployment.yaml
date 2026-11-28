@@ -23,7 +23,6 @@ spec:
           envFrom:
             - configMapRef:
                 name: {{ include "trogon-sandbox-broker.fullname" . }}
-          {{- if or (not .Values.insecureDev) .Values.global.dispatchAuth }}
           env:
           {{- if not .Values.insecureDev }}
             # The preshared key is read from a Secret the operator creates; it is never a value.
@@ -39,7 +38,12 @@ spec:
                 secretKeyRef:
                   name: {{ .secretName }}
                   key: {{ .signingKeyKey }}
+          {{- else }}
+          {{- if not .Values.global.allowUnsignedDispatch }}
+          {{- fail "global.dispatchAuth is required: the broker refuses to start without a dispatch signing key. Set global.allowUnsignedDispatch=true to run unsigned" }}
           {{- end }}
+            - name: SANDBOX_ALLOW_UNSIGNED_DISPATCH
+              value: "true"
           {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}

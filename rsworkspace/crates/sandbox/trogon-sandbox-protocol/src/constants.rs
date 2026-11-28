@@ -61,6 +61,8 @@ pub const AUTH_HEADER: &str = "Sandbox-Dispatch-Auth";
 pub const ENV_SIGNING_KEY_FILE: &str = "SANDBOX_DISPATCH_SIGNING_KEY_FILE";
 /// Environment variable holding the broker's base64 signing seed.
 pub const ENV_SIGNING_KEY: &str = "SANDBOX_DISPATCH_SIGNING_KEY";
+/// Environment variable that lets a service start without a signing key, so it sends dispatches unsigned.
+pub const ENV_ALLOW_UNSIGNED_DISPATCH: &str = "SANDBOX_ALLOW_UNSIGNED_DISPATCH";
 /// Environment variable naming the signing key.
 pub const ENV_SIGNING_KEY_ID: &str = "SANDBOX_DISPATCH_SIGNING_KEY_ID";
 /// Environment variable holding the signed envelope lifetime in seconds.

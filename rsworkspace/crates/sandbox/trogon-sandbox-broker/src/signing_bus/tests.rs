@@ -2,7 +2,7 @@ use std::sync::Mutex;
 use std::time::SystemTime;
 
 use trogon_sandbox_contract::{LeaseId, ProviderKind, WorkerId};
-use trogon_sandbox_protocol::{DispatchVerifier, EnforcementMode};
+use trogon_sandbox_protocol::{DispatchSignerConfigError, DispatchVerifier, EnforcementMode};
 use trogon_std::env::InMemoryEnv;
 
 use super::*;
@@ -269,17 +269,31 @@ async fn timeouts_are_kept_for_unsigned_requests() -> TestResult {
 #[test]
 fn a_signing_key_in_the_environment_wraps_the_bus() -> TestResult {
     let leases: Arc<dyn ActiveLeaseStore> = Arc::new(InMemoryActiveLeaseStore::new());
-    let unconfigured = wrap_from_env(&InMemoryEnv::new(), Recorder::default(), &leases)?;
+    let unconfigured = wrap_from_env(
+        &InMemoryEnv::new(),
+        UnsignedDispatch::Allowed,
+        Recorder::default(),
+        &leases,
+    )?;
     assert_eq!(unconfigured.max_payload(), None);
+    assert!(matches!(
+        wrap_from_env(
+            &InMemoryEnv::new(),
+            UnsignedDispatch::Refused,
+            Recorder::default(),
+            &leases
+        ),
+        Err(SigningBusError::Misconfigured(DispatchSignerConfigError::KeyRequired))
+    ));
     let (seed_b64, _) = DispatchSigner::generate_keypair_b64();
     let env = InMemoryEnv::new();
     env.set(trogon_sandbox_protocol::ENV_SIGNING_KEY, &seed_b64);
     env.set(trogon_sandbox_protocol::ENV_SIGNING_KEY_ID, "k1");
-    let _configured = wrap_from_env(&env, Recorder::default(), &leases)?;
+    let _configured = wrap_from_env(&env, UnsignedDispatch::Refused, Recorder::default(), &leases)?;
     let broken = InMemoryEnv::new();
     broken.set(trogon_sandbox_protocol::ENV_SIGNING_KEY, "not a seed");
     assert!(matches!(
-        wrap_from_env(&broken, Recorder::default(), &leases),
+        wrap_from_env(&broken, UnsignedDispatch::Allowed, Recorder::default(), &leases),
         Err(SigningBusError::Misconfigured(_))
     ));
     Ok(())
