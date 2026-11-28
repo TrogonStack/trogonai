@@ -5,5 +5,6 @@ workspace_crate(
     integration_tests = {
         "commands_replay": {"tags": ["requires-network"]},
         "ext_method_name_round_trip": {"tags": ["requires-network"]},
+        "shutdown_redelivery": {"tags": ["requires-network"]},
     },
 )
