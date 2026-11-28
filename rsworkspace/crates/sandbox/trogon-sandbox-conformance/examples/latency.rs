@@ -19,6 +19,14 @@ use trogon_nats::test_support::CoreTestServer;
 use trogon_sandbox_conformance::{Target, measure_latency, percentile, render_latency, snapshot_push_target};
 use trogon_sandbox_contract::ProviderKind;
 use trogon_sandbox_memory_worker::{MemoryWorker, MemoryWorkerConfig};
+use trogon_std::env::SystemEnv;
+
+/// Longer than a worker's heartbeat interval.
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(constant_outside_constants_module, reason = "the wait is private to this example")
+)]
+const HEARTBEAT_WAIT: Duration = Duration::from_secs(30);
 
 #[cfg_attr(
     dylint_lib = "trogon_dylint_lints",
@@ -28,12 +36,15 @@ use trogon_sandbox_memory_worker::{MemoryWorker, MemoryWorkerConfig};
     )
 )]
 const USAGE: &str = "usage: latency [--nats-url URL] [--provider NAME] [--image IMAGE] \
-[--iterations N] [--snapshot-registry HOST --snapshot-repository REPO]
+[--iterations N] [--targeted] [--snapshot-registry HOST --snapshot-repository REPO]
 
 Without --nats-url the in-process memory worker runs on a NATS server in a
 container. With it, the worker for --provider (a snake_case provider name such
 as local_docker or daytona) must already be attached to that server. The
-snapshot step runs only with --snapshot-registry.";
+snapshot step runs only with --snapshot-registry. --targeted waits for the
+worker's heartbeat and dispatches to it by id, for a worker that serves no
+shared lease queue. Requests are signed when SANDBOX_DISPATCH_SIGNING_KEY or
+SANDBOX_DISPATCH_SIGNING_KEY_FILE is set.";
 
 /// Why the command line was refused.
 #[derive(Debug, thiserror::Error)]
@@ -55,6 +66,7 @@ struct Args {
     iterations: usize,
     registry: Option<String>,
     repository: String,
+    targeted: bool,
 }
 
 impl Args {
@@ -66,6 +78,7 @@ impl Args {
             iterations: 10,
             registry: None,
             repository: "latency/snapshots".to_owned(),
+            targeted: false,
         };
         while let Some(flag) = argv.next() {
             let mut value = || argv.next().ok_or_else(|| ArgsError::MissingValue(flag.clone()));
@@ -83,6 +96,7 @@ impl Args {
                 }
                 "--snapshot-registry" => args.registry = Some(value()?),
                 "--snapshot-repository" => args.repository = value()?,
+                "--targeted" => args.targeted = true,
                 _ => return Err(ArgsError::UnknownFlag(flag)),
             }
         }
@@ -111,7 +125,10 @@ async fn main() -> Result<ExitCode, Box<dyn Error>> {
         Some(_) => Some(MemoryWorker::start(client.clone(), MemoryWorkerConfig::default()).await?),
         None => None,
     };
-    let mut target = Target::new(client, args.provider);
+    let mut target = Target::new(client, args.provider).signed_from_env(&SystemEnv)?;
+    if args.targeted {
+        target = target.for_running_worker(HEARTBEAT_WAIT).await?;
+    }
     target.timeout = Duration::from_secs(120);
     if let Some(image) = args.image {
         target.image = image;

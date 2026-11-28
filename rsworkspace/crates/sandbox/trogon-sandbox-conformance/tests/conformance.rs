@@ -205,7 +205,11 @@ async fn hluk_worker_conforms() -> Result<(), Box<dyn Error>> {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs a running firecracker worker on a KVM host and SANDBOX_CONFORMANCE_NATS_URL, see experiments/firecracker-worker-bench"]
 async fn firecracker_worker_conforms() -> Result<(), Box<dyn Error>> {
-    let mut target = external_target(ProviderKind::Firecracker).await?;
+    // The worker serves targeted dispatch only, so requests go to the worker id its heartbeat carries.
+    let mut target = external_target(ProviderKind::Firecracker)
+        .await?
+        .for_running_worker(Duration::from_secs(30))
+        .await?;
     // Every lease cold boots a microVM.
     target.timeout = Duration::from_secs(120);
     target.strict_unknown_command_exit = true;

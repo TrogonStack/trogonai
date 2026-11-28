@@ -5,13 +5,16 @@ use std::time::Duration;
 
 use async_nats::{Client, HeaderMap};
 use bytes::Bytes;
+use futures::StreamExt as _;
 use trogon_sandbox_contract::{
     CancelIntent, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, LeaseId, LeasePersistence, LeasePrewarm,
     LeaseRequest, NetworkPolicy, OciImageRef, ProviderCleanupRequest, ProviderCleanupResponse, ProviderKind,
     ProviderLease, SandboxImage, SandboxSpec, SandboxSpecParts, SandboxTags, WorkerDispatchProtocol, WorkerHeartbeat,
     WorkspaceSource,
 };
-use trogon_sandbox_protocol::subjects::{provider_cancel, provider_dispatch, worker_cleanup, worker_dispatch};
+use trogon_sandbox_protocol::subjects::{
+    provider_cancel, provider_dispatch, worker_cleanup, worker_dispatch, worker_heartbeat_filter,
+};
 use trogon_sandbox_protocol::{
     AUTH_HEADER, DispatchSigner, OP_LEASE_DISPATCH, SignedSubject, VerbScope, classify_subject, nats_transfer,
 };
@@ -148,6 +151,29 @@ impl Target {
         });
         self.assignments = Arc::default();
         Ok(self)
+    }
+
+    /// Waits up to `wait` for the next heartbeat of a running worker of this kind and directs every request at that
+    /// worker, for a worker that serves targeted dispatch only.
+    pub async fn for_running_worker(self, wait: Duration) -> Result<Self, CheckFailureError> {
+        let subject = worker_heartbeat_filter(self.kind);
+        let mut heartbeats = self
+            .client
+            .subscribe(subject.clone())
+            .await
+            .map_err(|error| CheckFailureError::unexpected(format!("a subscription to {subject}"), &error))?;
+        let message = tokio::time::timeout(wait, heartbeats.next())
+            .await
+            .ok()
+            .flatten()
+            .ok_or_else(|| CheckFailureError::unexpected(format!("a heartbeat on {subject}"), &wait))?;
+        let heartbeat: WorkerHeartbeat =
+            serde_json::from_slice(&message.payload).map_err(|source| CheckFailureError::Decode {
+                subject: message.subject.to_string(),
+                source,
+                reply: crate::encoding::text(&message.payload),
+            })?;
+        self.for_worker(&heartbeat)
     }
 
     /// Signs requests with the key in `env`, if one is set.

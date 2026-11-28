@@ -78,10 +78,21 @@ cmd_measure() {
   pids+=($!)
   wait_for "$work/nats.log" 'Server is ready' 10 || exit 1
 
+  # The worker serves targeted dispatch only, which the harness signs, so it gets a throwaway ed25519 key and
+  # verifies every dispatch with it. The raw seed and public key are the last 32 bytes of their DER forms.
+  openssl genpkey -algorithm ed25519 -outform DER -out "$work/dispatch.der" 2>/dev/null || exit 1
+  export SANDBOX_DISPATCH_SIGNING_KEY
+  SANDBOX_DISPATCH_SIGNING_KEY=$(tail -c 32 "$work/dispatch.der" | base64 -w0)
+  local public_key
+  public_key=$(openssl pkey -inform DER -in "$work/dispatch.der" -pubout -outform DER | tail -c 32 | base64 -w0)
+
   # No jailer: it needs root to chroot and drop to a per-guest UID, so the VMM runs as the runner user
   # (--insecure-dev). No netns helper or host links, so every guest boots with no network device.
   mkdir -p "$state_dir"
-  SANDBOX_DISPATCH_VERIFY=off SANDBOX_INSECURE_DEV=true SANDBOX_NATS_URL=$nats_url \
+  # No broker answers authority checks here, so they are off.
+  SANDBOX_DISPATCH_VERIFY=require SANDBOX_DISPATCH_PUBLIC_KEYS=k1:$public_key \
+    SANDBOX_DISPATCH_FENCE_FILE=$work/dispatch-fence.jsonl SANDBOX_WORKER_AUTHORITY=off \
+    SANDBOX_INSECURE_DEV=true SANDBOX_NATS_URL=$nats_url \
     SANDBOX_FIRECRACKER_BINARY=$bin/firecracker SANDBOX_FIRECRACKER_KERNEL=$guest/vmlinux \
     SANDBOX_FIRECRACKER_ROOTFS=$guest/rootfs.ext4 SANDBOX_FIRECRACKER_STATE_DIR=$state_dir \
     SANDBOX_FIRECRACKER_IMAGE=$image SANDBOX_FIRECRACKER_OCI_CACHE_DIR=$work/oci-cache \
@@ -96,7 +107,7 @@ cmd_measure() {
   echo '"first exec" is one `run_command ["true"]` through the agent.'
   echo
   echo '```text'
-  "$target/release/examples/latency" --nats-url "$nats_url" --provider firecracker --image "$image" \
+  "$target/release/examples/latency" --nats-url "$nats_url" --provider firecracker --image "$image" --targeted \
     --iterations "$iterations"
   echo '```'
 
