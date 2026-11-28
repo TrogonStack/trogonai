@@ -198,9 +198,30 @@ async fn hluk_worker_conforms() -> Result<(), Box<dyn Error>> {
     target.file_search = true;
     target.file_archive = true;
     "/workspace".clone_into(&mut target.file_root);
-    let failures = run_suite(&target).await;
+    print_verdicts_then_assert(&target).await
+}
+
+/// Bench: same report as the hluk spike, so one run shows the whole fit of the firecracker worker.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs a running firecracker worker on a KVM host and SANDBOX_CONFORMANCE_NATS_URL, see experiments/firecracker-worker-bench"]
+async fn firecracker_worker_conforms() -> Result<(), Box<dyn Error>> {
+    let mut target = external_target(ProviderKind::Firecracker).await?;
+    // Every lease cold boots a microVM.
+    target.timeout = Duration::from_secs(120);
+    target.strict_unknown_command_exit = true;
+    // Started without a snapshot dir, the worker declares no checkpoint of a running lease.
+    target.checkpoint_running_unsupported = true;
+    target.redispatch_idempotent = true;
+    // Started with no netns helper or host links, every guest boots with no network device.
+    target.denied_connect_fails = true;
+    print_verdicts_then_assert(&target).await
+}
+
+/// Prints a `| check | verdict | why |` row per check before asserting none failed.
+async fn print_verdicts_then_assert(target: &Target) -> Result<(), Box<dyn Error>> {
+    let failures = run_suite(target).await;
     let mut report = String::new();
-    for (name, _) in checks_for_target(&target) {
+    for (name, _) in checks_for_target(target) {
         match failures.iter().find(|failure| failure.name == name) {
             Some(failure) => {
                 let why = failure.failure.to_string().replace(['\n', '|'], " ");
