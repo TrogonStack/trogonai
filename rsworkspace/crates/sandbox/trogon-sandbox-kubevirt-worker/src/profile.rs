@@ -28,6 +28,8 @@ pub fn profile() -> ProviderCapabilityProfile {
             layered_deltas: off,
             max_snapshot_size_bytes: None,
             supports_native_snapshots: off,
+            can_checkpoint: off,
+            can_reset: off,
             supports_in_place_rollback: off,
         },
         volume: VolumeCapability {
@@ -87,6 +89,8 @@ pub fn profile() -> ProviderCapabilityProfile {
         performance: PerformanceProfile {
             cold_start_p50_ms: COLD_START_P50_MS,
             cold_restore_p50_ms: COLD_RESTORE_P50_MS,
+            checkpoint_p50_us: None,
+            reset_p50_us: None,
             max_concurrent_sandboxes: Some(PROFILE_MAX_CONCURRENT_SANDBOXES),
         },
         resources: ResourceCapability {

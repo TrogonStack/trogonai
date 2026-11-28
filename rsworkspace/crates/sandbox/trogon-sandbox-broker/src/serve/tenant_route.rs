@@ -12,6 +12,7 @@ use crate::auth::{ClientVerb, Unauthorized, authorize_tenant};
 
 /// A request-reply route whose request names the tenant it acts for.
 pub(crate) struct TenantRoute<Req, Resp> {
+    pub(super) queue: Option<&'static str>,
     verb: ClientVerb,
     tenant: fn(&Req) -> &TenantId,
     denied: fn(Unauthorized) -> Resp,
@@ -26,10 +27,19 @@ where
     /// A route that logs and drops a request body it cannot decode.
     pub(crate) fn new(verb: ClientVerb, tenant: fn(&Req) -> &TenantId, denied: fn(Unauthorized) -> Resp) -> Self {
         Self {
+            queue: None,
             verb,
             tenant,
             denied,
             on_decode_error: OnDecodeError::Warn,
+        }
+    }
+
+    /// Deliver each mutation to a single broker replica.
+    pub(super) fn in_queue(self, queue: &'static str) -> Self {
+        Self {
+            queue: Some(queue),
+            ..self
         }
     }
 

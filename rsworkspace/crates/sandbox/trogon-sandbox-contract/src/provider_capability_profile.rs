@@ -46,6 +46,8 @@ impl ProviderCapabilityProfile {
                 SdkFeature::Users => isolation.supports_sandbox_users.is_supported(),
                 SdkFeature::Drives => !self.volume.supported_modes.is_empty(),
                 SdkFeature::Snapshots => snapshot.can_snapshot.is_supported(),
+                SdkFeature::Checkpoint => snapshot.can_checkpoint.is_supported(),
+                SdkFeature::Reset => snapshot.can_reset.is_supported(),
                 SdkFeature::Fork => {
                     snapshot.can_checkpoint_running.is_supported() && snapshot.can_restore.is_supported()
                 }

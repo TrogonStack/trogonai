@@ -274,6 +274,41 @@ fn ssh_export_and_snapshot_deletion_subjects_are_classified() {
 }
 
 #[test]
+fn checkpoint_and_reset_bind_the_worker_lease_tenant_and_attempt() -> TestResult {
+    let (signer, verifier) = pair(EnforcementMode::Require)?;
+    check(&verifier, &dispatch_for(&signer, "t1", "a1")?)?;
+    for verb in ["checkpoint", "reset"] {
+        let subject = format!("sandbox.provider.hyperlight.worker.w1.{verb}.l1");
+        let authority = scope("t1", "l1", Some("a1"))?;
+        let request = br#"{"tenant":"t1","lease_id":"l1"}"#;
+        let signed = |scope: &VerbScope, body: &[u8]| -> Result<_, Box<dyn std::error::Error>> {
+            let header = signer.sign_verb(&subject, body, scope)?;
+            Ok(verify(&verifier, &subject, &header, body))
+        };
+        signed(&authority, request)??;
+        let mut other = authority.clone();
+        other.worker_id = Some(WorkerId::new("w2")?);
+        assert!(matches!(
+            signed(&other, request)?,
+            Err(DispatchAuthError::WrongWorker { .. })
+        ));
+        assert!(matches!(
+            signed(&authority, br#"{"tenant":"t1","lease_id":"l2"}"#)?,
+            Err(DispatchAuthError::LeaseMismatch)
+        ));
+        assert!(matches!(
+            signed(&authority, br#"{"tenant":"t2","lease_id":"l1"}"#)?,
+            Err(DispatchAuthError::TenantMismatch)
+        ));
+        assert!(matches!(
+            signed(&scope("t1", "l1", Some("old"))?, request)?,
+            Err(DispatchAuthError::StaleAttempt)
+        ));
+    }
+    Ok(())
+}
+
+#[test]
 fn command_readiness_subjects_are_classified_with_a_checked_provider_worker_and_lease() -> TestResult {
     let expected = Some(SignedSubject::WorkerCommandReadiness {
         provider: "fire-cracker_2".to_owned(),

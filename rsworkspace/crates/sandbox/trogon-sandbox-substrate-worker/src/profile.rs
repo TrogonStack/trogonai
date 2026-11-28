@@ -25,6 +25,8 @@ pub static PROFILE: LazyLock<ProviderCapabilityProfile> = LazyLock::new(|| Provi
         supported_artifact_types: vec![],
         layered_deltas: Unsupported,
         supports_native_snapshots: Unsupported,
+        can_checkpoint: Unsupported,
+        can_reset: Unsupported,
         supports_in_place_rollback: Unsupported,
         max_snapshot_size_bytes: None,
     },
@@ -100,6 +102,8 @@ pub static PROFILE: LazyLock<ProviderCapabilityProfile> = LazyLock::new(|| Provi
         // routing decisions that matter.
         cold_start_p50_ms: 1500,
         cold_restore_p50_ms: 500,
+        checkpoint_p50_us: None,
+        reset_p50_us: None,
         // Capacity lives in the `WorkerPool`s, which this worker does not size and
         // cannot query for headroom. The per-worker cap comes from configuration
         // instead, and is reported through the heartbeat rather than the profile.

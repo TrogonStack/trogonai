@@ -34,6 +34,8 @@ Treat NATS permissions as the isolation boundary between tenants. Give each tena
 | `sandbox.lease.delete.<id>`, `stop.<id>`, `pause.<id>`, `resume.<id>` | publish | broker | Lifecycle verbs. |
 | `sandbox.lease.suspend.<id>`, `wake.<id>` | publish | broker | Suspend a lease to memory or disk and wake it again. |
 | `sandbox.lease.snapshot.<id>` | publish | broker | Snapshot a running lease. |
+| `sandbox.lease.checkpoint.request` | publish | broker | Capture guest memory on the worker that owns the lease. |
+| `sandbox.lease.reset.request` | publish | broker | Reset the running guest to a saved checkpoint or its grant-time state. |
 | `sandbox.lease.rollback.<id>` | publish | broker | Roll a running lease back to one of the tenant's snapshots. |
 | `sandbox.lease.extend_timeout.<id>`, `tags.update.<id>`, `network_policy_update.<id>` | publish | broker | Change a running lease. |
 | `sandbox.lease.usage.<id>`, `sandbox.tenant.usage`, `sandbox.tenant.limits` | publish | broker | Read usage and limits. |
@@ -136,6 +138,8 @@ authorization {
             "sandbox.lease.suspend.*",
             "sandbox.lease.wake.*",
             "sandbox.lease.snapshot.*",
+            "sandbox.lease.checkpoint.request",
+            "sandbox.lease.reset.request",
             "sandbox.lease.extend_timeout.*",
             "sandbox.lease.tags.update.*",
             "sandbox.lease.network_policy_update.*",

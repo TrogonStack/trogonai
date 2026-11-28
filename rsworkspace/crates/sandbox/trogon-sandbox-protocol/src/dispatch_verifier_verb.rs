@@ -104,9 +104,14 @@ impl DispatchVerifier {
         transferred: bool,
     ) -> Result<(), DispatchAuthError> {
         match kind {
-            SignedSubject::WorkerCommandReadiness { worker, lease, .. } => {
+            SignedSubject::WorkerCheckpoint { worker, lease }
+            | SignedSubject::WorkerCommandReadiness { worker, lease, .. } => {
                 if transferred {
-                    return Err(DispatchMalformedError::ReadinessTransfer.into());
+                    return Err(match kind {
+                        SignedSubject::WorkerCheckpoint { .. } => DispatchMalformedError::CheckpointTransfer,
+                        _ => DispatchMalformedError::ReadinessTransfer,
+                    }
+                    .into());
                 }
                 if &auth.lease_id != lease {
                     return Err(DispatchAuthError::LeaseMismatch);
@@ -120,6 +125,15 @@ impl DispatchVerifier {
                             .map(|found| found.as_str().to_owned())
                             .unwrap_or_default(),
                     });
+                }
+                if matches!(kind, SignedSubject::WorkerCheckpoint { .. }) {
+                    let body = body_value(payload)?;
+                    if pointer_str(&body, "/lease_id") != Some(lease.as_str()) {
+                        return Err(DispatchAuthError::LeaseMismatch);
+                    }
+                    if pointer_str(&body, "/tenant") != Some(auth.tenant.as_str()) {
+                        return Err(DispatchAuthError::TenantMismatch);
+                    }
                 }
                 self.check_verb_fence(lease, auth)
             }

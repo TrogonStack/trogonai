@@ -73,6 +73,8 @@ fn profile() -> Result<ProviderCapabilityProfile, Box<dyn std::error::Error>> {
             layered_deltas: CapabilitySupport::Unsupported,
             max_snapshot_size_bytes: None,
             supports_native_snapshots: CapabilitySupport::Supported,
+            can_checkpoint: CapabilitySupport::Unsupported,
+            can_reset: CapabilitySupport::Unsupported,
             supports_in_place_rollback: CapabilitySupport::Unsupported,
         },
         volume: VolumeCapability {
@@ -94,6 +96,8 @@ fn profile() -> Result<ProviderCapabilityProfile, Box<dyn std::error::Error>> {
         performance: PerformanceProfile {
             cold_start_p50_ms: 10,
             cold_restore_p50_ms: 20,
+            checkpoint_p50_us: None,
+            reset_p50_us: None,
             max_concurrent_sandboxes: Some(32),
         },
         resources: ResourceCapability {

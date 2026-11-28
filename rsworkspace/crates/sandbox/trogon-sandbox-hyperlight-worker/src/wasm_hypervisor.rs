@@ -54,6 +54,23 @@ impl Hypervisor for WasmHypervisor {
     type Warm = WasmSandbox;
     type Guest = WasmGuest;
 
+    type Checkpoint = Arc<Snapshot>;
+
+    fn checkpoint(&self, guest: &mut WasmGuest) -> Result<Self::Checkpoint, HypervisorError> {
+        Ok(guest.sandbox_mut().snapshot().map_err(WasmHypervisorError::Snapshot)?)
+    }
+
+    fn reset(&self, guest: &mut WasmGuest, checkpoint: Option<&Self::Checkpoint>) -> Result<(), HypervisorError> {
+        match checkpoint {
+            Some(snapshot) => guest
+                .sandbox_mut()
+                .restore(Arc::clone(snapshot))
+                .map_err(WasmHypervisorError::Reset)?,
+            None => guest.reset()?,
+        }
+        Ok(())
+    }
+
     fn is_available(&self) -> bool {
         is_hypervisor_present()
     }

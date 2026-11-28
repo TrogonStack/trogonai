@@ -40,6 +40,8 @@ pub static PROFILE: LazyLock<ProviderCapabilityProfile> = LazyLock::new(|| Provi
         supported_artifact_types: vec![ArtifactType::SandboxRootfsV1],
         layered_deltas: CapabilitySupport::Unsupported,
         supports_native_snapshots: CapabilitySupport::Unsupported,
+        can_checkpoint: CapabilitySupport::Unsupported,
+        can_reset: CapabilitySupport::Unsupported,
         supports_in_place_rollback: CapabilitySupport::Supported,
         max_snapshot_size_bytes: None,
     },
@@ -100,6 +102,8 @@ pub static PROFILE: LazyLock<ProviderCapabilityProfile> = LazyLock::new(|| Provi
     performance: PerformanceProfile {
         cold_start_p50_ms: 500,
         cold_restore_p50_ms: 5000,
+        checkpoint_p50_us: None,
+        reset_p50_us: None,
         max_concurrent_sandboxes: Some(4),
     },
     resources: ResourceCapability {

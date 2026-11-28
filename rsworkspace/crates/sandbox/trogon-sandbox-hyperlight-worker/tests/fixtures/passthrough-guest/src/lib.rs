@@ -47,3 +47,11 @@ pub extern "C" fn free(ptr: *mut u8) {
         dealloc(base, Layout::from_size_align_unchecked(size + HEADER, HEADER));
     }
 }
+
+/// Mutates guest memory so a reset test can observe exactly which state was restored.
+#[unsafe(no_mangle)]
+pub extern "C" fn add_to_counter(value: i32) -> i32 {
+    use std::sync::atomic::{AtomicI32, Ordering};
+    static COUNTER: AtomicI32 = AtomicI32::new(0);
+    COUNTER.fetch_add(value, Ordering::Relaxed).wrapping_add(value)
+}
