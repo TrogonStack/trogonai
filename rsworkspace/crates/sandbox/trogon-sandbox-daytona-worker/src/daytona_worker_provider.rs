@@ -1,13 +1,14 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Weak};
 
 use async_nats::jetstream;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, watch};
+use tracing::warn;
 use trogon_sandbox_contract::{
     LeaseError, LeaseId, NativeHandle, NativeHandleResponse, ProviderKind, SandboxFreezeResponse, WorkerId,
 };
 
-use trogon_sandbox_protocol::lifecycle_subject;
+use trogon_sandbox_protocol::{AttemptLedger, lifecycle_subject};
 
 use crate::active_lease::ActiveLease;
 use crate::constants::{DEFAULT_START_TIMEOUT, STATE_POLL_INTERVAL};
@@ -29,6 +30,8 @@ pub struct DaytonaWorkerProvider {
     pub(crate) snapshot_custody: Option<Arc<SnapshotCustody>>,
     snapshot_wait: std::sync::Mutex<SnapshotWait>,
     pub(crate) lifecycle: Option<jetstream::Context>,
+    pub(crate) ledger: std::sync::OnceLock<Arc<AttemptLedger>>,
+    ready: watch::Sender<bool>,
 }
 
 impl DaytonaWorkerProvider {
@@ -47,6 +50,8 @@ impl DaytonaWorkerProvider {
             snapshot_custody: None,
             snapshot_wait: std::sync::Mutex::new(SnapshotWait::default()),
             lifecycle: None,
+            ledger: std::sync::OnceLock::new(),
+            ready: watch::channel(false).0,
         }
     }
 
@@ -109,6 +114,17 @@ impl DaytonaWorkerProvider {
             return Err(DaytonaProviderError::BoundToAnotherWorker);
         }
         Ok(())
+    }
+
+    /// Marks the worker as serving every subject it announces, so heartbeats may start.
+    pub(crate) fn mark_ready(&self) {
+        self.ready.send_replace(true);
+    }
+
+    /// Waits until the worker serves every subject it announces.
+    pub async fn wait_ready(&self) {
+        let mut ready = self.ready.subscribe();
+        let _ = ready.wait_for(|ready| *ready).await;
     }
 
     pub fn exec(&self) -> &Arc<DaytonaExec> {
@@ -180,7 +196,17 @@ impl DaytonaWorkerProvider {
         }
     }
 
+    /// The leases this worker holds: the ones it serves, and the ones its dispatch ledger still owns a sandbox for,
+    /// such as those a restart lost track of. Each holds a sandbox until its cleanup arrives, so the broker must not
+    /// see the capacity as free. A ledger that cannot be read leaves only the served leases counted.
     pub async fn active_lease_count(&self) -> usize {
-        self.active.lock().await.len()
+        let mut leases: BTreeSet<LeaseId> = self.active.lock().await.keys().map(LeaseId::new).collect();
+        if let Some(ledger) = self.dispatch_ledger() {
+            match ledger.held_leases().await {
+                Ok(held) => leases.extend(held),
+                Err(error) => warn!(%error, "the dispatch ledger could not be read for the lease count"),
+            }
+        }
+        leases.len()
     }
 }
