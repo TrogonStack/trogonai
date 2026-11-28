@@ -21,6 +21,8 @@ pub enum ClientError {
     FileOpFailed { kind: FileOpErrorKind, message: String },
     #[error("no such file or directory: {0}")]
     FileNotFound(String),
+    #[error("a terminal output frame did not decode: {0}")]
+    UndecodableTerminalFrame(String),
     #[error("atomic edit rejected: found {occurrences} occurrence(s), expected {expected}")]
     EditRejected { occurrences: u32, expected: u32 },
 }
@@ -47,6 +49,9 @@ impl ClientError {
             }
             Self::FileOpFailed { kind, .. } => kind.class(),
             Self::FileNotFound(_) => ErrorClass::permanent("the path does not exist"),
+            Self::UndecodableTerminalFrame(_) => ErrorClass::permanent(
+                "a terminal output frame was malformed; the worker and the client disagree on the frame format",
+            ),
             Self::EditRejected { .. } => {
                 ErrorClass::permanent("the edit target did not match the expected occurrence count; re-read the file")
             }

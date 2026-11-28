@@ -588,7 +588,7 @@ async fn a_cold_lease_survives_a_worker_restart() -> TestResult {
 
 /// What a terminal printed so far, read from its output frames in order.
 struct Transcript {
-    frames: BoxStream<'static, TerminalOutput>,
+    frames: BoxStream<'static, Result<TerminalOutput, trogon_sandbox_client::ClientError>>,
     next: u64,
     text: String,
     exited: bool,
@@ -620,6 +620,7 @@ impl Transcript {
         let Some(frame) = self.frames.next().await else {
             return Err("the terminal output subscription ended".into());
         };
+        let frame = frame?;
         let seq = match &frame {
             TerminalOutput::Data { seq, .. } | TerminalOutput::Exit { seq, .. } => *seq,
             TerminalOutput::Resync { .. } => return Err("a fresh terminal cannot need a resync".into()),

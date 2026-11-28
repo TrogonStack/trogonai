@@ -14,6 +14,7 @@ pub fn client_error_code(error: &ClientError) -> (&'static str, String) {
         ClientError::FileOpUnsupported(message) => ("unsupported", message.clone()),
         ClientError::FileOpFailed { kind, message } => ("file_op_failed", format!("{kind:?}: {message}")),
         ClientError::FileNotFound(path) => ("not_found", path.clone()),
+        ClientError::UndecodableTerminalFrame(message) => ("undecodable_terminal_frame", message.clone()),
         ClientError::EditRejected { .. } => ("edit_rejected", error.to_string()),
     }
 }

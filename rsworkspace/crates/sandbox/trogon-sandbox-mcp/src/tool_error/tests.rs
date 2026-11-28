@@ -54,6 +54,7 @@ fn every_variant_renders_a_message() -> Result<(), Box<dyn Error>> {
         ToolError::TerminalUnsupported,
         ToolError::TerminalUnderCommandPolicy,
         ToolError::TerminalNotOpen("t1".to_string()),
+        ToolError::TerminalOutput("bad frame".to_string()),
         ToolError::from(ClientError::Timeout(std::time::Duration::from_secs(1))),
         ToolError::CommandDenied(CommandVetoError::NotAllowed),
         ToolError::PathDenied(PathVetoError::Empty),

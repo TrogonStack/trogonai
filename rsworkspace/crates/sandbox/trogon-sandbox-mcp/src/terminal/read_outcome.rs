@@ -7,4 +7,6 @@ pub(crate) struct ReadOutcome {
     /// The terminal ended and everything it printed has been read.
     pub(crate) exited: bool,
     pub(crate) exit_code: Option<i32>,
+    /// Why the output stream failed, once everything buffered before the failure has been read.
+    pub(crate) failure: Option<String>,
 }

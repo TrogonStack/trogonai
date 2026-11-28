@@ -48,6 +48,10 @@ fn every_client_failure_has_a_stable_code() -> TestResult {
         ),
         (ClientError::FileNotFound("/a".to_string()), "not_found"),
         (
+            ClientError::UndecodableTerminalFrame("bad frame".to_string()),
+            "undecodable_terminal_frame",
+        ),
+        (
             ClientError::EditRejected {
                 occurrences: 2,
                 expected: 1,
