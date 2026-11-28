@@ -126,4 +126,4 @@ contract version.
 
 A missing header is version 0. An incompatible peer fails explicitly. During a deliberate mixed-fleet rollout, the
 agent's `SANDBOX_MIN_WORKER_PROTOCOL_VERSION` or the worker's `SANDBOX_MIN_AGENT_PROTOCOL_VERSION` can temporarily admit
-version 0. Remove the override after rebuilding images and upgrading workers.
+version 0. The worker parses its override once at process startup, so an unparseable value fails the process at start instead of surfacing on a later request. Remove the override after rebuilding images and upgrading workers.

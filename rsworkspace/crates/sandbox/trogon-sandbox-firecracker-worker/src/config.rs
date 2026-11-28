@@ -54,9 +54,27 @@ pub struct FirecrackerConfig {
     pub environment: trogon_sandbox_protocol::EnvironmentPolicy,
     /// Cosign verification applied to snapshots pulled from the registry on restore.
     pub restore_signature: crate::restore_signature::RestoreSignature,
+    /// The oldest guest agent protocol a lease may boot, parsed once at startup. Lowering it is an
+    /// explicit rollout setting (`SANDBOX_MIN_AGENT_PROTOCOL_VERSION`); a bad value fails startup.
+    pub min_agent_protocol_version: u32,
 }
 
 impl FirecrackerConfig {
+    /// Reads the rollout override `SANDBOX_MIN_AGENT_PROTOCOL_VERSION` once, at startup. Unset
+    /// keeps the current minimum; a value that is not an unsigned integer is an error, so the
+    /// process refuses to start instead of failing every launch.
+    pub fn apply_min_agent_protocol_version(
+        &mut self,
+        env: &impl trogon_std::env::ReadEnv,
+    ) -> Result<(), trogon_sandbox_actor_agent::MinProtocolVersionError> {
+        self.min_agent_protocol_version = trogon_sandbox_actor_agent::try_min_protocol_version_from_env(
+            env,
+            trogon_sandbox_actor_agent::MIN_AGENT_PROTOCOL_VERSION_ENV,
+            trogon_sandbox_actor_agent::MIN_SUPPORTED_AGENT_PROTOCOL_VERSION,
+        )?;
+        Ok(())
+    }
+
     pub fn has_network(&self) -> bool {
         self.network.is_some() || self.legacy_network.is_some()
     }
@@ -105,6 +123,7 @@ impl FirecrackerConfig {
             cpu_template: None,
             environment: Default::default(),
             restore_signature: crate::restore_signature::RestoreSignature::required(),
+            min_agent_protocol_version: trogon_sandbox_actor_agent::MIN_SUPPORTED_AGENT_PROTOCOL_VERSION,
         }
     }
 }

@@ -7,7 +7,6 @@ use axum::Router;
 use axum::response::Response as AxumResponse;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use trogon_std::env::InMemoryEnv;
 
 use crate::agent::{ActorAgent, ActorTarget};
 use crate::config::RouterEndpoint;
@@ -88,7 +87,7 @@ pub(crate) async fn serve_unversioned(target: ActorTarget, router: Router) -> Re
     });
 
     let router_endpoint: RouterEndpoint = format!("127.0.0.1:{tunnel_port}").parse()?;
-    Ok(ActorAgent::new(router_endpoint, target, &InMemoryEnv::new())?)
+    Ok(ActorAgent::new(router_endpoint, target))
 }
 
 /// A router that answers every CONNECT with exactly `reply` and then hangs up.
