@@ -15,6 +15,7 @@ pub mod config;
 pub mod context;
 pub mod context_compaction;
 pub mod context_note;
+pub mod context_projection;
 pub mod contract;
 pub mod credential;
 pub mod entry;
@@ -31,6 +32,7 @@ pub mod id;
 pub mod json;
 pub mod layout;
 pub mod lifecycle;
+pub mod lifecycle_id;
 pub mod list_window;
 pub mod local_time;
 pub mod mcp;
@@ -39,6 +41,7 @@ pub mod notice;
 pub mod operation;
 pub mod output;
 pub mod path;
+pub mod persisted_result;
 pub mod process_token;
 pub mod profile;
 pub mod provider;
@@ -58,7 +61,7 @@ pub mod tool_output;
 pub mod turn;
 pub mod web;
 
-pub use artifact_handle::{ArtifactHandle, InvalidArtifactHandle};
+pub use artifact_handle::{ArtifactHandle, ArtifactHandleError};
 pub use channel::Channel;
 pub use chat::{
     ArgumentDiagnostic, ArgumentFailure, ArgumentIntegrity, ImageAttachment, Message, Provenance,
@@ -71,7 +74,7 @@ pub use completion::{
 };
 pub use config::{
     BackendKind, ConversationLanguage, ConversationLanguageError, CredentialSource, EffortName, EffortNameError,
-    ReasoningEffort, UnknownBackend, UnknownCredentialSource,
+    ReasoningEffort, UnknownBackendError, UnknownCredentialSourceError,
 };
 pub use context::{OMISSION_SOURCE_PREFIX_BYTES, PROJECT_INSTRUCTION_GUIDANCE, RETAINED_OMISSION_COUNT, TRIM_CHARS};
 pub use context_compaction::ContextCompactionTransactionResult;
@@ -85,11 +88,11 @@ pub use execution::{
 };
 pub use gateway::{Credential, GatewayIdError, GatewayTimestamp, GenerationId, TeamId};
 pub use gateway_routing::{
-    ConflictingStrictness, InvalidServedProvider, MAX_PROVIDER_ORDER_ENTRIES, MAX_PROVIDER_SLUG_BYTES,
-    MAX_SERVED_PROVIDER_BYTES, ProviderOrder, ProviderRouting, ProviderRoutingError, ProviderRoutingOverride,
-    ProviderSlug, ServedProvider,
+    ConflictingStrictnessError, MAX_PROVIDER_ORDER_ENTRIES, MAX_PROVIDER_SLUG_BYTES, MAX_SERVED_PROVIDER_BYTES,
+    ProviderOrder, ProviderRouting, ProviderRoutingError, ProviderRoutingOverride, ProviderSlug, ServedProvider,
+    ServedProviderError,
 };
-pub use generation::{GenerationCost, GenerationRecord, GenerationTokens, NotACost};
+pub use generation::{GenerationCost, GenerationCostError, GenerationRecord, GenerationTokens};
 pub use hash::{ContentHash, ContentHasher};
 pub use history::{
     AssistantHistoryTurn, CONTEXT_HANDOFF_CLOSE, CONTEXT_HANDOFF_OPEN, CancellationOrigin, CompactedSummaryHistoryTurn,
@@ -106,25 +109,26 @@ pub use id::{
     CheckId, ContractId, IdError, McpServerId, MessageId, ModeId, ModelId, SessionId, SubagentId, ToolCallId, ToolName,
     WorkId,
 };
-pub use layout::{Layout, Metrics, TerminalTooSmall, WindowSize};
+pub use layout::{Layout, Metrics, TerminalTooSmallError, WindowSize};
 pub use lifecycle::{
-    ActivityCounts, FinishedTool, ProvisionalTool, StartedTool, StepId, StreamState, ToolActivityKind,
-    ToolLifecycleEvent, ToolLifecycleId, ToolOutcome, ToolOutcomeKind, ToolPresentationGroupId, TurnFinished, TurnId,
-    TurnPhase, TurnPhaseUpdate, TurnPresentationOutcome, TurnTiming,
+    ActivityCounts, FinishedTool, ProvisionalTool, StartedTool, StreamState, ToolActivityKind, ToolLifecycleEvent,
+    ToolOutcome, TurnFinished, TurnPhase, TurnPhaseUpdate, TurnPresentationOutcome, TurnTiming,
 };
+pub use lifecycle_id::{StepId, ToolLifecycleId, ToolPresentationGroupId, TurnId};
 pub use list_window::{MenuStep, Window};
+pub use local_time::format_session_list_timestamp;
 pub use mcp::McpToolBinding;
 pub use memory::{StoredOutput, ToolResultMemory};
 pub use notice::{NoticeTone, NoticeVisibility, SemanticNotice, context_notice_body, notice_glyph};
 pub use operation::{BoundOperationId, OperationAuthority, OperationSource};
 pub use output::OutputFormat;
 pub use path::{MAX_FILE_TARGET_COMPONENTS, PathSpan};
-pub use process_token::{InvalidProcessInstanceToken, ProcessInstanceToken};
+pub use persisted_result::{PersistedToolResult, PersistedToolStatus};
+pub use process_token::{ProcessInstanceToken, ProcessInstanceTokenError};
 pub use profile::Profile;
 pub use provider::{
-    ByProvider, ConfiguredProviderIdentity, ConfiguredProviderRegistry, InvalidProviderBinding,
-    MAX_CONFIGURED_PROVIDER_ID_BYTES, NameKey, ProviderBindError, ProviderId, ProviderSelection,
-    ValidateConfiguredIdError,
+    ByProvider, ConfiguredProviderIdentity, ConfiguredProviderRegistry, MAX_CONFIGURED_PROVIDER_ID_BYTES, NameKey,
+    ProviderBindError, ProviderId, ProviderSelection, SavedProviderError, ValidateConfiguredIdError,
 };
 pub use reads::ReadCoverage;
 pub use recovery::{
@@ -135,19 +139,18 @@ pub use recovery::{
 pub use result::{
     CancelledCommandPresentation, CommandOutputReplay, CommandOutputReplayDescriptor, CommandProcessOutcome,
     CommittedFileContent, CommittedFileKind, CommittedFileLine, CommittedFileLineKind, CommittedFilePresentation,
-    CommittedFileReview, CommittedFileReviewArtifact, DiffStat, PersistedToolResult, PersistedToolStatus,
-    TerminalActionPresentation, TerminalFailurePresentation, TerminalReturnPresentation, ToolDeferral,
-    ToolResultArtifacts,
+    CommittedFileReview, CommittedFileReviewArtifact, DiffStat, TerminalActionPresentation,
+    TerminalFailurePresentation, TerminalReturnPresentation, ToolDeferral, ToolOutcomeKind, ToolResultArtifacts,
 };
 pub use secret::SecretBytes;
 pub use span::{ImageId, ImageToken, Span};
 pub use subagent_status::{SubagentStatus, SubagentStatusRenderer};
-pub use time::{CivilDate, CivilDateTime, UnixMillis, format_session_list_timestamp};
+pub use time::{CivilDate, CivilDateTime, UnixMillis};
 pub use tokens::{Billing, ProviderUsage, TokenCount, ToolUsage, TurnTokens};
 pub use tool_image::ToolImage;
 pub use tool_output::{
-    DurableToolText, InvalidToolLinkedResource, ToolLinkedResource, ToolOutputFragment, ToolReadEvidence,
-    ToolResultObservations, ToolStructuredContent, ToolTextTooLarge,
+    DurableToolText, ToolLinkedResource, ToolLinkedResourceError, ToolOutputFragment, ToolReadEvidence,
+    ToolResultObservations, ToolStructuredContent, ToolTextTooLargeError,
 };
 pub use turn::{FinishReason, TurnSummary};
 pub use web::{
