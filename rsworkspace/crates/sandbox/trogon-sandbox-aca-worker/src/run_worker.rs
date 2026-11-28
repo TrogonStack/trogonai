@@ -16,10 +16,12 @@ use trogon_std::env::SystemEnv;
 use crate::cancel_dispatch::handle_cancel;
 use crate::constants::{CLEANUP_RETRY_INTERVAL, LEASE_QUEUE_GROUP};
 use crate::lease_dispatch::handle_lease;
+use crate::targeted::serve_targeted;
 use crate::worker_event::WorkerEvent;
 use crate::{AcaWorkerProvider, WorkerError, run_cleanup_retries};
 
-/// Serves lease dispatches and cancels for `worker` until `cancel` fires.
+/// Serves lease dispatches and cancels for `worker` until `cancel` fires. A provider with a dispatch ledger also serves
+/// the dispatches and cleanups addressed to this worker alone.
 pub async fn run_worker(
     client: Client,
     provider: Arc<AcaWorkerProvider>,
@@ -52,8 +54,10 @@ pub async fn run_worker(
             .map(WorkerEvent::Cancel)
             .boxed(),
     ];
+    serve_targeted(&client, &provider, &cancel).await?;
     let mut events = select_all(streams);
     let grants = Arc::new(RedispatchGuard::new());
+    provider.mark_ready();
     let provider: Arc<dyn Provider> = provider;
     info!(%lease_subject, %cancel_subject, "worker ready");
 

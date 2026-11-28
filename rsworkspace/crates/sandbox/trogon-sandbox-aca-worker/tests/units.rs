@@ -10,7 +10,8 @@ use trogon_sandbox_aca_worker::{
 };
 use trogon_sandbox_contract::{
     CapabilitySupport, CredentialIssueOutcome, CredentialIssueResponse, CredentialProvider, CredentialScope,
-    LeaseError, LeaseId, ProviderKind, PullSecretId, ShortLivedToken, TenantId, TokenId, WorkerId,
+    LeaseError, LeaseId, ProviderKind, PullSecretId, ShortLivedToken, TenantId, TokenId, WorkerDispatchProtocol,
+    WorkerId,
 };
 use trogon_sandbox_volumes::{StoreResourceName, VolumeBackend};
 
@@ -172,8 +173,8 @@ fn a_cancel_subject_names_its_lease_in_the_last_segment() {
 fn a_heartbeat_advertises_the_region_when_there_is_one() -> TestResult {
     let worker = WorkerId::new("worker-1")?;
 
-    let placed = build_heartbeat(&worker, 4, 1, Some("westeurope"));
-    let unplaced = build_heartbeat(&worker, 4, 0, None);
+    let placed = build_heartbeat(&worker, 4, 1, Some("westeurope"), WorkerDispatchProtocol::Legacy);
+    let unplaced = build_heartbeat(&worker, 4, 0, None, WorkerDispatchProtocol::Legacy);
 
     assert_eq!(placed.worker_id, worker);
     assert_eq!(placed.provider, ProviderKind::AzureContainerApps);
@@ -182,6 +183,17 @@ fn a_heartbeat_advertises_the_region_when_there_is_one() -> TestResult {
     assert_eq!(placed.supports_lease_epoch, CapabilitySupport::Unsupported);
     assert_eq!(placed.profile.placement.regions, vec!["westeurope".to_owned()]);
     assert!(unplaced.profile.placement.regions.is_empty());
+    assert_eq!(placed.dispatch_protocol, WorkerDispatchProtocol::Legacy);
+    Ok(())
+}
+
+#[test]
+fn a_heartbeat_announces_its_dispatch_protocol() -> TestResult {
+    let worker = WorkerId::new("worker-1")?;
+
+    let beat = build_heartbeat(&worker, 4, 0, None, WorkerDispatchProtocol::TargetedV1);
+
+    assert_eq!(beat.dispatch_protocol, WorkerDispatchProtocol::TargetedV1);
     Ok(())
 }
 
