@@ -216,8 +216,8 @@ async fn firecracker_worker_conforms() -> Result<(), Box<dyn Error>> {
     // Started without a snapshot dir, the worker declares no checkpoint of a running lease.
     target.checkpoint_running_unsupported = true;
     target.redispatch_idempotent = true;
-    // Started with no netns helper or host links, every guest boots with no network device.
-    target.denied_connect_fails = true;
+    // Started with no netns helper or host links, every guest boots with no network device, so the check's
+    // allow-all control lease is refused and it cannot run.
     print_verdicts_then_assert(&target).await
 }
 
