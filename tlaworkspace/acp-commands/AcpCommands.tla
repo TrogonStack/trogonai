@@ -38,7 +38,8 @@ CONSTANTS
     MaxCrashes,     \* host crashes over the run
     Design,         \* see above
     CanRestart,     \* a crashed host starts again
-    CreateOnRestart \* a host starting while the durable is gone creates it at new commands
+    CreateOnRestart, \* a host starting while the durable is gone creates it at new commands
+    TrustDoubleAck  \* WorkQueue: a host takes a successful double ack as proof of deletion
 
 ASSUME Design \in {"LastSeen", "OldestRunning", "AckFloor", "SharedFloor", "WorkQueue"}
 
@@ -184,12 +185,16 @@ Finish(h, s) ==
           /\ deliveredOn' = [deliveredOn EXCEPT ![h][s] = 0]
           /\ heldOn' = [heldOn EXCEPT ![h][s] = 0]
           /\ IF Design = "WorkQueue"
-             THEN \* A confirmed ack deleted it, so nothing can deliver it again.
+             THEN \* An ack that lands deletes it, so nothing delivers it again.
                   \* An ack sent to a lost durable may still delete it, but the
-                  \* host cannot tell, so it keeps tracking the command.
+                  \* host cannot tell, so it keeps tracking the command until it
+                  \* sees it gone. A double ack is no such proof: while no durable
+                  \* exists, NATS 2.14 answers it without deleting the command.
                   /\ \E deleted \in BOOLEAN :
                         removed' = IF landed \/ (alive /\ deleted) THEN removed \cup {s} ELSE removed
-                  /\ settled' = [settled EXCEPT ![h] = IF landed THEN @ ELSE @ \cup {s}]
+                  /\ \E answered \in BOOLEAN :
+                        settled' = [settled EXCEPT ![h] =
+                            IF landed \/ (TrustDoubleAck /\ ~alive /\ answered) THEN @ ELSE @ \cup {s}]
              ELSE /\ removed' = removed
                   /\ settled' = [settled EXCEPT ![h] = Pruned(h, @ \cup {s}, run)]
     /\ done' = done \cup {s}

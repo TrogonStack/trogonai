@@ -55,7 +55,8 @@ With N = 3 commands, one durable loss and one host crash, TLC finds:
 | | A host recreating from a floor it read long ago replays commands another host settled and pruned since. | `AckFloor_TwoHosts_DoubleRun` |
 | | A host starting while the durable is gone creates it at new commands (`DeliverPolicy::New`), skipping the backlog. | `AckFloor_TwoHosts_RestartCreates` |
 | `SharedFloor` | Holds, for both properties, on two hosts with restarts and restarts that create the durable. | `SharedFloor_TwoHosts` |
-| `WorkQueue` | Holds the same way, with COMMANDS on WorkQueue retention: acks delete commands and every durable starts at the beginning. A host must track a settled command until its ack is confirmed; without that, a lost ack runs it twice. | `WorkQueue_OneHost`, `WorkQueue_TwoHosts` |
+| `WorkQueue` | Holds the same way, with COMMANDS on WorkQueue retention: acks delete commands and every durable starts at the beginning. A host must track a settled command until it sees it deleted; without that, a lost ack runs it twice. | `WorkQueue_OneHost`, `WorkQueue_TwoHosts` |
+| | A successful double ack is no proof of deletion: while no durable exists, NATS 2.14 answers it and keeps the command. Trusting it runs a command twice. | `WorkQueue_OneHost_TrustDoubleAck` |
 
 Configs whose results another one implies are left out: a one-host run is a
 two-host run where the second host never acts, and turning an action off only
