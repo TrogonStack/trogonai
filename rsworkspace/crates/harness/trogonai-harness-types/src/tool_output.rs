@@ -17,9 +17,9 @@ impl DurableToolText {
     pub const MAX_BYTES: usize = 8 * 1024 * 1024;
 
     /// Retains complete text within the durable readback bound.
-    pub fn new(text: String) -> Result<Self, ToolTextTooLarge> {
+    pub fn new(text: String) -> Result<Self, ToolTextTooLargeError> {
         if text.len() > Self::MAX_BYTES {
-            return Err(ToolTextTooLarge);
+            return Err(ToolTextTooLargeError);
         }
         Ok(Self(Arc::new(text)))
     }
@@ -43,7 +43,7 @@ impl std::fmt::Debug for DurableToolText {
 /// Complete text larger than the session can recover.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 #[error("tool text exceeds the durable storage bound")]
-pub struct ToolTextTooLarge;
+pub struct ToolTextTooLargeError;
 
 /// JSON whose boundary must survive beside a tool's text projection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,13 +94,13 @@ impl ToolLinkedResource {
         uri: impl Into<String>,
         media_type: Option<String>,
         text: Option<String>,
-    ) -> Result<Self, InvalidToolLinkedResource> {
+    ) -> Result<Self, ToolLinkedResourceError> {
         let uri = uri.into();
         if uri.is_empty() || uri.chars().any(char::is_control) {
-            return Err(InvalidToolLinkedResource::InvalidUri);
+            return Err(ToolLinkedResourceError::InvalidUri);
         }
         if media_type.as_deref().is_some_and(str::is_empty) {
-            return Err(InvalidToolLinkedResource::EmptyMediaType);
+            return Err(ToolLinkedResourceError::EmptyMediaType);
         }
         Ok(Self { uri, media_type, text })
     }
@@ -126,7 +126,7 @@ impl ToolLinkedResource {
 
 /// Why a linked resource could not become a domain value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-pub enum InvalidToolLinkedResource {
+pub enum ToolLinkedResourceError {
     /// An empty or control-bearing identifier cannot be recovered or followed.
     #[error("linked tool resource URI is invalid")]
     InvalidUri,
