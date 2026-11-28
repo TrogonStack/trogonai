@@ -34,10 +34,16 @@ appears in `Debug` output or logs.
 
 ## Targeted dispatch
 
-With `SANDBOX_VERCEL_DISPATCH_LEDGER_FILE` set, the worker takes its id from the
-ledger and announces the `TargetedV1` dispatch protocol. The broker then sends a
-Vercel lease to a worker that announces it when one has capacity, and to legacy
-workers otherwise, so a fleet can move over one worker at a time.
+With `SANDBOX_VERCEL_DISPATCH_LEDGER_FILE` set and `SANDBOX_DISPATCH_VERIFY=require`,
+the worker takes its id from the ledger and announces the `TargetedV1` dispatch
+protocol. The broker then sends a Vercel lease to a worker that announces it when
+one has capacity, and to legacy workers otherwise, so a fleet can move over one
+worker at a time.
+
+A targeted cleanup runs only when it is signed for exactly the lease, worker,
+attempt and epoch it names. A worker with a ledger whose signatures are not
+required therefore stays on the legacy protocol and logs a warning, rather than
+take leases whose cleanups it would refuse.
 
 - Each dispatch attempt is recorded in the ledger. A repeat of an attempt gets
   its first receipt, and an attempt that was cleaned up is refused.
@@ -45,7 +51,8 @@ workers otherwise, so a fleet can move over one worker at a time.
   as cancelling and retries the cleanup until the worker reports the sandbox
   deleted, so a delete that fails is retried instead of leaking the sandbox.
 - A cleanup finds the sandbox by the attempt's receipt, so it still works after
-  the worker restarts.
+  the worker restarts. Until then, the heartbeat counts the sandboxes the ledger
+  holds a receipt for, so a restart does not report their capacity as free.
 - The worker keeps serving the shared lease subject, so legacy dispatches still
   reach it during a rollout.
 

@@ -183,12 +183,14 @@ async fn a_cleanup_after_a_restart_deletes_the_sandbox_the_receipt_names() -> Te
     let rig = Rig::start().await?;
     within(rig.provider.lease_dispatch(&dispatch("l1", "attempt-a")?, None)).await??;
     let rig = rig.restarted()?;
-    assert_eq!(rig.provider.active_lease_count().await, 0);
+    // The restart lost the worker's own record of the lease, but its sandbox still takes a capacity slot.
+    assert_eq!(rig.provider.active_lease_count().await, 1);
 
     let response = within(rig.provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?)).await?;
 
     assert!(cleaned(&response), "{response:?}");
     assert_eq!(rig.deletes(), 1);
+    assert_eq!(rig.provider.active_lease_count().await, 0);
     Ok(())
 }
 
