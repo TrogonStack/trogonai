@@ -8,8 +8,8 @@ use agent_client_protocol::v1::schema::{
     ArchiveSessionResponse, AuthStatusResponse, AuthStatusUpdateNotification, CreateElicitationRequest,
     ForkSessionRequest, InitializeRequest, InitializeResponse, ListSessionsRequest, ListSessionsResponse,
     LoadSessionRequest, MessageMcpNotification, MessageMcpRequest, MessageMcpResponse, NewSessionRequest,
-    ResumeSessionRequest, SessionNotification, SessionStatusResponse, SetSessionTitleResponse,
-    UnarchiveSessionResponse,
+    ResumeSessionRequest, SessionNotification, SessionStatusResponse, SetProviderRequest,
+    SetSessionConfigOptionRequest, SetSessionTitleResponse, UnarchiveSessionResponse,
 };
 use jsonrpc_nats::{RequestId, ResponseId};
 use serde::{Serialize, de::DeserializeOwned};
@@ -358,6 +358,49 @@ fn request_scoped_mcp_requests_survive_the_bridge() {
             "_meta": { "route": "client" }
         }),
     );
+}
+
+#[test]
+fn mcp_request_attribution_survives_the_bridge() {
+    assert_request_round_trip::<MessageMcpRequest>(
+        "mcp/message",
+        json!({
+            "serverId": "server-1", "requestId": "inner-1", "method": "tools/call",
+            "sessionId": "child-session", "toolCallId": "tool-1"
+        }),
+    );
+}
+
+#[test]
+fn provider_headers_keep_their_wire_order() {
+    let forwarded = assert_request_round_trip::<SetProviderRequest>(
+        "providers/set",
+        json!({
+            "providerId": "main", "apiType": "openai", "baseUrl": "https://example.test/v1",
+            "headers": { "X-Region": "west", "X-Deployment": "test" }
+        }),
+    );
+    let headers = forwarded["headers"].as_object().unwrap();
+    assert!(headers.keys().map(String::as_str).eq(["X-Region", "X-Deployment"]));
+}
+
+#[test]
+fn boolean_config_setter_rejects_a_string_value() {
+    let method = "session/set_config_option";
+    let params = json!({ "sessionId": "s", "configId": "fast", "type": "boolean", "value": "false" });
+    let request = encode_request(method, RequestId::Number(1), &params).unwrap();
+    assert!(decode_request_params::<SetSessionConfigOptionRequest>(method, &request.headers, &request.body).is_err());
+}
+
+#[test]
+fn session_new_rejects_an_invalid_explicit_mcp_transport() {
+    let method = "session/new";
+    let params = json!({
+        "cwd": "/workspace",
+        "mcpServers": [{ "type": "http", "name": "tools", "command": "/bin/tools", "args": [], "env": [] }]
+    });
+    let request = encode_request(method, RequestId::Number(1), &params).unwrap();
+    assert!(decode_request_params::<NewSessionRequest>(method, &request.headers, &request.body).is_err());
 }
 
 #[test]
