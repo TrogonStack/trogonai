@@ -17,7 +17,7 @@ use super::{ServeError, WorkerArgs, run, spawn_heartbeat_task};
 /// Connects to NATS and the control plane, recovers what a previous run left behind, and serves
 /// leases until `cancel` fires.
 pub async fn serve(args: &WorkerArgs, env: &impl ReadEnv, cancel: CancellationToken) -> Result<(), ServeError> {
-    let config = args.substrate_config()?;
+    let config = args.substrate_config(env)?;
     let security = args.connect_security()?;
 
     let nats = async_nats::connect(&args.nats_url)
@@ -39,7 +39,7 @@ pub async fn serve(args: &WorkerArgs, env: &impl ReadEnv, cancel: CancellationTo
     let index = Arc::new(NatsActorIndex::new(js.clone()).await?);
 
     let provider =
-        SubstrateProvider::new(config, Arc::new(control), templates, index, env)?.with_lifecycle_stream(js.clone());
+        SubstrateProvider::new(config, Arc::new(control), templates, index)?.with_lifecycle_stream(js.clone());
     let provider = Arc::new(match &args.worker_id {
         Some(worker_id) => provider.with_worker_id(worker_id.clone()),
         None => provider,

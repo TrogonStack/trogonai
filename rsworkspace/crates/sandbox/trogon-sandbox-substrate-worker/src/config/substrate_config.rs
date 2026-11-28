@@ -22,9 +22,16 @@ pub struct SubstrateConfig {
     pub template_build_timeout: Duration,
     pub resume_timeout: Duration,
     pub max_concurrent_leases: u32,
+    /// The oldest agent protocol the worker drives, parsed once at startup. Lowering it is an
+    /// explicit rollout setting (`SANDBOX_MIN_AGENT_PROTOCOL_VERSION`); a bad value fails startup.
+    pub min_agent_protocol_version: u32,
 }
 
 impl SubstrateConfig {
+    /// The minimum agent protocol version when the operator sets no override.
+    pub const DEFAULT_MIN_AGENT_PROTOCOL_VERSION: u32 =
+        trogon_sandbox_actor_agent::MIN_SUPPORTED_AGENT_PROTOCOL_VERSION;
+
     pub fn resources_for(&self, memory_mib: u32) -> Result<ActorResources, SubstrateConfigError> {
         let class = select_substrate_size_class(&self.size_classes, memory_mib)
             .ok_or(SubstrateConfigError::MemoryExceedsSizeClasses)?;

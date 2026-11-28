@@ -38,3 +38,28 @@ fn defaults_follow_the_working_spike() {
     assert_eq!(config.agent_port, VsockPort::DEFAULT_AGENT);
     assert_eq!(config.boot_args, "console=ttyS0 reboot=k panic=1");
 }
+
+#[test]
+fn the_minimum_protocol_override_is_parsed_once_into_the_config() {
+    use trogon_sandbox_actor_agent::{MIN_AGENT_PROTOCOL_VERSION_ENV, MIN_SUPPORTED_AGENT_PROTOCOL_VERSION};
+    let mut config = FirecrackerConfig::new(
+        FirecrackerBinary::new("/usr/bin/firecracker"),
+        KernelImage::new("/k"),
+        BaseRootfs::new("/r"),
+        StateDir::new("/s"),
+    );
+    let env = trogon_std::env::InMemoryEnv::new();
+    assert!(config.apply_min_agent_protocol_version(&env).is_ok());
+    assert_eq!(config.min_agent_protocol_version, MIN_SUPPORTED_AGENT_PROTOCOL_VERSION);
+
+    env.set(MIN_AGENT_PROTOCOL_VERSION_ENV, " 0 ");
+    assert!(config.apply_min_agent_protocol_version(&env).is_ok());
+    assert_eq!(config.min_agent_protocol_version, 0);
+
+    env.set(MIN_AGENT_PROTOCOL_VERSION_ENV, "not-a-number");
+    let error = config.apply_min_agent_protocol_version(&env).err();
+    assert_eq!(
+        error.map(|error| error.name),
+        Some(MIN_AGENT_PROTOCOL_VERSION_ENV.to_string())
+    );
+}
