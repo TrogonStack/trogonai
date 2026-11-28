@@ -185,7 +185,7 @@ fn request(secret: &str, ttl: u32) -> Result<CredentialIssueRequest, Box<dyn Err
         pull_secret_id: PullSecretId::new(secret),
         scope: pull_scope(),
         ttl_seconds: NonZeroU32::new(ttl).ok_or("ttl")?,
-        requester: None,
+        requester: ServiceAccountId::new("client"),
         fence: None,
     })
 }
@@ -328,10 +328,10 @@ async fn material_for_another_kind_of_scope_is_denied() -> Result<(), Box<dyn Er
 }
 
 #[tokio::test]
-async fn a_requester_is_recorded_in_the_audit_event() -> Result<(), Box<dyn Error>> {
+async fn each_issue_records_the_requester_it_named_in_the_audit_event() -> Result<(), Box<dyn Error>> {
     let (broker, audit) = seeded("secret-1").await?;
     let named = CredentialIssueRequest {
-        requester: Some(ServiceAccountId::new("svc")),
+        requester: ServiceAccountId::new("svc"),
         ..request("secret-1", 300)?
     };
     broker.issue(REGISTRY, &tenant_a()?, named).await?;
@@ -344,7 +344,7 @@ async fn a_requester_is_recorded_in_the_audit_event() -> Result<(), Box<dyn Erro
             _ => None,
         })
         .collect();
-    assert_eq!(requesters, vec!["svc".to_string(), "unknown".to_string()]);
+    assert_eq!(requesters, vec!["svc".to_string(), "client".to_string()]);
     Ok(())
 }
 

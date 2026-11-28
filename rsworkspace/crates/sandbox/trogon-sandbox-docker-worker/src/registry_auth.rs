@@ -5,7 +5,9 @@ use anyhow::Context;
 use base64::Engine;
 use serde_json::{Map, Value};
 use trogon_nats::RequestClient;
-use trogon_sandbox_contract::{CredentialProvider, CredentialScope, OciImageRef, PullSecretId, SandboxImage, TenantId};
+use trogon_sandbox_contract::{
+    CredentialProvider, CredentialScope, OciImageRef, PullSecretId, SandboxImage, ServiceAccountId, TenantId,
+};
 use trogon_sandbox_credential_client::{CredentialClient, IssueParams, RegistryAuth};
 use trogon_sandbox_protocol::nats_connect;
 use trogon_std::env::ReadEnv;
@@ -57,7 +59,7 @@ async fn login_with_client<C: RequestClient>(
                 repository_glob: repository_glob(reference),
             },
             ttl_seconds,
-            requester: None,
+            requester: ServiceAccountId::new("docker-worker"),
         })
         .await
         .map_err(|e| anyhow::anyhow!("credential issue failed: {e}"))?;

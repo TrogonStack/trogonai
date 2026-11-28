@@ -369,7 +369,7 @@ async fn a_jetstream_broker_serves_a_full_issue_cycle() -> Result<(), Box<dyn Er
                 pull_secret_id: PullSecretId::new("c"),
                 scope: scope(),
                 ttl_seconds: NonZeroU32::new(60).ok_or("ttl")?,
-                requester: None,
+                requester: trogon_sandbox_contract::ServiceAccountId::new("client"),
                 fence: None,
             },
         )

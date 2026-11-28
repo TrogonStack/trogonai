@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use object_store::ObjectStore;
 use object_store::aws::AmazonS3Builder;
 use trogon_nats::RequestClient;
-use trogon_sandbox_contract::{CredentialProvider, CredentialScope, TenantId};
+use trogon_sandbox_contract::{CredentialProvider, CredentialScope, ServiceAccountId, TenantId};
 use trogon_sandbox_credential_client::{CredentialClient, IssueParams};
 
 use crate::constants::CREDENTIAL_TTL_SECONDS;
@@ -36,7 +36,7 @@ where
                 pull_secret_id: self.settings.credential_id.clone(),
                 scope: scope.clone(),
                 ttl_seconds: CREDENTIAL_TTL_SECONDS,
-                requester: None,
+                requester: ServiceAccountId::new("modal-worker"),
             })
             .await?;
         let mut parts = issued.token.expose_secret().splitn(3, ':');
