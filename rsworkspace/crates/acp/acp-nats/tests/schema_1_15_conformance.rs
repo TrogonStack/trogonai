@@ -46,6 +46,11 @@ fn assert_request_round_trip<T: DeserializeOwned + Serialize>(method: &str, fixt
     forwarded
 }
 
+fn assert_request_rejected<T: DeserializeOwned>(method: &str, fixture: Value) {
+    let incoming = encode_request(method, RequestId::Number(1), &fixture).unwrap();
+    assert!(decode_request_params::<T>(method, &incoming.headers, &incoming.body).is_err());
+}
+
 fn assert_notification_round_trip<T: DeserializeOwned + Serialize>(method: &str, fixture: Value) -> Value {
     let incoming = encode_notification(method, &fixture).unwrap();
     let decoded: T = decode_notification_params(method, &incoming.headers, &incoming.body).unwrap();
@@ -380,27 +385,27 @@ fn provider_headers_keep_their_wire_order() {
             "headers": { "X-Region": "west", "X-Deployment": "test" }
         }),
     );
-    let headers = forwarded["headers"].as_object().unwrap();
-    assert!(headers.keys().map(String::as_str).eq(["X-Region", "X-Deployment"]));
+    let header_names: Vec<_> = forwarded["headers"].as_object().unwrap().keys().collect();
+    assert_eq!(header_names, ["X-Region", "X-Deployment"]);
 }
 
 #[test]
 fn boolean_config_setter_rejects_a_string_value() {
-    let method = "session/set_config_option";
-    let params = json!({ "sessionId": "s", "configId": "fast", "type": "boolean", "value": "false" });
-    let request = encode_request(method, RequestId::Number(1), &params).unwrap();
-    assert!(decode_request_params::<SetSessionConfigOptionRequest>(method, &request.headers, &request.body).is_err());
+    assert_request_rejected::<SetSessionConfigOptionRequest>(
+        "session/set_config_option",
+        json!({ "sessionId": "s", "configId": "fast", "type": "boolean", "value": "false" }),
+    );
 }
 
 #[test]
 fn session_new_rejects_an_invalid_explicit_mcp_transport() {
-    let method = "session/new";
-    let params = json!({
-        "cwd": "/workspace",
-        "mcpServers": [{ "type": "http", "name": "tools", "command": "/bin/tools", "args": [], "env": [] }]
-    });
-    let request = encode_request(method, RequestId::Number(1), &params).unwrap();
-    assert!(decode_request_params::<NewSessionRequest>(method, &request.headers, &request.body).is_err());
+    assert_request_rejected::<NewSessionRequest>(
+        "session/new",
+        json!({
+            "cwd": "/workspace",
+            "mcpServers": [{ "type": "http", "name": "tools", "command": "/bin/tools", "args": [], "env": [] }]
+        }),
+    );
 }
 
 #[test]
