@@ -42,6 +42,8 @@ pub enum K8sWorkerError {
     CleanupPending,
     #[error("warm claim has no confirmed Kubernetes pod UID")]
     WarmClaimWithoutReceipt,
+    #[error("a snapshot image names no parent image to restore onto")]
+    SnapshotWithoutParentImage,
     #[error("created Kubernetes Job has no ownership receipt")]
     JobWithoutReceipt,
     #[error("command exceeded its deadline; termination is unconfirmed")]
