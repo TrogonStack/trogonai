@@ -754,10 +754,11 @@ fn restore_capable_profile(provider: ProviderKind) -> ProviderCapabilityProfile 
 async fn providers_moving_to_targeted_dispatch_prefer_a_target_and_keep_legacy_workers()
 -> Result<(), Box<dyn std::error::Error>> {
     for provider in [
+        ProviderKind::AzureContainerApps,
+        ProviderKind::Daytona,
         ProviderKind::E2b,
         ProviderKind::LocalDocker,
         ProviderKind::Vercel,
-        ProviderKind::Daytona,
     ] {
         assert!(prefers_targeted_dispatch(provider), "{provider:?}");
         let registry = InMemoryWorkerRegistry::new(Duration::from_secs(30));

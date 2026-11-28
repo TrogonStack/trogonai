@@ -15,6 +15,7 @@ struct State {
     uploads: Vec<(String, Vec<u8>)>,
     bearers: Vec<String>,
     sessions: Vec<String>,
+    deleted: Vec<String>,
     fail_upload: bool,
     fail_execute: bool,
 }
@@ -62,6 +63,11 @@ impl FakeAca {
 
     pub fn sessions(&self) -> Vec<String> {
         self.state().sessions.clone()
+    }
+
+    /// Every session a delete was asked for, in order, whatever the answer.
+    pub fn deleted(&self) -> Vec<String> {
+        self.state().deleted.clone()
     }
 
     fn record(&self, bearer: &ShortLivedToken, identifier: &SessionIdentifier) {
@@ -131,6 +137,7 @@ impl AcaSessionApi for FakeAca {
         identifier: &SessionIdentifier,
     ) -> Result<SessionDeleteOutcome, AcaError> {
         self.record(bearer, identifier);
+        self.state().deleted.push(identifier.as_str().to_owned());
         let answer = self
             .state()
             .deletes

@@ -11,6 +11,7 @@ pub struct FakeIssuer {
     volume_token: String,
     failing: Mutex<Option<CredentialProvider>>,
     scopes: Mutex<Vec<CredentialScope>>,
+    tenants: Mutex<Vec<TenantId>>,
     ttls: Mutex<Vec<u32>>,
 }
 
@@ -25,6 +26,7 @@ impl FakeIssuer {
             volume_token: volume_token.to_owned(),
             failing: Mutex::default(),
             scopes: Mutex::default(),
+            tenants: Mutex::default(),
             ttls: Mutex::default(),
         }
     }
@@ -41,6 +43,11 @@ impl FakeIssuer {
         self.scopes.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
+    /// The tenant of every credential asked for, in order.
+    pub fn tenants(&self) -> Vec<TenantId> {
+        self.tenants.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
     pub fn ttls(&self) -> Vec<u32> {
         self.ttls.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
@@ -51,12 +58,16 @@ impl CredentialIssuer for FakeIssuer {
     async fn issue(
         &self,
         provider: CredentialProvider,
-        _tenant: &TenantId,
+        tenant: &TenantId,
         _pull_secret_id: &PullSecretId,
         scope: CredentialScope,
         ttl_seconds: NonZeroU32,
     ) -> Result<ShortLivedToken, AcaError> {
         self.scopes.lock().unwrap_or_else(PoisonError::into_inner).push(scope);
+        self.tenants
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(tenant.clone());
         self.ttls
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

@@ -12,6 +12,7 @@ workspace_crate(
         "snapshot_accounting": {"tags": ["requires-network"]},
         "authz_e2e": {"tags": ["requires-network"]},
         "binary": {"tags": ["requires-network"]},
+        "aca_targeted_quota": {"tags": ["requires-network"]},
         "docker_targeted_quota": {"tags": ["requires-network"]},
         "daytona_targeted_quota": {"tags": ["requires-network"]},
         "e2b_targeted_quota": {"tags": ["requires-network"]},

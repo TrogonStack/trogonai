@@ -1,10 +1,10 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex as StdMutex, OnceLock, PoisonError, Weak};
 
 use async_nats::jetstream;
 use async_trait::async_trait;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, watch};
 use tracing::{info, warn};
 use trogon_sandbox_contract::{
     CredentialProvider, CredentialScope, LeaseId, LeaseRequest, LifecycleEvent, ProviderKind, ProviderLease, SandboxId,
@@ -12,8 +12,8 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_protocol::subjects::evidence_subject;
 use trogon_sandbox_protocol::{
-    AuthorityResourceId, AuthorityTaskScope, LifecycleEmitter, Provider, ProviderError, lifecycle_subject,
-    reject_unsupported_privileged, run_phase,
+    AttemptLedger, AuthorityResourceId, AuthorityTaskScope, LifecycleEmitter, Provider, ProviderError,
+    lifecycle_subject, reject_unsupported_privileged, run_phase,
 };
 
 use crate::active_aca_lease::ActiveAcaLease;
@@ -34,7 +34,7 @@ type EmitterFactory = Box<dyn Fn(&LeaseId) -> Arc<dyn LifecycleEmitter> + Send +
 pub struct AcaWorkerProvider {
     config: ProviderConfig,
     max_lease_lifetime: NonZeroU32,
-    api: Arc<dyn AcaSessionApi>,
+    pub(crate) api: Arc<dyn AcaSessionApi>,
     issuer: Arc<dyn CredentialIssuer>,
     volumes: VolumeSupport,
     http: reqwest::Client,
@@ -44,6 +44,8 @@ pub struct AcaWorkerProvider {
     gates: StdMutex<HashMap<LeaseId, Weak<Mutex<()>>>>,
     worker_id: OnceLock<WorkerId>,
     pub(crate) scope: AuthorityTaskScope,
+    pub(crate) ledger: OnceLock<Arc<AttemptLedger>>,
+    ready: watch::Sender<bool>,
 }
 
 impl AcaWorkerProvider {
@@ -67,6 +69,8 @@ impl AcaWorkerProvider {
             gates: StdMutex::default(),
             worker_id: OnceLock::new(),
             scope: AuthorityTaskScope::default(),
+            ledger: OnceLock::new(),
+            ready: watch::Sender::new(false),
         }
     }
 
@@ -119,9 +123,29 @@ impl AcaWorkerProvider {
             .ok_or(WorkerBindingError::AlreadyBound)
     }
 
-    /// How many leases still hold a session.
+    /// How many leases still hold a session: the ones this worker serves, and the ones its dispatch ledger still
+    /// holds a receipt for, such as those a restart lost track of. A ledger that cannot be read leaves only the
+    /// served leases counted.
     pub async fn active_lease_count(&self) -> usize {
-        self.active.lock().await.len()
+        let mut leases: BTreeSet<LeaseId> = self.active.lock().await.keys().cloned().collect();
+        if let Some(ledger) = self.ledger.get() {
+            match ledger.held_leases().await {
+                Ok(held) => leases.extend(held),
+                Err(error) => warn!(%error, "the dispatch ledger could not be read for the lease count"),
+            }
+        }
+        leases.len()
+    }
+
+    /// Marks the worker as serving every subject it answers on, which lets its heartbeats start.
+    pub(crate) fn mark_ready(&self) {
+        self.ready.send_replace(true);
+    }
+
+    /// Waits until the worker serves every subject it answers on.
+    pub async fn wait_ready(&self) {
+        let mut ready = self.ready.subscribe();
+        let _ = ready.wait_for(|ready| *ready).await;
     }
 
     pub(crate) fn lease_gate(&self, lease: &LeaseId) -> Arc<Mutex<()>> {
@@ -142,7 +166,7 @@ impl AcaWorkerProvider {
             .is_some_and(|held| &held.resource == resource)
     }
 
-    async fn bearer(&self, tenant: &TenantId, ttl_seconds: NonZeroU32) -> Result<ShortLivedToken, AcaError> {
+    pub(crate) async fn bearer(&self, tenant: &TenantId, ttl_seconds: NonZeroU32) -> Result<ShortLivedToken, AcaError> {
         if let Some(token) = &self.auth_bypass {
             return Ok(token.clone());
         }
@@ -162,7 +186,14 @@ impl AcaWorkerProvider {
         fetch_dynamic_sessions_token(&self.http, &self.config.login_endpoint, &principal).await
     }
 
-    async fn lease_inner(&self, req: &LeaseRequest, lease_id: &LeaseId) -> Result<ProviderLease, AcaError> {
+    /// Allocates a session for `lease_id` under the identifier `session`, which the caller chose so it can record it
+    /// before the session exists.
+    pub(crate) async fn lease_inner(
+        &self,
+        req: &LeaseRequest,
+        lease_id: &LeaseId,
+        session: SessionIdentifier,
+    ) -> Result<ProviderLease, AcaError> {
         let gate = self.lease_gate(lease_id);
         let _held = gate.lock().await;
         if self.active.lock().await.contains_key(lease_id) {
@@ -178,7 +209,7 @@ impl AcaWorkerProvider {
             })
             .await;
         let outcome = run_phase(Some(emitter.as_ref()), SandboxPhase::Allocate, None, || {
-            self.allocate_locked(req, lease_id)
+            self.allocate_locked(req, lease_id, session)
         })
         .await;
         let outcome = match outcome {
@@ -212,7 +243,12 @@ impl AcaWorkerProvider {
         }
     }
 
-    async fn allocate_locked(&self, req: &LeaseRequest, lease_id: &LeaseId) -> Result<ProviderLease, AcaError> {
+    async fn allocate_locked(
+        &self,
+        req: &LeaseRequest,
+        lease_id: &LeaseId,
+        session: SessionIdentifier,
+    ) -> Result<ProviderLease, AcaError> {
         if !req.spec.env().is_empty() {
             return Err(AcaError::InvalidSpec(
                 "spec.env is not supported on the ACA provider".to_owned(),
@@ -233,7 +269,6 @@ impl AcaWorkerProvider {
         );
         let bearer = self.bearer(&req.tenant, credential_ttl).await?;
 
-        let session = SessionIdentifier::generate();
         let (resource, completion) = self.scope.track(lease_id.clone(), session.as_str())?;
         self.active.lock().await.insert(
             lease_id.clone(),
@@ -332,7 +367,9 @@ impl Provider for AcaWorkerProvider {
 
     async fn lease(&self, req: &LeaseRequest, lease_id: &LeaseId) -> Result<ProviderLease, ProviderError> {
         reject_unsupported_privileged(&req.spec, &PROFILE)?;
-        self.lease_inner(req, lease_id).await.map_err(ProviderError::backend)
+        self.lease_inner(req, lease_id, SessionIdentifier::generate())
+            .await
+            .map_err(ProviderError::backend)
     }
 
     async fn cancel(&self, lease_id: &LeaseId) -> Result<(), ProviderError> {
