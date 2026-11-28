@@ -17,6 +17,8 @@ mod lease_lifetime;
 mod lease_lifetime_error;
 mod lease_views;
 mod pause_ownership;
+#[cfg(test)]
+mod pause_tests;
 mod provider_impl;
 #[cfg(test)]
 mod recovery_tests;

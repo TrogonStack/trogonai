@@ -100,7 +100,7 @@ async fn unsupported_requests_are_refused_before_anything_is_created() -> TestRe
         (
             WorkspaceSource::HostMount {
                 path: "/work".to_owned(),
-                access: HostMountAccess::default(),
+                access: HostMountAccess::ReadWrite,
             },
             "HostMount",
         ),
