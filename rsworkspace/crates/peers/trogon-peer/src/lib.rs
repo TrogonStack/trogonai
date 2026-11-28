@@ -10,7 +10,7 @@ pub use commands::{Enroll, EnrollError, EvolveError};
 pub use commands::{Attach, AttachError};
 
 pub use commands::domain::{AttachmentRef, PeerObservation, PeerObservationError};
-pub use commands::{Heartbeat, HeartbeatError};
+pub use commands::{Heartbeat, HeartbeatError, guard_live_attachment};
 
 pub use commands::{Detach, DetachError};
 
@@ -21,4 +21,14 @@ pub use commands::AcceptedMessage;
 pub use commands::domain::TerminalDisposition;
 pub use commands::{DisposeMessage, IntakeMessage};
 
+pub use commands::PrepareBatch;
+pub use commands::domain::TrustedBatchPlan;
+
+pub use commands::AuthoritativeReceipt;
+pub use commands::{AcknowledgeBatch, SettleMessage};
+
 pub use commands::domain::ContentSemanticFingerprint;
+
+pub use commands::{EnrollmentFacts, PeerHistory};
+
+pub use commands::IntakenMessage;

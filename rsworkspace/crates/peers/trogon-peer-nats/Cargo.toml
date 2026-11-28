@@ -4,22 +4,42 @@ version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
 
+[features]
+test-support = ["dep:serde_json", "dep:nkeys", "dep:tempfile", "dep:futures", "trogon-nats/test-support", "trogon-peer-service/test-support"]
+
 [lints]
 workspace = true
 
 [dependencies]
+buffa = { workspace = true }
+serde = { workspace = true }
+grpc-nats-micro = { workspace = true }
+trogon-peer-service = { path = "../trogon-peer-service" }
+trogon-decider-runtime = { workspace = true }
+trogonai-proto = { workspace = true, features = ["peers"] }
 async-nats = { workspace = true, features = ["jetstream", "kv", "server_2_12"] }
 thiserror = { workspace = true }
+tracing = { workspace = true }
+tokio = { workspace = true, features = ["time"] }
 trogon-decider-nats = { workspace = true }
 trogon-nats = { path = "../../platform/trogon-nats" }
 trogon-peer = { path = "../trogon-peer" }
 
+serde_json = { workspace = true, optional = true }
+nkeys = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
+futures = { workspace = true, optional = true }
+
 [dev-dependencies]
+trogon-std = { workspace = true, features = ["test-support"] }
+trogon-peer-nats = { path = ".", features = ["test-support"] }
+nkeys = { workspace = true }
+tempfile = { workspace = true }
+trogon-peer-service = { path = "../trogon-peer-service", features = ["test-support"] }
 futures = { workspace = true }
 serde_json = { workspace = true }
-buffa = { workspace = true }
 buffa-types = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "test-util"] }
 trogon-decider-runtime = { workspace = true }
 trogon-nats = { path = "../../platform/trogon-nats", features = ["test-support"] }
 trogonai-proto = { workspace = true, features = ["peers"] }

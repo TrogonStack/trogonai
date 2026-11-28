@@ -13,7 +13,7 @@ mod attach;
 pub use attach::{Attach, AttachError};
 
 mod heartbeat;
-pub use heartbeat::{Heartbeat, HeartbeatError};
+pub use heartbeat::{Heartbeat, HeartbeatError, guard_live_attachment};
 
 mod detach;
 pub use detach::{Detach, DetachError};
@@ -34,3 +34,29 @@ pub use intake_message::IntakeMessage;
 
 mod dispose_message;
 pub use dispose_message::DisposeMessage;
+
+mod prepare_batch;
+pub use prepare_batch::PrepareBatch;
+
+mod acknowledge_batch;
+pub use acknowledge_batch::AcknowledgeBatch;
+
+mod authoritative_receipt;
+pub use authoritative_receipt::AuthoritativeReceipt;
+
+mod settle_message;
+pub use settle_message::SettleMessage;
+
+pub use domain::EnrollmentFacts;
+
+mod peer_history;
+pub use peer_history::PeerHistory;
+
+mod intaken_message;
+pub use intaken_message::IntakenMessage;
+
+mod inbox_replacement;
+
+mod accepted_outbox;
+mod heartbeat_error;
+mod message_values;

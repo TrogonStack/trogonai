@@ -1,7 +1,11 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PeerMcpErrorCode {
+    RequestCancelled,
     EnrollmentUncertain,
+    Detached,
+    Detach,
+    DetachDeadline,
     PromptDeadline,
     Unbound,
     NativeSessionChanged,
@@ -9,6 +13,12 @@ pub enum PeerMcpErrorCode {
     InvalidBatch,
     InvalidConfig,
     InvalidHostIdentity,
+    InvalidModelInput,
+    OwnRecipient,
+    UnknownRecipient,
+    UnknownBatch,
+    InvalidMetadata,
+    MetadataEncoding,
     InvalidEnrollment,
     InvalidEnrollmentIdentity,
     UnsupportedTool,
@@ -16,4 +26,8 @@ pub enum PeerMcpErrorCode {
     Encode,
     Enroll,
     Prepare,
+    Acknowledge,
+    Roster,
+    Send,
+    Status,
 }
