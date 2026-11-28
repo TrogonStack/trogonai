@@ -96,7 +96,7 @@ fn body_frame(request: &Request) -> Option<Value> {
 }
 
 #[test]
-fn watcher_events_map_named_and_numeric_types_and_skip_the_rest() {
+fn watcher_events_map_named_and_numeric_types_and_skip_the_unspecified() -> TestResult {
     let batch = WatcherBatch::from_reply(&json!({"events": [
         {"name": "a", "type": "EVENT_TYPE_CREATE", "entry": {"type": "FILE_TYPE_DIRECTORY"}},
         {"name": "b", "type": 2},
@@ -104,13 +104,10 @@ fn watcher_events_map_named_and_numeric_types_and_skip_the_rest() {
         {"name": "d", "type": 3},
         {"name": "e", "type": "EVENT_TYPE_RENAME"},
         {"name": "f", "type": "EVENT_TYPE_UNSPECIFIED"},
-        {"name": "g"},
+        {"name": "g", "type": 0},
         {"name": "h", "type": 1, "entry": {"type": 2}},
-        {"name": "i", "type": 99},
-        {"name": "j", "type": -1},
-        {"name": "k", "type": true},
         {"type": "EVENT_TYPE_WRITE"},
-    ]}));
+    ]}))?;
     let shape: Vec<_> = batch
         .events
         .iter()
@@ -129,17 +126,36 @@ fn watcher_events_map_named_and_numeric_types_and_skip_the_rest() {
         ]
     );
     assert_eq!(batch.dropped, 0);
-    assert!(WatcherBatch::from_reply(&Value::Null).events.is_empty());
+    assert!(WatcherBatch::from_reply(&Value::Null)?.events.is_empty());
+    Ok(())
 }
 
 #[test]
-fn an_oversized_watcher_batch_keeps_the_ceiling_and_counts_the_rest() {
+fn an_unknown_or_missing_watcher_event_type_fails_the_reply() {
+    for event in [
+        json!({"name": "i", "type": 99}),
+        json!({"name": "j", "type": -1}),
+        json!({"name": "k", "type": true}),
+        json!({"name": "l", "type": "EVENT_TYPE_FUTURE"}),
+        json!({"name": "m"}),
+    ] {
+        let reply = json!({"events": [{"name": "a", "type": "EVENT_TYPE_CREATE"}, event]});
+        assert!(
+            matches!(WatcherBatch::from_reply(&reply), Err(ApiError::Transport(_))),
+            "{reply}"
+        );
+    }
+}
+
+#[test]
+fn an_oversized_watcher_batch_keeps_the_ceiling_and_counts_the_rest() -> TestResult {
     let events: Vec<Value> = (0..MAX_WATCHER_EVENTS_PER_FETCH + 3)
         .map(|index| json!({"name": format!("f{index}"), "type": "EVENT_TYPE_WRITE"}))
         .collect();
-    let batch = WatcherBatch::from_reply(&json!({ "events": events }));
+    let batch = WatcherBatch::from_reply(&json!({ "events": events }))?;
     assert_eq!(batch.events.len(), MAX_WATCHER_EVENTS_PER_FETCH);
     assert_eq!(batch.dropped, 3);
+    Ok(())
 }
 
 #[test]
