@@ -6,21 +6,7 @@ name: CI Cargo
 on:
   push:
     branches: [main]
-  pull_request:
-    types: [opened, synchronize, reopened]
-    paths:
-      - 'rsworkspace/**'
-      - 'devops/docker/compose/**'
-      - 'proto/**'
-      - '.config/mise/config.toml'
-      - '.config/mise/mise.lock'
-      - '.config/mise/tasks/artifacts/**'
-      - '.config/mise/tasks/proto/**'
-      - '.config/mise/tasks/rust/**'
-      - '.github/actions/setup-rust/**'
-      - '.config/mise/tasks/github/actions/setup-rust/**'
-      - '.config/mise/tasks/github/workflows/ci-cargo/**'
-      - '.github/workflows/ci-cargo.yml'
+  workflow_call:
 
 concurrency:
   group: ci-cargo-${{ github.ref }}

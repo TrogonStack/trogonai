@@ -19,22 +19,7 @@ on:
       - '.config/mise/tasks/github/actions/setup-rust/**'
       - '.config/mise/tasks/github/workflows/ci-sandbox-windows/**'
       - '.github/workflows/ci-sandbox-windows.yml'
-  pull_request:
-    types: [opened, synchronize, reopened]
-    paths:
-      - 'rsworkspace/Cargo.toml'
-      - 'rsworkspace/Cargo.lock'
-      - 'rsworkspace/rust-toolchain.toml'
-      - 'rsworkspace/crates/sandbox/trogon-sandbox-subprocess-worker/**'
-      - 'rsworkspace/crates/sandbox/trogon-sandbox-policy-exec/**'
-      - 'rsworkspace/crates/sandbox/trogon-sandbox-policy-cli/**'
-      - 'rsworkspace/crates/sandbox/trogon-sandbox-fence-helper/**'
-      - 'rsworkspace/crates/sandbox/trogon-sandbox-windows-fence/**'
-      - 'rsworkspace/crates/sandbox/trogon-sandbox-egress-proxy/**'
-      - '.github/actions/setup-rust/**'
-      - '.config/mise/tasks/github/actions/setup-rust/**'
-      - '.config/mise/tasks/github/workflows/ci-sandbox-windows/**'
-      - '.github/workflows/ci-sandbox-windows.yml'
+  workflow_call:
   workflow_dispatch:
 
 concurrency:

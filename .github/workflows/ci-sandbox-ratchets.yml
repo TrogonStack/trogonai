@@ -13,14 +13,7 @@ on:
       - '.config/buf/substrate-worker.buf.gen.yaml'
       - '.config/mise/tasks/proto/generate-substrate-worker'
       - '.github/workflows/ci-sandbox-ratchets.yml'
-  pull_request:
-    types: [opened, synchronize, reopened]
-    paths:
-      - 'rsworkspace/crates/sandbox/**'
-      - '.config/mise/tasks/github/workflows/ci-sandbox-ratchets/**'
-      - '.config/buf/substrate-worker.buf.gen.yaml'
-      - '.config/mise/tasks/proto/generate-substrate-worker'
-      - '.github/workflows/ci-sandbox-ratchets.yml'
+  workflow_call:
 
 concurrency:
   group: ci-sandbox-ratchets-${{ github.ref }}

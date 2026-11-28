@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Load the workspace Bazel packages and lint GitHub workflows before merge"
+set -euo pipefail
+
+bazel query --config=ci //... --output=label >/dev/null
+exec bazel test --config=ci //.github:actionlint_test

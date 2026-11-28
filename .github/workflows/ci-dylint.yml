@@ -5,16 +5,7 @@ name: CI Dylint
 on:
   push:
     branches: [main]
-  pull_request:
-    types: [opened, synchronize, reopened]
-    paths:
-      - 'rsworkspace/**'
-      - '.config/mise/config.toml'
-      - '.config/mise/mise.lock'
-      - '.github/actions/setup-rust/**'
-      - '.config/mise/tasks/github/actions/setup-rust/**'
-      - '.config/mise/tasks/github/workflows/ci-dylint/**'
-      - '.github/workflows/ci-dylint.yml'
+  workflow_call:
 
 concurrency:
   group: ci-dylint-${{ github.ref }}
