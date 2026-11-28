@@ -2,8 +2,8 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use trogon_sandbox_client::ClientError;
 
-use crate::SessionStoreError;
 use crate::deny::deny;
+use crate::{ClockError, SessionStoreError};
 
 /// Why the preview proxy refused or failed a request.
 #[derive(Debug, thiserror::Error)]
@@ -16,6 +16,8 @@ pub(crate) enum PreviewError {
     InvalidToken,
     #[error("preview grant lookup failed: {0}")]
     GrantStore(#[from] SessionStoreError),
+    #[error("the preview token expiry could not be checked: {0}")]
+    Clock(#[from] ClockError),
     #[error("websocket upgrades are not proxied")]
     UpgradeUnsupported,
     #[error("the upstream is not ready")]
@@ -38,7 +40,7 @@ impl PreviewError {
             Self::Disabled => (StatusCode::NOT_FOUND, "preview_disabled"),
             Self::Expired => (StatusCode::UNAUTHORIZED, "preview_token_expired"),
             Self::InvalidToken => (StatusCode::UNAUTHORIZED, "invalid_preview_token"),
-            Self::GrantStore(_) => (StatusCode::INTERNAL_SERVER_ERROR, "session_store_failure"),
+            Self::GrantStore(_) | Self::Clock(_) => (StatusCode::INTERNAL_SERVER_ERROR, "session_store_failure"),
             Self::UpgradeUnsupported => (StatusCode::NOT_IMPLEMENTED, "preview_upgrade_unsupported"),
             Self::UpstreamNotReady => (StatusCode::BAD_GATEWAY, "upstream_not_ready"),
             Self::PortNotExposed => (StatusCode::NOT_FOUND, "port_not_exposed"),

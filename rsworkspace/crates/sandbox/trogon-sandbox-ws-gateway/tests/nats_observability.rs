@@ -236,14 +236,34 @@ async fn snapshots_prefer_the_tenant_scoped_key_and_carry_their_live_entry() -> 
 }
 
 #[tokio::test]
-async fn a_live_bucket_that_is_missing_leaves_the_snapshot_without_live_data() -> TestResult {
+async fn a_live_bucket_that_is_missing_fails_the_snapshot_listing() -> TestResult {
     let server = JetStreamTestServer::start().await;
     let records = bucket(&server, SNAPSHOT_KV_BUCKET).await?;
     let tenant = TenantId::new("acme")?;
     let d1 = digest('1');
     put(&records, &tenant_scoped_kv_key(&tenant, &d1), &snapshot("acme", &d1)).await?;
-    let listing = observability(&server).await.list_snapshots(&tenant).await?;
-    assert_eq!(listing["snapshots"][0]["bytes"], Value::Null);
+    assert!(matches!(
+        observability(&server).await.list_snapshots(&tenant).await,
+        Err(ObservabilityError::Bucket { ref bucket, .. }) if bucket == SNAPSHOT_LIVE_KV_BUCKET
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_live_entry_that_does_not_decode_fails_the_snapshot_listing() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let records = bucket(&server, SNAPSHOT_KV_BUCKET).await?;
+    let lives = bucket(&server, SNAPSHOT_LIVE_KV_BUCKET).await?;
+    let tenant = TenantId::new("acme")?;
+    let d1 = digest('1');
+    put(&records, &tenant_scoped_kv_key(&tenant, &d1), &snapshot("acme", &d1)).await?;
+    lives
+        .put(tenant_scoped_kv_key(&tenant, &d1), Bytes::from_static(b"not json"))
+        .await?;
+    assert!(matches!(
+        observability(&server).await.list_snapshots(&tenant).await,
+        Err(ObservabilityError::Decode(_))
+    ));
     Ok(())
 }
 
@@ -486,6 +506,7 @@ async fn the_registry_counts_fresh_heartbeats_and_ignores_stale_and_malformed_on
     }
     settle().await;
     assert_eq!(live_workers(ProviderKind::E2b).await, 0);
+    assert_eq!(registry.malformed_heartbeats(), 1);
     cancel.cancel();
     Ok(())
 }

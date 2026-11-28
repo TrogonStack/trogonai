@@ -26,7 +26,7 @@ pub async fn create_session(
         .ok_or(HttpError::InvalidApiKey)?;
 
     let token = mint_session_token()?;
-    let expires_at = now_secs().saturating_add(state.session_ttl.as_secs());
+    let expires_at = now_secs()?.saturating_add(state.session_ttl.as_secs());
     let session = SessionRecord {
         tenant: record.tenant().clone(),
         service_account: record.service_account().clone(),
