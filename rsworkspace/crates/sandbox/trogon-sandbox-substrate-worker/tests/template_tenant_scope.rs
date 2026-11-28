@@ -152,6 +152,7 @@ fn config() -> Result<SubstrateConfig, Box<dyn Error>> {
         router_endpoint: "127.0.0.1:8081".parse()?,
         router_tls: None,
         actor_cpu_millicores: 1000,
+        min_agent_protocol_version: SubstrateConfig::DEFAULT_MIN_AGENT_PROTOCOL_VERSION,
         agent_image: IMAGE.into(),
         agent_port: 8110,
         sandbox_class: SandboxClass::Gvisor,

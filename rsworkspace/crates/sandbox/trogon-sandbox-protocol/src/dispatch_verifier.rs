@@ -8,7 +8,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use ed25519_dalek::{Signature, Verifier as _, VerifyingKey};
 use serde_json::Value;
-use trogon_sandbox_contract::{DispatchAuth, DispatchTarget, LeaseId, TenantId, WorkerId};
+use trogon_sandbox_contract::{DispatchAuth, DispatchTarget, LeaseId, TenantId, WorkerDispatchProtocol, WorkerId};
 use trogon_std::env::ReadEnv;
 
 use crate::constants::{
@@ -48,6 +48,18 @@ impl DispatchVerifier {
     /// The enforcement mode.
     pub fn mode(&self) -> EnforcementMode {
         self.mode
+    }
+
+    /// The dispatch protocol a worker with or without a dispatch ledger may announce. A targeted cleanup runs only
+    /// when it is signed for its exact assignment, so targeted dispatch needs signatures required: then an unsigned
+    /// dispatch is refused as well, and no broker that does not sign can hold a targeted lease whose cleanup the
+    /// worker would refuse forever. Short of that, the worker stays on legacy dispatch.
+    pub fn dispatch_protocol(&self, has_ledger: bool) -> WorkerDispatchProtocol {
+        if has_ledger && self.mode == EnforcementMode::Require && !self.keys.is_empty() {
+            WorkerDispatchProtocol::TargetedV1
+        } else {
+            WorkerDispatchProtocol::Legacy
+        }
     }
 
     pub(crate) fn fence(&self) -> MutexGuard<'_, DispatchFence> {

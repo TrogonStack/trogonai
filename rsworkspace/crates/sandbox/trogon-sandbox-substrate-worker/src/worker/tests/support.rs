@@ -12,7 +12,6 @@ use tokio_util::sync::CancellationToken;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_sandbox_contract::{LeaseId, Port, TenantId};
 use trogon_sandbox_protocol::{AuthorityConfig, AuthorityMode};
-use trogon_std::env::InMemoryEnv;
 
 use crate::actor_index::memory::MemoryActorIndex;
 use crate::actor_index::{ActorClaimId, ActorEntry, ActorIndex, ActorOwner, ActorUid};
@@ -82,7 +81,6 @@ pub(super) async fn provider_holding(
         control.clone(),
         TemplateRegistry::new(Arc::new(WarmTemplates)),
         index.clone(),
-        &InMemoryEnv::new(),
     )?);
     for lease in leases {
         hold(&provider, &index, lease, None).await?;

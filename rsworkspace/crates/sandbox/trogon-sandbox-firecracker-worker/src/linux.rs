@@ -339,6 +339,7 @@ pub async fn main() -> anyhow::Result<()> {
         _ => anyhow::bail!("both OCI guest agent and guest init must be configured"),
     };
 
+    config.apply_min_agent_protocol_version(&trogon_std::env::SystemEnv)?;
     config.cpu_template = args.cpu_template;
     config.restore_signature = trogon_sandbox_firecracker_worker::restore_signature::RestoreSignature {
         verifier: args

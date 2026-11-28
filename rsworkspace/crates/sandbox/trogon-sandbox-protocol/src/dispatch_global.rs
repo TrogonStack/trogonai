@@ -1,12 +1,14 @@
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use trogon_sandbox_contract::WorkerId;
+use trogon_sandbox_contract::{WorkerDispatchProtocol, WorkerId};
 use trogon_std::env::{ReadEnv, SystemEnv};
 
 use crate::constants::{ENV_VERIFY_MODE, OP_LEASE_DISPATCH};
 use crate::{DispatchAuthError, DispatchDecodeError, DispatchVerifier, EnforcementMode};
 
 static GLOBAL: OnceLock<DispatchVerifier> = OnceLock::new();
+static WARNED_LEGACY: AtomicBool = AtomicBool::new(false);
 
 /// Checks a reassembled chunked body against the signature on its message, under the process-wide verifier.
 pub fn check_reassembled(headers: &async_nats::HeaderMap, body: &[u8]) -> Result<(), DispatchAuthError> {
@@ -30,6 +32,19 @@ pub fn global_verifier() -> &'static DispatchVerifier {
             })
         }
     })
+}
+
+/// The dispatch protocol a worker announces under the process-wide verifier; see
+/// [`DispatchVerifier::dispatch_protocol`]. A worker with a ledger that cannot take targeted dispatch logs why once.
+pub fn announced_dispatch_protocol(has_ledger: bool) -> WorkerDispatchProtocol {
+    let protocol = global_verifier().dispatch_protocol(has_ledger);
+    if has_ledger && protocol == WorkerDispatchProtocol::Legacy && !WARNED_LEGACY.swap(true, Ordering::Relaxed) {
+        tracing::warn!(
+            "a dispatch ledger is configured but dispatch signatures are not required; staying on legacy dispatch, \
+             because a targeted cleanup needs a signature"
+        );
+    }
+    protocol
 }
 
 /// Worker hook: decodes a lease dispatch like `serde_json::from_slice`, after checking the broker's signature

@@ -23,8 +23,10 @@ global:
   # Ed25519 seed and publicKeysKey the matching "k1:<base64 public key>" entry
   # (k1 is the broker's default key id). For a staged rollout set verify to
   # warn first, then back to require. The broker and the ssh gateway refuse to
-  # start without a signing key: removing the whole block fails the render
-  # unless allowUnsignedDispatch is true.
+  # start without a signing key: deleting this block from the values file
+  # fails the render unless allowUnsignedDispatch is true. An override such as
+  # --set global.dispatchAuth=null does not remove it, because Helm does not
+  # carry a null global down into subcharts.
   allowUnsignedDispatch: false
   dispatchAuth:
     verify: require
