@@ -1,6 +1,7 @@
 //! Trusted carriers preserve raw result identity and separate permission feedback.
 
-use trogonai_harness_types::context_note::{ContextNote, ContextNoteKind, project_context_notes};
+use trogonai_harness_types::context_note::{ContextNote, ContextNoteKind};
+use trogonai_harness_types::context_projection::project_context_notes;
 use trogonai_harness_types::{Message, ToolCallId, ToolName, ToolStatus, UnixMillis};
 
 fn note() -> Message {

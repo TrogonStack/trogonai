@@ -4,6 +4,7 @@
 //! shape is the wire format a session file is written in and a session file is
 //! read by more than one caller.
 
+use crate::constants::{OPERATION_DIGEST_CHARS, OPERATION_ID_PREFIX, OPERATION_MANAGER_MARKER};
 use std::fmt;
 
 use crate::hash::ContentHash;
@@ -53,15 +54,6 @@ pub enum OperationAuthority {
     Manager,
 }
 
-/// The marker a manager-issued identity carries in place of nothing.
-const MANAGER_MARKER: &str = "2";
-
-/// The prefix every operation identity starts with.
-const PREFIX: &str = "trogonaiop";
-
-/// How many characters a SHA-256 digest is written as.
-const DIGEST_CHARS: usize = 64;
-
 /// An operation identity, bound to the invocation that raised it.
 ///
 /// Canonical by construction: the only ways to get one are to issue it or to
@@ -97,15 +89,15 @@ impl BoundOperationId {
     #[must_use]
     pub fn parse(value: &str) -> Option<Self> {
         let mut parts = value.split(':');
-        if parts.next()? != PREFIX {
+        if parts.next()? != OPERATION_ID_PREFIX {
             return None;
         }
         let second = parts.next()?;
-        let manager_issued = second == MANAGER_MARKER;
+        let manager_issued = second == OPERATION_MANAGER_MARKER;
         let source_tag = if manager_issued { parts.next()? } else { second };
         let epoch_raw = parts.next()?;
         let digest = parts.next()?;
-        if parts.next().is_some() || digest.len() != DIGEST_CHARS {
+        if parts.next().is_some() || digest.len() != OPERATION_DIGEST_CHARS {
             return None;
         }
         if epoch_raw.is_empty() || (epoch_raw.len() > 1 && epoch_raw.starts_with('0')) {
@@ -167,9 +159,9 @@ impl BoundOperationId {
 
 impl fmt::Display for BoundOperationId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{PREFIX}:")?;
+        write!(formatter, "{OPERATION_ID_PREFIX}:")?;
         if self.authority == OperationAuthority::Manager {
-            write!(formatter, "{MANAGER_MARKER}:")?;
+            write!(formatter, "{OPERATION_MANAGER_MARKER}:")?;
         }
         write!(formatter, "{}:{}:{}", self.source.tag(), self.epoch, self.digest)
     }
@@ -181,86 +173,4 @@ fn invocation_digest(invocation_id: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn issued() -> BoundOperationId {
-        BoundOperationId::issued("q-call", OperationSource::Model, 7)
-    }
-
-    #[test]
-    fn an_issued_identity_reads_back_as_what_was_issued() {
-        let rendered = issued().to_string();
-        let parsed = BoundOperationId::parse(&rendered).expect("an identity trogonai just wrote");
-
-        assert_eq!(parsed, issued());
-        assert_eq!(parsed.source(), OperationSource::Model);
-        assert_eq!(parsed.authority(), OperationAuthority::Manager);
-        assert_eq!(parsed.epoch(), 7);
-        assert!(rendered.starts_with("trogonaiop:2:m:7:"));
-    }
-
-    #[test]
-    fn the_identifier_itself_is_not_in_the_identity() {
-        let rendered = issued().to_string();
-
-        assert!(!rendered.contains("q-call"));
-        assert_eq!(issued().digest().len(), DIGEST_CHARS);
-    }
-
-    #[test]
-    fn an_identity_is_bound_to_the_one_invocation_that_raised_it() {
-        assert!(issued().matches_invocation("q-call"));
-        assert!(!issued().matches_invocation("z-call"));
-    }
-
-    #[test]
-    fn an_older_identity_without_the_manager_marker_still_reads() {
-        let digest = invocation_digest("q-call");
-        let parsed = BoundOperationId::parse(&format!("trogonaiop:h:3:{digest}"))
-            .expect("the spelling a session file may already hold");
-
-        assert_eq!(parsed.authority(), OperationAuthority::ProcessLocal);
-        assert_eq!(parsed.source(), OperationSource::Human);
-        assert_eq!(parsed.to_string(), format!("trogonaiop:h:3:{digest}"));
-    }
-
-    #[test]
-    fn nobody_but_the_manager_can_prove_an_invocation_ran() {
-        let digest = invocation_digest("q-call");
-        let parsed = BoundOperationId::parse(&format!("trogonaiop:m:3:{digest}")).expect("a process-local id");
-
-        assert!(!parsed.matches_invocation("q-call"));
-    }
-
-    #[test]
-    fn what_is_not_the_format_is_refused() {
-        let digest = invocation_digest("q-call");
-        for refused in [
-            String::new(),
-            "trogonaiop".to_owned(),
-            format!("op:2:m:1:{digest}"),
-            format!("trogonaiop:2:x:1:{digest}"),
-            format!("trogonaiop:2:m::{digest}"),
-            format!("trogonaiop:2:m:01:{digest}"),
-            format!("trogonaiop:2:m:1:{}", &digest[..63]),
-            format!("trogonaiop:2:m:1:{}", digest.to_uppercase()),
-            format!("trogonaiop:2:m:1:{digest}:extra"),
-            format!("trogonaiop:2:m:99999999999999999999:{digest}"),
-        ] {
-            assert!(
-                BoundOperationId::parse(&refused).is_none(),
-                "{refused} is not an operation identity"
-            );
-        }
-    }
-
-    #[test]
-    fn a_zero_epoch_parses_and_is_left_for_the_caller_to_judge() {
-        let digest = invocation_digest("q-call");
-        let parsed = BoundOperationId::parse(&format!("trogonaiop:2:m:0:{digest}"))
-            .expect("zero is a number the format can write");
-
-        assert_eq!(parsed.epoch(), 0);
-    }
-}
+mod tests;
