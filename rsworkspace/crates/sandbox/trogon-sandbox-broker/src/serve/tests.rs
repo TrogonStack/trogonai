@@ -46,6 +46,7 @@ fn broker_cli(nats_url: &str, extra: &[&str]) -> Result<Cli, clap::Error> {
         "1",
         "--snapshot-registry",
         "127.0.0.1:1",
+        "--allow-unsigned-dispatch",
     ];
     args.extend_from_slice(extra);
     cli(&args)
@@ -64,6 +65,30 @@ async fn a_nats_url_that_does_not_parse_is_refused() -> TestResult {
     let outcome = run(cli, &InMemoryEnv::new(), CancellationToken::new()).await;
 
     assert!(matches!(outcome, Err(ServeError::Connect(_))), "{outcome:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_missing_signing_key_is_refused_without_the_explicit_opt_in() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let url = format!("nats://{}", server.address());
+    let cli = cli(&[
+        "--nats-url",
+        &url,
+        "--metrics-addr",
+        "127.0.0.1:0",
+        "--jetstream-replicas",
+        "1",
+        "--insecure-dev",
+        "--quota-backend",
+        "in-memory",
+        "--idempotency-backend",
+        "in-memory",
+    ])?;
+
+    let outcome = run(cli, &InMemoryEnv::new(), CancellationToken::new()).await;
+
+    assert!(matches!(outcome, Err(ServeError::SigningBus(_))), "{outcome:?}");
     Ok(())
 }
 

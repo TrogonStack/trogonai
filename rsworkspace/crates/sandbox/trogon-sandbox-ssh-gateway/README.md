@@ -53,9 +53,11 @@ key and pump a pty channel.
 | `--ssh-gateway-tenant` | `SANDBOX_SSH_GATEWAY_TENANT` | `platform` |
 | `--host-key-path` | | `data/trogon-sandbox-ssh-gateway/host_key` |
 | `--max-connections` | | `100` |
+| `--allow-unsigned-dispatch` | `SANDBOX_ALLOW_UNSIGNED_DISPATCH` | `false` |
 
 The dispatch signing key comes from `SANDBOX_DISPATCH_SIGNING_KEY` or
-`SANDBOX_DISPATCH_SIGNING_KEY_FILE`; without one, attach and detach are sent unsigned
-and the gateway logs a warning. The host key is read from `--host-key-path`, or
+`SANDBOX_DISPATCH_SIGNING_KEY_FILE`. Without one the gateway refuses to start, unless
+`--allow-unsigned-dispatch` is set; then attach and detach are sent unsigned and the
+gateway logs a warning. The host key is read from `--host-key-path`, or
 generated and written there on first start. When the credential broker cannot be
 reached, sessions run without registered tokens and the gateway logs a warning.

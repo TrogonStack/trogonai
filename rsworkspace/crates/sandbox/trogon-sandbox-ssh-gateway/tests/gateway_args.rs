@@ -21,3 +21,10 @@ fn an_invalid_api_key_bucket_is_rejected() {
         assert!(parse(&["--api-key-bucket", bucket]).is_err(), "accepted {bucket:?}");
     }
 }
+
+#[test]
+fn unsigned_dispatch_needs_the_explicit_opt_in() -> Result<(), Box<dyn std::error::Error>> {
+    assert!(!parse(&[])?.allow_unsigned_dispatch);
+    assert!(parse(&["--allow-unsigned-dispatch"])?.allow_unsigned_dispatch);
+    Ok(())
+}

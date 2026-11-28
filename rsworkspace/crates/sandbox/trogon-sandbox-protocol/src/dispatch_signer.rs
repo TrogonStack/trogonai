@@ -11,7 +11,7 @@ use crate::constants::{
     AUTH_FIELD, DEFAULT_TTL, ENV_SIGNING_KEY, ENV_SIGNING_KEY_FILE, ENV_SIGNING_KEY_ID, ENV_SIGNING_TTL_SECS,
 };
 use crate::dispatch_envelope::{body_digest, pointer_str, signing_input, string_at, unix};
-use crate::{DispatchSignError, DispatchSignerConfigError};
+use crate::{DispatchSignError, DispatchSignerConfigError, UnsignedDispatch};
 
 /// The broker's signing half.
 pub struct DispatchSigner {
@@ -59,6 +59,27 @@ impl DispatchSigner {
     /// Reads the signer from the process environment; `Ok(None)` when no key is set.
     pub fn from_env(env: &impl ReadEnv) -> Result<Option<Self>, DispatchSignerConfigError> {
         Self::from_lookup(&|name| env.var(name).ok())
+    }
+
+    /// Reads the signer from the process environment. A missing key is an error unless `unsigned` is
+    /// [`UnsignedDispatch::Allowed`], in which case it is `Ok(None)`.
+    pub fn from_env_required(
+        env: &impl ReadEnv,
+        unsigned: UnsignedDispatch,
+    ) -> Result<Option<Self>, DispatchSignerConfigError> {
+        Self::from_lookup_required(&|name| env.var(name).ok(), unsigned)
+    }
+
+    /// [`from_env_required`](Self::from_env_required) over the variables `lookup` returns.
+    pub fn from_lookup_required(
+        lookup: &dyn Fn(&str) -> Option<String>,
+        unsigned: UnsignedDispatch,
+    ) -> Result<Option<Self>, DispatchSignerConfigError> {
+        match (Self::from_lookup(lookup)?, unsigned) {
+            (Some(signer), _) => Ok(Some(signer)),
+            (None, UnsignedDispatch::Allowed) => Ok(None),
+            (None, UnsignedDispatch::Refused) => Err(DispatchSignerConfigError::KeyRequired),
+        }
     }
 
     /// Reads the signer from the variables `lookup` returns; `Ok(None)` when no key is set.

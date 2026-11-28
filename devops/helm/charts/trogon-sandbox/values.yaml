@@ -22,8 +22,10 @@ global:
   # pods do not start without it. signingKeyKey holds the broker's base64
   # Ed25519 seed and publicKeysKey the matching "k1:<base64 public key>" entry
   # (k1 is the broker's default key id). For a staged rollout set verify to
-  # warn first, then back to require. Remove the whole block to leave signing
-  # unconfigured.
+  # warn first, then back to require. The broker and the ssh gateway refuse to
+  # start without a signing key: removing the whole block fails the render
+  # unless allowUnsignedDispatch is true.
+  allowUnsignedDispatch: false
   dispatchAuth:
     verify: require
     secretName: sandbox-dispatch-auth

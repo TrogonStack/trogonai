@@ -20,7 +20,7 @@ use tracing::warn;
 use trogon_sandbox_contract::{
     CancelOwnedLeaseRequest, DispatchAttemptId, LeaseId, NativeSnapshotDeleteRequest, PurgeNamedRequest, TenantId,
 };
-use trogon_sandbox_protocol::{DispatchSigner, SignedSubject, VerbScope, classify_subject};
+use trogon_sandbox_protocol::{DispatchSigner, SignedSubject, UnsignedDispatch, VerbScope, classify_subject};
 use trogon_std::env::ReadEnv;
 
 use crate::active_lease::ActiveLeaseStore;
@@ -42,14 +42,16 @@ pub struct SigningBus {
     tenants: Mutex<HashMap<LeaseId, TenantId>>,
 }
 
-/// Wraps `inner` when a signing key is configured in the environment;
-/// otherwise returns it untouched.
+/// Wraps `inner` when a signing key is configured in the environment. No key
+/// is an error unless `unsigned` allows it, in which case `inner` is returned
+/// untouched.
 pub fn wrap_from_env(
     env: &impl ReadEnv,
+    unsigned: UnsignedDispatch,
     inner: impl BrokerBus + 'static,
     leases: &Arc<dyn ActiveLeaseStore>,
 ) -> Result<Arc<dyn BrokerBus>, SigningBusError> {
-    let signer = DispatchSigner::from_env(env)?;
+    let signer = DispatchSigner::from_env_required(env, unsigned)?;
     Ok(match signer {
         Some(signer) => Arc::new(SigningBus::new(Arc::new(inner), Arc::clone(leases), Arc::new(signer))),
         None => Arc::new(inner),

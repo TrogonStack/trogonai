@@ -169,6 +169,7 @@ mod thaw_outcome;
 mod tls_trust;
 mod unknown_provider_kind_error;
 mod unpaired_reason;
+mod unsigned_dispatch;
 mod verb_scope;
 mod verified_request;
 mod verified_subscriber;
@@ -203,8 +204,9 @@ pub use command_exit_error::CommandExitError;
 pub use command_reply_fit::{fit_poll_command_response, fit_run_command_response};
 pub use compiled_fs_entry::CompiledFsEntry;
 pub use constants::{
-    AUTH_FIELD, AUTH_HEADER, ENV_FENCE_EPOCH, ENV_FENCE_FILE, ENV_PUBLIC_KEYS, ENV_PUBLIC_KEYS_FILE, ENV_SIGNING_KEY,
-    ENV_SIGNING_KEY_FILE, ENV_SIGNING_KEY_ID, ENV_SIGNING_TTL_SECS, ENV_VERIFY_MODE, OP_LEASE_DISPATCH,
+    AUTH_FIELD, AUTH_HEADER, ENV_ALLOW_UNSIGNED_DISPATCH, ENV_FENCE_EPOCH, ENV_FENCE_FILE, ENV_PUBLIC_KEYS,
+    ENV_PUBLIC_KEYS_FILE, ENV_SIGNING_KEY, ENV_SIGNING_KEY_FILE, ENV_SIGNING_KEY_ID, ENV_SIGNING_TTL_SECS,
+    ENV_VERIFY_MODE, OP_LEASE_DISPATCH,
 };
 pub use constants::{
     COMMAND_REPLY_MARKER_ROOM, CONFIRMATIONS, DEFAULT_CHECK_INTERVAL, DEFAULT_GRACE, DEFAULT_PARTITION_AFTER,
@@ -371,6 +373,7 @@ pub use tls_trust::{CA_TRUST_ENV_VARS, ca_trust_env};
 pub use trogon_sandbox_contract::HostMatch;
 pub use unknown_provider_kind_error::UnknownProviderKindError;
 pub use unpaired_reason::UnpairedReason;
+pub use unsigned_dispatch::UnsignedDispatch;
 pub use verb_scope::VerbScope;
 pub use verified_request::VerifiedRequest;
 pub use verified_subscriber::VerifiedSubscriber;

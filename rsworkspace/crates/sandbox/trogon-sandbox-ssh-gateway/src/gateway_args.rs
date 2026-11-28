@@ -39,6 +39,12 @@ pub struct GatewayArgs {
     #[arg(long, default_value = "100")]
     pub max_connections: NonZeroUsize,
 
+    /// Development-only: lets the gateway start without a dispatch signing key, so ssh attach and
+    /// detach are sent unsigned. Without it a missing `SANDBOX_DISPATCH_SIGNING_KEY` or
+    /// `SANDBOX_DISPATCH_SIGNING_KEY_FILE` stops the gateway at startup.
+    #[arg(long, env = "SANDBOX_ALLOW_UNSIGNED_DISPATCH", default_value_t = false)]
+    pub allow_unsigned_dispatch: bool,
+
     #[command(flatten)]
     pub observability: ObservabilityArgs,
 }
