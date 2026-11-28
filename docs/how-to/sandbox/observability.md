@@ -72,7 +72,7 @@ With NATS, the broker, the snapshot builder and a worker running:
 ```sh
 export SANDBOX_OTLP_ENDPOINT=http://127.0.0.1:4318/v1/traces
 
-cargo run -p trogon-sandbox-broker -- --nats-url nats://127.0.0.1:4222 --insecure-dev
+cargo run -p trogon-sandbox-broker -- --nats-url nats://127.0.0.1:4222 --insecure-dev --allow-unsigned-dispatch
 cargo run -p trogon-sandbox-snapshot-builder -- --nats-url nats://127.0.0.1:4222
 cargo run -p trogon-sandbox-docker-worker -- --nats-url nats://127.0.0.1:4222
 ```

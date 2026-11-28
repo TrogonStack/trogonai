@@ -21,6 +21,8 @@ where
     let (_tracing, _registry) =
         trogon_sandbox_observability::bootstrap("trogon-sandbox-ssh-gateway", SSH_GATEWAY, &args.observability)?;
 
+    let signer = DispatchSigner::from_env_required(&SystemEnv, args.allow_unsigned_dispatch.into())?;
+
     let nats = async_nats::connect(&args.nats_url).await?;
     info!(url = %args.nats_url, "connected to NATS");
     let health = args.observability.health().clone();
@@ -31,7 +33,7 @@ where
     );
 
     let mut backend = NatsSshTunnelBackend::new(nats.clone());
-    match DispatchSigner::from_env(&SystemEnv)? {
+    match signer {
         Some(signer) => backend = backend.with_signer(Arc::new(signer)),
         None => warn!("no dispatch signing key; ssh attach and detach are sent unsigned"),
     }

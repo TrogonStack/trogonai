@@ -35,7 +35,8 @@ async fn free_addr() -> TestResult<SocketAddr> {
     Ok(addr)
 }
 
-fn gateway(nats_url: &str, listen: SocketAddr, host_key: &Path) -> Command {
+/// The gateway as an operator who sets no signing key and no opt-in would start it.
+fn bare_gateway(nats_url: &str, listen: SocketAddr, host_key: &Path) -> Command {
     let mut command = Command::new(BINARY);
     command
         .args(["--nats-url", nats_url])
@@ -48,6 +49,13 @@ fn gateway(nats_url: &str, listen: SocketAddr, host_key: &Path) -> Command {
         .env_remove("SANDBOX_DISPATCH_VERIFY")
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+    command
+}
+
+/// The gateway with the explicit opt-in to unsigned dispatch, for tests about something else.
+fn gateway(nats_url: &str, listen: SocketAddr, host_key: &Path) -> Command {
+    let mut command = bare_gateway(nats_url, listen, host_key);
+    command.arg("--allow-unsigned-dispatch");
     command
 }
 
@@ -110,6 +118,20 @@ async fn an_unusable_host_key_path_stops_the_gateway() -> TestResult {
         dir.path(),
     ))
     .await?;
+    assert!(!status.success());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_missing_signing_key_stops_the_gateway_without_the_explicit_opt_in() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let dir = tempfile::tempdir()?;
+    let mut command = bare_gateway(
+        &format!("nats://{}", server.address()),
+        free_addr().await?,
+        &dir.path().join("key"),
+    );
+    let status = failing_start(&mut command).await?;
     assert!(!status.success());
     Ok(())
 }
