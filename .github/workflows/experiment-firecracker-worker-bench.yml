@@ -37,7 +37,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm
       - name: Install rootfs tools
-        run: sudo apt-get install -y --no-install-recommends squashfs-tools e2fsprogs
+        run: sudo apt-get install -y --no-install-recommends squashfs-tools e2fsprogs musl-tools
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
         with:
