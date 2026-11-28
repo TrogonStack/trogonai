@@ -10,17 +10,12 @@ use serde_json::json;
 use support::*;
 use tempfile::TempDir;
 use trogon_sandbox_contract::{
-    CancelIntent, DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, ProviderCleanupRequest,
-    ProviderCleanupResponse, ProviderDispatchPayload, ProviderKind, WorkerId,
+    DispatchAttemptId, LeaseEpoch, ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload, WorkerId,
 };
 use trogon_sandbox_daytona_worker::{DaytonaDispatchError, DaytonaWorkerProvider};
 use trogon_sandbox_protocol::AttemptLedger;
 
 const WORKER: &str = "daytona-worker-1";
-
-fn sandbox_route() -> String {
-    format!("/sandbox/{SANDBOX}")
-}
 
 struct Rig {
     fake: Fake,
@@ -29,11 +24,7 @@ struct Rig {
 }
 
 fn ledger(directory: &Path) -> Result<Arc<AttemptLedger>, Boxed> {
-    Ok(Arc::new(AttemptLedger::open(
-        directory.join("ledger.sqlite3"),
-        ProviderKind::Daytona,
-        Some(WorkerId::new(WORKER)?),
-    )?))
+    open_ledger(&directory.join("ledger.sqlite3"), WORKER)
 }
 
 impl Rig {
@@ -66,33 +57,12 @@ impl Rig {
     }
 }
 
-fn target(attempt: &str) -> Result<DispatchTarget, Boxed> {
-    Ok(DispatchTarget {
-        worker_id: WorkerId::new(WORKER)?,
-        attempt_id: DispatchAttemptId::new(attempt)?,
-        epoch: Some(LeaseEpoch::new(1)?),
-    })
-}
-
 fn dispatch(lease: &str, attempt: &str) -> Result<ProviderDispatchPayload, Boxed> {
-    Ok(ProviderDispatchPayload {
-        lease_id: lease_id(lease),
-        request: request()?,
-        correlation_id: None,
-        resolved_drives: Vec::new(),
-        target: Some(target(attempt)?),
-    })
+    targeted_dispatch(lease, WORKER, attempt)
 }
 
 fn cleanup(lease: &str, attempt: &str) -> Result<ProviderCleanupRequest, Boxed> {
-    Ok(ProviderCleanupRequest {
-        identity: LeaseAttemptIdentity {
-            lease_id: lease_id(lease),
-            provider: ProviderKind::Daytona,
-            target: target(attempt)?,
-        },
-        intent: CancelIntent::Release,
-    })
+    targeted_cleanup(lease, WORKER, attempt)
 }
 
 fn cleaned(response: &ProviderCleanupResponse) -> bool {
