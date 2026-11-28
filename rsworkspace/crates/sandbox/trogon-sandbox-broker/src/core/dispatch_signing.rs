@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use tracing::{info, warn};
-use trogon_sandbox_protocol::{DispatchSignError, DispatchSigner, OP_LEASE_DISPATCH};
+use trogon_sandbox_protocol::{DispatchSignError, DispatchSigner, OP_LEASE_DISPATCH, UnsignedDispatch};
 use trogon_std::env::ReadEnv;
 
 use super::{BrokerCore, DispatchSigningError};
@@ -28,10 +28,15 @@ impl BrokerCore {
         signer.sign_payload(&payload, OP_LEASE_DISPATCH).map(Bytes::from)
     }
 
-    /// Installs the signer configured in the environment. No key leaves
-    /// dispatches unsigned with a warning; a bad key is a startup error.
-    pub fn with_dispatch_signer_from_env(self, env: &impl ReadEnv) -> Result<Self, DispatchSigningError> {
-        match DispatchSigner::from_env(env) {
+    /// Installs the signer configured in the environment. No key is a startup
+    /// error unless `unsigned` is [`UnsignedDispatch::Allowed`], which leaves
+    /// dispatches unsigned with a warning; a bad key is always a startup error.
+    pub fn with_dispatch_signer_from_env(
+        self,
+        env: &impl ReadEnv,
+        unsigned: UnsignedDispatch,
+    ) -> Result<Self, DispatchSigningError> {
+        match DispatchSigner::from_env_required(env, unsigned) {
             Ok(Some(signer)) => {
                 info!(key_id = signer.key_id(), "lease dispatches are signed");
                 Ok(self.with_dispatch_signer(Arc::new(signer)))

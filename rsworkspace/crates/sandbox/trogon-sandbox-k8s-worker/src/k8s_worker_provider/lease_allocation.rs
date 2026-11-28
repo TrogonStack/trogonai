@@ -130,10 +130,8 @@ impl K8sWorkerProvider {
         let translate_req = lease_request_for_translate(req)?;
         let mut spec = translate_lease_request_to_sandbox_spec(&translate_req, lease_id)?;
         if let SandboxImage::Snapshot { parent, .. } = &req.spec.image() {
-            let image = parent
-                .as_ref()
-                .map_or_else(|| self.default_image.clone(), |p| p.allowlist_string());
-            spec.image = ImageRef::new(image);
+            let parent = parent.as_ref().ok_or(K8sWorkerError::SnapshotWithoutParentImage)?;
+            spec.image = ImageRef::new(parent.allowlist_string());
         }
 
         let predicted_job = job_name(&spec.repo.owner, &spec.repo.name, &spec.resolved_sha);

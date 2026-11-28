@@ -26,6 +26,9 @@ impl SessionStore for InMemorySessionStore {
 
     async fn lookup(&self, token_hash: &str) -> Result<Option<SessionRecord>, SessionStoreError> {
         let record = self.sessions.read().await.get(token_hash).cloned();
-        Ok(record.filter(|record| !record.is_expired()))
+        match record {
+            Some(record) if record.is_expired()? => Ok(None),
+            other => Ok(other),
+        }
     }
 }

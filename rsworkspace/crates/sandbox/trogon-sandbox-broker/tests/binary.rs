@@ -20,6 +20,9 @@ fn broker() -> Command {
         .env_remove("SPICEDB_TOKEN")
         .env_remove("SANDBOX_AUTHZ_ENFORCE")
         .env_remove("SANDBOX_INSECURE_DEV")
+        .env_remove("SANDBOX_ALLOW_UNSIGNED_DISPATCH")
+        .env_remove("SANDBOX_DISPATCH_SIGNING_KEY")
+        .env_remove("SANDBOX_DISPATCH_SIGNING_KEY_FILE")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -72,9 +75,27 @@ async fn enforced_authz_without_spicedb_is_refused() -> TestResult {
         .env("NATS_URL", format!("nats://{}", server.address()))
         .env("SANDBOX_JETSTREAM_REPLICAS", "1")
         .env("SANDBOX_METRICS_ADDR", "127.0.0.1:0")
+        .arg("--allow-unsigned-dispatch")
         .spawn()?;
     let status = wait_for_exit(child).await?;
     assert!(!status.success());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_missing_signing_key_is_refused_unless_unsigned_dispatch_is_allowed() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let child = broker()
+        .env("NATS_URL", format!("nats://{}", server.address()))
+        .env("SANDBOX_JETSTREAM_REPLICAS", "1")
+        .env("SANDBOX_METRICS_ADDR", "127.0.0.1:0")
+        .arg("--insecure-dev")
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let output = tokio::task::spawn_blocking(move || child.wait_with_output()).await??;
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("--allow-unsigned-dispatch"), "{stderr}");
     Ok(())
 }
 
@@ -99,6 +120,7 @@ async fn a_running_broker_shuts_down_on_sigterm() -> TestResult {
         .env("SANDBOX_JETSTREAM_REPLICAS", "1")
         .env("SANDBOX_METRICS_ADDR", "127.0.0.1:0")
         .arg("--insecure-dev")
+        .arg("--allow-unsigned-dispatch")
         .spawn()?;
     let pid = child.id().to_string();
 

@@ -9,4 +9,6 @@ pub enum GatewayAccessError {
     Unsupported,
     #[error("Daytona refused SSH access: {0}")]
     Refused(String),
+    #[error("the system clock is before the unix epoch, so token expiry cannot be judged")]
+    ClockBeforeEpoch,
 }

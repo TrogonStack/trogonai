@@ -64,7 +64,7 @@ impl PreviewState {
         let GetSandboxDomainResponse::Available { endpoint, access, .. } = response else {
             return Ok(response);
         };
-        let expires_at = now_secs() + self.ttl.as_secs();
+        let expires_at = now_secs()? + self.ttl.as_secs();
         let token = self.keys.issue(&PreviewClaims {
             tenant: session.tenant.clone(),
             lease_id: lease_id.clone(),

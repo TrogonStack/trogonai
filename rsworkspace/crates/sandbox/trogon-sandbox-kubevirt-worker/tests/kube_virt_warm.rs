@@ -183,3 +183,15 @@ async fn an_unfenced_claim_tolerates_a_missing_or_stuck_instance() -> TestResult
     assert!(matches!(result, Err(KubeVirtOpsError::Kube(_))));
     Ok(())
 }
+
+#[tokio::test]
+async fn an_unfenced_claim_still_succeeds_when_the_instance_lookup_fails() -> TestResult {
+    let cluster = FakeCluster::new();
+    let ops = ops(&cluster)?;
+    seed_warm_vm(&cluster, "warm-a", &digest('a')?, None)?;
+    cluster.inject(Fault::new(Verb::Get, "virtualmachineinstances", Effect::Reject(500)));
+    ops.claim_warm_vmi("warm-a", ops.lease_labels("lease-1", "tenant-1"))
+        .await?;
+    assert_eq!(cluster.count_requests(Verb::Patch, "virtualmachineinstances"), 0);
+    Ok(())
+}
