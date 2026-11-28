@@ -1,9 +1,25 @@
-use trogon_sandbox_contract::{LifecycleEvent, ProviderDispatchPayload, ProviderLease, SandboxId, SandboxPhase};
-use trogon_sandbox_protocol::{LifecycleEmitter, PhaseTimer, Provider, ProviderError};
+use trogon_sandbox_contract::{
+    LeaseId, LeaseRequest, LifecycleEvent, ProviderDispatchPayload, ProviderLease, SandboxId, SandboxPhase,
+};
+use trogon_sandbox_protocol::{LifecycleEmitter, PhaseTimer, ProviderError, reject_unsupported_privileged};
 
-use crate::ModalProvider;
+use crate::{AttemptLabel, ModalProvider};
 
 impl ModalProvider {
+    /// Leases a sandbox for `request`, refusing privileged requests Modal cannot honour first. `label` names a
+    /// targeted attempt's sandbox.
+    pub(crate) async fn lease_labeled(
+        &self,
+        request: &LeaseRequest,
+        lease_id: &LeaseId,
+        label: Option<&AttemptLabel>,
+    ) -> Result<ProviderLease, ProviderError> {
+        reject_unsupported_privileged(&request.spec, &self.profile)?;
+        self.lease_inner(request, lease_id, label)
+            .await
+            .map_err(ProviderError::backend)
+    }
+
     /// Leases for `dispatch` and reports each step of the allocation as it happens.
     ///
     /// Events that name the lease before Modal has a sandbox for it use the lease id as the sandbox id, and are
@@ -12,6 +28,7 @@ impl ModalProvider {
         &self,
         emitter: &dyn LifecycleEmitter,
         dispatch: &ProviderDispatchPayload,
+        label: Option<&AttemptLabel>,
     ) -> Result<ProviderLease, ProviderError> {
         let placeholder = SandboxId::new(dispatch.lease_id.as_str()).ok();
         if let Some(sandbox_id) = &placeholder {
@@ -23,7 +40,7 @@ impl ModalProvider {
         }
         let allocate = PhaseTimer::start(SandboxPhase::Allocate);
         emitter.emit(allocate.phase_started()).await;
-        let result = self.lease(&dispatch.request, &dispatch.lease_id).await;
+        let result = self.lease_labeled(&dispatch.request, &dispatch.lease_id, label).await;
         match &result {
             Ok(lease) => {
                 emitter.emit(allocate.complete()).await;

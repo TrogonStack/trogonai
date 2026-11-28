@@ -1,0 +1,134 @@
+use std::sync::Arc;
+
+use trogon_sandbox_contract::{
+    LeaseAttemptIdentity, LeaseId, ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload,
+    ProviderKind, ProviderLease, SandboxId,
+};
+use trogon_sandbox_protocol::{AttemptLedger, LifecycleEmitter};
+
+use crate::constants::ATTEMPT_TAG;
+use crate::{AttemptLabel, ModalApiError, ModalDispatchError, ModalProvider};
+
+impl ModalProvider {
+    /// Keeps targeted dispatches in `ledger`, so a repeat of an attempt gets its first receipt and a cleanup is
+    /// confirmed only once the sandbox is gone. Binds the provider to the ledger's worker id.
+    pub fn configure_dispatch_ledger(&self, ledger: Arc<AttemptLedger>) -> Result<(), ModalDispatchError> {
+        self.bind_worker(ledger.worker_id())?;
+        self.ledger
+            .set(ledger)
+            .map_err(|_| ModalDispatchError::AlreadyConfigured)
+    }
+
+    /// The ledger targeted dispatches are kept in, when the worker keeps one.
+    pub fn dispatch_ledger(&self) -> Option<&Arc<AttemptLedger>> {
+        self.ledger.get()
+    }
+
+    /// Leases the sandbox a targeted dispatch names, once per attempt, reporting the allocation to `emitter`. A
+    /// repeat gets the first receipt, and an attempt that was cleaned up is refused.
+    ///
+    /// The sandbox is created tagged and named for its attempt, so a cleanup finds it even when the allocation failed
+    /// or the worker stopped before recording the receipt.
+    pub async fn lease_dispatch(
+        &self,
+        emitter: &dyn LifecycleEmitter,
+        dispatch: &ProviderDispatchPayload,
+    ) -> Result<ProviderLease, ModalDispatchError> {
+        let ledger = self.dispatch_ledger().ok_or(ModalDispatchError::NotConfigured)?;
+        let target = dispatch.target.clone().ok_or(ModalDispatchError::Untargeted)?;
+        if &target.worker_id != ledger.worker_id() {
+            return Err(ModalDispatchError::TargetMismatch);
+        }
+        let label = AttemptLabel::new(&target.worker_id, &target.attempt_id);
+        let identity = LeaseAttemptIdentity {
+            lease_id: dispatch.lease_id.clone(),
+            provider: ProviderKind::Modal,
+            target,
+        };
+        let receipt = ledger
+            .dispatch(&identity, || async {
+                let mut lease = self.launch(emitter, dispatch, Some(&label)).await?;
+                lease.epoch = identity.target.epoch;
+                Ok::<_, ModalDispatchError>(lease)
+            })
+            .await?;
+        Ok(receipt)
+    }
+
+    /// Ends the sandbox a targeted cleanup names and records the result. The receipt names the sandbox, and an attempt
+    /// that has none is found by its tag, so a cleanup still works after a failed allocation or a restart.
+    pub async fn cleanup_dispatch(&self, request: &ProviderCleanupRequest) -> ProviderCleanupResponse {
+        let failed = |error: ModalDispatchError| ProviderCleanupResponse::Failed {
+            identity: request.identity.clone(),
+            message: error.to_string(),
+        };
+        let Some(ledger) = self.dispatch_ledger() else {
+            return failed(ModalDispatchError::NotConfigured);
+        };
+        if request.identity.provider != ProviderKind::Modal || &request.identity.target.worker_id != ledger.worker_id()
+        {
+            return failed(ModalDispatchError::TargetMismatch);
+        }
+        ledger
+            .cleanup(request, |state| async move {
+                if state.backend_cleaned {
+                    return Ok(());
+                }
+                let lease = &state.identity.lease_id;
+                match state.receipt {
+                    Some(receipt) => self.release_exact(lease, &receipt.sandbox_id).await,
+                    None => {
+                        let target = &state.identity.target;
+                        let label = AttemptLabel::new(&target.worker_id, &target.attempt_id);
+                        self.release_unrecorded(lease, &label).await
+                    }
+                }
+            })
+            .await
+    }
+
+    /// Ends `sandbox` for `lease_id`. A sandbox this worker still holds is ended as a cancel ends it, read-write volume
+    /// push included; one it lost track of is terminated outright. A sandbox that is already gone counts as ended.
+    async fn release_exact(&self, lease_id: &LeaseId, sandbox: &SandboxId) -> Result<(), ModalDispatchError> {
+        let gate = self.lease_gate(lease_id);
+        let _held = gate.lock().await;
+        let held = self
+            .active
+            .lock()
+            .await
+            .get(lease_id)
+            .map(|held| held.sandbox_id.clone());
+        match held {
+            Some(held) if &held != sandbox => Err(ModalDispatchError::ForeignSandbox),
+            Some(_) => Ok(self.cancel_locked(lease_id).await?),
+            None => terminated(self.api.terminate(sandbox).await),
+        }
+    }
+
+    /// Ends every unfinished sandbox tagged for an attempt whose allocation recorded no receipt.
+    async fn release_unrecorded(&self, lease_id: &LeaseId, label: &AttemptLabel) -> Result<(), ModalDispatchError> {
+        let gate = self.lease_gate(lease_id);
+        let _held = gate.lock().await;
+        let found = self
+            .api
+            .find_tagged(
+                &self.config.app_name,
+                self.config.environment.as_deref(),
+                ATTEMPT_TAG,
+                label.tag(),
+            )
+            .await?;
+        for sandbox in found {
+            terminated(self.api.terminate(&sandbox).await)?;
+        }
+        Ok(())
+    }
+}
+
+/// A terminate that found no sandbox still ended it.
+fn terminated(result: Result<(), ModalApiError>) -> Result<(), ModalDispatchError> {
+    match result {
+        Ok(()) | Err(ModalApiError::SandboxNotFound(_)) => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}

@@ -53,6 +53,9 @@ pub struct State {
     pub sandboxes: HashMap<String, String>,
     pub writes: Vec<(String, String, Vec<u8>)>,
     pub terminated: Vec<String>,
+    /// The tags each sandbox was created with, by id.
+    pub tags: HashMap<String, Vec<(String, String)>>,
+    pub find_failure: Option<Failure>,
     pub next: usize,
     pub create_failure: Option<Failure>,
     pub get_failure: Option<Failure>,
@@ -105,6 +108,7 @@ impl ModalSandboxApi for FakeModal {
         state.next += 1;
         let id = format!("sb-{}", state.next);
         state.created.push(spec.clone());
+        state.tags.insert(id.clone(), spec.tags.clone());
         let initial = if state.never_running || state.polls_before_running > 0 {
             "created"
         } else {
@@ -171,6 +175,32 @@ impl ModalSandboxApi for FakeModal {
         }
         state.sandboxes.remove(sandbox_id.as_str());
         Ok(())
+    }
+
+    async fn find_tagged(
+        &self,
+        _app_name: &ModalAppName,
+        _environment: Option<&str>,
+        key: &str,
+        value: &str,
+    ) -> Result<Vec<SandboxId>, ModalApiError> {
+        let state = guard(&self.0);
+        if let Some(failure) = state.find_failure {
+            return Err(failure.error("find"));
+        }
+        let mut found: Vec<String> = state
+            .tags
+            .iter()
+            .filter(|(id, tags)| {
+                state.sandboxes.contains_key(id.as_str()) && tags.iter().any(|(k, v)| k == key && v == value)
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        found.sort();
+        found
+            .into_iter()
+            .map(|id| SandboxId::new(id).map_err(|_| ModalApiError::NoOutput))
+            .collect()
     }
 
     async fn tunnels(&self, _sandbox_id: &SandboxId) -> Result<Vec<ModalTunnel>, ModalApiError> {
