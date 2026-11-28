@@ -101,7 +101,7 @@ impl RusshGatewayShell {
     /// A token for the lease: the cached one while it is good, else a new one.
     async fn token(&self, lease_id: &LeaseId, conn: &mut LeaseConn) -> Result<GatewayAccess, GatewaySessionError> {
         if let Some(cached) = &conn.token
-            && cached.access.usable(cached.minted, Instant::now(), SystemTime::now())
+            && cached.access.usable(cached.minted, Instant::now(), SystemTime::now())?
         {
             return Ok(cached.access.clone());
         }
