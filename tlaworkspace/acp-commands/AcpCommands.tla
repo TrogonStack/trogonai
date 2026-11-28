@@ -4,7 +4,8 @@
 (* JetStream durable, and where a host recreates that durable after it is  *)
 (* lost (acp-nats-agent, `serve_js` and `CommandsResume`).                 *)
 (*                                                                         *)
-(* Commands are published to a Limits stream. Every host pulls from the    *)
+(* Commands are published to a Limits stream (a WorkQueue one for the      *)
+(* "WorkQueue" design). Every host pulls from the                          *)
 (* same durable. A command stays pending on the durable until a host acks  *)
 (* it, and an ack names the durable generation it was delivered on: once   *)
 (* that durable is gone, the ack settles nothing. A pending command can be *)
@@ -21,6 +22,12 @@
 (*   "SharedFloor"   after the highest ack floor any host recorded in a    *)
 (*                   shared store (a KV key) before pruning by it; a host  *)
 (*                   starting while the durable is gone starts there too.  *)
+(*   "WorkQueue"     COMMANDS uses WorkQueue retention: an ack that lands  *)
+(*                   deletes the command, so every durable starts at the   *)
+(*                   beginning (DeliverAll, which WorkQueue requires). A   *)
+(*                   host tracks a settled command until its ack is        *)
+(*                   confirmed (a double ack); an ack sent to a lost       *)
+(*                   durable may or may not delete the command.            *)
 (***************************************************************************)
 EXTENDS Naturals, FiniteSets, TLC
 
@@ -33,7 +40,7 @@ CONSTANTS
     CanRestart,     \* a crashed host starts again
     CreateOnRestart \* a host starting while the durable is gone creates it at new commands
 
-ASSUME Design \in {"LastSeen", "OldestRunning", "AckFloor", "SharedFloor"}
+ASSUME Design \in {"LastSeen", "OldestRunning", "AckFloor", "SharedFloor", "WorkQueue"}
 
 Seqs == 1..N
 
@@ -43,6 +50,7 @@ VARIABLES
     gen,              \* its generation
     next,             \* next sequence it delivers for the first time
     pending,          \* delivered and not acked on this generation
+    removed,          \* deleted from a WorkQueue stream by an ack
     up,               \* host is running
     running,          \* commands a host is running
     deliveredOn,      \* generation a running command was dispatched from
@@ -58,7 +66,7 @@ VARIABLES
     done,             \* commands that ran to completion somewhere
     crashes
 
-vars == <<published, alive, gen, next, pending, up, running, deliveredOn, heldOn,
+vars == <<published, alive, gen, next, pending, removed, up, running, deliveredOn, heldOn,
           settled, lastSeen, replayingThrough, knownFloor, sharedFloor, subscribedAt,
           dispatched, doubleRun, done, crashes>>
 
@@ -76,6 +84,8 @@ AckFloor == Min(pending \cup {next}) - 1
 Kept(h, s, run) ==
     CASE Design = "OldestRunning" -> {x \in s : \E r \in run : r < x}
       [] Design \in {"AckFloor", "SharedFloor"} -> {x \in s : x > knownFloor[h]}
+      \* Until its ack is confirmed, every durable may deliver it again.
+      [] Design = "WorkQueue"     -> s
       [] OTHER                    -> {}
 
 Pruned(h, s, run) == IF replayingThrough[h] # 0 THEN s ELSE Kept(h, s, run)
@@ -86,6 +96,7 @@ Init ==
     /\ gen = 1
     /\ next = 1
     /\ pending = {}
+    /\ removed = {}
     /\ up = [h \in Hosts |-> TRUE]
     /\ running = [h \in Hosts |-> {}]
     /\ deliveredOn = [h \in Hosts |-> [s \in Seqs |-> 0]]
@@ -104,7 +115,7 @@ Init ==
 Publish ==
     /\ published < N
     /\ published' = published + 1
-    /\ UNCHANGED <<alive, gen, next, pending, up, hostState, sharedFloor, doubleRun, done, crashes>>
+    /\ UNCHANGED <<alive, gen, next, pending, removed, up, hostState, sharedFloor, doubleRun, done, crashes>>
 
 \* Host h runs s: it is tracked as running until it finishes.
 Dispatch(h, s, p) ==
@@ -121,7 +132,7 @@ Receive(h, s, p) ==
        THEN \* Before #1493 a host also tracked no settled commands, and a
             \* redelivery of a running command only restarted its ack_wait, so
             \* the LastSeen results cover that receive behaviour too.
-            /\ UNCHANGED <<replayingThrough, heldOn, settled>>
+            /\ UNCHANGED <<replayingThrough, heldOn, settled, removed>>
             /\ IF s \in running[h]
                THEN /\ pending' = p
                     /\ UNCHANGED <<running, deliveredOn, dispatched, doubleRun>>
@@ -138,9 +149,13 @@ Receive(h, s, p) ==
                          /\ pending' = p \ {s}
                          /\ UNCHANGED <<running, deliveredOn, heldOn, dispatched, doubleRun>>
                     [] OTHER -> Dispatch(h, s, p) /\ heldOn' = heldOn
-               \* The replay is over: settled commands it could reach may go.
-               /\ settled' = [settled EXCEPT ![h] =
-                     IF replayEnds THEN Kept(h, @, running'[h]) ELSE @]
+               \* On a WorkQueue stream the ack of a settled command lands on the
+               \* live durable and deletes it, and the host learns so.
+               /\ LET confirmed == Design = "WorkQueue" /\ s \in settled[h] /\ s \notin running[h]
+                  IN /\ removed' = IF confirmed THEN removed \cup {s} ELSE removed
+                     \* The replay is over: settled commands it could reach may go.
+                     /\ settled' = [settled EXCEPT ![h] =
+                           (IF replayEnds THEN Kept(h, @, running'[h]) ELSE @) \ (IF confirmed THEN {s} ELSE {})]
 
 \* The durable delivers s to h: the next new command, or a pending one again.
 Deliver(h, s) ==
@@ -148,6 +163,7 @@ Deliver(h, s) ==
     /\ up[h]
     /\ \/ /\ s = next
           /\ next <= published
+          /\ s \notin removed
           /\ next' = next + 1
           /\ Receive(h, s, pending \cup {s})
        \/ /\ s \in pending
@@ -162,11 +178,20 @@ Finish(h, s) ==
     /\ s \in running[h]
     /\ LET run == running[h] \ {s}
            gens == {deliveredOn[h][s], heldOn[h][s]}
+           landed == alive /\ gen \in gens
        IN /\ running' = [running EXCEPT ![h] = run]
-          /\ pending' = IF alive /\ gen \in gens THEN pending \ {s} ELSE pending
+          /\ pending' = IF landed THEN pending \ {s} ELSE pending
           /\ deliveredOn' = [deliveredOn EXCEPT ![h][s] = 0]
           /\ heldOn' = [heldOn EXCEPT ![h][s] = 0]
-          /\ settled' = [settled EXCEPT ![h] = Pruned(h, @ \cup {s}, run)]
+          /\ IF Design = "WorkQueue"
+             THEN \* A confirmed ack deleted it, so nothing can deliver it again.
+                  \* An ack sent to a lost durable may still delete it, but the
+                  \* host cannot tell, so it keeps tracking the command.
+                  /\ \E deleted \in BOOLEAN :
+                        removed' = IF landed \/ (alive /\ deleted) THEN removed \cup {s} ELSE removed
+                  /\ settled' = [settled EXCEPT ![h] = IF landed THEN @ ELSE @ \cup {s}]
+             ELSE /\ removed' = removed
+                  /\ settled' = [settled EXCEPT ![h] = Pruned(h, @ \cup {s}, run)]
     /\ done' = done \cup {s}
     /\ UNCHANGED <<published, alive, gen, next, up, lastSeen,
                    replayingThrough, knownFloor, sharedFloor, subscribedAt, dispatched, doubleRun, crashes>>
@@ -180,7 +205,7 @@ ObserveFloor(h) ==
     /\ knownFloor' = [knownFloor EXCEPT ![h] = Max(@, AckFloor)]
     /\ sharedFloor' = IF Design = "SharedFloor" THEN Max(sharedFloor, AckFloor) ELSE sharedFloor
     /\ settled' = [settled EXCEPT ![h] = Pruned(h, @, running[h])]
-    /\ UNCHANGED <<published, alive, gen, next, pending, up, running, deliveredOn, heldOn,
+    /\ UNCHANGED <<published, alive, gen, next, pending, removed, up, running, deliveredOn, heldOn,
                    lastSeen, replayingThrough, subscribedAt, dispatched, doubleRun, done, crashes>>
 
 LoseDurable ==
@@ -188,7 +213,7 @@ LoseDurable ==
     /\ gen < MaxGen
     /\ alive' = FALSE
     /\ pending' = {}
-    /\ UNCHANGED <<published, gen, next, up, hostState, sharedFloor, doubleRun, done, crashes>>
+    /\ UNCHANGED <<published, gen, next, removed, up, hostState, sharedFloor, doubleRun, done, crashes>>
 
 \* Where host h starts a recreated durable.
 RecreateStart(h) ==
@@ -200,6 +225,7 @@ RecreateStart(h) ==
          \* Everything at or below the floor is acked, even one still running
          \* after a redelivery, so the floor alone is enough.
          [] Design = "SharedFloor" -> sharedFloor + 1
+         [] Design = "WorkQueue" -> 1
 
 \* The first host to notice the loss recreates the durable; the others bind to it.
 Recreate(h) ==
@@ -212,7 +238,7 @@ Recreate(h) ==
     /\ alive' = TRUE
     /\ gen' = gen + 1
     /\ pending' = {}
-    /\ UNCHANGED <<published, up, running, deliveredOn, heldOn, settled, lastSeen,
+    /\ UNCHANGED <<published, removed, up, running, deliveredOn, heldOn, settled, lastSeen,
                    knownFloor, sharedFloor, subscribedAt, dispatched, doubleRun, done, crashes>>
 
 \* A crash loses everything the host held; its running commands stay unsettled.
@@ -228,7 +254,8 @@ Crash(h) ==
     /\ replayingThrough' = [replayingThrough EXCEPT ![h] = 0]
     /\ dispatched' = [dispatched EXCEPT ![h] = {}]
     /\ crashes' = crashes + 1
-    /\ UNCHANGED <<published, alive, gen, next, pending, knownFloor, sharedFloor, subscribedAt, doubleRun, done>>
+    /\ UNCHANGED <<published, alive, gen, next, pending, removed, knownFloor, sharedFloor, subscribedAt,
+                   doubleRun, done>>
 
 \* A host starts again and binds to the durable, reading its ack floor.
 Restart(h) ==
@@ -238,7 +265,7 @@ Restart(h) ==
     /\ up' = [up EXCEPT ![h] = TRUE]
     /\ subscribedAt' = [subscribedAt EXCEPT ![h] = published + 1]
     /\ knownFloor' = [knownFloor EXCEPT ![h] = Max(@, AckFloor)]
-    /\ UNCHANGED <<published, alive, gen, next, pending, running, deliveredOn, heldOn, settled,
+    /\ UNCHANGED <<published, alive, gen, next, pending, removed, running, deliveredOn, heldOn, settled,
                    lastSeen, replayingThrough, sharedFloor, dispatched, doubleRun, done, crashes>>
 
 \* A host starting while the durable is gone creates it: at new commands
@@ -250,18 +277,30 @@ RestartCreating(h) ==
     /\ ~alive
     /\ up' = [up EXCEPT ![h] = TRUE]
     /\ subscribedAt' = [subscribedAt EXCEPT ![h] = published + 1]
-    /\ LET start == IF Design = "SharedFloor" THEN sharedFloor + 1 ELSE published + 1
+    /\ LET start == CASE Design = "SharedFloor" -> sharedFloor + 1
+                       [] Design = "WorkQueue" -> 1
+                       [] OTHER -> published + 1
        IN /\ next' = start
           /\ knownFloor' = [knownFloor EXCEPT ![h] = start - 1]
     /\ alive' = TRUE
     /\ gen' = gen + 1
     /\ pending' = {}
-    /\ UNCHANGED <<published, running, deliveredOn, heldOn, settled, lastSeen,
+    /\ UNCHANGED <<published, removed, running, deliveredOn, heldOn, settled, lastSeen,
                    replayingThrough, sharedFloor, dispatched, doubleRun, done, crashes>>
+
+\* The durable moves past a command an ack deleted from a WorkQueue stream.
+SkipRemoved ==
+    /\ alive
+    /\ next <= published
+    /\ next \in removed
+    /\ next' = next + 1
+    /\ UNCHANGED <<published, alive, gen, pending, removed, up, hostState, sharedFloor, doubleRun, done,
+                   crashes>>
 
 Next ==
     \/ Publish
     \/ LoseDurable
+    \/ SkipRemoved
     \/ \E h \in Hosts :
           \/ Recreate(h)
           \/ ObserveFloor(h)
@@ -282,6 +321,7 @@ TypeOK ==
     /\ published \in 0..N
     /\ next \in 1..(N + 1)
     /\ pending \subseteq Seqs
+    /\ removed \subseteq done
     /\ done \subseteq Seqs
     /\ \A h \in Hosts : running[h] \subseteq Seqs /\ settled[h] \subseteq Seqs
 

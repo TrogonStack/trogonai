@@ -36,7 +36,7 @@ result.
 Agent hosts pull commands from one shared JetStream durable
 (`acp-nats-agent`, `serve_js`). When the durable is lost, a host recreates it,
 and where the recreated durable starts decides whether commands are skipped or
-run twice. `AcpCommands.tla` describes the four designs it compares and its two
+run twice. `AcpCommands.tla` describes the five designs it compares and its two
 properties: `NoStrandedCommand` (no command is left that no host will ever
 receive) and `NoDoubleRunOnAHost` (one host incarnation never runs a command
 twice).
@@ -55,6 +55,7 @@ With N = 3 commands, one durable loss and one host crash, TLC finds:
 | | A host recreating from a floor it read long ago replays commands another host settled and pruned since. | `AckFloor_TwoHosts_DoubleRun` |
 | | A host starting while the durable is gone creates it at new commands (`DeliverPolicy::New`), skipping the backlog. | `AckFloor_TwoHosts_RestartCreates` |
 | `SharedFloor` | Holds, for both properties, on two hosts with restarts and restarts that create the durable. | `SharedFloor_TwoHosts` |
+| `WorkQueue` | Holds the same way, with COMMANDS on WorkQueue retention: acks delete commands and every durable starts at the beginning. A host must track a settled command until its ack is confirmed; without that, a lost ack runs it twice. | `WorkQueue_OneHost`, `WorkQueue_TwoHosts` |
 
 Configs whose results another one implies are left out: a one-host run is a
 two-host run where the second host never acts, and turning an action off only
@@ -64,3 +65,9 @@ removes behaviours.
 records the floor in the shared store before it prunes by it, and the recreate
 starts at the shared floor alone rather than at the oldest command the
 recreating host still runs.
+
+`WorkQueue` holds with less machinery: the stream itself is the record of what
+is unsettled, so there is no floor to keep. What it still needs is lost acks
+handled: an ack can go to a durable that is gone, and an ack sent to a lost
+durable may or may not delete the command, so a host keeps a settled command
+until a double ack confirms it.
