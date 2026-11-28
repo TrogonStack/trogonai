@@ -1,4 +1,4 @@
-use crate::client_gate::{AdmitAll, ClientGate};
+use crate::client_gate::{AdmitAll, ClientGate, scope_request_client};
 use crate::constants::SESSION_READY_SUFFIX;
 use acp_nats::constants::RESUME_REWIND;
 use acp_nats::jetstream::consumers::{
@@ -329,21 +329,25 @@ async fn dispatch_message<N: PublishClient + FlushClient, A: AgentHandler + Sync
         return;
     };
 
-    if let Err(refusal) = gate.admit(requesting_client(msg.headers.as_ref())) {
+    let client = requesting_client(msg.headers.as_ref());
+    if let Err(refusal) = gate.admit(client) {
         refuse(&msg, &refusal, nats).await;
         return;
     }
 
-    let (result, session_id) = match parsed {
-        ParsedAgentSubject::Global(method) => {
-            let r = dispatch_global(method, &msg, agent, nats).await;
-            (r, None)
+    let (result, session_id) = scope_request_client(client, async {
+        match parsed {
+            ParsedAgentSubject::Global(method) => {
+                let r = dispatch_global(method, &msg, agent, nats).await;
+                (r, None)
+            }
+            ParsedAgentSubject::Session { session_id, method } => {
+                let r = dispatch_session(method, &session_id, &msg, agent, nats).await;
+                (r, Some(session_id))
+            }
         }
-        ParsedAgentSubject::Session { session_id, method } => {
-            let r = dispatch_session(method, &session_id, &msg, agent, nats).await;
-            (r, Some(session_id))
-        }
-    };
+    })
+    .await;
 
     if let Err(e) = result {
         let sid = session_id.as_ref().map(|s| s.as_str()).unwrap_or("-");
@@ -1228,7 +1232,8 @@ async fn dispatch_js_message<
     };
     let subject = msg.subject.as_str();
 
-    if let Err(refusal) = gate.admit(requesting_client(msg.headers.as_ref())) {
+    let client = requesting_client(msg.headers.as_ref());
+    if let Err(refusal) = gate.admit(client) {
         refuse(&msg, &refusal, nats).await;
         // Consumed: redelivering it would only be refused again.
         if let Err(e) = js_msg.ack().await {
@@ -1237,20 +1242,23 @@ async fn dispatch_js_message<
         return;
     }
 
-    let result = match method {
-        SessionAgentMethod::Prompt => {
-            handle_jsonrpc_request(
-                &msg,
-                method.protocol_method(),
-                nats,
-                in_session(&session_id, |req: PromptRequest| {
-                    with_keepalive(js_msg, agent.prompt(req))
-                }),
-            )
-            .await
+    let result = scope_request_client(client, async {
+        match method {
+            SessionAgentMethod::Prompt => {
+                handle_jsonrpc_request(
+                    &msg,
+                    method.protocol_method(),
+                    nats,
+                    in_session(&session_id, |req: PromptRequest| {
+                        with_keepalive(js_msg, agent.prompt(req))
+                    }),
+                )
+                .await
+            }
+            other => dispatch_session(other, &session_id, &msg, agent, nats).await,
         }
-        other => dispatch_session(other, &session_id, &msg, agent, nats).await,
-    };
+    })
+    .await;
 
     match &result {
         Ok(()) => {

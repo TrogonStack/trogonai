@@ -20,6 +20,7 @@ use trogon_nats::jetstream::{MockJetStreamConsumer, MockJetStreamConsumerFactory
 /// The child, recording which calls reach it.
 #[derive(Default)]
 struct Child {
+    pause_initialize: Option<tokio::sync::Notify>,
     calls: Mutex<Vec<String>>,
 }
 
@@ -33,6 +34,9 @@ impl Child {
 impl acp_nats::AgentHandler for Child {
     async fn initialize(&self, args: InitializeRequest) -> Result<InitializeResponse> {
         self.record("initialize");
+        if let Some(pause) = &self.pause_initialize {
+            pause.notified().await;
+        }
         Ok(InitializeResponse::new(args.protocol_version))
     }
 
@@ -107,13 +111,17 @@ impl acp_nats::AgentHandler for ChildCalls {
 
 impl Host {
     fn start() -> Self {
+        Self::with_child(Child::default())
+    }
+
+    fn with_child(child: Child) -> Self {
         let nats = MockNatsClient::new();
         let global = nats.inject_messages();
         let ext = nats.inject_messages();
         let factory = MockJetStreamConsumerFactory::new();
         let (consumer, commands) = MockJetStreamConsumer::new();
         factory.add_consumer(consumer);
-        let child = Arc::new(Child::default());
+        let child = Arc::new(child);
         let agent = InitializedAgent::new(
             ChildCalls(child.clone()),
             None,
@@ -150,6 +158,17 @@ impl Host {
         method: &str,
         args: &Req,
     ) -> Result<Res> {
+        let inbox = self.send_request(client, subject, method, args);
+        self.reply_on(&inbox).await
+    }
+
+    fn send_request<Req: serde::Serialize>(
+        &self,
+        client: Option<&str>,
+        subject: &str,
+        method: &str,
+        args: &Req,
+    ) -> String {
         let inbox = format!("_INBOX.{}", uuid());
         let encoded = encode_request(method, RequestId::String(uuid()), args).unwrap();
         self.global
@@ -160,7 +179,7 @@ impl Host {
                 encoded.body,
             ))
             .unwrap();
-        self.reply_on(&inbox).await
+        inbox
     }
 
     /// Sends a session command through COMMANDS, as the bridge's JetStream
@@ -173,15 +192,7 @@ impl Host {
         args: &Req,
     ) -> Result<Res> {
         let before = self.published_on("acp.v1.session.s1.agent.response").len();
-        let encoded = encode_request(method, RequestId::String(uuid()), args).unwrap();
-        self.commands
-            .unbounded_send(Ok(MockJsMessage::new(message(
-                subject,
-                None,
-                stamped(encoded.headers, client),
-                encoded.body,
-            ))))
-            .unwrap();
+        self.send_command(client, subject, method, args);
         for _ in 0..1000 {
             let replies = self.published_on("acp.v1.session.s1.agent.response");
             if replies.len() > before {
@@ -191,6 +202,18 @@ impl Host {
             tokio::task::yield_now().await;
         }
         panic!("no reply to {subject}");
+    }
+
+    fn send_command<Req: serde::Serialize>(&self, client: Option<&str>, subject: &str, method: &str, args: &Req) {
+        let encoded = encode_request(method, RequestId::String(uuid()), args).unwrap();
+        self.commands
+            .unbounded_send(Ok(MockJsMessage::new(message(
+                subject,
+                None,
+                stamped(encoded.headers, client),
+                encoded.body,
+            ))))
+            .unwrap();
     }
 
     async fn notify<Req: serde::Serialize>(&self, client: Option<&str>, subject: &str, method: &str, args: &Req) {
@@ -376,6 +399,55 @@ async fn a_second_client_is_refused_on_every_request_and_the_first_keeps_working
                 .await
                 .expect("discord's session is still its own");
             assert_eq!(reply.stop_reason, StopReason::EndTurn);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn requests_waiting_on_initialize_observe_the_winning_claim() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let host = Host::with_child(Child {
+                pause_initialize: Some(tokio::sync::Notify::new()),
+                ..Child::default()
+            });
+            let init = host.send_request(
+                Some("discord"),
+                "acp.v1.global.agent.initialize",
+                "initialize",
+                &initialize("discord"),
+            );
+            // Paused time advances when the runnable tasks have stalled.
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            assert_eq!(host.calls(), ["initialize"]);
+            let session = host.send_request(
+                Some("zed"),
+                "acp.v1.global.agent.session.new",
+                "session/new",
+                &NewSessionRequest::new("/tmp"),
+            );
+            host.send_command(
+                Some("zed"),
+                "acp.v1.session.s1.agent.prompt",
+                "session/prompt",
+                &PromptRequest::new("s1", vec![]),
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+
+            host.child.pause_initialize.as_ref().unwrap().notify_one();
+            host.reply_on::<InitializeResponse>(&init)
+                .await
+                .expect("discord claims the host");
+            assert_refused(
+                host.reply_on::<NewSessionResponse>(&session).await,
+                "queued session/new",
+            );
+            assert_refused(
+                host.reply_on::<PromptResponse>("acp.v1.session.s1.agent.response")
+                    .await,
+                "queued session/prompt",
+            );
+            assert_eq!(host.calls(), ["initialize"]);
         })
         .await;
 }

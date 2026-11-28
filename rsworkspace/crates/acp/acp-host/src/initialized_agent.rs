@@ -52,8 +52,8 @@ use tracing::{info, warn};
 ///
 /// A second, different client is refused by the [`ClientClaim`] before
 /// anything reaches the child: here for `initialize`, which names its client
-/// in `clientInfo`, and on the NATS side for everything else, which names it
-/// in a header (see [`Self::claim`]). An `initialize` the child answered
+/// in `clientInfo`. Other requests name the client in a NATS header, checked
+/// at dispatch and again under the child lock before forwarding. An `initialize` the child answered
 /// claims the host, and so does one that relaunches the child, as it asks for
 /// the relaunch.
 pub struct InitializedAgent<A> {
@@ -151,6 +151,8 @@ impl<A: AgentHandler + Send + Sync> InitializedAgent<A> {
     /// Makes sure the child is initialized before it gets any other request.
     async fn ready(&self) -> Result<()> {
         let mut child = self.child.lock().await;
+        // An initialize can claim the host while this request waits for the child.
+        acp_nats_agent::ClientGate::admit_current_request(self.claim.as_ref())?;
         if child.is_none() {
             warn!(
                 "a request reached the agent before any client initialized it; initializing it with defaults \
