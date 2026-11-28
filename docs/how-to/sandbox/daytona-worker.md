@@ -30,10 +30,13 @@ by all workers. See [Observe the sandbox stack](./observability.md).
 
 ## Targeted dispatch
 
-With `SANDBOX_DAYTONA_DISPATCH_LEDGER_FILE` set, the worker takes its id from the
-ledger and announces the `TargetedV1` dispatch protocol. The broker then sends a
-Daytona lease to a worker that announces it when one has capacity, and to legacy
-workers otherwise, so a fleet can move over one worker at a time.
+With `SANDBOX_DAYTONA_DISPATCH_LEDGER_FILE` set and `SANDBOX_DISPATCH_VERIFY=require`,
+the worker takes its id from the ledger and announces the `TargetedV1` dispatch
+protocol. The broker then sends a Daytona lease to a worker that announces it
+when one has capacity, and to legacy workers otherwise, so a fleet can move over
+one worker at a time. A worker with a ledger whose signatures are not required
+stays on the legacy protocol and logs a warning, since it could not authorize a
+single cleanup.
 
 - Each dispatch attempt is recorded in the ledger. A repeat of an attempt gets
   its first receipt, and an attempt that was cleaned up is refused.
@@ -43,7 +46,9 @@ workers otherwise, so a fleet can move over one worker at a time.
 - A cleanup removes the lease's native snapshots that were not kept before it
   deletes the sandbox, the same as a cancel.
 - A cleanup finds the sandbox by the attempt's receipt and its snapshots through
-  snapshot custody, so it still works after the worker restarts.
+  snapshot custody, so it still works after the worker restarts. Until then, the
+  heartbeat counts the sandboxes the ledger holds a receipt for, so a restart
+  does not report their capacity as free.
 - A cleanup runs only when it is signed for exactly the lease, worker, attempt
   and epoch it names.
 - The worker keeps serving the shared lease subject, so legacy dispatches still

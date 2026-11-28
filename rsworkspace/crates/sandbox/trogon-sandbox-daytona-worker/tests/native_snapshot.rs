@@ -309,7 +309,11 @@ async fn a_targeted_cleanup_after_a_restart_still_deletes_the_snapshots_and_the_
     let ledger = served.provider.dispatch_ledger().cloned().ok_or("no ledger")?;
     let restarted = served.restarted_provider()?;
     restarted.configure_dispatch_ledger(ledger)?;
-    assert_eq!(restarted.active_lease_count().await, 0);
+    assert_eq!(
+        restarted.active_lease_count().await,
+        1,
+        "the ledger still holds the sandbox"
+    );
 
     let cleaned = restarted.cleanup_dispatch(&targeted_cleanup()?).await;
 
@@ -319,6 +323,7 @@ async fn a_targeted_cleanup_after_a_restart_still_deletes_the_snapshots_and_the_
     );
     assert_eq!(served.fake.count("DELETE", &id_route()), 1);
     assert_eq!(served.fake.count("DELETE", &sandbox_route()), 1);
+    assert_eq!(restarted.active_lease_count().await, 0);
     served.stop().await
 }
 

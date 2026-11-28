@@ -1,7 +1,7 @@
 //! The worker binary with a dispatch ledger and required dispatch signatures: it announces targeted dispatch, answers
 //! a signed dispatch once per attempt, refuses a cleanup signed for another assignment, and confirms a cleanup only
 //! once the sandbox is deleted, so a failed delete is retried. Like a legacy cancel, a cleanup ends the lease's
-//! terminals.
+//! terminals. Without required signatures it stays on legacy dispatch, since it could not authorize a cleanup.
 
 #![cfg(unix)]
 
@@ -103,6 +103,31 @@ async fn fake() -> Result<Fake, Boxed> {
     Ok(fake)
 }
 
+/// The worker binary against `fake`, keeping its dispatch ledger at `ledger`.
+fn worker_command(nats: &JetStreamTestServer, fake: &Fake, ledger: &std::path::Path) -> Command {
+    let mut command = Command::new(BINARY);
+    command
+        .env_clear()
+        .env("PATH", SystemEnv.var("PATH").unwrap_or_default())
+        .env("DAYTONA_API_KEY", key())
+        .env("RUST_LOG", "off")
+        .env("SANDBOX_NATS_URL", format!("nats://{}", nats.address()))
+        .env("DAYTONA_BASE_URL", &fake.url)
+        .env("SANDBOX_DAYTONA_DISPATCH_LEDGER_FILE", ledger)
+        .args(["--metrics-addr", "127.0.0.1:0"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    command
+}
+
+/// The first heartbeat on `client`'s `beats`.
+async fn first_heartbeat(beats: &mut async_nats::Subscriber) -> Result<WorkerHeartbeat, Boxed> {
+    let beat = tokio::time::timeout(WAIT, beats.next()).await?.ok_or("no heartbeat")?;
+    Ok(serde_json::from_slice(&beat.payload)?)
+}
+
 /// Starts the worker binary against `fake` with a dispatch ledger and required signatures, and waits for its first
 /// heartbeat.
 async fn start(nats: &JetStreamTestServer, fake: &Fake) -> Result<Worker, Boxed> {
@@ -113,30 +138,14 @@ async fn start(nats: &JetStreamTestServer, fake: &Fake) -> Result<Worker, Boxed>
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::Daytona))
         .await?;
     client.flush().await?;
-    let child = Command::new(BINARY)
-        .env_clear()
-        .env("PATH", SystemEnv.var("PATH").unwrap_or_default())
-        .env("DAYTONA_API_KEY", key())
-        .env("RUST_LOG", "off")
-        .env("SANDBOX_NATS_URL", format!("nats://{}", nats.address()))
-        .env("DAYTONA_BASE_URL", &fake.url)
-        .env(
-            "SANDBOX_DAYTONA_DISPATCH_LEDGER_FILE",
-            ledger.path().join("ledger.sqlite3"),
-        )
+    let child = worker_command(nats, fake, &ledger.path().join("ledger.sqlite3"))
         .env("SANDBOX_DISPATCH_VERIFY", "require")
         .env(
             "SANDBOX_DISPATCH_PUBLIC_KEYS",
             format!("{}:{}", signer.key_id(), signer.public_key_b64()),
         )
-        .args(["--metrics-addr", "127.0.0.1:0"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
         .spawn()?;
-    let beat = tokio::time::timeout(WAIT, beats.next()).await?.ok_or("no heartbeat")?;
-    let beat: WorkerHeartbeat = serde_json::from_slice(&beat.payload)?;
+    let beat = first_heartbeat(&mut beats).await?;
     assert_eq!(beat.dispatch_protocol, WorkerDispatchProtocol::TargetedV1);
     assert!(beat.supports_lease_epoch.is_supported());
     Ok(Worker {
@@ -242,5 +251,23 @@ async fn a_signed_targeted_cleanup_ends_the_lease_terminals() -> TestResult {
         }
     };
     tokio::time::timeout(Duration::from_secs(10), ended).await??;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_ledger_without_required_signatures_stays_on_legacy_dispatch() -> TestResult {
+    let nats = JetStreamTestServer::start().await;
+    let client = nats.client().await;
+    let fake = fake().await?;
+    let ledger = tempfile::tempdir()?;
+    let mut beats = client
+        .subscribe(subjects::worker_heartbeat_filter(ProviderKind::Daytona))
+        .await?;
+    client.flush().await?;
+    let _child = worker_command(&nats, &fake, &ledger.path().join("ledger.sqlite3")).spawn()?;
+
+    let beat = first_heartbeat(&mut beats).await?;
+
+    assert_eq!(beat.dispatch_protocol, WorkerDispatchProtocol::Legacy);
     Ok(())
 }
