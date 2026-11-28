@@ -24,6 +24,12 @@ pub enum K8sProviderError {
     NetworkPolicy(#[from] K8sNetworkPolicyError),
     #[error(transparent)]
     Secret(#[from] K8sSecretError),
+    #[error("allowed egress host {host:?} is not a valid host pattern")]
+    InvalidAllowedHost {
+        host: String,
+        #[source]
+        source: trogon_sandbox_contract::DomainPatternError,
+    },
     #[error("failed to build Kubernetes client, ensure in-cluster SA token or KUBECONFIG is available")]
     BuildClient(#[source] kube::Error),
     #[error("failed to create egress-proxy ConfigMap")]

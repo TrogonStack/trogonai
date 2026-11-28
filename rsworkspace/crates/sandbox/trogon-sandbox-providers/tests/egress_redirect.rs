@@ -1,9 +1,9 @@
 use trogon_sandbox_contract::LeaseId;
 use trogon_sandbox_providers::{
     EGRESS_PROXY_EXEMPT_UID_ENV, EGRESS_PROXY_LEASE_ID_ENV, EGRESS_PROXY_VIOLATION_NATS_URL_ENV, EgressViolationEvents,
-    SinkHost, UID_CHANGE_CAPABILITIES, ViolationSinkEndpoint, ViolationSinkEndpointError, egress_lockdown_command,
-    egress_lockdown_rules, egress_redirect_command, exempt_uid_env_pair, reject_proxy_uid_workload,
-    rewrite_loopback_host,
+    ProxyUidWorkloadError, SinkHost, UID_CHANGE_CAPABILITIES, ViolationSinkEndpoint, ViolationSinkEndpointError,
+    egress_lockdown_command, egress_lockdown_rules, egress_redirect_command, exempt_uid_env_pair,
+    reject_proxy_uid_workload, rewrite_loopback_host,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -129,9 +129,33 @@ fn the_rejection_names_the_user_and_the_proxy_uid() {
 
 #[test]
 fn other_workload_users_are_accepted() {
-    for user in ["0", "65532", "1000:1000", "nonroot", "nonroot:65531", ""] {
+    for user in ["0", "65532", "1000:1000", "1000:nonroot"] {
         assert!(reject_proxy_uid_workload(user).is_ok(), "{user:?}");
     }
+}
+
+#[test]
+fn a_workload_user_without_a_numeric_uid_is_rejected() {
+    for user in ["nonroot", "nonroot:65531", "", ":1000", "root:0"] {
+        let error = reject_proxy_uid_workload(user).err();
+        assert!(
+            matches!(error, Some(ProxyUidWorkloadError::NotNumeric { .. })),
+            "{user:?}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn the_non_numeric_rejection_names_the_user_and_the_proxy_uid() {
+    let message = reject_proxy_uid_workload("nonroot")
+        .err()
+        .map(|error| error.to_string());
+    assert_eq!(
+        message.as_deref(),
+        Some(
+            "user: \"nonroot\" does not start with a numeric uid; with the egress proxy the workload must run as a numeric uid, because a name cannot be checked against the proxy uid 65531"
+        )
+    );
 }
 
 #[test]

@@ -107,6 +107,8 @@ rsworkspace/crates/sandbox/trogon-sandbox-firecracker-worker/src/release_tests/p
 rsworkspace/crates/sandbox/trogon-sandbox-firecracker-worker/tests/oci_rootfs.rs	bounded_scratch_rejects_expansion_and_cache_budget_without_leaving_artifacts	requires root, umoci, e2fsprogs and mount/PID namespace privileges
 rsworkspace/crates/sandbox/trogon-sandbox-firecracker-worker/tests/oci_rootfs.rs	cache_rejects_symlink_injection_mutation_and_a_second_owner	requires root, umoci, e2fsprogs and mount/PID namespace privileges
 rsworkspace/crates/sandbox/trogon-sandbox-firecracker-worker/tests/oci_rootfs.rs	real_umoci_ext4_preserves_whiteouts_hardlinks_modes_and_private_copy	requires root, umoci, e2fsprogs and mount/PID namespace privileges
+rsworkspace/crates/sandbox/trogon-sandbox-hyperlight-worker/src/hyperlight_worker_provider/checkpoint_tests.rs	measure_lease_checkpoint_and_reset_p50	requires KVM or WHP and HYPERLIGHT_TEST_MODULE
+rsworkspace/crates/sandbox/trogon-sandbox-hyperlight-worker/src/hyperlight_worker_provider/checkpoint_tests.rs	resets_the_same_lease_to_named_and_granted_guest_memory	requires KVM or WHP and HYPERLIGHT_TEST_MODULE
 rsworkspace/crates/sandbox/trogon-sandbox-hyperlight-worker/tests/wasm_backend.rs	a_guest_returns_more_than_hyperlights_default_output_buffer	needs a hypervisor and HYPERLIGHT_TEST_MODULE
 rsworkspace/crates/sandbox/trogon-sandbox-hyperlight-worker/tests/wasm_backend.rs	a_layout_that_is_not_a_snapshot_is_refused	needs a hypervisor and HYPERLIGHT_TEST_MODULE
 rsworkspace/crates/sandbox/trogon-sandbox-hyperlight-worker/tests/wasm_backend.rs	a_lease_snapshot_restores_through_the_registry	needs a hypervisor and HYPERLIGHT_TEST_MODULE
