@@ -115,15 +115,20 @@ pub fn exempt_uid_env_pair() -> (&'static str, String) {
     (EGRESS_PROXY_EXEMPT_UID_ENV, ProxyUid::EGRESS_PROXY.to_string())
 }
 
-/// Rejects a workload `user` (`"uid"`, `"uid:gid"` or a name) that is the
-/// proxy uid, since the uid exemption would then cover the workload.
+/// Rejects a workload `user` (`"uid"` or `"uid:gid"`) that is the proxy uid,
+/// since the uid exemption would then cover the workload, and a user whose uid
+/// part is not a number, since a name cannot be checked against the proxy uid.
 pub fn reject_proxy_uid_workload(user: &str) -> Result<(), ProxyUidWorkloadError> {
     let uid = user.split(':').next().unwrap_or(user);
     match uid.parse::<ProxyUid>() {
-        Ok(uid) if uid == ProxyUid::EGRESS_PROXY => Err(ProxyUidWorkloadError {
+        Ok(uid) if uid == ProxyUid::EGRESS_PROXY => Err(ProxyUidWorkloadError::IsProxyUid {
             user: user.to_string(),
             uid,
         }),
-        _ => Ok(()),
+        Ok(_) => Ok(()),
+        Err(_) => Err(ProxyUidWorkloadError::NotNumeric {
+            user: user.to_string(),
+            proxy_uid: ProxyUid::EGRESS_PROXY,
+        }),
     }
 }
