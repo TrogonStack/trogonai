@@ -255,6 +255,12 @@ pub const LEASE_SNAPSHOT_FILTER: &str = "sandbox.lease.snapshot.*";
 pub const LEASE_RESUME_FILTER: &str = "sandbox.lease.resume.*";
 /// Wildcard subscription for `lease_suspend` requests.
 pub const LEASE_SUSPEND_FILTER: &str = "sandbox.lease.suspend.*";
+/// Client request to checkpoint a running lease.
+pub const LEASE_CHECKPOINT_REQUEST: &str = "sandbox.lease.checkpoint.request";
+
+/// Client request to reset a running lease.
+pub const LEASE_RESET_REQUEST: &str = "sandbox.lease.reset.request";
+
 /// Wildcard subscription for `lease_rollback` requests.
 pub const LEASE_ROLLBACK_FILTER: &str = "sandbox.lease.rollback.*";
 /// Wildcard subscription for `lease_wake` requests.

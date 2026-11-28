@@ -8,7 +8,7 @@ use tokio_util::sync::CancellationToken;
 use trogon_sandbox_client::ClientError;
 use trogon_sandbox_contract::{
     AccountLimits, CancelCommandLaunchRequest, CancelCommandLaunchResponse, CancelOperationRequest,
-    CancelOperationResponse, CommandExecution, CreateSandboxGroupResponse, CreateSandboxUserResponse,
+    CancelOperationResponse, CheckpointId, CommandExecution, CreateSandboxGroupResponse, CreateSandboxUserResponse,
     DeleteEntityResponse, DeleteNamedSandboxResponse, DeleteSnapshotTagResponse, Digest, DriveId, DriveRecord,
     DriveStorage, EntityRef, ExecutionId, FileOpRequest, FileOpResponse, GetEntityResponse, GetLeaseByNameResponse,
     GetSandboxDomainResponse, GroupMembershipAction, KillCommandResponse, LeaseError, LeaseGranted, LeaseId, LeaseName,
@@ -171,6 +171,27 @@ impl SandboxBackend for NatsSandboxBackend {
         lease_id: &LeaseId,
     ) -> Result<WakeLeaseResponse, ClientError> {
         self.client_with_key(api_key).wake_lease(tenant, lease_id).await
+    }
+
+    async fn checkpoint_lease(
+        &self,
+        api_key: &str,
+        tenant: TenantId,
+        lease_id: &LeaseId,
+    ) -> Result<CheckpointId, ClientError> {
+        self.client_with_key(api_key).checkpoint_lease(tenant, lease_id).await
+    }
+
+    async fn reset_lease(
+        &self,
+        api_key: &str,
+        tenant: TenantId,
+        lease_id: &LeaseId,
+        checkpoint_id: Option<CheckpointId>,
+    ) -> Result<(), ClientError> {
+        self.client_with_key(api_key)
+            .reset_lease(tenant, lease_id, checkpoint_id)
+            .await
     }
 
     async fn snapshot_lease(

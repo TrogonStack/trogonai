@@ -37,11 +37,24 @@ async fn lease_wasm_guest_via_broker_and_hyperlight_worker() -> TestResult {
 
     let client = stack_support::connect().await?;
     let granted = client.lease(&request, Duration::from_secs(45)).await?;
+    let rewound = async {
+        let checkpoint = client
+            .checkpoint_lease(request.tenant.clone(), &granted.lease_id)
+            .await?;
+        client
+            .reset_lease(request.tenant.clone(), &granted.lease_id, Some(checkpoint))
+            .await?;
+        client
+            .reset_lease(request.tenant.clone(), &granted.lease_id, None)
+            .await
+    }
+    .await;
     let cancelled = client.cancel(&granted.lease_id).await;
 
     assert_eq!(granted.provider, ProviderKind::Hyperlight);
     assert!(!granted.sandbox_id.is_empty());
     assert!(!granted.evidence_subject.is_empty());
+    rewound?;
     cancelled?;
     Ok(())
 }

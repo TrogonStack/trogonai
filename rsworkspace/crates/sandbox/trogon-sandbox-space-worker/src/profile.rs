@@ -22,6 +22,8 @@ pub fn capability_profile(max_leases: MaxLeases) -> ProviderCapabilityProfile {
             layered_deltas: no,
             max_snapshot_size_bytes: None,
             supports_native_snapshots: no,
+            can_checkpoint: no,
+            can_reset: no,
             supports_in_place_rollback: no,
         },
         volume: VolumeCapability {
@@ -92,6 +94,8 @@ pub fn capability_profile(max_leases: MaxLeases) -> ProviderCapabilityProfile {
         performance: PerformanceProfile {
             cold_start_p50_ms: 0,
             cold_restore_p50_ms: 0,
+            checkpoint_p50_us: None,
+            reset_p50_us: None,
             max_concurrent_sandboxes: Some(max_leases.get()),
         },
         resources: ResourceCapability {

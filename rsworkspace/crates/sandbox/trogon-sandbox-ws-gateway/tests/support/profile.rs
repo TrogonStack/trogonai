@@ -19,6 +19,8 @@ pub fn mock_profile(supports_privileged: CapabilitySupport) -> ProviderCapabilit
             layered_deltas: unsupported,
             max_snapshot_size_bytes: None,
             supports_native_snapshots: unsupported,
+            can_checkpoint: unsupported,
+            can_reset: unsupported,
             supports_in_place_rollback: unsupported,
         },
         volume: VolumeCapability {
@@ -78,6 +80,8 @@ pub fn mock_profile(supports_privileged: CapabilitySupport) -> ProviderCapabilit
         performance: PerformanceProfile {
             cold_start_p50_ms: 1,
             cold_restore_p50_ms: 1,
+            checkpoint_p50_us: None,
+            reset_p50_us: None,
             max_concurrent_sandboxes: None,
         },
         resources: ResourceCapability::default(),

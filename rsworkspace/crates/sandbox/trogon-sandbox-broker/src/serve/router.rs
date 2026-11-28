@@ -44,12 +44,16 @@ impl Router {
         H: Fn(Arc<RouteContext>, Req) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Resp> + Send + 'static,
     {
+        let queue = route.queue;
         let route = Arc::new((route, handle));
-        self.raw(subject, move |context, message| {
+        let serve = move |context, message| {
             let route = Arc::clone(&route);
             async move { route.0.serve(context, message, &route.1).await }
-        })
-        .await
+        };
+        match queue {
+            Some(name) => self.queue(subject, name, serve).await,
+            None => self.raw(subject, serve).await,
+        }
     }
 
     pub(crate) async fn lease<Req, Resp, H, Fut>(

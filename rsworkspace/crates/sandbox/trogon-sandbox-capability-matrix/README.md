@@ -99,9 +99,11 @@ Run it from `rsworkspace/`. Without `--write` it only checks and exits non-zero 
 
 | Field | docker | k8s | kubevirt | hyperlight | daytona | aca | subprocess | substrate | v8-wasm | modal | e2b | vercel | fly | proxmox | space | firecracker | firecracker (networked) | memory |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `checkpoint_p50_us` | - | - | - | `880` | - | - | - | - | - | - | - | - | - | - | - | - | - | - |
 | `cold_restore_p50_ms` | `5000` | `10000` | `30000` | `100` | `5000` | `8000` | `100` | `500` | `0` | `0` | `2000` | `2000` | `0` | `0` | `0` | `0` | `0` | `0` |
 | `cold_start_p50_ms` | `500` | `5000` | `5000` | `50` | `2000` | `3000` | `100` | `1500` | `8` | `5000` | `1000` | `1000` | `0` | `0` | `0` | `2000` | `2000` | `0` |
 | `max_concurrent_sandboxes` | `4` | `4` | `2` | `8` | `8` | `4` | `4` | - | - | - | - | - | `4` | `4` | `4` | - | - | - |
+| `reset_p50_us` | - | - | - | `309` | - | - | - | - | - | - | - | - | - | - | - | - | - | - |
 
 ### `placement`
 
@@ -130,7 +132,9 @@ Run it from `rsworkspace/`. Without `--write` it only checks and exits non-zero 
 
 | Field | docker | k8s | kubevirt | hyperlight | daytona | aca | subprocess | substrate | v8-wasm | modal | e2b | vercel | fly | proxmox | space | firecracker | firecracker (networked) | memory |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `can_checkpoint` | `false` | `false` | `false` | `true` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` |
 | `can_checkpoint_running` | `true` | `true` | `true` | `true` | `true` | `false` | `false` | `false` | `false` | `true` | `true` | `false` | `false` | `false` | `false` | `true` | `true` | `false` |
+| `can_reset` | `false` | `false` | `false` | `true` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` |
 | `can_restore` | `true` | `true` | `true` | `true` | `true` | `false` | `false` | `false` | `false` | `true` | `true` | `false` | `false` | `false` | `false` | `true` | `true` | `false` |
 | `can_snapshot` | `true` | `true` | `true` | `true` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `true` | `true` | `false` |
 | `layered_deltas` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` |

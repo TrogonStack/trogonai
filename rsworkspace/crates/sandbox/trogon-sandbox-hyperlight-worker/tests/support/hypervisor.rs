@@ -32,6 +32,7 @@ pub struct FakeWarm;
 
 pub struct FakeGuest {
     pub source: String,
+    granted: String,
     knobs: Arc<Knobs>,
 }
 
@@ -98,6 +99,7 @@ impl FakeHypervisor {
         }
         self.knobs.loads.fetch_add(1, Ordering::SeqCst);
         Ok(FakeGuest {
+            granted: source.clone(),
             source,
             knobs: Arc::clone(&self.knobs),
         })
@@ -107,6 +109,17 @@ impl FakeHypervisor {
 impl Hypervisor for FakeHypervisor {
     type Warm = FakeWarm;
     type Guest = FakeGuest;
+
+    type Checkpoint = String;
+
+    fn checkpoint(&self, guest: &mut FakeGuest) -> Result<String, HypervisorError> {
+        Ok(guest.source.clone())
+    }
+
+    fn reset(&self, guest: &mut FakeGuest, checkpoint: Option<&String>) -> Result<(), HypervisorError> {
+        guest.source.clone_from(checkpoint.unwrap_or(&guest.granted));
+        Ok(())
+    }
 
     fn is_available(&self) -> bool {
         !self.knobs.unavailable.load(Ordering::SeqCst)

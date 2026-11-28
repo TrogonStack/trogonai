@@ -551,6 +551,8 @@ export interface SnapshotPublishedEvent {
 export interface WorkerCapabilitySummary {
   can_snapshot: boolean;
   can_restore: boolean;
+  can_checkpoint?: boolean;
+  can_reset?: boolean;
   can_checkpoint_running: boolean;
   supports_warm_pool: boolean;
   supports_named_tags: boolean;

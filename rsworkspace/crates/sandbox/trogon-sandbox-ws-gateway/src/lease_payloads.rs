@@ -76,6 +76,13 @@ struct ForkPayload {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ResetPayload {
+    pub lease_id: LeaseId,
+    pub checkpoint_id: Option<trogon_sandbox_contract::CheckpointId>,
+}
+
+#[derive(Deserialize)]
 struct SnapshotLeasePayload {
     lease_id: LeaseId,
     #[serde(default)]

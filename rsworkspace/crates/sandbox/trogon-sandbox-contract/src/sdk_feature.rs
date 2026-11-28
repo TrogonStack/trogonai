@@ -12,6 +12,8 @@ pub enum SdkFeature {
     Users,
     Drives,
     Snapshots,
+    Checkpoint,
+    Reset,
     Fork,
     UpdateNetworkPolicy,
     SandboxDomain,
@@ -37,7 +39,7 @@ pub enum SdkFeature {
 }
 
 impl SdkFeature {
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 32] = [
         Self::PauseResume,
         Self::WriteStdin,
         Self::RestartCommand,
@@ -46,6 +48,8 @@ impl SdkFeature {
         Self::Users,
         Self::Drives,
         Self::Snapshots,
+        Self::Checkpoint,
+        Self::Reset,
         Self::Fork,
         Self::UpdateNetworkPolicy,
         Self::SandboxDomain,
@@ -80,6 +84,8 @@ impl SdkFeature {
             Self::Users => "users",
             Self::Drives => "drives",
             Self::Snapshots => "snapshots",
+            Self::Checkpoint => "checkpoint",
+            Self::Reset => "reset",
             Self::Fork => "fork",
             Self::UpdateNetworkPolicy => "update_network_policy",
             Self::SandboxDomain => "sandbox_domain",

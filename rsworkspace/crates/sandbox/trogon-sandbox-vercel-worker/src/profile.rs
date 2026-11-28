@@ -46,6 +46,8 @@ pub static PROFILE: LazyLock<ProviderCapabilityProfile> = LazyLock::new(|| {
             layered_deltas: off,
             max_snapshot_size_bytes: None,
             supports_native_snapshots: on,
+            can_checkpoint: off,
+            can_reset: off,
             supports_in_place_rollback: off,
         },
         volume: VolumeCapability {
@@ -110,6 +112,8 @@ pub static PROFILE: LazyLock<ProviderCapabilityProfile> = LazyLock::new(|| {
         performance: PerformanceProfile {
             cold_start_p50_ms: 1000,
             cold_restore_p50_ms: 2000,
+            checkpoint_p50_us: None,
+            reset_p50_us: None,
             max_concurrent_sandboxes: None,
         },
         resources: resources(DEFAULT_MAX_VCPUS),

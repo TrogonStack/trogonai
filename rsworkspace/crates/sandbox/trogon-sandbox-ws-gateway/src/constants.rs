@@ -87,6 +87,8 @@ pub(crate) const CONCURRENT_TOOLS: &[&str] = &[
     "sandbox_suspend_lease",
     "sandbox_wake_lease",
     "sandbox_delete_lease",
+    "sandbox_checkpoint_lease",
+    "sandbox_reset_lease",
     "sandbox_snapshot_lease",
     "sandbox_snapshot_delete",
     "sandbox_native_snapshot_delete",

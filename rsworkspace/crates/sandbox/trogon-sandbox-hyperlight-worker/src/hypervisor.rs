@@ -14,6 +14,14 @@ pub trait Hypervisor: Send + Sync + 'static {
     /// A runtime with a module loaded, held by one lease.
     type Guest: Send + 'static;
 
+    /// A snapshot held in memory by a single lease.
+    type Checkpoint: Send + 'static;
+
+    fn checkpoint(&self, guest: &mut Self::Guest) -> Result<Self::Checkpoint, HypervisorError>;
+
+    /// Restores the chosen checkpoint, or the grant baseline when omitted.
+    fn reset(&self, guest: &mut Self::Guest, checkpoint: Option<&Self::Checkpoint>) -> Result<(), HypervisorError>;
+
     /// Whether this host can run guests at all.
     fn is_available(&self) -> bool;
 

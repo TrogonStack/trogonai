@@ -127,6 +127,8 @@ export const MEMORY_CAPABILITIES = {
     'command_launch_cancellation',
     'cancel_command_launch',
     'native_snapshot_delete',
+    'checkpoint_lease',
+    'reset_lease',
     'fork',
     'write_stdin',
     'terminal',
@@ -1770,6 +1772,12 @@ export class MemorySandboxClient implements SandboxClientApi {
 
   fork: SandboxClientApi['fork'] = async () => {
     throw unsupported('fork');
+  };
+  checkpointLease: SandboxClientApi['checkpointLease'] = async () => {
+    throw unsupported('checkpoint_lease');
+  };
+  resetLease: SandboxClientApi['resetLease'] = async () => {
+    throw unsupported('reset_lease');
   };
   writeStdin: SandboxClientApi['writeStdin'] = async () => ({ outcome: 'unsupported' });
   openTerminal: SandboxClientApi['openTerminal'] = async () => {

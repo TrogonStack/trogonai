@@ -18,6 +18,8 @@ export const SANDBOX_FEATURES = [
   'drives',
   'evidence_streaming',
   'snapshots',
+  'checkpoint',
+  'reset',
   'change_tracking',
   'file_watch',
   'dir_transfer',

@@ -20,6 +20,8 @@ pub fn profile() -> ProviderCapabilityProfile {
             supported_artifact_types: vec![ArtifactType::SandboxRootfsV1],
             layered_deltas: off,
             supports_native_snapshots: off,
+            can_checkpoint: off,
+            can_reset: off,
             supports_in_place_rollback: on,
             max_snapshot_size_bytes: None,
         },
@@ -99,6 +101,8 @@ pub fn profile() -> ProviderCapabilityProfile {
         performance: PerformanceProfile {
             cold_start_p50_ms: 5000,
             cold_restore_p50_ms: 10000,
+            checkpoint_p50_us: None,
+            reset_p50_us: None,
             max_concurrent_sandboxes: Some(4),
         },
         resources: ResourceCapability {

@@ -20,7 +20,7 @@ import {
 import type { CommandCleanupReceipt, RestoreCleanupReceipt } from './errors.ts';
 import { SandboxGit } from './git.ts';
 import { executionId, stdinSeq } from './ids.ts';
-import type { Digest, LeaseId, TenantId } from './ids.ts';
+import type { CheckpointId, Digest, LeaseId, TenantId } from './ids.ts';
 import { LSP_PRESETS } from './lsp/presets.ts';
 import type { LspPresetName } from './lsp/presets.ts';
 import { LspServer } from './lsp/server.ts';
@@ -2772,6 +2772,16 @@ export class Sandbox {
     this._deadline = wireSystemTimeToDate(response.deadline);
     await this.restartGoneServers();
     return this._deadline;
+  }
+
+  /** Captures guest memory on the owning worker. The checkpoint expires with this lease. */
+  checkpoint(): Promise<CheckpointId> {
+    return this.client.checkpointLease(this.sandboxId);
+  }
+
+  /** Rewinds guest memory in place. Omitting the checkpoint restores grant-time state. */
+  reset(checkpointId?: CheckpointId): Promise<void> {
+    return this.client.resetLease(this.sandboxId, checkpointId);
   }
 
   /**

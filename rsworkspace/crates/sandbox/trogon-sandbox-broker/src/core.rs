@@ -185,6 +185,7 @@ mod lease_listing;
 mod lease_mutations;
 mod lease_release_error;
 mod lease_request;
+mod local_checkpoints;
 mod operation_cleanup;
 mod operation_cleanup_error;
 mod operation_driver;

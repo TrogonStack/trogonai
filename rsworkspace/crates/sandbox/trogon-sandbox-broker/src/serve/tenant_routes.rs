@@ -1,29 +1,31 @@
 //! Routes whose request names the tenant it acts for.
 
 use trogon_sandbox_contract::{
-    CancelOperationRequest, CancelOperationResponse, CreateDriveRequest, CreateDriveResponse, DeleteDriveRequest,
-    DeleteDriveResponse, DeleteEntityRequest, DeleteEntityResponse, DeleteLeaseRequest, DeleteLeaseResponse,
-    DeleteNamedSandboxRequest, DeleteNamedSandboxResponse, DeleteSnapshotTagRequest, DeleteSnapshotTagResponse,
-    GetAccountLimitsRequest, GetAccountLimitsResponse, GetEntityRequest, GetEntityResponse, GetLeaseByNameRequest,
-    GetLeaseByNameResponse, GetLeaseUsageRequest, GetLeaseUsageResponse, GetOperationRequest, GetOperationResponse,
-    GetTenantUsageRequest, GetTenantUsageResponse, LeaseForkRequest, LeaseRequest, LeaseResponse, ListDrivesRequest,
-    ListDrivesResponse, ListEntitiesRequest, ListEntitiesResponse, ListLeasesRequest, ListLeasesResponse,
-    NativeSnapshotDeleteRequest, NativeSnapshotDeleteResponse, OperationCapabilitiesRequest, PauseLeaseRequest,
-    PauseLeaseResponse, ReapLeasesRequest, ReapLeasesResponse, ResumeLeaseRequest, ResumeLeaseResponse,
-    RollbackLeaseRequest, RollbackLeaseResponse, SetSnapshotTagRequest, SetSnapshotTagResponse, SnapshotDeleteRequest,
-    SnapshotDeleteResponse, SnapshotGetRequest, SnapshotGetResponse, SnapshotLeaseRequest, SnapshotLeaseResponse,
-    SnapshotTagHistoryRequest, SnapshotTagHistoryResponse, SnapshotTreeRequest, SnapshotTreeResponse, StopLeaseRequest,
-    StopLeaseResponse, SuspendLeaseRequest, SuspendLeaseResponse, WakeLeaseRequest, WakeLeaseResponse,
+    CancelOperationRequest, CancelOperationResponse, CheckpointLeaseRequest, CheckpointLeaseResponse,
+    CreateDriveRequest, CreateDriveResponse, DeleteDriveRequest, DeleteDriveResponse, DeleteEntityRequest,
+    DeleteEntityResponse, DeleteLeaseRequest, DeleteLeaseResponse, DeleteNamedSandboxRequest,
+    DeleteNamedSandboxResponse, DeleteSnapshotTagRequest, DeleteSnapshotTagResponse, GetAccountLimitsRequest,
+    GetAccountLimitsResponse, GetEntityRequest, GetEntityResponse, GetLeaseByNameRequest, GetLeaseByNameResponse,
+    GetLeaseUsageRequest, GetLeaseUsageResponse, GetOperationRequest, GetOperationResponse, GetTenantUsageRequest,
+    GetTenantUsageResponse, LeaseForkRequest, LeaseRequest, LeaseResponse, ListDrivesRequest, ListDrivesResponse,
+    ListEntitiesRequest, ListEntitiesResponse, ListLeasesRequest, ListLeasesResponse, NativeSnapshotDeleteRequest,
+    NativeSnapshotDeleteResponse, OperationCapabilitiesRequest, PauseLeaseRequest, PauseLeaseResponse,
+    ReapLeasesRequest, ReapLeasesResponse, ResetLeaseRequest, ResetLeaseResponse, ResumeLeaseRequest,
+    ResumeLeaseResponse, RollbackLeaseRequest, RollbackLeaseResponse, SetSnapshotTagRequest, SetSnapshotTagResponse,
+    SnapshotDeleteRequest, SnapshotDeleteResponse, SnapshotGetRequest, SnapshotGetResponse, SnapshotLeaseRequest,
+    SnapshotLeaseResponse, SnapshotTagHistoryRequest, SnapshotTagHistoryResponse, SnapshotTreeRequest,
+    SnapshotTreeResponse, StopLeaseRequest, StopLeaseResponse, SuspendLeaseRequest, SuspendLeaseResponse,
+    WakeLeaseRequest, WakeLeaseResponse,
 };
 use trogon_sandbox_protocol::subjects::{
     DELETE_NAMED_SANDBOX_REQUEST, DRIVE_CREATE_REQUEST, DRIVE_DELETE_REQUEST, DRIVE_LIST_REQUEST,
-    ENTITY_DELETE_REQUEST, ENTITY_GET_REQUEST, ENTITY_LIST_REQUEST, LEASE_DELETE_FILTER, LEASE_FORK_REQUEST,
-    LEASE_GET_BY_NAME_REQUEST, LEASE_LIST_REQUEST, LEASE_PAUSE_FILTER, LEASE_REAP_REQUEST, LEASE_REQUEST,
-    LEASE_RESUME_FILTER, LEASE_ROLLBACK_FILTER, LEASE_SNAPSHOT_FILTER, LEASE_STOP_FILTER, LEASE_SUSPEND_FILTER,
-    LEASE_USAGE_FILTER, LEASE_WAKE_FILTER, NATIVE_SNAPSHOT_DELETE_REQUEST, OPERATION_CANCEL_REQUEST,
-    OPERATION_CAPABILITIES_REQUEST, OPERATION_GET_REQUEST, SNAPSHOT_DELETE_REQUEST, SNAPSHOT_GET_REQUEST,
-    SNAPSHOT_TAG_DELETE_REQUEST, SNAPSHOT_TAG_HISTORY_REQUEST, SNAPSHOT_TAG_SET_REQUEST, SNAPSHOT_TREE_REQUEST,
-    TENANT_LIMITS_REQUEST, TENANT_USAGE_REQUEST,
+    ENTITY_DELETE_REQUEST, ENTITY_GET_REQUEST, ENTITY_LIST_REQUEST, LEASE_CHECKPOINT_REQUEST, LEASE_DELETE_FILTER,
+    LEASE_FORK_REQUEST, LEASE_GET_BY_NAME_REQUEST, LEASE_LIST_REQUEST, LEASE_PAUSE_FILTER, LEASE_REAP_REQUEST,
+    LEASE_REQUEST, LEASE_RESET_REQUEST, LEASE_RESUME_FILTER, LEASE_ROLLBACK_FILTER, LEASE_SNAPSHOT_FILTER,
+    LEASE_STOP_FILTER, LEASE_SUSPEND_FILTER, LEASE_USAGE_FILTER, LEASE_WAKE_FILTER, NATIVE_SNAPSHOT_DELETE_REQUEST,
+    OPERATION_CANCEL_REQUEST, OPERATION_CAPABILITIES_REQUEST, OPERATION_GET_REQUEST, SNAPSHOT_DELETE_REQUEST,
+    SNAPSHOT_GET_REQUEST, SNAPSHOT_TAG_DELETE_REQUEST, SNAPSHOT_TAG_HISTORY_REQUEST, SNAPSHOT_TAG_SET_REQUEST,
+    SNAPSHOT_TREE_REQUEST, TENANT_LIMITS_REQUEST, TENANT_USAGE_REQUEST,
 };
 
 use super::handlers::lease_grant;
@@ -36,10 +38,40 @@ use crate::auth::ClientVerb;
 
 /// Subscribes every tenant scoped route.
 pub(crate) async fn register(router: &Router) -> Result<(), ServeError> {
+    register_local_checkpoints(router).await?;
     register_leases(router).await?;
     register_lease_lifecycle(router).await?;
     register_storage(router).await?;
     register_operations(router).await
+}
+
+async fn register_local_checkpoints(router: &Router) -> Result<(), ServeError> {
+    router
+        .tenant(
+            LEASE_CHECKPOINT_REQUEST,
+            TenantRoute::new(
+                ClientVerb::CheckpointLease,
+                |r: &CheckpointLeaseRequest| &r.tenant,
+                |d| CheckpointLeaseResponse::Denied(d.into()),
+            )
+            .in_queue("sandbox-lease-mutations")
+            .on_decode_error(OnDecodeError::Reply(CheckpointLeaseResponse::Denied)),
+            |c, r| async move { c.broker.handle_checkpoint_lease(r).await },
+        )
+        .await?;
+    router
+        .tenant(
+            LEASE_RESET_REQUEST,
+            TenantRoute::new(
+                ClientVerb::ResetLease,
+                |r: &ResetLeaseRequest| &r.tenant,
+                |d| ResetLeaseResponse::Denied(d.into()),
+            )
+            .in_queue("sandbox-lease-mutations")
+            .on_decode_error(OnDecodeError::Reply(ResetLeaseResponse::Denied)),
+            |c, r| async move { c.broker.handle_reset_lease(r).await },
+        )
+        .await
 }
 
 async fn register_leases(router: &Router) -> Result<(), ServeError> {

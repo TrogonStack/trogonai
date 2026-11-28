@@ -225,6 +225,8 @@ async fn snapshot_without_restore_worker_returns_typed_error() -> TestResult {
             supported_artifact_types: vec![],
             layered_deltas: false.into(),
             supports_native_snapshots: false.into(),
+            can_checkpoint: false.into(),
+            can_reset: false.into(),
             supports_in_place_rollback: false.into(),
             max_snapshot_size_bytes: None,
         },
@@ -285,6 +287,8 @@ async fn snapshot_without_restore_worker_returns_typed_error() -> TestResult {
         performance: PerformanceProfile {
             cold_start_p50_ms: 5000,
             cold_restore_p50_ms: 10000,
+            checkpoint_p50_us: None,
+            reset_p50_us: None,
             max_concurrent_sandboxes: Some(4),
         },
         resources: Default::default(),

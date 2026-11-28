@@ -74,16 +74,35 @@ A guest is a sealed Wasm component, so a lease is refused when it asks for `spec
 mount or S3 workspace, privileged access, or a provider-native snapshot. A snapshot image must be a
 `HyperlightSnapshotV1` artifact, and the broker resolves snapshot tags before dispatch.
 
+## Lease checkpoints and reset
+
+A running Hyperlight lease advertises `can_checkpoint` and `can_reset`. In the TypeScript SDK,
+`const saved = await sandbox.checkpoint()` captures guest memory on the owning worker.
+Use `await sandbox.reset(saved)` to return to that state, or `await sandbox.reset()` to return
+to the state at grant time. For a lease started from an OCI snapshot, that snapshot is its grant state.
+
+A lease can keep 16 named checkpoints in addition to its grant state. Each checkpoint can be
+restored repeatedly and expires with the guest. Reset keeps the lease ID, deadline and authority.
+Only guest memory rewinds. External effects, including prior network calls, persist.
+Both operations run entirely on the worker and require no registry.
+
+The performance profile reports a median of 880 µs for checkpoint and 309 µs for reset. These
+are worker-local estimates from 99 calls per operation using the passthrough guest on Linux KVM.
+The test changed guest memory before each call and excluded grant, broker and network time.
+To reproduce the measurement with the fixture below, run the ignored
+`measure_lease_checkpoint_and_reset_p50` test with `--release` and `--nocapture`.
+
 ## Running against a hypervisor
 
-`tests/wasm_backend.rs` holds the tests that need a real guest. They are ignored by default. Build the
-`echo_double` guest in `tests/fixtures/passthrough-guest`, compile it ahead of time as its README
-describes, and point `HYPERLIGHT_TEST_MODULE` at the result:
+The lease checkpoint test and the tests in `tests/wasm_backend.rs` run against a real guest.
+Build and compile the passthrough guest ahead of time as described in
+[`tests/fixtures/passthrough-guest`](tests/fixtures/passthrough-guest/README.md), then run
+the ignored tests with the compiled module.
 
 ```sh
 HYPERLIGHT_TEST_MODULE=/path/to/passthrough_guest.aot \
   RUSTC_BOOTSTRAP=1 RUSTFLAGS="--cfg trogon_hyperlight_wasm" \
-  cargo test -p trogon-sandbox-hyperlight-worker --test wasm_backend -- --ignored
+  cargo test -p trogon-sandbox-hyperlight-worker --lib --test wasm_backend -- --ignored
 ```
 
 Without the cfg the file compiles to nothing, so the plain test run skips it. With the cfg,

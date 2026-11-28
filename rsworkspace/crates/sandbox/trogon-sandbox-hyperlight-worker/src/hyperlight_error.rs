@@ -43,7 +43,13 @@ pub enum HyperlightError {
     Acquire(#[source] Box<HyperlightError>),
     /// No lease with a guest is held under this id.
     #[error("no active lease {0} on hyperlight provider")]
-    NoLease(String),
+    NoLease(trogon_sandbox_contract::LeaseId),
+    #[error("the lease already holds {0} checkpoints")]
+    CheckpointLimit(usize),
+    #[error("the lease does not hold checkpoint {0}")]
+    CheckpointNotFound(trogon_sandbox_contract::CheckpointId),
+    #[error(transparent)]
+    CheckpointId(#[from] trogon_sandbox_contract::TokenError),
     /// The hypervisor failed.
     #[error(transparent)]
     Hypervisor(#[from] HypervisorError),

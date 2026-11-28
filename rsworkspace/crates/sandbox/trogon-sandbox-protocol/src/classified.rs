@@ -65,6 +65,10 @@ impl Classified for LeaseError {
             Self::CheckpointRunningUnsupported { .. } => {
                 ErrorClass::permanent("the provider cannot checkpoint a running lease; stop it first")
             }
+            Self::CheckpointUnsupported => ErrorClass::permanent("the assigned worker cannot checkpoint a lease"),
+            Self::ResetUnsupported => ErrorClass::permanent("the assigned worker cannot reset a lease"),
+            Self::CheckpointNotFound { .. } => ErrorClass::permanent("choose a checkpoint held by this lease"),
+            Self::CheckpointLimit { .. } => ErrorClass::permanent("this lease has reached its checkpoint limit"),
             Self::CheckpointRunningFailed { .. } => {
                 ErrorClass::transient("checkpointing the running lease failed; retry")
             }

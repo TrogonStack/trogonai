@@ -33,6 +33,7 @@ mod launch_error;
 mod layout_archive;
 mod lease_error_reply;
 mod lease_gates;
+mod lease_guest;
 mod profile;
 mod retained_handles;
 mod runtime_error;

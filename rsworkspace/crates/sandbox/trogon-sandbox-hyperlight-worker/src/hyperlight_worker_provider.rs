@@ -3,9 +3,9 @@ use std::time::SystemTime;
 
 use async_trait::async_trait;
 use trogon_sandbox_contract::{
-    ArtifactType, CapabilitySupport, LeaseId, LeaseRequest, OciArtifactRef, ProviderCapabilityProfile, ProviderKind,
-    ProviderLease, SandboxImage, SnapshotReceipt, WorkerCapabilities, WorkerCapacity, WorkerDispatchProtocol,
-    WorkerHeartbeat, WorkerId, WorkspaceSource,
+    ArtifactType, CapabilitySupport, CheckpointId, LeaseError, LeaseId, LeaseRequest, OciArtifactRef,
+    ProviderCapabilityProfile, ProviderKind, ProviderLease, SandboxImage, SnapshotReceipt, WorkerCapabilities,
+    WorkerCapacity, WorkerDispatchProtocol, WorkerHeartbeat, WorkerId, WorkspaceSource,
 };
 use trogon_sandbox_protocol::{
     AuthorityHost, AuthorityHostError, FreezeOutcome, HeldLease, Provider, ProviderError, PurgeOutcome, ThawOutcome,
@@ -18,6 +18,17 @@ use crate::{HyperlightError, HyperlightRuntime, Hypervisor, RuntimeError, capabi
 impl From<HyperlightError> for ProviderError {
     fn from(error: HyperlightError) -> Self {
         Self::backend(error)
+    }
+}
+
+fn checkpoint_error(error: HyperlightError) -> LeaseError {
+    match error {
+        HyperlightError::CheckpointLimit(limit) => LeaseError::CheckpointLimit { limit },
+        HyperlightError::CheckpointNotFound(checkpoint_id) => LeaseError::CheckpointNotFound { checkpoint_id },
+        HyperlightError::NoLease(lease_id) => LeaseError::LeaseNotFound { lease_id },
+        other => LeaseError::Backend {
+            message: other.to_string(),
+        },
     }
 }
 
@@ -38,6 +49,41 @@ impl<H: Hypervisor> HyperlightWorkerProvider<H> {
             profile,
             max_concurrent_leases,
         }
+    }
+
+    /// Captures the guest in worker memory. Every handle expires with its lease.
+    pub async fn checkpoint(&self, lease: &LeaseId) -> Result<CheckpointId, LeaseError> {
+        const LIMIT: usize = 16;
+        self.runtime
+            .with_guest(lease, |hypervisor, held| {
+                if held.checkpoints.len() >= LIMIT {
+                    return Err(HyperlightError::CheckpointLimit(LIMIT));
+                }
+                let id = CheckpointId::new(uuid::Uuid::new_v4().to_string())?;
+                held.checkpoints
+                    .insert(id.clone(), hypervisor.checkpoint(&mut held.guest)?);
+                Ok(id)
+            })
+            .await
+            .map_err(checkpoint_error)
+    }
+
+    /// Restores guest memory in place. External side effects have already happened.
+    pub async fn reset(&self, lease: &LeaseId, checkpoint: Option<CheckpointId>) -> Result<(), LeaseError> {
+        self.runtime
+            .with_guest(lease, move |hypervisor, held| {
+                let snapshot = match checkpoint {
+                    None => None,
+                    Some(id) => Some(
+                        held.checkpoints
+                            .get(&id)
+                            .ok_or(HyperlightError::CheckpointNotFound(id))?,
+                    ),
+                };
+                Ok(hypervisor.reset(&mut held.guest, snapshot)?)
+            })
+            .await
+            .map_err(checkpoint_error)
     }
 
     /// What this provider advertises.
@@ -141,9 +187,8 @@ impl<H: Hypervisor> Provider for HyperlightWorkerProvider<H> {
     }
 
     async fn cancel(&self, lease_id: &LeaseId) -> Result<(), ProviderError> {
-        let gate = self.runtime.gate(lease_id);
-        let _held = gate.lock().await;
-        self.runtime.release(lease_id, true).await?;
+        let gate = self.runtime.gate(lease_id).lock_owned().await;
+        self.runtime.release(lease_id, true, gate).await?;
         Ok(())
     }
 
@@ -218,18 +263,20 @@ impl<H: Hypervisor> AuthorityHost for HyperlightWorkerProvider<H> {
         else {
             return Ok(PurgeOutcome::Stale);
         };
-        let gate = self.runtime.gate(lease_id);
-        let _held = gate.lock().await;
+        let gate = self.runtime.gate(lease_id).lock_owned().await;
         if self.runtime.is_completed(lease_id, resource_id) {
             return Ok(PurgeOutcome::Settled);
         }
         if !self.runtime.matches(lease_id, resource_id) {
             return Ok(PurgeOutcome::Stale);
         }
-        match self.runtime.release(lease_id, false).await {
+        match self.runtime.release(lease_id, false, gate).await {
             Ok(true) => Ok(PurgeOutcome::Purged),
             Ok(false) => Ok(PurgeOutcome::Stale),
             Err(error) => Err(AuthorityHostError::Failed(Box::new(error))),
         }
     }
 }
+
+#[cfg(all(test, trogon_hyperlight_wasm, any(target_os = "linux", target_os = "windows")))]
+mod checkpoint_tests;
