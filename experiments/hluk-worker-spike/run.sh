@@ -6,7 +6,7 @@
 #   run.sh measure  exec latency through NATS -> worker -> hluk for hluk and docker, and the conformance suite
 set -uo pipefail
 
-root=$(git rev-parse --show-toplevel)
+root=${ROOT:-$(git rev-parse --show-toplevel)}
 version=${HLUK_VERSION:-v0.21.0}
 bin=${RUNNER_TEMP:-/tmp}/hluk-bin
 export PATH=$bin:$PATH
@@ -53,9 +53,46 @@ series() { # label cmd...
   echo "| $label | $(printf '%s\n' "${samples[@]}" | summary) |"
 }
 
+# Wall time of `total` runs of cmd at each parallelism, as runs per second and per-run p50/p99.
+parallel_series() { # total cmd...
+  local total=$1 jobs start elapsed
+  shift
+  echo "| parallel | runs | wall | runs/s | per-run p50 | per-run p99 |"
+  echo "|---|---|---|---|---|---|"
+  for jobs in 1 4 8 16; do
+    rm -f "$work/par.times"
+    start=${EPOCHREALTIME/./}
+    seq "$total" | xargs -P "$jobs" -I{} bash -c '
+      s=${EPOCHREALTIME/./}; "$@" >/dev/null 2>&1 </dev/null; echo $((${EPOCHREALTIME/./} - s)) >>"'"$work"'/par.times"' _ "$@"
+    elapsed=$((${EPOCHREALTIME/./} - start))
+    sort -n "$work/par.times" | awk -v jobs="$jobs" -v el="$elapsed" '{ v[NR] = $1 } END {
+      printf "| %d | %d | %.2f s | %.1f | %.2f ms | %.2f ms |\n", jobs, NR, el / 1e6, NR / (el / 1e6),
+        v[int(0.5 * NR + 0.999)] / 1000, v[int(0.99 * NR + 0.999)] / 1000 }'
+  done
+}
+
+# The machine the numbers came from, so a run on a busy or throttled host reads as one.
+host_info() {
+  echo "### Host"
+  echo
+  echo '```text'
+  grep -m1 'model name' /proc/cpuinfo
+  echo "cpus: $(nproc), governor: $(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null || echo n/a)"
+  echo "load: $(cut -d' ' -f1-3 /proc/loadavg), virt: $(systemd-detect-virt 2>/dev/null || echo unknown)"
+  echo "cache: ${HLUK_CACHE_DIR:-~/.cache/hluk}, work: $work ($(df --output=fstype "$work" | tail -1))"
+  echo "affinity: $(taskset -pc $$ 2>/dev/null | sed 's/.*: //')"
+  local zone
+  for zone in /sys/class/thermal/thermal_zone*; do
+    [ "$(cat "$zone/type" 2>/dev/null)" = x86_pkg_temp ] && echo "cpu package: $(($(cat "$zone/temp") / 1000)) C"
+  done
+  echo '```'
+  echo
+}
+
 cmd_probe() {
   install_hluk || { echo "hluk $version did not install"; exit 1; }
   hluk --version >&2
+  host_info
   mkdir -p "$work/ws"
   echo from-host >"$work/ws/in"
   echo "### hluk $version CLI semantics"
@@ -125,6 +162,10 @@ exec 'true'"
 'true'
 exit \$?"
   series "hluk run --runtime python --exec pass" hluk run --runtime python --exec pass
+  echo
+  echo "### Raw hluk run in parallel (${PARALLEL_RUNS:-160} runs of bash true)"
+  echo
+  parallel_series "${PARALLEL_RUNS:-160}" hluk run --runtime bash --exec true
 }
 
 cmd_build() {
@@ -153,6 +194,7 @@ latency() { # provider image
 
 cmd_measure() {
   install_hluk || exit 1
+  host_info
   nats-server -a 127.0.0.1 -p 4222 >"$work/nats.log" 2>&1 &
   pids+=($!)
   wait_for "$work/nats.log" 'Server is ready' 10 || exit 1
@@ -187,6 +229,8 @@ cmd_measure() {
   echo "::endgroup::" >&2
   kill "$hluk_pid"
 
+  # SKIP_DOCKER: on a host where docker is not a fair baseline (rootless podman, say).
+  [ -n "${SKIP_DOCKER:-}" ] && return
   echo
   echo "### Same harness against the docker worker (alpine keep-alive image)"
   echo

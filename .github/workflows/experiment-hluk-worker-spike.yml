@@ -39,6 +39,8 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm
       - name: hluk CLI semantics
+        env:
+          RUNS: '500'
         run: experiments/hluk-worker-spike/run.sh probe | tee -a "$GITHUB_STEP_SUMMARY"
 
   # The worker through NATS, against the docker worker on the same runner, and the conformance suite.
@@ -61,4 +63,6 @@ jobs:
       - name: Build
         run: experiments/hluk-worker-spike/run.sh build
       - name: Measure
+        env:
+          ITERATIONS: '500'
         run: experiments/hluk-worker-spike/run.sh measure | tee -a "$GITHUB_STEP_SUMMARY"
