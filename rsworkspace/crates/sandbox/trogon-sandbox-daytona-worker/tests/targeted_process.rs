@@ -15,7 +15,7 @@ use std::time::Duration;
 use futures::StreamExt;
 use gateway_support::{GatewayServer, request_until_answered};
 use serde_json::{Value, json};
-use support::{Boxed, Fake, SANDBOX, TestResult, key, request_json};
+use support::{Boxed, Fake, SANDBOX, TestResult, key, request_json, sandbox_route};
 use tokio::process::{Child, Command};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_sandbox_contract::{
@@ -34,10 +34,6 @@ const ATTEMPT: &str = "attempt-a";
 /// The tenant `request_json` leases for, which the dispatch fence binds the lease to.
 const TENANT: &str = "t";
 const WAIT: Duration = Duration::from_secs(60);
-
-fn sandbox_route() -> String {
-    format!("/sandbox/{SANDBOX}")
-}
 
 struct Worker {
     client: async_nats::Client,

@@ -14,8 +14,8 @@ use trogon_sandbox_protocol::{
 use crate::constants::STATE_POLL_INTERVAL;
 use crate::heartbeat::build_heartbeat;
 use crate::{
-    DaytonaApi, DaytonaConfig, DaytonaExec, DaytonaWorkerError, DaytonaWorkerProvider, OrdinaryCommandRuntime,
-    SnapshotCustody, SnapshotWait, Wait, WorkerArgs, run,
+    DaytonaApi, DaytonaConfig, DaytonaDispatchError, DaytonaExec, DaytonaWorkerError, DaytonaWorkerProvider,
+    OrdinaryCommandRuntime, SnapshotCustody, SnapshotWait, Wait, WorkerArgs, run,
 };
 
 /// Starts the worker `args` describe and serves until `shutdown` completes.
@@ -49,7 +49,8 @@ pub async fn launch(
     );
     let worker_id = match &args.dispatch_ledger_file {
         Some(path) => {
-            let ledger = Arc::new(AttemptLedger::open(path, ProviderKind::Daytona, None)?);
+            let ledger = AttemptLedger::open(path, ProviderKind::Daytona, None).map_err(DaytonaDispatchError::from)?;
+            let ledger = Arc::new(ledger);
             let worker_id = ledger.worker_id().clone();
             daytona.configure_dispatch_ledger(ledger)?;
             worker_id
@@ -70,14 +71,13 @@ pub async fn launch(
     let max_concurrent_leases = args.max_concurrent_leases;
     let regions = args.regions.clone();
     // Heartbeat only once every subject is served, so the broker never targets a worker that cannot yet listen.
-    let (heartbeat_nats, ready_provider) = (nats.clone(), Arc::clone(&daytona));
-    let (beat_worker, beat_cancel) = (worker_id.clone(), cancel.clone());
+    let (heartbeat_nats, beat_cancel) = (nats.clone(), cancel.clone());
     tokio::spawn(async move {
-        ready_provider.wait_ready().await;
+        heartbeat_provider.wait_ready().await;
         spawn_heartbeat_loop(
             heartbeat_nats,
             ProviderKind::Daytona,
-            beat_worker,
+            heartbeat_id.clone(),
             DEFAULT_HEARTBEAT_INTERVAL,
             beat_cancel,
             move || {

@@ -32,6 +32,4 @@ pub enum DaytonaWorkerError {
     Observability(#[from] ObservabilityError),
     #[error(transparent)]
     Dispatch(#[from] DaytonaDispatchError),
-    #[error("the dispatch ledger could not be opened: {0}")]
-    Ledger(#[from] trogon_sandbox_protocol::AttemptLedgerError),
 }

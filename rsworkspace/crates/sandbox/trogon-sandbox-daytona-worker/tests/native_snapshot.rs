@@ -10,7 +10,7 @@ use snapshot_support::{
     LEASE, NAME, SNAPSHOT_ID, Served, capture_route, fake, quick, snapshot, snapshot_of, snapshot_route,
     targeted_cleanup,
 };
-use support::{Reply, SANDBOX, TestResult, lease_id};
+use support::{Reply, SANDBOX, TestResult, lease_id, sandbox_route};
 use trogon_sandbox_contract::{ProviderCleanupResponse, ProviderKind, SnapshotExportError, SnapshotExportOutcome};
 use trogon_sandbox_daytona_worker::SnapshotWait;
 use trogon_sandbox_protocol::{AuthorityHost, AuthorityResourceId, HeldLease, Provider, PurgeOutcome};
@@ -180,10 +180,6 @@ async fn the_lease_stays_held_after_a_snapshot() -> TestResult {
     assert_eq!(served.provider.active_lease_count().await, 1);
     assert_eq!(served.fake.count("DELETE", &format!("/sandbox/{SANDBOX}")), 0);
     served.stop().await
-}
-
-fn sandbox_route() -> String {
-    format!("/sandbox/{SANDBOX}")
 }
 
 fn id_route() -> String {

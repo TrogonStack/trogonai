@@ -11,15 +11,12 @@ use async_nats::jetstream;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
-use trogon_sandbox_contract::{
-    CancelIntent, DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, ProviderCleanupRequest,
-    ProviderDispatchPayload, ProviderKind, SnapshotExportOutcome, WorkerId,
-};
+use trogon_sandbox_contract::{ProviderCleanupRequest, ProviderDispatchPayload, SnapshotExportOutcome, WorkerId};
 use trogon_sandbox_daytona_worker::{DaytonaWorkerError, DaytonaWorkerProvider, SnapshotCustody, SnapshotWait, Wait};
-use trogon_sandbox_protocol::{AttemptLedger, nats_transfer};
+use trogon_sandbox_protocol::nats_transfer;
 
 use crate::nats_support::Nats;
-use crate::support::{Boxed, Fake, SANDBOX, lease_id, request};
+use crate::support::{self, Boxed, Fake, SANDBOX, lease_id, request};
 
 pub const LEASE: &str = "lease-1";
 pub const ORGANIZATION: &str = "org-1";
@@ -102,7 +99,7 @@ impl Served {
             provider = provider.with_snapshot_custody(SnapshotCustody::new(js.clone(), &fake.api()?));
         }
         if let Some(path) = ledger {
-            provider.configure_dispatch_ledger(open_ledger(path)?)?;
+            provider.configure_dispatch_ledger(support::open_ledger(path, WORKER)?)?;
         }
         let provider = Arc::new(provider);
         let worker_id = WorkerId::new(WORKER)?;
@@ -199,44 +196,14 @@ impl Served {
     }
 }
 
-/// The dispatch ledger at `path`, for the worker `WORKER`.
-fn open_ledger(path: &std::path::Path) -> Result<Arc<AttemptLedger>, Boxed> {
-    Ok(Arc::new(AttemptLedger::open(
-        path,
-        ProviderKind::Daytona,
-        Some(WorkerId::new(WORKER)?),
-    )?))
-}
-
-fn target() -> Result<DispatchTarget, Boxed> {
-    Ok(DispatchTarget {
-        worker_id: WorkerId::new(WORKER)?,
-        attempt_id: DispatchAttemptId::new(ATTEMPT)?,
-        epoch: Some(LeaseEpoch::new(1)?),
-    })
-}
-
 /// The targeted dispatch of `LEASE` for `ATTEMPT`.
 pub fn targeted_dispatch() -> Result<ProviderDispatchPayload, Boxed> {
-    Ok(ProviderDispatchPayload {
-        lease_id: lease_id(LEASE),
-        request: request()?,
-        correlation_id: None,
-        resolved_drives: Vec::new(),
-        target: Some(target()?),
-    })
+    support::targeted_dispatch(LEASE, WORKER, ATTEMPT)
 }
 
 /// The cleanup of `LEASE` for `ATTEMPT`.
 pub fn targeted_cleanup() -> Result<ProviderCleanupRequest, Boxed> {
-    Ok(ProviderCleanupRequest {
-        identity: LeaseAttemptIdentity {
-            lease_id: lease_id(LEASE),
-            provider: ProviderKind::Daytona,
-            target: target()?,
-        },
-        intent: CancelIntent::Release,
-    })
+    support::targeted_cleanup(LEASE, WORKER, ATTEMPT)
 }
 
 async fn use_lease(provider: &DaytonaWorkerProvider) -> Result<(), Boxed> {
