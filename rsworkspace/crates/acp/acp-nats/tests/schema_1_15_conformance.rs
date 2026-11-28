@@ -8,8 +8,8 @@ use agent_client_protocol::v1::schema::{
     ArchiveSessionResponse, AuthStatusResponse, AuthStatusUpdateNotification, CreateElicitationRequest,
     ForkSessionRequest, InitializeRequest, InitializeResponse, ListSessionsRequest, ListSessionsResponse,
     LoadSessionRequest, MessageMcpNotification, MessageMcpRequest, MessageMcpResponse, NewSessionRequest,
-    ResumeSessionRequest, SessionNotification, SessionStatusResponse, SetSessionTitleResponse,
-    UnarchiveSessionResponse,
+    ResumeSessionRequest, SessionNotification, SessionStatusResponse, SetProviderRequest,
+    SetSessionConfigOptionRequest, SetSessionTitleResponse, UnarchiveSessionResponse,
 };
 use jsonrpc_nats::{RequestId, ResponseId};
 use serde::{Serialize, de::DeserializeOwned};
@@ -44,6 +44,11 @@ fn assert_request_round_trip<T: DeserializeOwned + Serialize>(method: &str, fixt
     let forwarded: Value = decode_request_params(method, &outgoing.headers, &outgoing.body).unwrap();
     assert_fixture_preserved(&fixture, &forwarded);
     forwarded
+}
+
+fn assert_request_rejected<T: DeserializeOwned>(method: &str, fixture: Value) {
+    let incoming = encode_request(method, RequestId::Number(1), &fixture).unwrap();
+    assert!(decode_request_params::<T>(method, &incoming.headers, &incoming.body).is_err());
 }
 
 fn assert_notification_round_trip<T: DeserializeOwned + Serialize>(method: &str, fixture: Value) -> Value {
@@ -356,6 +361,49 @@ fn request_scoped_mcp_requests_survive_the_bridge() {
             "serverId": "server-1", "requestId": "inner-1", "method": "tools/call",
             "params": { "name": "read_configuration", "arguments": { "format": "json" } },
             "_meta": { "route": "client" }
+        }),
+    );
+}
+
+#[test]
+fn mcp_request_attribution_survives_the_bridge() {
+    assert_request_round_trip::<MessageMcpRequest>(
+        "mcp/message",
+        json!({
+            "serverId": "server-1", "requestId": "inner-1", "method": "tools/call",
+            "sessionId": "child-session", "toolCallId": "tool-1"
+        }),
+    );
+}
+
+#[test]
+fn provider_headers_keep_their_wire_order() {
+    let forwarded = assert_request_round_trip::<SetProviderRequest>(
+        "providers/set",
+        json!({
+            "providerId": "main", "apiType": "openai", "baseUrl": "https://example.test/v1",
+            "headers": { "X-Region": "west", "X-Deployment": "test" }
+        }),
+    );
+    let header_names: Vec<_> = forwarded["headers"].as_object().unwrap().keys().collect();
+    assert_eq!(header_names, ["X-Region", "X-Deployment"]);
+}
+
+#[test]
+fn boolean_config_setter_rejects_a_string_value() {
+    assert_request_rejected::<SetSessionConfigOptionRequest>(
+        "session/set_config_option",
+        json!({ "sessionId": "s", "configId": "fast", "type": "boolean", "value": "false" }),
+    );
+}
+
+#[test]
+fn session_new_rejects_an_invalid_explicit_mcp_transport() {
+    assert_request_rejected::<NewSessionRequest>(
+        "session/new",
+        json!({
+            "cwd": "/workspace",
+            "mcpServers": [{ "type": "http", "name": "tools", "command": "/bin/tools", "args": [], "env": [] }]
         }),
     );
 }
