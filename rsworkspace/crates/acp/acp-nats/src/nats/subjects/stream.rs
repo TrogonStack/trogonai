@@ -70,13 +70,13 @@ impl AcpStream {
         }
     }
 
-    /// COMMANDS is consumed once, by the agent durable, so an ack deletes a
-    /// command and the stream holds exactly the unsettled ones (ADR#0055,
-    /// ADR#0100). The others are replayable.
+    /// Consume-once streams are work queues, replayable ones keep their
+    /// limits (ADR#0055). COMMANDS is consumed once, by the agent durable
+    /// (ADR#0100).
     pub fn retention(&self) -> RetentionPolicy {
         match self {
             Self::Commands => RetentionPolicy::WorkQueue,
-            _ => RetentionPolicy::Limits,
+            Self::Responses | Self::ClientOps | Self::Global | Self::GlobalExt => RetentionPolicy::Limits,
         }
     }
 

@@ -43,12 +43,12 @@ all of them (`DeliverPolicy::All`, the only policy `WorkQueue` accepts).
   before it delivered that command again. A successful double ack proves
   nothing here, because while no durable exists NATS 2.14 answers it and keeps
   the command. So a host keeps tracking a command it settled until the stream
-  shows it deleted (below the stream's first sequence, or gone on a direct get),
-  checked every `SETTLED_RECHECK_INTERVAL` and after every recreate. A delivery
-  of a command it still tracks as settled is acked again without running it.
-- Provisioning recreates a stream it owns whose retention differs from the
-  declared one, since NATS refuses to change retention in place. This drops what
-  the stream holds, which is acceptable before the first release.
+  shows it deleted (below its first sequence, or among its deleted sequences),
+  checked periodically and after every recreate. A delivery of a command it
+  still tracks as settled is acked again without running it.
+- Provisioning refuses a stream whose retention differs from the declared one,
+  since NATS cannot change retention in place and recreating it would drop what
+  it holds. An operator deletes the stream and provisions again.
 
 ## Consequences
 
@@ -63,8 +63,9 @@ all of them (`DeliverPolicy::All`, the only policy `WorkQueue` accepts).
   first host runs it.
 - A command another host is running can run again after a recreate, as it would
   after that host's `ack_wait`.
-- Upgrading an existing installation loses the commands its COMMANDS stream
-  holds. After the first release, a retention change needs a migration instead:
+- Upgrading an existing installation means deleting its COMMANDS stream once,
+  losing the commands it holds. After the first release, a retention change
+  needs a migration instead:
   a mirror starting after the durable's ack floor, promoted once the old stream
   gives up its subjects (NATS 2.12+), which works on 2.14.
 

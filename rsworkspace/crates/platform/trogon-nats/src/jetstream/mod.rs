@@ -58,8 +58,8 @@ pub use strict_kv::{
     strict_native_kv_raw_operation,
 };
 pub use traits::{
-    JetStreamConsumer, JetStreamContext, JetStreamCreateConsumer, JetStreamCreateKeyValue, JetStreamDeleteConsumer,
-    JetStreamDeleteStream, JetStreamFirstRawMessageBySubject, JetStreamGetKeyValue, JetStreamGetOrCreateConsumer,
+    DeletedSequences, JetStreamConsumer, JetStreamContext, JetStreamCreateConsumer, JetStreamCreateKeyValue,
+    JetStreamDeleteConsumer, JetStreamDeletedSequences, JetStreamFirstRawMessageBySubject, JetStreamGetKeyValue,
     JetStreamGetRawMessage, JetStreamGetStream, JetStreamGetStreamInfo, JetStreamKeyValueCreateWithTtl,
     JetStreamKeyValueDeleteExpectRevision, JetStreamKeyValueStatus, JetStreamKeyValueUpdate, JetStreamKvCreate,
     JetStreamKvEntry, JetStreamKvGet, JetStreamKvKeys, JetStreamLastRawMessageBySubject, JetStreamPublishMessage,
@@ -72,7 +72,7 @@ pub use mocks::{
     AckKindSnapshot, AckKindValue, MockJetStreamClient, MockJetStreamConsumer, MockJetStreamConsumerFactory,
     MockJetStreamContext, MockJetStreamKvClient, MockJetStreamKvStore, MockJetStreamPublishMessage,
     MockJetStreamPublisher, MockJetStreamPurger, MockJetStreamStream, MockJsMessage, MockKvEntryOutcome,
-    MockKvGetOutcome, MockObjectStore, MockPublishedOutboundMessage, MockStreamProvisionError, mock_stream_info,
+    MockKvGetOutcome, MockObjectStore, MockPublishedOutboundMessage, MockStreamProvisionError,
 };
 
 mod strict_stream;

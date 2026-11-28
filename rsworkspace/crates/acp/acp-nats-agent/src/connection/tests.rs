@@ -2061,18 +2061,13 @@ async fn serve_js_recreates_a_lost_consumer() {
 
 /// Runs `serve_js` over a consumer that yields `before_loss` and is then
 /// deleted, and returns the configs it bound the durable with.
-async fn durable_configs_around_a_loss(
-    before_loss: Vec<MockJsMessage>,
-) -> Vec<async_nats::jetstream::consumer::pull::Config> {
+async fn durable_configs_around_a_loss() -> Vec<async_nats::jetstream::consumer::pull::Config> {
     let nats = MockNatsClient::new();
     let factory = MockJetStreamConsumerFactory::new();
     let (lost, lost_tx) = MockJetStreamConsumer::new();
     let (recreated, recreated_tx) = MockJetStreamConsumer::new();
     factory.add_consumer(lost);
     factory.add_consumer(recreated);
-    for msg in before_loss {
-        lost_tx.unbounded_send(Ok(msg)).unwrap();
-    }
     lost_tx
         .unbounded_send(Err(trogon_nats::mocks::MockError::consumer_deleted()))
         .unwrap();
@@ -2130,7 +2125,7 @@ async fn handing_back_an_in_flight_command_nacks_its_held_redelivery() {
 async fn recreated_consumer_uses_the_startup_config() {
     // The recreated durable delivers every command still in the WorkQueue
     // stream, from the start, as at startup.
-    let configs = durable_configs_around_a_loss(Vec::new()).await;
+    let configs = durable_configs_around_a_loss().await;
 
     assert_eq!(configs, [agent_commands_consumer(), agent_commands_consumer()]);
 }
@@ -2161,39 +2156,25 @@ async fn a_settled_command_is_acked_again_not_run() {
 #[tokio::test]
 async fn settled_commands_are_forgotten_once_the_stream_deletes_them() {
     let factory = MockJetStreamConsumerFactory::new();
-    // 5 is deleted; the stream still holds 6.
-    factory.add_raw_message_error(6, LastRawMessageErrorKind::Other);
+    // 4 is below the first sequence and 6 was deleted; the stream still holds 7.
+    factory.set_deleted_sequences(trogon_nats::jetstream::DeletedSequences {
+        first_sequence: 5,
+        deleted: vec![6],
+    });
     let stream = factory.get_stream("ACP_COMMANDS").await.unwrap();
     let deliveries = Deliveries::default();
-    settle(&deliveries, 5).await;
-    settle(&deliveries, 6).await;
-    deliveries.receive(cancel_delivered_at(7));
+    for sequence in [4, 6, 7] {
+        settle(&deliveries, sequence).await;
+    }
+    deliveries.receive(cancel_delivered_at(3));
 
     deliveries.forget_deleted(&stream).await;
 
     assert_eq!(
         tracked(&deliveries),
-        [6, 7],
-        "settled 6 stays, running 7 is never dropped"
+        [3, 7],
+        "settled 7 stays, running 3 is never dropped"
     );
-}
-
-#[tokio::test]
-async fn settled_commands_below_the_first_sequence_are_forgotten_without_a_lookup() {
-    let factory = MockJetStreamConsumerFactory::new();
-    let mut info = trogon_nats::jetstream::mock_stream_info(1, 6);
-    info.state.first_sequence = 6;
-    factory.set_info(info);
-    factory.add_raw_message_error(6, LastRawMessageErrorKind::Other);
-    let stream = factory.get_stream("ACP_COMMANDS").await.unwrap();
-    let deliveries = Deliveries::default();
-    settle(&deliveries, 4).await;
-    settle(&deliveries, 6).await;
-
-    deliveries.forget_deleted(&stream).await;
-
-    assert_eq!(tracked(&deliveries), [6]);
-    assert_eq!(factory.raw_message_calls(), [6], "4 is below the first sequence");
 }
 
 /// One request of every session-scoped kind, each naming session `s2` in its body.

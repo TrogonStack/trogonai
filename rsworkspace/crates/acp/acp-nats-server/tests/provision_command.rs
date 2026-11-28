@@ -147,7 +147,7 @@ async fn provisioning_upgrades_an_existing_stream_without_replacing_operator_set
 }
 
 #[tokio::test]
-async fn provisioning_recreates_a_limits_commands_stream_as_a_work_queue() -> TestResult {
+async fn provisioning_refuses_a_commands_stream_with_another_retention() -> TestResult {
     let server = JetStreamTestServer::start().await;
     let js = server.jetstream().await;
     let prefix = AcpPrefix::new("cli_limits")?;
@@ -157,13 +157,15 @@ async fn provisioning_recreates_a_limits_commands_stream_as_a_work_queue() -> Te
     let created = stream.cached_info().created;
 
     let result = provision(server.address(), prefix.as_str()).await?;
-    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
-    let info = js.get_stream(&old.name).await?.cached_info().clone();
-    assert_eq!(info.config.retention, RetentionPolicy::WorkQueue);
-    assert_ne!(
-        info.created, created,
-        "recreated, since retention cannot change in place"
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("delete it and provision again"),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
     );
+    let info = js.get_stream(&old.name).await?.cached_info().clone();
+    assert_eq!(info.config.retention, RetentionPolicy::Limits);
+    assert_eq!(info.created, created, "the stream is left as it was");
     Ok(())
 }
 

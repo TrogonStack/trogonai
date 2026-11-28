@@ -185,6 +185,17 @@ async fn commands_consumers(
     Ok(infos)
 }
 
+/// Commands still in the COMMANDS work queue, that is, not settled.
+async fn commands_left(js: &jetstream::Context, prefix: &AcpPrefix) -> Result<u64, Box<dyn Error + Send + Sync>> {
+    Ok(js
+        .get_stream(commands_stream_name(prefix))
+        .await?
+        .info()
+        .await?
+        .state
+        .messages)
+}
+
 async fn wait_for_consumer(js: &jetstream::Context, prefix: &AcpPrefix) -> TestResult {
     wait_until(|| async { Ok(!commands_consumers(js, prefix).await?.is_empty()) }).await
 }
@@ -234,7 +245,7 @@ where
 }
 
 #[tokio::test]
-async fn restart_does_not_redeliver_acked_commands() -> TestResult {
+async fn restart_runs_each_command_once() -> TestResult {
     let server = JetStreamTestServer::start().await;
     let client = server.client().await;
     let js = server.jetstream().await;
@@ -509,14 +520,11 @@ async fn recreated_consumer_replays_no_command_this_host_settled() -> TestResult
     .await?;
     assert_eq!(agent.prompts(), 1);
     assert_eq!(agent.cancelled(), ["settled", "after-loss"]);
-    let remaining = js
-        .get_stream(commands_stream_name(&prefix))
-        .await?
-        .info()
-        .await?
-        .state
-        .messages;
-    assert_eq!(remaining, 0, "every command settled, so the work queue is empty");
+    assert_eq!(
+        commands_left(&js, &prefix).await?,
+        0,
+        "every command settled, so the work queue is empty"
+    );
     Ok(())
 }
 
@@ -560,17 +568,7 @@ async fn host_starting_while_the_durable_is_gone_runs_what_was_left() -> TestRes
             let received = responses_within(responses, Duration::from_secs(1)).await;
             assert_eq!(received.len(), 1, "the next host answers the prompt once");
             // Both are settled, so the work queue is empty.
-            wait_until(|| async {
-                Ok(js
-                    .get_stream(commands_stream_name(&prefix))
-                    .await?
-                    .info()
-                    .await?
-                    .state
-                    .messages
-                    == 0)
-            })
-            .await
+            wait_until(|| async { Ok(commands_left(&js, &prefix).await? == 0) }).await
         }
     })
     .await?;

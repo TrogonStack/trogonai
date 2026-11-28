@@ -29,13 +29,10 @@ pub fn response_consumer(prefix: &AcpPrefix, session_id: &AcpSessionId) -> Confi
 
 /// Agent-side consumer for the COMMANDS stream.
 ///
-/// COMMANDS is a `WorkQueue` stream: an ack deletes the command, so the stream
-/// holds only commands no host has settled, and the durable delivers all of
-/// them (`DeliverPolicy::All`, which `WorkQueue` requires). Starting there is
-/// also how a lost durable is recreated (ADR#0100): it skips no unsettled
-/// command, including ones published while it was gone or held by a host that
-/// crashed. No filter needed — the stream-level subject list already scopes to
-/// session-scoped commands only.
+/// COMMANDS is a `WorkQueue` stream holding only unsettled commands, so the
+/// durable delivers all of them (`DeliverPolicy::All`, which `WorkQueue`
+/// requires), at startup and after a loss alike (ADR#0100). No filter needed —
+/// the stream-level subject list already scopes to session-scoped commands.
 pub fn agent_commands_consumer() -> Config {
     Config {
         durable_name: Some(COMMANDS_CONSUMER_DURABLE.to_owned()),

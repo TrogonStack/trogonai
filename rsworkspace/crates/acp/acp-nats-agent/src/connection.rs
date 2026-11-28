@@ -18,7 +18,6 @@ use agent_client_protocol::v1::schema::{
 use async_nats::Message;
 use async_nats::jetstream::AckKind;
 use async_nats::jetstream::context::GetStreamError;
-use async_nats::jetstream::stream::LastRawMessageErrorKind;
 #[cfg(test)]
 use bytes::Bytes;
 use futures::future::{Either, LocalBoxFuture, Ready, ready};
@@ -32,9 +31,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use tracing::{debug, info, warn};
 use trogon_nats::jetstream::{
-    ConsumerLoss, JetStreamConsumer, JetStreamCreateConsumer, JetStreamGetRawMessage, JetStreamGetStream,
-    JetStreamGetStreamInfo, JsAck, JsAckWith, JsDispatchMessage, JsMessageRef, is_get_stream_not_found,
-    stream_sequence,
+    ConsumerLoss, JetStreamConsumer, JetStreamCreateConsumer, JetStreamDeletedSequences, JetStreamGetStream, JsAck,
+    JsAckWith, JsDispatchMessage, JsMessageRef, is_get_stream_not_found, stream_sequence,
 };
 use trogon_nats::{FlushClient, PublishClient, RequestClient, SubscribeClient};
 
@@ -107,7 +105,7 @@ where
     ) -> (Self, impl std::future::Future<Output = Result<(), ConnectionError>>)
     where
         J: JetStreamGetStream<Error = GetStreamError> + 'static,
-        J::Stream: JetStreamCreateConsumer + JetStreamGetRawMessage + JetStreamGetStreamInfo,
+        J::Stream: JetStreamCreateConsumer + JetStreamDeletedSequences,
         trogon_nats::jetstream::JsMessageOf<J>: JsDispatchMessage,
         CommandsMessagesError<J>: ConsumerLoss,
     {
@@ -127,7 +125,7 @@ where
     ) -> (Self, impl std::future::Future<Output = Result<(), ConnectionError>>)
     where
         J: JetStreamGetStream<Error = GetStreamError> + 'static,
-        J::Stream: JetStreamCreateConsumer + JetStreamGetRawMessage + JetStreamGetStreamInfo,
+        J::Stream: JetStreamCreateConsumer + JetStreamDeletedSequences,
         CommandsMessagesError<J>: ConsumerLoss,
         trogon_nats::jetstream::JsMessageOf<J>: JsDispatchMessage,
     {
@@ -158,7 +156,7 @@ where
     ) -> (Self, impl std::future::Future<Output = Result<(), ConnectionError>>)
     where
         J: JetStreamGetStream<Error = GetStreamError> + 'static,
-        J::Stream: JetStreamCreateConsumer + JetStreamGetRawMessage + JetStreamGetStreamInfo,
+        J::Stream: JetStreamCreateConsumer + JetStreamDeletedSequences,
         CommandsMessagesError<J>: ConsumerLoss,
         trogon_nats::jetstream::JsMessageOf<J>: JsDispatchMessage,
     {
@@ -817,7 +815,7 @@ async fn serve_js<N, J, A, G>(
 where
     N: PublishClient + FlushClient + Clone + 'static,
     J: JetStreamGetStream<Error = GetStreamError> + 'static,
-    J::Stream: JetStreamCreateConsumer + JetStreamGetRawMessage + JetStreamGetStreamInfo,
+    J::Stream: JetStreamCreateConsumer + JetStreamDeletedSequences,
     trogon_nats::jetstream::JsMessageOf<J>: JsDispatchMessage,
     CommandsMessagesError<J>: ConsumerLoss,
     A: AgentHandler + Sync + 'static,
@@ -936,12 +934,9 @@ type CommandsMessages<J> = <CommandsConsumer<J> as JetStreamConsumer>::Messages;
 /// generic callers name it in their own bounds.
 pub type CommandsMessagesError<J> = <CommandsConsumer<J> as JetStreamConsumer>::MessagesError;
 
-/// Opens the stream, creates the durable consumer, or binds to it with the
-/// same config, and starts pulling from it.
-///
-/// Startup and a recreate after a loss use the same config: COMMANDS is a
-/// `WorkQueue` stream holding only unsettled commands, and the durable
-/// delivers all of them (ADR#0100).
+/// Opens the stream, creates the durable consumer or binds to it, and starts
+/// pulling from it, with the same config at startup and after a loss
+/// (ADR#0100).
 async fn subscribe_commands<J>(
     js: &J,
     stream_name: &str,
@@ -978,8 +973,7 @@ where
 /// another host recreated first is bound to. The stream is not: its subjects,
 /// retention and limits are provisioned together with the other ACP streams,
 /// which were most likely lost with it. So a missing stream ends serving with
-/// [`ConnectionError::CommandsStreamMissing`], and provisioning has to run
-/// again.
+/// [`ConnectionError::CommandsStreamMissing`].
 ///
 /// Other failures (NATS unreachable) are retried with backoff for up to
 /// [`RESUBSCRIBE_DEADLINE`], then serving ends so the supervisor restarts the
@@ -1094,33 +1088,29 @@ impl<M: JsDispatchMessage> Deliveries<M> {
 }
 
 impl<M> Deliveries<M> {
-    /// Stops tracking the settled commands the stream no longer holds: all
-    /// below its first sequence at once, then the rest one by one.
-    async fn forget_deleted<S: JetStreamGetRawMessage + JetStreamGetStreamInfo>(&self, stream: &S) {
-        if let Ok(info) = stream.get_info().await {
-            let mut by_sequence = self.by_sequence.borrow_mut();
-            let kept = by_sequence.split_off(&info.state.first_sequence);
-            by_sequence.retain(|_, delivery| matches!(delivery, Delivery::Running(_)));
-            by_sequence.extend(kept);
-        }
-        let settled: Vec<u64> = self
+    /// Stops tracking the settled commands the stream no longer holds, from
+    /// one request for its first sequence and the sequences deleted above it.
+    async fn forget_deleted<S: JetStreamDeletedSequences>(&self, stream: &S) {
+        if !self
             .by_sequence
             .borrow()
-            .iter()
-            .filter_map(|(sequence, delivery)| matches!(delivery, Delivery::Settled).then_some(*sequence))
-            .collect();
-        for sequence in settled {
-            match stream.get_raw_message(sequence).await {
-                Err(error) if error.kind() == LastRawMessageErrorKind::NoMessageFound => {
-                    let mut by_sequence = self.by_sequence.borrow_mut();
-                    if matches!(by_sequence.get(&sequence), Some(Delivery::Settled)) {
-                        by_sequence.remove(&sequence);
-                    }
-                }
-                Ok(_) => {}
-                Err(error) => debug!(%error, sequence, "Could not check whether a settled command was deleted"),
-            }
+            .values()
+            .any(|delivery| matches!(delivery, Delivery::Settled))
+        {
+            return;
         }
+        let gone = match stream.deleted_sequences().await {
+            Ok(gone) => gone,
+            Err(error) => {
+                warn!(%error, "Could not read which settled commands were deleted");
+                return;
+            }
+        };
+        let deleted: std::collections::HashSet<u64> = gone.deleted.into_iter().collect();
+        self.by_sequence.borrow_mut().retain(|sequence, delivery| {
+            matches!(delivery, Delivery::Running(_))
+                || (*sequence >= gone.first_sequence && !deleted.contains(sequence))
+        });
     }
 }
 

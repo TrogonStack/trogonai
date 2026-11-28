@@ -219,14 +219,21 @@ pub trait JetStreamFirstRawMessageBySubject: Send + Sync + 'static {
     ) -> impl Future<Output = Result<StreamMessage, stream::RawMessageError>> + Send;
 }
 
-pub trait JetStreamDeleteStream: Send + Sync + Clone + 'static {
-    type Error: Error + Send + Sync + 'static;
-
-    fn delete_stream(&self, name: &str) -> impl Future<Output = Result<(), Self::Error>> + Send;
-}
-
 pub trait JetStreamGetStreamInfo: Send + Sync + Clone + 'static {
     fn get_info(&self) -> impl Future<Output = Result<stream::Info, stream::InfoError>> + Send;
+}
+
+/// Which messages a stream no longer holds: everything below `first_sequence`,
+/// and the sequences in `deleted` above it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DeletedSequences {
+    pub first_sequence: u64,
+    pub deleted: Vec<u64>,
+}
+
+/// Reads [`DeletedSequences`] in one request (stream info with deleted details).
+pub trait JetStreamDeletedSequences: Send + Sync + Clone + 'static {
+    fn deleted_sequences(&self) -> impl Future<Output = Result<DeletedSequences, stream::InfoError>> + Send;
 }
 
 pub trait JetStreamGetRawMessage: Send + Sync + Clone + 'static {
@@ -260,22 +267,6 @@ pub trait JetStreamCreateConsumer: Send + 'static {
 
     fn create_consumer(&self, config: pull::Config)
     -> impl Future<Output = Result<Self::Consumer, Self::Error>> + Send;
-}
-
-/// Binds to an existing durable consumer, or creates it from `config` when no
-/// consumer of that name exists.
-///
-/// [`JetStreamCreateConsumer::create_consumer`] creates or updates, and NATS
-/// refuses to change an existing durable's deliver policy or start position.
-/// A caller that creates the same durable with different start positions (a
-/// lost durable recreated where the old one stopped) binds to the one already
-/// there instead, keeping its configuration and ack state.
-pub trait JetStreamGetOrCreateConsumer: JetStreamCreateConsumer {
-    fn get_or_create_consumer(
-        &self,
-        name: &str,
-        config: pull::Config,
-    ) -> impl Future<Output = Result<Self::Consumer, Self::Error>> + Send;
 }
 
 pub trait JetStreamDeleteConsumer: Send + Sync + 'static {
@@ -396,12 +387,6 @@ impl JetStreamCreateConsumer for jetstream::stream::Stream {
     }
 }
 
-impl JetStreamGetOrCreateConsumer for jetstream::stream::Stream {
-    async fn get_or_create_consumer(&self, name: &str, config: pull::Config) -> Result<Self::Consumer, Self::Error> {
-        jetstream::stream::Stream::get_or_create_consumer(self, name, config).await
-    }
-}
-
 impl<I: Send + Sync + 'static> JetStreamDeleteConsumer for jetstream::stream::Stream<I> {
     type Error = stream::ConsumerError;
     type Response = stream::DeleteStatus;
@@ -439,6 +424,16 @@ impl JetStreamSubjectPurger for jetstream::stream::Stream {
 impl JetStreamGetStreamInfo for jetstream::stream::Stream {
     async fn get_info(&self) -> Result<stream::Info, stream::InfoError> {
         jetstream::stream::Stream::get_info(self).await
+    }
+}
+
+impl JetStreamDeletedSequences for jetstream::stream::Stream {
+    async fn deleted_sequences(&self) -> Result<DeletedSequences, stream::InfoError> {
+        let state = self.info_builder().with_deleted(true).fetch().await?.info.state;
+        Ok(DeletedSequences {
+            first_sequence: state.first_sequence,
+            deleted: state.deleted.unwrap_or_default(),
+        })
     }
 }
 
