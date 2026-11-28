@@ -1,0 +1,37 @@
+[package]
+name = "trogonai-harness-host"
+description = "Host capability traits the trogonai core is written against."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+
+[dependencies]
+async-trait = { workspace = true }
+bytes = { workspace = true }
+futures-core = { workspace = true }
+futures-executor = { workspace = true, optional = true }
+futures-util = { workspace = true }
+trogonai-harness-types = { workspace = true }
+serde = { workspace = true }
+# Trace previews name fields in the order the body wrote them.
+serde_json = { workspace = true, features = ["preserve_order"] }
+thiserror = { workspace = true }
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[features]
+default = []
+# An in-memory host, for tests and for embedders that supply their own storage.
+memory = []
+# The store contract cases, for a store implementation's own tests to run.
+test-support = ["memory", "dep:futures-executor"]
+
+[dev-dependencies]
+futures-executor = { workspace = true }
