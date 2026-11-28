@@ -89,6 +89,7 @@ if [[ -n ${SUNNY_GO_CACHE_PASSWORD:-} ]]; then
   mkdir -p "${RUNNER_TEMP:?}/bazel-disk-cache" "$RUNNER_TEMP/bazel-repository-cache"
   {
     echo "build --disk_cache=$RUNNER_TEMP/bazel-disk-cache"
+    echo "build --repository_cache=$RUNNER_TEMP/bazel-repository-cache"
     echo "build --remote_download_all"
   } >>"$rc"
   echo "seed-actions-cache=true" >>"$output"
