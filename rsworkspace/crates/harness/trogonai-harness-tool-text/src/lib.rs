@@ -3,8 +3,8 @@
 //!
 //! A tool the model can be offered either way must read the same both ways:
 //! the model cannot tell which served it, and a wording that drifts between
-//! the two teaches it two different tools. Each description and schema here is
-//! the one both sides use.
+//! the two teaches it two different tools. Each description and schema in
+//! `constants.rs` is the one both sides use.
 //!
 //! Schemas are compact JSON strings rather than values, because a component
 //! hands its host a string. The native side parses the same string, and with

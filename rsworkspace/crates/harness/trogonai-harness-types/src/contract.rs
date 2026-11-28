@@ -408,6 +408,8 @@ impl TaskContract {
     #[must_use]
     pub fn to_json(&self) -> String {
         let document = ContractDocument {
+            id: self.id.as_str(),
+            goal: &self.goal,
             checks: self
                 .checks
                 .iter()
@@ -419,10 +421,8 @@ impl TaskContract {
                     timeout_secs: check.timeout().as_secs(),
                 })
                 .collect(),
-            goal: &self.goal,
-            id: self.id.as_str(),
-            max_attempts: self.budget.get(),
             protect: self.protected.iter().map(ProtectedPattern::as_str).collect(),
+            max_attempts: self.budget.get(),
         };
         serde_json::to_string(&document).expect("a document of strings and integers always serializes")
     }
@@ -458,8 +458,7 @@ impl TaskContract {
     }
 }
 
-/// The document [`TaskContract::from_json`] reads. [`ContractDocument`] writes
-/// the same keys.
+/// The document [`TaskContract::from_json`] reads.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WireContract {
@@ -485,9 +484,9 @@ struct WireCheck {
 /// The document [`TaskContract::to_json`] writes: the write side of
 /// [`WireContract`], so a key added to one belongs in the other.
 ///
-/// Fields are declared in alphabetical order, the order `serde_json` sorts keys
-/// into by default, so the bytes stay the same when a build turns on
-/// `preserve_order`.
+/// A struct writes its fields in declaration order. They are declared
+/// alphabetically to keep the bytes the earlier `serde_json::Value` document
+/// wrote, so a stored contract reads back unchanged.
 #[derive(Serialize)]
 struct ContractDocument<'a> {
     checks: Vec<CheckDocument<'a>>,

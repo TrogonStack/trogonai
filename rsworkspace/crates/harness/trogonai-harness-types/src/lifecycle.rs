@@ -2,9 +2,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::lifecycle_id::{StepId, ToolLifecycleId, ToolPresentationGroupId, TurnId};
-use crate::result::ToolOutcomeKind;
-use crate::{ToolCallId, ToolName, ToolResultMemory, TurnTokens, UnixMillis};
+use crate::{
+    StepId, ToolCallId, ToolLifecycleId, ToolName, ToolOutcomeKind, ToolPresentationGroupId, ToolResultMemory, TurnId,
+    TurnTokens, UnixMillis,
+};
 
 /// How a turn ended, as far as anyone watching is concerned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
