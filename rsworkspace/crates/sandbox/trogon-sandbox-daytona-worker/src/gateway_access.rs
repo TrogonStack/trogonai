@@ -1,6 +1,7 @@
 use std::fmt;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use crate::GatewayAccessError;
 use crate::constants::{TOKEN_REFRESH_MARGIN, UNDATED_TOKEN_LIFETIME};
 
 /// A gateway address and an access token for one sandbox.
@@ -18,15 +19,19 @@ pub struct GatewayAccess {
 
 impl GatewayAccess {
     /// Whether the token, minted at `minted`, is still good for a new login at `now` (`wall` is the same moment on the
-    /// wall clock).
-    pub(crate) fn usable(&self, minted: Instant, now: Instant, wall: SystemTime) -> bool {
-        match self.expires_at {
+    /// wall clock). A wall clock before the epoch cannot judge a dated token and is an error, not a token that
+    /// never expires.
+    pub(crate) fn usable(&self, minted: Instant, now: Instant, wall: SystemTime) -> Result<bool, GatewayAccessError> {
+        Ok(match self.expires_at {
             Some(at) => {
-                let wall = wall.duration_since(UNIX_EPOCH).map_or(0, |since| since.as_secs());
+                let wall = wall
+                    .duration_since(UNIX_EPOCH)
+                    .map_err(|_| GatewayAccessError::ClockBeforeEpoch)?
+                    .as_secs();
                 wall.saturating_add(TOKEN_REFRESH_MARGIN.as_secs()) < at
             }
             None => now.saturating_duration_since(minted) < UNDATED_TOKEN_LIFETIME,
-        }
+        })
     }
 }
 
