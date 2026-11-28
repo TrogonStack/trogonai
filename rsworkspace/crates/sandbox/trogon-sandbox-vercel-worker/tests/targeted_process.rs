@@ -1,6 +1,7 @@
 //! The worker binary with a dispatch ledger and required dispatch signatures: it announces targeted dispatch, answers
 //! a signed dispatch once per attempt, refuses a cleanup signed for another assignment, and confirms a cleanup only
-//! once the sandbox is deleted, so a failed delete is retried.
+//! once the sandbox is deleted, so a failed delete is retried. Without required signatures it stays on legacy
+//! dispatch, since it could not authorize a single cleanup.
 
 #![cfg(unix)]
 
@@ -26,6 +27,27 @@ const BINARY: &str = env!("CARGO_BIN_EXE_trogon-sandbox-vercel-worker");
 const LEASE: &str = "lease-signed";
 const ATTEMPT: &str = "attempt-a";
 const WAIT: Duration = Duration::from_secs(60);
+
+/// The worker binary against `fake`, keeping its dispatch ledger at `ledger`.
+fn worker_command(nats: &JetStreamTestServer, fake: &Fake, ledger: &std::path::Path) -> Command {
+    let mut command = Command::new(BINARY);
+    command
+        .env_clear()
+        .env("PATH", SystemEnv.var("PATH").unwrap_or_default())
+        .env("VERCEL_TOKEN", "test-token")
+        .env("VERCEL_TEAM_ID", "team_1")
+        .env("VERCEL_PROJECT_ID", "prj_1")
+        .env("RUST_LOG", "off")
+        .env("SANDBOX_NATS_URL", format!("nats://{}", nats.address()))
+        .env("SANDBOX_VERCEL_API_URL", &fake.server.url)
+        .env("SANDBOX_VERCEL_DISPATCH_LEDGER_FILE", ledger)
+        .args(["--metrics-addr", "127.0.0.1:0"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    command
+}
 
 struct Worker {
     client: async_nats::Client,
@@ -88,29 +110,12 @@ async fn a_signed_targeted_lease_is_dispatched_once_and_cleaned_up_only_when_exa
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::Vercel))
         .await?;
     client.flush().await?;
-    let _child = Command::new(BINARY)
-        .env_clear()
-        .env("PATH", SystemEnv.var("PATH").unwrap_or_default())
-        .env("VERCEL_TOKEN", "test-token")
-        .env("VERCEL_TEAM_ID", "team_1")
-        .env("VERCEL_PROJECT_ID", "prj_1")
-        .env("RUST_LOG", "off")
-        .env("SANDBOX_NATS_URL", format!("nats://{}", nats.address()))
-        .env("SANDBOX_VERCEL_API_URL", &fake.server.url)
-        .env(
-            "SANDBOX_VERCEL_DISPATCH_LEDGER_FILE",
-            directory.path().join("ledger.sqlite3"),
-        )
+    let _child = worker_command(&nats, &fake, &directory.path().join("ledger.sqlite3"))
         .env("SANDBOX_DISPATCH_VERIFY", "require")
         .env(
             "SANDBOX_DISPATCH_PUBLIC_KEYS",
             format!("{}:{}", signer.key_id(), signer.public_key_b64()),
         )
-        .args(["--metrics-addr", "127.0.0.1:0"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
         .spawn()?;
     let beat = tokio::time::timeout(WAIT, beats.next()).await?.ok_or("no heartbeat")?;
     let beat: WorkerHeartbeat = serde_json::from_slice(&beat.payload)?;
@@ -147,5 +152,24 @@ async fn a_signed_targeted_lease_is_dispatched_once_and_cleaned_up_only_when_exa
     let cleaned = worker.cleanup(ATTEMPT, ATTEMPT).await?;
     assert_eq!(cleaned["outcome"], "cleaned", "{cleaned}");
     assert_eq!(fake.deletes(), 2);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_ledger_without_required_signatures_stays_on_legacy_dispatch() -> TestResult {
+    let nats = JetStreamTestServer::start().await;
+    let client = nats.client().await;
+    let fake = Fake::start().await?;
+    let directory = tempfile::tempdir()?;
+    let mut beats = client
+        .subscribe(subjects::worker_heartbeat_filter(ProviderKind::Vercel))
+        .await?;
+    client.flush().await?;
+    let _child = worker_command(&nats, &fake, &directory.path().join("ledger.sqlite3")).spawn()?;
+
+    let beat = tokio::time::timeout(WAIT, beats.next()).await?.ok_or("no heartbeat")?;
+    let beat: WorkerHeartbeat = serde_json::from_slice(&beat.payload)?;
+
+    assert_eq!(beat.dispatch_protocol, WorkerDispatchProtocol::Legacy);
     Ok(())
 }

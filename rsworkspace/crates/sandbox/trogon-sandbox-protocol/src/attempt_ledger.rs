@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{File, OpenOptions, TryLockError};
 use std::future::Future;
 use std::io::Read;
@@ -292,6 +292,20 @@ impl AttemptLedger {
                     .ok_or(AttemptLedgerError::AttemptDisappeared)
             })
             .collect()
+    }
+
+    /// The leases with a backend resource this ledger has a receipt for and has not cleaned up, including the ones a
+    /// restart queued for cleanup. A worker counts them toward its capacity, since each still holds a sandbox until
+    /// the broker's cleanup reaches it. An allocation that never returned a receipt is not counted: nothing confirms
+    /// it holds anything.
+    pub async fn held_leases(&self) -> Result<BTreeSet<LeaseId>, AttemptLedgerError> {
+        Ok(self
+            .try_states()
+            .await?
+            .into_iter()
+            .filter(|state| state.receipt.is_some() && !state.backend_cleaned)
+            .map(|state| state.identity.lease_id)
+            .collect())
     }
 
     /// The record of exactly `expected`, or `None` when the ledger holds no attempt with that whole identity.

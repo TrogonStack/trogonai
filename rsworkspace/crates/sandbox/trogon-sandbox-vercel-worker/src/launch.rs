@@ -5,9 +5,10 @@ use std::time::Duration;
 use async_nats::jetstream;
 use tokio_util::sync::CancellationToken;
 use tracing::info;
-use trogon_sandbox_contract::{ProviderKind, WorkerDispatchProtocol, WorkerId};
+use trogon_sandbox_contract::{ProviderKind, WorkerId};
 use trogon_sandbox_protocol::{
-    AttemptLedger, DEFAULT_HEARTBEAT_INTERVAL, nats_connect, register_fence_file, spawn_heartbeat_loop,
+    AttemptLedger, DEFAULT_HEARTBEAT_INTERVAL, announced_dispatch_protocol, nats_connect, register_fence_file,
+    spawn_heartbeat_loop,
 };
 
 use crate::heartbeat::build_heartbeat;
@@ -49,11 +50,7 @@ pub async fn launch(
         }
         None => WorkerId::new(uuid::Uuid::new_v4().simple().to_string())?,
     };
-    let dispatch_protocol = if vercel.dispatch_ledger().is_some() {
-        WorkerDispatchProtocol::TargetedV1
-    } else {
-        WorkerDispatchProtocol::Legacy
-    };
+    let dispatch_protocol = announced_dispatch_protocol(vercel.dispatch_ledger().is_some());
     let cancel = CancellationToken::new();
     let stop = cancel.clone();
     tokio::spawn(async move {
