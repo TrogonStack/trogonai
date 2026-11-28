@@ -1,8 +1,9 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, OnceLock, Weak};
 
 use tokio::sync::Mutex;
 use trogon_sandbox_contract::{LeaseId, Port, ProviderCapabilityProfile, SandboxId, TenantId, WorkerId};
+use trogon_sandbox_protocol::AttemptLedger;
 
 use crate::materialized_workspace::MaterializedWorkspace;
 use crate::{ModalConfig, ModalProviderError, ModalSandboxApi, VolumeStores, profile};
@@ -25,6 +26,7 @@ pub struct ModalProvider {
     pub(crate) active: Mutex<HashMap<LeaseId, ActiveModalLease>>,
     gates: std::sync::Mutex<HashMap<LeaseId, Weak<Mutex<()>>>>,
     worker_id: OnceLock<WorkerId>,
+    pub(crate) ledger: OnceLock<Arc<AttemptLedger>>,
 }
 
 impl ModalProvider {
@@ -37,6 +39,7 @@ impl ModalProvider {
             active: Mutex::new(HashMap::new()),
             gates: std::sync::Mutex::new(HashMap::new()),
             worker_id: OnceLock::new(),
+            ledger: OnceLock::new(),
         }
     }
 
@@ -49,8 +52,18 @@ impl ModalProvider {
         &self.profile
     }
 
+    /// The leases this worker holds: the ones it serves, and the ones its dispatch ledger still holds a receipt for,
+    /// such as those a restart lost track of. Each holds a sandbox until its cleanup arrives. A ledger that cannot be
+    /// read leaves only the served leases counted.
     pub async fn current_leases(&self) -> usize {
-        self.active.lock().await.len()
+        let mut leases: BTreeSet<LeaseId> = self.active.lock().await.keys().cloned().collect();
+        if let Some(ledger) = self.ledger.get() {
+            match ledger.held_leases().await {
+                Ok(held) => leases.extend(held),
+                Err(error) => tracing::warn!(%error, "the dispatch ledger could not be read for the lease count"),
+            }
+        }
+        leases.len()
     }
 
     /// Ties the provider to the worker identity its receipts carry. A second, different worker is refused.

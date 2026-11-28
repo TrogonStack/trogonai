@@ -74,6 +74,11 @@ impl ModalProvider {
     pub async fn cancel_inner(&self, lease_id: &LeaseId) -> Result<(), ModalProviderError> {
         let gate = self.lease_gate(lease_id);
         let _held = gate.lock().await;
+        self.cancel_locked(lease_id).await
+    }
+
+    /// [`Self::cancel_inner`] for a caller that already holds the lease gate.
+    pub(crate) async fn cancel_locked(&self, lease_id: &LeaseId) -> Result<(), ModalProviderError> {
         let held = self
             .active
             .lock()

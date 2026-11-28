@@ -10,6 +10,7 @@ pub fn prefers_targeted_dispatch(provider: ProviderKind) -> bool {
             | ProviderKind::Daytona
             | ProviderKind::E2b
             | ProviderKind::LocalDocker
+            | ProviderKind::Modal
             | ProviderKind::Vercel
     )
 }

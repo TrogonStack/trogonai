@@ -762,6 +762,7 @@ async fn providers_moving_to_targeted_dispatch_prefer_a_target_and_keep_legacy_w
         ProviderKind::Daytona,
         ProviderKind::E2b,
         ProviderKind::LocalDocker,
+        ProviderKind::Modal,
         ProviderKind::Vercel,
     ] {
         assert!(prefers_targeted_dispatch(provider), "{provider:?}");
@@ -792,7 +793,7 @@ async fn providers_moving_to_targeted_dispatch_prefer_a_target_and_keep_legacy_w
             "{provider:?} prefers the targeted worker"
         );
     }
-    assert!(!prefers_targeted_dispatch(ProviderKind::Modal));
+    assert!(!prefers_targeted_dispatch(ProviderKind::Hyperlight));
     assert!(
         !prefers_targeted_dispatch(ProviderKind::Fly),
         "fly requires targeted dispatch outright"

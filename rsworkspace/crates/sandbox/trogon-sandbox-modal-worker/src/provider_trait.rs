@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use trogon_sandbox_contract::{LeaseId, LeaseRequest, ProviderKind, ProviderLease};
-use trogon_sandbox_protocol::{Provider, ProviderError, reject_unsupported_privileged};
+use trogon_sandbox_protocol::{Provider, ProviderError};
 
 use crate::ModalProvider;
 
@@ -11,10 +11,7 @@ impl Provider for ModalProvider {
     }
 
     async fn lease(&self, request: &LeaseRequest, lease_id: &LeaseId) -> Result<ProviderLease, ProviderError> {
-        reject_unsupported_privileged(&request.spec, &self.profile)?;
-        self.lease_inner(request, lease_id)
-            .await
-            .map_err(ProviderError::backend)
+        self.lease_labeled(request, lease_id, None).await
     }
 
     async fn cancel(&self, lease_id: &LeaseId) -> Result<(), ProviderError> {

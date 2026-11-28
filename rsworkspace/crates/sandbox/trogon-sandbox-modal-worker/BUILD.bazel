@@ -9,12 +9,22 @@ workspace_crate(
             "data": glob(["tests/fixtures/**"]),
             "rustc_env": {"CARGO_MANIFEST_DIR": "{package}"},
         },
+        "sdk_contract": {
+            "data": glob(["tests/fixtures/**"]),
+            "rustc_env": {"CARGO_MANIFEST_DIR": "{package}"},
+        },
         # These start a NATS server in a container through Docker.
         "binary": {
             "data": glob(["tests/fixtures/**"]),
             "rustc_env": {"CARGO_MANIFEST_DIR": "{package}"},
             "tags": ["requires-network"],
         },
+        "targeted_process": {
+            "data": glob(["tests/fixtures/**"]),
+            "rustc_env": {"CARGO_MANIFEST_DIR": "{package}"},
+            "tags": ["requires-network"],
+        },
         "worker": {"tags": ["requires-network"]},
+        "worker_targeted": {"tags": ["requires-network"]},
     },
 )
