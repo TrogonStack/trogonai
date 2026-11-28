@@ -2061,18 +2061,13 @@ async fn serve_js_recreates_a_lost_consumer() {
 
 /// Runs `serve_js` over a consumer that yields `before_loss` and is then
 /// deleted, and returns the configs it bound the durable with.
-async fn durable_configs_around_a_loss(
-    before_loss: Vec<MockJsMessage>,
-) -> Vec<async_nats::jetstream::consumer::pull::Config> {
+async fn durable_configs_around_a_loss() -> Vec<async_nats::jetstream::consumer::pull::Config> {
     let nats = MockNatsClient::new();
     let factory = MockJetStreamConsumerFactory::new();
     let (lost, lost_tx) = MockJetStreamConsumer::new();
     let (recreated, recreated_tx) = MockJetStreamConsumer::new();
     factory.add_consumer(lost);
     factory.add_consumer(recreated);
-    for msg in before_loss {
-        lost_tx.unbounded_send(Ok(msg)).unwrap();
-    }
     lost_tx
         .unbounded_send(Err(trogon_nats::mocks::MockError::consumer_deleted()))
         .unwrap();
@@ -2110,13 +2105,13 @@ fn cancel_delivered_at(stream_sequence: u64) -> MockJsMessage {
 
 #[tokio::test]
 async fn handing_back_an_in_flight_command_nacks_its_held_redelivery() {
-    let resume = CommandsResume::starting_now();
+    let deliveries = Deliveries::default();
     let original = cancel_delivered_at(41);
     let redelivery = MockJsMessage::new(original.message().clone());
-    let Received::New(_, Some(settle)) = resume.receive(original) else {
+    let Received::New(_, Some(settle)) = deliveries.receive(original) else {
         panic!("expected a new command with a stream sequence");
     };
-    assert!(matches!(resume.receive(redelivery.clone()), Received::Running));
+    assert!(matches!(deliveries.receive(redelivery.clone()), Received::Running));
 
     settle.hand_back().await;
 
@@ -2127,39 +2122,58 @@ async fn handing_back_an_in_flight_command_nacks_its_held_redelivery() {
 }
 
 #[tokio::test]
-async fn recreated_consumer_starts_at_the_oldest_command_still_running() {
-    // Both are still running when the durable is lost, so the recreated one
-    // must deliver them again for another host to take over if this one dies.
-    let configs = durable_configs_around_a_loss(vec![cancel_delivered_at(41), cancel_delivered_at(40)]).await;
+async fn recreated_consumer_uses_the_startup_config() {
+    // The recreated durable delivers every command still in the WorkQueue
+    // stream, from the start, as at startup.
+    let configs = durable_configs_around_a_loss().await;
 
-    let policies: Vec<_> = configs.iter().map(|config| config.deliver_policy).collect();
-    assert_eq!(
-        policies,
-        [
-            DeliverPolicy::New,
-            DeliverPolicy::ByStartSequence { start_sequence: 40 }
-        ]
-    );
-    assert!(
-        configs
-            .iter()
-            .all(|config| config.durable_name.as_deref() == Some(COMMANDS_CONSUMER_DURABLE))
-    );
+    assert_eq!(configs, [agent_commands_consumer(), agent_commands_consumer()]);
+}
+
+/// Receives command `sequence` as new and settles it.
+async fn settle(deliveries: &Deliveries<MockJsMessage>, sequence: u64) {
+    let Received::New(_, Some(settle)) = deliveries.receive(cancel_delivered_at(sequence)) else {
+        panic!("command {sequence} is new");
+    };
+    settle.finish().await;
+}
+
+fn tracked(deliveries: &Deliveries<MockJsMessage>) -> Vec<u64> {
+    deliveries.by_sequence.borrow().keys().copied().collect()
 }
 
 #[tokio::test]
-async fn recreated_consumer_starts_before_subscribing_when_nothing_arrived() {
-    let before = SystemTime::now();
-    let configs = durable_configs_around_a_loss(Vec::new()).await;
+async fn a_settled_command_is_acked_again_not_run() {
+    let deliveries = Deliveries::default();
+    settle(&deliveries, 5).await;
 
-    let DeliverPolicy::ByStartTime { start_time } = configs[1].deliver_policy else {
-        panic!("expected a start time, got {:?}", configs[1].deliver_policy);
-    };
-    let start_time = SystemTime::from(start_time);
-    let earliest = before - RESUME_REWIND;
-    assert!(
-        (earliest..earliest + Duration::from_secs(5)).contains(&start_time),
-        "{start_time:?} is not {RESUME_REWIND:?} before subscribing"
+    assert!(matches!(
+        deliveries.receive(cancel_delivered_at(5)),
+        Received::Settled(_)
+    ));
+}
+
+#[tokio::test]
+async fn settled_commands_are_forgotten_once_the_stream_deletes_them() {
+    let factory = MockJetStreamConsumerFactory::new();
+    // 4 is below the first sequence and 6 was deleted; the stream still holds 7.
+    factory.set_deleted_sequences(trogon_nats::jetstream::DeletedSequences {
+        first_sequence: 5,
+        deleted: vec![6],
+    });
+    let stream = factory.get_stream("ACP_COMMANDS").await.unwrap();
+    let deliveries = Deliveries::default();
+    for sequence in [4, 6, 7] {
+        settle(&deliveries, sequence).await;
+    }
+    deliveries.receive(cancel_delivered_at(3));
+
+    deliveries.forget_deleted(&stream).await;
+
+    assert_eq!(
+        tracked(&deliveries),
+        [3, 7],
+        "settled 7 stays, running 3 is never dropped"
     );
 }
 

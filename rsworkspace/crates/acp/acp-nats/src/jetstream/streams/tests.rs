@@ -99,9 +99,14 @@ fn all_streams_use_discard_old() {
 }
 
 #[test]
-fn all_streams_use_limits_retention() {
+fn commands_is_a_work_queue_and_the_rest_keep_limits() {
     for config in all_configs(&p("acp")) {
-        assert_eq!(config.retention, RetentionPolicy::Limits);
+        let expected = if config.name == commands_stream_name(&p("acp")) {
+            RetentionPolicy::WorkQueue
+        } else {
+            RetentionPolicy::Limits
+        };
+        assert_eq!(config.retention, expected, "{}", config.name);
     }
 }
 
