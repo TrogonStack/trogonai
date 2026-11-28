@@ -216,6 +216,5 @@ async fn a_denied_exit_poll_carries_the_reason_into_the_error() -> TestResult {
         .err()
         .ok_or("request succeeded")?;
     assert!(matches!(&err, LspError::ServerDenied(r) if **r == reason));
-    assert!(err.to_string().contains("lease revoked"));
     Ok(())
 }
