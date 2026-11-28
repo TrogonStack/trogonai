@@ -1,61 +1,11 @@
-//! What a finished tool call leaves in the session record.
+//! How a finished tool call is presented, and the artifacts it leaves.
 
 use serde::de::{self, MapAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::chat::ToolStatus;
 use crate::hash::ContentHash;
-use crate::id::{ToolCallId, ToolName};
-use crate::lifecycle::{ToolLifecycleId, ToolOutcomeKind};
-use crate::memory::ToolResultMemory;
-use crate::time::UnixMillis;
-
-/// A durable tool outcome, preserving explicit permission denial provenance.
-///
-/// Legacy failures carry no denial provenance and remain ordinary errors.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum PersistedToolStatus {
-    /// The tool ran and produced a result.
-    Success,
-    /// The tool did not, without a more specific recorded cause.
-    Failure,
-    /// Permission was denied before the tool could execute.
-    Denied,
-}
-
-impl PersistedToolStatus {
-    /// Whether the call succeeded.
-    #[must_use]
-    pub const fn succeeded(self) -> bool {
-        matches!(self, Self::Success)
-    }
-
-    /// The name this outcome is written as.
-    ///
-    /// Deliberately the same spelling the serde representation uses, so a
-    /// status a person reads in a session report and one a reader parses out
-    /// of the same session are the same word.
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Success => "success",
-            Self::Failure => "failure",
-            Self::Denied => "denied",
-        }
-    }
-}
-
-impl From<ToolStatus> for PersistedToolStatus {
-    fn from(status: ToolStatus) -> Self {
-        match status {
-            ToolStatus::Success => Self::Success,
-            ToolStatus::Error | ToolStatus::Cancelled => Self::Failure,
-            ToolStatus::Denied => Self::Denied,
-        }
-    }
-}
+use crate::lifecycle_id::ToolLifecycleId;
 
 /// Why a call was recorded without having run.
 ///
@@ -757,253 +707,21 @@ pub struct ToolResultArtifacts {
     pub terminal_action: Option<TerminalActionPresentation>,
 }
 
-/// One finished tool call, as the session file remembers it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PersistedToolResult {
-    /// The call this answers.
-    pub call: ToolCallId,
-    /// The tool that was asked to run.
-    pub tool_name: ToolName,
-    /// Whether it worked.
-    pub status: PersistedToolStatus,
-    /// The text the model was shown.
-    pub output: String,
-    /// The facts about that text the text no longer states.
-    pub memory: ToolResultMemory,
-    /// Whether the provider ran the tool rather than trogonai.
-    pub provider_native: bool,
-    /// Host review feedback retained for the agent, not security evidence.
-    pub review_feedback: bool,
-    /// When the result was recorded.
-    ///
-    /// Absence is absence here.
-    pub created_at: Option<UnixMillis>,
-    /// What the user said when asked to allow the call.
-    pub permission_feedback: Vec<String>,
-}
-
-impl PersistedToolResult {
-    /// A result whose output was kept whole in the transcript.
-    pub fn new(call: ToolCallId, tool_name: ToolName, status: PersistedToolStatus, output: impl Into<String>) -> Self {
-        let output = output.into();
-        let bytes = output.len();
-        Self {
-            call,
-            tool_name,
-            status,
-            output,
-            memory: ToolResultMemory::inline(bytes, bytes, false),
-            provider_native: false,
-            review_feedback: false,
-            created_at: None,
-            permission_feedback: Vec::new(),
-        }
-    }
-
-    /// The same result, marked as host review feedback.
-    #[must_use]
-    pub const fn with_review_feedback(mut self, review_feedback: bool) -> Self {
-        self.review_feedback = review_feedback;
-        self
-    }
-
-    /// A record for a call that never ran.
-    pub fn deferred(call: ToolCallId, tool_name: ToolName, deferral: ToolDeferral) -> Self {
-        Self::new(call, tool_name, PersistedToolStatus::Failure, deferral.output())
-    }
-
-    /// The same result, with what is remembered about its output.
-    #[must_use]
-    pub fn remembering(mut self, memory: ToolResultMemory) -> Self {
-        self.memory = memory;
-        self
-    }
-
-    /// The same result, recorded at an instant.
-    #[must_use]
-    pub const fn recorded_at(mut self, created_at: UnixMillis) -> Self {
-        self.created_at = Some(created_at);
-        self
-    }
-
-    /// Why the call did not run, when it did not.
-    #[must_use]
-    pub fn deferral(&self) -> Option<ToolDeferral> {
-        match self.status {
-            PersistedToolStatus::Success | PersistedToolStatus::Denied => None,
-            PersistedToolStatus::Failure => ToolDeferral::of_output(&self.output),
-        }
-    }
-
-    /// Whether the call was recorded without having run.
-    #[must_use]
-    pub fn is_deferred(&self) -> bool {
-        self.deferral().is_some()
-    }
-
-    /// Whether the call was held back by new project instructions.
-    #[must_use]
-    pub fn is_context_deferred(&self) -> bool {
-        self.deferral() == Some(ToolDeferral::ContextChanged)
-    }
+/// How a tool call ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolOutcomeKind {
+    /// It ran and finished.
+    Completed,
+    /// A permission decision stopped it.
+    Denied,
+    /// Somebody stopped it.
+    Cancelled,
+    /// It ran and failed.
+    Failed,
+    /// It was never run, and the model was told so.
+    Deferred,
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn result(status: PersistedToolStatus, output: &str) -> PersistedToolResult {
-        PersistedToolResult::new(
-            ToolCallId::new("call_deferred").expect("a call id"),
-            ToolName::new("read_file").expect("a tool name"),
-            status,
-            output,
-        )
-    }
-
-    #[test]
-    fn a_status_a_person_reads_is_the_same_word_a_reader_parses() {
-        for status in [PersistedToolStatus::Success, PersistedToolStatus::Failure] {
-            assert_eq!(
-                serde_json::to_value(status).expect("a status is a name"),
-                serde_json::Value::from(status.label())
-            );
-        }
-    }
-
-    #[test]
-    fn a_deferred_result_is_recognised_only_by_the_exact_sentence_trogonai_wrote() {
-        let deferred = result(PersistedToolStatus::Failure, ToolDeferral::NotExecuted.output());
-        assert!(deferred.is_deferred());
-        assert!(!deferred.is_context_deferred());
-
-        for near_miss in ["Not executed\n", "not executed", "tool failed"] {
-            let other = result(PersistedToolStatus::Failure, near_miss);
-            assert!(!other.is_deferred(), "{near_miss:?} is a tool's own failure");
-        }
-    }
-
-    #[test]
-    fn a_succeeding_call_is_never_a_deferral_whatever_it_printed() {
-        let succeeded = result(PersistedToolStatus::Success, ToolDeferral::NotExecuted.output());
-        assert!(!succeeded.is_deferred());
-        assert!(!succeeded.is_context_deferred());
-    }
-
-    #[test]
-    fn a_context_deferral_is_both_a_deferral_and_the_context_one() {
-        let deferred = result(PersistedToolStatus::Failure, ToolDeferral::ContextChanged.output());
-        assert!(deferred.is_deferred());
-        assert!(deferred.is_context_deferred());
-        assert_eq!(
-            deferred.deferral().and_then(ToolDeferral::status_label),
-            Some("Reading project instructions before continuing:")
-        );
-    }
-
-    #[test]
-    fn deferring_a_call_writes_the_output_that_classifies_it() {
-        let deferred = PersistedToolResult::deferred(
-            ToolCallId::new("r-call").expect("a call id"),
-            ToolName::new("write_file").expect("a tool name"),
-            ToolDeferral::ContextChanged,
-        );
-        assert_eq!(deferred.deferral(), Some(ToolDeferral::ContextChanged));
-        assert_eq!(deferred.memory.output_bytes(), deferred.output.len());
-    }
-
-    #[test]
-    fn a_cancelled_call_is_recorded_as_a_failure_the_file_can_hold() {
-        assert_eq!(
-            PersistedToolStatus::from(ToolStatus::Cancelled),
-            PersistedToolStatus::Failure
-        );
-        assert!(PersistedToolStatus::from(ToolStatus::Success).succeeded());
-    }
-
-    #[test]
-    fn a_deletion_carries_no_line_number_in_the_file_it_is_missing_from() {
-        let deletion = CommittedFileLine::deletion(12, "old text");
-        assert_eq!(deletion.old_line(), Some(12));
-        assert_eq!(deletion.new_line(), None);
-
-        let addition = CommittedFileLine::addition(12, "new text");
-        assert_eq!(addition.old_line(), None);
-        assert_eq!(addition.new_line(), Some(12));
-
-        let elision = CommittedFileLine::elision("40 lines");
-        assert_eq!(elision.old_line(), None);
-        assert_eq!(elision.new_line(), None);
-    }
-
-    #[test]
-    fn an_abridged_change_still_reports_the_totals_of_the_whole_change() {
-        let presentation = CommittedFilePresentation::new(
-            "src/main.rs",
-            CommittedFileKind::Edited,
-            vec![CommittedFileLine::elision("120 lines")],
-            DiffStat {
-                additions: 80,
-                deletions: 40,
-            },
-        )
-        .abridged();
-
-        assert_eq!(presentation.lines.len(), 1);
-        assert_eq!(presentation.stat.additions, 80);
-        assert!(presentation.truncated);
-    }
-
-    #[test]
-    fn a_lost_command_output_offers_no_handle_to_fetch_it_by() {
-        assert_eq!(CommandOutputReplay::Unavailable.descriptor(), None);
-        let available = CommandOutputReplay::Available(CommandOutputReplayDescriptor {
-            handle: "run-7".to_owned(),
-            framed_bytes: 4096,
-        });
-        assert_eq!(available.descriptor().map(|held| held.handle.as_str()), Some("run-7"));
-    }
-
-    #[test]
-    fn a_terminal_action_somebody_stopped_is_cancelled_from_either_side() {
-        assert_eq!(
-            TerminalActionPresentation::Returned(TerminalReturnPresentation::Cancelled).outcome_kind(),
-            ToolOutcomeKind::Cancelled
-        );
-        assert_eq!(
-            TerminalActionPresentation::Failed(TerminalFailurePresentation::Cancelled).outcome_kind(),
-            ToolOutcomeKind::Cancelled
-        );
-    }
-
-    #[test]
-    fn only_a_zero_status_from_the_terminal_completed_the_call() {
-        assert_eq!(
-            TerminalActionPresentation::Returned(TerminalReturnPresentation::Exited { code: 0 }).outcome_kind(),
-            ToolOutcomeKind::Completed
-        );
-        assert_eq!(
-            TerminalActionPresentation::Returned(TerminalReturnPresentation::Exited { code: 1 }).outcome_kind(),
-            ToolOutcomeKind::Failed
-        );
-        assert_eq!(
-            TerminalActionPresentation::Returned(TerminalReturnPresentation::Signaled { signal: 9 }).outcome_kind(),
-            ToolOutcomeKind::Failed
-        );
-        assert_eq!(
-            TerminalActionPresentation::Returned(TerminalReturnPresentation::SafetyCeiling).outcome_kind(),
-            ToolOutcomeKind::Completed
-        );
-    }
-
-    #[test]
-    fn a_terminal_that_never_started_is_not_a_terminal_that_returned_a_status() {
-        let never_started = TerminalActionPresentation::Failed(TerminalFailurePresentation::ShellUnavailable);
-
-        assert_eq!(never_started.outcome_kind(), ToolOutcomeKind::Failed);
-        assert_eq!(
-            TerminalFailurePresentation::ShellUnavailable.detail(),
-            "terminal shell is unavailable"
-        );
-    }
-}
+mod tests;
