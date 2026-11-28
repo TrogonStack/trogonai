@@ -23,10 +23,10 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_protocol::subjects::{terminal_output, worker_lease_activity};
 use trogon_sandbox_protocol::{
-    ActivitySignal, MAX_TERMINAL_OUTPUT_CHUNK_BYTES, MAX_TERMINALS_PER_LEASE, TerminalReplayRing, terminal_data_frame,
-    terminal_input_bytes, terminal_replay_bytes_from_env,
+    ActivitySignal, MAX_TERMINAL_OUTPUT_CHUNK_BYTES, MAX_TERMINALS_PER_LEASE, TerminalReplayBytesError,
+    TerminalReplayRing, terminal_data_frame, terminal_input_bytes, terminal_replay_bytes_from_env,
 };
-use trogon_std::env::SystemEnv;
+use trogon_std::env::ReadEnv;
 
 use crate::adapter::DockerWorkerProvider;
 
@@ -62,10 +62,11 @@ pub struct DockerTerminals {
     replay_bytes: usize,
 }
 
-impl Default for DockerTerminals {
-    /// Replay rings are sized by [`trogon_sandbox_protocol::TERMINAL_REPLAY_BYTES_ENV`].
-    fn default() -> Self {
-        Self::with_replay_bytes(terminal_replay_bytes_from_env(&SystemEnv))
+impl DockerTerminals {
+    /// Terminals whose replay rings are sized by [`trogon_sandbox_protocol::TERMINAL_REPLAY_BYTES_ENV`] in `env`.
+    /// A set but unusable value is an error.
+    pub fn from_env(env: &impl ReadEnv) -> Result<Self, TerminalReplayBytesError> {
+        Ok(Self::with_replay_bytes(terminal_replay_bytes_from_env(env)?))
     }
 }
 

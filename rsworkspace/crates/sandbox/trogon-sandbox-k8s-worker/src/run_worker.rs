@@ -35,7 +35,7 @@ pub async fn run_worker(
     let terminals = Arc::new(K8sTerminals::new(
         backend,
         client.clone(),
-        terminal_replay_bytes_from_env(&SystemEnv),
+        terminal_replay_bytes_from_env(&SystemEnv)?,
     ));
     let bridge = SshStreamBridge::new(
         Arc::new(K8sSshHost(terminals.clone())),

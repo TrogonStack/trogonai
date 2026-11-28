@@ -171,6 +171,7 @@ mod substrate_size_class_selection;
 mod targeted_host;
 mod terminal_frames;
 mod terminal_limits;
+mod terminal_replay_bytes_error;
 mod terminal_replay_ring;
 mod thaw_outcome;
 mod tls_trust;
@@ -381,6 +382,7 @@ pub use terminal_limits::{
     MAX_TERMINAL_OUTPUT_CHUNK_BYTES, MAX_TERMINALS_PER_LEASE, TERMINAL_REPLAY_BYTES_ENV,
     terminal_replay_bytes_from_env, terminal_replay_bytes_from_value,
 };
+pub use terminal_replay_bytes_error::TerminalReplayBytesError;
 pub use terminal_replay_ring::TerminalReplayRing;
 pub use thaw_outcome::ThawOutcome;
 pub use tls_trust::{CA_TRUST_ENV_VARS, ca_trust_env};

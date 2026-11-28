@@ -1,11 +1,11 @@
 use std::time::{Duration, Instant};
-use trogon_std::env::SystemEnv;
+use trogon_std::env::InMemoryEnv;
 
 use trogon_sandbox_contract::{TerminalInput, TerminalOutput};
 use trogon_sandbox_protocol::{
     ActivitySignal, MAX_TERMINAL_OUTPUT_CHUNK_BYTES, MAX_TERMINALS_PER_LEASE, TERMINAL_REPLAY_BYTES_ENV,
-    TerminalReplayRing, terminal_data_frame, terminal_input_bytes, terminal_output_bytes, terminal_output_seq,
-    terminal_replay_bytes_from_env, terminal_replay_bytes_from_value,
+    TerminalReplayBytesError, TerminalReplayRing, terminal_data_frame, terminal_input_bytes, terminal_output_bytes,
+    terminal_output_seq, terminal_replay_bytes_from_env, terminal_replay_bytes_from_value,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -192,27 +192,52 @@ fn activity_signal_tolerates_a_clock_that_moves_backwards() {
 }
 
 #[test]
-fn replay_size_comes_from_the_configuration_value() {
+fn replay_size_comes_from_the_configuration_value() -> TestResult {
     assert_eq!(
-        terminal_replay_bytes_from_value(None),
+        terminal_replay_bytes_from_value(None)?,
         TerminalReplayRing::DEFAULT_CAPACITY
     );
+    assert_eq!(terminal_replay_bytes_from_value(Some(" 0 "))?, 0);
+    assert_eq!(terminal_replay_bytes_from_value(Some("4096"))?, 4096);
     assert_eq!(
-        terminal_replay_bytes_from_value(Some("not a number")),
-        TerminalReplayRing::DEFAULT_CAPACITY
-    );
-    assert_eq!(terminal_replay_bytes_from_value(Some(" 0 ")), 0);
-    assert_eq!(terminal_replay_bytes_from_value(Some("4096")), 4096);
-    assert_eq!(
-        terminal_replay_bytes_from_value(Some("999999999")),
+        terminal_replay_bytes_from_value(Some("999999999"))?,
         TerminalReplayRing::MAX_CAPACITY
     );
+    Ok(())
 }
 
 #[test]
-fn replay_size_from_the_environment_stays_in_range() {
+fn an_unusable_replay_size_is_an_error() {
+    for bad in ["not a number", "", "-1", "1.5", "4k"] {
+        assert_eq!(
+            terminal_replay_bytes_from_value(Some(bad)),
+            Err(TerminalReplayBytesError::NotANumber { found: bad.to_string() }),
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
+fn replay_size_from_the_environment_follows_the_variable() -> TestResult {
     assert_eq!(TERMINAL_REPLAY_BYTES_ENV, "SANDBOX_TERMINAL_REPLAY_BYTES");
-    assert!(terminal_replay_bytes_from_env(&SystemEnv) <= TerminalReplayRing::MAX_CAPACITY);
+
+    let unset = InMemoryEnv::new();
+    assert_eq!(
+        terminal_replay_bytes_from_env(&unset)?,
+        TerminalReplayRing::DEFAULT_CAPACITY
+    );
+
+    let set = InMemoryEnv::new();
+    set.set(TERMINAL_REPLAY_BYTES_ENV, "2048");
+    assert_eq!(terminal_replay_bytes_from_env(&set)?, 2048);
+
+    let damaged = InMemoryEnv::new();
+    damaged.set(TERMINAL_REPLAY_BYTES_ENV, "lots");
+    assert!(matches!(
+        terminal_replay_bytes_from_env(&damaged),
+        Err(TerminalReplayBytesError::NotANumber { .. })
+    ));
+    Ok(())
 }
 
 #[test]

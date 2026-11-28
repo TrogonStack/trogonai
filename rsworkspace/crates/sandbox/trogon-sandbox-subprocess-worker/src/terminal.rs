@@ -30,8 +30,8 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_protocol::subjects::{provider_terminal, terminal_output, worker_lease_activity};
 use trogon_sandbox_protocol::{
-    ActivitySignal, MAX_TERMINAL_OUTPUT_CHUNK_BYTES, MAX_TERMINALS_PER_LEASE, TerminalReplayRing, terminal_data_frame,
-    terminal_input_bytes, terminal_replay_bytes_from_env,
+    ActivitySignal, MAX_TERMINAL_OUTPUT_CHUNK_BYTES, MAX_TERMINALS_PER_LEASE, TerminalReplayBytesError,
+    TerminalReplayRing, terminal_data_frame, terminal_input_bytes, terminal_replay_bytes_from_env,
 };
 use trogon_std::env::ReadEnv;
 
@@ -106,9 +106,9 @@ pub struct SubprocessTerminals {
 
 impl SubprocessTerminals {
     /// Terminals whose replay ring is sized by
-    /// [`trogon_sandbox_protocol::TERMINAL_REPLAY_BYTES_ENV`] in `env`.
-    pub fn new(sink: Arc<dyn FrameSink>, env: &impl ReadEnv) -> Arc<Self> {
-        Self::with_replay_bytes(sink, terminal_replay_bytes_from_env(env))
+    /// [`trogon_sandbox_protocol::TERMINAL_REPLAY_BYTES_ENV`] in `env`. A set but unusable value is an error.
+    pub fn new(sink: Arc<dyn FrameSink>, env: &impl ReadEnv) -> Result<Arc<Self>, TerminalReplayBytesError> {
+        Ok(Self::with_replay_bytes(sink, terminal_replay_bytes_from_env(env)?))
     }
 
     /// Terminals with a replay ring of `replay_bytes` each (zero: no replay).
