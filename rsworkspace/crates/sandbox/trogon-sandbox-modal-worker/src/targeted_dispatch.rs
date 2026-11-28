@@ -45,14 +45,13 @@ impl ModalProvider {
             provider: ProviderKind::Modal,
             target,
         };
-        let receipt = ledger
+        Ok(ledger
             .dispatch(&identity, || async {
                 let mut lease = self.launch(emitter, dispatch, Some(&label)).await?;
                 lease.epoch = identity.target.epoch;
                 Ok::<_, ModalDispatchError>(lease)
             })
-            .await?;
-        Ok(receipt)
+            .await?)
     }
 
     /// Ends the sandbox a targeted cleanup names and records the result. The receipt names the sandbox, and an attempt
@@ -75,23 +74,24 @@ impl ModalProvider {
                     return Ok(());
                 }
                 let lease = &state.identity.lease_id;
+                let gate = self.lease_gate(lease);
+                let _held = gate.lock().await;
                 match state.receipt {
                     Some(receipt) => self.release_exact(lease, &receipt.sandbox_id).await,
                     None => {
                         let target = &state.identity.target;
                         let label = AttemptLabel::new(&target.worker_id, &target.attempt_id);
-                        self.release_unrecorded(lease, &label).await
+                        self.release_unrecorded(&label).await
                     }
                 }
             })
             .await
     }
 
-    /// Ends `sandbox` for `lease_id`. A sandbox this worker still holds is ended as a cancel ends it, read-write volume
-    /// push included; one it lost track of is terminated outright. A sandbox that is already gone counts as ended.
+    /// Ends `sandbox` for `lease_id`, with the lease gate held. A sandbox this worker still holds is ended as a cancel
+    /// ends it, read-write volume push included; one it lost track of is terminated outright. A sandbox that is already
+    /// gone counts as ended.
     async fn release_exact(&self, lease_id: &LeaseId, sandbox: &SandboxId) -> Result<(), ModalDispatchError> {
-        let gate = self.lease_gate(lease_id);
-        let _held = gate.lock().await;
         let held = self
             .active
             .lock()
@@ -105,10 +105,9 @@ impl ModalProvider {
         }
     }
 
-    /// Ends every unfinished sandbox tagged for an attempt whose allocation recorded no receipt.
-    async fn release_unrecorded(&self, lease_id: &LeaseId, label: &AttemptLabel) -> Result<(), ModalDispatchError> {
-        let gate = self.lease_gate(lease_id);
-        let _held = gate.lock().await;
+    /// Ends every unfinished sandbox tagged for an attempt whose allocation recorded no receipt, with the lease gate
+    /// held.
+    async fn release_unrecorded(&self, label: &AttemptLabel) -> Result<(), ModalDispatchError> {
         let found = self
             .api
             .find_tagged(

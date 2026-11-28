@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -15,13 +16,13 @@ use object_store::memory::InMemory;
 use serde_json::{Value, json};
 use trogon_nats::test_support::CoreTestServer;
 use trogon_sandbox_contract::{
-    CredentialScope, LeaseId, LeaseRequest, NativeSnapshotId, PullSecretId, SandboxId, TenantId, WorkerId,
+    CredentialScope, LeaseId, LeaseRequest, NativeSnapshotId, ProviderKind, PullSecretId, SandboxId, TenantId, WorkerId,
 };
 use trogon_sandbox_modal_worker::{
     ExecResult, ModalApiError, ModalAppName, ModalConfig, ModalProvider, ModalSandbox, ModalSandboxApi,
     ModalSandboxSpec, ModalTunnel, ModalWorker, ModalWorkerError, VolumeSettings, VolumeStores, WorkspaceError,
 };
-use trogon_sandbox_protocol::{AuthorityConfig, AuthorityMode};
+use trogon_sandbox_protocol::{AttemptLedger, AuthorityConfig, AuthorityMode};
 use trogon_sandbox_volumes::VolumeRegion;
 
 pub type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -53,8 +54,6 @@ pub struct State {
     pub sandboxes: HashMap<String, String>,
     pub writes: Vec<(String, String, Vec<u8>)>,
     pub terminated: Vec<String>,
-    /// The tags each sandbox was created with, by id.
-    pub tags: HashMap<String, Vec<(String, String)>>,
     pub find_failure: Option<Failure>,
     pub next: usize,
     pub create_failure: Option<Failure>,
@@ -108,7 +107,6 @@ impl ModalSandboxApi for FakeModal {
         state.next += 1;
         let id = format!("sb-{}", state.next);
         state.created.push(spec.clone());
-        state.tags.insert(id.clone(), spec.tags.clone());
         let initial = if state.never_running || state.polls_before_running > 0 {
             "created"
         } else {
@@ -188,18 +186,16 @@ impl ModalSandboxApi for FakeModal {
         if let Some(failure) = state.find_failure {
             return Err(failure.error("find"));
         }
-        let mut found: Vec<String> = state
-            .tags
+        // Sandbox `sb-{n}` was created from `created[n - 1]`, so its tags are those of that spec.
+        state
+            .created
             .iter()
-            .filter(|(id, tags)| {
-                state.sandboxes.contains_key(id.as_str()) && tags.iter().any(|(k, v)| k == key && v == value)
+            .enumerate()
+            .map(|(index, spec)| (format!("sb-{}", index + 1), spec))
+            .filter(|(id, spec)| {
+                state.sandboxes.contains_key(id) && spec.tags.iter().any(|(k, v)| k == key && v == value)
             })
-            .map(|(id, _)| id.clone())
-            .collect();
-        found.sort();
-        found
-            .into_iter()
-            .map(|id| SandboxId::new(id).map_err(|_| ModalApiError::NoOutput))
+            .map(|(id, _)| SandboxId::new(id).map_err(|_| ModalApiError::NoOutput))
             .collect()
     }
 
@@ -316,6 +312,28 @@ pub fn request_json() -> Value {
         "ttl_seconds": 60,
         "idempotency_key": "test",
         "persistent": false,
+    })
+}
+
+/// A dispatch ledger kept in `directory` for the worker `worker`.
+pub fn open_ledger(directory: &Path, worker: &str) -> Boxed<Arc<AttemptLedger>> {
+    Ok(Arc::new(AttemptLedger::open(
+        directory.join("ledger.sqlite3"),
+        ProviderKind::Modal,
+        Some(WorkerId::new(worker)?),
+    )?))
+}
+
+/// The assignment a targeted dispatch or cleanup names: `attempt` of `worker` at epoch 1.
+pub fn target_json(worker: &str, attempt: &str) -> Value {
+    json!({"worker_id": worker, "attempt_id": attempt, "epoch": 1})
+}
+
+/// A release cleanup of `lease` for the assignment `target`.
+pub fn cleanup_json(lease: &str, target: Value) -> Value {
+    json!({
+        "identity": {"lease_id": lease, "provider": "modal", "target": target},
+        "intent": "release",
     })
 }
 

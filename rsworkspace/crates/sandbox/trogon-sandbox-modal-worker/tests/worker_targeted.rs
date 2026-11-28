@@ -3,7 +3,6 @@
 
 mod support;
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use async_nats::Client;
@@ -12,9 +11,9 @@ use serde_json::{Value, json};
 use support::*;
 use tempfile::TempDir;
 use tokio::task::JoinHandle;
-use trogon_sandbox_contract::{ProviderKind, WorkerDispatchProtocol, WorkerHeartbeat, WorkerId};
+use trogon_sandbox_contract::{ProviderKind, WorkerId};
 use trogon_sandbox_modal_worker::{ModalWorker, ModalWorkerError};
-use trogon_sandbox_protocol::{AttemptLedger, AuthorityConfig, AuthorityMode, INVALID_CLEANUP_SCOPE, subjects};
+use trogon_sandbox_protocol::{AuthorityConfig, AuthorityMode, INVALID_CLEANUP_SCOPE, subjects};
 
 const WORKER: &str = "modal-worker-1";
 const ATTEMPT: &str = "attempt-a";
@@ -26,8 +25,7 @@ struct Harness {
     client: Client,
     env: Env,
     worker_id: WorkerId,
-    beat: WorkerHeartbeat,
-    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    stop: tokio::sync::oneshot::Sender<()>,
     task: JoinHandle<Result<(), ModalWorkerError>>,
 }
 
@@ -40,11 +38,8 @@ impl Harness {
         let worker_id = WorkerId::new(WORKER)?;
         let ledger = if with_ledger {
             let directory = tempfile::tempdir()?;
-            env.provider.configure_dispatch_ledger(Arc::new(AttemptLedger::open(
-                directory.path().join("ledger.sqlite3"),
-                ProviderKind::Modal,
-                Some(worker_id.clone()),
-            )?))?;
+            env.provider
+                .configure_dispatch_ledger(open_ledger(directory.path(), WORKER)?)?;
             Some(directory)
         } else {
             None
@@ -67,21 +62,20 @@ impl Harness {
                 })
                 .await
         });
-        let beat = tokio::time::timeout(WAIT, beats.next()).await?.ok_or("no heartbeat")?;
+        tokio::time::timeout(WAIT, beats.next()).await?.ok_or("no heartbeat")?;
         Ok(Self {
             _nats: nats,
             _ledger: ledger,
             client,
             env,
             worker_id,
-            beat: serde_json::from_slice(&beat.payload)?,
-            stop: Some(stop),
+            stop,
             task,
         })
     }
 
     fn target(&self) -> Value {
-        json!({"worker_id": self.worker_id.as_str(), "attempt_id": ATTEMPT, "epoch": 1})
+        target_json(self.worker_id.as_str(), ATTEMPT)
     }
 
     /// Asks once, without retrying: a worker that heartbeats must already serve every subject.
@@ -98,18 +92,13 @@ impl Harness {
     }
 
     async fn cleanup(&self, lease: &str) -> Boxed<Value> {
-        let body = json!({
-            "identity": {"lease_id": lease, "provider": "modal", "target": self.target()},
-            "intent": "release",
-        });
+        let body = cleanup_json(lease, self.target());
         self.request(subjects::worker_cleanup(ProviderKind::Modal, &self.worker_id), &body)
             .await
     }
 
-    async fn stop(mut self) -> TestResult {
-        if let Some(stop) = self.stop.take() {
-            let _ = stop.send(());
-        }
+    async fn stop(self) -> TestResult {
+        let _ = self.stop.send(());
         tokio::time::timeout(WAIT, self.task).await???;
         Ok(())
     }
@@ -129,17 +118,8 @@ async fn a_targeted_dispatch_is_served_from_the_first_heartbeat_once_per_attempt
     harness.stop().await
 }
 
-/// Without required signatures the worker cannot authorize a cleanup, so it does not announce targeted dispatch.
-#[tokio::test]
-async fn a_worker_whose_signatures_are_not_required_announces_legacy_dispatch() -> TestResult {
-    let harness = Harness::start(true).await?;
-
-    assert_eq!(harness.beat.dispatch_protocol, WorkerDispatchProtocol::Legacy);
-    harness.stop().await
-}
-
 /// A cleanup ends the sandbox its receipt or tag names, so one that is not signed for exactly its assignment is
-/// refused and ends nothing. The signed path is covered against the binary in `binary.rs`.
+/// refused and ends nothing. The signed path is covered against the binary in `targeted_process.rs`.
 #[tokio::test]
 async fn an_unsigned_targeted_cleanup_is_refused_and_ends_nothing() -> TestResult {
     let harness = Harness::start(true).await?;

@@ -48,6 +48,22 @@ impl PythonBridgeModalClient {
         self
     }
 
+    /// [`Self::call`] bounded by `timeout`. Dropping the call on timeout kills the bridge, so a Modal call that never
+    /// answers does not outlive it.
+    async fn call_within<Q: Serialize, R: DeserializeOwned>(
+        &self,
+        op: &str,
+        request: &Q,
+        timeout: std::time::Duration,
+    ) -> Result<R, ModalApiError> {
+        tokio::time::timeout(timeout, self.call(op, request))
+            .await
+            .map_err(|_| ModalApiError::TimedOut {
+                op: op.to_owned(),
+                seconds: timeout.as_secs(),
+            })?
+    }
+
     async fn call<Q: Serialize, R: DeserializeOwned>(&self, op: &str, request: &Q) -> Result<R, ModalApiError> {
         let mut child = tokio::process::Command::new(&self.python)
             .arg(&self.script)
@@ -135,15 +151,8 @@ impl ModalSandboxApi for PythonBridgeModalClient {
     }
 
     async fn terminate(&self, sandbox_id: &SandboxId) -> Result<(), ModalApiError> {
-        let request = SandboxRequest { sandbox_id };
-        let terminate = self.call::<_, serde_json::Value>("terminate", &request);
-        // Dropping the call on timeout kills the bridge, so a wait Modal never answers does not outlive it.
-        tokio::time::timeout(self.terminate_timeout, terminate)
-            .await
-            .map_err(|_| ModalApiError::TimedOut {
-                op: "terminate".to_owned(),
-                seconds: self.terminate_timeout.as_secs(),
-            })??;
+        self.call_within::<_, serde_json::Value>("terminate", &SandboxRequest { sandbox_id }, self.terminate_timeout)
+            .await?;
         Ok(())
     }
 

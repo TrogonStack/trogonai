@@ -4,18 +4,17 @@
 
 mod support;
 
-use std::path::Path;
 use std::sync::Arc;
 
 use serde_json::json;
 use support::*;
 use tempfile::TempDir;
 use trogon_sandbox_contract::{
-    DispatchAttemptId, ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload, ProviderKind,
-    ProviderLease, WorkerId,
+    DispatchAttemptId, ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload, ProviderLease,
+    WorkerId,
 };
 use trogon_sandbox_modal_worker::{ATTEMPT_TAG, AttemptLabel, ModalDispatchError, ModalProvider};
-use trogon_sandbox_protocol::{AttemptLedger, AttemptLedgerError, LifecycleEmitter};
+use trogon_sandbox_protocol::{AttemptLedgerError, LifecycleEmitter};
 
 const WORKER: &str = "modal-worker-1";
 
@@ -24,14 +23,6 @@ struct Silent;
 #[async_trait::async_trait]
 impl LifecycleEmitter for Silent {
     async fn emit(&self, _event: trogon_sandbox_contract::LifecycleEvent) {}
-}
-
-fn ledger(directory: &Path) -> Boxed<Arc<AttemptLedger>> {
-    Ok(Arc::new(AttemptLedger::open(
-        directory.join("ledger.sqlite3"),
-        ProviderKind::Modal,
-        Some(WorkerId::new(WORKER)?),
-    )?))
 }
 
 /// A provider with a dispatch ledger over the fake Modal API.
@@ -46,10 +37,14 @@ impl Rig {
             env: Env::start()?,
             directory: tempfile::tempdir()?,
         };
-        rig.env
-            .provider
-            .configure_dispatch_ledger(ledger(rig.directory.path())?)?;
+        rig.attach_ledger()?;
         Ok(rig)
+    }
+
+    fn attach_ledger(&self) -> TestResult {
+        let ledger = open_ledger(self.directory.path(), WORKER)?;
+        self.env.provider.configure_dispatch_ledger(ledger)?;
+        Ok(())
     }
 
     /// The same worker after a restart: a new provider, with nothing in memory, on the ledger the last one kept.
@@ -59,9 +54,7 @@ impl Rig {
             self.env.stores.clone(),
             config()?,
         ));
-        self.env
-            .provider
-            .configure_dispatch_ledger(ledger(self.directory.path())?)?;
+        self.attach_ledger()?;
         Ok(self)
     }
 
@@ -89,23 +82,19 @@ impl Rig {
     }
 }
 
-fn target(attempt: &str) -> serde_json::Value {
-    json!({"worker_id": WORKER, "attempt_id": attempt, "epoch": 1})
-}
-
 fn dispatch(lease: &str, attempt: &str) -> Boxed<ProviderDispatchPayload> {
     Ok(serde_json::from_value(json!({
         "lease_id": lease,
         "request": request_json(),
-        "target": target(attempt),
+        "target": target_json(WORKER, attempt),
     }))?)
 }
 
 fn cleanup(lease: &str, attempt: &str) -> Boxed<ProviderCleanupRequest> {
-    Ok(serde_json::from_value(json!({
-        "identity": {"lease_id": lease, "provider": "modal", "target": target(attempt)},
-        "intent": "release",
-    }))?)
+    Ok(serde_json::from_value(cleanup_json(
+        lease,
+        target_json(WORKER, attempt),
+    ))?)
 }
 
 fn cleaned(response: &ProviderCleanupResponse) -> bool {

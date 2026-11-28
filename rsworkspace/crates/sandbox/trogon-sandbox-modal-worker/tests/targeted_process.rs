@@ -107,7 +107,7 @@ struct Worker {
 
 impl Worker {
     fn target(&self, attempt: &str) -> Value {
-        json!({"worker_id": self.worker_id.as_str(), "attempt_id": attempt, "epoch": 1})
+        target_json(self.worker_id.as_str(), attempt)
     }
 
     fn scope(&self, attempt: &str) -> Boxed<VerbScope> {
@@ -134,10 +134,7 @@ impl Worker {
     /// Sends a cleanup for `attempt`, signed for the attempt `signed_for`.
     async fn cleanup(&self, attempt: &str, signed_for: &str) -> Boxed<Value> {
         let subject = subjects::worker_cleanup(ProviderKind::Modal, &self.worker_id);
-        let body = serde_json::to_vec(&json!({
-            "identity": {"lease_id": LEASE, "provider": "modal", "target": self.target(attempt)},
-            "intent": "release",
-        }))?;
+        let body = serde_json::to_vec(&cleanup_json(LEASE, self.target(attempt)))?;
         let mut headers = async_nats::HeaderMap::new();
         headers.insert(
             AUTH_HEADER,
