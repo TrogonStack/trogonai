@@ -177,8 +177,9 @@ async fn authority_purges_leases_kept_for_cleanup() -> TestResult {
         state.fail_deletes = 100;
     }
     let artifact = seed_snapshot(&world.registry, "snapshots/p", b"rootfs").await?;
-    let request =
-        lease_request_with(json!({"image": {"kind": "snapshot", "reference": serde_json::to_value(&artifact)?}}))?;
+    let request = lease_request_with(
+        json!({"image": {"kind": "snapshot", "reference": serde_json::to_value(&artifact)?, "parent": {"registry": "registry.example", "repository": "sessions/python", "tag": "1.0"}}}),
+    )?;
     assert!(provider.lease(&request, &lease).await.is_err());
     let [entry] = provider
         .authority_held_leases()

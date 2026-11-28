@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 
 use kube::api::{Patch, PatchParams};
 use serde_json::Value;
+use tracing::error;
 use trogon_sandbox_contract::Digest;
 
 use super::inspect::warm_vm_has_memory;
@@ -103,7 +104,9 @@ impl KubeVirtOps {
         Ok(idle)
     }
 
-    /// Relabels a warm VM, its template, and its running instance to `lease_labels`, without a fence.
+    /// Relabels a warm VM, its template, and its running instance to `lease_labels`, without a fence. The VM is
+    /// the source of truth, so a failure to find or relabel the instance is logged at error and does not fail the
+    /// claim.
     /// [`KubeVirtOps::claim_confirmed_warm_vm`] is the fenced claim.
     pub async fn claim_warm_vmi(
         &self,
@@ -123,9 +126,17 @@ impl KubeVirtOps {
             .patch(vm_name, &PatchParams::default(), &patch)
             .await?;
         let instances = self.api(&vmi_resource());
-        if instances.get(vm_name).await.is_ok() {
-            let patch = Patch::Merge(object([("metadata", object([("labels", labels)]))]));
-            let _ignored = instances.patch(vm_name, &PatchParams::default(), &patch).await;
+        match instances.get_opt(vm_name).await {
+            Ok(Some(_)) => {
+                let patch = Patch::Merge(object([("metadata", object([("labels", labels)]))]));
+                if let Err(error) = instances.patch(vm_name, &PatchParams::default(), &patch).await {
+                    error!(vm = vm_name, %error, "failed to relabel the running instance of a claimed warm VM");
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                error!(vm = vm_name, %error, "failed to look up the running instance of a claimed warm VM");
+            }
         }
         Ok(())
     }

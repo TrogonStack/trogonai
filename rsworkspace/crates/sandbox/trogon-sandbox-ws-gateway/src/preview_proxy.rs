@@ -61,7 +61,7 @@ async fn forward(
     let lease = LeaseId::new(lease_id);
     let claims = preview
         .keys()
-        .verify_for(&token, &lease, port, now_secs())
+        .verify_for(&token, &lease, port, now_secs()?)
         .map_err(|error| match error {
             PreviewTokenError::Expired => PreviewError::Expired,
             _ => PreviewError::InvalidToken,

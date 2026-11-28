@@ -93,7 +93,7 @@ impl NatsObservability {
         }
         let mut lives = HashMap::new();
         for (digest, (record, _)) in &records {
-            lives.insert(digest.clone(), self.fetch_live_snapshot(&record.tenant, digest).await);
+            lives.insert(digest.clone(), self.fetch_live_snapshot(&record.tenant, digest).await?);
         }
         let mut snapshots: Vec<SnapshotRow<'_>> = records
             .values()
@@ -167,17 +167,21 @@ impl NatsObservability {
             .await
     }
 
-    async fn fetch_live_snapshot(&self, tenant: &TenantId, digest: &Digest) -> Option<LiveSnapshotEntry> {
-        let kv = self.open_kv(SNAPSHOT_LIVE_KV_BUCKET).await.ok()?;
-        let row = live_entry(&kv, &tenant_scoped_kv_key(tenant, digest.as_str()))
-            .await
-            .ok()??;
-        let value: Value = serde_json::from_slice(&row.value).ok()?;
+    async fn fetch_live_snapshot(
+        &self,
+        tenant: &TenantId,
+        digest: &Digest,
+    ) -> Result<Option<LiveSnapshotEntry>, ObservabilityError> {
+        let kv = self.open_kv(SNAPSHOT_LIVE_KV_BUCKET).await?;
+        let Some(row) = live_entry(&kv, &tenant_scoped_kv_key(tenant, digest.as_str())).await? else {
+            return Ok(None);
+        };
+        let value: Value = serde_json::from_slice(&row.value)?;
         if value.get("deleted").and_then(Value::as_bool) == Some(true) {
-            return None;
+            return Ok(None);
         }
-        let entry: LiveSnapshotEntry = serde_json::from_value(value).ok()?;
-        (entry.tenant == *tenant).then_some(entry)
+        let entry: LiveSnapshotEntry = serde_json::from_value(value)?;
+        Ok((entry.tenant == *tenant).then_some(entry))
     }
 }
 

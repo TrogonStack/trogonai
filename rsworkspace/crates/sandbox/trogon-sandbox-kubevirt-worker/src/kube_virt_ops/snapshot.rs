@@ -78,7 +78,8 @@ impl KubeVirtOps {
     }
 
     /// The PVC the snapshot's content backs its first volume up to. Contents labelled with the snapshot are
-    /// tried first, then any content whose name contains the snapshot name.
+    /// tried first, then any content that names the snapshot exactly, by its own name or by the snapshot it
+    /// records in its spec. A name that merely contains the snapshot name never matches.
     pub async fn snapshot_pvc_name(&self, snapshot_name: &str) -> Result<String, KubeVirtOpsError> {
         let api = self.api(&snapshot_content_resource());
         let labelled = ListParams::default().labels(&format!("{SNAPSHOT_SOURCE_LABEL}={snapshot_name}"));
@@ -94,13 +95,7 @@ impl KubeVirtOps {
         listing
             .items
             .iter()
-            .filter(|item| {
-                item.metadata
-                    .name
-                    .as_deref()
-                    .unwrap_or_default()
-                    .contains(snapshot_name)
-            })
+            .filter(|item| content_names_snapshot(item, snapshot_name))
             .find_map(pvc_from_snapshot_content)
             .ok_or_else(|| KubeVirtOpsError::SnapshotPvcMissing {
                 name: snapshot_name.to_owned(),
@@ -143,4 +138,14 @@ impl KubeVirtOps {
         found(pods.delete(name, &DeleteParams::default()).await)?;
         Ok(())
     }
+}
+
+/// Whether `item` is the content of exactly the snapshot `snapshot_name`.
+fn content_names_snapshot(item: &DynamicObject, snapshot_name: &str) -> bool {
+    item.metadata.name.as_deref() == Some(snapshot_name)
+        || item
+            .data
+            .pointer("/spec/virtualMachineSnapshotName")
+            .and_then(Value::as_str)
+            == Some(snapshot_name)
 }

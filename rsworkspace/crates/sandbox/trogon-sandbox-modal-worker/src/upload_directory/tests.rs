@@ -1,4 +1,6 @@
 use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 
 use super::*;
 
@@ -22,8 +24,6 @@ fn every_regular_file_is_listed() -> TestResult {
 #[cfg(unix)]
 #[test]
 fn an_unreadable_directory_fails_the_walk_instead_of_being_skipped() -> TestResult {
-    use std::os::unix::fs::PermissionsExt;
-
     let root = tempfile::tempdir()?;
     let locked = root.path().join("locked");
     fs::create_dir(&locked)?;
@@ -36,5 +36,20 @@ fn an_unreadable_directory_fails_the_walk_instead_of_being_skipped() -> TestResu
         return Ok(());
     }
     assert!(matches!(outcome, Err(ModalApiError::Io(_))));
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_fails_the_walk_and_names_its_path() -> TestResult {
+    let root = tempfile::tempdir()?;
+    fs::write(root.path().join("a.txt"), "a")?;
+    let link = root.path().join("link.txt");
+    std::os::unix::fs::symlink(root.path().join("a.txt"), &link)?;
+    let outcome = files_under(root.path());
+    assert!(
+        matches!(&outcome, Err(ModalApiError::SymlinkInUpload(path)) if *path == link),
+        "{outcome:?}"
+    );
     Ok(())
 }
