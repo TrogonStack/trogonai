@@ -5,6 +5,7 @@ use futures::StreamExt;
 use futures::stream::BoxStream;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
+use trogon_sandbox_client::ClientError;
 use trogon_sandbox_contract::TerminalOutput;
 
 use super::ReadOutcome;
@@ -19,7 +20,7 @@ pub(crate) struct Session {
 }
 
 impl Session {
-    pub(super) fn start(output: BoxStream<'static, TerminalOutput>) -> Arc<Self> {
+    pub(super) fn start(output: BoxStream<'static, Result<TerminalOutput, ClientError>>) -> Arc<Self> {
         let session = Arc::new(Self {
             buffer: Mutex::new(Buffer::default()),
             changed: Notify::new(),
@@ -30,6 +31,14 @@ impl Session {
             let mut output = output;
             while let Some(frame) = output.next().await {
                 let Some(session) = weak.upgrade() else { return };
+                let frame = match frame {
+                    Ok(frame) => frame,
+                    Err(error) => {
+                        lock(&session.buffer).fail(error.to_string());
+                        session.changed.notify_waiters();
+                        return;
+                    }
+                };
                 let ended = matches!(frame, TerminalOutput::Exit { .. });
                 lock(&session.buffer).push(frame);
                 session.changed.notify_waiters();

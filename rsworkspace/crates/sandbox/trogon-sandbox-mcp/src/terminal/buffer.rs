@@ -18,6 +18,8 @@ pub(super) struct Buffer {
     /// Set once the terminal ended: `Some(code)` from its `Exit` frame, or `Some(None)` when the output stream
     /// closed first.
     ended: Option<Option<i32>>,
+    /// Set when the output stream yielded an error, such as a frame that did not decode.
+    failed: Option<String>,
 }
 
 impl Buffer {
@@ -40,6 +42,11 @@ impl Buffer {
         }
     }
 
+    /// Records that the output stream failed, so the next read that drains the buffer reports it.
+    pub(super) fn fail(&mut self, reason: String) {
+        self.failed.get_or_insert(reason);
+    }
+
     /// Marks the output stream as closed without an `Exit` frame.
     pub(super) fn close(&mut self) {
         self.ended.get_or_insert(None);
@@ -51,7 +58,7 @@ impl Buffer {
     }
 
     pub(super) fn ready(&self) -> bool {
-        !self.bytes.is_empty() || self.ended.is_some()
+        !self.bytes.is_empty() || self.ended.is_some() || self.failed.is_some()
     }
 
     pub(super) fn take(&mut self, max_bytes: usize) -> ReadOutcome {
@@ -74,6 +81,11 @@ impl Buffer {
             missed_frames: std::mem::take(&mut self.missed_frames),
             exited,
             exit_code: if exited { self.ended.flatten() } else { None },
+            failure: if self.bytes.is_empty() {
+                self.failed.clone()
+            } else {
+                None
+            },
         }
     }
 }

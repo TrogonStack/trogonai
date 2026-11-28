@@ -697,7 +697,7 @@ async fn a_terminal_runs_a_shell_in_the_guest_and_reports_its_exit_status() -> T
         let exit_code = tokio::time::timeout(Duration::from_secs(30), async {
             let mut expected_seq = 0u64;
             loop {
-                let frame = output.next().await.ok_or("an exit frame ends the stream")?;
+                let frame = output.next().await.ok_or("an exit frame ends the stream")??;
                 match frame {
                     TerminalOutput::Data { seq, data } => {
                         assert_eq!(seq, expected_seq, "frames arrive gapless and in order");
