@@ -13,14 +13,15 @@ use common::TestResult;
 use trogon_sandbox_client::SandboxClient;
 use trogon_sandbox_contract::{BootMode, HostMountAccess, LeaseGranted, ProviderKind, SandboxSpec, WorkspaceSource};
 
-const IMAGE: &str = "alpine:3.20";
+const DEFAULT_IMAGE: &str = "alpine:3.20";
 
 async fn lease_and_release(
     client: &SandboxClient,
     workspace: WorkspaceSource,
 ) -> Result<LeaseGranted, Box<dyn std::error::Error>> {
     let tenant = stack_support::smoke_tenant()?;
-    let mut parts = stack_support::spec_parts(stack_support::registry_image(IMAGE), 1, 128)?;
+    let image = stack_support::env_or("SANDBOX_SMOKE_IMAGE", DEFAULT_IMAGE);
+    let mut parts = stack_support::spec_parts(stack_support::registry_image(&image), 1, 128)?;
     parts.workspace = workspace;
     // A plain alpine image has no long-running entrypoint, so the container would exit before the grant.
     parts.boot_mode = BootMode::Bare;
