@@ -1,10 +1,13 @@
 use trogon_sandbox_contract::FileWatchEventKind;
 
+use crate::api::ApiError;
+
 /// One change envd reported, already in the platform's event vocabulary.
 ///
 /// Mapping from `filesystem.EventType`: CREATE is created; WRITE and CHMOD are modified;
 /// REMOVE and RENAME are deleted (a rename reports the old name as gone and the new one as
-/// a CREATE). `EVENT_TYPE_UNSPECIFIED` and values this worker does not know are skipped.
+/// a CREATE). `EVENT_TYPE_UNSPECIFIED` carries no change and is skipped. A missing type or a value this
+/// worker does not know is an error, because dropping it would hide a change from the watcher.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub struct WatcherEvent {
     /// `FilesystemEvent.name`: the changed path relative to the watched directory.
@@ -15,22 +18,26 @@ pub struct WatcherEvent {
 }
 
 impl WatcherEvent {
-    /// Reads one envd event; `None` when its type is not one this worker reports.
-    pub(super) fn from_value(event: &serde_json::Value) -> Option<Self> {
-        let kind = match event.get("type")? {
+    /// Reads one envd event; `Ok(None)` for `EVENT_TYPE_UNSPECIFIED`, and an error for any other type this
+    /// worker does not report.
+    pub(super) fn from_value(event: &serde_json::Value) -> Result<Option<Self>, ApiError> {
+        let unknown = || ApiError::Transport(format!("unexpected envd watcher event type in {event}"));
+        let kind = match event.get("type").ok_or_else(unknown)? {
             serde_json::Value::String(name) => match name.as_str() {
                 "EVENT_TYPE_CREATE" => FileWatchEventKind::Created,
                 "EVENT_TYPE_WRITE" | "EVENT_TYPE_CHMOD" => FileWatchEventKind::Modified,
                 "EVENT_TYPE_REMOVE" | "EVENT_TYPE_RENAME" => FileWatchEventKind::Deleted,
-                _ => return None,
+                "EVENT_TYPE_UNSPECIFIED" => return Ok(None),
+                _ => return Err(unknown()),
             },
-            serde_json::Value::Number(number) => match number.as_u64()? {
+            serde_json::Value::Number(number) => match number.as_u64().ok_or_else(unknown)? {
+                0 => return Ok(None),
                 1 => FileWatchEventKind::Created,
                 2 | 5 => FileWatchEventKind::Modified,
                 3 | 4 => FileWatchEventKind::Deleted,
-                _ => return None,
+                _ => return Err(unknown()),
             },
-            _ => return None,
+            _ => return Err(unknown()),
         };
         let is_dir = event
             .get("entry")
@@ -41,6 +48,6 @@ impl WatcherEvent {
             .and_then(serde_json::Value::as_str)
             .unwrap_or_default()
             .to_owned();
-        Some(Self { name, kind, is_dir })
+        Ok(Some(Self { name, kind, is_dir }))
     }
 }

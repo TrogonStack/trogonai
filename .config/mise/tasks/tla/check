@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+#MISE description="Model-check the TLA+ specs in tlaworkspace with TLC, in a container"
+#USAGE arg "[configs]..." help="Model configs (.cfg) to check; defaults to every one under tlaworkspace"
+set -euo pipefail
+
+# TLC runs in a container so no host needs Java. Locally that is whatever
+# Docker context is active (OrbStack on macOS).
+readonly TLA_TOOLS_VERSION=1.7.4
+readonly TLA_TOOLS_SHA256=936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
+readonly JAVA_IMAGE=eclipse-temurin@sha256:d77e090ae1f6970c047b443c6f0a6c1358b0426d44432bb5a7753408cd43de0d
+
+root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/trogonai/tla/${TLA_TOOLS_VERSION}"
+jar="$cache/tla2tools.jar"
+
+sha256_ok() {
+  if command -v sha256sum >/dev/null; then
+    echo "$TLA_TOOLS_SHA256  $1" | sha256sum -c --status
+  else
+    echo "$TLA_TOOLS_SHA256  $1" | shasum -a 256 -c --status
+  fi
+}
+
+if ! sha256_ok "$jar" 2>/dev/null; then
+  mkdir -p "$cache"
+  curl -fsSL -o "$jar.tmp" \
+    "https://github.com/tlaplus/tlaplus/releases/download/v${TLA_TOOLS_VERSION}/tla2tools.jar"
+  sha256_ok "$jar.tmp"
+  mv "$jar.tmp" "$jar"
+fi
+
+if (($# > 0)); then
+  configs=("$@")
+else
+  configs=()
+  while IFS= read -r config; do
+    configs+=("$config")
+  done < <(cd "$root" && find tlaworkspace -name '*.cfg' | sort)
+fi
+
+# Each config states what TLC must find on its first line:
+#   \* expect: pass
+#   \* expect: violation <Invariant>
+# A known gap is kept as an expected violation, so fixing it shows up here too.
+failed=0
+for config in "${configs[@]}"; do
+  config="${config#"$root"/}"
+  dir="$(dirname "$config")"
+  name="$(basename "$config" .cfg)"
+  spec="$(cd "$root/$dir" && ls ./*.tla | head -n1)"
+  expect="$(sed -n '1s/^\\\* expect: *//p' "$root/$config")"
+
+  output="$(docker run --rm --tmpfs /tmp \
+    -v "$root/$dir:/spec:ro" \
+    -v "$jar:/opt/tla2tools.jar:ro" \
+    -w /spec "$JAVA_IMAGE" \
+    java -XX:+UseParallelGC -cp /opt/tla2tools.jar tlc2.TLC \
+    -config "$name.cfg" -metadir /tmp/states -workers auto -deadlock -cleanup \
+    "$(basename "$spec" .tla)" 2>&1 || true)"
+
+  if grep -q "Model checking completed. No error has been found." <<<"$output"; then
+    found="pass"
+  elif violated="$(grep -oE 'Invariant [A-Za-z0-9_]+ is violated' <<<"$output" | head -n1)"; then
+    found="violation $(awk '{print $2}' <<<"$violated")"
+  else
+    found="error"
+  fi
+  states="$(grep -oE '[0-9,]+ distinct states found' <<<"$output" | tail -n1 || true)"
+
+  if [[ "$found" == "$expect" ]]; then
+    echo "ok    $config: $found (${states:-no state count})"
+  else
+    failed=1
+    echo "FAIL  $config: expected '$expect', TLC found '$found'"
+    echo "$output" | sed 's/^/      /'
+  fi
+done
+exit "$failed"

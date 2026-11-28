@@ -227,7 +227,7 @@ pub use detached_exit::DetachedExit;
 pub use dispatch_auth_error::DispatchAuthError;
 pub use dispatch_decode_error::DispatchDecodeError;
 pub use dispatch_fence_location::{register_fence_file, register_state_dir};
-pub use dispatch_global::{check_reassembled, decode_verified, global_verifier};
+pub use dispatch_global::{announced_dispatch_protocol, check_reassembled, decode_verified, global_verifier};
 pub use dispatch_malformed_error::DispatchMalformedError;
 pub use dispatch_public_key_error::DispatchPublicKeyError;
 pub use dispatch_sign_error::DispatchSignError;

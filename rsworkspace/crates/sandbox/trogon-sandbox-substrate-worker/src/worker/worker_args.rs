@@ -2,8 +2,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::Parser;
+use trogon_sandbox_actor_agent::{MIN_AGENT_PROTOCOL_VERSION_ENV, try_min_protocol_version_from_env};
 use trogon_sandbox_contract::{SubstrateSizeClasses, WorkerId};
 use trogon_sandbox_observability::ObservabilityArgs;
+use trogon_std::env::ReadEnv;
 
 use crate::ate_client::{BearerTokenFile, ConnectSecurity, TlsTrust};
 use crate::config::{DEFAULT_ROUTER_ENDPOINT, RouterEndpoint, SandboxClass, SubstrateConfig};
@@ -164,7 +166,7 @@ impl WorkerArgs {
     }
 
     /// The validated provider configuration these arguments describe.
-    pub fn substrate_config(&self) -> Result<SubstrateConfig, ServeError> {
+    pub fn substrate_config(&self, env: &impl ReadEnv) -> Result<SubstrateConfig, ServeError> {
         let config = SubstrateConfig {
             ate_api_endpoint: self.ate_api_endpoint.clone(),
             router_endpoint: self.router_endpoint.clone(),
@@ -178,6 +180,11 @@ impl WorkerArgs {
             max_concurrent_leases: self.max_concurrent_leases,
             router_tls: self.router_tls()?,
             actor_cpu_millicores: self.actor_cpu_millicores,
+            min_agent_protocol_version: try_min_protocol_version_from_env(
+                env,
+                MIN_AGENT_PROTOCOL_VERSION_ENV,
+                SubstrateConfig::DEFAULT_MIN_AGENT_PROTOCOL_VERSION,
+            )?,
         };
         config.validate()?;
         Ok(config)

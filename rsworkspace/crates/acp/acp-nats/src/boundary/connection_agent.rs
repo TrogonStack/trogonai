@@ -8,10 +8,10 @@ use agent_client_protocol::v1::schema::{
     ExtRequest, ExtResponse, ForkSessionRequest, ForkSessionResponse, InitializeRequest, InitializeResponse,
     ListProvidersRequest, ListProvidersResponse, ListSessionsRequest, ListSessionsResponse, LoadSessionRequest,
     LoadSessionResponse, LogoutRequest, LogoutResponse, NewSessionRequest, NewSessionResponse, PromptRequest,
-    PromptResponse, ResumeSessionRequest, ResumeSessionResponse, SessionStatusRequest, SessionStatusResponse,
-    SetProviderRequest, SetProviderResponse, SetSessionConfigOptionRequest, SetSessionConfigOptionResponse,
-    SetSessionModeRequest, SetSessionModeResponse, SetSessionTitleRequest, SetSessionTitleResponse,
-    UnarchiveSessionRequest, UnarchiveSessionResponse,
+    PromptResponse, ResumeSessionRequest, ResumeSessionResponse, SessionOptionsRequest, SessionOptionsResponse,
+    SessionStatusRequest, SessionStatusResponse, SetProviderRequest, SetProviderResponse,
+    SetSessionConfigOptionRequest, SetSessionConfigOptionResponse, SetSessionModeRequest, SetSessionModeResponse,
+    SetSessionTitleRequest, SetSessionTitleResponse, UnarchiveSessionRequest, UnarchiveSessionResponse,
 };
 use agent_client_protocol::{Agent, Error, Result, UntypedMessage};
 
@@ -43,6 +43,10 @@ impl AgentHandler for ConnectionAgent {
     }
 
     async fn unarchive_session(&self, args: UnarchiveSessionRequest) -> Result<UnarchiveSessionResponse> {
+        self.cx.send_request(args).block_task().await
+    }
+
+    async fn session_options(&self, args: SessionOptionsRequest) -> Result<SessionOptionsResponse> {
         self.cx.send_request(args).block_task().await
     }
 

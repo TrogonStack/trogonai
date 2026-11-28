@@ -1,7 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Weak};
 
 use tokio::sync::{Mutex, watch};
+use tracing::warn;
 use trogon_sandbox_contract::{
     LeaseError, LeaseId, NativeHandle, NativeHandleResponse, NativeSnapshotId, NativeSnapshotReceipt,
     NativeSnapshotRef, ProviderKind, SandboxFreezeResponse, SnapshotExportError, SnapshotExportOutcome, WorkerId,
@@ -241,7 +242,17 @@ impl VercelWorkerProvider {
         }
     }
 
+    /// The leases this worker holds: the ones it serves, and the ones its dispatch ledger still owns a sandbox for,
+    /// such as those a restart lost track of. Each holds a sandbox until its cleanup arrives, so the broker must not
+    /// see the capacity as free. A ledger that cannot be read leaves only the served leases counted.
     pub async fn active_lease_count(&self) -> usize {
-        self.active.lock().await.len()
+        let mut leases: BTreeSet<LeaseId> = self.active.lock().await.keys().map(LeaseId::new).collect();
+        if let Some(ledger) = self.dispatch_ledger() {
+            match ledger.held_leases().await {
+                Ok(held) => leases.extend(held),
+                Err(error) => warn!(%error, "the dispatch ledger could not be read for the lease count"),
+            }
+        }
+        leases.len()
     }
 }

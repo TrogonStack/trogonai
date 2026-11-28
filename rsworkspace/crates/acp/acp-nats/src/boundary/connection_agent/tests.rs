@@ -35,6 +35,11 @@ impl AgentHandler for RecordingAgent {
         Ok(AuthenticateResponse::new())
     }
 
+    async fn session_options(&self, _args: SessionOptionsRequest) -> Result<SessionOptionsResponse> {
+        self.record("session_options")?;
+        Ok(SessionOptionsResponse::new())
+    }
+
     async fn new_session(&self, _args: NewSessionRequest) -> Result<NewSessionResponse> {
         self.record("new_session")?;
         Ok(NewSessionResponse::new("sess-1"))
@@ -110,6 +115,7 @@ async fn each_call_reaches_the_agent_as_the_same_method() {
         let peer = ConnectionAgent::new(cx);
         peer.initialize(InitializeRequest::new(ProtocolVersion::V1)).await?;
         peer.authenticate(AuthenticateRequest::new("none")).await?;
+        peer.session_options(SessionOptionsRequest::new("/tmp")).await?;
         let session = peer.new_session(NewSessionRequest::new("/tmp")).await?;
         peer.prompt(PromptRequest::new(session.session_id.clone(), vec![]))
             .await?;
@@ -138,6 +144,7 @@ async fn each_call_reaches_the_agent_as_the_same_method() {
     let expected = [
         "initialize",
         "authenticate",
+        "session_options",
         "new_session",
         "prompt",
         "cancel",

@@ -10,10 +10,10 @@ use agent_client_protocol::v1::schema::{
     ForkSessionRequest, ForkSessionResponse, InitializeRequest, InitializeResponse, ListProvidersRequest,
     ListProvidersResponse, ListSessionsRequest, ListSessionsResponse, LoadSessionRequest, LoadSessionResponse,
     LogoutRequest, LogoutResponse, NewSessionRequest, NewSessionResponse, PromptRequest, PromptResponse,
-    ResumeSessionRequest, ResumeSessionResponse, SessionStatusRequest, SessionStatusResponse, SetProviderRequest,
-    SetProviderResponse, SetSessionConfigOptionRequest, SetSessionConfigOptionResponse, SetSessionModeRequest,
-    SetSessionModeResponse, SetSessionTitleRequest, SetSessionTitleResponse, UnarchiveSessionRequest,
-    UnarchiveSessionResponse,
+    ResumeSessionRequest, ResumeSessionResponse, SessionOptionsRequest, SessionOptionsResponse, SessionStatusRequest,
+    SessionStatusResponse, SetProviderRequest, SetProviderResponse, SetSessionConfigOptionRequest,
+    SetSessionConfigOptionResponse, SetSessionModeRequest, SetSessionModeResponse, SetSessionTitleRequest,
+    SetSessionTitleResponse, UnarchiveSessionRequest, UnarchiveSessionResponse,
 };
 use std::future::Future;
 use std::sync::Arc;
@@ -190,6 +190,10 @@ impl<A: AgentHandler + Send + Sync> AgentHandler for InitializedAgent<A> {
 
     async fn unarchive_session(&self, args: UnarchiveSessionRequest) -> Result<UnarchiveSessionResponse> {
         self.forward(self.inner.unarchive_session(args)).await
+    }
+
+    async fn session_options(&self, args: SessionOptionsRequest) -> Result<SessionOptionsResponse> {
+        self.forward(self.inner.session_options(args)).await
     }
 
     async fn session_status(&self, args: SessionStatusRequest) -> Result<SessionStatusResponse> {

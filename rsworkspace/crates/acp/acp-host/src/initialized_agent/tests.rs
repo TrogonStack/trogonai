@@ -42,6 +42,10 @@ impl AgentHandler for RecordingAgent {
         Ok(AuthenticateResponse::new())
     }
 
+    async fn session_options(&self, _args: SessionOptionsRequest) -> Result<SessionOptionsResponse> {
+        Ok(SessionOptionsResponse::new())
+    }
+
     async fn new_session(&self, _args: NewSessionRequest) -> Result<NewSessionResponse> {
         Ok(NewSessionResponse::new("sess-1"))
     }
@@ -301,6 +305,10 @@ async fn other_methods_reach_the_agent() {
         .prompt(PromptRequest::new("sess-1", vec![]))
         .await
         .expect("prompt");
+    h.agent
+        .session_options(SessionOptionsRequest::new("/workspace"))
+        .await
+        .expect("session/options reaches the child");
     let unimplemented = h.agent.list_sessions(ListSessionsRequest::new()).await;
 
     assert_eq!(h.agent.inner.prompts.load(Ordering::SeqCst), 1);
