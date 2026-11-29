@@ -168,6 +168,14 @@ guests = {
         "crates/harness/trogonai-harness-otlp-exporter",
         "../.config/mise/tasks/harness/component-otlp-exporter",
     ),
+    "trogonai-core.wasm": (
+        "crates/harness/trogonai-harness-core-component",
+        "../.config/mise/tasks/harness/component-core",
+    ),
+    "trogonai-term.wasm": (
+        "crates/harness/trogonai-harness-term",
+        "../.config/mise/tasks/harness/component-term",
+    ),
     "trogonai-desktop-tool.wasm": (
         "crates/harness/trogonai-harness-desktop-tool",
         "../.config/mise/tasks/harness/component-desktop-tool",

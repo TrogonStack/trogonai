@@ -1,0 +1,28 @@
+[package]
+name = "trogonai-harness-sdk-external-consumer-acceptance"
+version = "0.0.0"
+license = "Apache-2.0"
+edition = "2024"
+rust-version = "1.90"
+publish = false
+
+[workspace]
+
+[dependencies]
+trogonai = { package = "trogonai-harness-sdk", path = "../../.." }
+trogonai-native = { package = "trogonai-harness-sdk-native", path = "../../../../trogonai-harness-sdk-native" }
+async-trait = "0.1"
+futures-executor = "0.3"
+futures-util = { version = "0.3", default-features = false, features = ["alloc", "std"] }
+serde_json = "1"
+
+[dev-dependencies]
+trogonai-harness-host = { path = "../../../../trogonai-harness-host" }
+trogonai-harness-host-native = { path = "../../../../trogonai-harness-host-native" }
+trogonai-harness-session = { path = "../../../../trogonai-harness-session" }
+trogonai-harness-types = { path = "../../../../trogonai-harness-types" }
+trogonai-harness-acp = { path = "../../../../trogonai-harness-acp" }
+trogonai-harness-agent = { path = "../../../../trogonai-harness-agent" }
+trogonai-harness-config = { path = "../../../../trogonai-harness-config" }
+trogonai-harness-gateway = { path = "../../../../trogonai-harness-gateway" }
+trogonai-harness-tooling = { path = "../../../../trogonai-harness-tooling" }

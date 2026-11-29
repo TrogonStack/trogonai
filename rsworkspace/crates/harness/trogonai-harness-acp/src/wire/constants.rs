@@ -1,0 +1,5 @@
+/// The notification this agent sends a client carrying one hook event.
+pub const HOOK_METHOD: &str = "_libtrogonai/hook";
+
+/// The request this agent sends a client to run one of its host tools.
+pub const TOOL_CALL_METHOD: &str = "_libtrogonai/tool_call";

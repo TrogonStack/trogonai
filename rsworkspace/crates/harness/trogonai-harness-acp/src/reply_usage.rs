@@ -1,0 +1,47 @@
+//! Completed replies cross the selected session durability boundary before later effects.
+
+use trogonai_harness_agent::runtime_deps::UsagePersistenceError;
+use trogonai_harness_session::event_log::Event;
+use trogonai_harness_session::log::FailedTailDisposition;
+use trogonai_harness_session::reply_usage::ReplyUsage;
+use trogonai_harness_types::UnixMillis;
+
+use crate::active_session::ActiveSessionState;
+use crate::server::ServerHost;
+
+impl ActiveSessionState {
+    pub(crate) async fn persist_reply_usage(
+        &self,
+        host: &ServerHost,
+        reply: ReplyUsage,
+    ) -> Result<(), UsagePersistenceError> {
+        if self.journal.is_attached() {
+            self.journal
+                .record_reply_usage(reply.clone())
+                .await
+                .map_err(|_| UsagePersistenceError::Unavailable)?;
+        }
+        let mut log = self.log.lock().await;
+        if let Some(writable) = log.as_mut() {
+            let cancel = trogonai_harness_host::CancelToken::new();
+            let mut session_host = host.session_host();
+            session_host.cancel = &cancel;
+            let now = UnixMillis::from_system_time(host.clock.now()).ok_or(UsagePersistenceError::Unavailable)?;
+            writable
+                .append_event(
+                    Event::ReplyUsageRecorded(reply),
+                    now,
+                    FailedTailDisposition::RetryExpectedTail,
+                    &host.log_options,
+                    &session_host,
+                )
+                .await?;
+        } else if self.wasm.borrow().is_some() {
+            self.history_turn_committer
+                .commit_reply_usage(self, host, &reply)
+                .await
+                .map_err(|_| UsagePersistenceError::Unavailable)?;
+        }
+        Ok(())
+    }
+}
