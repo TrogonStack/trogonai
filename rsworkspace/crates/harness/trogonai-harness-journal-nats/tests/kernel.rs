@@ -5,13 +5,15 @@
 
 use std::sync::Arc;
 
+#[path = "support/nats.rs"]
+mod nats;
+
 use serde_json::Value;
-use trogon_nats::test_support::JetStreamTestServer;
 use trogonai_harness_agent::portable_journal::{Journal, JournalError, JournalEvent};
+use trogonai_harness_host::handoff::{ClaimRequest, HandoffStore, RecoveryLimit, WorkerId};
 use trogonai_harness_host::journal::{JournalId, JournalStore, JournalStoreError, LoadBounds};
-use trogonai_harness_journal_nats::{
-    JetStreamJournalStore, JournalStreamConfig, JournalStreamName, JournalSubjectPrefix,
-};
+use trogonai_harness_host::test_support::block_on;
+use trogonai_harness_types::UnixMillis;
 use trogonai_harness_types::history::HistoryTurn;
 
 /// Enough turns of this size outgrow one broker record.
@@ -46,18 +48,14 @@ fn turn(base: &HistoryTurn, index: usize, bytes: usize) -> HistoryTurn {
     serde_json::from_value(value).unwrap()
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn a_session_outgrowing_one_record_snapshots_by_reference_and_reopens_identically() {
-    let server = JetStreamTestServer::start().await;
-    let config = JournalStreamConfig::new(
-        JournalStreamName::new("JOURNALS_I1").unwrap(),
-        JournalSubjectPrefix::new("journals.i1").unwrap(),
-    );
-    let store = Arc::new(
-        JetStreamJournalStore::create(server.jetstream().await, config, 1)
-            .await
-            .unwrap(),
-    );
+#[test]
+fn a_session_outgrowing_one_record_snapshots_by_reference_and_reopens_identically() {
+    let nats = nats::Nats::start();
+    block_on(session(&nats));
+}
+
+async fn session(nats: &nats::Nats) {
+    let store = Arc::new(nats.store());
     let dyn_store: Arc<dyn JournalStore> = store.clone();
 
     let mut cursor = store.load(&id(), LoadBounds::default()).await.unwrap().cursor;
@@ -84,7 +82,16 @@ async fn a_session_outgrowing_one_record_snapshots_by_reference_and_reopens_iden
     let reopened = Journal::open(dyn_store.clone(), id()).await.unwrap();
     assert_eq!(reopened.state(), journal.state());
 
-    store.takeover(&id()).await.unwrap();
+    store
+        .claim(ClaimRequest {
+            journal_id: id(),
+            worker: WorkerId::new("successor").unwrap(),
+            predecessor: None,
+            deadline: UnixMillis::new(60_000),
+            recovery_limit: RecoveryLimit::default(),
+        })
+        .await
+        .unwrap();
     let fenced = journal
         .append(JournalEvent::TurnCommitted(turn(&base, TURNS, TURN_BYTES)))
         .await;

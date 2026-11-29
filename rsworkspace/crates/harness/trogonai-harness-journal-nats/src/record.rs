@@ -7,7 +7,7 @@ use async_nats::HeaderMap;
 use trogonai_harness_host::journal::{JournalCursor, JournalEpoch, JournalSequence, JournalStoreError};
 use trogonai_harness_types::hash::ContentHash;
 
-use crate::constants::{EPOCH_HEADER, RETRY_HEADER, SEQUENCE_HEADER};
+use crate::constants::{AUTHORITY_HEADER, EPOCH_HEADER, RETRY_HEADER, SEQUENCE_HEADER};
 
 /// The most recent append, kept on every later record so an exact retry is
 /// recognised after a checkpoint or another record has landed on top of it.
@@ -25,6 +25,9 @@ pub(crate) struct Head {
     pub(crate) guard: u64,
     pub(crate) cursor: JournalCursor,
     pub(crate) retry: Option<Retry>,
+    /// The stream sequence of the journal's current authority record, if
+    /// any claim or scope change has been recorded.
+    pub(crate) authority: Option<u64>,
 }
 
 impl Head {
@@ -33,16 +36,32 @@ impl Head {
             guard: 0,
             cursor: JournalCursor::INITIAL,
             retry: None,
+            authority: None,
         }
     }
 
-    pub(crate) fn from_record(guard: u64, headers: &HeaderMap) -> Result<Self, JournalStoreError> {
+    /// The head an authority or other record states. An authority record is
+    /// its own authority; any other names the current one.
+    pub(crate) fn from_record(guard: u64, is_authority: bool, headers: &HeaderMap) -> Result<Self, JournalStoreError> {
         let cursor = cursor(headers)?;
         let retry = headers
             .get(RETRY_HEADER)
             .map(|value| parse_retry(value.as_str()))
             .transpose()?;
-        Ok(Self { guard, cursor, retry })
+        let authority = if is_authority {
+            Some(guard)
+        } else {
+            headers
+                .get(AUTHORITY_HEADER)
+                .map(|value| value.as_str().parse().map_err(|_| JournalStoreError::Unavailable))
+                .transpose()?
+        };
+        Ok(Self {
+            guard,
+            cursor,
+            retry,
+            authority,
+        })
     }
 }
 
@@ -67,9 +86,12 @@ fn parse_cursor(epoch: Option<&str>, sequence: Option<&str>) -> Result<JournalCu
     })
 }
 
-/// The headers of a record leaving `cursor` durable.
-pub(crate) fn headers(cursor: JournalCursor, retry: Option<Retry>) -> HeaderMap {
+/// The headers of a record leaving `cursor` durable and naming `authority`.
+pub(crate) fn headers(cursor: JournalCursor, retry: Option<Retry>, authority: Option<u64>) -> HeaderMap {
     let mut headers = HeaderMap::new();
+    if let Some(sequence) = authority {
+        headers.insert(AUTHORITY_HEADER, sequence.to_string().as_str());
+    }
     headers.insert(EPOCH_HEADER, cursor.epoch.get().to_string().as_str());
     headers.insert(SEQUENCE_HEADER, cursor.sequence.get().to_string().as_str());
     if let Some(retry) = retry {

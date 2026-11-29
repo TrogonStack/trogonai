@@ -10,16 +10,18 @@ repository = "https://github.com/TrogonStack/trogonai"
 [dependencies]
 async-nats = { workspace = true, features = ["jetstream", "server_2_12"] }
 async-trait = { workspace = true }
+base64 = { workspace = true }
 bytes = { workspace = true }
 futures-util = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["time"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
 tracing = { workspace = true }
 trogonai-harness-host = { workspace = true }
 trogonai-harness-types = { workspace = true }
 
 [dev-dependencies]
-serde_json = { workspace = true }
 trogonai-harness-agent = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
 trogon-nats = { workspace = true, features = ["test-support"] }

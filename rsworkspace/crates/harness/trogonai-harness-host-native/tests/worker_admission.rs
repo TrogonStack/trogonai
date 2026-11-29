@@ -76,6 +76,7 @@ impl Drop for NativeFixture {
 }
 
 trogonai_harness_host::admission_cases!(NativeFixture::new());
+trogonai_harness_host::claim_cases!(NativeFixture::new());
 
 #[test]
 fn admission_format_versions_refuse_ambiguous_legacy_or_missing_authority_fields() {
