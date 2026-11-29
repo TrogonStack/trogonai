@@ -53,7 +53,14 @@ async fn with_command_logs(broker: BrokerCore, cli: &Cli, jetstream: &jetstream:
 async fn with_operations(broker: BrokerCore, cli: &Cli, jetstream: &jetstream::Context) -> BrokerCore {
     match NatsKvOperationStore::new(jetstream.clone(), OPERATIONS_BUCKET, cli.jetstream_replicas).await {
         Ok(store) => {
-            let owner = format!("{OPERATION_OWNER_PREFIX}{}", generated_ulid());
+            let process = generated_ulid();
+            let replica = cli
+                .replica_id
+                .clone()
+                .or_else(|| std::env::var("HOSTNAME").ok())
+                .filter(|replica| !replica.is_empty())
+                .unwrap_or_else(|| process.clone());
+            let owner = format!("{OPERATION_OWNER_PREFIX}{replica}/{process}");
             broker.with_operations(Arc::new(Operations::new(Arc::new(store), owner)))
         }
         Err(error) => {

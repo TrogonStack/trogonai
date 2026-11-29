@@ -218,10 +218,10 @@ impl BrokerCore {
         operations: &Operations,
         tenant: &TenantId,
         id: &OperationId,
-        foreign_claims_are_stale: bool,
+        recovering: bool,
     ) -> Result<Option<OperationRecord>, OperationsError> {
         // Bound the future embedded in request and recovery callers as operation branches grow.
-        Box::pin(self.drive_operation_inner(operations, tenant, id, foreign_claims_are_stale)).await
+        Box::pin(self.drive_operation_inner(operations, tenant, id, recovering)).await
     }
 
     async fn drive_operation_inner(
@@ -229,7 +229,7 @@ impl BrokerCore {
         operations: &Operations,
         tenant: &TenantId,
         id: &OperationId,
-        foreign_claims_are_stale: bool,
+        recovering: bool,
     ) -> Result<Option<OperationRecord>, OperationsError> {
         let Some(found) = operations.get(tenant, id).await? else {
             return Ok(None);
@@ -249,7 +249,7 @@ impl BrokerCore {
         let _guard = {
             let mut driving = lock(&self.driving);
             let busy = driving.contains(&key);
-            if busy || !operations.is_reclaimable(&found.record, SystemTime::now(), foreign_claims_are_stale, false) {
+            if busy || !operations.is_reclaimable(&found.record, SystemTime::now(), recovering, false) {
                 return Ok(None);
             }
             driving.insert(key.clone());
@@ -449,7 +449,8 @@ impl BrokerCore {
     }
 
     /// Re-drives every operation that has not finished. At startup, claims
-    /// held by any other owner count as stale: the previous process is gone.
+    /// an earlier process of this replica held count as stale: that process
+    /// is gone. Other replicas' claims wait until they stop renewing.
     /// Returns how many operations it took to a terminal state.
     pub async fn recover_operations(&self) -> usize {
         self.sweep_operations(true).await
@@ -461,7 +462,7 @@ impl BrokerCore {
         self.sweep_operations(false).await
     }
 
-    async fn sweep_operations(&self, foreign_claims_are_stale: bool) -> usize {
+    async fn sweep_operations(&self, recovering: bool) -> usize {
         let Some(operations) = self.operations.clone() else {
             return 0;
         };
@@ -474,10 +475,7 @@ impl BrokerCore {
         };
         let mut finished = 0;
         for (tenant, id) in active {
-            match self
-                .drive_operation(&operations, &tenant, &id, foreign_claims_are_stale)
-                .await
-            {
+            match self.drive_operation(&operations, &tenant, &id, recovering).await {
                 Ok(Some(_)) => finished += 1,
                 Ok(None) => {}
                 Err(error) => warn!(%error, operation_id = %id, "re-driving operation failed"),

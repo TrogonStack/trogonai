@@ -18,12 +18,19 @@ use super::operations_error::OperationsError;
 use super::versioned::Versioned;
 use crate::image_labels::operation_kind;
 
+/// The replica part of an owner id, `{replica}/{process}`.
+fn replica(owner: &str) -> Option<&str> {
+    owner.rsplit_once('/').map(|(replica, _)| replica)
+}
+
 pub struct Operations {
     pub(super) store: Arc<dyn OperationStore>,
     pub(super) owner: String,
 }
 
 impl Operations {
+    /// `owner` is `{replica}/{process}`: a replica keeps its part across
+    /// restarts, so startup recovery can tell its own earlier claims apart.
     pub fn new(store: Arc<dyn OperationStore>, owner: impl Into<String>) -> Self {
         Self {
             store,
@@ -232,11 +239,14 @@ impl Operations {
 
     /// Whether a record can be taken: queued, or running under a claim that no
     /// driver in this process holds. `is_driven_here` says whether one does.
+    /// Another owner's claim is taken once it stops renewing, or, while this
+    /// process `recovering` at startup, when an earlier process of the same
+    /// replica held it: that process is gone, while another replica's may not be.
     pub fn is_reclaimable(
         &self,
         record: &OperationRecord,
         now: SystemTime,
-        foreign_claims_are_stale: bool,
+        recovering: bool,
         is_driven_here: bool,
     ) -> bool {
         match record.state {
@@ -245,7 +255,7 @@ impl Operations {
                 None => true,
                 Some(claim) if claim.owner == self.owner => !is_driven_here,
                 Some(claim) => {
-                    foreign_claims_are_stale
+                    (recovering && replica(&claim.owner).is_some_and(|theirs| replica(&self.owner) == Some(theirs)))
                         || now
                             .duration_since(claim.renewed_at)
                             .is_ok_and(|age| age >= STALE_CLAIM_AFTER)

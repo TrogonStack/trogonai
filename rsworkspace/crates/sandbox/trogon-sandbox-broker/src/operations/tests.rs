@@ -279,7 +279,7 @@ async fn renewing_refreshes_only_the_holders_claim() -> TestResult {
 
 #[tokio::test]
 async fn reclaimability_follows_state_owner_and_age() -> TestResult {
-    let ops = ledger("me");
+    let ops = ledger("r1/p2");
     let now = SystemTime::now();
     ops.begin(&tenant("t")?, &id("op")?, &lease("l"), pause(), now).await?;
     let queued = ops.get(&tenant("t")?, &id("op")?).await?.ok_or("absent")?.record;
@@ -288,17 +288,27 @@ async fn reclaimability_follows_state_owner_and_age() -> TestResult {
     let mut running = queued.clone();
     running.state = OperationState::Running;
     running.claim = Some(OperationClaim {
-        owner: "me".into(),
+        owner: "r1/p2".into(),
         generation: 1,
         renewed_at: now,
     });
     assert!(!ops.is_reclaimable(&running, now, true, true));
     assert!(ops.is_reclaimable(&running, now, false, false));
 
-    running.claim.as_mut().ok_or("absent")?.owner = "other".into();
+    // An earlier process of this replica is gone: recovery takes its claim.
+    running.claim.as_mut().ok_or("absent")?.owner = "r1/p1".into();
     assert!(!ops.is_reclaimable(&running, now, false, false));
     assert!(ops.is_reclaimable(&running, now, true, false));
+
+    // Another replica may still be driving it: only a stale claim is taken.
+    running.claim.as_mut().ok_or("absent")?.owner = "r2/p1".into();
+    assert!(!ops.is_reclaimable(&running, now, true, false));
     assert!(ops.is_reclaimable(&running, now + STALE_CLAIM_AFTER, false, false));
+    running.claim.as_mut().ok_or("absent")?.owner = "unnamed".into();
+    assert!(
+        !ops.is_reclaimable(&running, now, true, false),
+        "an owner without a replica is never ours"
+    );
 
     running.state = OperationState::Succeeded;
     assert!(!ops.is_reclaimable(&running, now, true, false));
