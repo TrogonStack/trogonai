@@ -43,7 +43,8 @@ impl SlackChannelId {
         })
     }
 
-    /// A direct message with the bot, which Slack ids with a leading `D`.
+    /// A direct message, which Slack ids with a leading `D`: with the bot for
+    /// an event it receives, with anyone for a slash command.
     pub fn is_direct_message(&self) -> bool {
         self.as_str().starts_with('D')
     }

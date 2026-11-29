@@ -172,7 +172,9 @@ fn form(command: &str, text: &str, channel: &str) -> Vec<u8> {
 
 /// `/new` in a direct message only reaches the bridge as a slash command, since
 /// the Slack client keeps a message starting with `/` for itself. It is keyed
-/// on the user, like a DM, and answered in the DM.
+/// on the user, like a DM, and answered at the user's id: Slack puts that in
+/// their DM with the app, which a command from a DM between two people (one the
+/// bot is not in) could not be answered in.
 #[test]
 fn a_new_session_slash_command_in_a_dm_resets_the_users_conversation() {
     let (event, reply_to) = decode(&form("/new", "", "D0DM")).expect("carried");
@@ -187,7 +189,7 @@ fn a_new_session_slash_command_in_a_dm_resets_the_users_conversation() {
     assert_eq!(
         reply_to,
         SlackTarget {
-            channel: SlackChannelId::new("D0DM").expect("id"),
+            channel: SlackChannelId::new("U42").expect("id"),
             thread: None
         }
     );

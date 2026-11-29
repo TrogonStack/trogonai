@@ -135,9 +135,13 @@ fn inbound(
 /// Slack client keeps a message that starts with `/` for itself.
 ///
 /// Keyed like a message: on the user in a direct message (a `D…` channel), on
-/// the channel otherwise. The answer goes to the channel, not a thread, since a
-/// slash command is not part of one. A command carries no timestamp, so its
-/// `trigger_id`, unique per invocation, is its reference.
+/// the channel otherwise. Slash commands work in every DM, including one between
+/// two people the bot is not in, so a command from any DM is the invoker's own
+/// conversation with the bot and is answered there, by posting to their user
+/// id, which Slack delivers to their DM with the app. Elsewhere the answer goes
+/// to the channel, not a thread, since a slash command is not part of one. A
+/// command carries no timestamp, so its `trigger_id`, unique per invocation, is
+/// its reference.
 fn slash_command(
     wire: SlashCommandWire,
     account: &ChannelAccount,
@@ -158,9 +162,16 @@ fn slash_command(
         return None;
     }
 
+    let direct = channel.is_direct_message();
+    let reply_channel = if direct {
+        SlackChannelId::new(user.as_str()).ok()?
+    } else {
+        channel
+    };
+
     Some(SlackInbound {
         event: InboundEvent {
-            endpoint: endpoint(account, &user, channel, channel.is_direct_message())?,
+            endpoint: endpoint(account, &user, channel, direct)?,
             sender: sender(user),
             text,
             command,
@@ -168,7 +179,10 @@ fn slash_command(
             message_ref: MessageRef::new(wire.trigger_id).ok()?,
             occurred_at,
         },
-        reply_to: SlackTarget { channel, thread: None },
+        reply_to: SlackTarget {
+            channel: reply_channel,
+            thread: None,
+        },
     })
 }
 
