@@ -1,0 +1,132 @@
+use std::cell::Cell;
+
+use async_trait::async_trait;
+use trogonai_harness_types::ModelId;
+use trogonai_harness_types::gateway::Credential;
+
+use super::*;
+use crate::prompt_queue::{PermissionSnapshot, PromptRoute};
+use crate::runtime_config::GatewayTarget;
+
+struct Catalog {
+    resolved: Cell<usize>,
+}
+
+impl Catalog {
+    fn new() -> Self {
+        Self { resolved: Cell::new(0) }
+    }
+}
+
+impl CapabilityResolver for Catalog {
+    fn available(&self, model: &ModelId) -> Capabilities {
+        Capabilities::resolve(model.as_str(), None)
+    }
+
+    fn resolve(&self, model: &ModelId) -> Result<Capabilities, Cancelled> {
+        self.resolved.set(self.resolved.get() + 1);
+        Ok(self.available(model))
+    }
+}
+
+struct Surface(&'static str);
+
+#[async_trait(?Send)]
+impl SurfaceContext for Surface {
+    async fn append_fixed(&self, messages: &mut Vec<Message>) {
+        messages.push(Message::system(self.0));
+    }
+
+    async fn append_current(&self, _messages: &mut Vec<Message>) {}
+}
+
+fn a_model() -> ModelId {
+    ModelId::new("anthropic/claude-opus-5").expect("a well-formed model id")
+}
+
+fn a_job() -> QueuedPrompt {
+    QueuedPrompt::new(
+        "rename the file",
+        PromptRoute {
+            model: a_model(),
+            authorization: Credential::new("secret").expect("a well-formed credential").into(),
+            credential_source: None,
+        },
+        PermissionSnapshot {
+            mode: trogonai_harness_contracts::permission::PermissionMode::Ask,
+        },
+    )
+}
+
+fn a_config() -> RuntimeConfig {
+    let mut config = RuntimeConfig::new(
+        GatewayTarget::new(trogonai_harness_gateway::ChatUrl::default(), 3),
+        trogonai_harness_host::CancelToken::new(),
+    );
+    config.preamble.system_prompt = "be careful".to_owned();
+    config
+}
+
+fn open(
+    catalog: &Catalog,
+    surface: &Surface,
+    config: &RuntimeConfig,
+    job: &QueuedPrompt,
+) -> Result<TurnOpening, Cancelled> {
+    let tracer = Tracer::disabled();
+    let runtime = TurnOpeningRuntime {
+        capabilities: catalog,
+        surface,
+        tracer: &tracer,
+    };
+    futures_executor::block_on(TurnOpening::open(&runtime, config, job, TraceContext::new()))
+}
+
+#[test]
+fn a_plain_turn_is_laid_out_from_what_is_already_known() {
+    let catalog = Catalog::new();
+    let opening = open(&catalog, &Surface("the machine"), &a_config(), &a_job()).expect("a turn nobody stopped");
+    assert_eq!(
+        catalog.resolved.get(),
+        0,
+        "a turn that needs no lookup should not wait for one"
+    );
+    assert_eq!(opening.stable_prefix.len(), 2);
+    assert_eq!(opening.stable_prefix[0].content(), Some("be careful"));
+    assert_eq!(opening.stable_prefix[1].content(), Some("the machine"));
+    assert!(matches!(
+        opening.within_turn_suffix.as_slice(),
+        [Message::ContextSnapshot { .. }]
+    ));
+    assert_eq!(opening.current_user_message.content(), Some("rename the file"));
+}
+
+#[test]
+fn a_turn_carrying_an_image_finds_out_for_certain_what_the_model_takes() {
+    let catalog = Catalog::new();
+    let mut job = a_job();
+    job.images.push(trogonai_harness_types::chat::ImageAttachment {
+        id: 1,
+        path: "shot.png".to_owned(),
+        media_type: "image/png".to_owned(),
+        snapshot_path: None,
+        snapshot_sha256: None,
+    });
+    let opening = open(&catalog, &Surface("the machine"), &a_config(), &job).expect("a turn nobody stopped");
+    assert_eq!(catalog.resolved.get(), 1);
+    assert!(matches!(
+        opening.current_user_message,
+        Message::User { ref images, .. } if images.len() == 1
+    ));
+}
+
+#[test]
+fn a_stopped_turn_is_not_laid_out_at_all() {
+    let config = a_config();
+    config.cancel.cancel();
+    let catalog = Catalog::new();
+    assert_eq!(
+        open(&catalog, &Surface("the machine"), &config, &a_job()),
+        Err(CancelledError)
+    );
+}

@@ -1,0 +1,46 @@
+[package]
+name = "trogonai-harness-tools"
+description = "Built-in trogonai tools."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+
+[dependencies]
+trogonai-harness-tool-text = { workspace = true }
+async-trait = { workspace = true }
+flate2 = { workspace = true }
+trogonai-harness-config = { workspace = true }
+trogonai-harness-contracts = { workspace = true }
+trogonai-harness-host = { workspace = true }
+trogonai-harness-mcp = { workspace = true }
+trogonai-harness-permissions = { workspace = true }
+trogonai-harness-session = { workspace = true }
+trogonai-harness-skills = { workspace = true }
+trogonai-harness-subagent = { workspace = true }
+trogonai-harness-terminal = { workspace = true }
+trogonai-harness-text = { workspace = true }
+trogonai-harness-tooling = { workspace = true }
+trogonai-harness-types = { workspace = true }
+trogonai-harness-workspace = { workspace = true }
+ruzstd = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[target.'cfg(all(unix, not(target_arch = "wasm32")))'.dependencies]
+rustix = { workspace = true }
+trogonai-harness-host-native = { workspace = true }
+
+[dev-dependencies]
+trogonai-harness-telemetry = { workspace = true }
+futures-executor = { workspace = true }
+trogonai-harness-host = { workspace = true, features = ["memory"] }
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

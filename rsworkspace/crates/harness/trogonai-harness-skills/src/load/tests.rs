@@ -1,0 +1,309 @@
+use std::path::Path;
+
+use futures_executor::block_on;
+use trogonai_harness_config::context_limits::{Limit, LimitSource, Resolved};
+use trogonai_harness_host::memory::MemoryFileSystem;
+
+use crate::contract::SkillSource;
+use crate::diagnostic::{SkillDiagnostic, SkillDiagnosticCause, SkillDiagnosticScope};
+use crate::invocation::DISCOVERY_MODEL_NOTICE;
+use crate::skill::{Skill, SkillName};
+
+use super::*;
+
+fn limits(chunk: usize, file: usize) -> Limits {
+    let mut limits = Limits::default();
+    for (name, max) in [(Name::SkillChunkBytes, chunk), (Name::SkillFileBytes, file)] {
+        limits.set(
+            name,
+            Resolved {
+                limit: Limit::Bytes(max),
+                source: LimitSource::CommandLine,
+            },
+        );
+    }
+    limits
+}
+
+fn whole_read_limits(file_bytes: usize) -> Limits {
+    let mut limits = Limits::default();
+    limits.set(
+        Name::SkillFileBytes,
+        Resolved {
+            limit: Limit::Bytes(file_bytes),
+            source: LimitSource::CommandLine,
+        },
+    );
+    limits
+}
+
+fn entry(path: &str, name: &str) -> Skill {
+    Skill::new(
+        SkillName::new(name).expect("a name a test wrote"),
+        String::from("Deploys things."),
+        std::path::PathBuf::from(path),
+        SkillSource::WorkspaceShared,
+    )
+}
+
+fn skill_file(name: &str, body: &str) -> String {
+    format!("---\nname: {name}\ndescription: Deploys things.\n---\n\n{body}")
+}
+
+fn load(files: &MemoryFileSystem, catalog: Catalog<'_>, request: SkillRequest<'_>, limits: &Limits) -> SkillExecution {
+    block_on(load_skill(
+        LoadEnv {
+            files,
+            tracer: &Tracer::disabled(),
+            catalog,
+            limits,
+            max_tool_result_bytes: Some(OutputLimit { max_bytes: 4096 }),
+            authorities: &SymlinkAuthorities::default(),
+        },
+        request,
+    ))
+    .expect("readable")
+}
+
+fn load_whole(
+    files: &MemoryFileSystem,
+    catalog: Catalog<'_>,
+    location: &Path,
+    resource: Option<&str>,
+    limits: &Limits,
+) -> SkillExecution {
+    block_on(load_whole_by_location(
+        LoadEnv {
+            files,
+            tracer: &Tracer::disabled(),
+            catalog,
+            limits,
+            max_tool_result_bytes: None,
+            authorities: &SymlinkAuthorities::default(),
+        },
+        location,
+        resource,
+        &CancelToken::new(),
+    ))
+    .expect("readable")
+}
+
+#[test]
+fn a_skill_asked_for_by_name_comes_back_as_its_own_file() {
+    let files = MemoryFileSystem::new().with_file(
+        "/work/.trogonai-agent/skills/deploy/SKILL.md",
+        skill_file("deploy", "Press the button.\n"),
+    );
+    let skills = [entry("/work/.trogonai-agent/skills/deploy", "deploy")];
+
+    let execution = load(
+        &files,
+        Catalog {
+            skills: &skills,
+            diagnostics: &[],
+        },
+        SkillRequest {
+            name: "deploy",
+            ..SkillRequest::default()
+        },
+        &limits(4096, 4096),
+    );
+
+    assert!(matches!(execution, SkillExecution::Loaded(_)));
+    assert!(execution.model_output().contains("Press the button."));
+    assert!(
+        execution
+            .model_output()
+            .starts_with("<skill_content name=\"deploy\" resource=\"SKILL.md\"")
+    );
+}
+
+#[test]
+fn a_resource_the_caller_named_is_read_instead_of_the_skill_itself() {
+    let files = MemoryFileSystem::new()
+        .with_file(
+            "/work/.trogonai-agent/skills/deploy/SKILL.md",
+            skill_file("deploy", "Press the button.\n"),
+        )
+        .with_directory("/work/.trogonai-agent/skills/deploy/assets")
+        .with_file("/work/.trogonai-agent/skills/deploy/assets/plan.md", "The plan.\n");
+    let skills = [entry("/work/.trogonai-agent/skills/deploy", "deploy")];
+
+    let execution = load(
+        &files,
+        Catalog {
+            skills: &skills,
+            diagnostics: &[],
+        },
+        SkillRequest {
+            name: "deploy",
+            resource: Some("assets/plan.md"),
+            ..SkillRequest::default()
+        },
+        &limits(4096, 4096),
+    );
+
+    assert!(execution.model_output().contains("The plan."));
+    assert!(!execution.model_output().contains("Press the button."));
+}
+
+#[test]
+fn a_name_nobody_advertises_is_answered_rather_than_raised() {
+    let files = MemoryFileSystem::new();
+
+    let execution = load(
+        &files,
+        Catalog::default(),
+        SkillRequest {
+            name: "deploy",
+            ..SkillRequest::default()
+        },
+        &limits(4096, 4096),
+    );
+
+    assert!(matches!(execution, SkillExecution::Failure(_)));
+    assert!(execution.model_output().contains("deploy"));
+}
+
+#[test]
+fn a_resource_that_cannot_be_read_is_raised_rather_than_answered() {
+    let files = MemoryFileSystem::new().with_file(
+        "/work/.trogonai-agent/skills/deploy/SKILL.md",
+        skill_file("deploy", "Press the button.\n"),
+    );
+    let skills = [entry("/work/.trogonai-agent/skills/deploy", "deploy")];
+
+    let failure = block_on(load_skill(
+        LoadEnv {
+            files: &files,
+            tracer: &Tracer::disabled(),
+            catalog: Catalog {
+                skills: &skills,
+                diagnostics: &[],
+            },
+            limits: &limits(4096, 4096),
+            max_tool_result_bytes: None,
+            authorities: &SymlinkAuthorities::default(),
+        },
+        SkillRequest {
+            name: "deploy",
+            resource: Some("assets/absent.md"),
+            ..SkillRequest::default()
+        },
+    ));
+
+    assert!(failure.is_err());
+}
+
+#[test]
+fn a_catalog_that_was_not_read_whole_warns_ahead_of_the_skill_that_did_load() {
+    let files = MemoryFileSystem::new().with_file(
+        "/work/.trogonai-agent/skills/deploy/SKILL.md",
+        skill_file("deploy", "Press the button.\n"),
+    );
+    let skills = [entry("/work/.trogonai-agent/skills/deploy", "deploy")];
+    let diagnostics = [SkillDiagnostic::new(
+        Path::new("/work/.trogonai-agent/skills/review"),
+        SkillSource::WorkspaceShared,
+        SkillDiagnosticScope::Candidate,
+        SkillDiagnosticCause::Unreadable,
+    )];
+
+    let execution = load(
+        &files,
+        Catalog {
+            skills: &skills,
+            diagnostics: &diagnostics,
+        },
+        SkillRequest {
+            name: "deploy",
+            ..SkillRequest::default()
+        },
+        &limits(4096, 4096),
+    );
+
+    assert!(execution.model_output().starts_with(DISCOVERY_MODEL_NOTICE));
+    assert!(
+        execution
+            .diagnostic_notice()
+            .is_some_and(|notice| notice.contains("review"))
+    );
+}
+
+#[test]
+fn a_skill_longer_than_one_chunk_says_where_to_continue_from() {
+    let files = MemoryFileSystem::new().with_file(
+        "/work/.trogonai-agent/skills/deploy/SKILL.md",
+        skill_file("deploy", "first\nsecond\nthird\n"),
+    );
+    let skills = [entry("/work/.trogonai-agent/skills/deploy", "deploy")];
+    let catalog = Catalog {
+        skills: &skills,
+        diagnostics: &[],
+    };
+
+    let first = load(
+        &files,
+        catalog,
+        SkillRequest {
+            name: "deploy",
+            ..SkillRequest::default()
+        },
+        &limits(20, 4096),
+    );
+    assert!(first.model_output().contains("action=\"truncated\""));
+
+    let second = load(
+        &files,
+        catalog,
+        SkillRequest {
+            name: "deploy",
+            offset: 20,
+            ..SkillRequest::default()
+        },
+        &limits(4096, 4096),
+    );
+    assert!(second.model_output().contains("offset=\"20\""));
+}
+
+#[test]
+fn a_whole_read_marks_the_resource_complete_and_includes_everything() {
+    let body = format!(
+        "BEGIN INSTRUCTIONS\n{}\nCOMPLETE TAIL\n",
+        "required step\n".repeat(2000)
+    );
+    let files = MemoryFileSystem::new().with_file(
+        "/work/.trogonai-agent/skills/workflow/SKILL.md",
+        skill_file("workflow", &body),
+    );
+    let skills = [entry("/work/.trogonai-agent/skills/workflow", "workflow")];
+    let catalog = Catalog {
+        skills: &skills,
+        diagnostics: &[],
+    };
+
+    let execution = load_whole(
+        &files,
+        catalog,
+        Path::new("/work/.trogonai-agent/skills/workflow"),
+        None,
+        &whole_read_limits(8 * 1024 * 1024),
+    );
+
+    assert!(matches!(execution, SkillExecution::Loaded(_)), "{execution:?}");
+    assert!(execution.model_output().contains("complete=\"true\""));
+    assert!(execution.model_output().contains("COMPLETE TAIL"));
+}
+
+#[test]
+fn a_whole_read_at_an_unknown_location_is_a_failure_not_an_error() {
+    let files = MemoryFileSystem::new();
+    let execution = load_whole(
+        &files,
+        Catalog::default(),
+        Path::new("/missing/workflow"),
+        None,
+        &limits(4096, 4096),
+    );
+    assert!(matches!(execution, SkillExecution::Failure(_)));
+}

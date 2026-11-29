@@ -1,0 +1,751 @@
+use super::*;
+
+const PARTIAL: &str = "The answer reached this point.";
+const SENTINEL: &str = "This extra provider request must not be sent.";
+
+struct Finishing {
+    steps: Mutex<VecDeque<Vec<StreamEvent>>>,
+    requests: Mutex<Vec<ProviderRequest>>,
+}
+
+impl Finishing {
+    fn with(mut steps: Vec<Vec<StreamEvent>>) -> Arc<Self> {
+        steps.push(vec![finished(Some(SENTINEL), FinishReason::Stop)]);
+        Arc::new(Self {
+            steps: Mutex::new(steps.into()),
+            requests: Mutex::default(),
+        })
+    }
+}
+
+#[async_trait]
+impl StreamProvider for Finishing {
+    async fn stream(&self, request: ProviderRequest) -> Result<EventStream, ProviderError> {
+        self.requests.lock().unwrap().push(request);
+        let events = self.steps.lock().unwrap().pop_front().expect("finite provider script");
+        Ok(Box::pin(futures_util::stream::iter(events.into_iter().map(Ok))))
+    }
+
+    async fn models(&self) -> Result<Vec<ModelId>, ProviderError> {
+        Ok(Vec::new())
+    }
+}
+
+fn finished(content: Option<&str>, reason: FinishReason) -> StreamEvent {
+    StreamEvent::Finished(Box::new(answering(content, reason)))
+}
+
+fn local_call() -> trogonai_harness_types::ToolCall {
+    trogonai_harness_types::ToolCall::local(
+        trogonai_harness_types::ToolCallId::new("must-not-run").unwrap(),
+        ToolName::new("read_file").unwrap(),
+        r#"{"path":"evidence.txt"}"#.into(),
+    )
+}
+
+fn provider_call() -> trogonai_harness_types::ToolCall {
+    trogonai_harness_types::ToolCall::provider_executed(
+        trogonai_harness_types::ToolCallId::new("completed-provider-read").unwrap(),
+        ToolName::new("read_file").unwrap(),
+        "{}".into(),
+        "already completed evidence".into(),
+    )
+}
+
+fn assert_bounded_failure(rig: &Rig, provider: &Finishing, requests: usize, trace: &str) {
+    assert_eq!(provider.requests.lock().unwrap().len(), requests);
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
+    assert!(rig.traced().contains(trace), "{}", rig.traced());
+    assert!(!rig.said.text().contains(SENTINEL));
+    assert!(!rig.said.operational().iter().any(|text| text.trim() == "Done."));
+}
+
+#[test]
+fn content_filter_without_an_answer_fails_after_one_request() {
+    let rig = Rig::new();
+    let provider = Finishing::with(vec![vec![finished(None, FinishReason::ContentFilter)]]);
+    let result = rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()));
+    assert!(matches!(
+        result,
+        Err(TurnExecutionError::Attempting(
+            crate::attempt_loop::AttemptLoopError::ProviderFailed(
+                crate::provider_failure_ending::ProviderFailureEndError::ModelFailed
+            )
+        ))
+    ));
+    assert_bounded_failure(&rig, &provider, 1, "outcome_kind=content_filter");
+}
+
+#[test]
+fn partial_content_filter_output_does_not_become_success_or_a_retry() {
+    for stream_text in [false, true] {
+        let rig = Rig::new();
+        let mut events = Vec::new();
+        if stream_text {
+            events.push(StreamEvent::Content(PARTIAL.into()));
+        }
+        events.push(finished(Some(PARTIAL), FinishReason::ContentFilter));
+        let provider = Finishing::with(vec![events]);
+        let result = rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()));
+        assert!(matches!(
+            result,
+            Err(TurnExecutionError::Attempting(
+                crate::attempt_loop::AttemptLoopError::ProviderFailed(
+                    crate::provider_failure_ending::ProviderFailureEndError::ModelFailed
+                )
+            ))
+        ));
+        assert_bounded_failure(&rig, &provider, 1, "outcome_kind=content_filter");
+        if stream_text {
+            assert!(rig.said.text().contains(PARTIAL));
+        }
+    }
+}
+
+#[test]
+fn content_filter_cannot_dispatch_a_local_call_from_its_failed_completion() {
+    let mut rig = Rig::new();
+    // Nothing runs: the tools only have to be there to be called.
+    rig.registry = crate::turn_execution::tests::registry_with_file_tools(
+        &trogonai_harness_host::memory::MemoryFileSystem::new(),
+        "/w",
+    );
+    let provider = Finishing::with(vec![vec![StreamEvent::Finished(Box::new(ProviderCompletion {
+        tool_calls: vec![local_call()],
+        ..answering(Some(PARTIAL), FinishReason::ContentFilter)
+    }))]]);
+    let result = rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()));
+    assert!(matches!(
+        result,
+        Err(TurnExecutionError::Attempting(
+            crate::attempt_loop::AttemptLoopError::ProviderFailed(
+                crate::provider_failure_ending::ProviderFailureEndError::ModelFailed
+            )
+        ))
+    ));
+    assert_bounded_failure(&rig, &provider, 1, "outcome_kind=content_filter");
+    assert!(crate::step_dispatch::tests::endings(&rig.rows).is_empty());
+    assert!(rig.closing.finished.lock().unwrap().is_empty());
+}
+
+#[test]
+fn content_filter_preserves_a_prior_completed_provider_call_result_pair() {
+    let rig = Rig::new();
+    let provider = Finishing::with(vec![
+        vec![StreamEvent::Finished(Box::new(ProviderCompletion {
+            tool_calls: vec![provider_call()],
+            ..answering(None, FinishReason::ToolCalls)
+        }))],
+        vec![finished(Some(PARTIAL), FinishReason::ContentFilter)],
+    ]);
+    let result = rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()));
+    assert!(matches!(
+        result,
+        Err(TurnExecutionError::Attempting(
+            crate::attempt_loop::AttemptLoopError::ProviderFailed(
+                crate::provider_failure_ending::ProviderFailureEndError::ModelFailed
+            )
+        ))
+    ));
+    assert_bounded_failure(&rig, &provider, 2, "outcome_kind=content_filter");
+    let requests = provider.requests.lock().unwrap();
+    assert!(requests[1].messages.iter().any(|message| matches!(message,
+        Message::ToolResult {tool_call_id, content, status: trogonai_harness_types::ToolStatus::Success, ..}
+        if tool_call_id == &provider_call().id && content == "already completed evidence"
+    )));
+    let finished = rig.closing.finished.lock().unwrap();
+    assert_eq!(finished.len(), 1);
+    let restored =
+        trogonai_harness_session::parse_durable_turn(&trogonai_harness_session::durable_turn_json(&finished[0].turn))
+            .unwrap();
+    let HistoryTurn::Assistant(answer) = restored else {
+        panic!("failed turn retains completed work")
+    };
+    assert_eq!(answer.execution.tool_steps.len(), 1);
+    let step = &answer.execution.tool_steps[0];
+    assert_eq!(step.tool_calls, [provider_call()]);
+    assert_eq!(step.tool_results.len(), 1);
+    assert_eq!(step.tool_results[0].call, provider_call().id);
+    assert_eq!(step.tool_results[0].output, "already completed evidence");
+    assert_eq!(
+        step.tool_results[0].status,
+        trogonai_harness_types::PersistedToolStatus::Success
+    );
+    assert!(step.tool_results[0].provider_native);
+}
+
+#[test]
+fn recognized_other_without_calls_keeps_its_explicit_nonblank_answer_policy() {
+    let rig = Rig::new();
+    let provider = Finishing::with(vec![vec![finished(Some(PARTIAL), FinishReason::Other)]]);
+    rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()))
+        .unwrap();
+    assert_eq!(provider.requests.lock().unwrap().len(), 1);
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
+    assert_eq!(*rig.closing.dispositions.lock().unwrap(), [None]);
+    let finished = rig.closing.finished.lock().unwrap();
+    assert_eq!(finished.len(), 1);
+    let restored =
+        trogonai_harness_session::parse_durable_turn(&trogonai_harness_session::durable_turn_json(&finished[0].turn))
+            .unwrap();
+    assert_eq!(restored.assistant_text(), Some(PARTIAL));
+    assert!(rig.traced().contains("outcome_kind=assistant"));
+}
+
+#[test]
+fn recognized_other_with_calls_is_refused_without_dispatch_or_retry() {
+    let mut rig = Rig::new();
+    // Nothing runs: the tools only have to be there to be called.
+    rig.registry = crate::turn_execution::tests::registry_with_file_tools(
+        &trogonai_harness_host::memory::MemoryFileSystem::new(),
+        "/w",
+    );
+    let provider = Finishing::with(vec![vec![StreamEvent::Finished(Box::new(ProviderCompletion {
+        tool_calls: vec![local_call()],
+        ..answering(None, FinishReason::Other)
+    }))]]);
+    let result = rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()));
+    assert!(matches!(
+        result,
+        Err(TurnExecutionError::Unusable(UnusableAnswer::InvalidToolFinish {
+            rejected_calls: 1
+        }))
+    ));
+    assert_bounded_failure(&rig, &provider, 1, "outcome_kind=invalid_tool_finish");
+    assert!(crate::step_dispatch::tests::endings(&rig.rows).is_empty());
+    assert!(rig.closing.finished.lock().unwrap().is_empty());
+}
+
+#[test]
+fn recognized_other_with_no_output_still_fails_as_a_fresh_empty_turn() {
+    let rig = Rig::new();
+    let provider = Finishing::with(vec![vec![finished(None, FinishReason::Other)]]);
+    rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()))
+        .unwrap();
+    assert_bounded_failure(&rig, &provider, 1, "outcome_kind=empty_response");
+    let finished = rig.closing.finished.lock().unwrap();
+    assert_eq!(finished.len(), 1);
+    assert!(finished[0].turn.assistant_text().unwrap().contains("no answer"));
+}
+
+#[test]
+fn a_length_limited_answer_without_calls_retains_its_presentation_tag_and_text() {
+    for stream_text in [false, true] {
+        let rig = Rig::new();
+        let mut events = Vec::new();
+        if stream_text {
+            events.push(StreamEvent::Content(PARTIAL.into()));
+        }
+        events.push(finished(Some(PARTIAL), FinishReason::Length));
+        let provider = Finishing::with(vec![events]);
+        rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()))
+            .unwrap();
+        assert_eq!(provider.requests.lock().unwrap().len(), 1);
+        assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
+        assert_eq!(
+            *rig.closing.dispositions.lock().unwrap(),
+            [Some(Disposition::LengthLimited)]
+        );
+        let finished = rig.closing.finished.lock().unwrap();
+        assert_eq!(finished.len(), 1);
+        let restored = trogonai_harness_session::parse_durable_turn(&trogonai_harness_session::durable_turn_json(
+            &finished[0].turn,
+        ))
+        .unwrap();
+        assert_eq!(restored.assistant_text(), Some(PARTIAL));
+        assert!(crate::step_dispatch::tests::endings(&rig.rows).is_empty());
+        assert!(!rig.said.text().contains(SENTINEL));
+    }
+}
+
+#[test]
+fn an_empty_length_limited_reply_retries_once_with_a_bounded_limit() {
+    let rig = Rig::new();
+    let provider = Finishing::with(vec![
+        vec![finished(None, FinishReason::Length)],
+        vec![finished(Some("Recovered answer"), FinishReason::Stop)],
+    ]);
+    rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()))
+        .unwrap();
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].options.max_output_tokens, None);
+    assert_eq!(requests[1].options.max_output_tokens, Some(32_768));
+    assert!(
+        rig.said
+            .operational()
+            .iter()
+            .any(|line| line.contains("Retrying with a higher limit"))
+    );
+    assert_eq!(
+        rig.closing.finished.lock().unwrap()[0].turn.assistant_text(),
+        Some("Recovered answer")
+    );
+}
+
+#[test]
+fn a_twice_empty_length_limited_reply_says_why_instead_of_done() {
+    let rig = Rig::new();
+    let provider = Finishing::with(vec![
+        vec![finished(None, FinishReason::Length)],
+        vec![finished(None, FinishReason::Length)],
+    ]);
+    rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()))
+        .unwrap();
+    assert_eq!(provider.requests.lock().unwrap().len(), 2);
+    assert_eq!(
+        rig.closing.finished.lock().unwrap()[0].turn.assistant_text(),
+        Some("The reply ran out of output tokens before any text.")
+    );
+    assert!(!rig.said.operational().iter().any(|line| line.trim() == "Done."));
+}
+
+#[test]
+fn an_empty_length_retry_respects_the_context_window_and_catalog_limit() {
+    for (window, advertised, expected_requests, expected_limit) in [
+        (Some(65_536), None, 2, Some(8_192)),
+        (Some(200_000), Some(8_000), 1, Some(8_000)),
+    ] {
+        let mut rig = Rig::new();
+        rig.catalog.capabilities = Some(Capabilities::resolve(
+            "rust/test1",
+            Some(&trogonai_harness_gateway::GatewayMetadata {
+                context_window: window.and_then(std::num::NonZeroU32::new),
+                max_output_tokens: advertised.and_then(std::num::NonZeroU32::new),
+                ..Default::default()
+            }),
+        ));
+        let provider = Finishing::with(vec![
+            vec![finished(Some(" \t\n"), FinishReason::Length)],
+            vec![finished(Some("Recovered answer"), FinishReason::Stop)],
+        ]);
+        rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()))
+            .unwrap();
+        let requests = provider.requests.lock().unwrap();
+        assert_eq!(requests.len(), expected_requests);
+        assert_eq!(requests.last().unwrap().options.max_output_tokens, expected_limit);
+    }
+}
+
+#[test]
+fn an_empty_length_reply_on_codex_is_not_retried() {
+    let rig = Rig::new();
+    let mut job = a_named_job();
+    job.provider = trogonai_harness_types::ProviderId::Codex;
+    let provider = Finishing::with(vec![vec![finished(None, FinishReason::Length)]]);
+    rig.run(&a_config(), &job, &Serving(provider.clone())).unwrap();
+    assert_eq!(provider.requests.lock().unwrap().len(), 1);
+    assert_eq!(
+        rig.closing.finished.lock().unwrap()[0].turn.assistant_text(),
+        Some("The reply ran out of output tokens before any text.")
+    );
+}
+
+#[test]
+fn the_empty_length_retry_is_spent_once_across_later_tool_steps() {
+    let rig = Rig::new();
+    let provider = Finishing::with(vec![
+        vec![finished(None, FinishReason::Length)],
+        vec![StreamEvent::Finished(Box::new(ProviderCompletion {
+            tool_calls: vec![provider_call()],
+            ..answering(None, FinishReason::ToolCalls)
+        }))],
+        vec![finished(None, FinishReason::Length)],
+    ]);
+    rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()))
+        .unwrap();
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    assert_eq!(requests[1].options.max_output_tokens, Some(32_768));
+    assert_eq!(requests[2].options.max_output_tokens, Some(32_768));
+}
+
+#[test]
+fn an_empty_length_reply_cannot_retry_past_the_step_budget() {
+    let rig = Rig::new();
+    let mut config = a_config();
+    config.steps.limit = trogonai_harness_config::MaxAgentSteps::from_count(1);
+    let provider = Finishing::with(vec![vec![finished(None, FinishReason::Length)]]);
+    rig.run(&config, &a_named_job(), &Serving(provider.clone())).unwrap();
+    assert_eq!(provider.requests.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn an_empty_limited_provider_replay_keeps_the_explanation_in_durable_history() {
+    let rig = Rig::new();
+    let mut job = a_named_job();
+    job.provider = trogonai_harness_types::ProviderId::Codex;
+    let provider = Finishing::with(vec![vec![StreamEvent::Finished(Box::new(ProviderCompletion {
+        provider_state_json: Some("[]".to_owned()),
+        ..answering(None, FinishReason::Length)
+    }))]]);
+    rig.run(&a_config(), &job, &Serving(provider.clone())).unwrap();
+    assert_eq!(provider.requests.lock().unwrap().len(), 1);
+    assert_eq!(
+        rig.closing.finished.lock().unwrap()[0].turn.assistant_text(),
+        Some("The reply ran out of output tokens before any text.")
+    );
+}
+
+#[test]
+fn a_catalog_limit_arriving_before_the_empty_retry_overrides_its_fallback_limit() {
+    let rig = Rig::new();
+    rig.catalog.transitions.borrow_mut().extend([
+        Capabilities::default(),
+        Capabilities::default(),
+        Capabilities::resolve(
+            "rust/fixture1",
+            Some(&trogonai_harness_gateway::GatewayMetadata {
+                context_window: std::num::NonZeroU32::new(200_000),
+                max_output_tokens: std::num::NonZeroU32::new(8_000),
+                ..Default::default()
+            }),
+        ),
+    ]);
+    let provider = Finishing::with(vec![
+        vec![finished(None, FinishReason::Length)],
+        vec![finished(Some("Recovered answer"), FinishReason::Stop)],
+    ]);
+    rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()))
+        .unwrap();
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].options.max_output_tokens, Some(8_000));
+}
+
+#[test]
+fn a_cut_off_local_call_is_resent_without_entering_history_or_running() {
+    let mut rig = Rig::new();
+    // Nothing runs: the tools only have to be there to be called.
+    rig.registry = crate::turn_execution::tests::registry_with_file_tools(
+        &trogonai_harness_host::memory::MemoryFileSystem::new(),
+        "/w",
+    );
+    let reports = Arc::new(ReplyUsageRecorder::default());
+    rig.usage = Some(reports.clone());
+    let first_usage = trogonai_harness_types::ProviderUsage {
+        input_tokens: Some(9),
+        output_tokens: Some(8_000),
+        ..Default::default()
+    };
+    let second_usage = trogonai_harness_types::ProviderUsage {
+        input_tokens: Some(9),
+        output_tokens: Some(5),
+        ..Default::default()
+    };
+    let mut call = local_call();
+    call.arguments_json = r#"{"path":"evidence"#.into();
+    let provider = Finishing::with(vec![
+        vec![StreamEvent::Finished(Box::new(ProviderCompletion {
+            tool_calls: vec![call],
+            usage: first_usage,
+            ..answering(None, FinishReason::Length)
+        }))],
+        vec![StreamEvent::Finished(Box::new(ProviderCompletion {
+            usage: second_usage,
+            ..answering(Some("Recovered answer"), FinishReason::Stop)
+        }))],
+    ]);
+    rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()))
+        .unwrap();
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(*reports.0.lock().unwrap(), [first_usage, second_usage]);
+    assert_eq!(requests[1].options.max_output_tokens, Some(32_768));
+    let wire = trogonai_harness_gateway::request_body::request_body(&requests[1]).unwrap();
+    let wire: serde_json::Value = serde_json::from_str(&wire).unwrap();
+    assert_eq!(wire["maxOutputTokens"], 32_768);
+    assert!(!wire.to_string().contains("must-not-run"));
+    assert!(crate::step_dispatch::tests::endings(&rig.rows).is_empty());
+    assert_eq!(
+        rig.closing.finished.lock().unwrap()[0].turn.assistant_text(),
+        Some("Recovered answer")
+    );
+}
+
+#[test]
+fn a_catalog_capped_empty_answer_is_resent_once_at_lower_effort() {
+    let mut rig = Rig::new();
+    rig.catalog.capabilities = Some(Capabilities::resolve(
+        "rust/test1",
+        Some(&trogonai_harness_gateway::GatewayMetadata {
+            max_output_tokens: std::num::NonZeroU32::new(8_000),
+            reasoning: trogonai_harness_gateway::Reasoning::declared(
+                true,
+                trogonai_harness_gateway::ReasoningEfforts::new([
+                    "none".parse().unwrap(),
+                    "low".parse().unwrap(),
+                    "high".parse().unwrap(),
+                ]),
+            ),
+            ..Default::default()
+        }),
+    ));
+    let provider = Finishing::with(vec![
+        vec![finished(None, FinishReason::Length)],
+        vec![finished(Some("Recovered answer"), FinishReason::Stop)],
+    ]);
+    rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()))
+        .unwrap();
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0].options.provider.reasoning, None);
+    assert_eq!(
+        requests[1]
+            .options
+            .provider
+            .reasoning
+            .as_ref()
+            .map(trogonai_harness_types::EffortName::as_str),
+        Some("low")
+    );
+    assert_eq!(requests[1].options.max_output_tokens, Some(8_000));
+    let bodies = requests
+        .iter()
+        .map(|request| {
+            serde_json::from_str::<serde_json::Value>(
+                &trogonai_harness_gateway::request_body::request_body(request).unwrap(),
+            )
+            .unwrap()
+        })
+        .collect::<Vec<_>>();
+    assert!(bodies[0].get("reasoning").is_none());
+    assert_eq!(bodies[1]["reasoning"], "low");
+    assert_eq!(bodies[1]["maxOutputTokens"], 8_000);
+}
+
+fn rig_with_efforts() -> Rig {
+    let mut rig = Rig::new();
+    rig.catalog.capabilities = Some(Capabilities::resolve(
+        "rust/test1",
+        Some(&trogonai_harness_gateway::GatewayMetadata {
+            max_output_tokens: std::num::NonZeroU32::new(8_000),
+            reasoning: trogonai_harness_gateway::Reasoning::declared(
+                true,
+                trogonai_harness_gateway::ReasoningEfforts::new([
+                    "none".parse().unwrap(),
+                    "minimal".parse().unwrap(),
+                    "low".parse().unwrap(),
+                    "high".parse().unwrap(),
+                ]),
+            ),
+            ..Default::default()
+        }),
+    ));
+    rig
+}
+
+#[test]
+fn a_lower_effort_resend_does_not_resend_itself_or_execute_either_cut_call() {
+    let rig = rig_with_efforts();
+    let cut = || {
+        vec![StreamEvent::Finished(Box::new(ProviderCompletion {
+            tool_calls: vec![local_call()],
+            ..answering(None, FinishReason::Length)
+        }))]
+    };
+    let provider = Finishing::with(vec![cut(), cut()]);
+    rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()))
+        .unwrap();
+    assert_eq!(provider.requests.lock().unwrap().len(), 2);
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
+    assert!(crate::step_dispatch::tests::endings(&rig.rows).is_empty());
+}
+
+#[test]
+fn a_lower_effort_resend_restores_the_configured_effort_after_a_tool_step() {
+    let rig = rig_with_efforts();
+    let provider = Finishing::with(vec![
+        vec![finished(None, FinishReason::Length)],
+        vec![StreamEvent::Finished(Box::new(ProviderCompletion {
+            tool_calls: vec![provider_call()],
+            ..answering(None, FinishReason::ToolCalls)
+        }))],
+        vec![finished(Some("Recovered answer"), FinishReason::Stop)],
+    ]);
+    let mut config = a_config();
+    config.settings.effort = "high".parse().unwrap();
+    rig.run(&config, &a_named_job(), &Serving(provider.clone())).unwrap();
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    let efforts = requests
+        .iter()
+        .map(|request| {
+            request
+                .options
+                .provider
+                .reasoning
+                .as_ref()
+                .map(trogonai_harness_types::EffortName::as_str)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(efforts, [Some("high"), Some("low"), Some("high")]);
+}
+
+#[test]
+fn length_resend_never_repeats_a_provider_effect_or_visible_answer() {
+    for (content, calls) in [(None, vec![provider_call()]), (Some(PARTIAL), vec![local_call()])] {
+        let rig = rig_with_efforts();
+        let provider = Finishing::with(vec![vec![StreamEvent::Finished(Box::new(ProviderCompletion {
+            tool_calls: calls,
+            ..answering(content, FinishReason::Length)
+        }))]]);
+        rig.run(&a_config(), &a_named_job(), &Serving(provider.clone()))
+            .unwrap();
+        assert_eq!(provider.requests.lock().unwrap().len(), 1);
+        assert!(crate::step_dispatch::tests::endings(&rig.rows).is_empty());
+    }
+}
+
+#[test]
+fn length_resend_does_not_raise_an_already_lower_effort_or_exceed_the_step_budget() {
+    for effort in ["none", "minimal", "low"] {
+        let rig = rig_with_efforts();
+        let provider = Finishing::with(vec![vec![finished(None, FinishReason::Length)]]);
+        let mut config = a_config();
+        config.settings.effort = effort.parse().unwrap();
+        rig.run(&config, &a_named_job(), &Serving(provider.clone())).unwrap();
+        assert_eq!(provider.requests.lock().unwrap().len(), 1);
+    }
+    let rig = rig_with_efforts();
+    let provider = Finishing::with(vec![vec![finished(None, FinishReason::Length)]]);
+    let mut config = a_config();
+    config.steps.limit = trogonai_harness_config::MaxAgentSteps::from_count(1);
+    rig.run(&config, &a_named_job(), &Serving(provider.clone())).unwrap();
+    assert_eq!(provider.requests.lock().unwrap().len(), 1);
+}
+
+/// A provider-executed call, so a step does tool work without dispatching anything locally.
+fn provider_step(id: &str) -> Vec<StreamEvent> {
+    vec![StreamEvent::Finished(Box::new(ProviderCompletion {
+        tool_calls: vec![trogonai_harness_types::ToolCall::provider_executed(
+            trogonai_harness_types::ToolCallId::new(id).unwrap(),
+            ToolName::new("read_file").unwrap(),
+            "{}".into(),
+            "already completed evidence".into(),
+        )],
+        ..answering(None, FinishReason::ToolCalls)
+    }))]
+}
+
+fn told_to_wrap_up(request: &ProviderRequest) -> bool {
+    request.messages.iter().any(|message| {
+        message
+            .content()
+            .is_some_and(|content| content.contains(crate::runtime_config::STEP_LIMIT_WRAP_UP_GUIDANCE))
+    })
+}
+
+/// Runs a turn offered the rig's real registry, so a request that withholds
+/// tools is told apart from one that never had any to offer.
+fn run_offering_tools(rig: &Rig, config: &RuntimeConfig, provider: &Arc<Finishing>) {
+    crate::step_dispatch::tests::with_permissive_tools(&config.cancel, |tools| {
+        rig.run_with_tools(
+            config,
+            &a_named_job(),
+            &Serving(provider.clone()),
+            &VerifiedAttachments::none(),
+            Some(tools),
+        )
+        .unwrap();
+    });
+}
+
+const WRAP_UP_SUMMARY: &str = "Read two files; the third is still unread.";
+
+#[test]
+fn a_wrapping_up_turn_spends_its_last_step_summarizing_without_tools_and_completes() {
+    let rig = Rig::new();
+    let mut config = a_config();
+    config.steps =
+        crate::runtime_config::StepBudget::of(trogonai_harness_config::MaxAgentSteps::from_count(3)).wrapping_up();
+    let provider = Finishing::with(vec![
+        provider_step("p-1"),
+        provider_step("p-2"),
+        vec![finished(Some(WRAP_UP_SUMMARY), FinishReason::Stop)],
+    ]);
+
+    run_offering_tools(&rig, &config, &provider);
+
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3, "the wrap-up is one of the budget's steps");
+    assert!(!requests[1].tools.is_empty());
+    assert!(!told_to_wrap_up(&requests[1]));
+    assert!(requests[2].tools.is_empty());
+    assert!(requests[2].selected_dynamic.is_empty());
+    assert_eq!(
+        requests[2].tool_choice,
+        trogonai_harness_contracts::provider::ToolChoice::None
+    );
+    assert!(told_to_wrap_up(&requests[2]));
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
+    let finished = rig.closing.finished.lock().unwrap();
+    let kept = finished[0].turn.assistant_text().unwrap_or_default();
+    assert!(kept.starts_with(WRAP_UP_SUMMARY), "{kept}");
+    assert!(kept.ends_with(crate::runtime_config::STEP_LIMIT_WRAP_UP_MARK), "{kept}");
+}
+
+#[test]
+fn a_turn_that_fails_at_its_limit_still_fails_with_its_tools_offered_to_the_end() {
+    let rig = Rig::new();
+    let mut config = a_config();
+    config.steps = crate::runtime_config::StepBudget::of(trogonai_harness_config::MaxAgentSteps::from_count(2));
+    let provider = Finishing::with(vec![provider_step("p-1"), provider_step("p-2")]);
+
+    run_offering_tools(&rig, &config, &provider);
+
+    let requests = provider.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(!requests[1].tools.is_empty());
+    assert!(!told_to_wrap_up(&requests[1]));
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
+    assert!(rig.said.text().contains(&config.steps.notice));
+    assert!(rig.traced().contains("step_limit_reached"), "{}", rig.traced());
+}
+
+#[test]
+fn a_wrap_up_that_calls_a_tool_anyway_ends_as_the_step_limit_would_have() {
+    let rig = Rig::new();
+    let mut config = a_config();
+    config.steps =
+        crate::runtime_config::StepBudget::of(trogonai_harness_config::MaxAgentSteps::from_count(2)).wrapping_up();
+    let provider = Finishing::with(vec![
+        provider_step("p-1"),
+        vec![StreamEvent::Finished(Box::new(ProviderCompletion {
+            tool_calls: vec![local_call()],
+            ..answering(None, FinishReason::ToolCalls)
+        }))],
+    ]);
+
+    run_offering_tools(&rig, &config, &provider);
+
+    assert_eq!(provider.requests.lock().unwrap().len(), 2);
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
+    assert!(rig.said.text().contains(&config.steps.notice));
+    assert!(
+        rig.traced().contains("step_limit_wrap_up_tool_rejected"),
+        "{}",
+        rig.traced()
+    );
+    let finished = rig.closing.finished.lock().unwrap();
+    let kept = finished[0].turn.assistant_text().unwrap_or_default();
+    assert!(!kept.contains(crate::runtime_config::STEP_LIMIT_WRAP_UP_MARK), "{kept}");
+}
+
+#[test]
+fn a_wrap_up_that_says_nothing_ends_as_the_step_limit_would_have() {
+    let rig = Rig::new();
+    let mut config = a_config();
+    config.steps =
+        crate::runtime_config::StepBudget::of(trogonai_harness_config::MaxAgentSteps::from_count(2)).wrapping_up();
+    let provider = Finishing::with(vec![
+        provider_step("p-1"),
+        vec![finished(Some("   "), FinishReason::Stop)],
+    ]);
+
+    run_offering_tools(&rig, &config, &provider);
+
+    assert_eq!(provider.requests.lock().unwrap().len(), 2);
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
+    assert!(rig.said.text().contains(&config.steps.notice));
+}
