@@ -40,6 +40,7 @@ mod streaming_context;
 mod supervised_exec;
 mod users_groups;
 mod warm_pool_ops;
+mod warm_pool_refills;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
