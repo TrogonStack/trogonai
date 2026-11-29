@@ -500,9 +500,6 @@ them change the topology above.
   fetched by sequence from the inbound stream, would close the gap. Nothing
   replays dead letters yet either; they are for inspection, and replay is
   publishing one back to its source subject by hand.
-- **The bridge exits if the agent is down at boot.** ACP `initialize` runs before
-  the consumer opens and propagates its error, so an agent that is not yet
-  reachable turns into a restart loop rather than a bridge that waits.
 - **Lanes are per endpoint, not per conversation.** A conversation reached from
   two endpoints (cross-channel continuation, today only by a hand-written
   binding) can take two prompts at once.
@@ -561,6 +558,12 @@ them change the topology above.
   the client bridges listen only per session.
 
 ## End-to-end walkthrough
+
+At boot, before any of this, the bridge sends ACP `initialize`. An agent that
+is not there yet (no responder, or a timeout) is asked again with a backoff
+from one second up to thirty, until it answers or the bridge is told to shut
+down; a bridge and its agent start in no particular order. Only an agent that
+answers and refuses fails the boot.
 
 1. A user sends "hello" to the bot on Telegram. Telegram POSTs the webhook;
    `trogon-gateway` validates it and publishes the raw Update to

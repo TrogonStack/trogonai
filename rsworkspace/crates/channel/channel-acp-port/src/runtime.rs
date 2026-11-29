@@ -12,10 +12,11 @@ use std::sync::Arc;
 
 use acp_nats::AgentHandler as _;
 use acp_nats::boundary::AbortOnDrop;
+use agent_client_protocol::ErrorCode;
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{Implementation, InitializeRequest};
 use async_nats::jetstream::consumer::pull;
-use tracing::info;
+use tracing::{info, warn};
 use trogon_channel::store::PrincipalRecord;
 use trogon_channel::{ChannelStore, ChannelStoreError, EndpointError, PrincipalId};
 use trogon_nats::jetstream::object_store::ProvisionObjectStoreError;
@@ -24,7 +25,7 @@ use trogon_std::UuidV7Generator;
 use trogon_std::signal::shutdown_signal;
 use trogon_telemetry::ServiceName;
 
-use crate::constants::INBOUND_PROGRESS_INTERVAL;
+use crate::constants::{INBOUND_PROGRESS_INTERVAL, INITIALIZE_BACKOFF_MAX, INITIALIZE_BACKOFF_START};
 use crate::dead_letters::{DeadLetters, EnsureDeadLettersError};
 use crate::delivery_limit::DeliveryLimit;
 use crate::outbound::{EditText, SendTyping};
@@ -226,7 +227,11 @@ where
     }
 
     /// Start the ACP client, initialize the agent, and consume until
-    /// `shutdown` resolves. Must run inside a `LocalSet`; [`serve`] provides
+    /// `shutdown` resolves.
+    ///
+    /// An agent that is not there yet is waited for: a bridge and its agent
+    /// start in no particular order, and exiting would only trade a wait for a
+    /// restart loop. Only an agent that answers and refuses fails the boot. Must run inside a `LocalSet`; [`serve`] provides
     /// one.
     ///
     /// [`serve`]: BridgeRuntime::serve
@@ -260,10 +265,27 @@ where
             renderer.clone(),
             bridge.clone(),
         )));
-        let initialized = bridge
-            .initialize(InitializeRequest::new(ProtocolVersion::LATEST).client_info(self.client_info))
-            .await
-            .map_err(RunError::Initialize)?;
+        tokio::pin!(shutdown);
+        let request = InitializeRequest::new(ProtocolVersion::LATEST).client_info(self.client_info);
+        let mut backoff = INITIALIZE_BACKOFF_START;
+        let initialized = loop {
+            match bridge.initialize(request.clone()).await {
+                Ok(initialized) => break initialized,
+                Err(error) if error.code == ErrorCode::new(acp_nats::AGENT_UNAVAILABLE) => {
+                    warn!(error = %error, retry_in = ?backoff, "ACP agent unavailable; waiting for it");
+                    tokio::select! {
+                        () = &mut shutdown => {
+                            info!("Shutting down before the agent answered");
+                            return Ok(());
+                        }
+                        result = client_task.handle_mut() => return Err(RunError::ClientTaskEnded(result.err())),
+                        () = tokio::time::sleep(backoff) => {}
+                    }
+                    backoff = (backoff * 2).min(INITIALIZE_BACKOFF_MAX);
+                }
+                Err(error) => return Err(RunError::Initialize(error)),
+            }
+        };
         let session_methods = SessionMethods::advertised(&initialized);
         info!(
             protocol = %initialized.protocol_version,
@@ -285,7 +307,7 @@ where
         };
 
         tokio::select! {
-            () = shutdown => {
+            () = &mut shutdown => {
                 info!("Shutting down");
                 Ok(())
             }

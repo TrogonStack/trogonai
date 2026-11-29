@@ -45,3 +45,10 @@ pub const HEADER_SOURCE_SEQUENCE: &str = "Trogon-Dead-Letter-Sequence";
 pub const HEADER_DELIVERIES: &str = "Trogon-Dead-Letter-Deliveries";
 /// The failure of the last delivery, with its causes, on one line.
 pub const HEADER_ERROR: &str = "Trogon-Dead-Letter-Error";
+
+/// The first wait before asking an unavailable agent to initialize again.
+pub(crate) const INITIALIZE_BACKOFF_START: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The longest wait between asks, so an agent that comes back is found within
+/// half a minute however long it was gone.
+pub(crate) const INITIALIZE_BACKOFF_MAX: std::time::Duration = std::time::Duration::from_secs(30);
