@@ -31,6 +31,7 @@ mod dead_letters;
 mod delivery_limit;
 mod lanes;
 mod live_reply;
+mod outbound;
 mod pipeline;
 mod runtime;
 mod settings;
@@ -39,12 +40,13 @@ pub(crate) use acp_port::{AcpBridge, AcpPort, SessionMethods};
 pub use bot_token::{BlankBotTokenError, BotToken};
 pub use buffered_render_client::BufferedRenderClient;
 pub use chunk::chunk_utf16;
-pub use constants::NEW_SESSION_ACKNOWLEDGEMENT;
-pub use dead_letters::{
-    DeadLetters, EnsureDeadLettersError, HEADER_DELIVERIES, HEADER_ERROR, HEADER_SOURCE_SEQUENCE, HEADER_SOURCE_STREAM,
-    HEADER_SOURCE_SUBJECT,
+pub use constants::{
+    HEADER_DELIVERIES, HEADER_ERROR, HEADER_SOURCE_SEQUENCE, HEADER_SOURCE_STREAM, HEADER_SOURCE_SUBJECT,
+    NEW_SESSION_ACKNOWLEDGEMENT,
 };
+pub use dead_letters::{DeadLetters, EnsureDeadLettersError};
 pub use delivery_limit::DeliveryLimit;
-pub use pipeline::{DecodeInbound, EditText, Pipeline, PipelineError, SendText, SendTyping, sender_endpoint};
+pub use outbound::{EditText, SendText, SendTyping};
+pub use pipeline::{DecodeInbound, Pipeline, PipelineError, sender_endpoint};
 pub use runtime::{BootError, BridgeRuntime, RunError, SeedError, ServeError, seed_principals};
 pub use settings::{BridgeSettings, Platform, SettingsError, UserIdFormat, non_blank_var};

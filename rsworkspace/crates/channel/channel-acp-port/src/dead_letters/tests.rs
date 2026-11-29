@@ -9,15 +9,15 @@ use trogon_nats::test_support::JetStreamTestServer;
 
 #[derive(Debug, thiserror::Error)]
 #[error("prompt failed")]
-struct Outer(#[source] Inner);
+struct OuterError(#[source] InnerError);
 
 #[derive(Debug, thiserror::Error)]
 #[error("agent said\nno")]
-struct Inner;
+struct InnerError;
 
 #[test]
 fn an_error_is_one_header_safe_line_with_its_causes() {
-    assert_eq!(one_line(&Outer(Inner)), "prompt failed: agent said no");
+    assert_eq!(one_line(&OuterError(InnerError)), "prompt failed: agent said no");
 }
 
 async fn source(
@@ -73,12 +73,18 @@ async fn only_the_last_delivery_becomes_a_dead_letter_and_it_keeps_everything() 
 
     let first = next(&mut messages).await;
     assert_eq!(
-        dead_letters.settle(&first, &Outer(Inner)).await.expect("settled"),
+        dead_letters
+            .settle(&first, &OuterError(InnerError))
+            .await
+            .expect("settled"),
         Settled::Retry { delivered: 1 }
     );
     let last = next(&mut messages).await;
     assert_eq!(
-        dead_letters.settle(&last, &Outer(Inner)).await.expect("settled"),
+        dead_letters
+            .settle(&last, &OuterError(InnerError))
+            .await
+            .expect("settled"),
         Settled::DeadLettered { delivered: 2 }
     );
 
@@ -133,7 +139,10 @@ async fn settling_the_same_delivery_twice_stores_one_dead_letter() {
     let only = next(&mut messages).await;
     for _ in 0..2 {
         assert_eq!(
-            dead_letters.settle(&only, &Outer(Inner)).await.expect("settled"),
+            dead_letters
+                .settle(&only, &OuterError(InnerError))
+                .await
+                .expect("settled"),
             Settled::DeadLettered { delivered: 1 }
         );
     }
@@ -156,7 +165,10 @@ async fn without_a_delivery_limit_nothing_is_dead_lettered() {
     for delivered in 1..=3 {
         let delivery = next(&mut messages).await;
         assert_eq!(
-            dead_letters.settle(&delivery, &Outer(Inner)).await.expect("settled"),
+            dead_letters
+                .settle(&delivery, &OuterError(InnerError))
+                .await
+                .expect("settled"),
             Settled::Retry { delivered }
         );
     }

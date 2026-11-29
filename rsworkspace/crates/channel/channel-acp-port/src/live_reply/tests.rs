@@ -1,5 +1,5 @@
 use super::LiveReply;
-use crate::pipeline::{EditText, SendText};
+use crate::outbound::{EditText, SendText};
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
@@ -14,10 +14,10 @@ struct Platform {
 
 #[derive(Debug, thiserror::Error)]
 #[error("refused")]
-struct Refused;
+struct RefusedError;
 
 impl SendText<()> for Platform {
-    type Error = Refused;
+    type Error = RefusedError;
     type Message = usize;
 
     async fn send_text(&self, _to: (), text: &str) -> Result<Self::Message, Self::Error> {
@@ -37,7 +37,7 @@ impl EditText<()> for Platform {
 
     async fn edit_text(&self, _to: (), sent: &usize, text: &str) -> Result<Self::Edited, Self::Error> {
         if self.fail_edits {
-            return Err(Refused);
+            return Err(RefusedError);
         }
         self.calls.borrow_mut().push(format!("edit {sent} {text}"));
         Ok(())

@@ -20,27 +20,11 @@ use trogon_nats::jetstream::{
     NatsJetStreamClient, PublishOutcome, is_create_stream_already_exists, is_get_stream_not_found, publish_event,
 };
 
+use crate::constants::{
+    DEAD_LETTER_RETENTION, DEAD_LETTER_STORE_TIMEOUT, HEADER_DELIVERIES, HEADER_ERROR, HEADER_SOURCE_SEQUENCE,
+    HEADER_SOURCE_STREAM, HEADER_SOURCE_SUBJECT,
+};
 use crate::delivery_limit::DeliveryLimit;
-
-/// How long a dead letter is kept. Long enough for someone to notice, look and
-/// replay after a weekend or a holiday; it is not an archive.
-pub(crate) const DEAD_LETTER_RETENTION: Duration = Duration::from_secs(30 * 24 * 60 * 60);
-
-/// The stream a dead letter came from.
-pub const HEADER_SOURCE_STREAM: &str = "Trogon-Dead-Letter-Stream";
-/// How long to wait for the dead-letter stream to confirm it stored a copy
-/// before giving up on it, so a stalled server cannot hold the chat's lane.
-const STORE_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// The subject it was published to there, which names its platform and kind.
-pub const HEADER_SOURCE_SUBJECT: &str = "Trogon-Dead-Letter-Subject";
-/// Its sequence in that stream, which is what a replay fetches it by while the
-/// stream still retains it.
-pub const HEADER_SOURCE_SEQUENCE: &str = "Trogon-Dead-Letter-Sequence";
-/// How many deliveries it took before the bridge gave up.
-pub const HEADER_DELIVERIES: &str = "Trogon-Dead-Letter-Deliveries";
-/// The failure of the last delivery, with its causes, on one line.
-pub const HEADER_ERROR: &str = "Trogon-Dead-Letter-Error";
 
 /// Why a last delivery could not be settled as a dead letter. Unless the copy
 /// was stored (only [`Terminate`](Self::Terminate)), JetStream drops the
@@ -171,7 +155,15 @@ impl DeadLetters {
         );
         let subject = format!("{}.{}", self.subject_prefix, info.stream);
 
-        match publish_event(&self.js, subject, headers, msg.payload.clone(), STORE_TIMEOUT).await {
+        match publish_event(
+            &self.js,
+            subject,
+            headers,
+            msg.payload.clone(),
+            DEAD_LETTER_STORE_TIMEOUT,
+        )
+        .await
+        {
             PublishOutcome::Published(_) => {}
             PublishOutcome::PublishFailed(source) => return Err(DeadLetterError::Publish(source)),
             PublishOutcome::AckFailed(source) => return Err(DeadLetterError::Store(source)),

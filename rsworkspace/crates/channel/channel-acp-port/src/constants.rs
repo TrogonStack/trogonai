@@ -24,3 +24,24 @@ pub(crate) const REPLY_INTERRUPTED: &str = "\n\n(interrupted; answering again)";
 
 /// Closes a partial reply whose turn a `/new` stopped.
 pub(crate) const REPLY_STOPPED: &str = "\n\n(stopped)";
+
+/// How long a dead letter is kept. Long enough for someone to notice, look and
+/// replay after a weekend or a holiday; it is not an archive.
+pub(crate) const DEAD_LETTER_RETENTION: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
+
+/// How long to wait for the dead-letter stream to confirm it stored a copy
+/// before giving up on it, so a stalled server cannot hold the chat's lane.
+pub(crate) const DEAD_LETTER_STORE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The header naming the stream a dead letter came from.
+pub const HEADER_SOURCE_STREAM: &str = "Trogon-Dead-Letter-Stream";
+
+/// The subject it was published to there, which names its platform and kind.
+pub const HEADER_SOURCE_SUBJECT: &str = "Trogon-Dead-Letter-Subject";
+/// Its sequence in that stream, which is what a replay fetches it by while the
+/// stream still retains it.
+pub const HEADER_SOURCE_SEQUENCE: &str = "Trogon-Dead-Letter-Sequence";
+/// How many deliveries it took before the bridge gave up.
+pub const HEADER_DELIVERIES: &str = "Trogon-Dead-Letter-Deliveries";
+/// The failure of the last delivery, with its causes, on one line.
+pub const HEADER_ERROR: &str = "Trogon-Dead-Letter-Error";
