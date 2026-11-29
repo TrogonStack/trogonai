@@ -18,6 +18,12 @@ async fn a_subject_no_stream_captures_is_logged_and_never_fails() -> TestResult 
     // No stream acknowledges the event, so it is reported as not stored rather than passing as sent.
     let stored = store_lifecycle(&js, "sandbox.lifecycle.nobody-captures", &event).await;
     assert!(matches!(stored, Err(LifecyclePublishError::Publish(_))), "{stored:?}");
+    // The logged message carries JetStream's reason, not only that the event was lost.
+    let message = stored.err().map(|error| error.to_string()).unwrap_or_default();
+    assert!(
+        message.len() > "the lifecycle event was not stored: ".len(),
+        "{message}"
+    );
     Ok(())
 }
 
