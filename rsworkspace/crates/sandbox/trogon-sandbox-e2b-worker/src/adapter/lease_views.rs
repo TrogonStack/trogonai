@@ -117,8 +117,8 @@ impl E2bWorkerProvider {
             if let Some(lease) = self.active.lock().await.get_mut(lease_id.as_str()) {
                 lease.pause = PauseOwnership::Manual;
             }
-            return match self.api.pause_sandbox(&sandbox_id).await {
-                Ok(()) | Err(ApiError::Conflict(_)) => SandboxFreezeResponse::Done,
+            return match self.api.pause_or_confirm(&sandbox_id).await {
+                Ok(()) => SandboxFreezeResponse::Done,
                 Err(error) => backend(error),
             };
         }
