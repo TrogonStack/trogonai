@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 
 use serde::{Deserialize, Serialize};
 
-use crate::sandbox_spec_wire::SandboxSpecWire;
+use crate::sandbox::sandbox_spec_wire::SandboxSpecWire;
 use crate::{
     BootMode, DriveError, DriveMount, FsPolicy, IdleAction, IdlePolicy, LeaseTtl, NetworkPolicy, PlatformOptions, Port,
     PrivilegedAccess, RemoteMount, RetentionToggles, SandboxImage, SandboxSpecError, SandboxSpecParts, SecretBindings,

@@ -2,7 +2,6 @@
   "limit": 1000,
   "note": "Ceiling per file, in lines, for files over the limit. Only ever lowered, with `mise run github:workflows:ci-sandbox-ratchets:file-sizes -- --update`.",
   "files": {
-    "rsworkspace/crates/sandbox/trogon-sandbox-contract/src/lib.rs": 1276,
     "rsworkspace/crates/sandbox/trogon-sandbox-contract/tests/sandbox_spec.rs": 1187,
     "rsworkspace/crates/sandbox/trogon-sandbox-docker-worker/src/worker.rs": 1611,
     "rsworkspace/crates/sandbox/trogon-sandbox-docker-worker/src/worker/tests/named_cancellation_tests.rs": 1064,
