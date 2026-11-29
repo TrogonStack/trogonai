@@ -1,5 +1,7 @@
 use super::*;
-use crate::config::{MemoryMib, VcpuCount};
+use crate::adapter::FirecrackerProvider;
+use crate::config::{BaseRootfs, FirecrackerBinary, FirecrackerConfig, KernelImage, MemoryMib, StateDir, VcpuCount};
+use crate::process::DirectLauncher;
 use crate::snapshot::{LocalSnapshot, RestoreMachine, SnapshotMetadata};
 
 const CUT_ENV: &str = "TROGON_TEST_CHECKPOINT_EXIT_AT";
@@ -83,7 +85,18 @@ async fn checkpoint_visibility_after_writer_exit() -> TestResult {
         }
 
         let entry_count = || std::fs::read_dir(&dir).map(|entries| entries.count());
-        let before = entry_count()?;
+        let on_reopen = entry_count()?;
+        let mut config = FirecrackerConfig::new(
+            FirecrackerBinary::new("unused"),
+            KernelImage::new(tmp.path().join("kernel")),
+            BaseRootfs::new(tmp.path().join("base")),
+            StateDir::new(tmp.path().join("state")),
+        );
+        config.snapshots = Some(reopened.config.clone());
+        let launcher = Arc::new(DirectLauncher::new(config.binary.clone()));
+        let worker = FirecrackerProvider::new(config, launcher);
+        worker.recover_stale().await?;
+        let after_startup = entry_count()?;
         reopened.discard_unfinished().await;
         let after = entry_count()?;
         assert_eq!(after, if cut == "after-commit" { 2 } else { 1 }, "{cut}: cleanup");
@@ -92,7 +105,9 @@ async fn checkpoint_visibility_after_writer_exit() -> TestResult {
             visible,
             "{cut}: cleanup kept committed entries"
         );
-        println!("{cut}: {before} directories after reopening, {after} after explicit cleanup");
+        println!(
+            "{cut}: {on_reopen} directories on reopen, {after_startup} after worker startup, {after} after explicit cleanup"
+        );
     }
     Ok(())
 }
