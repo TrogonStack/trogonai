@@ -27,7 +27,8 @@ use trogon_telemetry::ServiceName;
 use crate::constants::INBOUND_PROGRESS_INTERVAL;
 use crate::dead_letters::{DeadLetters, EnsureDeadLettersError};
 use crate::delivery_limit::DeliveryLimit;
-use crate::pipeline::{DecodeInbound, EditText, Pipeline, SendTyping, inbound_consumer_config};
+use crate::outbound::{EditText, SendTyping};
+use crate::pipeline::{DecodeInbound, Pipeline, inbound_consumer_config};
 use crate::settings::BridgeSettings;
 use crate::{AcpBridge, AcpPort, BufferedRenderClient, SessionMethods};
 

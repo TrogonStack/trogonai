@@ -15,11 +15,21 @@
 mod tests;
 
 use std::future::Future;
+use std::time::Duration;
 
 use tracing::warn;
 
 use crate::BufferedRenderClient;
-use crate::pipeline::{EditText, interval_after};
+use crate::outbound::EditText;
+
+/// A timer whose first tick is one period from now rather than at once, and
+/// which, when a tick is late, waits the full period again instead of firing
+/// to catch up.
+pub(crate) fn interval_after(period: Duration) -> tokio::time::Interval {
+    let mut interval = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    interval
+}
 
 /// The messages a reply occupies so far, each with the text it shows.
 pub(crate) struct LiveReply<M> {
