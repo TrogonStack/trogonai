@@ -1,16 +1,16 @@
-//! The persisted shapes inside an authority record.
+//! The persisted shapes inside an [`Authority`](super::Authority).
 
 use std::num::NonZeroU64;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use trogonai_harness_host::handoff::{
+use crate::handoff::{
     ClaimRequest, HandoffError, RecoveryLimit, RecoveryTarget, Settlement, WorkerAdmissionId, WorkerAdmissionMetadata,
     WorkerAdmissionReceipt, WorkerAdmissionRequest, WorkerAdmissionStatus, WorkerClaim, WorkerId,
 };
-use trogonai_harness_host::journal::{JournalCursor, JournalEpoch, JournalId, JournalSequence};
-use trogonai_harness_host::scope_lifecycle::ScopeGeneration;
+use crate::journal::{JournalCursor, JournalEpoch, JournalId, JournalSequence};
+use crate::scope_status::ScopeGeneration;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use trogonai_harness_types::{ContentHash, UnixMillis};
 
 /// A claim request as stored, without the journal it is bound to.

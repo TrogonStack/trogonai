@@ -1,31 +1,26 @@
 //! Durable journal and worker receipts through admitted private storage.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use futures_util::FutureExt;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
+use trogonai_harness_host::handoff::authority::{Authority, ClaimKind, Transaction};
 use trogonai_harness_host::handoff::{
-    ClaimAccess, ClaimRequest, HandoffError, HandoffStore, MAX_TERMINAL_REPAIRS, MAX_WORKER_ADMISSIONS, RecoveryLimit,
-    RecoveryTarget, Settlement, WorkerAdmissionId, WorkerAdmissionMetadata, WorkerAdmissionReceipt,
-    WorkerAdmissionRequest, WorkerAdmissionStatus, WorkerClaim, WorkerId, worker_admission_fingerprint,
+    ClaimAccess, ClaimRequest, HandoffError, HandoffStore, RecoveryTarget, Settlement, WorkerAdmissionId,
+    WorkerAdmissionReceipt, WorkerAdmissionRequest, WorkerAdmissionStatus, WorkerClaim,
 };
 use trogonai_harness_host::journal::{
     JournalCursor, JournalEpoch, JournalId, JournalLoad, JournalSequence, JournalStore, JournalStoreError, LoadBounds,
     MAX_LOAD_BYTES, MAX_LOAD_EVENTS,
 };
 use trogonai_harness_host::private_state::{HostFailureError, LeafName, PrivateFileLock, PrivateStore};
-use trogonai_harness_host::scope_lifecycle::{
-    ScopeAdminError, ScopeChange, ScopeChangeReceipt, ScopeDisposition, ScopeGeneration, ScopeLedger, ScopeStatus,
-};
+use trogonai_harness_host::scope_lifecycle::{ScopeAdminError, ScopeChange, ScopeChangeReceipt, ScopeStatus};
 use trogonai_harness_host::{CancelToken, Clock, Timer};
 use trogonai_harness_types::{ContentHash, UnixMillis};
-
-mod constants;
-use constants::MAX_RECEIPTS;
 
 /// Limits on retained journal state and advisory lock acquisition.
 #[derive(Debug, Clone, Copy)]
@@ -170,203 +165,75 @@ impl DurableJournalStore {
         self.root.sync().await.map_err(|_| JournalStoreError::Unavailable)
     }
 
-    fn now(&self, state: &mut State) -> Result<UnixMillis, HandoffError> {
-        let now = UnixMillis::from_system_time(self.clock.now()).ok_or(HandoffError::Deadline)?;
-        if state.last_clock.is_some_and(|previous| now.as_millis() < previous) {
-            return Err(HandoffError::Deadline);
-        }
-        state.last_clock = Some(now.as_millis());
-        Ok(now)
+    /// The authority clock as one decision samples it.
+    fn sample(&self) -> Option<UnixMillis> {
+        UnixMillis::from_system_time(self.clock.now())
     }
 
-    fn owns(state: &State, claim: &WorkerClaim) -> Result<(), HandoffError> {
-        let scope = state.scope_status();
-        if scope.disposition != ScopeDisposition::Active {
-            return Err(HandoffError::Fenced);
-        }
-        if state.halted {
-            return Err(HandoffError::RecoveryExhausted);
-        }
-        let current = state.claims.last().ok_or(HandoffError::Fenced)?;
-        if current.scope_generation.0.unwrap_or(ScopeGeneration::initial()) != scope.generation {
-            return Err(HandoffError::Fenced);
-        }
-        if current.claim(&state.id)? != *claim || current.outcome.is_some() || state.epoch != claim.epoch() {
-            return Err(HandoffError::Fenced);
-        }
-        Ok(())
-    }
-
-    async fn authority(&self, state: &mut State, claim: &WorkerClaim) -> Result<(), HandoffError> {
-        Self::owns(state, claim)?;
-        if self.now(state)? >= claim.deadline() {
-            self.write(state).await?;
-            return Err(HandoffError::Deadline);
-        }
-        Ok(())
-    }
-
-    async fn check_admission(
+    /// Runs one authority decision on `state`, held under its journal lock.
+    /// What the decision changed is written, including a refusal that must
+    /// be durable before it is answered; what it only read is confirmed.
+    async fn decide_in<T, E>(
         &self,
         state: &mut State,
-        request: &WorkerAdmissionRequest,
-        prefix_error: HandoffError,
-    ) -> Result<(), HandoffError> {
-        Self::owns(state, &request.source)?;
-        if !request.source.can_execute() {
-            return Err(HandoffError::RecoveryExhausted);
+        prefix: bool,
+        floor: Option<UnixMillis>,
+        decide: impl FnOnce(&mut Transaction<'_>) -> Result<T, E>,
+    ) -> Result<T, E>
+    where
+        E: From<JournalStoreError>,
+    {
+        let id = state.id.clone();
+        let prefix = prefix.then(|| state.load());
+        let mut transaction = Transaction::new(
+            &id,
+            state.authority.clone(),
+            state.cursor(),
+            prefix.as_ref(),
+            self.sample(),
+        );
+        if let Some(floor) = floor {
+            transaction.raise_clock_floor(floor);
         }
-        if state.claims.last().is_some_and(|claim| claim.target.is_some()) {
-            return Err(HandoffError::RecoveryRequired);
-        }
-        if request.destination.journal_id != state.id
-            || request.destination.predecessor != Some(request.source.epoch())
-            || request.destination.worker == *request.source.worker()
-        {
-            return Err(HandoffError::AdmissionConflict);
-        }
-        if request.expected != state.cursor() || request.expected.epoch != request.source.epoch() {
-            return Err(prefix_error);
-        }
-        let prefix = JournalLoad {
-            cursor: state.cursor(),
-            snapshot: state.snapshot.clone(),
-            events: state.events.clone(),
-        };
-        if worker_admission_fingerprint(&prefix) != request.prefix_fingerprint {
-            return Err(HandoffError::AdmissionConflict);
-        }
-        if state
-            .claims
-            .iter()
-            .any(|claim| claim.request.worker == request.destination.worker.as_str())
-        {
-            return Err(HandoffError::AdmissionConflict);
-        }
-        let now = self.now(state)?;
-        if now >= request.source.deadline() || now >= request.destination.deadline {
+        let result = decide(&mut transaction);
+        let (authority, epoch, changed) = transaction.into_parts();
+        if changed {
+            state.authority = authority;
+            if epoch != state.epoch {
+                // A new writer epoch fences every older append retry.
+                state.epoch = epoch;
+                state.last_append = None;
+            }
             self.write(state).await?;
-            return Err(HandoffError::Deadline);
-        }
-        Ok(())
-    }
-
-    async fn claim_record(&self, request: ClaimRequest, terminal: bool) -> Result<WorkerClaim, HandoffError> {
-        let (_guard, mut state) = self.read(&request.journal_id, self.limits.lock_timeout).await?;
-        let retry = state
-            .claims
-            .iter()
-            .any(|receipt| receipt.request.worker == request.worker.as_str());
-        let claim = self.claim_in(&mut state, request, terminal, false).await?;
-        if retry {
+        } else if result.is_ok() {
             self.confirm().await?;
-        } else {
-            self.write(&state).await?;
         }
-        Ok(claim)
+        result
     }
 
-    async fn claim_in(
+    /// Locks `id`'s journal and runs one authority decision on it.
+    async fn decide<T, E>(
         &self,
-        state: &mut State,
-        request: ClaimRequest,
-        terminal: bool,
-        admission: bool,
-    ) -> Result<WorkerClaim, HandoffError> {
-        let scope = state.scope_status();
-        if scope.disposition != ScopeDisposition::Active {
-            return Err(HandoffError::Fenced);
-        }
-        if let Some(receipt) = state
-            .claims
-            .iter()
-            .find(|receipt| receipt.request.worker == request.worker.as_str())
-        {
-            if receipt.request.request(&state.id)? != request {
-                return Err(HandoffError::Invalid);
-            }
-            if receipt.execution == terminal {
-                return Err(if terminal {
-                    HandoffError::Invalid
-                } else {
-                    HandoffError::RecoveryExhausted
-                });
-            }
-            if receipt.scope_generation.0.unwrap_or(ScopeGeneration::initial()) != scope.generation {
-                return Err(HandoffError::Fenced);
-            }
-            let claim = receipt.claim(&state.id)?;
-            return Ok(claim);
-        }
-        if !admission
-            && state
-                .admissions
-                .records()
-                .iter()
-                .any(|record| record.admitted.is_none() && record.destination.worker == request.worker.as_str())
-        {
-            return Err(HandoffError::AdmissionRequired);
-        }
-        if self.now(state)? >= request.deadline {
-            self.write(state).await?;
-            return Err(HandoffError::Invalid);
-        }
-        if state.halted {
-            return Err(HandoffError::RecoveryExhausted);
-        }
-        let previous = state.claims.last();
-        if previous.map(|receipt| receipt.epoch) != request.predecessor
-            || previous.is_some_and(|receipt| receipt.epoch != state.epoch)
-        {
-            return Err(HandoffError::Fenced);
-        }
-        let unresolved =
-            previous.is_some_and(|receipt| !matches!(receipt.outcome, Some(Outcome::Completed | Outcome::Failed)));
-        let (recoveries, recovery_limit) = if unresolved {
-            (
-                state.recoveries.checked_add(1).ok_or(HandoffError::RecoveryExhausted)?,
-                state.recovery_limit.min(request.recovery_limit.get()),
-            )
-        } else {
-            (0, request.recovery_limit.get())
-        };
-        if terminal && recoveries <= recovery_limit {
-            return Err(HandoffError::Invalid);
-        }
-        if !terminal && recoveries > recovery_limit {
-            return Err(HandoffError::RecoveryExhausted);
-        }
-        if terminal && state.terminal_repairs >= MAX_TERMINAL_REPAIRS {
-            state.epoch = state.epoch.successor()?;
-            state.last_append = None;
-            state.halted = true;
-            self.write(state).await?;
-            return Err(HandoffError::RecoveryExhausted);
-        }
-        if state.claims.len() >= MAX_RECEIPTS {
-            return Err(JournalStoreError::TooLarge.into());
-        }
-        let target = previous
-            .filter(|_| unresolved)
-            .and_then(|receipt| receipt.target.clone());
-        let epoch = state.epoch.successor()?;
-        let receipt = ClaimReceipt {
-            scope_generation: ClaimGeneration(state.scope.0.as_ref().map(|_| scope.generation)),
-            request: Request::from(&request),
-            epoch,
-            execution: !terminal,
-            started: false,
-            outcome: None,
-            target,
-        };
-        let claim = receipt.claim(&state.id)?;
-        state.epoch = epoch;
-        state.last_append = None;
-        state.recoveries = recoveries.min(recovery_limit);
-        state.recovery_limit = recovery_limit;
-        state.terminal_repairs = if terminal { state.terminal_repairs + 1 } else { 0 };
-        state.claims.push(receipt);
-        Ok(claim)
+        id: &JournalId,
+        prefix: bool,
+        decide: impl FnOnce(&mut Transaction<'_>) -> Result<T, E>,
+    ) -> Result<T, E>
+    where
+        E: From<JournalStoreError>,
+    {
+        let (_guard, mut state) = self.read(id, self.limits.lock_timeout).await?;
+        self.decide_in(&mut state, prefix, None, decide).await
+    }
+
+    /// Reads `id`'s authority after confirming its durability.
+    async fn inspect<T>(
+        &self,
+        id: &JournalId,
+        read: impl FnOnce(&Authority) -> Result<T, HandoffError>,
+    ) -> Result<T, HandoffError> {
+        let (_guard, state) = self.read(id, self.limits.lock_timeout).await?;
+        self.confirm().await?;
+        read(&state.authority)
     }
 
     pub(crate) async fn change_scope_policy(
@@ -374,43 +241,22 @@ impl DurableJournalStore {
         journal: &JournalId,
         change: ScopeChange,
     ) -> Result<ScopeChangeReceipt, ScopeAdminError> {
-        let (_guard, mut state) = self.read(journal, self.limits.lock_timeout).await?;
-        let mut ledger = state.scope.0.clone().unwrap_or_default();
-        let prior = ledger.status();
-        let receipt = ledger.change(journal, change)?;
-        if ledger.status() == prior {
-            self.confirm().await?;
-            return Ok(receipt);
-        }
-        state.scope.0 = Some(ledger);
-        state.version = 3;
-        state.admissions.0.get_or_insert_with(Vec::new);
-        for claim in &mut state.claims {
-            claim.scope_generation.0.get_or_insert(ScopeGeneration::initial());
-        }
-        self.write(&state).await?;
-        Ok(receipt)
+        self.decide(journal, false, |transaction| transaction.change_scope(change))
+            .await
     }
 
-    async fn persist_authority_clock(
-        &self,
-        state: &State,
-        previous_clock: Option<i64>,
-    ) -> Result<(), JournalStoreError> {
-        if state.last_clock == previous_clock {
-            self.confirm().await
-        } else {
-            self.write(state).await
-        }
-    }
-
+    /// Confirms `claim` under the journal lock, waiting no longer than its
+    /// deadline, and retains the clock's high-water. The clock sampled before
+    /// the wait is this operation's own floor: a higher durable clock written
+    /// by another handle meanwhile is not a rollback; only a live clock behind
+    /// that floor is.
     async fn confirmed_claim_state(
         &self,
         claim: &WorkerClaim,
         access: ClaimAccess,
         bounds: Option<LoadBounds>,
     ) -> Result<(PrivateFileLock, State), HandoffError> {
-        let sampled_clock = UnixMillis::from_system_time(self.clock.now()).ok_or(HandoffError::Deadline)?;
+        let sampled_clock = self.sample().ok_or(HandoffError::Deadline)?;
         let remaining = Duration::from_millis(
             u64::try_from(claim.deadline().as_millis().saturating_sub(sampled_clock.as_millis())).unwrap_or(0),
         );
@@ -419,53 +265,79 @@ impl DurableJournalStore {
         if self.cancel.is_cancelled() {
             return Err(JournalStoreError::Unavailable.into());
         }
-        Self::owns(&state, claim)?;
-        let previous_clock = state.last_clock;
-        // The pre-lock sample is this operation's own floor. A higher durable
-        // clock written by another handle while this one waited is not a
-        // rollback; only a live clock behind that floor is.
-        state.last_clock = Some(
-            previous_clock
-                .unwrap_or(sampled_clock.as_millis())
-                .max(sampled_clock.as_millis()),
-        );
-        if !self.now(&mut state).is_ok_and(|now| now < claim.deadline()) {
-            self.persist_authority_clock(&state, previous_clock).await?;
-            return Err(HandoffError::Deadline);
-        }
-        if access == ClaimAccess::Execution {
-            if !claim.can_execute() {
-                return Err(HandoffError::RecoveryExhausted);
+        let too_large = match bounds {
+            Some(bounds) => state.payload_bytes()? > bounds.bytes() || state.events.len() > bounds.events(),
+            None => false,
+        };
+        self.decide_in(&mut state, false, Some(sampled_clock), |transaction| {
+            match transaction.current(claim, access) {
+                Err(HandoffError::Deadline) => {
+                    if transaction.clock_moved() {
+                        transaction.persist();
+                    }
+                    return Err(HandoffError::Deadline);
+                }
+                checked => checked?,
             }
-            if state.claims.last().is_some_and(|receipt| receipt.target.is_some()) {
-                return Err(HandoffError::RecoveryRequired);
+            if too_large {
+                return Err(JournalStoreError::TooLarge.into());
             }
-        }
-        if let Some(bounds) = bounds
-            && (state.payload_bytes()? > bounds.bytes() || state.events.len() > bounds.events())
-        {
-            return Err(JournalStoreError::TooLarge.into());
-        }
-        self.persist_authority_clock(&state, previous_clock).await?;
+            if transaction.clock_moved() {
+                transaction.persist();
+            }
+            Ok(())
+        })
+        .await?;
         if self.cancel.is_cancelled() {
             return Err(JournalStoreError::Unavailable.into());
         }
         Ok((guard, state))
     }
 
-    async fn check_current(&self, claim: &WorkerClaim, execution: bool) -> Result<(), HandoffError> {
+    /// The synchronous effect-boundary check, which persists the clock it saw.
+    async fn check_current(&self, claim: &WorkerClaim, access: ClaimAccess) -> Result<(), HandoffError> {
         let (_guard, mut state) = self.read(claim.journal_id(), Duration::ZERO).await?;
-        self.authority(&mut state, claim).await?;
-        if execution {
-            if !claim.can_execute() {
-                return Err(HandoffError::RecoveryExhausted);
+        self.decide_in(&mut state, false, None, |transaction| {
+            transaction.current(claim, access)?;
+            transaction.persist();
+            Ok(())
+        })
+        .await
+    }
+
+    /// A claimed write: `write` runs only while `claim` is current, under the
+    /// same lock its authority was checked with, and persists the clock the
+    /// check saw along with the journal change it reports.
+    async fn claimed<T>(
+        &self,
+        claim: &WorkerClaim,
+        expected: JournalCursor,
+        write: impl FnOnce(&mut State) -> Result<(T, bool), JournalStoreError>,
+    ) -> Result<T, JournalStoreError> {
+        let (_guard, mut state) = self.read(claim.journal_id(), self.limits.lock_timeout).await?;
+        let id = state.id.clone();
+        let mut transaction = Transaction::new(&id, state.authority.clone(), state.cursor(), None, self.sample());
+        let authorized = transaction.authorize(claim);
+        let (authority, _, changed) = transaction.into_parts();
+        state.authority = authority;
+        if authorized.is_err() {
+            if changed {
+                // An observed expiry is retained before it is refused.
+                self.write(&state).await?;
             }
-            if state.claims.last().is_some_and(|receipt| receipt.target.is_some()) {
-                return Err(HandoffError::RecoveryRequired);
-            }
+            return Err(JournalStoreError::Fenced);
         }
-        self.write(&state).await?;
-        Ok(())
+        if expected.epoch != claim.epoch() {
+            return Err(JournalStoreError::Fenced);
+        }
+        let (result, changed) = write(&mut state)?;
+        if changed {
+            self.write(&state).await?;
+        } else {
+            // An exact retry wrote nothing; its receipt still needs the barrier.
+            self.confirm().await?;
+        }
+        Ok(result)
     }
 }
 
@@ -476,139 +348,45 @@ fn storage_error(error: HostFailureError) -> JournalStoreError {
     }
 }
 
-#[derive(Default, Serialize)]
-#[serde(transparent)]
-struct AdmissionRecords(Option<Vec<StoredAdmission>>);
-
-impl<'de> Deserialize<'de> for AdmissionRecords {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Vec::<StoredAdmission>::deserialize(deserializer).map(|records| Self(Some(records)))
-    }
-}
-
-impl AdmissionRecords {
-    fn is_absent(&self) -> bool {
-        self.0.is_none()
-    }
-
-    fn records(&self) -> &[StoredAdmission] {
-        self.0.as_deref().unwrap_or_default()
-    }
-}
-
-#[derive(Default, Serialize)]
-#[serde(transparent)]
-struct ScopeRecords(Option<ScopeLedger>);
-
-impl<'de> Deserialize<'de> for ScopeRecords {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        ScopeLedger::deserialize(deserializer).map(|ledger| Self(Some(ledger)))
-    }
-}
-
-impl ScopeRecords {
-    fn is_absent(&self) -> bool {
-        self.0.is_none()
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StoredAdmission {
-    id: String,
-    source: Request,
-    source_epoch: JournalEpoch,
-    expected_epoch: JournalEpoch,
-    expected_sequence: JournalSequence,
-    prefix_fingerprint: ContentHash,
-    destination: Request,
-    metadata: Vec<u8>,
-    admitted: Option<JournalEpoch>,
-}
-
-impl StoredAdmission {
-    fn receipt(&self, journal: &JournalId) -> Result<WorkerAdmissionReceipt, HandoffError> {
-        Ok(WorkerAdmissionReceipt::confirmed(WorkerAdmissionRequest {
-            id: WorkerAdmissionId::new(self.id.clone())?,
-            source: WorkerClaim::confirmed(self.source.request(journal)?, self.source_epoch),
-            expected: JournalCursor {
-                epoch: self.expected_epoch,
-                sequence: self.expected_sequence,
-            },
-            prefix_fingerprint: self.prefix_fingerprint,
-            destination: self.destination.request(journal)?,
-            metadata: WorkerAdmissionMetadata::new(self.metadata.clone())?,
-        }))
-    }
-
-    fn status(&self, journal: &JournalId) -> Result<WorkerAdmissionStatus, HandoffError> {
-        let receipt = self.receipt(journal)?;
-        Ok(match self.admitted {
-            Some(epoch) => WorkerAdmissionStatus::Admitted {
-                claim: WorkerClaim::confirmed(receipt.request().destination.clone(), epoch),
-                admission: receipt,
-            },
-            None => WorkerAdmissionStatus::Prepared(receipt),
-        })
-    }
-}
-
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct State {
-    version: u32,
     id: JournalId,
     epoch: JournalEpoch,
     sequence: JournalSequence,
     snapshot: Option<Vec<u8>>,
     events: Vec<Vec<u8>>,
     last_append: Option<AppendReceipt>,
-    claims: Vec<ClaimReceipt>,
-    recoveries: usize,
-    recovery_limit: usize,
-    terminal_repairs: usize,
-    halted: bool,
-    last_clock: Option<i64>,
     blobs: BTreeMap<String, Vec<u8>>,
-    #[serde(default, skip_serializing_if = "AdmissionRecords::is_absent")]
-    admissions: AdmissionRecords,
-    #[serde(default, skip_serializing_if = "ScopeRecords::is_absent")]
-    scope: ScopeRecords,
+    authority: Authority,
 }
 
 impl State {
     fn empty(id: JournalId) -> Self {
         Self {
-            version: 1,
             id,
             epoch: JournalEpoch::new(NonZeroU64::MIN),
             sequence: JournalSequence::default(),
             snapshot: None,
             events: Vec::new(),
             last_append: None,
-            claims: Vec::new(),
-            recoveries: 0,
-            recovery_limit: 0,
-            terminal_repairs: 0,
-            halted: false,
-            last_clock: None,
             blobs: BTreeMap::new(),
-            admissions: AdmissionRecords::default(),
-            scope: ScopeRecords::default(),
+            authority: Authority::default(),
         }
-    }
-
-    fn scope_status(&self) -> ScopeStatus {
-        self.scope
-            .0
-            .as_ref()
-            .map_or_else(|| ScopeLedger::default().status(), ScopeLedger::status)
     }
 
     fn cursor(&self) -> JournalCursor {
         JournalCursor {
             epoch: self.epoch,
             sequence: self.sequence,
+        }
+    }
+
+    fn load(&self) -> JournalLoad {
+        JournalLoad {
+            cursor: self.cursor(),
+            snapshot: self.snapshot.clone(),
+            events: self.events.clone(),
         }
     }
 
@@ -621,24 +399,11 @@ impl State {
     }
 
     fn validate(&self, id: &JournalId) -> Result<(), JournalStoreError> {
-        if !matches!(
-            (self.version, &self.admissions.0, &self.scope.0),
-            (1, None, None) | (2, Some(_), None) | (3, Some(_), Some(_))
-        ) || self.id != *id
+        if self.id != *id
             || self.sequence.get() < self.events.len() as u64
             || (self.snapshot.is_none() && self.sequence.get() != self.events.len() as u64)
-            || self.claims.len() > MAX_RECEIPTS
-            || self.terminal_repairs > MAX_TERMINAL_REPAIRS
-            || self.recoveries > self.recovery_limit
-            || self.recovery_limit > trogonai_harness_host::handoff::MAX_RECOVERY_CLAIMS
         {
             return Err(JournalStoreError::Invalid);
-        }
-        if let Some(scope) = &self.scope.0 {
-            scope.validate_journal(id).map_err(|_| JournalStoreError::Invalid)?;
-            if scope.is_empty() {
-                return Err(JournalStoreError::Invalid);
-            }
         }
         if self.events.len() > MAX_LOAD_EVENTS || self.payload_bytes()? > MAX_LOAD_BYTES {
             return Err(JournalStoreError::TooLarge);
@@ -646,39 +411,6 @@ impl State {
         if let Some(receipt) = &self.last_append
             && (receipt.epoch != self.epoch || receipt.sequence.successor()? != self.sequence)
         {
-            return Err(JournalStoreError::Invalid);
-        }
-        let mut workers = BTreeSet::new();
-        let mut previous = None;
-        let mut previous_generation = ScopeGeneration::initial();
-        for receipt in &self.claims {
-            match (&self.scope.0, receipt.scope_generation.0) {
-                (None, None) => (),
-                (Some(scope), Some(generation))
-                    if scope.was_active(generation)
-                        && generation <= scope.status().generation
-                        && generation >= previous_generation =>
-                {
-                    previous_generation = generation;
-                }
-                _ => return Err(JournalStoreError::Invalid),
-            }
-            receipt.claim(&self.id).map_err(|_| JournalStoreError::Invalid)?;
-            if !workers.insert(receipt.request.worker.as_str())
-                || receipt.request.predecessor != previous
-                || receipt.epoch.get() <= previous.map_or(1, JournalEpoch::get)
-                || (!receipt.execution && receipt.outcome.is_some_and(|outcome| outcome != Outcome::Failed))
-            {
-                return Err(JournalStoreError::Invalid);
-            }
-            previous = Some(receipt.epoch);
-        }
-        if let Some(epoch) = previous {
-            let expected = if self.halted { epoch.successor()? } else { epoch };
-            if self.epoch != expected || self.recovery_limit == 0 {
-                return Err(JournalStoreError::Invalid);
-            }
-        } else if self.epoch.get() != 1 || self.halted || self.recovery_limit != 0 {
             return Err(JournalStoreError::Invalid);
         }
         let mut total = 0_usize;
@@ -691,39 +423,7 @@ impl State {
                 return Err(JournalStoreError::TooLarge);
             }
         }
-        if self.admissions.records().len() > MAX_WORKER_ADMISSIONS {
-            return Err(JournalStoreError::TooLarge);
-        }
-        let mut identities = BTreeSet::new();
-        let mut destinations = BTreeSet::new();
-        for record in self.admissions.records() {
-            let admission = record.receipt(&self.id).map_err(|_| JournalStoreError::Invalid)?;
-            let request = admission.request();
-            if !identities.insert(record.id.as_str())
-                || !destinations.insert(record.destination.worker.as_str())
-                || request.expected.epoch != request.source.epoch()
-                || request.expected.sequence > self.sequence
-                || request.destination.predecessor != Some(request.source.epoch())
-                || request.destination.worker == *request.source.worker()
-                || self.receipt(&request.source).is_err()
-                || (record.admitted.is_none()
-                    && self
-                        .claims
-                        .iter()
-                        .any(|claim| claim.request.worker == request.destination.worker.as_str()))
-            {
-                return Err(JournalStoreError::Invalid);
-            }
-            if let Some(epoch) = record.admitted
-                && (epoch != request.source.epoch().successor()?
-                    || self
-                        .receipt(&WorkerClaim::confirmed(request.destination.clone(), epoch))
-                        .is_err())
-            {
-                return Err(JournalStoreError::Invalid);
-            }
-        }
-        Ok(())
+        self.authority.validate(id, self.cursor())
     }
 
     fn append(&mut self, expected: JournalCursor, event: &[u8]) -> Result<JournalCursor, JournalStoreError> {
@@ -775,18 +475,6 @@ impl State {
         self.events.clear();
         Ok(())
     }
-
-    fn receipt(&self, claim: &WorkerClaim) -> Result<&ClaimReceipt, HandoffError> {
-        self.claims
-            .iter()
-            .find(|receipt| receipt.epoch == claim.epoch())
-            .filter(|receipt| receipt.claim(&self.id).as_ref() == Ok(claim))
-            .ok_or(HandoffError::Fenced)
-    }
-
-    fn current_mut(&mut self) -> Result<&mut ClaimReceipt, HandoffError> {
-        self.claims.last_mut().ok_or(HandoffError::Fenced)
-    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -796,134 +484,6 @@ struct AppendReceipt {
     sequence: JournalSequence,
     digest: ContentHash,
     bytes: usize,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Request {
-    worker: String,
-    predecessor: Option<JournalEpoch>,
-    deadline: i64,
-    recovery_limit: usize,
-}
-
-impl From<&ClaimRequest> for Request {
-    fn from(request: &ClaimRequest) -> Self {
-        Self {
-            worker: request.worker.as_str().to_owned(),
-            predecessor: request.predecessor,
-            deadline: request.deadline.as_millis(),
-            recovery_limit: request.recovery_limit.get(),
-        }
-    }
-}
-
-impl Request {
-    fn request(&self, id: &JournalId) -> Result<ClaimRequest, HandoffError> {
-        Ok(ClaimRequest {
-            journal_id: id.clone(),
-            worker: WorkerId::new(self.worker.clone())?,
-            predecessor: self.predecessor,
-            deadline: UnixMillis::new(self.deadline),
-            recovery_limit: RecoveryLimit::new(self.recovery_limit)?,
-        })
-    }
-}
-
-#[derive(Default, Serialize)]
-#[serde(transparent)]
-struct ClaimGeneration(Option<ScopeGeneration>);
-
-impl<'de> Deserialize<'de> for ClaimGeneration {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        ScopeGeneration::deserialize(deserializer).map(|generation| Self(Some(generation)))
-    }
-}
-
-impl ClaimGeneration {
-    fn is_absent(&self) -> bool {
-        self.0.is_none()
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ClaimReceipt {
-    #[serde(default, skip_serializing_if = "ClaimGeneration::is_absent")]
-    scope_generation: ClaimGeneration,
-    request: Request,
-    epoch: JournalEpoch,
-    execution: bool,
-    started: bool,
-    outcome: Option<Outcome>,
-    target: Option<Target>,
-}
-
-impl ClaimReceipt {
-    fn claim(&self, id: &JournalId) -> Result<WorkerClaim, HandoffError> {
-        let request = self.request.request(id)?;
-        Ok(if self.execution {
-            WorkerClaim::confirmed(request, self.epoch)
-        } else {
-            WorkerClaim::confirmed_terminal(request, self.epoch)
-        })
-    }
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Target {
-    turn: NonZeroU64,
-    input: Option<JournalId>,
-}
-
-impl From<RecoveryTarget> for Target {
-    fn from(target: RecoveryTarget) -> Self {
-        Self {
-            turn: target.turn_id,
-            input: target.input,
-        }
-    }
-}
-
-impl From<&Target> for RecoveryTarget {
-    fn from(target: &Target) -> Self {
-        Self {
-            turn_id: target.turn,
-            input: target.input.clone(),
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Outcome {
-    Completed,
-    Failed,
-    Cutoff,
-    EngineStopped,
-}
-
-impl From<Settlement> for Outcome {
-    fn from(value: Settlement) -> Self {
-        match value {
-            Settlement::Completed => Self::Completed,
-            Settlement::Failed => Self::Failed,
-            Settlement::Cutoff => Self::Cutoff,
-            Settlement::EngineStopped => Self::EngineStopped,
-        }
-    }
-}
-
-impl From<Outcome> for Settlement {
-    fn from(value: Outcome) -> Self {
-        match value {
-            Outcome::Completed => Self::Completed,
-            Outcome::Failed => Self::Failed,
-            Outcome::Cutoff => Self::Cutoff,
-            Outcome::EngineStopped => Self::EngineStopped,
-        }
-    }
 }
 
 #[async_trait]
@@ -1003,83 +563,24 @@ impl JournalStore for DurableJournalStore {
 #[async_trait]
 impl HandoffStore for DurableJournalStore {
     async fn scope_status(&self, journal: &JournalId) -> Result<ScopeStatus, HandoffError> {
-        let (_guard, state) = self.read(journal, self.limits.lock_timeout).await?;
-        self.confirm().await?;
-        Ok(state.scope_status())
+        self.inspect(journal, |authority| Ok(authority.scope_status())).await
     }
 
     async fn prepare_worker_admission(
         &self,
         request: WorkerAdmissionRequest,
     ) -> Result<WorkerAdmissionReceipt, HandoffError> {
-        let (_guard, mut state) = self.read(request.source.journal_id(), self.limits.lock_timeout).await?;
-        if let Some(record) = state
-            .admissions
-            .records()
-            .iter()
-            .find(|record| record.id == request.id.as_str())
-        {
-            let receipt = record.receipt(&state.id)?;
-            if receipt.request() != &request {
-                return Err(HandoffError::AdmissionConflict);
-            }
-            self.confirm().await?;
-            return Ok(receipt);
-        }
-        self.check_admission(&mut state, &request, HandoffError::Fenced).await?;
-        if state
-            .admissions
-            .records()
-            .iter()
-            .any(|record| record.destination.worker == request.destination.worker.as_str())
-        {
-            return Err(HandoffError::AdmissionConflict);
-        }
-        if state.admissions.records().len() >= MAX_WORKER_ADMISSIONS {
-            return Err(JournalStoreError::TooLarge.into());
-        }
-        let record = StoredAdmission {
-            id: request.id.as_str().to_owned(),
-            source: state.receipt(&request.source)?.request.clone(),
-            source_epoch: request.source.epoch(),
-            expected_epoch: request.expected.epoch,
-            expected_sequence: request.expected.sequence,
-            prefix_fingerprint: request.prefix_fingerprint,
-            destination: Request::from(&request.destination),
-            metadata: request.metadata.as_bytes().to_vec(),
-            admitted: None,
-        };
-        state.version = state.version.max(2);
-        state.admissions.0.get_or_insert_with(Vec::new).push(record);
-        self.write(&state).await?;
-        Ok(WorkerAdmissionReceipt::confirmed(request))
+        self.decide(&request.source.journal_id().clone(), true, |transaction| {
+            transaction.prepare(&request)
+        })
+        .await
     }
 
     async fn admit_worker_admission(&self, admission: &WorkerAdmissionReceipt) -> Result<WorkerClaim, HandoffError> {
-        let request = admission.request();
-        let (_guard, mut state) = self.read(request.source.journal_id(), self.limits.lock_timeout).await?;
-        let index = state
-            .admissions
-            .records()
-            .iter()
-            .position(|record| record.id == request.id.as_str())
-            .ok_or(HandoffError::AdmissionConflict)?;
-        let record = &state.admissions.records()[index];
-        if record.receipt(&state.id)? != *admission {
-            return Err(HandoffError::AdmissionConflict);
-        }
-        if let Some(epoch) = record.admitted {
-            self.confirm().await?;
-            return Ok(WorkerClaim::confirmed(request.destination.clone(), epoch));
-        }
-        self.check_admission(&mut state, request, HandoffError::AdmissionConflict)
-            .await?;
-        let claim = self
-            .claim_in(&mut state, request.destination.clone(), false, true)
-            .await?;
-        state.admissions.0.as_mut().ok_or(HandoffError::AdmissionConflict)?[index].admitted = Some(claim.epoch());
-        self.write(&state).await?;
-        Ok(claim)
+        self.decide(admission.request().source.journal_id(), true, |transaction| {
+            transaction.admit(admission)
+        })
+        .await
     }
 
     async fn worker_admission(
@@ -1087,52 +588,37 @@ impl HandoffStore for DurableJournalStore {
         journal: &JournalId,
         id: &WorkerAdmissionId,
     ) -> Result<Option<WorkerAdmissionStatus>, HandoffError> {
-        let (_guard, state) = self.read(journal, self.limits.lock_timeout).await?;
-        let status = state
-            .admissions
-            .records()
-            .iter()
-            .find(|record| record.id == id.as_str())
-            .map(|record| record.status(journal))
-            .transpose()?;
-        self.confirm().await?;
-        Ok(status)
+        self.inspect(journal, |authority| authority.worker_admission(journal, id))
+            .await
     }
 
     async fn claim(&self, request: ClaimRequest) -> Result<WorkerClaim, HandoffError> {
-        self.claim_record(request, false).await
+        self.decide(&request.journal_id.clone(), false, |transaction| {
+            transaction.claim(request, ClaimKind::Execution)
+        })
+        .await
     }
 
     async fn claim_terminal(&self, request: ClaimRequest) -> Result<WorkerClaim, HandoffError> {
-        self.claim_record(request, true).await
+        self.decide(&request.journal_id.clone(), false, |transaction| {
+            transaction.claim(request, ClaimKind::Terminal)
+        })
+        .await
     }
 
     async fn start(&self, claim: &WorkerClaim) -> Result<(), HandoffError> {
-        let (_guard, mut state) = self.read(claim.journal_id(), self.limits.lock_timeout).await?;
-        self.authority(&mut state, claim).await?;
-        if !claim.can_execute() {
-            return Err(HandoffError::RecoveryExhausted);
-        }
-        let current = state.current_mut()?;
-        if current.target.is_some() {
-            return Err(HandoffError::RecoveryRequired);
-        }
-        if current.started {
-            return Err(HandoffError::AlreadyRunning);
-        }
-        current.started = true;
-        self.write(&state).await?;
-        Ok(())
+        self.decide(claim.journal_id(), false, |transaction| transaction.start(claim))
+            .await
     }
 
     fn check(&self, claim: &WorkerClaim) -> Result<(), HandoffError> {
-        self.check_current(claim, true)
+        self.check_current(claim, ClaimAccess::Execution)
             .now_or_never()
             .unwrap_or(Err(JournalStoreError::Unavailable.into()))
     }
 
     fn check_journal(&self, claim: &WorkerClaim) -> Result<(), HandoffError> {
-        self.check_current(claim, false)
+        self.check_current(claim, ClaimAccess::Journal)
             .now_or_never()
             .unwrap_or(Err(JournalStoreError::Unavailable.into()))
     }
@@ -1164,20 +650,7 @@ impl HandoffStore for DurableJournalStore {
             let Ok((_guard, state)) = self.read(claim.journal_id(), self.limits.lock_timeout).await else {
                 return;
             };
-            if self.confirm().await.is_err() {
-                return;
-            }
-            let current = state.claims.last();
-            if state.scope_status().disposition != ScopeDisposition::Active
-                || state.halted
-                || state.epoch != claim.epoch()
-                || current.is_none_or(|receipt| {
-                    receipt.claim(&state.id).as_ref() != Ok(claim)
-                        || receipt.outcome.is_some()
-                        || receipt.scope_generation.0.unwrap_or(ScopeGeneration::initial())
-                            != state.scope_status().generation
-                })
-            {
+            if self.confirm().await.is_err() || state.authority.revokes(&state.id, state.epoch, claim) {
                 return;
             }
             drop(_guard);
@@ -1190,62 +663,31 @@ impl HandoffStore for DurableJournalStore {
         claim: &WorkerClaim,
         proposed: RecoveryTarget,
     ) -> Result<RecoveryTarget, HandoffError> {
-        let (_guard, mut state) = self.read(claim.journal_id(), self.limits.lock_timeout).await?;
-        if let Some(target) = &state.receipt(claim)?.target {
-            self.confirm().await?;
-            return Ok(target.into());
-        }
-        self.authority(&mut state, claim).await?;
-        state.current_mut()?.target = Some(proposed.clone().into());
-        self.write(&state).await?;
-        Ok(proposed)
+        self.decide(claim.journal_id(), false, |transaction| {
+            transaction.recovery_target(claim, proposed)
+        })
+        .await
     }
 
     async fn bound_recovery_target(&self, claim: &WorkerClaim) -> Result<Option<RecoveryTarget>, HandoffError> {
-        let (_guard, state) = self.read(claim.journal_id(), self.limits.lock_timeout).await?;
-        self.confirm().await?;
-        Ok(state.receipt(claim)?.target.as_ref().map(RecoveryTarget::from))
+        self.inspect(claim.journal_id(), |authority| {
+            authority.bound_recovery_target(claim.journal_id(), claim)
+        })
+        .await
     }
 
     async fn settle(&self, claim: &WorkerClaim, outcome: Settlement) -> Result<(), HandoffError> {
-        if !claim.can_execute() && outcome != Settlement::Failed {
-            return Err(HandoffError::Invalid);
-        }
-        let (_guard, mut state) = self.read(claim.journal_id(), self.limits.lock_timeout).await?;
-        let receipt = state.receipt(claim)?;
-        if let Some(previous) = receipt.outcome {
-            if Settlement::from(previous) != outcome {
-                return Err(HandoffError::Invalid);
-            }
-            self.confirm().await?;
-            return Ok(());
-        }
-        if receipt.target.is_some() && outcome != Settlement::Failed {
-            return Err(HandoffError::Invalid);
-        }
-        match self.authority(&mut state, claim).await {
-            Ok(()) => (),
-            Err(HandoffError::Deadline) if matches!(outcome, Settlement::Cutoff | Settlement::EngineStopped) => {
-                if self.now(&mut state)? < claim.deadline() {
-                    return Err(HandoffError::Deadline);
-                }
-            }
-            Err(error) => return Err(error),
-        }
-        state.current_mut()?.outcome = Some(outcome.into());
-        self.write(&state).await?;
-        Ok(())
+        self.decide(claim.journal_id(), false, |transaction| {
+            transaction.settle(claim, outcome)
+        })
+        .await
     }
 
     async fn settlement(&self, claim: &WorkerClaim) -> Result<Option<Settlement>, HandoffError> {
-        let (_guard, state) = self.read(claim.journal_id(), self.limits.lock_timeout).await?;
-        self.confirm().await?;
-        Ok(state
-            .claims
-            .iter()
-            .find(|receipt| receipt.epoch == claim.epoch() && receipt.claim(&state.id).as_ref() == Ok(claim))
-            .and_then(|receipt| receipt.outcome)
-            .map(Settlement::from))
+        self.inspect(claim.journal_id(), |authority| {
+            Ok(authority.settlement(claim.journal_id(), claim))
+        })
+        .await
     }
 
     async fn append_claimed(
@@ -1254,21 +696,12 @@ impl HandoffStore for DurableJournalStore {
         expected: JournalCursor,
         event: &[u8],
     ) -> Result<JournalCursor, JournalStoreError> {
-        let (_guard, mut state) = self.read(claim.journal_id(), self.limits.lock_timeout).await?;
-        self.authority(&mut state, claim)
-            .await
-            .map_err(|_| JournalStoreError::Fenced)?;
-        if expected.epoch != claim.epoch() {
-            return Err(JournalStoreError::Fenced);
-        }
-        let previous = state.cursor();
-        let receipt = state.append(expected, event)?;
-        if receipt == previous {
-            self.confirm().await?;
-            return Ok(receipt);
-        }
-        self.write(&state).await?;
-        Ok(receipt)
+        self.claimed(claim, expected, |state| {
+            let previous = state.cursor();
+            let receipt = state.append(expected, event)?;
+            Ok((receipt, receipt != previous))
+        })
+        .await
     }
 
     async fn checkpoint_claimed(
@@ -1277,14 +710,9 @@ impl HandoffStore for DurableJournalStore {
         expected: JournalCursor,
         snapshot: &[u8],
     ) -> Result<(), JournalStoreError> {
-        let (_guard, mut state) = self.read(claim.journal_id(), self.limits.lock_timeout).await?;
-        self.authority(&mut state, claim)
-            .await
-            .map_err(|_| JournalStoreError::Fenced)?;
-        if expected.epoch != claim.epoch() {
-            return Err(JournalStoreError::Fenced);
-        }
-        state.checkpoint(expected, snapshot)?;
-        self.write(&state).await
+        self.claimed(claim, expected, |state| {
+            Ok((state.checkpoint(expected, snapshot)?, true))
+        })
+        .await
     }
 }

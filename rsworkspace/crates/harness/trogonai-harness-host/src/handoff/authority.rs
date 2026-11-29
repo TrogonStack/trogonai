@@ -1,0 +1,629 @@
+//! A journal's worker authority, decided without I/O.
+//!
+//! Every [`HandoffStore`](super::HandoffStore) keeps the same per-journal
+//! state: its claims, settlements, recovery budget, terminal repairs and
+//! halt, the authority clock's high-water, prepared admissions and scope
+//! policy. A store reads one [`Authority`] with the journal's cursor under
+//! its own per-journal transaction (a lock, a guarded write), runs one
+//! decision on a [`Transaction`], and persists the result when
+//! [`Transaction::changed`] says so. The rules live here once, so every
+//! store applies the same ones.
+
+mod records;
+
+use serde::{Deserialize, Serialize};
+
+use super::{
+    ClaimAccess, ClaimRequest, HandoffError, MAX_RECEIPTS, MAX_RECOVERY_CLAIMS, MAX_TERMINAL_REPAIRS,
+    MAX_WORKER_ADMISSIONS, RecoveryTarget, Settlement, WorkerAdmissionId, WorkerAdmissionReceipt,
+    WorkerAdmissionRequest, WorkerAdmissionStatus, WorkerClaim, worker_admission_fingerprint,
+};
+use crate::journal::{JournalCursor, JournalEpoch, JournalId, JournalLoad, JournalStoreError};
+use crate::scope_lifecycle::{ScopeChange, ScopeChangeReceipt, ScopeLedger};
+use crate::scope_status::{ScopeAdminError, ScopeDisposition, ScopeGeneration, ScopeStatus};
+use records::{ClaimReceipt, Outcome, StoredAdmission, StoredRequest};
+use trogonai_harness_types::UnixMillis;
+
+/// Everything the host decides about one journal's workers.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Authority {
+    claims: Vec<ClaimReceipt>,
+    recoveries: usize,
+    recovery_limit: usize,
+    terminal_repairs: usize,
+    halted: bool,
+    last_clock: Option<i64>,
+    admissions: Vec<StoredAdmission>,
+    scope: ScopeLedger,
+}
+
+/// Whether a claim may execute or only repair exhausted journal work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClaimKind {
+    /// An ordinary claim, within the recovery budget.
+    Execution,
+    /// A terminal repair claim, once the budget is exhausted.
+    Terminal,
+}
+
+impl Authority {
+    /// The host's scope policy for the journal.
+    #[must_use]
+    pub fn scope_status(&self) -> ScopeStatus {
+        self.scope.status()
+    }
+
+    /// Whether a successor, settlement, halt or scope change has revoked `claim`.
+    #[must_use]
+    pub fn revokes(&self, id: &JournalId, epoch: JournalEpoch, claim: &WorkerClaim) -> bool {
+        matches!(
+            self.owns(id, epoch, claim),
+            Err(HandoffError::Fenced | HandoffError::RecoveryExhausted)
+        )
+    }
+
+    /// The settlement of exactly `claim`, readable after expiry or takeover.
+    #[must_use]
+    pub fn settlement(&self, id: &JournalId, claim: &WorkerClaim) -> Option<Settlement> {
+        self.receipt(id, claim)
+            .ok()
+            .and_then(|receipt| receipt.outcome)
+            .map(Settlement::from)
+    }
+
+    /// The repair target bound to exactly `claim`, readable after takeover.
+    pub fn bound_recovery_target(
+        &self,
+        id: &JournalId,
+        claim: &WorkerClaim,
+    ) -> Result<Option<RecoveryTarget>, HandoffError> {
+        Ok(self.receipt(id, claim)?.target.as_ref().map(RecoveryTarget::from))
+    }
+
+    /// The retained evidence of admission `admission`, if any.
+    pub fn worker_admission(
+        &self,
+        id: &JournalId,
+        admission: &WorkerAdmissionId,
+    ) -> Result<Option<WorkerAdmissionStatus>, HandoffError> {
+        self.admission(admission.as_str())
+            .map(|record| record.status(id))
+            .transpose()
+    }
+
+    /// Refuses an authority no sequence of decisions could have produced for
+    /// a journal at `cursor`, such as one read back corrupted or tampered.
+    pub fn validate(&self, id: &JournalId, cursor: JournalCursor) -> Result<(), JournalStoreError> {
+        let invalid = || JournalStoreError::Invalid;
+        if self.claims.len() > MAX_RECEIPTS
+            || self.terminal_repairs > MAX_TERMINAL_REPAIRS
+            || self.recoveries > self.recovery_limit
+            || self.recovery_limit > MAX_RECOVERY_CLAIMS
+            || self.admissions.len() > MAX_WORKER_ADMISSIONS
+        {
+            return Err(invalid());
+        }
+        self.scope.validate_journal(id).map_err(|_| invalid())?;
+        let scope = self.scope.status();
+        let mut workers = std::collections::BTreeSet::new();
+        let mut previous = None;
+        let mut previous_generation = ScopeGeneration::initial();
+        for receipt in &self.claims {
+            let generation = receipt.scope_generation;
+            receipt.claim(id).map_err(|_| invalid())?;
+            if !self.scope.was_active(generation)
+                || generation > scope.generation
+                || generation < previous_generation
+                || !workers.insert(receipt.request.worker.as_str())
+                || receipt.request.predecessor != previous
+                || receipt.epoch.get() <= previous.map_or(1, JournalEpoch::get)
+                || (!receipt.execution && receipt.outcome.is_some_and(|outcome| outcome != Outcome::Failed))
+            {
+                return Err(invalid());
+            }
+            previous_generation = generation;
+            previous = Some(receipt.epoch);
+        }
+        match previous {
+            Some(epoch) => {
+                let expected = if self.halted { epoch.successor()? } else { epoch };
+                if cursor.epoch != expected || self.recovery_limit == 0 {
+                    return Err(invalid());
+                }
+            }
+            None if cursor.epoch.get() != 1 || self.halted || self.recovery_limit != 0 => return Err(invalid()),
+            None => {}
+        }
+        let mut identities = std::collections::BTreeSet::new();
+        let mut destinations = std::collections::BTreeSet::new();
+        for record in &self.admissions {
+            let admission = record.receipt(id).map_err(|_| invalid())?;
+            let request = admission.request();
+            if !identities.insert(record.id.as_str())
+                || !destinations.insert(record.destination.worker.as_str())
+                || request.expected.epoch != request.source.epoch()
+                || request.expected.sequence > cursor.sequence
+                || request.destination.predecessor != Some(request.source.epoch())
+                || request.destination.worker == *request.source.worker()
+                || self.receipt(id, &request.source).is_err()
+                || (record.admitted.is_none()
+                    && self
+                        .claims
+                        .iter()
+                        .any(|claim| claim.request.worker == request.destination.worker.as_str()))
+            {
+                return Err(invalid());
+            }
+            if let Some(epoch) = record.admitted
+                && (epoch != request.source.epoch().successor()?
+                    || self
+                        .receipt(id, &WorkerClaim::confirmed(request.destination.clone(), epoch))
+                        .is_err())
+            {
+                return Err(invalid());
+            }
+        }
+        Ok(())
+    }
+
+    /// The receipt of exactly `claim`, current or not.
+    fn receipt(&self, id: &JournalId, claim: &WorkerClaim) -> Result<&ClaimReceipt, HandoffError> {
+        self.claims
+            .iter()
+            .find(|receipt| receipt.epoch == claim.epoch())
+            .filter(|receipt| receipt.claim(id).as_ref() == Ok(claim))
+            .ok_or(HandoffError::Fenced)
+    }
+
+    /// Whether `claim` is the journal's current, unsettled claim.
+    fn owns(&self, id: &JournalId, epoch: JournalEpoch, claim: &WorkerClaim) -> Result<(), HandoffError> {
+        let scope = self.scope_status();
+        if scope.disposition != ScopeDisposition::Active {
+            return Err(HandoffError::Fenced);
+        }
+        if self.halted {
+            return Err(HandoffError::RecoveryExhausted);
+        }
+        let current = self.claims.last().ok_or(HandoffError::Fenced)?;
+        if current.scope_generation != scope.generation {
+            return Err(HandoffError::Fenced);
+        }
+        if current.claim(id)? != *claim || current.outcome.is_some() || epoch != claim.epoch() {
+            return Err(HandoffError::Fenced);
+        }
+        Ok(())
+    }
+
+    fn admission(&self, id: &str) -> Option<&StoredAdmission> {
+        self.admissions.iter().find(|record| record.id == id)
+    }
+}
+
+/// One decision against the authority and cursor a store read together.
+#[derive(Debug)]
+pub struct Transaction<'a> {
+    id: &'a JournalId,
+    authority: Authority,
+    epoch: JournalEpoch,
+    cursor: JournalCursor,
+    prefix: Option<&'a JournalLoad>,
+    sampled: Option<UnixMillis>,
+    read_clock: Option<i64>,
+    write: bool,
+}
+
+impl<'a> Transaction<'a> {
+    /// Starts a decision on `authority` for the journal at `cursor`. `now`
+    /// is the host authority clock, sampled once for the whole decision; an
+    /// unrepresentable time refuses every deadline. `prefix` is the complete
+    /// acknowledged snapshot and tail, which only admissions read.
+    #[must_use]
+    pub fn new(
+        id: &'a JournalId,
+        authority: Authority,
+        cursor: JournalCursor,
+        prefix: Option<&'a JournalLoad>,
+        now: Option<UnixMillis>,
+    ) -> Self {
+        Self {
+            id,
+            read_clock: authority.last_clock,
+            authority,
+            epoch: cursor.epoch,
+            cursor,
+            prefix,
+            sampled: now,
+            write: false,
+        }
+    }
+
+    /// Raises the clock high-water to `floor` before deciding, for a store
+    /// that sampled the clock before waiting for its transaction: a higher
+    /// durable clock written meanwhile is not a rollback, but a live clock
+    /// behind the earlier sample is.
+    pub fn raise_clock_floor(&mut self, floor: UnixMillis) {
+        let floor = floor.as_millis();
+        self.authority.last_clock = Some(self.authority.last_clock.map_or(floor, |clock| clock.max(floor)));
+    }
+
+    /// Whether the decision changed state the store must persist, including
+    /// a refusal that must be durable before it is answered.
+    #[must_use]
+    pub const fn changed(&self) -> bool {
+        self.write
+    }
+
+    /// Marks the decision as one to persist even though no rule required it.
+    pub fn persist(&mut self) {
+        self.write = true;
+    }
+
+    /// The authority as the decision left it.
+    #[must_use]
+    pub const fn authority(&self) -> &Authority {
+        &self.authority
+    }
+
+    /// The complete prefix the decision was given, if any.
+    #[must_use]
+    pub const fn prefix(&self) -> Option<&'a JournalLoad> {
+        self.prefix
+    }
+
+    /// The journal's writer epoch as the decision left it; a claim or a halt
+    /// advances it.
+    #[must_use]
+    pub const fn epoch(&self) -> JournalEpoch {
+        self.epoch
+    }
+
+    /// The authority and epoch to persist, and whether to.
+    #[must_use]
+    pub fn into_parts(self) -> (Authority, JournalEpoch, bool) {
+        (self.authority, self.epoch, self.write)
+    }
+
+    /// Current authority for `claim`, persisting an observed expiry.
+    pub fn authorize(&mut self, claim: &WorkerClaim) -> Result<(), HandoffError> {
+        self.authority.owns(self.id, self.epoch, claim)?;
+        if self.now()? >= claim.deadline() {
+            self.persist();
+            return Err(HandoffError::Deadline);
+        }
+        Ok(())
+    }
+
+    /// Current authority for `claim` at an effect boundary, with the
+    /// execution-only refusals when `access` is [`ClaimAccess::Execution`].
+    pub fn current(&mut self, claim: &WorkerClaim, access: ClaimAccess) -> Result<(), HandoffError> {
+        self.authorize(claim)?;
+        if access == ClaimAccess::Execution {
+            self.execution(claim)?;
+        }
+        Ok(())
+    }
+
+    /// [`current`](Self::current), retaining the clock's high-water when it
+    /// moved: before success, and before an observed expiry or rollback.
+    pub fn confirm(&mut self, claim: &WorkerClaim, access: ClaimAccess) -> Result<(), HandoffError> {
+        let current = self.current(claim, access);
+        if matches!(current, Ok(()) | Err(HandoffError::Deadline)) && self.clock_moved() {
+            self.persist();
+        }
+        current
+    }
+
+    /// Whether the clock high-water differs from the one the decision read,
+    /// as a sample or a raised floor makes it.
+    #[must_use]
+    pub fn clock_moved(&self) -> bool {
+        self.authority.last_clock != self.read_clock
+    }
+
+    /// Acquires `request`, or returns its original claim on an exact retry.
+    pub fn claim(&mut self, request: ClaimRequest, kind: ClaimKind) -> Result<WorkerClaim, HandoffError> {
+        self.claim_in(request, kind == ClaimKind::Terminal, false)
+    }
+
+    /// Admits execution once for `claim`.
+    pub fn start(&mut self, claim: &WorkerClaim) -> Result<(), HandoffError> {
+        self.current(claim, ClaimAccess::Execution)?;
+        let current = self.current_mut()?;
+        if current.started {
+            return Err(HandoffError::AlreadyRunning);
+        }
+        current.started = true;
+        self.persist();
+        Ok(())
+    }
+
+    /// Settles `claim`, or accepts an exact retry of its settlement.
+    pub fn settle(&mut self, claim: &WorkerClaim, outcome: Settlement) -> Result<(), HandoffError> {
+        if !claim.can_execute() && outcome != Settlement::Failed {
+            return Err(HandoffError::Invalid);
+        }
+        let receipt = self.authority.receipt(self.id, claim)?;
+        if let Some(previous) = receipt.outcome {
+            return if Settlement::from(previous) == outcome {
+                Ok(())
+            } else {
+                Err(HandoffError::Invalid)
+            };
+        }
+        if receipt.target.is_some() && outcome != Settlement::Failed {
+            return Err(HandoffError::Invalid);
+        }
+        match self.authorize(claim) {
+            Ok(()) => (),
+            Err(HandoffError::Deadline) if matches!(outcome, Settlement::Cutoff | Settlement::EngineStopped) => {
+                if self.now()? < claim.deadline() {
+                    return Err(HandoffError::Deadline);
+                }
+            }
+            Err(error) => return Err(error),
+        }
+        self.current_mut()?.outcome = Some(outcome.into());
+        self.persist();
+        Ok(())
+    }
+
+    /// Binds `proposed` as `claim`'s repair target, or returns the one bound.
+    pub fn recovery_target(
+        &mut self,
+        claim: &WorkerClaim,
+        proposed: RecoveryTarget,
+    ) -> Result<RecoveryTarget, HandoffError> {
+        if let Some(target) = &self.authority.receipt(self.id, claim)?.target {
+            return Ok(target.into());
+        }
+        self.authorize(claim)?;
+        self.current_mut()?.target = Some(proposed.clone().into());
+        self.persist();
+        Ok(proposed)
+    }
+
+    /// Prepares an admission, or returns the retained one on an exact retry.
+    pub fn prepare(&mut self, request: &WorkerAdmissionRequest) -> Result<WorkerAdmissionReceipt, HandoffError> {
+        if let Some(record) = self.authority.admission(request.id.as_str()) {
+            let receipt = record.receipt(self.id)?;
+            if receipt.request() != request {
+                return Err(HandoffError::AdmissionConflict);
+            }
+            return Ok(receipt);
+        }
+        self.check_admission(request, HandoffError::Fenced)?;
+        if self
+            .authority
+            .admissions
+            .iter()
+            .any(|record| record.destination.worker == request.destination.worker.as_str())
+        {
+            return Err(HandoffError::AdmissionConflict);
+        }
+        if self.authority.admissions.len() >= MAX_WORKER_ADMISSIONS {
+            return Err(JournalStoreError::TooLarge.into());
+        }
+        let source = self.authority.receipt(self.id, &request.source)?.request.clone();
+        self.authority
+            .admissions
+            .push(StoredAdmission::prepared(request, source));
+        self.persist();
+        Ok(WorkerAdmissionReceipt::confirmed(request.clone()))
+    }
+
+    /// Admits a prepared destination claim, or returns it on an exact retry.
+    pub fn admit(&mut self, admission: &WorkerAdmissionReceipt) -> Result<WorkerClaim, HandoffError> {
+        let request = admission.request();
+        let index = self
+            .authority
+            .admissions
+            .iter()
+            .position(|record| record.id == request.id.as_str())
+            .ok_or(HandoffError::AdmissionConflict)?;
+        let record = &self.authority.admissions[index];
+        if record.receipt(self.id)? != *admission {
+            return Err(HandoffError::AdmissionConflict);
+        }
+        if let Some(epoch) = record.admitted {
+            return Ok(WorkerClaim::confirmed(request.destination.clone(), epoch));
+        }
+        self.check_admission(request, HandoffError::AdmissionConflict)?;
+        let claim = self.claim_in(request.destination.clone(), false, true)?;
+        self.authority.admissions[index].admitted = Some(claim.epoch());
+        Ok(claim)
+    }
+
+    /// Applies a scope change, or returns its retained receipt on an exact retry.
+    pub fn change_scope(&mut self, change: ScopeChange) -> Result<ScopeChangeReceipt, ScopeAdminError> {
+        let prior = self.authority.scope.status();
+        let receipt = self.authority.scope.change(self.id, change)?;
+        if self.authority.scope.status() != prior {
+            self.persist();
+        }
+        Ok(receipt)
+    }
+
+    /// The host clock, refused if it is behind the durable high-water.
+    fn now(&mut self) -> Result<UnixMillis, HandoffError> {
+        let now = self.sampled.ok_or(HandoffError::Deadline)?;
+        if self
+            .authority
+            .last_clock
+            .is_some_and(|previous| now.as_millis() < previous)
+        {
+            return Err(HandoffError::Deadline);
+        }
+        self.authority.last_clock = Some(now.as_millis());
+        Ok(now)
+    }
+
+    fn execution(&self, claim: &WorkerClaim) -> Result<(), HandoffError> {
+        if !claim.can_execute() {
+            return Err(HandoffError::RecoveryExhausted);
+        }
+        if self
+            .authority
+            .claims
+            .last()
+            .is_some_and(|receipt| receipt.target.is_some())
+        {
+            return Err(HandoffError::RecoveryRequired);
+        }
+        Ok(())
+    }
+
+    /// The current receipt, once a check has proved it is the caller's.
+    fn current_mut(&mut self) -> Result<&mut ClaimReceipt, HandoffError> {
+        self.authority.claims.last_mut().ok_or(HandoffError::Fenced)
+    }
+
+    fn claim_in(
+        &mut self,
+        request: ClaimRequest,
+        terminal: bool,
+        admission: bool,
+    ) -> Result<WorkerClaim, HandoffError> {
+        let scope = self.authority.scope_status();
+        if scope.disposition != ScopeDisposition::Active {
+            return Err(HandoffError::Fenced);
+        }
+        if let Some(receipt) = self
+            .authority
+            .claims
+            .iter()
+            .find(|receipt| receipt.request.worker == request.worker.as_str())
+        {
+            if receipt.request.request(self.id)? != request {
+                return Err(HandoffError::Invalid);
+            }
+            if receipt.execution == terminal {
+                return Err(if terminal {
+                    HandoffError::Invalid
+                } else {
+                    HandoffError::RecoveryExhausted
+                });
+            }
+            if receipt.scope_generation != scope.generation {
+                return Err(HandoffError::Fenced);
+            }
+            return receipt.claim(self.id);
+        }
+        if !admission
+            && self
+                .authority
+                .admissions
+                .iter()
+                .any(|record| record.admitted.is_none() && record.destination.worker == request.worker.as_str())
+        {
+            return Err(HandoffError::AdmissionRequired);
+        }
+        if self.now()? >= request.deadline {
+            self.persist();
+            return Err(HandoffError::Invalid);
+        }
+        if self.authority.halted {
+            return Err(HandoffError::RecoveryExhausted);
+        }
+        let previous = self.authority.claims.last();
+        if previous.map(|receipt| receipt.epoch) != request.predecessor
+            || previous.is_some_and(|receipt| receipt.epoch != self.epoch)
+        {
+            return Err(HandoffError::Fenced);
+        }
+        let unresolved =
+            previous.is_some_and(|receipt| !matches!(receipt.outcome, Some(Outcome::Completed | Outcome::Failed)));
+        let (recoveries, recovery_limit) = if unresolved {
+            (
+                self.authority
+                    .recoveries
+                    .checked_add(1)
+                    .ok_or(HandoffError::RecoveryExhausted)?,
+                self.authority.recovery_limit.min(request.recovery_limit.get()),
+            )
+        } else {
+            (0, request.recovery_limit.get())
+        };
+        if terminal && recoveries <= recovery_limit {
+            return Err(HandoffError::Invalid);
+        }
+        if !terminal && recoveries > recovery_limit {
+            return Err(HandoffError::RecoveryExhausted);
+        }
+        if terminal && self.authority.terminal_repairs >= MAX_TERMINAL_REPAIRS {
+            self.epoch = self.epoch.successor()?;
+            self.authority.halted = true;
+            self.persist();
+            return Err(HandoffError::RecoveryExhausted);
+        }
+        if self.authority.claims.len() >= MAX_RECEIPTS {
+            return Err(JournalStoreError::TooLarge.into());
+        }
+        let target = previous
+            .filter(|_| unresolved)
+            .and_then(|receipt| receipt.target.clone());
+        let epoch = self.epoch.successor()?;
+        let receipt = ClaimReceipt {
+            scope_generation: scope.generation,
+            request: StoredRequest::from(&request),
+            epoch,
+            execution: !terminal,
+            started: false,
+            outcome: None,
+            target,
+        };
+        let claim = receipt.claim(self.id)?;
+        self.epoch = epoch;
+        self.authority.recoveries = recoveries.min(recovery_limit);
+        self.authority.recovery_limit = recovery_limit;
+        self.authority.terminal_repairs = if terminal {
+            self.authority.terminal_repairs + 1
+        } else {
+            0
+        };
+        self.authority.claims.push(receipt);
+        self.persist();
+        Ok(claim)
+    }
+
+    /// Checks a worker admission against current source authority and the
+    /// actual prefix.
+    fn check_admission(
+        &mut self,
+        request: &WorkerAdmissionRequest,
+        prefix_error: HandoffError,
+    ) -> Result<(), HandoffError> {
+        self.authority.owns(self.id, self.epoch, &request.source)?;
+        self.execution(&request.source)?;
+        if request.destination.journal_id != *self.id
+            || request.destination.predecessor != Some(request.source.epoch())
+            || request.destination.worker == *request.source.worker()
+        {
+            return Err(HandoffError::AdmissionConflict);
+        }
+        if request.expected != self.cursor || request.expected.epoch != request.source.epoch() {
+            return Err(prefix_error);
+        }
+        let prefix = self.prefix.ok_or(JournalStoreError::Unavailable)?;
+        if worker_admission_fingerprint(prefix) != request.prefix_fingerprint {
+            return Err(HandoffError::AdmissionConflict);
+        }
+        if self
+            .authority
+            .claims
+            .iter()
+            .any(|claim| claim.request.worker == request.destination.worker.as_str())
+        {
+            return Err(HandoffError::AdmissionConflict);
+        }
+        let now = self.now()?;
+        if now >= request.source.deadline() || now >= request.destination.deadline {
+            self.persist();
+            return Err(HandoffError::Deadline);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests;

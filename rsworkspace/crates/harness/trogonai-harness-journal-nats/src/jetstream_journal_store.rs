@@ -20,12 +20,12 @@ use trogonai_harness_types::hash::ContentHash;
 use trogonai_harness_types::hex;
 
 use crate::JournalStreamConfig;
-use crate::authority::Authority;
 use crate::constants::{
     AUTHORITY_TOKEN, BLOB_TOKEN, EVENT_TOKEN, EXPECTED_LAST_SUBJECT_SEQUENCE_SUBJECT, MAX_ATTEMPTS,
     MAX_CACHED_AUTHORITIES, RECORD_OVERHEAD_BYTES, SEQUENCE_HEADER, SNAPSHOT_TOKEN, TAIL_READ_TIMEOUT,
 };
 use crate::record::{self, Head, Retry};
+use trogonai_harness_host::handoff::authority::Authority;
 
 mod handoff;
 
