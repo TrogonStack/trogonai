@@ -20,6 +20,11 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_protocol::DispatchSigner;
 
+/// How long a freshly started worker may take to publish its first heartbeat. The worker probes
+/// live checkpoint support against the Docker daemon before it serves, so the budget covers a
+/// container create, start and restore on a busy daemon.
+pub const WORKER_READY_TIMEOUT: Duration = Duration::from_secs(90);
+
 pub const IMAGE: &str = "docker.io/library/node:22-bookworm-slim";
 const OWNER_LABEL: &str = "sandbox.trogon.live/owner";
 const LEASE_LABEL: &str = "sandbox.trogon.live/lease-id";
