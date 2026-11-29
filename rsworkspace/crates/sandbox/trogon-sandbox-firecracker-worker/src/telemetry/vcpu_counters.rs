@@ -107,14 +107,6 @@ fn is_vcpu_thread(tid: i32) -> bool {
     std::fs::read_to_string(format!("/proc/{tid}/comm")).is_ok_and(|name| name.starts_with("fc_vcpu"))
 }
 
-/// The leader's event comes first: the group is read through it.
-const EVENTS: [u64; 4] = [
-    PERF_COUNT_HW_CPU_CYCLES,
-    PERF_COUNT_HW_INSTRUCTIONS,
-    PERF_COUNT_HW_CACHE_REFERENCES,
-    PERF_COUNT_HW_CACHE_MISSES,
-];
-
 /// The four events on one thread, scheduled together so their ratios stay consistent.
 struct CounterGroup {
     leader: File,
@@ -214,27 +206,12 @@ struct PerfEventAttr {
     config1: u64,
 }
 
-const PERF_ATTR_SIZE_VER0: u32 = 64;
-const _: () = assert!(std::mem::size_of::<PerfEventAttr>() == PERF_ATTR_SIZE_VER0 as usize);
-
-const PERF_TYPE_HARDWARE: u32 = 0;
-const PERF_COUNT_HW_CPU_CYCLES: u64 = 0;
-const PERF_COUNT_HW_INSTRUCTIONS: u64 = 1;
-const PERF_COUNT_HW_CACHE_REFERENCES: u64 = 2;
-const PERF_COUNT_HW_CACHE_MISSES: u64 = 3;
-
-const PERF_FORMAT_TOTAL_TIME_ENABLED: u64 = 1 << 0;
-const PERF_FORMAT_TOTAL_TIME_RUNNING: u64 = 1 << 1;
-const PERF_FORMAT_GROUP: u64 = 1 << 3;
-
-const ATTR_DISABLED: u64 = 1 << 0;
-const ATTR_EXCLUDE_KERNEL: u64 = 1 << 5;
-const ATTR_EXCLUDE_HV: u64 = 1 << 6;
-
-const PERF_FLAG_FD_CLOEXEC: libc::c_ulong = 1 << 3;
-/// `_IO('$', 0)`.
-const PERF_EVENT_IOC_ENABLE: libc::c_ulong = 0x2400;
-const PERF_IOC_FLAG_GROUP: libc::c_ulong = 1;
-
 #[cfg(test)]
 mod tests;
+
+mod constants;
+use constants::{
+    ATTR_DISABLED, ATTR_EXCLUDE_HV, ATTR_EXCLUDE_KERNEL, EVENTS, PERF_ATTR_SIZE_VER0, PERF_EVENT_IOC_ENABLE,
+    PERF_FLAG_FD_CLOEXEC, PERF_FORMAT_GROUP, PERF_FORMAT_TOTAL_TIME_ENABLED, PERF_FORMAT_TOTAL_TIME_RUNNING,
+    PERF_IOC_FLAG_GROUP, PERF_TYPE_HARDWARE,
+};

@@ -159,9 +159,6 @@ struct VcpuFamilies {
     llc_misses: CounterVec,
 }
 
-const LEASE: &str = "lease";
-const SHARE: &str = "share";
-
 fn counter(name: &str, help: &str, labels: &[&str]) -> prometheus::Result<CounterVec> {
     CounterVec::new(Opts::new(name, help), labels)
 }
@@ -278,3 +275,6 @@ fn set(family: &CounterVec, labels: &[&str], usec: Option<u64>) {
 
 #[cfg(test)]
 mod tests;
+
+mod constants;
+use constants::{LEASE, SHARE};

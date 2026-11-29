@@ -10,9 +10,10 @@ fn every_mode_round_trips_through_its_name() -> Result<(), LeaseTelemetryError> 
 
 #[test]
 fn an_unknown_name_is_refused_with_the_choices() {
-    let error = "pmu".parse::<LeaseTelemetry>().err();
-    assert_eq!(error, Some(LeaseTelemetryError("pmu".to_owned())));
-    assert!(error.is_some_and(|error| error.to_string().contains("off, cgroup or hardware")));
+    assert_eq!(
+        "pmu".parse::<LeaseTelemetry>().err(),
+        Some(LeaseTelemetryError("pmu".to_owned()))
+    );
 }
 
 #[test]

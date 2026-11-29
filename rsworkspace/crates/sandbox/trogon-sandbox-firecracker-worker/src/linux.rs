@@ -19,8 +19,8 @@ use trogon_sandbox_firecracker_worker::process::{DirectLauncher, VmLauncher};
 use trogon_sandbox_firecracker_worker::telemetry::{LeaseTelemetry, LeaseUsageCollector};
 use trogon_sandbox_firecracker_worker::worker;
 
-/// The unified cgroup hierarchy the jailer creates lease cgroups in.
-const CGROUP_MOUNT: &str = "/sys/fs/cgroup";
+mod constants;
+use constants::CGROUP_MOUNT;
 
 #[derive(Parser, Debug)]
 #[command(
