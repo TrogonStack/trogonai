@@ -238,3 +238,26 @@ fn seed_users_are_parsed_in_the_platforms_own_id_format() {
     };
     assert!(matches!(error, SettingsError::SeedUser { .. }), "{error}");
 }
+
+/// A platform whose ids are tokens takes any id that can be part of an
+/// endpoint, and refuses one that cannot.
+#[test]
+fn token_user_ids_are_taken_as_they_are_and_refused_if_they_cannot_be_endpoints() {
+    let tokens = Platform {
+        user_ids: UserIdFormat::Token,
+        ..CHAT
+    };
+    let env = InMemoryEnv::new();
+    env.set("TELEGRAM_BOT_TOKEN", "secret-token");
+    env.set("CHANNEL_SEED_TELEGRAM_USERS", "U0123ABCD");
+    let Ok(settings) = BridgeSettings::from_env(&env, &tokens) else {
+        panic!("a token id seeds");
+    };
+    assert_eq!(settings.seed_users, vec![SafeToken::new("U0123ABCD").expect("token")]);
+
+    env.set("CHANNEL_SEED_TELEGRAM_USERS", "U01.23");
+    let Err(error) = BridgeSettings::from_env(&env, &tokens) else {
+        panic!("an id that cannot be an endpoint is refused");
+    };
+    assert!(matches!(error, SettingsError::SeedUser { .. }), "{error}");
+}

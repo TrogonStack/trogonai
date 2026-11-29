@@ -1981,6 +1981,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "channel-bridge-slack"
+version = "0.1.0"
+dependencies = [
+ "agent-client-protocol",
+ "anyhow",
+ "channel-acp-port",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "trogon-channel",
+ "trogon-std",
+ "trogon-telemetry",
+ "wiremock",
+]
+
+[[package]]
 name = "channel-bridge-telegram"
 version = "0.1.0"
 dependencies = [
