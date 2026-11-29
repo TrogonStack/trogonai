@@ -19,6 +19,7 @@ use trogon_std::NowV7;
 
 use crate::BufferedRenderClient;
 use crate::constants::{INBOUND_ACK_WAIT, INBOUND_MAX_DELIVER, NEW_SESSION_ACKNOWLEDGEMENT};
+use crate::dead_letters::{DeadLetters, Settled};
 use crate::lanes::Lanes;
 
 /// Normalize one platform's raw inbound payload into the channel-neutral event
@@ -146,12 +147,6 @@ pub fn inbound_consumer_config(durable_name: String) -> pull::Config {
     }
 }
 
-/// One place for the failure that leaves a message to JetStream's
-/// redelivery, so every path reports it the same way.
-fn report_unacked(error: &dyn std::fmt::Debug, endpoint: Option<&Endpoint>) {
-    error!(?error, endpoint = ?endpoint.map(Endpoint::kv_key), "Failed to process inbound message; leaving unacked for redelivery");
-}
-
 /// A `/new` and whether its sender may use it, settled once on admission so
 /// the lane and the turn act on the same answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -268,11 +263,13 @@ where
     /// still being answered, or still waiting its turn, and prompt the agent with
     /// it twice.
     ///
-    /// Failures are logged and leave the message unacked, so JetStream redelivers
-    /// it (`max_deliver` bounds the retries). Errors receiving from the consumer
-    /// are logged and skipped. Dropping the future abandons any turns in flight,
-    /// which are then redelivered like any other unacked message.
-    pub async fn consume<M, E>(&self, mut messages: M, progress_every: Duration)
+    /// A failure leaves the message unacked, so JetStream redelivers it, until
+    /// the delivery that fails is the last one `dead_letters` allows: that one
+    /// is stored as a dead letter and terminated instead of vanishing. Errors
+    /// receiving from the consumer are logged and skipped. Dropping the future
+    /// abandons any turns in flight, which are then redelivered like any other
+    /// unacked message.
+    pub async fn consume<M, E>(&self, mut messages: M, progress_every: Duration, dead_letters: &DeadLetters)
     where
         M: futures::Stream<Item = Result<async_nats::jetstream::Message, E>> + Unpin,
         E: std::fmt::Display,
@@ -292,20 +289,24 @@ where
                 next = messages.next(), if open => match next {
                     None => open = false,
                     Some(Err(e)) => warn!(error = %e, "Error receiving from inbound consumer"),
-                    Some(Ok(msg)) => admitting.push_back(self.admit(msg)),
-                },
-                Some(admitted) = admitting.next(), if !admitting.is_empty() => match admitted {
-                    Ok(Some(turn)) => {
-                        if let Some(start) = enqueue(&mut lanes, Rc::new(turn)) {
-                            running.push(self.run_turn(start));
+                    Some(Ok(msg)) => admitting.push_back(async move {
+                        match self.admit(msg).await {
+                            Ok(admitted) => admitted,
+                            Err((msg, e)) => {
+                                self.fail(&msg, &e, None, dead_letters).await;
+                                None
+                            }
                         }
-                    }
-                    Ok(None) => {}
-                    Err(e) => report_unacked(&e, None),
+                    }),
                 },
+                Some(admitted) = admitting.next(), if !admitting.is_empty() => {
+                    if let Some(start) = admitted.and_then(|turn| enqueue(&mut lanes, Rc::new(turn))) {
+                        running.push(self.run_turn(start, dead_letters));
+                    }
+                }
                 Some(lane) = running.next(), if !running.is_empty() => {
                     if let Some(next) = lanes.finish(&lane) {
-                        running.push(self.run_turn(next));
+                        running.push(self.run_turn(next, dead_letters));
                     }
                 }
                 _ = progress.tick() => {
@@ -325,11 +326,46 @@ where
     /// queued. A redelivered one that was already answered preempts nothing: it
     /// is only going to be acked, and stopping a later message for it would
     /// lose that message.
+    ///
+    /// A failure hands the message back with the error, so the caller can
+    /// settle it.
+    #[allow(clippy::type_complexity)]
     async fn admit(
         &self,
         msg: async_nats::jetstream::Message,
-    ) -> Result<Option<Turn<D::ReplyTo>>, PipelineError<P::Error, S::Error, <O as SendText<D::ReplyTo>>::Error>> {
-        match self.decode(&msg).await? {
+    ) -> Result<
+        Option<Turn<D::ReplyTo>>,
+        (
+            async_nats::jetstream::Message,
+            PipelineError<P::Error, S::Error, <O as SendText<D::ReplyTo>>::Error>,
+        ),
+    > {
+        match self.classify(&msg).await {
+            Ok(Some((event, reply_to, new_session, admission))) => Ok(Some(Turn {
+                msg,
+                event,
+                reply_to,
+                new_session,
+                admission,
+                stop: tokio::sync::Notify::new(),
+            })),
+            Ok(None) => Ok(None),
+            Err(e) => Err((msg, e)),
+        }
+    }
+
+    /// The decoding and the `/new` decisions behind [`admit`](Self::admit),
+    /// borrowing the message so a failure leaves it with the caller. A message
+    /// the bridge does not carry is acked here and comes back as `None`.
+    #[allow(clippy::type_complexity)]
+    async fn classify(
+        &self,
+        msg: &async_nats::jetstream::Message,
+    ) -> Result<
+        Option<(InboundEvent, D::ReplyTo, Option<NewSession>, Admission)>,
+        PipelineError<P::Error, S::Error, <O as SendText<D::ReplyTo>>::Error>,
+    > {
+        match self.decode(msg).await? {
             Some((event, reply_to)) => {
                 let new_session = match event.command {
                     Some(Command::NewSession) if self.sender_is_authorized(&event).await? => {
@@ -345,26 +381,53 @@ where
                 } else {
                     Admission::Queue
                 };
-                Ok(Some(Turn {
-                    msg,
-                    event,
-                    reply_to,
-                    new_session,
-                    admission,
-                    stop: tokio::sync::Notify::new(),
-                }))
+                Ok(Some((event, reply_to, new_session, admission)))
             }
-            None => ack(&msg).await.map(|()| None),
+            None => ack(msg).await.map(|()| None),
         }
     }
 
     /// Run one turn to its end and hand back its lane, so the next message
     /// waiting in that chat can start.
-    async fn run_turn(&self, turn: Rc<Turn<D::ReplyTo>>) -> Endpoint {
+    async fn run_turn(&self, turn: Rc<Turn<D::ReplyTo>>, dead_letters: &DeadLetters) -> Endpoint {
         if let Err(e) = self.process(&turn).await {
-            report_unacked(&e, Some(turn.lane()));
+            self.fail(&turn.msg, &e, Some(turn.lane()), dead_letters).await;
         }
         turn.lane().clone()
+    }
+
+    /// A delivery failed: leave it for redelivery, or, if it was the last one,
+    /// store it as a dead letter. If even that fails, it stays unacked and
+    /// JetStream's own exhaustion applies.
+    async fn fail(
+        &self,
+        msg: &async_nats::jetstream::Message,
+        error: &PipelineError<P::Error, S::Error, <O as SendText<D::ReplyTo>>::Error>,
+        endpoint: Option<&Endpoint>,
+        dead_letters: &DeadLetters,
+    ) {
+        let endpoint = endpoint.map(Endpoint::kv_key);
+        match dead_letters.settle(msg, error).await {
+            Ok(Settled::Retry { delivered }) => {
+                error!(
+                    ?error,
+                    ?endpoint,
+                    delivered,
+                    "Failed to process inbound message; leaving unacked for redelivery"
+                );
+            }
+            Ok(Settled::DeadLettered { delivered }) => {
+                error!(
+                    ?error,
+                    ?endpoint,
+                    delivered,
+                    "Failed to process inbound message on its last delivery; stored as a dead letter"
+                );
+            }
+            Err(settle_error) => {
+                error!(?error, ?endpoint, settle_error = ?settle_error, "Failed to process inbound message, and could not store it as a dead letter; leaving unacked");
+            }
+        }
     }
 
     /// Prompt, unless a `/new` stops the turn first (`None`). A stopped prompt
@@ -428,7 +491,7 @@ where
         &self,
         msg: &async_nats::jetstream::Message,
     ) -> Result<(), PipelineError<P::Error, S::Error, <O as SendText<D::ReplyTo>>::Error>> {
-        match self.admit(msg.clone()).await? {
+        match self.admit(msg.clone()).await.map_err(|(_, e)| e)? {
             Some(turn) => self.process(&turn).await,
             None => Ok(()),
         }

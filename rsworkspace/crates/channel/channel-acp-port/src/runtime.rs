@@ -24,7 +24,8 @@ use trogon_std::UuidV7Generator;
 use trogon_std::signal::shutdown_signal;
 use trogon_telemetry::ServiceName;
 
-use crate::constants::INBOUND_PROGRESS_INTERVAL;
+use crate::constants::{INBOUND_MAX_DELIVER, INBOUND_PROGRESS_INTERVAL};
+use crate::dead_letters::DeadLetters;
 use crate::pipeline::{DecodeInbound, Pipeline, SendText, SendTyping, inbound_consumer_config};
 use crate::settings::BridgeSettings;
 use crate::{AcpBridge, AcpPort, BufferedRenderClient, SessionMethods};
@@ -85,6 +86,8 @@ pub enum ServeError {
     Connect(#[from] trogon_nats::ConnectError),
     #[error("failed to open the channel store")]
     Store(#[from] ChannelStoreError),
+    #[error("failed to open the dead-letter stream")]
+    DeadLetters(#[source] async_nats::jetstream::context::CreateStreamError),
     #[error(transparent)]
     Seed(#[from] SeedError),
     #[error(transparent)]
@@ -196,12 +199,15 @@ where
         let js = async_nats::jetstream::new(nats.clone());
         let store = ChannelStore::ensure(&js, &settings.channel_prefix).await?;
         seed_principals(&store, settings).await?;
+        let dead_letters = DeadLetters::ensure(&js, &settings.channel_prefix, INBOUND_MAX_DELIVER)
+            .await
+            .map_err(ServeError::DeadLetters)?;
         let Inbound { claims, messages } = open_inbound(&js, settings, self.durable, self.filter_subject).await?;
 
         // The ACP connection is not `Send`, so its client task runs on this
         // thread.
         tokio::task::LocalSet::new()
-            .run_until(self.run(nats, &store, &claims, messages, shutdown_signal()))
+            .run_until(self.run(nats, &store, &claims, &dead_letters, messages, shutdown_signal()))
             .await?;
         Ok(())
     }
@@ -216,6 +222,7 @@ where
         nats: async_nats::Client,
         store: &ChannelStore,
         claims: &ClaimResolver<NatsObjectStore>,
+        dead_letters: &DeadLetters,
         messages: M,
         shutdown: S,
     ) -> Result<(), RunError>
@@ -270,7 +277,7 @@ where
                 Ok(())
             }
             result = client_task.handle_mut() => Err(RunError::ClientTaskEnded(result.err())),
-            () = pipeline.consume(messages, INBOUND_PROGRESS_INTERVAL) => Err(RunError::InboundEnded),
+            () = pipeline.consume(messages, INBOUND_PROGRESS_INTERVAL, dead_letters) => Err(RunError::InboundEnded),
         }
     }
 }

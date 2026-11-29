@@ -64,7 +64,15 @@ runs for minutes, so every message the bridge holds, running or queued behind
 its chat's running turn, is marked in progress every 60 seconds; `ack_wait` (600
 seconds) only expires for a bridge that stopped heartbeating, and a live turn is
 never redelivered from under itself. A turn that fails is left unacked so
-JetStream redelivers, bounded by `max_deliver` 5. Delivery is still at least
+JetStream redelivers, bounded by `max_deliver` 5. A delivery that fails and was
+the fifth is not left to vanish: the bridge copies it, original headers and body
+included, into the environment's dead-letter stream
+`CHANNEL_DEAD_LETTERS_{prefix}` (subject
+`channel.dead_letters.{prefix}.{source stream}`, kept 30 days), stamps where it
+came from, how many deliveries it took and the error, and only then terminates
+it. The bridge decides this itself rather than listening for JetStream's
+max-deliveries advisory, which is core NATS and lost to a bridge that is down
+when it fires. Delivery is still at least
 once (an ack can be lost, a bridge can die between replying and acking), so a
 message whose reply went out is recorded in `channel_handled_{prefix}`, keyed
 by endpoint and `message_ref`, and a redelivery of it is acked without prompting
@@ -468,12 +476,11 @@ them change the topology above.
   reply went out is recorded as handled, so a bridge that dies mid-turn, or
   between sending the reply and writing the marker, answers that message again
   once it is redelivered.
-- **Exhausted redeliveries go nowhere.** A message the bridge keeps failing on is
-  dropped by JetStream after `max_deliver` 5 with no dead-letter subject, so a
-  claim whose object genuinely expired, or a bucket misconfiguration, costs five
-  loud failures and then silence. The failure is at least legible in the log,
-  which is the difference from acking on the first attempt, but nothing holds the
-  message for inspection.
+- **A delivery that never fails is never dead-lettered.** A bridge that dies
+  mid-turn on every delivery (a crash, an OOM) never reaches the failure path,
+  so JetStream drops that message after `max_deliver` with only its advisory.
+  Nothing replays dead letters yet either; they are for inspection, and replay
+  is publishing one back to its source subject by hand.
 - **The bridge exits if the agent is down at boot.** ACP `initialize` runs before
   the consumer opens and propagates its error, so an agent that is not yet
   reachable turns into a restart loop rather than a bridge that waits.
