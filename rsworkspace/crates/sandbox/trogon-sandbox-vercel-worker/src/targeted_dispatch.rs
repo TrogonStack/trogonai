@@ -20,11 +20,6 @@ impl VercelWorkerProvider {
             .map_err(|_| VercelDispatchError::AlreadyConfigured)
     }
 
-    /// The ledger targeted dispatches are kept in, when the worker keeps one.
-    pub fn dispatch_ledger(&self) -> Option<&Arc<AttemptLedger>> {
-        self.ledger.get()
-    }
-
     /// Leases the sandbox a targeted dispatch names, once per attempt. A repeat gets the first receipt, and an
     /// attempt that was cleaned up is refused. `lifecycle` is where the lease's lifecycle events go, if anywhere.
     pub async fn lease_dispatch(

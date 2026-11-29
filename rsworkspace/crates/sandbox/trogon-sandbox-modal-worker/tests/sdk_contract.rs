@@ -10,7 +10,7 @@ mod support;
 use support::*;
 use trogon_sandbox_contract::{DispatchAttemptId, WorkerId};
 use trogon_sandbox_modal_worker::{
-    ATTEMPT_TAG, AttemptLabel, ModalAppName, ModalSandboxApi, ModalSandboxSpec, PythonBridgeModalClient,
+    ATTEMPT_TAG, AttemptLabel, ModalApiError, ModalAppName, ModalSandboxApi, ModalSandboxSpec, PythonBridgeModalClient,
 };
 use trogon_std::env::{ReadEnv, SystemEnv};
 
@@ -83,7 +83,11 @@ async fn a_name_the_sdk_would_refuse_is_refused() -> TestResult {
         .err()
         .ok_or("the SDK took a bad name")?;
 
-    assert!(error.to_string().contains("Invalid Sandbox name"), "{error}");
+    // check_object_name raises modal.exception.InvalidError, which the bridge reports as its kind.
+    assert!(
+        matches!(&error, ModalApiError::Modal { kind, .. } if kind == "InvalidError"),
+        "{error}"
+    );
     Ok(())
 }
 

@@ -89,4 +89,4 @@ async fn an_extension_call_without_a_session_is_refused_as_bad_params() {
     assert!(nats.published_messages().is_empty());
 }
 
-mod extension_round_trip;
+mod extension_round_trip_tests;

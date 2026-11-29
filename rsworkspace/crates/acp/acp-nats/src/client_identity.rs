@@ -13,18 +13,13 @@
 //! value. It catches a second client misconfigured onto a prefix it should not
 //! share; keeping clients apart for real takes NATS permissions per prefix.
 
+use crate::constants::ACP_CLIENT_HEADER;
 use async_nats::HeaderMap;
 use bytes::Bytes;
 use std::sync::{Arc, PoisonError, RwLock};
 use tracing::warn;
 use trogon_nats::jetstream::{JetStreamGetStream, JetStreamPublisher};
 use trogon_nats::{FlushClient, PublishClient, RequestClient, SubscribeClient};
-
-/// The header naming the client that sent a request: the `clientInfo.name`
-/// from that client's last `initialize`. Absent when the client sent no
-/// `clientInfo`, when the name cannot travel as a header value, and on
-/// requests from older bridges.
-pub const ACP_CLIENT_HEADER: &str = "X-Acp-Client";
 
 /// The client a request's headers name, if any.
 pub fn requesting_client(headers: Option<&HeaderMap>) -> Option<&str> {
