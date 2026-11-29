@@ -1,3 +1,4 @@
+use crate::agent_port::AgentSessionId;
 use crate::conversation::{ConversationId, ConversationRecord};
 use crate::conversation_key::ConversationKey;
 use crate::endpoint::{Endpoint, PrincipalId};
@@ -41,7 +42,9 @@ pub enum ChannelStoreError {
     #[error("failed to read a conversation binding while listing them")]
     ReadBindingKey(#[source] async_nats::jetstream::kv::WatcherError),
     #[error("failed to forget an idle conversation")]
-    Forget(#[source] async_nats::jetstream::kv::DeleteError),
+    Forget(#[source] async_nats::jetstream::kv::PurgeError),
+    #[error("failed to mark a conversation active")]
+    MarkActive(#[source] async_nats::jetstream::kv::UpdateError),
     /// The conversation record was written but binding its endpoint failed. The
     /// record has been rolled back, so the store is as it was before the call.
     #[error("failed to bind {conversation_key} to new conversation {conversation}: {source}")]
@@ -110,17 +113,16 @@ impl From<BoundConversationError> for ChannelStoreError {
     }
 }
 
-/// A binding key of an endpoint's three tokens plus a thread's.
-const THREAD_KEY_TOKENS: usize = 4;
-
 /// A thread's conversation found idle, as [`ChannelStore::forget_thread`]
-/// needs it: where it is bound and at which revision, and what it holds.
+/// needs it: where it is bound, the revisions its binding and record were
+/// read at, and the session it holds.
 #[derive(Debug, Clone)]
 pub struct IdleThread {
     binding: String,
-    revision: u64,
-    pub id: ConversationId,
-    pub record: ConversationRecord,
+    binding_revision: u64,
+    id: ConversationId,
+    record_revision: u64,
+    record: ConversationRecord,
 }
 
 impl IdleThread {
@@ -128,15 +130,37 @@ impl IdleThread {
     pub fn binding(&self) -> &str {
         &self.binding
     }
+
+    /// The agent session the thread held when it was found idle.
+    pub fn session(&self) -> Option<&AgentSessionId> {
+        self.record.current_session.as_ref()
+    }
+}
+
+/// An entry that holds a value, as opposed to the marker a delete or purge
+/// leaves in its place, which [`jetstream::kv::Store::entry`] also returns.
+fn live(entry: Option<jetstream::kv::Entry>) -> Option<jetstream::kv::Entry> {
+    entry.filter(|entry| entry.operation == jetstream::kv::Operation::Put)
 }
 
 /// What [`ChannelStore::forget_thread`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Forgotten {
-    /// The binding and the record are gone.
+pub enum ForgetOutcome {
+    /// The record and the binding are gone.
     Forgotten,
-    /// The thread changed after it was found idle, so it was left as it is.
+    /// A turn touched the thread after it was found idle, so it was left as
+    /// it is.
     Revived,
+}
+
+/// What [`ChannelStore::mark_active`] found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Activity {
+    /// The record now says the conversation is active.
+    Marked,
+    /// The conversation was forgotten under the turn (an idle sweep won the
+    /// race); the turn has to start a new one.
+    Gone,
 }
 
 /// Which conversation an endpoint is bound to once
@@ -471,8 +495,8 @@ impl ChannelStore {
     /// The thread conversations last active before `idle_since` (Unix
     /// seconds). Only threads: a chat's own conversation is one per chat and
     /// bounded by the chats there are, where threads accumulate one per
-    /// conversation ever started. A thread's binding key is its endpoint's
-    /// three tokens plus the thread's, which is how one is told apart.
+    /// conversation ever started. An entry that cannot be read is logged and
+    /// skipped, so one bad record cannot stop every sweep after it.
     pub async fn idle_threads(&self, idle_since: i64) -> Result<Vec<IdleThread>, ChannelStoreError> {
         use futures::TryStreamExt as _;
         let keys: Vec<String> = self
@@ -480,53 +504,101 @@ impl ChannelStore {
             .keys()
             .await
             .map_err(ChannelStoreError::ListBindings)?
+            .try_filter(|key| std::future::ready(ConversationKey::is_thread_kv_key(key)))
             .try_collect()
             .await
             .map_err(ChannelStoreError::ReadBindingKey)?;
         let mut idle = Vec::new();
-        for binding in keys
-            .into_iter()
-            .filter(|key| key.split('.').count() == THREAD_KEY_TOKENS)
-        {
-            let Some(entry) = self.bindings.entry(&binding).await? else {
-                continue;
-            };
-            let revision = entry.revision;
-            let Some((id, record)) = self.bound_conversation(Some(entry.value)).await? else {
-                continue;
-            };
-            if record.last_activity_at < idle_since {
-                idle.push(IdleThread {
-                    binding,
-                    revision,
-                    id,
-                    record,
-                });
+        for binding in keys {
+            match self.idle_thread(binding.clone(), idle_since).await {
+                Ok(Some(thread)) => idle.push(thread),
+                Ok(None) => {}
+                Err(e) => tracing::warn!(error = %e, binding, "Skipping a thread binding that could not be read"),
             }
         }
         Ok(idle)
     }
 
-    /// Forget an idle thread's conversation: its binding, then its record. The
-    /// binding goes only at the revision it was found at, so a thread that
-    /// came back to life meanwhile (rebound, or a new conversation claimed it)
-    /// is left alone. Whatever comes next in that thread starts afresh.
-    pub async fn forget_thread(&self, idle: &IdleThread) -> Result<Forgotten, ChannelStoreError> {
-        if self
-            .bindings
-            .delete_expect_revision(&idle.binding, Some(idle.revision))
+    async fn idle_thread(&self, binding: String, idle_since: i64) -> Result<Option<IdleThread>, ChannelStoreError> {
+        let Some(bound) = live(self.bindings.entry(&binding).await?) else {
+            return Ok(None);
+        };
+        let id: ConversationId = serde_json::from_slice(&bound.value)?;
+        let Some(entry) = live(self.conversations.entry(id.as_str()).await?) else {
+            return Ok(None);
+        };
+        let record: ConversationRecord = serde_json::from_slice(&entry.value)?;
+        Ok((record.last_activity_at < idle_since).then_some(IdleThread {
+            binding,
+            binding_revision: bound.revision,
+            id,
+            record_revision: entry.revision,
+            record,
+        }))
+    }
+
+    /// Forget an idle thread's conversation: its record, then its binding.
+    ///
+    /// The record goes only at the revision it was found idle at, and a turn
+    /// marks its record active ([`mark_active`](Self::mark_active)) before it
+    /// prompts, so a thread a turn reached first is left alone, and a turn
+    /// that reaches it after finds it gone and starts afresh. Purged rather
+    /// than deleted, so no history of a forgotten thread is kept. The binding
+    /// goes at its own revision; one re-pointed meanwhile is a new
+    /// conversation's, and stays.
+    pub async fn forget_thread(&self, idle: &IdleThread) -> Result<ForgetOutcome, ChannelStoreError> {
+        match self
+            .conversations
+            .purge_expect_revision(idle.id.as_str(), Some(idle.record_revision))
             .await
-            .is_err()
         {
-            // Changed since it was found idle, or already gone: either way it
-            // is not this sweep's to forget.
-            return Ok(Forgotten::Revived);
+            Ok(()) => {}
+            Err(e) if e.kind() == jetstream::kv::UpdateErrorKind::WrongLastRevision => {
+                return Ok(ForgetOutcome::Revived);
+            }
+            Err(e) => return Err(ChannelStoreError::Forget(e)),
         }
-        self.conversations
-            .delete(idle.id.as_str())
+        match self
+            .bindings
+            .purge_expect_revision(&idle.binding, Some(idle.binding_revision))
             .await
-            .map_err(ChannelStoreError::Forget)?;
-        Ok(Forgotten::Forgotten)
+        {
+            Ok(()) => {}
+            Err(e) if e.kind() == jetstream::kv::UpdateErrorKind::WrongLastRevision => {}
+            // The record is gone, so nothing routes through this binding any
+            // more; a lookup reads it as unbound and the next message reclaims
+            // it. Logged, not failed: the thread is forgotten either way.
+            Err(e) => {
+                tracing::warn!(error = %e, binding = idle.binding, "Failed to purge a forgotten thread's binding")
+            }
+        }
+        Ok(ForgetOutcome::Forgotten)
+    }
+
+    /// Mark a thread's conversation active before a turn prompts it, at the
+    /// revision it was read at. A record an idle sweep has already taken, or
+    /// is taking, is reported [`Activity::Gone`] rather than written back:
+    /// writing it would leave a record no binding leads to.
+    pub async fn mark_active(
+        &self,
+        id: &ConversationId,
+        record: &mut ConversationRecord,
+        now: i64,
+    ) -> Result<Activity, ChannelStoreError> {
+        // A purged record still reads back as an entry: its purge marker.
+        let Some(entry) = live(self.conversations.entry(id.as_str()).await?) else {
+            return Ok(Activity::Gone);
+        };
+        record.last_activity_at = now;
+        match self
+            .conversations
+            .update(id.as_str(), serde_json::to_vec(record)?.into(), entry.revision)
+            .await
+        {
+            Ok(_) => Ok(Activity::Marked),
+            Err(e) if e.kind() == jetstream::kv::UpdateErrorKind::WrongLastRevision => Ok(Activity::Gone),
+            Err(e) => Err(ChannelStoreError::MarkActive(e)),
+        }
     }
 
     /// Update a conversation record in place (session replacement, activity).

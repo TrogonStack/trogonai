@@ -12,8 +12,8 @@ use async_nats::jetstream::consumer::{DeliverPolicy, pull};
 use futures::stream::{FuturesOrdered, FuturesUnordered, StreamExt as _};
 use tracing::{error, info, warn};
 use trogon_channel::{
-    AgentId, AgentPort, AgentPortError as _, AgentSessionId, ChannelAccount, ChannelStore, ChannelStoreError, Command,
-    ConversationId, ConversationKey, ConversationRecord, Endpoint, InboundEvent, ReleaseReason, Sender,
+    Activity, AgentId, AgentPort, AgentPortError as _, AgentSessionId, ChannelAccount, ChannelStore, ChannelStoreError,
+    Command, ConversationId, ConversationKey, ConversationRecord, Endpoint, InboundEvent, ReleaseReason, Sender,
 };
 use trogon_nats::jetstream::{ClaimResolveError, ClaimResolver, ObjectStoreGet};
 use trogon_std::NowV7;
@@ -593,7 +593,20 @@ where
 
         let now = now_unix();
         let key = turn.lane();
-        let (conversation_id, mut record) = match self.store.conversation_for(key).await? {
+        // A thread's conversation is marked active before it is used, so an
+        // idle sweep that has not reached it yet leaves it alone; one that
+        // already forgot it leaves this turn to start afresh.
+        let existing = match self.store.conversation_for(key).await? {
+            Some((id, mut record)) if key.is_thread() => match self.store.mark_active(&id, &mut record, now).await? {
+                Activity::Marked => Some((id, record)),
+                Activity::Gone => {
+                    info!(conversation_key = %key, "Thread was forgotten as idle; starting afresh");
+                    None
+                }
+            },
+            found => found,
+        };
+        let (conversation_id, mut record) = match existing {
             Some(found) => found,
             None => {
                 // Routing policy: every new conversation binds to the single

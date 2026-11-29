@@ -13,7 +13,7 @@ mod tests;
 use std::convert::Infallible;
 
 use tracing::{info, warn};
-use trogon_channel::{AgentPort, ChannelStore, Forgotten, ReleaseReason};
+use trogon_channel::{AgentPort, ChannelStore, ForgetOutcome, ReleaseReason};
 
 use crate::BufferedRenderClient;
 use crate::live_reply::interval_after;
@@ -37,9 +37,10 @@ pub(crate) async fn forget_idle_threads<P: AgentPort>(
 
 /// One sweep at `now` (Unix seconds); returns how many threads it forgot.
 ///
-/// A thread is forgotten before its session is released, and only if its
-/// binding is still as it was found: a thread that came back to life between
-/// the two keeps its session. A failure is logged and left for the next sweep.
+/// A thread is forgotten before its session is released, and only if no turn
+/// has touched it since it was found idle (see
+/// [`ChannelStore::forget_thread`]): a thread that came back to life keeps its
+/// session. A failure is logged and left for the next sweep.
 pub(crate) async fn sweep<P: AgentPort>(
     store: &ChannelStore,
     port: &P,
@@ -47,7 +48,7 @@ pub(crate) async fn sweep<P: AgentPort>(
     ttl: ThreadIdleTtl,
     now: i64,
 ) -> usize {
-    let idle_since = now.saturating_sub(i64::try_from(ttl.as_secs()).unwrap_or(i64::MAX));
+    let idle_since = ttl.idle_since(now);
     let idle = match store.idle_threads(idle_since).await {
         Ok(idle) => idle,
         Err(e) => {
@@ -58,9 +59,9 @@ pub(crate) async fn sweep<P: AgentPort>(
     let mut forgotten = 0;
     for thread in idle {
         match store.forget_thread(&thread).await {
-            Ok(Forgotten::Forgotten) => {
+            Ok(ForgetOutcome::Forgotten) => {
                 forgotten += 1;
-                if let Some(session) = &thread.record.current_session {
+                if let Some(session) = thread.session() {
                     renderer.discard(session.as_str());
                     let release = port.release_session(session, ReleaseReason::Idle).await;
                     info!(
@@ -74,7 +75,7 @@ pub(crate) async fn sweep<P: AgentPort>(
                     info!(thread = thread.binding(), "Forgot an idle thread");
                 }
             }
-            Ok(Forgotten::Revived) => {}
+            Ok(ForgetOutcome::Revived) => {}
             Err(e) => {
                 warn!(error = %e, thread = thread.binding(), "Failed to forget an idle thread; trying again next sweep")
             }

@@ -16,3 +16,9 @@ fn sweeps_are_a_fraction_of_the_ttl_between_a_minute_and_an_hour() {
         Duration::from_secs(150)
     );
 }
+
+#[test]
+fn a_thread_is_idle_once_it_was_last_active_a_ttl_ago() {
+    let ttl = "1".parse::<ThreadIdleTtl>().expect("ttl");
+    assert_eq!(ttl.idle_since(10_000), 10_000 - 3600);
+}

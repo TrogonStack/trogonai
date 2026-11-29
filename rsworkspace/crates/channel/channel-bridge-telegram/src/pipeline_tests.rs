@@ -2138,3 +2138,46 @@ async fn two_threads_of_one_chat_run_apart_and_keep_their_own_sessions() {
     assert_eq!(sessions.len(), 2, "each thread prompted on a session of its own");
     assert_eq!(*harness.port.sessions_created.borrow(), 2);
 }
+
+/// A thread forgotten as idle leaves nothing behind for its next message to
+/// trip over: that message opens a fresh conversation, on a fresh session.
+#[tokio::test]
+async fn a_message_in_a_forgotten_thread_starts_afresh() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "FORGOT", std::time::Duration::from_secs(30), &[42]).await;
+    let harness = Harness::new("hi there");
+    let decoder = ThreadedDecoder(harness.decoder());
+    let pipeline = harness.pipeline(&store, &decoder);
+    let consumer: async_nats::jetstream::consumer::PullConsumer =
+        stream.get_consumer("bridge-test").await.expect("consumer");
+    let mut messages = consumer.messages().await.expect("messages");
+
+    publish_update(&js, "forgot.message", raw_update(1, 42, 42, "t1 hello")).await;
+    pipeline
+        .handle_message(&next_message(&mut messages).await)
+        .await
+        .expect("handled");
+    for idle in store.idle_threads(i64::MAX).await.expect("listed") {
+        store.forget_thread(&idle).await.expect("forgotten");
+    }
+    publish_update(&js, "forgot.message", raw_update(2, 42, 42, "t1 back again")).await;
+    pipeline
+        .handle_message(&next_message(&mut messages).await)
+        .await
+        .expect("handled");
+
+    assert_eq!(
+        *harness.port.sessions_created.borrow(),
+        2,
+        "the old session is not reused"
+    );
+    let sent: Vec<String> = harness
+        .outbound
+        .sent
+        .borrow()
+        .iter()
+        .map(|(_, text)| text.clone())
+        .collect();
+    assert_eq!(sent, ["hi there", "hi there"], "both answered");
+}

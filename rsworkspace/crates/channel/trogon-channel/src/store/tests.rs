@@ -843,13 +843,53 @@ async fn a_thread_that_changed_after_it_was_found_idle_is_not_forgotten() {
 
     let idle = store.idle_threads(100).await.expect("listed");
     assert_eq!(idle.len(), 1);
-    let bindings = js.get_key_value("channel_bindings_revived").await.expect("bucket");
-    let value = bindings.get(thread.kv_key()).await.expect("get").expect("bound");
-    bindings.put(thread.kv_key(), value).await.expect("touched");
+    // A turn reaches the thread before the sweep does.
+    let (id, mut current) = store.conversation_for(&thread).await.expect("lookup").expect("bound");
+    assert_eq!(
+        store.mark_active(&id, &mut current, 500).await.expect("marked"),
+        crate::Activity::Marked
+    );
 
     assert_eq!(
         store.forget_thread(&idle[0]).await.expect("settled"),
-        crate::Forgotten::Revived
+        crate::ForgetOutcome::Revived
     );
     assert!(store.conversation_for(&thread).await.expect("lookup").is_some());
+}
+
+/// A sweep that reaches a thread first wins: a turn that read the record
+/// before it was forgotten finds it gone when it marks it active, rather than
+/// writing back a record no binding leads to.
+#[tokio::test]
+async fn a_turn_that_reaches_a_thread_after_it_was_forgotten_finds_it_gone() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let store = ChannelStore::ensure(&js, "racing").await.expect("store");
+    let channel = Endpoint::new("slack", "mybot", "C0CHAN").expect("endpoint");
+    let thread = ConversationKey::new(channel, Some(crate::ThreadRef::from(1)));
+    let mut old = record(&principal("user-s"));
+    old.last_activity_at = 0;
+    store
+        .create_conversation(&thread, &old, &UuidV7Generator)
+        .await
+        .expect("bound");
+    let (id, mut read_by_the_turn) = store.conversation_for(&thread).await.expect("lookup").expect("bound");
+
+    let idle = store.idle_threads(100).await.expect("listed");
+    assert_eq!(
+        store.forget_thread(&idle[0]).await.expect("settled"),
+        crate::ForgetOutcome::Forgotten
+    );
+
+    assert_eq!(
+        store
+            .mark_active(&id, &mut read_by_the_turn, 500)
+            .await
+            .expect("checked"),
+        crate::Activity::Gone
+    );
+    assert!(
+        store.conversation_for(&thread).await.expect("lookup").is_none(),
+        "nothing written back"
+    );
 }

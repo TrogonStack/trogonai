@@ -14,12 +14,14 @@ use crate::constants::DEFAULT_THREAD_IDLE_HOURS;
 pub struct ThreadIdleTtl(NonZeroU64);
 
 impl ThreadIdleTtl {
-    pub const fn from_hours(hours: NonZeroU64) -> Self {
-        Self(hours)
-    }
-
     pub fn as_secs(self) -> u64 {
         self.0.get().saturating_mul(60 * 60)
+    }
+
+    /// The moment (Unix seconds) before which a thread last active counts as
+    /// idle, seen from `now`.
+    pub fn idle_since(self, now: i64) -> i64 {
+        now.saturating_sub(i64::try_from(self.as_secs()).unwrap_or(i64::MAX))
     }
 
     /// How often to look for idle threads: a small fraction of the TTL, so a
