@@ -25,24 +25,34 @@ impl BufferedRenderClient {
         }
     }
 
+    /// The buffers, recovered if a holder panicked: a buffer is only text, and
+    /// no write to it is left half done.
+    fn buffers(&self) -> std::sync::MutexGuard<'_, HashMap<String, String>> {
+        self.buffers.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     /// Take the accumulated agent text for a session, if any.
     pub fn take_buffer(&self, session_id: &str) -> Option<String> {
-        self.buffers
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(session_id)
-            .filter(|s| !s.trim().is_empty())
+        self.buffers().remove(session_id).filter(|s| has_text(s))
+    }
+
+    /// What a session has written so far, left in place: a reply shown while
+    /// the agent is still writing it reads the buffer without taking it.
+    pub fn snapshot(&self, session_id: &str) -> Option<String> {
+        self.buffers().get(session_id).filter(|s| has_text(s)).cloned()
     }
 
     /// Drop whatever a session accumulated without sending it. A released
     /// session can still have text in flight, and none of it belongs to the
     /// conversation that moved on.
     pub fn discard(&self, session_id: &str) {
-        self.buffers
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(session_id);
+        self.buffers().remove(session_id);
     }
+}
+
+/// Whitespace alone is nothing to show or send.
+fn has_text(text: &str) -> bool {
+    !text.trim().is_empty()
 }
 
 impl Default for BufferedRenderClient {
@@ -67,7 +77,7 @@ impl ClientHandler for BufferedRenderClient {
         match args.update {
             SessionUpdate::AgentMessageChunk(chunk) => {
                 if let ContentBlock::Text(text) = chunk.content {
-                    let mut buffers = self.buffers.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    let mut buffers = self.buffers();
                     match buffers.get_mut(&*args.session_id.0) {
                         Some(buffer) => buffer.push_str(&text.text),
                         None => {

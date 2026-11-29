@@ -27,7 +27,7 @@ use trogon_telemetry::ServiceName;
 use crate::constants::INBOUND_PROGRESS_INTERVAL;
 use crate::dead_letters::{DeadLetters, EnsureDeadLettersError};
 use crate::delivery_limit::DeliveryLimit;
-use crate::pipeline::{DecodeInbound, Pipeline, SendText, SendTyping, inbound_consumer_config};
+use crate::pipeline::{DecodeInbound, EditText, Pipeline, SendTyping, inbound_consumer_config};
 use crate::settings::BridgeSettings;
 use crate::{AcpBridge, AcpPort, BufferedRenderClient, SessionMethods};
 
@@ -200,7 +200,7 @@ pub struct BridgeRuntime<'a, D, O> {
 impl<D, O> BridgeRuntime<'_, D, O>
 where
     D: DecodeInbound,
-    O: SendTyping<D::ReplyTo> + SendText<D::ReplyTo>,
+    O: SendTyping<D::ReplyTo> + EditText<D::ReplyTo>,
 {
     /// Boot and serve until a shutdown signal.
     pub async fn serve(self) -> Result<(), ServeError> {
