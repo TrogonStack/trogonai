@@ -5,6 +5,9 @@ use crate::test_support::LocalNats;
 use std::sync::atomic::AtomicBool;
 use tokio::sync::Notify;
 
+// The broker requires targeted dispatch for Fly, even with a simulated worker.
+const PROVIDER: ProviderKind = ProviderKind::Fly;
+
 /// Applies each worker request on arrival and holds only the first pause reply.
 #[derive(Default)]
 struct DelayedPauseReply {
@@ -19,8 +22,8 @@ struct DelayedPauseReply {
 impl crate::bus::BrokerBus for DelayedPauseReply {
     async fn request(&self, subject: &str, payload: Bytes) -> anyhow::Result<Bytes> {
         let request: SandboxFreezeRequest = serde_json::from_slice(&payload)?;
-        let pause = subject == subjects::provider_pause(ProviderKind::Mock, &request.lease_id);
-        anyhow::ensure!(pause || subject == subjects::provider_resume(ProviderKind::Mock, &request.lease_id));
+        let pause = subject == subjects::provider_pause(PROVIDER, &request.lease_id);
+        anyhow::ensure!(pause || subject == subjects::provider_resume(PROVIDER, &request.lease_id));
         if self.paused.swap(pause, Ordering::SeqCst) != pause {
             self.changes.fetch_add(1, Ordering::SeqCst);
         }
@@ -42,7 +45,7 @@ async fn replica(server: &LocalNats, owner: &str) -> anyhow::Result<BrokerCore> 
     let mut core = durable_core(LaunchBus::new(false), operations, owner)?;
     core.active_leases = Arc::new(NatsKvActiveLeaseStore::new(js.clone(), "leases").await?);
     core.idempotency = Arc::new(NatsKvIdempotencyStore::new(js, "idempotency").await?);
-    use_targeted_worker(&mut core, ProviderKind::Mock).await?;
+    use_targeted_worker(&mut core, PROVIDER).await?;
     Ok(core)
 }
 
@@ -51,12 +54,17 @@ async fn delayed_pause_reply_preserves_a_resumed_targeted_lease() -> TestResult 
     let server = LocalNats::start().await;
     let mut first = replica(&server, "broker-a").await?;
     let mut second = replica(&server, "broker-b").await?;
-    let create = create_with(ProviderKind::Mock, "create")?;
+    let create = create_with(PROVIDER, "create")?;
     let tenant = create.tenant.clone();
     let LeaseResponse::Granted(grant) = first.handle_lease_request(create).await else {
         return Err("expected a lease from the targeted worker".into());
     };
     let lease = grant.lease_id;
+    let created = first.active_leases.get(&lease).await?.context("created lease")?;
+    assert!(
+        created.dispatch_attempt.is_some(),
+        "exercise the targeted lease update guard"
+    );
     let worker = Arc::new(DelayedPauseReply::default());
     first.bus = worker.clone();
     second.bus = worker.clone();
@@ -97,10 +105,6 @@ async fn delayed_pause_reply_preserves_a_resumed_targeted_lease() -> TestResult 
             .await;
         assert!(matches!(resume, ResumeLeaseResponse::Resumed { .. }), "{resume:?}");
         let resumed = second.active_leases.get(&lease).await?.context("resumed lease")?;
-        assert!(
-            resumed.dispatch_attempt.is_some(),
-            "exercise the targeted lease update guard"
-        );
         assert_eq!(resumed.status, LeaseStatus::Running);
         assert!(!worker.paused.load(Ordering::SeqCst));
         worker.deliver_reply.notify_one();
