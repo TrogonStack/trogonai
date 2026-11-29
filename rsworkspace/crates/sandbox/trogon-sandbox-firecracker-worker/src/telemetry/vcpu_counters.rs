@@ -42,6 +42,8 @@ pub(crate) struct VcpuCounters {
 #[derive(Default)]
 struct LeaseThreads {
     counted: HashMap<i32, CounterGroup>,
+    /// Totals of threads that are gone, so the lease's sum never goes down.
+    retired: VcpuCounts,
     /// Threads whose counters could not be opened, so the failure is logged once.
     refused: HashSet<i32>,
 }
@@ -67,7 +69,17 @@ impl VcpuCounters {
                 continue;
             };
             let state = self.leases.entry(lease.clone()).or_default();
-            state.counted.retain(|tid, _| threads.contains(tid));
+            let gone: Vec<_> = state
+                .counted
+                .keys()
+                .filter(|tid| !threads.contains(tid))
+                .copied()
+                .collect();
+            for tid in gone {
+                if let Some(group) = state.counted.remove(&tid) {
+                    state.retired.add(group.totals.scaled);
+                }
+            }
             state.refused.retain(|tid| threads.contains(tid));
             for tid in threads {
                 if state.counted.contains_key(&tid) || state.refused.contains(&tid) || !is_vcpu_thread(tid) {
@@ -83,7 +95,7 @@ impl VcpuCounters {
                     }
                 }
             }
-            let mut total = VcpuCounts::default();
+            let mut total = state.retired;
             for group in state.counted.values_mut() {
                 if let Ok(values) = group.read() {
                     total.add(values);
@@ -111,6 +123,7 @@ fn is_vcpu_thread(tid: i32) -> bool {
 struct CounterGroup {
     leader: File,
     _members: Vec<OwnedFd>,
+    totals: ScaledTotals,
 }
 
 impl CounterGroup {
@@ -128,10 +141,12 @@ impl CounterGroup {
         Ok(Self {
             leader,
             _members: members,
+            totals: ScaledTotals::default(),
         })
     }
 
-    /// The group's values in [`EVENTS`] order, scaled by `time_enabled / time_running`.
+    /// The group's cumulative values in [`EVENTS`] order, each interval scaled by its own
+    /// `time_enabled / time_running`, so the totals never go down.
     fn read(&mut self) -> io::Result<[u64; EVENTS.len()]> {
         // PERF_FORMAT_GROUP with both times: nr, time_enabled, time_running, then one value per event.
         let mut buffer = [0_u8; (3 + EVENTS.len()) * 8];
@@ -140,11 +155,39 @@ impl CounterGroup {
             .chunks_exact(8)
             .map(|chunk| chunk.try_into().map(u64::from_ne_bytes).unwrap_or(0));
         let (_nr, enabled, running) = (words.next(), words.next().unwrap_or(0), words.next().unwrap_or(0));
-        let mut values = [0_u64; EVENTS.len()];
-        for (value, raw) in values.iter_mut().zip(words) {
-            *value = scale(raw, enabled, running);
+        let mut raw = [0_u64; EVENTS.len()];
+        for (value, word) in raw.iter_mut().zip(words) {
+            *value = word;
         }
-        Ok(values)
+        Ok(self.totals.advance(raw, enabled, running))
+    }
+}
+
+/// Scaled running totals of one counter group.
+///
+/// Extrapolating the lifetime count as `raw * enabled / running` on every read re-estimates
+/// the past: when multiplexing eases, that ratio falls and the total can drop, which a
+/// Prometheus counter reads as a reset. Scaling each interval's increase by that interval's
+/// own ratio and adding it up keeps the totals monotonic.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct ScaledTotals {
+    raw: [u64; EVENTS.len()],
+    enabled: u64,
+    running: u64,
+    scaled: [u64; EVENTS.len()],
+}
+
+impl ScaledTotals {
+    fn advance(&mut self, raw: [u64; EVENTS.len()], enabled: u64, running: u64) -> [u64; EVENTS.len()] {
+        let enabled_delta = enabled.saturating_sub(self.enabled);
+        let running_delta = running.saturating_sub(self.running);
+        for ((scaled, last), now) in self.scaled.iter_mut().zip(&mut self.raw).zip(raw) {
+            *scaled = scaled.saturating_add(scale(now.saturating_sub(*last), enabled_delta, running_delta));
+            *last = now;
+        }
+        self.enabled = enabled;
+        self.running = running;
+        self.scaled
     }
 }
 

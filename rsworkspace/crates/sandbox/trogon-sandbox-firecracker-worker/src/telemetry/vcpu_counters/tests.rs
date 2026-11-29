@@ -40,6 +40,30 @@ fn an_extrapolation_past_u64_saturates() {
 }
 
 #[test]
+fn totals_do_not_drop_when_multiplexing_eases() {
+    let mut totals = ScaledTotals::default();
+    // First interval: the group ran a quarter of the time, so 100 raw counts extrapolate to 400.
+    assert_eq!(totals.advance([100; 4], 100, 25), [400; 4]);
+    // Second interval: it ran the whole time and counted 50 more. Re-extrapolating the
+    // lifetime (150 * 200 / 125 = 240) would drop below 400; adding the interval does not.
+    assert_eq!(totals.advance([150; 4], 200, 125), [450; 4]);
+}
+
+#[test]
+fn an_interval_the_group_never_ran_adds_nothing() {
+    let mut totals = ScaledTotals::default();
+    assert_eq!(totals.advance([10; 4], 10, 10), [10; 4]);
+    assert_eq!(totals.advance([10; 4], 20, 10), [10; 4]);
+}
+
+#[test]
+fn a_counter_reading_lower_than_before_adds_nothing() {
+    let mut totals = ScaledTotals::default();
+    assert_eq!(totals.advance([10; 4], 10, 10), [10; 4]);
+    assert_eq!(totals.advance([5; 4], 20, 20), [10; 4]);
+}
+
+#[test]
 fn threads_that_are_not_vcpus_get_no_counters() -> TestResult {
     let cgroup = lease_cgroup(&[current_tid()])?;
     let mut counters = VcpuCounters::default();
@@ -91,6 +115,13 @@ fn a_busy_vcpu_thread_is_counted_from_outside() -> TestResult {
     // A tight arithmetic loop retires well over one instruction per cycle.
     let ipc = (second.instructions - first.instructions) as f64 / (second.cycles - first.cycles) as f64;
     assert!(ipc > 1.0, "ipc {ipc}");
+
+    // A vCPU thread that leaves the cgroup keeps its counts in the lease's total.
+    let without_thread = lease_cgroup(&[current_tid()])?;
+    let leases = [("lease-a".to_owned(), without_thread.path().to_path_buf())];
+    let third = counters.sample(&leases).get("lease-a").copied().unwrap_or_default();
+    assert!(third.cycles >= second.cycles, "{second:?} -> {third:?}");
+    assert!(third.instructions >= second.instructions, "{second:?} -> {third:?}");
 
     assert!(counters.sample(&[]).is_empty());
     assert!(
