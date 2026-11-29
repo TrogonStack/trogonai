@@ -341,10 +341,17 @@ impl JetStreamJournalStore {
             Vec::new()
         } else {
             let budget = bounds.bytes() - snapshot_bytes;
-            let Some(events) = self.tail(subjects, after, covered + 1, count, budget).await? else {
-                return Ok(None);
-            };
-            events
+            match self.tail(subjects, after, covered + 1, count, budget).await {
+                Ok(Some(events)) => events,
+                Ok(None) => return Ok(None),
+                Err(JournalStoreError::TooLarge) => return Err(JournalStoreError::TooLarge),
+                // A checkpoint purging the tail mid-read can surface as a
+                // stalled or failed read; only a newer snapshot makes it a retry.
+                Err(error) => {
+                    let latest = self.last(&subjects.snapshot).await?.map_or(0, |stored| stored.sequence);
+                    return if latest == after { Err(error) } else { Ok(None) };
+                }
+            }
         };
         Ok(Some(JournalLoad {
             cursor: head.cursor,
@@ -504,14 +511,16 @@ impl JournalStore for JetStreamJournalStore {
         digest: &ContentHash,
         bytes: &[u8],
     ) -> Result<(), JournalStoreError> {
-        let subjects = self.subjects(id);
-        self.head_at(&subjects, epoch).await?;
         if ContentHash::of(bytes) != *digest {
             return Err(JournalStoreError::Invalid);
         }
+        let subjects = self.subjects(id);
         // Blobs sit outside the record wildcard, so a write that moves the
         // head never stores this blob: one look before the loop is enough.
+        // A blob already stored still needs the epoch, read after the look:
+        // epochs only advance, so one current then was current throughout.
         if self.checked_blob(&subjects, digest).await?.is_some() {
+            self.head_at(&subjects, epoch).await?;
             return Ok(());
         }
         let payload = Bytes::copy_from_slice(bytes);

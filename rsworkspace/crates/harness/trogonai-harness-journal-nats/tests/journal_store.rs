@@ -146,7 +146,7 @@ fn a_writer_is_refused_by_a_replacement_stream_on_its_subjects() {
 }
 
 #[test]
-fn records_past_theserver_payload_are_refused_before_sending() {
+fn records_past_the_server_payload_are_refused_before_sending() {
     block_on(async {
         let fixture = NatsFixture::start().await;
         let store = &fixture.store;
