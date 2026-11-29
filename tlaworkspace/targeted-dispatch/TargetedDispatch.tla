@@ -31,6 +31,16 @@
 (* with the epoch it recorded. A lease unconfirmed twice is purged when   *)
 (* the guard enforces.                                                     *)
 (*                                                                         *)
+(* Lost leases. A worker that destroys what it owns at startup (docker,   *)
+(* firecracker, proxmox, fly, space) records the row's backend gone; such *)
+(* a row is not held, and its cleanup confirms with no teardown. With     *)
+(* reports on, the guard also sends every started CleanupRequested row as *)
+(* lost, on its own `sandbox.worker.authority.<worker_id>` subject, which *)
+(* every broker replica subscribes to. A broker checks the report against *)
+(* the journal, never the index: a Pending or Running attempt with the    *)
+(* reported epoch is compare-and-swapped to Cancelling, which the          *)
+(* reconcilers then clean up; anything else is left alone.                *)
+(*                                                                         *)
 (* Switches:                                                               *)
 (*   EpochRace   the dispatch carries an epoch only when a second registry *)
 (*               query still lists the worker (the code), while the record *)
@@ -51,9 +61,14 @@
 (*               cleanup, "Adopt" keeps it (e2b, kubevirt, substrate).     *)
 (*   LoseLedger  the worker may lose its ledger file once.                 *)
 (*   Enforce     the guard purges, rather than only warns (the default).   *)
+(*   Report      the worker reports the leases it lost (TRUE), or the      *)
+(*               broker never learns (FALSE, the code today).              *)
+(*   Sweep       a restarted worker destroys the sandbox of a row it       *)
+(*               reopened for cleanup, and records its backend gone.       *)
 (*                                                                         *)
 (* One lease, one attempt, one worker. Time is abstract: a request may    *)
-(* time out at any moment, and the deadline passes once, fairly.          *)
+(* time out at any moment, and the deadline passes once, fairly, except   *)
+(* under ReportSpec, which checks that a lost lease ends without it.      *)
 (***************************************************************************)
 EXTENDS Naturals, FiniteSets, TLC
 
@@ -65,9 +80,12 @@ CONSTANTS
     Locate,
     Reopen,
     LoseLedger,
-    Enforce
+    Enforce,
+    Report,
+    Sweep
 
 ASSUME EpochRace \in BOOLEAN /\ LoseLedger \in BOOLEAN /\ Enforce \in BOOLEAN
+ASSUME Report \in BOOLEAN /\ Sweep \in BOOLEAN
 ASSUME Locate \in {"Receipt", "ReceiptFirst", "ReceiptFirstAck", "Lease"} /\ Reopen \in {"Open", "Adopt"}
 
 Statuses == {"None", "Pending", "Running", "Cancelling", "Released"}
@@ -83,7 +101,9 @@ VARIABLES
     bpc,                        \* per broker: [pc, req, rev]
     net,                        \* requests on their way to the worker
     rep,                        \* replies on their way to brokers
+    lnet,                       \* lost reports on their way to brokers
     wphase, wstarted, wreceipt, wepoch,     \* the worker's ledger row
+    wgone,                      \* the row records its backend gone
     wbusy,                      \* the allocation holding the gate, or NoReq
     wclean,                     \* cleanups marked, waiting for the gate
     sandbox,                    \* the backend holds the lease's sandbox
@@ -91,23 +111,25 @@ VARIABLES
     livePurge,                  \* the guard purged a lease the broker still owns
     expired, released, restarts, lost
 
-vars == <<jstatus, jsent, jrev, hist, index, bpc, net, rep, wphase, wstarted, wreceipt,
-          wepoch, wbusy, wclean, sandbox, strikes, livePurge, expired, released, restarts, lost>>
+vars == <<jstatus, jsent, jrev, hist, index, bpc, net, rep, lnet, wphase, wstarted, wreceipt,
+          wepoch, wgone, wbusy, wclean, sandbox, strikes, livePurge, expired, released, restarts,
+          lost>>
 
 broker == <<jstatus, jsent, jrev, hist, index, bpc>>
-worker == <<wphase, wstarted, wreceipt, wepoch, wbusy, wclean, sandbox>>
+worker == <<wphase, wstarted, wreceipt, wepoch, wgone, wbusy, wclean, sandbox>>
 
 TypeOK ==
     /\ jstatus \in Statuses /\ jsent \in BOOLEAN /\ jrev \in Nat
     /\ index \in Statuses /\ hist \subseteq Statuses
-    /\ wphase \in Phases /\ wepoch \in {0, 1} /\ strikes \in 0..2
+    /\ wphase \in Phases /\ wepoch \in {0, 1} /\ wgone \in BOOLEAN /\ strikes \in 0..2
+    /\ lnet \subseteq [b : Brokers, epoch : {0, 1}]
     /\ sandbox \in BOOLEAN /\ livePurge \in BOOLEAN
 
 Init ==
     /\ jstatus = "None" /\ jsent = FALSE /\ jrev = 0 /\ hist = {"None"} /\ index = "None"
     /\ bpc = [b \in Brokers |-> [pc |-> "idle", req |-> 0, rev |-> 0]]
-    /\ net = {} /\ rep = {}
-    /\ wphase = "Absent" /\ wstarted = FALSE /\ wreceipt = FALSE /\ wepoch = 0
+    /\ net = {} /\ rep = {} /\ lnet = {}
+    /\ wphase = "Absent" /\ wstarted = FALSE /\ wreceipt = FALSE /\ wepoch = 0 /\ wgone = FALSE
     /\ wbusy = NoReq /\ wclean = {} /\ sandbox = FALSE
     /\ strikes = 0 /\ livePurge = FALSE
     /\ expired = FALSE /\ released = FALSE /\ restarts = 0 /\ lost = FALSE
@@ -141,7 +163,7 @@ Admit(b) ==
     /\ jstatus = "None" /\ bpc[b].pc = "idle"
     /\ Journal("Pending", FALSE)
     /\ bpc' = [bpc EXCEPT ![b].pc = "admitted"]
-    /\ UNCHANGED <<net, rep, worker, strikes, livePurge, expired, released, restarts, lost>>
+    /\ UNCHANGED <<lnet, net, rep, worker, strikes, livePurge, expired, released, restarts, lost>>
 
 \* `admit` then `journal_pending_dispatch`: the send goes out even when the
 \* journal write lost, and then carries the revision admitted.
@@ -153,21 +175,21 @@ JournalAndSend(b) ==
              /\ Send(b, "dispatch", e, "wait", jrev + 1)
         ELSE /\ UNCHANGED <<jstatus, jsent, jrev, hist, index>>
              /\ Send(b, "dispatch", e, "wait", 1)
-    /\ UNCHANGED <<rep, worker, strikes, livePurge, expired, released, restarts, lost>>
+    /\ UNCHANGED <<lnet, rep, worker, strikes, livePurge, expired, released, restarts, lost>>
 
 \* `claim_redrive`: past the timeout, move `sent_at` and resend the attempt.
 Redrive(b) ==
     /\ bpc[b].pc = "idle" /\ jstatus = "Pending" /\ jsent /\ bpc[b].req < MaxReq
     /\ Journal("Pending", TRUE)
     /\ \E e \in DispatchEpochs : Send(b, "dispatch", e, "wait", jrev + 1)
-    /\ UNCHANGED <<rep, worker, strikes, livePurge, expired, released, restarts, lost>>
+    /\ UNCHANGED <<lnet, rep, worker, strikes, livePurge, expired, released, restarts, lost>>
 
 \* A client release, decided from the index.
 ClientRelease(b) ==
     /\ ~released /\ bpc[b].pc = "idle" /\ index \in {"Pending", "Running"}
     /\ released' = TRUE
     /\ bpc' = [bpc EXCEPT ![b].pc = "cancel"]
-    /\ UNCHANGED <<jstatus, jsent, jrev, hist, index, net, rep, worker, strikes, livePurge,
+    /\ UNCHANGED <<lnet, jstatus, jsent, jrev, hist, index, net, rep, worker, strikes, livePurge,
                    expired, restarts, lost>>
 
 \* The reconciler: cancel a lease past its deadline, retry a Cancelling one.
@@ -176,7 +198,7 @@ Reconcile(b) ==
     /\ \/ expired /\ jstatus \in {"Pending", "Running"}
        \/ jstatus = "Cancelling"
     /\ bpc' = [bpc EXCEPT ![b].pc = "cancel"]
-    /\ UNCHANGED <<jstatus, jsent, jrev, hist, index, net, rep, worker, strikes, livePurge,
+    /\ UNCHANGED <<lnet, jstatus, jsent, jrev, hist, index, net, rep, worker, strikes, livePurge,
                    expired, released, restarts, lost>>
 
 \* `cancel_targeted`: journal Cancelling, then ask the worker to clean up.
@@ -188,7 +210,7 @@ Cancel(b) ==
        ELSE /\ IF jstatus = "Cancelling" THEN UNCHANGED <<jstatus, jsent, jrev, hist, index>>
                                          ELSE Journal("Cancelling", FALSE)
             /\ Send(b, "cleanup", 0, "cleaning", 0)
-    /\ UNCHANGED <<rep, worker, strikes, livePurge, expired, released, restarts, lost>>
+    /\ UNCHANGED <<lnet, rep, worker, strikes, livePurge, expired, released, restarts, lost>>
 
 HandleReply(b) ==
     \E r \in rep :
@@ -209,7 +231,7 @@ HandleReply(b) ==
              [] OTHER ->    \* Unavailable, cleanup Failed
                     /\ bpc' = [bpc EXCEPT ![b].pc = "idle"]
                     /\ UNCHANGED <<jstatus, jsent, jrev, hist, index>>
-        /\ UNCHANGED <<net, worker, strikes, livePurge, expired, released, restarts, lost>>
+        /\ UNCHANGED <<lnet, net, worker, strikes, livePurge, expired, released, restarts, lost>>
 
 \* Nothing can answer b's request any more.
 Unanswerable(b) ==
@@ -224,19 +246,19 @@ GiveUp(b) ==
     /\ bpc[b].req < MaxReq \/ Unanswerable(b)
     /\ bpc' = [bpc EXCEPT ![b].pc = "idle"]
     /\ rep' = {r \in rep : r.b # b}
-    /\ UNCHANGED <<jstatus, jsent, jrev, hist, index, net, worker, strikes, livePurge,
+    /\ UNCHANGED <<lnet, jstatus, jsent, jrev, hist, index, net, worker, strikes, livePurge,
                    expired, released, restarts, lost>>
 
 \* A blind index put of a status read earlier. A put never removes the key.
 StaleIndex ==
     /\ \E s \in hist \ {"None"} : index' = s
-    /\ UNCHANGED <<jstatus, jsent, jrev, hist, bpc, net, rep, worker, strikes, livePurge,
+    /\ UNCHANGED <<lnet, jstatus, jsent, jrev, hist, bpc, net, rep, worker, strikes, livePurge,
                    expired, released, restarts, lost>>
 
 Expire ==
     /\ ~expired /\ jstatus # "None"
     /\ expired' = TRUE
-    /\ UNCHANGED <<broker, net, rep, worker, strikes, livePurge, released, restarts, lost>>
+    /\ UNCHANGED <<lnet, broker, net, rep, worker, strikes, livePurge, released, restarts, lost>>
 
 ----------------------------------------------------------------------------
 (* Worker *)
@@ -255,7 +277,8 @@ WDispatch ==
              [] OTHER ->    \* AlreadyStarted, Cancelled
                     /\ Reply(m, "LaunchFailed")
                     /\ UNCHANGED <<wphase, wstarted, wreceipt, wepoch, wbusy>>
-        /\ UNCHANGED <<broker, wclean, sandbox, strikes, livePurge, expired, released, restarts, lost>>
+        /\ UNCHANGED <<lnet, wgone, broker, wclean, sandbox, strikes, livePurge, expired, released,
+                       restarts, lost>>
 
 \* The allocation in flight has recorded its receipt (a new row has none).
 Recorded == wbusy # NoReq /\ wreceipt
@@ -268,8 +291,8 @@ MayCreate == wbusy # NoReq /\ (Recorded \/ ~ReceiptFirst)
 WRecord ==
     /\ ReceiptFirst /\ wbusy # NoReq /\ ~Recorded
     /\ wreceipt' = TRUE
-    /\ UNCHANGED <<broker, net, rep, wphase, wstarted, wepoch, wbusy, wclean, sandbox, strikes,
-                   livePurge, expired, released, restarts, lost>>
+    /\ UNCHANGED <<lnet, wgone, broker, net, rep, wphase, wstarted, wepoch, wbusy, wclean, sandbox,
+                   strikes, livePurge, expired, released, restarts, lost>>
 
 \* The allocation completes; a cleanup that arrived meanwhile wins.
 WAllocate ==
@@ -278,8 +301,8 @@ WAllocate ==
     /\ IF wphase = "CleanupRequested"
        THEN Reply(wbusy, "LaunchFailed") /\ UNCHANGED wphase
        ELSE Reply(wbusy, "Granted") /\ wphase' = "Ready"
-    /\ UNCHANGED <<broker, net, wstarted, wepoch, wclean, strikes, livePurge, expired, released,
-                   restarts, lost>>
+    /\ UNCHANGED <<lnet, wgone, broker, net, wstarted, wepoch, wclean, strikes, livePurge, expired,
+                   released, restarts, lost>>
 
 \* The allocation fails and the row stays Starting. A failure after the
 \* backend call may leave the sandbox behind: Daytona's `launch` deletes a
@@ -288,7 +311,7 @@ WAllocFail ==
     /\ wbusy # NoReq
     /\ Reply(wbusy, "LaunchFailed") /\ wbusy' = NoReq
     /\ sandbox' \in {sandbox, sandbox \/ MayCreate}
-    /\ UNCHANGED <<broker, net, wphase, wstarted, wreceipt, wepoch, wclean, strikes,
+    /\ UNCHANGED <<lnet, wgone, broker, net, wphase, wstarted, wreceipt, wepoch, wclean, strikes,
                    livePurge, expired, released, restarts, lost>>
 
 \* `cleanup`, first transaction, without the gate.
@@ -302,16 +325,19 @@ WCleanupMark ==
                 /\ wstarted' = (wphase # "Absent" /\ wstarted)
                 /\ wclean' = wclean \cup {[b |-> m.b, req |-> m.req]}
                 /\ UNCHANGED rep
-        /\ UNCHANGED <<broker, wreceipt, wepoch, wbusy, sandbox, strikes, livePurge,
+        /\ UNCHANGED <<lnet, wgone, broker, wreceipt, wepoch, wbusy, sandbox, strikes, livePurge,
                        expired, released, restarts, lost>>
 
-\* `cleanup`, under the gate: tear down, then record Cleaned.
+\* `cleanup`, under the gate: tear down, then record Cleaned. A row whose
+\* backend is recorded gone has nothing left to tear down.
 WCleanupRun ==
     \E c \in wclean :
         /\ wbusy = NoReq
         /\ wclean' = wclean \ {c}
         /\ CASE wphase = "Cleaned" ->
                     Reply(c, "Cleaned") /\ UNCHANGED <<wphase, wreceipt, sandbox>>
+             [] wgone ->
+                    Reply(c, "Cleaned") /\ wphase' = "Cleaned" /\ UNCHANGED <<wreceipt, sandbox>>
              [] wstarted /\ ~wreceipt /\ Locate \in {"Receipt", "ReceiptFirst"} ->
                     Reply(c, "Failed") /\ UNCHANGED <<wphase, wreceipt, sandbox>>
              [] wstarted /\ ~wreceipt /\ Locate = "ReceiptFirstAck" ->
@@ -320,8 +346,8 @@ WCleanupRun ==
                     /\ Reply(c, "Cleaned")
                     /\ wphase' = "Cleaned" /\ wreceipt' = FALSE
                     /\ sandbox' = (sandbox /\ ~wstarted)
-        /\ UNCHANGED <<broker, net, wstarted, wepoch, wbusy, strikes, livePurge, expired,
-                       released, restarts, lost>>
+        /\ UNCHANGED <<lnet, wgone, broker, net, wstarted, wepoch, wbusy, strikes, livePurge,
+                       expired, released, restarts, lost>>
 
 \* A restart loses the work in flight. An allocation interrupted after its
 \* backend call may have created the sandbox; one that records its receipt
@@ -334,41 +360,70 @@ WRestart ==
     /\ wphase' = CASE wphase = "Starting" -> "CleanupRequested"
                    [] wphase = "Ready" /\ Reopen = "Open" -> "CleanupRequested"
                    [] OTHER -> wphase
-    /\ UNCHANGED <<broker, net, rep, wstarted, wreceipt, wepoch, strikes, livePurge, expired,
-                   released, lost>>
+    /\ UNCHANGED <<lnet, wgone, broker, net, rep, wstarted, wreceipt, wepoch, strikes, livePurge,
+                   expired, released, lost>>
+
+\* The startup sweep (docker, firecracker, proxmox, fly, space): destroy what
+\* the worker owns and record the reopened row's backend gone.
+WSweep ==
+    /\ Sweep /\ restarts > 0 /\ wphase = "CleanupRequested" /\ wbusy = NoReq /\ ~wgone
+    /\ sandbox' = FALSE /\ wgone' = TRUE
+    /\ UNCHANGED <<lnet, broker, net, rep, wphase, wstarted, wreceipt, wepoch, wbusy, wclean,
+                   strikes, livePurge, expired, released, restarts, lost>>
 
 WLoseLedger ==
     /\ LoseLedger /\ ~lost /\ wbusy = NoReq /\ wclean = {}
     /\ lost' = TRUE
-    /\ wphase' = "Absent" /\ wstarted' = FALSE /\ wreceipt' = FALSE /\ wepoch' = 0
-    /\ UNCHANGED <<broker, net, rep, wbusy, wclean, sandbox, strikes, livePurge,
+    /\ wphase' = "Absent" /\ wstarted' = FALSE /\ wreceipt' = FALSE /\ wepoch' = 0 /\ wgone' = FALSE
+    /\ UNCHANGED <<lnet, broker, net, rep, wbusy, wclean, sandbox, strikes, livePurge,
                    expired, released, restarts>>
 
 ----------------------------------------------------------------------------
 (* Authority guard *)
 
-Held == wphase \in {"Starting", "Ready", "CleanupRequested"} /\ wreceipt
+Held == wphase \in {"Starting", "Ready", "CleanupRequested"} /\ wreceipt /\ ~wgone
 Confirmed == index \in Owned /\ wepoch = 1
 
 GuardCheck ==
     /\ Held
     /\ IF Confirmed THEN strikes > 0 /\ strikes' = 0 ELSE strikes < 2 /\ strikes' = strikes + 1
-    /\ UNCHANGED <<broker, net, rep, worker, livePurge, expired, released, restarts, lost>>
+    /\ UNCHANGED <<broker, net, rep, lnet, worker, livePurge, expired, released, restarts, lost>>
 
 GuardPurge ==
     /\ Enforce /\ Held /\ ~Confirmed /\ strikes = 2 /\ wbusy = NoReq
     /\ sandbox' = FALSE /\ wphase' = "Cleaned" /\ wreceipt' = FALSE /\ strikes' = 0
     /\ livePurge' = (livePurge \/ jstatus \in {"Pending", "Running"})
-    /\ UNCHANGED <<broker, net, rep, wstarted, wepoch, wbusy, wclean, expired,
+    /\ UNCHANGED <<broker, net, rep, lnet, wstarted, wepoch, wgone, wbusy, wclean, expired,
                    released, restarts, lost>>
+
+\* Every tick, the guard reports each started row reopened for cleanup as
+\* lost. The request goes to every broker replica and waits on no broker
+\* request, so it carries no request id and no timeout drops it.
+WReportLost ==
+    /\ Report /\ wphase = "CleanupRequested" /\ wstarted
+    /\ lnet' = lnet \cup {[b |-> b, epoch |-> wepoch] : b \in Brokers}
+    /\ UNCHANGED <<broker, net, rep, worker, strikes, livePurge, expired, released, restarts, lost>>
+
+\* `report_lost_lease`, under the attempt lock and against the journal: a
+\* Pending or Running attempt with the reported epoch goes to Cancelling, by
+\* compare-and-swap, and the reconcilers clean it up. Anything else (an
+\* epoch mismatch, a lease already Cancelling or Released) is left alone.
+BLost(b) ==
+    \E m \in lnet :
+        /\ m.b = b
+        /\ lnet' = lnet \ {m}
+        /\ IF jstatus \in {"Pending", "Running"} /\ m.epoch = 1
+           THEN Journal("Cancelling", FALSE)
+           ELSE UNCHANGED <<jstatus, jsent, jrev, hist, index>>
+        /\ UNCHANGED <<bpc, net, rep, worker, strikes, livePurge, expired, released, restarts, lost>>
 
 ----------------------------------------------------------------------------
 
 Progress ==
     \/ \E b \in Brokers : Admit(b) \/ JournalAndSend(b) \/ Redrive(b) \/ Reconcile(b)
-                         \/ Cancel(b) \/ HandleReply(b) \/ GiveUp(b)
+                         \/ Cancel(b) \/ HandleReply(b) \/ GiveUp(b) \/ BLost(b)
     \/ WDispatch \/ WRecord \/ WAllocate \/ WCleanupMark \/ WCleanupRun \/ GuardCheck \/ GuardPurge
-    \/ Expire
+    \/ WSweep \/ WReportLost \/ Expire
 
 Next ==
     \/ Progress
@@ -377,15 +432,23 @@ Next ==
 
 Spec == Init /\ [][Next]_vars
 
-\* Brokers, the worker and the guard keep working, requests that cannot be
-\* answered time out, and the deadline passes. Faults are not forced.
-FairSpec ==
-    /\ Spec
+\* Brokers, the worker and the guard keep working, and requests that cannot
+\* be answered time out. Faults are not forced.
+Working ==
     /\ \A b \in Brokers : WF_vars(Admit(b)) /\ WF_vars(JournalAndSend(b)) /\ WF_vars(Reconcile(b))
                          /\ WF_vars(Cancel(b)) /\ WF_vars(HandleReply(b))
                          /\ WF_vars(Unanswerable(b) /\ GiveUp(b))
     /\ WF_vars(WDispatch) /\ WF_vars(WRecord) /\ WF_vars(WAllocate) /\ WF_vars(WCleanupMark) /\ WF_vars(WCleanupRun)
-    /\ WF_vars(GuardCheck) /\ WF_vars(GuardPurge) /\ WF_vars(Expire)
+    /\ WF_vars(GuardCheck) /\ WF_vars(GuardPurge)
+
+\* ... and the deadline passes.
+FairSpec == Spec /\ Working /\ WF_vars(Expire)
+
+\* ... and, with no deadline to fall back on, the worker sweeps and reports
+\* and every broker handles the reports it receives.
+ReportSpec ==
+    /\ Spec /\ Working
+    /\ WF_vars(WSweep) /\ WF_vars(WReportLost) /\ \A b \in Brokers : WF_vars(BLost(b))
 
 ----------------------------------------------------------------------------
 (* Properties *)
@@ -402,6 +465,12 @@ RunningIsServed == (jstatus = "Running" /\ ~expired /\ ~released) => wphase = "R
 
 \* Every lease ends Released with nothing left on the backend.
 EventuallyGone == <>[](jstatus = "Released" /\ ~sandbox)
+
+\* A running lease the worker no longer serves ends Released, deadline or not.
+UnservedEndsReleased == (jstatus = "Running" /\ wphase # "Ready") ~> jstatus = "Released"
+
+\* Nothing reopens a Released lease, a lost report included.
+ReleasedIsFinal == [][jstatus = "Released" => jstatus' = "Released"]_vars
 
 \* Brokers are interchangeable; for safety-only configs.
 Symmetry == Permutations(Brokers)
