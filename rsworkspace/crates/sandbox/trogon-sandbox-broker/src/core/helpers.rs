@@ -236,6 +236,10 @@ pub(super) fn decode_dispatch_reply(provider: ProviderKind, reply: &[u8]) -> Res
             provider,
             reason: native_error,
         }),
+        // Not a refusal: the attempt stays pending and is sent again.
+        Ok(ProviderDispatchReply::Unavailable { unavailable }) => Err(LeaseError::Backend {
+            message: format!("worker could not act on the dispatch: {unavailable}"),
+        }),
         Err(e) => Err(LeaseError::Backend {
             message: format!("provider reply decode failed: {e}"),
         }),

@@ -9,7 +9,7 @@ use trogon_sandbox_contract::{ProviderCleanupRequest, ProviderDispatchPayload, P
 
 use crate::{
     TargetedHost, VerifiedRequest, cleanup_authority, decode_verified, nats_transfer, publish_json, refused_cleanup,
-    subjects, subscribe_verified, subscribe_verified_context,
+    subjects, subscribe_verified, subscribe_verified_context, targeted_failure_reply,
 };
 
 /// Serves the assignments addressed to this worker alone until `cancel` fires: dispatches on its intake subject and
@@ -45,22 +45,21 @@ pub async fn serve_targeted<H: TargetedHost>(
     Ok(())
 }
 
-/// Answers one dispatch: a payload that cannot be received or verified for this worker is rejected, and any other is
-/// leased by the host, which replies with the lease or the reason it could not grant one.
+/// Answers one dispatch: a payload that cannot be received is unavailable, one that cannot be verified for this
+/// worker is rejected, and any other is leased by the host, which replies with the lease or the reason it could not
+/// grant one (see [`targeted_failure_reply`]).
 async fn answer_dispatch<H: TargetedHost>(client: Client, host: Arc<H>, worker_id: WorkerId, message: Message) {
-    let received = async {
-        let bytes = nats_transfer::receive(&client, &message).await?;
-        Ok::<ProviderDispatchPayload, Box<dyn Error + Send + Sync>>(decode_verified(&bytes, Some(&worker_id))?)
-    }
-    .await;
-    let reply = match received {
-        Err(error) => ProviderDispatchReply::DispatchRejected {
-            decode_error: error.to_string(),
+    let reply = match nats_transfer::receive(&client, &message).await {
+        Err(error) => ProviderDispatchReply::Unavailable {
+            unavailable: error.to_string(),
         },
-        Ok(payload) => match host.dispatch(payload).await {
-            Ok(lease) => ProviderDispatchReply::Granted(lease),
-            Err(error) => ProviderDispatchReply::LaunchFailed {
-                provider_error: error.to_string(),
+        Ok(bytes) => match decode_verified::<ProviderDispatchPayload>(&bytes, Some(&worker_id)) {
+            Err(error) => ProviderDispatchReply::DispatchRejected {
+                decode_error: error.to_string(),
+            },
+            Ok(payload) => match host.dispatch(payload).await {
+                Ok(lease) => ProviderDispatchReply::Granted(lease),
+                Err(error) => targeted_failure_reply(&error),
             },
         },
     };

@@ -29,9 +29,7 @@ impl SpaceProvider {
         }
         match self.lease_dispatch(&dispatch).await {
             Ok(lease) => ProviderDispatchReply::Granted(lease),
-            Err(error) => ProviderDispatchReply::LaunchFailed {
-                provider_error: error.to_string(),
-            },
+            Err(error) => trogon_sandbox_protocol::targeted_failure_reply(&error),
         }
     }
 

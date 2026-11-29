@@ -41,15 +41,15 @@ impl VercelWorkerProvider {
             lease.epoch = identity.target.epoch;
             Ok::<_, VercelProviderError>(lease)
         };
-        let receipt = ledger
+        ledger
             .dispatch(&identity, || async {
-                match lifecycle {
+                let launched = match lifecycle {
                     Some(js) => with_lifecycle(&dispatch.lease_id, js, allocate()).await,
                     None => allocate().await,
-                }
+                };
+                Ok::<_, VercelDispatchError>(launched?)
             })
-            .await?;
-        Ok(receipt)
+            .await
     }
 
     /// Deletes the sandbox a targeted cleanup names and records the result. The sandbox is found by the attempt's

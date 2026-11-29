@@ -45,13 +45,13 @@ impl ModalProvider {
             provider: ProviderKind::Modal,
             target,
         };
-        Ok(ledger
+        ledger
             .dispatch(&identity, || async {
                 let mut lease = self.launch(emitter, dispatch, Some(&label)).await?;
                 lease.epoch = identity.target.epoch;
                 Ok::<_, ModalDispatchError>(lease)
             })
-            .await?)
+            .await
     }
 
     /// Ends the sandbox a targeted cleanup names and records the result. The receipt names the sandbox, and an attempt

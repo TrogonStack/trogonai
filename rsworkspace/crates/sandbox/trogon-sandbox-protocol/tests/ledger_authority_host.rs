@@ -11,8 +11,8 @@ use trogon_sandbox_contract::{
     ProviderCleanupResponse, ProviderKind, ProviderLease, SandboxId, WorkerId,
 };
 use trogon_sandbox_protocol::{
-    AttemptLedger, AuthorityHost, AuthorityHostError, AuthorityResourceId, FreezeOutcome, HeldLease,
-    LedgerAuthorityHost, PurgeOutcome, ThawOutcome,
+    AttemptLedger, AttemptLedgerError, AuthorityHost, AuthorityHostError, AuthorityResourceId, FreezeOutcome,
+    HeldLease, LedgerAuthorityHost, PurgeOutcome, ThawOutcome,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -42,7 +42,7 @@ async fn allocation(ledger: &AttemptLedger) -> Result<LeaseAttemptIdentity, Box<
     let sandbox_id = SandboxId::new("owned-machine")?;
     ledger
         .dispatch(&identity, || async {
-            Ok::<_, std::io::Error>(ProviderLease {
+            Ok::<_, AttemptLedgerError>(ProviderLease {
                 sandbox_id,
                 evidence_subject: "sandbox.evidence.authority-lease".to_owned(),
                 worker_id: None,

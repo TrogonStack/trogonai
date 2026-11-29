@@ -40,7 +40,7 @@ impl AcaWorkerProvider {
             provider: ProviderKind::AzureContainerApps,
             target,
         };
-        let receipt = ledger
+        ledger
             .dispatch(&identity, || async {
                 let session = SessionIdentifier::generate();
                 let planned = ProviderLease {
@@ -55,8 +55,7 @@ impl AcaWorkerProvider {
                 lease.epoch = identity.target.epoch;
                 Ok::<_, AcaDispatchError>(lease)
             })
-            .await?;
-        Ok(receipt)
+            .await
     }
 
     /// Deletes the session a targeted cleanup names, with a credential for `tenant`, and records the result. The

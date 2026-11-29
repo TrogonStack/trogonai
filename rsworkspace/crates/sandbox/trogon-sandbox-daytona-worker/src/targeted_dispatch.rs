@@ -39,14 +39,15 @@ impl DaytonaWorkerProvider {
             lease.epoch = identity.target.epoch;
             Ok::<_, DaytonaProviderError>(lease)
         };
-        Ok(ledger
+        ledger
             .dispatch(&identity, || async {
-                match &self.lifecycle {
+                let launched = match &self.lifecycle {
                     Some(js) => with_lifecycle(&dispatch.lease_id, js, allocate()).await,
                     None => allocate().await,
-                }
+                };
+                Ok::<_, DaytonaDispatchError>(launched?)
             })
-            .await?)
+            .await
     }
 
     /// Deletes the sandbox a targeted cleanup names, with the native snapshots it still owns, and records the result.

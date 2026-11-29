@@ -611,9 +611,7 @@ async fn handle_lease_msg(
     if let Some(subject) = reply {
         let body = match &result {
             Ok(lease) => serde_json::to_vec(lease)?,
-            Err(e) => serde_json::to_vec(&replies::ProviderErrorReply {
-                provider_error: &e.to_string(),
-            })?,
+            Err(e) => serde_json::to_vec(&replies::launch_failure(e))?,
         };
         client.publish(subject, body.into()).await?;
     }

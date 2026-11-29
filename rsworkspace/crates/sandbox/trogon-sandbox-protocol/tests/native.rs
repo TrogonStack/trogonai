@@ -1,10 +1,13 @@
 //! Vendor passthrough option helpers.
 
 use serde_json::{Map, Value, json};
-use trogon_sandbox_contract::{ProviderDispatchReply, ProviderKind};
+use trogon_sandbox_contract::{
+    DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseId, ProviderDispatchReply, ProviderKind,
+    ProviderLease,
+};
 use trogon_sandbox_protocol::{
-    NativeOptionsError, ProviderError, dispatch_failure_reply, optional_bool, optional_choice, optional_u64,
-    options_for, reject_unknown_keys,
+    AttemptLedger, AttemptLedgerError, LedgerFailure, NativeOptionsError, ProviderError, dispatch_failure_reply,
+    optional_bool, optional_choice, optional_u64, options_for, reject_unknown_keys, targeted_failure_reply,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -113,4 +116,88 @@ fn failure_reply_distinguishes_native_errors() -> TestResult {
         ProviderDispatchReply::LaunchFailed { provider_error } if provider_error.contains("boom")
     ));
     Ok(())
+}
+
+#[test]
+fn a_ledger_failure_that_left_the_attempt_alone_is_unavailable_not_a_launch_failure() -> TestResult {
+    for unavailable in [
+        AttemptLedgerError::Locked,
+        AttemptLedgerError::Io(std::io::Error::other("disk")),
+    ] {
+        assert!(
+            matches!(
+                targeted_failure_reply(&unavailable),
+                ProviderDispatchReply::Unavailable { .. }
+            ),
+            "{unavailable}"
+        );
+    }
+    for outcome in [
+        AttemptLedgerError::Allocation("image missing".into()),
+        // An earlier allocation never finished, so the attempt needs cleanup.
+        AttemptLedgerError::AlreadyStarted,
+        AttemptLedgerError::Cancelled,
+        AttemptLedgerError::CancelledDuringAllocation,
+        AttemptLedgerError::AttemptIdentityReused,
+    ] {
+        assert!(
+            matches!(
+                targeted_failure_reply(&outcome),
+                ProviderDispatchReply::LaunchFailed { .. }
+            ),
+            "{outcome}"
+        );
+    }
+    assert!(matches!(
+        targeted_failure_reply(&ProviderError::backend(std::io::Error::other("no ledger involved"))),
+        ProviderDispatchReply::LaunchFailed { .. }
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_ledger_failure_inside_an_allocation_reaches_the_reply_as_unavailable() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let ledger = AttemptLedger::open(dir.path().join("ledger.sqlite3"), ProviderKind::Fly, None)?;
+    let identity = LeaseAttemptIdentity {
+        lease_id: LeaseId::new("lease-a"),
+        provider: ProviderKind::Fly,
+        target: DispatchTarget {
+            epoch: None,
+            worker_id: ledger.worker_id().clone(),
+            attempt_id: DispatchAttemptId::new("attempt-a")?,
+        },
+    };
+    let failed = ledger
+        .dispatch(&identity, || async {
+            Err::<ProviderLease, _>(ProviderError::from(AttemptLedgerError::Locked))
+        })
+        .await;
+    let Err(error) = failed else {
+        return Err("the allocation failed".into());
+    };
+    assert!(
+        matches!(
+            targeted_failure_reply(&error),
+            ProviderDispatchReply::Unavailable { .. }
+        ),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_backend_provider_error_exposes_the_ledger_failure_it_boxes() {
+    let boxed = ProviderError::backend(AttemptLedgerError::Locked);
+    assert!(matches!(boxed.ledger_failure(), Some(AttemptLedgerError::Locked)));
+    assert!(
+        ProviderError::backend(std::io::Error::other("boom"))
+            .ledger_failure()
+            .is_none()
+    );
+    let erased: Box<dyn std::error::Error + Send + Sync> = Box::new(AttemptLedgerError::Locked);
+    assert!(matches!(
+        erased.as_ref().ledger_failure(),
+        Some(AttemptLedgerError::Locked)
+    ));
 }

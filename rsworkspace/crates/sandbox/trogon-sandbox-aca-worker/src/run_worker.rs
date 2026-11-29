@@ -13,10 +13,10 @@ use trogon_sandbox_protocol::{
 };
 use trogon_std::env::SystemEnv;
 
+use crate::aca_targeted_host::AcaTargetedHost;
 use crate::cancel_dispatch::handle_cancel;
 use crate::constants::{CLEANUP_RETRY_INTERVAL, LEASE_QUEUE_GROUP};
 use crate::lease_dispatch::handle_lease;
-use crate::targeted::serve_targeted;
 use crate::worker_event::WorkerEvent;
 use crate::{AcaWorkerProvider, WorkerError, run_cleanup_retries};
 
@@ -54,7 +54,14 @@ pub async fn run_worker(
             .map(WorkerEvent::Cancel)
             .boxed(),
     ];
-    serve_targeted(&client, &provider, &cancel).await?;
+    trogon_sandbox_protocol::serve_targeted(
+        &client,
+        AcaTargetedHost {
+            provider: provider.clone(),
+        },
+        &cancel,
+    )
+    .await?;
     let mut events = select_all(streams);
     let grants = Arc::new(RedispatchGuard::new());
     provider.mark_ready();

@@ -74,3 +74,34 @@ fn the_profile_advertises_interactive_stdin() {
             .is_supported()
     );
 }
+
+/// A ledger failure raised inside the allocation closure, as `lease_dispatch` hands it to `launch_failure`.
+fn allocation_failure(ledger: trogon_sandbox_protocol::AttemptLedgerError) -> anyhow::Error {
+    anyhow::Error::from(ledger)
+}
+
+#[test]
+fn a_transient_ledger_failure_inside_the_launch_is_unavailable() {
+    let reply = replies::launch_failure(&allocation_failure(trogon_sandbox_protocol::AttemptLedgerError::Locked));
+    assert!(
+        matches!(
+            reply,
+            trogon_sandbox_contract::ProviderDispatchReply::Unavailable { .. }
+        ),
+        "{reply:?}"
+    );
+}
+
+#[test]
+fn a_ledger_outcome_inside_the_launch_is_a_launch_failure() {
+    let reply = replies::launch_failure(&allocation_failure(
+        trogon_sandbox_protocol::AttemptLedgerError::AlreadyStarted,
+    ));
+    assert!(
+        matches!(
+            reply,
+            trogon_sandbox_contract::ProviderDispatchReply::LaunchFailed { .. }
+        ),
+        "{reply:?}"
+    );
+}

@@ -121,3 +121,53 @@ pub enum AttemptLedgerError {
     #[error("{0}")]
     Teardown(Box<dyn std::error::Error + Send + Sync>),
 }
+
+impl AttemptLedgerError {
+    /// Whether this failure is the attempt's own outcome: its allocation failed, or started earlier and never
+    /// finished (`AlreadyStarted`, which the per-lease gate makes impossible while an allocation runs), it was
+    /// cancelled, or its identity cannot be served. Any other failure is the ledger's and leaves the attempt as it
+    /// was. Every variant is placed here on purpose, so a new one has to be too.
+    pub fn is_attempt_outcome(&self) -> bool {
+        match self {
+            Self::Allocation(_)
+            | Self::Cancelled
+            | Self::CancelledDuringAllocation
+            | Self::AttemptIdentityReused
+            | Self::ForeignIdentity
+            | Self::EmptyLease
+            | Self::BackendIdentityChanged
+            | Self::AlreadyStarted => true,
+            Self::Io(_)
+            | Self::Sqlite(_)
+            | Self::Json(_)
+            | Self::NoParent
+            | Self::Locked
+            | Self::LegacyTooLarge
+            | Self::LegacyInvalid(_)
+            | Self::LegacyIdentityMismatch
+            | Self::LegacyAttemptMismatch
+            | Self::FormatMismatch
+            | Self::ProviderMismatch
+            | Self::MetadataMissing
+            | Self::WorkerIdentityMismatch
+            | Self::InvalidWorkerId(_)
+            | Self::InvalidAttemptId(_)
+            | Self::InvalidPhase
+            | Self::InvalidIntent
+            | Self::InvalidEpoch
+            | Self::RecoveredAttemptDisappeared
+            | Self::ReceiptTooLarge
+            | Self::PathUnavailable(_)
+            | Self::PathNotFile
+            | Self::PathReplaced
+            | Self::ReceiptWithoutAttempt
+            | Self::ReceiptMismatch
+            | Self::ReadyWithoutReceipt
+            | Self::AttemptDisappeared
+            | Self::CleanupIdentityReused
+            | Self::CleanupAttemptDisappeared
+            | Self::IntentEscalated
+            | Self::Teardown(_) => false,
+        }
+    }
+}

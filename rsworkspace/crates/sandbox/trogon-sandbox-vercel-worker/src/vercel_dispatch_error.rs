@@ -24,3 +24,12 @@ pub enum VercelDispatchError {
     #[error(transparent)]
     Api(#[from] VercelApiError),
 }
+
+impl trogon_sandbox_protocol::LedgerFailure for VercelDispatchError {
+    fn ledger_failure(&self) -> Option<&trogon_sandbox_protocol::AttemptLedgerError> {
+        match self {
+            Self::Ledger(error) => Some(error),
+            _ => None,
+        }
+    }
+}

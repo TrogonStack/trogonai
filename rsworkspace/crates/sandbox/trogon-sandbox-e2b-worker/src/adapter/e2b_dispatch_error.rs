@@ -79,3 +79,12 @@ pub enum E2bDispatchError {
     #[error("native cleanup does not match the held lease")]
     CleanupDoesNotMatchHeld,
 }
+
+impl trogon_sandbox_protocol::LedgerFailure for E2bDispatchError {
+    fn ledger_failure(&self) -> Option<&trogon_sandbox_protocol::AttemptLedgerError> {
+        match self {
+            Self::Ledger(error) => Some(error),
+            _ => None,
+        }
+    }
+}

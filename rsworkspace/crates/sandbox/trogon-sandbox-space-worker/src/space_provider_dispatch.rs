@@ -26,12 +26,11 @@ impl SpaceProvider {
             provider: ProviderKind::Space,
             target,
         };
-        Ok(self
-            .ledger
+        self.ledger
             .dispatch(&identity, || {
                 self.lease_inner(request, &dispatch.lease_id, Some(&identity))
             })
-            .await?)
+            .await
     }
 
     /// Deletes the sandbox of a dispatch attempt and records the result.
