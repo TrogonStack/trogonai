@@ -59,6 +59,10 @@ run one with `--ignored`:
 cargo test -p trogon-sandbox-docker-worker --test live_checkpoint -- --ignored --nocapture
 ```
 
+In GitHub Actions, select **Docker live checkpoint restore** using the `docker_checkpoint` input of the
+**Sandbox Live Verification** workflow. Set the repository variable `SANDBOX_LIVE_DOCKER_CHECKPOINT` to
+`true` to include the same test in its nightly run.
+
 | Test target | Needs |
 | --- | --- |
 | `live_checkpoint` | Docker in experimental mode, CRIU, and a local zot registry. |
