@@ -54,6 +54,39 @@ grep -q 'serviceImage.tag is required' "${work}/unpinned.log"
 echo "== helm template (defaults with every image pinned)"
 helm template ci "${chart}" -f "${pins}" > "${work}/default.yaml"
 
+# Each targeted Kubernetes worker ordinal must remount its own ledger after a restart.
+kworker=trogon-sandbox-k8s-worker
+helm template ci "${chart}" -f "${pins}" --set "${kworker}.workloadKind=StatefulSet" \
+  --set "${kworker}.replicaCount=2" --set "${kworker}.dispatchStorage.enabled=true" \
+  --set "${kworker}.dispatchStorage.storageClassName=csi-test" > "${work}/targeted-k8s.yaml"
+yq eval --exit-status '
+  select(.kind == "StatefulSet" and .metadata.name == "ci-sandbox-k8s-worker")
+  | .spec | (.replicas == 2 and .persistentVolumeClaimRetentionPolicy.whenDeleted == "Retain"
+    and .persistentVolumeClaimRetentionPolicy.whenScaled == "Retain"
+    and .volumeClaimTemplates[0].metadata.name == "dispatch-state"
+    and .volumeClaimTemplates[0].spec.accessModes[0] == "ReadWriteOncePod"
+    and .volumeClaimTemplates[0].spec.storageClassName == "csi-test"
+    and .template.spec.securityContext.fsGroup == 65532
+    and .template.spec.containers[0].volumeMounts[0].name == "dispatch-state"
+    and .template.spec.containers[0].volumeMounts[0].mountPath == "/var/lib/trogon/dispatch")
+' "${work}/targeted-k8s.yaml" >/dev/null
+yq eval --exit-status '
+  select(.kind == "ConfigMap" and .metadata.name == "ci-sandbox-k8s-worker")
+  | .data.SANDBOX_K8S_DISPATCH_STATE_DIR == "/var/lib/trogon/dispatch"
+' "${work}/targeted-k8s.yaml" >/dev/null
+if helm template ci "${chart}" -f "${pins}" --set "${kworker}.dispatchStorage.enabled=true" > /dev/null 2> "${work}/invalid-k8s.log"; then
+  echo "the Deployment must refuse per-ordinal dispatch storage" >&2
+  exit 1
+fi
+grep -q 'dispatchStorage.enabled requires workloadKind' "${work}/invalid-k8s.log"
+
+# The worker creates and reconciles per-lease NetworkPolicies in the lease namespace.
+yq eval --exit-status '
+  select(.kind == "Role" and .metadata.name == "ci-sandbox-k8s-worker-lease" and .metadata.namespace == "sandbox-leases")
+  | .rules[] | select(.apiGroups | contains(["networking.k8s.io"])) | select(.resources | contains(["networkpolicies"]))
+  | .verbs | contains(["get", "create", "update", "patch", "delete"])
+' "${work}/default.yaml" >/dev/null
+
 echo "== every rendered image is <repository>:<tag>@sha256:<digest> from our registry"
 helm template ci "${chart}" -f "${pins}" --set trogon-sandbox-docker-worker.enabled=true \
   --set trogon-sandbox-kubevirt-worker.enabled=true \

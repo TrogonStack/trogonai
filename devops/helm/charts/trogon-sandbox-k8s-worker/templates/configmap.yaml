@@ -16,6 +16,9 @@ data:
   {{- if not (kindIs "invalid" .Values.orphanReclaimGraceSecs) }}
   SANDBOX_K8S_ORPHAN_RECLAIM_GRACE_SECS: {{ .Values.orphanReclaimGraceSecs | int64 | toString | quote }}
   {{- end }}
+  {{- if .Values.dispatchStorage.enabled }}
+  SANDBOX_K8S_DISPATCH_STATE_DIR: "/var/lib/trogon/dispatch"
+  {{- end }}
   SANDBOX_IMAGE: {{ .Values.image | quote }}
   SANDBOX_POD_RUNTIME_CLASS: {{ .Values.runtimeClass | quote }}
   SANDBOX_SERVICE_ACCOUNT: {{ .Values.serviceAccountName | quote }}

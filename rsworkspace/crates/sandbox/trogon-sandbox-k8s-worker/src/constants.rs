@@ -80,3 +80,7 @@ pub(crate) const LEASE_QUEUE_GROUP: &str = "sandbox-provider-k8s_micro_vm";
 
 /// The mode a written file gets when the request names none.
 pub(crate) const DEFAULT_FILE_MODE: u32 = 0o644;
+
+/// How long a dispatch store write waits for the attempt ledger's connection to the same file to release its lock,
+/// instead of failing with `SQLITE_BUSY` while a concurrent dispatch commits.
+pub(crate) const DISPATCH_STORE_BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);

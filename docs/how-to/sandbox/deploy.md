@@ -118,11 +118,37 @@ trogon-sandbox-k8s-worker:
 
 Each pod gets its own name, such as `<release>-sandbox-k8s-worker-0`, as `SANDBOX_K8S_WORKER_IDENTITY` through the downward API. Keep the identity stable across restarts and unique among running workers. The same identity appears on resource labels, lease grants, heartbeats and authority queries. An unset identity generates a new value at startup, so a later process cannot automatically recover the earlier process's resources.
 
+To enable signed targeted dispatch on a new StatefulSet, choose a CSI storage class that supports `ReadWriteOncePod` and can reattach a block volume to another eligible node. The worker opens its SQLite ledger in WAL mode, so use a filesystem such as ext4 or XFS on that volume. SQLite documents network filesystems such as NFS as unsupported for WAL. Omit `storageClassName` only when the default class meets these requirements. [SQLite WAL requirements](https://sqlite.org/wal.html#overview)
+
+```yaml
+trogon-sandbox-k8s-worker:
+  workloadKind: StatefulSet
+  replicaCount: 3
+  dispatchStorage:
+    enabled: true
+    size: 1Gi
+    storageClassName: your-csi-class
+```
+
+Each ordinal mounts its own claim at `/var/lib/trogon/dispatch`. It stores the signed-request fence, dispatch attempts and confirmed Kubernetes UIDs there. With `global.dispatchAuth.verify: require` and the broker's public keys configured, the worker advertises targeted dispatch after its subscriptions are ready. The broker can still select a legacy worker during rollout.
+
+The StatefulSet retains claims across scale-down and deletion. Drain an ordinal before retiring it, and preserve its claim when recreating its controller. Kubernetes treats claim templates as immutable, so adding this option to an existing StatefulSet requires a planned controller replacement. Deleting a PVC can also delete its backing volume, depending on the storage class reclaim policy. [StatefulSet storage](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#stable-storage) · [Persistent volume access modes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#access-modes)
+
 Before upgrading an installation with unlabeled resources, inventory its live leases and reconcile each resource with its actual owner. Do not relabel or delete a resource because its name resembles a lease. When scaling down, drain the removed ordinal or preserve its identity for later recovery; other replicas leave its leases untouched. Set `recoverUnlabeledLeases` to `false` once no unlabeled leases remain.
 
 `orphanReclaimGraceSecs` (`SANDBOX_K8S_ORPHAN_RECLAIM_GRACE_SECS`) sets how long a no-deadline lease's owning replica must stay absent before another replica reclaims the lease. Unset uses the worker default; `0` turns the reclaim off.
 
 By default an agent whose lease names no user runs as uid 65532, whatever the image's `USER`, so images that default to root start. Set `honorImageUser: true` (`SANDBOX_K8S_HONOR_IMAGE_USER`) to keep the image's own non-root `USER`. An image whose `USER` is root, unset or not a numeric id falls back to uid 65532 with a warning, so the agent never runs as root. A lease that names a user always gets that user.
+
+### Verify cross-node recovery before rollout
+
+Use a disposable cluster with its own kubeconfig and a single-replica worker StatefulSet. Two local VMs with a shared CSI block storage backend can exercise node recovery. Pick two schedulable nodes in the volume's topology. For a zonal disk, both nodes must be in the disk's zone. Record the CSI driver, storage class, filesystem, and worker image digest with the result.
+
+1. Grant a signed targeted lease. Record the worker ID, grant, Job UID, worker Pod UID and node, PVC and PV UIDs, and CSI volume handle.
+2. Set the test StatefulSet's Pod template node selector to the second node's `kubernetes.io/hostname` label. Wait for the replacement Pod to become Ready. Check that its Pod UID changed, the ordinal and volume identities stayed the same, and CSI completed the handoff automatically. For a driver that uses `VolumeAttachment`, also check the destination mount. A successful attachment can precede a failed mount.
+3. Check that the worker reports one occupied slot. Sign the same lease request and target again, preserving the attempt ID and epoch. Verify that replay returns the original grant and Kubernetes still has exactly one Job for the lease with the original UID. Send signed cleanup and check that the original Job, Pod, and any lease-owned Secrets or NetworkPolicies disappear and the occupied slot count returns to zero.
+
+To test abrupt loss of the worker node, keep the control plane, CSI controller, storage backend, NATS, and lease Pod on the surviving node. Grant a fresh lease and record the same identifiers. Power off the worker VM from the hypervisor. Verify there that it is off before applying the `node.kubernetes.io/out-of-service` taint with the `NoExecute` effect. A missed heartbeat alone cannot establish that the old writer has stopped. If step 2 left the Pod template's node selector pointing at the powered-off node, remove it or point it at the survivor: the taint does not lift that constraint, so the replacement Pod would stay Pending. Allow the StatefulSet to schedule on the survivor, then repeat the mount, replay, and cleanup checks above. Report the taint and the time from power-off to readiness so the result describes operator-assisted recovery. [Kubernetes non-graceful node shutdown](https://kubernetes.io/docs/concepts/cluster-administration/node-shutdown/#non-graceful-node-shutdown)
 
 ### Size the warm pool
 

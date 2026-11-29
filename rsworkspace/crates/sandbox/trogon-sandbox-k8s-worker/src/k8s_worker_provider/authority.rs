@@ -34,7 +34,7 @@ impl K8sWorkerProvider {
             held.push(resource(&lease.clone(), &active.owner)?);
         }
         for (lease, resources) in self.cleanup.lock().await.iter() {
-            if let Some(owner) = resources.first() {
+            if let Some(owner) = resources.resources.first() {
                 let lease = resource(&lease.clone(), owner)?;
                 if !held.contains(&lease) {
                     held.push(lease);
@@ -60,7 +60,7 @@ impl K8sWorkerProvider {
                 .lock()
                 .await
                 .get(lease)
-                .and_then(|resources| resources.first())
+                .and_then(|pending| pending.resources.first())
                 .is_some_and(|receipt| receipt.authority_key() == key);
         Ok(if matches {
             FreezeOutcome::Unsupported
@@ -92,13 +92,18 @@ impl K8sWorkerProvider {
             .get(lease)
             .cloned()
             .filter(|active| active.owner.authority_key() == key);
-        let pending = self
+        let names_pending = self
             .cleanup
             .lock()
             .await
             .get(lease)
-            .cloned()
-            .filter(|resources| resources.first().is_some_and(|receipt| receipt.authority_key() == key));
+            .and_then(|pending| pending.resources.first())
+            .is_some_and(|receipt| receipt.authority_key() == key);
+        let pending = if names_pending {
+            self.confirmed_cleanup(lease).await?
+        } else {
+            None
+        };
         if active.is_none() && pending.is_none() {
             return Ok(PurgeOutcome::Stale);
         }

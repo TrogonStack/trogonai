@@ -10,14 +10,23 @@ use trogon_sandbox_contract::{
 };
 
 #[tokio::test]
-async fn enforce_true_zero_workers_returns_no_provider_available_and_refunds_quota() -> TestResult {
+async fn no_legacy_worker_refunds_the_initial_quota_reservation() -> TestResult {
+    assert_no_worker_quota(ProviderKind::Subprocess, 1).await
+}
+
+#[tokio::test]
+async fn no_kubernetes_worker_denies_before_reserving_quota() -> TestResult {
+    assert_no_worker_quota(ProviderKind::K8sMicroVm, 0).await
+}
+
+async fn assert_no_worker_quota(provider: ProviderKind, expected_reservations: u32) -> TestResult {
     let registry = InMemoryWorkerRegistry::new(Duration::from_secs(30));
     let quota = Arc::new(InMemoryQuotaStore::new());
 
-    // Counting wrapper so we can assert refund happened
     struct TrackingQuota {
         inner: Arc<InMemoryQuotaStore>,
-        released: Arc<AtomicU32>,
+        reserved: AtomicU32,
+        released: AtomicU32,
     }
 
     #[async_trait::async_trait]
@@ -30,7 +39,11 @@ async fn enforce_true_zero_workers_returns_no_provider_available_and_refunds_quo
             cpu_cap: u32,
             wall_cap: u32,
         ) -> Result<(), LeaseError> {
-            self.inner.check_and_reserve(tenant, cpu, ttl, cpu_cap, wall_cap).await
+            self.inner
+                .check_and_reserve(tenant, cpu, ttl, cpu_cap, wall_cap)
+                .await?;
+            self.reserved.fetch_add(1, Ordering::SeqCst);
+            Ok(())
         }
 
         async fn release(&self, tenant: &TenantId, cpu: u32, ttl: u32) -> Result<(), crate::quota::QuotaStoreError> {
@@ -94,17 +107,17 @@ async fn enforce_true_zero_workers_returns_no_provider_available_and_refunds_quo
         }
     }
 
-    let released = Arc::new(AtomicU32::new(0));
     let tracking_quota = Arc::new(TrackingQuota {
         inner: Arc::clone(&quota),
-        released: Arc::clone(&released),
+        reserved: AtomicU32::new(0),
+        released: AtomicU32::new(0),
     });
 
     let core = BrokerCore::new(
         Arc::new(MockBus {
             provider_response: mock_provider_response()?,
         }),
-        tracking_quota,
+        tracking_quota.clone(),
         Arc::new(InMemoryIdempotencyStore::new()),
         Arc::new(InMemoryActiveLeaseStore::new()),
         Arc::new(InMemoryImageAllowList::new()),
@@ -131,17 +144,14 @@ async fn enforce_true_zero_workers_returns_no_provider_available_and_refunds_quo
         BrokerMetrics::new()?,
     );
 
-    let req = make_request(vec![ProviderKind::K8sMicroVm])?;
+    let req = make_request(vec![provider])?;
     let response = core.handle_lease_request(req).await;
     assert!(
         matches!(response, LeaseResponse::Denied(LeaseError::NoProviderAvailable)),
         "expected NoProviderAvailable, got {response:?}"
     );
-    assert_eq!(
-        released.load(Ordering::SeqCst),
-        1,
-        "quota must be refunded when no workers available"
-    );
+    assert_eq!(tracking_quota.reserved.load(Ordering::SeqCst), expected_reservations);
+    assert_eq!(tracking_quota.released.load(Ordering::SeqCst), expected_reservations);
     Ok(())
 }
 

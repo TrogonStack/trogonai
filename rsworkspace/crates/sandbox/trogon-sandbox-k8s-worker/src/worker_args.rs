@@ -19,6 +19,10 @@ pub struct WorkerArgs {
     #[arg(long, env = "SANDBOX_DISPATCH_FENCE_FILE")]
     pub dispatch_fence_file: Option<PathBuf>,
 
+    /// Per-replica directory on persistent storage for the dispatch ledger and signature fence.
+    #[arg(long, env = "SANDBOX_K8S_DISPATCH_STATE_DIR", requires = "worker_identity")]
+    pub dispatch_state_dir: Option<PathBuf>,
+
     /// NATS server the worker serves leases from.
     #[arg(long, env = "SANDBOX_NATS_URL", default_value = "nats://127.0.0.1:4222")]
     pub nats_url: String,

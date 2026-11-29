@@ -24,6 +24,10 @@ pub(crate) trait K8sOps: Send + Sync {
         Err(K8sOpsError::Unsupported("resource identity inspection"))
     }
 
+    async fn resume_owned_job(&self, _owner: &K8sResourceReceipt) -> Result<Job, K8sOpsError> {
+        Err(K8sOpsError::Unsupported("resuming a UID-fenced Job"))
+    }
+
     async fn delete_resource(
         &self,
         _receipt: &K8sResourceReceipt,

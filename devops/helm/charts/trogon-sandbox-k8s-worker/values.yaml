@@ -7,6 +7,12 @@ metricsPort: 9101
 # replica share k8sNamespace. The chart refuses replicaCount above 1 with a
 # Deployment.
 workloadKind: Deployment
+# A CSI-backed ReadWriteOncePod claim per StatefulSet ordinal. Set global.dispatchAuth.verify
+# to require and configure its verification keys to advertise targeted dispatch.
+dispatchStorage:
+  enabled: false
+  size: 1Gi
+  storageClassName: null
 # Name and label family the worker stamps on the objects it creates: sandbox or legacy.
 resourceNaming: sandbox
 # Whether a replica with an identity still adopts leases that carry no

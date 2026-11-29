@@ -8,8 +8,8 @@ use tracing::info;
 use trogon_sandbox_contract::{LeaseId, ProviderKind, WorkerId};
 use trogon_sandbox_protocol::subjects::{provider_cancel, provider_dispatch, worker_snapshot_export};
 use trogon_sandbox_protocol::{
-    AuthorityConfig, AuthorityGuard, AuthorityMode, NatsAuthorityOracle, Provider, RedispatchGuard,
-    queue_subscribe_verified, subscribe_verified, terminal_replay_bytes_from_env,
+    AuthorityConfig, AuthorityGuard, AuthorityMode, NatsAuthorityOracle, Provider, queue_subscribe_verified,
+    subscribe_verified, terminal_replay_bytes_from_env,
 };
 use trogon_sandbox_ssh_gateway::{BridgeLimits, SshStreamBridge};
 use trogon_std::env::SystemEnv;
@@ -30,7 +30,17 @@ pub async fn run_worker(
     worker: WorkerId,
     cancel: CancellationToken,
 ) -> Result<(), WorkerError> {
-    let grants = Arc::new(RedispatchGuard::new());
+    run_when_ready(client, provider, worker, cancel, || {}).await
+}
+
+pub(crate) async fn run_when_ready(
+    client: Client,
+    provider: Arc<K8sWorkerProvider>,
+    worker: WorkerId,
+    cancel: CancellationToken,
+    ready: impl FnOnce(),
+) -> Result<(), WorkerError> {
+    let grants = provider.grants.clone();
     let backend: Arc<dyn TerminalBackend> = provider.clone();
     let terminals = Arc::new(K8sTerminals::new(
         backend,
@@ -78,6 +88,23 @@ pub async fn run_worker(
                 .boxed(),
         );
     }
+    if let Some(store) = &provider.dispatch_store
+        && trogon_sandbox_protocol::announced_dispatch_protocol(true)
+            == trogon_sandbox_contract::WorkerDispatchProtocol::TargetedV1
+    {
+        trogon_sandbox_protocol::serve_targeted(
+            &client,
+            crate::k8s_worker_provider::K8sTargetedHost {
+                provider: provider.clone(),
+                terminals: terminals.clone(),
+                store: store.clone(),
+            },
+            &cancel,
+        )
+        .await?;
+    }
+    client.flush().await?;
+    ready();
     let mut events = select_all(streams);
     let context = Arc::new(VerbContext {
         client: client.clone(),
@@ -97,7 +124,7 @@ pub async fn run_worker(
                 tokio::spawn(handle_lease(msg, client.clone(), leases.clone(), grants.clone()));
             }
             WorkerEvent::Cancel(msg) => {
-                tokio::spawn(handle_cancel(msg, leases.clone(), grants.clone(), terminals.clone()));
+                tokio::spawn(handle_cancel(msg, provider.clone(), terminals.clone()));
             }
             WorkerEvent::SnapshotExport(msg) => {
                 let (client, provider) = (client.clone(), provider.clone());

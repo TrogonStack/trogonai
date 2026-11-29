@@ -54,11 +54,26 @@ impl K8sWorkerProvider {
             }
         };
 
+        let assignment = match self
+            .dispatch_store
+            .as_ref()
+            .map(|store| store.assignment(lease_id))
+            .transpose()
+        {
+            Ok(assignment) => assignment.flatten(),
+            Err(error) => return backend(error.to_string()),
+        };
+        if assignment.as_ref().is_some_and(|(tenant, _)| tenant != &request.tenant) {
+            return backend(crate::K8sDispatchError::Foreign.to_string());
+        }
         if let Err(e) = self.remove_old_sandbox(&old).await {
             return backend(format!("rollback could not remove the old sandbox: {e}"));
         }
         self.active.lock().await.remove(lease_id);
-        match self.lease_locked(&relaunch, lease_id).await {
+        match self
+            .lease_locked(&relaunch, lease_id, assignment.as_ref().map(|(_, target)| target))
+            .await
+        {
             Ok(_) => SandboxRollbackResponse::Done,
             Err(e) => {
                 // Keep the lease so the caller can retry the rollback or

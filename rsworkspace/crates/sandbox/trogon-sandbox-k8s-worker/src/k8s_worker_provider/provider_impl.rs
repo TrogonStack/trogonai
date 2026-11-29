@@ -14,7 +14,9 @@ impl Provider for K8sWorkerProvider {
 
     async fn lease(&self, req: &LeaseRequest, lease_id: &LeaseId) -> Result<ProviderLease, ProviderError> {
         let _gate = self.authority_gate(lease_id).lock_owned().await;
-        self.lease_locked(req, lease_id).await.map_err(ProviderError::backend)
+        self.lease_locked(req, lease_id, None)
+            .await
+            .map_err(ProviderError::backend)
     }
 
     async fn cancel(&self, lease_id: &LeaseId) -> Result<(), ProviderError> {

@@ -3,6 +3,9 @@
 
 #![allow(dead_code)]
 
+mod jobs;
+mod objects;
+
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -126,7 +129,12 @@ pub struct State {
     pub scripts: Vec<ExecScript>,
     pub next_uid: u64,
     pub fail_deletes: usize,
+    pub fail_job_listing: bool,
     pub fail_creates: Vec<String>,
+    /// Delay the successful POST reply for this collection after storing the object.
+    pub hold_create_reply: Option<&'static str>,
+    pub lose_job_create_reply: bool,
+    pub hold_job_list_reply: bool,
     pub fail_reads: Vec<String>,
     /// Collections whose reads are refused as forbidden, which a client does not retry.
     pub forbid_reads: Vec<String>,
@@ -205,84 +213,7 @@ fn params(query: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-fn selected(object: &Value, selector: &str) -> bool {
-    selector.split(',').filter(|term| !term.is_empty()).all(|term| {
-        let labels = &object["metadata"]["labels"];
-        if let Some((key, value)) = term.split_once("!=") {
-            return labels[key].as_str() != Some(value);
-        }
-        if let Some((key, value)) = term.split_once('=') {
-            return labels[key].as_str() == Some(value.trim_start_matches('='));
-        }
-        if let Some(key) = term.strip_prefix('!') {
-            return labels.get(key).is_none();
-        }
-        labels.get(term).is_some()
-    })
-}
-
 impl State {
-    fn insert(&mut self, collection: &str, mut object: Value) -> Value {
-        self.next_uid += 1;
-        object["metadata"]["uid"] = json!(format!("uid-{collection}-{}", self.next_uid));
-        object["metadata"]["namespace"] = json!(NAMESPACE);
-        object["metadata"]["resourceVersion"] = json!(self.next_uid.to_string());
-        if collection == "pods" {
-            object["metadata"]["creationTimestamp"] = json!(CREATED_AT);
-        }
-        let name = object["metadata"]["name"].as_str().unwrap_or_default().to_string();
-        self.objects.insert((collection.into(), name), object.clone());
-        object
-    }
-
-    fn insert_job(&mut self, job: Value) -> Value {
-        self.jobs_created += 1;
-        let created = self.insert("jobs", job);
-        let name = created["metadata"]["name"].as_str().unwrap_or_default().to_string();
-        let phase = self.pod_phase.clone().unwrap_or_else(|| "Running".into());
-        let ready = phase == "Running";
-        let pod = json!({
-            "apiVersion": "v1", "kind": "Pod",
-            "metadata": {"name": format!("{name}-pod"),
-                "labels": {"job-name": name},
-                "ownerReferences": [{"apiVersion": "batch/v1", "kind": "Job", "name": name,
-                    "uid": created["metadata"]["uid"], "controller": true}]},
-            "spec": {"containers": [{"name": "agent", "image": IMAGE}]},
-            "status": {"phase": phase, "containerStatuses": [{"name": "agent", "ready": ready,
-                "restartCount": 0, "image": IMAGE, "imageID": "fixture-image",
-                "state": {"running": {}}}]}
-        });
-        self.insert("pods", pod);
-        let mut reply = created;
-        if self.omit_job_uid
-            && let Some(metadata) = reply["metadata"].as_object_mut()
-        {
-            metadata.remove("uid");
-        }
-        reply
-    }
-
-    fn list(&self, collection: &str, query: &str) -> Vec<Value> {
-        let all = params(query);
-        let label = all
-            .iter()
-            .find(|(name, _)| name == "labelSelector")
-            .map(|(_, value)| value.clone())
-            .unwrap_or_default();
-        let field = all
-            .iter()
-            .find(|(name, _)| name == "fieldSelector")
-            .map(|(_, value)| value.clone())
-            .unwrap_or_default();
-        self.objects
-            .iter()
-            .filter(|((kind, _), _)| kind == collection)
-            .filter(|(_, object)| selected(object, &label))
-            .filter(|((_, name), _)| field.strip_prefix("metadata.name=").is_none_or(|wanted| wanted == name))
-            .map(|(_, object)| object.clone())
-            .collect()
-    }
-
     fn serve(&mut self, method: &str, path: &str, query: &str, body: Value) -> (u16, Value) {
         self.calls.push(Call {
             method: method.into(),
@@ -299,6 +230,9 @@ impl State {
         }
         let collection = parts.get(index + 2).copied().unwrap_or("");
         let name = parts.get(index + 3).copied();
+        if method == "GET" && self.fail_job_listing && collection == "jobs" && name.is_none() {
+            return (503, status(503, "Unavailable"));
+        }
         if method == "GET" && self.forbid_reads.iter().any(|needle| path.contains(needle.as_str())) {
             return (403, status(403, "Forbidden"));
         }
@@ -370,31 +304,31 @@ impl State {
                 {
                     return (409, status(409, "Conflict"));
                 }
+                let resume =
+                    collection == "jobs" && current["spec"]["suspend"] == true && body["spec"]["suspend"] == false;
                 if method == "PUT" {
                     *current = body;
                 } else {
-                    if let Some(fields) = body["metadata"].as_object() {
-                        for (field, value) in fields {
-                            current["metadata"][field] = value.clone();
-                        }
-                    }
-                    for section in ["spec", "data", "stringData", "status"] {
-                        if let Some(value) = body.get(section) {
-                            current[section] = value.clone();
-                        }
-                    }
+                    objects::merge_patch(current, body);
                 }
                 self.next_uid += 1;
                 current["metadata"]["resourceVersion"] = json!(self.next_uid.to_string());
-                (200, current.clone())
+                let result = current.clone();
+                let finalized = current["metadata"]["deletionTimestamp"].is_string()
+                    && current["metadata"]["finalizers"].as_array().is_some_and(Vec::is_empty);
+                // A Job this patch finalized is gone, so it starts no Pod.
+                if !(finalized && self.remove_object(&key).is_some()) && resume {
+                    self.start_job_pod(&result);
+                }
+                (200, result)
             }
             ("DELETE", Some(name)) => {
                 if self.fail_deletes > 0 {
                     self.fail_deletes -= 1;
-                    return (503, status(503, "Unavailable"));
+                    return (500, status(500, "InternalError")); // kube's default client retries a 503
                 }
                 let key = (collection.to_string(), name.to_string());
-                let Some(current) = self.objects.get(&key) else {
+                let Some(current) = self.objects.get_mut(&key) else {
                     return (404, status(404, "NotFound"));
                 };
                 if body["preconditions"]["uid"]
@@ -409,17 +343,19 @@ impl State {
                 if self.acknowledge_without_removing {
                     return (200, success());
                 }
-                let Some(removed) = self.objects.remove(&key) else {
+                if current["metadata"]["finalizers"]
+                    .as_array()
+                    .is_some_and(|f| !f.is_empty())
+                {
+                    if current["metadata"]["deletionTimestamp"].is_null() {
+                        self.next_uid += 1;
+                        current["metadata"]["resourceVersion"] = json!(self.next_uid.to_string());
+                        current["metadata"]["deletionTimestamp"] = json!(CREATED_AT);
+                    }
+                    return (202, current.clone());
+                }
+                if self.remove_object(&key).is_none() {
                     return (404, status(404, "NotFound"));
-                };
-                let uid = removed["metadata"]["uid"].clone();
-                if collection == "jobs" {
-                    self.objects.retain(|(kind, _), object| {
-                        kind != "pods"
-                            || !object["metadata"]["ownerReferences"]
-                                .as_array()
-                                .is_some_and(|owners| owners.iter().any(|owner| owner["uid"] == uid))
-                    });
                 }
                 (200, success())
             }
@@ -530,11 +466,23 @@ async fn serve_connection(mut stream: TcpStream, state: Arc<Mutex<State>>) {
         exec(stream, head, state).await;
         return;
     }
-    let (code, body, clock) = {
+    let (code, body, clock, held) = {
         let mut state = lock(&state);
         let (code, body) = state.serve(&head.method, &head.path, &head.query, head.body);
-        (code, body, !state.no_clock)
+        if code == 201 && head.path.ends_with("/jobs") && state.lose_job_create_reply {
+            return;
+        }
+        let hold_create = code == 201
+            && state
+                .hold_create_reply
+                .is_some_and(|c| head.path.rsplit('/').next() == Some(c));
+        let hold_list = state.hold_job_list_reply && head.method == "GET" && head.path.ends_with("/jobs");
+        let held = (hold_create || hold_list).then(|| state.release.clone());
+        (code, body, !state.no_clock, held)
     };
+    if let Some(release) = held {
+        release.cancelled().await;
+    }
     reply(&mut stream, code, body, clock).await;
 }
 
