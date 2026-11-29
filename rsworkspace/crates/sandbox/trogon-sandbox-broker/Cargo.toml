@@ -49,6 +49,8 @@ url = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+trogon-sandbox-e2b-worker = { workspace = true }
+wiremock = { workspace = true }
 criterion = { workspace = true }
 trogon-nats = { workspace = true, features = ["test-support"] }
 trogon-std = { workspace = true, features = ["test-support"] }

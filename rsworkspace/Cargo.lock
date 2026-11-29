@@ -12116,12 +12116,14 @@ dependencies = [
  "trogon-sandbox-auth",
  "trogon-sandbox-contract",
  "trogon-sandbox-credential-broker",
+ "trogon-sandbox-e2b-worker",
  "trogon-sandbox-observability",
  "trogon-sandbox-oci",
  "trogon-sandbox-protocol",
  "trogon-std",
  "url",
  "uuid",
+ "wiremock",
 ]
 
 [[package]]

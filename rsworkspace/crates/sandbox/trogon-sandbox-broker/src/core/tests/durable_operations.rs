@@ -4,6 +4,7 @@ use crate::operations::{Entry, InMemoryOperationStore, NatsKvOperationStore, Ope
 use crate::quota::NatsKvQuotaStore;
 
 mod broker_takeover_tests;
+mod e2b_pause_rollback_tests;
 
 #[cfg_attr(
     dylint_lib = "trogon_dylint_lints",
