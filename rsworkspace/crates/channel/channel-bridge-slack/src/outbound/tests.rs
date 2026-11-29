@@ -52,7 +52,7 @@ async fn a_reply_is_posted_in_its_thread_and_edited_by_the_ts_slack_returned() {
     let slack = outbound(&server);
 
     let sent = slack.send_text(thread(), "hi <!channel>").await.expect("posted");
-    assert_eq!(sent, SlackTs::new("1700000000.000900").expect("ts"));
+    assert_eq!(sent.ts, SlackTs::new("1700000000.000900").expect("ts"));
     slack.edit_text(thread(), &sent, "hi there").await.expect("edited");
 }
 
@@ -86,7 +86,7 @@ async fn a_rate_limited_call_is_retried_after_the_wait_slack_asks_for() {
         .await;
     Mock::given(path("/chat.postMessage"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "ok": true, "ts": "1700000000.000900",
+            "ok": true, "channel": "C0CHAN", "ts": "1700000000.000900",
         })))
         .mount(&server)
         .await;
@@ -162,4 +162,41 @@ async fn a_reply_outside_a_thread_sends_no_thread_ts() {
     };
 
     outbound(&server).send_text(dm, "hi").await.expect("posted");
+}
+
+/// A reply sent to a user id (a slash command from a DM) lands in their DM with
+/// the app, under that DM's own id; `chat.update` takes only that id, so the
+/// edits that show the reply growing go there, not to the user id.
+#[tokio::test]
+async fn a_reply_posted_to_a_user_is_edited_in_the_dm_slack_put_it_in() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat.postMessage"))
+        .and(body_json(serde_json::json!({ "channel": "U42", "text": "hi" })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "ok": true, "channel": "D0DM", "ts": "1700000000.000900",
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/chat.update"))
+        .and(body_json(serde_json::json!({
+            "channel": "D0DM", "ts": "1700000000.000900", "text": "hi there",
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "ok": true, "channel": "D0DM", "ts": "1700000000.000900",
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let slack = outbound(&server);
+    let user = SlackTarget {
+        channel: SlackChannelId::new("U42").expect("user"),
+        thread: None,
+    };
+
+    let sent = slack.send_text(user, "hi").await.expect("posted");
+    assert_eq!(sent.channel, SlackChannelId::new("D0DM").expect("dm"));
+    slack.edit_text(user, &sent, "hi there").await.expect("edited");
 }

@@ -11,6 +11,7 @@ use trogon_channel::{EndpointError, PlatformUserId};
 use crate::constants::{EDIT_INTERVAL, MAX_RETRY_AFTER, POST_EVERY, TEXT_CHUNK_LIMIT, UPDATE_EVERY};
 use crate::pace::{Limit, Pace};
 use crate::parse::SlackTarget;
+use crate::slack_channel_id::{SlackChannelId, SlackChannelIdError};
 use crate::slack_ts::SlackTs;
 
 /// Why a Slack Web API call failed. Slack answers most failures with HTTP 200
@@ -30,6 +31,8 @@ pub enum SlackApiError {
     },
     #[error("Slack named this bot with an id that cannot be an endpoint")]
     BotId(#[source] EndpointError),
+    #[error("Slack posted the message to a channel id it cannot be edited in")]
+    PostedChannel(#[source] SlackChannelIdError),
 }
 
 /// Whether a Web API call succeeded, which every response says the same way.
@@ -42,6 +45,23 @@ struct StatusWire {
 #[derive(Deserialize)]
 struct PostedWire {
     ts: SlackTs,
+}
+
+/// What `chat.postMessage` answers: the message and the conversation it
+/// landed in, which is not the one asked for when the target was a user id.
+#[derive(Deserialize)]
+struct PostMessageAnswerWire {
+    channel: String,
+    ts: SlackTs,
+}
+
+/// A message this bridge posted, named the way `chat.update` needs it: by the
+/// conversation Slack put it in and its ts. A reply addressed to a user id
+/// lands in their DM with the app, and only that DM's own id can edit it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SlackMessage {
+    pub channel: SlackChannelId,
+    pub ts: SlackTs,
 }
 
 /// A `chat.postMessage` body. A top-level message leaves `thread_ts` out:
@@ -166,10 +186,10 @@ impl SendTyping<SlackTarget> for SlackOutbound {
 
 impl SendText<SlackTarget> for SlackOutbound {
     type Error = SlackApiError;
-    type Message = SlackTs;
+    type Message = SlackMessage;
 
     async fn send_text(&self, to: SlackTarget, text: &str) -> Result<Self::Message, Self::Error> {
-        let posted: PostedWire = self
+        let posted: PostMessageAnswerWire = self
             .call(
                 "chat.postMessage",
                 Limit::Post(to.channel),
@@ -180,7 +200,10 @@ impl SendText<SlackTarget> for SlackOutbound {
                 },
             )
             .await?;
-        Ok(posted.ts)
+        Ok(SlackMessage {
+            channel: SlackChannelId::new(&posted.channel).map_err(SlackApiError::PostedChannel)?,
+            ts: posted.ts,
+        })
     }
 
     fn chunks<'t>(&self, text: &'t str) -> Vec<&'t str> {
@@ -191,14 +214,14 @@ impl SendText<SlackTarget> for SlackOutbound {
 impl EditText<SlackTarget> for SlackOutbound {
     type Edited = SlackTs;
 
-    async fn edit_text(&self, to: SlackTarget, sent: &SlackTs, text: &str) -> Result<Self::Edited, Self::Error> {
+    async fn edit_text(&self, _to: SlackTarget, sent: &SlackMessage, text: &str) -> Result<Self::Edited, Self::Error> {
         let updated: PostedWire = self
             .call(
                 "chat.update",
                 Limit::Update,
                 &UpdateWire {
-                    channel: to.channel.as_str(),
-                    ts: *sent,
+                    channel: sent.channel.as_str(),
+                    ts: sent.ts,
                     text: escape(text),
                 },
             )
