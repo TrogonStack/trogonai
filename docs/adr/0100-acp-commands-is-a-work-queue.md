@@ -26,7 +26,7 @@ host held, and a settled command replayed after a redelivery of an older one.
 Recording the ack floor in a shared bucket fixes that, at the cost of a bucket,
 a recording loop and two pruning rules.
 
-COMMANDS is consumed once, by one durable. ADR#0055 gives consume-once streams
+COMMANDS is consumed once, by one durable. [ADR#0055](0055-nats-subject-design-jsonrpc-bindings.md) gives consume-once streams
 `WorkQueue` or `Interest` retention.
 
 ## Decision
@@ -71,7 +71,7 @@ all of them (`DeliverPolicy::All`, the only policy `WorkQueue` accepts).
 
 ## References
 
-- ADR#0055: retention per stream class.
+- [ADR#0055](0055-nats-subject-design-jsonrpc-bindings.md): retention per stream class.
 - `tlaworkspace/acp-commands`: the designs compared and what TLC finds.
 - `rsworkspace/crates/acp/acp-nats-agent/src/connection.rs`: `serve_js`,
   `Deliveries`.
