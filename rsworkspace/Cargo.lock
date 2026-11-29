@@ -13992,6 +13992,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogonai-harness-guidance"
+version = "0.0.1"
+dependencies = [
+ "futures-executor",
+ "serde_json",
+ "thiserror 2.0.21",
+ "trogonai-harness-config",
+ "trogonai-harness-host",
+ "trogonai-harness-skills",
+ "trogonai-harness-text",
+ "trogonai-harness-types",
+]
+
+[[package]]
 name = "trogonai-harness-herdr-hook"
 version = "0.0.1"
 dependencies = [

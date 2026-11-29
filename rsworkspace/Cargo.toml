@@ -155,6 +155,7 @@ trogonai-harness-session = { path = "crates/harness/trogonai-harness-session" }
 trogonai-harness-background = { path = "crates/harness/trogonai-harness-background" }
 trogonai-harness-commands = { path = "crates/harness/trogonai-harness-commands" }
 trogonai-harness-skills = { path = "crates/harness/trogonai-harness-skills" }
+trogonai-harness-guidance = { path = "crates/harness/trogonai-harness-guidance" }
 trogonai-harness-terminal = { path = "crates/harness/trogonai-harness-terminal" }
 trogonai-harness-usage-ledger = { path = "crates/harness/trogonai-harness-usage-ledger" }
 trogonai-harness-input = { path = "crates/harness/trogonai-harness-input" }
