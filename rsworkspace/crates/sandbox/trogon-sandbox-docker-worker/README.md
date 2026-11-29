@@ -29,8 +29,9 @@ hardening. Ordinary root filesystem snapshots and restores are available indepen
 ### Export
 
 1. The worker pauses the source container, captures its processes with CRIU, and commits the filesystem while
-   the source is still frozen. It resumes the parent before exporting or uploading the immutable commit. If the
-   parent cannot be resumed after a few attempts, the worker retires the lease rather than leave it paused.
+   the source is still frozen. It resumes the source before exporting or uploading the immutable commit. If the
+   source cannot be resumed after a few attempts, the worker retires the lease rather than leave it paused. A
+   source that an authority freeze already paused is captured as it is and stays paused for that freeze to thaw.
 2. The worker stores the layers the source added to its original Docker image, that image's ID and the CRIU files
    in a compressed `SandboxRootfsV1` artifact. External volumes require their own storage lifecycle. The checkpoint
    layer carries `trogon.docker.checkpoint.v1=true`, its checkpoint name and

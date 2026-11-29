@@ -58,16 +58,18 @@ impl DockerWorkerProvider {
                 checkpoint_id: name.clone(),
                 checkpoint_dir: process.to_str().context("invalid checkpoint directory")?.to_owned(),
             };
-            let parent = docker
-                .inspect_container(&container, None)
-                .await?
-                .image
-                .context("source container image")?;
+            let source = docker.inspect_container(&container, None).await?;
+            // An authority freeze already holds the source still. Capture it as is
+            // and leave the thaw to that freeze's owner.
+            let already_paused = source.state.and_then(|state| state.paused).unwrap_or(false);
+            let parent = source.image.context("source container image")?;
             let parent = filesystem::checkpoint_parent(&docker, &parent).await?;
-            docker
-                .pause_container(&container)
-                .await
-                .context("freeze checkpoint source")?;
+            if !already_paused {
+                docker
+                    .pause_container(&container)
+                    .await
+                    .context("freeze checkpoint source")?;
+            }
             let capture = async {
                 engine
                     .create_checkpoint_leave_running(&container, &spec)
@@ -84,7 +86,11 @@ impl DockerWorkerProvider {
                 anyhow::Ok(image.id)
             }
             .await;
-            let thawed = thaw(&docker, &container).await;
+            let thawed = if already_paused {
+                Ok(())
+            } else {
+                thaw(&docker, &container).await
+            };
             drop(gate);
             let remove = |image: String| {
                 let docker = docker.clone();
@@ -115,14 +121,12 @@ impl DockerWorkerProvider {
                 }
             };
             let captured = filesystem::capture(&docker, parent, &image, dir.path()).await;
-            let cleanup = remove(image.clone()).await;
-            if let Err(error) = captured {
-                if let Err(cleanup) = cleanup {
-                    tracing::warn!(%image, %cleanup, "failed to remove temporary checkpoint commit");
-                }
-                return Err(error);
+            // The capture already holds the layers, so a leftover commit must not
+            // discard a consistent checkpoint.
+            if let Err(cleanup) = remove(image.clone()).await {
+                tracing::warn!(%image, %cleanup, "failed to remove temporary checkpoint commit");
             }
-            cleanup.context("remove temporary checkpoint commit")?;
+            captured?;
             anyhow::Ok((name, dir))
         })
         .await??;
