@@ -4,10 +4,13 @@
 
 Each crate's BUILD.bazel tags `manual` the integration tests Bazel cannot run
 (trybuild, nested cargo builds, files outside the package) and passes `--skip`
-for unit tests it cannot run. Reading that list from the BUILD files instead of
-keeping a copy here means a test that Bazel stops running is picked up here the
-day its tag lands. A `manual` this parser does not understand fails the task, so
-a new form cannot drop a test silently.
+for unit tests it cannot run. Libtest matches a `--skip` value as a substring,
+so each one is re-run here as a filter of its own that must pass at least one
+test; a whole module (`terminal_session::tests::`) is a valid skip. Reading
+that list from the BUILD files instead of keeping a copy here means a test that
+Bazel stops running is picked up here the day its tag lands. A `manual` this
+parser does not understand fails the task, so a new form cannot drop a test
+silently.
 
 A manual target whose tests are all `#[ignore]`d because they need a live stack
 (a broker and a worker CI does not start) opts in by carrying the `live-stack`
@@ -57,7 +60,7 @@ def skipped_unit_tests(text):
     return names
 
 
-def cargo_test(*arguments, expect=None, live_stack=False):
+def cargo_test(*arguments, live_stack=False):
     command = ["cargo", "test", *arguments]
     print("+ " + " ".join(command), flush=True)
     completed = subprocess.run(command, cwd=WORKSPACE, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -72,8 +75,8 @@ def cargo_test(*arguments, expect=None, live_stack=False):
         if ignored == 0:
             sys.exit(f"{' '.join(command)} reported no ignored tests, expected at least one for a live-stack target")
         return
-    if passed == 0 or (expect is not None and passed != expect):
-        sys.exit(f"{' '.join(command)} passed {passed} tests, expected {expect or 'at least one'}")
+    if passed == 0:
+        sys.exit(f"{' '.join(command)} passed no tests, expected at least one")
 
 
 def main():
@@ -91,15 +94,14 @@ def main():
             continue
         crate = crate_name(build.parent)
         runs += [("--test", crate, name, name in live) for name, _ in manual]
-        if skipped:
-            runs.append(("--lib", crate, skipped, len(skipped)))
+        runs += [("--lib", crate, name, None) for name in skipped]
     if not runs:
         sys.exit("no Bazel manual or skipped tests found; the parser no longer matches the BUILD files")
     for kind, crate, target, extra in runs:
         if kind == "--test":
             cargo_test("-p", crate, "--all-features", "--test", target, live_stack=extra)
         else:
-            cargo_test("-p", crate, "--all-features", "--lib", "--", "--exact", *target, expect=extra)
+            cargo_test("-p", crate, "--all-features", "--lib", "--", target)
 
 
 if __name__ == "__main__":
