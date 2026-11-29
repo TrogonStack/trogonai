@@ -1,3 +1,5 @@
+use super::deferred_removal::{self, Removal};
+use super::disposal_deadline;
 use super::*;
 
 impl DockerWorkerProvider {
@@ -319,8 +321,23 @@ impl DockerWorkerProvider {
         container_id: &str,
         sidecar_id: Option<&str>,
     ) -> anyhow::Result<()> {
+        self.teardown_container_with(lease_id, container_id, sidecar_id, Removal::Confirm)
+            .await
+    }
+
+    /// Kills `container_id` and, by `removal`, waits for it to disappear or
+    /// only to stop. See [`Removal`].
+    pub(super) async fn teardown_container_with(
+        &self,
+        lease_id: &LeaseId,
+        container_id: &str,
+        sidecar_id: Option<&str>,
+        removal: Removal,
+    ) -> anyhow::Result<()> {
         self.tearing_down.lock().await.insert(container_id.to_owned());
-        let result = self.teardown_container_marked(lease_id, container_id, sidecar_id).await;
+        let result = self
+            .teardown_container_marked(lease_id, container_id, sidecar_id, removal)
+            .await;
         // The watcher has stopped by now if it polled during the teardown, so
         // the mark is only needed while the kill and removal run.
         self.tearing_down.lock().await.remove(container_id);
@@ -332,6 +349,7 @@ impl DockerWorkerProvider {
         lease_id: &LeaseId,
         container_id: &str,
         sidecar_id: Option<&str>,
+        removal: Removal,
     ) -> anyhow::Result<()> {
         let lifecycle = Arc::new(NatsLifecycleEmitter::new(self.js.clone(), lifecycle_subject(lease_id)));
         self.tracking.forget(lease_id.as_str());
@@ -343,6 +361,12 @@ impl DockerWorkerProvider {
             warn!(lease_id = %lease_id, error = %e, "egress sidecar teardown failed");
         }
         self.inner.tear_down(container_id, Some(lifecycle.as_ref())).await?;
+        if removal == Removal::Defer {
+            deferred_removal::confirm_stopped(&self.docker, container_id, disposal_deadline::removal_wait_limit())
+                .await?;
+            self.finish_removal_in_background(lease_id, container_id).await;
+            return Ok(());
+        }
         self.confirm_container_absence(container_id).await?;
         self.native_custody.lock().await.remove(container_id);
 
@@ -359,6 +383,41 @@ impl DockerWorkerProvider {
         }
 
         Ok(())
+    }
+
+    /// Waits for a stopped container to disappear, then drops its custody
+    /// entry and unmounts its FUSE handles, without holding up the cleanup
+    /// reply. A container that never disappears keeps its custody entry, and
+    /// its FUSE handles are unmounted anyway: nothing runs in it to use them.
+    async fn finish_removal_in_background(&self, lease_id: &LeaseId, container_id: &str) {
+        let handles = self
+            .fuse_handles
+            .lock()
+            .await
+            .remove(lease_id.as_str())
+            .unwrap_or_default();
+        let docker = self.docker.clone();
+        let custody = Arc::clone(&self.native_custody);
+        let lease_id = lease_id.clone();
+        let container_id = container_id.to_owned();
+        tokio::spawn(async move {
+            if deferred_removal::wait_until_absent(&docker, &container_id, deferred_removal::DEFERRED_REMOVAL_TIMEOUT)
+                .await
+            {
+                custody.lock().await.remove(&container_id);
+            } else {
+                warn!(
+                    lease_id = %lease_id,
+                    container_id = %container_id,
+                    "stopped container was not removed in time; its custody entry stays"
+                );
+            }
+            for handle in handles {
+                if let Err(e) = handle.unmount().await {
+                    warn!(lease_id = %lease_id, error = %e, "fuse unmount failed after deferred removal");
+                }
+            }
+        });
     }
 
     pub(super) async fn confirm_container_absence(&self, container_id: &str) -> anyhow::Result<()> {
@@ -379,7 +438,7 @@ impl DockerWorkerProvider {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         };
-        tokio::time::timeout(super::disposal_deadline::removal_wait_limit(), confirmation)
+        tokio::time::timeout(disposal_deadline::removal_wait_limit(), confirmation)
             .await
             .map_err(|_| {
                 anyhow::anyhow!(

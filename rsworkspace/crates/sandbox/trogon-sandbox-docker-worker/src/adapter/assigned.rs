@@ -1,3 +1,4 @@
+use super::deferred_removal::Removal;
 use super::{ActiveDockerLease, DockerWorkerProvider};
 use anyhow::{Context, ensure};
 use std::sync::Arc;
@@ -255,8 +256,9 @@ impl DockerWorkerProvider {
                     && receipt.epoch == state.identity.target.epoch,
                 "Docker cleanup receipt changed its exact assignment"
             );
+            // Answer once the container has stopped; removal finishes in the background.
             let held = self
-                .teardown_held_locked(&state.identity.lease_id, |held| {
+                .teardown_held_locked(&state.identity.lease_id, Removal::Defer, |held| {
                     ensure!(
                         held.request.tenant == *tenant
                             && held.container_id == receipt.sandbox_id.as_str()
@@ -267,15 +269,21 @@ impl DockerWorkerProvider {
                 })
                 .await?;
             if !held {
-                ensure!(
-                    matches!(
-                        self.docker.inspect_container(receipt.sandbox_id.as_str(), None).await,
-                        Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. })
-                    ),
-                    "unheld Docker cleanup has no exact native absence receipt"
-                );
-                self.confirm_container_absence(receipt.sandbox_id.as_str()).await?;
+                // An earlier attempt may have released the lease after its
+                // container stopped, with Docker still removing it.
+                let stopped = match self.docker.inspect_container(receipt.sandbox_id.as_str(), None).await {
+                    Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => true,
+                    Ok(inspected) => super::deferred_removal::stopped(receipt.sandbox_id.as_str(), &inspected)?,
+                    Err(error) => return Err(anyhow::Error::new(error).context("unheld Docker cleanup inspection")),
+                };
+                ensure!(stopped, "unheld Docker cleanup found its container still running");
             }
+            super::deferred_removal::confirm_stopped(
+                &self.docker,
+                receipt.sandbox_id.as_str(),
+                super::disposal_deadline::removal_wait_limit(),
+            )
+            .await?;
             Ok(())
         }))
         .await
@@ -283,11 +291,12 @@ impl DockerWorkerProvider {
 
     /// Tears down the lease's held registration for a cleanup, with the lease's authority gate held, when `claim`
     /// accepts it; `claim` refuses a registration the cleanup must not leave by returning an error. The registration
-    /// never returns to the warm pool: its terminals close, it is cancelled, and its container and sidecar are confirmed
-    /// gone. Returns whether a registration was torn down.
+    /// never returns to the warm pool: its terminals close, it is cancelled, and, by `removal`, its container is confirmed
+    /// gone or only stopped. Its sidecar is confirmed gone. Returns whether a registration was torn down.
     pub(super) async fn teardown_held_locked(
         &self,
         lease: &LeaseId,
+        removal: Removal,
         claim: impl FnOnce(&ActiveDockerLease) -> anyhow::Result<bool>,
     ) -> anyhow::Result<bool> {
         let (container, sidecar) = {
@@ -302,12 +311,14 @@ impl DockerWorkerProvider {
             (held.container_id.clone(), held.sidecar_id.clone())
         };
         self.terminals.close_lease(&self.js.client(), lease).await;
-        self.cancel_locked(lease).await?;
+        self.cancel_locked_with(lease, removal).await?;
         if let Some(sidecar) = sidecar {
             self.inner.engine().remove(&sidecar).await?;
             self.confirm_container_absence(&sidecar).await?;
         }
-        self.confirm_container_absence(&container).await?;
+        if removal == Removal::Confirm {
+            self.confirm_container_absence(&container).await?;
+        }
         Ok(true)
     }
 }

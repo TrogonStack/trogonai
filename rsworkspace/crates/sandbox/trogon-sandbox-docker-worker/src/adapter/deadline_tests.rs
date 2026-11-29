@@ -14,6 +14,7 @@ use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::MissedTickBehavior;
 use tokio_util::sync::CancellationToken;
 
+use super::deferred_removal::Removal;
 use super::*;
 use crate::support_tests::{TestResult, lease_request};
 
@@ -855,6 +856,8 @@ struct MarkProbe {
     inner: CommandEngine,
     tearing_down: Arc<tokio::sync::Mutex<HashSet<String>>>,
     marked_at_kill: Arc<std::sync::Mutex<Vec<bool>>>,
+    /// Leaves a killed container present and stopped, as a slow auto-remove does.
+    stop_only: bool,
 }
 
 #[async_trait::async_trait]
@@ -871,7 +874,11 @@ impl DockerEngine for MarkProbe {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(marked);
-        self.inner.kill(id).await
+        self.inner.kill(id).await?;
+        if self.stop_only {
+            self.inner.0.resource_present.store(true, Ordering::SeqCst);
+        }
+        Ok(())
     }
     async fn commit(&self, id: &str, repo: &str, tag: &str) -> Result<String, DockerError> {
         self.inner.commit(id, repo, tag).await
@@ -909,6 +916,7 @@ async fn teardown_marks(cleanup_fails: bool) -> Result<(Vec<bool>, bool, bool), 
         inner: CommandEngine(api.remote.clone()),
         tearing_down: Arc::clone(&tearing_down),
         marked_at_kill: Arc::clone(&marked_at_kill),
+        stop_only: false,
     };
     let (mut provider, lease) = provider_with(&api, server.client().await, Arc::new(engine)).await?;
     provider.tearing_down = Arc::clone(&tearing_down);
@@ -937,6 +945,80 @@ async fn a_failed_teardown_clears_its_mark() -> TestResult {
     assert_eq!(marks, vec![true]);
     assert!(!torn_down);
     assert!(!still_marked, "a failed teardown left its container marked");
+    Ok(())
+}
+
+/// A provider whose kills leave the container stopped but not yet removed.
+async fn stopped_but_present(
+    api: &DockerApi,
+    client: async_nats::Client,
+) -> Result<(DockerWorkerProvider, LeaseId), Box<dyn Error>> {
+    let engine = MarkProbe {
+        inner: CommandEngine(api.remote.clone()),
+        tearing_down: Arc::new(tokio::sync::Mutex::new(HashSet::new())),
+        marked_at_kill: Arc::new(std::sync::Mutex::new(Vec::new())),
+        stop_only: true,
+    };
+    provider_with(api, client, Arc::new(engine)).await
+}
+
+#[tokio::test]
+async fn a_deferred_teardown_returns_once_the_container_has_stopped() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let api = DockerApi::start(SignalReply::ApiError).await?;
+    let (provider, lease) = stopped_but_present(&api, server.client().await).await?;
+    let torn_down = tokio::time::timeout(
+        Duration::from_secs(5),
+        provider.teardown_container_with(&lease, "command-fixture", None, Removal::Defer),
+    )
+    .await;
+    let still_present = api.remote.resource_present.load(Ordering::SeqCst);
+    api.shutdown().await?;
+    assert!(matches!(torn_down, Ok(Ok(()))), "{torn_down:?}");
+    assert!(
+        still_present,
+        "the fixture removed the container before the teardown returned"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_confirmed_teardown_still_waits_for_the_container_to_disappear() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let api = DockerApi::start(SignalReply::ApiError).await?;
+    let (provider, lease) = stopped_but_present(&api, server.client().await).await?;
+    let teardown = provider.teardown_container_with(&lease, "command-fixture", None, Removal::Confirm);
+    tokio::pin!(teardown);
+    let early = tokio::time::timeout(Duration::from_secs(1), &mut teardown).await;
+    api.remote.resource_present.store(false, Ordering::SeqCst);
+    let finished = tokio::time::timeout(Duration::from_secs(5), &mut teardown).await;
+    api.shutdown().await?;
+    assert!(
+        early.is_err(),
+        "the teardown returned while the container was still present"
+    );
+    assert!(matches!(finished, Ok(Ok(()))), "{finished:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_deferred_teardown_still_waits_for_a_running_container_to_stop() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let api = DockerApi::start(SignalReply::ApiError).await?;
+    api.remote.cleanup_ack_only.store(true, Ordering::SeqCst);
+    api.remote.running.store(true, Ordering::SeqCst);
+    let (provider, lease) = provider(&api, server.client().await).await?;
+    let teardown = provider.teardown_container_with(&lease, "command-fixture", None, Removal::Defer);
+    tokio::pin!(teardown);
+    let early = tokio::time::timeout(Duration::from_secs(1), &mut teardown).await;
+    api.remote.running.store(false, Ordering::SeqCst);
+    let finished = tokio::time::timeout(Duration::from_secs(5), &mut teardown).await;
+    api.shutdown().await?;
+    assert!(
+        early.is_err(),
+        "the teardown returned while the container was still running"
+    );
+    assert!(matches!(finished, Ok(Ok(()))), "{finished:?}");
     Ok(())
 }
 

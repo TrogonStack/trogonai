@@ -11,6 +11,7 @@ pub mod command_runtime;
 mod command_task;
 mod constants;
 mod controlled;
+mod deferred_removal;
 mod disposal_deadline;
 mod docker_worker_provider;
 mod exec_collect;
