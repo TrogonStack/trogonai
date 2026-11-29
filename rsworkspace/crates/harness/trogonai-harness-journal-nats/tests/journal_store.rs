@@ -3,53 +3,41 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+#[path = "support/nats.rs"]
+mod nats;
+
+use std::collections::HashMap;
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use async_nats::jetstream;
-use trogon_nats::test_support::JetStreamTestServer;
-use trogonai_harness_host::journal::{JournalCursor, JournalId, JournalStore, JournalStoreError, LoadBounds};
-use trogonai_harness_host::test_support::journal_store::{Fixture, append_all};
-use trogonai_harness_journal_nats::{
-    JetStreamJournalStore, JournalStreamConfig, JournalStreamName, JournalSubjectPrefix,
+use trogonai_harness_host::handoff::{ClaimRequest, HandoffError, HandoffStore, RecoveryLimit, WorkerId};
+use trogonai_harness_host::journal::{
+    JournalCursor, JournalEpoch, JournalId, JournalStore, JournalStoreError, LoadBounds,
 };
-
-fn block_on(future: impl Future<Output = ()>) {
-    tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .unwrap()
-        .block_on(future);
-}
-
-fn config(stream: &str, prefix: &str) -> JournalStreamConfig {
-    JournalStreamConfig::new(
-        JournalStreamName::new(stream).unwrap(),
-        JournalSubjectPrefix::new(prefix).unwrap(),
-    )
-}
-
-/// The incarnation every fixture starts on.
-fn incarnation() -> JournalStreamConfig {
-    config("JOURNALS_I1", "journals.i1")
-}
+use trogonai_harness_host::test_support::block_on;
+use trogonai_harness_host::test_support::journal_store::{Fixture, append_all};
+use trogonai_harness_journal_nats::JetStreamJournalStore;
+use trogonai_harness_types::UnixMillis;
 
 fn id() -> JournalId {
     JournalId::new("session.with.dots and spaces").unwrap()
 }
 
+/// A store whose takeovers are host claims, each superseding the last.
 struct NatsFixture {
-    server: JetStreamTestServer,
+    nats: nats::Nats,
     store: JetStreamJournalStore,
+    claims: Arc<Mutex<HashMap<JournalId, JournalEpoch>>>,
 }
 
 impl NatsFixture {
-    async fn start() -> Self {
-        let server = JetStreamTestServer::start().await;
-        let store = JetStreamJournalStore::create(server.jetstream().await, incarnation(), 1)
-            .await
-            .unwrap();
-        Self { server, store }
+    fn new() -> Self {
+        let nats = nats::Nats::start();
+        Self {
+            store: nats.store(),
+            nats,
+            claims: Arc::default(),
+        }
     }
 }
 
@@ -59,17 +47,36 @@ impl Fixture for NatsFixture {
     }
 
     fn takeover(&self, id: &JournalId) -> impl Future<Output = Result<JournalCursor, JournalStoreError>> + Send {
-        self.store.takeover(id)
+        let (store, claims, id) = (self.store.clone(), self.claims.clone(), id.clone());
+        async move {
+            let predecessor = claims.lock().unwrap().get(&id).copied();
+            let worker = format!("takeover-{}", predecessor.map_or(0, JournalEpoch::get));
+            let claim = store
+                .claim(ClaimRequest {
+                    journal_id: id.clone(),
+                    worker: WorkerId::new(worker).unwrap(),
+                    predecessor,
+                    deadline: UnixMillis::new(60_000),
+                    recovery_limit: RecoveryLimit::default(),
+                })
+                .await
+                .map_err(|error| match error {
+                    HandoffError::Storage(error) => error,
+                    _ => JournalStoreError::Fenced,
+                })?;
+            claims.lock().unwrap().insert(id.clone(), claim.epoch());
+            Ok(store.load(&id, LoadBounds::default()).await?.cursor)
+        }
     }
 }
 
-trogonai_harness_host::journal_store_cases!(block_on, NatsFixture::start());
+trogonai_harness_host::journal_store_cases!(block_on, async { NatsFixture::new() });
 
 #[test]
 fn concurrent_writers_from_one_cursor_land_exactly_one_event() {
-    block_on(async {
-        let fixture = NatsFixture::start().await;
-        let store = Arc::new(fixture.store.clone());
+    let fixture = NatsFixture::new();
+    let store = Arc::new(fixture.store.clone());
+    fixture.nats.block_on(async {
         let cursor = append_all(store.as_ref(), &id(), &[b"first"]).await;
         let writers = (0..8).map(|writer| {
             let store = store.clone();
@@ -95,24 +102,31 @@ fn concurrent_writers_from_one_cursor_land_exactly_one_event() {
 
 #[test]
 fn a_sealed_incarnation_refuses_its_writers() {
+    let fixture = NatsFixture::new();
+    let store = &fixture.store;
+    let context = fixture.nats.context();
     block_on(async {
-        let fixture = NatsFixture::start().await;
-        let context = fixture.server.jetstream().await;
-        let cursor = append_all(&fixture.store, &id(), &[b"before the rebuild"]).await;
-        let mut sealed = incarnation().stream_config(1);
+        let cursor = append_all(store, &id(), &[b"before the rebuild"]).await;
+        let mut sealed = nats::incarnation().stream_config(1);
         sealed.sealed = true;
-        context.update_stream(sealed).await.unwrap();
+        fixture.nats.block_on(context.update_stream(sealed)).unwrap();
 
         assert_eq!(
-            fixture.store.append(&id(), cursor, b"after").await,
+            store.append(&id(), cursor, b"after").await,
             Err(JournalStoreError::Fenced)
         );
-        assert_eq!(fixture.store.takeover(&id()).await, Err(JournalStoreError::Fenced));
         assert_eq!(
-            JetStreamJournalStore::open(context, incarnation()).await.unwrap_err(),
-            JournalStoreError::Fenced
+            fixture.takeover(&id()).await,
+            Err(JournalStoreError::Fenced),
+            "a sealed stream takes no claim either"
         );
-        let load = fixture.store.load(&id(), LoadBounds::default()).await.unwrap();
+        let reopened = fixture.nats.block_on(JetStreamJournalStore::open(
+            context,
+            nats::incarnation(),
+            fixture.nats.clock(),
+        ));
+        assert_eq!(reopened.unwrap_err(), JournalStoreError::Fenced);
+        let load = store.load(&id(), LoadBounds::default()).await.unwrap();
         assert_eq!(load.events, [b"before the rebuild".to_vec()]);
     });
 }
@@ -123,14 +137,21 @@ fn a_sealed_incarnation_refuses_its_writers() {
 /// `Nats-Expected-Stream` (see the unit tests of the refusal mapping).
 #[test]
 fn a_writer_is_refused_by_a_replacement_stream_on_its_subjects() {
+    let fixture = NatsFixture::new();
+    let context = fixture.nats.context();
     block_on(async {
-        let fixture = NatsFixture::start().await;
-        let context = fixture.server.jetstream().await;
         let cursor = append_all(&fixture.store, &id(), &[b"one"]).await;
-        context.delete_stream("JOURNALS_I1").await.unwrap();
-        let replacement = JetStreamJournalStore::create(context, config("JOURNALS_I2", "journals.i1"), 1)
+        let replacement = fixture.nats.block_on(async {
+            context.delete_stream("JOURNALS_I1").await.unwrap();
+            JetStreamJournalStore::create(
+                context,
+                nats::config("JOURNALS_I2", "journals.i1"),
+                1,
+                fixture.nats.clock(),
+            )
             .await
-            .unwrap();
+            .unwrap()
+        });
         append_all(&replacement, &id(), &[b"one"]).await;
 
         let stale = fixture.store.append(&id(), cursor, b"stale").await;
@@ -147,9 +168,9 @@ fn a_writer_is_refused_by_a_replacement_stream_on_its_subjects() {
 
 #[test]
 fn records_past_the_server_payload_are_refused_before_sending() {
+    let fixture = NatsFixture::new();
+    let store = &fixture.store;
     block_on(async {
-        let fixture = NatsFixture::start().await;
-        let store = &fixture.store;
         let limit = store.max_record_bytes();
         assert!(limit > 0 && limit < 1024 * 1024, "{limit}");
         let cursor = append_all(store, &id(), &[]).await;
@@ -167,23 +188,42 @@ fn records_past_the_server_payload_are_refused_before_sending() {
 
 #[test]
 fn a_store_needs_a_stream_binding_its_subjects() {
+    let nats = nats::Nats::start();
+    let open = |config| nats.block_on(JetStreamJournalStore::open(nats.context(), config, nats.clock()));
+    assert_eq!(
+        open(nats::config("MISSING", "journals.i1")).unwrap_err(),
+        JournalStoreError::Unavailable
+    );
+    assert_eq!(
+        open(nats::config("JOURNALS_I1", "journals.other")).unwrap_err(),
+        JournalStoreError::Invalid
+    );
+}
+
+/// A claim's revocation reaches a waiter on another handle without waiting
+/// for the claim's deadline.
+#[test]
+fn a_successor_claim_wakes_a_waiter_on_another_handle() {
+    let fixture = NatsFixture::new();
+    let (holder, successor) = (fixture.nats.store(), fixture.nats.store());
     block_on(async {
-        let server = JetStreamTestServer::start().await;
-        let context: jetstream::Context = server.jetstream().await;
-        assert_eq!(
-            JetStreamJournalStore::open(context.clone(), config("MISSING", "journals.i1"))
-                .await
-                .unwrap_err(),
-            JournalStoreError::Unavailable
-        );
-        JetStreamJournalStore::create(context.clone(), incarnation(), 1)
-            .await
+        let request = |worker: &str, predecessor| ClaimRequest {
+            journal_id: id(),
+            worker: WorkerId::new(worker).unwrap(),
+            predecessor,
+            deadline: UnixMillis::new(60_000),
+            recovery_limit: RecoveryLimit::default(),
+        };
+        let first = holder.claim(request("first", None)).await.unwrap();
+        let waiting = {
+            let (holder, first) = (holder.clone(), first.clone());
+            fixture.nats.spawn(async move { holder.revoked(&first).await })
+        };
+        successor.claim(request("second", Some(first.epoch()))).await.unwrap();
+        fixture
+            .nats
+            .block_on(async { tokio::time::timeout(std::time::Duration::from_millis(500), waiting).await })
+            .expect("the waiter wakes on the successor's record, not on its poll")
             .unwrap();
-        assert_eq!(
-            JetStreamJournalStore::open(context, config("JOURNALS_I1", "journals.other"))
-                .await
-                .unwrap_err(),
-            JournalStoreError::Invalid
-        );
     });
 }

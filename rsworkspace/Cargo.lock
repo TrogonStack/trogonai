@@ -14312,8 +14312,10 @@ version = "0.0.1"
 dependencies = [
  "async-nats",
  "async-trait",
+ "base64 0.23.1",
  "bytes",
  "futures-util",
+ "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",

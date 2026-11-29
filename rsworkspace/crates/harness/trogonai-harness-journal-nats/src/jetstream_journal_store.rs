@@ -1,3 +1,6 @@
+use std::future::Future;
+use std::sync::Arc;
+
 use async_nats::HeaderMap;
 use async_nats::header::{NATS_EXPECTED_LAST_SUBJECT_SEQUENCE, NATS_EXPECTED_STREAM};
 use async_nats::jetstream::consumer::{DeliverPolicy, pull};
@@ -7,6 +10,8 @@ use async_nats::jetstream::{self, Context, ErrorCode};
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures_util::StreamExt;
+use tokio::runtime::Handle;
+use trogonai_harness_host::Clock;
 use trogonai_harness_host::journal::{
     JournalCursor, JournalEpoch, JournalId, JournalLoad, JournalStore, JournalStoreError, LoadBounds,
 };
@@ -14,19 +19,42 @@ use trogonai_harness_types::hash::ContentHash;
 use trogonai_harness_types::hex;
 
 use crate::JournalStreamConfig;
+use crate::authority::Authority;
 use crate::constants::{
-    BLOB_TOKEN, EVENT_TOKEN, EXPECTED_LAST_SUBJECT_SEQUENCE_SUBJECT, FENCE_TOKEN, MAX_ATTEMPTS, RECORD_OVERHEAD_BYTES,
-    SEQUENCE_HEADER, SNAPSHOT_TOKEN, TAIL_READ_TIMEOUT,
+    AUTHORITY_TOKEN, BLOB_TOKEN, EVENT_TOKEN, EXPECTED_LAST_SUBJECT_SEQUENCE_SUBJECT, MAX_ATTEMPTS,
+    RECORD_OVERHEAD_BYTES, SEQUENCE_HEADER, SNAPSHOT_TOKEN, TAIL_READ_TIMEOUT,
 };
-use crate::record::{self, Head, Retry};
+use crate::record::{self, AuthorityAt, Head, Retry};
 
-/// A [`JournalStore`] on one JetStream stream incarnation.
-#[derive(Debug, Clone)]
+mod handoff;
+
+/// A [`JournalStore`] and [`HandoffStore`](trogonai_harness_host::handoff::HandoffStore)
+/// on one JetStream stream incarnation.
+///
+/// Every operation runs on the Tokio runtime the store was opened on, so
+/// callers may drive it from any executor, and the synchronous authority
+/// checks wait for it with a bounded timeout instead of blocking the runtime.
+#[derive(Clone)]
 pub struct JetStreamJournalStore {
+    inner: Arc<Inner>,
+    runtime: Handle,
+}
+
+impl std::fmt::Debug for JetStreamJournalStore {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("JetStreamJournalStore")
+            .field("config", &self.inner.config)
+            .finish_non_exhaustive()
+    }
+}
+
+struct Inner {
     context: Context,
     stream: Stream,
     config: JournalStreamConfig,
     max_record_bytes: usize,
+    clock: Arc<dyn Clock>,
 }
 
 /// The subjects of one journal.
@@ -35,7 +63,7 @@ struct Subjects {
     records: String,
     event: String,
     snapshot: String,
-    fence: String,
+    authority: String,
 }
 
 impl Subjects {
@@ -44,7 +72,7 @@ impl Subjects {
             records: format!("{base}.*"),
             event: format!("{base}.{EVENT_TOKEN}"),
             snapshot: format!("{base}.{SNAPSHOT_TOKEN}"),
-            fence: format!("{base}.{FENCE_TOKEN}"),
+            authority: format!("{base}.{AUTHORITY_TOKEN}"),
             base,
         }
     }
@@ -70,7 +98,7 @@ enum Refused {
     Store(JournalStoreError),
 }
 
-/// What a guarded write does with the head it read.
+/// What a guarded write does with the state it read.
 enum Step<T> {
     /// Nothing to write: the operation is already done.
     Done(T),
@@ -81,6 +109,31 @@ enum Step<T> {
         payload: Bytes,
         then: T,
     },
+}
+
+/// What a guarded write needs read alongside the head.
+#[derive(Clone, Copy)]
+struct Needs {
+    authority: bool,
+    prefix: Option<LoadBounds>,
+}
+
+impl Needs {
+    const HEAD: Self = Self {
+        authority: false,
+        prefix: None,
+    };
+    const AUTHORITY: Self = Self {
+        authority: true,
+        prefix: None,
+    };
+}
+
+/// One consistent read of a journal: its head, and what the write needs.
+struct View {
+    head: Head,
+    authority: Authority,
+    prefix: Option<JournalLoad>,
 }
 
 /// The last message on a subject.
@@ -94,7 +147,13 @@ struct Stored {
 impl JetStreamJournalStore {
     /// Opens the store on an existing stream that binds the configured
     /// subjects. A sealed stream is a retired incarnation, so it is fenced.
-    pub async fn open(context: Context, config: JournalStreamConfig) -> Result<Self, JournalStoreError> {
+    /// Claims are checked against `clock`, and every operation runs on the
+    /// current Tokio runtime.
+    pub async fn open(
+        context: Context,
+        config: JournalStreamConfig,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self, JournalStoreError> {
         let stream = context
             .get_stream(config.stream().as_str())
             .await
@@ -112,10 +171,14 @@ impl JetStreamJournalStore {
             .max_payload
             .saturating_sub(RECORD_OVERHEAD_BYTES);
         Ok(Self {
-            context,
-            stream,
-            config,
-            max_record_bytes,
+            inner: Arc::new(Inner {
+                context,
+                stream,
+                config,
+                max_record_bytes,
+                clock,
+            }),
+            runtime: Handle::current(),
         })
     }
 
@@ -124,35 +187,32 @@ impl JetStreamJournalStore {
         context: Context,
         config: JournalStreamConfig,
         replicas: usize,
+        clock: Arc<dyn Clock>,
     ) -> Result<Self, JournalStoreError> {
         context
             .get_or_create_stream(config.stream_config(replicas))
             .await
             .map_err(|_| JournalStoreError::Unavailable)?;
-        Self::open(context, config).await
+        Self::open(context, config, clock).await
     }
 
-    /// Advances the writer epoch of `id`, fencing every older writer, its
-    /// retries and its checkpoints, without losing the durable prefix.
-    pub async fn takeover(&self, id: &JournalId) -> Result<JournalCursor, JournalStoreError> {
-        let subjects = self.subjects(id);
-        let (cursor, _) = self
-            .guarded(&subjects, |head| {
-                let cursor = JournalCursor {
-                    epoch: head.cursor.epoch.successor()?,
-                    ..head.cursor
-                };
-                Ok(Step::Write {
-                    subject: subjects.fence.clone(),
-                    headers: record::headers(cursor, head.retry),
-                    payload: Bytes::new(),
-                    then: cursor,
-                })
-            })
-            .await?;
-        Ok(cursor)
+    /// Runs `operation` on the store's runtime and awaits it from any executor.
+    fn run<T, E, F, O>(&self, operation: O) -> impl Future<Output = Result<T, E>> + use<T, E, F, O>
+    where
+        O: FnOnce(Arc<Inner>) -> F,
+        T: Send + 'static,
+        E: From<JournalStoreError> + Send + 'static,
+        F: Future<Output = Result<T, E>> + Send + 'static,
+    {
+        let task = self.runtime.spawn(operation(self.inner.clone()));
+        async move {
+            task.await
+                .unwrap_or_else(|_| Err(JournalStoreError::Unavailable.into()))
+        }
     }
+}
 
+impl Inner {
     fn subjects(&self, id: &JournalId) -> Subjects {
         Subjects::new(format!(
             "{}.{}",
@@ -177,7 +237,10 @@ impl JetStreamJournalStore {
     /// The head and the record it was read from, in one read.
     async fn head_record(&self, subjects: &Subjects) -> Result<(Head, Option<Stored>), JournalStoreError> {
         match self.last(&subjects.records).await? {
-            Some(stored) => Ok((Head::from_record(stored.sequence, &stored.headers)?, Some(stored))),
+            Some(stored) => {
+                let head = Head::from_record(stored.sequence, stored.subject == subjects.authority, &stored.headers)?;
+                Ok((head, Some(stored)))
+            }
             None => Ok((Head::empty(), None)),
         }
     }
@@ -195,17 +258,62 @@ impl JetStreamJournalStore {
         Ok(head)
     }
 
-    /// Reads the head, lets `plan` decide on it, and publishes what it asks
-    /// for guarded on that head, reading again whenever another record lands
-    /// first. Answers the plan's value and, for a write, its stream sequence.
-    async fn guarded<T>(
+    /// The authority the head names, or `None` if a checkpoint purged it
+    /// after the head was read.
+    async fn authority(&self, head: &Head, last: Option<&Stored>) -> Result<Option<Authority>, JournalStoreError> {
+        let payload = match head.authority {
+            AuthorityAt::None => return Ok(Some(Authority::default())),
+            AuthorityAt::Head => last.ok_or(JournalStoreError::Unavailable)?.payload.clone(),
+            AuthorityAt::Sequence(sequence) => match self.stream.get_raw_message(sequence).await {
+                Ok(message) => message.payload,
+                Err(_) => return Ok(None),
+            },
+        };
+        serde_json::from_slice(&payload)
+            .map(Some)
+            .map_err(|_| JournalStoreError::Unavailable)
+    }
+
+    /// One consistent read of what `needs` asks for, or `None` if the journal
+    /// moved while it was being read.
+    async fn view(&self, subjects: &Subjects, needs: Needs) -> Result<Option<View>, JournalStoreError> {
+        let (head, last) = self.head_record(subjects).await?;
+        let authority = if needs.authority {
+            match self.authority(&head, last.as_ref()).await? {
+                Some(authority) => authority,
+                None => return Ok(None),
+            }
+        } else {
+            Authority::default()
+        };
+        let prefix = match needs.prefix {
+            Some(bounds) => match self.load_at(subjects, &head, last, bounds).await? {
+                Some(load) => Some(load),
+                None => return Ok(None),
+            },
+            None => None,
+        };
+        Ok(Some(View {
+            head,
+            authority,
+            prefix,
+        }))
+    }
+
+    /// Reads the journal, lets `plan` decide on it, and publishes what it
+    /// asks for guarded on that head, reading again whenever another record
+    /// lands first. Answers the plan's value and, for a write, its sequence.
+    async fn guarded<T, E: From<JournalStoreError>>(
         &self,
         subjects: &Subjects,
-        plan: impl Fn(&Head) -> Result<Step<T>, JournalStoreError>,
-    ) -> Result<(T, Option<u64>), JournalStoreError> {
+        needs: Needs,
+        mut plan: impl FnMut(&View) -> Result<Step<T>, E>,
+    ) -> Result<(T, Option<u64>), E> {
         for _ in 0..MAX_ATTEMPTS {
-            let head = self.head(subjects).await?;
-            let (subject, headers, payload, then) = match plan(&head)? {
+            let Some(view) = self.view(subjects, needs).await? else {
+                continue;
+            };
+            let (subject, headers, payload, then) = match plan(&view)? {
                 Step::Done(value) => return Ok((value, None)),
                 Step::Write {
                     subject,
@@ -215,15 +323,15 @@ impl JetStreamJournalStore {
                 } => (subject, headers, payload, then),
             };
             match self
-                .publish(subjects, subject, headers, Guard::Records(head.guard), payload)
+                .publish(subjects, subject, headers, Guard::Records(view.head.guard), payload)
                 .await
             {
                 Ok(sequence) => return Ok((then, Some(sequence))),
                 Err(Refused::Moved) => {}
-                Err(Refused::Store(error)) => return Err(error),
+                Err(Refused::Store(error)) => return Err(error.into()),
             }
         }
-        Err(JournalStoreError::Unavailable)
+        Err(JournalStoreError::Unavailable.into())
     }
 
     async fn publish(
@@ -303,12 +411,15 @@ impl JetStreamJournalStore {
         Ok(Some(events))
     }
 
-    async fn try_load(
+    /// The complete snapshot and tail ending at `head`, or `None` if a
+    /// checkpoint moved them while they were being read.
+    async fn load_at(
         &self,
         subjects: &Subjects,
+        head: &Head,
+        last: Option<Stored>,
         bounds: LoadBounds,
     ) -> Result<Option<JournalLoad>, JournalStoreError> {
-        let (head, last) = self.head_record(subjects).await?;
         // Right after a checkpoint the head is the snapshot itself.
         let snapshot = match last {
             Some(stored) if stored.subject == subjects.snapshot => Some(stored),
@@ -371,6 +482,185 @@ impl JetStreamJournalStore {
             None => Ok(None),
         }
     }
+
+    async fn load(&self, id: &JournalId, bounds: LoadBounds) -> Result<JournalLoad, JournalStoreError> {
+        let subjects = self.subjects(id);
+        for _ in 0..MAX_ATTEMPTS {
+            let (head, last) = self.head_record(&subjects).await?;
+            if let Some(load) = self.load_at(&subjects, &head, last, bounds).await? {
+                return Ok(load);
+            }
+        }
+        Err(JournalStoreError::Unavailable)
+    }
+
+    async fn append(
+        &self,
+        id: &JournalId,
+        expected: JournalCursor,
+        event: Bytes,
+    ) -> Result<JournalCursor, JournalStoreError> {
+        let subjects = self.subjects(id);
+        let digest = ContentHash::of(&event);
+        let (receipt, _) = self
+            .guarded(&subjects, Needs::HEAD, |view| {
+                append_step(&subjects, &view.head, expected, digest, &event)
+            })
+            .await?;
+        Ok(receipt)
+    }
+
+    async fn checkpoint(
+        &self,
+        id: &JournalId,
+        expected: JournalCursor,
+        snapshot: Bytes,
+    ) -> Result<(), JournalStoreError> {
+        let subjects = self.subjects(id);
+        let ((), sequence) = self
+            .guarded(&subjects, Needs::HEAD, |view| {
+                checkpoint_step(&subjects, &view.head, expected, &snapshot)
+            })
+            .await?;
+        self.compact(&subjects, sequence).await;
+        Ok(())
+    }
+
+    /// Purges the records a durable snapshot at `sequence` replaced, keeping
+    /// the latest authority record. A failed purge only leaves records no
+    /// load reads.
+    async fn compact(&self, subjects: &Subjects, sequence: Option<u64>) {
+        let Some(sequence) = sequence else {
+            return;
+        };
+        for subject in [&subjects.event, &subjects.snapshot] {
+            if let Err(error) = self.stream.purge().filter(subject.as_str()).sequence(sequence).await {
+                tracing::warn!(%error, "journal tail purge failed after checkpoint");
+            }
+        }
+        if let Err(error) = self.stream.purge().filter(subjects.authority.as_str()).keep(1).await {
+            tracing::warn!(%error, "journal authority purge failed after checkpoint");
+        }
+    }
+
+    async fn put_blob(&self, id: &JournalId, digest: ContentHash, bytes: Bytes) -> Result<(), JournalStoreError> {
+        if ContentHash::of(&bytes) != digest {
+            return Err(JournalStoreError::Invalid);
+        }
+        let subjects = self.subjects(id);
+        match self
+            .publish(
+                &subjects,
+                subjects.blob(&digest),
+                HeaderMap::new(),
+                Guard::Absent,
+                bytes,
+            )
+            .await
+        {
+            // Content addressing makes a blob already stored the same blob.
+            Ok(_) | Err(Refused::Moved) => Ok(()),
+            Err(Refused::Store(error)) => Err(error),
+        }
+    }
+
+    async fn put_blob_at_epoch(
+        &self,
+        id: &JournalId,
+        epoch: JournalEpoch,
+        digest: ContentHash,
+        bytes: Bytes,
+    ) -> Result<(), JournalStoreError> {
+        if ContentHash::of(&bytes) != digest {
+            return Err(JournalStoreError::Invalid);
+        }
+        let subjects = self.subjects(id);
+        // Blobs sit outside the record wildcard, so a write that moves the
+        // head never stores this blob: one look before the loop is enough.
+        // A blob already stored still needs the epoch, read after the look:
+        // epochs only advance, so one current then was current throughout.
+        if self.checked_blob(&subjects, &digest).await?.is_some() {
+            self.head_at(&subjects, epoch).await?;
+            return Ok(());
+        }
+        self.guarded(&subjects, Needs::HEAD, |view| {
+            if view.head.cursor.epoch != epoch {
+                return Err(JournalStoreError::Fenced);
+            }
+            Ok(Step::Write {
+                subject: subjects.blob(&digest),
+                headers: HeaderMap::new(),
+                payload: bytes.clone(),
+                then: (),
+            })
+        })
+        .await?;
+        Ok(())
+    }
+
+    async fn get_blob_at_epoch(
+        &self,
+        id: &JournalId,
+        epoch: JournalEpoch,
+        digest: ContentHash,
+    ) -> Result<Option<Vec<u8>>, JournalStoreError> {
+        let subjects = self.subjects(id);
+        let blob = self.checked_blob(&subjects, &digest).await?;
+        // Epochs only advance, so an epoch still current after the read was
+        // current throughout it.
+        self.head_at(&subjects, epoch).await?;
+        Ok(blob)
+    }
+}
+
+/// The append of `event` at `expected` on top of `head`.
+fn append_step(
+    subjects: &Subjects,
+    head: &Head,
+    expected: JournalCursor,
+    digest: ContentHash,
+    event: &Bytes,
+) -> Result<Step<JournalCursor>, JournalStoreError> {
+    let receipt = expected.successor()?;
+    if expected.epoch != head.cursor.epoch {
+        return Err(JournalStoreError::Fenced);
+    }
+    if let Some(retry) = head.retry
+        && retry.expected == expected
+    {
+        return if retry.digest == digest {
+            Ok(Step::Done(receipt))
+        } else {
+            Err(JournalStoreError::ConflictingAppend)
+        };
+    }
+    if expected != head.cursor {
+        return Err(JournalStoreError::Fenced);
+    }
+    Ok(Step::Write {
+        subject: subjects.event.clone(),
+        headers: record::headers(receipt, Some(Retry { expected, digest }), head.authority_sequence()),
+        payload: event.clone(),
+        then: receipt,
+    })
+}
+
+/// The checkpoint of `snapshot` at `expected` on top of `head`.
+fn checkpoint_step(
+    subjects: &Subjects,
+    head: &Head,
+    expected: JournalCursor,
+    snapshot: &Bytes,
+) -> Result<Step<()>, JournalStoreError> {
+    if head.cursor != expected {
+        return Err(JournalStoreError::Fenced);
+    }
+    Ok(Step::Write {
+        subject: subjects.snapshot.clone(),
+        headers: record::headers(expected, head.retry, head.authority_sequence()),
+        payload: snapshot.clone(),
+        then: (),
+    })
 }
 
 /// Classifies a publish failure. A different stream bound to the subject, or
@@ -396,13 +686,9 @@ fn refusal(error: PublishError) -> Refused {
 #[async_trait]
 impl JournalStore for JetStreamJournalStore {
     async fn load(&self, id: &JournalId, bounds: LoadBounds) -> Result<JournalLoad, JournalStoreError> {
-        let subjects = self.subjects(id);
-        for _ in 0..MAX_ATTEMPTS {
-            if let Some(load) = self.try_load(&subjects, bounds).await? {
-                return Ok(load);
-            }
-        }
-        Err(JournalStoreError::Unavailable)
+        let id = id.clone();
+        self.run(move |inner| async move { inner.load(&id, bounds).await })
+            .await
     }
 
     async fn append(
@@ -411,36 +697,9 @@ impl JournalStore for JetStreamJournalStore {
         expected: JournalCursor,
         event: &[u8],
     ) -> Result<JournalCursor, JournalStoreError> {
-        let subjects = self.subjects(id);
-        let receipt = expected.successor()?;
-        let digest = ContentHash::of(event);
-        let payload = Bytes::copy_from_slice(event);
-        let (receipt, _) = self
-            .guarded(&subjects, |head| {
-                if expected.epoch != head.cursor.epoch {
-                    return Err(JournalStoreError::Fenced);
-                }
-                if let Some(retry) = head.retry
-                    && retry.expected == expected
-                {
-                    return if retry.digest == digest {
-                        Ok(Step::Done(receipt))
-                    } else {
-                        Err(JournalStoreError::ConflictingAppend)
-                    };
-                }
-                if expected != head.cursor {
-                    return Err(JournalStoreError::Fenced);
-                }
-                Ok(Step::Write {
-                    subject: subjects.event.clone(),
-                    headers: record::headers(receipt, Some(Retry { expected, digest })),
-                    payload: payload.clone(),
-                    then: receipt,
-                })
-            })
-            .await?;
-        Ok(receipt)
+        let (id, event) = (id.clone(), Bytes::copy_from_slice(event));
+        self.run(move |inner| async move { inner.append(&id, expected, event).await })
+            .await
     }
 
     async fn checkpoint(
@@ -449,59 +708,25 @@ impl JournalStore for JetStreamJournalStore {
         expected: JournalCursor,
         snapshot: &[u8],
     ) -> Result<(), JournalStoreError> {
-        let subjects = self.subjects(id);
-        let payload = Bytes::copy_from_slice(snapshot);
-        let ((), sequence) = self
-            .guarded(&subjects, |head| {
-                if head.cursor != expected {
-                    return Err(JournalStoreError::Fenced);
-                }
-                Ok(Step::Write {
-                    subject: subjects.snapshot.clone(),
-                    headers: record::headers(expected, head.retry),
-                    payload: payload.clone(),
-                    then: (),
-                })
-            })
-            .await?;
-        if let Some(sequence) = sequence {
-            // The snapshot is durable, so the records before it can go.
-            // A failed purge only leaves records no load reads.
-            if let Err(error) = self
-                .stream
-                .purge()
-                .filter(subjects.records.as_str())
-                .sequence(sequence)
-                .await
-            {
-                tracing::warn!(%error, "journal tail purge failed after checkpoint");
-            }
-        }
-        Ok(())
+        let (id, snapshot) = (id.clone(), Bytes::copy_from_slice(snapshot));
+        self.run(move |inner| async move { inner.checkpoint(&id, expected, snapshot).await })
+            .await
     }
 
     fn max_record_bytes(&self) -> usize {
-        self.max_record_bytes
+        self.inner.max_record_bytes
     }
 
     async fn put_blob(&self, id: &JournalId, digest: &ContentHash, bytes: &[u8]) -> Result<(), JournalStoreError> {
-        if ContentHash::of(bytes) != *digest {
-            return Err(JournalStoreError::Invalid);
-        }
-        let subjects = self.subjects(id);
-        let blob = Bytes::copy_from_slice(bytes);
-        match self
-            .publish(&subjects, subjects.blob(digest), HeaderMap::new(), Guard::Absent, blob)
+        let (id, digest, bytes) = (id.clone(), *digest, Bytes::copy_from_slice(bytes));
+        self.run(move |inner| async move { inner.put_blob(&id, digest, bytes).await })
             .await
-        {
-            // Content addressing makes a blob already stored the same blob.
-            Ok(_) | Err(Refused::Moved) => Ok(()),
-            Err(Refused::Store(error)) => Err(error),
-        }
     }
 
     async fn get_blob(&self, id: &JournalId, digest: &ContentHash) -> Result<Option<Vec<u8>>, JournalStoreError> {
-        self.checked_blob(&self.subjects(id), digest).await
+        let (id, digest) = (id.clone(), *digest);
+        self.run(move |inner| async move { inner.checked_blob(&inner.subjects(&id), &digest).await })
+            .await
     }
 
     async fn put_blob_at_epoch(
@@ -511,32 +736,9 @@ impl JournalStore for JetStreamJournalStore {
         digest: &ContentHash,
         bytes: &[u8],
     ) -> Result<(), JournalStoreError> {
-        if ContentHash::of(bytes) != *digest {
-            return Err(JournalStoreError::Invalid);
-        }
-        let subjects = self.subjects(id);
-        // Blobs sit outside the record wildcard, so a write that moves the
-        // head never stores this blob: one look before the loop is enough.
-        // A blob already stored still needs the epoch, read after the look:
-        // epochs only advance, so one current then was current throughout.
-        if self.checked_blob(&subjects, digest).await?.is_some() {
-            self.head_at(&subjects, epoch).await?;
-            return Ok(());
-        }
-        let payload = Bytes::copy_from_slice(bytes);
-        self.guarded(&subjects, |head| {
-            if head.cursor.epoch != epoch {
-                return Err(JournalStoreError::Fenced);
-            }
-            Ok(Step::Write {
-                subject: subjects.blob(digest),
-                headers: HeaderMap::new(),
-                payload: payload.clone(),
-                then: (),
-            })
-        })
-        .await?;
-        Ok(())
+        let (id, digest, bytes) = (id.clone(), *digest, Bytes::copy_from_slice(bytes));
+        self.run(move |inner| async move { inner.put_blob_at_epoch(&id, epoch, digest, bytes).await })
+            .await
     }
 
     async fn get_blob_at_epoch(
@@ -545,12 +747,9 @@ impl JournalStore for JetStreamJournalStore {
         epoch: JournalEpoch,
         digest: &ContentHash,
     ) -> Result<Option<Vec<u8>>, JournalStoreError> {
-        let subjects = self.subjects(id);
-        let blob = self.checked_blob(&subjects, digest).await?;
-        // Epochs only advance, so an epoch still current after the read was
-        // current throughout it.
-        self.head_at(&subjects, epoch).await?;
-        Ok(blob)
+        let (id, digest) = (id.clone(), *digest);
+        self.run(move |inner| async move { inner.get_blob_at_epoch(&id, epoch, digest).await })
+            .await
     }
 }
 
