@@ -401,9 +401,7 @@ impl DockerWorkerProvider {
         let lease_id = lease_id.clone();
         let container_id = container_id.to_owned();
         tokio::spawn(async move {
-            if deferred_removal::wait_until_absent(&docker, &container_id, deferred_removal::DEFERRED_REMOVAL_TIMEOUT)
-                .await
-            {
+            if deferred_removal::wait_until_absent(&docker, &container_id, DEFERRED_REMOVAL_TIMEOUT).await {
                 custody.lock().await.remove(&container_id);
             } else {
                 warn!(

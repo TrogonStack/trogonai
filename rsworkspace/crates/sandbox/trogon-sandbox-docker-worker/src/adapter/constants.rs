@@ -60,6 +60,15 @@ pub(crate) const TARGETED_CLEANUP_BUDGET: Duration =
 /// makes at most three waits, so the minimums fit the rest of the reply window.
 pub(crate) const MIN_REMOVAL_WAIT: Duration = Duration::from_secs(1);
 
+/// How long a deferred removal waits, after a targeted cleanup has answered,
+/// for the stopped container to disappear.
+pub(crate) const DEFERRED_REMOVAL_TIMEOUT: Duration = Duration::from_secs(300);
+
+pub(crate) const DEFERRED_REMOVAL_POLL: Duration = Duration::from_millis(250);
+
+/// How often a targeted cleanup checks whether its killed container has stopped.
+pub(crate) const STOP_POLL: Duration = Duration::from_millis(50);
+
 pub(crate) const OP_QUEUED: u8 = 0;
 
 pub(crate) const OP_STARTED: u8 = 1;
