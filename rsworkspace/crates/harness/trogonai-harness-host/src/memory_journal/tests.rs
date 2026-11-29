@@ -4,6 +4,7 @@ use std::time::{Duration, SystemTime};
 
 use futures_executor::block_on;
 use futures_util::task::noop_waker;
+use std::num::NonZeroU64;
 
 use super::*;
 use crate::handoff::{RecoveryLimit, WorkerId};

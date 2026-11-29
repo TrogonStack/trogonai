@@ -1,7 +1,6 @@
 //! Observable in-memory implementation of the opaque journal contract.
 
 use std::collections::{BTreeMap, HashMap};
-use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -14,7 +13,7 @@ use crate::handoff::{
     worker_admission_fingerprint,
 };
 use crate::journal::{
-    JournalCursor, JournalEpoch, JournalId, JournalLoad, JournalSequence, JournalStore, JournalStoreError, LoadBounds,
+    JournalCursor, JournalEpoch, JournalId, JournalLoad, JournalStore, JournalStoreError, LoadBounds,
 };
 use crate::{CancelToken, Clock};
 
@@ -34,10 +33,7 @@ struct StoredJournal {
 impl Default for StoredJournal {
     fn default() -> Self {
         Self {
-            cursor: JournalCursor {
-                epoch: JournalEpoch::new(NonZeroU64::MIN),
-                sequence: JournalSequence::default(),
-            },
+            cursor: JournalCursor::INITIAL,
             snapshot: None,
             events: Vec::new(),
             last_append: None,
