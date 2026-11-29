@@ -1032,17 +1032,23 @@ async fn freezing_a_manually_paused_lease_never_claims_it() -> TestResult {
 }
 
 #[tokio::test]
-async fn a_pause_conflict_on_a_manual_lease_stays_unconfirmed_while_running() -> TestResult {
+async fn confirmed_running_after_a_manual_pause_conflict_allows_an_authority_freeze_and_thaw() -> TestResult {
     let server = MockServer::start().await;
     let _create = created(&server).await;
-    let _pause = mount(
+    let conflict = mount(
         &server,
         "POST",
         "/sandboxes/sbx1/pause",
         status(409, json!({"code": 409, "message": "busy"})),
     )
     .await;
-    let _state = running_state(&server).await;
+    let _state = mount(
+        &server,
+        "GET",
+        "/sandboxes/sbx1",
+        status(200, json!({"sandboxID": "sbx1", "state": "running"})),
+    )
+    .await;
     let p = authority_provider(&server)?;
     let id = LeaseId::new("l1");
     p.lease(&request()?, &id).await?;
@@ -1050,7 +1056,21 @@ async fn a_pause_conflict_on_a_manual_lease_stays_unconfirmed_while_running() ->
         p.set_paused_for_lease(&id, true).await,
         SandboxFreezeResponse::Denied(LeaseError::Backend { .. })
     ));
-    assert!(p.freeze(&held_sbx1(&id)?).await.is_err());
+    let held = held_sbx1(&id)?;
+    assert!(p.freeze(&held).await.is_err());
+    drop(conflict);
+    let pause = mount(&server, "POST", "/sandboxes/sbx1/pause", ResponseTemplate::new(204)).await;
+    let connect = mount(
+        &server,
+        "POST",
+        "/v2/sandboxes/sbx1/connect",
+        status(200, json!({"sandboxID": "sbx1", "envdAccessToken": "fresh"})),
+    )
+    .await;
+    assert_eq!(p.freeze(&held).await?, FreezeOutcome::Frozen);
+    assert_eq!(p.thaw(&held).await?, ThawOutcome::Thawed);
+    assert_eq!(calls(&pause).await, 1);
+    assert_eq!(calls(&connect).await, 1);
     Ok(())
 }
 

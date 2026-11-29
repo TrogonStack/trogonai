@@ -8,6 +8,10 @@ pub(super) enum PauseInspectionWire {
         #[serde(rename = "sandboxID")]
         sandbox_id: String,
     },
+    Running {
+        #[serde(rename = "sandboxID")]
+        sandbox_id: String,
+    },
     #[serde(other)]
     Other,
 }

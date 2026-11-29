@@ -5,7 +5,7 @@ use trogon_sandbox_contract::{
 
 use super::{E2bProviderError, E2bWorkerProvider, LeaseAccess, PauseOwnership};
 use crate::LeaseSandbox;
-use crate::api::{ApiError, TrafficPrivacy};
+use crate::api::{ApiError, PauseOutcome, TrafficPrivacy};
 
 impl E2bWorkerProvider {
     pub(super) fn template_for(&self, image: &SandboxImage) -> Result<String, E2bProviderError> {
@@ -114,11 +114,15 @@ impl E2bWorkerProvider {
             }
         };
         if pause {
-            if let Some(lease) = self.active.lock().await.get_mut(lease_id.as_str()) {
-                lease.pause = PauseOwnership::Manual;
-            }
+            self.set_pause(lease_id, PauseOwnership::Manual).await;
             return match self.api.pause_or_confirm(&sandbox_id).await {
-                Ok(()) => SandboxFreezeResponse::Done,
+                Ok(PauseOutcome::Paused) => SandboxFreezeResponse::Done,
+                Ok(PauseOutcome::StillRunning) => {
+                    self.set_pause(lease_id, PauseOwnership::Unowned).await;
+                    SandboxFreezeResponse::Denied(LeaseError::Backend {
+                        message: "E2B reported the sandbox is still running after the pause conflict".into(),
+                    })
+                }
                 Err(error) => backend(error),
             };
         }

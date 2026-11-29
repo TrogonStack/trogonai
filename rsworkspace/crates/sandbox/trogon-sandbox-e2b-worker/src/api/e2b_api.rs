@@ -5,6 +5,7 @@ use reqwest::header::HeaderValue;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use super::PauseOutcome;
 use super::build_wire::BuildWire;
 use super::connect_request::ConnectRequest;
 use super::constants::{
@@ -217,15 +218,17 @@ impl E2bApi {
     }
 
     /// A conflict can also mean a concurrent resume won. Only the provider's state confirms a repeated pause.
-    pub(crate) async fn pause_or_confirm(&self, id: &str) -> Result<(), ApiError> {
+    pub(crate) async fn pause_or_confirm(&self, id: &str) -> Result<PauseOutcome, ApiError> {
         match self.pause_sandbox(id).await {
+            Ok(()) => Ok(PauseOutcome::Paused),
             Err(ApiError::Conflict(_)) => match self.inspect(id).await? {
-                PauseInspectionWire::Paused { sandbox_id } if sandbox_id == id => Ok(()),
+                PauseInspectionWire::Paused { sandbox_id } if sandbox_id == id => Ok(PauseOutcome::Paused),
+                PauseInspectionWire::Running { sandbox_id } if sandbox_id == id => Ok(PauseOutcome::StillRunning),
                 _ => Err(ApiError::Conflict(
                     "inspection did not confirm the requested sandbox is paused".into(),
                 )),
             },
-            result => result,
+            Err(error) => Err(error),
         }
     }
 
