@@ -6,11 +6,10 @@ use futures::StreamExt;
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 use trogon_sandbox_contract::{
-    ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload, ProviderDispatchReply, ProviderKind,
-    WorkerId,
+    ProviderCleanupRequest, ProviderDispatchPayload, ProviderDispatchReply, ProviderKind, WorkerId,
 };
 use trogon_sandbox_protocol::{
-    INVALID_CLEANUP_SCOPE, VerifiedRequest, decode_verified, nats_transfer, subjects, subscribe_verified,
+    VerifiedRequest, cleanup_authority, decode_verified, nats_transfer, refused_cleanup, subjects, subscribe_verified,
     subscribe_verified_context,
 };
 
@@ -103,17 +102,12 @@ async fn answer_cleanup(
     };
     let bytes = nats_transfer::receive(client, &message).await?;
     let request: ProviderCleanupRequest = serde_json::from_slice(&bytes)?;
-    let exact = scope.is_some_and(|scope| {
-        scope.matches(message.subject.as_str(), &bytes) && scope.scope().names_assignment(&request)
-    });
-    let response = if exact {
-        terminals.close_lease(&request.identity.lease_id).await;
-        daytona.cleanup_dispatch(&request).await
-    } else {
-        ProviderCleanupResponse::Failed {
-            identity: request.identity.clone(),
-            message: INVALID_CLEANUP_SCOPE.to_owned(),
+    let response = match cleanup_authority(scope, message.subject.as_str(), &bytes, &request) {
+        Some(_) => {
+            terminals.close_lease(&request.identity.lease_id).await;
+            daytona.cleanup_dispatch(&request).await
         }
+        None => refused_cleanup(&request),
     };
     client.publish(reply, serde_json::to_vec(&response)?.into()).await?;
     Ok(())

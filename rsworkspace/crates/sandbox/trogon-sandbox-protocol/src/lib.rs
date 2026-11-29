@@ -23,6 +23,7 @@ mod capped_output;
 mod capture_mask_error;
 mod classified;
 mod classify_subject;
+mod cleanup_authority;
 mod cleanup_state;
 mod command_exit;
 mod command_exit_error;
@@ -88,6 +89,7 @@ mod guest_exec;
 mod handoff_error;
 mod heartbeat;
 mod held_lease;
+mod held_lease_count;
 mod illegal_transition_error;
 mod inject_scope_matching;
 mod js_regex;
@@ -196,6 +198,7 @@ pub use capped_output::CappedOutput;
 pub use capture_mask_error::CaptureMaskError;
 pub use classified::Classified;
 pub use classify_subject::classify_subject;
+pub use cleanup_authority::{cleanup_authority, refused_cleanup};
 pub use cleanup_state::CleanupState;
 pub use command_exit::{
     DETACHED_EXIT_POLL_FAILURES, DETACHED_EXIT_POLL_INTERVAL, await_detached_exit, publish_command_exit,
@@ -275,6 +278,7 @@ pub use guest_exec::{
 pub use handoff_error::HandoffError;
 pub use heartbeat::{DEFAULT_HEARTBEAT_INTERVAL, spawn_heartbeat_loop};
 pub use held_lease::HeldLease;
+pub use held_lease_count::held_lease_count;
 pub use illegal_transition_error::IllegalTransitionError;
 pub use inject_scope_matching::{
     DEFAULT_INJECT_PORT, inject_effective_pattern, inject_host_matches, inject_omitted_port, inject_path_matches,

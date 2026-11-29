@@ -73,12 +73,10 @@ pub(super) async fn serve(
                         let Some(reply) = message.reply.clone() else { return; };
                         let Ok(bytes) = trogon_sandbox_protocol::nats_transfer::receive(&client, &message).await else { return; };
                         let Ok(request) = serde_json::from_slice::<ProviderCleanupRequest>(&bytes) else { return; };
-                        let response = match verified.scope {
-                            Some(scope) if scope.matches(message.subject.as_str(), &bytes)
-                                && scope.scope().names_assignment(&request) => {
-                                    docker.cleanup_targeted(&request, &scope.scope().tenant.clone()).await
-                                }
-                            _ => ProviderCleanupResponse::Failed { identity: request.identity.clone(), message: "Docker cleanup requires exact verified assignment authority".into() },
+                        let authority = trogon_sandbox_protocol::cleanup_authority(verified.scope, message.subject.as_str(), &bytes, &request);
+                        let response = match authority {
+                            Some(authority) => docker.cleanup_targeted(&request, &authority.tenant).await,
+                            None => trogon_sandbox_protocol::refused_cleanup(&request),
                         };
                         if matches!(response, ProviderCleanupResponse::Cleaned { .. }) {
                             terminals.close_lease(&client, &request.identity.lease_id).await;

@@ -5,11 +5,10 @@ use futures::StreamExt;
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 use trogon_sandbox_contract::{
-    ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload, ProviderDispatchReply, ProviderKind,
-    WorkerId,
+    ProviderCleanupRequest, ProviderDispatchPayload, ProviderDispatchReply, ProviderKind, WorkerId,
 };
 use trogon_sandbox_protocol::{
-    INVALID_CLEANUP_SCOPE, VerifiedRequest, decode_verified, nats_transfer, subjects, subscribe_verified,
+    VerifiedRequest, cleanup_authority, decode_verified, nats_transfer, refused_cleanup, subjects, subscribe_verified,
     subscribe_verified_context,
 };
 
@@ -91,15 +90,9 @@ async fn answer_cleanup(client: &Client, provider: &AcaWorkerProvider, verified:
             return;
         }
     };
-    let tenant = scope
-        .filter(|scope| scope.matches(message.subject.as_str(), &bytes) && scope.scope().names_assignment(&request))
-        .map(|scope| scope.scope().tenant.clone());
-    let response = match tenant {
-        Some(tenant) => provider.cleanup_dispatch(&request, &tenant).await,
-        None => ProviderCleanupResponse::Failed {
-            identity: request.identity.clone(),
-            message: INVALID_CLEANUP_SCOPE.to_owned(),
-        },
+    let response = match cleanup_authority(scope, message.subject.as_str(), &bytes, &request) {
+        Some(authority) => provider.cleanup_dispatch(&request, &authority.tenant).await,
+        None => refused_cleanup(&request),
     };
     publish_reply(client, message.reply, &response).await;
 }
