@@ -44,7 +44,8 @@ impl SnapshotTagAuditor for JetStreamSnapshotTagAuditor {
             }
         };
         let payload = serde_json::to_vec(&event)?;
-        self.jetstream.publish(subject, Bytes::from(payload)).await?;
+        // An audit record counts only once the stream acknowledges storing it.
+        self.jetstream.publish(subject, Bytes::from(payload)).await?.await?;
         Ok(())
     }
 }
