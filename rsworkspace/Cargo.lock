@@ -14307,6 +14307,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogonai-harness-journal-nats"
+version = "0.0.1"
+dependencies = [
+ "async-nats",
+ "async-trait",
+ "bytes",
+ "futures-util",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "trogon-nats",
+ "trogonai-harness-agent",
+ "trogonai-harness-host",
+ "trogonai-harness-types",
+]
+
+[[package]]
 name = "trogonai-harness-jsonrpc"
 version = "0.0.1"
 dependencies = [

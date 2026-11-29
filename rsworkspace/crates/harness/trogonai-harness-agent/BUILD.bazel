@@ -5,6 +5,7 @@ filegroup(
     srcs = glob(["tests/fixtures/portable_journal/**"]),
     visibility = [
         "//rsworkspace/crates/harness/trogonai-harness-acp:__pkg__",
+        "//rsworkspace/crates/harness/trogonai-harness-journal-nats:__pkg__",
         "//rsworkspace/crates/harness/trogonai-harness-rap-host:__pkg__",
         "//rsworkspace/crates/harness/trogonai-harness-session:__pkg__",
     ],

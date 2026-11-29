@@ -107,6 +107,12 @@ pub struct JournalCursor {
 }
 
 impl JournalCursor {
+    /// Where every journal starts: the first epoch, with nothing durable.
+    pub const INITIAL: Self = Self {
+        epoch: JournalEpoch::new(NonZeroU64::MIN),
+        sequence: JournalSequence::new(0),
+    };
+
     /// The receipt required for the next append.
     pub fn successor(self) -> Result<Self, JournalStoreError> {
         Ok(Self {
