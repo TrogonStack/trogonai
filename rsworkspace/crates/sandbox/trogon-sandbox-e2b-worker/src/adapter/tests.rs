@@ -671,7 +671,7 @@ async fn pause_and_resume_map_to_the_native_verbs() -> TestResult {
 }
 
 #[tokio::test]
-async fn pausing_twice_is_idempotent_and_failures_are_denied() -> TestResult {
+async fn pause_conflict_requires_confirmation_of_the_exact_sandbox() -> TestResult {
     let server = MockServer::start().await;
     let _create = created(&server).await;
     let conflict = mount(
@@ -684,6 +684,26 @@ async fn pausing_twice_is_idempotent_and_failures_are_denied() -> TestResult {
     let p = provider(&server)?;
     let id = LeaseId::new("l1");
     p.lease(&request()?, &id).await?;
+    for unconfirmed in [
+        json!({"state": "paused", "sandboxID": "another-sandbox"}),
+        json!({"state": "paused"}),
+        json!({"sandboxID": "sbx1"}),
+        json!({"state": "starting", "sandboxID": "sbx1"}),
+    ] {
+        let lookup = mount(&server, "GET", "/sandboxes/sbx1", status(200, unconfirmed)).await;
+        assert!(matches!(
+            p.set_paused_for_lease(&id, true).await,
+            SandboxFreezeResponse::Denied(LeaseError::Backend { .. })
+        ));
+        assert_eq!(calls(&lookup).await, 1);
+    }
+    let paused = mount(
+        &server,
+        "GET",
+        "/sandboxes/sbx1",
+        status(200, json!({"sandboxID": "sbx1", "state": "paused"})),
+    )
+    .await;
     assert!(matches!(
         p.set_paused_for_lease(&id, true).await,
         SandboxFreezeResponse::Done
@@ -700,6 +720,7 @@ async fn pausing_twice_is_idempotent_and_failures_are_denied() -> TestResult {
         p.set_paused_for_lease(&id, true).await,
         SandboxFreezeResponse::Denied(LeaseError::Backend { .. })
     ));
+    assert_eq!(calls(&paused).await, 1, "only a conflict needs confirmation");
     Ok(())
 }
 

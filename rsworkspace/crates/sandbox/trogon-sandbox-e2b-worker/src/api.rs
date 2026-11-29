@@ -19,6 +19,7 @@ mod native_access_token;
 mod native_access_token_error;
 mod native_sandbox_access;
 mod new_sandbox;
+mod pause_inspection_wire;
 mod sandbox_detail;
 mod sandbox_info;
 mod template_wire;

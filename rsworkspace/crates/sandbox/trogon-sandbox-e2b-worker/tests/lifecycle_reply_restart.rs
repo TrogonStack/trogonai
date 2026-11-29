@@ -15,7 +15,7 @@ use std::time::Duration;
 use ensure_support::Boxed;
 use native_recovery_response_support::{Facade, Fault};
 use restart_support::{Fixture, Lease, refuses, snapshot};
-use trogon_sandbox_contract::{FreezeAction, ProviderKind, SandboxFreezeRequest, SandboxFreezeResponse};
+use trogon_sandbox_contract::{FreezeAction, LeaseError, ProviderKind, SandboxFreezeRequest, SandboxFreezeResponse};
 use trogon_sandbox_e2b_worker::{ApiError, E2bApi, E2bConfig};
 use trogon_sandbox_protocol::subjects;
 
@@ -72,14 +72,42 @@ async fn observe_pause_conflict(inspection: ConflictInspection) -> Result<(), Bo
     let response = request(&fixture, &lease, FreezeAction::Pause).await?;
     assert_eq!(control.pauses.load(Ordering::SeqCst), before + 1);
     assert_eq!(control.state_changes.load(Ordering::SeqCst), changes);
-    // Characterize the current broker-requested pause, including its two false or unconfirmed successes.
-    assert_eq!(response, SandboxFreezeResponse::Done);
-    assert_eq!(facade.counts().exact_gets, inspections, "worker inspected the conflict");
+    assert_eq!(facade.counts().exact_gets, inspections + 1);
     let observed = observer.get_sandbox(id).await;
     match inspection {
-        ConflictInspection::Paused => assert_eq!(observed?.state, "paused"),
-        ConflictInspection::Running => assert_eq!(observed?.state, "running"),
-        ConflictInspection::Unavailable => assert!(matches!(observed, Err(ApiError::Unavailable { status: 503, .. }))),
+        ConflictInspection::Paused => {
+            assert_eq!(observed?.state, "paused");
+            assert_eq!(response, SandboxFreezeResponse::Done);
+        }
+        ConflictInspection::Running => {
+            assert_eq!(observed?.state, "running");
+            assert!(matches!(
+                response,
+                SandboxFreezeResponse::Denied(LeaseError::Backend { .. })
+            ));
+        }
+        ConflictInspection::Unavailable => {
+            assert!(matches!(observed, Err(ApiError::Unavailable { status: 503, .. })));
+            assert!(matches!(
+                response,
+                SandboxFreezeResponse::Denied(LeaseError::Backend { .. })
+            ));
+        }
+    }
+    if !matches!(inspection, ConflictInspection::Paused) {
+        facade.set_fault(None);
+        control.allow_lifecycle.store(true, Ordering::SeqCst);
+        let inspections = facade.counts().exact_gets;
+        assert_eq!(
+            request(&fixture, &lease, FreezeAction::Pause).await?,
+            SandboxFreezeResponse::Done
+        );
+        assert_eq!(
+            facade.counts().exact_gets,
+            inspections,
+            "an ordinary success needs no inspection"
+        );
+        assert_eq!(observer.get_sandbox(id).await?.state, "paused");
     }
     worker.stop()?;
     facade.shutdown().await;
@@ -92,12 +120,12 @@ async fn pause_conflict_on_paused_sandbox_reports_done() -> Result<(), Boxed> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn pause_conflict_on_running_sandbox_reports_false_success() -> Result<(), Boxed> {
+async fn pause_conflict_on_running_sandbox_is_denied_and_can_retry() -> Result<(), Boxed> {
     observe_pause_conflict(ConflictInspection::Running).await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn pause_conflict_with_unavailable_inspection_reports_unconfirmed_success() -> Result<(), Boxed> {
+async fn pause_conflict_with_unavailable_inspection_is_denied_and_can_retry() -> Result<(), Boxed> {
     observe_pause_conflict(ConflictInspection::Unavailable).await
 }
 
