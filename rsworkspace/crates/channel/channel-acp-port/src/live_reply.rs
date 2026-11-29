@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use tracing::warn;
 
-use crate::BufferedRenderClient;
+use crate::buffered_render_client::{BufferedRenderClient, Progress};
 use crate::outbound::EditText;
 
 /// A timer whose first tick is one period from now rather than at once, and
@@ -81,8 +81,8 @@ impl<M> LiveReply<M> {
             tokio::select! {
                 output = &mut prompt => return output,
                 _ = ticks.tick() => {
-                    if let Some(text) = renderer.snapshot(session)
-                        && let Err(e) = self.show(outbound, to, &text).await
+                    if let Some(progress) = renderer.snapshot(session)
+                        && let Err(e) = self.show_progress(outbound, to, &progress).await
                     {
                         warn!(error = %e, session, "Failed to show the reply so far; the next update corrects it");
                     }
@@ -116,6 +116,38 @@ impl<M> LiveReply<M> {
     /// Bring what the user sees up to `text`: chunks already showing it are
     /// left alone, chunks that changed are edited, and chunks that are new are
     /// sent. Stops at the first failure, leaving everything before it shown.
+    /// Show a turn under way: its text, and below it the status line, but
+    /// only where the line fits in the messages already showing. A line that
+    /// would spill into a message of its own is left out, since a message can
+    /// be edited but not taken back, and would be left saying the agent is
+    /// working long after it stopped. What is remembered, for a closing note,
+    /// is the text alone.
+    pub(crate) async fn show_progress<T, O>(&mut self, outbound: &O, to: T, progress: &Progress) -> Result<(), O::Error>
+    where
+        T: Copy,
+        O: EditText<T, Message = M>,
+    {
+        let shown = match &progress.status {
+            Some(status) => {
+                let with_status = if has_text(&progress.text) {
+                    format!("{}\n\n{status}", progress.text.trim_end())
+                } else {
+                    status.clone()
+                };
+                let room = outbound.chunks(&progress.text).len().max(self.shown.len()).max(1);
+                if outbound.chunks(&with_status).len() <= room {
+                    with_status
+                } else {
+                    progress.text.clone()
+                }
+            }
+            None => progress.text.clone(),
+        };
+        let result = self.show(outbound, to, &shown).await;
+        progress.text.clone_into(&mut self.text);
+        result
+    }
+
     pub(crate) async fn show<T, O>(&mut self, outbound: &O, to: T, text: &str) -> Result<(), O::Error>
     where
         T: Copy,
@@ -137,4 +169,9 @@ impl<M> LiveReply<M> {
         }
         Ok(())
     }
+}
+
+/// Whitespace alone is nothing to show.
+fn has_text(text: &str) -> bool {
+    !text.trim().is_empty()
 }

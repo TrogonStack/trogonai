@@ -41,11 +41,11 @@ mod turn_limit;
 
 pub(crate) use acp_port::{AcpBridge, AcpPort, SessionMethods};
 pub use bot_token::{BlankBotTokenError, BotToken};
-pub use buffered_render_client::BufferedRenderClient;
+pub use buffered_render_client::{BufferedRenderClient, Progress};
 pub use chunk::chunk_utf16;
 pub use constants::{
     HEADER_DELIVERIES, HEADER_ERROR, HEADER_SOURCE_SEQUENCE, HEADER_SOURCE_STREAM, HEADER_SOURCE_SUBJECT,
-    NEW_SESSION_ACKNOWLEDGEMENT, TOOLS_ONLY_REPLY,
+    NEW_SESSION_ACKNOWLEDGEMENT, TOOLS_FAILED_REPLY, TOOLS_ONLY_REPLY,
 };
 pub use dead_letters::{DeadLetters, EnsureDeadLettersError};
 pub use delivery_limit::DeliveryLimit;

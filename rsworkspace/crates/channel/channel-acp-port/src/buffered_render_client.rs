@@ -4,12 +4,12 @@ mod tests;
 use acp_nats::ClientHandler;
 use agent_client_protocol::v1::schema::{
     ContentBlock, RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse, SessionNotification,
-    SessionUpdate, ToolCallStatus,
+    SessionUpdate, ToolCallId, ToolCallStatus,
 };
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
-use crate::constants::{TOOL_RUNNING_PREFIX, TOOLS_ONLY_REPLY};
+use crate::constants::{TOOL_RUNNING_PREFIX, TOOL_TITLE_MAX_CHARS, TOOLS_FAILED_REPLY, TOOLS_ONLY_REPLY};
 use tracing::{debug, warn};
 
 /// A chat bridge's ACP client half: receives agent session notifications and
@@ -22,46 +22,67 @@ use tracing::{debug, warn};
 /// [`snapshot`]: BufferedRenderClient::snapshot
 /// [`take_buffer`]: BufferedRenderClient::take_buffer
 pub struct BufferedRenderClient {
-    buffers: Mutex<HashMap<String, Turn>>,
+    buffers: Mutex<HashMap<String, SessionTurn>>,
+}
+
+/// A turn as it stands while it runs: the text written so far, and what the
+/// agent is doing right now, kept apart so the text can be shown and closed
+/// without the status line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Progress {
+    pub text: String,
+    /// `Working: {title}…` for the latest tool still running.
+    pub status: Option<String>,
 }
 
 /// What one session's turn has produced so far.
 #[derive(Default)]
-struct Turn {
+struct SessionTurn {
     text: String,
     /// Tool calls started and not yet finished, in the order they started,
     /// each with its title.
-    running: Vec<(Arc<str>, String)>,
+    running: Vec<(ToolCallId, String)>,
     /// Whether any tool ran, so a turn that acted without writing a word still
     /// answers.
     used_tools: bool,
+    /// Whether any tool failed, so that answer does not claim success.
+    tool_failed: bool,
 }
 
-impl Turn {
-    /// The turn as the user should see it while it runs: the text so far, and
-    /// below it what the agent is doing right now.
-    fn view(&self) -> Option<String> {
+impl SessionTurn {
+    fn progress(&self) -> Option<Progress> {
         let status = self
             .running
             .last()
             .map(|(_, title)| format!("{TOOL_RUNNING_PREFIX}{title}…"));
-        match (has_text(&self.text), status) {
-            (true, Some(status)) => Some(format!("{}\n\n{status}", self.text.trim_end())),
-            (true, None) => Some(self.text.clone()),
-            (false, status) => status,
-        }
+        (has_text(&self.text) || status.is_some()).then(|| Progress {
+            text: self.text.clone(),
+            status,
+        })
     }
 
     /// The finished reply: the text alone, or, for a turn that only used
-    /// tools, a word that it is done.
+    /// tools, a word that it finished, and whether a tool failed on the way.
     fn reply(self) -> Option<String> {
         if has_text(&self.text) {
             Some(self.text)
+        } else if self.tool_failed {
+            Some(TOOLS_FAILED_REPLY.to_string())
         } else if self.used_tools {
             Some(TOOLS_ONLY_REPLY.to_string())
         } else {
             None
         }
+    }
+}
+
+/// A tool title as one short line: titles come from the agent and can be a
+/// whole shell command, which would crowd out the reply it sits under.
+fn one_line_title(title: &str) -> String {
+    let line = title.lines().next().unwrap_or_default().trim();
+    match line.char_indices().nth(TOOL_TITLE_MAX_CHARS) {
+        Some((cut, _)) => format!("{}…", &line[..cut]),
+        None => line.to_string(),
     }
 }
 
@@ -74,20 +95,20 @@ impl BufferedRenderClient {
 
     /// The sessions, recovered if a holder panicked: a turn is only text and
     /// tool titles, and no write to it is left half done.
-    fn buffers(&self) -> std::sync::MutexGuard<'_, HashMap<String, Turn>> {
+    fn buffers(&self) -> std::sync::MutexGuard<'_, HashMap<String, SessionTurn>> {
         self.buffers.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Take a session's finished reply, if it has one. A turn that only used
     /// tools answers [`TOOLS_ONLY_REPLY`].
     pub fn take_buffer(&self, session_id: &str) -> Option<String> {
-        self.buffers().remove(session_id).and_then(Turn::reply)
+        self.buffers().remove(session_id).and_then(SessionTurn::reply)
     }
 
-    /// What a session's turn shows so far, left in place: its text, and the
+    /// What a session's turn has so far, left in place: its text, and the
     /// tool it is running, if any.
-    pub fn snapshot(&self, session_id: &str) -> Option<String> {
-        self.buffers().get(session_id).and_then(Turn::view)
+    pub fn snapshot(&self, session_id: &str) -> Option<Progress> {
+        self.buffers().get(session_id).and_then(SessionTurn::progress)
     }
 
     /// Drop whatever a session accumulated without sending it. A released
@@ -97,8 +118,17 @@ impl BufferedRenderClient {
         self.buffers().remove(session_id);
     }
 
-    fn turn(&self, session_id: &str, update: impl FnOnce(&mut Turn)) {
+    fn turn(&self, session_id: &str, update: impl FnOnce(&mut SessionTurn)) {
         update(self.buffers().entry(session_id.to_string()).or_default());
+    }
+
+    /// Like [`turn`](Self::turn), for a session already under way only: an
+    /// update about a tool that arrives after its turn was taken (a late
+    /// "completed") must not leave state behind for the next turn.
+    fn existing_turn(&self, session_id: &str, update: impl FnOnce(&mut SessionTurn)) {
+        if let Some(turn) = self.buffers().get_mut(session_id) {
+            update(turn);
+        }
     }
 }
 
@@ -139,16 +169,18 @@ impl ClientHandler for BufferedRenderClient {
             }
             SessionUpdate::ToolCall(call) => self.turn(session, |turn| {
                 turn.used_tools = true;
+                turn.tool_failed |= call.status == ToolCallStatus::Failed;
                 if !finished(call.status) {
-                    turn.running.push((call.tool_call_id.0, call.title));
+                    turn.running.push((call.tool_call_id, one_line_title(&call.title)));
                 }
             }),
-            SessionUpdate::ToolCallUpdate(update) => self.turn(session, |turn| {
-                turn.used_tools = true;
-                let id = &update.tool_call_id.0;
+            SessionUpdate::ToolCallUpdate(update) => self.existing_turn(session, |turn| {
+                let id = &update.tool_call_id;
+                turn.tool_failed |= update.fields.status == Some(ToolCallStatus::Failed);
                 if update.fields.status.is_some_and(finished) {
                     turn.running.retain(|(running, _)| running != id);
                 } else if let Some(title) = update.fields.title {
+                    let title = one_line_title(&title);
                     match turn.running.iter_mut().find(|(running, _)| running == id) {
                         Some((_, current)) => *current = title,
                         None => turn.running.push((id.clone(), title)),

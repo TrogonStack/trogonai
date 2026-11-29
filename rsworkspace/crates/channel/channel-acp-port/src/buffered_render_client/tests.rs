@@ -90,27 +90,33 @@ async fn finish(client: &BufferedRenderClient, id: &'static str, status: ToolCal
     .await;
 }
 
-/// While a tool runs, what the user sees says so, under any text written so
-/// far; once it finishes the line goes, and the finished reply is the text
-/// alone.
+fn progress(text: &str, status: Option<&str>) -> Option<Progress> {
+    Some(Progress {
+        text: text.to_string(),
+        status: status.map(str::to_string),
+    })
+}
+
+/// While a tool runs, the turn says so beside any text written so far; once it
+/// finishes the status goes, and the finished reply is the text alone.
 #[tokio::test]
-async fn a_running_tool_is_shown_below_the_text_and_gone_from_the_reply() {
+async fn a_running_tool_is_reported_beside_the_text_and_gone_from_the_reply() {
     let client = BufferedRenderClient::new();
     send(
         &client,
         SessionUpdate::ToolCall(ToolCall::new("t1", "Read src/main.rs")),
     )
     .await;
-    assert_eq!(client.snapshot("s").as_deref(), Some("Working: Read src/main.rs…"));
+    assert_eq!(client.snapshot("s"), progress("", Some("Working: Read src/main.rs…")));
 
     say(&client, "Looking at it.").await;
     assert_eq!(
-        client.snapshot("s").as_deref(),
-        Some("Looking at it.\n\nWorking: Read src/main.rs…")
+        client.snapshot("s"),
+        progress("Looking at it.", Some("Working: Read src/main.rs…"))
     );
 
     finish(&client, "t1", ToolCallStatus::Completed).await;
-    assert_eq!(client.snapshot("s").as_deref(), Some("Looking at it."));
+    assert_eq!(client.snapshot("s"), progress("Looking at it.", None));
     assert_eq!(client.take_buffer("s").as_deref(), Some("Looking at it."));
 }
 
@@ -129,28 +135,62 @@ async fn the_latest_running_tool_is_shown_with_its_latest_title() {
         )),
     )
     .await;
-    assert_eq!(client.snapshot("s").as_deref(), Some("Working: Run unit tests…"));
+    assert_eq!(client.snapshot("s"), progress("", Some("Working: Run unit tests…")));
 
     finish(&client, "t2", ToolCallStatus::Failed).await;
-    assert_eq!(client.snapshot("s").as_deref(), Some("Working: Search…"));
+    assert_eq!(client.snapshot("s"), progress("", Some("Working: Search…")));
 }
 
-/// A turn that acted only through tools still answers, rather than leaving
-/// the chat silent; one that did nothing at all has nothing to say.
+/// A turn that acted only through tools still answers, and says so if one
+/// failed rather than claiming it is done; a turn that did nothing has nothing
+/// to say.
 #[tokio::test]
-async fn a_turn_that_only_used_tools_answers_that_it_is_done() {
+async fn a_turn_that_only_used_tools_answers_and_does_not_claim_success_after_a_failure() {
     let client = BufferedRenderClient::new();
     send(&client, SessionUpdate::ToolCall(ToolCall::new("t1", "Write file"))).await;
     finish(&client, "t1", ToolCallStatus::Completed).await;
     assert_eq!(client.take_buffer("s").as_deref(), Some(crate::TOOLS_ONLY_REPLY));
     assert_eq!(client.take_buffer("s"), None, "taken");
 
-    let created_done = ToolCall::new("t2", "Quick").status(ToolCallStatus::Completed);
+    send(&client, SessionUpdate::ToolCall(ToolCall::new("t2", "Deploy"))).await;
+    finish(&client, "t2", ToolCallStatus::Failed).await;
+    assert_eq!(client.take_buffer("s").as_deref(), Some(crate::TOOLS_FAILED_REPLY));
+
+    let created_done = ToolCall::new("t3", "Quick").status(ToolCallStatus::Completed);
     send(&client, SessionUpdate::ToolCall(created_done)).await;
     assert_eq!(
         client.snapshot("s"),
         None,
         "a tool reported already done is never shown running"
     );
-    assert_eq!(client.take_buffer("s").as_deref(), Some(crate::TOOLS_ONLY_REPLY));
+}
+
+/// An update about a tool whose turn was already taken (a late "completed")
+/// leaves nothing behind, so the next turn cannot inherit it.
+#[tokio::test]
+async fn a_late_tool_update_leaves_no_state_for_the_next_turn() {
+    let client = BufferedRenderClient::new();
+    finish(&client, "gone", ToolCallStatus::Completed).await;
+    assert_eq!(client.take_buffer("s"), None);
+}
+
+/// A tool title comes from the agent and may be a whole command; it is shown
+/// as its first line, cut short.
+#[tokio::test]
+async fn a_long_or_multiline_title_is_shown_as_one_short_line() {
+    let client = BufferedRenderClient::new();
+    let long = format!("cat <<EOF\n{}\nEOF", "x".repeat(10));
+    send(&client, SessionUpdate::ToolCall(ToolCall::new("t1", long))).await;
+    assert_eq!(client.snapshot("s"), progress("", Some("Working: cat <<EOF…")));
+
+    send(&client, SessionUpdate::ToolCall(ToolCall::new("t2", "y".repeat(200)))).await;
+    let status = client
+        .snapshot("s")
+        .and_then(|progress| progress.status)
+        .expect("status");
+    assert_eq!(
+        status.chars().count(),
+        "Working: ".len() + 80 + 2,
+        "cut at 80 and marked"
+    );
 }

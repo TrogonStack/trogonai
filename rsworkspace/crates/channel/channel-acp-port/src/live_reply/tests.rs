@@ -120,3 +120,51 @@ async fn a_note_after_a_partly_failed_show_closes_the_newer_text() {
 
     assert_eq!(*platform.calls.borrow(), ["send ab", "edit 0 abcd", "send ef!!"]);
 }
+
+fn progress(text: &str, status: Option<&str>) -> crate::Progress {
+    crate::Progress {
+        text: text.to_string(),
+        status: status.map(str::to_string),
+    }
+}
+
+/// The status line rides in the messages already showing, and is left out
+/// where it would spill into a message of its own, which could never be
+/// taken back once the tool finished.
+#[tokio::test]
+async fn a_status_line_is_shown_only_where_it_fits() {
+    let platform = Platform::default();
+    let mut reply = LiveReply::new();
+    reply
+        .show_progress(&platform, (), &progress("", Some("w")))
+        .await
+        .expect("shown");
+    reply
+        .show_progress(&platform, (), &progress("ab", Some("w")))
+        .await
+        .expect("shown");
+    assert_eq!(
+        *platform.calls.borrow(),
+        ["send w", "edit 0 ab"],
+        "\"ab\\n\\nw\" would need a second message, so the text shows alone"
+    );
+    reply
+        .show_progress(&platform, (), &progress("ab", None))
+        .await
+        .expect("shown");
+    assert_eq!(platform.calls.borrow().len(), 2, "nothing left to take back");
+}
+
+/// A closing note goes after the text, not after a status line that would
+/// make a stopped turn look like it is still working.
+#[tokio::test]
+async fn a_closing_note_follows_the_text_not_the_status_line() {
+    let platform = Platform::default();
+    let mut reply = LiveReply::new();
+    reply
+        .show_progress(&platform, (), &progress("", Some("w")))
+        .await
+        .expect("shown");
+    reply.mark(&platform, (), "!").await;
+    assert_eq!(platform.calls.borrow().last().map(String::as_str), Some("edit 0 !"));
+}

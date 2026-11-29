@@ -505,10 +505,12 @@ them change the topology above.
   fetch belongs; the downloader and the `channel_media_{prefix}` bucket do not
   exist.
 - **Tool calls show only as a status line.** While a tool runs, the reply being
-  written ends with `Working: {title}…`, the latest running tool's title, which
-  goes once it finishes; a turn that acted only through tools answers `Done.`.
-  A tool's own output, plans, thoughts and non-text content blocks are still
-  dropped.
+  written ends with `Working: {title}…` (the latest running tool's title, its
+  first line cut at 80 characters), shown only where it fits the messages
+  already showing, so it never leaves a message behind once the tool finishes.
+  A turn that acted only through tools answers `Done.`, or `Finished, but a step
+  failed.` if one failed. A tool's own output, plans, thoughts and non-text
+  content blocks are still dropped.
 - **A turn that fails or is stopped mid-stream leaves its partial reply.** A
   message can be edited but not taken back, so the text shown so far stays in
   the chat, closed with "(interrupted; answering again)" or "(stopped)"; a

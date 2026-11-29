@@ -70,3 +70,10 @@ pub(crate) const TOOL_RUNNING_PREFIX: &str = "Working: ";
 /// The reply to a turn that acted through tools without writing anything, so
 /// the chat shows it finished rather than nothing at all.
 pub const TOOLS_ONLY_REPLY: &str = "Done.";
+
+/// The reply to a turn that acted only through tools and had one fail, which
+/// must not read as success.
+pub const TOOLS_FAILED_REPLY: &str = "Finished, but a step failed.";
+
+/// The longest a tool title is shown, in characters, before it is cut.
+pub(crate) const TOOL_TITLE_MAX_CHARS: usize = 80;
