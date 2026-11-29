@@ -50,6 +50,36 @@ fn judge(active: &ActiveContract, can_continue: bool) -> ClaimJudgement {
 }
 
 #[test]
+fn final_inspection_evaluates_again_without_spending_a_claim() {
+    let active = active(
+        2,
+        ScriptedContractChecker::new().answering(passing()).answering(failing()),
+    );
+    let terms = active.contract();
+    assert!(matches!(judge(&active, true), ClaimJudgement::Accepted));
+    assert_eq!(
+        block_on(active.verify_workspace(&terms, &CancelToken::new())).unwrap(),
+        failing()
+    );
+    assert_eq!(active.claims_used(), 1);
+}
+
+#[test]
+fn final_inspection_cannot_run_checks_added_after_the_caller_opted_in() {
+    let active = active(2, ScriptedContractChecker::new().answering(passing()));
+    let original = active.contract();
+    let extra = trogonai_harness_types::contract::AcceptanceCheck::new(
+        CheckId::new("extra").unwrap(),
+        vec!["true".into()],
+        std::time::Duration::from_secs(1),
+    )
+    .unwrap();
+    block_on(active.tighten(original.with_check(extra).unwrap())).unwrap();
+    assert!(block_on(active.verify_workspace(&original, &CancelToken::new())).is_err());
+    assert_eq!(active.claims_used(), 0);
+}
+
+#[test]
 fn a_failing_check_sends_its_report_back_while_attempts_remain() {
     let active = active(3, ScriptedContractChecker::new().answering(failing()));
     let ClaimJudgement::Retry { continuation } = judge(&active, true) else {

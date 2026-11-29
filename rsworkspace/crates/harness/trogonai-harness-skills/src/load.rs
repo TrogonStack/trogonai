@@ -161,6 +161,13 @@ async fn load_by_identity(
         cancel,
     )
     .await?;
+    let loaded_file = read
+        .content_hash
+        .map(|content_hash| crate::invocation::LoadedSkillFile {
+            skill: target.skill.name().as_str().to_owned(),
+            path: target.directory.join(resource),
+            content_hash,
+        });
 
     // Cancellation can land after the final chunk; do not revalidate or format
     // a completed read for a caller that has already stopped.
@@ -201,19 +208,14 @@ async fn load_by_identity(
             limits.get(Name::SkillChunkBytes),
             primary,
         );
-        return Ok(attach_discovery_notice(
-            content,
-            target.discovery_notice,
-            max_tool_result_bytes,
-        ));
+        return Ok(
+            attach_discovery_notice(content, target.discovery_notice, max_tool_result_bytes)
+                .with_loaded_file(loaded_file),
+        );
     }
 
     let content = skill_content(target.skill.name().as_str(), resource, &read, offset, limits);
-    Ok(attach_discovery_notice(
-        content,
-        target.discovery_notice,
-        max_tool_result_bytes,
-    ))
+    Ok(attach_discovery_notice(content, target.discovery_notice, max_tool_result_bytes).with_loaded_file(loaded_file))
 }
 
 #[cfg(test)]

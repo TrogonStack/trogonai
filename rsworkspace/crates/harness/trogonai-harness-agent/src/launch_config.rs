@@ -114,6 +114,7 @@ pub struct LaunchConfig<Transport> {
     /// value, so answering "no tools" costs nothing beyond this struct.
     empty_tool_registry: Registry,
     skill_symlink_authorities: trogonai_harness_skills::SharedSymlinkAuthorities,
+    skill_load_log: trogonai_harness_skills::SkillLoadLog,
     /// How the root-bound tools in [`Self::tool_registry`] are rebuilt for a
     /// child working in a worktree of its own; `None` where they cannot be.
     workspace_tools: Option<std::sync::Arc<dyn crate::workspace_tools::WorkspaceTools>>,
@@ -187,6 +188,7 @@ impl<Transport> LaunchConfig<Transport> {
             tool_registry: Registry::new(),
             empty_tool_registry: Registry::new(),
             skill_symlink_authorities: trogonai_harness_skills::SharedSymlinkAuthorities::default(),
+            skill_load_log: trogonai_harness_skills::SkillLoadLog::default(),
             workspace_tools: None,
         }
     }
@@ -318,6 +320,13 @@ impl<Transport> LaunchConfig<Transport> {
     #[must_use]
     pub fn skill_symlink_authorities(&self) -> &trogonai_harness_skills::SharedSymlinkAuthorities {
         &self.skill_symlink_authorities
+    }
+
+    /// The skill files this launch's skill tools have loaded, shared with the
+    /// run that reports them.
+    #[must_use]
+    pub fn skill_load_log(&self) -> &trogonai_harness_skills::SkillLoadLog {
+        &self.skill_load_log
     }
 
     /// Gives this launch the way to rebuild its root-bound tools at another

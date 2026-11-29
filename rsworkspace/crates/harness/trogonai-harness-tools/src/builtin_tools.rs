@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use trogonai_harness_contracts::Tool;
-use trogonai_harness_skills::{ROOT_POLICY, SharedSymlinkAuthorities};
+use trogonai_harness_skills::{ROOT_POLICY, SharedSymlinkAuthorities, SkillLoadLog};
 use trogonai_harness_tooling::{ReadOnlyTools, Registry};
 use trogonai_harness_types::ToolName;
 
@@ -48,21 +48,31 @@ pub fn read_only_tools() -> ReadOnlyTools {
 /// Never: the shipped names are names a tool may be called.
 #[must_use]
 pub fn builtin_tools(managed_skills_dir: impl Into<PathBuf>) -> Vec<Arc<dyn Tool>> {
-    builtin_tools_sharing(managed_skills_dir, SharedSymlinkAuthorities::default())
+    builtin_tools_sharing(
+        managed_skills_dir,
+        SharedSymlinkAuthorities::default(),
+        SkillLoadLog::default(),
+    )
 }
 
-/// [`builtin_tools`], judging linked skills against the run's shared directories.
+/// [`builtin_tools`], judging linked skills against the run's shared
+/// directories and recording the skill files it loads in the run's log.
 #[must_use]
 pub fn builtin_tools_sharing(
     managed_skills_dir: impl Into<PathBuf>,
     skill_authorities: SharedSymlinkAuthorities,
+    skill_load_log: SkillLoadLog,
 ) -> Vec<Arc<dyn Tool>> {
     vec![
         Arc::new(FileInfoTool::new()),
         Arc::new(MemoryTool::new()),
         Arc::new(SemanticSearchTool::new()),
         Arc::new(OpenFileTool::new()),
-        Arc::new(SkillTool::new(managed_skills_dir, ROOT_POLICY).with_symlink_authorities(skill_authorities)),
+        Arc::new(
+            SkillTool::new(managed_skills_dir, ROOT_POLICY)
+                .with_symlink_authorities(skill_authorities)
+                .with_load_log(skill_load_log),
+        ),
         Arc::new(ReadToolResultTool::new()),
     ]
 }
@@ -75,10 +85,15 @@ pub fn builtin_tools_sharing(
 /// hold to.
 #[must_use]
 pub fn builtin_registry(managed_skills_dir: impl Into<PathBuf>) -> Registry {
-    builtin_registry_sharing(managed_skills_dir, SharedSymlinkAuthorities::default())
+    builtin_registry_sharing(
+        managed_skills_dir,
+        SharedSymlinkAuthorities::default(),
+        SkillLoadLog::default(),
+    )
 }
 
-/// [`builtin_registry`], judging linked skills against the run's shared directories.
+/// [`builtin_registry`], judging linked skills against the run's shared
+/// directories and recording the skill files it loads in the run's log.
 ///
 /// # Panics
 ///
@@ -87,9 +102,10 @@ pub fn builtin_registry(managed_skills_dir: impl Into<PathBuf>) -> Registry {
 pub fn builtin_registry_sharing(
     managed_skills_dir: impl Into<PathBuf>,
     skill_authorities: SharedSymlinkAuthorities,
+    skill_load_log: SkillLoadLog,
 ) -> Registry {
     let mut registry = Registry::new();
-    for tool in builtin_tools_sharing(managed_skills_dir, skill_authorities) {
+    for tool in builtin_tools_sharing(managed_skills_dir, skill_authorities, skill_load_log) {
         registry
             .register(tool)
             .expect("no two shipped tools answer to the same name");

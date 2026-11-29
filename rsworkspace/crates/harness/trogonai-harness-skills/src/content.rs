@@ -46,6 +46,11 @@ pub struct SkillResourceRead {
     pub text: String,
     /// How many bytes the resource holds, whether or not they were read.
     pub observed_bytes: usize,
+    /// SHA-256 of every byte of the resource, when every byte was read.
+    ///
+    /// It covers the file rather than `text`, so an edit past the size limit
+    /// still changes it. `None` when the file is past the emergency ceiling.
+    pub content_hash: Option<trogonai_harness_types::ContentHash>,
 }
 
 impl SkillResourceRead {
@@ -54,7 +59,12 @@ impl SkillResourceRead {
     pub fn whole(text: impl Into<String>) -> Self {
         let text = text.into();
         let observed_bytes = text.len();
-        Self { text, observed_bytes }
+        let content_hash = Some(trogonai_harness_types::ContentHash::of(text.as_bytes()));
+        Self {
+            text,
+            observed_bytes,
+            content_hash,
+        }
     }
 
     /// Whether the file-byte ceiling stopped this read short of the resource.
@@ -144,6 +154,7 @@ pub fn skill_content(
         model_output,
         notice,
         diagnostic_notice: None,
+        loaded_file: None,
     })
 }
 
@@ -207,6 +218,7 @@ pub fn skill_whole_content(
         model_output: prepared.into_string(),
         notice,
         diagnostic_notice: None,
+        loaded_file: None,
     })
 }
 
