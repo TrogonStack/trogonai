@@ -73,7 +73,7 @@ pub(super) struct Artifact {
 }
 
 #[derive(Debug, thiserror::Error)]
-pub(super) enum Denial {
+pub(super) enum DenialError {
     #[error("missing artifact")]
     MissingArtifact,
     #[error("missing audience")]
@@ -84,14 +84,14 @@ pub(super) enum Denial {
     RequiresFinance,
 }
 
-pub(super) fn authorized_body(artifact: Option<&Artifact>, destination: Audience) -> Result<&str, Denial> {
-    let artifact = artifact.ok_or(Denial::MissingArtifact)?;
-    let source = artifact.audience.ok_or(Denial::MissingAudience)?;
+pub(super) fn authorized_body(artifact: Option<&Artifact>, destination: Audience) -> Result<&str, DenialError> {
+    let artifact = artifact.ok_or(DenialError::MissingArtifact)?;
+    let source = artifact.audience.ok_or(DenialError::MissingAudience)?;
     if Sha256::digest(&artifact.stdout).as_slice() != artifact.digest {
-        return Err(Denial::DigestMismatch);
+        return Err(DenialError::DigestMismatch);
     }
     if source == Audience::Finance && destination == Audience::Public {
-        return Err(Denial::RequiresFinance);
+        return Err(DenialError::RequiresFinance);
     }
     Ok(&artifact.stdout)
 }

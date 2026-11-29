@@ -76,29 +76,42 @@ def wait_for_pending(database, artifact):
     raise RuntimeError("writer did not reach commit while the reader held its transaction")
 
 
-async def blocked_commit(writer, store):
+async def blocked_commit(writer, store, journal):
     operation = str(uuid4())
+    ack = None
     with closing(sqlite3.connect(store.database)) as holder, holder:
         holder.execute("BEGIN")
         query = "SELECT audience FROM artifacts WHERE id=?"
         assert holder.execute(query, (store.artifact,)).fetchone() == ("Public",)
         await send(writer, f"revoke {operation}")
-        # In rollback-journal mode a pending exclusive lock bars new readers while this one finishes.
-        with ProcessPoolExecutor(1, mp_context=get_context("spawn")) as pool:
-            await asyncio.get_running_loop().run_in_executor(pool, wait_for_pending, store.database, store.artifact)
-    ack = await receive(writer, "revoked_ack")
+        if journal == "wal":
+            # A WAL commit does not wait for readers. This open snapshot still sees the old audience.
+            ack = await receive(writer, "revoked_ack")
+            assert holder.execute(query, (store.artifact,)).fetchone() == ("Public",)
+        else:
+            # In rollback-journal mode a pending exclusive lock bars new readers while this one finishes.
+            with ProcessPoolExecutor(1, mp_context=get_context("spawn")) as pool:
+                await asyncio.get_running_loop().run_in_executor(pool, wait_for_pending, store.database, store.artifact)
+    if ack is None:
+        ack = await receive(writer, "revoked_ack")
     assert ack["operation"] == operation and ack["first_lock_attempt"] == "immediate" and ack["outcome"] == "applied"
     await call(writer, "regrant", "regranted")
     return ack
 
 
-async def two_reader_control(writer, store, worker_peer, remote):
+async def two_reader_control(writer, store, worker_peer, remote, journal):
     trace = []
 
     async def observe(process, event):
         row = await receive(process, event)
         trace.append(row)
         return row
+
+    async def release(process):
+        await send(process, "resume_locked")
+        published = await observe(process, "published")
+        await observe(process, "released")
+        return published
 
     async with (worker_peer("first", "two_readers", "shared") as first,
                 worker_peer("last", "two_readers", "shared") as last):
@@ -115,22 +128,27 @@ async def two_reader_control(writer, store, worker_peer, remote):
             assert first_pause["content_bytes"] == last_pause["content_bytes"] == 4
             operation = str(uuid4())
             await send(writer, f"revoke {operation}")
-            # This controller is a different process from all three lock holders.
-            await asyncio.to_thread(wait_for_pending, store.database, store.artifact)
-            await send(first, "resume_locked")
-            await observe(first, "published")
-            await observe(first, "released")
-            await asyncio.to_thread(wait_for_pending, store.database, store.artifact)
-            still_pending = time.monotonic_ns()
-            await asyncio.sleep(.25)
-            await asyncio.to_thread(wait_for_pending, store.database, store.artifact)
-            resume = time.monotonic_ns()
-            await send(last, "resume_locked")
-            final_flush = await observe(last, "published")
-            await observe(last, "released")
-            ack = await observe(writer, "revoked_ack")
+            if journal == "wal":
+                # Negative control: the commit does not wait, so both public replies flush after the ack.
+                ack = await observe(writer, "revoked_ack")
+                still_pending = None
+                resume = time.monotonic_ns()
+                await release(first)
+                final_flush = await release(last)
+                assert ack["monotonic_ns"] < resume < final_flush["monotonic_ns"]
+            else:
+                # This controller is a different process from all three lock holders.
+                await asyncio.to_thread(wait_for_pending, store.database, store.artifact)
+                await release(first)
+                await asyncio.to_thread(wait_for_pending, store.database, store.artifact)
+                still_pending = time.monotonic_ns()
+                await asyncio.sleep(.25)
+                await asyncio.to_thread(wait_for_pending, store.database, store.artifact)
+                resume = time.monotonic_ns()
+                final_flush = await release(last)
+                ack = await observe(writer, "revoked_ack")
+                assert still_pending < resume < final_flush["monotonic_ns"] < ack["monotonic_ns"]
             assert ack["operation"] == operation and ack["outcome"] == "applied"
-            assert still_pending < resume < final_flush["monotonic_ns"] < ack["monotonic_ns"]
             public = await call(reader, "after_ack", "checked")
             assert public["verified_bytes"] == [4, 4] and public["after_ack_bytes"] == 0
         async with remote("finance", "worker_ordering") as finance:
@@ -171,6 +189,8 @@ async def run(args):
     store = RangeStore(args, Contract(args.descriptor))
     with closing(sqlite3.connect(store.database)) as db:
         db.execute(REVOCATIONS)
+        # The journal mode is a property of the database file, so every connection inherits it.
+        assert db.execute(f"PRAGMA journal_mode={args.journal}").fetchone() == (args.journal,)
     passwords = new_passwords()
     identities = []
     with broker(args, passwords) as port, reverse_ports(args.host, [port]) as (remote_port,):
@@ -183,7 +203,7 @@ async def run(args):
 
         def worker_peer(name, schedule, guard=args.guard):
             cfg = dict(directory=str(args.output), descriptor=args.descriptor, schedule=schedule, guard=guard,
-                       worker=name, password=passwords["service"], port=port)
+                       journal=args.journal, worker=name, password=passwords["service"], port=port)
             return peer([sys.executable, str(Path(__file__).with_name("range_ordering.py")), "worker"], cfg)
 
         async with AsyncExitStack() as stack:
@@ -191,8 +211,9 @@ async def run(args):
             identities.append(await receive(writer, "ready"))
             shared_control = None
             if args.guard == "shared" or args.fixed_rate:
-                shared_control = await two_reader_control(writer, store, worker_peer, remote)
-                print("Two-reader cutoff and delayed flush passed", flush=True)
+                shared_control = await two_reader_control(writer, store, worker_peer, remote, args.journal)
+                print("Two-reader control: WAL acknowledged revocation before both public flushes"
+                      if args.journal == "wal" else "Two-reader cutoff and delayed flush passed", flush=True)
             workers = {}
             for index in range(WORKERS):
                 name = f"read-{index}"
@@ -200,7 +221,7 @@ async def run(args):
                 identities.append(await receive(process, "ready"))
                 workers[name] = process
                 await call(process, "listen", "listening")
-            commit_control = await blocked_commit(writer, store)
+            commit_control = await blocked_commit(writer, store, args.journal)
             async with remote("finance", "fixed_rate" if args.fixed_rate else "contention") as reader:
                 client = await receive(reader, "ready")
                 assert client["host"] != platform.node()
@@ -230,7 +251,7 @@ async def run(args):
         assert sorted(rows) == sorted((r["operation"], r["receipt"]) for r in all_acks)
         assert db.execute("SELECT audience FROM artifacts WHERE id=?", (store.artifact,)).fetchone() == ("Finance",)
     summary = fixed_summary(blocks, flush) if args.fixed_rate else summarize(blocks, flush)
-    evidence = dict(guard="paired" if args.fixed_rate else args.guard, two_readers=shared_control,
+    evidence = dict(guard="paired" if args.fixed_rate else args.guard, journal=args.journal, two_readers=shared_control,
                     producer_host=platform.node(), responders=identities, client=client, final_public_probe=probe,
                     served=served, commit_control=commit_control, blocks=blocks, summary=summary)
     (args.output / "run.json").write_text(json.dumps(evidence) + "\n")
@@ -246,4 +267,6 @@ if __name__ == "__main__":
     load = parser.add_mutually_exclusive_group()
     load.add_argument("--fixed-rate", action="store_true", help="run adjacent writer/shared fixed-rate pairs")
     load.add_argument("--guard", choices=("writer", "shared"), default="writer", help="closed-loop guard")
+    parser.add_argument("--journal", choices=("delete", "wal"), default="delete",
+                        help="SQLite journal mode for the policy database")
     asyncio.run(run(parser.parse_args()))
