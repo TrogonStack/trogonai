@@ -38,6 +38,7 @@ mod stdin;
 mod stored_launch;
 mod streaming_context;
 mod supervised_exec;
+mod unreceipted_cleanup;
 mod users_groups;
 mod warm_pool_ops;
 

@@ -238,6 +238,20 @@ async fn remove_tolerates_missing_containers_but_not_other_failures() -> TestRes
 }
 
 #[tokio::test]
+async fn list_by_labels_returns_only_ids_carrying_every_label() -> TestResult {
+    tokio::time::timeout(TIMEOUT, async {
+        let (daemon, engine) = engine().await?;
+        daemon.add_container("both", &[("owner", "me"), ("lease", "l")]);
+        daemon.add_container("owner-only", &[("owner", "me")]);
+        daemon.add_container("lease-only", &[("owner", "you"), ("lease", "l")]);
+        let ids = engine.list_by_labels(&[("owner", "me"), ("lease", "l")]).await?;
+        assert_eq!(ids, vec!["id-both".to_string()]);
+        Ok(())
+    })
+    .await?
+}
+
+#[tokio::test]
 async fn list_by_label_returns_matching_ids() -> TestResult {
     tokio::time::timeout(TIMEOUT, async {
         let (daemon, engine) = engine().await?;

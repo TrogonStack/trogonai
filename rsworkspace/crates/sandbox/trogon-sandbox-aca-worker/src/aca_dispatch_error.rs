@@ -14,8 +14,6 @@ pub enum AcaDispatchError {
     Untargeted,
     #[error("the dispatch is addressed to another worker or provider")]
     TargetMismatch,
-    #[error("the attempt has no receipt, so the session to delete is unknown")]
-    CleanupWithoutReceipt,
     #[error("this worker holds another session for the lease")]
     ForeignSession,
     #[error("the cleanup is signed for another tenant than the one holding the session")]

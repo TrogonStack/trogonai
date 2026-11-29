@@ -4,6 +4,9 @@ use super::*;
 pub(super) struct ActiveDockerLease {
     pub(super) runtime_mount: Option<command_runtime::RuntimeMount>,
     pub(super) registration_id: String,
+    /// The targeted attempt this registration serves. A targeted dispatch sets it on registration, so a cleanup can
+    /// recognise the attempt's container even when the attempt failed before binding it; until
+    /// `dispatch_target_bound`, it grants nothing.
     pub(super) dispatch_target: Option<trogon_sandbox_contract::DispatchTarget>,
     pub(super) dispatch_target_bound: bool,
     pub(super) container_id: String,
@@ -41,4 +44,11 @@ pub(super) struct ActiveDockerLease {
     /// The request this lease was created from, kept in memory so an in-place
     /// rollback can rebuild the container with the same shape. Never persisted.
     pub(super) request: Box<LeaseRequest>,
+}
+
+impl ActiveDockerLease {
+    /// The targeted attempt this registration serves once its dispatch bound it.
+    pub(super) fn bound_target(&self) -> Option<&trogon_sandbox_contract::DispatchTarget> {
+        self.dispatch_target.as_ref().filter(|_| self.dispatch_target_bound)
+    }
 }

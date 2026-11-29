@@ -69,11 +69,22 @@ impl ProxmoxProvider {
             return Ok(());
         }
         let identity = &state.identity;
-        let record = read_journal(&self.attempt_path(identity))
-            .await?
-            .ok_or(ProxmoxProviderError::Backend(
-                "exact VM allocation journal is unavailable",
-            ))?;
+        let path = self.attempt_path(identity);
+        // The attempt's journal is written before its VM is cloned and is removed only once the attempt is cleaned,
+        // so an attempt without one failed or stopped before it asked Proxmox for anything.
+        let Some(record) = read_journal(&path).await? else {
+            let held_names_it = self
+                .active
+                .lock()
+                .await
+                .get(&identity.lease_id)
+                .is_some_and(|held| held.assignment.as_ref() == Some(identity));
+            ensure(
+                !held_names_it,
+                ProxmoxProviderError::Backend("a held VM has lost its allocation journal"),
+            )?;
+            return Ok(());
+        };
         ensure(
             record.assignment.as_ref() == Some(identity),
             ProxmoxProviderError::DifferentAttempt,
@@ -90,15 +101,21 @@ impl ProxmoxProvider {
             return self.settle_destroyed_local(identity, &record).await;
         }
         let held = self.active.lock().await.get(&identity.lease_id).cloned();
-        let current =
-            match held {
-                Some(record) => record,
-                None => read_journal(&self.journal_path(&identity.lease_id)?).await?.ok_or(
-                    ProxmoxProviderError::Backend("current VM allocation ownership is unavailable"),
-                )?,
-            };
-        ensure(current.same_allocation(&record), ProxmoxProviderError::DifferentAttempt)?;
-        self.cancel_current(&identity.lease_id).await
+        let current = match held {
+            Some(record) => Some(record),
+            None => read_journal(&self.journal_path(&identity.lease_id)?).await?,
+        };
+        match current {
+            Some(current) if current.same_allocation(&record) => self.cancel_current(&identity.lease_id).await,
+            // The lease's journal names the attempt from before its clone until its VM is destroyed. An attempt the
+            // lease no longer names whose own journal never left `Unknown` failed writing the lease's journal, so it
+            // never asked for a VM.
+            _ if matches!(record.phase, VmPhase::Unknown) => self.remove_attempt_journal(&path).await,
+            Some(_) => Err(ProxmoxProviderError::DifferentAttempt),
+            None => Err(ProxmoxProviderError::Backend(
+                "current VM allocation ownership is unavailable",
+            )),
+        }
     }
 
     async fn settle_destroyed_local(

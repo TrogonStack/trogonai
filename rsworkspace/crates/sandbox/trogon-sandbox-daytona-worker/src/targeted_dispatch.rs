@@ -6,6 +6,7 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_protocol::{AttemptLedger, run_phase, with_lifecycle};
 
+use crate::owner_labels::owner_labels;
 use crate::{DaytonaDispatchError, DaytonaProviderError, DaytonaWorkerProvider};
 
 impl DaytonaWorkerProvider {
@@ -35,7 +36,9 @@ impl DaytonaWorkerProvider {
             target,
         };
         let allocate = || async {
-            let mut lease = self.launch(&dispatch.request, &dispatch.lease_id).await?;
+            let mut lease = self
+                .launch(&dispatch.request, &dispatch.lease_id, Some(&identity.target.attempt_id))
+                .await?;
             lease.epoch = identity.target.epoch;
             Ok::<_, DaytonaProviderError>(lease)
         };
@@ -52,7 +55,7 @@ impl DaytonaWorkerProvider {
 
     /// Deletes the sandbox a targeted cleanup names, with the native snapshots it still owns, and records the result.
     /// The sandbox is found by the attempt's receipt, so a cleanup still works after a restart lost the worker's own
-    /// record of the lease.
+    /// record of the lease. An attempt without a receipt is found by its labels instead.
     /// `tenant` is the tenant the cleanup was signed for, if any; the ledger refuses one signed for another tenant.
     pub async fn cleanup_dispatch(
         &self,
@@ -76,11 +79,34 @@ impl DaytonaWorkerProvider {
                 if state.backend_cleaned {
                     return Ok(());
                 }
-                let receipt = state.receipt.ok_or(DaytonaDispatchError::CleanupWithoutReceipt)?;
-                self.release_exact(&state.identity.lease_id, receipt.sandbox_id.as_str())
-                    .await
+                match state.receipt {
+                    Some(receipt) => {
+                        self.release_exact(&state.identity.lease_id, receipt.sandbox_id.as_str())
+                            .await
+                    }
+                    None => self.release_labelled(&state.identity).await,
+                }
             })
             .await
+    }
+
+    /// Deletes every sandbox labelled with the attempt, for an attempt whose receipt was never recorded: its
+    /// allocation failed, maybe after Daytona made the sandbox, or the worker stopped during it. Confirmed only once
+    /// the list comes back empty, so a sandbox that survives keeps the cleanup failing and the broker retrying.
+    async fn release_labelled(&self, identity: &LeaseAttemptIdentity) -> Result<(), DaytonaDispatchError> {
+        let labels = owner_labels(&identity.lease_id, Some(&identity.target.attempt_id));
+        let found = self.api.list_labelled_sandboxes(&labels).await?;
+        if found.is_empty() {
+            return Ok(());
+        }
+        for sandbox in &found {
+            self.release_exact(&identity.lease_id, &sandbox.id).await?;
+        }
+        if self.api.list_labelled_sandboxes(&labels).await?.is_empty() {
+            Ok(())
+        } else {
+            Err(DaytonaDispatchError::SandboxesRemain)
+        }
     }
 
     /// Deletes the native snapshots `sandbox` still owns, then `sandbox` itself, and drops the lease if this worker

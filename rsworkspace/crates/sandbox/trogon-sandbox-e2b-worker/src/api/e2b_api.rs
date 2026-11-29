@@ -1,6 +1,7 @@
+use std::collections::BTreeMap;
 use std::time::Duration;
 
-use reqwest::header::HeaderValue;
+use reqwest::header::{HeaderMap, HeaderValue};
 use reqwest::{Method, StatusCode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -11,11 +12,13 @@ use super::PauseOutcome;
 use super::build_wire::BuildWire;
 use super::connect_request::ConnectRequest;
 use super::constants::{
-    API_KEY_HEADER, CONNECT_TIMEOUT, INVALID_ID_STATUS, MAX_CREATE_SNAPSHOT_REPLY_BYTES, MAX_ID_BYTES,
-    MAX_RESOLVE_SNAPSHOT_REPLY_BYTES, READY_BUILD_STATUS, UNNAMED_SNAPSHOT_SUFFIX,
+    API_KEY_HEADER, CONNECT_TIMEOUT, INVALID_ID_STATUS, MAX_CREATE_SNAPSHOT_REPLY_BYTES, MAX_ID_BYTES, MAX_LIST_PAGES,
+    MAX_RESOLVE_SNAPSHOT_REPLY_BYTES, NEXT_TOKEN_HEADER, READY_BUILD_STATUS, UNNAMED_SNAPSHOT_SUFFIX,
 };
 use super::created_snapshot_wire::CreatedSnapshotWire;
+use super::listed_sandbox_wire::ListedSandboxWire;
 use super::memory_request::MemoryRequest;
+use super::metadata_query::{list_sandboxes_path, metadata_query};
 use super::pause_inspection_wire::PauseInspectionWire;
 use super::pause_mode_wire::PauseModeWire;
 use super::template_wire::TemplateWire;
@@ -68,7 +71,9 @@ impl E2bApi {
     }
 
     async fn send<B: Serialize>(&self, method: Method, path: &str, body: Option<&B>) -> Result<bytes::Bytes, ApiError> {
-        self.send_with_status(method, path, body).await.map(|(_, bytes)| bytes)
+        self.send_with_status(method, path, body)
+            .await
+            .map(|(_, _, bytes)| bytes)
     }
 
     async fn send_with_status<B: Serialize>(
@@ -76,7 +81,7 @@ impl E2bApi {
         method: Method,
         path: &str,
         body: Option<&B>,
-    ) -> Result<(StatusCode, bytes::Bytes), ApiError> {
+    ) -> Result<(StatusCode, HeaderMap, bytes::Bytes), ApiError> {
         let url = format!("{}{path}", self.config.api_url.as_str().trim_end_matches('/'));
         let mut request = self
             .http
@@ -86,16 +91,16 @@ impl E2bApi {
         if let Some(body) = body {
             request = request.json(body);
         }
-        let response = request.send().await.map_err(ApiError::transport)?;
+        let mut response = request.send().await.map_err(ApiError::transport)?;
         let status = response.status();
-        let retry_after = response
-            .headers()
+        let headers = std::mem::take(response.headers_mut());
+        let retry_after = headers
             .get(reqwest::header::RETRY_AFTER)
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.trim().parse().ok());
         let bytes = response.bytes().await.map_err(ApiError::transport)?;
         if status.is_success() {
-            Ok((status, bytes))
+            Ok((status, headers, bytes))
         } else {
             Err(ApiError::from_status(status, retry_after, &bytes))
         }
@@ -209,6 +214,37 @@ impl E2bApi {
         self.inspect(id).await
     }
 
+    /// Ids of the running or paused sandboxes whose metadata holds every entry of `filter`, across every page.
+    pub(crate) async fn list_sandboxes_by_metadata(
+        &self,
+        filter: &BTreeMap<String, String>,
+    ) -> Result<Vec<String>, ApiError> {
+        let metadata = metadata_query(filter);
+        let mut found = Vec::new();
+        let mut next_token = None;
+        for _ in 0..MAX_LIST_PAGES {
+            let path = list_sandboxes_path(&metadata, next_token.as_deref());
+            let (_, headers, bytes) = self.send_with_status::<()>(Method::GET, &path, None).await?;
+            let page = Self::parse::<Vec<ListedSandboxWire>>(&bytes)?;
+            found.extend(
+                page.into_iter()
+                    .filter(|sandbox| sandbox.matches(filter))
+                    .map(|sandbox| sandbox.sandbox_id),
+            );
+            next_token = headers
+                .get(NEXT_TOKEN_HEADER)
+                .and_then(|value| value.to_str().ok())
+                .filter(|token| !token.is_empty())
+                .map(str::to_owned);
+            if next_token.is_none() {
+                return Ok(found);
+            }
+        }
+        Err(ApiError::Transport(
+            "sandbox lookup did not finish within the page limit".to_owned(),
+        ))
+    }
+
     /// `Ok(false)` when the sandbox is already gone.
     pub async fn delete_sandbox(&self, id: &str) -> Result<bool, ApiError> {
         match self.send::<()>(Method::DELETE, &Self::id_path(id, "")?, None).await {
@@ -220,7 +256,7 @@ impl E2bApi {
 
     /// Pauses the sandbox keeping its memory, so processes survive the pause.
     pub async fn pause_sandbox(&self, id: &str) -> Result<(), ApiError> {
-        let (status, _) = self
+        let (status, _, _) = self
             .send_with_status(
                 Method::POST,
                 &Self::id_path(id, "/pause")?,
@@ -272,7 +308,7 @@ impl E2bApi {
     /// in seconds counted from now.
     pub async fn connect_sandbox(&self, id: &str, timeout: u32) -> Result<SandboxInfo, ApiError> {
         let path = Self::id_path(id, "/connect")?.replacen("/sandboxes/", "/v2/sandboxes/", 1);
-        let (status, bytes) = self
+        let (status, _, bytes) = self
             .send_with_status(Method::POST, &path, Some(&ConnectRequest { timeout }))
             .await?;
         if !matches!(status, StatusCode::OK | StatusCode::CREATED) {

@@ -340,3 +340,27 @@ async fn a_failed_allocation_is_cleaned_up_by_its_receipt_after_a_restart() -> T
     assert_eq!(rig.provider().active_lease_count().await, 0);
     Ok(())
 }
+
+/// The session is recorded before the data plane hears of it, so an attempt that failed before recording one has
+/// nothing to delete, and its cleanup is confirmed rather than refused on every retry.
+#[tokio::test]
+async fn a_cleanup_of_an_attempt_that_failed_before_naming_a_session_is_confirmed() -> TestResult {
+    let rig = Rig::start()?;
+    let ledger = rig.provider().dispatch_ledger().ok_or("no dispatch ledger")?;
+    let identity = cleanup("l1", "attempt-a")?.identity;
+    let failed = ledger
+        .dispatch(&identity, || async {
+            Err::<trogon_sandbox_contract::ProviderLease, _>(AttemptLedgerError::Locked)
+        })
+        .await;
+    assert!(failed.is_err(), "{failed:?}");
+
+    let response = rig
+        .provider()
+        .cleanup_dispatch(&cleanup("l1", "attempt-a")?, &tenant()?)
+        .await;
+
+    assert!(cleaned(&response), "{response:?}");
+    assert!(rig.deleted().is_empty(), "{:?}", rig.deleted());
+    Ok(())
+}

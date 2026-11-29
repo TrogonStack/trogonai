@@ -85,6 +85,11 @@ impl DockerWorkerProvider {
         };
         let cpu = lease_cpus(&req.spec);
         let runtime_mount = self.prepare_runtime_mount(&parent_ref).await?;
+        let labels = self.inner.owner_labels(
+            "restored",
+            Some(lease_id.as_str()),
+            assignment.map(|identity| identity.target.attempt_id.as_str()),
+        );
         let run_spec = ContainerRunSpec {
             name: format!("restored-chk-{}", crate::fresh_id::fresh_id()),
             image,
@@ -105,7 +110,7 @@ impl DockerWorkerProvider {
             exposed_ports: vec![],
             hardening: self.inner.hardening().clone(),
             disk_mib: req.spec.disk_mib(),
-            labels: self.inner.owner_labels("restored", Some(lease_id.as_str())),
+            labels: labels.clone(),
         };
 
         let restored = self
@@ -126,7 +131,7 @@ impl DockerWorkerProvider {
             ActiveDockerLease {
                 runtime_mount: runtime_mount.clone(),
                 registration_id: registration_id.clone(),
-                dispatch_target: None,
+                dispatch_target: assignment.map(|identity| identity.target.clone()),
                 dispatch_target_bound: false,
                 container_id: container_id.clone(),
                 snapshot_digest: Some(reference.digest.clone()),
@@ -149,7 +154,7 @@ impl DockerWorkerProvider {
             lease_id,
             &registration_id,
             &container_id,
-            self.inner.owner_labels("restored", Some(lease_id.as_str())),
+            labels,
             req.spec.memory_mib().get(),
             cpu,
             Some(reference.digest.clone()),

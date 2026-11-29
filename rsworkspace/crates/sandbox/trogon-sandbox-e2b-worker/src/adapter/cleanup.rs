@@ -93,6 +93,16 @@ impl E2bWorkerProvider {
         })
     }
 
+    /// Deletes the sandbox `owned` names under its cleanup receipt claim, then forgets the lease record naming it.
+    pub(super) async fn teardown_owned(&self, owned: &CancelOwnedLeaseRequest) -> Result<(), E2bProviderError> {
+        let stored = self.cleanup_receipts.begin(owned).await?;
+        if !stored.absent() {
+            self.cancel_journaled_resource(owned, stored).await?;
+        }
+        self.forget_exact(&owned.lease_id, owned.sandbox_id.as_str()).await;
+        Ok(())
+    }
+
     pub(super) async fn cancel_journaled_resource(
         &self,
         request: &CancelOwnedLeaseRequest,

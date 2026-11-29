@@ -56,7 +56,7 @@ impl DockerWorkerProvider {
             exposed_ports: vec![],
             hardening: self.inner.hardening().clone(),
             disk_mib: None,
-            labels: self.inner.owner_labels("warm", None),
+            labels: self.inner.owner_labels("warm", None, None),
         };
         let container_id = self
             .inner
@@ -71,7 +71,7 @@ impl DockerWorkerProvider {
             &warm_lease,
             &registration,
             &container_id,
-            self.inner.owner_labels("warm", None),
+            self.inner.owner_labels("warm", None, None),
             memory_mib,
             cpu,
             Some(digest.clone()),

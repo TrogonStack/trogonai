@@ -24,7 +24,11 @@ pub trait DockerEngine: Send + Sync {
         self.create_container_stopped(spec).await
     }
     /// Ids of every container, running or not, whose label `key` equals `value`.
-    async fn list_by_label(&self, key: &str, value: &str) -> Result<Vec<String>, DockerError>;
+    async fn list_by_label(&self, key: &str, value: &str) -> Result<Vec<String>, DockerError> {
+        self.list_by_labels(&[(key, value)]).await
+    }
+    /// Ids of every container, running or not, that carries every one of `labels` with its value.
+    async fn list_by_labels(&self, labels: &[(&str, &str)]) -> Result<Vec<String>, DockerError>;
     /// Force-removes one container by id. A container that is already gone is not an error.
     async fn remove(&self, container_id: &str) -> Result<(), DockerError>;
 }

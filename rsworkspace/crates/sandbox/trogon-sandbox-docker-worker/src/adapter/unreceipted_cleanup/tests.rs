@@ -1,0 +1,392 @@
+//! A started attempt that recorded no receipt is cleaned up by the containers this worker labelled with its lease
+//! and attempt.
+
+use std::collections::HashMap;
+use std::error::Error;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use async_nats::jetstream;
+use bollard::Docker;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio::task::JoinHandle;
+use trogon_nats::test_support::JetStreamTestServer;
+use trogon_sandbox_contract::{
+    CancelIntent, DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, LeaseId, ProviderCleanupRequest,
+    ProviderCleanupResponse, ProviderKind, ProviderLease, TenantId, WorkerId,
+};
+use trogon_sandbox_protocol::AttemptLedger;
+use trogon_sandbox_providers::{
+    CheckpointCreateSpec, CheckpointRestoreSpec, ContainerRunSpec, ContainerStartResult, DOCKER_LABEL_ATTEMPT_ID,
+    DOCKER_LABEL_LEASE_ID, DOCKER_LABEL_OWNER, DockerEngine, DockerError, InspectStatus, LocalDockerProvider,
+};
+
+use super::super::deadline_tests::refused;
+use super::super::{ActiveDockerLease, DockerWorkerProvider, build_oci_client, default_warm_pool_config};
+use crate::digest_cache::DigestCache;
+use crate::support_tests::{TestResult, lease_request};
+
+const WORKER: &str = "docker-worker-1";
+const OWNER: &str = "this-worker";
+const LEASE: &str = "lease-1";
+
+/// A container as the engine lists it: its id, owner label, lease label and attempt label.
+struct Labelled {
+    id: &'static str,
+    owner: &'static str,
+    lease: &'static str,
+    attempt: &'static str,
+}
+
+impl Labelled {
+    fn label(&self, key: &str) -> Option<&str> {
+        match key {
+            DOCKER_LABEL_OWNER => Some(self.owner),
+            DOCKER_LABEL_LEASE_ID => Some(self.lease),
+            DOCKER_LABEL_ATTEMPT_ID => Some(self.attempt),
+            _ => None,
+        }
+    }
+}
+
+fn labelled(id: &'static str, owner: &'static str, lease: &'static str, attempt: &'static str) -> Labelled {
+    Labelled {
+        id,
+        owner,
+        lease,
+        attempt,
+    }
+}
+
+/// An engine that only lists, kills and removes containers. A sticky engine accepts removals without removing
+/// anything.
+#[derive(Default)]
+struct Containers {
+    listed: Mutex<Vec<Labelled>>,
+    killed: Mutex<Vec<String>>,
+    removed: Mutex<Vec<String>>,
+    sticky: bool,
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[async_trait::async_trait]
+impl DockerEngine for Containers {
+    async fn create_and_start(&self, _: ContainerRunSpec) -> Result<ContainerStartResult, DockerError> {
+        Err(refused("create"))
+    }
+    async fn inspect(&self, _: &str) -> Result<InspectStatus, DockerError> {
+        Err(refused("inspect"))
+    }
+    async fn kill(&self, id: &str) -> Result<(), DockerError> {
+        locked(&self.killed).push(id.to_owned());
+        Ok(())
+    }
+    async fn commit(&self, _: &str, _: &str, _: &str) -> Result<String, DockerError> {
+        Err(refused("commit"))
+    }
+    async fn export_rootfs(&self, _: &str) -> Result<Vec<u8>, DockerError> {
+        Err(refused("export"))
+    }
+    async fn import_rootfs(&self, _: &[u8], _: &str, _: &str) -> Result<String, DockerError> {
+        Err(refused("import"))
+    }
+    async fn create_checkpoint_leave_running(&self, _: &str, _: &CheckpointCreateSpec) -> Result<(), DockerError> {
+        Err(refused("checkpoint"))
+    }
+    async fn start_from_checkpoint(&self, _: &str, _: &CheckpointRestoreSpec) -> Result<(), DockerError> {
+        Err(refused("restore"))
+    }
+    async fn create_container_stopped(&self, _: ContainerRunSpec) -> Result<String, DockerError> {
+        Err(refused("create"))
+    }
+    async fn list_by_labels(&self, labels: &[(&str, &str)]) -> Result<Vec<String>, DockerError> {
+        Ok(locked(&self.listed)
+            .iter()
+            .filter(|container| labels.iter().all(|(key, value)| container.label(key) == Some(*value)))
+            .map(|container| container.id.to_owned())
+            .collect())
+    }
+    async fn remove(&self, id: &str) -> Result<(), DockerError> {
+        locked(&self.removed).push(id.to_owned());
+        if !self.sticky {
+            locked(&self.listed).retain(|container| container.id != id);
+        }
+        Ok(())
+    }
+}
+
+/// A Docker API on which every container is already gone: each request is answered 404.
+struct AbsentApi {
+    endpoint: String,
+    task: JoinHandle<()>,
+}
+
+impl Drop for AbsentApi {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl AbsentApi {
+    async fn start() -> Result<Self, Box<dyn Error>> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let endpoint = format!("http://{}", listener.local_addr()?);
+        let task = tokio::spawn(async move {
+            let mut connections = tokio::task::JoinSet::new();
+            while let Ok((mut stream, _)) = listener.accept().await {
+                connections.spawn(async move {
+                    let body = br#"{"message":"No such container"}"#;
+                    let reply = format!(
+                        "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+                        body.len()
+                    );
+                    let mut request = Vec::new();
+                    let mut chunk = [0; 1024];
+                    while let Ok(read @ 1..) = stream.read(&mut chunk).await {
+                        request.extend_from_slice(chunk.get(..read).unwrap_or_default());
+                        while let Some(end) = request.windows(4).position(|window| window == b"\r\n\r\n") {
+                            request.drain(..end + 4);
+                            if stream.write_all(reply.as_bytes()).await.is_err()
+                                || stream.write_all(body).await.is_err()
+                            {
+                                return;
+                            }
+                        }
+                    }
+                });
+            }
+        });
+        Ok(Self { endpoint, task })
+    }
+}
+
+struct Rig {
+    _server: JetStreamTestServer,
+    _directory: tempfile::TempDir,
+    _api: AbsentApi,
+    containers: Arc<Containers>,
+    provider: DockerWorkerProvider,
+    ledger: Arc<AttemptLedger>,
+}
+
+impl Rig {
+    async fn start(containers: Containers) -> Result<Self, Box<dyn Error>> {
+        let server = JetStreamTestServer::start().await;
+        let directory = tempfile::tempdir()?;
+        let containers = Arc::new(containers);
+        let inner = LocalDockerProvider::new(Arc::clone(&containers) as Arc<dyn DockerEngine>, "unused".into())
+            .with_owner(OWNER);
+        let ledger = Arc::new(AttemptLedger::open(
+            directory.path().join("dispatch.sqlite"),
+            ProviderKind::LocalDocker,
+            Some(WorkerId::new(WORKER)?),
+        )?);
+        let mut provider = DockerWorkerProvider::new(
+            inner,
+            "unused".into(),
+            jetstream::new(server.client().await),
+            "unused".into(),
+            WORKER.into(),
+            build_oci_client(vec![])?,
+            "docker.io".into(),
+            None,
+            Arc::new(DigestCache::new(8)),
+            None,
+            None,
+            default_warm_pool_config(),
+        )?
+        .with_dispatch_ledger(Arc::clone(&ledger))?;
+        let api = AbsentApi::start().await?;
+        provider.docker = Docker::connect_with_http(&api.endpoint, 10, bollard::API_DEFAULT_VERSION)?;
+        Ok(Self {
+            _server: server,
+            _directory: directory,
+            _api: api,
+            containers,
+            provider,
+            ledger,
+        })
+    }
+
+    /// Starts `attempt` and fails it before it records a receipt.
+    async fn fail_before_receipt(&self, attempt: &str) -> Result<LeaseAttemptIdentity, Box<dyn Error>> {
+        let identity = identity(attempt)?;
+        let failed = self
+            .ledger
+            .dispatch(&identity, || async {
+                Err::<ProviderLease, _>(anyhow::anyhow!("failed before the container existed"))
+            })
+            .await;
+        assert!(failed.is_err(), "{failed:?}");
+        Ok(identity)
+    }
+
+    async fn cleanup(&self, identity: &LeaseAttemptIdentity) -> Result<ProviderCleanupResponse, Box<dyn Error>> {
+        let request = ProviderCleanupRequest {
+            identity: identity.clone(),
+            intent: CancelIntent::Release,
+        };
+        Ok(self.provider.cleanup_targeted(&request, &TenantId::new("acme")?).await)
+    }
+
+    /// Registers `container` for the lease as `attempt`'s, bound or not to its dispatch.
+    async fn hold(&self, container: &str, attempt: &str, bound: bool) -> Result<(), Box<dyn Error>> {
+        self.provider.active.lock().await.insert(
+            LEASE.to_owned(),
+            ActiveDockerLease {
+                runtime_mount: None,
+                registration_id: crate::fresh_id::fresh_id(),
+                dispatch_target: Some(identity(attempt)?.target),
+                dispatch_target_bound: bound,
+                container_id: container.into(),
+                snapshot_digest: None,
+                snapshot_reference: None,
+                memory_mib: 128,
+                cpu: 1.0,
+                policy_file_path: None,
+                sidecar_id: None,
+                exposed_port_endpoints: HashMap::new(),
+                warm_pool_eligible: false,
+                _checkpoint_image: None,
+                request: Box::new(lease_request(container)?),
+            },
+        );
+        Ok(())
+    }
+
+    async fn held(&self) -> bool {
+        self.provider.active.lock().await.contains_key(LEASE)
+    }
+
+    fn killed(&self) -> Vec<String> {
+        locked(&self.containers.killed).clone()
+    }
+
+    fn removed(&self) -> Vec<String> {
+        locked(&self.containers.removed).clone()
+    }
+}
+
+fn identity(attempt: &str) -> Result<LeaseAttemptIdentity, Box<dyn Error>> {
+    Ok(LeaseAttemptIdentity {
+        lease_id: LeaseId::new(LEASE),
+        provider: ProviderKind::LocalDocker,
+        target: DispatchTarget {
+            worker_id: WorkerId::new(WORKER)?,
+            attempt_id: DispatchAttemptId::new(attempt)?,
+            epoch: Some(LeaseEpoch::new(1)?),
+        },
+    })
+}
+
+fn containers(listed: Vec<Labelled>) -> Containers {
+    Containers {
+        listed: Mutex::new(listed),
+        ..Containers::default()
+    }
+}
+
+fn cleaned(response: &ProviderCleanupResponse) -> bool {
+    matches!(response, ProviderCleanupResponse::Cleaned { .. })
+}
+
+#[tokio::test]
+async fn an_attempt_that_made_no_container_is_cleaned_up_without_a_removal() -> TestResult {
+    let rig = Rig::start(Containers::default()).await?;
+    let identity = rig.fail_before_receipt("attempt-a").await?;
+
+    let response = rig.cleanup(&identity).await?;
+
+    assert!(cleaned(&response), "{response:?}");
+    assert!(rig.removed().is_empty(), "{:?}", rig.removed());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_container_left_by_an_unreceipted_attempt_is_found_by_its_labels_and_removed() -> TestResult {
+    let rig = Rig::start(containers(vec![
+        labelled("left", OWNER, LEASE, "attempt-a"),
+        labelled("another-workers", "another-worker", LEASE, "attempt-a"),
+        labelled("another-leases", OWNER, "lease-2", "attempt-a"),
+    ]))
+    .await?;
+    let identity = rig.fail_before_receipt("attempt-a").await?;
+
+    let response = rig.cleanup(&identity).await?;
+
+    assert!(cleaned(&response), "{response:?}");
+    assert_eq!(rig.removed(), vec!["left".to_owned()]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unreceipted_cleanup_leaves_the_containers_of_another_attempt_of_the_lease() -> TestResult {
+    let rig = Rig::start(containers(vec![
+        labelled("own", OWNER, LEASE, "attempt-a"),
+        labelled("another-attempts", OWNER, LEASE, "attempt-b"),
+    ]))
+    .await?;
+    let identity = rig.fail_before_receipt("attempt-a").await?;
+
+    let response = rig.cleanup(&identity).await?;
+
+    assert!(cleaned(&response), "{response:?}");
+    assert_eq!(rig.removed(), vec!["own".to_owned()]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unreceipted_cleanup_spares_the_container_another_registration_holds() -> TestResult {
+    let rig = Rig::start(containers(vec![
+        labelled("held", OWNER, LEASE, "attempt-b"),
+        labelled("held-sidecar", OWNER, LEASE, "attempt-b"),
+    ]))
+    .await?;
+    rig.hold("held", "attempt-b", true).await?;
+    let identity = rig.fail_before_receipt("attempt-a").await?;
+
+    let response = rig.cleanup(&identity).await?;
+
+    assert!(cleaned(&response), "{response:?}");
+    assert!(rig.killed().is_empty(), "{:?}", rig.killed());
+    assert!(rig.removed().is_empty(), "{:?}", rig.removed());
+    assert!(rig.held().await);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unreceipted_cleanup_tears_down_the_registration_its_attempt_left_unbound() -> TestResult {
+    let rig = Rig::start(containers(vec![labelled("own", OWNER, LEASE, "attempt-a")])).await?;
+    rig.hold("own", "attempt-a", false).await?;
+    let identity = rig.fail_before_receipt("attempt-a").await?;
+
+    let response = rig.cleanup(&identity).await?;
+
+    assert!(cleaned(&response), "{response:?}");
+    assert_eq!(rig.killed(), vec!["own".to_owned()]);
+    assert_eq!(rig.removed(), vec!["own".to_owned()]);
+    assert!(!rig.held().await);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unreceipted_cleanup_is_refused_while_a_labelled_container_remains() -> TestResult {
+    let rig = Rig::start(Containers {
+        sticky: true,
+        ..containers(vec![labelled("stuck", OWNER, LEASE, "attempt-a")])
+    })
+    .await?;
+    let identity = rig.fail_before_receipt("attempt-a").await?;
+
+    let response = rig.cleanup(&identity).await?;
+
+    assert!(
+        matches!(response, ProviderCleanupResponse::Failed { .. }),
+        "{response:?}"
+    );
+    assert_eq!(rig.removed(), vec!["stuck".to_owned()]);
+    Ok(())
+}

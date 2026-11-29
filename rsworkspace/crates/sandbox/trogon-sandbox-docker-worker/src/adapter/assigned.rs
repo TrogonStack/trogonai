@@ -1,4 +1,4 @@
-use super::DockerWorkerProvider;
+use super::{ActiveDockerLease, DockerWorkerProvider};
 use anyhow::{Context, ensure};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -245,48 +245,69 @@ impl DockerWorkerProvider {
         };
         ledger
             .cleanup(request, Some(tenant), |state| async move {
-                let receipt = state
-                    .receipt
-                    .context("started Docker allocation has no retained native receipt")?;
+                let _gate = self.authority_gate(&state.identity.lease_id).lock_owned().await;
+                let Some(receipt) = state.receipt else {
+                    return self.cleanup_unreceipted(&state.identity, tenant).await;
+                };
                 ensure!(
                     receipt.worker_id.as_ref() == Some(&state.identity.target.worker_id)
                         && receipt.attempt_id.as_ref() == Some(&state.identity.target.attempt_id)
                         && receipt.epoch == state.identity.target.epoch,
                     "Docker cleanup receipt changed its exact assignment"
                 );
-                let _gate = self.authority_gate(&state.identity.lease_id).lock_owned().await;
-                let held = self.active.lock().await.get(state.identity.lease_id.as_str()).cloned();
-                match held {
-                    Some(held) => {
+                let held = self
+                    .teardown_held_locked(&state.identity.lease_id, |held| {
                         ensure!(
                             held.request.tenant == *tenant
                                 && held.container_id == receipt.sandbox_id.as_str()
-                                && held.dispatch_target_bound
-                                && held.dispatch_target.as_ref() == Some(&state.identity.target),
+                                && held.bound_target() == Some(&state.identity.target),
                             "Docker cleanup differs from its held tenant, assignment or native receipt"
                         );
-                        self.terminals
-                            .close_lease(&self.js.client(), &state.identity.lease_id)
-                            .await;
-                        self.cancel_locked(&state.identity.lease_id).await?;
-                        if let Some(sidecar) = held.sidecar_id {
-                            self.inner.engine().remove(&sidecar).await?;
-                            self.confirm_container_absence(&sidecar).await?;
-                        }
-                    }
-                    None => {
-                        ensure!(
-                            matches!(
-                                self.docker.inspect_container(receipt.sandbox_id.as_str(), None).await,
-                                Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. })
-                            ),
-                            "unheld Docker cleanup has no exact native absence receipt"
-                        );
-                    }
+                        Ok(true)
+                    })
+                    .await?;
+                if !held {
+                    ensure!(
+                        matches!(
+                            self.docker.inspect_container(receipt.sandbox_id.as_str(), None).await,
+                            Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. })
+                        ),
+                        "unheld Docker cleanup has no exact native absence receipt"
+                    );
+                    self.confirm_container_absence(receipt.sandbox_id.as_str()).await?;
                 }
-                self.confirm_container_absence(receipt.sandbox_id.as_str()).await?;
                 Ok(())
             })
             .await
+    }
+
+    /// Tears down the lease's held registration for a cleanup, with the lease's authority gate held, when `claim`
+    /// accepts it; `claim` refuses a registration the cleanup must not leave by returning an error. The registration
+    /// never returns to the warm pool: its terminals close, it is cancelled, and its container and sidecar are confirmed
+    /// gone. Returns whether a registration was torn down.
+    pub(super) async fn teardown_held_locked(
+        &self,
+        lease: &LeaseId,
+        claim: impl FnOnce(&ActiveDockerLease) -> anyhow::Result<bool>,
+    ) -> anyhow::Result<bool> {
+        let (container, sidecar) = {
+            let mut active = self.active.lock().await;
+            let Some(held) = active.get_mut(lease.as_str()) else {
+                return Ok(false);
+            };
+            if !claim(held)? {
+                return Ok(false);
+            }
+            held.warm_pool_eligible = false;
+            (held.container_id.clone(), held.sidecar_id.clone())
+        };
+        self.terminals.close_lease(&self.js.client(), lease).await;
+        self.cancel_locked(lease).await?;
+        if let Some(sidecar) = sidecar {
+            self.inner.engine().remove(&sidecar).await?;
+            self.confirm_container_absence(&sidecar).await?;
+        }
+        self.confirm_container_absence(&container).await?;
+        Ok(true)
     }
 }
