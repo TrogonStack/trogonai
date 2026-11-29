@@ -103,3 +103,31 @@ what keeps a driver that did stall from acting on a superseded claim; neither
 covers the other. The create path already fences its worker send:
 `save_dispatch` checks the generation first. The lifecycle verbs run through
 `execute_verb` with no claim token.
+
+### `sandbox-worker-delivery` — delayed pause and resume requests
+
+This companion to `sandbox-operations` splits a worker request into send, receipt,
+effect and acknowledgment. One broker may take over a pause from another. A resume
+can start after the current pause is acknowledged. Each request can wait in the
+transport and again inside the worker. TLC checks that once the worker resumes
+the sandbox, an older pause can never undo it (`ResumePreserved`). The passing
+configurations also require both operations to finish under fair delivery and
+processing (`BothFinish`).
+
+Every configuration checks the claim at send. The worker variants compare the
+operation's position on this lease and its claim generation. The production
+freeze request carries only a lease ID. The passing durable design assumes
+that the worker records the highest accepted pair atomically with applying
+the effect. On worker restart the sandbox survives, queued work can be
+redelivered, and only the volatile variant forgets the pair. The model covers
+one lease, two operations, at most one takeover and at most one worker restart.
+It omits request loss, duplicate deliveries of one attempt and a crash midway
+through applying an effect and recording the pair.
+
+| Where ordering is checked | Restart allowed | TLC result |
+| --- | --- | --- |
+| Broker checks only at send | No | An earlier, validly sent pause can take effect after the resume. |
+| Worker checks on receipt | No | A pause already admitted to the worker's queue can run after the resume. |
+| Worker checks when applying, remembers in memory | No | The resume is preserved and both operations finish. |
+| Worker checks when applying, remembers in memory | Yes | A restart forgets the resume's position and admits the delayed pause. |
+| Worker checks when applying, remembers durably | Yes | The resume is preserved and both operations finish. |

@@ -8,6 +8,7 @@ on:
       - '.config/mise/tasks/github/workflows/sandbox-broker-chaos/**'
       - 'rsworkspace/crates/sandbox/trogon-sandbox-broker/**'
       - 'tlaworkspace/sandbox-operations/**'
+      - 'tlaworkspace/sandbox-worker-delivery/**'
   workflow_dispatch:
 
 permissions:

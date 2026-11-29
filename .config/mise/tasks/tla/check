@@ -15,7 +15,7 @@ jar="$cache/tla2tools.jar"
 
 sha256_ok() {
   if command -v sha256sum >/dev/null; then
-    echo "$TLA_TOOLS_SHA256  $1" | sha256sum -c --status
+    echo "$TLA_TOOLS_SHA256  $1" | sha256sum -c - >/dev/null
   else
     echo "$TLA_TOOLS_SHA256  $1" | shasum -a 256 -c --status
   fi
