@@ -41,6 +41,7 @@ fi
 # Each config states what TLC must find on its first line:
 #   \* expect: pass
 #   \* expect: violation <Invariant>
+#   \* expect: violation liveness
 # A known gap is kept as an expected violation, so fixing it shows up here too.
 failed=0
 for config in "${configs[@]}"; do
@@ -62,6 +63,8 @@ for config in "${configs[@]}"; do
     found="pass"
   elif violated="$(grep -oE 'Invariant [A-Za-z0-9_]+ is violated' <<<"$output" | head -n1)"; then
     found="violation $(awk '{print $2}' <<<"$violated")"
+  elif grep -q "Temporal properties were violated" <<<"$output"; then
+    found="violation liveness"
   else
     found="error"
   fi
