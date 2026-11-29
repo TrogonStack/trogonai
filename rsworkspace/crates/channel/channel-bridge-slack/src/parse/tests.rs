@@ -151,3 +151,77 @@ fn what_the_user_typed_reaches_the_agent_unescaped() {
     .expect("carried");
     assert_eq!(event.text.as_deref(), Some("if a < b && c > d <@UBOT> &lt;"));
 }
+
+fn form(command: &str, text: &str, channel: &str) -> Vec<u8> {
+    serde_urlencoded::to_string([
+        ("token", "verification"),
+        ("team_id", "T1"),
+        ("channel_id", channel),
+        ("channel_name", "directmessage"),
+        ("user_id", "U42"),
+        ("command", command),
+        ("text", text),
+        ("trigger_id", "1337.42.abcdef"),
+        ("response_url", "https://hooks.slack.com/commands/T1/1/x"),
+    ])
+    .expect("form")
+    .into_bytes()
+}
+
+/// `/new` in a direct message only reaches the bridge as a slash command, since
+/// the Slack client keeps a message starting with `/` for itself. It is keyed
+/// on the user, like a DM, and answered in the DM.
+#[test]
+fn a_new_session_slash_command_in_a_dm_resets_the_users_conversation() {
+    let (event, reply_to) = decode(&form("/new", "", "D0DM")).expect("carried");
+    assert_eq!(event.command, Some(Command::NewSession));
+    assert_eq!(event.text, None);
+    assert_eq!(
+        event.endpoint,
+        account().endpoint_for(&SafeToken::new("U42").expect("peer"))
+    );
+    assert_eq!(event.message_ref.as_str(), "1337.42.abcdef");
+    assert_eq!(
+        reply_to,
+        SlackTarget {
+            channel: SlackChannelId::new("D0DM").expect("id"),
+            thread: None
+        }
+    );
+
+    let (event, _) = decode(&form("/new", "start with this", "D0DM")).expect("carried");
+    assert_eq!(
+        event.text.as_deref(),
+        Some("start with this"),
+        "what follows is the first message"
+    );
+}
+
+/// Socket Mode delivers the same command as JSON.
+#[test]
+fn a_slash_command_over_socket_mode_decodes_the_same() {
+    let json = serde_json::to_vec(&serde_json::json!({
+        "command": "/new", "text": "", "user_id": "U42", "channel_id": "C0CHAN",
+        "trigger_id": "1337.42.abcdef", "team_id": "T1",
+    }))
+    .expect("json");
+    let (event, reply_to) = decode(&json).expect("carried");
+    assert_eq!(event.command, Some(Command::NewSession));
+    assert_eq!(
+        event.endpoint,
+        account().endpoint_for(&SafeToken::new("C0CHAN").expect("peer")),
+        "keyed on the channel"
+    );
+    assert_eq!(reply_to.thread, None);
+}
+
+/// Any other command for this app is the user talking to the agent; one with
+/// nothing after it says nothing.
+#[test]
+fn another_slash_command_sends_its_text_and_an_empty_one_is_dropped() {
+    let (event, _) = decode(&form("/ask", "what is up", "D0DM")).expect("carried");
+    assert_eq!(event.command, None);
+    assert_eq!(event.text.as_deref(), Some("what is up"));
+    assert!(decode(&form("/ask", "  ", "D0DM")).is_none());
+    assert!(decode(b"not=a&command=form").is_none(), "missing fields");
+}

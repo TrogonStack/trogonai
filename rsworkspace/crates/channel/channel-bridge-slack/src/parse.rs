@@ -42,6 +42,18 @@ struct EventWire {
     thread_ts: Option<String>,
 }
 
+/// A slash command as the gateway stores it: form-encoded over HTTP, JSON over
+/// Socket Mode, with the same fields either way.
+#[derive(Deserialize)]
+struct SlashCommandWire {
+    command: String,
+    #[serde(default)]
+    text: String,
+    user_id: String,
+    channel_id: String,
+    trigger_id: String,
+}
+
 /// A message the bridge carries, and where its reply goes.
 #[derive(Debug)]
 pub struct SlackInbound {
@@ -124,6 +136,54 @@ fn inbound(
     })
 }
 
+/// Normalize a slash command addressed to this app. A command that is one of
+/// the configured triggers (`/new`) is that command, with whatever followed it
+/// as the message; any other is the text after it, sent to the agent. A
+/// slash command is the one way to send `/new` in a direct message, since the
+/// Slack client keeps a message that starts with `/` for itself.
+///
+/// Keyed like a message: on the user in a direct message (a `D…` channel), on
+/// the channel otherwise. The answer goes to the channel, not a thread, since a
+/// slash command is not part of one. A command carries no timestamp, so its
+/// `trigger_id`, unique per invocation, is its reference.
+fn slash_command(wire: SlashCommandWire, account: &ChannelAccount, triggers: &CommandTriggers) -> Option<SlackInbound> {
+    let user = PlatformUserId::new(wire.user_id).ok()?;
+    let channel = SlackChannelId::new(&wire.channel_id).ok()?;
+    let invoked = format!("{} {}", wire.command, wire.text);
+    let parsed = triggers.parse(invoked.trim(), account.account());
+    let (command, text) = match parsed.command {
+        Some(command) => (Some(command), parsed.body),
+        None => (None, Some(wire.text.trim().to_string()).filter(|text| !text.is_empty())),
+    };
+    if command.is_none() && text.is_none() {
+        return None;
+    }
+    let endpoint = if wire.channel_id.starts_with('D') {
+        account.endpoint_for(user.token())
+    } else {
+        account.endpoint_for(&SafeToken::new(channel.as_str()).ok()?)
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(i64::MAX));
+
+    Some(SlackInbound {
+        event: InboundEvent {
+            endpoint,
+            sender: Sender {
+                display_name: user.to_string(),
+                platform_user_id: user,
+            },
+            text,
+            command,
+            attachments: Vec::new(),
+            message_ref: MessageRef::new(wire.trigger_id).ok()?,
+            occurred_at: now,
+        },
+        reply_to: SlackTarget { channel, thread: None },
+    })
+}
+
 /// Remove `<@BOT>` mentions: they address the message, they are not part of
 /// what the user is saying. Slack also writes `<@BOT|name>` in some clients.
 fn strip_mentions_of(text: &str, bot: &PlatformUserId) -> String {
@@ -180,14 +240,27 @@ impl DecodeInbound for SlackDecoder<'_> {
     type ReplyTo = SlackTarget;
 
     fn decode(&self, body: &[u8]) -> Option<(InboundEvent, SlackTarget)> {
-        let wire = match serde_json::from_slice::<EventCallbackWire>(body) {
-            Ok(wire) => wire,
-            Err(e) => {
-                warn!(error = %e, body_len = body.len(), "Unparseable Slack event; dropping");
-                return None;
+        let decoded = if body.trim_ascii_start().starts_with(b"{") {
+            match serde_json::from_slice::<SlashCommandWire>(body) {
+                Ok(command) => slash_command(command, self.account, self.triggers),
+                Err(_) => match serde_json::from_slice::<EventCallbackWire>(body) {
+                    Ok(wire) => inbound(wire, &self.bot, self.account, self.triggers),
+                    Err(e) => {
+                        warn!(error = %e, body_len = body.len(), "Unparseable Slack event; dropping");
+                        return None;
+                    }
+                },
+            }
+        } else {
+            match serde_urlencoded::from_bytes::<SlashCommandWire>(body) {
+                Ok(command) => slash_command(command, self.account, self.triggers),
+                Err(e) => {
+                    warn!(error = %e, body_len = body.len(), "Unparseable Slack slash command; dropping");
+                    return None;
+                }
             }
         };
-        let SlackInbound { event, reply_to } = inbound(wire, &self.bot, self.account, self.triggers)?;
+        let SlackInbound { event, reply_to } = decoded?;
         Some((event, reply_to))
     }
 }
