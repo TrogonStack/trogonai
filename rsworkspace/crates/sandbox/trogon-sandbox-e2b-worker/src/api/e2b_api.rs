@@ -121,6 +121,26 @@ impl E2bApi {
         Ok(format!("/sandboxes/{id}{suffix}"))
     }
 
+    /// The path of a listed sandbox whatever its id holds: every byte but an ASCII letter, digit, `-` or `_` is
+    /// percent-encoded, so the id stays one path segment.
+    fn escaped_id_path(id: &str) -> Result<String, ApiError> {
+        if id.is_empty() {
+            return Err(ApiError::Rejected {
+                status: INVALID_ID_STATUS,
+                message: "empty sandbox id".to_owned(),
+            });
+        }
+        let mut path = String::from("/sandboxes/");
+        for byte in id.bytes() {
+            if byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_' {
+                path.push(char::from(byte));
+            } else {
+                path.push_str(&format!("%{byte:02X}"));
+            }
+        }
+        Ok(path)
+    }
+
     fn parse<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, ApiError> {
         serde_json::from_slice(bytes).map_err(|error| ApiError::Transport(format!("unexpected E2B response: {error}")))
     }
@@ -250,6 +270,21 @@ impl E2bApi {
         match self.send::<()>(Method::DELETE, &Self::id_path(id, "")?, None).await {
             Ok(_) => Ok(true),
             Err(ApiError::NotFound(_)) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Deletes a sandbox by the id E2B listed or created it under, even one the protocol cannot name, and reports
+    /// whether a fresh lookup then misses it.
+    pub(crate) async fn delete_listed_sandbox(&self, id: &str) -> Result<bool, ApiError> {
+        let path = Self::escaped_id_path(id)?;
+        match self.send::<()>(Method::DELETE, &path, None).await {
+            Ok(_) | Err(ApiError::NotFound(_)) => {}
+            Err(error) => return Err(error),
+        }
+        match self.send::<()>(Method::GET, &path, None).await {
+            Err(ApiError::NotFound(_)) => Ok(true),
+            Ok(_) => Ok(false),
             Err(error) => Err(error),
         }
     }

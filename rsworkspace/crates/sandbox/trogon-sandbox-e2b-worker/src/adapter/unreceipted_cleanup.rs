@@ -19,11 +19,19 @@ impl E2bWorkerProvider {
         if found.is_empty() {
             return Ok(());
         }
-        for sandbox_id in found {
+        for listed in found {
+            let Ok(sandbox_id) = SandboxId::new(listed.as_str()) else {
+                // The protocol cannot name this sandbox, so no receipt or lease record holds it: delete it by the id
+                // E2B listed.
+                if !self.api.delete_listed_sandbox(&listed).await? {
+                    return Err(E2bProviderError::DeleteUnconfirmed.into());
+                }
+                continue;
+            };
             let owned = CancelOwnedLeaseRequest {
                 tenant: tenant.clone(),
                 lease_id: identity.lease_id.clone(),
-                sandbox_id: SandboxId::new(sandbox_id).map_err(E2bProviderError::from)?,
+                sandbox_id,
             };
             self.teardown_owned(&owned).await?;
         }

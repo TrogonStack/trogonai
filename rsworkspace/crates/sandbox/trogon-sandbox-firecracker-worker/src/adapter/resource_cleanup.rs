@@ -16,8 +16,15 @@ impl FirecrackerProvider {
         // The resource record is written before the attempt touches the host, and removed only once the attempt is
         // cleaned, so an attempt without one failed or stopped before it made anything.
         let Some(resource) = self.resources.read_optional(&state.identity).await? else {
-            let held = holds_resource(&*self.active.lock().await, lease, |held| held.identity == state.identity);
+            let held = holds_resource(&*self.active.lock().await, lease, |held| {
+                held.identity == state.identity
+            });
             anyhow::ensure!(!held, "a live allocation has lost its resource record");
+            // This attempt made nothing, so it owns none of the lease's retained snapshots, and a Purge is confirmed
+            // only once none is left.
+            if state.intent == trogon_sandbox_contract::CancelIntent::Purge {
+                self.purge_retained_locked(lease, None).await?;
+            }
             return Ok(());
         };
         if let Some(receipt) = &state.receipt {

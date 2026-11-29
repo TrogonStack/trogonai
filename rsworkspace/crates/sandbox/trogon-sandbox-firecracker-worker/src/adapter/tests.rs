@@ -210,6 +210,69 @@ async fn an_attempt_that_failed_before_its_resource_record_is_cleaned_without_te
     Ok(())
 }
 
+/// A Purge of an attempt that made nothing is not confirmed while the lease still has a retained snapshot, which
+/// another allocation owns, and is confirmed once that snapshot is gone.
+#[tokio::test]
+async fn a_purge_of_an_attempt_without_a_resource_record_waits_for_the_retained_snapshot() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let provider = provider(tmp.path(), "false", &tmp.path().join("base"))?;
+    let ledger = provider.dispatch_ledger().await?;
+    let identity = unrecorded_attempt(ledger.worker_id(), "retained", None)?;
+    let mut earlier = identity.clone();
+    earlier.target.attempt_id = trogon_sandbox_contract::DispatchAttemptId::new("retained-earlier-attempt")?;
+    let earlier = provider.resources.begin(&earlier).await?;
+    let earlier = provider.resources.start_effects(&earlier).await?;
+    let depot = provider.depot().await?;
+    let policy = trogon_sandbox_contract::SnapshotPolicy {
+        artifact_type: trogon_sandbox_contract::ArtifactType::FirecrackerSnapshotV1,
+        target_repository: "snapshots/unrecorded-purge".into(),
+        retention: None,
+        prewarm: None,
+        tag_name: None,
+    };
+    let deadline = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    depot.arm_owned(&identity.lease_id, &policy, 2 * 1024 * 1024, deadline, Some(&earlier))?;
+    depot
+        .retain(
+            &identity.lease_id,
+            crate::snapshot::LocalSnapshot::fixture(tmp.path(), 1)?,
+        )
+        .await?;
+    let snapshot_dir = depot.directory(&identity.lease_id);
+    let failed = ledger
+        .dispatch(&identity, || async {
+            Err::<ProviderLease, _>(trogon_sandbox_protocol::AttemptLedgerError::Locked)
+        })
+        .await;
+    assert!(failed.is_err(), "{failed:?}");
+    let purge = trogon_sandbox_contract::ProviderCleanupRequest {
+        identity: identity.clone(),
+        intent: trogon_sandbox_contract::CancelIntent::Purge,
+    };
+
+    let refused = provider.cleanup_dispatch(&purge).await;
+    let kept = depot.get(&identity.lease_id)?.is_some() && snapshot_dir.exists();
+    provider
+        .sweep_retained_at(std::time::SystemTime::now() + std::time::Duration::from_secs(86_400))
+        .await?;
+    let confirmed = provider.cleanup_dispatch(&purge).await;
+
+    assert!(
+        matches!(&refused, trogon_sandbox_contract::ProviderCleanupResponse::Failed { identity: actual, .. } if actual == &identity),
+        "{refused:?}"
+    );
+    assert!(
+        kept,
+        "a Purge of an attempt that made nothing deleted another allocation's snapshot"
+    );
+    assert!(
+        matches!(&confirmed, trogon_sandbox_contract::ProviderCleanupResponse::Cleaned { identity: actual, intent: trogon_sandbox_contract::CancelIntent::Purge } if actual == &identity),
+        "{confirmed:?}"
+    );
+    assert!(depot.get(&identity.lease_id)?.is_none() && !snapshot_dir.exists());
+    Ok(())
+}
+
 #[tokio::test]
 async fn targeted_spec_refusal_keeps_positive_no_allocation_cleanup() -> TestResult {
     let tmp = tempfile::tempdir()?;

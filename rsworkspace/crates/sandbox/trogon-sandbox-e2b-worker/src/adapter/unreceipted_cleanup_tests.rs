@@ -141,6 +141,52 @@ async fn a_sandbox_whose_receipt_and_delete_both_failed_is_found_by_metadata_and
     Ok(())
 }
 
+/// E2B created the sandbox under an id `SandboxId` rejects, so allocation could neither name nor delete it; the
+/// cleanup deletes it by the listed id, escaped into the path.
+#[tokio::test]
+async fn a_listed_sandbox_the_protocol_cannot_name_is_deleted_by_its_raw_id() -> TestResult {
+    let rig = rig().await?;
+    let identity = identity("lease-1", epoch()?)?;
+    let unnameable = "sbx\u{1}bad";
+    let create = mount(
+        &rig.server,
+        "POST",
+        "/v2/sandboxes",
+        status(201, json!({"sandboxID": unnameable, "envdAccessToken": "envd-tok"})),
+    )
+    .await;
+    let result = rig
+        .provider
+        .dispatch_targeted(&request()?, &identity, &rig.context)
+        .await;
+    assert!(result.is_err(), "{result:?}");
+    assert_eq!(calls(&create).await, 1);
+
+    let _list = list(
+        &rig,
+        json!([{"sandboxID": unnameable, "metadata": attempt_metadata()}]),
+        json!([]),
+    )
+    .await;
+    let delete = mount(
+        &rig.server,
+        "DELETE",
+        "/sandboxes/sbx%01bad",
+        ResponseTemplate::new(204),
+    )
+    .await;
+    let gone = mount(&rig.server, "GET", "/sandboxes/sbx%01bad", ResponseTemplate::new(404)).await;
+    let response = clean(&rig, &identity).await?;
+    assert!(
+        matches!(response, ProviderCleanupResponse::Cleaned { .. }),
+        "{response:?}"
+    );
+    assert_eq!(calls(&delete).await, 1);
+    assert_eq!(calls(&gone).await, 1);
+    assert_eq!(lookups(&rig).await?, 2);
+    Ok(())
+}
+
 #[tokio::test]
 async fn an_attempt_that_failed_before_create_is_confirmed_once_nothing_is_listed() -> TestResult {
     let rig = rig().await?;
