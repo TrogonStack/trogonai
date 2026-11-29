@@ -512,6 +512,24 @@ pub fn provider_ssh_access(kind: ProviderKind, lease: &LeaseId) -> String {
     )
 }
 
+/// Read-only confirmation of the native pause for an exact sandbox.
+pub fn provider_inspect_pause(kind: ProviderKind, lease: &LeaseId) -> String {
+    format!(
+        "sandbox.provider.{}.inspect_pause.{}",
+        provider_token(kind),
+        lease.as_str()
+    )
+}
+
+/// Settle a manual pause whose caller did not receive confirmation.
+pub fn provider_settle_pause(kind: ProviderKind, lease: &LeaseId) -> String {
+    format!(
+        "sandbox.provider.{}.settle_pause.{}",
+        provider_token(kind),
+        lease.as_str()
+    )
+}
+
 /// Broadcast subject for freezing a lease's sandbox in place. Routed like
 /// [`provider_run_command`].
 pub fn provider_pause(kind: ProviderKind, lease: &LeaseId) -> String {

@@ -11,6 +11,7 @@ use crate::envd::EnvdTarget;
 /// A sandbox this worker holds for a lease.
 pub(crate) struct ActiveLease {
     pub(crate) access: LeaseAccess,
+    pub(crate) assignment: Option<trogon_sandbox_contract::LeaseAttemptIdentity>,
     pub(crate) tenant: TenantId,
     pub(crate) gate: Arc<Mutex<()>>,
     pub(crate) pause: PauseOwnership,

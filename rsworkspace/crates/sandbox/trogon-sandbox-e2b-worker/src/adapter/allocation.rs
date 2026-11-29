@@ -126,6 +126,7 @@ impl E2bWorkerProvider {
             };
         let mut held_lease = ActiveLease {
             access: LeaseAccess::Ready,
+            assignment: assignment.cloned(),
             tenant: req.tenant.clone(),
             gate: gate.clone(),
             pause: PauseOwnership::Unowned,

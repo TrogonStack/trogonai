@@ -106,3 +106,18 @@ its claim every `CLAIM_RENEW_EVERY` while it runs, an owner id names its
 replica so startup recovery takes only that replica's claims, and the
 lifecycle verbs run inside a fence of their claim (`core::operation_fence`).
 Creates fence their worker send through `save_dispatch`.
+
+### E2B pause admission after worker replacement
+
+The E2B worker records a native pause or resume on the exact targeted assignment
+before sending it. The issuing worker clears its JetStream revision after a
+definitive reply. A replacement that finds the marker retains the lease for exact
+cleanup. A point-in-time provider inspection cannot prove that an earlier HTTP
+request will never arrive.
+
+`e2b-pause-transition/LateAdmission.cfg` allows the replacement to ignore the
+marker and reproduces an older pause undoing its acknowledged resume.
+`DurableFence.cfg` checks that a resumed sandbox stays running and a released
+sandbox stays absent. Its progress property assumes exact cleanup is eventually
+requested and succeeds for a held lease. The model assumes native sandbox IDs
+are never reused.

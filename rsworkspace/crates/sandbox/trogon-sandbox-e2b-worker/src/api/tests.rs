@@ -559,3 +559,58 @@ fn auto_pause_converts_to_and_from_a_bool() {
     assert!(bool::from(AutoPause::Enabled));
     assert!(!bool::from(AutoPause::Disabled));
 }
+
+#[tokio::test]
+async fn conflicting_pause_waits_for_commit_or_rollback_without_reposting() -> TestResult {
+    for terminal in [
+        json!({"sandboxID": "source", "state": "paused", "pauseMode": "full"}),
+        json!({"sandboxID": "source", "state": "running"}),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/sandboxes/source/pause"))
+            .respond_with(ResponseTemplate::new(409))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/sandboxes/source"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"sandboxID": "source", "state": "paused"})))
+            .up_to_n_times(1)
+            .expect(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/sandboxes/source"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&terminal))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let api = api(&server)?;
+        assert!(matches!(api.pause_sandbox("source").await, Err(ApiError::Conflict(_))));
+        let outcome = api.confirm_conflicting_pause("source").await?;
+        assert_eq!(matches!(outcome, PauseOutcome::Paused), terminal["state"] == "paused");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn accepted_lifecycle_requests_are_not_completed_transitions() -> TestResult {
+    let server = MockServer::start().await;
+    for route in ["/sandboxes/source/pause", "/v2/sandboxes/source/connect"] {
+        Mock::given(method("POST"))
+            .and(path(route))
+            .respond_with(ResponseTemplate::new(202).set_body_json(json!({"sandboxID":"source"})))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    let api = api(&server)?;
+    assert!(matches!(api.pause_sandbox("source").await, Err(ApiError::Transport(_))));
+    assert!(matches!(
+        api.connect_sandbox("source", 60).await,
+        Err(ApiError::Transport(_))
+    ));
+    Ok(())
+}

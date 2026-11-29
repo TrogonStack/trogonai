@@ -7,6 +7,8 @@ use crate::api::ApiError;
 pub enum E2bAuthorityError {
     #[error(transparent)]
     Api(#[from] ApiError),
+    #[error(transparent)]
+    Provider(#[from] super::E2bProviderError),
     #[error("E2B named the sandbox with an id the authority guard refuses: {0}")]
     ResourceId(#[from] AuthorityResourceIdError),
     #[error("lease is held only for cleanup")]

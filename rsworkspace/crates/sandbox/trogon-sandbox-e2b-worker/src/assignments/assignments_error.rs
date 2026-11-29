@@ -6,6 +6,8 @@ use crate::native_sandbox_id_error::NativeSandboxIdError;
 /// Why an assignment could not be stored, read or trusted.
 #[derive(Debug, thiserror::Error)]
 pub enum AssignmentsError {
+    #[error("a native lifecycle request has no recorded reply; release this exact lease before replacing it")]
+    TransitionPending,
     #[error("assignment storage was already configured")]
     AlreadyConfigured,
     #[error("E2B assignment storage is not configured")]

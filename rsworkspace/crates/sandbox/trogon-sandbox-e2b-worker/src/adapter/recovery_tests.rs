@@ -79,6 +79,7 @@ fn adoption_requires_the_retained_identity_and_sandbox() -> TestResult {
 fn active(provider: &E2bWorkerProvider, lease: &LeaseId) -> Result<ActiveLease, Box<dyn std::error::Error>> {
     Ok(ActiveLease {
         access: LeaseAccess::Ready,
+        assignment: None,
         tenant: TenantId::new("t")?,
         gate: provider.lease_gate(lease),
         pause: PauseOwnership::Unowned,

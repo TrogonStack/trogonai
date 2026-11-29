@@ -5,7 +5,7 @@ use trogon_sandbox_protocol::{
 };
 
 use super::constants::{STATE_PAUSED, STATE_RUNNING};
-use super::{E2bAuthorityError, E2bWorkerProvider, LeaseAccess, PauseOwnership};
+use super::{E2bAuthorityError, E2bProviderError, E2bWorkerProvider, LeaseAccess, PauseOwnership};
 use crate::api::ApiError;
 
 fn native_held(lease: &HeldLease) -> Option<(&LeaseId, &str)> {
@@ -67,20 +67,22 @@ impl E2bWorkerProvider {
         if state != STATE_RUNNING {
             return Err(E2bAuthorityError::StateUnconfirmed);
         }
-        if ownership != PauseOwnership::Manual {
-            self.set_pause(lease_id, PauseOwnership::AuthorityPending).await;
-        }
-        match self.api.pause_sandbox(sandbox_id).await {
+        let pending = if ownership.is_manual() {
+            ownership
+        } else {
+            PauseOwnership::AuthorityPending
+        };
+        match self.native_pause(lease_id, sandbox_id, pending).await {
             Ok(()) => {
-                if ownership == PauseOwnership::Manual {
+                if ownership.is_manual() {
                     return Ok(FreezeOutcome::AlreadyPaused);
                 }
                 self.set_pause(lease_id, PauseOwnership::Authority).await;
                 Ok(FreezeOutcome::Frozen)
             }
-            Err(ApiError::Conflict(_)) => {
-                let restored = if ownership == PauseOwnership::Manual {
-                    PauseOwnership::Manual
+            Err(E2bProviderError::Api(ApiError::Conflict(_))) => {
+                let restored = if ownership.is_manual() {
+                    ownership
                 } else {
                     PauseOwnership::Unowned
                 };
@@ -91,8 +93,11 @@ impl E2bWorkerProvider {
                 }
             }
             Err(error) => {
-                if ownership != PauseOwnership::Manual
-                    && !matches!(&error, ApiError::Transport(_) | ApiError::Unavailable { .. })
+                if !ownership.is_manual()
+                    && !matches!(
+                        &error,
+                        E2bProviderError::Api(ApiError::Transport(_) | ApiError::Unavailable { .. })
+                    )
                 {
                     self.set_pause(lease_id, PauseOwnership::Unowned).await;
                 }
@@ -129,7 +134,7 @@ impl E2bWorkerProvider {
                 self.set_pause(lease_id, PauseOwnership::Unowned).await;
                 Ok(ThawOutcome::Thawed)
             }
-            Err(ApiError::NotFound(_)) => {
+            Err(E2bProviderError::Api(ApiError::NotFound(_))) => {
                 self.forget_exact(lease_id, sandbox_id).await;
                 Ok(ThawOutcome::NoLongerOwned)
             }

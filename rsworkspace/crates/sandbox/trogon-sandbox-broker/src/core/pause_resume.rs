@@ -1,4 +1,5 @@
 use super::*;
+use trogon_sandbox_contract::SandboxPauseObservation;
 
 impl BrokerCore {
     /// Sends a freeze (`pause`) or thaw (`resume`) to the worker holding the
@@ -157,7 +158,11 @@ impl BrokerCore {
                 return PauseLeaseResponse::Unsupported;
             }
             Err(SandboxFreezeResponse::Denied(e)) => {
-                self.clear_freeze_in_flight(&record).await;
+                // An E2B conflict inspection or its reply can time out while the native
+                // transition continues. Keep the durable marker for a read-only check.
+                if record.provider != ProviderKind::E2b || !matches!(e, LeaseError::Backend { .. }) {
+                    self.clear_freeze_in_flight(&record).await;
+                }
                 return PauseLeaseResponse::Denied(e);
             }
         }
@@ -170,6 +175,7 @@ impl BrokerCore {
         let reap_at = now + Duration::from_secs(u64::from(budget));
         let mut updated = record.clone();
         updated.status = LeaseStatus::Paused;
+        updated.pause_confirmed_at = None;
         updated.freeze_in_flight = None;
         updated.paused_remaining_seconds = Some(record.deadline.duration_since(now).unwrap_or_default().as_secs());
         updated.deadline = reap_at;
@@ -177,7 +183,7 @@ impl BrokerCore {
             updated.auto_paused_at = Some(now);
         }
         updated.idle_pause_retry = None;
-        if let Err(e) = self.store_lease_update(&record, &updated).await {
+        if let Err(e) = self.store_freeze_update(&record, &updated).await {
             warn!(lease_id = %req.lease_id, "pause denied: lease record write failed");
             return PauseLeaseResponse::Denied(e);
         }
@@ -226,7 +232,28 @@ impl BrokerCore {
             Err(e) => return ResumeLeaseResponse::Denied(e),
         };
         match record.status {
+            LeaseStatus::Running if record.provider == ProviderKind::E2b && record.freeze_in_flight.is_some() => {
+                return ResumeLeaseResponse::Denied(LeaseError::Backend {
+                    message: "the E2B freeze outcome is still pending".into(),
+                });
+            }
             LeaseStatus::Running => {
+                if record.provider == ProviderKind::E2b {
+                    let subject = subjects::provider_inspect_pause(record.provider, &record.lease_id);
+                    let observed = self
+                        .request_exact_pause(&record, &subject)
+                        .await
+                        .and_then(|reply| Ok(serde_json::from_slice::<SandboxPauseObservation>(&reply)?));
+                    match observed {
+                        Ok(SandboxPauseObservation::Running) => {}
+                        Ok(_) => {
+                            return ResumeLeaseResponse::Denied(LeaseError::Backend {
+                                message: "the worker could not confirm an unfenced running E2B sandbox".into(),
+                            });
+                        }
+                        Err(error) => return ResumeLeaseResponse::Denied(backend(error)),
+                    }
+                }
                 return ResumeLeaseResponse::Resumed {
                     deadline: record.deadline,
                     operation_id: None,
@@ -260,18 +287,9 @@ impl BrokerCore {
             }
         }
 
-        let deadline = SystemTime::now() + Duration::from_secs(record.paused_remaining_seconds.unwrap_or(0));
-        let mut updated = record.clone();
-        updated.status = LeaseStatus::Running;
-        updated.freeze_in_flight = None;
-        updated.paused_remaining_seconds = None;
-        updated.auto_paused_at = None;
-        updated.deadline = deadline;
-        // Time spent paused is not idleness: restart the idle clock.
-        if !crate::idle::idle_stages(&updated.spec).is_empty() {
-            updated.last_activity_at = Some(SystemTime::now());
-        }
-        if let Err(e) = self.store_lease_update(&record, &updated).await {
+        let updated = Self::running_after_pause(&record, SystemTime::now());
+        let deadline = updated.deadline;
+        if let Err(e) = self.store_freeze_update(&record, &updated).await {
             warn!(lease_id = %req.lease_id, "resume denied: lease record write failed");
             return ResumeLeaseResponse::Denied(e);
         }
@@ -284,6 +302,74 @@ impl BrokerCore {
             deadline,
             operation_id: None,
         }
+    }
+
+    fn running_after_pause(record: &LeaseRecord, now: SystemTime) -> LeaseRecord {
+        let mut updated = record.clone();
+        updated.status = LeaseStatus::Running;
+        updated.freeze_in_flight = None;
+        updated.pause_confirmed_at = None;
+        updated.deadline = now + Duration::from_secs(record.paused_remaining_seconds.unwrap_or(0));
+        updated.paused_remaining_seconds = None;
+        updated.auto_paused_at = None;
+        if !crate::idle::idle_stages(&updated.spec).is_empty() {
+            updated.last_activity_at = Some(now);
+        }
+        updated
+    }
+
+    async fn request_exact_pause(&self, record: &LeaseRecord, subject: &str) -> anyhow::Result<Bytes> {
+        let request = trogon_sandbox_contract::ExactSandboxFreezeRequest {
+            lease_id: record.lease_id.clone(),
+            sandbox_id: SandboxId::new(record.sandbox_id.clone())?,
+        };
+        self.bus.request(subject, serde_json::to_vec(&request)?.into()).await
+    }
+
+    async fn reconcile_acknowledged_pause(&self, record: &LeaseRecord) -> anyhow::Result<()> {
+        let subject = subjects::provider_inspect_pause(record.provider, &record.lease_id);
+        let reply = self.request_exact_pause(record, &subject).await?;
+        let observed = serde_json::from_slice(&reply)?;
+        let now = SystemTime::now();
+        let updated = match observed {
+            SandboxPauseObservation::FullSnapshot => {
+                let mut confirmed = record.clone();
+                confirmed.pause_confirmed_at = Some(now);
+                confirmed
+            }
+            SandboxPauseObservation::Running => Self::running_after_pause(record, now),
+            SandboxPauseObservation::Transitioning | SandboxPauseObservation::Unconfirmed => return Ok(()),
+        };
+        self.store_freeze_update(record, &updated).await?;
+        if updated.status == LeaseStatus::Running {
+            self.usage.mark_resumed(record, now).await?;
+        }
+        Ok(())
+    }
+
+    /// Freeze outcomes and inspections can arrive after a concurrent lifecycle change.
+    /// Compare the record read before the request in both the journal and its active index.
+    async fn store_freeze_update(&self, before: &LeaseRecord, after: &LeaseRecord) -> Result<(), LeaseError> {
+        super::operation_fence::ensure_claim_held().await?;
+        if let Some(attempt) = &before.dispatch_attempt
+            && !self
+                .idempotency
+                .replace_attempt(&before.tenant, &attempt.idempotency_key, before, after)
+                .await
+                .map_err(backend)?
+        {
+            return Err(backend(DispatchTransactionError::LeaseChanged));
+        }
+        // The journal remains authoritative if the broker stops before updating its index.
+        if !self
+            .active_leases
+            .replace_if_unchanged(before, after)
+            .await
+            .map_err(backend)?
+        {
+            return Err(backend(DispatchTransactionError::LeaseChanged));
+        }
+        Ok(())
     }
 
     /// Records the pause or resume about to be sent before sending it, so a
@@ -302,7 +388,7 @@ impl BrokerCore {
             settle_attempts: 0,
             next_settle_at: None,
         });
-        self.store_lease_update(record, &marked).await?;
+        self.store_freeze_update(record, &marked).await?;
         Ok(marked)
     }
 
@@ -312,7 +398,7 @@ impl BrokerCore {
     async fn clear_freeze_in_flight(&self, marked: &LeaseRecord) {
         let mut cleared = marked.clone();
         cleared.freeze_in_flight = None;
-        if let Err(e) = self.store_lease_update(marked, &cleared).await {
+        if let Err(e) = self.store_freeze_update(marked, &cleared).await {
             warn!(error = ?e, lease_id = %marked.lease_id, "failed to clear the freeze marker; the reconciler will settle it");
         }
     }
@@ -337,6 +423,14 @@ impl BrokerCore {
         let mut unsettled = 0;
         for record in records {
             let Some(in_flight) = record.freeze_in_flight else {
+                if record.provider == ProviderKind::E2b
+                    && record.status == LeaseStatus::Paused
+                    && record.pause_confirmed_at.is_none()
+                    && !record.sandbox_id.is_empty()
+                    && let Err(error) = self.reconcile_acknowledged_pause(&record).await
+                {
+                    warn!(%error, lease_id = %record.lease_id, "could not confirm acknowledged E2B pause");
+                }
                 continue;
             };
             let stale = now
@@ -358,7 +452,28 @@ impl BrokerCore {
                 // Ending leases tear the sandbox down whatever its frozen state.
                 _ => continue,
             };
-            match self.dispatch_freeze(record.provider, &record.lease_id, action).await {
+            let settlement = if record.provider == ProviderKind::E2b
+                && record.status == LeaseStatus::Running
+                && in_flight.action == FreezeAction::Pause
+            {
+                let subject = subjects::provider_settle_pause(record.provider, &record.lease_id);
+                match self.request_exact_pause(&record, &subject).await {
+                    Ok(reply) => match serde_json::from_slice(&reply) {
+                        Ok(SandboxFreezeResponse::Done) => Ok(()),
+                        Ok(SandboxFreezeResponse::Unsupported) => {
+                            Err(SandboxFreezeResponse::Denied(LeaseError::Backend {
+                                message: "worker cannot settle the interrupted E2B pause".into(),
+                            }))
+                        }
+                        Ok(other) => Err(other),
+                        Err(error) => Err(SandboxFreezeResponse::Denied(backend(error))),
+                    },
+                    Err(error) => Err(SandboxFreezeResponse::Denied(backend(error))),
+                }
+            } else {
+                self.dispatch_freeze(record.provider, &record.lease_id, action).await
+            };
+            match settlement {
                 Ok(()) | Err(SandboxFreezeResponse::Unsupported) => {
                     info!(lease_id = %record.lease_id, thaw = action.resumes(), "stalled pause/resume settled on the recorded status");
                     self.clear_freeze_in_flight(&record).await;
@@ -377,7 +492,7 @@ impl BrokerCore {
                     } else {
                         warn!(lease_id = %record.lease_id, thaw = action.resumes(), settle_attempts, reply = ?other, "stalled pause/resume not settled; backing off");
                     }
-                    if let Err(e) = self.store_lease_update(&record, &backed_off).await {
+                    if let Err(e) = self.store_freeze_update(&record, &backed_off).await {
                         warn!(error = ?e, lease_id = %record.lease_id, "failed to record the freeze settle attempt");
                     }
                 }

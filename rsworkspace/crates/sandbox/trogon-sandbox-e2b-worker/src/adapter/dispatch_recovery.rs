@@ -95,6 +95,27 @@ impl E2bWorkerProvider {
         Self::verify_adoption(identity, receipt, retained)?;
         Self::verify_recovered_tenant(identity, &assignment)?;
         let recovery = assignment.recovery.ok_or(E2bDispatchError::AdoptionLacksRecovery)?;
+        if assignment.transition.is_some() {
+            let config = self.api.config();
+            let sandbox_id = receipt.sandbox_id.as_str();
+            tracing::warn!(lease_id = %identity.lease_id, "retaining unsettled E2B transition for exact cleanup");
+            let retained = ActiveLease {
+                access: LeaseAccess::UnsettledTransition,
+                assignment: Some(identity.clone()),
+                tenant: assignment.tenant,
+                gate: self.lease_gate(&identity.lease_id),
+                pause: PauseOwnership::Unowned,
+                sandbox_id: sandbox_id.to_owned(),
+                target: EnvdTarget::for_sandbox(config, sandbox_id, None, None)?,
+                traffic_token: None,
+                traffic_privacy: Default::default(),
+                domain: config.domain.clone(),
+                exposed_ports: Vec::new(),
+                lifetime: LeaseLifetime::Requested(recovery.ttl_seconds),
+                region: recovery.region,
+            };
+            return self.install_recovered(&identity.lease_id, retained).await;
+        }
         let access = self.api.get_native_access(receipt.sandbox_id.as_str()).await?;
         if access.sandbox_id != receipt.sandbox_id.as_str() || access.state != STATE_RUNNING {
             return Err(E2bDispatchError::NativeIdentityUnconfirmed);
@@ -108,6 +129,7 @@ impl E2bWorkerProvider {
         let gate = self.lease_gate(&identity.lease_id);
         let active = ActiveLease {
             access: LeaseAccess::Ready,
+            assignment: Some(identity.clone()),
             tenant: assignment.tenant,
             gate,
             pause: PauseOwnership::Unowned,

@@ -32,6 +32,7 @@ fn sample_lease_record(id: &str, tenant: &str) -> Result<LeaseRecord, Box<dyn st
         quota_reservation: None,
         last_activity_at: None,
         paused_remaining_seconds: None,
+        pause_confirmed_at: None,
         freeze_in_flight: None,
         auto_paused_at: None,
         idle_pause_retry: None,
