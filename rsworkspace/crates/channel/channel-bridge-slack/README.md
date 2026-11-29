@@ -24,8 +24,9 @@ Slack ◀─ chat.postMessage / chat.update ── channel-bridge-slack ◀─�
   by side, and `/new` in one resets only that one. Access is still the
   channel's. A thread quiet for `CHANNEL_THREAD_IDLE_HOURS` (a week
   by default) is forgotten and its session released; a later mention there
-  starts afresh. As with Telegram groups, a channel needs its own linked endpoint
-  in the KV store.
+  starts afresh. A channel needs its own linked endpoint in the KV store, or,
+  with `CHANNEL_GROUP_ADMISSION=linked-sender`, is opened in its own name by
+  the first linked user who mentions the bot there.
 - **Slash commands** for this app. `/new` (or any configured trigger) resets
   the conversation, with any text after it as the first message; any other
   command sends its text to the agent. The gateway asks for an answer within
@@ -70,7 +71,7 @@ a bot can show, so there is none.
 | `SLACK_INBOUND_SUBJECT_PREFIX` | `slack-primary` | That integration's subject prefix; the bridge reads `{prefix}.event.>` and `{prefix}.command.>`, and answers `{prefix}.respond.command.>`. |
 | `CHANNEL_SEED_SLACK_USERS` | none | Comma-separated Slack user ids (`U…`) to link at boot. |
 | `SLACK_API_BASE_URL` | `https://slack.com/api` | Web API root, for another Slack such as GovSlack. |
-| `CHANNEL_PREFIX`, `CHANNEL_AGENT_ID`, `CHANNEL_AGENT_CWD`, `CHANNEL_NEW_SESSION_TRIGGERS`, `ACP_PREFIX`, `NATS_*` | | As for every bridge. |
+| `CHANNEL_PREFIX`, `CHANNEL_AGENT_ID`, `CHANNEL_AGENT_CWD`, `CHANNEL_NEW_SESSION_TRIGGERS`, `CHANNEL_MAX_CONCURRENT_TURNS`, `CHANNEL_THREAD_IDLE_HOURS`, `CHANNEL_GROUP_ADMISSION`, `ACP_PREFIX`, `NATS_*` | | As for every bridge (see `docs/architecture/multi-channel-agent-routing.md`). |
 
 The Slack client treats a message that starts with `/` as a slash command, so
 `/new` reaches the bridge as one: register it as above. In a channel it also

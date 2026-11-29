@@ -110,3 +110,13 @@ fn principal_id_deserialize_rejects_an_unsafe_token() {
     let err = serde_json::from_str::<PrincipalId>("\"abc.def\"").expect_err("dot is unsafe");
     assert_eq!(err.classify(), serde_json::error::Category::Data, "{err}");
 }
+
+/// A room's principal is named after the room, so it can never be mistaken
+/// for a person's, and every chat's is distinct.
+#[test]
+fn a_rooms_principal_is_named_after_the_room() {
+    let room = Endpoint::new("telegram", "mybot", "-100").expect("endpoint");
+    assert_eq!(PrincipalId::room(&room).as_str(), "room-telegram-mybot--100");
+    let other = Endpoint::new("telegram", "mybot", "-200").expect("endpoint");
+    assert_ne!(PrincipalId::room(&room), PrincipalId::room(&other));
+}

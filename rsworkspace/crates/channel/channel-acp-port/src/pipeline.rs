@@ -12,9 +12,9 @@ use async_nats::jetstream::consumer::{DeliverPolicy, pull};
 use futures::stream::{FuturesOrdered, FuturesUnordered, StreamExt as _};
 use tracing::{error, info, warn};
 use trogon_channel::{
-    Activity, AgentId, AgentPort, AgentPortError as _, AgentSessionId, ChannelAccount, ChannelStore, ChannelStoreError,
-    Command, ConversationId, ConversationKey, ConversationRecord, Endpoint, InboundEvent, PrincipalId, ReleaseReason,
-    Sender,
+    Activity, Adopted, AgentId, AgentPort, AgentPortError as _, AgentSessionId, ChannelAccount, ChannelStore,
+    ChannelStoreError, Command, ConversationId, ConversationKey, ConversationRecord, Endpoint, InboundEvent,
+    PrincipalId, ReleaseReason, Sender,
 };
 use trogon_nats::jetstream::{ClaimResolveError, ClaimResolver, ObjectStoreGet};
 use trogon_std::NowV7;
@@ -247,33 +247,39 @@ where
     G: NowV7,
     S: ObjectStoreGet,
 {
-    /// A group chat no principal owns, opened by a sender who is linked
-    /// themselves: link the chat to that sender's principal, as
-    /// [`GroupAdmission::LinkedSender`] allows. `None` when the policy is
-    /// manual, the chat is the sender's own (a direct message), or the sender
-    /// is unknown too.
+    /// A room no principal owns, opened by a sender who is linked themselves,
+    /// as [`GroupAdmission::LinkedSender`] allows: linked in its own name, with
+    /// the sender recorded as who opened it. `None` when the policy is manual,
+    /// the chat is the sender's own (a direct message), or the sender is
+    /// unknown too.
     async fn adopt(&self, event: &InboundEvent) -> Result<Option<PrincipalId>, ChannelStoreError> {
-        if self.group_admission == GroupAdmission::Manual {
+        if self.group_admission == GroupAdmission::Manual
+            || sender_endpoint(self.account, &event.sender) == event.endpoint
+        {
             return Ok(None);
         }
-        let sender = sender_endpoint(self.account, &event.sender);
-        if sender == event.endpoint {
-            return Ok(None);
-        }
-        let Some(principal) = self.store.principal_for(&sender).await? else {
+        let Some(adopter) = self.sender_principal(event).await? else {
             return Ok(None);
         };
-        let owner = self.store.adopt_endpoint(&principal, &event.endpoint).await?;
-        info!(endpoint = %event.endpoint, principal = %owner, sender = %sender, "Linked a group chat to the principal who spoke in it");
-        Ok(Some(owner))
+        let adopted = self.store.adopt_room(&adopter, &event.endpoint).await?;
+        if let Adopted::Opened(room) = &adopted {
+            warn!(room = %event.endpoint, principal = %room, adopted_by = %adopter, "A linked sender opened a room; everyone in it is now answered");
+        }
+        Ok(Some(adopted.principal()))
+    }
+
+    /// The principal of whoever sent `event`, if they are linked.
+    async fn sender_principal(&self, event: &InboundEvent) -> Result<Option<PrincipalId>, ChannelStoreError> {
+        self.store
+            .principal_for(&sender_endpoint(self.account, &event.sender))
+            .await
     }
 
     /// Whether the individual who sent this message is a known principal. The
     /// conversation gate authorizes the chat, which in a group is everyone in
     /// it; destructive commands ask the narrower question.
     async fn sender_is_authorized(&self, event: &InboundEvent) -> Result<bool, ChannelStoreError> {
-        let endpoint = sender_endpoint(self.account, &event.sender);
-        Ok(self.store.principal_for(&endpoint).await?.is_some())
+        Ok(self.sender_principal(event).await?.is_some())
     }
 
     /// Drop the conversation's pointer to its session, then tell the agent it

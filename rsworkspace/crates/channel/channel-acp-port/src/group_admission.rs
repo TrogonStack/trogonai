@@ -5,13 +5,14 @@ mod tests;
 /// guild, anything where the chat and the person speaking are two endpoints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum GroupAdmission {
-    /// A sender who is already linked (as their own direct messages are) links
-    /// the chat to themselves by speaking there. Someone trusted adding the bot
-    /// to a room is what makes the room trusted; a stranger still cannot open
-    /// one.
-    #[default]
+    /// A sender who is already linked (as their own direct messages are) opens
+    /// the room by speaking there: it is linked in its own name, with that
+    /// sender recorded as who opened it, and everyone in it is answered. Opt
+    /// in: anyone linked speaking in any room the bot was added to, by whoever
+    /// added it, opens it.
     LinkedSender,
-    /// Only a chat linked out of band is answered.
+    /// Only a room linked out of band is answered.
+    #[default]
     Manual,
 }
 

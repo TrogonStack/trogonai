@@ -449,7 +449,7 @@ async fn pipeline_routes_gateway_updates_to_the_agent_and_back() {
     let principal = PrincipalId::new("telegram-42").expect("principal");
     let endpoint = Endpoint::new("telegram", "mybot", "42").expect("endpoint");
     store
-        .link_endpoint(&principal, &PrincipalRecord { display_name: None }, &endpoint)
+        .link_endpoint(&principal, &PrincipalRecord::default(), &endpoint)
         .await
         .expect("seed principal");
 
@@ -592,7 +592,7 @@ async fn pipeline_redeems_a_claim_checked_update() {
     let principal = PrincipalId::new("telegram-42").expect("principal");
     let endpoint = Endpoint::new("telegram", "mybot", "42").expect("endpoint");
     store
-        .link_endpoint(&principal, &PrincipalRecord { display_name: None }, &endpoint)
+        .link_endpoint(&principal, &PrincipalRecord::default(), &endpoint)
         .await
         .expect("seed principal");
 
@@ -783,7 +783,7 @@ async fn pipeline_keeps_the_session_when_a_fresh_one_fails_the_same_way() {
     let principal = PrincipalId::new("telegram-42").expect("principal");
     let endpoint = Endpoint::new("telegram", "mybot", "42").expect("endpoint");
     store
-        .link_endpoint(&principal, &PrincipalRecord { display_name: None }, &endpoint)
+        .link_endpoint(&principal, &PrincipalRecord::default(), &endpoint)
         .await
         .expect("seed principal");
 
@@ -956,7 +956,7 @@ async fn pipeline_hands_back_a_fresh_session_it_could_not_record() {
     let principal = PrincipalId::new("telegram-42").expect("principal");
     let endpoint = Endpoint::new("telegram", "mybot", "42").expect("endpoint");
     store
-        .link_endpoint(&principal, &PrincipalRecord { display_name: None }, &endpoint)
+        .link_endpoint(&principal, &PrincipalRecord::default(), &endpoint)
         .await
         .expect("seed principal");
 
@@ -1066,7 +1066,7 @@ async fn pipeline_hands_back_a_first_session_it_could_not_record() {
     let principal = PrincipalId::new("telegram-42").expect("principal");
     let endpoint = Endpoint::new("telegram", "mybot", "42").expect("endpoint");
     store
-        .link_endpoint(&principal, &PrincipalRecord { display_name: None }, &endpoint)
+        .link_endpoint(&principal, &PrincipalRecord::default(), &endpoint)
         .await
         .expect("seed principal");
 
@@ -1162,7 +1162,7 @@ async fn pipeline_acks_and_drops_what_no_redelivery_would_fix() {
     let group = Endpoint::new("telegram", "mybot", "-1001").expect("group endpoint");
     for linked in [&endpoint, &group] {
         store
-            .link_endpoint(&principal, &PrincipalRecord { display_name: None }, linked)
+            .link_endpoint(&principal, &PrincipalRecord::default(), linked)
             .await
             .expect("seed principal");
     }
@@ -1291,7 +1291,7 @@ async fn pipeline_leaves_no_partial_reply_behind_when_a_turn_fails() {
     let principal = PrincipalId::new("telegram-42").expect("principal");
     let endpoint = Endpoint::new("telegram", "mybot", "42").expect("endpoint");
     store
-        .link_endpoint(&principal, &PrincipalRecord { display_name: None }, &endpoint)
+        .link_endpoint(&principal, &PrincipalRecord::default(), &endpoint)
         .await
         .expect("seed principal");
 
@@ -1428,7 +1428,7 @@ async fn consume_fixture(
         store
             .link_endpoint(
                 &PrincipalId::new(format!("telegram-{user}")).expect("principal"),
-                &PrincipalRecord { display_name: None },
+                &PrincipalRecord::default(),
                 &endpoint,
             )
             .await
@@ -2357,7 +2357,7 @@ async fn a_status_shown_before_a_repair_that_answers_nothing_is_closed() {
 }
 
 /// A group no principal owns is opened by a linked sender speaking in it: the
-/// group is linked to that sender's principal and answered, while a stranger
+/// group is linked in its own name and answered, while a stranger
 /// in an unlinked group is still ignored, and with the manual policy only an
 /// out-of-band link opens a group.
 #[tokio::test]
@@ -2368,6 +2368,7 @@ async fn a_linked_sender_opens_an_unlinked_group_and_a_stranger_does_not() {
     let harness = Harness::new("hi there");
     let decoder = harness.decoder();
     let mut pipeline = harness.pipeline(&store, &decoder);
+    pipeline.group_admission = channel_acp_port::GroupAdmission::LinkedSender;
     let consumer: async_nats::jetstream::consumer::PullConsumer =
         stream.get_consumer("bridge-test").await.expect("consumer");
     let mut messages = consumer.messages().await.expect("messages");
@@ -2390,8 +2391,8 @@ async fn a_linked_sender_opens_an_unlinked_group_and_a_stranger_does_not() {
         .expect("handled");
     assert_eq!(
         store.principal_for(&group(-100)).await.expect("lookup"),
-        Some(PrincipalId::new("telegram-42").expect("principal")),
-        "the linked sender's principal now owns the group"
+        Some(PrincipalId::room(&group(-100))),
+        "the group is linked in its own name, not its opener's"
     );
 
     pipeline.group_admission = channel_acp_port::GroupAdmission::Manual;

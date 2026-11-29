@@ -40,6 +40,17 @@ impl SafeToken {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// A token made of a prefix and other tokens joined with `-`, which is a
+    /// token too: every part is drawn from the allowed set and so is `-`.
+    pub(crate) fn joined(prefix: &str, parts: &[&SafeToken]) -> Self {
+        let mut token = prefix.to_string();
+        for part in parts {
+            token.push('-');
+            token.push_str(part.as_str());
+        }
+        Self(token)
+    }
 }
 
 /// Platforms number their users, chats, and messages, and a decimal integer is

@@ -17,10 +17,10 @@ Discord ◀─ HTTP API ── channel-bridge-discord ◀── session/update
 - **Direct messages** from a linked user. A DM is keyed on the user's id (not
   the DM channel's), so a user seeded with `CHANNEL_SEED_DISCORD_USERS` is
   recognized there; the reply goes to the DM channel.
-- **Guild messages that mention the bot**, keyed on the channel. A channel no
-  principal owns is linked to the first linked user who mentions the bot there
-  (`CHANNEL_GROUP_ADMISSION=linked-sender`, the default); with `manual` it
-  needs its own linked endpoint in the KV store.
+- **Guild messages that mention the bot**, keyed on the channel. A channel
+  needs its own linked endpoint in the KV store, or, with
+  `CHANNEL_GROUP_ADMISSION=linked-sender`, is opened in its own name by the
+  first linked user who mentions the bot there.
 - Never messages from bots, including its own.
 
 The bot's own user id is read from Discord at boot, so mentions and self
@@ -44,7 +44,7 @@ cleanly.
 | `DISCORD_INBOUND_STREAM` | `DISCORD` | Stream the gateway's Discord source provisions. |
 | `DISCORD_INBOUND_SUBJECT` | `discord.message_create` | Filter on that stream. |
 | `CHANNEL_SEED_DISCORD_USERS` | none | Comma-separated Discord user ids to link at boot. |
-| `CHANNEL_PREFIX`, `CHANNEL_AGENT_ID`, `CHANNEL_AGENT_CWD`, `CHANNEL_NEW_SESSION_TRIGGERS`, `CHANNEL_MAX_CONCURRENT_TURNS`, `CHANNEL_THREAD_IDLE_HOURS`, `CHANNEL_GROUP_ADMISSION`, `ACP_PREFIX`, `NATS_*` | | As for `channel-bridge-telegram`. |
+| `CHANNEL_PREFIX`, `CHANNEL_AGENT_ID`, `CHANNEL_AGENT_CWD`, `CHANNEL_NEW_SESSION_TRIGGERS`, `CHANNEL_MAX_CONCURRENT_TURNS`, `CHANNEL_THREAD_IDLE_HOURS`, `CHANNEL_GROUP_ADMISSION`, `ACP_PREFIX`, `NATS_*` | | As for every bridge (see `docs/architecture/multi-channel-agent-routing.md`). |
 
 The gateway's default intents exclude privileged ones. Discord still sends
 message content for DMs and for messages that mention the bot, which is all

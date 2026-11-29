@@ -66,6 +66,7 @@ async fn ensure_creates_its_buckets_then_reopens_them() {
             &principal,
             &PrincipalRecord {
                 display_name: Some("Ada".to_string()),
+                ..PrincipalRecord::default()
             },
             &endpoint,
         )
@@ -894,31 +895,36 @@ async fn a_turn_that_reaches_a_thread_after_it_was_forgotten_finds_it_gone() {
     );
 }
 
-/// Two adoptions racing for one chat agree on the first: the second gets the
-/// winner's principal back rather than overwriting it, and neither touches the
-/// principal's own record.
+/// A room is linked in its own name, with who opened it on its record, and of
+/// two adoptions racing for it the first wins: the second is told who owns it.
 #[tokio::test]
-async fn racing_adoptions_of_a_chat_settle_on_the_first() {
+async fn a_room_is_adopted_in_its_own_name_and_racing_adoptions_settle_on_the_first() {
     let server = JetStreamTestServer::start().await;
     let js = server.jetstream().await;
     let store = ChannelStore::ensure(&js, "adopt").await.expect("store");
     let room = endpoint("-100");
+    let own = PrincipalId::room(&room);
 
     assert_eq!(
-        store.adopt_endpoint(&principal("alice"), &room).await.expect("adopted"),
-        principal("alice")
+        store.adopt_room(&principal("alice"), &room).await.expect("adopted"),
+        crate::Adopted::Opened(own.clone())
     );
     assert_eq!(
-        store.adopt_endpoint(&principal("bob"), &room).await.expect("settled"),
-        principal("alice")
+        store.adopt_room(&principal("bob"), &room).await.expect("settled"),
+        crate::Adopted::AlreadyOwned(own.clone())
     );
-    assert_eq!(
-        store.principal_for(&room).await.expect("lookup"),
-        Some(principal("alice"))
-    );
+    assert_eq!(store.principal_for(&room).await.expect("lookup"), Some(own.clone()));
+
     let principals = js.get_key_value("channel_principals_adopt").await.expect("bucket");
+    let record: PrincipalRecord =
+        serde_json::from_slice(&principals.get(own.as_str()).await.expect("get").expect("recorded")).expect("decode");
+    assert_eq!(
+        record.adopted_by,
+        Some(principal("alice")),
+        "who opened the room is kept"
+    );
     assert!(
         principals.get("alice").await.expect("get").is_none(),
-        "no principal record written"
+        "the adopter's own record is untouched"
     );
 }

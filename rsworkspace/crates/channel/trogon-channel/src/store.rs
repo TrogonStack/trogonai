@@ -146,6 +146,23 @@ fn live(entry: Option<jetstream::kv::Entry>) -> Option<jetstream::kv::Entry> {
     entry.filter(|entry| entry.operation == jetstream::kv::Operation::Put)
 }
 
+/// What [`ChannelStore::adopt_room`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Adopted {
+    /// This call linked the room, in its own name.
+    Opened(PrincipalId),
+    /// Someone else linked it first; this is who owns it.
+    AlreadyOwned(PrincipalId),
+}
+
+impl Adopted {
+    pub fn principal(self) -> PrincipalId {
+        match self {
+            Self::Opened(principal) | Self::AlreadyOwned(principal) => principal,
+        }
+    }
+}
+
 /// What [`ChannelStore::forget_thread`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ForgetOutcome {
@@ -215,9 +232,13 @@ impl EndpointBinding {
 }
 
 /// What we know about a principal beyond its id.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PrincipalRecord {
     pub display_name: Option<String>,
+    /// For a room's principal, the person whose message opened the room: the
+    /// one record of why a room is answered, kept where the link is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub adopted_by: Option<PrincipalId>,
 }
 
 /// The four registries behind conversations, all JetStream KV, all owned by
@@ -350,27 +371,34 @@ impl ChannelStore {
         Ok(())
     }
 
-    /// Link an endpoint no principal owns yet to `principal`, without touching
-    /// the principal's record. Claimed rather than written, so of two adoptions
-    /// racing for one chat the first wins and both continue with its
-    /// principal, which comes back here.
-    pub async fn adopt_endpoint(
-        &self,
-        principal: &PrincipalId,
-        endpoint: &Endpoint,
-    ) -> Result<PrincipalId, ChannelStoreError> {
+    /// Link a room no principal owns yet in its own name ([`PrincipalId::room`]),
+    /// recording `adopter` as who opened it. Claimed rather than written, so of
+    /// two adoptions racing for one room the first wins; both continue with the
+    /// room's principal, which comes back here with whether this call won.
+    pub async fn adopt_room(&self, adopter: &PrincipalId, room: &Endpoint) -> Result<Adopted, ChannelStoreError> {
+        let principal = PrincipalId::room(room);
         match self
             .endpoints
-            .create(endpoint.kv_key(), serde_json::to_vec(principal)?.into())
+            .create(room.kv_key(), serde_json::to_vec(&principal)?.into())
             .await
         {
-            Ok(_) => Ok(principal.clone()),
-            Err(e) if is_create_key_already_exists(&e) => match self.principal_for(endpoint).await? {
-                Some(owner) => Ok(owner),
-                None => Err(ChannelStoreError::Adopt(e)),
-            },
-            Err(e) => Err(ChannelStoreError::Adopt(e)),
+            Ok(_) => {}
+            Err(e) if is_create_key_already_exists(&e) => {
+                return match self.principal_for(room).await? {
+                    Some(owner) => Ok(Adopted::AlreadyOwned(owner)),
+                    None => Err(ChannelStoreError::Adopt(e)),
+                };
+            }
+            Err(e) => return Err(ChannelStoreError::Adopt(e)),
         }
+        let record = PrincipalRecord {
+            display_name: None,
+            adopted_by: Some(adopter.clone()),
+        };
+        self.principals
+            .put(principal.as_str(), serde_json::to_vec(&record)?.into())
+            .await?;
+        Ok(Adopted::Opened(principal))
     }
 
     /// Binding: which conversation this endpoint, or this thread of it,

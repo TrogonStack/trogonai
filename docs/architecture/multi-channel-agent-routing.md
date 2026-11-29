@@ -260,8 +260,12 @@ first message creates the conversation bound to that same endpoint.
 
 In a group the two come apart. A group's chat id is a distinct negative number
 that equals no user id, so seeding members does nothing for the room: the bridge
-finds no principal, logs, acks, and drops. A group works only once an operator
-links the group's own chat endpoint to a principal, and then:
+finds no principal, logs, acks, and drops. A group works only once its own chat
+endpoint is linked to a principal: by an operator, or, with
+`CHANNEL_GROUP_ADMISSION=linked-sender` (opt in; `manual` is the default), by a
+linked member speaking there, which links the room in its own name
+(`room-{channel}-{account}-{peer}`) with that member recorded as `adopted_by`
+on the room's principal, never under the member's own. Then:
 
 - **The room is the unit of conversation.** One endpoint means one binding, one
   conversation, one session. Members share the agent's context, which is the
@@ -544,11 +548,10 @@ them change the topology above.
 - **Lanes are per conversation key, not per conversation.** A conversation
   reached from two endpoints (cross-channel continuation, today only by a
   hand-written binding) can take two prompts at once.
-- **A group is opened by whoever links it first.** With `CHANNEL_GROUP_ADMISSION`
-  at its default, `linked-sender`, a linked user speaking in a group no
-  principal owns links the group to their own principal, and everyone in it is
-  then answered as that principal. There is no admin surface to move or revoke
-  such a link; `manual` restores linking out of band only.
+- **An opened room cannot be closed from the bridge.** Under `linked-sender`,
+  any linked member speaking in any room the bot was added to (by whoever added
+  it) opens it for everyone there. The room's record says who; nothing yet
+  moves or revokes the link but editing the KV entry.
 - **A group's principal names a room, not a human**, so it cannot take part in
   cross-channel continuation.
 - **Cross-channel continuation needs a binding written by hand**, and there is no

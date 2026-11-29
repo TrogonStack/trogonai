@@ -140,7 +140,7 @@ pub async fn seed_principals(store: &ChannelStore, settings: &BridgeSettings) ->
         })?;
         let endpoint = settings.account.endpoint_for(user);
         store
-            .link_endpoint(&principal, &PrincipalRecord { display_name: None }, &endpoint)
+            .link_endpoint(&principal, &PrincipalRecord::default(), &endpoint)
             .await?;
         info!(principal = %principal, endpoint = %endpoint, "Seeded principal");
     }
