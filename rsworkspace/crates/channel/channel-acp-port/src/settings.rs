@@ -18,6 +18,7 @@ use trogon_nats::jetstream::ClaimBucket;
 use trogon_std::env::ReadEnv;
 
 use crate::bot_token::{BlankBotTokenError, BotToken};
+use crate::thread_idle_ttl::ThreadIdleTtl;
 use crate::turn_limit::TurnLimit;
 
 /// How a platform writes the user ids a deployment seeds as principals.
@@ -117,6 +118,8 @@ pub enum SettingsError {
         #[source]
         source: SeedUserError,
     },
+    #[error("CHANNEL_THREAD_IDLE_HOURS is not a positive number of hours")]
+    ThreadIdle(#[source] std::num::ParseIntError),
     #[error("CHANNEL_MAX_CONCURRENT_TURNS is not a positive number of turns")]
     TurnLimit(#[source] std::num::ParseIntError),
     #[error("CHANNEL_NEW_SESSION_TRIGGERS is not a usable trigger list")]
@@ -168,6 +171,9 @@ pub struct BridgeSettings {
     /// How many turns run at once across every chat
     /// (`CHANNEL_MAX_CONCURRENT_TURNS`).
     pub turn_limit: TurnLimit,
+    /// How long a thread's conversation may stay quiet before it is forgotten
+    /// (`CHANNEL_THREAD_IDLE_HOURS`).
+    pub thread_idle: ThreadIdleTtl,
     /// Message text the bridge answers to itself. Configurable so a deployment
     /// can move out of the way of an agent that advertises the same triggers,
     /// or set none at all to forward everything.
@@ -212,6 +218,10 @@ impl BridgeSettings {
             None => Vec::new(),
         };
 
+        let thread_idle = match non_blank_var(env, "CHANNEL_THREAD_IDLE_HOURS") {
+            Some(raw) => raw.parse().map_err(SettingsError::ThreadIdle)?,
+            None => ThreadIdleTtl::default(),
+        };
         let turn_limit = match non_blank_var(env, "CHANNEL_MAX_CONCURRENT_TURNS") {
             Some(raw) => raw.parse().map_err(SettingsError::TurnLimit)?,
             None => TurnLimit::default(),
@@ -248,6 +258,7 @@ impl BridgeSettings {
             agent_cwd,
             seed_users,
             turn_limit,
+            thread_idle,
             command_triggers,
         })
     }

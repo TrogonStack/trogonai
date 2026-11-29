@@ -22,7 +22,9 @@ Slack ◀─ chat.postMessage / chat.update ── channel-bridge-slack ◀─�
   of the message that asked, so a channel is not filled with replies. Each
   thread is its own conversation, with its own agent session: threads run side
   by side, and `/new` in one resets only that one. Access is still the
-  channel's. As with Telegram groups, a channel needs its own linked endpoint
+  channel's. A thread quiet for `CHANNEL_THREAD_IDLE_HOURS` (a week
+  by default) is forgotten and its session released; a later mention there
+  starts afresh. As with Telegram groups, a channel needs its own linked endpoint
   in the KV store.
 - **Slash commands** for this app. `/new` (or any configured trigger) resets
   the conversation, with any text after it as the first message; any other

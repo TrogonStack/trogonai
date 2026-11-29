@@ -57,3 +57,8 @@ pub(crate) const INITIALIZE_BACKOFF_MAX: std::time::Duration = std::time::Durati
 /// chats to be answered side by side, few enough that one agent is not handed
 /// a crowd.
 pub(crate) const DEFAULT_MAX_CONCURRENT_TURNS: std::num::NonZeroUsize = std::num::NonZeroUsize::MIN.saturating_add(15);
+
+/// How long a thread's conversation is kept once it goes quiet, unless
+/// configured: a week, long enough to pick an exchange back up after a
+/// weekend.
+pub(crate) const DEFAULT_THREAD_IDLE_HOURS: std::num::NonZeroU64 = std::num::NonZeroU64::MIN.saturating_add(7 * 24 - 1);

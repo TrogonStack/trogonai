@@ -36,6 +36,12 @@ pub enum ChannelStoreError {
     Write(#[from] async_nats::jetstream::kv::PutError),
     #[error("stored record is not valid JSON: {0}")]
     Decode(#[from] serde_json::Error),
+    #[error("failed to list conversation bindings")]
+    ListBindings(#[source] async_nats::jetstream::kv::HistoryError),
+    #[error("failed to read a conversation binding while listing them")]
+    ReadBindingKey(#[source] async_nats::jetstream::kv::WatcherError),
+    #[error("failed to forget an idle conversation")]
+    Forget(#[source] async_nats::jetstream::kv::DeleteError),
     /// The conversation record was written but binding its endpoint failed. The
     /// record has been rolled back, so the store is as it was before the call.
     #[error("failed to bind {conversation_key} to new conversation {conversation}: {source}")]
@@ -102,6 +108,35 @@ impl From<BoundConversationError> for ChannelStoreError {
             BoundConversationError::Decode(source) => Self::Decode(source),
         }
     }
+}
+
+/// A binding key of an endpoint's three tokens plus a thread's.
+const THREAD_KEY_TOKENS: usize = 4;
+
+/// A thread's conversation found idle, as [`ChannelStore::forget_thread`]
+/// needs it: where it is bound and at which revision, and what it holds.
+#[derive(Debug, Clone)]
+pub struct IdleThread {
+    binding: String,
+    revision: u64,
+    pub id: ConversationId,
+    pub record: ConversationRecord,
+}
+
+impl IdleThread {
+    /// The thread's binding key, for logs.
+    pub fn binding(&self) -> &str {
+        &self.binding
+    }
+}
+
+/// What [`ChannelStore::forget_thread`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Forgotten {
+    /// The binding and the record are gone.
+    Forgotten,
+    /// The thread changed after it was found idle, so it was left as it is.
+    Revived,
 }
 
 /// Which conversation an endpoint is bound to once
@@ -431,6 +466,67 @@ impl ChannelStore {
                 source,
             },
         }
+    }
+
+    /// The thread conversations last active before `idle_since` (Unix
+    /// seconds). Only threads: a chat's own conversation is one per chat and
+    /// bounded by the chats there are, where threads accumulate one per
+    /// conversation ever started. A thread's binding key is its endpoint's
+    /// three tokens plus the thread's, which is how one is told apart.
+    pub async fn idle_threads(&self, idle_since: i64) -> Result<Vec<IdleThread>, ChannelStoreError> {
+        use futures::TryStreamExt as _;
+        let keys: Vec<String> = self
+            .bindings
+            .keys()
+            .await
+            .map_err(ChannelStoreError::ListBindings)?
+            .try_collect()
+            .await
+            .map_err(ChannelStoreError::ReadBindingKey)?;
+        let mut idle = Vec::new();
+        for binding in keys
+            .into_iter()
+            .filter(|key| key.split('.').count() == THREAD_KEY_TOKENS)
+        {
+            let Some(entry) = self.bindings.entry(&binding).await? else {
+                continue;
+            };
+            let revision = entry.revision;
+            let Some((id, record)) = self.bound_conversation(Some(entry.value)).await? else {
+                continue;
+            };
+            if record.last_activity_at < idle_since {
+                idle.push(IdleThread {
+                    binding,
+                    revision,
+                    id,
+                    record,
+                });
+            }
+        }
+        Ok(idle)
+    }
+
+    /// Forget an idle thread's conversation: its binding, then its record. The
+    /// binding goes only at the revision it was found at, so a thread that
+    /// came back to life meanwhile (rebound, or a new conversation claimed it)
+    /// is left alone. Whatever comes next in that thread starts afresh.
+    pub async fn forget_thread(&self, idle: &IdleThread) -> Result<Forgotten, ChannelStoreError> {
+        if self
+            .bindings
+            .delete_expect_revision(&idle.binding, Some(idle.revision))
+            .await
+            .is_err()
+        {
+            // Changed since it was found idle, or already gone: either way it
+            // is not this sweep's to forget.
+            return Ok(Forgotten::Revived);
+        }
+        self.conversations
+            .delete(idle.id.as_str())
+            .await
+            .map_err(ChannelStoreError::Forget)?;
+        Ok(Forgotten::Forgotten)
     }
 
     /// Update a conversation record in place (session replacement, activity).

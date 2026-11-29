@@ -824,3 +824,32 @@ async fn each_thread_of_a_chat_binds_its_own_conversation() {
         "the threadless conversation sits at the endpoint's own key"
     );
 }
+
+/// A thread found idle but rebound before the sweep reaches it came back to
+/// life, and is left with its binding and record.
+#[tokio::test]
+async fn a_thread_that_changed_after_it_was_found_idle_is_not_forgotten() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let store = ChannelStore::ensure(&js, "revived").await.expect("store");
+    let channel = Endpoint::new("slack", "mybot", "C0CHAN").expect("endpoint");
+    let thread = ConversationKey::new(channel, Some(crate::ThreadRef::from(1)));
+    let mut old = record(&principal("user-r"));
+    old.last_activity_at = 0;
+    store
+        .create_conversation(&thread, &old, &UuidV7Generator)
+        .await
+        .expect("bound");
+
+    let idle = store.idle_threads(100).await.expect("listed");
+    assert_eq!(idle.len(), 1);
+    let bindings = js.get_key_value("channel_bindings_revived").await.expect("bucket");
+    let value = bindings.get(thread.kv_key()).await.expect("get").expect("bound");
+    bindings.put(thread.kv_key(), value).await.expect("touched");
+
+    assert_eq!(
+        store.forget_thread(&idle[0]).await.expect("settled"),
+        crate::Forgotten::Revived
+    );
+    assert!(store.conversation_for(&thread).await.expect("lookup").is_some());
+}

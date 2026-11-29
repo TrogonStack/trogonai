@@ -51,5 +51,8 @@ pub use event::{
 };
 pub use render::RenderCommand;
 pub use safe_token::{SafeToken, SafeTokenError};
-pub use store::{BoundConversationError, ChannelStore, ChannelStoreError, EndpointBinding, ReserveEndpointError};
+pub use store::{
+    BoundConversationError, ChannelStore, ChannelStoreError, EndpointBinding, Forgotten, IdleThread,
+    ReserveEndpointError,
+};
 pub use thread_ref::ThreadRef;
