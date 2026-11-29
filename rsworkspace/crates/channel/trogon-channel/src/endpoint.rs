@@ -110,6 +110,12 @@ impl ChannelAccount {
         })
     }
 
+    /// The channel token, which names the platform: the first part of every
+    /// endpoint on this account, and of every principal a bridge seeds for it.
+    pub fn channel(&self) -> &str {
+        self.channel.as_str()
+    }
+
     /// The account token, for the platform-facing uses that are not endpoints:
     /// a Telegram command may be addressed as `/new@account`.
     pub fn account(&self) -> &str {

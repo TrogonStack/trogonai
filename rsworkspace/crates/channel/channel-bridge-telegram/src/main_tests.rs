@@ -1,77 +1,26 @@
-use trogon_channel::{ChannelStore, ChannelStoreError, PrincipalId, SafeToken};
+use trogon_channel::ChannelStore;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_std::env::InMemoryEnv;
 use trogon_std::log_capture::{CapturedEvents, CapturedLogs, LevelFilter, LogLevel};
 
-use super::{config::BridgeConfig, seed_principals};
+use super::{constants::PLATFORM, runtime};
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::InitializeResponse;
+use channel_acp_port::BridgeSettings;
 use futures::{StreamExt, stream};
 use std::time::Duration;
 use teloxide::Bot;
 use trogon_nats::jetstream::{ClaimBucket, ClaimResolver, ClaimRetention, NatsObjectStore};
 
-fn config(users: &str) -> BridgeConfig {
+fn settings() -> BridgeSettings {
     let env = InMemoryEnv::new();
     env.set("TELEGRAM_BOT_TOKEN", "fixture-token");
     env.set("TELEGRAM_BOT_ACCOUNT", "fixturebot");
-    env.set("CHANNEL_PREFIX", "seedtest");
-    env.set("CHANNEL_SEED_TELEGRAM_USERS", users);
-    BridgeConfig::from_env(&env).expect("bridge config")
-}
-
-#[tokio::test]
-async fn configured_principals_resolve_to_the_same_endpoints_after_restart() {
-    let server = JetStreamTestServer::start().await;
-    let js = server.jetstream().await;
-    let config = config("42,7,42");
-    let store = ChannelStore::ensure(&js, &config.channel_prefix)
-        .await
-        .expect("channel store");
-    seed_principals(&store, &config).await.expect("initial seeding");
-    seed_principals(&store, &config).await.expect("restart seeding");
-    for user in [42_i64, 7] {
-        let endpoint = config.account.endpoint_for(&SafeToken::from(user));
-        assert_eq!(
-            store.principal_for(&endpoint).await.expect("principal lookup"),
-            Some(PrincipalId::new(format!("telegram-{user}")).expect("principal id"))
-        );
-        assert!(
-            store
-                .conversation_for(&endpoint)
-                .await
-                .expect("conversation lookup")
-                .is_none()
-        );
-    }
-    let unknown = config.account.endpoint_for(&SafeToken::from(8_i64));
-    assert!(
-        store
-            .principal_for(&unknown)
-            .await
-            .expect("unknown principal")
-            .is_none()
-    );
-}
-
-#[tokio::test]
-async fn empty_seed_configuration_does_not_touch_storage_and_write_failure_propagates() {
-    let server = JetStreamTestServer::start().await;
-    let js = server.jetstream().await;
-    let empty = config("");
-    let store = ChannelStore::ensure(&js, &empty.channel_prefix)
-        .await
-        .expect("channel store");
-    js.delete_key_value("channel_principals_seedtest")
-        .await
-        .expect("remove principal bucket");
-    seed_principals(&store, &empty)
-        .await
-        .expect("empty seed does not access missing bucket");
-    let error = seed_principals(&store, &config("42"))
-        .await
-        .expect_err("seed write must fail");
-    assert!(error.downcast_ref::<ChannelStoreError>().is_some());
+    env.set("CHANNEL_PREFIX", "runtimetest");
+    let Ok(settings) = BridgeSettings::from_env(&env, &PLATFORM) else {
+        panic!("bridge settings");
+    };
+    settings
 }
 
 struct RuntimeFixture {
@@ -80,7 +29,7 @@ struct RuntimeFixture {
     js: async_nats::jetstream::Context,
     store: ChannelStore,
     claims: ClaimResolver<NatsObjectStore>,
-    config: BridgeConfig,
+    settings: BridgeSettings,
 }
 
 impl RuntimeFixture {
@@ -88,8 +37,8 @@ impl RuntimeFixture {
         let server = JetStreamTestServer::start().await;
         let nats = server.client().await;
         let js = async_nats::jetstream::new(nats.clone());
-        let config = config("");
-        let store = ChannelStore::ensure(&js, &config.channel_prefix).await.unwrap();
+        let settings = settings();
+        let store = ChannelStore::ensure(&js, &settings.channel_prefix).await.unwrap();
         let claims = ClaimResolver::new(
             NatsObjectStore::provision_claim_bucket(&js, ClaimBucket::default(), ClaimRetention::EventSourced)
                 .await
@@ -101,12 +50,12 @@ impl RuntimeFixture {
             js,
             store,
             claims,
-            config,
+            settings,
         }
     }
 
     async fn accept_initialization(&self) -> tokio::task::JoinHandle<()> {
-        let subject = acp_nats::nats::global::InitializeSubject::new(self.config.acp.acp_prefix_ref());
+        let subject = acp_nats::nats::global::InitializeSubject::new(self.settings.acp.acp_prefix_ref());
         let mut requests = self.nats.subscribe(subject.to_string()).await.unwrap();
         self.nats.flush().await.unwrap();
         let nats = self.nats.clone();
@@ -138,13 +87,11 @@ async fn runtime_fails_after_initializing_when_inbound_stream_ends() {
         .run_until(async move {
             let error = tokio::time::timeout(
                 Duration::from_secs(5),
-                super::run(
+                runtime(&fixture.settings, Bot::new("fixture-token")).run(
                     fixture.nats,
-                    fixture.store,
-                    fixture.claims,
+                    &fixture.store,
+                    &fixture.claims,
                     stream::empty(),
-                    Bot::new("fixture-token"),
-                    fixture.config,
                     std::future::pending(),
                 ),
             )
@@ -165,13 +112,11 @@ async fn runtime_honors_shutdown_while_inbound_stream_remains_open() {
         .run_until(async move {
             tokio::time::timeout(
                 Duration::from_secs(5),
-                super::run(
+                runtime(&fixture.settings, Bot::new("fixture-token")).run(
                     fixture.nats,
-                    fixture.store,
-                    fixture.claims,
+                    &fixture.store,
+                    &fixture.claims,
                     stream::pending(),
-                    Bot::new("fixture-token"),
-                    fixture.config,
                     std::future::ready(()),
                 ),
             )
@@ -242,13 +187,11 @@ async fn runtime_continues_after_receive_and_message_processing_errors() {
         .run_until(async move {
             tokio::time::timeout(
                 Duration::from_secs(5),
-                super::run(
+                runtime(&fixture.settings, Bot::new("fixture-token")).run(
                     fixture.nats,
-                    fixture.store,
-                    fixture.claims,
+                    &fixture.store,
+                    &fixture.claims,
                     messages,
-                    Bot::new("fixture-token"),
-                    fixture.config,
                     std::future::pending(),
                 ),
             )
@@ -302,13 +245,11 @@ async fn runtime_reports_unavailable_agent_before_consuming_updates() {
         .run_until(async move {
             tokio::time::timeout(
                 Duration::from_secs(5),
-                super::run(
+                runtime(&fixture.settings, Bot::new("fixture-token")).run(
                     fixture.nats,
-                    fixture.store,
-                    fixture.claims,
+                    &fixture.store,
+                    &fixture.claims,
                     stream::empty(),
-                    Bot::new("fixture-token"),
-                    fixture.config,
                     std::future::pending(),
                 ),
             )
@@ -340,13 +281,11 @@ async fn runtime_fails_when_the_client_subscription_is_drained() {
                 ready.await.unwrap();
                 client.drain().await.unwrap();
             };
-            let runtime = super::run(
+            let runtime = runtime(&fixture.settings, Bot::new("fixture-token")).run(
                 fixture.nats,
-                fixture.store,
-                fixture.claims,
+                &fixture.store,
+                &fixture.claims,
                 messages,
-                Bot::new("fixture-token"),
-                fixture.config,
                 std::future::pending(),
             );
             let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(runtime, drain) })

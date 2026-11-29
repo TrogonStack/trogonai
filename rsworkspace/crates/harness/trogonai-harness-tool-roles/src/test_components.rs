@@ -6,6 +6,11 @@
 //! reading through the test host's own directory tree, such as a
 //! `MemoryFileSystem`. A checkout that has not built them gets `None`, and the
 //! test skips, saying so, as the other component tests do.
+//!
+//! A crate that depends on this one from outside the workspace, such as a git
+//! dependency, builds its components somewhere else, so
+//! `TROGONAI_HARNESS_COMPONENTS_DIR` at compile time names that directory
+//! instead.
 
 use std::collections::HashMap;
 use std::io::{self, Write};
@@ -62,8 +67,17 @@ pub fn register_file_tools(
     true
 }
 
+/// Where the built components are: the override set at compile time, or this
+/// workspace's `target/components`.
+fn components_directory() -> PathBuf {
+    option_env!("TROGONAI_HARNESS_COMPONENTS_DIR").map_or_else(
+        || Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/components"),
+        PathBuf::from,
+    )
+}
+
 fn compiled(names: &[&str]) -> Option<Arc<CompiledToolRoles>> {
-    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/components");
+    let directory = components_directory();
     let paths: Vec<PathBuf> = names
         .iter()
         .map(|name| {

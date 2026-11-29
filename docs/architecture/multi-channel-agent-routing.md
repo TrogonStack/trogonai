@@ -100,6 +100,11 @@ The guard that keeps this from being a monolith: everything channel-neutral (the
 KV schemas and binding logic, the `AgentPort` trait, the inbound event and
 render-command types) lives in the shared `trogon-channel` crate, not in the
 Telegram binary. A second channel imports the same brain; it never copies it.
+The ACP half and the process around it live in `channel-acp-port`: the pipeline,
+and `open_inbound` plus `BridgeRuntime`, which bind the gateway's stream and
+claim bucket, start the ACP client and serve until shutdown. A bridge binary is
+its config, its decoder and its outbound sender, so a new platform starts from
+those three rather than from another bridge's `main`.
 
 ## Domain model
 
