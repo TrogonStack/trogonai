@@ -534,7 +534,7 @@ async fn a_relaunched_child_that_never_answers_initialize_fails_the_run_and_keep
     let exit = run(&SilentLauncher, Arc::default(), handshake.clone(), &serve).await;
 
     assert!(
-        matches!(&exit, RunExit::AgentFailed(error) if error.code == ErrorCode::INTERNAL_ERROR),
+        matches!(&exit, RunExit::AgentFailed(error) if error.code == ErrorCode::new(acp_nats::AGENT_UNAVAILABLE)),
         "got {exit}"
     );
     assert!(started.elapsed() >= INITIALIZE_TIMEOUT);
@@ -698,3 +698,31 @@ async fn a_serving_failure_ends_the_run_and_serving_starts_again() {
 }
 
 mod redelivery_tests;
+
+/// A child that goes away before answering the client's first `initialize`
+/// refused nothing: the client is told the agent is unavailable, which it
+/// waits out and asks again, rather than reading it as a refusal and giving
+/// up (a channel bridge would exit into a restart loop).
+#[tokio::test]
+async fn a_child_that_goes_away_during_the_first_initialize_reads_as_unavailable() {
+    let answered = Arc::new(std::sync::Mutex::new(None));
+    let serve = {
+        let answered = answered.clone();
+        move |agent: InitializedAgent<ConnectionAgent>, _stop: RunStop| {
+            let answered = answered.clone();
+            async move {
+                let result = agent.initialize(discord("1")).await;
+                *answered.lock().unwrap() = Some(result);
+                Ok::<(), Error>(())
+            }
+        }
+    };
+
+    let _exit = run(&ExitingLauncher::default(), Arc::default(), Arc::default(), &serve).await;
+
+    let answered = answered.lock().unwrap().take();
+    match answered {
+        Some(Err(error)) => assert_eq!(error.code, ErrorCode::new(acp_nats::AGENT_UNAVAILABLE), "{error:?}"),
+        other => panic!("the client must be answered with an error: {other:?}"),
+    }
+}

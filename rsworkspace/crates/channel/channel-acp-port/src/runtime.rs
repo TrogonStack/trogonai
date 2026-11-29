@@ -12,10 +12,11 @@ use std::sync::Arc;
 
 use acp_nats::AgentHandler as _;
 use acp_nats::boundary::AbortOnDrop;
+use agent_client_protocol::ErrorCode;
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{Implementation, InitializeRequest};
 use async_nats::jetstream::consumer::pull;
-use tracing::info;
+use tracing::{info, warn};
 use trogon_channel::store::PrincipalRecord;
 use trogon_channel::{ChannelStore, ChannelStoreError, EndpointError, PrincipalId};
 use trogon_nats::jetstream::object_store::ProvisionObjectStoreError;
@@ -24,7 +25,7 @@ use trogon_std::UuidV7Generator;
 use trogon_std::signal::shutdown_signal;
 use trogon_telemetry::ServiceName;
 
-use crate::constants::INBOUND_PROGRESS_INTERVAL;
+use crate::constants::{INBOUND_PROGRESS_INTERVAL, INITIALIZE_BACKOFF_MAX, INITIALIZE_BACKOFF_START};
 use crate::dead_letters::{DeadLetters, EnsureDeadLettersError};
 use crate::delivery_limit::DeliveryLimit;
 use crate::outbound::{EditText, SendTyping};
@@ -226,8 +227,14 @@ where
     }
 
     /// Start the ACP client, initialize the agent, and consume until
-    /// `shutdown` resolves. Must run inside a `LocalSet`; [`serve`] provides
-    /// one.
+    /// `shutdown` resolves.
+    ///
+    /// An agent that is not there yet is waited for: a bridge and its agent
+    /// start in no particular order, and exiting would only trade a wait for a
+    /// restart loop. Only an agent that answers and refuses fails the boot.
+    /// A shutdown is honoured throughout, mid-request included.
+    ///
+    /// Must run inside a `LocalSet`; [`serve`] provides one.
     ///
     /// [`serve`]: BridgeRuntime::serve
     pub async fn run<M, S>(
@@ -260,37 +267,66 @@ where
             renderer.clone(),
             bridge.clone(),
         )));
-        let initialized = bridge
-            .initialize(InitializeRequest::new(ProtocolVersion::LATEST).client_info(self.client_info))
-            .await
-            .map_err(RunError::Initialize)?;
-        let session_methods = SessionMethods::advertised(&initialized);
-        info!(
-            protocol = %initialized.protocol_version,
-            session_methods = %session_methods,
-            "ACP agent initialized; consuming inbound messages"
-        );
+        let serve = async {
+            let initialized = self.initialize(&bridge).await?;
+            let session_methods = SessionMethods::advertised(&initialized);
+            info!(
+                protocol = %initialized.protocol_version,
+                session_methods = %session_methods,
+                "ACP agent initialized; consuming inbound messages"
+            );
 
-        let port = AcpPort::new(bridge, self.settings.agent_cwd.clone(), session_methods);
-        let pipeline = Pipeline {
-            store,
-            port: &port,
-            renderer: renderer.as_ref(),
-            inbound: &self.inbound,
-            outbound: &self.outbound,
-            claims,
-            account: &self.settings.account,
-            agent_id: &self.settings.agent_id,
-            ids: &UuidV7Generator,
+            let port = AcpPort::new(bridge.clone(), self.settings.agent_cwd.clone(), session_methods);
+            let pipeline = Pipeline {
+                store,
+                port: &port,
+                renderer: renderer.as_ref(),
+                inbound: &self.inbound,
+                outbound: &self.outbound,
+                claims,
+                account: &self.settings.account,
+                agent_id: &self.settings.agent_id,
+                ids: &UuidV7Generator,
+            };
+            pipeline
+                .consume(messages, INBOUND_PROGRESS_INTERVAL, dead_letters)
+                .await;
+            Err(RunError::InboundEnded)
         };
 
+        // One place says how a bridge ends, whether it is still waiting for its
+        // agent or already serving.
         tokio::select! {
             () = shutdown => {
                 info!("Shutting down");
                 Ok(())
             }
             result = client_task.handle_mut() => Err(RunError::ClientTaskEnded(result.err())),
-            () = pipeline.consume(messages, INBOUND_PROGRESS_INTERVAL, dead_letters) => Err(RunError::InboundEnded),
+            outcome = serve => outcome,
+        }
+    }
+
+    /// Initialize the agent, waiting for one that is not there yet: no
+    /// responder or a timeout, which acp-nats reports, like an acp-host whose
+    /// child is still starting, as [`acp_nats::AGENT_UNAVAILABLE`]. Asked
+    /// again with a backoff up to [`INITIALIZE_BACKOFF_MAX`]; any other answer
+    /// is the agent's, and final.
+    async fn initialize(
+        &self,
+        bridge: &AcpBridge,
+    ) -> Result<agent_client_protocol::v1::schema::InitializeResponse, RunError> {
+        let request = InitializeRequest::new(ProtocolVersion::LATEST).client_info(self.client_info.clone());
+        let mut backoff = INITIALIZE_BACKOFF_START;
+        loop {
+            match bridge.initialize(request.clone()).await {
+                Ok(initialized) => return Ok(initialized),
+                Err(error) if error.code == ErrorCode::new(acp_nats::AGENT_UNAVAILABLE) => {
+                    warn!(error = %error, retry_in = ?backoff, "ACP agent unavailable; waiting for it");
+                    tokio::time::sleep(backoff).await;
+                    backoff = (backoff * 2).min(INITIALIZE_BACKOFF_MAX);
+                }
+                Err(error) => return Err(RunError::Initialize(error)),
+            }
         }
     }
 }
