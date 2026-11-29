@@ -336,6 +336,12 @@ async fn main() -> anyhow::Result<()> {
         warm_pool_config,
     )?
     .with_browser_support(browser_support);
+    provider.scope_checkpoint_images(owner_digest.clone());
+    // The owner sweep above removed every container restored from these images.
+    match provider.sweep_checkpoint_images().await {
+        Ok(removed) => info!(removed, "removed checkpoint images left by a previous run"),
+        Err(error) => warn!(error = %format!("{error:#}"), "could not sweep checkpoint images"),
+    }
     if let Err(error) = provider.probe_live_checkpoint().await {
         warn!(error = %format!("{error:#}"), "Docker live checkpoint unavailable");
     }

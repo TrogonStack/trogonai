@@ -130,6 +130,18 @@ impl DockerWorkerProvider {
         })
     }
 
+    /// Scopes temporary checkpoint image tags to this worker's owner, so a later
+    /// run can sweep the ones a crash left behind.
+    pub fn scope_checkpoint_images(&mut self, scope: String) {
+        self.checkpoint_images = crate::checkpoint::images::ImageLoads::scoped(scope);
+    }
+
+    /// Removes temporary checkpoint image tags a previous run of this owner left
+    /// behind. Call it after that run's containers have been removed.
+    pub async fn sweep_checkpoint_images(&self) -> anyhow::Result<usize> {
+        self.checkpoint_images.sweep(&self.docker).await
+    }
+
     pub fn with_browser_support(mut self, support: Option<crate::browser::BrowserSupport>) -> Self {
         self.browser_support = support;
         self

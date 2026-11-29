@@ -15,7 +15,7 @@ use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use tokio_util::io::ReaderStream;
 use trogon_sandbox_contract::Digest;
 
-use super::images::{LoadedImage, TemporaryTag};
+use super::images::{ImageLoads, LoadedImage};
 
 use super::constants::{CHECKPOINT_PARENT_LABEL, FILESYSTEM_METADATA};
 
@@ -196,7 +196,8 @@ pub(crate) async fn restore(
     docker: &Docker,
     dir: &Path,
     parent: &str,
-    cell: &tokio::sync::OnceCell<super::images::LoadedImage>,
+    loads: &ImageLoads,
+    cell: &tokio::sync::OnceCell<LoadedImage>,
 ) -> anyhow::Result<String> {
     let fs: Filesystem = serde_json::from_reader(File::open(dir.join(FILESYSTEM_METADATA))?)?;
     let base = docker.inspect_image(parent).await?.id.context("parent image ID")?;
@@ -207,7 +208,7 @@ pub(crate) async fn restore(
                 return anyhow::Ok(LoadedImage { image: base, tag: None });
             }
             let archive = save_image(docker, &base).await?;
-            let tag = TemporaryTag::new(docker.clone());
+            let tag = loads.temporary_tag(docker.clone());
             let name = tag.name.clone();
             let dir = dir.to_owned();
             let image = tokio::task::spawn_blocking(move || rebuild(archive, &dir, &fs, name)).await??;

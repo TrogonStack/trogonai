@@ -10,3 +10,5 @@ pub(crate) const WRITABLE_LAYER_FORMAT: &str = "writable-layer-v2";
 pub(crate) const FILESYSTEM_METADATA: &str = "filesystem.json";
 /// Names the original image a rebuilt checkpoint image extends.
 pub(crate) const CHECKPOINT_PARENT_LABEL: &str = "sandbox.trogon.live/checkpoint-parent";
+/// Repository of the temporary tags that keep rebuilt checkpoint images alive.
+pub(crate) const TEMPORARY_REPOSITORY: &str = "trogon-sandbox-live";
