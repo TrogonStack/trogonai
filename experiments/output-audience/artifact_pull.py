@@ -18,7 +18,7 @@ from cross_host import BINARY, REMOTE_PYTHON, add_remote_args, broker_port, remo
 
 # A deliberately small chunk makes the boundary observable in the ten-byte Wasm fixture.
 CHUNK = 4
-RECIPIENT = "crates/sandbox/trogon-sandbox-v8-wasm-worker/examples/output_audience/artifact_recipient.py"
+RECIPIENT = "../experiments/output-audience/artifact_recipient.py"
 
 
 class Trial(Enum):

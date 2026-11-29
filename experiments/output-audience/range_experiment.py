@@ -20,7 +20,7 @@ from range_wire import Contract, METHODS, encode, sha, subject, wire
 
 CHUNK, CAP = 4, 8
 TENANTS = {"reader": "acme", "finance": "acme", "visitor": "other"}
-RECIPIENT = "crates/sandbox/trogon-sandbox-v8-wasm-worker/examples/output_audience/range_recipient.py"
+RECIPIENT = "../experiments/output-audience/range_recipient.py"
 REVOCATIONS = "CREATE TABLE revocations (operation TEXT PRIMARY KEY, artifact TEXT NOT NULL, receipt TEXT NOT NULL)"
 
 
