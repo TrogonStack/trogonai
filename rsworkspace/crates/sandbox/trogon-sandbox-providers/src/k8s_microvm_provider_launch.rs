@@ -118,6 +118,8 @@ impl K8sMicroVmProvider {
             labels.insert(LABEL_DIGEST.to_string(), digest_label_value(digest));
         }
 
+        self.stamp_allocation(&mut labels);
+
         let resource_map = container_resources(spec.cpu, spec.memory_mib);
 
         let mut env_vars = vec![
@@ -468,6 +470,15 @@ impl K8sMicroVmProvider {
             );
             if let Some(spec) = job.spec.as_mut() {
                 spec.suspend = Some(true);
+            }
+            if let Some(recorder) = &self.recorder {
+                recorder
+                    .creating_job(&job_name)
+                    .map_err(K8sProviderError::RecordReceipt)?;
+                job.metadata
+                    .finalizers
+                    .get_or_insert_default()
+                    .push(crate::k8s_receipt_recorder::RECEIPT_FINALIZER.into());
             }
             let created = self
                 .ops

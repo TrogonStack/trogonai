@@ -36,6 +36,20 @@ impl K8sMicroVmProvider {
         scoped
     }
 
+    pub fn with_receipt_recorder(mut self, recorder: std::sync::Arc<dyn crate::K8sReceiptRecorder>) -> Self {
+        self.recorder = Some(recorder);
+        self
+    }
+
+    pub(crate) fn stamp_allocation(&self, labels: &mut BTreeMap<String, String>) {
+        if let Some(recorder) = &self.recorder {
+            labels.insert(
+                crate::k8s_receipt_recorder::ALLOCATION_LABEL.into(),
+                recorder.allocation_id().to_string(),
+            );
+        }
+    }
+
     pub fn resource_receipts(&self) -> Vec<K8sResourceReceipt> {
         self.receipts
             .as_ref()
@@ -52,7 +66,10 @@ impl K8sMicroVmProvider {
             let receipt = K8sResourceReceipt::from_metadata(kind, &self.config.namespace, metadata)?;
             let mut receipts = locked(receipts);
             if !receipts.contains(&receipt) {
-                receipts.push(receipt);
+                receipts.push(receipt.clone());
+                if let Some(recorder) = &self.recorder {
+                    recorder.record(&receipt).map_err(K8sProviderError::RecordReceipt)?;
+                }
             }
         }
         Ok(())
@@ -319,10 +336,34 @@ impl K8sMicroVmProvider {
     /// Every lease of this worker's identity that the cluster still shows, with the objects each one owns. A
     /// provider without a worker identity recovers nothing.
     pub async fn confirmed_lease_inventory(&self) -> Result<Vec<ConfirmedK8sLease>, K8sProviderError> {
+        self.lease_inventory(None).await
+    }
+
+    /// Reads only the objects for this lease when verifying an individual dispatch or cleanup.
+    pub async fn confirmed_assignment_inventory(
+        &self,
+        lease: &trogon_sandbox_contract::LeaseId,
+    ) -> Result<Vec<ConfirmedK8sLease>, K8sProviderError> {
+        self.lease_inventory(Some(lease.as_str())).await
+    }
+
+    async fn lease_inventory(&self, lease: Option<&str>) -> Result<Vec<ConfirmedK8sLease>, K8sProviderError> {
         let Some(identity) = self.worker_identity().filter(|identity| !identity.is_empty()) else {
             return Ok(Vec::new());
         };
-        let selector = format!("{LABEL_WORKER_IDENTITY}={identity},{LABEL_LEASE_ID}");
+        let mut selector = format!("{LABEL_WORKER_IDENTITY}={identity},{LABEL_LEASE_ID}");
+        if let Some(lease) = lease {
+            // Only strings usable as label values can have reached the cluster.
+            if lease.is_empty()
+                || !lease
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+            {
+                return Ok(Vec::new());
+            }
+            selector.push('=');
+            selector.push_str(lease);
+        }
         let mut leases = self.confirmed_job_leases(identity, &selector).await?;
         leases.extend(self.confirmed_warm_leases(identity, &selector).await?);
         Ok(leases)
@@ -377,6 +418,13 @@ impl K8sMicroVmProvider {
             resources.extend(owned_pods.into_iter().map(|(_, receipt)| receipt));
             resources.extend(self.owned_resource_receipts(&owner).await?);
             leases.push(ConfirmedK8sLease {
+                awaiting_uid_record: job
+                    .metadata
+                    .finalizers
+                    .as_ref()
+                    .is_some_and(|fs| fs.iter().any(|f| f == crate::k8s_receipt_recorder::RECEIPT_FINALIZER)),
+                allocation: labels.get(crate::k8s_receipt_recorder::ALLOCATION_LABEL).cloned(),
+                tenant: labels.get(crate::LABEL_TENANT_ID).cloned(),
                 lease_id: lease_id.clone(),
                 owner,
                 pod,
@@ -442,6 +490,9 @@ impl K8sMicroVmProvider {
                 resources.push(receipt);
             }
             leases.push(ConfirmedK8sLease {
+                awaiting_uid_record: false,
+                allocation: labels.get(crate::k8s_receipt_recorder::ALLOCATION_LABEL).cloned(),
+                tenant: labels.get(crate::LABEL_TENANT_ID).cloned(),
                 lease_id: lease_id.clone(),
                 owner: owner.clone(),
                 pod: (pod_is_running(&pod) && pod.metadata.deletion_timestamp.is_none()).then_some(owner),

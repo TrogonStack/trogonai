@@ -51,6 +51,8 @@ mod k8s_ownership_error;
 mod k8s_ownership_lease;
 mod k8s_ownership_provider;
 mod k8s_ownership_receipt;
+mod k8s_receipt_recorder;
+pub use k8s_receipt_recorder::K8sReceiptRecorder;
 mod k8s_ownership_resource_kind;
 mod k8s_provider_error;
 mod k8s_secrets;

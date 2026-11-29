@@ -152,7 +152,16 @@ impl K8sOps for RealK8sOps {
 
     async fn resume_owned_job(&self, owner: &K8sResourceReceipt) -> Result<Job, K8sOpsError> {
         let jobs = Api::<Job>::namespaced(self.client.clone(), owner.namespace());
-        let patch = serde_json::json!({"metadata": {"uid": owner.uid(), "annotations": {(crate::k8s_ops::constants::PREPARING_JOB_ANNOTATION): null}}, "spec": {"suspend": false}});
+        let mut patch = serde_json::json!({"metadata": {"uid": owner.uid(), "annotations": {(crate::k8s_ops::constants::PREPARING_JOB_ANNOTATION): null}}, "spec": {"suspend": false}});
+        let metadata = jobs.get_metadata(owner.name()).await?.metadata;
+        if let Some(remaining) = crate::k8s_ownership_cluster::without_receipt_finalizer(&metadata) {
+            patch["metadata"]["resourceVersion"] = serde_json::json!(
+                metadata
+                    .resource_version
+                    .ok_or(crate::K8sOwnershipError::OwnershipRevisionMissing)?
+            );
+            patch["metadata"]["finalizers"] = serde_json::json!(remaining);
+        }
         Ok(jobs
             .patch(owner.name(), &PatchParams::default(), &Patch::Merge(patch))
             .await?)

@@ -6,6 +6,8 @@ use crate::{
 /// Failures of the Kubernetes microVM provider.
 #[derive(Debug, thiserror::Error)]
 pub enum K8sProviderError {
+    #[error("could not persist Kubernetes ownership receipt: {0}")]
+    RecordReceipt(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("host_mount workspaces are not supported on the k8s_microvm provider")]
     HostMountUnsupported,
     #[error(transparent)]

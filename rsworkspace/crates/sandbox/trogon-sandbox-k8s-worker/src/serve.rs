@@ -12,7 +12,7 @@ use trogon_sandbox_providers::K8sMicroVmProvider;
 use crate::constants::LEASE_SWEEP_INTERVAL;
 use crate::{
     DigestCache, K8sWorkerProvider, OciImageUserResolver, ServeError, WarmPool, WorkerArgs, WorkerIdentity,
-    build_heartbeat, profile_for, run_worker,
+    build_heartbeat, profile_for,
 };
 
 /// Connects to NATS and the cluster and serves leases as one worker replica until `cancel` fires.
@@ -56,20 +56,28 @@ pub async fn serve(args: &WorkerArgs, cancel: CancellationToken) -> Result<(), S
         args.snapshot_repository.clone(),
         args.runtime_class.clone(),
     ));
-    Arc::clone(&warm_pool).spawn_controller(cancel.clone());
 
-    let provider = Arc::new(
-        K8sWorkerProvider::new(
-            inner,
-            args.image.clone(),
-            js,
-            oci,
-            cosign_verifier,
-            Arc::clone(&digest_cache),
-            Some(Arc::clone(&warm_pool)),
-        )
-        .with_persisted_rollback_state(args.persist_rollback_state),
-    );
+    let mut provider = K8sWorkerProvider::new(
+        inner,
+        args.image.clone(),
+        js,
+        oci,
+        cosign_verifier,
+        Arc::clone(&digest_cache),
+        Some(Arc::clone(&warm_pool)),
+    )
+    .with_persisted_rollback_state(args.persist_rollback_state);
+    if let Some(dir) = &args.dispatch_state_dir {
+        provider.dispatch_store = Some(Arc::new(
+            crate::k8s_dispatch_store::K8sDispatchStore::open(
+                &dir.join("attempts.sqlite3"),
+                worker.clone(),
+                &args.k8s_namespace,
+            )
+            .map_err(crate::K8sWorkerError::from)?,
+        ));
+    }
+    let provider = Arc::new(provider);
 
     // Before taking lease requests, so a lease launched now is never mixed up with one being recovered.
     let recovery = provider.recover_leases().await?;
@@ -79,35 +87,44 @@ pub async fn serve(args: &WorkerArgs, cancel: CancellationToken) -> Result<(), S
         swept = recovery.swept,
         "recovered leases"
     );
+    Arc::clone(&warm_pool).spawn_controller(cancel.clone());
     Arc::clone(&provider).spawn_lease_sweeper(LEASE_SWEEP_INTERVAL, cancel.clone());
 
     let max_concurrent_leases = args.max_concurrent_leases;
     let (id, host) = (worker.clone(), Arc::clone(&provider));
-    spawn_heartbeat_loop(
-        nats.clone(),
-        ProviderKind::K8sMicroVm,
-        worker.clone(),
-        DEFAULT_HEARTBEAT_INTERVAL,
-        cancel.clone(),
-        move || {
-            let (id, host, profile) = (id.clone(), Arc::clone(&host), profile.clone());
-            let (digest_cache, warm_pool) = (Arc::clone(&digest_cache), Arc::clone(&warm_pool));
-            async move {
-                let current = u32::try_from(host.active_lease_count().await).unwrap_or(u32::MAX);
-                build_heartbeat(
-                    &id,
-                    max_concurrent_leases,
-                    &profile,
-                    current,
-                    digest_cache.list(),
-                    warm_pool.population().await,
-                )
-            }
-        },
-    );
-    info!(max_concurrent_leases, "worker starting");
+    let protocol = trogon_sandbox_protocol::announced_dispatch_protocol(provider.dispatch_store.is_some());
+    let ready_client = nats.clone();
+    let ready_worker = worker.clone();
+    let ready_cancel = cancel.clone();
     let health = args.observability.health();
-    health.started_with_nats(&nats);
-    health.shutdown_when(cancel.clone().cancelled_owned());
-    Ok(run_worker(nats, provider, worker, cancel).await?)
+    let ready = move || {
+        spawn_heartbeat_loop(
+            ready_client.clone(),
+            ProviderKind::K8sMicroVm,
+            ready_worker,
+            DEFAULT_HEARTBEAT_INTERVAL,
+            ready_cancel.clone(),
+            move || {
+                let (id, host, profile) = (id.clone(), Arc::clone(&host), profile.clone());
+                let (digest_cache, warm_pool) = (Arc::clone(&digest_cache), Arc::clone(&warm_pool));
+                async move {
+                    let current = u32::try_from(host.active_lease_count().await).unwrap_or(u32::MAX);
+                    let mut heartbeat = build_heartbeat(
+                        &id,
+                        max_concurrent_leases,
+                        &profile,
+                        current,
+                        digest_cache.list(),
+                        warm_pool.population().await,
+                    );
+                    heartbeat.dispatch_protocol = protocol;
+                    heartbeat
+                }
+            },
+        );
+        info!(max_concurrent_leases, "worker starting");
+        health.started_with_nats(&ready_client);
+        health.shutdown_when(ready_cancel.cancelled_owned());
+    };
+    Ok(crate::run_worker::run_when_ready(nats, provider, worker, cancel, ready).await?)
 }

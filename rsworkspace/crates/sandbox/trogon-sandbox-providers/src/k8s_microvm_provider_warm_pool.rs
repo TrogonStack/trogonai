@@ -355,6 +355,12 @@ impl K8sMicroVmProvider {
             if let Some(identity) = &self.config.worker_identity {
                 labels.insert(LABEL_WORKER_IDENTITY.to_string(), identity.clone());
             }
+            if let Some(recorder) = &self.recorder {
+                let candidate =
+                    K8sResourceReceipt::from_metadata(K8sResourceKind::Pod, &self.config.namespace, &pod.metadata)?;
+                recorder.claiming(&candidate).map_err(K8sProviderError::RecordReceipt)?;
+            }
+            self.stamp_allocation(&mut labels);
             match deadline {
                 Some(deadline) => {
                     labels.insert(LABEL_LEASE_DEADLINE.to_string(), deadline.to_string());
@@ -378,6 +384,7 @@ impl K8sMicroVmProvider {
                 Ok(FencedPatchOutcome::PreconditionFailed) => {
                     tracing::debug!(pod = %name, "warm pod claimed by another worker, trying next");
                 }
+                Err(e) if self.recorder.is_some() => return Err(e.into()),
                 Err(e) => {
                     tracing::debug!(pod = %name, error = %e, "warm pod claim failed, trying next");
                 }

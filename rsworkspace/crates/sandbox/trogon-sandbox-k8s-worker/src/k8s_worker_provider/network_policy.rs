@@ -46,7 +46,10 @@ impl K8sWorkerProvider {
             && let Some(record) = self.active.lock().await.get_mut(lease_id)
         {
             record.resources.retain(|receipt| receipt != &updated);
-            record.resources.push(updated);
+            record.resources.push(updated.clone());
+            if let Some(store) = &self.dispatch_store {
+                store.record_dependent(&active.owner, &updated)?;
+            }
         }
         self.record_policy_in_request(lease_id, policy).await;
         Ok(())

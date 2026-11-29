@@ -26,6 +26,7 @@ impl K8sWorkerProvider {
         &self,
         req: &LeaseRequest,
         lease_id: &LeaseId,
+        target: Option<&trogon_sandbox_contract::DispatchTarget>,
     ) -> Result<ProviderLease, K8sWorkerError> {
         self.worker_id()?;
         if self.active.lock().await.contains_key(lease_id) {
@@ -34,6 +35,14 @@ impl K8sWorkerProvider {
         if self.cleanup.lock().await.contains_key(lease_id) {
             return Err(K8sWorkerError::CleanupPending);
         }
+        let mut inner = self.inner.with_resource_receipts();
+        if let Some(store) = &self.dispatch_store {
+            if let Some(target) = target {
+                inner = inner.with_receipt_recorder(store.begin(lease_id, &req.tenant, target)?);
+            } else if store.assignment(lease_id)?.is_some() {
+                return Err(K8sWorkerError::CleanupPending);
+            }
+        }
         let lease_sandbox = SandboxId::new(lease_id.as_str())?;
         let lifecycle = NatsLifecycleEmitter::new(self.js.clone(), lifecycle_subject(lease_id));
         lifecycle
@@ -41,7 +50,6 @@ impl K8sWorkerProvider {
                 sandbox_id: lease_sandbox.clone(),
             })
             .await;
-        let inner = self.inner.with_resource_receipts();
         let result = run_phase(Some(&lifecycle), SandboxPhase::Allocate, None, || {
             self.allocate(req, lease_id, &inner)
         })
@@ -226,7 +234,7 @@ impl K8sWorkerProvider {
         .await
     }
 
-    pub(super) async fn cancel_locked(&self, lease_id: &LeaseId) -> Result<(), K8sWorkerError> {
+    pub(crate) async fn cancel_locked(&self, lease_id: &LeaseId) -> Result<(), K8sWorkerError> {
         let active = self.active.lock().await.get(lease_id).cloned();
         if let Some(active) = &active {
             let lifecycle = NatsLifecycleEmitter::new(self.js.clone(), lifecycle_subject(lease_id));

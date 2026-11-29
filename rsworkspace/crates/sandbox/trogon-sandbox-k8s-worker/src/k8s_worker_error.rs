@@ -9,6 +9,8 @@ use crate::{SnapshotTransferError, VolumeSyncError, WarmPoolError};
 #[derive(Debug, thiserror::Error)]
 pub enum K8sWorkerError {
     #[error(transparent)]
+    Dispatch(#[from] crate::K8sDispatchError),
+    #[error(transparent)]
     Provider(#[from] K8sProviderError),
     #[error(transparent)]
     Ops(#[from] K8sOpsError),

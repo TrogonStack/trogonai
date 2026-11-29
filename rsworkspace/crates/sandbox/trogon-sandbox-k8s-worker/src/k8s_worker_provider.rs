@@ -27,9 +27,12 @@ mod provider_impl;
 mod recovery;
 mod rollback;
 mod ssh;
+mod targeted;
 mod terminal_backend;
+pub(crate) use targeted::K8sTargetedHost;
 
 pub struct K8sWorkerProvider {
+    pub(crate) dispatch_store: Option<Arc<crate::k8s_dispatch_store::K8sDispatchStore>>,
     pub inner: Arc<K8sMicroVmProvider>,
     pub default_image: String,
     pub js: jetstream::Context,
@@ -67,6 +70,7 @@ impl K8sWorkerProvider {
         warm_pool: Option<Arc<crate::WarmPool>>,
     ) -> Self {
         Self {
+            dispatch_store: None,
             inner,
             default_image,
             js,
@@ -151,7 +155,17 @@ impl K8sWorkerProvider {
     pub async fn active_lease_count(&self) -> usize {
         let active = self.active.lock().await;
         let cleanup = self.cleanup.lock().await;
-        active.len() + cleanup.keys().filter(|lease| !active.contains_key(*lease)).count()
+        let mut leases: std::collections::HashSet<_> = active.keys().chain(cleanup.keys()).cloned().collect();
+        if let Some(store) = &self.dispatch_store {
+            match store.leases() {
+                Ok(held) => leases.extend(held),
+                Err(error) => {
+                    tracing::error!(%error, "cannot read outstanding targeted assignments");
+                    return usize::MAX;
+                }
+            }
+        }
+        leases.len()
     }
 
     /// Whether this worker holds `lease_id`.

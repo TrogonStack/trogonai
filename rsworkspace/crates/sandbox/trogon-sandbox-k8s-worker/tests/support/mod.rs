@@ -351,6 +351,11 @@ impl State {
                 self.next_uid += 1;
                 current["metadata"]["resourceVersion"] = json!(self.next_uid.to_string());
                 let result = current.clone();
+                if current["metadata"]["deletionTimestamp"].is_string()
+                    && current["metadata"]["finalizers"].as_array().is_some_and(Vec::is_empty)
+                {
+                    self.objects.remove(&key);
+                }
                 if resume {
                     self.start_job_pod(&result);
                 }
