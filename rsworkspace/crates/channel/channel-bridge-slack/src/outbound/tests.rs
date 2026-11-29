@@ -141,3 +141,25 @@ async fn an_answer_missing_its_fields_is_not_mistaken_for_a_refusal() {
         "{error:?}"
     );
 }
+
+/// A reply at the top of a DM has no thread, and leaves `thread_ts` out rather
+/// than sending it null, which Slack refuses as `invalid_ts`.
+#[tokio::test]
+async fn a_reply_outside_a_thread_sends_no_thread_ts() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/chat.postMessage"))
+        .and(body_json(serde_json::json!({ "channel": "D0DM", "text": "hi" })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "ok": true, "channel": "D0DM", "ts": "1700000000.000900",
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let dm = SlackTarget {
+        channel: SlackChannelId::new("D0DM").expect("channel"),
+        thread: None,
+    };
+
+    outbound(&server).send_text(dm, "hi").await.expect("posted");
+}

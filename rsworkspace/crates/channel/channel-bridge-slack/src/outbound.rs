@@ -4,8 +4,8 @@ mod tests;
 use std::time::Duration;
 
 use channel_acp_port::{BotToken, EditText, SendText, SendTyping, chunk_utf16};
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use trogon_channel::{EndpointError, PlatformUserId};
 
 use crate::constants::{EDIT_INTERVAL, MAX_RETRY_AFTER, POST_EVERY, TEXT_CHUNK_LIMIT, UPDATE_EVERY};
@@ -42,6 +42,16 @@ struct StatusWire {
 #[derive(Deserialize)]
 struct PostedWire {
     ts: SlackTs,
+}
+
+/// A `chat.postMessage` body. A top-level message leaves `thread_ts` out:
+/// Slack refuses a null or empty one with `invalid_ts`.
+#[derive(Serialize)]
+struct PostMessageWire<'a> {
+    channel: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thread_ts: Option<SlackTs>,
+    text: String,
 }
 
 #[derive(Deserialize)]
@@ -151,11 +161,11 @@ impl SendText<SlackTarget> for SlackOutbound {
             .call(
                 "chat.postMessage",
                 Limit::Post(to.channel),
-                &serde_json::json!({
-                    "channel": to.channel.as_str(),
-                    "thread_ts": to.thread,
-                    "text": escape(text),
-                }),
+                &PostMessageWire {
+                    channel: to.channel.as_str(),
+                    thread_ts: to.thread,
+                    text: escape(text),
+                },
             )
             .await?;
         Ok(posted.ts)

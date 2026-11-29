@@ -139,3 +139,15 @@ fn only_the_bots_own_mentions_are_removed() {
     assert_eq!(strip_mentions_of("<@UBOTX> hi", &bot), "<@UBOTX> hi");
     assert_eq!(strip_mentions_of("a < b <@UBOT>", &bot), "a < b");
 }
+
+/// Slack escapes the `&`, `<` and `>` a user types; the agent reads them as
+/// typed, and an escaped mention stays text instead of addressing the bot.
+#[test]
+fn what_the_user_typed_reaches_the_agent_unescaped() {
+    let (event, _) = decode(&event(direct(
+        "U42",
+        "if a &lt; b &amp;&amp; c &gt; d &lt;@UBOT&gt; &amp;lt;",
+    )))
+    .expect("carried");
+    assert_eq!(event.text.as_deref(), Some("if a < b && c > d <@UBOT> &lt;"));
+}

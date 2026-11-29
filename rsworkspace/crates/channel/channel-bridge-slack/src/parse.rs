@@ -87,7 +87,7 @@ fn inbound(
         return None;
     }
 
-    let text = strip_mentions_of(event.text.as_deref().unwrap_or_default(), bot);
+    let text = unescape(&strip_mentions_of(event.text.as_deref().unwrap_or_default(), bot));
     if text.is_empty() {
         return None;
     }
@@ -141,6 +141,30 @@ fn strip_mentions_of(text: &str, bot: &PlatformUserId) -> String {
     }
     kept.push_str(rest);
     kept.trim().to_string()
+}
+
+/// Slack sends the `&`, `<` and `>` a user typed as `&amp;`, `&lt;` and `&gt;`,
+/// keeping the bare characters for its own markup. Run after the mentions are
+/// gone, so the agent reads what the user wrote and a typed `<@BOT>` stays text.
+fn unescape(text: &str) -> String {
+    let mut kept = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once('&') {
+        kept.push_str(before);
+        let entities = [("amp;", '&'), ("lt;", '<'), ("gt;", '>')];
+        match entities.iter().find(|(name, _)| after.starts_with(name)) {
+            Some((name, c)) => {
+                kept.push(*c);
+                rest = &after[name.len()..];
+            }
+            None => {
+                kept.push('&');
+                rest = after;
+            }
+        }
+    }
+    kept.push_str(rest);
+    kept
 }
 
 /// The bridge's [`DecodeInbound`]: a raw Slack event in, the event and where

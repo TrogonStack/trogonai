@@ -48,3 +48,22 @@ async fn a_pause_holds_every_call() {
     pace.admit(Limit::Post(SlackChannelId::new("C1").expect("id"))).await;
     assert_eq!(start.elapsed(), Duration::from_secs(5), "the pause is over");
 }
+
+/// Calls already waiting for a slot when a 429 arrives wait out the pause too,
+/// and then still go out one slot apart rather than all at once.
+#[tokio::test(start_paused = true)]
+async fn a_pause_holds_calls_already_waiting_and_keeps_them_spaced() {
+    let pace = pace();
+    let start = Instant::now();
+    pace.admit(Limit::Update).await;
+    let queued = |_| async {
+        pace.admit(Limit::Update).await;
+        start.elapsed()
+    };
+    let (second, third, ()) = tokio::join!(queued(()), queued(()), async {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        pace.pause(Duration::from_secs(5));
+    });
+    assert_eq!(second, Duration::from_millis(5500), "released when the pause ends");
+    assert_eq!(third, Duration::from_millis(6700), "one slot after the second");
+}

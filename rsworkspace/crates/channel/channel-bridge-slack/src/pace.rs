@@ -51,30 +51,44 @@ impl Pace {
     }
 
     /// Wait until a call counted against `limit` may go out, and take that
-    /// slot so the next caller waits behind it.
+    /// slot so the next caller waits behind it. A 429 that arrives while a call
+    /// waits sends it to the back, into a fresh slot after the pause, so calls
+    /// queued when Slack said stop neither fire during the wait nor all at once
+    /// when it ends.
     pub async fn admit(&self, limit: Limit) {
-        let at = {
-            let mut slots = self.slots.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            let now = Instant::now();
-            let floor = slots.paused_until.map_or(now, |until| until.max(now));
-            match limit {
-                Limit::Update => {
-                    let at = slots.next_update.map_or(floor, |next| next.max(floor));
-                    slots.next_update = Some(at + self.update_every);
-                    at
-                }
-                Limit::Post(channel) => {
-                    let at = slots.next_post.get(&channel).map_or(floor, |next| (*next).max(floor));
-                    slots.next_post.insert(channel, at + self.post_every);
-                    // Slots in the past are free again; forgetting them keeps
-                    // the map to the channels being posted in right now.
-                    slots.next_post.retain(|_, next| *next > now);
-                    at
-                }
-                Limit::Unpaced => floor,
+        loop {
+            tokio::time::sleep_until(self.reserve(limit)).await;
+            if !self.paused_at(Instant::now()) {
+                return;
             }
-        };
-        tokio::time::sleep_until(at).await;
+        }
+    }
+
+    fn reserve(&self, limit: Limit) -> Instant {
+        let mut slots = self.slots.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let now = Instant::now();
+        let floor = slots.paused_until.map_or(now, |until| until.max(now));
+        match limit {
+            Limit::Update => {
+                let at = slots.next_update.map_or(floor, |next| next.max(floor));
+                slots.next_update = Some(at + self.update_every);
+                at
+            }
+            Limit::Post(channel) => {
+                let at = slots.next_post.get(&channel).map_or(floor, |next| (*next).max(floor));
+                slots.next_post.insert(channel, at + self.post_every);
+                // Slots in the past are free again; forgetting them keeps
+                // the map to the channels being posted in right now.
+                slots.next_post.retain(|_, next| *next > now);
+                at
+            }
+            Limit::Unpaced => floor,
+        }
+    }
+
+    fn paused_at(&self, now: Instant) -> bool {
+        let slots = self.slots.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        slots.paused_until.is_some_and(|until| until > now)
     }
 
     /// Slack answered 429: nothing goes out until `wait` has passed.
