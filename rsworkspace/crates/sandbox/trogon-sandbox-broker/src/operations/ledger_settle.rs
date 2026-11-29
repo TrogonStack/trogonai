@@ -26,11 +26,7 @@ impl Operations {
                 return Ok(Settled::Fenced);
             };
             let mut record = found.record;
-            let holds = record
-                .claim
-                .as_ref()
-                .is_some_and(|c| c.owner == self.owner && c.generation == token.generation);
-            if !holds || record.state != OperationState::Running {
+            if !self.held_by(&record, token) {
                 return Ok(Settled::Fenced);
             }
             let canceled = record.cancellation.is_some()
@@ -75,6 +71,23 @@ impl Operations {
         Err(OperationsError::UpdateCasExhausted)
     }
 
+    /// Whether `token` still holds the claim on a running record.
+    pub async fn holds(&self, token: &ClaimToken) -> Result<bool, OperationsError> {
+        Ok(self
+            .get(&token.tenant, &token.id)
+            .await?
+            .is_some_and(|found| self.held_by(&found.record, token)))
+    }
+
+    /// Refreshes the claim's `renewed_at`, only while `token` still holds it.
+    /// `false` when the claim moved on.
+    pub async fn renew(&self, token: &ClaimToken, now: SystemTime) -> Result<bool, OperationsError> {
+        self.update_held(token, |record| {
+            record.claim.as_mut().map(|claim| claim.renewed_at = now).is_some()
+        })
+        .await
+    }
+
     /// Puts a failed attempt back in the queue for a later one. The claim is
     /// kept so its generation keeps counting up, and the old token is fenced
     /// because the record is no longer running.
@@ -89,14 +102,7 @@ impl Operations {
                 return Ok(Settled::Fenced);
             };
             let mut record = found.record;
-            let holds = record
-                .claim
-                .as_ref()
-                .is_some_and(|c| c.owner == self.owner && c.generation == token.generation);
-            if !holds
-                || record.state != OperationState::Running
-                || !record.state.can_transition_to(OperationState::Queued)
-            {
+            if !self.held_by(&record, token) || !record.state.can_transition_to(OperationState::Queued) {
                 return Ok(Settled::Fenced);
             }
             record.state = OperationState::Queued;
@@ -142,22 +148,31 @@ impl Operations {
         token: &ClaimToken,
         apply: impl Fn(&mut Option<Box<ProviderDispatchPayload>>, &mut Option<CreateQuotaStep>),
     ) -> Result<bool, OperationsError> {
+        self.update_held(token, |record| match record.request.as_mut() {
+            Some(OperationRequest::Create { dispatch, quota, .. }) => {
+                apply(dispatch, quota);
+                true
+            }
+            _ => false,
+        })
+        .await
+    }
+
+    /// Applies `apply` to the record and stores it, only while `token` holds
+    /// the claim. `false` when the claim moved on or `apply` declined.
+    async fn update_held(
+        &self,
+        token: &ClaimToken,
+        apply: impl Fn(&mut OperationRecord) -> bool,
+    ) -> Result<bool, OperationsError> {
         for _ in 0..CAS_RETRIES {
             let Some(found) = self.get(&token.tenant, &token.id).await? else {
                 return Ok(false);
             };
             let mut record = found.record;
-            let holds = record
-                .claim
-                .as_ref()
-                .is_some_and(|c| c.owner == self.owner && c.generation == token.generation);
-            let Some(OperationRequest::Create { dispatch, quota, .. }) = record.request.as_mut() else {
-                return Ok(false);
-            };
-            if !holds || record.state != OperationState::Running {
+            if !self.held_by(&record, token) || !apply(&mut record) {
                 return Ok(false);
             }
-            apply(dispatch, quota);
             if self
                 .store
                 .update(&op_key(&token.tenant, &token.id), encode(&record)?, found.revision)

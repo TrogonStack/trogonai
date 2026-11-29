@@ -245,7 +245,7 @@ async fn durable_quota_count_survives_two_lost_counted_writes() -> TestResult {
     let store: Arc<dyn OperationStore> = fault.clone();
     let bus = LaunchBus::new(false);
     let tenant = TenantId::new("test-tenant")?;
-    let mut core = Arc::new(durable_core(bus.clone(), store.clone(), "quota-a")?);
+    let mut core = Arc::new(durable_core(bus.clone(), store.clone(), "quota/a")?);
     let request_core = core.clone();
     let request = create_with(ProviderKind::Mock, operation)?;
     interrupt_quota_drive(&fault.entered, async move {
@@ -253,7 +253,7 @@ async fn durable_quota_count_survives_two_lost_counted_writes() -> TestResult {
     })
     .await?;
     let mut observed = vec![durable_quota_values(&core, &tenant).await?];
-    for owner in ["quota-b", "quota-c", "quota-d"] {
+    for owner in ["quota/b", "quota/c", "quota/d"] {
         core = quota_restarted(&core, bus.clone(), store.clone(), owner)?;
         let recovering = core.clone();
         interrupt_quota_drive(&fault.entered, async move { recovering.recover_operations().await }).await?;
@@ -279,7 +279,7 @@ async fn durable_quota_reservation_survives_a_lost_initial_step_write() -> TestR
     let store: Arc<dyn OperationStore> = fault.clone();
     let bus = LaunchBus::new(false);
     let tenant = TenantId::new("test-tenant")?;
-    let first = Arc::new(durable_core(bus.clone(), store.clone(), "quota-a")?);
+    let first = Arc::new(durable_core(bus.clone(), store.clone(), "quota/a")?);
     let creating = first.clone();
     let request = create_with(ProviderKind::Mock, operation)?;
     interrupt_quota_drive(
@@ -287,9 +287,9 @@ async fn durable_quota_reservation_survives_a_lost_initial_step_write() -> TestR
         async move { creating.handle_lease_request(request).await },
     )
     .await?;
-    let second = quota_restarted(&first, bus.clone(), store.clone(), "quota-b")?;
+    let second = quota_restarted(&first, bus.clone(), store.clone(), "quota/b")?;
     second.recover_operations().await;
-    let third = quota_restarted(&second, bus.clone(), store.clone(), "quota-c")?;
+    let third = quota_restarted(&second, bus.clone(), store.clone(), "quota/c")?;
     third.recover_operations().await;
     assert_eq!(
         store_record(&store, &tenant, operation).await?.state,
@@ -311,7 +311,7 @@ async fn durable_quota_refund_replay_preserves_an_unrelated_reservation() -> Tes
     let store: Arc<dyn OperationStore> = fault.clone();
     let bus = InterruptedWorkerReply::new();
     let tenant = TenantId::new("test-tenant")?;
-    let mut core = Arc::new(durable_core(bus.clone(), store.clone(), "quota-a")?);
+    let mut core = Arc::new(durable_core(bus.clone(), store.clone(), "quota/a")?);
     let mut anchor = make_request(vec![ProviderKind::Mock])?;
     anchor.idempotency_key = LeaseRequestKey::new("quota-anchor-key")?;
     assert!(matches!(
@@ -328,7 +328,7 @@ async fn durable_quota_refund_replay_preserves_an_unrelated_reservation() -> Tes
     .await?;
     let mut observed = vec![durable_quota_values(&core, &tenant).await?];
     reconcile_positive_legacy_receipt(&core, &bus.inner, &store, &tenant, operation).await?;
-    for owner in ["quota-b", "quota-c", "quota-d"] {
+    for owner in ["quota/b", "quota/c", "quota/d"] {
         core = quota_restarted(&core, bus.clone(), store.clone(), owner)?;
         let recovering = core.clone();
         interrupt_quota_drive(&fault.entered, async move { recovering.recover_operations().await }).await?;
@@ -356,7 +356,7 @@ async fn durable_quota_refund_recovery_preserves_the_original_provider_denial() 
         dispatches: AtomicU32::new(1),
     });
     let tenant = TenantId::new("test-tenant")?;
-    let mut core = Arc::new(durable_core(bus.clone(), store.clone(), "denial-a")?);
+    let mut core = Arc::new(durable_core(bus.clone(), store.clone(), "denial/a")?);
     let creating = core.clone();
     let request = create_with(ProviderKind::Mock, operation)?;
     interrupt_quota_drive(
@@ -365,7 +365,7 @@ async fn durable_quota_refund_recovery_preserves_the_original_provider_denial() 
     )
     .await?;
     assert_eq!(durable_quota_values(&core, &tenant).await?, (0, 0, 0));
-    for owner in ["denial-b", "denial-c", "denial-d"] {
+    for owner in ["denial/b", "denial/c", "denial/d"] {
         core = quota_restarted(&core, bus.clone(), store.clone(), owner)?;
         let recovering = core.clone();
         interrupt_quota_drive(&fault.entered, async move { recovering.recover_operations().await }).await?;
@@ -394,7 +394,7 @@ async fn durable_quota_preflight_denial_keeps_unsettled_ownership_past_the_retry
     let store = op_store();
     let bus = InterruptedWorkerReply::new();
     let tenant = TenantId::new("test-tenant")?;
-    let mut core = Arc::new(durable_core(bus.clone(), store.clone(), "preflight-a")?);
+    let mut core = Arc::new(durable_core(bus.clone(), store.clone(), "preflight/a")?);
     bus.interrupt.store(true, Ordering::SeqCst);
     let creating = core.clone();
     let request = create_with(ProviderKind::Mock, operation)?;
@@ -416,7 +416,7 @@ async fn durable_quota_preflight_denial_keeps_unsettled_ownership_past_the_retry
                 .await?
                 .is_some()
         );
-        core = quota_restarted(&core, bus.clone(), store.clone(), &format!("preflight-{index}"))?;
+        core = quota_restarted(&core, bus.clone(), store.clone(), &format!("preflight/{index}"))?;
         Arc::get_mut(&mut core)
             .ok_or("the core is still shared")?
             .config
@@ -448,7 +448,7 @@ async fn durable_quota_preflight_denial_keeps_unsettled_ownership_past_the_retry
             .await?
             .is_some()
     );
-    core = quota_restarted(&core, bus.clone(), store.clone(), "preflight-restored")?;
+    core = quota_restarted(&core, bus.clone(), store.clone(), "preflight/restored")?;
     reconcile_positive_legacy_receipt(&core, &bus.inner, &store, &tenant, operation).await?;
     core.recover_operations().await;
     let done = store_record(&store, &tenant, operation).await?;
@@ -481,7 +481,7 @@ async fn durable_quota_nats_replay_and_release_preserve_the_exact_receipt() -> T
         let store: Arc<dyn OperationStore> = fault.clone();
         let bus = LaunchBus::new(false);
         let tenant = TenantId::new("test-tenant")?;
-        let mut first = durable_core(bus.clone(), store.clone(), "nats-a")?;
+        let mut first = durable_core(bus.clone(), store.clone(), "nats/a")?;
         first.quota = Arc::new(NatsKvQuotaStore::new(js.clone(), &bucket).await?);
         let mut core = Arc::new(first);
         let mut request = create_with(ProviderKind::Mock, operation)?;
@@ -492,7 +492,7 @@ async fn durable_quota_nats_replay_and_release_preserve_the_exact_receipt() -> T
             async move { creating.handle_lease_request(request).await },
         )
         .await?;
-        for owner in ["nats-b", "nats-c", "nats-d"] {
+        for owner in ["nats/b", "nats/c", "nats/d"] {
             core = quota_restarted(&core, bus.clone(), store.clone(), owner)?;
             Arc::get_mut(&mut core).ok_or("the core is still shared")?.quota =
                 Arc::new(NatsKvQuotaStore::new(js.clone(), &bucket).await?);

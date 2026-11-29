@@ -20,7 +20,7 @@ pub enum DispatchTransactionError {
     PreparationFenced,
     #[error("credential policy commit failed: {message}")]
     CredentialPolicy { message: String },
-    #[error("operation claim was lost before the dispatch was stored")]
+    #[error("operation claim was taken over; the lease was left alone")]
     OperationClaimLost,
     #[error("cleanup attempt identity changed")]
     CleanupIdentityChanged,

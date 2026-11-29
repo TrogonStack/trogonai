@@ -83,11 +83,17 @@ impl BrokerCore {
             announcement: Some(announcement(&record, LeaseReleasedReason::Cancelled)),
             recorded_at: SystemTime::now(),
         };
+        if let Err(error) = super::operation_fence::ensure_claim_held().await {
+            return DeleteLeaseResponse::Denied(error);
+        }
         if let Err(e) = self.pending_purges.put(&marker).await {
             warn!(error = %e, lease_id = %req.lease_id, "delete lease denied: pending purge marker write failed");
             return DeleteLeaseResponse::Denied(LeaseError::Backend { message: e.to_string() });
         }
 
+        if let Err(error) = super::operation_fence::ensure_claim_held().await {
+            return DeleteLeaseResponse::Denied(error);
+        }
         if let Err(e) = self.cancel_lease(req.lease_id.clone(), CancelIntent::Purge).await {
             warn!(error = %e, lease_id = %req.lease_id, "delete lease denied: cancel failed");
             return DeleteLeaseResponse::Denied(LeaseError::Backend { message: e.to_string() });

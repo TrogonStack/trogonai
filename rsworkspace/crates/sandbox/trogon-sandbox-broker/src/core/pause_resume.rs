@@ -20,6 +20,9 @@ impl BrokerCore {
         } else {
             subjects::provider_pause(provider, lease_id)
         };
+        super::operation_fence::ensure_claim_held()
+            .await
+            .map_err(SandboxFreezeResponse::Denied)?;
         let reply = self.bus.request(&subject, body).await.map_err(|e| {
             warn!(error = %e, lease_id = %lease_id, thaw, "freeze dispatch failed");
             SandboxFreezeResponse::Denied(LeaseError::Backend { message: e.to_string() })

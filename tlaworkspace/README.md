@@ -100,6 +100,8 @@ With two brokers and two operations on one lease, TLC finds:
 
 So renewal is what stops healthy drivers from losing claims, and fencing is
 what keeps a driver that did stall from acting on a superseded claim; neither
-covers the other. The create path already fences its worker send:
-`save_dispatch` checks the generation first. The lifecycle verbs run through
-`execute_verb` with no claim token.
+covers the other. The broker now follows the passing design: a driver renews
+its claim every `CLAIM_RENEW_EVERY` while it runs, an owner id names its
+replica so startup recovery takes only that replica's claims, and the
+lifecycle verbs run inside a fence of their claim (`core::operation_fence`).
+Creates fence their worker send through `save_dispatch`.
