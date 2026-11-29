@@ -1,9 +1,14 @@
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 
-#[path = "support/mod.rs"]
 mod support;
 
+use std::time::{Duration, SystemTime};
+
 use serde_json::json;
+use trogon_policy_eval::{
+    Action, AgentId, Chain, Effective, EgressDestination, EgressHostName, EgressPermission, EnforcementMode, Evaluator,
+    InMemoryPolicyView, Phase, PolicySnapshot, Port, Request, StalenessBudget, Subject,
+};
 use trogon_sandbox_contract::{EgressEnforcementLevel, IsolationTier, NetworkPolicy};
 use trogon_session_policy::*;
 
@@ -546,11 +551,6 @@ fn the_broker_handoff_preserves_a_stronger_full_vm_request() {
 
 #[test]
 fn a_privacy_ceiling_cannot_replace_a_missing_platform_permit() {
-    use std::time::{Duration, SystemTime};
-    use trogon_policy_eval::{
-        Action, AgentId, Chain, Effective, EgressHostName, EnforcementMode, Evaluator, InMemoryPolicyView, Phase,
-        PolicySnapshot, Port, Request, StalenessBudget, Subject,
-    };
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1000);
     let evaluator = Evaluator::new(EnforcementMode::Enforce, StalenessBudget::default());
     let snapshot = PolicySnapshot::builder(now).build();
@@ -576,11 +576,6 @@ fn a_privacy_ceiling_cannot_replace_a_missing_platform_permit() {
 
 #[test]
 fn a_platform_network_permit_cannot_widen_a_private_session_ceiling() {
-    use std::time::{Duration, SystemTime};
-    use trogon_policy_eval::{
-        Action, AgentId, Chain, Effective, EgressDestination, EgressHostName, EgressPermission, EnforcementMode,
-        Evaluator, InMemoryPolicyView, Phase, PolicySnapshot, Port, Request, StalenessBudget, Subject,
-    };
     let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1000);
     let subject = Subject::Agent(AgentId::new("agent-a").unwrap());
     let snapshot = PolicySnapshot::builder(now)
