@@ -334,26 +334,14 @@ impl FirecrackerProvider {
         };
         ledger
             .dispatch(&identity, || async {
-                let receipt = lease_of(payload.lease_id.as_str(), &payload.lease_id)
-                    .map_err(anyhow::Error::into_boxed_dyn_error)?;
-                ledger
-                    .record_backend_receipt(&identity, receipt)
-                    .await
-                    .map_err(Box::<dyn std::error::Error + Send + Sync>::from)?;
-                self.lease_inner_for_attempt(&payload.request, &payload.lease_id, Some(&identity))
-                    .await
-                    .map_err(Box::<dyn std::error::Error + Send + Sync>::from)
+                let receipt = lease_of(payload.lease_id.as_str(), &payload.lease_id)?;
+                ledger.record_backend_receipt(&identity, receipt).await?;
+                Ok::<_, anyhow::Error>(
+                    self.lease_inner_for_attempt(&payload.request, &payload.lease_id, Some(&identity))
+                        .await?,
+                )
             })
             .await
-            .map_err(|error| match error {
-                trogon_sandbox_protocol::AttemptLedgerError::Allocation(source) => {
-                    match source.downcast::<ProviderError>() {
-                        Ok(refusal) => anyhow::Error::from(*refusal),
-                        Err(source) => anyhow::Error::from_boxed(source),
-                    }
-                }
-                other => anyhow::Error::from(other),
-            })
             // The heartbeat advertises lease epochs, so the grant carries the epoch it was dispatched under.
             .map(|mut lease| {
                 lease.epoch = identity.target.epoch;

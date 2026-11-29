@@ -381,49 +381,65 @@ impl AttemptLedger {
     }
 
     /// Runs `allocate` for a new attempt, durably recording the start before and the receipt after. An attempt that
-    /// was already allocated returns its receipt without running `allocate` again.
-    pub async fn dispatch<F, Fut, E>(
-        &self,
-        identity: &LeaseAttemptIdentity,
-        allocate: F,
-    ) -> Result<ProviderLease, AttemptLedgerError>
+    /// was already allocated returns its receipt without running `allocate` again. A failed `allocate` comes back as
+    /// its own error, so a ledger failure raised inside it still reads as one rather than as the attempt's outcome.
+    pub async fn dispatch<F, Fut, E>(&self, identity: &LeaseAttemptIdentity, allocate: F) -> Result<ProviderLease, E>
     where
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<ProviderLease, E>>,
-        E: Into<Box<dyn std::error::Error + Send + Sync>>,
+        E: From<AttemptLedgerError>,
     {
         self.validate(identity)?;
         let _gate = self.gate(identity).lock_owned().await;
-        {
-            self.check_backing_file()?;
-            let mut database = self.database.lock().await;
-            let tx = database.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            if let Some(existing) = self.read(&tx, &identity.target.attempt_id)? {
-                if existing.identity != *identity {
-                    return Err(AttemptLedgerError::AttemptIdentityReused);
-                }
-                return match existing.phase {
-                    AttemptPhase::Ready => existing.receipt.ok_or(AttemptLedgerError::ReadyWithoutReceipt),
-                    AttemptPhase::Starting => Err(AttemptLedgerError::AlreadyStarted),
-                    AttemptPhase::CleanupRequested | AttemptPhase::Cleaned => Err(AttemptLedgerError::Cancelled),
-                };
-            }
-            write_state(
-                &tx,
-                &CleanupState {
-                    identity: identity.clone(),
-                    allocation_started: true,
-                    receipt: None,
-                    phase: AttemptPhase::Starting,
-                    intent: CancelIntent::Release,
-                    backend_cleaned: false,
-                },
-            )?;
-            tx.commit()?;
+        if let Some(receipt) = self.begin_attempt(identity).await? {
+            return Ok(receipt);
         }
-        let mut receipt = allocate()
-            .await
-            .map_err(|error| AttemptLedgerError::Allocation(error.into()))?;
+        let receipt = allocate().await?;
+        Ok(self.finish_attempt(identity, receipt).await?)
+    }
+
+    /// Durably records the start of a new attempt, or returns the receipt of one already allocated.
+    async fn begin_attempt(
+        &self,
+        identity: &LeaseAttemptIdentity,
+    ) -> Result<Option<ProviderLease>, AttemptLedgerError> {
+        self.check_backing_file()?;
+        let mut database = self.database.lock().await;
+        let tx = database.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if let Some(existing) = self.read(&tx, &identity.target.attempt_id)? {
+            if existing.identity != *identity {
+                return Err(AttemptLedgerError::AttemptIdentityReused);
+            }
+            return match existing.phase {
+                AttemptPhase::Ready => existing
+                    .receipt
+                    .map(Some)
+                    .ok_or(AttemptLedgerError::ReadyWithoutReceipt),
+                AttemptPhase::Starting => Err(AttemptLedgerError::AlreadyStarted),
+                AttemptPhase::CleanupRequested | AttemptPhase::Cleaned => Err(AttemptLedgerError::Cancelled),
+            };
+        }
+        write_state(
+            &tx,
+            &CleanupState {
+                identity: identity.clone(),
+                allocation_started: true,
+                receipt: None,
+                phase: AttemptPhase::Starting,
+                intent: CancelIntent::Release,
+                backend_cleaned: false,
+            },
+        )?;
+        tx.commit()?;
+        Ok(None)
+    }
+
+    /// Durably records the receipt of an allocated attempt, unless it was cancelled while allocating.
+    async fn finish_attempt(
+        &self,
+        identity: &LeaseAttemptIdentity,
+        mut receipt: ProviderLease,
+    ) -> Result<ProviderLease, AttemptLedgerError> {
         receipt.worker_id = Some(self.worker_id.clone());
         receipt.attempt_id = Some(identity.target.attempt_id.clone());
         self.check_backing_file()?;

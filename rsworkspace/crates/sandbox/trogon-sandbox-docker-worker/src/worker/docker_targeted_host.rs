@@ -13,14 +13,9 @@ pub(super) struct DockerTargetedHost {
 }
 
 /// A failed Docker dispatch, told apart by the ledger failure behind it.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
+#[error(transparent)]
 pub(super) struct DockerDispatchError(anyhow::Error);
-
-impl std::fmt::Display for DockerDispatchError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
 
 impl trogon_sandbox_protocol::LedgerFailure for DockerDispatchError {
     fn ledger_failure(&self) -> Option<&trogon_sandbox_protocol::AttemptLedgerError> {

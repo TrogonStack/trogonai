@@ -8,11 +8,16 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_protocol::{AttemptLedger, AttemptLedgerError, AttemptPhase};
 
-type Boxed = std::io::Error;
+type Boxed = AttemptLedgerError;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn boxed(message: &str) -> Boxed {
-    Boxed::other(message.to_owned())
+    other(message)
+}
+
+/// A backend failure inside `allocate`, as a provider would report it.
+fn other(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Boxed {
+    AttemptLedgerError::Allocation(error.into())
 }
 
 fn worker() -> Result<WorkerId, Box<dyn std::error::Error>> {
@@ -33,11 +38,11 @@ fn identity() -> Result<LeaseAttemptIdentity, Box<dyn std::error::Error>> {
 
 fn receipt() -> Result<ProviderLease, Boxed> {
     Ok(ProviderLease {
-        sandbox_id: SandboxId::new("native-adoption-sandbox").map_err(Boxed::other)?,
+        sandbox_id: SandboxId::new("native-adoption-sandbox").map_err(other)?,
         evidence_subject: "sandbox.evidence.adoption-lease".to_owned(),
         worker_id: None,
         attempt_id: None,
-        epoch: Some(LeaseEpoch::new(7).map_err(Boxed::other)?),
+        epoch: Some(LeaseEpoch::new(7).map_err(other)?),
     })
 }
 
@@ -159,10 +164,7 @@ async fn adoption_reopen_never_promotes_interrupted_allocation() -> TestResult {
         let outcome = ledger
             .dispatch(&expected, || async {
                 if has_receipt {
-                    ledger
-                        .record_backend_receipt(&expected, receipt()?)
-                        .await
-                        .map_err(Boxed::other)?;
+                    ledger.record_backend_receipt(&expected, receipt()?).await?;
                 }
                 Err::<ProviderLease, Boxed>(boxed("allocation reply was lost before Ready"))
             })
@@ -280,7 +282,7 @@ async fn adoption_reopen_fences_a_ready_receipt_without_native_identity() -> Tes
     let ledger = open(&path)?;
     let expected = identity()?;
     let mut incomplete = receipt()?;
-    incomplete.sandbox_id = SandboxId::new("   ").map_err(Boxed::other)?;
+    incomplete.sandbox_id = SandboxId::new("   ").map_err(other)?;
     ledger
         .dispatch(&expected, || async { Ok::<_, Boxed>(incomplete) })
         .await?;
@@ -349,13 +351,11 @@ async fn exact_lease_ownership_survives_every_attempt_phase_and_cleaned_reopen()
     assert!(!ledger.has_lease(&expected.lease_id).await?);
     ledger
         .dispatch(&expected, || async {
-            let states = ledger.try_states().await.map_err(Boxed::other)?;
+            let states = ledger.try_states().await?;
             if states.first().map(|state| state.phase) != Some(AttemptPhase::Starting) {
                 return Err(boxed("the attempt must be Starting while allocating"));
             }
-            if !ledger.has_lease(&expected.lease_id).await.map_err(Boxed::other)?
-                || ledger.has_lease(&unknown).await.map_err(Boxed::other)?
-            {
+            if !ledger.has_lease(&expected.lease_id).await? || ledger.has_lease(&unknown).await? {
                 return Err(boxed("ownership must be exact while allocating"));
             }
             receipt()

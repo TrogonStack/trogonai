@@ -61,8 +61,7 @@ impl KubeVirtDispatch<'_> {
                 };
                 launch_lease(allocate, emitter, dispatch).await
             })
-            .await
-            .map_err(ProviderError::backend)?;
+            .await?;
         let _gate = self.provider.authority_gate(&dispatch.lease_id).lock_owned().await;
         let current = self
             .provider

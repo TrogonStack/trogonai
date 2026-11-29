@@ -15,11 +15,16 @@ use trogon_sandbox_protocol::{
     PurgeOutcome,
 };
 
-type Boxed = std::io::Error;
+type Boxed = AttemptLedgerError;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn boxed(message: &str) -> Boxed {
-    Boxed::other(message.to_owned())
+    other(message)
+}
+
+/// A backend failure inside `allocate`, as a provider would report it.
+fn other(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Boxed {
+    AttemptLedgerError::Allocation(error.into())
 }
 
 fn identity(ledger: &AttemptLedger) -> Result<LeaseAttemptIdentity, Box<dyn std::error::Error>> {
@@ -41,7 +46,7 @@ fn receipt() -> Result<ProviderLease, Boxed> {
 fn receipt_for(sandbox: &str) -> Result<ProviderLease, Boxed> {
     Ok(ProviderLease {
         epoch: None,
-        sandbox_id: SandboxId::new(sandbox).map_err(Boxed::other)?,
+        sandbox_id: SandboxId::new(sandbox).map_err(other)?,
         evidence_subject: "sandbox.evidence.lease-a".to_owned(),
         worker_id: None,
         attempt_id: None,
@@ -136,10 +141,7 @@ async fn assignment_epoch_allows_the_owned_allocation_receipt() -> TestResult {
     assignment.target.epoch = Some(LeaseEpoch::new(7)?);
     let allocated = ledger
         .dispatch(&assignment, || async {
-            ledger
-                .record_backend_receipt(&assignment, receipt()?)
-                .await
-                .map_err(Boxed::other)?;
+            ledger.record_backend_receipt(&assignment, receipt()?).await?;
             receipt()
         })
         .await?;
@@ -388,10 +390,7 @@ async fn backend_identity_is_durable_before_allocation_finishes() -> TestResult 
     let identity = identity(&ledger)?;
     let outcome = ledger
         .dispatch(&identity, || async {
-            ledger
-                .record_backend_receipt(&identity, receipt()?)
-                .await
-                .map_err(Boxed::other)?;
+            ledger.record_backend_receipt(&identity, receipt()?).await?;
             Err::<ProviderLease, Boxed>(boxed("boot failed after create"))
         })
         .await;
@@ -416,10 +415,7 @@ async fn recording_a_receipt_stamps_the_worker_and_attempt() -> TestResult {
     let identity = identity(&ledger)?;
     let outcome = ledger
         .dispatch(&identity, || async {
-            ledger
-                .record_backend_receipt(&identity, receipt()?)
-                .await
-                .map_err(Boxed::other)?;
+            ledger.record_backend_receipt(&identity, receipt()?).await?;
             Err::<ProviderLease, Boxed>(boxed("interrupted"))
         })
         .await;
@@ -782,10 +778,7 @@ async fn the_backend_resource_of_an_attempt_cannot_change() -> TestResult {
     let identity = identity(&ledger)?;
     let outcome = ledger
         .dispatch(&identity, || async {
-            ledger
-                .record_backend_receipt(&identity, receipt_for("first")?)
-                .await
-                .map_err(Boxed::other)?;
+            ledger.record_backend_receipt(&identity, receipt_for("first")?).await?;
             let swapped = ledger.record_backend_receipt(&identity, receipt_for("second")?).await;
             assert!(matches!(swapped, Err(AttemptLedgerError::BackendIdentityChanged)));
             receipt_for("third")

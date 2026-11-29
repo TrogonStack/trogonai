@@ -25,3 +25,11 @@ impl ProviderError {
         Self::Backend(error.into())
     }
 }
+
+/// A ledger failure is a failure of the backing platform, still readable as one through
+/// [`LedgerFailure`](crate::LedgerFailure).
+impl From<crate::AttemptLedgerError> for ProviderError {
+    fn from(error: crate::AttemptLedgerError) -> Self {
+        Self::backend(error)
+    }
+}

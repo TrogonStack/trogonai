@@ -1,10 +1,13 @@
 //! Vendor passthrough option helpers.
 
 use serde_json::{Map, Value, json};
-use trogon_sandbox_contract::{ProviderDispatchReply, ProviderKind};
+use trogon_sandbox_contract::{
+    DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseId, ProviderDispatchReply, ProviderKind,
+    ProviderLease,
+};
 use trogon_sandbox_protocol::{
-    AttemptLedgerError, LedgerFailure, NativeOptionsError, ProviderError, dispatch_failure_reply, optional_bool,
-    optional_choice, optional_u64, options_for, reject_unknown_keys, targeted_failure_reply,
+    AttemptLedger, AttemptLedgerError, LedgerFailure, NativeOptionsError, ProviderError, dispatch_failure_reply,
+    optional_bool, optional_choice, optional_u64, options_for, reject_unknown_keys, targeted_failure_reply,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -149,6 +152,37 @@ fn a_ledger_failure_that_left_the_attempt_alone_is_unavailable_not_a_launch_fail
         targeted_failure_reply(&ProviderError::backend(std::io::Error::other("no ledger involved"))),
         ProviderDispatchReply::LaunchFailed { .. }
     ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_ledger_failure_inside_an_allocation_reaches_the_reply_as_unavailable() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let ledger = AttemptLedger::open(dir.path().join("ledger.sqlite3"), ProviderKind::Fly, None)?;
+    let identity = LeaseAttemptIdentity {
+        lease_id: LeaseId::new("lease-a"),
+        provider: ProviderKind::Fly,
+        target: DispatchTarget {
+            epoch: None,
+            worker_id: ledger.worker_id().clone(),
+            attempt_id: DispatchAttemptId::new("attempt-a")?,
+        },
+    };
+    let failed = ledger
+        .dispatch(&identity, || async {
+            Err::<ProviderLease, _>(ProviderError::from(AttemptLedgerError::Locked))
+        })
+        .await;
+    let Err(error) = failed else {
+        return Err("the allocation failed".into());
+    };
+    assert!(
+        matches!(
+            targeted_failure_reply(&error),
+            ProviderDispatchReply::Unavailable { .. }
+        ),
+        "{error}"
+    );
     Ok(())
 }
 

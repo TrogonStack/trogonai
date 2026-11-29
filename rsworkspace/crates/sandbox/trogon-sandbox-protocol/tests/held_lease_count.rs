@@ -4,7 +4,7 @@ use trogon_sandbox_contract::{
     CancelIntent, DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseId, ProviderCleanupRequest,
     ProviderKind, ProviderLease, SandboxId,
 };
-use trogon_sandbox_protocol::{AttemptLedger, held_lease_count};
+use trogon_sandbox_protocol::{AttemptLedger, AttemptLedgerError, held_lease_count};
 
 type Boxed<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 type TestResult = Boxed<()>;
@@ -29,9 +29,10 @@ async fn dispatched(ledger: &AttemptLedger, lease: &str) -> Boxed<LeaseAttemptId
     let identity = identity(ledger, lease)?;
     ledger
         .dispatch(&identity, || async {
-            Ok::<_, std::io::Error>(ProviderLease {
+            Ok::<_, AttemptLedgerError>(ProviderLease {
                 epoch: None,
-                sandbox_id: SandboxId::new(format!("sandbox-{lease}")).map_err(std::io::Error::other)?,
+                sandbox_id: SandboxId::new(format!("sandbox-{lease}"))
+                    .map_err(|error| AttemptLedgerError::Allocation(error.into()))?,
                 evidence_subject: format!("sandbox.evidence.{lease}"),
                 worker_id: None,
                 attempt_id: None,

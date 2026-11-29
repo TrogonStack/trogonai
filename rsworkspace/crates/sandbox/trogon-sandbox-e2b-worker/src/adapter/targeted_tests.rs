@@ -319,7 +319,7 @@ async fn a_cleanup_of_an_attempt_without_a_receipt_fails() -> TestResult {
     let attempt = rig
         .ledger
         .dispatch(&identity, || async {
-            Err::<ProviderLease, std::io::Error>(std::io::Error::other("no"))
+            Err::<ProviderLease, _>(trogon_sandbox_protocol::AttemptLedgerError::Allocation("no".into()))
         })
         .await;
     assert!(attempt.is_err());
@@ -348,7 +348,9 @@ async fn a_cleanup_of_a_lease_this_process_does_not_hold_skips_a_sandbox_already
         .reserve(&TenantId::new("t")?, &identity, Some(recovery))
         .await?;
     rig.ledger
-        .dispatch(&identity, || async { Ok::<_, std::io::Error>(adopted) })
+        .dispatch(&identity, || async {
+            Ok::<_, trogon_sandbox_protocol::AttemptLedgerError>(adopted)
+        })
         .await?;
     let _delete = mount(&rig.server, "DELETE", "/sandboxes/sbx1", ResponseTemplate::new(204)).await;
     let _state = mount(&rig.server, "GET", "/sandboxes/sbx1", ResponseTemplate::new(404)).await;

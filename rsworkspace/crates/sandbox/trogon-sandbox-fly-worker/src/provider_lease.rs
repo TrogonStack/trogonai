@@ -178,6 +178,5 @@ impl FlyProvider {
                 self.lease_inner(request, &dispatch.lease_id, Some(&identity))
             })
             .await
-            .map_err(FlyProviderError::from)
     }
 }
