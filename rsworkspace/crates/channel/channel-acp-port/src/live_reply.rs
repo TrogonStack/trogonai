@@ -24,7 +24,10 @@ use crate::pipeline::{EditText, interval_after};
 /// The messages a reply occupies so far, each with the text it shows.
 pub(crate) struct LiveReply<M> {
     shown: Vec<(M, String)>,
-    /// The whole reply as last shown, which a closing note is appended to.
+    /// The whole reply as last asked to be shown, which a closing note is
+    /// appended to. Recorded before showing, so a note after a show that failed
+    /// part way closes that text rather than rewinding chunks it already
+    /// updated.
     text: String,
 }
 
@@ -108,6 +111,7 @@ impl<M> LiveReply<M> {
         T: Copy,
         O: EditText<T, Message = M>,
     {
+        text.clone_into(&mut self.text);
         for (index, chunk) in outbound.chunks(text).into_iter().enumerate() {
             match self.shown.get_mut(index) {
                 Some((_, shown)) if shown == chunk => {}
@@ -121,7 +125,6 @@ impl<M> LiveReply<M> {
                 }
             }
         }
-        text.clone_into(&mut self.text);
         Ok(())
     }
 }
