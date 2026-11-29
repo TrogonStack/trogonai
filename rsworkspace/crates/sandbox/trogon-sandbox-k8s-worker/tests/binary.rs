@@ -2,6 +2,7 @@ mod support;
 
 use std::path::{Path, PathBuf};
 use std::process::Output;
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures::StreamExt;
@@ -9,9 +10,10 @@ use serde_json::{Value, json};
 use support::*;
 use tokio::process::{Child, Command};
 use trogon_nats::test_support::JetStreamTestServer;
-use trogon_sandbox_contract::ProviderKind;
+use trogon_sandbox_contract::{DispatchAttemptId, LeaseEpoch, LeaseId, ProviderKind, TenantId};
+use trogon_sandbox_k8s_worker::{K8sVerb, WarmPool, WarmPoolConfig};
 use trogon_sandbox_protocol::Provider;
-use trogon_sandbox_protocol::{nats_transfer, subjects};
+use trogon_sandbox_protocol::{AUTH_HEADER, VerbScope, nats_transfer, subjects};
 use trogon_sandbox_providers::K8sMicroVmConfig;
 
 const BINARY: &str = env!("CARGO_BIN_EXE_trogon-sandbox-k8s-worker");
@@ -319,8 +321,6 @@ impl SignedWorker {
     }
 
     async fn verb(&self, subject: String, lease: &str, signed_for: &str, body: Value) -> Boxed<Value> {
-        use trogon_sandbox_contract::{DispatchAttemptId, LeaseEpoch, LeaseId, TenantId};
-        use trogon_sandbox_protocol::{AUTH_HEADER, VerbScope};
         let scope = VerbScope {
             tenant: TenantId::new("tenant-a")?,
             lease_id: LeaseId::new(lease),
@@ -447,8 +447,6 @@ async fn signed_dispatch_replays_across_processes_and_cleans_only_its_recorded_u
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_targeted_warm_claim_survives_restart_and_rollback_to_a_cold_job() -> TestResult {
-    use std::sync::Arc;
-    use trogon_sandbox_k8s_worker::{K8sVerb, WarmPool, WarmPoolConfig};
     let world = World::with(
         K8sMicroVmConfig::new(NAMESPACE).with_resource_naming(trogon_sandbox_providers::K8sResourceNaming::Sandbox),
         |parts| {

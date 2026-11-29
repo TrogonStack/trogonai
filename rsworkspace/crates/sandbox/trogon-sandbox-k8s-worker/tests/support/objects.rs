@@ -34,3 +34,42 @@ pub(super) fn merge_patch(target: &mut Value, patch: Value) {
         *target = patch;
     }
 }
+
+fn selected(object: &Value, selector: &str) -> bool {
+    selector.split(',').filter(|term| !term.is_empty()).all(|term| {
+        let labels = &object["metadata"]["labels"];
+        if let Some((key, value)) = term.split_once("!=") {
+            return labels[key].as_str() != Some(value);
+        }
+        if let Some((key, value)) = term.split_once('=') {
+            return labels[key].as_str() == Some(value.trim_start_matches('='));
+        }
+        if let Some(key) = term.strip_prefix('!') {
+            return labels.get(key).is_none();
+        }
+        labels.get(term).is_some()
+    })
+}
+
+impl State {
+    pub(super) fn list(&self, collection: &str, query: &str) -> Vec<Value> {
+        let all = params(query);
+        let label = all
+            .iter()
+            .find(|(name, _)| name == "labelSelector")
+            .map(|(_, value)| value.clone())
+            .unwrap_or_default();
+        let field = all
+            .iter()
+            .find(|(name, _)| name == "fieldSelector")
+            .map(|(_, value)| value.clone())
+            .unwrap_or_default();
+        self.objects
+            .iter()
+            .filter(|((kind, _), _)| kind == collection)
+            .filter(|(_, object)| selected(object, &label))
+            .filter(|((_, name), _)| field.strip_prefix("metadata.name=").is_none_or(|wanted| wanted == name))
+            .map(|(_, object)| object.clone())
+            .collect()
+    }
+}

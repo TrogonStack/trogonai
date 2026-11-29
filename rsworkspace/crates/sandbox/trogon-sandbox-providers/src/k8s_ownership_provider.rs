@@ -44,7 +44,7 @@ impl K8sMicroVmProvider {
     pub(crate) fn stamp_allocation(&self, labels: &mut BTreeMap<String, String>) {
         if let Some(recorder) = &self.recorder {
             labels.insert(
-                crate::k8s_receipt_recorder::ALLOCATION_LABEL.into(),
+                crate::k8s_receipt_recorder::constants::ALLOCATION_LABEL.into(),
                 recorder.allocation_id().to_string(),
             );
         }
@@ -418,12 +418,13 @@ impl K8sMicroVmProvider {
             resources.extend(owned_pods.into_iter().map(|(_, receipt)| receipt));
             resources.extend(self.owned_resource_receipts(&owner).await?);
             leases.push(ConfirmedK8sLease {
-                awaiting_uid_record: job
-                    .metadata
-                    .finalizers
-                    .as_ref()
-                    .is_some_and(|fs| fs.iter().any(|f| f == crate::k8s_receipt_recorder::RECEIPT_FINALIZER)),
-                allocation: labels.get(crate::k8s_receipt_recorder::ALLOCATION_LABEL).cloned(),
+                awaiting_uid_record: job.metadata.finalizers.as_ref().is_some_and(|fs| {
+                    fs.iter()
+                        .any(|f| f == crate::k8s_receipt_recorder::constants::RECEIPT_FINALIZER)
+                }),
+                allocation: labels
+                    .get(crate::k8s_receipt_recorder::constants::ALLOCATION_LABEL)
+                    .cloned(),
                 tenant: labels.get(crate::LABEL_TENANT_ID).cloned(),
                 lease_id: lease_id.clone(),
                 owner,
@@ -491,7 +492,9 @@ impl K8sMicroVmProvider {
             }
             leases.push(ConfirmedK8sLease {
                 awaiting_uid_record: false,
-                allocation: labels.get(crate::k8s_receipt_recorder::ALLOCATION_LABEL).cloned(),
+                allocation: labels
+                    .get(crate::k8s_receipt_recorder::constants::ALLOCATION_LABEL)
+                    .cloned(),
                 tenant: labels.get(crate::LABEL_TENANT_ID).cloned(),
                 lease_id: lease_id.clone(),
                 owner: owner.clone(),

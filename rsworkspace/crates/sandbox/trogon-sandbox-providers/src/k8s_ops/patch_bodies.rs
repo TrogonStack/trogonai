@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use k8s_openapi::api::networking::v1::NetworkPolicySpec;
-use k8s_openapi::apimachinery::pkg::apis::meta::v1::OwnerReference;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::{ObjectMeta, OwnerReference};
 use serde::Serialize;
 
 /// Merge patch body that replaces a Secret's owner references.
@@ -71,5 +71,37 @@ pub(crate) struct NetworkPolicySpecPatch<'a> {
 impl<'a> NetworkPolicySpecPatch<'a> {
     pub(crate) fn new(spec: &'a NetworkPolicySpec) -> Self {
         Self { spec }
+    }
+}
+
+/// Resumes the prepared Job and clears its preparation annotation in one merge patch.
+#[derive(Debug, Serialize)]
+pub(crate) struct ResumeJobPatch {
+    metadata: ResumeJobMetadata,
+    spec: JobSuspension,
+}
+
+#[derive(Debug, Serialize)]
+struct ResumeJobMetadata {
+    #[serde(flatten)]
+    fence: ObjectMeta,
+    // A null map entry removes just this annotation.
+    annotations: BTreeMap<&'static str, ()>,
+}
+
+#[derive(Debug, Serialize)]
+struct JobSuspension {
+    suspend: bool,
+}
+
+impl ResumeJobPatch {
+    pub(crate) fn new(fence: ObjectMeta) -> Self {
+        Self {
+            metadata: ResumeJobMetadata {
+                fence,
+                annotations: BTreeMap::from([(super::constants::PREPARING_JOB_ANNOTATION, ())]),
+            },
+            spec: JobSuspension { suspend: false },
+        }
     }
 }

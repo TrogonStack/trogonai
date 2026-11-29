@@ -32,7 +32,7 @@ fn resource_api(client: &Client, kind: K8sResourceKind, namespace: &str) -> Api<
 pub(crate) fn without_receipt_finalizer(metadata: &ObjectMeta) -> Option<Vec<String>> {
     let mut remaining = metadata.finalizers.clone()?;
     let count = remaining.len();
-    remaining.retain(|f| f != crate::k8s_receipt_recorder::RECEIPT_FINALIZER);
+    remaining.retain(|f| f != crate::k8s_receipt_recorder::constants::RECEIPT_FINALIZER);
     (remaining.len() != count).then_some(remaining)
 }
 
@@ -104,8 +104,15 @@ pub(crate) async fn delete_exact_resource(
         let revision = metadata
             .resource_version
             .ok_or(K8sOwnershipError::OwnershipRevisionMissing)?;
-        let patch =
-            serde_json::json!({"metadata":{"uid":receipt.uid(),"resourceVersion":revision,"finalizers":remaining}});
+        let patch = std::collections::BTreeMap::from([(
+            "metadata",
+            ObjectMeta {
+                uid: Some(receipt.uid().to_owned()),
+                resource_version: Some(revision),
+                finalizers: Some(remaining),
+                ..Default::default()
+            },
+        )]);
         api.patch(receipt.name(), &PatchParams::default(), &Patch::Merge(patch))
             .await?;
         if exact_resource_is_gone(client, receipt).await? {

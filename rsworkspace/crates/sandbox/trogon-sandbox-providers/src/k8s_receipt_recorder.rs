@@ -1,3 +1,5 @@
+pub(crate) mod constants;
+
 use std::error::Error;
 
 use crate::K8sResourceReceipt;
@@ -11,8 +13,3 @@ pub trait K8sReceiptRecorder: Send + Sync {
     fn claiming(&self, pod: &K8sResourceReceipt) -> Result<(), Box<dyn Error + Send + Sync>>;
     fn record(&self, receipt: &K8sResourceReceipt) -> Result<(), Box<dyn Error + Send + Sync>>;
 }
-
-pub(crate) const ALLOCATION_LABEL: &str = "sandbox.trogon.live/allocation";
-
-/// Keeps a just-created Job discoverable until the worker has committed its UID.
-pub(crate) const RECEIPT_FINALIZER: &str = "sandbox.trogon.live/record-uid";

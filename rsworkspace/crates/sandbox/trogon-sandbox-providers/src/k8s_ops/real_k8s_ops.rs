@@ -17,7 +17,7 @@ use trogon_sandbox_contract::{OutputRetention, OutputTruncation};
 
 use crate::k8s_ops::constants::TTY_RESIZE_QUEUE;
 use crate::k8s_ops::patch_bodies::{
-    ConfigMapDataPatch, FencedLabelsPatch, NetworkPolicySpecPatch, OwnerReferencesPatch,
+    ConfigMapDataPatch, FencedLabelsPatch, NetworkPolicySpecPatch, OwnerReferencesPatch, ResumeJobPatch,
 };
 use crate::k8s_ops::{
     ApiServerClock, FencedPatchOutcome, InteractivePodExec, JobListing, JobPhase, K8sOps, PodExecOutput, PodListing,
@@ -152,16 +152,20 @@ impl K8sOps for RealK8sOps {
 
     async fn resume_owned_job(&self, owner: &K8sResourceReceipt) -> Result<Job, K8sOpsError> {
         let jobs = Api::<Job>::namespaced(self.client.clone(), owner.namespace());
-        let mut patch = serde_json::json!({"metadata": {"uid": owner.uid(), "annotations": {(crate::k8s_ops::constants::PREPARING_JOB_ANNOTATION): null}}, "spec": {"suspend": false}});
         let metadata = jobs.get_metadata(owner.name()).await?.metadata;
+        let mut fence = ObjectMeta {
+            uid: Some(owner.uid().to_owned()),
+            ..Default::default()
+        };
         if let Some(remaining) = crate::k8s_ownership_cluster::without_receipt_finalizer(&metadata) {
-            patch["metadata"]["resourceVersion"] = serde_json::json!(
+            fence.resource_version = Some(
                 metadata
                     .resource_version
-                    .ok_or(crate::K8sOwnershipError::OwnershipRevisionMissing)?
+                    .ok_or(crate::K8sOwnershipError::OwnershipRevisionMissing)?,
             );
-            patch["metadata"]["finalizers"] = serde_json::json!(remaining);
+            fence.finalizers = Some(remaining);
         }
+        let patch = ResumeJobPatch::new(fence);
         Ok(jobs
             .patch(owner.name(), &PatchParams::default(), &Patch::Merge(patch))
             .await?)

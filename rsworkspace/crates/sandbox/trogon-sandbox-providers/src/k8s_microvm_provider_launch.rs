@@ -478,7 +478,7 @@ impl K8sMicroVmProvider {
                 job.metadata
                     .finalizers
                     .get_or_insert_default()
-                    .push(crate::k8s_receipt_recorder::RECEIPT_FINALIZER.into());
+                    .push(crate::k8s_receipt_recorder::constants::RECEIPT_FINALIZER.into());
             }
             let created = self
                 .ops
