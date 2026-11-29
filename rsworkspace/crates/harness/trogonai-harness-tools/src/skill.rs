@@ -13,7 +13,7 @@ use trogonai_harness_contracts::{
 use trogonai_harness_host::{FileSystem, Tracer};
 use trogonai_harness_skills::{
     CallPreparation, Catalog, ExecuteOutput, LoadEnv, PreparedSkill, RootPolicy, SharedSymlinkAuthorities, Skill,
-    SkillDiagnostic, SkillExecution, SkillLocationError, SkillLocations, SkillRequest, load_skill,
+    SkillDiagnostic, SkillExecution, SkillLoadLog, SkillLocationError, SkillLocations, SkillRequest, load_skill,
     load_visible_skills_with_authorities, load_whole_by_location, prepare_identity, resource_path_or_main,
     trace_diagnostics,
 };
@@ -162,6 +162,7 @@ pub struct SkillTool {
     max_tool_result_bytes: Option<OutputLimit>,
     tracer: Tracer,
     authorities: SharedSymlinkAuthorities,
+    load_log: SkillLoadLog,
 }
 
 /// [`prepare_input`](Self::prepare_input)'s own failure, widening
@@ -225,6 +226,7 @@ impl SkillTool {
             max_tool_result_bytes: Some(OutputLimit::DEFAULT),
             tracer: Tracer::disabled(),
             authorities: SharedSymlinkAuthorities::default(),
+            load_log: SkillLoadLog::default(),
         }
     }
 
@@ -253,6 +255,13 @@ impl SkillTool {
     #[must_use]
     pub fn with_symlink_authorities(mut self, authorities: SharedSymlinkAuthorities) -> Self {
         self.authorities = authorities;
+        self
+    }
+
+    /// Records every file a load reads in the run's shared log.
+    #[must_use]
+    pub fn with_load_log(mut self, load_log: SkillLoadLog) -> Self {
+        self.load_log = load_log;
         self
     }
 
@@ -381,8 +390,8 @@ impl SkillTool {
             max_tool_result_bytes: self.max_tool_result_bytes,
             authorities: &authorities,
         };
-        if input.name.is_some() {
-            return load_skill(
+        let execution = if input.name.is_some() {
+            load_skill(
                 env,
                 SkillRequest {
                     name: input.name.as_deref().unwrap_or(""),
@@ -391,9 +400,14 @@ impl SkillTool {
                     offset: input.offset,
                 },
             )
-            .await;
+            .await?
+        } else {
+            load_whole_by_location(env, prepared.skill.path(), input.resource.as_deref(), cancel).await?
+        };
+        if let Some(file) = execution.loaded_file() {
+            self.load_log.record(file);
         }
-        load_whole_by_location(env, prepared.skill.path(), input.resource.as_deref(), cancel).await
+        Ok(execution)
     }
 
     async fn load_input(
@@ -499,6 +513,7 @@ fn execution_from_prepare_failure(output: ExecuteOutput) -> SkillExecution {
         model_output: output.model_output,
         notice: output.notice,
         diagnostic_notice: output.diagnostic_notice,
+        loaded_file: None,
     })
 }
 

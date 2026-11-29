@@ -116,6 +116,44 @@ fn a_resource_longer_than_the_ceiling_comes_back_cut_at_a_line() {
 }
 
 #[test]
+fn the_digest_covers_the_whole_file_so_an_edit_past_the_size_limit_still_changes_it() {
+    let path = "/work/.trogonai-agent/skills/deploy/SKILL.md";
+    let original = "shown line\nhidden tail one\n";
+    let edited = "shown line\nhidden tail two\n";
+
+    let before = read(
+        &MemoryFileSystem::new().with_file(path, original),
+        "SKILL.md",
+        bytes(12),
+    );
+    let after = read(&MemoryFileSystem::new().with_file(path, edited), "SKILL.md", bytes(12));
+
+    assert_eq!(before.text, after.text, "the limit hides the edit from the text");
+    assert_eq!(before.content_hash, Some(ContentHash::of(original.as_bytes())));
+    assert_eq!(after.content_hash, Some(ContentHash::of(edited.as_bytes())));
+}
+
+#[test]
+fn a_file_past_the_emergency_ceiling_has_no_digest() {
+    let files = MemoryFileSystem::new().with_file(
+        "/work/.trogonai-agent/skills/deploy/SKILL.md",
+        "longer than the ceiling\n",
+    );
+
+    let read = block_on(read_skill_resource_with_ceiling(
+        &files,
+        Path::new("/work/.trogonai-agent/skills/deploy"),
+        "SKILL.md",
+        bytes(4096),
+        6,
+        None,
+    ))
+    .expect("a file past the ceiling is still read up to it");
+
+    assert_eq!(read.content_hash, None);
+}
+
+#[test]
 fn a_character_straddling_the_ceiling_is_not_mistaken_for_a_file_that_is_not_text() {
     let files = MemoryFileSystem::new().with_file("/work/.trogonai-agent/skills/deploy/SKILL.md", "aaaa\u{2603}bbbb\n");
 

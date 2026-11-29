@@ -361,6 +361,11 @@ pub struct GatheredContextSnapshot {
     pub contribution: Option<GatheredContribution>,
     /// The sources it came from.
     pub delivered_sources: Vec<String>,
+    /// The admitted revision of each source it came from.
+    ///
+    /// Kept for the run's provenance record only. The delivery ledger does not
+    /// read it, so carrying it changes nothing about what a turn is shown.
+    pub source_stamps: Vec<trogonai_harness_types::context_note::ContextSourceStamp>,
     /// The places that were looked at.
     pub evaluated_endpoints: Vec<String>,
     /// What a person is to be told about the gathering itself.
@@ -706,6 +711,7 @@ impl Registry {
         GatheredContextSnapshot {
             contribution,
             delivered_sources: gathered.delivered_sources,
+            source_stamps: gathered.source_stamps,
             evaluated_endpoints: gathered.evaluated_endpoints,
             notices: gathered.notices,
             delivery: gathered.delivery,

@@ -34,6 +34,22 @@ pub struct SkillOutput {
     pub notice: Option<String>,
     /// What the person is told about what discovery could not read.
     pub diagnostic_notice: Option<String>,
+    /// The file this load read, when it read one whole enough to digest.
+    pub loaded_file: Option<LoadedSkillFile>,
+}
+
+/// One skill file a load read, named by where it is and what it held.
+///
+/// This is provenance, not authority: it lets two runs be compared to say
+/// which skill file changed between them, and grants nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadedSkillFile {
+    /// The skill the file belongs to.
+    pub skill: String,
+    /// Where the file was read from.
+    pub path: std::path::PathBuf,
+    /// SHA-256 of every byte of the file as it was read.
+    pub content_hash: trogonai_harness_types::ContentHash,
 }
 
 /// Whether the skill loaded, carrying the same output either way.
@@ -81,6 +97,24 @@ impl SkillExecution {
         }
     }
 
+    /// The file a successful load read. A refusal read nothing to name.
+    #[must_use]
+    pub fn loaded_file(&self) -> Option<&LoadedSkillFile> {
+        match self {
+            Self::Loaded(output) => output.loaded_file.as_ref(),
+            Self::Failure(_) => None,
+        }
+    }
+
+    /// Records the file a load read.
+    #[must_use]
+    pub fn with_loaded_file(mut self, file: Option<LoadedSkillFile>) -> Self {
+        if let Self::Loaded(output) = &mut self {
+            output.loaded_file = file;
+        }
+        self
+    }
+
     fn output_mut(&mut self) -> &mut SkillOutput {
         match self {
             Self::Loaded(output) | Self::Failure(output) => output,
@@ -98,6 +132,7 @@ pub fn context_limit_failure(model_output: String) -> SkillExecution {
         notice: Some(model_output.clone()),
         model_output,
         diagnostic_notice: None,
+        loaded_file: None,
     })
 }
 

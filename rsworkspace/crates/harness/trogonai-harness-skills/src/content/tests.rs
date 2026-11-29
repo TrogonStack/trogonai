@@ -117,6 +117,7 @@ fn a_file_the_ceiling_cut_short_says_so_where_the_content_runs_out() {
     let read = SkillResourceRead {
         text: String::from("as much as was allowed\n"),
         observed_bytes: 9000,
+        content_hash: None,
     };
 
     let output = loaded(skill_content("deploy", "SKILL.md", &read, 0, &limits(4096, 4096)));
@@ -139,6 +140,7 @@ fn asking_past_the_end_of_a_file_the_ceiling_cut_short_says_why_there_is_no_more
     let read = SkillResourceRead {
         text: String::from("as much as was allowed\n"),
         observed_bytes: 9000,
+        content_hash: None,
     };
 
     let output = refused(skill_content("deploy", "SKILL.md", &read, 23, &limits(4096, 4096)));

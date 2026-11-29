@@ -179,6 +179,25 @@ impl ActiveContract {
         self.spent.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Evaluates the current workspace against the original protected-file baseline
+    /// without submitting a completion claim or spending an attempt.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the active terms differ from the ones the caller
+    /// authorized for this extra evaluation, or if the checker cannot run.
+    pub async fn verify_workspace(
+        &self,
+        authorized: &TaskContract,
+        cancel: &CancelToken,
+    ) -> Result<ContractVerdict, CheckerError> {
+        let terms = self.terms();
+        if terms.contract != *authorized {
+            return Err(CheckerError::Failed("the active contract terms changed".into()));
+        }
+        self.checker.evaluate(&terms.contract, &terms.baseline, cancel).await
+    }
+
     /// The contract, as it stands now.
     #[must_use]
     pub fn contract(&self) -> TaskContract {

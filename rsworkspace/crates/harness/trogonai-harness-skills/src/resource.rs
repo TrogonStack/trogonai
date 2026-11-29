@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use trogonai_harness_config::context_limits::{EMERGENCY_CEILING_BYTES, Resolved};
 use trogonai_harness_host::{CancelToken, FileSystem, FsError};
 use trogonai_harness_text::boundary::line_safe_prefix;
-use trogonai_harness_types::FileKind;
+use trogonai_harness_types::{ContentHash, ContentHasher, FileKind};
 
 use crate::content::SkillResourceRead;
 use crate::contract::{MAX_FRONTMATTER_BYTES, SkillMetadataResult, parse_skill_file, resolve_metadata};
@@ -148,7 +148,9 @@ pub async fn read_skill_resource_with_ceiling(
     }
     let observed_bytes = usize::try_from(metadata.len).map_err(|_| SkillResourceError::TooLarge)?;
 
-    validate_skill_resource_is_text(files, &path, observed_bytes.min(safety_ceiling), observed_bytes, cancel).await?;
+    let content_hash =
+        validate_skill_resource_is_text(files, &path, observed_bytes.min(safety_ceiling), observed_bytes, cancel)
+            .await?;
 
     let effective_limit = limit.effective_bytes();
     let read_len = observed_bytes.min(effective_limit.saturating_add(3).min(safety_ceiling));
@@ -178,6 +180,7 @@ pub async fn read_skill_resource_with_ceiling(
     Ok(SkillResourceRead {
         text: line_safe_prefix(text, effective_limit).to_owned(),
         observed_bytes,
+        content_hash,
     })
 }
 
@@ -214,7 +217,12 @@ pub async fn revalidate_primary_skill_identity(
     Ok(())
 }
 
-/// Whether the first `byte_count` bytes of a resource are text.
+/// Whether the first `byte_count` bytes of a resource are text, and their
+/// digest when those bytes are the whole resource.
+///
+/// The digest rides on the validation pass because that pass is the one that
+/// already reads every byte; the later window is cut to the size limit, so a
+/// digest of it would miss an edit past the limit.
 ///
 /// A resource cut short by a ceiling may end in the middle of a character, and
 /// that is not evidence of anything: the rest of the character is in the part
@@ -226,8 +234,9 @@ async fn validate_skill_resource_is_text(
     byte_count: usize,
     observed_bytes: usize,
     cancel: Option<&CancelToken>,
-) -> Result<(), SkillResourceError> {
+) -> Result<Option<ContentHash>, SkillResourceError> {
     let mut validator = IncrementalUtf8::default();
+    let mut hasher = ContentHasher::new();
     let mut read_offset = 0usize;
     while read_offset < byte_count {
         if cancel.is_some_and(CancelToken::is_cancelled) {
@@ -242,6 +251,7 @@ async fn validate_skill_resource_is_text(
             }));
         }
         validator.append(&chunk)?;
+        hasher.update(&chunk);
         read_offset += chunk.len();
     }
 
@@ -257,7 +267,8 @@ async fn validate_skill_resource_is_text(
         }
         validator.append(&lookahead)?;
     }
-    validator.finish()
+    validator.finish()?;
+    Ok((byte_count == observed_bytes).then(|| hasher.finish()))
 }
 
 /// A UTF-8 check that survives being handed its input a window at a time.

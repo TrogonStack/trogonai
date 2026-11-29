@@ -56,6 +56,7 @@ fn a_notice_the_load_already_had_survives_the_one_about_discovery() {
             model_output: String::from("Skill body."),
             notice: Some(String::from("chunk blocked")),
             diagnostic_notice: None,
+            loaded_file: None,
         }),
         Some(String::from("warning")),
         None,

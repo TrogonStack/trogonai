@@ -204,6 +204,7 @@ fn a_notice_from_every_load_is_kept_one_to_a_line() {
                 model_output: String::from("<skill_content name=\"test\" complete=\"true\">\nbody\n</skill_content>"),
                 notice: Some(format!("[context] {name} truncated")),
                 diagnostic_notice: None,
+                loaded_file: None,
             })
         },
     );
@@ -225,6 +226,7 @@ fn a_notice_that_ended_its_own_line_does_not_get_a_second_one() {
             model_output: String::from("<skill_content name=\"deploy\" complete=\"true\">\nbody\n</skill_content>"),
             notice: Some(String::from("[context] deploy truncated\n")),
             diagnostic_notice: None,
+            loaded_file: None,
         })
     });
     assert_eq!(section.notice.as_deref(), Some("[context] deploy truncated\n"));
@@ -248,6 +250,7 @@ fn one_warning_about_one_catalog_is_said_once_however_many_skills_it_held() {
                 model_output: String::from("<skill_content name=\"test\" complete=\"true\">\nbody\n</skill_content>"),
                 notice: None,
                 diagnostic_notice: Some(String::from("skill discovery warning: one")),
+                loaded_file: None,
             })
         },
     );

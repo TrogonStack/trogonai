@@ -18,6 +18,7 @@ pub mod install_source;
 pub mod invocation;
 pub mod invocation_error;
 pub mod load;
+pub mod load_log;
 pub mod menu;
 pub mod preparation;
 pub mod prompt_section;
@@ -60,13 +61,14 @@ pub use install::{
 };
 pub use install_source::{InstallSource, InstallSourceError, looks_like_install_command};
 pub use invocation::{
-    Catalog, DISCOVERY_MODEL_NOTICE, ExplicitBinding, ExplicitPromptSection, PlannedSkill, SkillExecution, SkillLoad,
-    SkillLoadTarget, SkillOutput, append_explicit_load_row, attach_discovery_notice, context_limit_failure,
-    discovery_notice, explicit_binding_plan, explicit_prompt_section, plan_skill_load, planned_explicit_bindings,
-    primary_budget,
+    Catalog, DISCOVERY_MODEL_NOTICE, ExplicitBinding, ExplicitPromptSection, LoadedSkillFile, PlannedSkill,
+    SkillExecution, SkillLoad, SkillLoadTarget, SkillOutput, append_explicit_load_row, attach_discovery_notice,
+    context_limit_failure, discovery_notice, explicit_binding_plan, explicit_prompt_section, plan_skill_load,
+    planned_explicit_bindings, primary_budget,
 };
 pub use invocation_error::{ambiguous_skill, exact_skill_not_found, missing_skill, skill_location_mismatch};
 pub use load::{LoadEnv, LoadMode, SkillRequest, load_skill, load_whole_by_location};
+pub use load_log::SkillLoadLog;
 pub use menu::{
     MAX_QUERY_BYTES, MAX_VISIBLE_ROWS, MenuEntry, MenuOrigin, MenuView, NameCompletion, SkillMenu, SourceFilter,
     first_name_completion,
