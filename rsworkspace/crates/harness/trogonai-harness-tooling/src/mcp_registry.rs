@@ -1,0 +1,224 @@
+//! Making a selected dynamic MCP tool callable for one model step.
+//!
+//! Three answers rather than two, because "there is no such tool" and "you have
+//! not selected that tool yet" are different things to tell a model that is
+//! about to try again, and only the second one has a next move behind it.
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use serde::Serialize;
+
+use trogonai_harness_contracts::{
+    CallPresentation, ExecutionFailure, PermissionTarget, Tool, ToolContext, ToolError, ToolObservations, ToolOutcome,
+    ToolRisk, ToolSpec, TurnEnding,
+};
+use trogonai_harness_mcp::call_result::CallStatus;
+use trogonai_harness_mcp::runtime::{Access, DynamicToolCaller, RuntimeError, is_advertised_dynamic_tool_name};
+use trogonai_harness_types::{ToolActivityKind, ToolName};
+
+mod constants;
+pub use constants::DYNAMIC_TOOL_DESCRIPTION;
+
+/// Whether a name the model called names a dynamic MCP tool it may run.
+#[derive(Debug)]
+pub enum Resolution {
+    /// It does, and this is the tool.
+    Registered(DynamicMcpTool),
+    /// There is a runtime, but the model has not selected that tool this step.
+    NotSelected,
+    /// There is nothing behind that name at all.
+    Unsupported,
+}
+
+/// Decides what to do about a name the model called that no registered tool has.
+///
+/// That is not a state here: either there is something to call dynamic tools with or there is
+/// not.
+#[must_use]
+pub fn resolve(advertised: &[&str], caller: Option<&Arc<dyn DynamicToolCaller>>, name: &str) -> Resolution {
+    let advertised = is_advertised_dynamic_tool_name(advertised, name);
+    let Some(caller) = caller else {
+        return Resolution::Unsupported;
+    };
+    if !advertised {
+        return Resolution::NotSelected;
+    }
+    let Ok(tool_name) = ToolName::new(name) else {
+        return Resolution::Unsupported;
+    };
+    Resolution::Registered(DynamicMcpTool::new(tool_name, Arc::clone(caller)))
+}
+
+/// What the model is told when it calls a name nothing answers to.
+#[must_use]
+pub fn unsupported_tool_message(name: &str) -> String {
+    format!("Unsupported tool: {name}")
+}
+
+/// The input schema of a tool that takes an object and names no properties.
+#[derive(Serialize)]
+struct EmptyObjectSchema {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    properties: EmptyProperties,
+}
+
+/// An object with no members.
+#[derive(Serialize)]
+struct EmptyProperties {}
+
+fn empty_object_schema() -> serde_json::Value {
+    serde_json::to_value(EmptyObjectSchema {
+        kind: "object",
+        properties: EmptyProperties {},
+    })
+    .expect("an object schema of fixed strings always serializes")
+}
+
+/// One dynamic MCP tool, standing in front of the runtime that runs it.
+pub struct DynamicMcpTool {
+    spec: ToolSpec,
+    caller: Arc<dyn DynamicToolCaller>,
+}
+
+impl DynamicMcpTool {
+    /// The tool called `name`, run through `caller`.
+    #[must_use]
+    pub fn new(name: ToolName, caller: Arc<dyn DynamicToolCaller>) -> Self {
+        Self {
+            spec: ToolSpec {
+                name,
+                description: DYNAMIC_TOOL_DESCRIPTION.to_owned(),
+                input_schema: empty_object_schema(),
+                risk: ToolRisk::Reversible,
+                permission_target: PermissionTarget::default(),
+            },
+            caller,
+        }
+    }
+}
+
+impl std::fmt::Debug for DynamicMcpTool {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DynamicMcpTool")
+            .field("name", &self.spec.name)
+            .finish_non_exhaustive()
+    }
+}
+
+#[async_trait(?Send)]
+impl Tool for DynamicMcpTool {
+    fn spec(&self) -> &ToolSpec {
+        &self.spec
+    }
+
+    // Its approval posture arrived at runtime from an MCP server this session
+    // does not control, so it is treated as needing approval regardless of
+    // what that server advertised.
+    fn requires_approval(&self) -> bool {
+        true
+    }
+
+    fn presentation(&self) -> CallPresentation {
+        CallPresentation::new(ToolActivityKind::Mcp)
+    }
+
+    async fn call(&self, arguments: serde_json::Value, context: &ToolContext) -> Result<ToolOutcome, ToolError> {
+        self.call_with_access(arguments, Access::Unrestricted, context).await
+    }
+}
+
+impl DynamicMcpTool {
+    /// Borrows this tool under the authority of one child call.
+    #[must_use]
+    pub fn with_access<'a>(&'a self, access: Access<'a>) -> ScopedDynamicMcpTool<'a> {
+        ScopedDynamicMcpTool { tool: self, access }
+    }
+
+    async fn call_with_access(
+        &self,
+        arguments: serde_json::Value,
+        access: Access<'_>,
+        context: &ToolContext,
+    ) -> Result<ToolOutcome, ToolError> {
+        // The server is told which tool call asked, so its spans join the
+        // turn's trace when it is traced itself.
+        let traceparent = context.trace_parent.map(|span| span.traceparent());
+        let answer = self
+            .caller
+            .call_traced(
+                self.spec.name.as_str(),
+                &arguments.to_string(),
+                access,
+                traceparent.as_deref(),
+            )
+            .await
+            .map_err(|failure| self.execution_failure(&failure))?;
+
+        let Some(result) = answer else {
+            return Err(ToolError::Failed(unsupported_tool_message(self.spec.name.as_str())));
+        };
+
+        let is_error = result.status != CallStatus::Success;
+        if !result.images.is_empty() || result.durable_text.is_some() {
+            let mut outcome = ToolOutcome::text(result.model_output).with_images(result.images);
+            outcome.durable_text = result.durable_text;
+            if is_error {
+                outcome = outcome.as_error();
+            }
+            if result.status == CallStatus::InputRequired {
+                outcome.observations = Some(Box::new(ToolObservations {
+                    turn_ending: Some(TurnEnding::McpInputRequired),
+                    ..ToolObservations::default()
+                }));
+            }
+            return Ok(outcome);
+        }
+
+        match result.status {
+            CallStatus::Success => Ok(ToolOutcome::text(result.model_output)),
+            CallStatus::ToolFailure | CallStatus::ProtocolFailure => Err(ToolError::Failed(result.model_output)),
+            CallStatus::InputRequired => Err(ToolError::Reported {
+                message: result.model_output,
+                observations: Box::new(ToolObservations {
+                    turn_ending: Some(TurnEnding::McpInputRequired),
+                    ..ToolObservations::default()
+                }),
+            }),
+        }
+    }
+}
+
+/// A dynamic MCP tool borrowing captured authority for one dispatch.
+pub struct ScopedDynamicMcpTool<'a> {
+    tool: &'a DynamicMcpTool,
+    access: Access<'a>,
+}
+
+#[async_trait(?Send)]
+impl Tool for ScopedDynamicMcpTool<'_> {
+    fn spec(&self) -> &ToolSpec {
+        self.tool.spec()
+    }
+    fn requires_approval(&self) -> bool {
+        self.tool.requires_approval()
+    }
+    fn presentation(&self) -> CallPresentation {
+        self.tool.presentation()
+    }
+    async fn call(&self, arguments: serde_json::Value, context: &ToolContext) -> Result<ToolOutcome, ToolError> {
+        self.tool.call_with_access(arguments, self.access, context).await
+    }
+}
+
+impl DynamicMcpTool {
+    /// The failure body a runtime that could not make the call produces.
+    fn execution_failure(&self, failure: &RuntimeError) -> ToolError {
+        let RuntimeError::Failed { message } = failure;
+        ToolError::Failed(ExecutionFailure::from_error_name(self.spec.name.clone(), message).to_json())
+    }
+}
+
+#[cfg(test)]
+mod tests;

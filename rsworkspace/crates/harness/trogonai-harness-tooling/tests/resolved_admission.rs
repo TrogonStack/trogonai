@@ -1,0 +1,457 @@
+//! Which rung of the whole ladder settles a call, and what it settles it as.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use futures_executor::block_on;
+use trogonai_harness_contracts::permission::PermissionAction;
+use trogonai_harness_contracts::{
+    CapturedCommandHost, DenialReason, PermissionMode, PermissionTarget, Tool, ToolContext, ToolError, ToolOutcome,
+    ToolRisk, ToolSpec,
+};
+use trogonai_harness_host::memory::{MemoryFileSystem, memory_host};
+use trogonai_harness_host::trace::Tracer;
+use trogonai_harness_permissions::command_effect::TargetOs;
+use trogonai_harness_permissions::grant::SessionGrants;
+use trogonai_harness_permissions::rule::{PermissionRule, PermissionRuleSet};
+use trogonai_harness_permissions::session_state::{
+    ConfirmedDecision, ConfirmedRuleEvent, DisplayIdentity, SessionPermissions, SetRule,
+};
+use trogonai_harness_permissions::target::WorkspaceTargets;
+use trogonai_harness_tooling::command_admission::{
+    CommandExecutionAuthority, PermissionOutcome, PermissionRequirement, ShellAuthorizationSource,
+    ToolExecutionAuthority,
+};
+use trogonai_harness_tooling::{
+    AutomaticReview, CallJudgement, CallSubject, CommandHost, HostSandboxDefault, NoDynamicTools, Registry,
+    ResolvedAdmission, ResolvedAdmissionError, call_rule_key, run_command_context,
+};
+use trogonai_harness_types::{SessionId, ToolCall, ToolCallId, ToolName};
+use trogonai_harness_workspace::{AccessScope, PathResolver, WorkspaceRoot};
+
+/// A tool that answers only what the ladder asks it.
+struct Declared {
+    spec: ToolSpec,
+    commands: bool,
+    approval: bool,
+    makes_a_directory: bool,
+}
+
+impl Declared {
+    fn new(name: &str, permission_target: PermissionTarget) -> Self {
+        Self {
+            spec: ToolSpec {
+                name: ToolName::new(name).expect("a static tool name"),
+                description: String::new(),
+                input_schema: serde_json::json!({}),
+                risk: ToolRisk::ReadOnly,
+                permission_target,
+            },
+            commands: false,
+            approval: false,
+            makes_a_directory: false,
+        }
+    }
+
+    const fn running_commands(mut self) -> Self {
+        self.commands = true;
+        self
+    }
+
+    const fn needing_approval(mut self) -> Self {
+        self.approval = true;
+        self
+    }
+
+    const fn making_a_directory(mut self) -> Self {
+        self.makes_a_directory = true;
+        self
+    }
+}
+
+#[async_trait(?Send)]
+impl Tool for Declared {
+    fn spec(&self) -> &ToolSpec {
+        &self.spec
+    }
+
+    async fn call(&self, _arguments: serde_json::Value, _context: &ToolContext) -> Result<ToolOutcome, ToolError> {
+        Ok(ToolOutcome::text(""))
+    }
+
+    fn uses_command_authority(&self, _arguments: &serde_json::Value) -> bool {
+        self.commands
+    }
+
+    fn captured_command_host(&self) -> CapturedCommandHost {
+        CapturedCommandHost::Native
+    }
+
+    fn requires_approval(&self) -> bool {
+        self.approval
+    }
+
+    fn created_directory(&self, arguments: &serde_json::Value) -> Option<String> {
+        if !self.makes_a_directory {
+            return None;
+        }
+        Some(arguments.get("path")?.as_str()?.to_owned())
+    }
+}
+
+fn registry() -> Registry {
+    let mut registry = Registry::new();
+    for tool in [
+        Declared::new("run_command", PermissionTarget::CommandCwd).running_commands(),
+        Declared::new("create_folder", PermissionTarget::PathCreateParent).making_a_directory(),
+        Declared::new("semantic_search", PermissionTarget::PathExisting),
+        Declared::new("web_search", PermissionTarget::ToolName).needing_approval(),
+    ] {
+        registry
+            .register(Arc::new(tool) as Arc<dyn Tool>)
+            .expect("distinct names");
+    }
+    registry
+}
+
+fn files() -> MemoryFileSystem {
+    MemoryFileSystem::new()
+        .with_directory("/w")
+        .with_directory("/elsewhere")
+        .with_file("/elsewhere/note.txt", "")
+}
+
+fn context() -> ToolContext {
+    ToolContext {
+        cancel: trogonai_harness_host::cancel::CancelToken::new(),
+        trace_parent: None,
+        host: memory_host(files()),
+        session_id: SessionId::new("s1").expect("a static session id"),
+        call_id: ToolCallId::new("c1").expect("a static call id"),
+        mode: PermissionMode::Auto,
+        workspace_roots: vec![std::path::PathBuf::from("/w")],
+        home: None,
+        tool_result_store: None,
+    }
+}
+
+fn call(tool: &str, arguments: &serde_json::Value) -> ToolCall {
+    ToolCall::local(
+        ToolCallId::new("c1").expect("a static call id"),
+        ToolName::new(tool).expect("a static tool name"),
+        arguments.to_string(),
+    )
+}
+
+/// Everything a run of the ladder is varied by.
+struct Setup {
+    rules: PermissionRuleSet,
+    grants: SessionGrants,
+    state: Option<SessionPermissions>,
+    sandbox: HostSandboxDefault,
+    mode: PermissionMode,
+}
+
+impl Default for Setup {
+    fn default() -> Self {
+        Self {
+            rules: PermissionRuleSet::new(Vec::new()),
+            grants: SessionGrants::new(),
+            state: None,
+            sandbox: HostSandboxDefault::None,
+            mode: PermissionMode::Ask,
+        }
+    }
+}
+
+impl Setup {
+    fn ruled(mut self, permission: &str, pattern: &str, action: PermissionAction) -> Self {
+        self.rules = PermissionRuleSet::new(vec![PermissionRule::new(permission, pattern, action)]);
+        self
+    }
+
+    const fn in_mode(mut self, mode: PermissionMode) -> Self {
+        self.mode = mode;
+        self
+    }
+}
+
+fn settled(
+    setup: &Setup,
+    tool: &str,
+    arguments: &serde_json::Value,
+) -> Result<PermissionOutcome<'static>, ResolvedAdmissionError> {
+    let registry = registry();
+    let targets = WorkspaceTargets::new(PathResolver::new(Arc::new(files())));
+    let context = context();
+    let resolver = PathResolver::new(Arc::new(files()));
+    let root = WorkspaceRoot::new("/w").expect("an absolute root");
+    let command = CommandHost {
+        workspace_root: &root,
+        resolver: &resolver,
+        target_os: TargetOs::MacOs,
+        login_shell: Some(Path::new("/bin/zsh")),
+    };
+    let judgement = CallJudgement {
+        registry: &registry,
+        targets: &targets,
+        context: &context,
+        command: &command,
+        dynamic: &NoDynamicTools,
+    };
+    let tracer = Tracer::disabled();
+    let review = AutomaticReview {
+        reviewer: None,
+        tracer: &tracer,
+    };
+    let scope = AccessScope::primary_only(WorkspaceRoot::new("/w").expect("an absolute root"));
+    let ladder = ResolvedAdmission {
+        judgement: &judgement,
+        rules: &setup.rules,
+        scope: &scope,
+        grants: &setup.grants,
+        state: setup.state.as_ref(),
+        review: &review,
+        sandbox_default: setup.sandbox,
+        mode: setup.mode,
+    };
+    block_on(ladder.outcome(&call(tool, arguments), arguments, None))
+}
+
+/// A session holding one answer about the command this test runs.
+fn answered(arguments: &serde_json::Value, decision: ConfirmedDecision) -> SessionPermissions {
+    let registry = registry();
+    let resolver = PathResolver::new(Arc::new(files()));
+    let root = WorkspaceRoot::new("/w").expect("an absolute root");
+    let host = CommandHost {
+        workspace_root: &root,
+        resolver: &resolver,
+        target_os: TargetOs::MacOs,
+        login_shell: Some(Path::new("/bin/zsh")),
+    };
+    let placed = call("run_command", arguments);
+    let context =
+        block_on(run_command_context(&registry, &placed.name, arguments, &host)).expect("a settleable command");
+    let key = call_rule_key(&placed, CallSubject::Command(&context)).expect("a keyable call");
+    let event = ConfirmedRuleEvent::Set(SetRule {
+        key,
+        display_identity: DisplayIdentity::new(b"npm test").expect("a display identity"),
+        decision,
+        expected_generation: None,
+    });
+    match SessionPermissions::new().apply(&event) {
+        trogonai_harness_permissions::session_state::ApplyOutcome::Applied(state) => state,
+        other => panic!("the answer was not recorded: {:?}", other.status()),
+    }
+}
+
+fn shell_source(outcome: &PermissionOutcome<'_>) -> ShellAuthorizationSource {
+    let Some(ToolExecutionAuthority::RunCommand(CommandExecutionAuthority::ShellAllowed { source, .. })) =
+        outcome.execution_authority()
+    else {
+        panic!("the command was not admitted as a shell command");
+    };
+    *source
+}
+
+fn npm() -> serde_json::Value {
+    serde_json::json!({ "command": "npm test" })
+}
+
+#[test]
+fn a_name_nothing_answers_to_is_admitted_as_itself() {
+    let outcome = settled(&Setup::default(), "made_up", &serde_json::json!({})).expect("an outcome");
+
+    assert!(matches!(
+        outcome.execution_authority(),
+        Some(ToolExecutionAuthority::Ordinary)
+    ));
+}
+
+#[test]
+fn a_change_to_a_file_is_admitted_as_its_change_and_not_here() {
+    let failure = settled(
+        &Setup::default(),
+        "write_file",
+        &serde_json::json!({ "path": "note.txt", "content": "one" }),
+    )
+    .expect_err("a write goes down the prepared-change ladder");
+
+    assert!(matches!(failure, ResolvedAdmissionError::FileMutationNotPrepared));
+}
+
+#[test]
+fn yolo_carries_a_command_on_its_own_authority() {
+    let outcome = settled(&Setup::default().in_mode(PermissionMode::Yolo), "run_command", &npm()).expect("an outcome");
+
+    assert_eq!(shell_source(&outcome), ShellAuthorizationSource::Yolo);
+}
+
+#[test]
+fn a_rule_written_the_way_a_person_writes_one_settles_a_command() {
+    let outcome = settled(
+        &Setup::default().ruled("bash", "npm test", PermissionAction::Allow),
+        "run_command",
+        &npm(),
+    )
+    .expect("an outcome");
+
+    assert_eq!(shell_source(&outcome), ShellAuthorizationSource::ConfiguredRule);
+}
+
+#[test]
+fn a_rule_that_refuses_a_command_refuses_it_here() {
+    let outcome = settled(
+        &Setup::default().ruled("bash", "npm test", PermissionAction::Deny),
+        "run_command",
+        &npm(),
+    )
+    .expect("an outcome");
+
+    assert_eq!(outcome.denial_reason(), Some(DenialReason::PolicyDenied));
+}
+
+#[test]
+fn a_rule_that_says_to_ask_says_so_when_nobody_can_be_asked() {
+    let outcome = settled(
+        &Setup::default().ruled("bash", "npm test", PermissionAction::Ask),
+        "run_command",
+        &npm(),
+    )
+    .expect("an outcome");
+
+    let PermissionOutcome::Refused {
+        denial, requirement, ..
+    } = outcome
+    else {
+        panic!("a rule that says to ask cannot admit on its own");
+    };
+    assert_eq!(denial, DenialReason::PermissionRequired);
+    assert_eq!(requirement, Some(PermissionRequirement::ConfiguredRule));
+}
+
+fn granted_npm(setup: &mut Setup) {
+    let arguments = npm();
+    let registry = registry();
+    let resolver = PathResolver::new(Arc::new(files()));
+    let root = WorkspaceRoot::new("/w").expect("an absolute root");
+    let host = CommandHost {
+        workspace_root: &root,
+        resolver: &resolver,
+        target_os: TargetOs::MacOs,
+        login_shell: Some(Path::new("/bin/zsh")),
+    };
+    let placed = call("run_command", &arguments);
+    let context =
+        block_on(run_command_context(&registry, &placed.name, &arguments, &host)).expect("a settleable command");
+    let target = format!(
+        "{}::{}",
+        context.resolved_cwd,
+        context.environment.permission_identity(&context.command).as_str()
+    );
+    setup.grants.allow_call(&placed.name, &target);
+}
+
+#[test]
+fn an_approval_already_given_settles_what_a_rule_would_ask_about() {
+    let mut setup = Setup::default().ruled("bash", "npm test", PermissionAction::Ask);
+    granted_npm(&mut setup);
+
+    let outcome = settled(&setup, "run_command", &npm()).expect("an outcome");
+
+    assert_eq!(shell_source(&outcome), ShellAuthorizationSource::SessionGrant);
+}
+
+#[test]
+fn no_earlier_approval_covers_a_command_that_reloads_the_startup_files() {
+    let mut setup = Setup::default().ruled("bash", "npm test", PermissionAction::Ask);
+    granted_npm(&mut setup);
+    let reload = serde_json::json!({ "command": "npm test", "reload": true });
+
+    let outcome = settled(&setup, "run_command", &reload).expect("an outcome");
+
+    let PermissionOutcome::Refused { requirement, .. } = outcome else {
+        panic!("a remembered approval must not carry a reload");
+    };
+    assert_eq!(requirement, Some(PermissionRequirement::ConfiguredRule));
+}
+
+#[test]
+fn an_answer_this_session_already_gave_settles_the_call_again() {
+    let arguments = npm();
+    let setup = Setup {
+        state: Some(answered(&arguments, ConfirmedDecision::Allow)),
+        ..Setup::default()
+    };
+
+    let outcome = settled(&setup, "run_command", &arguments).expect("an outcome");
+
+    assert_eq!(shell_source(&outcome), ShellAuthorizationSource::SessionState);
+}
+
+#[test]
+fn an_answer_this_session_already_gave_can_also_refuse() {
+    let arguments = npm();
+    let setup = Setup {
+        state: Some(answered(&arguments, ConfirmedDecision::Deny)),
+        ..Setup::default()
+    };
+
+    let outcome = settled(&setup, "run_command", &arguments).expect("an outcome");
+
+    assert_eq!(outcome.denial_reason(), Some(DenialReason::PolicyDenied));
+}
+
+#[test]
+fn a_host_that_sandboxes_every_command_carries_one_nothing_else_settled() {
+    let setup = Setup {
+        sandbox: HostSandboxDefault::AllowSandboxed,
+        ..Setup::default()
+    };
+
+    let outcome = settled(&setup, "run_command", &npm()).expect("an outcome");
+
+    assert_eq!(shell_source(&outcome), ShellAuthorizationSource::JsHost);
+}
+
+#[test]
+fn a_directory_is_made_unattended_when_the_session_runs_itself() {
+    let outcome = settled(
+        &Setup::default().in_mode(PermissionMode::Auto),
+        "create_folder",
+        &serde_json::json!({ "path": "build" }),
+    )
+    .expect("an outcome");
+
+    assert!(matches!(
+        outcome.execution_authority(),
+        Some(ToolExecutionAuthority::Ordinary)
+    ));
+}
+
+#[test]
+fn a_call_nothing_settled_says_what_would_unblock_it() {
+    let outcome = settled(&Setup::default(), "web_search", &serde_json::json!({})).expect("an outcome");
+
+    let PermissionOutcome::Refused {
+        denial, requirement, ..
+    } = outcome
+    else {
+        panic!("a tool that needs approval cannot admit itself");
+    };
+    assert_eq!(denial, DenialReason::PermissionRequired);
+    assert_eq!(requirement, Some(PermissionRequirement::ApprovalRequired));
+}
+
+#[test]
+fn a_search_that_reaches_outside_the_workspace_is_refused_outright() {
+    let outcome = settled(
+        &Setup::default(),
+        "semantic_search",
+        &serde_json::json!({ "path": "/elsewhere/note.txt" }),
+    )
+    .expect("an outcome");
+
+    assert_eq!(outcome.denial_reason(), Some(DenialReason::PolicyDenied));
+}

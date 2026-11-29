@@ -1,0 +1,9 @@
+package trogonstack:trogonai-invocation@0.1.0;
+
+/// Host-owned discovery for the operations available to this component
+/// instance. A catalog is a generation-bound snapshot, not effect authority.
+interface capability-discovery {
+  use types.{capability-catalog};
+
+  catalog: func() -> capability-catalog;
+}
