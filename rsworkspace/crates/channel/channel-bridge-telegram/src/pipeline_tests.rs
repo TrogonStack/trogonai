@@ -1626,3 +1626,57 @@ async fn new_session_stops_the_running_turn_instead_of_waiting_behind_it() {
         "the stopped message is acked, not left to be redelivered"
     );
 }
+
+/// A `/new` that comes back after it was already answered is only going to be
+/// acked, so it must not stop whatever the chat is doing now: that turn is a
+/// later message, and stopping it would lose it.
+#[tokio::test]
+async fn a_redelivered_new_session_that_was_already_answered_stops_nothing() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "REPLAY", std::time::Duration::from_secs(30), &[42]).await;
+    publish_update(&js, "replay.message", raw_update(1, 42, 42, "later")).await;
+
+    let harness = Harness::new("hi there");
+    let decoder = harness.decoder();
+    let pipeline = harness.pipeline(&store, &decoder);
+    let (port, outbound) = (&harness.port, &harness.outbound);
+    let release_later = port.hold_prompt("later");
+    let replayed = raw_update(2, 42, 42, "/new");
+    let (event, _) = channel_acp_port::DecodeInbound::decode(&decoder, &replayed).expect("decodes");
+    store
+        .mark_handled(&event.endpoint, &event.message_ref)
+        .await
+        .expect("the reset was answered before");
+    let consumer: async_nats::jetstream::consumer::PullConsumer =
+        stream.get_consumer("bridge-test").await.expect("consumer");
+    let messages = consumer.messages().await.expect("messages").take(2);
+
+    let replay_then_release = async {
+        while port.prompted.borrow().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        publish_update(&js, "replay.message", replayed.clone()).await;
+        // Long enough for a preempting reset to have stopped the turn.
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        release_later.notify_one();
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(
+            pipeline.consume(messages, std::time::Duration::from_secs(5)),
+            replay_then_release
+        )
+    })
+    .await
+    .expect("both messages settle");
+
+    let sent: Vec<String> = outbound.sent.borrow().iter().map(|(_, text)| text.clone()).collect();
+    assert_eq!(
+        sent,
+        ["hi there"],
+        "the later message is answered and the replay is not"
+    );
+    assert!(port.released.borrow().is_empty(), "the replay resets nothing");
+    let info = settled_consumer_info(&stream, "bridge-test", 0).await;
+    assert_eq!(info.num_ack_pending, 0);
+}

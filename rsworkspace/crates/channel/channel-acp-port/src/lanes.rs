@@ -11,6 +11,9 @@ use std::hash::Hash;
 struct Lane<T> {
     running: T,
     queued: VecDeque<T>,
+    /// How many items at the head of `queued` were pushed ahead, so the next
+    /// one pushed ahead goes behind them rather than in front.
+    ahead: usize,
 }
 
 /// Which item each key is working on and what waits behind it. Holds only
@@ -41,6 +44,7 @@ impl<K: Eq + Hash, T: Clone> Lanes<K, T> {
                     Lane {
                         running: item.clone(),
                         queued: VecDeque::new(),
+                        ahead: 0,
                     },
                 );
                 Some(item)
@@ -48,15 +52,17 @@ impl<K: Eq + Hash, T: Clone> Lanes<K, T> {
         }
     }
 
-    /// Admit an item ahead of everything waiting on its key. Like [`push`], it
-    /// comes back to be started now when the key is idle; otherwise it is next,
-    /// and the caller decides what happens to the running item.
+    /// Admit an item ahead of the items waiting on its key, though behind
+    /// any pushed ahead before it, so those keep their order. Like [`push`],
+    /// it comes back to be started now when the key is idle; stopping the
+    /// running item is the caller's decision.
     ///
     /// [`push`]: Lanes::push
-    pub(crate) fn push_front(&mut self, key: K, item: T) -> Option<T> {
+    pub(crate) fn push_ahead(&mut self, key: K, item: T) -> Option<T> {
         match self.lanes.get_mut(&key) {
             Some(lane) => {
-                lane.queued.push_front(item);
+                lane.queued.insert(lane.ahead, item);
+                lane.ahead += 1;
                 None
             }
             None => self.push(key, item),
@@ -74,6 +80,7 @@ impl<K: Eq + Hash, T: Clone> Lanes<K, T> {
         let lane = self.lanes.get_mut(key)?;
         match lane.queued.pop_front() {
             Some(next) => {
+                lane.ahead = lane.ahead.saturating_sub(1);
                 lane.running = next.clone();
                 Some(next)
             }

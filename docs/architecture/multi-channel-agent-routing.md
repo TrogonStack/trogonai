@@ -86,12 +86,15 @@ than the conversation, which is the same thing until one conversation has
 several endpoints (see [Known gaps](#known-gaps)).
 
 A `/new` from a linked sender does not queue. It stops the chat's running turn
-and goes next, since it is usually sent to escape that turn. The stopped turn's
-message is acked rather than redelivered, because a redelivery would replay it
-into the session the reset opens. The reset releases the old session, which
-cancels the turn on the agent's side. Messages already waiting in the lane still
-run, in the new session. An unlinked sender's `/new` queues like any message and
-is refused when it runs.
+and goes ahead of what is waiting (behind any earlier `/new`, so resets keep
+their order), since it is usually sent to escape that turn. The turn stops at
+its prompt, the one place it waits on the agent: the prompt is cancelled at the
+agent, its streamed output discarded, and its message acked rather than
+redelivered, because a redelivery would replay it into the session the reset
+opens. A turn caught anywhere else finishes first. Messages already waiting in
+the lane still run, in the new session. An unlinked sender's `/new` queues like
+any message and is refused when it runs, and a redelivered `/new` that was
+already answered stops nothing.
 
 The guard that keeps this from being a monolith: everything channel-neutral (the
 KV schemas and binding logic, the `AgentPort` trait, the inbound event and

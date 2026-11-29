@@ -152,18 +152,36 @@ fn report_unacked(error: &dyn std::fmt::Debug, endpoint: Option<&Endpoint>) {
     error!(?error, endpoint = ?endpoint.map(Endpoint::kv_key), "Failed to process inbound message; leaving unacked for redelivery");
 }
 
+/// A `/new` and whether its sender may use it, settled once on admission so
+/// the lane and the turn act on the same answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NewSession {
+    Authorized,
+    Refused,
+}
+
+/// Where an admitted message goes in its chat's lane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Admission {
+    /// Behind everything already there.
+    Queue,
+    /// Ahead of what is waiting, stopping the turn that is running. For an
+    /// authorized `/new`, which is usually sent to escape that turn.
+    Preempt,
+}
+
 /// A decoded message waiting for, or holding, its chat's lane. Shared rather
 /// than cloned: the lane keeps it for the heartbeat while its turn runs.
 struct Turn<R> {
     msg: async_nats::jetstream::Message,
     event: InboundEvent,
     reply_to: R,
-    /// An authorized `/new`. It exists to rescue a chat from a turn that is
-    /// stuck or unwanted, so it cannot wait behind that turn: it stops it and
-    /// goes next.
-    preempts: bool,
-    /// Stops this turn when it is running and a `/new` arrives in its chat.
-    cancel: tokio::sync::Notify,
+    new_session: Option<NewSession>,
+    admission: Admission,
+    /// Raised when a `/new` preempts this turn. The turn stops at its prompt,
+    /// the one place it waits on the agent, so the writes around it are never
+    /// cut short; raised anywhere else, the turn simply finishes first.
+    stop: tokio::sync::Notify,
 }
 
 impl<R> Turn<R> {
@@ -172,6 +190,25 @@ impl<R> Turn<R> {
     /// order; messages in two chats share nothing that needs ordering.
     fn lane(&self) -> &Endpoint {
         &self.event.endpoint
+    }
+}
+
+/// Admit a turn to its chat's lane, and return it if it should start now. A
+/// preempting turn stops the running one, unless that is itself preempting:
+/// it is already doing what this one asks.
+fn enqueue<R>(lanes: &mut Lanes<Endpoint, Rc<Turn<R>>>, turn: Rc<Turn<R>>) -> Option<Rc<Turn<R>>> {
+    let lane = turn.lane().clone();
+    match turn.admission {
+        Admission::Queue => lanes.push(lane, turn),
+        Admission::Preempt => {
+            if let Some(current) = lanes
+                .running(&lane)
+                .filter(|current| current.admission == Admission::Queue)
+            {
+                current.stop.notify_one();
+            }
+            lanes.push_ahead(lane, turn)
+        }
     }
 }
 
@@ -259,19 +296,7 @@ where
                 },
                 Some(admitted) = admitting.next(), if !admitting.is_empty() => match admitted {
                     Ok(Some(turn)) => {
-                        let turn = Rc::new(turn);
-                        let lane = turn.lane().clone();
-                        let start = if turn.preempts {
-                            // One reset never stops another: the running one is
-                            // already doing what this one asks.
-                            if let Some(current) = lanes.running(&lane).filter(|current| !current.preempts) {
-                                current.cancel.notify_one();
-                            }
-                            lanes.push_front(lane, turn)
-                        } else {
-                            lanes.push(lane, turn)
-                        };
-                        if let Some(start) = start {
+                        if let Some(start) = enqueue(&mut lanes, Rc::new(turn)) {
                             running.push(self.run_turn(start));
                         }
                     }
@@ -295,51 +320,84 @@ where
     }
 
     /// Decode a raw message into a turn, or ack and drop one the bridge does
-    /// not carry. Authorization for `/new` is settled here rather than in the
-    /// turn, because whether it may stop the chat's running turn has to be known
-    /// before it is queued; an unauthorized one queues like any message and is
-    /// refused when it runs.
+    /// not carry. A `/new` is authorized here rather than in the turn, because
+    /// whether it may stop the chat's running turn has to be known before it is
+    /// queued. A redelivered one that was already answered preempts nothing: it
+    /// is only going to be acked, and stopping a later message for it would
+    /// lose that message.
     async fn admit(
         &self,
         msg: async_nats::jetstream::Message,
     ) -> Result<Option<Turn<D::ReplyTo>>, PipelineError<P::Error, S::Error, <O as SendText<D::ReplyTo>>::Error>> {
         match self.decode(&msg).await? {
             Some((event, reply_to)) => {
-                let preempts = event.command == Some(Command::NewSession) && self.sender_is_authorized(&event).await?;
+                let new_session = match event.command {
+                    Some(Command::NewSession) if self.sender_is_authorized(&event).await? => {
+                        Some(NewSession::Authorized)
+                    }
+                    Some(Command::NewSession) => Some(NewSession::Refused),
+                    None => None,
+                };
+                let admission = if new_session == Some(NewSession::Authorized)
+                    && !self.store.is_handled(&event.endpoint, &event.message_ref).await?
+                {
+                    Admission::Preempt
+                } else {
+                    Admission::Queue
+                };
                 Ok(Some(Turn {
                     msg,
                     event,
                     reply_to,
-                    preempts,
-                    cancel: tokio::sync::Notify::new(),
+                    new_session,
+                    admission,
+                    stop: tokio::sync::Notify::new(),
                 }))
             }
             None => ack(&msg).await.map(|()| None),
         }
     }
 
-    /// Run one turn to its end, or until a `/new` stops it, and hand back its
-    /// lane so the next message waiting in that chat can start.
-    ///
-    /// A stopped turn's message is acked, not left for redelivery: the user
-    /// asked to be rid of it, and a redelivery would replay it into the very
-    /// session the reset opens. The agent's side of the turn is cancelled by
-    /// the reset itself, which releases the session it was running on.
+    /// Run one turn to its end and hand back its lane, so the next message
+    /// waiting in that chat can start.
     async fn run_turn(&self, turn: Rc<Turn<D::ReplyTo>>) -> Endpoint {
-        tokio::select! {
-            result = self.process(&turn.msg, &turn.event, turn.reply_to) => {
-                if let Err(e) = result {
-                    report_unacked(&e, Some(turn.lane()));
-                }
-            }
-            () = turn.cancel.notified() => {
-                info!(endpoint = %turn.lane(), "Turn stopped by /new; dropping its message");
-                if let Err(e) = turn.msg.ack().await {
-                    warn!(error = %e, endpoint = %turn.lane(), "Failed to acknowledge a turn stopped by /new; its redelivery will be answered");
-                }
-            }
+        if let Err(e) = self.process(&turn).await {
+            report_unacked(&e, Some(turn.lane()));
         }
         turn.lane().clone()
+    }
+
+    /// Prompt, unless a `/new` stops the turn first (`None`). A stopped prompt
+    /// is cancelled at the agent and whatever it streamed is discarded, so
+    /// nothing of it leaks into the reply of the turn that comes next.
+    async fn prompt_or_stop(
+        &self,
+        session: &AgentSessionId,
+        event: &InboundEvent,
+        stop: &tokio::sync::Notify,
+    ) -> Option<Result<trogon_channel::PromptOutcome, P::Error>> {
+        tokio::select! {
+            result = self.port.prompt(session, event) => Some(result),
+            () = stop.notified() => {
+                if let Err(e) = self.port.cancel(session).await {
+                    warn!(error = %e, session = %session, "Failed to cancel a prompt stopped by /new");
+                }
+                self.renderer.discard(session.as_str());
+                None
+            }
+        }
+    }
+
+    /// A `/new` stopped this turn. Its message is acked, not left for
+    /// redelivery: the user asked to be rid of it, and a redelivery would replay
+    /// it into the very session the reset opens.
+    async fn stopped(
+        &self,
+        msg: &async_nats::jetstream::Message,
+        event: &InboundEvent,
+    ) -> Result<(), PipelineError<P::Error, S::Error, <O as SendText<D::ReplyTo>>::Error>> {
+        info!(endpoint = %event.endpoint, "Turn stopped by /new; dropping its message");
+        ack(msg).await
     }
 
     /// Redeem and decode one raw gateway message. `None` is a message the bridge
@@ -370,9 +428,9 @@ where
         &self,
         msg: &async_nats::jetstream::Message,
     ) -> Result<(), PipelineError<P::Error, S::Error, <O as SendText<D::ReplyTo>>::Error>> {
-        match self.decode(msg).await? {
-            Some((event, reply_to)) => self.process(msg, &event, reply_to).await,
-            None => ack(msg).await,
+        match self.admit(msg.clone()).await? {
+            Some(turn) => self.process(&turn).await,
+            None => Ok(()),
         }
     }
 
@@ -394,10 +452,9 @@ where
     /// Everything after decoding: identity, conversation, prompt, reply.
     async fn process(
         &self,
-        msg: &async_nats::jetstream::Message,
-        event: &InboundEvent,
-        reply_to: D::ReplyTo,
+        turn: &Turn<D::ReplyTo>,
     ) -> Result<(), PipelineError<P::Error, S::Error, <O as SendText<D::ReplyTo>>::Error>> {
+        let (msg, event, reply_to) = (&turn.msg, &turn.event, turn.reply_to);
         // Delivery is at least once: a turn whose reply went out but whose ack
         // did not reach the server comes back. Answering it again would repeat
         // the agent's work and the user's reply, so it is acked and dropped.
@@ -431,8 +488,9 @@ where
             }
         };
 
-        if event.command == Some(Command::NewSession) {
-            if self.sender_is_authorized(event).await? {
+        match turn.new_session {
+            None => {}
+            Some(NewSession::Authorized) => {
                 self.release_current_session(&conversation_id, &mut record).await?;
                 if event.text.is_none() {
                     self.outbound
@@ -441,7 +499,8 @@ where
                         .map_err(PipelineError::SendText)?;
                     return self.finish(msg, event).await;
                 }
-            } else {
+            }
+            Some(NewSession::Refused) => {
                 // The command is refused, not the message. Whatever followed
                 // the trigger is still the user talking to the agent, and the
                 // trigger itself is never forwarded.
@@ -487,7 +546,10 @@ where
 
         let _ = self.outbound.typing(reply_to).await;
 
-        let outcome = match self.port.prompt(&active_session, event).await {
+        let Some(prompted) = self.prompt_or_stop(&active_session, event, &turn.stop).await else {
+            return self.stopped(msg, event).await;
+        };
+        let outcome = match prompted {
             Ok(outcome) => outcome,
             // Only a session the agent no longer has is repaired here, and
             // repaired in place: sessions are ephemeral and belong to the
@@ -512,7 +574,20 @@ where
                     }
                 };
 
-                match self.port.prompt(&fresh, event).await {
+                let Some(retried) = self.prompt_or_stop(&fresh, event, &turn.stop).await else {
+                    // Nothing points at the fresh session yet, so the reset
+                    // that stopped this turn cannot release it; this has to.
+                    let release = self.port.release_session(&fresh, ReleaseReason::Unrecorded).await;
+                    self.renderer.discard(active_session.as_str());
+                    info!(
+                        session = %fresh,
+                        cancelled = ?release.cancelled,
+                        closed = ?release.closed,
+                        "Released the session opened to repair a suspected loss; /new stopped its turn"
+                    );
+                    return self.stopped(msg, event).await;
+                };
+                match retried {
                     Ok(outcome) => {
                         record.current_session = Some(fresh.clone());
                         if let Err(error) = self.store.update_conversation(&conversation_id, &record).await {

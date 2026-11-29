@@ -38,11 +38,12 @@ fn finishing_an_unknown_key_is_a_no_op() {
 }
 
 #[test]
-fn an_item_pushed_to_the_front_runs_next_without_touching_the_running_one() {
+fn items_pushed_ahead_jump_the_queue_but_keep_their_own_order() {
     let mut lanes = Lanes::default();
-    assert_eq!(lanes.push_front("a", 1), Some(1), "an idle key starts it at once");
+    assert_eq!(lanes.push_ahead("a", 1), Some(1), "an idle key starts it at once");
     lanes.push("a", 2);
-    assert_eq!(lanes.push_front("a", 3), None);
+    assert_eq!(lanes.push_ahead("a", 3), None);
+    assert_eq!(lanes.push_ahead("a", 4), None);
     assert_eq!(
         lanes.running(&"a"),
         Some(&1),
@@ -50,6 +51,13 @@ fn an_item_pushed_to_the_front_runs_next_without_touching_the_running_one() {
     );
     assert_eq!(lanes.running(&"b"), None);
 
-    assert_eq!(lanes.finish(&"a"), Some(3), "the front item jumps the queue");
+    assert_eq!(lanes.finish(&"a"), Some(3), "pushed ahead of what was waiting");
+    assert_eq!(lanes.finish(&"a"), Some(4), "and behind what was pushed ahead first");
+    assert_eq!(lanes.push_ahead("a", 5), None);
+    assert_eq!(
+        lanes.finish(&"a"),
+        Some(5),
+        "the count of items ahead follows what has run"
+    );
     assert_eq!(lanes.finish(&"a"), Some(2), "what was already waiting still runs");
 }
