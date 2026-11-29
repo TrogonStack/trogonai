@@ -45,6 +45,7 @@ trogon-std = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+axum = { workspace = true }
 base64 = { workspace = true }
 http = { workspace = true }
 http-body-util = { workspace = true }

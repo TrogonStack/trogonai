@@ -26,10 +26,19 @@ pub(crate) async fn serve_lease(
         Err(error) => ProviderDispatchReply::DispatchRejected {
             decode_error: error.to_string(),
         },
+        Ok(dispatch) if dispatch.target.is_some() => ProviderDispatchReply::DispatchRejected {
+            decode_error: "targeted dispatch must use the worker subject".to_owned(),
+        },
         Ok(dispatch) => {
             let emitter = NatsLifecycleEmitter::new(client.clone(), &dispatch.lease_id);
             match grants
-                .get_or_launch(&dispatch.lease_id, || launch_lease(&*provider, &emitter, &dispatch))
+                .get_or_launch(&dispatch.lease_id, || {
+                    launch_lease(
+                        provider.lease(&dispatch.request, &dispatch.lease_id),
+                        &emitter,
+                        &dispatch,
+                    )
+                })
                 .await
             {
                 Ok(lease) => ProviderDispatchReply::Granted(lease),
@@ -54,8 +63,7 @@ pub(crate) async fn serve_cancel(
     message: Message,
 ) -> Result<(), KubeVirtWorkerError> {
     let lease = LeaseId::new(message.subject.rsplit('.').next().unwrap_or_default());
-    terminals.close_lease(&lease).await;
-    provider.cancel(&lease).await?;
+    provider.cancel_legacy(&lease, &terminals).await?;
     grants.forget(&lease);
     Ok(())
 }

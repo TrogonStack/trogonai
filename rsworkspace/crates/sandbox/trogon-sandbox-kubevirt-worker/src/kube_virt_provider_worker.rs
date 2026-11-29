@@ -1,12 +1,35 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use trogon_sandbox_contract::ProviderCapabilityProfile;
+use trogon_sandbox_contract::{LeaseId, ProviderCapabilityProfile};
+use trogon_sandbox_protocol::ProviderError;
+use trogon_sandbox_ssh_gateway::TerminalHub;
 
-use crate::{KubeVirtProvider, WarmPoolManager, WorkerProvider};
+use crate::{KubeVirtProvider, KubeVirtProviderError, WarmPoolManager, WorkerProvider};
 
 #[async_trait]
 impl WorkerProvider for KubeVirtProvider {
+    fn targeted_dispatch(&self) -> Option<crate::KubeVirtDispatch<'_>> {
+        Some(crate::KubeVirtDispatch {
+            provider: self,
+            ledger: self.ledger.as_ref()?,
+        })
+    }
+
+    async fn cancel_legacy(&self, lease: &LeaseId, terminals: &TerminalHub) -> Result<(), ProviderError> {
+        let _gate = self.authority_gate(lease).lock_owned().await;
+        if self
+            .journal
+            .get(lease)
+            .map_err(ProviderError::backend)?
+            .is_some_and(|record| record.target.is_some())
+        {
+            return Err(ProviderError::backend(KubeVirtProviderError::ForeignResource));
+        }
+        terminals.close_lease(lease).await;
+        self.cancel_locked(lease).await.map_err(ProviderError::backend)
+    }
+
     fn profile(&self) -> ProviderCapabilityProfile {
         self.profile.clone()
     }
@@ -20,6 +43,8 @@ impl WorkerProvider for KubeVirtProvider {
     }
 
     async fn current_leases(&self) -> u32 {
-        u32::try_from(self.active.lock().await.len()).unwrap_or(u32::MAX)
+        let mut held: Vec<_> = self.active.lock().await.keys().cloned().collect();
+        held.extend(self.retained.lock().await.keys().cloned());
+        u32::try_from(trogon_sandbox_protocol::held_lease_count(self.ledger.as_ref(), held).await).unwrap_or(u32::MAX)
     }
 }

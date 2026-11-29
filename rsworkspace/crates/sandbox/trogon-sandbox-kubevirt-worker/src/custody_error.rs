@@ -21,6 +21,8 @@ pub enum CustodyError {
     AlreadyHeld,
     #[error("the custody directory exceeds its budget")]
     DirectoryBudget,
+    #[error("the dispatch ledger must be outside the custody directory")]
+    LedgerInsideCustody,
     #[error("the custody directory holds unrecognized content")]
     UnrecognizedContent,
     #[error("a custody file name is not valid UTF-8")]
