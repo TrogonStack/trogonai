@@ -38,6 +38,8 @@ pub(super) struct FreezeWorkerBus {
     pub(super) effective: AtomicU32,
     pub(super) frozen: std::sync::atomic::AtomicBool,
     pub(super) hang_after_acting: std::sync::atomic::AtomicBool,
+    /// Lets a hung reply through.
+    pub(super) release: tokio::sync::Notify,
 }
 
 impl FreezeWorkerBus {
@@ -47,6 +49,7 @@ impl FreezeWorkerBus {
             effective: AtomicU32::new(0),
             frozen: std::sync::atomic::AtomicBool::new(false),
             hang_after_acting: std::sync::atomic::AtomicBool::new(hang_after_acting),
+            release: tokio::sync::Notify::new(),
         })
     }
 }
@@ -59,7 +62,7 @@ impl crate::bus::BrokerBus for FreezeWorkerBus {
             self.effective.fetch_add(1, Ordering::SeqCst);
         }
         if self.hang_after_acting.swap(false, Ordering::SeqCst) {
-            std::future::pending::<()>().await;
+            self.release.notified().await;
         }
         freeze_reply(SandboxFreezeResponse::Done)
     }

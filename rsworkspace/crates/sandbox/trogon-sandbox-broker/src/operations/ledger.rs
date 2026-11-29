@@ -18,9 +18,10 @@ use super::operations_error::OperationsError;
 use super::versioned::Versioned;
 use crate::image_labels::operation_kind;
 
-/// The replica part of an owner id, `{replica}/{process}`.
-fn replica(owner: &str) -> Option<&str> {
-    owner.rsplit_once('/').map(|(replica, _)| replica)
+/// Whether two owner ids, `{replica}/{process}`, name the same replica.
+fn same_replica(a: &str, b: &str) -> bool {
+    let replica = |owner: &str| owner.rsplit_once('/').map(|(replica, _)| replica.to_owned());
+    replica(a).is_some_and(|ours| replica(b) == Some(ours))
 }
 
 pub struct Operations {
@@ -255,7 +256,7 @@ impl Operations {
                 None => true,
                 Some(claim) if claim.owner == self.owner => !is_driven_here,
                 Some(claim) => {
-                    (recovering && replica(&claim.owner).is_some_and(|theirs| replica(&self.owner) == Some(theirs)))
+                    (recovering && same_replica(&claim.owner, &self.owner))
                         || now
                             .duration_since(claim.renewed_at)
                             .is_ok_and(|age| age >= STALE_CLAIM_AFTER)
@@ -263,6 +264,16 @@ impl Operations {
             },
             _ => false,
         }
+    }
+
+    /// Whether `token` holds the claim on `record`, a running one: the check
+    /// every write under a claim makes.
+    pub(super) fn held_by(&self, record: &OperationRecord, token: &ClaimToken) -> bool {
+        record.state == OperationState::Running
+            && record
+                .claim
+                .as_ref()
+                .is_some_and(|c| c.owner == self.owner && c.generation == token.generation)
     }
 
     /// Takes the operation as running under the next generation. `None` when

@@ -93,7 +93,7 @@ impl BrokerCore {
         updated: &LeaseRecord,
     ) -> Result<(), DispatchTransactionError> {
         if !super::operation_fence::claim_held().await {
-            return Err(DispatchTransactionError::OperationFenced);
+            return Err(DispatchTransactionError::OperationClaimLost);
         }
         if let Some(attempt) = &original.dispatch_attempt {
             let replaced = self

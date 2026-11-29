@@ -56,16 +56,15 @@ async fn while_renewing<F: std::future::Future>(operations: &Operations, token: 
     let mut work = std::pin::pin!(work);
     let mut renew = tokio::time::interval_at(tokio::time::Instant::now() + CLAIM_RENEW_EVERY, CLAIM_RENEW_EVERY);
     renew.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let mut held = true;
     loop {
         tokio::select! {
             biased;
             output = &mut work => return output,
-            _ = renew.tick(), if held => match operations.renew(token, SystemTime::now()).await {
+            _ = renew.tick() => match operations.renew(token, SystemTime::now()).await {
                 Ok(true) => {}
                 Ok(false) => {
                     warn!(operation_id = %token.id, "operation claim was taken over while it ran");
-                    held = false;
+                    return work.await;
                 }
                 Err(error) => warn!(%error, operation_id = %token.id, "renewing the operation claim failed"),
             },
@@ -330,12 +329,12 @@ impl BrokerCore {
                 })),
             };
         }
-        let result = match self.operations.clone() {
-            Some(operations) => {
-                super::operation_fence::fenced(operations, token.clone(), self.execute_verb(record)).await
-            }
-            None => self.execute_verb(record).await,
+        let Some(operations) = self.operations.clone() else {
+            return Outcome::Done(Err(LeaseError::Backend {
+                message: "durable operations are not enabled".to_string(),
+            }));
         };
+        let result = super::operation_fence::fenced(operations, token.clone(), self.execute_verb(record)).await;
         // A dormancy dispatch that got no usable reply may have reached the
         // worker; the lease is left mid-transition and the retry finishes it.
         let dormancy_verb = matches!(
@@ -428,6 +427,7 @@ impl BrokerCore {
                 DeleteLeaseResponse::Deleted { .. } => Ok(OperationResult::Deleted),
                 // The first attempt already released the lease; finish what it left undone.
                 DeleteLeaseResponse::Denied(LeaseError::LeaseNotFound { .. }) if redrive => {
+                    super::operation_fence::ensure_claim_held().await?;
                     self.clear_deleted_lease_state(&lease_id, &tenant, None).await;
                     Ok(OperationResult::Deleted)
                 }

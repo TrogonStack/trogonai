@@ -77,15 +77,9 @@ async fn a_driver_keeps_renewing_its_claim_while_the_worker_works() -> TestResul
         let claim = record.claim.context("claimed")?;
         Ok((claim.generation, claim.renewed_at))
     };
-    tokio::select! {
-        _ = &mut pause => return Err("the worker never answers".into()),
-        () = tokio::time::sleep(crate::operations::CLAIM_RENEW_EVERY / 2) => {}
-    }
+    still_pending(&mut pause, crate::operations::CLAIM_RENEW_EVERY / 2).await?;
     let (generation, claimed_at) = renewed_at().await?;
-    tokio::select! {
-        _ = &mut pause => return Err("the worker never answers".into()),
-        () = tokio::time::sleep(crate::operations::CLAIM_RENEW_EVERY * 3) => {}
-    }
+    still_pending(&mut pause, crate::operations::CLAIM_RENEW_EVERY * 3).await?;
     let (still, renewed) = renewed_at().await?;
     assert_eq!(still, generation, "nobody took the claim over");
     assert!(renewed > claimed_at, "the claim was refreshed while the freeze ran");
@@ -105,10 +99,7 @@ async fn another_replica_starting_up_leaves_a_live_claim_alone() -> TestResult {
     // The first replica is still waiting on the worker when the second starts.
     let pause = first.handle_pause_lease(pause_with(&tenant, &lease_id, "peer-op", 600)?);
     let mut pause = std::pin::pin!(pause);
-    tokio::select! {
-        _ = &mut pause => return Err("the worker never answers".into()),
-        () = tokio::time::sleep(Duration::from_millis(100)) => {}
-    }
+    still_pending(&mut pause, Duration::from_millis(100)).await?;
     let peer = core_over(bus.clone(), active, store.clone(), "broker-b/1")?;
     assert_eq!(peer.recover_operations().await, 0);
 
@@ -118,31 +109,17 @@ async fn another_replica_starting_up_leaves_a_live_claim_alone() -> TestResult {
     Ok(())
 }
 
-/// A freeze worker that acts, then holds its reply until released.
-struct HeldFreezeBus {
-    calls: AtomicU32,
-    release: tokio::sync::Notify,
-}
-
-#[async_trait::async_trait]
-impl crate::bus::BrokerBus for HeldFreezeBus {
-    async fn request(&self, _subject: &str, _payload: Bytes) -> anyhow::Result<Bytes> {
-        self.calls.fetch_add(1, Ordering::SeqCst);
-        self.release.notified().await;
-        freeze_reply(SandboxFreezeResponse::Done)
-    }
-
-    async fn publish(&self, _subject: &str, _payload: Bytes) -> anyhow::Result<()> {
-        Ok(())
+/// Runs the test clock for `wait`, failing if `pending` finishes meanwhile.
+async fn still_pending<F: std::future::Future + Unpin>(pending: &mut F, wait: Duration) -> TestResult {
+    tokio::select! {
+        _ = pending => Err("the worker has not answered".into()),
+        () = tokio::time::sleep(wait) => Ok(()),
     }
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_driver_whose_claim_was_taken_over_leaves_the_lease_alone() -> TestResult {
-    let bus = Arc::new(HeldFreezeBus {
-        calls: AtomicU32::new(0),
-        release: tokio::sync::Notify::new(),
-    });
+    let bus = FreezeWorkerBus::new(true);
     let active: Arc<dyn ActiveLeaseStore> = Arc::new(InMemoryActiveLeaseStore::new());
     let store: Arc<dyn crate::operations::OperationStore> = Arc::new(crate::operations::InMemoryOperationStore::new());
     let tenant = TenantId::new("acme")?;
@@ -152,10 +129,7 @@ async fn a_driver_whose_claim_was_taken_over_leaves_the_lease_alone() -> TestRes
     let pause = first.handle_pause_lease(pause_with(&tenant, &lease_id, "fenced-op", 600)?);
     let mut pause = std::pin::pin!(pause);
     while bus.calls.load(Ordering::SeqCst) == 0 {
-        tokio::select! {
-            _ = &mut pause => return Err("the worker has not answered".into()),
-            () = tokio::task::yield_now() => {}
-        }
+        still_pending(&mut pause, Duration::from_millis(1)).await?;
     }
     // Another replica takes the operation over while the freeze is out.
     let other = crate::operations::Operations::new(store.clone(), "broker-b/1");
