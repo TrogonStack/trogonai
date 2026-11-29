@@ -9,7 +9,7 @@ use trogon_sandbox_contract::{
     RunCommandResponse, RunCommandStartedResponse, UnixSignal,
 };
 
-use crate::constants::OUTPUT_READ_CHUNK;
+use crate::constants::{OUTPUT_READ_CHUNK, OUTPUT_READ_FAILED_EXIT_CODE};
 use crate::execution::{Execution, ExecutionState};
 use crate::output_collector::OutputCollector;
 use crate::spawn_failure::spawn_failure;
@@ -17,10 +17,6 @@ use crate::stdin_op::StdinOp;
 use crate::stdin_writer::run_stdin_writer;
 use crate::unix_signals::{deliver_signal, group_of};
 use crate::{ExecBegin, ExecFrame};
-
-/// The exit code a command reports when its output could not be read to the end (the shell's EX_IOERR), so a caller
-/// never mistakes a truncated capture for a clean run.
-const OUTPUT_READ_FAILED_EXIT_CODE: i32 = 74;
 
 /// What an output reader hands the supervisor: bytes, or the error that ended the read.
 enum ReaderEvent {

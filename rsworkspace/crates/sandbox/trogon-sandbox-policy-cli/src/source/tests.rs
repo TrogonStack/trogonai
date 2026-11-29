@@ -130,8 +130,12 @@ fn the_opt_in_drops_an_unknown_key_with_a_warning() -> TestResult {
 
 #[test]
 fn an_unknown_key_in_an_update_is_refused_unless_allowed() -> TestResult {
-    let refused = UnknownSettingsKeys::Refuse.parse(STRAY_KEY, None);
-    assert!(refused.is_err_and(|err| err.to_string().contains("strayKey")));
+    let refused = UnknownSettingsKeys::Refuse
+        .parse(STRAY_KEY, None)
+        .err()
+        .ok_or("the unknown key was accepted")?;
+    assert_eq!(refused.path(), "(root)");
+    assert!(refused.message().contains("strayKey"), "{refused:?}");
     let allowed = UnknownSettingsKeys::Allow.parse(STRAY_KEY, None)?;
     assert!(allowed.warnings().iter().any(|warning| warning.contains("strayKey")));
     Ok(())
