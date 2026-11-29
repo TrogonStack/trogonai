@@ -6,7 +6,7 @@ use trogon_std::log_capture::{CapturedEvents, CapturedLogs, LevelFilter, LogLeve
 use super::{constants::PLATFORM, runtime};
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::InitializeResponse;
-use channel_acp_port::{BridgeSettings, DeadLetters, DeliveryLimit};
+use channel_acp_port::{BridgeSettings, DeadLetters, DeliveryLimit, RunError};
 use futures::{StreamExt, stream};
 use std::time::Duration;
 use teloxide::Bot;
@@ -104,7 +104,7 @@ async fn runtime_fails_after_initializing_when_inbound_stream_ends() {
             .await
             .unwrap()
             .expect_err("a bridge that can no longer receive updates must fail");
-            assert_eq!(error.to_string(), "inbound consumer stream ended");
+            assert!(matches!(error, RunError::InboundEnded), "{error:?}");
             initialized.await.unwrap();
         })
         .await;
@@ -267,7 +267,7 @@ async fn runtime_reports_unavailable_agent_before_consuming_updates() {
             .unwrap_err()
         })
         .await;
-    assert!(error.to_string().starts_with("ACP initialize failed:"));
+    assert!(matches!(error, RunError::Initialize(_)), "{error:?}");
 }
 
 #[tokio::test]
@@ -302,7 +302,7 @@ async fn runtime_fails_when_the_client_subscription_is_drained() {
                 .await
                 .unwrap();
             let error = result.expect_err("a bridge that can no longer render replies must fail");
-            assert!(error.to_string().starts_with("ACP client task ended"), "{error}");
+            assert!(matches!(error, RunError::ClientTaskEnded(_)), "{error:?}");
         })
         .await;
 }
