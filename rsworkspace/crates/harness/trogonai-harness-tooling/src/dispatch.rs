@@ -441,19 +441,21 @@ impl Dispatcher {
     /// The body is the structured refusal, not the gate's own reason: the gate explains itself
     /// to a person in whatever words fit the rule it matched, and the model is answered with a
     /// named kind of refusal and what to do about it, which is what it chooses its next action
-    /// from. The reason survives where it is useful, in the decision the caller still holds.
+    /// from. When a stored rule refused the call, the body also names that rule and the fix its
+    /// author wrote, which are structured fields rather than the gate's prose. The reason
+    /// survives where it is useful, in the decision the caller still holds.
     fn refusal(&self, name: &ToolName, decision: PermissionDecision) -> Option<DispatchOutcome> {
-        let denial = match decision {
+        let (denial, rule) = match decision {
             PermissionDecision::Allow { .. } => return None,
-            PermissionDecision::Deny { denial, .. } => denial,
+            PermissionDecision::Deny { denial, rule, .. } => (denial, rule),
             // An unresolved Ask is denied so a missing prompt handler cannot
             // silently grant permission.
-            PermissionDecision::Ask { .. } => DenialReason::PermissionRequired,
+            PermissionDecision::Ask { .. } => (DenialReason::PermissionRequired, None),
         };
         Some(self.failure(
             name,
             ToolStatus::Denied,
-            PermissionDenied::new(name.clone(), denial).to_json(),
+            PermissionDenied::new(name.clone(), denial).with_rule(rule).to_json(),
         ))
     }
 

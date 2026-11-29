@@ -19,7 +19,7 @@ use trogonai_harness_workspace::WorkspaceRoot;
 
 use crate::grant::BashTarget;
 use crate::prompt::TargetDisplay;
-use crate::rule::{PermissionName, PermissionRuleSet, WEB_FETCH_PERMISSION};
+use crate::rule::{PermissionName, PermissionRule, PermissionRuleSet, WEB_FETCH_PERMISSION};
 use crate::target::{CallTarget, TargetKind};
 
 mod constants;
@@ -75,11 +75,19 @@ pub fn rule_decision_for(
     target: &CallTarget,
     kind: TargetKind,
 ) -> RuleDecision {
-    rules.decision_for_tool(
-        tool,
-        RuleMatchPattern::for_target(root, tool, target, kind).as_str(),
-        RuleDecision::None,
-    )
+    rule_for(rules, root, tool, target, kind).map_or(RuleDecision::None, PermissionRule::decision)
+}
+
+/// The stored rule that decides one tool touching one target, so a refusal can name it.
+#[must_use]
+pub fn rule_for<'rules>(
+    rules: &'rules PermissionRuleSet,
+    root: &WorkspaceRoot,
+    tool: &ToolName,
+    target: &CallTarget,
+    kind: TargetKind,
+) -> Option<&'rules PermissionRule> {
+    rules.rule_for_tool(tool, RuleMatchPattern::for_target(root, tool, target, kind).as_str())
 }
 
 #[cfg(test)]

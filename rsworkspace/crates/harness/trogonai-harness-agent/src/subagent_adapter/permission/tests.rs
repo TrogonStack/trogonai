@@ -559,7 +559,7 @@ fn a_denied_change_to_a_file_is_refused_without_asking_anybody() {
     let bench = Bench::new();
     let outcome = bench.with_step(&[], &[], None, |step| {
         futures_executor::block_on(step.prepared_file_mutation_permission(
-            FileMutationPreflight::Denied,
+            FileMutationPreflight::Denied(None),
             &a_call("write_file"),
             None,
         ))

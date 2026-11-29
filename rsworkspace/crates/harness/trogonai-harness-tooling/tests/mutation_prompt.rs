@@ -253,7 +253,7 @@ fn authorization(judged: Judged) -> FileExecutionAuthorization<'static> {
         FileMutationPreflight::Allowed(authorization)
         | FileMutationPreflight::Prompt(authorization)
         | FileMutationPreflight::PermissionRequired(authorization) => authorization,
-        FileMutationPreflight::Denied => panic!("this change was not denied"),
+        FileMutationPreflight::Denied(_) => panic!("this change was not denied"),
     }
 }
 

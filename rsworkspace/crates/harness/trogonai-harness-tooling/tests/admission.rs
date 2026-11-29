@@ -441,6 +441,7 @@ fn the_kind_of_refusal_survives_into_the_body_the_model_reads() {
         PermissionDecision::Deny {
             reason: "you said no".to_owned(),
             denial: DenialReason::UserDenied,
+            rule: None,
         },
         PermissionDecision::allow("must not be asked"),
     );

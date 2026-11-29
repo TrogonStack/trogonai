@@ -404,3 +404,32 @@ fn ultrafast_is_an_explicit_optional_boolean_preference() {
         .unwrap();
     assert_eq!(settings.service_tier, Some(ServiceTierPreference::Off));
 }
+
+#[test]
+fn a_deny_rule_can_say_what_to_do_instead() {
+    let settings = profile()
+        .read(&json!({ "permission": { "bash": {
+            "git push *": { "action": "deny", "fix": " Open a pull request instead. " },
+            "ls": "allow",
+        } } }))
+        .expect("a rule with a fix reads");
+
+    let rules = settings.permission_rules.expect("the file stated rules");
+    assert_eq!(rules.rules()[0].action, PermissionAction::Deny);
+    assert_eq!(rules.rules()[0].fix.as_deref(), Some("Open a pull request instead."));
+    assert_eq!(rules.rules()[1].fix, None);
+}
+
+#[test]
+fn a_fix_that_could_not_be_shown_or_says_nothing_is_refused() {
+    for document in [
+        json!({ "permission": { "bash": { "ls": { "action": "allow", "fix": "never shown" } } } }),
+        json!({ "permission": { "bash": { "ls": { "action": "ask", "fix": "never shown" } } } }),
+        json!({ "permission": { "bash": { "rm *": { "action": "deny", "fix": "  " } } } }),
+        json!({ "permission": { "bash": { "rm *": { "action": "deny", "fix": 1 } } } }),
+        json!({ "permission": { "bash": { "rm *": { "action": "deny", "hint": "typo" } } } }),
+        json!({ "permission": { "bash": { "rm *": { "fix": "no action" } } } }),
+    ] {
+        assert!(profile().read(&document).is_err(), "{document} was read as a rule");
+    }
+}

@@ -62,6 +62,7 @@ pub fn reject_for_live_authority(outcome: PermissionOutcome<'_>) -> PermissionOu
         tool_failure,
         feedback: None,
         auto_review,
+        rule: None,
     }
 }
 

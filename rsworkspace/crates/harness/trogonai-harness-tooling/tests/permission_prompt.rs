@@ -206,6 +206,7 @@ fn owed(requirement: PermissionRequirement, review: Option<Verdict>) -> Permissi
         tool_failure: None,
         feedback: None,
         auto_review: review,
+        rule: None,
     }
 }
 

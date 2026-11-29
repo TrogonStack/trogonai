@@ -112,6 +112,7 @@ fn a_rule_that_denies_still_wins() {
     let gate = gate(PermissionDecision::Deny {
         reason: "no".to_owned(),
         denial: DenialReason::PolicyDenied,
+        rule: None,
     });
     assert!(matches!(
         judged(&gate, "mcp_echo", serde_json::json!({"x": 1}), &context("q-call")),

@@ -313,6 +313,24 @@ fn a_rule_that_refuses_a_command_refuses_it_here() {
 }
 
 #[test]
+fn a_rule_that_refuses_a_command_is_named_with_its_fix() {
+    let setup = Setup {
+        rules: PermissionRuleSet::new(vec![
+            PermissionRule::new("bash", "npm test", PermissionAction::Deny).with_fix("Run mise run test instead."),
+        ]),
+        ..Setup::default()
+    };
+
+    let outcome = settled(&setup, "run_command", &npm()).expect("an outcome");
+
+    let PermissionOutcome::Refused { rule: Some(rule), .. } = outcome else {
+        panic!("the rule should refuse the command and be named");
+    };
+    assert_eq!(rule.rule(), "bash: npm test");
+    assert_eq!(rule.fix(), Some("Run mise run test instead."));
+}
+
+#[test]
 fn a_rule_that_says_to_ask_says_so_when_nobody_can_be_asked() {
     let outcome = settled(
         &Setup::default().ruled("bash", "npm test", PermissionAction::Ask),

@@ -1030,6 +1030,7 @@ fn a_tool_that_refused_itself_says_so_in_its_own_words() {
         tool_failure: Some("the path is outside the workspace".to_owned()),
         feedback: None,
         auto_review: None,
+        rule: None,
     };
 
     let verdict = GroupedCallVerdict::of(&outcome);
@@ -1162,5 +1163,59 @@ fn everything_else_needs_nothing_rechecked() {
             .expect_err("an ordinary call cannot act under a command authority")
             .required,
         RequiredAuthority::Ordinary
+    );
+}
+
+#[test]
+fn a_rule_that_keeps_refusing_variations_of_a_call_says_how_often_it_has() {
+    let mut escalation = IdenticalFailureEscalationState::default();
+    let rule = |pattern| Some(trogonai_harness_contracts::DenyingRule::new("bash", pattern, None));
+    let attempt = |id: &str, arguments: &str| {
+        ToolCall::local(
+            trogonai_harness_types::ToolCallId::new(id).expect("a static call id"),
+            trogonai_harness_types::ToolName::new("run_command").expect("a static tool name"),
+            arguments.to_owned(),
+        )
+    };
+    let refused_this_turn = |body: &str| {
+        let body: serde_json::Value = serde_json::from_str(body).expect("a refusal is one JSON body");
+        body["error"]
+            .get("refused_this_turn")
+            .and_then(serde_json::Value::as_u64)
+    };
+    let policy = trogonai_harness_contracts::DenialReason::PolicyDenied;
+
+    let first = denied_output(
+        &attempt("c1", r#"{"command":"git push"}"#),
+        policy,
+        rule("git push *"),
+        &mut escalation,
+    );
+    let varied = denied_output(
+        &attempt("c2", r#"{"command":"git push -f"}"#),
+        policy,
+        rule("git push *"),
+        &mut escalation,
+    );
+    let other = denied_output(
+        &attempt("c3", r#"{"command":"rm x"}"#),
+        policy,
+        rule("rm *"),
+        &mut escalation,
+    );
+    let unnamed = denied_output(
+        &attempt("c4", "{}"),
+        trogonai_harness_contracts::DenialReason::UserDenied,
+        None,
+        &mut escalation,
+    );
+
+    assert_eq!(refused_this_turn(&first), None, "a first refusal is not a repeat");
+    assert_eq!(refused_this_turn(&varied), Some(2), "different arguments, same rule");
+    assert_eq!(refused_this_turn(&other), None, "another rule counts on its own");
+    assert_eq!(
+        refused_this_turn(&unnamed),
+        None,
+        "a refusal no rule made is not counted"
     );
 }

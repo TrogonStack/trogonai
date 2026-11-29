@@ -262,6 +262,7 @@ impl MalformedArgumentsRetryState {
 #[derive(Debug, Default)]
 pub struct IdenticalFailureEscalationState {
     counts: Vec<IdenticalFailureCount>,
+    rule_refusals: Vec<(String, u32)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -287,6 +288,40 @@ impl IdenticalFailureEscalationState {
         self.counts.push(IdenticalFailureCount { digest, count: 1 });
         1
     }
+
+    /// Records one refusal by the stored rule `rule` and returns how many calls
+    /// it has refused this turn, including this one.
+    ///
+    /// Kept per rule rather than per call, because the calls a model tries after
+    /// a refusal differ in their arguments and are refused by the same rule.
+    pub fn observe_rule_refusal(&mut self, rule: &str) -> u32 {
+        if let Some((_, count)) = self.rule_refusals.iter_mut().find(|(seen, _)| seen == rule) {
+            *count += 1;
+            return *count;
+        }
+        self.rule_refusals.push((rule.to_owned(), 1));
+        1
+    }
+}
+
+/// The body a refused call answers the model with.
+///
+/// A refusal by a stored rule is counted against that rule for the turn, so a
+/// model trying variations of a call the same rule keeps refusing is told so.
+#[must_use]
+pub fn denied_output(
+    call: &ToolCall,
+    denial: trogonai_harness_contracts::DenialReason,
+    rule: Option<trogonai_harness_contracts::DenyingRule>,
+    escalation: &mut IdenticalFailureEscalationState,
+) -> String {
+    let refusals = rule
+        .as_ref()
+        .map_or(0, |rule| escalation.observe_rule_refusal(rule.rule()));
+    trogonai_harness_contracts::PermissionDenied::new(call.name.clone(), denial)
+        .with_rule(rule)
+        .with_refusals_this_turn(refusals)
+        .to_json()
 }
 
 /// Appends escalation guidance to a repeated identical failure's model-visible output.

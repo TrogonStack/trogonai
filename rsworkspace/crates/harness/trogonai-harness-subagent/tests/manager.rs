@@ -2435,6 +2435,7 @@ impl HostResolver for CountingHost {
                 } else {
                     PermissionAction::Ask
                 },
+                fix: None,
             }]),
             grants: SessionGrants::new(),
             permission_state: SessionPermissions::new(),

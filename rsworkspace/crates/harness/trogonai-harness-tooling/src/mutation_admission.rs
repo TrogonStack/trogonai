@@ -1,7 +1,7 @@
 //! Deciding whether a change to a file may go ahead, and who has to say so.
 
-use trogonai_harness_contracts::PermissionMode;
 use trogonai_harness_contracts::mutation::{FileApprovalIntent, MutationInput, PolicyEvaluatedFileTargets};
+use trogonai_harness_contracts::{DenyingRule, PermissionMode};
 use trogonai_harness_permissions::grant::SessionGrants;
 use trogonai_harness_permissions::rule::PermissionRuleSet;
 use trogonai_harness_permissions::session_state::{ConfirmedDecision, SessionPermissions};
@@ -62,8 +62,8 @@ pub enum FileMutationPreflight<'c> {
     Prompt(FileExecutionAuthorization<'c>),
     /// Somebody would have to be asked, and nobody is there to ask.
     PermissionRequired(FileExecutionAuthorization<'c>),
-    /// A rule says no, and no one is asked to overrule it.
-    Denied,
+    /// A rule says no, and no one is asked to overrule it. Names the stored rule when one refused.
+    Denied(Option<DenyingRule>),
 }
 
 /// A change the rules could not settle without reading the file.
@@ -104,8 +104,8 @@ pub fn admit_file_mutation<'c>(
             request.session_grants,
             request.local_grants,
         ) {
-            FileTargetPolicy::Denied { .. } => {
-                return Ok(FileMutationAdmission::Decided(FileMutationPreflight::Denied));
+            FileTargetPolicy::Denied { rule, .. } => {
+                return Ok(FileMutationAdmission::Decided(FileMutationPreflight::Denied(rule)));
             }
             FileTargetPolicy::Allowed(targets) => (targets, false),
             FileTargetPolicy::ApprovalRequired(targets) => (targets, true),
@@ -246,7 +246,7 @@ fn finish<'c>(
             .flatten()
             .and_then(|key| state.decide(&key));
         match already {
-            Some(ConfirmedDecision::Deny) => return Ok(FileMutationPreflight::Denied),
+            Some(ConfirmedDecision::Deny) => return Ok(FileMutationPreflight::Denied(None)),
             Some(ConfirmedDecision::Allow) => {
                 return Ok(FileMutationPreflight::Allowed(authorization));
             }

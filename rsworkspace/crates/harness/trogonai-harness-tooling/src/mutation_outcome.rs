@@ -49,8 +49,8 @@ pub async fn settle_file_mutation<'c>(
     review_turn: Option<ReviewTurnContext<'_>>,
 ) -> FileMutationVerdict<'c> {
     let authorization = match preflight {
-        FileMutationPreflight::Denied => {
-            return FileMutationVerdict::Settled(PermissionOutcome::refused(DenialReason::PolicyDenied));
+        FileMutationPreflight::Denied(rule) => {
+            return FileMutationVerdict::Settled(PermissionOutcome::refused_by_rule(rule));
         }
         FileMutationPreflight::Allowed(authorization) => {
             return FileMutationVerdict::Settled(admitted(authorization));
@@ -142,6 +142,7 @@ pub fn file_mutation_outcome<'c>(verdict: FileMutationVerdict<'c>) -> Permission
             tool_failure: None,
             feedback: None,
             auto_review: None,
+            rule: None,
         },
     }
 }

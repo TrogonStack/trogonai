@@ -10,10 +10,12 @@ use serde_json::{Map, Number, Value};
 use trogonai_harness_mcp::project_config::{
     DISABLED_SERVERS_KEY, ENABLE_ALL_KEY, ENABLED_SERVERS_KEY, apply_action, parse_choices,
 };
+use trogonai_harness_permissions::PermissionRule;
 use trogonai_harness_types::ProviderId;
 use trogonai_harness_workspace::{MAX_ADDITIONAL_DIRECTORIES, SavedSource};
 
 use crate::language_servers::{APPROVED_LANGUAGE_SERVERS_KEY, REJECTED_LANGUAGE_SERVERS_KEY};
+use crate::settings_parse::read_target_rule;
 use crate::settings_patch::{
     AllowlistResetScope, CredentialSourcePatch, LanguageServerTrustAction, ModelPreferencePatch, PermissionMutation,
     PermissionPatch, PermissionScope, ProjectMcpMutation, StatuslineItem, UserSettingsPatch,
@@ -352,6 +354,20 @@ fn put_string_array(object: &mut Map<String, Value>, key: &str, values: &[&str])
     true
 }
 
+/// How one rule is written in a settings file: the bare action, or the action with its fix.
+fn rule_value(rule: &PermissionRule) -> Value {
+    let action = Value::String(rule.action.label().to_owned());
+    match &rule.fix {
+        None => action,
+        Some(fix) => {
+            let mut object = Map::new();
+            object.insert("action".to_owned(), action);
+            object.insert("fix".to_owned(), Value::String(fix.clone()));
+            Value::Object(object)
+        }
+    }
+}
+
 /// Applies a permission change inside one section.
 fn apply_permission_patch(
     workspace: &mut Map<String, Value>,
@@ -376,11 +392,17 @@ fn apply_permission_patch(
                 .get_mut(category_key)
                 .and_then(Value::as_object_mut)
                 .expect(JUST_INSERTED);
-            let action = rule.action.label();
-            if category.get(rule.pattern.as_str()).and_then(Value::as_str) == Some(action) {
+            let stored = category
+                .get(rule.pattern.as_str())
+                .and_then(|value| read_target_rule(category_key, rule.pattern.as_str(), value).ok());
+            // Adding a rule that is already there changes nothing, and adding it
+            // again without a fix keeps the fix a person wrote by hand.
+            if stored
+                .is_some_and(|stored| stored.action == rule.action && (rule.fix.is_none() || rule.fix == stored.fix))
+            {
                 return Ok(PatchApplication::default());
             }
-            category.insert(rule.pattern.as_str().to_owned(), Value::String(action.to_owned()));
+            category.insert(rule.pattern.as_str().to_owned(), rule_value(rule));
             Ok(PatchApplication {
                 changed: true,
                 ..PatchApplication::default()

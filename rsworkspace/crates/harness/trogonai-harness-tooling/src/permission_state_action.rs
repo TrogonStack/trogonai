@@ -170,7 +170,7 @@ async fn mutation_action(
         FileMutationPreflight::Allowed(authorization)
         | FileMutationPreflight::Prompt(authorization)
         | FileMutationPreflight::PermissionRequired(authorization) => authorization,
-        FileMutationPreflight::Denied => return Err(PermissionStateError::Denied),
+        FileMutationPreflight::Denied(_) => return Err(PermissionStateError::Denied),
     };
     let prepared = authorization.prepared().ok_or(PermissionStateError::Preparation)?;
     Ok(PermissionStateAction {
