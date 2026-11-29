@@ -1,5 +1,5 @@
 use super::*;
-use trogon_sandbox_contract::NativeSnapshotAcceptance;
+use trogon_sandbox_contract::{NativeSnapshotAcceptance, SandboxPauseObservation};
 
 #[tokio::test]
 async fn pause_parks_the_deadline_and_resume_restores_it() -> TestResult {
@@ -496,7 +496,6 @@ async fn uncertain_e2b_pause_keeps_its_marker_until_exact_settlement() -> TestRe
 
 #[tokio::test]
 async fn resume_of_listed_running_e2b_lease_requires_unfenced_worker_confirmation() -> TestResult {
-    use trogon_sandbox_contract::SandboxPauseObservation;
     for observed in [
         SandboxPauseObservation::Running,
         SandboxPauseObservation::Unconfirmed,

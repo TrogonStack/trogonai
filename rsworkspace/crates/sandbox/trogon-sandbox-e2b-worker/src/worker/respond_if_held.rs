@@ -7,9 +7,11 @@ use futures::StreamExt;
 use serde::de::DeserializeOwned;
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
+use trogon_sandbox_contract::{LeaseError, SandboxFreezeResponse, SandboxPauseObservation};
 use trogon_sandbox_protocol::{nats_transfer, subscribe_verified};
 
 use crate::worker::E2bWorkerError;
+use crate::worker::constants as subjects;
 use crate::worker::lease_ref::LeaseRef;
 use crate::worker::log_exit;
 use crate::{E2bWorkerProvider, LeaseSandbox};
@@ -76,8 +78,6 @@ where
         return Ok(());
     };
     let Some(sandbox) = e2b.sandbox_for_lease(&head.lease_id).await else {
-        use crate::worker::constants as subjects;
-        use trogon_sandbox_contract::{LeaseError, SandboxFreezeResponse, SandboxPauseObservation};
         if e2b.has_unsettled_transition(&head.lease_id).await {
             let body = match subject {
                 subjects::PAUSE | subjects::RESUME | subjects::SETTLE_PAUSE | subjects::SUSPEND | subjects::WAKE => {

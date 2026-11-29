@@ -40,6 +40,12 @@ impl E2bWorkerProvider {
         Ok(result?)
     }
 
+    pub(super) async fn set_pause(&self, lease_id: &LeaseId, pause: PauseOwnership) {
+        if let Some(held) = self.active.lock().await.get_mut(lease_id.as_str()) {
+            held.pause = pause;
+        }
+    }
+
     pub(super) async fn native_pause(
         &self,
         lease_id: &LeaseId,

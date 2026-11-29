@@ -3,11 +3,12 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use trogon_sandbox_contract::{
-    ArtifactType, DomainRule, GetSandboxDomainResponse, LeaseError, LeaseId, LeasePersistence, LeasePrewarm,
-    LeaseRequest, LeaseRequestKey, MountPath, NativeHandleResponse, NativeSnapshotId, NativeSnapshotRef, NetworkPolicy,
-    OciImageRef, OpaqueTunnelPolicy, Port, PrivilegedAccess, ProviderKind, RemoteMount, RemoteMountSource,
-    S3BucketName, SandboxFreezeResponse, SandboxImage, SandboxSpec, SandboxSpecParts, SandboxTags,
-    SnapshotExportOutcome, SnapshotTag, SnapshotTagName, TenantId, WorkerId, WorkspaceSource,
+    ArtifactType, DomainRule, ExactSandboxFreezeRequest, GetSandboxDomainResponse, LeaseError, LeaseId,
+    LeasePersistence, LeasePrewarm, LeaseRequest, LeaseRequestKey, MountPath, NativeHandleResponse, NativeSnapshotId,
+    NativeSnapshotRef, NetworkPolicy, OciImageRef, OpaqueTunnelPolicy, Port, PrivilegedAccess, ProviderKind,
+    RemoteMount, RemoteMountSource, S3BucketName, SandboxFreezeResponse, SandboxId, SandboxImage, SandboxSpec,
+    SandboxSpecParts, SandboxTags, SnapshotExportOutcome, SnapshotTag, SnapshotTagName, TenantId, WorkerId,
+    WorkspaceSource,
 };
 use trogon_sandbox_protocol::{
     AuthorityHost, AuthorityResourceId, FreezeOutcome, HeldLease, Provider, ProviderError, PurgeOutcome, ThawOutcome,
@@ -1142,8 +1143,6 @@ async fn purge_settles_when_the_vendor_no_longer_has_the_sandbox() -> TestResult
 
 #[tokio::test]
 async fn interrupted_pause_only_resumes_a_completed_manual_pause_of_the_same_sandbox() -> TestResult {
-    use trogon_sandbox_contract::{ExactSandboxFreezeRequest, SandboxId};
-
     let server = MockServer::start().await;
     let _create = created(&server).await;
     let p = provider(&server)?;

@@ -1,10 +1,11 @@
 use base64::Engine;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_sandbox_contract::{
-    DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, LeaseId, Port, ProviderKind, TenantId,
-    WorkerId,
+    DispatchAttemptId, DispatchTarget, FreezeAction, LeaseAttemptIdentity, LeaseEpoch, LeaseId, Port, ProviderKind,
+    TenantId, WorkerId,
 };
 
+use super::stored::Stored;
 use super::*;
 use crate::assignments::constants::MAX_RECORD_BYTES;
 
@@ -218,8 +219,6 @@ fn a_sandbox_identity_must_be_canonical() {
 
 #[tokio::test]
 async fn only_the_claimed_revision_can_release_a_native_transition() -> TestResult {
-    use super::stored::Stored;
-    use trogon_sandbox_contract::FreezeAction;
     let (_server, store) = configured().await?;
     let tenant = TenantId::new("tenant")?;
     let one = exact("one")?;

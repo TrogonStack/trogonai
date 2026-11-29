@@ -16,8 +16,8 @@ use ensure_support::Boxed;
 use native_recovery_response_support::{Facade, Fault};
 use restart_support::{Fixture, Lease};
 use trogon_sandbox_contract::{
-    ExactSandboxFreezeRequest, LeaseError, ProviderKind, SandboxFreezeRequest, SandboxFreezeResponse, SandboxId,
-    SandboxPauseObservation,
+    ExactSandboxFreezeRequest, LeaseError, ProviderCleanupResponse, ProviderKind, SandboxFreezeRequest,
+    SandboxFreezeResponse, SandboxId, SandboxPauseObservation,
 };
 use trogon_sandbox_e2b_worker::{ApiError, E2bApi, E2bConfig};
 use trogon_sandbox_protocol::subjects;
@@ -160,7 +160,6 @@ async fn pause_conflict_with_unavailable_inspection_is_denied_and_can_retry() ->
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_delayed_native_pause_fences_replacement_resume_and_allows_exact_cleanup() -> Result<(), Boxed> {
-    use trogon_sandbox_contract::ProviderCleanupResponse;
     let fixture = Fixture::start("delayed-pause", 65).await?;
     let control = &fixture.api.control;
     control.allow_lifecycle.store(true, Ordering::SeqCst);

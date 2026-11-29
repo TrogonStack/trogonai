@@ -20,12 +20,6 @@ fn native_held(lease: &HeldLease) -> Option<(&LeaseId, &str)> {
 }
 
 impl E2bWorkerProvider {
-    pub(super) async fn set_pause(&self, lease_id: &LeaseId, pause: PauseOwnership) {
-        if let Some(held) = self.active.lock().await.get_mut(lease_id.as_str()) {
-            held.pause = pause;
-        }
-    }
-
     async fn held_leases_inner(&self) -> Result<Vec<HeldLease>, E2bAuthorityError> {
         self.active
             .lock()
