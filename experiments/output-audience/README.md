@@ -260,7 +260,7 @@ reader connection.
 Use `--guard writer` (the default) or `--guard shared` to compare publication guards. Both
 read the audience and stored output together on the connection held through the broker flush.
 The writer guard takes a reservation with BEGIN IMMEDIATE. The shared guard uses BEGIN and
-a read snapshot. Both benchmark paths check for SQLite DELETE journal mode inside the
+a read snapshot. Both benchmark paths check the configured SQLite journal mode (DELETE by default) inside the
 transaction. In this mode a pending write commit waits for all active read transactions.
 
 The shared run starts with two public requests on one remote connection, each routed to its
@@ -331,3 +331,25 @@ that meets a held reservation sleeps in SQLite's busy handler on that thread and
 responder's other in-flight requests. Some of the writer guard's queueing under load is
 therefore an artifact of this harness. A responder that takes the lock off its event loop
 could narrow the gap.
+
+### Repeat with WAL journal mode
+
+Add `--journal wal` to either benchmark command to switch the policy database to write-ahead
+logging. Both guards then check for WAL instead of DELETE.
+
+In WAL mode a commit no longer waits for open readers. The two controls that show the DELETE
+cutoff therefore act as negative controls:
+
+- **Open read transaction:** an open read transaction still reads Public after the writer
+  acknowledges revocation.
+- **Two paused responders:** the revocation acknowledgement precedes both public broker
+  confirmations, and the reader verifies both public chunks.
+
+Under WAL the shared guard no longer bounds publication by the revocation acknowledgement, so
+it is not a valid cutoff. The writer guard is still correct because `BEGIN IMMEDIATE` excludes
+the revoker for as long as a responder holds its reservation. It does not remove the lock wait,
+which is that guard's main cost. Two WAL runs and one complete DELETE run on a busy producer host
+(load 10–23 on 10 cores) showed no improvement in writer-guard lock wait or queueing under WAL.
+At 400 reads/s, one WAL writer block let 2,900 of 8,000 offers miss their deadline. DELETE
+journal mode with the writer guard therefore stays the default. These timings came from a loaded
+host and are not a clean measurement.

@@ -49,6 +49,7 @@ async def worker():
     resume_prepared = asyncio.Event()
     benchmark = cfg["schedule"] == "contention"
     shared = cfg.get("guard") == "shared"
+    journal = cfg.get("journal", "delete")
     two_readers = cfg["schedule"] == "two_readers"
     flush_samples = {}
 
@@ -64,8 +65,8 @@ async def worker():
             db.execute("BEGIN" if shared else "BEGIN IMMEDIATE")
             if shared or benchmark:
                 mode, = db.execute("PRAGMA journal_mode").fetchone()
-                if mode != "delete":
-                    raise RuntimeError("this comparison requires SQLite DELETE journal mode")
+                if mode != journal:
+                    raise RuntimeError(f"this comparison requires SQLite {journal.upper()} journal mode, found {mode}")
             if read_id == "in_flight" and cfg["schedule"] in ("publish_first", *CRASH_SCHEDULES):
                 emit("release_locked")
                 if cfg["schedule"] == "crash_before_publish":
