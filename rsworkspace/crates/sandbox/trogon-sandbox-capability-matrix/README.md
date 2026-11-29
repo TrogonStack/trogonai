@@ -133,7 +133,7 @@ Run it from `rsworkspace/`. Without `--write` it only checks and exits non-zero 
 | Field | docker | k8s | kubevirt | hyperlight | daytona | aca | subprocess | substrate | v8-wasm | modal | e2b | vercel | fly | proxmox | space | firecracker | firecracker (networked) | memory |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | `can_checkpoint` | `false` | `false` | `false` | `true` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` |
-| `can_checkpoint_running` | `true` | `true` | `true` | `true` | `true` | `false` | `false` | `false` | `false` | `true` | `true` | `false` | `false` | `false` | `false` | `true` | `true` | `false` |
+| `can_checkpoint_running` | `false` | `true` | `true` | `true` | `true` | `false` | `false` | `false` | `false` | `true` | `true` | `false` | `false` | `false` | `false` | `true` | `true` | `false` |
 | `can_reset` | `false` | `false` | `false` | `true` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` |
 | `can_restore` | `true` | `true` | `true` | `true` | `true` | `false` | `false` | `false` | `false` | `true` | `true` | `false` | `false` | `false` | `false` | `true` | `true` | `false` |
 | `can_snapshot` | `true` | `true` | `true` | `true` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `false` | `true` | `true` | `false` |

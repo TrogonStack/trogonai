@@ -339,13 +339,55 @@ async fn checkpoint_create_and_restore_round_trip() -> TestResult {
             checkpoint_id: "snap".to_string(),
             checkpoint_dir,
         };
-        engine.start_from_checkpoint("id-cp", &restore).await?;
-        let starts = daemon.requests_matching("/start?checkpoint=snap");
+        let target = engine.create_container_stopped(run_spec("restored")).await?;
+        engine.start_from_checkpoint(&target, &restore).await?;
+        let starts = daemon.requests_matching("/start?checkpoint=");
         assert_eq!(starts.len(), 1);
-        assert!(starts[0].target.contains("checkpoint-dir="));
+        assert!(
+            starts[0]
+                .target
+                .starts_with(&format!("/v1.47/containers/{target}/start?checkpoint=trogon-"))
+        );
+        assert!(!starts[0].target.contains('&'));
+        let parent = daemon
+            .socket_path()
+            .parent()
+            .ok_or("socket parent")?
+            .join("containers")
+            .join(target)
+            .join("checkpoints");
+        assert_eq!(std::fs::read_dir(parent)?.count(), 0);
+        assert_eq!(
+            std::fs::read(dir.path().join("nested/snap/inventory.img"))?,
+            b"mock process image"
+        );
         Ok(())
     })
     .await?
+}
+
+#[tokio::test]
+async fn restore_rejects_paths_and_links_before_start() -> TestResult {
+    let (daemon, engine) = engine().await?;
+    let target = engine.create_container_stopped(run_spec("restored")).await?;
+    let dir = tempfile::tempdir()?;
+    let mut restore = CheckpointRestoreSpec {
+        checkpoint_id: "../outside".into(),
+        checkpoint_dir: dir.path().to_string_lossy().into_owned(),
+    };
+    assert!(matches!(
+        engine.start_from_checkpoint(&target, &restore).await,
+        Err(DockerError::CheckpointIdentifier)
+    ));
+    restore.checkpoint_id = "snap".into();
+    std::fs::create_dir(dir.path().join("snap"))?;
+    std::os::unix::fs::symlink(dir.path(), dir.path().join("snap/linked"))?;
+    assert!(matches!(
+        engine.start_from_checkpoint(&target, &restore).await,
+        Err(DockerError::CheckpointStage(_))
+    ));
+    assert!(daemon.requests_matching("/start").is_empty());
+    Ok(())
 }
 
 #[tokio::test]
@@ -389,18 +431,31 @@ async fn checkpoint_create_failures_are_typed() -> TestResult {
 #[tokio::test]
 async fn checkpoint_restore_rejection_carries_status_and_body() -> TestResult {
     tokio::time::timeout(TIMEOUT, async {
-        let (_daemon, engine) = engine().await?;
-        engine.create_and_start(run_spec(fake_docker::FAIL_RESTORE)).await?;
+        let (daemon, engine) = engine().await?;
+        let target = engine
+            .create_container_stopped(run_spec(fake_docker::FAIL_RESTORE))
+            .await?;
+        let dir = tempfile::tempdir()?;
+        std::fs::create_dir(dir.path().join("snap"))?;
+        std::fs::write(dir.path().join("snap/inventory.img"), b"mock process image")?;
         let restore = CheckpointRestoreSpec {
             checkpoint_id: "snap".to_string(),
-            checkpoint_dir: "/tmp/x".to_string(),
+            checkpoint_dir: dir.path().to_string_lossy().into_owned(),
         };
-        let result = engine.start_from_checkpoint("id-fail-restore", &restore).await;
+        let result = engine.start_from_checkpoint(&target, &restore).await;
         assert!(matches!(
             result,
             Err(DockerError::CheckpointRejected { status, ref body })
                 if status.as_u16() == 500 && body.contains("start refused")
         ));
+        let parent = daemon
+            .socket_path()
+            .parent()
+            .ok_or("socket parent")?
+            .join("containers")
+            .join(target)
+            .join("checkpoints");
+        assert_eq!(std::fs::read_dir(parent)?.count(), 0);
         Ok(())
     })
     .await?
@@ -414,8 +469,14 @@ async fn checkpoint_restore_without_a_daemon_is_a_request_error() -> TestResult 
             checkpoint_id: "snap".to_string(),
             checkpoint_dir: "/tmp/x".to_string(),
         };
-        let result = engine.start_from_checkpoint("id-x", &restore).await;
-        assert!(matches!(result, Err(DockerError::CheckpointRequest(_))));
+        let result = engine.start_from_checkpoint(&"a".repeat(64), &restore).await;
+        assert!(matches!(
+            result,
+            Err(DockerError::Api {
+                operation: "negotiate_version",
+                ..
+            })
+        ));
         Ok(())
     })
     .await?

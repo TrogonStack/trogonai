@@ -61,6 +61,7 @@ pub fn spawn_heartbeat_task(
                 provider.cached_digests(),
                 provider.warm_pool_population().await,
                 provider.browser_support(),
+                provider.live_checkpoint_support(),
             );
             if provider.dispatch_ledger().is_some() {
                 heartbeat.profile.snapshot.supports_in_place_rollback = CapabilitySupport::Unsupported;
@@ -82,6 +83,7 @@ pub fn spawn_heartbeat_task(
 }
 
 /// The heartbeat this worker publishes.
+#[allow(clippy::too_many_arguments)]
 pub fn build_heartbeat(
     worker_id: &WorkerId,
     machine_resources: ResourceCapability,
@@ -90,8 +92,10 @@ pub fn build_heartbeat(
     cached_digests: Vec<Digest>,
     warm_pool_population: HashMap<Digest, u32>,
     browser_support: Option<&browser::BrowserSupport>,
+    live_checkpoint: CapabilitySupport,
 ) -> WorkerHeartbeat {
-    let profile = browser::profile_with_browser(machine_resources, browser_support);
+    let mut profile = browser::profile_with_browser(machine_resources, browser_support);
+    profile.snapshot.can_checkpoint_running = live_checkpoint;
     WorkerHeartbeat {
         supports_lease_epoch: CapabilitySupport::Unsupported,
         worker_id: worker_id.clone(),

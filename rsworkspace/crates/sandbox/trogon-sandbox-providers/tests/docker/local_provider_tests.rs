@@ -658,7 +658,7 @@ fn run_spec(name: &str) -> ContainerRunSpec {
 #[tokio::test]
 async fn checkpoints_create_and_restore() -> TestResult {
     tokio::time::timeout(TIMEOUT, async {
-        let (_daemon, provider) = provider().await?;
+        let (daemon, provider) = provider().await?;
         let handle = provider.launch(sample::spec()).await?;
         let dir = tempfile::tempdir()?;
         let checkpoint_dir = dir.path().to_string_lossy().into_owned();
@@ -675,7 +675,7 @@ async fn checkpoints_create_and_restore() -> TestResult {
         let restored = provider
             .restore_from_checkpoint(run_spec("restored"), "snap", &checkpoint_dir)
             .await?;
-        assert_eq!(restored, "id-restored");
+        assert_eq!(restored, "a".repeat(64));
         assert!(
             provider
                 .restore_from_checkpoint(run_spec(fake_docker::FAIL_CREATE), "snap", &checkpoint_dir)
@@ -688,6 +688,7 @@ async fn checkpoints_create_and_restore() -> TestResult {
                 .await
                 .is_err()
         );
+        assert!(!daemon.container_ids().contains(&"b".repeat(64)));
         Ok(())
     })
     .await?

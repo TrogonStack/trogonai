@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_sandbox_contract::{
-    BootMode, LeaseId, LeaseRequest, LeaseRequestKey, OciArtifactRef, ProviderKind, SandboxImage, SandboxSpec,
-    SandboxSpecParts, SandboxTags, TenantId, WorkspaceSource,
+    BootMode, LeaseId, LeaseRequest, LeaseRequestKey, OciArtifactRef, OciImageRef, ProviderKind, SandboxImage,
+    SandboxSpec, SandboxSpecParts, SandboxTags, TenantId, WorkspaceSource,
 };
 use trogon_sandbox_docker_worker::adapter::{self, DockerWorkerProvider};
 use trogon_sandbox_docker_worker::digest_cache::DigestCache;
@@ -20,8 +20,6 @@ use trogon_sandbox_volumes::VolumeRegion;
 
 use crate::docker_support::{ALPINE_IMAGE, Rig, TestResult, free_port, fresh_id};
 
-pub const ZOT_IMAGE: &str = "ghcr.io/project-zot/zot-linux-arm64:latest";
-
 /// A registry container that is removed when dropped, even if the test fails.
 pub struct Zot {
     container: String,
@@ -30,9 +28,14 @@ pub struct Zot {
 
 impl Zot {
     pub async fn start() -> TestResult<Self> {
+        let image = match std::env::consts::ARCH {
+            "x86_64" => "ghcr.io/project-zot/zot-linux-amd64:latest",
+            "aarch64" => "ghcr.io/project-zot/zot-linux-arm64:latest",
+            arch => return Err(format!("no Zot fixture configured for {arch}").into()),
+        };
         let port = free_port()?;
         let output = tokio::process::Command::new("docker")
-            .args(["run", "-d", "--rm", "-p", &format!("{port}:5000"), ZOT_IMAGE])
+            .args(["run", "-d", "--rm", "-p", &format!("{port}:5000"), image])
             .output()
             .await?;
         if !output.status.success() {
@@ -121,10 +124,18 @@ pub async fn push_test_snapshot(zot: &Zot, repository: &str) -> TestResult<OciAr
 }
 
 pub fn snapshot_lease_request(artifact_ref: &OciArtifactRef, tenant: &str) -> TestResult<LeaseRequest> {
+    snapshot_lease_with_parent(artifact_ref, tenant, None)
+}
+
+pub fn snapshot_lease_with_parent(
+    artifact_ref: &OciArtifactRef,
+    tenant: &str,
+    parent: Option<OciImageRef>,
+) -> TestResult<LeaseRequest> {
     let spec = SandboxSpec::new(SandboxSpecParts {
         image: SandboxImage::Snapshot {
             reference: artifact_ref.clone(),
-            parent: None,
+            parent,
         },
         workspace: WorkspaceSource::empty(),
         env: BTreeMap::new(),
