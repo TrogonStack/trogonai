@@ -10,7 +10,7 @@ use tracing::{info, warn};
 use trogon_sandbox_contract::WorkerId;
 use trogon_sandbox_protocol::{
     AuthorityConfig, AuthorityGuard, AuthorityMode, NatsAuthorityOracle, Provider, RedispatchGuard,
-    queue_subscribe_verified, subscribe_verified,
+    queue_subscribe_verified, serve_targeted, subscribe_verified,
 };
 use trogon_std::env::SystemEnv;
 
@@ -19,7 +19,7 @@ use crate::constants as subjects;
 use crate::lease_dispatch::handle_lease_msg;
 use crate::lease_verbs::serve_lease_verbs;
 use crate::snapshot_export::serve_snapshot_export;
-use crate::targeted::serve_targeted;
+use crate::vercel_targeted_host::VercelTargetedHost;
 use crate::{VercelWorkerError, VercelWorkerProvider};
 
 /// Serves `vercel` over NATS as `worker_id` until `cancel` fires: lease dispatch, cancel, the per-lease verbs and the
@@ -37,7 +37,11 @@ pub async fn run(
     let provider: Arc<dyn Provider> = vercel.clone();
     serve_lease_verbs(&client, &vercel, &cancel).await?;
     serve_snapshot_export(&client, worker_id, &cancel).await?;
-    serve_targeted(&client, &js, &vercel, &cancel).await?;
+    let targeted = VercelTargetedHost {
+        vercel: Arc::clone(&vercel),
+        js: js.clone(),
+    };
+    serve_targeted(&client, targeted, &cancel).await?;
     let mut leases = queue_subscribe_verified(&client, subjects::LEASE, subjects::LEASE_QUEUE_GROUP).await?;
     let mut cancels = subscribe_verified(&client, subjects::CANCEL).await?;
     let active = Arc::new(Mutex::new(HashMap::new()));

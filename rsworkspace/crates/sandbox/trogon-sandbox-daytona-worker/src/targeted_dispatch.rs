@@ -4,9 +4,8 @@ use trogon_sandbox_contract::{
     LeaseAttemptIdentity, LeaseId, ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload,
     ProviderKind, ProviderLease, SandboxPhase,
 };
-use trogon_sandbox_protocol::{AttemptLedger, run_phase};
+use trogon_sandbox_protocol::{AttemptLedger, run_phase, with_lifecycle};
 
-use crate::lease_dispatch::with_lifecycle;
 use crate::{DaytonaDispatchError, DaytonaProviderError, DaytonaWorkerProvider};
 
 impl DaytonaWorkerProvider {

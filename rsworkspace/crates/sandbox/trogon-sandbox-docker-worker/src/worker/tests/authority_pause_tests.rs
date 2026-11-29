@@ -80,8 +80,6 @@ async fn docker_manual_pause_is_preserved(preexisting_pause: bool) -> anyhow::Re
             docker_provider: provider.clone(),
             active,
             grants: Arc::new(RedispatchGuard::new()),
-            terminals: Arc::new(DockerTerminals::with_replay_bytes(0)),
-            client: client.clone(),
         });
         let mut config = AuthorityConfig::new(AuthorityMode::Enforce);
         config.min_lease_age = Duration::ZERO;

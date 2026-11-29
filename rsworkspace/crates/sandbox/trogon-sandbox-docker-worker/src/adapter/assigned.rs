@@ -265,6 +265,9 @@ impl DockerWorkerProvider {
                                 && held.dispatch_target.as_ref() == Some(&state.identity.target),
                             "Docker cleanup differs from its held tenant, assignment or native receipt"
                         );
+                        self.terminals
+                            .close_lease(&self.js.client(), &state.identity.lease_id)
+                            .await;
                         self.cancel_locked(&state.identity.lease_id).await?;
                         if let Some(sidecar) = held.sidecar_id {
                             self.inner.engine().remove(&sidecar).await?;

@@ -967,7 +967,7 @@
           "FILE:@@//rsworkspace/crates/sandbox/trogon-sandbox-aca-worker/Cargo.toml 107542a14c4f1b712ae727064f4a1abcdb5f90309a00c295efd828dcabbf8975",
           "FILE:@@//rsworkspace/crates/sandbox/trogon-sandbox-contract/Cargo.toml 211683a917a908eb484164136c1a2187255d98866eeaa82a6ef0570bd0e39bc0",
           "FILE:@@//rsworkspace/crates/sandbox/trogon-sandbox-credential-client/Cargo.toml eff11b70bde20ea3cacc96da77faca29573d809dfb8f4a9904a2fefe36cf618c",
-          "FILE:@@//rsworkspace/crates/sandbox/trogon-sandbox-protocol/Cargo.toml 2f6dddfda708d5d3d0ec0900cf538146d8fa0075d16257f0d885f65034cc70fe",
+          "FILE:@@//rsworkspace/crates/sandbox/trogon-sandbox-protocol/Cargo.toml eca4df73010b10db0dc13ed15eebe30013fd5fa5c78e348075a4c1332b287830",
           "FILE:@@//rsworkspace/crates/sandbox/trogon-sandbox-observability/Cargo.toml d0319121bfd78eebcfb730f391d9a216b2394819f8214371635e1f4bc6ef9ed8",
           "FILE:@@//rsworkspace/crates/sandbox/trogon-sandbox-volumes/Cargo.toml 472da1e4a7b917a438dfcc222ac2aff7efc3fec9ad239e4800f73cc378e67ce7",
           "FILE:@@//rsworkspace/crates/sandbox/trogon-sandbox-conformance/Cargo.toml 2ff474ee87ccaa7aeada8c764e102866ae977bd7b85bb77e22cdf009c5d142af",

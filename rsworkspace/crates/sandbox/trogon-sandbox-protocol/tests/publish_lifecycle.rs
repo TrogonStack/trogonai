@@ -1,7 +1,9 @@
+//! Lifecycle publishing that logs instead of failing, against a real `nats-server`.
+
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_sandbox_contract::{LifecycleEvent, SandboxId};
 
-use super::*;
+use trogon_sandbox_protocol::publish_lifecycle;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
