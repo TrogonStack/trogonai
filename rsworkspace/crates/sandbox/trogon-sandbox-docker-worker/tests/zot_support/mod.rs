@@ -70,7 +70,7 @@ impl Zot {
         Ok(OciClient::new(OciClientConfig {
             insecure_registries: vec![self.host()?],
             ..Default::default()
-        }))
+        })?)
     }
 }
 
@@ -192,7 +192,7 @@ pub async fn build_registry_provider(zot: &Zot, warm_pool_config: WarmPoolConfig
         server.jetstream().await,
         nats_url,
         format!("zot-test-{}-worker", fresh_id()),
-        adapter::build_oci_client(vec![zot.host()?]),
+        adapter::build_oci_client(vec![zot.host()?])?,
         zot.registry.clone(),
         None,
         Arc::new(DigestCache::new(32)),

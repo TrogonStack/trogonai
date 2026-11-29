@@ -31,7 +31,7 @@ pub async fn run_security_pipeline(
     let oci = OciClient::new(OciClientConfig {
         insecure_registries: config.insecure_registries.clone(),
         ..Default::default()
-    });
+    })?;
 
     let pulled = if subject.artifact_type == ArtifactType::FirecrackerSnapshotV1 {
         let limit = config.preparation.limits.max_compressed_bytes;

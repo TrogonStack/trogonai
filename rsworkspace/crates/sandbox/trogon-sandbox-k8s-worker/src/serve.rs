@@ -33,7 +33,7 @@ pub async fn serve(args: &WorkerArgs, cancel: CancellationToken) -> Result<(), S
     let oci = Arc::new(OciClient::new(OciClientConfig {
         insecure_registries: insecure.iter().map(RegistryHost::new).collect::<Result<Vec<_>, _>>()?,
         ..Default::default()
-    }));
+    })?);
     let inner = Arc::new(
         K8sMicroVmProvider::with_default_client(k8s_config)
             .await?

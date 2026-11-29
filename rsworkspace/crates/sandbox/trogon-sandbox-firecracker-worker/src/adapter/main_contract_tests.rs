@@ -12,7 +12,11 @@ use trogon_sandbox_protocol::{AuthorityConfig, AuthorityMode};
 
 const IMAGE: &str = "guest:1";
 
-fn provider(state: &std::path::Path, binary: &str, rootfs: &std::path::Path) -> FirecrackerProvider {
+fn provider(
+    state: &std::path::Path,
+    binary: &str,
+    rootfs: &std::path::Path,
+) -> Result<FirecrackerProvider, trogon_sandbox_oci::OciError> {
     let mut config = FirecrackerConfig::new(
         FirecrackerBinary::new(binary),
         KernelImage::new("/k"),
@@ -31,7 +35,7 @@ async fn a_rejected_spec_creates_nothing_on_disk() -> TestResult {
     let rootfs = tmp.path().join("base.ext4");
     tokio::fs::write(&rootfs, b"x").await?;
     let state = tmp.path().join("state");
-    let provider = provider(&state, "false", &rootfs);
+    let provider = provider(&state, "false", &rootfs)?;
 
     let error = provider
         .lease_inner(&request("other:2")?, &LeaseId::new("l1"))
@@ -49,7 +53,7 @@ async fn a_failed_boot_removes_the_lease_directory_and_frees_the_slot() -> TestR
     let rootfs = tmp.path().join("base.ext4");
     tokio::fs::write(&rootfs, b"x").await?;
     let state = tmp.path().join("state");
-    let provider = provider(&state, "false", &rootfs);
+    let provider = provider(&state, "false", &rootfs)?;
     let lease_id = LeaseId::new("l1");
 
     let error = provider
@@ -68,7 +72,7 @@ async fn a_failed_boot_removes_the_lease_directory_and_frees_the_slot() -> TestR
 async fn a_missing_base_rootfs_fails_before_any_process_starts() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let state = tmp.path().join("state");
-    let provider = provider(&state, "false", &tmp.path().join("missing.ext4"));
+    let provider = provider(&state, "false", &tmp.path().join("missing.ext4"))?;
 
     let error = provider
         .lease_inner(&request(IMAGE)?, &LeaseId::new("l1"))
@@ -83,7 +87,7 @@ async fn a_missing_base_rootfs_fails_before_any_process_starts() -> TestResult {
 #[tokio::test]
 async fn cancel_and_purge_are_idempotent_for_unknown_leases() -> TestResult {
     let tmp = tempfile::tempdir()?;
-    let provider = provider(tmp.path(), "false", &tmp.path().join("b"));
+    let provider = provider(tmp.path(), "false", &tmp.path().join("b"))?;
     let lease_id = LeaseId::new("nope");
     provider.cancel(&lease_id).await?;
     provider.cancel(&lease_id).await?;
@@ -98,7 +102,7 @@ async fn stale_directories_are_cleaned_on_startup() -> TestResult {
     tokio::fs::create_dir_all(state.join("old-lease")).await?;
     tokio::fs::write(state.join("old-lease").join("rootfs.ext4"), b"x").await?;
     let sink = Arc::new(RecordingLosses::default());
-    let provider = provider(&state, "false", &tmp.path().join("b")).with_loss_sink(sink.clone());
+    let provider = provider(&state, "false", &tmp.path().join("b"))?.with_loss_sink(sink.clone());
     let lease_id = LeaseId::new("old-lease");
 
     assert_eq!(provider.clean_stale().await, vec![lease_id.clone()]);
@@ -186,7 +190,7 @@ fn authority_identity(
 #[tokio::test]
 async fn redispatch_returns_the_assigned_epoch_for_a_cached_grant() -> TestResult {
     let tmp = tempfile::tempdir()?;
-    let provider = provider(tmp.path(), "false", &tmp.path().join("base"));
+    let provider = provider(tmp.path(), "false", &tmp.path().join("base"))?;
     let ledger = provider.dispatch_ledger().await?;
     let identity = authority_identity(ledger)?;
     ledger
@@ -210,7 +214,7 @@ async fn redispatch_returns_the_assigned_epoch_for_a_cached_grant() -> TestResul
 #[tokio::test]
 async fn authority_cleanup_never_stops_a_replacement_process_with_the_same_lease_id() -> TestResult {
     let tmp = tempfile::tempdir()?;
-    let provider = provider(tmp.path(), "false", &tmp.path().join("b"));
+    let provider = provider(tmp.path(), "false", &tmp.path().join("b"))?;
     let ledger = provider.dispatch_ledger().await?;
     let identity = authority_identity(ledger)?;
     ledger
@@ -251,7 +255,7 @@ async fn authority_cleanup_never_stops_a_replacement_process_with_the_same_lease
 
 async fn retained_nonce_cleanup(mode: u8) -> anyhow::Result<()> {
     let tmp = tempfile::tempdir()?;
-    let provider = provider(tmp.path(), "false", &tmp.path().join("b"));
+    let provider = provider(tmp.path(), "false", &tmp.path().join("b"))?;
     let ledger = provider.dispatch_ledger().await?;
     let identity = authority_identity(ledger)?;
     ledger
@@ -375,7 +379,7 @@ async fn retained_nonce_cleanup_deletes_the_matching_snapshot_without_stopping_r
 #[tokio::test]
 async fn authority_worker_reclaims_its_exact_process_after_a_positive_heartbeat() -> anyhow::Result<()> {
     let tmp = tempfile::tempdir()?;
-    let provider = Arc::new(provider(tmp.path(), "false", &tmp.path().join("b")));
+    let provider = Arc::new(provider(tmp.path(), "false", &tmp.path().join("b"))?);
     let ledger = provider.dispatch_ledger().await?.clone();
     let identity = authority_identity(&ledger)?;
     ledger
@@ -515,7 +519,7 @@ async fn eventually(mut done: impl AsyncFnMut() -> bool) {
 async fn a_vm_that_dies_mid_lease_is_released_and_reported() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let sink = Arc::new(RecordingLosses::default());
-    let provider = provider(tmp.path(), "false", &tmp.path().join("b")).with_loss_sink(sink.clone());
+    let provider = provider(tmp.path(), "false", &tmp.path().join("b"))?.with_loss_sink(sink.clone());
     let lease_id = LeaseId::new("l1");
     let (dir, pid) = held_lease(&provider, &lease_id).await?;
     assert!(matches!(provider.access(&lease_id).await, LeaseAccess::Live(_)));
@@ -545,7 +549,7 @@ async fn a_vm_that_dies_mid_lease_is_released_and_reported() -> TestResult {
 async fn a_cancelled_vm_is_not_reported_as_lost() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let sink = Arc::new(RecordingLosses::default());
-    let provider = provider(tmp.path(), "false", &tmp.path().join("b")).with_loss_sink(sink.clone());
+    let provider = provider(tmp.path(), "false", &tmp.path().join("b"))?.with_loss_sink(sink.clone());
     let lease_id = LeaseId::new("l1");
     let (dir, _) = held_lease(&provider, &lease_id).await?;
 
@@ -562,7 +566,7 @@ async fn a_cancelled_vm_is_not_reported_as_lost() -> TestResult {
 async fn the_exit_of_a_replaced_vm_does_not_release_its_successor() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let sink = Arc::new(RecordingLosses::default());
-    let provider = provider(tmp.path(), "false", &tmp.path().join("b")).with_loss_sink(sink.clone());
+    let provider = provider(tmp.path(), "false", &tmp.path().join("b"))?.with_loss_sink(sink.clone());
     let lease_id = LeaseId::new("l1");
     held_lease(&provider, &lease_id).await?;
     provider.cancel(&lease_id).await?;

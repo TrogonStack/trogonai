@@ -190,7 +190,7 @@ async fn build_provider(server: &JetStreamTestServer) -> TestResult<Arc<DockerWo
         server.jetstream().await,
         server.address().to_string(),
         "egress-sidecar-test-worker".to_string(),
-        adapter::build_oci_client(vec![]),
+        adapter::build_oci_client(vec![])?,
         "docker.io".to_string(),
         None,
         Arc::new(DigestCache::new(8)),

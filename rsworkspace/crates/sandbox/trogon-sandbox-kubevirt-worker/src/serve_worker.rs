@@ -26,7 +26,7 @@ pub async fn serve_worker(args: &WorkerArgs, cancel: CancellationToken) -> Resul
     let namespace = config.namespace.clone();
     let worker_id = config.worker_id.clone();
     let snapshots = Arc::new(SnapshotService::new(
-        Arc::new(OciClient::new(config.oci.clone())),
+        Arc::new(OciClient::new(config.oci.clone())?),
         Arc::new(S3RestoreStores::new(SystemEnv)),
     ));
     let mut provider = KubeVirtProvider::new(config, kube, &args.state_dir, snapshots)?

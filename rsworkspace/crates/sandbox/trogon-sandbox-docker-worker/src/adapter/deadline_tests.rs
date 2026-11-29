@@ -376,7 +376,7 @@ async fn provider(
         jetstream::new(client),
         "unused".into(),
         "command-fixture".into(),
-        build_oci_client(vec![]),
+        build_oci_client(vec![])?,
         "docker.io".into(),
         None,
         Arc::new(DigestCache::new(8)),

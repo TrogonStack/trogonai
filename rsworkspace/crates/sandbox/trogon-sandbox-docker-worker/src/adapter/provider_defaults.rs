@@ -1,6 +1,6 @@
 use super::*;
 
-pub fn build_oci_client(insecure_registries: Vec<RegistryHost>) -> OciClient {
+pub fn build_oci_client(insecure_registries: Vec<RegistryHost>) -> Result<OciClient, trogon_sandbox_oci::OciError> {
     OciClient::new(OciClientConfig {
         insecure_registries,
         ..Default::default()

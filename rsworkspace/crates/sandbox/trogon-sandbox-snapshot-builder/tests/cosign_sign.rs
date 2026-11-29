@@ -77,7 +77,7 @@ impl Registry {
         Ok(OciClient::new(OciClientConfig {
             insecure_registries: vec![self.host()?],
             ..Default::default()
-        }))
+        })?)
     }
 
     /// Pushes a rootfs snapshot whose manifest carries `annotations`, as a worker export would.

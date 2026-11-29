@@ -51,15 +51,19 @@ async fn authorization_for(
 ) -> Result<Option<String>, Box<dyn std::error::Error>> {
     let (address, task) = probe().await?;
     let directory = tempfile::tempdir()?;
-    if let Some(json) = config_json {
-        std::fs::write(
-            directory.path().join("config.json"),
-            json.replace("{key}", key).replace("{host}", &address),
-        )?;
-    }
+    let docker_config = match config_json {
+        Some(json) => {
+            std::fs::write(
+                directory.path().join("config.json"),
+                json.replace("{key}", key).replace("{host}", &address),
+            )?;
+            DockerConfigSource::Directory(directory.path().to_path_buf())
+        }
+        None => DockerConfigSource::Disabled,
+    };
     let mut config = OciClientConfig {
         insecure_registries: vec![RegistryHost::new(&address)?],
-        docker_config: DockerConfigSource::Directory(directory.path().to_path_buf()),
+        docker_config,
         credentials: BTreeMap::new(),
     };
     if overrides {
@@ -68,7 +72,7 @@ async fn authorization_for(
             RegistryCredentials::new("override", SecretString::from("wins")),
         );
     }
-    let client = OciClient::try_new(config)?;
+    let client = OciClient::new(config)?;
     let (artifact, _) = support::artifact(&address, b"x")?;
     client.delete_artifact(&artifact).await?;
     Ok(task.await?)
@@ -130,31 +134,36 @@ async fn configured_credentials_win_over_stored_ones() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
-async fn unreadable_docker_configs_fail_strictly_and_fall_back_leniently() -> TestResult {
+fn directory_config(directory: &std::path::Path) -> OciClientConfig {
+    OciClientConfig {
+        docker_config: DockerConfigSource::Directory(directory.to_path_buf()),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_malformed_docker_config_is_an_error_not_anonymous() -> TestResult {
     let directory = tempfile::tempdir()?;
     std::fs::write(directory.path().join("config.json"), "not json")?;
-    let config = || OciClientConfig {
-        docker_config: DockerConfigSource::Directory(directory.path().to_path_buf()),
-        ..Default::default()
-    };
-    assert!(matches!(OciClient::try_new(config()).err(), Some(OciError::Config(_))));
+    let error = OciClient::new(directory_config(directory.path())).err();
+    assert!(matches!(error, Some(OciError::Config(_))), "{error:?}");
+    Ok(())
+}
 
-    let lenient = OciClient::new(config());
-    let registry = support::FakeRegistry::start().await?;
-    let artifact = push_artifact(&registry, "repo", trogon_sandbox_contract::ArtifactType::SbomV1, b"x").await?;
-    // The lenient client still builds; it simply has no stored credentials.
-    assert!(lenient.delete_artifact(&artifact).await.is_err());
-
-    let unreadable = tempfile::tempdir()?;
-    std::fs::create_dir(unreadable.path().join("config.json"))?;
-    let source = DockerConfigSource::Directory(unreadable.path().to_path_buf());
-    let error = OciClient::try_new(OciClientConfig {
-        docker_config: source,
-        ..Default::default()
-    })
-    .err();
+#[test]
+fn an_unreadable_docker_config_is_an_error_not_anonymous() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    std::fs::create_dir(directory.path().join("config.json"))?;
+    let error = OciClient::new(directory_config(directory.path())).err();
     assert!(matches!(error, Some(OciError::Io(_))), "{error:?}");
+    Ok(())
+}
+
+#[test]
+fn an_explicit_docker_config_path_that_does_not_exist_is_an_error() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let error = OciClient::new(directory_config(&directory.path().join("absent"))).err();
+    assert!(matches!(error, Some(OciError::Config(_))), "{error:?}");
     Ok(())
 }
 
@@ -164,7 +173,7 @@ async fn a_credential_store_without_an_inline_entry_fails_the_request_instead_of
     std::fs::write(directory.path().join("config.json"), r#"{"credsStore":"desktop"}"#)?;
     let registry = support::FakeRegistry::start().await?;
     let artifact = push_artifact(&registry, "repo", trogon_sandbox_contract::ArtifactType::SbomV1, b"x").await?;
-    let client = OciClient::try_new(OciClientConfig {
+    let client = OciClient::new(OciClientConfig {
         docker_config: DockerConfigSource::Directory(directory.path().to_path_buf()),
         ..Default::default()
     })?;

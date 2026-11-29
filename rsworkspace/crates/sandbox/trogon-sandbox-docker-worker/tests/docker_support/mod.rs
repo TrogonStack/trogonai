@@ -142,7 +142,7 @@ pub async fn build_provider(worker: &str) -> TestResult<Rig> {
         server.jetstream().await,
         nats_url,
         format!("{worker}-worker"),
-        adapter::build_oci_client(vec![]),
+        adapter::build_oci_client(vec![])?,
         "docker.io".to_string(),
         None,
         Arc::new(DigestCache::new(8)),

@@ -22,6 +22,9 @@ pub enum ServeError {
     /// An insecure registry is not a registry host.
     #[error(transparent)]
     Registry(#[from] RegistryHostError),
+    /// The OCI client could not be built.
+    #[error("failed to open the OCI client: {0}")]
+    Oci(#[from] trogon_sandbox_oci::OciError),
     /// The Kubernetes client could not be built.
     #[error("failed to build the Kubernetes provider: {0}")]
     Provider(#[from] K8sProviderError),

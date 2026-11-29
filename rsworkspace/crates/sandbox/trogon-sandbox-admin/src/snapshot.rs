@@ -28,7 +28,8 @@ pub async fn delete(request: SnapshotDeleteRequest, console: &mut Console<'_>) -
     let client = OciClient::new(OciClientConfig {
         insecure_registries: if insecure_registry { vec![registry] } else { vec![] },
         ..Default::default()
-    });
+    })
+    .map_err(AdminError::step("open OCI client"))?;
 
     // Same lookup the broker uses to evict, so an operator deleting by digest lands on whichever
     // of the tenant's repositories holds the artifact.

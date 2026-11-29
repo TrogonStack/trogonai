@@ -46,6 +46,13 @@ impl DockerAuthEntry {
     }
 }
 
+/// Whether the path of the config file was asked for or is where Docker looks without being told.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+enum Location {
+    Configured,
+    Default,
+}
+
 /// Credentials stored by `docker login`, keyed by the registry key of the config file.
 #[derive(Debug, Default)]
 pub(crate) struct DockerCredentials {
@@ -57,19 +64,30 @@ pub(crate) struct DockerCredentials {
 
 impl DockerCredentials {
     pub(crate) fn load(source: &DockerConfigSource, env: &impl ReadEnv) -> Result<Self, OciError> {
-        let path = match source {
+        let (path, location) = match source {
             DockerConfigSource::Disabled => return Ok(Self::default()),
-            DockerConfigSource::Directory(directory) => directory.join("config.json"),
+            DockerConfigSource::Directory(directory) => (directory.join("config.json"), Location::Configured),
             DockerConfigSource::Environment => config_path(env.var_os("DOCKER_CONFIG"), env.var_os("HOME"))?,
         };
-        Self::load_file(&path)
+        Self::load_file(&path, location)
     }
 
-    fn load_file(path: &Path) -> Result<Self, OciError> {
-        if !path.exists() {
-            return Ok(Self::default());
-        }
-        let raw = std::fs::read_to_string(path)?;
+    /// Only a missing file at the default location means no stored credentials. A file that
+    /// exists but cannot be read, and a path that was configured but is not there, are errors.
+    fn load_file(path: &Path, location: Location) -> Result<Self, OciError> {
+        let raw = match std::fs::read_to_string(path) {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound && location == Location::Default => {
+                return Ok(Self::default());
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(OciError::Config(format!(
+                    "the configured docker config {} does not exist",
+                    path.display()
+                )));
+            }
+            Err(error) => return Err(error.into()),
+        };
         let parsed: DockerConfigFile = serde_json::from_str(&raw)
             .map_err(|error| OciError::Config(format!("invalid docker config.json: {error}")))?;
         let mut by_registry = BTreeMap::new();
@@ -112,10 +130,13 @@ impl DockerCredentials {
 /// Where the Docker config file lives. Without `DOCKER_CONFIG` or `HOME` there is no place to
 /// look: the working directory is never searched, because credentials would then come from
 /// whatever directory the process started in.
-fn config_path(docker_config: Option<OsString>, home: Option<OsString>) -> Result<PathBuf, OciError> {
-    match (docker_config, home) {
-        (Some(directory), _) => Ok(PathBuf::from(directory).join("config.json")),
-        (None, Some(home)) => Ok(PathBuf::from(home).join(".docker").join("config.json")),
+fn config_path(docker_config: Option<OsString>, home: Option<OsString>) -> Result<(PathBuf, Location), OciError> {
+    match (docker_config.filter(|directory| !directory.is_empty()), home) {
+        (Some(directory), _) => Ok((PathBuf::from(directory).join("config.json"), Location::Configured)),
+        (None, Some(home)) => Ok((
+            PathBuf::from(home).join(".docker").join("config.json"),
+            Location::Default,
+        )),
         (None, None) => Err(OciError::Config(
             "cannot locate the docker config: neither DOCKER_CONFIG nor HOME is set".into(),
         )),

@@ -56,7 +56,7 @@ async fn push_and_pull_record_metrics() -> TestResult {
             ..Default::default()
         },
         Some(metrics.clone()),
-    );
+    )?;
     let layers = vec![layer(b"payload")];
     let target = build_push_target(
         &registry.address,
