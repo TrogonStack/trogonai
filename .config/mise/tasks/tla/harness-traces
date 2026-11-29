@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+#MISE description="Record claim-protocol walks through the real harness journal stores and check each conforms to tlaworkspace/harness-journal-handoff"
+set -euo pipefail
+
+# The walks run in cargo; everystate conform then confirms each recorded run is a behaviour of
+# the model, so the specification and the stores cannot drift apart unseen.
+root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+traces="$root/rsworkspace/target/tla-traces/journal-handoff"
+rm -rf "$traces"
+mkdir -p "$traces"
+
+(
+  cd "$root/rsworkspace"
+  TROGONAI_HARNESS_JOURNAL_TRACES="$traces" \
+    cargo test --locked -p trogonai-harness-wasmtime-host --test journal_handoff_traces
+)
+
+# Require every scheduled walk even if the generator silently skips a backend.
+required=("$traces/tampered.jsonl")
+for backend in durable memory lossy; do
+  required+=("$traces/$backend.cfg")
+  for ((seed = 1; seed <= 64; seed++)); do
+    printf -v walk '%s-%03d' "$backend" "$seed"
+    required+=("$traces/$walk.jsonl")
+  done
+done
+for backend in durable memory; do
+  required+=("$traces/$backend-checkpoint.jsonl")
+done
+for trace in "${required[@]}"; do
+  if [[ ! -f "$trace" ]]; then
+    echo "Missing required trace: $trace" >&2
+    exit 1
+  fi
+done
+
+# Each walk must conform (exit 0); the tampered control must not (exit 20).
+# Exit 12 would mean the model admits the run but it reaches a state that
+# breaks one of the model's invariants.
+spec="$root/tlaworkspace/harness-journal-handoff/JournalHandoffCheckpoints.tla"
+conform() {
+  local trace="$1" name kind expect output status
+  name="$(basename "$trace" .jsonl)"
+  if [[ "$name" == tampered ]]; then
+    kind=durable
+    expect=20
+  else
+    kind="${name%%-*}"
+    expect=0
+  fi
+  status=0
+  output="$(everystate conform -trace "$trace" -config "$traces/$kind.cfg" "$spec" 2>&1)" || status=$?
+  if [[ "$status" == "$expect" ]]; then
+    echo "ok    $name: exit $status"
+  else
+    echo "FAIL  $name: expected exit $expect, got $status"
+    echo "$output" | sed 's/^/      /'
+  fi
+}
+export -f conform
+export spec traces
+jobs="${TLA_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)}"
+results="$(find "$traces" -name '*.jsonl' -print0 | sort -z |
+  xargs -0 -n 1 -P "$jobs" bash -c 'conform "$0"')"
+echo "$results" | grep -v '^ok' || true
+echo "$(grep -c '^ok' <<<"$results") of $(find "$traces" -name '*.jsonl' | wc -l | tr -d ' ') traces as expected"
+! grep -q '^FAIL' <<<"$results"

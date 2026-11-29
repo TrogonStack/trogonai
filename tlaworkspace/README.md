@@ -28,8 +28,28 @@ when TLC finds anything else:
 \* expect: violation liveness
 ```
 
+A violation names an invariant or an action property. A directory holding
+several root modules names the one a config checks on its second line:
+
+```
+\* spec: JournalHandoffMutants.tla
+```
+
+Without it, the check uses the first `.tla` file in the directory.
+
 A known gap stays as an expected violation, so fixing it shows up as a changed
 result.
+
+The harness journal handoff model is also checked against recorded runs of the
+real stores:
+
+```sh
+mise run tla:harness-traces
+```
+
+It drives the walks through `cargo test` and replays each one with
+`everystate conform` ([everystate](https://github.com/mattzcarey/everystate),
+a TLC-compatible checker pinned in `.config/mise/config.toml`).
 
 ## Models
 
@@ -157,3 +177,188 @@ marker and reproduces an older pause undoing its acknowledged resume.
 sandbox stays absent. Its progress property assumes exact cleanup is eventually
 requested and succeeds for a held lease. The model assumes native sandbox IDs
 are never reused.
+
+### `harness-journal-handoff`: worker claims over a session journal
+
+`JournalHandoff.tla` models the `HandoffStore` contract and the claimed
+`JournalStore` writes in `trogonai-harness-host` (`handoff.rs`, `journal.rs`),
+as `DurableJournalStore` and `MemoryJournalStore` implement them. It covers
+claims and their predecessor CAS, start, claimed append with exact-retry
+identity, reload, settlement, recovery budgets, terminal repair and halting,
+admission hand-offs, crashes, the authority clock, and storage that fails
+before a write or loses a success after it. Workers are adversarial within the
+contract: any worker may call any operation at any time with what it knows,
+including writing different bytes after an uncertain append.
+
+Properties:
+
+| Property | Claim |
+| --- | --- |
+| `AckedAppendsDurable` | An acknowledged append stays at its acknowledged position. |
+| `WritesByCurrentClaim` | Every event was written by the claim holding its epoch, before that claim's deadline and settlement. |
+| `EpochsOrdered` | Writer epochs never go backwards along the journal. |
+| `ClaimChain` | Each claim supersedes exactly the claim its request named. |
+| `RecoveryBounded` | An unresolved turn gets at most `Limit + 1` execution claims and `MaxTerminal` terminal repairs. |
+| `StartedOnlyExecution` | Only execution claims start. |
+| `AdmissionBound` | A destination holds a claim only through its admission, and no older epoch writes past the admitted prefix. |
+| `NeverWedged` | Until the session halts, a fresh worker can always take it over, by an execution claim or by terminal repair that at worst halts it. |
+| `HaltIsFinal` | A halted session takes no claim and no write. |
+| `ReceiptsStable` | Receipts change only by start and settlement. |
+| `CheckpointsByCurrentClaim` | A snapshot change covers the current journal prefix and comes from its active, unexpired owner. |
+
+Configs, each exhaustive within its bounds:
+
+| Config | Bounds | Result |
+| --- | --- | --- |
+| `LostAcks` | Two workers, two events, storage failing before and after writes | pass |
+| `Admissions` | Two workers, two events, hand-offs | pass |
+| `ThreeWorkers` | Three workers, no events: recovery, terminal repair and halting | pass |
+| `Checkpoints` | Two workers, one event, one clock tick, claimed checkpoint writes | pass |
+
+`JournalHandoffMutants.tla` holds deliberate defects, one per `Mutant_*`
+config, each expected to violate a named property. They show the properties
+are not vacuous: writes that skip the claim deadline, a claim that ignores its
+predecessor, a recovery budget that resets on every claim, admission that
+trusts its receipt instead of the journal, an exact retry recognised by
+position rather than bytes, and exhausted terminal repair refused without a
+halt, which wedges the session.
+
+`JournalHandoffCheckpoints.tla` adds a snapshot to the logical journal.
+Its writer identifies the snapshot bytes and its position identifies the
+compacted prefix. A worker may present its cached cursor or read the latest
+cursor from the journal. The cursor-only mutant lets a superseded worker
+change the snapshot with a fresh cursor. Scope generations and repair
+targets remain outside the model.
+
+#### Trace validation
+
+`rsworkspace/crates/harness/trogonai-harness-wasmtime-host/tests/journal_handoff_traces.rs`
+drives random walks of three workers through the durable store, the memory
+store, and the memory store with acknowledgements lost before and after
+writes, choosing only steps the model's workers could take. Under plain
+`cargo test` it asserts that the durable and memory stores answer every walk
+alike and that no acknowledged append is lost. With
+`TROGONAI_HARNESS_JOURNAL_TRACES` set, which `mise run tla:harness-traces` does, it
+writes each walk as JSON Lines, one observation of the model's `op` record per
+step, and `everystate conform` checks that `JournalHandoffCheckpoints.tla`
+allows exactly that sequence of responses. The configuration written beside
+the walks also applies the model's safety invariants, so a run whose responses
+all match but whose states break one of them fails as well.
+
+One walk is also written with a successful append answered `Fenced` instead.
+`conform` must report that it does not conform, which shows the check compares
+responses.
+
+Two directed traces exercise checkpoint takeover on the memory and durable
+stores. The successor appends and checkpoints. The previous worker attempts
+to replace the snapshot using both its stale cursor and a freshly read one.
+The test reads back the successor's bytes and checks the cursor and event tail.
+The runner requires all 64 seeds for each of the three backends, both checkpoint
+traces and the tampered control before checking any of them.
+
+### `harness-external-dispatch`: external dispatch recovery
+
+One worker sends a registered operation and a successor takes over its claim.
+The local journal records `Attempted` before the send. If the worker loses
+the reply, the journal looks the same whether the service performed the
+operation or the request never reached it. The model lets the successor look
+up the original identity in either case. It assumes a definitive absence
+rules out a late effect from the earlier attempt. An inconclusive lookup
+leaves the outcome uncertain. [ExternalInbox implementation](../rsworkspace/crates/harness/trogonai-harness-acp/src/external_inbox.rs)
+
+The model bounds execution to one identity, one takeover and two sends.
+It counts each accepted send as a separate remote effect. Three configs run
+under `mise run --skip-tools tla:check`.
+
+| Config | Expected observation |
+| --- | --- |
+| `Recovery` | Between any two sends there is an authoritative absence lookup. At most one remote effect occurs. |
+| `ConfirmedAbsentRetry` | The checker reaches a successful second send after the first had no effect and the successor confirmed absence. |
+| `Mutant_ResendOnTimeout` | Recording a timeout as confirmed absence lets the successor repeat an operation that already took effect. |
+
+In the mutant counterexample, the service accepts the original send and the
+reply is lost. The first worker records `ReconciledAbsent`. The successor
+reads that evidence, records a fresh `Attempted` and sends again. The remote
+effect count reaches two without a lookup.
+
+The implementation tests exercise these boundaries with an independent
+service process, a native journal and the outbound adapter. They run from `rsworkspace` with
+`cargo test -p trogonai-harness-acp --test external_dispatch_process` and
+`cargo test -p trogonai-harness-rap-host --test outbound`.
+
+### `harness-external-result`: external result recovery
+
+For one registered operation and one delivery identity, the first accepted
+callback fixes the result bytes and receipt. An exact redelivery can return
+the same receipt even after application. Changed bytes conflict. The worker
+can lose either acknowledgement or crash after either commit.
+
+`harness-external-result/Recovery.cfg` checks that acknowledged data stays stable
+and the claimed journal records the accepted result at most once. It also
+checks eventual application under weak fairness. An available successor
+eventually recovers, reads pending work and applies it when those actions
+remain enabled. The scope is application to the journal. The model assumes
+one crash, a valid claim for the active worker and eventual storage progress.
+
+A directed check loses the acceptance reply, crashes the worker, and
+redelivers the callback while the worker is down. The successor applies the
+result and retries after losing its reply. The checker must reach exactly one journal
+application after both calls.
+
+The replay mutant forgets that the first worker already applied the result.
+The checker must find a second application by the successor. The Rust counterparts
+exercise exact and conflicting redelivery, takeover and lost acknowledgements
+through `cargo test -p trogonai-harness-acp --test external_inbox` in `rsworkspace`.
+
+### `harness-journal-jetstream`: a journal on one JetStream stream
+
+`JournalJetStream.tla` is a design model for a `JournalStore` on a replicated
+NATS JetStream stream, below the contract `harness-journal-handoff` checks. No such
+store exists in this repository yet, so there is no trace validation. The layout is the
+one a 2026-11-27 spike ran against NATS 2.14:
+- Every record carries the head it leaves behind, so the newest message alone
+  describes the journal.
+- Every publish carries one guard, `Nats-Expected-Last-Subject-Sequence` on the
+  journal's wildcard subject.
+- A takeover publishes an epoch marker one past the head's epoch.
+
+Writers read the head with direct gets, which any replica may answer. The
+model also restores the stream from a backup. A restore brings back the
+backup's stream sequences, so later publishes reuse sequences the lost tail
+had. The spec header describes each design option and what it leaves out.
+
+| Property | Claim |
+| --- | --- |
+| `EpochsIssuedOnce` | No epoch, as the store compares it, is granted to two writers, across restores. |
+| `NoStrayWrites` | Every event is written under the highest epoch granted when it is written. |
+| `SeqsContiguous` | Event sequences along the journal are 1, 2, 3, ... |
+| `EpochsOrdered` | Writer epochs never go backwards along the journal. |
+
+Configs, two replicas and two events each. A config that expects a violation
+checks only that property. One flawed step can break several properties at
+once, and TLC with several workers reports whichever it reaches first.
+
+| Config | Design | Result |
+| --- | --- | --- |
+| `SingleRead` | Head from one read of the newest message | pass |
+| `TornHead` | Guard, epoch and sequence from three direct gets | violation `EpochsIssuedOnce`: a current guard with a stale epoch issues an epoch again |
+| `Restore_Unfenced` | Restore, nothing else | violation `EpochsIssuedOnce` |
+| `Restore_FenceRaces` | Operator fence marker after the restore | violation `EpochsIssuedOnce`: a takeover lands before the fence |
+| `Restore_FenceFirst` | Fence marker before any writer publishes | violation `NoStrayWrites`: a publish decided before the restore lands on a reused sequence |
+| `Restore_FenceFirst_StreamGuard` | Fence first, publishes expect their stream | pass |
+| `TwoRestores_FixedFloor` | Each fence to the same epoch floor | violation `EpochsIssuedOnce` |
+| `TwoRestores_IncarnationFloor` | Each fence above the last incarnation's floor | pass |
+| `Restore_CursorIncarnation_SequenceGuard` | Cursors name their incarnation, sequence guard alone | violation `EpochsIssuedOnce`: a takeover decided before the restore lands after it |
+| `Restore_CursorIncarnation` | Cursors name their incarnation, publishes expect their stream, no fence marker | pass |
+| `TwoRestores_CursorIncarnation` | The same across two restores | pass |
+| `Witness_CursorIncarnation_WritesResume` | `Restore_CursorIncarnation`, expecting no event after the restore | violation `NoEventAfterRestore`: writers do resume |
+
+The leader checks the stream name and the sequence, never the epoch. So no
+fence marker can stop a publish decided before a restore, and the design
+that holds without an operator step racing the writers is
+`Restore_CursorIncarnation`. A NATS 2.14 probe backs the two behaviours it
+relies on:
+- A publish guarded on a sequence read before a restore was accepted after
+  it.
+- After the journal moved to a new stream name, the same publish expecting
+  the old name was refused with `10060 expected stream does not match`.

@@ -40,15 +40,20 @@ fi
 
 # Each config states what TLC must find on its first line:
 #   \* expect: pass
-#   \* expect: violation <Invariant>
+#   \* expect: violation <Invariant or action property>
 #   \* expect: violation liveness
+# and may name its root module on the second, for a directory holding several:
+#   \* spec: <Module>.tla
 # A known gap is kept as an expected violation, so fixing it shows up here too.
 failed=0
 for config in "${configs[@]}"; do
   config="${config#"$root"/}"
   dir="$(dirname "$config")"
   name="$(basename "$config" .cfg)"
-  spec="$(cd "$root/$dir" && ls ./*.tla | head -n1)"
+  spec="$(sed -n '2s/^\\\* spec: *//p' "$root/$config")"
+  if [[ -z "$spec" ]]; then
+    spec="$(cd "$root/$dir" && ls ./*.tla | head -n1)"
+  fi
   expect="$(sed -n '1s/^\\\* expect: *//p' "$root/$config")"
 
   output="$(docker run --rm --tmpfs /tmp \
@@ -61,8 +66,8 @@ for config in "${configs[@]}"; do
 
   if grep -q "Model checking completed. No error has been found." <<<"$output"; then
     found="pass"
-  elif violated="$(grep -oE 'Invariant [A-Za-z0-9_]+ is violated' <<<"$output" | head -n1)"; then
-    found="violation $(awk '{print $2}' <<<"$violated")"
+  elif violated="$(grep -oE '(Invariant|Action property) [A-Za-z0-9_]+ is violated' <<<"$output" | head -n1)"; then
+    found="violation $(awk '{print $(NF-2)}' <<<"$violated")"
   elif grep -q "Temporal properties were violated" <<<"$output"; then
     found="violation liveness"
   else

@@ -327,7 +327,7 @@
         "usagesDigest": "dnMvMkyLB/1kjDqZO50ReUEi0SbRl1IoO08MaAMa6NE=",
         "recordedInputs": [
           "REPO_MAPPING:mise-bazel+,toml.bzl toml.bzl+",
-          "FILE:@@//.config/mise/config.toml cc2b2e6d21df5e139720d9a18d23b56471e7d67f44775fdbf4a80e03ec2bd809"
+          "FILE:@@//.config/mise/config.toml ac193054064a480c791a82f96e70089fa420ea336319e4d14876f9cda2c01f8c"
         ],
         "generatedRepoSpecs": {
           "mise_bazel": {
@@ -423,6 +423,14 @@
               "tool": "github:open-telemetry/weaver",
               "version": "0.24.2",
               "executable": "weaver"
+            }
+          },
+          "mise_github_mattzcarey_everystate": {
+            "repoRuleId": "@@mise-bazel+//mise:repositories.bzl%mise_tool",
+            "attributes": {
+              "tool": "github:mattzcarey/everystate",
+              "version": "0.4.2",
+              "executable": "everystate"
             }
           },
           "mise_cargo_cargo_dylint": {
@@ -553,6 +561,7 @@
                 "nats-server": "mise_github_nats_io_nats_server",
                 "cargo-fuzz": "mise_cargo_cargo_fuzz",
                 "weaver": "mise_github_open_telemetry_weaver",
+                "everystate": "mise_github_mattzcarey_everystate",
                 "cargo-dylint": "mise_cargo_cargo_dylint",
                 "dylint-link": "mise_cargo_dylint_link",
                 "protoc-gen-buffa": "mise_cargo_protoc_gen_buffa",
