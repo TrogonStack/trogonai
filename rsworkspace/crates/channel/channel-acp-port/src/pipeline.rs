@@ -18,8 +18,12 @@ use trogon_nats::jetstream::{ClaimResolveError, ClaimResolver, ObjectStoreGet};
 use trogon_std::NowV7;
 
 use crate::BufferedRenderClient;
-use crate::constants::{INBOUND_ACK_WAIT, INBOUND_MAX_DELIVER, NEW_SESSION_ACKNOWLEDGEMENT};
+use crate::constants::{
+    INBOUND_ACK_WAIT, INBOUND_MAX_DELIVER, NEW_SESSION_ACKNOWLEDGEMENT, REPLY_INTERRUPTED, REPLY_STOPPED,
+};
+use crate::dead_letters::{DeadLetters, Settled};
 use crate::lanes::Lanes;
+use crate::live_reply::LiveReply;
 
 /// Normalize one platform's raw inbound payload into the channel-neutral event
 /// and the place its reply goes.
@@ -31,6 +35,15 @@ pub trait DecodeInbound {
     /// included: the pipeline acks and drops it, and it stays on the raw stream
     /// with full fidelity.
     fn decode(&self, body: &[u8]) -> Option<(InboundEvent, Self::ReplyTo)>;
+}
+
+/// A timer whose first tick is one period from now rather than at once, and
+/// which, when a tick is late, waits the full period again instead of firing
+/// to catch up.
+pub(crate) fn interval_after(period: Duration) -> tokio::time::Interval {
+    let mut interval = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    interval
 }
 
 /// Show the typing indicator to a reply target. One trait per outbound
@@ -55,6 +68,22 @@ pub trait SendText<T> {
     /// Split a reply into messages the platform accepts. Each platform measures
     /// its size limit its own way, so the split belongs to the sender.
     fn chunks<'t>(&self, text: &'t str) -> Vec<&'t str>;
+}
+
+/// Replace the text of a message this bridge sent, which is how a reply is
+/// shown as the agent writes it. One trait per outbound operation; never
+/// carries agent concepts.
+#[allow(async_fn_in_trait)]
+pub trait EditText<T>: SendText<T> {
+    type Edited;
+
+    async fn edit_text(&self, to: T, sent: &Self::Message, text: &str) -> Result<Self::Edited, Self::Error>;
+
+    /// How often a reply being written may be edited. Platforms rate-limit
+    /// edits per chat, and a reply that outruns the limit is throttled or
+    /// refused, so the platform's sender says how fast it can go. Zero means
+    /// never: every reply is sent whole when its turn ends.
+    fn edit_interval(&self) -> Duration;
 }
 
 /// The endpoint of whoever sent a message, which is not the conversation's
@@ -146,12 +175,6 @@ pub fn inbound_consumer_config(durable_name: String) -> pull::Config {
     }
 }
 
-/// One place for the failure that leaves a message to JetStream's
-/// redelivery, so every path reports it the same way.
-fn report_unacked(error: &dyn std::fmt::Debug, endpoint: Option<&Endpoint>) {
-    error!(?error, endpoint = ?endpoint.map(Endpoint::kv_key), "Failed to process inbound message; leaving unacked for redelivery");
-}
-
 /// A `/new` and whether its sender may use it, settled once on admission so
 /// the lane and the turn act on the same answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -216,7 +239,7 @@ impl<P, D, O, G, S> Pipeline<'_, P, D, O, G, S>
 where
     P: AgentPort,
     D: DecodeInbound,
-    O: SendTyping<D::ReplyTo> + SendText<D::ReplyTo>,
+    O: SendTyping<D::ReplyTo> + EditText<D::ReplyTo>,
     G: NowV7,
     S: ObjectStoreGet,
 {
@@ -268,11 +291,13 @@ where
     /// still being answered, or still waiting its turn, and prompt the agent with
     /// it twice.
     ///
-    /// Failures are logged and leave the message unacked, so JetStream redelivers
-    /// it (`max_deliver` bounds the retries). Errors receiving from the consumer
-    /// are logged and skipped. Dropping the future abandons any turns in flight,
-    /// which are then redelivered like any other unacked message.
-    pub async fn consume<M, E>(&self, mut messages: M, progress_every: Duration)
+    /// A failure leaves the message unacked, so JetStream redelivers it, until
+    /// the delivery that fails is the last one `dead_letters` allows: that one
+    /// is stored as a dead letter and terminated instead of vanishing. Errors
+    /// receiving from the consumer are logged and skipped. Dropping the future
+    /// abandons any turns in flight, which are then redelivered like any other
+    /// unacked message.
+    pub async fn consume<M, E>(&self, mut messages: M, progress_every: Duration, dead_letters: &DeadLetters)
     where
         M: futures::Stream<Item = Result<async_nats::jetstream::Message, E>> + Unpin,
         E: std::fmt::Display,
@@ -283,8 +308,7 @@ where
         // from one chat still join their lane in the order they arrived.
         let mut admitting = FuturesOrdered::new();
         let mut running = FuturesUnordered::new();
-        let mut progress = tokio::time::interval_at(tokio::time::Instant::now() + progress_every, progress_every);
-        progress.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut progress = interval_after(progress_every);
         let mut open = true;
 
         while open || !admitting.is_empty() || !running.is_empty() {
@@ -292,20 +316,27 @@ where
                 next = messages.next(), if open => match next {
                     None => open = false,
                     Some(Err(e)) => warn!(error = %e, "Error receiving from inbound consumer"),
-                    Some(Ok(msg)) => admitting.push_back(self.admit(msg)),
-                },
-                Some(admitted) = admitting.next(), if !admitting.is_empty() => match admitted {
-                    Ok(Some(turn)) => {
-                        if let Some(start) = enqueue(&mut lanes, Rc::new(turn)) {
-                            running.push(self.run_turn(start));
+                    Some(Ok(msg)) => admitting.push_back(async move {
+                        // Kept to settle a failure with, since admitting takes
+                        // the message; a clone shares its payload.
+                        let kept = msg.clone();
+                        match self.admit(msg).await {
+                            Ok(admitted) => admitted,
+                            Err(e) => {
+                                self.fail(&kept, &e, None, dead_letters).await;
+                                None
+                            }
                         }
-                    }
-                    Ok(None) => {}
-                    Err(e) => report_unacked(&e, None),
+                    }),
                 },
+                Some(admitted) = admitting.next(), if !admitting.is_empty() => {
+                    if let Some(start) = admitted.and_then(|turn| enqueue(&mut lanes, Rc::new(turn))) {
+                        running.push(self.run_turn(start, dead_letters));
+                    }
+                }
                 Some(lane) = running.next(), if !running.is_empty() => {
                     if let Some(next) = lanes.finish(&lane) {
-                        running.push(self.run_turn(next));
+                        running.push(self.run_turn(next, dead_letters));
                     }
                 }
                 _ = progress.tick() => {
@@ -360,32 +391,75 @@ where
 
     /// Run one turn to its end and hand back its lane, so the next message
     /// waiting in that chat can start.
-    async fn run_turn(&self, turn: Rc<Turn<D::ReplyTo>>) -> Endpoint {
+    async fn run_turn(&self, turn: Rc<Turn<D::ReplyTo>>, dead_letters: &DeadLetters) -> Endpoint {
         if let Err(e) = self.process(&turn).await {
-            report_unacked(&e, Some(turn.lane()));
+            self.fail(&turn.msg, &e, Some(turn.lane()), dead_letters).await;
         }
         turn.lane().clone()
+    }
+
+    /// A delivery failed: leave it for redelivery, or, if it was the last one,
+    /// store it as a dead letter. If even that fails, it stays unacked and
+    /// JetStream's own exhaustion applies.
+    async fn fail(
+        &self,
+        msg: &async_nats::jetstream::Message,
+        error: &PipelineError<P::Error, S::Error, <O as SendText<D::ReplyTo>>::Error>,
+        endpoint: Option<&Endpoint>,
+        dead_letters: &DeadLetters,
+    ) {
+        let endpoint = endpoint.map(Endpoint::kv_key);
+        match dead_letters.settle(msg, error).await {
+            Ok(Settled::Retry { delivered }) => {
+                error!(
+                    ?error,
+                    ?endpoint,
+                    delivered,
+                    "Failed to process inbound message; leaving unacked for redelivery"
+                );
+            }
+            Ok(Settled::DeadLettered { delivered }) => {
+                error!(
+                    ?error,
+                    ?endpoint,
+                    delivered,
+                    "Failed to process inbound message on its last delivery; stored as a dead letter"
+                );
+            }
+            Err(settle_error) => {
+                error!(?error, ?endpoint, settle_error = ?settle_error, "Failed to process inbound message, and could not store it as a dead letter; if this was its last delivery, it is lost");
+            }
+        }
     }
 
     /// Prompt, unless a `/new` stops the turn first (`None`). A stopped prompt
     /// is cancelled at the agent and whatever it streamed is discarded, so
     /// nothing of it leaks into the reply of the turn that comes next.
+    ///
+    /// While the agent writes, the reply so far is shown through `live` (see
+    /// [`LiveReply::follow`]).
     async fn prompt_or_stop(
         &self,
         session: &AgentSessionId,
         event: &InboundEvent,
         stop: &tokio::sync::Notify,
+        live: &mut LiveReply<<O as SendText<D::ReplyTo>>::Message>,
+        reply_to: D::ReplyTo,
     ) -> Option<Result<trogon_channel::PromptOutcome, P::Error>> {
-        tokio::select! {
-            result = self.port.prompt(session, event) => Some(result),
-            () = stop.notified() => {
-                if let Err(e) = self.port.cancel(session).await {
-                    warn!(error = %e, session = %session, "Failed to cancel a prompt stopped by /new");
+        let prompt = async {
+            tokio::select! {
+                result = self.port.prompt(session, event) => Some(result),
+                () = stop.notified() => {
+                    if let Err(e) = self.port.cancel(session).await {
+                        warn!(error = %e, session = %session, "Failed to cancel a prompt stopped by /new");
+                    }
+                    self.renderer.discard(session.as_str());
+                    None
                 }
-                self.renderer.discard(session.as_str());
-                None
             }
-        }
+        };
+        live.follow(prompt, self.renderer, session.as_str(), self.outbound, reply_to)
+            .await
     }
 
     /// A `/new` stopped this turn. Its message is acked, not left for
@@ -453,6 +527,22 @@ where
     async fn process(
         &self,
         turn: &Turn<D::ReplyTo>,
+    ) -> Result<(), PipelineError<P::Error, S::Error, <O as SendText<D::ReplyTo>>::Error>> {
+        let mut live = LiveReply::new();
+        let answered = self.answer(turn, &mut live).await;
+        // A failed turn is redelivered and answered again in new messages, so
+        // what it showed is marked rather than left looking like the answer.
+        if answered.is_err() {
+            live.mark(self.outbound, turn.reply_to, REPLY_INTERRUPTED).await;
+        }
+        answered
+    }
+
+    /// [`process`](Self::process), showing the reply through `live`.
+    async fn answer(
+        &self,
+        turn: &Turn<D::ReplyTo>,
+        live: &mut LiveReply<<O as SendText<D::ReplyTo>>::Message>,
     ) -> Result<(), PipelineError<P::Error, S::Error, <O as SendText<D::ReplyTo>>::Error>> {
         let (msg, event, reply_to) = (&turn.msg, &turn.event, turn.reply_to);
         // Delivery is at least once: a turn whose reply went out but whose ack
@@ -546,7 +636,11 @@ where
 
         let _ = self.outbound.typing(reply_to).await;
 
-        let Some(prompted) = self.prompt_or_stop(&active_session, event, &turn.stop).await else {
+        let Some(prompted) = self
+            .prompt_or_stop(&active_session, event, &turn.stop, live, reply_to)
+            .await
+        else {
+            live.mark(self.outbound, reply_to, REPLY_STOPPED).await;
             return self.stopped(msg, event).await;
         };
         let outcome = match prompted {
@@ -574,7 +668,7 @@ where
                     }
                 };
 
-                let Some(retried) = self.prompt_or_stop(&fresh, event, &turn.stop).await else {
+                let Some(retried) = self.prompt_or_stop(&fresh, event, &turn.stop, live, reply_to).await else {
                     // Nothing points at the fresh session yet, so the reset
                     // that stopped this turn cannot release it; this has to.
                     let release = self.port.release_session(&fresh, ReleaseReason::Unrecorded).await;
@@ -585,6 +679,7 @@ where
                         closed = ?release.closed,
                         "Released the session opened to repair a suspected loss; /new stopped its turn"
                     );
+                    live.mark(self.outbound, reply_to, REPLY_STOPPED).await;
                     return self.stopped(msg, event).await;
                 };
                 match retried {
@@ -675,16 +770,17 @@ where
         record.last_activity_at = now_unix();
         self.store.update_conversation(&conversation_id, &record).await?;
 
+        // The finished reply, through the same messages it was shown in while
+        // being written, or sent whole if the turn was too quick to show.
         match self.renderer.take_buffer(active_session.as_str()) {
-            Some(text) => {
-                for chunk in self.outbound.chunks(&text) {
-                    self.outbound
-                        .send_text(reply_to, chunk)
-                        .await
-                        .map_err(PipelineError::SendText)?;
-                }
+            Some(text) => live
+                .show(self.outbound, reply_to, &text)
+                .await
+                .map_err(PipelineError::SendText)?,
+            None if live.is_empty() => {
+                warn!(outcome = ?outcome, session = %active_session, "Agent turn produced no text");
             }
-            None => warn!(outcome = ?outcome, session = %active_session, "Agent turn produced no text"),
+            None => {}
         }
 
         self.finish(msg, event).await

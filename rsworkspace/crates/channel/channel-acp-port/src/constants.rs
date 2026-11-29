@@ -17,3 +17,10 @@ pub(crate) const INBOUND_PROGRESS_INTERVAL: std::time::Duration =
 
 /// Deliveries before JetStream gives up on a message that keeps failing.
 pub(crate) const INBOUND_MAX_DELIVER: i64 = 5;
+
+/// Closes a partial reply whose turn failed. The turn is retried, so the full
+/// answer follows in new messages below.
+pub(crate) const REPLY_INTERRUPTED: &str = "\n\n(interrupted; answering again)";
+
+/// Closes a partial reply whose turn a `/new` stopped.
+pub(crate) const REPLY_STOPPED: &str = "\n\n(stopped)";

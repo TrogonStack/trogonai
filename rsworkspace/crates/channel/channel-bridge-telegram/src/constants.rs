@@ -19,3 +19,8 @@ pub const INBOUND_DURABLE: &str = "channel-bridge-telegram";
 
 /// The Telegram limit for a single message, counted in UTF-16 code units.
 pub const TEXT_CHUNK_LIMIT: usize = 4096;
+
+/// How often a reply being written is edited. Telegram allows a group about
+/// twenty messages a minute, edits included, so one every three seconds keeps a
+/// long reply moving without being throttled.
+pub const EDIT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(3);

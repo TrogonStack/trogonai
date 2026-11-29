@@ -6,7 +6,7 @@ use trogon_std::log_capture::{CapturedEvents, CapturedLogs, LevelFilter, LogLeve
 use super::{constants::PLATFORM, runtime};
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::InitializeResponse;
-use channel_acp_port::BridgeSettings;
+use channel_acp_port::{BridgeSettings, DeadLetters, DeliveryLimit};
 use futures::{StreamExt, stream};
 use std::time::Duration;
 use teloxide::Bot;
@@ -29,6 +29,7 @@ struct RuntimeFixture {
     js: async_nats::jetstream::Context,
     store: ChannelStore,
     claims: ClaimResolver<NatsObjectStore>,
+    dead_letters: DeadLetters,
     settings: BridgeSettings,
 }
 
@@ -44,12 +45,16 @@ impl RuntimeFixture {
                 .await
                 .unwrap(),
         );
+        let dead_letters = DeadLetters::ensure(&js, &settings.channel_prefix, DeliveryLimit::Unlimited)
+            .await
+            .unwrap();
         Self {
             _server: server,
             nats,
             js,
             store,
             claims,
+            dead_letters,
             settings,
         }
     }
@@ -91,6 +96,7 @@ async fn runtime_fails_after_initializing_when_inbound_stream_ends() {
                     fixture.nats,
                     &fixture.store,
                     &fixture.claims,
+                    &fixture.dead_letters,
                     stream::empty(),
                     std::future::pending(),
                 ),
@@ -116,6 +122,7 @@ async fn runtime_honors_shutdown_while_inbound_stream_remains_open() {
                     fixture.nats,
                     &fixture.store,
                     &fixture.claims,
+                    &fixture.dead_letters,
                     stream::pending(),
                     std::future::ready(()),
                 ),
@@ -191,6 +198,7 @@ async fn runtime_continues_after_receive_and_message_processing_errors() {
                     fixture.nats,
                     &fixture.store,
                     &fixture.claims,
+                    &fixture.dead_letters,
                     messages,
                     std::future::pending(),
                 ),
@@ -249,6 +257,7 @@ async fn runtime_reports_unavailable_agent_before_consuming_updates() {
                     fixture.nats,
                     &fixture.store,
                     &fixture.claims,
+                    &fixture.dead_letters,
                     stream::empty(),
                     std::future::pending(),
                 ),
@@ -285,6 +294,7 @@ async fn runtime_fails_when_the_client_subscription_is_drained() {
                 fixture.nats,
                 &fixture.store,
                 &fixture.claims,
+                &fixture.dead_letters,
                 messages,
                 std::future::pending(),
             );

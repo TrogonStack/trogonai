@@ -1,5 +1,6 @@
 use super::{BootError, SeedError, open_inbound, seed_principals};
 use crate::constants::{INBOUND_ACK_WAIT, INBOUND_MAX_DELIVER};
+use crate::delivery_limit::DeliveryLimit;
 use crate::settings::{BridgeSettings, Platform, UserIdFormat};
 use trogon_channel::{ChannelStore, PrincipalId, SafeToken};
 use trogon_nats::jetstream::{ClaimBucket, ClaimRetention, NatsObjectStore};
@@ -153,4 +154,31 @@ async fn empty_seed_configuration_does_not_touch_storage_and_write_failure_propa
         .await
         .expect_err("seed write must fail");
     assert!(matches!(error, SeedError::Store(_)), "{error:?}");
+}
+
+/// A durable that already exists keeps the settings it was created with, so
+/// the delivery limit the bridge settles dead letters by is read back from the
+/// consumer rather than assumed from this build's configuration.
+#[tokio::test]
+async fn the_delivery_limit_is_the_existing_consumers_own() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    provision_stream(&js, "OLDER").await;
+    provision_claim_bucket(&js).await;
+    js.get_stream("OLDER")
+        .await
+        .expect("stream")
+        .create_consumer(async_nats::jetstream::consumer::pull::Config {
+            durable_name: Some("bridge-boot-boottest".to_string()),
+            max_deliver: 3,
+            ..Default::default()
+        })
+        .await
+        .expect("an older deployment's consumer");
+
+    let inbound = open_inbound(&js, &settings("OLDER", ""), "bridge-boot", None)
+        .await
+        .expect("binds");
+    assert_eq!(inbound.limit, DeliveryLimit::from_max_deliver(3));
+    assert_ne!(inbound.limit, DeliveryLimit::from_max_deliver(INBOUND_MAX_DELIVER));
 }
