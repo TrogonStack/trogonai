@@ -1,9 +1,11 @@
 use std::time::Duration;
 
-use reqwest::Method;
 use reqwest::header::HeaderValue;
+use reqwest::{Method, StatusCode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+
+use trogon_sandbox_contract::SandboxPauseObservation;
 
 use super::PauseOutcome;
 use super::build_wire::BuildWire;
@@ -15,6 +17,7 @@ use super::constants::{
 use super::created_snapshot_wire::CreatedSnapshotWire;
 use super::memory_request::MemoryRequest;
 use super::pause_inspection_wire::PauseInspectionWire;
+use super::pause_mode_wire::PauseModeWire;
 use super::template_wire::TemplateWire;
 use super::{ApiError, CreatedSnapshot, E2bConfig, NativeSandboxAccess, NewSandbox, SandboxDetail, SandboxInfo};
 use crate::snapshots::{SnapshotBinding, SnapshotTemplateId};
@@ -65,6 +68,15 @@ impl E2bApi {
     }
 
     async fn send<B: Serialize>(&self, method: Method, path: &str, body: Option<&B>) -> Result<bytes::Bytes, ApiError> {
+        self.send_with_status(method, path, body).await.map(|(_, bytes)| bytes)
+    }
+
+    async fn send_with_status<B: Serialize>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&B>,
+    ) -> Result<(StatusCode, bytes::Bytes), ApiError> {
         let url = format!("{}{path}", self.config.api_url.as_str().trim_end_matches('/'));
         let mut request = self
             .http
@@ -83,7 +95,7 @@ impl E2bApi {
             .and_then(|value| value.trim().parse().ok());
         let bytes = response.bytes().await.map_err(ApiError::transport)?;
         if status.is_success() {
-            Ok(bytes)
+            Ok((status, bytes))
         } else {
             Err(ApiError::from_status(status, retry_after, &bytes))
         }
@@ -208,37 +220,66 @@ impl E2bApi {
 
     /// Pauses the sandbox keeping its memory, so processes survive the pause.
     pub async fn pause_sandbox(&self, id: &str) -> Result<(), ApiError> {
-        self.send(
-            Method::POST,
-            &Self::id_path(id, "/pause")?,
-            Some(&MemoryRequest::keep_memory()),
-        )
-        .await
-        .map(|_| ())
+        let (status, _) = self
+            .send_with_status(
+                Method::POST,
+                &Self::id_path(id, "/pause")?,
+                Some(&MemoryRequest::keep_memory()),
+            )
+            .await?;
+        if status != StatusCode::NO_CONTENT {
+            return Err(ApiError::Transport(format!(
+                "E2B pause returned an unconfirmed HTTP status {status}"
+            )));
+        }
+        Ok(())
     }
 
-    /// A conflict can also mean a concurrent resume won. Only the provider's state confirms a repeated pause.
-    pub(crate) async fn pause_or_confirm(&self, id: &str) -> Result<PauseOutcome, ApiError> {
-        match self.pause_sandbox(id).await {
-            Ok(()) => Ok(PauseOutcome::Paused),
-            Err(ApiError::Conflict(_)) => match self.inspect(id).await? {
-                PauseInspectionWire::Paused { sandbox_id } if sandbox_id == id => Ok(PauseOutcome::Paused),
-                PauseInspectionWire::Running { sandbox_id } if sandbox_id == id => Ok(PauseOutcome::StillRunning),
-                _ => Err(ApiError::Conflict(
-                    "inspection did not confirm the requested sandbox is paused".into(),
-                )),
+    pub(crate) async fn inspect_pause(&self, id: &str) -> Result<SandboxPauseObservation, ApiError> {
+        Ok(match self.inspect(id).await? {
+            PauseInspectionWire::Paused { sandbox_id, pause_mode } if sandbox_id == id => match pause_mode {
+                Some(PauseModeWire::Full) => SandboxPauseObservation::FullSnapshot,
+                None => SandboxPauseObservation::Transitioning,
+                Some(PauseModeWire::Other) => SandboxPauseObservation::Unconfirmed,
             },
-            Err(error) => Err(error),
-        }
+            PauseInspectionWire::Running { sandbox_id } if sandbox_id == id => SandboxPauseObservation::Running,
+            _ => SandboxPauseObservation::Unconfirmed,
+        })
+    }
+
+    /// E2B reports a live pausing execution as paused before its snapshot is committed.
+    /// Only re-read the detail on a conflict; re-posting could pause a newer execution.
+    pub(crate) async fn confirm_conflicting_pause(&self, id: &str) -> Result<PauseOutcome, ApiError> {
+        tokio::time::timeout(self.timeout, async {
+            loop {
+                match self.inspect_pause(id).await? {
+                    SandboxPauseObservation::FullSnapshot => return Ok(PauseOutcome::Paused),
+                    SandboxPauseObservation::Running => return Ok(PauseOutcome::StillRunning),
+                    SandboxPauseObservation::Transitioning => tokio::time::sleep(Duration::from_millis(250)).await,
+                    SandboxPauseObservation::Unconfirmed => {
+                        return Err(ApiError::Conflict(
+                            "inspection did not confirm a full pause of the requested sandbox".into(),
+                        ));
+                    }
+                }
+            }
+        })
+        .await
+        .map_err(|_| ApiError::Conflict("pause snapshot is still unconfirmed".into()))?
     }
 
     /// Resumes a paused sandbox, or returns the running one. `timeout` is the new lifetime
     /// in seconds counted from now.
     pub async fn connect_sandbox(&self, id: &str, timeout: u32) -> Result<SandboxInfo, ApiError> {
         let path = Self::id_path(id, "/connect")?.replacen("/sandboxes/", "/v2/sandboxes/", 1);
-        let bytes = self
-            .send(Method::POST, &path, Some(&ConnectRequest { timeout }))
+        let (status, bytes) = self
+            .send_with_status(Method::POST, &path, Some(&ConnectRequest { timeout }))
             .await?;
+        if !matches!(status, StatusCode::OK | StatusCode::CREATED) {
+            return Err(ApiError::Transport(format!(
+                "E2B connect returned an unconfirmed HTTP status {status}"
+            )));
+        }
         Self::parse(&bytes)
     }
 }

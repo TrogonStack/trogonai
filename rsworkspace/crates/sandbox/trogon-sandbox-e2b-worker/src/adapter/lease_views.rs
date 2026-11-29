@@ -1,6 +1,6 @@
 use trogon_sandbox_contract::{
-    GetSandboxDomainResponse, LeaseError, LeaseId, NativeHandle, NativeHandleResponse, ProviderKind,
-    SandboxFreezeResponse, SandboxImage,
+    ExactSandboxFreezeRequest, GetSandboxDomainResponse, LeaseError, LeaseId, NativeHandle, NativeHandleResponse,
+    ProviderKind, SandboxFreezeResponse, SandboxImage, SandboxPauseObservation,
 };
 
 use super::{E2bProviderError, E2bWorkerProvider, LeaseAccess, PauseOwnership};
@@ -92,10 +92,81 @@ impl E2bWorkerProvider {
         self.exec.handle_get_domain(&lease.view(), port)
     }
 
+    /// Confirms the exact retained sandbox without changing its native state.
+    pub(crate) async fn inspect_pause_for_lease(&self, request: &ExactSandboxFreezeRequest) -> SandboxPauseObservation {
+        let gate = self.lease_gate(&request.lease_id);
+        let _held = gate.lock().await;
+        let id = request.sandbox_id.as_str();
+        if !self.pause_observation_allowed(&request.lease_id, id).await {
+            return SandboxPauseObservation::Unconfirmed;
+        }
+        self.observe_held_pause(request).await
+    }
+
+    // The caller holds the lease gate and has matched the native sandbox.
+    async fn observe_held_pause(&self, request: &ExactSandboxFreezeRequest) -> SandboxPauseObservation {
+        let observation = match self.api.inspect_pause(request.sandbox_id.as_str()).await {
+            Ok(observed) => observed,
+            Err(error) => {
+                tracing::warn!(%error, lease_id = %request.lease_id, "E2B pause inspection failed");
+                return SandboxPauseObservation::Unconfirmed;
+            }
+        };
+        if observation == SandboxPauseObservation::Running
+            && let Some(lease) = self.active.lock().await.get_mut(request.lease_id.as_str())
+            && lease.pause.is_manual()
+        {
+            lease.pause = PauseOwnership::Unowned;
+        }
+        observation
+    }
+
+    /// Restores running after an unacknowledged manual pause. Hold the same gate
+    /// across inspection and connect so an authority freeze cannot intervene.
+    pub(crate) async fn settle_interrupted_pause(&self, request: &ExactSandboxFreezeRequest) -> SandboxFreezeResponse {
+        let gate = self.lease_gate(&request.lease_id);
+        let _held = gate.lock().await;
+        let id = request.sandbox_id.as_str();
+        let state = self
+            .active
+            .lock()
+            .await
+            .get(request.lease_id.as_str())
+            .filter(|lease| lease.access == LeaseAccess::Ready && lease.sandbox_id == id)
+            .map(|lease| (lease.pause, lease.lifetime));
+        let Some((ownership, lifetime)) = state else {
+            return SandboxFreezeResponse::Denied(LeaseError::LeaseNotFound {
+                lease_id: request.lease_id.clone(),
+            });
+        };
+        if !self.pause_observation_allowed(&request.lease_id, id).await {
+            return SandboxFreezeResponse::Denied(LeaseError::Backend {
+                message: "native pause settlement is still fenced".into(),
+            });
+        }
+        match self.observe_held_pause(request).await {
+            SandboxPauseObservation::Running => SandboxFreezeResponse::Done,
+            SandboxPauseObservation::FullSnapshot if ownership == PauseOwnership::Manual => {
+                match self.resume_lease(&request.lease_id, id, lifetime).await {
+                    Ok(()) => {
+                        self.set_pause(&request.lease_id, PauseOwnership::Unowned).await;
+                        SandboxFreezeResponse::Done
+                    }
+                    Err(error) => SandboxFreezeResponse::Denied(LeaseError::Backend {
+                        message: error.to_string(),
+                    }),
+                }
+            }
+            _ => SandboxFreezeResponse::Denied(LeaseError::Backend {
+                message: "could not confirm a completed manual pause to settle".into(),
+            }),
+        }
+    }
+
     /// Pauses (`pause`) or resumes (`!pause`) the sandbox `lease_id` holds. Idempotent. E2B pause keeps memory, so
     /// running processes survive.
     pub async fn set_paused_for_lease(&self, lease_id: &LeaseId, pause: bool) -> SandboxFreezeResponse {
-        let backend = |error: ApiError| {
+        let backend = |error: E2bProviderError| {
             SandboxFreezeResponse::Denied(LeaseError::Backend {
                 message: error.to_string(),
             })
@@ -114,8 +185,22 @@ impl E2bWorkerProvider {
             }
         };
         if pause {
-            self.set_pause(lease_id, PauseOwnership::Manual).await;
-            return match self.api.pause_or_confirm(&sandbox_id).await {
+            let outcome = match self
+                .native_pause(lease_id, &sandbox_id, PauseOwnership::ManualPending)
+                .await
+            {
+                Ok(()) => {
+                    self.set_pause(lease_id, PauseOwnership::Manual).await;
+                    Ok(PauseOutcome::Paused)
+                }
+                Err(E2bProviderError::Api(ApiError::Conflict(_))) => self
+                    .api
+                    .confirm_conflicting_pause(&sandbox_id)
+                    .await
+                    .map_err(E2bProviderError::from),
+                Err(error) => Err(error),
+            };
+            return match outcome {
                 Ok(PauseOutcome::Paused) => SandboxFreezeResponse::Done,
                 Ok(PauseOutcome::StillRunning) => {
                     self.set_pause(lease_id, PauseOwnership::Unowned).await;

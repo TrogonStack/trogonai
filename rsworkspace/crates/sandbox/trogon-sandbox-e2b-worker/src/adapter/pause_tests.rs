@@ -1,5 +1,7 @@
 use serde_json::json;
-use trogon_sandbox_contract::{LeaseError, LeaseId, NativeHandleResponse, SandboxFreezeResponse};
+use trogon_sandbox_contract::{
+    ExactSandboxFreezeRequest, LeaseError, LeaseId, NativeHandleResponse, SandboxFreezeResponse, SandboxId,
+};
 use trogon_sandbox_protocol::{AuthorityHost, FreezeOutcome, Provider, ThawOutcome};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -181,7 +183,8 @@ async fn pause_conflict_requires_confirmation_of_the_exact_sandbox() -> TestResu
     let id = LeaseId::new("l1");
     p.lease(&request()?, &id).await?;
     for unconfirmed in [
-        json!({"state": "paused", "sandboxID": "another-sandbox"}),
+        json!({"state": "paused", "sandboxID": "another-sandbox", "pauseMode": "full"}),
+        json!({"state": "paused", "sandboxID": "sbx1", "pauseMode": "filesystem"}),
         json!({"state": "paused"}),
         json!({"sandboxID": "sbx1"}),
         json!({"state": "starting", "sandboxID": "sbx1"}),
@@ -197,7 +200,10 @@ async fn pause_conflict_requires_confirmation_of_the_exact_sandbox() -> TestResu
         &server,
         "GET",
         "/sandboxes/sbx1",
-        status(200, json!({"sandboxID": "sbx1", "state": "paused"})),
+        status(
+            200,
+            json!({"sandboxID": "sbx1", "state": "paused", "pauseMode": "full"}),
+        ),
     )
     .await;
     assert!(matches!(
@@ -217,5 +223,63 @@ async fn pause_conflict_requires_confirmation_of_the_exact_sandbox() -> TestResu
         SandboxFreezeResponse::Denied(LeaseError::Backend { .. })
     ));
     assert_eq!(calls(&paused).await, 1, "only a conflict needs confirmation");
+    Ok(())
+}
+
+#[tokio::test]
+async fn interrupted_pause_only_resumes_a_completed_manual_pause_of_the_same_sandbox() -> TestResult {
+    let server = MockServer::start().await;
+    let _create = created(&server).await;
+    let p = provider(&server)?;
+    let id = LeaseId::new("settle-pause");
+    p.lease(&request()?, &id).await?;
+    let exact = ExactSandboxFreezeRequest {
+        lease_id: id.clone(),
+        sandbox_id: SandboxId::new("sbx1")?,
+    };
+    let full = mount(
+        &server,
+        "GET",
+        "/sandboxes/sbx1",
+        status(
+            200,
+            json!({"sandboxID": "sbx1", "state": "paused", "pauseMode": "full"}),
+        ),
+    )
+    .await;
+    let connect = mount(
+        &server,
+        "POST",
+        "/v2/sandboxes/sbx1/connect",
+        status(200, json!({"sandboxID": "sbx1", "envdAccessToken": "fresh"})),
+    )
+    .await;
+    assert!(matches!(
+        p.settle_interrupted_pause(&exact).await,
+        SandboxFreezeResponse::Denied(_)
+    ));
+    let conflict = mount(&server, "POST", "/sandboxes/sbx1/pause", ResponseTemplate::new(409)).await;
+    // An existing full snapshot satisfies the request but does not prove this worker caused it.
+    assert_eq!(p.set_paused_for_lease(&id, true).await, SandboxFreezeResponse::Done);
+    assert!(matches!(
+        p.settle_interrupted_pause(&exact).await,
+        SandboxFreezeResponse::Denied(_)
+    ));
+    assert_eq!(calls(&connect).await, 0);
+    drop(conflict);
+    let _pause = mount(&server, "POST", "/sandboxes/sbx1/pause", ResponseTemplate::new(204)).await;
+    assert_eq!(p.set_paused_for_lease(&id, true).await, SandboxFreezeResponse::Done);
+    let foreign = ExactSandboxFreezeRequest {
+        sandbox_id: SandboxId::new("foreign")?,
+        ..exact.clone()
+    };
+    assert!(matches!(
+        p.settle_interrupted_pause(&foreign).await,
+        SandboxFreezeResponse::Denied(_)
+    ));
+    assert_eq!(calls(&full).await, 3);
+    assert_eq!(calls(&connect).await, 0);
+    assert_eq!(p.settle_interrupted_pause(&exact).await, SandboxFreezeResponse::Done);
+    assert_eq!(calls(&connect).await, 1);
     Ok(())
 }

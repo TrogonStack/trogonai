@@ -20,6 +20,7 @@ mod native_access_token_error;
 mod native_sandbox_access;
 mod new_sandbox;
 mod pause_inspection_wire;
+mod pause_mode_wire;
 mod pause_outcome;
 mod sandbox_detail;
 mod sandbox_info;

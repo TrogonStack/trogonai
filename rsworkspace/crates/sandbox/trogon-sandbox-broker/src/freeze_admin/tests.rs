@@ -36,6 +36,7 @@ fn stuck(id: &str, attempts: u32) -> Result<LeaseRecord, Box<dyn std::error::Err
         quota_reservation: None,
         last_activity_at: None,
         paused_remaining_seconds: None,
+        pause_confirmed_at: None,
         freeze_in_flight: Some(FreezeInFlight {
             action: FreezeAction::Resume,
             started_at: SystemTime::now() - Duration::from_secs(3600),

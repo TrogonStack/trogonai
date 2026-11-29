@@ -129,6 +129,9 @@ impl E2bWorkerProvider {
         Self::names_held(&assignment, &request.tenant, receipt.sandbox_id.as_str())
             .then_some(())
             .ok_or(E2bDispatchError::ReadyDispatchChanged)?;
+        if assignment.transition.is_some() {
+            return Err(crate::assignments::AssignmentsError::TransitionPending.into());
+        }
         Ok(receipt)
     }
 

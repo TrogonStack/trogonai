@@ -54,6 +54,10 @@ pub struct LeaseRecord {
     /// A pause or resume the broker started but has not yet recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub freeze_in_flight: Option<FreezeInFlight>,
+    /// When the worker confirmed the completed native snapshot for this pause.
+    /// Older paused E2B records without this stamp are checked on the next sweep.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_confirmed_at: Option<SystemTime>,
     /// When the idle evaluator paused the lease. Absent for a lease paused by request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_paused_at: Option<SystemTime>,

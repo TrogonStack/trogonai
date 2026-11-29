@@ -17,6 +17,8 @@ pub(crate) const LEASE_VERBS: &[&str] = &[
     "native_handle",
     "ssh_access",
     "pause",
+    "inspect_pause",
+    "settle_pause",
     "resume",
     "rollback",
     "suspend",
