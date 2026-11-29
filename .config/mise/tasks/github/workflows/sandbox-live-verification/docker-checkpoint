@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+#MISE description="Verify OCI push, live lease restore, process state, isolation and cleanup"
+set -euo pipefail
+
+cd rsworkspace
+artifacts=$(mktemp "${RUNNER_TEMP:?}/checkpoint-build.XXXXXXXX")
+trap 'rm -f -- "$artifacts"' EXIT
+cargo test --locked -p trogon-sandbox-docker-worker --test live_checkpoint --no-run \
+  --message-format=json-render-diagnostics > "$artifacts"
+binary=$(jq -ers '
+  [ .[] | select(.reason == "compiler-artifact" and .target.name == "live_checkpoint" and
+                .target.kind == ["test"] and .executable != null) | .executable ] | unique |
+  if length == 1 then .[0] else error("expected one live_checkpoint test executable") end
+' "$artifacts")
+
+# The worker stages files inside the local Docker data root during restore.
+# Cargo builds as the runner user. Only the test needs access to that directory.
+sudo env DOCKER_HOST=unix:///var/run/docker.sock TESTCONTAINERS_RYUK_DISABLED=true \
+  "$binary" --include-ignored --nocapture

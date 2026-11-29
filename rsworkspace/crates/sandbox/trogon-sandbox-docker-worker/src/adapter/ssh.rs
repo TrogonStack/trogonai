@@ -89,9 +89,10 @@ impl DockerWorkerProvider {
         container_id: &str,
         target: &SnapshotPushTarget,
     ) -> anyhow::Result<SnapshotReceipt> {
+        self.require_live_checkpoint()?;
         let checkpoint_name = format!("trogon-chk-{}", crate::fresh_id::fresh_id());
-        let checkpoint_dir = checkpoint_storage_dir(container_id, &checkpoint_name);
-        let checkpoint_dir_str = checkpoint_dir.to_string_lossy().into_owned();
+        let checkpoint_dir = crate::checkpoint::checkpoint_scratch_dir()?;
+        let checkpoint_dir_str = checkpoint_dir.path().to_string_lossy().into_owned();
 
         self.inner
             .checkpoint_running(container_id, &checkpoint_name, &checkpoint_dir_str)
@@ -108,7 +109,7 @@ impl DockerWorkerProvider {
             anyhow::bail!("expected container {container_id} to remain running after checkpoint, got {status:?}");
         }
 
-        let raw_tar = tar_checkpoint_dir(&checkpoint_dir).context("tar checkpoint dir")?;
+        let raw_tar = tar_checkpoint_dir(checkpoint_dir.path()).context("tar checkpoint dir")?;
         let gz_tar = gzip_checkpoint(&raw_tar).context("gzip checkpoint tar")?;
 
         let registry = if target.registry.is_empty() {
@@ -118,14 +119,6 @@ impl DockerWorkerProvider {
         };
         let (artifact_ref, bytes) =
             push_checkpoint_artifact(&self.oci_client, registry, &target.repository, gz_tar, &checkpoint_name).await?;
-
-        if let Err(e) = tokio::fs::remove_dir_all(&checkpoint_dir).await {
-            warn!(
-                checkpoint_dir = %checkpoint_dir.display(),
-                error = %e,
-                "failed to remove local checkpoint dir after push"
-            );
-        }
 
         self.digest_cache.touch(artifact_ref.digest.clone());
         Ok(SnapshotReceipt {

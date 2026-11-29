@@ -25,10 +25,24 @@ pub enum DockerError {
     },
     #[error("checkpoint {checkpoint_id} not visible after create")]
     CheckpointNotVisible { checkpoint_id: String },
+    #[error("live checkpoints require a local Docker unix socket and a shared daemon filesystem")]
+    CheckpointDaemonNotLocal,
+    #[error("Docker did not report an absolute data root")]
+    CheckpointDataRoot,
+    #[error("invalid container ID or checkpoint name")]
+    CheckpointIdentifier,
+    #[error("prepare offline network files for checkpoint restore")]
+    CheckpointNetworkFiles(#[source] std::io::Error),
+    #[error("stage checkpoint files for restore")]
+    CheckpointStage(#[source] std::io::Error),
+    #[error("checkpoint staging task failed")]
+    CheckpointStageTask(#[source] tokio::task::JoinError),
     #[error("encode checkpoint start query")]
     CheckpointQuery(#[source] serde_urlencoded::ser::Error),
     #[error("build checkpoint start request")]
     CheckpointRequestBuild(#[source] http::Error),
+    #[error("timed out starting container from checkpoint")]
+    CheckpointTimeout(#[source] tokio::time::error::Elapsed),
     #[error("checkpoint start request failed")]
     CheckpointRequest(#[source] hyper_util::client::legacy::Error),
     #[error("checkpoint start failed ({status}): {body}")]

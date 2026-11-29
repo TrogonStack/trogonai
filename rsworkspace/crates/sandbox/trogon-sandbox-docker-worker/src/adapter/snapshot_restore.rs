@@ -48,18 +48,18 @@ impl DockerWorkerProvider {
             return Ok(None);
         }
 
+        self.require_live_checkpoint()?;
+        verify_if_configured(self.cosign_verifier.as_ref(), reference)
+            .await
+            .map_err(trogon_sandbox_cosign::into_pull_error)?;
         let checkpoint_name = checkpoint_name_from_annotations(&pulled.annotations)
             .ok_or_else(|| anyhow::anyhow!("checkpoint artifact missing trogon.docker.checkpoint.name annotation"))?;
         let parent = parent.ok_or_else(|| {
             anyhow::anyhow!("live checkpoint restore requires SandboxImage::Snapshot.parent base image ref")
         })?;
 
-        let extract_dir = std::env::temp_dir().join(format!(
-            "sandbox-checkpoint-restore-{}-{}",
-            lease_id.as_str(),
-            crate::fresh_id::fresh_id()
-        ));
-        untar_checkpoint(&pulled.data, &extract_dir)?;
+        let extract_dir = crate::checkpoint::checkpoint_scratch_dir()?;
+        untar_checkpoint(&pulled.data, extract_dir.path())?;
 
         let cpu = lease_cpus(&req.spec);
         let runtime_mount = self.prepare_runtime_mount(&parent.allowlist_string()).await?;
@@ -88,7 +88,11 @@ impl DockerWorkerProvider {
 
         let container_id = self
             .inner
-            .restore_from_checkpoint(run_spec, &checkpoint_name, extract_dir.to_string_lossy().as_ref())
+            .restore_from_checkpoint(
+                run_spec,
+                &checkpoint_name,
+                extract_dir.path().to_string_lossy().as_ref(),
+            )
             .await
             .context("restore docker checkpoint")?;
 
