@@ -41,7 +41,7 @@ async fn listed_status(core: &BrokerCore, tenant: &TenantId, lease: &LeaseId) ->
     anyhow::ensure!(list.denied.is_none() && list.leases.len() == 1);
     let item = &list.leases[0];
     anyhow::ensure!(item.lease_id == *lease && item.provider == ProviderKind::E2b);
-    Ok(item.status.clone())
+    Ok(item.status)
 }
 
 enum Settlement {
@@ -128,13 +128,16 @@ async fn observe(settlement: Settlement) -> TestResult {
     core.reconcile_stalled_freezes().await;
     assert_eq!(listed_status(&core, &tenant, &lease).await?, LeaseStatus::Paused);
     drop(core);
-    let replacement = core_over(bus, active, ledger.clone(), "broker-b")?;
+    let replacement = core_over(bus, active, ledger, "broker-b")?;
     replacement.recover_operations().await;
     replacement.reconcile_stalled_freezes().await;
     assert_eq!(replacement.handle_pause_lease(pause).await, acknowledged);
     assert_eq!(listed_status(&replacement, &tenant, &lease).await?, LeaseStatus::Paused);
     assert_eq!(observer.get_sandbox(SANDBOX).await?.state, expected_native);
-    let operation = ledger
+    let operation = replacement
+        .operations
+        .as_ref()
+        .context("operation ledger")?
         .get(&tenant, &op_id("observed-pause")?)
         .await?
         .context("pause result missing")?;
