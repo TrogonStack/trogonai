@@ -1,0 +1,27 @@
+name: Firecracker checkpoint writer crash experiment
+
+on:
+  push:
+    branches: [test/chaos-testing-bleeding-edge]
+    paths:
+      - '.github/workflows/firecracker-checkpoint-chaos.yml'
+      - '.config/mise/tasks/github/workflows/firecracker-checkpoint-chaos/**'
+      - 'rsworkspace/crates/sandbox/trogon-sandbox-firecracker-worker/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checkpoint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      MISE_TASK_RUN_AUTO_INSTALL: 'false'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+      - run: mise run --skip-tools github:workflows:firecracker-checkpoint-chaos:run

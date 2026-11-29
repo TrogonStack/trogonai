@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Run the Firecracker checkpoint store crash and recovery tests"
+set -euo pipefail
+cd "$MISE_PROJECT_ROOT/rsworkspace"
+exec cargo test --locked -p trogon-sandbox-firecracker-worker --lib snapshot::local_store::tests:: -- --nocapture
