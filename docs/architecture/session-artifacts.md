@@ -217,6 +217,18 @@ range reader has to account for:
 - A policy change has to be idempotent under retry. The writer that crashed
   after committing but before acknowledging was retried with the same operation
   id. It had to return the original result, not apply the change a second time.
+- A stalled reader forces a choice between blocking and fencing. A reader can
+  pause between its decision and its publication. Either the change waits for
+  it, possibly forever, or a timeout releases the reader's claim. A released
+  reader that wakes still publishes its old reply unless the broker has stopped
+  it. Postgres `SELECT ... FOR SHARE` held through the publication keeps the
+  contract while the reader's session lives. If the server ends that session,
+  the lock is released without the reader knowing, so the bound has to be the
+  writer's `lock_timeout`, which refuses the change instead. A NATS KV policy
+  works when readers lease, watch the key and re-decide before publishing. A
+  stalled reader then has to be fenced at the broker. Closing its connection is
+  not enough: async-nats delivered the reply it had queued after reconnecting.
+  The broker also has to refuse the reader's credentials.
 
 None of this is built. The range reader, the availability resolver and the
 transport binding are still listed under Status as not shipped. Whichever store
