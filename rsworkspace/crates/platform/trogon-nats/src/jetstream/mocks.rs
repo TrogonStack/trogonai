@@ -28,12 +28,13 @@ use tokio::io::AsyncReadExt;
 use super::message::{JsAck, JsAckWith, JsDoubleAck, JsDoubleAckWith, JsMessageRef};
 use super::object_store::{ObjectStoreGet, ObjectStorePut};
 use super::traits::{
-    DeletedSequences, JetStreamConsumer, JetStreamContext, JetStreamCreateConsumer, JetStreamCreateKeyValue,
-    JetStreamDeleteConsumer, JetStreamDeletedSequences, JetStreamFirstRawMessageBySubject, JetStreamGetKeyValue,
-    JetStreamGetRawMessage, JetStreamGetStream, JetStreamGetStreamInfo, JetStreamKeyValueCreateWithTtl,
-    JetStreamKeyValueDeleteExpectRevision, JetStreamKeyValueStatus, JetStreamKeyValueUpdate, JetStreamKvCreate,
-    JetStreamKvEntry, JetStreamKvGet, JetStreamKvKeys, JetStreamLastRawMessageBySubject, JetStreamPublishMessage,
-    JetStreamPublisher, JetStreamSubjectPurger, ProvisionedStreamField, reconciled_stream_config,
+    DeletedSequences, JetStreamCachedInfo, JetStreamConsumer, JetStreamContext, JetStreamCreateConsumer,
+    JetStreamCreateKeyValue, JetStreamDeleteConsumer, JetStreamDeletedSequences, JetStreamFirstRawMessageBySubject,
+    JetStreamGetKeyValue, JetStreamGetRawMessage, JetStreamGetStream, JetStreamGetStreamInfo,
+    JetStreamKeyValueCreateWithTtl, JetStreamKeyValueDeleteExpectRevision, JetStreamKeyValueStatus,
+    JetStreamKeyValueUpdate, JetStreamKvCreate, JetStreamKvEntry, JetStreamKvGet, JetStreamKvKeys,
+    JetStreamLastRawMessageBySubject, JetStreamPublishMessage, JetStreamPublisher, JetStreamSubjectPurger,
+    ProvisionedStreamField, reconciled_stream_config,
 };
 use crate::mocks::MockError;
 
@@ -1288,6 +1289,13 @@ fn status_from_settings(bucket: &str, settings: MockKeyValueSettings) -> async_n
     }
 }
 
+/// An empty stream's info with the given retention, for code that checks it.
+pub fn mock_stream_info_with_retention(retention: stream::RetentionPolicy) -> stream::Info {
+    let mut info = mock_stream_info(0, 0);
+    info.config.retention = retention;
+    info
+}
+
 fn mock_stream_info(messages: u64, last_sequence: u64) -> stream::Info {
     let first_sequence = if messages == 0 { 0 } else { 1 };
     serde_json::from_value(serde_json::json!({
@@ -1597,6 +1605,16 @@ impl JetStreamGetStreamInfo for MockJetStreamStream {
             Some(info) => Ok(info),
             None => Err(stream::InfoError::new(RequestErrorKind::Other)),
         }
+    }
+}
+
+impl JetStreamCachedInfo for MockJetStreamStream {
+    fn cached_info(&self) -> stream::Info {
+        self.info_result
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("set_info before reading a mock stream's cached info")
     }
 }
 
