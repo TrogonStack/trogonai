@@ -35,6 +35,7 @@ use trogon_sandbox_oci::{Layer, OciClient, OciClientConfig, RegistryHost, build_
 use trogon_sandbox_protocol::subjects::{
     SNAPSHOT_ACCOUNTING_REQUEST, SNAPSHOT_PUBLISHED, lease_released, worker_snapshot_export,
 };
+use trogon_sandbox_snapshot_builder::security::{SbomRequirement, UnscoredFindings};
 use trogon_sandbox_snapshot_builder::{
     BuilderConfig, SnapshotBuilder, SnapshotBuilderError, SnapshotBuilderMetrics, SnapshotKvStore,
 };
@@ -309,6 +310,8 @@ async fn end_to_end_scenario() -> TestResult {
         cosign_kms_uri: None,
         scan_cvss_threshold: 7.0,
         require_scan_pass: false,
+        unscored_findings: UnscoredFindings::Refuse,
+        sbom: SbomRequirement::Required,
         oci_insecure_registries: vec![registry.host()?],
         dispatch_signer: None,
     };

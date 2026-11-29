@@ -5,7 +5,8 @@
 # this image as `trogon-sandbox-snapshot-builder`.
 #
 # The scan gate is on by default (SANDBOX_REQUIRE_SCAN_PASS=true) and runs
-# `trivy`; `syft` adds an SBOM when present, and `cosign` signs when
+# `trivy`; `syft` adds an SBOM (a failure fails the pipeline unless
+# SANDBOX_ALLOW_MISSING_SBOM=true), and `cosign` signs when
 # SANDBOX_COSIGN_KMS_URI is set. None of the three is in this image: add
 # them in a derived image, or set SANDBOX_REQUIRE_SCAN_PASS=false to export
 # without the gate. The build context is the repository root:

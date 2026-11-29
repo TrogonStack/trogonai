@@ -7,7 +7,7 @@ use trogon_sandbox_broker::snapshot_accounting::SnapshotAccountingStore;
 use trogon_sandbox_broker::snapshot_tag::SnapshotTagStore;
 use trogon_sandbox_contract::{
     LeaseReleased, OciArtifactRef, SnapshotAccountingDisposition, SnapshotKvRecord, SnapshotPolicy, SnapshotPublished,
-    SnapshotPublishedTag, SnapshotReceipt, SnapshotTagName,
+    SnapshotPublishedTag, SnapshotReceipt,
 };
 
 use crate::accounting_confirmation::confirm_accounting;
@@ -97,6 +97,8 @@ impl ReleaseProcessor {
                 cosign_kms_uri: self.config.cosign_kms_uri.clone(),
                 scan_cvss_threshold: self.config.scan_cvss_threshold,
                 require_scan_pass: self.config.require_scan_pass,
+                unscored_findings: self.config.unscored_findings,
+                sbom: self.config.sbom,
                 preparation: Default::default(),
             };
             let span = tracing::info_span!(
@@ -142,15 +144,11 @@ impl ReleaseProcessor {
             generation: Some(reservation.generation.clone()),
             correlation_id: event.correlation_id.clone(),
             // Listeners and the tag store must use the same release ordering.
-            tag: policy
-                .tag_name
-                .as_deref()
-                .and_then(|name| SnapshotTagName::new(name).ok())
-                .map(|name| SnapshotPublishedTag {
-                    name,
-                    set_at: event.released_at.unwrap_or(observed_at),
-                    retention: policy.retention,
-                }),
+            tag: policy.tag_name.clone().map(|name| SnapshotPublishedTag {
+                name,
+                set_at: event.released_at.unwrap_or(observed_at),
+                retention: policy.retention,
+            }),
         };
         self.accounting
             .stage_publication(&published)
@@ -184,7 +182,7 @@ impl ReleaseProcessor {
                 "snapshot accounting remains unconfirmed: {reason:?}"
             ))),
             Ok(SnapshotAccountingDisposition::Live) => {
-                let tag_name = policy.tag_name.as_deref()?;
+                let tag_name = policy.tag_name.as_ref()?;
                 let release = ReleaseTag {
                     event,
                     receipt,
@@ -196,8 +194,9 @@ impl ReleaseProcessor {
                     .err()
                     .map(|error| {
                         ExportError::TagNotMoved(format!(
-                            "snapshot {} is published but tag {tag_name} was not moved: {error}",
-                            receipt.digest
+                            "snapshot {} is published but tag {} was not moved: {error}",
+                            receipt.digest,
+                            tag_name.as_str()
                         ))
                     })
             }
