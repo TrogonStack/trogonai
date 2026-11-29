@@ -9,8 +9,11 @@ use trogon_nats::jetstream::{
 };
 use trogon_std::NowV7;
 
+mod constants;
 #[cfg(test)]
 mod tests;
+
+use constants::HANDLED_RETENTION;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ChannelStoreError {
@@ -152,12 +155,6 @@ impl EndpointBinding {
 pub struct PrincipalRecord {
     pub display_name: Option<String>,
 }
-
-/// How long a handled message is remembered. Redelivery of one stream message
-/// is bounded by the consumer (`max_deliver` times `ack_wait`, under an hour),
-/// and a platform that retries a webhook gives up well within a day, so a day
-/// outlives every way the same message can arrive twice.
-pub const HANDLED_RETENTION: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
 /// The four registries behind conversations, all JetStream KV, all owned by
 /// exactly one worker, the bridge, plus the short-lived record of which
