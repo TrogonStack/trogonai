@@ -25,7 +25,9 @@ use trogon_std::signal::shutdown_signal;
 use trogon_telemetry::ServiceName;
 
 use crate::constants::INBOUND_PROGRESS_INTERVAL;
-use crate::pipeline::{DecodeInbound, Pipeline, SendText, SendTyping, inbound_consumer_config};
+use crate::dead_letters::{DeadLetters, EnsureDeadLettersError};
+use crate::delivery_limit::DeliveryLimit;
+use crate::pipeline::{DecodeInbound, EditText, Pipeline, SendTyping, inbound_consumer_config};
 use crate::settings::BridgeSettings;
 use crate::{AcpBridge, AcpPort, BufferedRenderClient, SessionMethods};
 
@@ -86,6 +88,8 @@ pub enum ServeError {
     #[error("failed to open the channel store")]
     Store(#[from] ChannelStoreError),
     #[error(transparent)]
+    DeadLetters(#[from] EnsureDeadLettersError),
+    #[error(transparent)]
     Seed(#[from] SeedError),
     #[error(transparent)]
     Boot(#[from] BootError),
@@ -118,6 +122,10 @@ pub async fn seed_principals(store: &ChannelStore, settings: &BridgeSettings) ->
 pub(crate) struct Inbound {
     pub(crate) claims: ClaimResolver<NatsObjectStore>,
     pub(crate) messages: pull::Stream,
+    /// The consumer's own delivery limit, which may predate this build's
+    /// configuration: an existing durable keeps the settings it was created
+    /// with.
+    pub(crate) limit: DeliveryLimit,
 }
 
 /// Bind the stream, the claim bucket and the durable consumer the pipeline
@@ -155,12 +163,17 @@ pub(crate) async fn open_inbound(
         filter_subject: filter_subject.unwrap_or_default().to_string(),
         ..inbound_consumer_config(durable.clone())
     };
-    let consumer = stream
+    let consumer: async_nats::jetstream::consumer::PullConsumer = stream
         .get_or_create_consumer(&durable, config)
         .await
         .map_err(BootError::Consumer)?;
+    let limit = DeliveryLimit::from_max_deliver(consumer.cached_info().config.max_deliver);
     let messages = consumer.messages().await.map_err(BootError::Messages)?;
-    Ok(Inbound { claims, messages })
+    Ok(Inbound {
+        claims,
+        messages,
+        limit,
+    })
 }
 
 /// One bridge: the shared settings plus what is its platform's own.
@@ -187,7 +200,7 @@ pub struct BridgeRuntime<'a, D, O> {
 impl<D, O> BridgeRuntime<'_, D, O>
 where
     D: DecodeInbound,
-    O: SendTyping<D::ReplyTo> + SendText<D::ReplyTo>,
+    O: SendTyping<D::ReplyTo> + EditText<D::ReplyTo>,
 {
     /// Boot and serve until a shutdown signal.
     pub async fn serve(self) -> Result<(), ServeError> {
@@ -196,12 +209,17 @@ where
         let js = async_nats::jetstream::new(nats.clone());
         let store = ChannelStore::ensure(&js, &settings.channel_prefix).await?;
         seed_principals(&store, settings).await?;
-        let Inbound { claims, messages } = open_inbound(&js, settings, self.durable, self.filter_subject).await?;
+        let Inbound {
+            claims,
+            messages,
+            limit,
+        } = open_inbound(&js, settings, self.durable, self.filter_subject).await?;
+        let dead_letters = DeadLetters::ensure(&js, &settings.channel_prefix, limit).await?;
 
         // The ACP connection is not `Send`, so its client task runs on this
         // thread.
         tokio::task::LocalSet::new()
-            .run_until(self.run(nats, &store, &claims, messages, shutdown_signal()))
+            .run_until(self.run(nats, &store, &claims, &dead_letters, messages, shutdown_signal()))
             .await?;
         Ok(())
     }
@@ -216,6 +234,7 @@ where
         nats: async_nats::Client,
         store: &ChannelStore,
         claims: &ClaimResolver<NatsObjectStore>,
+        dead_letters: &DeadLetters,
         messages: M,
         shutdown: S,
     ) -> Result<(), RunError>
@@ -270,7 +289,7 @@ where
                 Ok(())
             }
             result = client_task.handle_mut() => Err(RunError::ClientTaskEnded(result.err())),
-            () = pipeline.consume(messages, INBOUND_PROGRESS_INTERVAL) => Err(RunError::InboundEnded),
+            () = pipeline.consume(messages, INBOUND_PROGRESS_INTERVAL, dead_letters) => Err(RunError::InboundEnded),
         }
     }
 }

@@ -9,6 +9,9 @@ pub(super) struct ActiveDockerLease {
     pub(super) container_id: String,
     pub(super) snapshot_digest: Option<Digest>,
     pub(super) snapshot_reference: Option<OciArtifactRef>,
+    /// The rebuilt image a writable-layer checkpoint restore created this
+    /// container from. Dropping the last holder after teardown deletes it.
+    pub(super) _checkpoint_image: Option<crate::checkpoint::images::CheckpointImage>,
     pub(super) memory_mib: u32,
     pub(super) cpu: f32,
     /// Host path of the egress sidecar's live policy file, if this lease's

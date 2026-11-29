@@ -45,7 +45,7 @@ LABEL org.opencontainers.image.source="https://github.com/TrogonStack/trogonai" 
     org.opencontainers.image.licenses="Apache-2.0"
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates git \
+    && apt-get install -y --no-install-recommends ca-certificates git iproute2 util-linux \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 65532 trogon \
     && useradd --uid 65532 --gid 65532 --no-create-home --shell /usr/sbin/nologin trogon

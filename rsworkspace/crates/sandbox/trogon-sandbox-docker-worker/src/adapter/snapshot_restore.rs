@@ -1,4 +1,5 @@
 use super::*;
+use crate::checkpoint::format::CheckpointFormat;
 
 /// Image ref a snapshot digest is restored to locally, matching the tag
 /// `DockerWorkerProvider::restore_snapshot_image` imports under. Recomputing
@@ -61,11 +62,21 @@ impl DockerWorkerProvider {
         let extract_dir = crate::checkpoint::checkpoint_scratch_dir()?;
         untar_checkpoint(&pulled.data, extract_dir.path())?;
 
+        let parent_ref = parent.allowlist_string();
+        let format = CheckpointFormat::read(&pulled.annotations)?;
+        let load = self.checkpoint_images.acquire(&reference.digest);
+        let (image, process_dir) = if format == CheckpointFormat::WritableLayer {
+            let image =
+                crate::checkpoint::filesystem::restore(&self.docker, extract_dir.path(), &parent_ref, &load).await?;
+            (image, extract_dir.path().join(crate::checkpoint::PROCESS_DIR))
+        } else {
+            (parent_ref.clone(), extract_dir.path().to_owned())
+        };
         let cpu = lease_cpus(&req.spec);
-        let runtime_mount = self.prepare_runtime_mount(&parent.allowlist_string()).await?;
+        let runtime_mount = self.prepare_runtime_mount(&parent_ref).await?;
         let run_spec = ContainerRunSpec {
             name: format!("restored-chk-{}", crate::fresh_id::fresh_id()),
-            image: parent.allowlist_string(),
+            image,
             memory_mib: req.spec.memory_mib().get(),
             cpu,
             env: vec![],
@@ -86,15 +97,16 @@ impl DockerWorkerProvider {
             labels: self.inner.owner_labels("restored", Some(lease_id.as_str())),
         };
 
-        let container_id = self
+        let restored = self
             .inner
-            .restore_from_checkpoint(
-                run_spec,
-                &checkpoint_name,
-                extract_dir.path().to_string_lossy().as_ref(),
-            )
+            .restore_from_checkpoint(run_spec, &checkpoint_name, process_dir.to_string_lossy().as_ref())
             .await
-            .context("restore docker checkpoint")?;
+            .context("restore docker checkpoint");
+        // The lease keeps the rebuilt image until its container is torn down.
+        // Releasing it on failure lets Docker delete the image, or keeps its
+        // tag visible if a failed restore left a container behind.
+        let container_id = restored?;
+        let checkpoint_image = load.get().is_some_and(|image| image.tag.is_some()).then_some(load);
 
         self.digest_cache.touch(reference.digest.clone());
         let registration_id = crate::fresh_id::fresh_id();
@@ -108,6 +120,7 @@ impl DockerWorkerProvider {
                 container_id: container_id.clone(),
                 snapshot_digest: Some(reference.digest.clone()),
                 snapshot_reference: Some(reference.clone()),
+                _checkpoint_image: checkpoint_image,
                 memory_mib: req.spec.memory_mib().get(),
                 cpu,
                 policy_file_path: None,

@@ -2,7 +2,10 @@ use crate::constants::TEXT_CHUNK_LIMIT;
 use crate::parse::TelegramDecoder;
 use acp_nats::ClientHandler;
 use agent_client_protocol::v1::schema::{ContentBlock, ContentChunk, SessionNotification, SessionUpdate, TextContent};
-use channel_acp_port::{BufferedRenderClient, Pipeline, PipelineError, SendText, SendTyping, chunk_utf16};
+use channel_acp_port::{
+    BufferedRenderClient, DeadLetters, DeliveryLimit, EditText, Pipeline, PipelineError, SendText, SendTyping,
+    chunk_utf16,
+};
 use futures::StreamExt;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -80,6 +83,10 @@ struct FakePort {
     holds: RefCell<Vec<(String, Rc<tokio::sync::Notify>)>>,
     /// How long every turn takes, for scenarios about turns outliving `ack_wait`.
     turn_time: Cell<std::time::Duration>,
+    /// Where a turn pauses in its reply (a byte offset), and for how long, for
+    /// scenarios about a reply shown while it is being written. A failing turn
+    /// pauses there before failing.
+    preamble: Cell<Option<(usize, std::time::Duration)>>,
 }
 
 /// Take away the bucket a scheduled failure needs, if one is scheduled. Dropping
@@ -115,6 +122,7 @@ impl FakePort {
             bucket_to_drop_on_creation: RefCell::new(None),
             holds: RefCell::new(Vec::new()),
             turn_time: Cell::new(std::time::Duration::ZERO),
+            preamble: Cell::new(None),
         }
     }
 
@@ -194,6 +202,12 @@ impl trogon_channel::AgentPort for FakePort {
             release.notified().await;
         }
         tokio::time::sleep(self.turn_time.get()).await;
+        let mut rest = self.reply.as_str();
+        if let Some((split, pause)) = self.preamble.get() {
+            self.stream(session, &self.reply[..split]).await;
+            tokio::time::sleep(pause).await;
+            rest = &self.reply[split..];
+        }
 
         // A real agent streams some text before the turn fails, so pipeline
         // tests catch a leftover buffer surviving into redelivery.
@@ -209,7 +223,7 @@ impl trogon_channel::AgentPort for FakePort {
             return Ok(PromptOutcome::Completed);
         }
 
-        self.stream(session, &self.reply).await;
+        self.stream(session, rest).await;
         drop_scheduled_bucket(&self.bucket_to_drop).await;
         Ok(PromptOutcome::Completed)
     }
@@ -227,10 +241,25 @@ impl trogon_channel::AgentPort for FakePort {
     }
 }
 
-#[derive(Default)]
 struct FakeOutbound {
     typing: RefCell<u32>,
     sent: RefCell<Vec<(i64, String)>>,
+    /// Each edit as the message it replaced (its index in `sent`) and the text.
+    edits: RefCell<Vec<(usize, String)>>,
+    /// How often a reply being written is shown. An hour by default, so a
+    /// scenario that is not about streaming sees each reply sent whole.
+    edit_interval: Cell<std::time::Duration>,
+}
+
+impl Default for FakeOutbound {
+    fn default() -> Self {
+        Self {
+            typing: RefCell::default(),
+            sent: RefCell::default(),
+            edits: RefCell::default(),
+            edit_interval: Cell::new(std::time::Duration::from_secs(3600)),
+        }
+    }
 }
 
 impl SendTyping<i64> for FakeOutbound {
@@ -245,15 +274,29 @@ impl SendTyping<i64> for FakeOutbound {
 
 impl SendText<i64> for FakeOutbound {
     type Error = std::convert::Infallible;
-    type Message = ();
+    type Message = usize;
 
     async fn send_text(&self, chat_id: i64, text: &str) -> Result<Self::Message, Self::Error> {
-        self.sent.borrow_mut().push((chat_id, text.to_string()));
-        Ok(())
+        let mut sent = self.sent.borrow_mut();
+        sent.push((chat_id, text.to_string()));
+        Ok(sent.len() - 1)
     }
 
     fn chunks<'t>(&self, text: &'t str) -> Vec<&'t str> {
         chunk_utf16(text, TEXT_CHUNK_LIMIT)
+    }
+}
+
+impl EditText<i64> for FakeOutbound {
+    type Edited = ();
+
+    async fn edit_text(&self, _chat_id: i64, sent: &usize, text: &str) -> Result<Self::Edited, Self::Error> {
+        self.edits.borrow_mut().push((*sent, text.to_string()));
+        Ok(())
+    }
+
+    fn edit_interval(&self) -> std::time::Duration {
+        self.edit_interval.get()
     }
 }
 
@@ -1363,6 +1406,14 @@ async fn consume_fixture(
     (store, stream)
 }
 
+/// Dead letters for scenarios that are not about them: nothing is ever given
+/// up on, so every failure is left for redelivery as before.
+async fn no_dead_letters(js: &async_nats::jetstream::Context) -> DeadLetters {
+    DeadLetters::ensure(js, "unused", DeliveryLimit::Unlimited)
+        .await
+        .expect("dead-letter stream")
+}
+
 async fn publish_update(js: &async_nats::jetstream::Context, subject: &str, update: Vec<u8>) {
     js.publish(subject.to_string(), update.into())
         .await
@@ -1444,6 +1495,7 @@ async fn consume_answers_other_chats_while_one_turn_is_slow_and_keeps_each_chat_
     let consumer: async_nats::jetstream::consumer::PullConsumer =
         stream.get_consumer("bridge-test").await.expect("consumer");
     let messages = consumer.messages().await.expect("messages").take(3);
+    let dead_letters = no_dead_letters(&js).await;
 
     let release_once_fast_is_answered = async {
         while !outbound.sent.borrow().iter().any(|(chat, _)| *chat == 43) {
@@ -1453,7 +1505,7 @@ async fn consume_answers_other_chats_while_one_turn_is_slow_and_keeps_each_chat_
     };
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         tokio::join!(
-            pipeline.consume(messages, std::time::Duration::from_secs(5)),
+            pipeline.consume(messages, std::time::Duration::from_secs(5), &dead_letters),
             release_once_fast_is_answered
         )
     })
@@ -1537,6 +1589,7 @@ async fn messages_pending_longer_than_ack_wait_are_not_redelivered_while_heartbe
         let consumer: async_nats::jetstream::consumer::PullConsumer =
             stream.get_consumer("bridge-test").await.expect("consumer");
         let messages = consumer.messages().await.expect("messages");
+        let dead_letters = no_dead_letters(&js).await;
 
         // Both messages take 1.5s against a 1s `ack_wait`, and the second waits
         // a further 1.5s behind the first. Long enough for any redelivery to be
@@ -1545,7 +1598,7 @@ async fn messages_pending_longer_than_ack_wait_are_not_redelivered_while_heartbe
         let messages = messages.take_until(deadline);
         tokio::time::timeout(
             std::time::Duration::from_secs(20),
-            pipeline.consume(messages, progress_every),
+            pipeline.consume(messages, progress_every, &dead_letters),
         )
         .await
         .expect("consume drains once the stream ends");
@@ -1591,6 +1644,7 @@ async fn new_session_stops_the_running_turn_instead_of_waiting_behind_it() {
     let consumer: async_nats::jetstream::consumer::PullConsumer =
         stream.get_consumer("bridge-test").await.expect("consumer");
     let messages = consumer.messages().await.expect("messages").take(2);
+    let dead_letters = no_dead_letters(&js).await;
 
     let reset_once_stuck = async {
         while port.prompted.borrow().is_empty() {
@@ -1600,7 +1654,7 @@ async fn new_session_stops_the_running_turn_instead_of_waiting_behind_it() {
     };
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         tokio::join!(
-            pipeline.consume(messages, std::time::Duration::from_secs(5)),
+            pipeline.consume(messages, std::time::Duration::from_secs(5), &dead_letters),
             reset_once_stuck
         )
     })
@@ -1651,6 +1705,7 @@ async fn a_redelivered_new_session_that_was_already_answered_stops_nothing() {
     let consumer: async_nats::jetstream::consumer::PullConsumer =
         stream.get_consumer("bridge-test").await.expect("consumer");
     let messages = consumer.messages().await.expect("messages").take(2);
+    let dead_letters = no_dead_letters(&js).await;
 
     let replay_then_release = async {
         while port.prompted.borrow().is_empty() {
@@ -1663,7 +1718,7 @@ async fn a_redelivered_new_session_that_was_already_answered_stops_nothing() {
     };
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         tokio::join!(
-            pipeline.consume(messages, std::time::Duration::from_secs(5)),
+            pipeline.consume(messages, std::time::Duration::from_secs(5), &dead_letters),
             replay_then_release
         )
     })
@@ -1679,4 +1734,199 @@ async fn a_redelivered_new_session_that_was_already_answered_stops_nothing() {
     assert!(port.released.borrow().is_empty(), "the replay resets nothing");
     let info = settled_consumer_info(&stream, "bridge-test", 0).await;
     assert_eq!(info.num_ack_pending, 0);
+}
+
+/// A message that fails on every delivery must not vanish once JetStream stops
+/// redelivering it. Both ways a delivery fails end there: one is never admitted
+/// (its claim cannot be redeemed), the other is admitted and its turn fails
+/// (the agent refuses every prompt). Each is retried until its last delivery,
+/// then stored as a dead letter and terminated, and the chats keep working.
+#[tokio::test]
+async fn a_message_that_fails_its_last_delivery_becomes_a_dead_letter() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "EXHAUST", std::time::Duration::from_secs(30), &[42, 43]).await;
+    stream
+        .create_consumer(async_nats::jetstream::consumer::pull::Config {
+            durable_name: Some("exhaust".to_string()),
+            ack_wait: std::time::Duration::from_secs(1),
+            max_deliver: 2,
+            ..Default::default()
+        })
+        .await
+        .expect("consumer");
+    let mut unredeemable = async_nats::HeaderMap::new();
+    unredeemable.insert(trogon_nats::jetstream::HEADER_CLAIM_CHECK, "v1");
+    js.publish_with_headers(
+        "exhaust.message",
+        unredeemable,
+        raw_update(1, 42, 42, "lost claim").into(),
+    )
+    .await
+    .expect("publish")
+    .await
+    .expect("ack");
+    publish_update(&js, "exhaust.message", raw_update(2, 43, 43, "refused")).await;
+
+    let harness = Harness::new("hi there");
+    harness.port.refuse_next_prompts(u32::MAX);
+    let decoder = harness.decoder();
+    let pipeline = harness.pipeline(&store, &decoder);
+    let dead_letters = DeadLetters::ensure(&js, "exhaust", DeliveryLimit::from_max_deliver(2))
+        .await
+        .expect("dead letters");
+    let consumer: async_nats::jetstream::consumer::PullConsumer =
+        stream.get_consumer("exhaust").await.expect("consumer");
+    let messages = consumer.messages().await.expect("messages").take(4);
+    tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        pipeline.consume(messages, std::time::Duration::from_secs(5), &dead_letters),
+    )
+    .await
+    .expect("both messages are delivered twice and then settled");
+
+    assert_eq!(
+        harness.port.prompted.borrow().len(),
+        2,
+        "the refused turn ran on both deliveries"
+    );
+    assert!(harness.outbound.sent.borrow().is_empty());
+    let info = settled_consumer_info(&stream, "exhaust", 0).await;
+    assert_eq!(
+        info.num_ack_pending, 0,
+        "both are terminated rather than left to expire"
+    );
+
+    let mut letters = js
+        .get_stream("CHANNEL_DEAD_LETTERS_exhaust")
+        .await
+        .expect("dead-letter stream");
+    assert_eq!(letters.info().await.expect("info").state.messages, 2);
+    let mut sources = Vec::new();
+    for sequence in 1..=2 {
+        let letter = letters.get_raw_message(sequence).await.expect("dead letter");
+        let header = |name: &str| letter.headers.get(name).map(|value| value.as_str().to_string());
+        sources.push((
+            header(channel_acp_port::HEADER_SOURCE_SEQUENCE).expect("sequence"),
+            header(channel_acp_port::HEADER_ERROR).expect("error"),
+        ));
+    }
+    sources.sort();
+    assert_eq!(sources[0].0, "1");
+    assert!(
+        sources[0].1.contains("claim"),
+        "the claim failure says so: {}",
+        sources[0].1
+    );
+    assert_eq!(sources[1].0, "2");
+    assert!(
+        sources[1].1.contains("prompt failed"),
+        "the turn failure says so: {}",
+        sources[1].1
+    );
+}
+
+/// A long turn shows its reply while it is being written: the text so far goes
+/// out as soon as the next update comes round, and that same message is then
+/// edited to the finished reply instead of a second one being sent.
+#[tokio::test]
+async fn a_reply_is_shown_while_the_agent_writes_it_and_finished_in_place() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "LIVE", std::time::Duration::from_secs(30), &[42]).await;
+    publish_update(&js, "live.message", raw_update(1, 42, 42, "write something long")).await;
+
+    let harness = Harness::new("Hello world");
+    harness
+        .outbound
+        .edit_interval
+        .set(std::time::Duration::from_millis(100));
+    harness
+        .port
+        .preamble
+        .set(Some(("Hello".len(), std::time::Duration::from_millis(450))));
+    let decoder = harness.decoder();
+    let pipeline = harness.pipeline(&store, &decoder);
+    let consumer: async_nats::jetstream::consumer::PullConsumer =
+        stream.get_consumer("bridge-test").await.expect("consumer");
+    let mut messages = consumer.messages().await.expect("messages");
+    let msg = next_message(&mut messages).await;
+
+    pipeline.handle_message(&msg).await.expect("handled");
+
+    assert_eq!(
+        *harness.outbound.sent.borrow(),
+        [(42, "Hello".to_string())],
+        "the text so far is sent once, mid-turn, and nothing more is sent"
+    );
+    assert_eq!(
+        harness.outbound.edits.borrow().last(),
+        Some(&(0, "Hello world".to_string())),
+        "the finished reply replaces it in the same message"
+    );
+    let info = settled_consumer_info(&stream, "bridge-test", 0).await;
+    assert_eq!(info.num_ack_pending, 0);
+}
+
+/// A turn that ends before the first update is due is sent whole, exactly as
+/// before replies were streamed: no edits, one message.
+#[tokio::test]
+async fn a_quick_reply_is_sent_whole_without_edits() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "QUICK", std::time::Duration::from_secs(30), &[42]).await;
+    publish_update(&js, "quick.message", raw_update(1, 42, 42, "hi")).await;
+
+    let harness = Harness::new("hi there");
+    harness.outbound.edit_interval.set(std::time::Duration::from_secs(5));
+    let decoder = harness.decoder();
+    let pipeline = harness.pipeline(&store, &decoder);
+    let consumer: async_nats::jetstream::consumer::PullConsumer =
+        stream.get_consumer("bridge-test").await.expect("consumer");
+    let mut messages = consumer.messages().await.expect("messages");
+    pipeline
+        .handle_message(&next_message(&mut messages).await)
+        .await
+        .expect("handled");
+
+    assert_eq!(*harness.outbound.sent.borrow(), [(42, "hi there".to_string())]);
+    assert!(harness.outbound.edits.borrow().is_empty());
+}
+
+/// A turn that fails after showing part of its reply is retried, and the retry
+/// answers in new messages; the part already shown is closed with a note so it
+/// does not read as the answer.
+#[tokio::test]
+async fn a_partial_reply_whose_turn_fails_is_marked_as_interrupted() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "BROKEN", std::time::Duration::from_secs(30), &[42]).await;
+    publish_update(&js, "broken.message", raw_update(1, 42, 42, "go")).await;
+
+    let harness = Harness::new("Hello world");
+    harness
+        .outbound
+        .edit_interval
+        .set(std::time::Duration::from_millis(100));
+    harness
+        .port
+        .preamble
+        .set(Some(("Hello".len(), std::time::Duration::from_millis(450))));
+    harness.port.refuse_next_prompts(1);
+    let decoder = harness.decoder();
+    let pipeline = harness.pipeline(&store, &decoder);
+    let consumer: async_nats::jetstream::consumer::PullConsumer =
+        stream.get_consumer("bridge-test").await.expect("consumer");
+    let mut messages = consumer.messages().await.expect("messages");
+
+    pipeline
+        .handle_message(&next_message(&mut messages).await)
+        .await
+        .expect_err("the refused turn fails");
+
+    assert_eq!(*harness.outbound.sent.borrow(), [(42, "Hello".to_string())]);
+    assert_eq!(
+        harness.outbound.edits.borrow().last(),
+        Some(&(0, "Hello\n\n(interrupted; answering again)".to_string()))
+    );
 }

@@ -129,6 +129,7 @@ async fn privileged_grant(
             container_id: created.id.clone(),
             snapshot_digest: None,
             snapshot_reference: None,
+            _checkpoint_image: None,
             memory_mib: request.spec.memory_mib().get(),
             cpu: 1.0,
             policy_file_path: None,
