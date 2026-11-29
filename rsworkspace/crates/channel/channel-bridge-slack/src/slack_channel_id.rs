@@ -43,6 +43,11 @@ impl SlackChannelId {
         })
     }
 
+    /// A direct message with the bot, which Slack ids with a leading `D`.
+    pub fn is_direct_message(&self) -> bool {
+        self.as_str().starts_with('D')
+    }
+
     pub fn as_str(&self) -> &str {
         // Constructed only from ASCII, so every prefix is valid UTF-8.
         std::str::from_utf8(&self.bytes[..usize::from(self.len)]).unwrap_or_default()

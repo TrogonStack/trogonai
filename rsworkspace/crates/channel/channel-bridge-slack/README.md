@@ -26,7 +26,9 @@ Slack ◀─ chat.postMessage / chat.update ── channel-bridge-slack ◀─�
   the conversation, with any text after it as the first message; any other
   command sends its text to the agent. The gateway asks for an answer within
   Slack's three seconds, which the bridge gives at once and empty, so Slack
-  shows no error; the reply follows as a message.
+  shows no error; the reply follows as a message. The bridge answers every
+  command under its subject prefix, once between its replicas (a queue
+  group), so another responder for that prefix would never be heard.
 - Never edits, deletions or other message subtypes, and never anything a bot
   posted, its own replies included.
 

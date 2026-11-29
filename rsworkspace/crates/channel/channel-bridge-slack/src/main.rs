@@ -64,6 +64,7 @@ async fn main() -> anyhow::Result<()> {
             bot,
             account: &settings.account,
             triggers: &settings.command_triggers,
+            clock: trogon_std::SystemClock,
         },
         outbound: slack,
     }

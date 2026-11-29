@@ -52,6 +52,8 @@ pub enum BootError {
     },
     #[error("failed to create inbound consumer")]
     Consumer(#[source] async_nats::jetstream::stream::ConsumerError),
+    #[error("failed to update the inbound consumer's subject filters")]
+    UpdateConsumer(#[source] async_nats::jetstream::stream::ConsumerUpdateError),
     #[error("failed to open inbound messages")]
     Messages(#[source] async_nats::jetstream::consumer::StreamError),
 }
@@ -84,12 +86,23 @@ pub enum RunError {
     Acknowledge(#[source] async_nats::SubscribeError),
 }
 
+/// The subjects a consumer reads, however its config spells them: JetStream
+/// takes one filter in `filter_subject` or several in `filter_subjects`.
+fn filters(single: &str, several: &[String]) -> Vec<String> {
+    let mut filters: Vec<String> = several.to_vec();
+    if !single.is_empty() {
+        filters.push(single.to_string());
+    }
+    filters.sort_unstable();
+    filters
+}
+
 /// Answer every request on `requests` at once with an empty reply.
 async fn acknowledge(nats: async_nats::Client, mut requests: async_nats::Subscriber) {
     use futures::StreamExt as _;
     while let Some(request) = requests.next().await {
         if let Some(reply) = request.reply
-            && let Err(e) = nats.publish(reply, bytes::Bytes::new()).await
+            && let Err(e) = nats.publish(reply, Default::default()).await
         {
             tracing::warn!(error = %e, subject = %request.subject, "Failed to acknowledge a request");
         }
@@ -179,10 +192,23 @@ pub(crate) async fn open_inbound(
         filter_subjects: filter_subjects.to_vec(),
         ..inbound_consumer_config(durable.clone())
     };
-    let consumer: async_nats::jetstream::consumer::PullConsumer = stream
-        .get_or_create_consumer(&durable, config)
+    let mut consumer: async_nats::jetstream::consumer::PullConsumer = stream
+        .get_or_create_consumer(&durable, config.clone())
         .await
         .map_err(BootError::Consumer)?;
+    // A durable that exists keeps the filters it was created with, and this
+    // build may read more subjects (Slack slash commands); without this, the
+    // new subjects would be acknowledged to the platform and never read. An
+    // update keeps the durable's place in the stream.
+    let wanted = filters(&config.filter_subject, &config.filter_subjects);
+    let current = &consumer.cached_info().config;
+    if filters(&current.filter_subject, &current.filter_subjects) != wanted {
+        info!(durable = %durable, filters = ?wanted, "Updating the inbound consumer's subject filters");
+        consumer = stream
+            .update_consumer(config)
+            .await
+            .map_err(BootError::UpdateConsumer)?;
+    }
     let limit = DeliveryLimit::from_max_deliver(consumer.cached_info().config.max_deliver);
     let messages = consumer.messages().await.map_err(BootError::Messages)?;
     Ok(Inbound {
@@ -284,15 +310,18 @@ where
 
         // Answered from the start, before the agent is even initialized: the
         // platform's deadline does not wait for it.
-        let _acknowledging = match self.acknowledge {
-            Some(subject) => Some(AbortOnDrop::new(tokio::task::spawn_local(acknowledge(
-                nats.clone(),
-                nats.subscribe(subject.to_string())
+        // A queue group, so replicas sharing the durable answer each request
+        // once between them rather than once each.
+        let requests = match self.acknowledge {
+            Some(subject) => Some(
+                nats.queue_subscribe(subject.to_string(), self.durable.to_string())
                     .await
                     .map_err(RunError::Acknowledge)?,
-            )))),
+            ),
             None => None,
         };
+        let _acknowledging =
+            requests.map(|requests| AbortOnDrop::new(tokio::task::spawn_local(acknowledge(nats.clone(), requests))));
 
         // Tied to this future on every way out, a failed initialize included.
         let mut client_task = AbortOnDrop::new(tokio::task::spawn_local(acp_nats::client::run(

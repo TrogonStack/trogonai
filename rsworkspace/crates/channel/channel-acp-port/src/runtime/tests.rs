@@ -208,3 +208,32 @@ async fn acknowledged_requests_are_answered_at_once_and_empty() {
     assert!(reply.payload.is_empty(), "an empty reply is a plain acknowledgement");
     responder.abort();
 }
+
+/// A durable created by an earlier build keeps the filters it was created
+/// with. A build that reads more subjects (Slack slash commands) updates them
+/// at boot rather than leave the new subjects unread.
+#[tokio::test]
+async fn a_durable_with_older_filters_is_updated_to_the_ones_this_build_reads() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    provision_stream(&js, "SLACKISH").await;
+    provision_claim_bucket(&js).await;
+    let settings = settings("SLACKISH", "");
+    open_inbound(&js, &settings, "bridge-boot", &["slackish.event.>".to_string()])
+        .await
+        .expect("an older build binds");
+
+    let wanted = ["slackish.event.>".to_string(), "slackish.command.>".to_string()];
+    open_inbound(&js, &settings, "bridge-boot", &wanted)
+        .await
+        .expect("this build binds");
+
+    let mut stream = js.get_stream("SLACKISH").await.expect("stream");
+    let info = stream.consumer_info("bridge-boot-boottest").await.expect("consumer");
+    assert_eq!(info.config.filter_subjects, wanted);
+    assert_eq!(
+        stream.info().await.expect("info").state.consumer_count,
+        1,
+        "updated, not duplicated"
+    );
+}

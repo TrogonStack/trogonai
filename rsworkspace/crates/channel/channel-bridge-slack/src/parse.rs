@@ -4,7 +4,10 @@ mod tests;
 use channel_acp_port::DecodeInbound;
 use serde::Deserialize;
 use tracing::warn;
-use trogon_channel::{ChannelAccount, CommandTriggers, InboundEvent, MessageRef, PlatformUserId, SafeToken, Sender};
+use trogon_channel::{
+    ChannelAccount, CommandTriggers, Endpoint, InboundEvent, MessageRef, PlatformUserId, SafeToken, Sender,
+};
+use trogon_std::EpochClock;
 
 use crate::slack_channel_id::SlackChannelId;
 use crate::slack_ts::SlackTs;
@@ -108,21 +111,10 @@ fn inbound(
     let ts = SlackTs::new(event.ts.as_deref()?).ok()?;
     let thread = event.thread_ts.as_deref().and_then(|raw| SlackTs::new(raw).ok());
 
-    let endpoint = if in_channel {
-        account.endpoint_for(&SafeToken::new(channel.as_str()).ok()?)
-    } else {
-        account.endpoint_for(user.token())
-    };
-
     Some(SlackInbound {
         event: InboundEvent {
-            endpoint,
-            // Events carry only the user's id; a name would cost an API call
-            // per message, and nothing downstream needs more than an id yet.
-            sender: Sender {
-                display_name: user.to_string(),
-                platform_user_id: user,
-            },
+            endpoint: endpoint(account, &user, channel, !in_channel)?,
+            sender: sender(user),
             text: parsed.body,
             command: parsed.command,
             attachments: Vec::new(),
@@ -146,9 +138,16 @@ fn inbound(
 /// the channel otherwise. The answer goes to the channel, not a thread, since a
 /// slash command is not part of one. A command carries no timestamp, so its
 /// `trigger_id`, unique per invocation, is its reference.
-fn slash_command(wire: SlashCommandWire, account: &ChannelAccount, triggers: &CommandTriggers) -> Option<SlackInbound> {
+fn slash_command(
+    wire: SlashCommandWire,
+    account: &ChannelAccount,
+    triggers: &CommandTriggers,
+    occurred_at: i64,
+) -> Option<SlackInbound> {
     let user = PlatformUserId::new(wire.user_id).ok()?;
     let channel = SlackChannelId::new(&wire.channel_id).ok()?;
+    // Joined, because a trigger is recognized only as the first token of a
+    // message; a command that is not one sends just the words after it.
     let invoked = format!("{} {}", wire.command, wire.text);
     let parsed = triggers.parse(invoked.trim(), account.account());
     let (command, text) = match parsed.command {
@@ -158,30 +157,44 @@ fn slash_command(wire: SlashCommandWire, account: &ChannelAccount, triggers: &Co
     if command.is_none() && text.is_none() {
         return None;
     }
-    let endpoint = if wire.channel_id.starts_with('D') {
-        account.endpoint_for(user.token())
-    } else {
-        account.endpoint_for(&SafeToken::new(channel.as_str()).ok()?)
-    };
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(i64::MAX));
 
     Some(SlackInbound {
         event: InboundEvent {
-            endpoint,
-            sender: Sender {
-                display_name: user.to_string(),
-                platform_user_id: user,
-            },
+            endpoint: endpoint(account, &user, channel, channel.is_direct_message())?,
+            sender: sender(user),
             text,
             command,
             attachments: Vec::new(),
             message_ref: MessageRef::new(wire.trigger_id).ok()?,
-            occurred_at: now,
+            occurred_at,
         },
         reply_to: SlackTarget { channel, thread: None },
     })
+}
+
+/// Where a conversation lives: with the user in a direct message, since Slack
+/// gives a DM its own id and a seeded principal is linked by user; with the
+/// channel anywhere else.
+fn endpoint(
+    account: &ChannelAccount,
+    user: &PlatformUserId,
+    channel: SlackChannelId,
+    direct: bool,
+) -> Option<Endpoint> {
+    if direct {
+        Some(account.endpoint_for(user.token()))
+    } else {
+        Some(account.endpoint_for(&SafeToken::new(channel.as_str()).ok()?))
+    }
+}
+
+/// Events and commands carry only the user's id; a name would cost an API
+/// call per message, and nothing downstream needs more than an id yet.
+fn sender(user: PlatformUserId) -> Sender {
+    Sender {
+        display_name: user.to_string(),
+        platform_user_id: user,
+    }
 }
 
 /// Remove `<@BOT>` mentions: they address the message, they are not part of
@@ -229,31 +242,45 @@ fn unescape(text: &str) -> String {
 
 /// The bridge's [`DecodeInbound`]: a raw Slack event in, the event and where
 /// to answer out.
-pub struct SlackDecoder<'a> {
+pub struct SlackDecoder<'a, C> {
     /// The bot's own user id, as `auth.test` reports it.
     pub bot: PlatformUserId,
     pub account: &'a ChannelAccount,
     pub triggers: &'a CommandTriggers,
+    /// When a slash command, which carries no timestamp of its own, occurred.
+    pub clock: C,
 }
 
-impl DecodeInbound for SlackDecoder<'_> {
+impl<C: EpochClock> SlackDecoder<'_, C> {
+    fn now(&self) -> i64 {
+        self.clock
+            .system_time()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| i64::try_from(since.as_secs()).unwrap_or(i64::MAX))
+    }
+}
+
+impl<C: EpochClock> DecodeInbound for SlackDecoder<'_, C> {
     type ReplyTo = SlackTarget;
 
     fn decode(&self, body: &[u8]) -> Option<(InboundEvent, SlackTarget)> {
+        // Over HTTP a slash command is form-encoded; everything else, and a
+        // command over Socket Mode, is JSON. An event is the common case, so it
+        // is tried first.
         let decoded = if body.trim_ascii_start().starts_with(b"{") {
-            match serde_json::from_slice::<SlashCommandWire>(body) {
-                Ok(command) => slash_command(command, self.account, self.triggers),
-                Err(_) => match serde_json::from_slice::<EventCallbackWire>(body) {
-                    Ok(wire) => inbound(wire, &self.bot, self.account, self.triggers),
-                    Err(e) => {
-                        warn!(error = %e, body_len = body.len(), "Unparseable Slack event; dropping");
+            match serde_json::from_slice::<EventCallbackWire>(body) {
+                Ok(wire) => inbound(wire, &self.bot, self.account, self.triggers),
+                Err(event_error) => match serde_json::from_slice::<SlashCommandWire>(body) {
+                    Ok(command) => slash_command(command, self.account, self.triggers, self.now()),
+                    Err(command_error) => {
+                        warn!(%event_error, %command_error, body_len = body.len(), "Unparseable Slack payload; dropping");
                         return None;
                     }
                 },
             }
         } else {
             match serde_urlencoded::from_bytes::<SlashCommandWire>(body) {
-                Ok(command) => slash_command(command, self.account, self.triggers),
+                Ok(command) => slash_command(command, self.account, self.triggers, self.now()),
                 Err(e) => {
                     warn!(error = %e, body_len = body.len(), "Unparseable Slack slash command; dropping");
                     return None;

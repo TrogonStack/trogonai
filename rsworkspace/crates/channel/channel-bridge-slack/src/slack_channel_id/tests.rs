@@ -21,3 +21,9 @@ fn what_cannot_be_a_slack_id_is_refused() {
         })
     );
 }
+
+#[test]
+fn a_direct_message_is_told_apart_from_a_channel() {
+    assert!(SlackChannelId::new("D0DM").expect("id").is_direct_message());
+    assert!(!SlackChannelId::new("C0CHAN").expect("id").is_direct_message());
+}
