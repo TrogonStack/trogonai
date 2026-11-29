@@ -1,0 +1,4 @@
+/// What the model is told the shell tool is for.
+pub const DESCRIPTION: &str = "Run every command with shell.run. Fast commands complete in one call; commands still running after yield_time_ms return one owned session_id and remain available across turns. Use shell.interact with that exact session_id: omit chars to observe, or provide chars to send exact input and then observe. Use shell.stop only when termination is requested. output_delta is always terminal-safe; terminal control sequences such as colors are removed and other unsafe bytes are escaped, while full_output_handle retains exact output, so do not run a separate command merely to test output safety or shell usability. Never detach with &, nohup, setsid, or double-forking.";
+
+pub(super) const ACTION_DESCRIPTION: &str = "run starts a command; interact checks on session_id; stop ends session_id. The shell command itself goes in command. Send only the fields marked for the chosen action.";

@@ -1,0 +1,340 @@
+//! The production seam a step asks whether one of its calls may run.
+//!
+//! # Its caller
+//!
+//! [`crate::subagent_adapter::run`] builds one per child turn and hands it to
+//! the dispatcher as the turn's `permission: &dyn CallPermission`. An earlier
+//! revision of this note said no production site existed; it does now, at
+//! `subagent_adapter.rs:806`.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+use trogonai_harness_permissions::classification::ReviewTurnContext;
+
+use async_trait::async_trait;
+use trogonai_harness_contracts::PermissionMode;
+use trogonai_harness_host::trace::{TraceContext, Tracer};
+use trogonai_harness_permissions::grant::SessionGrants;
+use trogonai_harness_permissions::rule::PermissionRuleSet;
+use trogonai_harness_permissions::session_state::SessionPermissions;
+use trogonai_harness_permissions::suggestion::GrantBreadth;
+use trogonai_harness_permissions::target::{CallTarget, TargetKind};
+use trogonai_harness_tooling::command_admission::{HumanApprovalProvenance, PermissionOutcome};
+use trogonai_harness_tooling::mutation_permission::AnsweredChange;
+use trogonai_harness_tooling::tool_admission::CallPermissionIdentity;
+use trogonai_harness_tooling::{
+    AutomaticReview, CallJudgement, CallTargetError, HostSandboxDefault, ResolvedAdmission, ResolvedAdmissionError,
+    RevalidationError, revalidate_live_action,
+};
+use trogonai_harness_types::chat::ToolCall;
+use trogonai_harness_workspace::AccessScope;
+
+use crate::runtime_deps::{GrantPropagation, ResolvedLiveToolAuthority};
+use crate::step_run::{CallChange, CallPermission};
+use crate::tool_admission::{
+    PermissionRequestFailedError, PermissionTrace, TargetClass, apply_initial_session_grants,
+    classify_permission_target, request_tool_permission_traced,
+};
+use crate::tool_contracts::LivePermissionRevalidation;
+
+/// Everything one turn's calls are judged against, kept for the turn's life.
+///
+/// Built once per turn and asked about every call in it, which is why the
+/// grants it keeps live behind a lock rather than a plain field:
+/// [`CallPermission::decide`] takes `&self`, and an "always" answer to one
+/// call has to be visible to the next call this turn asks about, not just the
+/// one that earned it.
+pub struct TurnCallPermission<'a> {
+    /// What the call is reduced to before any rule is read.
+    pub judgement: &'a CallJudgement<'a>,
+    /// The rules the user wrote down.
+    pub rules: &'a PermissionRuleSet,
+    /// The directories this session may reach.
+    pub scope: &'a AccessScope,
+    /// What a person already answered in this session, when anything was
+    /// recorded.
+    pub state: Option<&'a SessionPermissions>,
+    /// The reviewer the last rung puts an escalated call to.
+    pub review: &'a AutomaticReview<'a>,
+    /// What the host does about a command nothing else settled.
+    pub sandbox_default: HostSandboxDefault,
+    /// The mode the session is running under.
+    pub mode: PermissionMode,
+    /// The approvals this turn has kept so far, widened as "always" answers
+    /// come in.
+    grants: Mutex<SessionGrants>,
+    /// Where a kept grant goes once the turn has kept it.
+    pub propagation: &'a dyn GrantPropagation,
+    /// Where this turn's asking is written down.
+    pub tracer: &'a Tracer,
+    /// What that record is filed under.
+    pub trace_context: TraceContext,
+}
+
+impl<'a> TurnCallPermission<'a> {
+    /// A turn that starts from `starting_grants`, kept nowhere else yet.
+    #[must_use]
+    #[expect(clippy::too_many_arguments, reason = "one field per seam it composes")]
+    pub fn new(
+        judgement: &'a CallJudgement<'a>,
+        rules: &'a PermissionRuleSet,
+        scope: &'a AccessScope,
+        state: Option<&'a SessionPermissions>,
+        review: &'a AutomaticReview<'a>,
+        sandbox_default: HostSandboxDefault,
+        mode: PermissionMode,
+        starting_grants: SessionGrants,
+        propagation: &'a dyn GrantPropagation,
+        tracer: &'a Tracer,
+        trace_context: TraceContext,
+    ) -> Self {
+        Self {
+            judgement,
+            rules,
+            scope,
+            state,
+            review,
+            sandbox_default,
+            mode,
+            grants: Mutex::new(starting_grants),
+            propagation,
+            tracer,
+            trace_context,
+        }
+    }
+
+    /// A snapshot of what this turn has kept so far.
+    #[must_use]
+    pub fn kept_grants(&self) -> SessionGrants {
+        self.grants.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// The directory an outside target lives in: the target itself when it is
+    /// a directory, otherwise its parent.
+    ///
+    /// Ordinary calls carry no proof of what they name the way a prepared
+    /// file mutation does, so this asks the host rather than reading a proof
+    /// nobody built. A host that cannot answer is treated as "no directory
+    /// there", which only narrows the offer to the target's parent -- it
+    /// never widens anything a person did not earn.
+    async fn holder(&self, target: &Path) -> Option<PathBuf> {
+        match self.judgement.context.host.files().metadata(target).await {
+            Ok(metadata) if metadata.is_dir => Some(target.to_path_buf()),
+            _ => target.parent().map(Path::to_path_buf),
+        }
+    }
+
+    /// Widens this turn's kept grants to whatever an "always" answer covers.
+    async fn keep_always_answer(&self, call: &ToolCall, arguments: &serde_json::Value, target: &CallTarget) {
+        let identity = CallPermissionIdentity::of(self.judgement.registry, &call.name, arguments);
+        let kind = TargetKind::from(identity.target());
+        let holder = self.holder(Path::new(target.as_str())).await;
+        let breadth = GrantBreadth::resolve(
+            kind,
+            Some(self.scope.primary().as_path()),
+            Path::new(target.as_str()),
+            holder.as_deref(),
+        );
+        let mut widened = self.grants.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        apply_initial_session_grants(&mut widened, self.propagation, &identity, target.as_str(), &breadth).await;
+        *self.grants.lock().unwrap_or_else(PoisonError::into_inner) = widened;
+    }
+}
+
+/// Turns a failure to settle a call into what [`CallPermission::decide`]'s
+/// caller reads.
+///
+/// [`ResolvedAdmissionError::FileMutationNotPrepared`] is unreachable from an
+/// ordinary call -- `ResolvedAdmission::outcome` turns a mutation away before
+/// the ladder is asked -- but a caller that reached it anyway gets a decision
+/// failure rather than a panic, same as the one other variant this cannot
+/// name precisely.
+fn map_resolution_failure(error: ResolvedAdmissionError) -> PermissionRequestFailedError {
+    match error {
+        ResolvedAdmissionError::Target(CallTargetError::Target(target)) => PermissionRequestFailedError::Target(target),
+        other => PermissionRequestFailedError::Unavailable(other.to_string()),
+    }
+}
+
+/// What a person already answered about a change to a file, if anything.
+///
+/// Only the action arm can carry a change: a sandbox is widened around a command, never around
+/// a write.
+const fn answered_change<'a>(revalidation: Option<&'a LivePermissionRevalidation<'a>>) -> Option<AnsweredChange<'a>> {
+    match revalidation {
+        Some(LivePermissionRevalidation::Action {
+            authority,
+            human_approval,
+        }) => Some(AnsweredChange {
+            authority,
+            human_approval: *human_approval,
+        }),
+        None => None,
+    }
+}
+
+/// Turns a failure to re-read a held action into what the caller reads.
+///
+/// A re-asking can fail in one more way than a first asking: the action it is
+/// carrying may no longer describe the call, which the ordinary ladder has no
+/// arm for.
+fn map_revalidation_failure(error: RevalidationError) -> PermissionRequestFailedError {
+    match error {
+        RevalidationError::Admission(admission) => map_resolution_failure(admission),
+        RevalidationError::Target(CallTargetError::Target(target)) => PermissionRequestFailedError::Target(target),
+        other => PermissionRequestFailedError::Unavailable(other.to_string()),
+    }
+}
+
+#[async_trait(?Send)]
+impl CallPermission for TurnCallPermission<'_> {
+    async fn decide<'grant>(
+        &'grant self,
+        call: &ToolCall,
+        change: &'grant CallChange,
+        authority: Option<&ResolvedLiveToolAuthority>,
+        revalidation: Option<&LivePermissionRevalidation<'grant>>,
+        review: Option<ReviewTurnContext<'_>>,
+    ) -> Result<PermissionOutcome<'grant>, PermissionRequestFailedError> {
+        self.decide_asking(call, change, authority, revalidation, review, None)
+            .await
+    }
+
+    async fn decide_nested<'grant>(
+        &'grant self,
+        call: &ToolCall,
+        change: &'grant CallChange,
+        existence: &dyn trogonai_harness_tooling::call_target::DynamicToolCatalog,
+        authority: Option<&ResolvedLiveToolAuthority>,
+    ) -> Result<PermissionOutcome<'grant>, PermissionRequestFailedError> {
+        let judgement = self.judgement.judging_by(existence);
+        // A program's call has no assistant message of its own for a
+        // reviewer to be shown, so only a person can be asked about it.
+        self.decide_judged(&judgement, call, change, authority, None, None, None)
+            .await
+    }
+}
+
+impl TurnCallPermission<'_> {
+    /// Decides a mutation while retaining its exact authorization through an interactive answer.
+    pub async fn decide_asking<'grant>(
+        &'grant self,
+        call: &ToolCall,
+        change: &'grant CallChange,
+        authority: Option<&ResolvedLiveToolAuthority>,
+        revalidation: Option<&LivePermissionRevalidation<'grant>>,
+        review: Option<ReviewTurnContext<'_>>,
+        prompt: Option<(&dyn trogonai_harness_permissions::prompter::Prompter, u64)>,
+    ) -> Result<PermissionOutcome<'grant>, PermissionRequestFailedError> {
+        self.decide_judged(self.judgement, call, change, authority, revalidation, review, prompt)
+            .await
+    }
+
+    /// The ladder itself, judging the call by `judgement`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one argument per input the ladder settles a call against, each forwarded \
+                  unchanged from a caller that holds it"
+    )]
+    async fn decide_judged<'grant>(
+        &'grant self,
+        judgement: &CallJudgement<'_>,
+        call: &ToolCall,
+        change: &'grant CallChange,
+        authority: Option<&ResolvedLiveToolAuthority>,
+        revalidation: Option<&LivePermissionRevalidation<'grant>>,
+        review: Option<ReviewTurnContext<'_>>,
+        prompt: Option<(&dyn trogonai_harness_permissions::prompter::Prompter, u64)>,
+    ) -> Result<PermissionOutcome<'grant>, PermissionRequestFailedError> {
+        let live = authority.map(|resolved| &resolved.authority);
+        let arguments =
+            serde_json::from_str::<serde_json::Value>(&call.arguments_json).unwrap_or(serde_json::Value::Null);
+        let target = judgement.target(&call.name, &arguments).await;
+        let workspace_root = self.scope.primary().as_path();
+        let target_class = match &target {
+            Ok(resolved) => classify_permission_target(&call.name, Ok(resolved.as_str()), workspace_root),
+            Err(CallTargetError::Target(error)) => classify_permission_target(&call.name, Err(error), workspace_root),
+            Err(_) => TargetClass::Unknown,
+        };
+        let (grants_snapshot, local_grant_count) = {
+            let guard = self.grants.lock().unwrap_or_else(PoisonError::into_inner);
+            (guard.clone(), guard.grants().len())
+        };
+        let mode = live.map_or(self.mode, |authority| authority.permission_mode);
+        let admission = ResolvedAdmission {
+            judgement,
+            rules: live.map_or(self.rules, |authority| &authority.rules),
+            scope: self.scope,
+            grants: live.map_or(&grants_snapshot, |authority| &authority.grants),
+            state: live.map_or(self.state, |authority| authority.permission_state.as_deref()),
+            review: self.review,
+            sandbox_default: self.sandbox_default,
+            mode,
+        };
+        let trace = PermissionTrace {
+            tracer: self.tracer,
+            trace_context: self.trace_context,
+            call,
+            mode,
+            local_grant_count,
+            target_class,
+        };
+        let outcome = request_tool_permission_traced(&trace, async {
+            if let Some(prepared) = change.prepared() {
+                return trogonai_harness_tooling::mutation_permission::prepared_file_mutation_permission_asking(
+                    &admission,
+                    call,
+                    prepared.clone(),
+                    change.held(),
+                    review,
+                    answered_change(revalidation).as_ref(),
+                    prompt,
+                )
+                .await
+                .map_err(|error| PermissionRequestFailedError::Unavailable(error.to_string()));
+            }
+            match revalidation {
+                Some(LivePermissionRevalidation::Action {
+                    authority,
+                    human_approval,
+                }) => revalidate_live_action(&admission, call, &arguments, review, authority, *human_approval)
+                    .await
+                    .map_err(map_revalidation_failure),
+                None => admission
+                    .outcome(call, &arguments, review)
+                    .await
+                    .map_err(map_resolution_failure),
+            }
+        })
+        .await?;
+        if live.is_none() && revalidation.is_none() && outcome.human_approval() == HumanApprovalProvenance::Always {
+            if let Some(trogonai_harness_tooling::command_admission::ToolExecutionAuthority::FileMutation(
+                authorization,
+            )) = outcome.execution_authority()
+            {
+                let offer = authorization
+                    .grant_offer()
+                    .filter(|offer| !offer.grants().is_empty())
+                    .ok_or_else(|| {
+                        PermissionRequestFailedError::Unavailable(
+                            "the file approval did not offer a persistent grant".into(),
+                        )
+                    })?;
+                let mut widened = self.kept_grants();
+                crate::tool_admission::apply_frozen_file_mutation_session_grants(
+                    &mut widened,
+                    self.propagation,
+                    offer.grants(),
+                )
+                .await;
+                *self.grants.lock().unwrap_or_else(PoisonError::into_inner) = widened;
+            } else if let Ok(target) = &target {
+                self.keep_always_answer(call, &arguments, target).await;
+            }
+        }
+        Ok(outcome)
+    }
+}
+
+#[cfg(test)]
+mod tests;

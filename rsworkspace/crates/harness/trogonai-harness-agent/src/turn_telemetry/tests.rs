@@ -1,0 +1,241 @@
+use std::sync::atomic::{AtomicU8, Ordering};
+
+use trogonai_harness_host::memory::FixedClock;
+use trogonai_harness_telemetry::CapturingTelemetrySink;
+use trogonai_harness_types::{ToolCallId, ToolName};
+
+use super::*;
+use trogonai_harness_types::web::{ToolNetworkCall, ToolNetworkCallKind};
+
+struct Counting(AtomicU8);
+
+impl Entropy for Counting {
+    fn fill(&self, bytes: &mut [u8]) {
+        for byte in bytes {
+            *byte = self.0.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+        }
+    }
+}
+
+fn turn() -> (TurnTelemetry, Arc<CapturingTelemetrySink>) {
+    let sink = Arc::new(CapturingTelemetrySink::new());
+    let session = SessionTelemetry::new(
+        sink.clone(),
+        Arc::new(Counting(AtomicU8::new(0))),
+        Arc::new(FixedClock::new()),
+    );
+    (session.turn(NonZeroU64::MIN, None), sink)
+}
+
+fn call(id: &str) -> ToolCall {
+    ToolCall::local(
+        ToolCallId::new(id).unwrap(),
+        ToolName::new("mcp__docs__search").unwrap(),
+        "{}".into(),
+    )
+}
+
+#[test]
+fn a_turn_reports_its_opening_and_its_ending_once_each() {
+    let (turn, sink) = turn();
+
+    turn.started();
+    turn.started();
+    turn.finished(PromptOutcome::Interrupted);
+    turn.finished(PromptOutcome::Error);
+
+    let records = sink.records();
+    assert_eq!(records.len(), 2);
+    let TelemetryRecord::TurnFinished(finished) = &records[1] else {
+        unreachable!("the second record closes the turn");
+    };
+    assert_eq!(finished.outcome, TurnOutcome::Interrupted);
+}
+
+#[test]
+fn a_call_refused_twice_on_its_way_out_is_reported_once() {
+    let (turn, sink) = turn();
+    let refused = call("refused");
+
+    record_refused_call(Some(&turn), &refused, TraceContext::new());
+    record_refused_call(Some(&turn), &refused, TraceContext::new());
+
+    let records = sink.records();
+    assert_eq!(records.len(), 1);
+    let TelemetryRecord::ToolCall(record) = &records[0] else {
+        unreachable!("the only record is the refused call");
+    };
+    assert_eq!(record.outcome, ToolOutcome::Rejected);
+    assert_eq!(record.duration, Duration::ZERO);
+    assert_eq!(record.span.parent, Some(turn.span().span_id));
+}
+
+#[test]
+fn a_tool_served_by_an_mcp_server_is_reported_as_one() {
+    let (turn, sink) = turn();
+    let mcp = call("searched");
+
+    turn.tool_started(&mcp);
+    turn.tool_finished(&mcp, ToolOutcome::Succeeded, TraceContext::new());
+
+    let TelemetryRecord::ToolCall(record) = &sink.records()[0] else {
+        unreachable!("the only record is the call");
+    };
+    assert_eq!(record.kind, ToolKind::Mcp);
+}
+
+#[test]
+fn every_prompt_outcome_that_is_not_a_failure_is_named() {
+    assert_eq!(turn_outcome(PromptOutcome::Assistant), TurnOutcome::Completed);
+    assert_eq!(turn_outcome(PromptOutcome::Background), TurnOutcome::Completed);
+    assert_eq!(turn_outcome(PromptOutcome::SteeringHandoff), TurnOutcome::Completed);
+    assert_eq!(turn_outcome(PromptOutcome::Cancelled), TurnOutcome::Interrupted);
+    assert_eq!(turn_outcome(PromptOutcome::RecoveryPaused), TurnOutcome::Paused);
+    assert_eq!(turn_outcome(PromptOutcome::StepLimit), TurnOutcome::Failed);
+}
+
+#[test]
+fn a_request_outside_any_turn_is_the_root_of_a_trace_of_its_own() {
+    let sink = Arc::new(CapturingTelemetrySink::new());
+    let session = SessionTelemetry::new(
+        sink.clone(),
+        Arc::new(Counting(AtomicU8::new(0))),
+        Arc::new(FixedClock::new()),
+    );
+    let detached = session.detached();
+    let call = || FinishedModelCall {
+        context: TraceContext::new(),
+        purpose: ModelPurpose::Compaction,
+        attempt: std::num::NonZeroU32::MIN,
+        provider: None,
+        model: "a-model",
+        started_at: SystemTime::UNIX_EPOCH,
+        duration: Duration::ZERO,
+        first_output_at: None,
+        response_id: None,
+        usage: None,
+        finish_reason: None,
+        failure: None,
+    };
+
+    detached.started();
+    detached.model_call(call());
+    detached.model_call(call());
+    detached.finished(PromptOutcome::Assistant);
+
+    let records = sink.records();
+    assert_eq!(records.len(), 2, "no turn opened or closed: {records:?}");
+    let spans: Vec<_> = records.iter().map(TelemetryRecord::span).collect();
+    assert!(spans.iter().all(|span| span.parent.is_none()));
+    assert_ne!(spans[0].context.trace_id, spans[1].context.trace_id);
+    let later = session.turn(NonZeroU64::MIN, None);
+    later.started();
+    let TelemetryRecord::TurnStarted(started) = &sink.records()[2] else {
+        unreachable!("the turn opened");
+    };
+    assert_eq!(started.previous_turn, None, "a detached request is no previous turn");
+}
+
+#[test]
+fn the_span_a_tool_call_hands_on_is_the_span_its_record_carries() {
+    let (turn, sink) = turn();
+    let traced = call("traced");
+
+    let handed_on = turn.tool_started(&traced);
+    assert_eq!(turn.tool_span(&traced.id), Some(handed_on));
+    turn.tool_finished(&traced, ToolOutcome::Succeeded, TraceContext::new());
+
+    let TelemetryRecord::ToolCall(record) = &sink.records()[0] else {
+        unreachable!("the only record is the call");
+    };
+    assert_eq!(record.span.context, handed_on);
+    assert_eq!(handed_on.trace_id, turn.span().trace_id);
+    assert_eq!(turn.tool_span(&traced.id), None, "a finished call has no open span");
+}
+
+#[test]
+fn a_childs_turn_continues_the_parents_trace_under_the_spawning_call() {
+    let (parent_turn, _) = turn();
+    let spawning = parent_turn.tool_started(&call("spawn"));
+    let sink = Arc::new(CapturingTelemetrySink::new());
+    let child = ChildTelemetry {
+        session: Arc::new(SessionTelemetry::new(
+            sink.clone(),
+            Arc::new(Counting(AtomicU8::new(100))),
+            Arc::new(FixedClock::new()),
+        )),
+        parent: spawning,
+    };
+
+    let child_turn = child.turn(NonZeroU64::new(3).unwrap());
+    child_turn.started();
+
+    let TelemetryRecord::TurnStarted(started) = &sink.records()[0] else {
+        unreachable!("the child turn opened");
+    };
+    assert_eq!(started.span.context.trace_id, spawning.trace_id);
+    assert_eq!(started.span.parent, Some(spawning.span_id));
+    assert_eq!(started.scope.subagent, NonZeroU64::new(3));
+}
+
+#[test]
+fn a_request_is_reported_as_the_attempt_its_step_numbered_it() {
+    let (turn, sink) = turn();
+    let request = |purpose, attempt| FinishedModelCall {
+        context: TraceContext::new(),
+        purpose,
+        attempt: NonZeroU32::new(attempt).unwrap(),
+        provider: None,
+        model: "a-model",
+        started_at: SystemTime::UNIX_EPOCH,
+        duration: Duration::ZERO,
+        first_output_at: None,
+        response_id: None,
+        usage: None,
+        finish_reason: None,
+        failure: None,
+    };
+
+    // A compaction request in the same step is a call of its own, not a retry
+    // of the agent's, so both are first attempts.
+    turn.model_call(request(ModelPurpose::Agent, 1));
+    turn.model_call(request(ModelPurpose::Compaction, 1));
+    turn.model_call(request(ModelPurpose::Agent, 2));
+
+    let attempts: Vec<u32> = sink
+        .records()
+        .iter()
+        .filter_map(|record| match record {
+            TelemetryRecord::ModelCall(call) => Some(call.attempt),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(attempts, [1, 1, 2]);
+}
+
+#[test]
+fn a_request_a_tool_sent_hangs_under_its_call_even_after_the_call_ended() {
+    let (turn, sink) = turn();
+    let fetch = call("fetch");
+    let tool_span = turn.tool_started(&fetch);
+    turn.tool_finished(&fetch, ToolOutcome::Succeeded, TraceContext::new());
+    let mut sent = ToolNetworkCall::new(
+        ToolNetworkCallKind::WebFetch,
+        SystemTime::UNIX_EPOCH,
+        Duration::from_millis(40),
+    );
+    sent.status = Some(503);
+    sent.failure = Some("Upstream(status 503: unavailable)".to_owned());
+
+    turn.network_call(&fetch.id, &sent, TraceContext::new());
+
+    let records = sink.records();
+    let Some(TelemetryRecord::NetworkCall(request)) = records.last() else {
+        unreachable!("the request was reported: {records:?}");
+    };
+    assert_eq!(request.span.parent, Some(tool_span.span_id));
+    assert_eq!(request.span.context.trace_id, tool_span.trace_id);
+    assert_eq!(request.kind, trogonai_harness_telemetry::NetworkCallKind::WebFetch);
+    assert_eq!(request.status, Some(503));
+    assert_eq!(request.failure.as_deref(), Some("Upstream"));
+}

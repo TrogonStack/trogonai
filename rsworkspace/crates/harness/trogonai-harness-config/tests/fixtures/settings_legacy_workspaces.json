@@ -1,0 +1,22 @@
+{
+  "model": "gateway/one",
+  "effort": "medium",
+  "workspaces": {
+    "/work/repo": {
+      "model": "gateway/two",
+      "fast_mode": true,
+      "collapse_tool_calls": true,
+      "update_channel": "dev",
+      "prompt_history": {
+        "enabled": false
+      },
+      "statusLine": {
+        "context": true
+      }
+    },
+    "/work/other": {
+      "model": "gateway/three"
+    },
+    "/work/empty": {}
+  }
+}
