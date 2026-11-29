@@ -2,6 +2,8 @@
 resolver = "2"
 members = ["crates/*/*", "wasm-components/*", "cli/*"]
 default-members = ["crates/*/*", "cli/*"]
+# A standalone consumer package with its own workspace root; CI builds it outside this workspace.
+exclude = ["crates/harness/trogonai-harness-host-native/tests/fixtures/fresh-consumer"]
 
 # Both entries load into one rustc lint store, so a lint name may be declared by
 # only one of them. `trogonai_dylint` holds rules not yet moved to the shared
@@ -141,6 +143,12 @@ trogonai-harness-images = { path = "crates/harness/trogonai-harness-images" }
 trogonai-harness-lsp = { path = "crates/harness/trogonai-harness-lsp" }
 trogonai-harness-mcp = { path = "crates/harness/trogonai-harness-mcp" }
 trogonai-harness-contracts = { path = "crates/harness/trogonai-harness-contracts" }
+trogonai-harness-host-native = { path = "crates/harness/trogonai-harness-host-native" }
+trogonai-harness-permissions = { path = "crates/harness/trogonai-harness-permissions" }
+trogonai-harness-exec-docker = { path = "crates/harness/trogonai-harness-exec-docker" }
+trogonai-harness-gateway = { path = "crates/harness/trogonai-harness-gateway" }
+trogonai-harness-tooling = { path = "crates/harness/trogonai-harness-tooling" }
+trogonai-harness-usage = { path = "crates/harness/trogonai-harness-usage" }
 
 # A2A
 a2a = { package = "a2a-lf", version = "=0.3.0" }
@@ -192,6 +200,7 @@ buffa = { version = "=0.9.2", features = ["json"] }
 buffa-types = { version = "=0.9.2", features = ["json"] }
 buffa-descriptor = { version = "=0.9.2" }
 futures = "=0.3.34"
+futures-channel = { version = "=0.3.34", default-features = false, features = ["std"] }
 futures-core = { version = "=0.3.34", default-features = false, features = ["alloc"] }
 futures-executor = "=0.3.34"
 futures-util = "=0.3.34"
@@ -337,6 +346,9 @@ filetime = "=0.2.29"
 time = "=0.3.55"
 unicode-ident = "=1.0.24"
 url = "=2.5.9"
+ureq = { version = "=3.4.2", default-features = false, features = ["rustls", "gzip"] }
+signal-hook = { version = "=0.4.4", default-features = false }
+webpki-root-certs = "=1.0.12"
 deno_core = "=0.410.0"
 walkdir = "=2.5.0"
 uuid = { version = "=1.24.0", features = ["v4", "v7"] }
@@ -346,6 +358,7 @@ prost-types = "=0.14.3"
 serde_urlencoded = "=0.7.1"
 serde_yaml = "=0.9.34"
 wasmtime-wasi = "=49.0.7"
+wasmtime-wasi-http = "=49.0.7"
 wat = "=1.258.3"
 wit-bindgen = "=0.63.0"
 

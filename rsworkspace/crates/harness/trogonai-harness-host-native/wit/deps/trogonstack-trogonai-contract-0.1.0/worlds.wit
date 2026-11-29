@@ -1,0 +1,23 @@
+package trogonstack:trogonai-contract@0.1.0;
+
+/// A task-contract checker. Checks are started through the host-owned
+/// `process` import, which admits only the exact commands of the contract
+/// being judged and only inside the workspace root. Protected files are read
+/// through host-opened workspace handles. The same imports as the
+/// language-server world, and nothing more: no `wasi:filesystem`, sockets,
+/// HTTP, search or staged writes.
+world contract-checker {
+  import wasi:clocks/monotonic-clock@0.3.0;
+  import wasi:clocks/system-clock@0.3.0;
+  import trogonstack:trogonai-tool/execution-values@0.2.0;
+  import trogonstack:trogonai-tool/process@0.2.0;
+  import trogonstack:trogonai-tool/workspace-read@0.2.0;
+  export checker;
+}
+
+/// A task-contract approver: a pure policy over a draft contract. It imports
+/// nothing: it cannot read the workspace, start a process or reach a network,
+/// so its decision depends on the draft alone.
+world contract-approver {
+  export approver;
+}

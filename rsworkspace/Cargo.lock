@@ -9735,6 +9735,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
+name = "signal-hook"
+version = "0.4.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b2a0c28ca5908dbdbcd52e6fdaa00358ab88637f8ab33e1f188dd510eb44b53d"
+dependencies = [
+ "libc",
+ "signal-hook-registry",
+]
+
+[[package]]
 name = "signal-hook-registry"
 version = "1.4.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -13801,6 +13811,49 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogonai-harness-exec-docker"
+version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "futures-channel",
+ "futures-core",
+ "futures-executor",
+ "futures-util",
+ "rustix 1.1.4",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "trogon-std",
+ "trogonai-harness-host",
+ "trogonai-harness-host-native",
+]
+
+[[package]]
+name = "trogonai-harness-gateway"
+version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "criterion",
+ "futures-core",
+ "futures-executor",
+ "futures-util",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "trogon-std",
+ "trogonai-harness-auth",
+ "trogonai-harness-contracts",
+ "trogonai-harness-host",
+ "trogonai-harness-images",
+ "trogonai-harness-permissions",
+ "trogonai-harness-text",
+ "trogonai-harness-types",
+ "trogonai-harness-upgrade",
+]
+
+[[package]]
 name = "trogonai-harness-host"
 version = "0.0.1"
 dependencies = [
@@ -13813,6 +13866,45 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "trogonai-harness-types",
+]
+
+[[package]]
+name = "trogonai-harness-host-native"
+version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures-channel",
+ "futures-core",
+ "futures-executor",
+ "futures-util",
+ "http",
+ "http-body-util",
+ "nix",
+ "rcgen",
+ "rustix 1.1.4",
+ "rustls",
+ "serde",
+ "serde_json",
+ "signal-hook",
+ "thiserror 2.0.21",
+ "tokio",
+ "trogon-std",
+ "trogonai-harness-contracts",
+ "trogonai-harness-gateway",
+ "trogonai-harness-host",
+ "trogonai-harness-lsp",
+ "trogonai-harness-script-djs",
+ "trogonai-harness-telemetry",
+ "trogonai-harness-text",
+ "trogonai-harness-types",
+ "ureq",
+ "url",
+ "wasmtime 49.0.7",
+ "wasmtime-wasi",
+ "wasmtime-wasi-http",
+ "webpki-root-certs",
+ "x509-parser",
 ]
 
 [[package]]
@@ -13877,6 +13969,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogonai-harness-permissions"
+version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "futures-executor",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "trogon-std",
+ "trogonai-harness-contracts",
+ "trogonai-harness-host",
+ "trogonai-harness-text",
+ "trogonai-harness-tooling",
+ "trogonai-harness-types",
+ "trogonai-harness-workspace",
+]
+
+[[package]]
 name = "trogonai-harness-script-djs"
 version = "0.0.1"
 dependencies = [
@@ -13913,6 +14024,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogonai-harness-tooling"
+version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "criterion",
+ "futures-channel",
+ "futures-executor",
+ "futures-util",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "trogonai-harness-contracts",
+ "trogonai-harness-gateway",
+ "trogonai-harness-host",
+ "trogonai-harness-images",
+ "trogonai-harness-mcp",
+ "trogonai-harness-permissions",
+ "trogonai-harness-telemetry",
+ "trogonai-harness-text",
+ "trogonai-harness-types",
+ "trogonai-harness-workspace",
+]
+
+[[package]]
 name = "trogonai-harness-types"
 version = "0.0.1"
 dependencies = [
@@ -13937,6 +14073,26 @@ dependencies = [
  "trogonai-harness-host",
  "trogonai-harness-text",
  "trogonai-harness-types",
+]
+
+[[package]]
+name = "trogonai-harness-usage"
+version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures-executor",
+ "futures-util",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "trogonai-harness-auth",
+ "trogonai-harness-gateway",
+ "trogonai-harness-host",
+ "trogonai-harness-text",
+ "trogonai-harness-types",
+ "zeroize",
 ]
 
 [[package]]
@@ -14233,26 +14389,28 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
 name = "ureq"
-version = "3.3.0"
+version = "3.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dea7109cdcd5864d4eeb1b58a1648dc9bf520360d7af16ec26d0a9354bafcfc0"
+checksum = "9a7ac20be9b7726e0bbdbf974c059676d9acb1cd414961f570a4e8231cacd7fc"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
+ "flate2",
  "log",
  "percent-encoding",
  "rustls",
  "rustls-pki-types",
  "ureq-proto",
  "utf8-zero",
+ "webpki-roots",
 ]
 
 [[package]]
 name = "ureq-proto"
-version = "0.6.0"
+version = "0.6.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e994ba84b0bd1b1b0cf92878b7ef898a5c1760108fe7b6010327e274917a808c"
+checksum = "841583fc36089d7d59419568ae157f43a5a03a2e5a81ba87c77d1596ef46e922"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "http",
  "httparse",
  "log",
@@ -15133,6 +15291,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "wasmtime-wasi-http"
+version = "49.0.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a235113c45a8abd3ab47a6b8cb8281733fc6a8fdbfdfb71f00910e7fbe7ff256"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures",
+ "http",
+ "http-body",
+ "http-body-util",
+ "hyper",
+ "pin-project-lite",
+ "rustls",
+ "tokio",
+ "tokio-rustls",
+ "tokio-util",
+ "tracing",
+ "wasmtime 49.0.7",
+ "wasmtime-wasi",
+ "wasmtime-wasi-io",
+ "webpki-roots",
+]
+
+[[package]]
 name = "wasmtime-wasi-io"
 version = "49.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -15214,18 +15397,18 @@ dependencies = [
 
 [[package]]
 name = "webpki-root-certs"
-version = "1.0.8"
+version = "1.0.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0d46a5a140e6f7afeccd8eae97eff335163939eac8b929834875168b29b3d267"
+checksum = "293198dcebfb821155b5092ab94b5a82ff180eddd7241df3bd6e66a4ffd1a585"
 dependencies = [
  "rustls-pki-types",
 ]
 
 [[package]]
 name = "webpki-roots"
-version = "1.0.6"
+version = "1.0.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "22cfaf3c063993ff62e73cb4311efde4db1efb31ab78a3e5c457939ad5cc0bed"
+checksum = "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
 dependencies = [
  "rustls-pki-types",
 ]
