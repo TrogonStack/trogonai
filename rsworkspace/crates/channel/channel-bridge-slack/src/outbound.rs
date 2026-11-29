@@ -54,6 +54,18 @@ struct PostMessageWire<'a> {
     text: String,
 }
 
+/// A `chat.update` body: the message `ts` names gets `text` instead.
+#[derive(Serialize)]
+struct UpdateWire<'a> {
+    channel: &'a str,
+    ts: SlackTs,
+    text: String,
+}
+
+/// The body of a call that takes no arguments, such as `auth.test`.
+#[derive(Serialize)]
+struct EmptyWire {}
+
 #[derive(Deserialize)]
 struct AuthTestWire {
     user_id: String,
@@ -83,7 +95,7 @@ impl SlackOutbound {
     /// messages are its own. Asked of Slack at boot rather than configured, so
     /// the two can never disagree with the token.
     pub async fn bot_user(&self) -> Result<PlatformUserId, SlackApiError> {
-        let auth: AuthTestWire = self.call("auth.test", Limit::Unpaced, &serde_json::json!({})).await?;
+        let auth: AuthTestWire = self.call("auth.test", Limit::Unpaced, &EmptyWire {}).await?;
         PlatformUserId::new(auth.user_id).map_err(SlackApiError::BotId)
     }
 
@@ -184,11 +196,11 @@ impl EditText<SlackTarget> for SlackOutbound {
             .call(
                 "chat.update",
                 Limit::Update,
-                &serde_json::json!({
-                    "channel": to.channel.as_str(),
-                    "ts": sent,
-                    "text": escape(text),
-                }),
+                &UpdateWire {
+                    channel: to.channel.as_str(),
+                    ts: *sent,
+                    text: escape(text),
+                },
             )
             .await?;
         Ok(updated.ts)
