@@ -16,7 +16,7 @@ use trogon_sandbox_contract::{
 use trogon_sandbox_protocol::{AttemptLedger, TargetedHost};
 
 use super::active_lease::{actor_sandbox_id, split_actor_sandbox_id};
-use super::{SubstrateDispatchError, SubstrateError, SubstrateProvider, actor_uid};
+use super::{Settled, SubstrateDispatchError, SubstrateError, SubstrateProvider, actor_uid};
 use crate::actor_index::ActorEntry;
 use crate::ate_client::AteError;
 use crate::naming::{ActorName, Atespace};
@@ -165,11 +165,42 @@ impl SubstrateProvider {
         let Some(entry) = self.bind_unconfirmed(entry).await? else {
             return Ok(());
         };
+        // A named lease that did not ask to be disposable keeps its actor as the tenant's state, as a cancel would.
+        if entry.named && !entry.disposable && intent == CancelIntent::Release {
+            return self.retain_unheld(&entry).await;
+        }
         if self.reap_owned(&entry).await? {
             Ok(())
         } else {
             Err(SubstrateDispatchError::NotHeld)
         }
+    }
+
+    /// Suspends the actor of a named lease this worker no longer holds and records it as retained, as a cancel of the
+    /// held lease would. An actor that is already gone leaves nothing to keep, so its claim is dropped.
+    async fn retain_unheld(&self, entry: &ActorEntry) -> Result<(), SubstrateDispatchError> {
+        let tenant = TenantId::new(entry.atespace.clone()).map_err(SubstrateError::from)?;
+        let atespace = Atespace::for_tenant(&tenant).map_err(SubstrateError::from)?;
+        let actor = entry
+            .actor_name()
+            .ok_or_else(|| SubstrateError::Ownership("unrecognized actor identity".into()))?;
+        let _guard = self.lock_actor(&atespace, &actor).await;
+        match self.settle_owned(entry).await? {
+            Settled::Gone => self.exchange_ownership(Some(entry), None).await?,
+            Settled::Suspended => {
+                self.confirm_retained_snapshot(entry).await?;
+                let mut retained = entry.clone();
+                retained.retained = true;
+                self.exchange_ownership(Some(entry), Some(&retained)).await?;
+            }
+            Settled::Crashed => {
+                return Err(SubstrateError::Ownership(
+                    "crashed named actor may retain durable snapshot history; explicit purge is required".into(),
+                )
+                .into());
+            }
+        }
+        Ok(())
     }
 
     /// An allocation that failed, or stopped, between taking its claim and creating its actor leaves a claim with no

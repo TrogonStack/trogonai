@@ -422,6 +422,7 @@ impl SubstrateProvider {
             self.verify_template(&actor_ref, &template_ref, &existing)?;
         }
         let mut ownership = claim(&atespace, &actor, lease_id);
+        ownership.disposable = req.name.is_some() && !req.persistent.is_persistent();
         ownership.owner = Some(ActorOwner {
             worker_id: self.worker_id.clone(),
             claim_id: ActorClaimId::generate(),

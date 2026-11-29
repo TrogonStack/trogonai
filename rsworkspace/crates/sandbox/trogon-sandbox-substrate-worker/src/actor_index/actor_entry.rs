@@ -19,6 +19,11 @@ pub struct ActorEntry {
     /// not put it back in the active map, and the reaper must not delete it.
     #[serde(default)]
     pub retained: bool,
+    /// Set when a named lease asked not to keep its state, so its actor may be deleted when the lease ends without
+    /// the lease being held. Only `true` is ever written: an entry recorded before this field existed reads as not
+    /// disposable, so a named actor whose intent is unknown is kept rather than destroyed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub disposable: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner: Option<ActorOwner>,
 }

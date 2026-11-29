@@ -52,7 +52,8 @@ named persistent lease. The worker id comes from the ledger, so a restarted work
 the actors it held; `--worker-id` names the id a new ledger takes. Each attempt records its actor address before the
 actor exists, so a cleanup can name it after a failed allocation or a crash. A claim left without a confirmed actor UID
 is resolved against the control plane: the actor under its exclusively claimed name is deleted, or the claim dropped
-when none exists. A cleanup runs only when signed for exactly its lease, worker, attempt and epoch, and heartbeats
+when none exists. A named lease's claim records whether it asked not to keep its state, so an unheld named actor
+is retained on release unless it is disposable; an entry from before that was recorded is kept. A cleanup runs only when signed for exactly its lease, worker, attempt and epoch, and heartbeats
 start only once every subject is served. Without required signatures the worker stays on legacy dispatch.
 
 The bearer token file is read on every call, so a rotated projected token is picked up without a restart.

@@ -479,3 +479,136 @@ async fn a_cleanup_leaves_an_actor_a_newer_lease_now_claims() -> TestResult {
     );
     Ok(())
 }
+
+/// The worker after a restart that recovery did not adopt the lease in: a new provider on the same ledger, holding
+/// nothing.
+async fn restarted_unadopted(
+    control: &Arc<FakeControl>,
+    index: &Arc<MemoryActorIndex>,
+    lease: &ActiveLease,
+    directory: &Path,
+    provider: SubstrateProvider,
+) -> Boxed<SubstrateProvider> {
+    let worker = provider.worker_id().clone();
+    drop(provider);
+    targeted(control, index, lease, directory, Some(&worker)).await
+}
+
+/// A named persistent lease keeps its actor as the tenant's state even when the worker no longer holds the lease, as
+/// after a restart whose recovery did not adopt it: its release suspends and retains the actor instead of deleting it.
+#[tokio::test]
+async fn an_unheld_named_persistent_lease_keeps_its_actor_on_release() -> TestResult {
+    let Rig {
+        control,
+        index,
+        directory,
+        lease_id,
+        lease,
+        provider,
+        ..
+    } = Rig::start("01J1", named("work", true)?).await?;
+    provider
+        .lease_dispatch(&dispatch(&provider, &lease_id, Some("work"), true)?)
+        .await?;
+    let restarted = restarted_unadopted(&control, &index, &lease, directory.path(), provider).await?;
+    assert!(
+        restarted.active_lease(&lease_id).await.is_none(),
+        "the restart holds nothing"
+    );
+
+    let response = restarted.cleanup_dispatch(&cleanup(&restarted, &lease_id)?).await;
+
+    assert!(cleaned(&response), "{response:?}");
+    assert_eq!(
+        control.delete_count(),
+        0,
+        "the tenant's saved actor must not be deleted"
+    );
+    assert!(indexed(&restarted, &lease).await?.is_some_and(|entry| entry.retained));
+    Ok(())
+}
+
+/// A named lease that asked not to persist records that in its claim, so its actor is deleted even when unheld.
+#[tokio::test]
+async fn an_unheld_named_disposable_lease_deletes_its_actor_on_release() -> TestResult {
+    let Rig {
+        control,
+        index,
+        directory,
+        lease_id,
+        lease,
+        provider,
+        ..
+    } = Rig::start("01J1", named("work", false)?).await?;
+    provider
+        .lease_dispatch(&dispatch(&provider, &lease_id, Some("work"), false)?)
+        .await?;
+    assert!(indexed(&provider, &lease).await?.is_some_and(|entry| entry.disposable));
+    let restarted = restarted_unadopted(&control, &index, &lease, directory.path(), provider).await?;
+
+    let response = restarted.cleanup_dispatch(&cleanup(&restarted, &lease_id)?).await;
+
+    assert!(cleaned(&response), "{response:?}");
+    assert_eq!(control.delete_count(), 1);
+    assert!(indexed(&restarted, &lease).await?.is_none());
+    Ok(())
+}
+
+/// A purge ends the actor of a named persistent lease too, held or not.
+#[tokio::test]
+async fn an_unheld_named_persistent_lease_is_deleted_on_purge() -> TestResult {
+    let Rig {
+        control,
+        index,
+        directory,
+        lease_id,
+        lease,
+        provider,
+        ..
+    } = Rig::start("01J1", named("work", true)?).await?;
+    provider
+        .lease_dispatch(&dispatch(&provider, &lease_id, Some("work"), true)?)
+        .await?;
+    let restarted = restarted_unadopted(&control, &index, &lease, directory.path(), provider).await?;
+    let mut purge = cleanup(&restarted, &lease_id)?;
+    purge.intent = CancelIntent::Purge;
+
+    let response = restarted.cleanup_dispatch(&purge).await;
+
+    assert!(cleaned(&response), "{response:?}");
+    assert_eq!(control.delete_count(), 1);
+    assert!(indexed(&restarted, &lease).await?.is_none());
+    Ok(())
+}
+
+/// Recovery reads the recorded intent, so an adopted named lease that asked not to persist is deleted by its cleanup.
+#[tokio::test]
+async fn recovery_adopts_a_named_disposable_lease_as_disposable() -> TestResult {
+    let Rig {
+        control,
+        index,
+        directory,
+        lease_id,
+        lease,
+        provider,
+        ..
+    } = Rig::start("01J1", named("work", false)?).await?;
+    provider
+        .lease_dispatch(&dispatch(&provider, &lease_id, Some("work"), false)?)
+        .await?;
+    let restarted = restarted_unadopted(&control, &index, &lease, directory.path(), provider).await?;
+    let report = crate::recovery::recover(&restarted).await?;
+    assert_eq!(report.adopted, 1, "{report:?}");
+    assert!(
+        restarted
+            .active_lease(&lease_id)
+            .await
+            .is_some_and(|held| !held.persistent)
+    );
+
+    let response = restarted.cleanup_dispatch(&cleanup(&restarted, &lease_id)?).await;
+
+    assert!(cleaned(&response), "{response:?}");
+    assert_eq!(control.delete_count(), 1);
+    Ok(())
+}
