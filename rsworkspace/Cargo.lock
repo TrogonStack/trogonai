@@ -1966,17 +1966,13 @@ dependencies = [
 name = "channel-bridge-discord"
 version = "0.1.0"
 dependencies = [
- "acp-nats",
  "agent-client-protocol",
  "anyhow",
- "async-nats",
  "channel-acp-port",
  "serde_json",
- "thiserror 2.0.21",
  "tokio",
  "tracing",
  "trogon-channel",
- "trogon-nats",
  "trogon-std",
  "trogon-telemetry",
  "twilight-http",

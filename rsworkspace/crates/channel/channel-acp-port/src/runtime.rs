@@ -1,50 +1,33 @@
-//! The process around a [`Pipeline`]: binding the gateway's inbound stream and
-//! claim bucket, starting the ACP client, and serving until shutdown. None of
-//! it depends on the platform, so a bridge binary supplies only its decoder, its
-//! outbound client and the settings it read, and a new platform does not start
-//! by copying another bridge's `main`.
+//! The process around a [`Pipeline`]: connecting, seeding, binding the
+//! gateway's inbound stream and claim bucket, starting the ACP client and
+//! serving until shutdown. None of it depends on the platform, so a bridge
+//! binary is its [`Platform`](crate::Platform), its decoder and its outbound
+//! sender, and a new platform does not start by copying another bridge's
+//! `main`.
 
 #[cfg(test)]
 mod tests;
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use acp_nats::AgentHandler as _;
+use acp_nats::boundary::AbortOnDrop;
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{Implementation, InitializeRequest};
 use async_nats::jetstream::consumer::pull;
 use tracing::info;
-use trogon_channel::{AgentId, ChannelAccount, ChannelStore};
+use trogon_channel::store::PrincipalRecord;
+use trogon_channel::{ChannelStore, ChannelStoreError, EndpointError, PrincipalId};
 use trogon_nats::jetstream::object_store::ProvisionObjectStoreError;
-use trogon_nats::jetstream::{ClaimBucket, ClaimResolver, NatsObjectStore};
+use trogon_nats::jetstream::{ClaimResolver, NatsObjectStore};
 use trogon_std::UuidV7Generator;
+use trogon_std::signal::shutdown_signal;
 use trogon_telemetry::ServiceName;
 
 use crate::constants::INBOUND_PROGRESS_INTERVAL;
 use crate::pipeline::{DecodeInbound, Pipeline, SendText, SendTyping, inbound_consumer_config};
+use crate::settings::BridgeSettings;
 use crate::{AcpBridge, AcpPort, BufferedRenderClient, SessionMethods};
-
-/// Where a bridge's inbound messages come from. Everything here is the
-/// gateway's to provision; the bridge only binds to it.
-pub struct InboundSource<'a> {
-    /// The stream the gateway source for this platform publishes to.
-    pub stream: &'a str,
-    /// The durable consumer's name, unique per bridge and environment.
-    pub durable: String,
-    /// Only the subject the bridge carries, when its stream holds more (the
-    /// Discord stream carries every gateway event). The server filters, rather
-    /// than the bridge acking and dropping the rest one by one.
-    pub filter_subject: Option<String>,
-    /// Where the gateway offloads bodies over the NATS max payload.
-    pub claim_bucket: ClaimBucket,
-}
-
-/// A bound inbound source, ready for [`BridgeRuntime::run`].
-pub struct Inbound {
-    pub claims: ClaimResolver<NatsObjectStore>,
-    pub messages: pull::Stream,
-}
 
 /// Why a bridge could not bind its inbound source. Every variant is a boot
 /// failure on purpose: each names something the gateway owns, and a bridge that
@@ -69,41 +52,17 @@ pub enum BootError {
     Messages(#[source] async_nats::jetstream::consumer::StreamError),
 }
 
-/// Bind the stream, the claim bucket and the durable consumer the pipeline
-/// reads from.
-///
-/// The claim bucket has the same owner as the stream: the gateway creates it at
-/// startup and sizes its retention against the longest-retained stream it
-/// serves. Refusing to start without it turns a missing gateway into a boot
-/// failure, rather than into an oversized message that arrives one day and
-/// cannot be redeemed.
-pub async fn open_inbound(
-    js: &async_nats::jetstream::Context,
-    source: InboundSource<'_>,
-) -> Result<Inbound, BootError> {
-    let stream = js
-        .get_stream(source.stream)
-        .await
-        .map_err(|source_error| BootError::StreamMissing {
-            stream: source.stream.to_string(),
-            source: source_error,
-        })?;
-    let bucket = source.claim_bucket.to_string();
-    let claims = ClaimResolver::new(
-        NatsObjectStore::bind_claim_bucket(js, source.claim_bucket)
-            .await
-            .map_err(|source| BootError::ClaimBucketMissing { bucket, source })?,
-    );
-    let config = pull::Config {
-        filter_subject: source.filter_subject.unwrap_or_default(),
-        ..inbound_consumer_config(source.durable.clone())
-    };
-    let consumer = stream
-        .get_or_create_consumer(&source.durable, config)
-        .await
-        .map_err(BootError::Consumer)?;
-    let messages = consumer.messages().await.map_err(BootError::Messages)?;
-    Ok(Inbound { claims, messages })
+/// Why the configured principals could not be seeded.
+#[derive(Debug, thiserror::Error)]
+pub enum SeedError {
+    #[error("seeded user {user} does not make a usable principal id")]
+    Principal {
+        user: String,
+        #[source]
+        source: EndpointError,
+    },
+    #[error("failed to link a seeded principal")]
+    Store(#[from] ChannelStoreError),
 }
 
 /// Why a running bridge stopped serving. Only shutdown is a clean exit; each of
@@ -113,25 +72,114 @@ pub async fn open_inbound(
 pub enum RunError {
     #[error("ACP initialize failed: {0}")]
     Initialize(agent_client_protocol::Error),
-    #[error("ACP client task ended; agent responses can no longer be rendered: {0}")]
-    ClientTaskEnded(String),
+    #[error("ACP client task ended; agent responses can no longer be rendered")]
+    ClientTaskEnded(#[source] Option<tokio::task::JoinError>),
     #[error("inbound consumer stream ended")]
     InboundEnded,
 }
 
-/// Everything a bridge's serving loop needs, platform halves included.
+/// Why a bridge stopped, from boot to shutdown.
+#[derive(Debug, thiserror::Error)]
+pub enum ServeError {
+    #[error("failed to connect to NATS")]
+    Connect(#[from] trogon_nats::ConnectError),
+    #[error("failed to open the channel store")]
+    Store(#[from] ChannelStoreError),
+    #[error(transparent)]
+    Seed(#[from] SeedError),
+    #[error(transparent)]
+    Boot(#[from] BootError),
+    #[error(transparent)]
+    Run(#[from] RunError),
+}
+
+/// Link every configured user to a principal named after the platform and the
+/// user, by the user's own endpoint, which is also their direct messages with
+/// the bot. Idempotent, so every boot seeds again.
+pub async fn seed_principals(store: &ChannelStore, settings: &BridgeSettings) -> Result<(), SeedError> {
+    for user in &settings.seed_users {
+        let principal = PrincipalId::new(format!("{}-{user}", settings.account.channel())).map_err(|source| {
+            SeedError::Principal {
+                user: user.to_string(),
+                source,
+            }
+        })?;
+        let endpoint = settings.account.endpoint_for(user);
+        store
+            .link_endpoint(&principal, &PrincipalRecord { display_name: None }, &endpoint)
+            .await?;
+        info!(principal = %principal, endpoint = %endpoint, "Seeded principal");
+    }
+    Ok(())
+}
+
+/// A bound inbound source: the claims its oversized messages are redeemed from
+/// and the messages themselves.
+pub(crate) struct Inbound {
+    pub(crate) claims: ClaimResolver<NatsObjectStore>,
+    pub(crate) messages: pull::Stream,
+}
+
+/// Bind the stream, the claim bucket and the durable consumer the pipeline
+/// reads from. The durable is named `{durable}-{channel_prefix}`, so one stream
+/// serves every environment.
+///
+/// The claim bucket has the same owner as the stream: the gateway creates it at
+/// startup and sizes its retention against the longest-retained stream it
+/// serves. Refusing to start without it turns a missing gateway into a boot
+/// failure, rather than into an oversized message that arrives one day and
+/// cannot be redeemed.
+pub(crate) async fn open_inbound(
+    js: &async_nats::jetstream::Context,
+    settings: &BridgeSettings,
+    durable: &str,
+    filter_subject: Option<&str>,
+) -> Result<Inbound, BootError> {
+    let stream = js
+        .get_stream(&settings.inbound_stream)
+        .await
+        .map_err(|source| BootError::StreamMissing {
+            stream: settings.inbound_stream.clone(),
+            source,
+        })?;
+    let claims = ClaimResolver::new(
+        NatsObjectStore::bind_claim_bucket(js, settings.claim_bucket.clone())
+            .await
+            .map_err(|source| BootError::ClaimBucketMissing {
+                bucket: settings.claim_bucket.to_string(),
+                source,
+            })?,
+    );
+    let durable = format!("{durable}-{}", settings.channel_prefix);
+    let config = pull::Config {
+        filter_subject: filter_subject.unwrap_or_default().to_string(),
+        ..inbound_consumer_config(durable.clone())
+    };
+    let consumer = stream
+        .get_or_create_consumer(&durable, config)
+        .await
+        .map_err(BootError::Consumer)?;
+    let messages = consumer.messages().await.map_err(BootError::Messages)?;
+    Ok(Inbound { claims, messages })
+}
+
+/// One bridge: the shared settings plus what is its platform's own.
 pub struct BridgeRuntime<'a, D, O> {
+    pub settings: &'a BridgeSettings,
     /// Names the bridge's metrics.
     pub service: ServiceName,
     /// How the agent tells this bridge from another client sharing its prefix,
     /// which an acp-host refuses.
     pub client_info: Implementation,
-    pub acp: acp_nats::Config,
-    pub agent_cwd: PathBuf,
-    pub store: &'a ChannelStore,
-    pub claims: &'a ClaimResolver<NatsObjectStore>,
-    pub account: &'a ChannelAccount,
-    pub agent_id: &'a AgentId,
+    /// Durable consumer identity on the inbound stream. JetStream keys the ack
+    /// floor by this string, so it is deployment state rather than a build
+    /// artifact name: a literal means a crate rename cannot silently strand
+    /// every deployment's position in the stream.
+    pub durable: &'static str,
+    /// Only the subject the bridge carries, when its stream holds more (the
+    /// Discord stream carries every gateway event). The server filters, rather
+    /// than the bridge acking and dropping the rest one by one.
+    pub filter_subject: Option<&'a str>,
     pub inbound: D,
     pub outbound: O,
 }
@@ -141,10 +189,36 @@ where
     D: DecodeInbound,
     O: SendTyping<D::ReplyTo> + SendText<D::ReplyTo>,
 {
+    /// Boot and serve until a shutdown signal.
+    pub async fn serve(self) -> Result<(), ServeError> {
+        let settings = self.settings;
+        let nats = acp_nats::nats::connect(settings.acp.nats(), settings.nats_connect_timeout).await?;
+        let js = async_nats::jetstream::new(nats.clone());
+        let store = ChannelStore::ensure(&js, &settings.channel_prefix).await?;
+        seed_principals(&store, settings).await?;
+        let Inbound { claims, messages } = open_inbound(&js, settings, self.durable, self.filter_subject).await?;
+
+        // The ACP connection is not `Send`, so its client task runs on this
+        // thread.
+        tokio::task::LocalSet::new()
+            .run_until(self.run(nats, &store, &claims, messages, shutdown_signal()))
+            .await?;
+        Ok(())
+    }
+
     /// Start the ACP client, initialize the agent, and consume until
-    /// `shutdown` resolves. Must run inside a `LocalSet`: the client task is
-    /// spawned locally because the ACP connection is not `Send`.
-    pub async fn run<M, S>(self, nats: async_nats::Client, messages: M, shutdown: S) -> Result<(), RunError>
+    /// `shutdown` resolves. Must run inside a `LocalSet`; [`serve`] provides
+    /// one.
+    ///
+    /// [`serve`]: BridgeRuntime::serve
+    pub async fn run<M, S>(
+        self,
+        nats: async_nats::Client,
+        store: &ChannelStore,
+        claims: &ClaimResolver<NatsObjectStore>,
+        messages: M,
+        shutdown: S,
+    ) -> Result<(), RunError>
     where
         M: futures::Stream<Item = Result<async_nats::jetstream::Message, pull::MessagesError>> + Unpin,
         S: std::future::Future<Output = ()>,
@@ -156,12 +230,16 @@ where
             js_client,
             trogon_std::time::SystemClock,
             &meter,
-            self.acp,
+            self.settings.acp.clone(),
         ));
         let renderer = Arc::new(BufferedRenderClient::new());
 
-        let mut client_task =
-            tokio::task::spawn_local(acp_nats::client::run(nats.clone(), renderer.clone(), bridge.clone()));
+        // Tied to this future on every way out, a failed initialize included.
+        let mut client_task = AbortOnDrop::new(tokio::task::spawn_local(acp_nats::client::run(
+            nats,
+            renderer.clone(),
+            bridge.clone(),
+        )));
         let initialized = bridge
             .initialize(InitializeRequest::new(ProtocolVersion::LATEST).client_info(self.client_info))
             .await
@@ -173,29 +251,26 @@ where
             "ACP agent initialized; consuming inbound messages"
         );
 
-        let port = AcpPort::new(bridge.clone(), self.agent_cwd, session_methods);
+        let port = AcpPort::new(bridge, self.settings.agent_cwd.clone(), session_methods);
         let pipeline = Pipeline {
-            store: self.store,
+            store,
             port: &port,
             renderer: renderer.as_ref(),
             inbound: &self.inbound,
             outbound: &self.outbound,
-            claims: self.claims,
-            account: self.account,
-            agent_id: self.agent_id,
+            claims,
+            account: &self.settings.account,
+            agent_id: &self.settings.agent_id,
             ids: &UuidV7Generator,
         };
 
-        let outcome = tokio::select! {
+        tokio::select! {
             () = shutdown => {
                 info!("Shutting down");
                 Ok(())
             }
-            result = &mut client_task => Err(RunError::ClientTaskEnded(format!("{result:?}"))),
+            result = client_task.handle_mut() => Err(RunError::ClientTaskEnded(result.err())),
             () = pipeline.consume(messages, INBOUND_PROGRESS_INTERVAL) => Err(RunError::InboundEnded),
-        };
-
-        client_task.abort();
-        outcome
+        }
     }
 }

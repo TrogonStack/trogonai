@@ -20,7 +20,7 @@ tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 tracing = { workspace = true }
 trogon-channel = { workspace = true }
 trogon-nats = { workspace = true }
-trogon-std = { workspace = true, features = ["uuid"] }
+trogon-std = { workspace = true, features = ["signal", "uuid"] }
 trogon-telemetry = { workspace = true }
 
 [dev-dependencies]
