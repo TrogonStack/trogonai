@@ -75,6 +75,18 @@ impl Operations {
         Err(OperationsError::UpdateCasExhausted)
     }
 
+    /// Whether `token` still holds the claim on a running record.
+    pub async fn holds(&self, token: &ClaimToken) -> Result<bool, OperationsError> {
+        Ok(self.get(&token.tenant, &token.id).await?.is_some_and(|found| {
+            found.record.state == OperationState::Running
+                && found
+                    .record
+                    .claim
+                    .as_ref()
+                    .is_some_and(|c| c.owner == self.owner && c.generation == token.generation)
+        }))
+    }
+
     /// Refreshes the claim's `renewed_at`, only while `token` still holds it
     /// on a running record. `false` when the claim moved on.
     pub async fn renew(&self, token: &ClaimToken, now: SystemTime) -> Result<bool, OperationsError> {

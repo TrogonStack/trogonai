@@ -118,6 +118,68 @@ async fn another_replica_starting_up_leaves_a_live_claim_alone() -> TestResult {
     Ok(())
 }
 
+/// A freeze worker that acts, then holds its reply until released.
+struct HeldFreezeBus {
+    calls: AtomicU32,
+    release: tokio::sync::Notify,
+}
+
+#[async_trait::async_trait]
+impl crate::bus::BrokerBus for HeldFreezeBus {
+    async fn request(&self, _subject: &str, _payload: Bytes) -> anyhow::Result<Bytes> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.release.notified().await;
+        freeze_reply(SandboxFreezeResponse::Done)
+    }
+
+    async fn publish(&self, _subject: &str, _payload: Bytes) -> anyhow::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_driver_whose_claim_was_taken_over_leaves_the_lease_alone() -> TestResult {
+    let bus = Arc::new(HeldFreezeBus {
+        calls: AtomicU32::new(0),
+        release: tokio::sync::Notify::new(),
+    });
+    let active: Arc<dyn ActiveLeaseStore> = Arc::new(InMemoryActiveLeaseStore::new());
+    let store: Arc<dyn crate::operations::OperationStore> = Arc::new(crate::operations::InMemoryOperationStore::new());
+    let tenant = TenantId::new("acme")?;
+    let first = core_over(bus.clone(), active.clone(), store.clone(), "broker-a/1")?;
+    let lease_id = running_lease_in(&first, &tenant, "fenced-lease").await?;
+
+    let pause = first.handle_pause_lease(pause_with(&tenant, &lease_id, "fenced-op", 600)?);
+    let mut pause = std::pin::pin!(pause);
+    while bus.calls.load(Ordering::SeqCst) == 0 {
+        tokio::select! {
+            _ = &mut pause => return Err("the worker has not answered".into()),
+            () = tokio::task::yield_now() => {}
+        }
+    }
+    // Another replica takes the operation over while the freeze is out.
+    let other = crate::operations::Operations::new(store.clone(), "broker-b/1");
+    other
+        .claim(&tenant, &op_id("fenced-op")?, SystemTime::now())
+        .await?
+        .context("taken over")?;
+    bus.release.notify_one();
+    let answer = pause.await;
+
+    assert!(
+        !matches!(answer, PauseLeaseResponse::Paused { .. }),
+        "the first driver does not report a pause it no longer owns: {answer:?}"
+    );
+    assert_eq!(
+        active.get(&lease_id).await?.ok_or("record missing")?.status,
+        LeaseStatus::Running,
+        "the superseded driver did not write the lease"
+    );
+    let record = store_record(&store, &tenant, "fenced-op").await?;
+    assert_eq!(record.claim.context("claimed")?.owner, "broker-b/1");
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_repeated_operation_id_replays_without_a_second_worker_call() -> TestResult {
     let bus = FreezeWorkerBus::new(false);

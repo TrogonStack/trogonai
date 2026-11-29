@@ -22,6 +22,8 @@ pub enum DispatchTransactionError {
     CredentialPolicy { message: String },
     #[error("operation claim was lost before the dispatch was stored")]
     OperationClaimLost,
+    #[error("operation claim was taken over; the lease was left alone")]
+    OperationFenced,
     #[error("cleanup attempt identity changed")]
     CleanupIdentityChanged,
     #[error("cleanup lost its attempt transition")]

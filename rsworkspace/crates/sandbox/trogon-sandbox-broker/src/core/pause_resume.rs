@@ -20,6 +20,11 @@ impl BrokerCore {
         } else {
             subjects::provider_pause(provider, lease_id)
         };
+        if !super::operation_fence::claim_held().await {
+            return Err(SandboxFreezeResponse::Denied(LeaseError::Backend {
+                message: "operation claim was taken over; not sending to the worker".to_string(),
+            }));
+        }
         let reply = self.bus.request(&subject, body).await.map_err(|e| {
             warn!(error = %e, lease_id = %lease_id, thaw, "freeze dispatch failed");
             SandboxFreezeResponse::Denied(LeaseError::Backend { message: e.to_string() })

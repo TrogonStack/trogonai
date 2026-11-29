@@ -92,6 +92,9 @@ impl BrokerCore {
         original: &LeaseRecord,
         updated: &LeaseRecord,
     ) -> Result<(), DispatchTransactionError> {
+        if !super::operation_fence::claim_held().await {
+            return Err(DispatchTransactionError::OperationFenced);
+        }
         if let Some(attempt) = &original.dispatch_attempt {
             let replaced = self
                 .idempotency

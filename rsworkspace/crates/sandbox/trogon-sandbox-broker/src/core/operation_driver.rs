@@ -330,7 +330,12 @@ impl BrokerCore {
                 })),
             };
         }
-        let result = self.execute_verb(record).await;
+        let result = match self.operations.clone() {
+            Some(operations) => {
+                super::operation_fence::fenced(operations, token.clone(), self.execute_verb(record)).await
+            }
+            None => self.execute_verb(record).await,
+        };
         // A dormancy dispatch that got no usable reply may have reached the
         // worker; the lease is left mid-transition and the retry finishes it.
         let dormancy_verb = matches!(

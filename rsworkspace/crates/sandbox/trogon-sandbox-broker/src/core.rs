@@ -189,6 +189,7 @@ mod local_checkpoints;
 mod operation_cleanup;
 mod operation_cleanup_error;
 mod operation_driver;
+mod operation_fence;
 mod pause_resume;
 mod region_error;
 mod release;

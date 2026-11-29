@@ -469,6 +469,9 @@ impl BrokerCore {
         request: &Q,
     ) -> Result<R, LeaseError> {
         let body = serde_json::to_vec(request).map(Bytes::from).map_err(backend)?;
+        if !super::operation_fence::claim_held().await {
+            return Err(backend("operation claim was taken over; not sending to the worker"));
+        }
         let reply = self.bus.request(&subject, body).await.map_err(backend)?;
         serde_json::from_slice(&reply).map_err(|e| backend(format!("dormancy reply decode failed: {e}")))
     }
