@@ -21,23 +21,16 @@ mod main_tests;
 mod pipeline_tests;
 
 use {
-    acp_nats::AgentHandler,
-    agent_client_protocol::schema::ProtocolVersion,
-    agent_client_protocol::v1::schema::InitializeRequest,
+    agent_client_protocol::v1::schema::Implementation,
     anyhow::Context as _,
-    channel_acp_port::{
-        AcpBridge, AcpPort, BufferedRenderClient, INBOUND_PROGRESS_INTERVAL, Pipeline, SessionMethods,
-        inbound_consumer_config,
-    },
+    channel_acp_port::{BridgeRuntime, InboundSource, open_inbound},
     config::BridgeConfig,
     outbound::TelegramOutbound,
-    std::sync::Arc,
     teloxide::Bot,
     tracing::{error, info},
     trogon_channel::store::PrincipalRecord,
     trogon_channel::{ChannelStore, PrincipalId, SafeToken},
     trogon_nats::jetstream::{ClaimResolver, NatsObjectStore},
-    trogon_std::UuidV7Generator,
     trogon_std::env::SystemEnv,
     trogon_std::fs::SystemFs,
     trogon_std::signal::shutdown_signal,
@@ -59,33 +52,17 @@ async fn main() -> anyhow::Result<()> {
     let store = ChannelStore::ensure(&js, &config.channel_prefix).await?;
     seed_principals(&store, &config).await?;
 
-    let stream = js.get_stream(&config.inbound_stream).await.map_err(|e| {
-        anyhow::anyhow!(
-            "inbound stream '{}' not found; the trogon-gateway Telegram source must provision it: {e}",
-            config.inbound_stream
-        )
-    })?;
-    // Same ownership as the stream: the gateway creates this bucket at startup
-    // and sizes its retention against the longest-retained stream it serves.
-    // Refusing to start without it turns a missing gateway into a boot failure,
-    // rather than into an oversized update that arrives one day and cannot be
-    // redeemed.
-    let claims = ClaimResolver::new(
-        NatsObjectStore::bind_claim_bucket(&js, config.claim_bucket.clone())
-            .await
-            .map_err(|e| {
-                anyhow::anyhow!(
-                    "claim bucket '{}' not found; the trogon-gateway must provision it: {e}",
-                    config.claim_bucket
-                )
-            })?,
-    );
-    let consumer_name = format!("{}-{}", constants::INBOUND_DURABLE, config.channel_prefix);
-    let consumer = stream
-        .get_or_create_consumer(&consumer_name, inbound_consumer_config(consumer_name.clone()))
-        .await
-        .context("failed to create inbound consumer")?;
-    let messages = consumer.messages().await.context("failed to open inbound messages")?;
+    let inbound = open_inbound(
+        &js,
+        InboundSource {
+            stream: &config.inbound_stream,
+            durable: format!("{}-{}", constants::INBOUND_DURABLE, config.channel_prefix),
+            filter_subject: None,
+            claim_bucket: config.claim_bucket.clone(),
+        },
+    )
+    .await
+    .context("could not bind the Telegram inbound source")?;
 
     let bot = Bot::new(config.bot_token.as_str());
 
@@ -94,8 +71,8 @@ async fn main() -> anyhow::Result<()> {
         .run_until(run(
             nats_client,
             store,
-            claims,
-            messages,
+            inbound.claims,
+            inbound.messages,
             bot,
             config,
             shutdown_signal(),
@@ -120,6 +97,7 @@ async fn seed_principals(store: &ChannelStore, config: &BridgeConfig) -> anyhow:
     Ok(())
 }
 
+/// Serve until shutdown with Telegram's halves plugged into the shared runtime.
 async fn run<M, S>(
     nats_client: async_nats::Client,
     store: ChannelStore,
@@ -135,64 +113,22 @@ where
         > + Unpin,
     S: std::future::Future<Output = ()>,
 {
-    let meter = trogon_telemetry::meter(ServiceName::ChannelBridgeTelegram.as_str());
-    let js_client = trogon_nats::jetstream::NatsJetStreamClient::new(async_nats::jetstream::new(nats_client.clone()));
-    let bridge: Arc<AcpBridge> = Arc::new(acp_nats::Bridge::new(
-        nats_client.clone(),
-        js_client,
-        trogon_std::time::SystemClock,
-        &meter,
-        config.acp.clone(),
-    ));
-    let renderer = Arc::new(BufferedRenderClient::new());
-
-    let mut client_task = tokio::task::spawn_local(acp_nats::client::run(
-        nats_client.clone(),
-        renderer.clone(),
-        bridge.clone(),
-    ));
-    let initialized = bridge
-        .initialize(InitializeRequest::new(ProtocolVersion::LATEST))
-        .await
-        .map_err(|e| anyhow::anyhow!("ACP initialize failed: {e}"))?;
-    let session_methods = SessionMethods::advertised(&initialized);
-    info!(
-        protocol = %initialized.protocol_version,
-        session_methods = %session_methods,
-        "ACP agent initialized; consuming inbound updates"
-    );
-
-    let port = AcpPort::new(bridge.clone(), config.agent_cwd.clone(), session_methods);
-    let telegram = TelegramOutbound::new(bot);
-    let pipeline = Pipeline {
+    BridgeRuntime {
+        service: ServiceName::ChannelBridgeTelegram,
+        client_info: Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION")),
+        acp: config.acp.clone(),
+        agent_cwd: config.agent_cwd.clone(),
         store: &store,
-        port: &port,
-        renderer: renderer.as_ref(),
-        inbound: &parse::TelegramDecoder {
-            account: &config.account,
-            triggers: &config.command_triggers,
-        },
-        outbound: &telegram,
         claims: &claims,
         account: &config.account,
         agent_id: &config.agent_id,
-        ids: &UuidV7Generator,
-    };
-
-    // Only the shutdown signal is a clean exit. The other ways out leave the
-    // bridge unable to serve, so they fail the process for its supervisor to
-    // restart.
-    let outcome = tokio::select! {
-        () = shutdown => {
-            info!("Shutting down");
-            Ok(())
-        }
-        result = &mut client_task => {
-            Err(anyhow::anyhow!("ACP client task ended; agent responses can no longer be rendered: {result:?}"))
-        }
-        () = pipeline.consume(messages, INBOUND_PROGRESS_INTERVAL) => Err(anyhow::anyhow!("inbound consumer stream ended")),
-    };
-
-    client_task.abort();
-    outcome
+        inbound: parse::TelegramDecoder {
+            account: &config.account,
+            triggers: &config.command_triggers,
+        },
+        outbound: TelegramOutbound::new(bot),
+    }
+    .run(nats_client, messages, shutdown)
+    .await?;
+    Ok(())
 }

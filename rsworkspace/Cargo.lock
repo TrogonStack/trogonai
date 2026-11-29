@@ -1971,7 +1971,6 @@ dependencies = [
  "anyhow",
  "async-nats",
  "channel-acp-port",
- "futures",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",

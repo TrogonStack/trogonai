@@ -15,6 +15,9 @@
 //! - [`Pipeline`] carries one inbound message to the agent and its reply back;
 //!   a bridge plugs in only its decoder and its outbound API, and
 //!   [`Pipeline::consume`] runs it over the inbound stream, one lane per chat.
+//! - [`open_inbound`] and [`BridgeRuntime`] are the process around it: binding
+//!   the gateway's stream and claim bucket, starting the ACP client and serving
+//!   until shutdown, so a bridge binary is its config, decoder and sender.
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 
 mod acp_port;
@@ -23,6 +26,7 @@ mod chunk;
 mod constants;
 mod lanes;
 mod pipeline;
+mod runtime;
 
 pub use acp_port::{AcpBridge, AcpPort, AcpPortError, SessionMethod, SessionMethods};
 pub use buffered_render_client::BufferedRenderClient;
@@ -31,3 +35,4 @@ pub use constants::{INBOUND_PROGRESS_INTERVAL, NEW_SESSION_ACKNOWLEDGEMENT};
 pub use pipeline::{
     DecodeInbound, Pipeline, PipelineError, SendText, SendTyping, inbound_consumer_config, sender_endpoint,
 };
+pub use runtime::{BootError, BridgeRuntime, Inbound, InboundSource, RunError, open_inbound};

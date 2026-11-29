@@ -18,7 +18,6 @@ trogon-telemetry = { workspace = true }
 agent-client-protocol = { workspace = true }
 anyhow = { workspace = true }
 async-nats = { workspace = true, features = ["jetstream", "kv"] }
-futures = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }
