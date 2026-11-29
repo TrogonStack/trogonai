@@ -288,6 +288,20 @@ impl DockerWorkerProvider {
         container_id: &str,
         sidecar_id: Option<&str>,
     ) -> anyhow::Result<()> {
+        self.tearing_down.lock().await.insert(container_id.to_owned());
+        let result = self.teardown_container_marked(lease_id, container_id, sidecar_id).await;
+        // The watcher has stopped by now if it polled during the teardown, so
+        // the mark is only needed while the kill and removal run.
+        self.tearing_down.lock().await.remove(container_id);
+        result
+    }
+
+    async fn teardown_container_marked(
+        &self,
+        lease_id: &LeaseId,
+        container_id: &str,
+        sidecar_id: Option<&str>,
+    ) -> anyhow::Result<()> {
         let lifecycle = Arc::new(NatsLifecycleEmitter::new(self.js.clone(), lifecycle_subject(lease_id)));
         self.tracking.forget(lease_id.as_str());
         self.inotify_missing.forget(lease_id.as_str());

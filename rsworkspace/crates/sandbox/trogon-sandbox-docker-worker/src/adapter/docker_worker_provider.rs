@@ -26,6 +26,10 @@ pub struct DockerWorkerProvider {
     pub volume_endpoint: Option<VolumeEndpoint>,
     pub(super) warm_pool: Arc<Mutex<WarmPool>>,
     pub(super) active: Arc<Mutex<HashMap<String, ActiveDockerLease>>>,
+    /// Containers whose deliberate teardown is in progress. The exit watcher
+    /// stops at the first poll that finds its container here, so a kill the
+    /// worker asked for is not reported as a crash.
+    pub(super) tearing_down: Arc<Mutex<HashSet<String>>>,
     pub(super) native_custody: Mutex<native_birth::Registry>,
     pub(super) fuse_manager: Arc<FuseMountManager>,
     pub(super) fuse_handles: Arc<Mutex<HashMap<String, Vec<FuseMountHandle>>>>,
@@ -113,6 +117,7 @@ impl DockerWorkerProvider {
             volume_endpoint,
             warm_pool: Arc::new(Mutex::new(WarmPool::new(warm_pool_config))),
             active: Arc::new(Mutex::new(HashMap::new())),
+            tearing_down: Arc::new(Mutex::new(HashSet::new())),
             fuse_manager,
             fuse_handles: Arc::new(Mutex::new(HashMap::new())),
             warm_grab_count: Arc::new(AtomicU32::new(0)),

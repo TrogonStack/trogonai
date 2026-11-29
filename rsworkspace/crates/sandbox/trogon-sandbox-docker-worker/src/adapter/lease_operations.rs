@@ -151,18 +151,21 @@ impl DockerWorkerProvider {
         lifecycle: Arc<NatsLifecycleEmitter>,
     ) {
         let active = Arc::clone(&self.active);
+        let tearing_down = Arc::clone(&self.tearing_down);
         let lease_id = lease_id.as_str().to_owned();
         tokio::spawn(async move {
             let tracked = || {
                 let active = Arc::clone(&active);
+                let tearing_down = Arc::clone(&tearing_down);
                 let lease_id = lease_id.clone();
                 let container_id = container_id.clone();
                 async move {
-                    active
+                    let held = active
                         .lock()
                         .await
                         .get(&lease_id)
-                        .is_some_and(|lease| lease.container_id == container_id)
+                        .is_some_and(|lease| lease.container_id == container_id);
+                    held && !tearing_down.lock().await.contains(&container_id)
                 }
             };
             crate::launch_guard::report_exit(
