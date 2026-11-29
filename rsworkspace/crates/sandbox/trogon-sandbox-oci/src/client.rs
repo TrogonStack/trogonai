@@ -2,7 +2,6 @@ use oci_client::Reference;
 use oci_client::client::{Client, ClientConfig, ClientProtocol};
 use oci_client::secrets::RegistryAuth;
 use tokio::time::Instant;
-use tracing::warn;
 use trogon_std::env::SystemEnv;
 
 use crate::auth::AuthResolver;
@@ -23,25 +22,17 @@ pub struct OciClient {
 }
 
 impl OciClient {
-    /// A client that falls back to anonymous access when stored Docker credentials cannot be
-    /// read, logging the reason.
-    pub fn new(config: OciClientConfig) -> Self {
+    /// A client that fails when the Docker config cannot be read or parsed, or when a path that
+    /// was configured explicitly does not exist. Only a missing config at the default location
+    /// yields a client without stored credentials.
+    pub fn new(config: OciClientConfig) -> Result<Self, OciError> {
         Self::with_metrics(config, None)
     }
 
     /// Like [`Self::new`], recording transfer metrics when `metrics` is set.
-    pub fn with_metrics(config: OciClientConfig, metrics: Option<OciMetrics>) -> Self {
-        let auth = AuthResolver::new(&config, &SystemEnv).unwrap_or_else(|error| {
-            warn!(%error, "ignoring unreadable docker credentials");
-            AuthResolver::default()
-        });
-        Self::assemble(config, auth, metrics)
-    }
-
-    /// A client that fails when stored Docker credentials cannot be read.
-    pub fn try_new(config: OciClientConfig) -> Result<Self, OciError> {
+    pub fn with_metrics(config: OciClientConfig, metrics: Option<OciMetrics>) -> Result<Self, OciError> {
         let auth = AuthResolver::new(&config, &SystemEnv)?;
-        Ok(Self::assemble(config, auth, None))
+        Ok(Self::assemble(config, auth, metrics))
     }
 
     fn assemble(config: OciClientConfig, auth: AuthResolver, metrics: Option<OciMetrics>) -> Self {

@@ -295,7 +295,8 @@ async fn main() -> anyhow::Result<()> {
             .map(RegistryHost::new)
             .collect::<Result<Vec<_>, _>>()
             .context("parse insecure registry host")?,
-    );
+    )
+    .context("open the OCI client")?;
     let cosign_verifier = args
         .cosign_public_key
         .as_ref()

@@ -184,7 +184,7 @@ impl Fixture {
             jetstream::new(client.clone()),
             format!("nats://{}", server.address()),
             worker.clone(),
-            crate::adapter::build_oci_client(vec![]),
+            crate::adapter::build_oci_client(vec![])?,
             "docker.io".into(),
             None,
             Arc::new(DigestCache::new(8)),

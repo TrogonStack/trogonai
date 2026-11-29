@@ -7,7 +7,11 @@ use crate::process::DirectLauncher;
 
 const IMAGE: &str = "guest:1";
 
-fn provider(state: &std::path::Path, binary: &str, rootfs: &std::path::Path) -> FirecrackerProvider {
+fn provider(
+    state: &std::path::Path,
+    binary: &str,
+    rootfs: &std::path::Path,
+) -> Result<FirecrackerProvider, trogon_sandbox_oci::OciError> {
     let mut config = FirecrackerConfig::new(
         FirecrackerBinary::new(binary),
         KernelImage::new("/k"),
@@ -26,7 +30,7 @@ async fn targeted_cleanup_fences_late_dispatch_and_survives_restart() -> TestRes
     let rootfs = tmp.path().join("base.ext4");
     tokio::fs::write(&rootfs, b"x").await?;
     let state = tmp.path().join("state");
-    let first = provider(&state, "false", &rootfs);
+    let first = provider(&state, "false", &rootfs)?;
     let worker_id = first.dispatch_ledger().await?.worker_id().clone();
     let identity = trogon_sandbox_contract::LeaseAttemptIdentity {
         lease_id: LeaseId::new("late"),
@@ -46,7 +50,7 @@ async fn targeted_cleanup_fences_late_dispatch_and_survives_restart() -> TestRes
         trogon_sandbox_contract::ProviderCleanupResponse::Cleaned { .. }
     ));
     drop(first);
-    let second = provider(&state, "false", &rootfs);
+    let second = provider(&state, "false", &rootfs)?;
     assert_eq!(second.dispatch_ledger().await?.worker_id(), &worker_id);
     let dispatch = trogon_sandbox_contract::ProviderDispatchPayload {
         lease_id: identity.lease_id,
@@ -74,7 +78,7 @@ async fn a_failed_targeted_boot_can_acknowledge_exact_cleanup() -> TestResult {
     let rootfs = tmp.path().join("base.ext4");
     tokio::fs::write(&rootfs, b"x").await?;
     let state = tmp.path().join("state");
-    let provider = provider(&state, "false", &rootfs);
+    let provider = provider(&state, "false", &rootfs)?;
     let identity = trogon_sandbox_contract::LeaseAttemptIdentity {
         lease_id: LeaseId::new("failed"),
         provider: ProviderKind::Firecracker,
@@ -121,7 +125,7 @@ async fn a_restarted_legacy_attempt_without_resource_proof_stays_unconfirmed() -
     let tmp = tempfile::tempdir()?;
     let state = tmp.path().join("state");
     let identity = {
-        let first = provider(&state, "false", &tmp.path().join("base"));
+        let first = provider(&state, "false", &tmp.path().join("base"))?;
         let ledger = first.dispatch_ledger().await?;
         let identity = trogon_sandbox_contract::LeaseAttemptIdentity {
             lease_id: LeaseId::new("legacy-unknown"),
@@ -143,7 +147,7 @@ async fn a_restarted_legacy_attempt_without_resource_proof_stays_unconfirmed() -
         assert!(result.is_err());
         identity
     };
-    let second = provider(&state, "false", &tmp.path().join("base"));
+    let second = provider(&state, "false", &tmp.path().join("base"))?;
     let response = second
         .cleanup_dispatch(&trogon_sandbox_contract::ProviderCleanupRequest {
             identity: identity.clone(),
@@ -166,7 +170,7 @@ async fn a_restarted_legacy_attempt_without_resource_proof_stays_unconfirmed() -
 #[tokio::test]
 async fn targeted_spec_refusal_keeps_positive_no_allocation_cleanup() -> TestResult {
     let tmp = tempfile::tempdir()?;
-    let provider = provider(tmp.path(), "false", &tmp.path().join("base"));
+    let provider = provider(tmp.path(), "false", &tmp.path().join("base"))?;
     let ledger = provider.dispatch_ledger().await?;
     let identity = trogon_sandbox_contract::LeaseAttemptIdentity {
         lease_id: LeaseId::new("unsupported-target"),
@@ -213,7 +217,7 @@ async fn targeted_spec_refusal_keeps_positive_no_allocation_cleanup() -> TestRes
 #[tokio::test]
 async fn targeted_capacity_refusal_retains_an_explicit_no_effect_receipt_until_cleanup() -> TestResult {
     let tmp = tempfile::tempdir()?;
-    let provider = provider(tmp.path(), "false", &tmp.path().join("base"));
+    let provider = provider(tmp.path(), "false", &tmp.path().join("base"))?;
     let ledger = provider.dispatch_ledger().await?;
     let _held_capacity = provider
         .slots
@@ -272,7 +276,7 @@ async fn a_rejected_spec_creates_nothing_on_disk() -> TestResult {
     let rootfs = tmp.path().join("base.ext4");
     tokio::fs::write(&rootfs, b"x").await?;
     let state = tmp.path().join("state");
-    let provider = provider(&state, "false", &rootfs);
+    let provider = provider(&state, "false", &rootfs)?;
 
     let error = provider
         .lease_inner(&request("other:2")?, &LeaseId::new("l1"))
@@ -290,7 +294,7 @@ async fn a_failed_boot_removes_the_lease_directory_and_frees_the_slot() -> TestR
     let rootfs = tmp.path().join("base.ext4");
     tokio::fs::write(&rootfs, b"x").await?;
     let state = tmp.path().join("state");
-    let provider = provider(&state, "false", &rootfs);
+    let provider = provider(&state, "false", &rootfs)?;
     let lease_id = LeaseId::new("l1");
 
     let error = provider
@@ -309,7 +313,7 @@ async fn a_failed_boot_removes_the_lease_directory_and_frees_the_slot() -> TestR
 async fn a_missing_base_rootfs_fails_before_any_process_starts() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let state = tmp.path().join("state");
-    let provider = provider(&state, "false", &tmp.path().join("missing.ext4"));
+    let provider = provider(&state, "false", &tmp.path().join("missing.ext4"))?;
 
     let error = provider
         .lease_inner(&request(IMAGE)?, &LeaseId::new("l1"))
@@ -324,7 +328,7 @@ async fn a_missing_base_rootfs_fails_before_any_process_starts() -> TestResult {
 #[tokio::test]
 async fn cancel_and_purge_are_idempotent_for_unknown_leases() -> TestResult {
     let tmp = tempfile::tempdir()?;
-    let provider = provider(tmp.path(), "false", &tmp.path().join("b"));
+    let provider = provider(tmp.path(), "false", &tmp.path().join("b"))?;
     let lease_id = LeaseId::new("nope");
     provider.cancel(&lease_id).await?;
     provider.cancel(&lease_id).await?;
@@ -336,7 +340,7 @@ async fn cancel_and_purge_are_idempotent_for_unknown_leases() -> TestResult {
 async fn an_exited_vmm_releases_capacity_and_its_directory() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let state = tmp.path().join("state");
-    let provider = provider(&state, "false", &tmp.path().join("base"));
+    let provider = provider(&state, "false", &tmp.path().join("base"))?;
     let lease_id = LeaseId::new("dead");
     let dir = VmDir::for_lease(&provider.config.state_dir, &lease_id)?;
     dir.create().await?;
@@ -378,11 +382,11 @@ async fn an_exited_vmm_releases_capacity_and_its_directory() -> TestResult {
 async fn a_second_daemon_cannot_clean_the_first_daemons_state() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let state = tmp.path().join("state");
-    let first = provider(&state, "false", &tmp.path().join("base"));
+    let first = provider(&state, "false", &tmp.path().join("base"))?;
     assert_eq!(first.clean_stale_count().await, 0);
     let alias = tmp.path().join("alias");
     std::os::unix::fs::symlink(&state, &alias)?;
-    let second = provider(&alias, "false", &tmp.path().join("base"));
+    let second = provider(&alias, "false", &tmp.path().join("base"))?;
     tokio::fs::create_dir_all(state.join("held")).await?;
     tokio::fs::write(state.join("held/rootfs.ext4"), b"live").await?;
     assert_eq!(second.clean_stale_count().await, 0);
@@ -413,7 +417,7 @@ async fn unreaped_stale_resources_prevent_new_leases() -> TestResult {
     let rootfs = tmp.path().join("base");
     tokio::fs::write(&rootfs, b"base").await?;
     tokio::fs::create_dir_all(state.join("unreaped")).await?;
-    let mut provider = provider(&state, "false", &rootfs);
+    let mut provider = provider(&state, "false", &rootfs)?;
     provider.launcher = Arc::new(RefusingCleanupLauncher);
     assert_eq!(provider.clean_stale_count().await, 0);
     let error = provider
@@ -435,7 +439,7 @@ async fn stale_directories_are_cleaned_on_startup() -> TestResult {
     let state = tmp.path().join("state");
     tokio::fs::create_dir_all(state.join("old-lease")).await?;
     tokio::fs::write(state.join("old-lease").join("rootfs.ext4"), b"x").await?;
-    let provider = provider(&state, "false", &tmp.path().join("b"));
+    let provider = provider(&state, "false", &tmp.path().join("b"))?;
 
     assert_eq!(provider.clean_stale_count().await, 1);
     assert!(!state.join("old-lease").exists());
@@ -469,7 +473,7 @@ async fn orphan_process(dir: &VmDir, socket: &std::path::Path) -> anyhow::Result
 #[tokio::test]
 async fn startup_recovery_finds_a_vmm_whose_pid_file_was_never_persisted() -> TestResult {
     let tmp = tempfile::tempdir()?;
-    let provider = provider(tmp.path(), "false", &tmp.path().join("base"));
+    let provider = provider(tmp.path(), "false", &tmp.path().join("base"))?;
     let dir = VmDir::for_lease(&provider.config.state_dir, &LeaseId::new("missing-pid"))?;
     dir.create().await?;
     let mut child = orphan_process(&dir, &dir.api_socket()).await?;
@@ -485,7 +489,7 @@ async fn startup_recovery_finds_a_vmm_whose_pid_file_was_never_persisted() -> Te
 #[tokio::test]
 async fn restart_reaps_a_live_vmm_before_removing_its_files() -> TestResult {
     let tmp = tempfile::tempdir()?;
-    let provider = provider(tmp.path(), "false", &tmp.path().join("base"));
+    let provider = provider(tmp.path(), "false", &tmp.path().join("base"))?;
     let dir = VmDir::for_lease(&provider.config.state_dir, &LeaseId::new("old"))?;
     dir.create().await?;
     let mut child = orphan_process(&dir, &dir.api_socket()).await?;
@@ -500,7 +504,7 @@ async fn restart_reaps_a_live_vmm_before_removing_its_files() -> TestResult {
 #[tokio::test]
 async fn restart_reaps_a_jailer_before_it_enters_its_chroot() -> TestResult {
     let tmp = tempfile::tempdir()?;
-    let provider = provider(tmp.path(), "false", &tmp.path().join("base"));
+    let provider = provider(tmp.path(), "false", &tmp.path().join("base"))?;
     let dir = VmDir::for_lease(&provider.config.state_dir, &LeaseId::new("starting"))?;
     dir.create().await?;
     let mut child = tokio::process::Command::new("python3")
@@ -536,7 +540,7 @@ async fn restart_reaps_a_jailer_before_it_enters_its_chroot() -> TestResult {
 #[tokio::test]
 async fn restart_does_not_signal_a_reused_pid_with_a_similar_socket_argument() -> TestResult {
     let tmp = tempfile::tempdir()?;
-    let provider = provider(tmp.path(), "false", &tmp.path().join("base"));
+    let provider = provider(tmp.path(), "false", &tmp.path().join("base"))?;
     let dir = VmDir::for_lease(&provider.config.state_dir, &LeaseId::new("old"))?;
     dir.create().await?;
     let other_socket = dir.api_socket().with_extension("sock.unrelated");

@@ -140,19 +140,19 @@ pub struct FirecrackerProvider {
 }
 
 impl FirecrackerProvider {
-    pub fn new(config: FirecrackerConfig, launcher: Arc<dyn VmLauncher>) -> Self {
+    pub fn new(config: FirecrackerConfig, launcher: Arc<dyn VmLauncher>) -> Result<Self, trogon_sandbox_oci::OciError> {
         let resources = Arc::new(crate::attempt_resources::AttemptResources::new(
             config.state_dir.as_path().to_path_buf(),
         ));
         let slots = Arc::new(Semaphore::new(config.max_concurrent_leases as usize));
         let warm_pool = Mutex::new(crate::warm_pool::WarmPool::new(config.warm_pool.clone()));
-        let oci = Arc::new(trogon_sandbox_oci::OciClient::new(Default::default()));
+        let oci = Arc::new(trogon_sandbox_oci::OciClient::new(Default::default())?);
         let images = config
             .oci_rootfs
             .clone()
             .map(|config| crate::rootfs::ImageCache::new(config, Arc::clone(&oci)));
         let snapshots = config.snapshots.clone().map(crate::snapshot::SnapshotStore::new);
-        Self {
+        Ok(Self {
             resources,
             snapshots,
             checkpoints: Mutex::new(()),
@@ -172,7 +172,7 @@ impl FirecrackerProvider {
             retained: tokio::sync::OnceCell::new(),
             lease_gates: Default::default(),
             committed_fence: None,
-        }
+        })
     }
 
     pub fn with_lifecycle_stream(mut self, js: async_nats::jetstream::Context) -> Self {

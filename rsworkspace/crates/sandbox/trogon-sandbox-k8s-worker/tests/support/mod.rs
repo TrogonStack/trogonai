@@ -929,7 +929,7 @@ impl Registry {
             insecure_registries: vec![RegistryHost::new(&self.address)?],
             docker_config: DockerConfigSource::Disabled,
             ..Default::default()
-        }))
+        })?)
     }
 
     /// Stops serving, so later requests are refused.

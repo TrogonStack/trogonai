@@ -90,7 +90,7 @@ async fn run() -> anyhow::Result<()> {
     });
 
     let launcher = Arc::new(DirectLauncher::new(config.binary.clone()));
-    let provider = FirecrackerProvider::new(config, launcher);
+    let provider = FirecrackerProvider::new(config, launcher)?;
     provider.clean_stale().await;
 
     let lease_id = LeaseId::new(format!("e2e{}", std::process::id()));

@@ -103,7 +103,7 @@ impl Drop for Registry {
     }
 }
 
-fn oci_client(host: RegistryHost) -> OciClient {
+fn oci_client(host: RegistryHost) -> Result<OciClient, trogon_sandbox_oci::OciError> {
     OciClient::new(OciClientConfig {
         insecure_registries: vec![host],
         ..Default::default()
@@ -299,7 +299,7 @@ async fn end_to_end_scenario() -> TestResult {
     let nats = server.client().await;
     let _accounting = accounting_fixture(nats.clone()).await?;
     let layer = rootfs_layer()?;
-    let worker = pushing_worker(nats.clone(), oci_client(registry.host()?), layer.clone()).await?;
+    let worker = pushing_worker(nats.clone(), oci_client(registry.host()?)?, layer.clone()).await?;
     let mut publications = nats.subscribe(SNAPSHOT_PUBLISHED).await?;
     nats.flush().await?;
 
@@ -356,7 +356,7 @@ async fn end_to_end_scenario() -> TestResult {
         digest: record.digest.clone(),
         artifact_type: record.artifact_type,
     };
-    let pulled = oci_client(registry.host()?).pull_artifact(&recorded).await?;
+    let pulled = oci_client(registry.host()?)?.pull_artifact(&recorded).await?;
     let pulled_layers: Vec<&[u8]> = pulled.layers.iter().map(|pulled| pulled.data.as_slice()).collect();
     assert_eq!(
         pulled_layers,

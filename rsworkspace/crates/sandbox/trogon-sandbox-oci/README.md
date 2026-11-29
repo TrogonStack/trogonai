@@ -12,6 +12,12 @@ credentials to use per registry as `RegistryCredentials`, and the
 the environment, from an explicit directory, or not at all. `RegistryHost` parses a
 `host[:port]` string and returns `RegistryHostError` for anything else.
 
+`OciClient::new` returns an error when the Docker config cannot be read or parsed,
+or when a path that was configured explicitly (a `DockerConfigSource::Directory`, or
+`DOCKER_CONFIG`) holds no `config.json`. It never falls back to anonymous access
+for those. Only a missing config at the default location (`$HOME/.docker`), with no
+path configured, yields a client without stored credentials, as Docker itself does.
+
 ## Artifacts
 
 `push_artifact` takes the `OciArtifactRef` the caller expects. The client computes

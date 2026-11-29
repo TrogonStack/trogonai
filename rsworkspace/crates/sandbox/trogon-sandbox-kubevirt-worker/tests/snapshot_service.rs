@@ -421,7 +421,7 @@ fn unreachable_client() -> Boxed<(OciClient, OciArtifactRef)> {
     let client = OciClient::new(OciClientConfig {
         insecure_registries: vec![host],
         ..OciClientConfig::default()
-    });
+    })?;
     let mut target = reference(&digest('e')?);
     target.registry = "127.0.0.1:1".to_owned();
     Ok((client, target))

@@ -14,7 +14,7 @@ fn an_inherited_descriptor_does_not_outlive_the_image_cache_owner() -> Result<()
         max_cache_bytes: 2 * 1024 * 1024,
         max_download_bytes: 1024 * 1024,
     };
-    let oci = Arc::new(OciClient::new(Default::default()));
+    let oci = Arc::new(OciClient::new(Default::default())?);
     let owner = ImageCache::new(config.clone(), oci.clone());
     owner.lock_root()?;
     let inherited = owner

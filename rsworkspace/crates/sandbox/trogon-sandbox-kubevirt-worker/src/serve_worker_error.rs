@@ -11,6 +11,8 @@ pub enum ServeWorkerError {
         #[source]
         source: ConnectError,
     },
+    #[error("failed to open the OCI client: {0}")]
+    Oci(#[from] trogon_sandbox_oci::OciError),
     #[error("failed to build the kubernetes client: {0}")]
     Kube(#[from] kube::Error),
     #[error("failed to load the cosign public key: {0}")]

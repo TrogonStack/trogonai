@@ -1,23 +1,77 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-use super::{DockerCredentials, config_path};
+use super::{DockerCredentials, Location, config_path};
 use trogon_std::env::InMemoryEnv;
 
 use crate::DockerConfigSource;
 
 #[test]
-fn the_environment_source_reads_without_failing_on_absent_files() {
+fn a_missing_config_at_the_default_location_means_no_credentials() -> Result<(), Box<dyn std::error::Error>> {
+    let home = tempfile::tempdir()?;
     let env = InMemoryEnv::new();
-    env.set("DOCKER_CONFIG", "/nonexistent-docker-config");
+    env.set("HOME", home.path().to_string_lossy());
+    let credentials = DockerCredentials::load(&DockerConfigSource::Environment, &env)?;
+    assert!(credentials.lookup("reg.example")?.is_none());
+    Ok(())
+}
+
+#[test]
+fn a_missing_config_in_the_docker_config_variable_is_an_error() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let env = InMemoryEnv::new();
+    env.set("DOCKER_CONFIG", directory.path().to_string_lossy());
+    env.set("HOME", directory.path().to_string_lossy());
+    let error = DockerCredentials::load(&DockerConfigSource::Environment, &env).err();
+    assert!(matches!(error, Some(crate::OciError::Config(_))), "{error:?}");
+    Ok(())
+}
+
+#[test]
+fn an_empty_docker_config_variable_is_the_default_location() -> Result<(), Box<dyn std::error::Error>> {
+    let home = tempfile::tempdir()?;
+    let env = InMemoryEnv::new();
+    env.set("DOCKER_CONFIG", "");
+    env.set("HOME", home.path().to_string_lossy());
     assert!(DockerCredentials::load(&DockerConfigSource::Environment, &env).is_ok());
+    Ok(())
+}
+
+#[test]
+fn a_missing_config_in_an_explicit_directory_is_an_error() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let source = DockerConfigSource::Directory(directory.path().join("absent"));
+    let error = DockerCredentials::load(&source, &InMemoryEnv::new()).err();
+    assert!(matches!(error, Some(crate::OciError::Config(_))), "{error:?}");
+    Ok(())
+}
+
+#[test]
+fn malformed_json_is_an_error() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    std::fs::write(directory.path().join("config.json"), "not json")?;
+    let source = DockerConfigSource::Directory(directory.path().to_path_buf());
+    let error = DockerCredentials::load(&source, &InMemoryEnv::new()).err();
+    assert!(matches!(error, Some(crate::OciError::Config(_))), "{error:?}");
+    Ok(())
+}
+
+#[test]
+fn an_unreadable_config_is_an_error_even_at_the_default_location() -> Result<(), Box<dyn std::error::Error>> {
+    let home = tempfile::tempdir()?;
+    std::fs::create_dir_all(home.path().join(".docker").join("config.json"))?;
+    let env = InMemoryEnv::new();
+    env.set("HOME", home.path().to_string_lossy());
+    let error = DockerCredentials::load(&DockerConfigSource::Environment, &env).err();
+    assert!(matches!(error, Some(crate::OciError::Io(_))), "{error:?}");
+    Ok(())
 }
 
 #[test]
 fn docker_config_variable_wins_over_home() {
     assert_eq!(
         config_path(Some(OsString::from("/cfg")), Some(OsString::from("/home"))).ok(),
-        Some(PathBuf::from("/cfg/config.json"))
+        Some((PathBuf::from("/cfg/config.json"), Location::Configured))
     );
 }
 
@@ -25,7 +79,7 @@ fn docker_config_variable_wins_over_home() {
 fn home_is_used_without_a_docker_config_variable() {
     assert_eq!(
         config_path(None, Some(OsString::from("/home"))).ok(),
-        Some(PathBuf::from("/home/.docker/config.json"))
+        Some((PathBuf::from("/home/.docker/config.json"), Location::Default))
     );
 }
 
