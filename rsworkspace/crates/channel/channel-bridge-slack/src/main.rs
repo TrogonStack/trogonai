@@ -58,11 +58,13 @@ async fn main() -> anyhow::Result<()> {
         service: ServiceName::ChannelBridgeSlack,
         client_info: Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION")),
         durable: INBOUND_DURABLE,
-        filter_subject: Some(&config.inbound_filter),
+        filter_subjects: &config.inbound_filters,
+        acknowledge: Some(&config.acknowledge),
         inbound: parse::SlackDecoder {
             bot,
             account: &settings.account,
             triggers: &settings.command_triggers,
+            clock: trogon_std::SystemClock,
         },
         outbound: slack,
     }

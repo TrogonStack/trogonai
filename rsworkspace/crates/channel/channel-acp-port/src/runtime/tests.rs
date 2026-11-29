@@ -52,7 +52,7 @@ async fn a_missing_stream_is_a_boot_failure_that_names_it() {
     let js = server.jetstream().await;
     provision_claim_bucket(&js).await;
 
-    let Err(error) = open_inbound(&js, &settings("NOWHERE", ""), "bridge-boot", None).await else {
+    let Err(error) = open_inbound(&js, &settings("NOWHERE", ""), "bridge-boot", &[]).await else {
         panic!("a bridge must not start without its stream");
     };
     assert!(
@@ -69,7 +69,7 @@ async fn a_missing_claim_bucket_is_a_boot_failure() {
     let js = server.jetstream().await;
     provision_stream(&js, "INBOUND").await;
 
-    let Err(error) = open_inbound(&js, &settings("INBOUND", ""), "bridge-boot", None).await else {
+    let Err(error) = open_inbound(&js, &settings("INBOUND", ""), "bridge-boot", &[]).await else {
         panic!("a bridge must not start without its claim bucket");
     };
     assert!(matches!(error, BootError::ClaimBucketMissing { .. }), "{error:?}");
@@ -87,14 +87,14 @@ async fn the_consumer_carries_the_pipeline_settings_and_the_bridge_filter() {
     let settings = settings("FILTERED", "");
 
     for _boot in 0..2 {
-        open_inbound(&js, &settings, "bridge-boot", Some("filtered.message_create"))
+        open_inbound(&js, &settings, "bridge-boot", &["filtered.message_create".to_string()])
             .await
             .expect("binds");
     }
 
     let mut stream = js.get_stream("FILTERED").await.expect("stream");
     let info = stream.consumer_info("bridge-boot-boottest").await.expect("consumer");
-    assert_eq!(info.config.filter_subject, "filtered.message_create");
+    assert_eq!(info.config.filter_subjects, ["filtered.message_create"]);
     assert_eq!(info.config.ack_wait, INBOUND_ACK_WAIT);
     assert_eq!(info.config.max_deliver, INBOUND_MAX_DELIVER);
     assert_eq!(
@@ -178,9 +178,62 @@ async fn the_delivery_limit_is_the_existing_consumers_own() {
         .await
         .expect("an older deployment's consumer");
 
-    let inbound = open_inbound(&js, &settings("OLDER", ""), "bridge-boot", None)
+    let inbound = open_inbound(&js, &settings("OLDER", ""), "bridge-boot", &[])
         .await
         .expect("binds");
     assert_eq!(inbound.limit, DeliveryLimit::from_max_deliver(3));
     assert_ne!(inbound.limit, DeliveryLimit::from_max_deliver(INBOUND_MAX_DELIVER));
+}
+
+/// A platform waiting on an immediate answer (a Slack slash command) gets one
+/// at once, empty, whatever the request: the message itself is answered from
+/// the stream.
+#[tokio::test]
+async fn acknowledged_requests_are_answered_at_once_and_empty() {
+    let server = JetStreamTestServer::start().await;
+    let nats = server.client().await;
+    let requests = nats
+        .subscribe("slack-primary.respond.command.>")
+        .await
+        .expect("subscribe");
+    let responder = tokio::spawn(super::acknowledge(nats.clone(), requests));
+
+    let reply = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        nats.request("slack-primary.respond.command.new", "command=%2Fnew".into()),
+    )
+    .await
+    .expect("answered within Slack's deadline")
+    .expect("a reply");
+    assert!(reply.payload.is_empty(), "an empty reply is a plain acknowledgement");
+    responder.abort();
+}
+
+/// A durable created by an earlier build keeps the filters it was created
+/// with. A build that reads more subjects (Slack slash commands) updates them
+/// at boot rather than leave the new subjects unread.
+#[tokio::test]
+async fn a_durable_with_older_filters_is_updated_to_the_ones_this_build_reads() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    provision_stream(&js, "SLACKISH").await;
+    provision_claim_bucket(&js).await;
+    let settings = settings("SLACKISH", "");
+    open_inbound(&js, &settings, "bridge-boot", &["slackish.event.>".to_string()])
+        .await
+        .expect("an older build binds");
+
+    let wanted = ["slackish.event.>".to_string(), "slackish.command.>".to_string()];
+    open_inbound(&js, &settings, "bridge-boot", &wanted)
+        .await
+        .expect("this build binds");
+
+    let mut stream = js.get_stream("SLACKISH").await.expect("stream");
+    let info = stream.consumer_info("bridge-boot-boottest").await.expect("consumer");
+    assert_eq!(info.config.filter_subjects, wanted);
+    assert_eq!(
+        stream.info().await.expect("info").state.consumer_count,
+        1,
+        "updated, not duplicated"
+    );
 }

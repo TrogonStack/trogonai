@@ -59,7 +59,8 @@ async fn main() -> anyhow::Result<()> {
         service: ServiceName::ChannelBridgeDiscord,
         client_info: Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION")),
         durable: INBOUND_DURABLE,
-        filter_subject: Some(&config.inbound_subject),
+        filter_subjects: std::slice::from_ref(&config.inbound_subject),
+        acknowledge: None,
         inbound: parse::DiscordDecoder {
             bot,
             account: &settings.account,

@@ -56,7 +56,8 @@ fn runtime(settings: &BridgeSettings, bot: Bot) -> BridgeRuntime<'_, TelegramDec
         service: ServiceName::ChannelBridgeTelegram,
         client_info: Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION")),
         durable: INBOUND_DURABLE,
-        filter_subject: None,
+        filter_subjects: &[],
+        acknowledge: None,
         inbound: TelegramDecoder {
             account: &settings.account,
             triggers: &settings.command_triggers,

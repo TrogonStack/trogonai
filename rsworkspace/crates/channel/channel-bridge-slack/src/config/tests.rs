@@ -15,7 +15,11 @@ fn load(env: &InMemoryEnv) -> BridgeConfig {
 fn the_defaults_meet_the_gateways_primary_integration() {
     let config = load(&InMemoryEnv::new());
     assert_eq!(config.settings.inbound_stream, "SLACK_PRIMARY");
-    assert_eq!(config.inbound_filter, "slack-primary.event.>");
+    assert_eq!(
+        config.inbound_filters,
+        ["slack-primary.event.>", "slack-primary.command.>"]
+    );
+    assert_eq!(config.acknowledge, "slack-primary.respond.command.>");
     assert_eq!(config.settings.bot_token.as_str(), "xoxb-secret");
     assert_eq!(config.api_base, "https://slack.com/api");
 }
@@ -29,7 +33,7 @@ fn slack_variables_are_read_and_seed_users_are_slack_ids() {
     env.set("SLACK_API_BASE_URL", "https://slack-gov.com/api");
     let config = load(&env);
     assert_eq!(config.settings.inbound_stream, "SLACK_ACME");
-    assert_eq!(config.inbound_filter, "slack-acme.event.>");
+    assert_eq!(config.inbound_filters, ["slack-acme.event.>", "slack-acme.command.>"]);
     assert_eq!(config.settings.seed_users.len(), 2);
     assert_eq!(config.api_base, "https://slack-gov.com/api");
 }
