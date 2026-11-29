@@ -1095,7 +1095,6 @@ async fn an_inherited_listening_descriptor_serves_the_explicit_proxy() -> TestRe
     }
 }
 
-#[cfg(unix)]
 mod listen;
 mod secret_handoff_and_broker_tests;
 
