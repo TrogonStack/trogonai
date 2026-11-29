@@ -227,3 +227,50 @@ fn a_successor_claim_wakes_a_waiter_on_another_handle() {
             .unwrap();
     });
 }
+
+/// A waiter its caller stops polling stops waiting too: dropping the future
+/// ends the work on the store's runtime instead of leaving it to pull until
+/// the claim is revoked.
+#[test]
+fn a_dropped_waiter_stops_waiting() {
+    let fixture = NatsFixture::new();
+    let store = fixture.nats.store();
+    let consumers = || {
+        fixture.nats.block_on(async {
+            let mut stream = fixture.nats.context().get_stream("JOURNALS_I1").await.unwrap();
+            stream.info().await.unwrap().state.consumer_count
+        })
+    };
+    block_on(async {
+        let claim = store
+            .claim(ClaimRequest {
+                journal_id: id(),
+                worker: WorkerId::new("waiting").unwrap(),
+                predecessor: None,
+                deadline: UnixMillis::new(60_000),
+                recovery_limit: RecoveryLimit::default(),
+            })
+            .await
+            .unwrap();
+        let waiting = fixture.nats.spawn({
+            let store = store.clone();
+            async move { store.revoked(&claim).await }
+        });
+        let mut waited = 0;
+        while consumers() == 0 && waited < 50 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            waited += 1;
+        }
+        assert_eq!(consumers(), 1, "the waiter waits on one consumer");
+        waiting.abort();
+        // A consumer nobody pulls from expires after async-nats' fixed 30s
+        // ordered-consumer inactivity threshold; one a leaked task still
+        // pulls from would stay until the claim is revoked.
+        let mut waited = 0;
+        while consumers() != 0 && waited < 45 {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            waited += 1;
+        }
+        assert_eq!(consumers(), 0, "dropping the waiter ends its wait");
+    });
+}

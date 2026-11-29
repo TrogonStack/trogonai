@@ -62,6 +62,15 @@ struct Inner {
     authorities: Mutex<HashMap<String, (u64, Arc<Authority>)>>,
 }
 
+/// A spawned operation that is aborted when its caller stops waiting for it.
+struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
+
+impl<T> Drop for AbortOnDrop<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 /// The subjects of one journal.
 struct Subjects {
     base: String,
@@ -222,6 +231,8 @@ impl JetStreamJournalStore {
     }
 
     /// Runs `operation` on the store's runtime and awaits it from any executor.
+    /// Dropping the returned future aborts the operation, as dropping a local
+    /// store's future would, so an abandoned wait does not outlive its caller.
     fn run<T, E, F, O>(&self, operation: O) -> impl Future<Output = Result<T, E>> + use<T, E, F, O>
     where
         O: FnOnce(Arc<Inner>) -> F,
@@ -229,9 +240,10 @@ impl JetStreamJournalStore {
         E: From<JournalStoreError> + Send + 'static,
         F: Future<Output = Result<T, E>> + Send + 'static,
     {
-        let task = self.runtime.spawn(operation(self.inner.clone()));
+        let mut task = AbortOnDrop(self.runtime.spawn(operation(self.inner.clone())));
         async move {
-            task.await
+            (&mut task.0)
+                .await
                 .unwrap_or_else(|_| Err(JournalStoreError::Unavailable.into()))
         }
     }
