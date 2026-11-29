@@ -2,19 +2,29 @@ use crate::constants::{EDIT_INTERVAL, TEXT_CHUNK_LIMIT};
 use channel_acp_port::{EditText, SendText, SendTyping, chunk_utf16};
 use std::time::Duration;
 use teloxide::Bot;
-use teloxide::requests::Requester;
+use teloxide::adaptors::Throttle;
+use teloxide::adaptors::throttle::Limits;
+use teloxide::requests::{Requester, RequesterExt as _};
 use teloxide::types::{ChatAction, ChatId, Message, True};
 
 #[cfg(test)]
 mod tests;
 
+/// Every request goes through teloxide's `Throttle`, which queues it inside
+/// Telegram's limits: per chat, per group, and about thirty a second for the
+/// bot as a whole. Each chat's reply paces its own edits, but many chats
+/// streaming at once share the bot's budget, and a request over it would be
+/// refused rather than delayed; queued, a busy bot is slower, never wrong.
 pub struct TelegramOutbound {
-    bot: Bot,
+    bot: Throttle<Bot>,
 }
 
 impl TelegramOutbound {
+    /// Must be called inside a Tokio runtime: the throttle runs a worker task.
     pub fn new(bot: Bot) -> Self {
-        Self { bot }
+        Self {
+            bot: bot.throttle(Limits::default()),
+        }
     }
 }
 

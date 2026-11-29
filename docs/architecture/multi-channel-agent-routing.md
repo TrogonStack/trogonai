@@ -456,7 +456,10 @@ that skips it does not see an error: it sees an empty body.
    grows, and a full chunk overflows into a new message. The finished reply is
    settled through the same messages. Showing is convergent rather than
    incremental, so a failed or skipped edit is corrected by the next one, and a
-   turn quicker than one interval is sent whole, exactly as before.
+   turn quicker than one interval is sent whole, exactly as before. The
+   interval paces one chat; the bot's limits across every chat it is answering
+   at once belong to the platform client, which queues inside them (teloxide's
+   `Throttle` on Telegram, twilight's ratelimiter on Discord).
 10. **Recorded here, not in ADRs**, except where a decision constrains a component
     outside this design. Media placement did, because it decides what the gateway
     is allowed to become, so it is
@@ -476,9 +479,11 @@ them change the topology above.
   calls, plans, thoughts, and non-text content blocks are logged and dropped,
   which is why an agent that answers only through tool output produces "Agent
   turn produced no text" and an empty chat.
-- **A turn that fails or is stopped mid-stream leaves its partial reply.** The
-  text shown so far stays in the chat; a redelivered turn answers in new
-  messages below it, and a `/new` that stops a turn leaves what it had written.
+- **A turn that fails or is stopped mid-stream leaves its partial reply.** A
+  message can be edited but not taken back, so the text shown so far stays in
+  the chat, closed with "(interrupted; answering again)" or "(stopped)"; a
+  redelivered turn answers in new messages below it. A repaired session that
+  answers afresh can likewise leave earlier chunks it no longer fills.
 - **Permission requests are always refused.** A chat has no permission surface, so
   `request_permission` returns `Cancelled`. That is the right default over
   silently granting, but it means the bridge only works against an agent

@@ -46,11 +46,16 @@ async fn outbound_adapters_forward_chat_and_text_and_preserve_api_errors() {
     assert_eq!(text["chat_id"], -7);
     assert_eq!(text["text"], "hello");
 
-    let sent: Message = serde_json::from_value(serde_json::json!({
-        "message_id": 9, "date": 1_700_000_000,
-        "chat": { "id": -7, "type": "private", "first_name": "Test" },
-        "text": "hel"
-    }))
+    // Through bytes, not `Value`: teloxide's flattened types do not round-trip
+    // through `Value` (see `parse/tests.rs`).
+    let sent: Message = serde_json::from_slice(
+        &serde_json::to_vec(&serde_json::json!({
+            "message_id": 9, "date": 1_700_000_000,
+            "chat": { "id": -7, "type": "private", "first_name": "Test" },
+            "text": "hel"
+        }))
+        .unwrap(),
+    )
     .unwrap();
     assert!(matches!(
         outbound.edit_text(-7, &sent, "hello").await,

@@ -238,7 +238,7 @@ rusqlite = { version = "=0.43.0", features = ["bundled"] }
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "macros", "migrate", "postgres", "chrono", "json"] }
 
 # Telegram
-teloxide = { version = "=0.17.0", default-features = false, features = ["macros", "webhooks-axum", "rustls"] }
+teloxide = { version = "=0.17.0", default-features = false, features = ["macros", "webhooks-axum", "rustls", "throttle"] }
 
 # Serialization
 confique = { version = "=0.4.0", features = ["toml"] }

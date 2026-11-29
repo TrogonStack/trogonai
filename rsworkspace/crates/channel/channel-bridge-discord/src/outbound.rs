@@ -52,6 +52,10 @@ pub enum DiscordSendError {
     Body(#[from] DeserializeBodyError),
 }
 
+/// Not a pure passthrough, unlike the other outbound operations: sending reads
+/// the created message back. The pipeline edits a reply as it grows, an edit
+/// names the message by id, and on Discord that id exists only in the response
+/// body, which a caller generic over platforms cannot read.
 impl SendText<Id<ChannelMarker>> for DiscordOutbound {
     type Error = DiscordSendError;
     type Message = Message;

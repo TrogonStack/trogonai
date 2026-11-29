@@ -83,9 +83,10 @@ struct FakePort {
     holds: RefCell<Vec<(String, Rc<tokio::sync::Notify>)>>,
     /// How long every turn takes, for scenarios about turns outliving `ack_wait`.
     turn_time: Cell<std::time::Duration>,
-    /// Text a turn writes first, and how long it then takes over the rest, for
-    /// scenarios about a reply shown while it is being written.
-    preamble: RefCell<Option<(String, std::time::Duration)>>,
+    /// Where a turn pauses in its reply (a byte offset), and for how long, for
+    /// scenarios about a reply shown while it is being written. A failing turn
+    /// pauses there before failing.
+    preamble: Cell<Option<(usize, std::time::Duration)>>,
 }
 
 /// Take away the bucket a scheduled failure needs, if one is scheduled. Dropping
@@ -121,7 +122,7 @@ impl FakePort {
             bucket_to_drop_on_creation: RefCell::new(None),
             holds: RefCell::new(Vec::new()),
             turn_time: Cell::new(std::time::Duration::ZERO),
-            preamble: RefCell::new(None),
+            preamble: Cell::new(None),
         }
     }
 
@@ -201,6 +202,12 @@ impl trogon_channel::AgentPort for FakePort {
             release.notified().await;
         }
         tokio::time::sleep(self.turn_time.get()).await;
+        let mut rest = self.reply.as_str();
+        if let Some((split, pause)) = self.preamble.get() {
+            self.stream(session, &self.reply[..split]).await;
+            tokio::time::sleep(pause).await;
+            rest = &self.reply[split..];
+        }
 
         // A real agent streams some text before the turn fails, so pipeline
         // tests catch a leftover buffer surviving into redelivery.
@@ -216,15 +223,7 @@ impl trogon_channel::AgentPort for FakePort {
             return Ok(PromptOutcome::Completed);
         }
 
-        let preamble = self.preamble.borrow().clone();
-        match preamble {
-            Some((first, pause)) => {
-                self.stream(session, &first).await;
-                tokio::time::sleep(pause).await;
-                self.stream(session, &self.reply[first.len()..]).await;
-            }
-            None => self.stream(session, &self.reply).await,
-        }
+        self.stream(session, rest).await;
         drop_scheduled_bucket(&self.bucket_to_drop).await;
         Ok(PromptOutcome::Completed)
     }
@@ -1842,7 +1841,10 @@ async fn a_reply_is_shown_while_the_agent_writes_it_and_finished_in_place() {
         .outbound
         .edit_interval
         .set(std::time::Duration::from_millis(100));
-    *harness.port.preamble.borrow_mut() = Some(("Hello".to_string(), std::time::Duration::from_millis(450)));
+    harness
+        .port
+        .preamble
+        .set(Some(("Hello".len(), std::time::Duration::from_millis(450))));
     let decoder = harness.decoder();
     let pipeline = harness.pipeline(&store, &decoder);
     let consumer: async_nats::jetstream::consumer::PullConsumer =
@@ -1889,4 +1891,42 @@ async fn a_quick_reply_is_sent_whole_without_edits() {
 
     assert_eq!(*harness.outbound.sent.borrow(), [(42, "hi there".to_string())]);
     assert!(harness.outbound.edits.borrow().is_empty());
+}
+
+/// A turn that fails after showing part of its reply is retried, and the retry
+/// answers in new messages; the part already shown is closed with a note so it
+/// does not read as the answer.
+#[tokio::test]
+async fn a_partial_reply_whose_turn_fails_is_marked_as_interrupted() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "BROKEN", std::time::Duration::from_secs(30), &[42]).await;
+    publish_update(&js, "broken.message", raw_update(1, 42, 42, "go")).await;
+
+    let harness = Harness::new("Hello world");
+    harness
+        .outbound
+        .edit_interval
+        .set(std::time::Duration::from_millis(100));
+    harness
+        .port
+        .preamble
+        .set(Some(("Hello".len(), std::time::Duration::from_millis(450))));
+    harness.port.refuse_next_prompts(1);
+    let decoder = harness.decoder();
+    let pipeline = harness.pipeline(&store, &decoder);
+    let consumer: async_nats::jetstream::consumer::PullConsumer =
+        stream.get_consumer("bridge-test").await.expect("consumer");
+    let mut messages = consumer.messages().await.expect("messages");
+
+    pipeline
+        .handle_message(&next_message(&mut messages).await)
+        .await
+        .expect_err("the refused turn fails");
+
+    assert_eq!(*harness.outbound.sent.borrow(), [(42, "Hello".to_string())]);
+    assert_eq!(
+        harness.outbound.edits.borrow().last(),
+        Some(&(0, "Hello\n\n(interrupted; answering again)".to_string()))
+    );
 }
