@@ -1,10 +1,25 @@
 use super::*;
+use crate::bot_token::{BlankBotTokenError, BotToken};
 use trogon_std::env::InMemoryEnv;
 
-/// Why a config did not load. `BridgeConfig` is not `Debug` (it holds a token),
-/// so `expect_err` is out and the failure has to be taken by pattern.
-fn rejection(env: &InMemoryEnv) -> BridgeConfigError {
-    let Err(error) = BridgeConfig::from_env(env) else {
+/// A platform shaped like a real one, so every variable name below is the one
+/// an operator of such a bridge would set.
+const CHAT: Platform = Platform {
+    channel: "telegram",
+    name: "Telegram",
+    env_prefix: "TELEGRAM",
+    default_stream: "TELEGRAM",
+    user_ids: UserIdFormat::Signed,
+};
+
+fn load(env: &InMemoryEnv) -> Result<BridgeSettings, SettingsError> {
+    BridgeSettings::from_env(env, &CHAT)
+}
+
+/// Why the settings did not load. `BridgeSettings` is not `Debug` (it holds a
+/// token), so `expect_err` is out and the failure has to be taken by pattern.
+fn rejection(env: &InMemoryEnv) -> SettingsError {
+    let Err(error) = load(env) else {
         panic!("this environment must not configure the bridge");
     };
     error
@@ -21,12 +36,12 @@ fn a_blank_bot_token_fails_like_an_unset_one() {
         let env = InMemoryEnv::new();
         env.set("TELEGRAM_BOT_TOKEN", token);
         assert!(
-            matches!(rejection(&env), BridgeConfigError::BotToken(_)),
+            matches!(rejection(&env), SettingsError::BotToken { .. }),
             "blank token {token:?} must be refused as a token, not as something else"
         );
     }
 
-    assert!(matches!(rejection(&InMemoryEnv::new()), BridgeConfigError::BotToken(_)));
+    assert!(matches!(rejection(&InMemoryEnv::new()), SettingsError::BotToken { .. }));
 }
 
 /// The bridge resolves claims from exactly the bucket the gateway publishes
@@ -40,7 +55,7 @@ fn the_claim_bucket_is_the_gateways_bucket_and_the_environment_cannot_move_it() 
     env.set("TELEGRAM_BOT_TOKEN", "secret-token");
     env.set("TROGON_CLAIM_BUCKET", "somewhere-the-gateway-never-writes");
 
-    let config = BridgeConfig::from_env(&env).expect("config");
+    let config = load(&env).expect("config");
     assert_eq!(config.claim_bucket, ClaimBucket::default());
 }
 
@@ -50,18 +65,8 @@ fn the_claim_bucket_is_the_gateways_bucket_and_the_environment_cannot_move_it() 
 fn a_bot_token_is_trimmed() {
     let env = InMemoryEnv::new();
     env.set("TELEGRAM_BOT_TOKEN", "  secret-token\n");
-    let config = BridgeConfig::from_env(&env).expect("config");
+    let config = load(&env).expect("config");
     assert_eq!(config.bot_token.as_str(), "secret-token");
-}
-
-#[test]
-fn a_bot_token_does_not_print_itself() {
-    let token = BotToken::new("secret-token").expect("token");
-    let rendered = format!("{token:?}");
-    assert!(
-        !rendered.contains("secret-token"),
-        "token leaked into Debug: {rendered}"
-    );
 }
 
 /// Every optional variable has a default, and a deployment that renders an
@@ -82,7 +87,7 @@ fn blank_optional_variables_fall_back_to_their_defaults() {
         env.set(key, "");
     }
 
-    let config = BridgeConfig::from_env(&env).expect("config");
+    let config = load(&env).expect("config");
     assert_eq!(config.channel_prefix, "prod");
     assert_eq!(config.inbound_stream, "TELEGRAM");
     assert_eq!(config.account.account(), "bot");
@@ -99,12 +104,12 @@ fn a_blank_trigger_list_means_no_triggers_rather_than_the_defaults() {
     let env = InMemoryEnv::new();
     env.set("TELEGRAM_BOT_TOKEN", "secret-token");
     env.set("CHANNEL_NEW_SESSION_TRIGGERS", "");
-    let config = BridgeConfig::from_env(&env).expect("config");
+    let config = load(&env).expect("config");
     assert_eq!(config.command_triggers.parse("/new", "bot").command, None);
 
     let env = InMemoryEnv::new();
     env.set("TELEGRAM_BOT_TOKEN", "secret-token");
-    let config = BridgeConfig::from_env(&env).expect("config");
+    let config = load(&env).expect("config");
     assert_eq!(
         config.command_triggers.parse("/new", "bot").command,
         Some(trogon_channel::Command::NewSession)
@@ -122,7 +127,7 @@ fn a_seed_list_with_an_unparseable_id_fails_and_names_it() {
     env.set("CHANNEL_SEED_TELEGRAM_USERS", "42, not-an-id ,43");
 
     let error = rejection(&env);
-    let BridgeConfigError::SeedUser { entry, .. } = &error else {
+    let SettingsError::SeedUser { entry, .. } = &error else {
         panic!("an unparseable seed id must be refused as one: {error}");
     };
     assert_eq!(entry, "not-an-id");
@@ -143,7 +148,7 @@ fn each_unusable_value_is_refused_as_the_variable_it_came_from() {
     env.set("CHANNEL_NEW_SESSION_TRIGGERS", "/new session");
     assert!(matches!(
         rejection(&env),
-        BridgeConfigError::CommandTriggers(CommandTriggerError::MultipleTokens)
+        SettingsError::CommandTriggers(CommandTriggerError::MultipleTokens)
     ));
 
     let env = InMemoryEnv::new();
@@ -151,7 +156,7 @@ fn each_unusable_value_is_refused_as_the_variable_it_came_from() {
     env.set(acp_nats::ENV_ACP_PREFIX, "not a prefix");
     assert!(matches!(
         rejection(&env),
-        BridgeConfigError::AcpPrefix(AcpPrefixError::InvalidCharacter(' '))
+        SettingsError::AcpPrefix(AcpPrefixError::InvalidCharacter(' '))
     ));
 }
 
@@ -170,7 +175,10 @@ fn an_account_or_agent_id_that_cannot_be_a_token_stops_the_boot() {
     assert!(
         matches!(
             error,
-            BridgeConfigError::BotAccount(EndpointError::InvalidCharacter('@'))
+            SettingsError::BotAccount {
+                source: EndpointError::InvalidCharacter('@'),
+                ..
+            }
         ),
         "the account must be refused as the account: {error}"
     );
@@ -184,7 +192,7 @@ fn an_account_or_agent_id_that_cannot_be_a_token_stops_the_boot() {
     env.set("CHANNEL_AGENT_ID", "my.agent");
     let error = rejection(&env);
     assert!(
-        matches!(error, BridgeConfigError::AgentId(EndpointError::InvalidCharacter('.'))),
+        matches!(error, SettingsError::AgentId(EndpointError::InvalidCharacter('.'))),
         "the agent id must be refused as the agent id: {error}"
     );
     assert_eq!(error.to_string(), "CHANNEL_AGENT_ID is not a usable agent id");
@@ -201,11 +209,32 @@ fn set_variables_are_read_and_trimmed() {
     env.set("CHANNEL_AGENT_CWD", "/workspace");
     env.set("CHANNEL_SEED_TELEGRAM_USERS", "42, 43 ,,");
 
-    let config = BridgeConfig::from_env(&env).expect("config");
+    let config = load(&env).expect("config");
     assert_eq!(config.channel_prefix, "staging");
     assert_eq!(config.inbound_stream, "TG");
     assert_eq!(config.account.account(), "mybot");
     assert_eq!(config.agent_id.as_str(), "coder");
     assert_eq!(config.agent_cwd, PathBuf::from("/workspace"));
-    assert_eq!(config.seed_users, vec![42, 43]);
+    assert_eq!(
+        config.seed_users,
+        vec![SafeToken::from(42_i64), SafeToken::from(43_i64)]
+    );
+}
+
+/// Platforms write user ids differently, and a seed entry must be one in the
+/// platform's own format: an unsigned platform refuses a negative id.
+#[test]
+fn seed_users_are_parsed_in_the_platforms_own_id_format() {
+    let unsigned = Platform {
+        user_ids: UserIdFormat::Unsigned,
+        ..CHAT
+    };
+    let env = InMemoryEnv::new();
+    env.set("TELEGRAM_BOT_TOKEN", "secret-token");
+    env.set("CHANNEL_SEED_TELEGRAM_USERS", "-42");
+    assert!(load(&env).is_ok(), "a signed platform takes a negative id");
+    let Err(error) = BridgeSettings::from_env(&env, &unsigned) else {
+        panic!("an unsigned platform must refuse a negative id");
+    };
+    assert!(matches!(error, SettingsError::SeedUser { .. }), "{error}");
 }

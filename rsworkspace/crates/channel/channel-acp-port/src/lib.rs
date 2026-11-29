@@ -15,19 +15,28 @@
 //! - [`Pipeline`] carries one inbound message to the agent and its reply back;
 //!   a bridge plugs in only its decoder and its outbound API, and
 //!   [`Pipeline::consume`] runs it over the inbound stream, one lane per chat.
+//! - [`BridgeSettings`] is what every bridge reads from its environment, and
+//!   [`BridgeRuntime`] is the process around the pipeline: connecting, seeding,
+//!   binding the gateway's stream and claim bucket, starting the ACP client and
+//!   serving until shutdown. A bridge binary is its [`Platform`], its decoder
+//!   and its outbound sender.
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 
 mod acp_port;
+mod bot_token;
 mod buffered_render_client;
 mod chunk;
 mod constants;
 mod lanes;
 mod pipeline;
+mod runtime;
+mod settings;
 
-pub use acp_port::{AcpBridge, AcpPort, AcpPortError, SessionMethod, SessionMethods};
+pub(crate) use acp_port::{AcpBridge, AcpPort, SessionMethods};
+pub use bot_token::{BlankBotTokenError, BotToken};
 pub use buffered_render_client::BufferedRenderClient;
 pub use chunk::chunk_utf16;
-pub use constants::{INBOUND_PROGRESS_INTERVAL, NEW_SESSION_ACKNOWLEDGEMENT};
-pub use pipeline::{
-    DecodeInbound, Pipeline, PipelineError, SendText, SendTyping, inbound_consumer_config, sender_endpoint,
-};
+pub use constants::NEW_SESSION_ACKNOWLEDGEMENT;
+pub use pipeline::{DecodeInbound, Pipeline, PipelineError, SendText, SendTyping, sender_endpoint};
+pub use runtime::{BootError, BridgeRuntime, RunError, SeedError, ServeError, seed_principals};
+pub use settings::{BridgeSettings, Platform, SettingsError, UserIdFormat, non_blank_var};
