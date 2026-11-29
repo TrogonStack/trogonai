@@ -10,14 +10,18 @@ the daemon through `trogon-sandbox-providers`, reads leases and writes lifecycle
 
 ## Live checkpoint
 
-The worker advertises `snapshot.can_checkpoint_running`: it can checkpoint a running container with CRIU and leave it
-running.
+At startup, the worker advertises `snapshot.can_checkpoint_running` only after Docker leaves a source container
+running and resumes its PID 1 in a second offline container. The probe uses the configured sandbox image and worker
+hardening. Ordinary root filesystem snapshots and restores are available independently.
 
 ### Host requirements
 
 - The Docker daemon runs with experimental features enabled, so `docker info` shows `Experimental: true`. On Linux that
   means starting `dockerd` with `--experimental` or setting `"experimental": true` in `/etc/docker/daemon.json`.
 - CRIU is installed on the host and `criu check` succeeds.
+- The worker uses the daemon's Unix socket and can read and write checkpoint files in the same filesystem as the
+  daemon, including the target container's checkpoint directory under the Docker data root.
+- The configured sandbox image provides `sleep inf`, `sh`, `cat`, `ls`, and `readlink` for the probe.
 - Some kernels and cgroup v2 setups still make CRIU fail on interactive workloads unless the container runs with a
   relaxed seccomp profile.
 
@@ -33,7 +37,10 @@ running.
 
 A lease restores a checkpoint through `SandboxImage::Snapshot` with `parent` set to the image the checkpoint was taken
 from. The worker pulls the artifact, sees the checkpoint annotations, extracts it into a scratch directory, creates a
-stopped container from `parent` and starts it from the checkpoint in that directory. Without `parent` the worker has no
+stopped container from `parent` and stages the checkpoint in that container’s Docker-managed checkpoint directory.
+It negotiates the API version with the same daemon and starts the container by checkpoint name.
+The offline restore gets its own network namespace and private loopback host files. The worker keeps their bind
+sources until Docker removes the container and reclaims leftovers for its owner on startup. Without `parent` the worker has no
 image to recreate the container from.
 
 ### Moving checkpoints between hosts
@@ -51,6 +58,10 @@ run one with `--ignored`:
 ```sh
 cargo test -p trogon-sandbox-docker-worker --test live_checkpoint -- --ignored --nocapture
 ```
+
+In GitHub Actions, select **Docker live checkpoint restore** using the `docker_checkpoint` input of the
+**Sandbox Live Verification** workflow. Set the repository variable `SANDBOX_LIVE_DOCKER_CHECKPOINT` to
+`true` to include the same test in its nightly run.
 
 | Test target | Needs |
 | --- | --- |

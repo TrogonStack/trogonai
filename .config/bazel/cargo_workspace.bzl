@@ -204,13 +204,14 @@ def _crate(package, workspace_package, workspace_root, by_dir, unified, wasm):
 
     library = None
     binaries = []
+    has_build_script = False
     integration_tests = []
     examples = []
     for target in package["targets"]:
         kind = target["kind"][0]
         if kind == "custom-build":
-            fail("{} has a build script, which workspace_crate does not support yet".format(package["name"]))
-        if kind == "proc-macro" or kind in _LIBRARY_KINDS:
+            has_build_script = True
+        elif kind == "proc-macro" or kind in _LIBRARY_KINDS:
             library = {
                 "crate_name": target["name"].replace("-", "_"),
                 "doctest": target["doctest"],
@@ -281,6 +282,7 @@ def _crate(package, workspace_package, workspace_root, by_dir, unified, wasm):
         "dev_proc_macro_deps": deps["dev_proc_macro"],
         "edition": package["edition"],
         "examples": examples,
+        "has_build_script": has_build_script,
         "integration_tests": integration_tests,
         "library": library,
         "component": _is_component(package),

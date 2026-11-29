@@ -1,12 +1,12 @@
 use trogon_sandbox_contract::{LifecycleEvent, ProviderDispatchPayload, ProviderLease, SandboxId, SandboxPhase};
-use trogon_sandbox_protocol::{LifecycleEmitter, PhaseTimer, Provider, ProviderError};
+use trogon_sandbox_protocol::{LifecycleEmitter, PhaseTimer, ProviderError};
 
 /// Leases for `dispatch` and reports each step of the allocation as it happens.
 ///
 /// Events that name the lease before KubeVirt has a sandbox for it use the lease id as the sandbox id, and are
 /// skipped when the lease id is not a usable sandbox id.
 pub(crate) async fn launch_lease(
-    provider: &dyn Provider,
+    allocation: impl Future<Output = Result<ProviderLease, ProviderError>>,
     emitter: &dyn LifecycleEmitter,
     dispatch: &ProviderDispatchPayload,
 ) -> Result<ProviderLease, ProviderError> {
@@ -20,7 +20,7 @@ pub(crate) async fn launch_lease(
     }
     let allocate = PhaseTimer::start(SandboxPhase::Allocate);
     emitter.emit(allocate.phase_started()).await;
-    let result = provider.lease(&dispatch.request, &dispatch.lease_id).await;
+    let result = allocation.await;
     match &result {
         Ok(lease) => {
             emitter.emit(allocate.complete()).await;

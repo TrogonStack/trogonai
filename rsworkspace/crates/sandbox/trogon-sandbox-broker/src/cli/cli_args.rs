@@ -223,6 +223,13 @@ pub struct Cli {
     #[arg(long, env = "SANDBOX_JETSTREAM_REPLICAS", default_value_t = 3)]
     pub jetstream_replicas: usize,
 
+    /// Names this broker replica across restarts, so startup recovery takes
+    /// over only the operations an earlier process of this replica held.
+    /// Defaults to `HOSTNAME`; without either, a restart waits for its old
+    /// claims to go stale.
+    #[arg(long, env = "SANDBOX_BROKER_REPLICA_ID")]
+    pub replica_id: Option<String>,
+
     /// How the persistent sandbox entity store is used: `shadow` (default)
     /// mirrors named persistent leases into it without affecting any response,
     /// so the store fills and repairs while the legacy paths stay

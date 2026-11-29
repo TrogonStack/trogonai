@@ -19,6 +19,10 @@ pub trait DockerEngine: Send + Sync {
     ) -> Result<(), DockerError>;
     async fn start_from_checkpoint(&self, container_id: &str, spec: &CheckpointRestoreSpec) -> Result<(), DockerError>;
     async fn create_container_stopped(&self, spec: ContainerRunSpec) -> Result<String, DockerError>;
+    /// Creates the target for a live restore, including any runtime-specific offline mounts.
+    async fn create_checkpoint_target(&self, spec: ContainerRunSpec) -> Result<String, DockerError> {
+        self.create_container_stopped(spec).await
+    }
     /// Ids of every container, running or not, whose label `key` equals `value`.
     async fn list_by_label(&self, key: &str, value: &str) -> Result<Vec<String>, DockerError>;
     /// Force-removes one container by id. A container that is already gone is not an error.

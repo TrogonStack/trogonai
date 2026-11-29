@@ -761,6 +761,7 @@ async fn providers_moving_to_targeted_dispatch_prefer_a_target_and_keep_legacy_w
         ProviderKind::AzureContainerApps,
         ProviderKind::Daytona,
         ProviderKind::E2b,
+        ProviderKind::KubeVirt,
         ProviderKind::LocalDocker,
         ProviderKind::Modal,
         ProviderKind::Vercel,

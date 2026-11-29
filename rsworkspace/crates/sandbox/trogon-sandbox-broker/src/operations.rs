@@ -35,7 +35,9 @@ mod versioned;
 pub use begun::Begun;
 pub use claim_token::ClaimToken;
 pub(crate) use cleanup::CleanupPhase;
-pub use constants::{MAX_ATTEMPTS, OPERATION_RETENTION, OPERATIONS_BUCKET, RETRY_AFTER, STALE_CLAIM_AFTER};
+pub use constants::{
+    CLAIM_RENEW_EVERY, MAX_ATTEMPTS, OPERATION_RETENTION, OPERATIONS_BUCKET, RETRY_AFTER, STALE_CLAIM_AFTER,
+};
 pub use entry::Entry;
 pub use in_memory_operation_store::InMemoryOperationStore;
 pub use keys::{active_key, fingerprint, op_key, target_key};

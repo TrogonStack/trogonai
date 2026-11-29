@@ -223,6 +223,11 @@ pub trait JetStreamGetStreamInfo: Send + Sync + Clone + 'static {
     fn get_info(&self) -> impl Future<Output = Result<stream::Info, stream::InfoError>> + Send;
 }
 
+/// The info a stream handle was opened with, read without a request.
+pub trait JetStreamCachedInfo: Send + Sync + Clone + 'static {
+    fn cached_info(&self) -> stream::Info;
+}
+
 /// Which messages a stream no longer holds: everything below `first_sequence`,
 /// and the sequences in `deleted` above it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -424,6 +429,12 @@ impl JetStreamSubjectPurger for jetstream::stream::Stream {
 impl JetStreamGetStreamInfo for jetstream::stream::Stream {
     async fn get_info(&self) -> Result<stream::Info, stream::InfoError> {
         jetstream::stream::Stream::get_info(self).await
+    }
+}
+
+impl JetStreamCachedInfo for jetstream::stream::Stream {
+    fn cached_info(&self) -> stream::Info {
+        jetstream::stream::Stream::cached_info(self).clone()
     }
 }
 

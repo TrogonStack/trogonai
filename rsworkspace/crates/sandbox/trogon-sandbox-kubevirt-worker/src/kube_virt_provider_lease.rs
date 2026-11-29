@@ -17,10 +17,11 @@ impl KubeVirtProvider {
         &self,
         request: &LeaseRequest,
         lease_id: &LeaseId,
+        target: Option<&trogon_sandbox_contract::DispatchTarget>,
     ) -> Result<ProviderLease, KubeVirtProviderError> {
         let _gate = self.authority_gate(lease_id).lock_owned().await;
         self.refuse_while_held(lease_id).await?;
-        let journal = LeaseJournal::begin(&self.journal, lease_id, &request.tenant)?;
+        let journal = LeaseJournal::begin_assignment(&self.journal, lease_id, &request.tenant, target)?;
         let ops = self
             .ops
             .with_durable_receipts(journal.clone(), crate::LeaseResources::default());

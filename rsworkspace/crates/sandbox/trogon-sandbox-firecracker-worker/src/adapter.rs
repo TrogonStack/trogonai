@@ -373,6 +373,11 @@ impl FirecrackerProvider {
                 }
                 other => anyhow::Error::from(other),
             })
+            // The heartbeat advertises lease epochs, so the grant carries the epoch it was dispatched under.
+            .map(|mut lease| {
+                lease.epoch = identity.target.epoch;
+                lease
+            })
     }
 
     pub async fn cleanup_dispatch(

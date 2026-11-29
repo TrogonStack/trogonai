@@ -75,6 +75,9 @@ impl BrokerCore {
             Err(e) => return RollbackLeaseResponse::Denied(backend(e)),
         };
         let subject = subjects::provider_rollback(record.provider, &req.lease_id);
+        if let Err(error) = super::operation_fence::ensure_claim_held().await {
+            return RollbackLeaseResponse::Denied(error);
+        }
         let reply = match self.bus.request(&subject, body).await {
             Ok(reply) => reply,
             Err(e) => {

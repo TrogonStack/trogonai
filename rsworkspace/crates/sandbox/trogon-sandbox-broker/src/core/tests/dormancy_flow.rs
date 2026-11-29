@@ -536,7 +536,10 @@ async fn a_verb_on_a_suspended_lease_starts_one_wake_and_answers_waking() -> Tes
 async fn wake_on_access_is_one_durable_operation_when_the_store_exists() -> TestResult {
     let (core, bus) = core_offering(DormancyCapability::SUSPEND_MEMORY).await?;
     let store = op_store();
-    let core = core.with_operations(Arc::new(crate::operations::Operations::new(store.clone(), "broker-a")));
+    let core = core.with_operations(Arc::new(crate::operations::Operations::new(
+        store.clone(),
+        "broker-a/1",
+    )));
     assert_wake_on_access(core, bus).await?;
     let operations = crate::operations::Operations::new(store, "reader");
     assert!(operations.list_active().await?.is_empty());

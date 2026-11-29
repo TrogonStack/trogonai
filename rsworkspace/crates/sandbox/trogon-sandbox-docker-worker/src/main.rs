@@ -10,6 +10,7 @@ use std::time::Duration;
 use anyhow::Context as _;
 use async_nats::jetstream;
 use clap::Parser;
+use sha2::{Digest as _, Sha256};
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 use trogon_sandbox_contract::{ProviderKind, WorkerId};
@@ -233,7 +234,14 @@ async fn main() -> anyhow::Result<()> {
     } else {
         None
     };
-    let inner = trogon_sandbox_providers::LocalDockerProvider::with_default_engine(args.egress_proxy_image.clone())?
+    let owner_digest: String = Sha256::digest(owner.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let checkpoint_mount_root = args.state_dir.join(format!("checkpoint-network-{owner_digest}"));
+    let engine =
+        trogon_sandbox_providers::BollardEngine::connect()?.with_checkpoint_mount_root(checkpoint_mount_root.clone());
+    let inner = trogon_sandbox_providers::LocalDockerProvider::new(Arc::new(engine), args.egress_proxy_image.clone())
         .with_owner(owner.clone())
         .with_violation_nats_url(args.nats_url.clone())
         .with_hardening(hardening_from_args(&args))
@@ -244,6 +252,12 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("remove containers left by a previous run")?;
     info!(removed, "removed containers left by a previous run");
+    // The owner sweep has removed every previous restore that referenced these mounts.
+    if let Err(error) = std::fs::remove_dir_all(&checkpoint_mount_root)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        warn!(%error, "could not reclaim previous checkpoint network files");
+    }
     let runtime_docker = bollard::Docker::connect_with_defaults()?;
     let runtime_removed = adapter::command_runtime::CommandRuntime::sweep_owned(&runtime_docker, &owner).await?;
     info!(
@@ -321,6 +335,9 @@ async fn main() -> anyhow::Result<()> {
         warm_pool_config,
     )?
     .with_browser_support(browser_support);
+    if let Err(error) = provider.probe_live_checkpoint().await {
+        warn!(error = %format!("{error:#}"), "Docker live checkpoint unavailable");
+    }
     if let Some(ledger) = dispatch_ledger {
         provider = provider.with_dispatch_ledger(ledger)?;
     }

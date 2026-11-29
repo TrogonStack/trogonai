@@ -1,0 +1,10 @@
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+cargo_build_script(
+    name = "trogonai-harness-upgrade_bs",
+    srcs = ["build.rs"],
+    edition = "2024",
+)
+
+workspace_crate(build_script = ":trogonai-harness-upgrade_bs")

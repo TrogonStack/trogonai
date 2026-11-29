@@ -102,7 +102,7 @@ fn compensate(tenant: &TenantId, id: &str) -> anyhow::Result<CancelOperationRequ
 async fn operation_cancel_before_create_arrival_is_durable_and_prevents_dispatch() -> TestResult {
     let bus = LaunchBus::new(false);
     let store = op_store();
-    let core = durable_core(bus.clone(), store.clone(), "broker-a")?;
+    let core = durable_core(bus.clone(), store.clone(), "broker-a/1")?;
     let request = create_with(ProviderKind::Mock, "canceled-first")?;
     assert_eq!(
         core.handle_cancel_operation(cancel(&request.tenant, "canceled-first")?)
@@ -132,7 +132,7 @@ async fn operation_cancel_before_create_arrival_is_durable_and_prevents_dispatch
 async fn operation_cancel_after_dispatch_cleans_only_the_exact_owned_late_grant() -> TestResult {
     let bus = CancelableLaunchBus::new();
     let store = op_store();
-    let mut core = durable_core(bus.clone(), store.clone(), "broker-a")?;
+    let mut core = durable_core(bus.clone(), store.clone(), "broker-a/1")?;
     use_targeted_worker(&mut core, ProviderKind::Fly).await?;
     let request = create_with(ProviderKind::Fly, "cancel-late-grant")?;
     let tenant = request.tenant.clone();
@@ -174,7 +174,7 @@ async fn operation_cancel_after_dispatch_cleans_only_the_exact_owned_late_grant(
 #[tokio::test]
 async fn operation_cancel_never_deletes_an_adopted_named_lease() -> TestResult {
     let bus = LaunchBus::new(false);
-    let core = durable_core(bus.clone(), op_store(), "broker-a")?;
+    let core = durable_core(bus.clone(), op_store(), "broker-a/1")?;
     let mut existing = create_with(ProviderKind::Mock, "original-owner")?;
     existing.name = Some(LeaseName::new("shared-name")?);
     let LeaseResponse::Granted(original) = core.handle_lease_request(existing).await else {
@@ -210,7 +210,7 @@ async fn operation_cancel_never_deletes_an_adopted_named_lease() -> TestResult {
 #[tokio::test]
 async fn operation_cancel_after_success_discloses_the_live_grant_without_deleting_it() -> TestResult {
     let bus = LaunchBus::new(false);
-    let core = durable_core(bus.clone(), op_store(), "broker-a")?;
+    let core = durable_core(bus.clone(), op_store(), "broker-a/1")?;
     let request = create_with(ProviderKind::Mock, "completed-before-cancel")?;
     let tenant = request.tenant.clone();
     let LeaseResponse::Granted(grant) = core.handle_lease_request(request).await else {
@@ -253,7 +253,7 @@ async fn operation_cancel_after_success_discloses_the_live_grant_without_deletin
 #[tokio::test]
 async fn operation_cancel_intent_from_another_tenant_cannot_cancel_the_owner() -> TestResult {
     let bus = LaunchBus::new(false);
-    let core = durable_core(bus.clone(), op_store(), "broker-a")?;
+    let core = durable_core(bus.clone(), op_store(), "broker-a/1")?;
     assert_eq!(
         core.handle_cancel_operation(cancel(&TenantId::new("foreign")?, "shared-operation-id")?)
             .await,
@@ -273,7 +273,7 @@ async fn operation_cancel_lost_cleanup_ack_remains_pending_across_restart() -> T
     let bus = CancelableLaunchBus::new();
     bus.cleanup_fails.store(true, Ordering::SeqCst);
     let store = op_store();
-    let mut core = durable_core(bus.clone(), store.clone(), "broker-a")?;
+    let mut core = durable_core(bus.clone(), store.clone(), "broker-a/1")?;
     use_targeted_worker(&mut core, ProviderKind::Fly).await?;
     let request = create_with(ProviderKind::Fly, "cancel-recover")?;
     let tenant = request.tenant.clone();
@@ -334,7 +334,7 @@ async fn operation_cancel_capability_and_requested_operation_id_fail_closed_when
         LeaseResponse::Denied(_)
     ));
     assert_eq!(bus.launches()?, 0);
-    let enabled = durable_core(bus, op_store(), "broker-a")?;
+    let enabled = durable_core(bus, op_store(), "broker-a/1")?;
     assert!(
         enabled
             .handle_operation_capabilities(OperationCapabilitiesRequest { tenant: request.tenant })
@@ -349,7 +349,7 @@ async fn operation_cancel_capability_and_requested_operation_id_fail_closed_when
 async fn operation_cancel_legacy_e2b_requires_exact_owned_resource_acknowledgement() -> TestResult {
     let bus = CancelableLaunchBus::new();
     let store = op_store();
-    let core = Arc::new(durable_core(bus.clone(), store.clone(), "broker-a")?);
+    let core = Arc::new(durable_core(bus.clone(), store.clone(), "broker-a/1")?);
     let request = create_with(ProviderKind::E2b, "legacy-owned-cancel")?;
     let tenant = request.tenant.clone();
     let running = core.clone();
@@ -384,7 +384,7 @@ async fn operation_cancel_legacy_lost_owned_cleanup_ack_survives_broker_reopen()
     let bus = CancelableLaunchBus::new();
     bus.cleanup_fails.store(true, Ordering::SeqCst);
     let store = op_store();
-    let core = Arc::new(durable_core(bus.clone(), store.clone(), "broker-a")?);
+    let core = Arc::new(durable_core(bus.clone(), store.clone(), "broker-a/1")?);
     let request = create_with(ProviderKind::E2b, "legacy-owned-retry")?;
     let tenant = request.tenant.clone();
     let running = core.clone();
@@ -436,7 +436,7 @@ async fn operation_cancel_provider_denial_cannot_invent_host_cancellation_intent
             operation_id: id.clone(),
         }))?,
     });
-    let core = durable_core(bus, store.clone(), "broker-a")?;
+    let core = durable_core(bus, store.clone(), "broker-a/1")?;
     let tenant = TenantId::new("owner")?;
     let lease_id = LeaseId::new("owned-pause-lease");
     core.active_leases
@@ -560,7 +560,7 @@ async fn operation_cancel_same_record_cas_fences_a_racing_successful_finish() ->
         armed: AtomicBool::new(true),
         stale_running_read: AtomicBool::new(false),
     });
-    let operations = Arc::new(Operations::new(store.clone(), "broker-a"));
+    let operations = Arc::new(Operations::new(store.clone(), "broker-a/1"));
     let tenant = TenantId::new("owner")?;
     let id = op_id("finish-race")?;
     let lease = LeaseId::new("finish-race-lease");
@@ -608,7 +608,7 @@ async fn operation_cancel_compensates_only_an_opted_in_completed_owned_create() 
     let bus = CancelableLaunchBus::new();
     bus.release.notify_one();
     let store = op_store();
-    let core = durable_core(bus.clone(), store.clone(), "broker-a")?;
+    let core = durable_core(bus.clone(), store.clone(), "broker-a/1")?;
     let request = create_with(ProviderKind::E2b, "completed-owned-compensation")?;
     let tenant = request.tenant.clone();
     let LeaseResponse::Granted(grant) = core.handle_lease_request(request).await else {
@@ -670,7 +670,7 @@ async fn operation_cancel_compensates_only_an_opted_in_completed_owned_create() 
 #[tokio::test]
 async fn operation_cancel_compensation_preserves_an_adopted_named_lease() -> TestResult {
     let bus = LaunchBus::new(false);
-    let core = durable_core(bus.clone(), op_store(), "broker-a")?;
+    let core = durable_core(bus.clone(), op_store(), "broker-a/1")?;
     let mut initial = create_with(ProviderKind::Mock, "named-original")?;
     initial.name = Some(LeaseName::new("retained-adopted")?);
     let LeaseResponse::Granted(original) = core.handle_lease_request(initial).await else {
@@ -709,7 +709,7 @@ async fn operation_cancel_compensation_cannot_retire_a_changed_resource_or_epoch
     for changed_epoch in [false, true] {
         let bus = CancelableLaunchBus::new();
         bus.release.notify_one();
-        let mut core = durable_core(bus.clone(), op_store(), "broker-a")?;
+        let mut core = durable_core(bus.clone(), op_store(), "broker-a/1")?;
         let provider = if changed_epoch {
             use_targeted_worker(&mut core, ProviderKind::Fly).await?;
             ProviderKind::Fly
@@ -763,7 +763,7 @@ async fn operation_cancel_compensation_lost_ack_retains_exact_custody_after_reop
     let bus = CancelableLaunchBus::new();
     bus.release.notify_one();
     let store = op_store();
-    let core = durable_core(bus.clone(), store.clone(), "broker-a")?;
+    let core = durable_core(bus.clone(), store.clone(), "broker-a/1")?;
     let request = create_with(ProviderKind::E2b, "compensation-retry")?;
     let tenant = request.tenant.clone();
     let LeaseResponse::Granted(grant) = core.handle_lease_request(request).await else {
@@ -812,7 +812,7 @@ async fn operation_cancel_compensation_lost_ack_retains_exact_custody_after_reop
 async fn operation_cancel_targeted_completed_named_create_retires_only_its_owned_name() -> TestResult {
     let bus = CancelableLaunchBus::new();
     bus.release.notify_one();
-    let mut core = durable_core(bus.clone(), op_store(), "broker-a")?;
+    let mut core = durable_core(bus.clone(), op_store(), "broker-a/1")?;
     use_targeted_worker(&mut core, ProviderKind::Fly).await?;
     let mut request = create_with(ProviderKind::Fly, "named-target-compensation")?;
     request.name = Some(LeaseName::new("fresh-target-name")?);
@@ -858,7 +858,7 @@ async fn operation_cancel_compensates_when_success_wins_between_lookup_and_cance
         armed: AtomicBool::new(true),
         stale_running_read: AtomicBool::new(false),
     });
-    let core = Arc::new(durable_core(bus.clone(), store.clone(), "broker-a")?);
+    let core = Arc::new(durable_core(bus.clone(), store.clone(), "broker-a/1")?);
     let request = create_with(ProviderKind::E2b, "late-complete-before-cancel-cas")?;
     let tenant = request.tenant.clone();
     let running = core.clone();
