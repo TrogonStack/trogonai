@@ -6,6 +6,9 @@ The Rust producer, receiver and Wasm guest stay in that crate. These Python harn
 drive a reader on a second host and check the evidence. Build the guest and the example binary as
 described in the crate README first. Run every command below from `rsworkspace/`.
 
+This directory is licensed under the [Apache License 2.0](./LICENSE), like the rest of the
+repository, rather than the `experiments/` default.
+
 ## Retry after a lost HTTP response on a second host
 
 The cross-host example uses the Wasm reports from the local run as fixtures. A fresh JetStream stream carries
