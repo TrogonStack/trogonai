@@ -352,6 +352,8 @@ async fn signed_command(nats: &JetStreamTestServer, config: &Path, directory: &P
         signer: trogon_sandbox_protocol::DispatchSigner::new("k8s-test", [19; 32]),
         worker: trogon_sandbox_contract::WorkerId::new("worker-binary")?,
     };
+    // An empty registry config keeps the run off the host's Docker credentials; the worker refuses a missing one.
+    std::fs::write(directory.join("config.json"), "{}")?;
     command
         .env("DOCKER_CONFIG", directory)
         .env("SANDBOX_K8S_DISPATCH_STATE_DIR", directory)
@@ -590,6 +592,89 @@ async fn cleanup_during_allocation_prevents_the_in_flight_grant() -> TestResult 
     assert!(grant["provider_error"].is_string(), "{grant}");
     assert_eq!(cleaned["outcome"], "cleaned", "{cleaned}");
     assert!(cluster.names("jobs").is_empty());
+    assert!(stop(child).await?.success());
+    Ok(())
+}
+
+/// A targeted cleanup ends the lease's terminals before it reclaims the Job and Pod, as a cancel does: even when the
+/// reclaim fails, the client gets its Exit frame instead of hanging on a sandbox that is going away.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_targeted_cleanup_ends_the_lease_terminals_before_reclaiming_its_resources() -> TestResult {
+    let nats = JetStreamTestServer::start().await;
+    let cluster = Cluster::start().await?;
+    let directory = tempfile::tempdir()?;
+    let config = kubeconfig(directory.path(), cluster.endpoint())?;
+    let (mut command, api) = signed_command(&nats, &config, directory.path()).await?;
+    let (child, _) = serve(&mut command, &nats).await?;
+    let request = lease_request_with(json!({"network_policy":"deny_all"}))?;
+    let granted = api.dispatch("lease-t", "attempt-a", &request).await?;
+    assert_eq!(granted["attempt_id"], "attempt-a", "{granted}");
+
+    // The terminal's command stays open, so only the cleanup can end it.
+    cluster.script(ExecScript::new(".sbx-term-term-1").hold());
+    let terminal = trogon_sandbox_contract::TerminalId::new("term-1")?;
+    let mut output = api.client.subscribe(subjects::terminal_output(&terminal)).await?;
+    api.client.flush().await?;
+    let opened = api
+        .verb(
+            subjects::provider_terminal(ProviderKind::K8sMicroVm, &LeaseId::new("lease-t")),
+            "lease-t",
+            "attempt-a",
+            json!({"lease_id": "lease-t", "terminal_id": "term-1", "op": "open", "cols": 80, "rows": 24}),
+        )
+        .await?;
+    assert_eq!(opened["outcome"], "opened", "{opened}");
+
+    cluster.state().fail_deletes = 100;
+    let failed = api.cleanup("lease-t", "attempt-a", "attempt-a").await?;
+    assert_eq!(failed["outcome"], "failed", "{failed}");
+    let ended = async {
+        while let Some(message) = output.next().await {
+            let frame: trogon_sandbox_contract::TerminalOutput = serde_json::from_slice(&message.payload)?;
+            if let trogon_sandbox_contract::TerminalOutput::Exit { exit_code, .. } = frame {
+                return Ok::<_, Box<dyn std::error::Error>>(exit_code);
+            }
+        }
+        Err("the terminal output ended without an Exit frame".into())
+    };
+    // No exit code: the worker ended the session, the command did not exit.
+    assert_eq!(tokio::time::timeout(Duration::from_secs(15), ended).await??, None);
+
+    cluster.state().fail_deletes = 0;
+    let cleaned = api.cleanup("lease-t", "attempt-a", "attempt-a").await?;
+    assert_eq!(cleaned["outcome"], "cleaned", "{cleaned}");
+    cluster.release();
+    assert!(stop(child).await?.success());
+    Ok(())
+}
+
+/// A dispatch store that can no longer be read still lets the heartbeat count the leases the worker serves, as the
+/// shared held-lease count does, instead of reporting the replica full and taking it out of rotation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unreadable_dispatch_store_counts_only_the_served_leases() -> TestResult {
+    let nats = JetStreamTestServer::start().await;
+    let cluster = Cluster::start().await?;
+    let directory = tempfile::tempdir()?;
+    let config = kubeconfig(directory.path(), cluster.endpoint())?;
+    let (mut command, api) = signed_command(&nats, &config, directory.path()).await?;
+    let (child, _) = serve(&mut command, &nats).await?;
+    let granted = api.dispatch("lease-u", "attempt-a", &lease_request()?).await?;
+    assert_eq!(granted["attempt_id"], "attempt-a", "{granted}");
+
+    rusqlite::Connection::open(directory.path().join("attempts.sqlite3"))?
+        .execute_batch("DROP TABLE k8s_allocations; DROP TABLE k8s_assignments;")?;
+    let mut beats = api
+        .client
+        .subscribe(subjects::worker_heartbeat_filter(ProviderKind::K8sMicroVm))
+        .await?;
+    // The first beat may have been counted before the drop; the second cannot have been.
+    for _ in 0..2 {
+        let message = tokio::time::timeout(Duration::from_secs(30), beats.next())
+            .await?
+            .ok_or("no heartbeat")?;
+        let beat: Value = serde_json::from_slice(&message.payload)?;
+        assert_eq!(beat["capacity"]["current_leases"], 1, "{beat}");
+    }
     assert!(stop(child).await?.success());
     Ok(())
 }

@@ -327,7 +327,7 @@ impl State {
             ("DELETE", Some(name)) => {
                 if self.fail_deletes > 0 {
                     self.fail_deletes -= 1;
-                    return (503, status(503, "Unavailable"));
+                    return (500, status(500, "InternalError")); // kube's default client retries a 503
                 }
                 let key = (collection.to_string(), name.to_string());
                 let Some(current) = self.objects.get_mut(&key) else {

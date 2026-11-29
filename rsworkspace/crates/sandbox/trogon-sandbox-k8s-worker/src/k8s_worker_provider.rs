@@ -152,16 +152,22 @@ impl K8sWorkerProvider {
     }
 
     /// Capacity stays occupied until cleanup confirms that the lease's resources are gone.
+    ///
+    /// The in-memory leases are collected before the dispatch store is read, so neither map stays locked across that
+    /// read. A store that cannot be read is logged and leaves only those leases counted, as the shared
+    /// [`held_lease_count`](trogon_sandbox_protocol::held_lease_count) does, rather than taking the replica out of
+    /// rotation.
     pub async fn active_lease_count(&self) -> usize {
-        let active = self.active.lock().await;
-        let cleanup = self.cleanup.lock().await;
-        let mut leases: std::collections::HashSet<_> = active.keys().chain(cleanup.keys()).cloned().collect();
+        let mut leases: std::collections::HashSet<_> = {
+            let active = self.active.lock().await;
+            let cleanup = self.cleanup.lock().await;
+            active.keys().chain(cleanup.keys()).cloned().collect()
+        };
         if let Some(store) = &self.dispatch_store {
             match store.leases() {
                 Ok(held) => leases.extend(held),
                 Err(error) => {
-                    tracing::error!(%error, "cannot read outstanding targeted assignments");
-                    return usize::MAX;
+                    tracing::warn!(%error, "cannot read outstanding targeted assignments; counting only served leases");
                 }
             }
         }

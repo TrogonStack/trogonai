@@ -59,3 +59,18 @@ pub enum K8sWorkerError {
         stderr: String,
     },
 }
+
+impl From<trogon_sandbox_protocol::AttemptLedgerError> for K8sWorkerError {
+    fn from(error: trogon_sandbox_protocol::AttemptLedgerError) -> Self {
+        Self::Dispatch(crate::K8sDispatchError::Ledger(error))
+    }
+}
+
+impl trogon_sandbox_protocol::LedgerFailure for K8sWorkerError {
+    fn ledger_failure(&self) -> Option<&trogon_sandbox_protocol::AttemptLedgerError> {
+        match self {
+            Self::Dispatch(crate::K8sDispatchError::Ledger(error)) => Some(error),
+            _ => None,
+        }
+    }
+}

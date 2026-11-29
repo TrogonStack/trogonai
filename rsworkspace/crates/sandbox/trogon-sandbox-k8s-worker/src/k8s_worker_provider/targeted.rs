@@ -49,8 +49,7 @@ impl TargetedHost for K8sTargetedHost {
                 receipt.epoch = target.epoch;
                 Ok::<_, K8sWorkerError>(receipt)
             })
-            .await
-            .map_err(K8sDispatchError::from)?;
+            .await?;
         let _gate = self.provider.authority_gate(lease).lock_owned().await;
         let Some((tenant, current)) = self.store.assignment(lease)? else {
             return Err(K8sDispatchError::Foreign.into());
@@ -175,6 +174,19 @@ impl K8sTargetedHost {
                     self.store.observe(found)?;
                 }
                 let receipts = self.store.receipts(lease)?;
+                // A cleanup that reclaims the lease's live sandbox ends its terminals first, as a cancel does, so a
+                // client gets its Exit frame before the Job or Pod goes away. A lease still served by a newer
+                // allocation keeps its sessions.
+                let retiring = self
+                    .provider
+                    .active
+                    .lock()
+                    .await
+                    .get(lease)
+                    .is_none_or(|held| receipts.contains(&held.owner));
+                if retiring {
+                    self.terminals.close_lease(lease).await;
+                }
                 self.provider.inner.release_resources(&receipts).await?;
                 let retired = {
                     let mut active = self.provider.active.lock().await;
@@ -195,7 +207,6 @@ impl K8sTargetedHost {
                     }
                 }
                 if retired {
-                    self.terminals.close_lease(lease).await;
                     self.provider.forget_lease_state(lease).await;
                 }
                 self.store.forget(lease)?;
