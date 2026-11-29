@@ -51,6 +51,10 @@ async fn prior_delivery(http: &reqwest::Client, origin: &str, key: &str) -> &'st
     "delivery unknown"
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(debug_remnants, reason = "the harness logs why the receiver exits for restart")
+)]
 pub(super) async fn run(options: Options) -> Result<(), Box<dyn Error + Send + Sync>> {
     let db = Connection::open(options.journal)?;
     db.execute_batch(

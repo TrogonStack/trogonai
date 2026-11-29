@@ -45,7 +45,7 @@ enum Worker {
 
 #[derive(Debug, thiserror::Error)]
 #[error("delivery worker exited with {0}")]
-struct WorkerFailure(ExitStatus);
+struct WorkerExitError(ExitStatus);
 
 fn worker(mode: &str, database: &Path, ids: &[Uuid]) -> Result<(), Box<dyn Error>> {
     let status = Command::new(std::env::current_exe()?)
@@ -54,11 +54,15 @@ fn worker(mode: &str, database: &Path, ids: &[Uuid]) -> Result<(), Box<dyn Error
         .args(ids.iter().map(Uuid::to_string))
         .status()?;
     if !status.success() {
-        return Err(WorkerFailure(status).into());
+        return Err(WorkerExitError(status).into());
     }
     Ok(())
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(debug_remnants, reason = "the example prints its delivery report")
+)]
 fn verify(db: &Connection, id: Uuid, writes: &[&str], denials: &[(&str, &str)]) -> rusqlite::Result<()> {
     let id = id.to_string();
     let actual_writes = db
@@ -127,6 +131,10 @@ async fn experiment(guest: &Path, database: &Path) -> Result<(), Box<dyn Error>>
 }
 
 #[tokio::main(flavor = "current_thread")]
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(debug_remnants, reason = "the harness reads the produced artifact ID from stdout")
+)]
 async fn main() -> Result<(), Box<dyn Error>> {
     let args = Args::parse();
     match args.worker {
