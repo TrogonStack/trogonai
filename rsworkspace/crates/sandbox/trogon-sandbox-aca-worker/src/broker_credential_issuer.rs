@@ -2,7 +2,9 @@ use std::num::NonZeroU32;
 
 use async_trait::async_trait;
 use trogon_nats::RequestClient;
-use trogon_sandbox_contract::{CredentialProvider, CredentialScope, PullSecretId, ShortLivedToken, TenantId};
+use trogon_sandbox_contract::{
+    CredentialProvider, CredentialScope, PullSecretId, ServiceAccountId, ShortLivedToken, TenantId,
+};
 use trogon_sandbox_credential_client::{CredentialClient, IssueParams};
 
 use crate::{AcaError, CredentialIssuer};
@@ -37,7 +39,7 @@ where
                 pull_secret_id: pull_secret_id.clone(),
                 scope,
                 ttl_seconds,
-                requester: None,
+                requester: ServiceAccountId::new("aca-worker"),
             })
             .await?;
         Ok(issued.token)

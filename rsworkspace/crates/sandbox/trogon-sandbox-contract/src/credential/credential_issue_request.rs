@@ -12,8 +12,8 @@ pub struct CredentialIssueRequest {
     pub pull_secret_id: PullSecretId,
     pub scope: CredentialScope,
     pub ttl_seconds: NonZeroU32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub requester: Option<ServiceAccountId>,
+    /// Who is asking. The audit trail records it, so a request that does not name its requester is rejected.
+    pub requester: ServiceAccountId,
     /// Absent from clients that predate the fence. The broker accepts such a request unless it requires the fence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fence: Option<PolicyFence>,
