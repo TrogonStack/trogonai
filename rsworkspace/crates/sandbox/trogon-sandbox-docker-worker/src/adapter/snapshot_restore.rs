@@ -9,49 +9,67 @@ pub(super) fn restored_image_tag(digest: &Digest) -> String {
     format!("trogon-sandbox-restore:restored-{}", digest.as_str().replace(':', "-"))
 }
 
+pub(super) enum ResolvedSnapshot {
+    Rootfs(String),
+    Checkpoint(crate::snapshot::PulledSnapshotLayer),
+}
+
 impl DockerWorkerProvider {
-    pub(super) async fn restore_snapshot_image(&self, reference: &OciArtifactRef) -> anyhow::Result<String> {
+    pub(super) async fn resolve_snapshot(&self, reference: &OciArtifactRef) -> anyhow::Result<ResolvedSnapshot> {
         verify_if_configured(self.cosign_verifier.as_ref(), reference)
             .await
             .map_err(trogon_sandbox_cosign::into_pull_error)?;
-        let pulled = pull_snapshot_layer(&self.oci_client, reference).await?;
-        if layer_is_checkpoint(&pulled.annotations) {
-            anyhow::bail!("checkpoint artifact requires SandboxImage::Snapshot.parent and live restore path");
+        if let Some(id) = self.digest_cache.imported_image(&reference.digest) {
+            // Recheck access to the requested registry and repository on every lease.
+            self.oci_client.head_manifest(reference).await?;
+            match self.docker.inspect_image(&id).await {
+                Ok(_) => {
+                    self.digest_cache.touch(reference.digest.clone());
+                    return Ok(ResolvedSnapshot::Rootfs(id));
+                }
+                Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => {}
+                Err(error) => return Err(error.into()),
+            }
         }
 
-        if self.digest_cache.contains(&reference.digest) {
-            info!(digest = %reference.digest, "snapshot digest cache hit");
-            self.digest_cache.touch(reference.digest.clone());
-        } else {
-            let raw_tar = gunzip_tar(&pulled.data)?;
-            let image_ref = self
-                .inner
-                .import_rootfs_image(&raw_tar, &restored_image_tag(&reference.digest))
-                .await?;
-            self.digest_cache.touch(reference.digest.clone());
-            return Ok(image_ref);
+        let layer = pull_snapshot_layer(&self.oci_client, reference).await?;
+        if layer_is_checkpoint(&layer.annotations) {
+            return Ok(ResolvedSnapshot::Checkpoint(layer));
         }
-
-        Ok(restored_image_tag(&reference.digest))
+        let raw = gunzip_tar(&layer.data)?;
+        let imported = self
+            .inner
+            .import_rootfs_image(&raw, &restored_image_tag(&reference.digest))
+            .await?;
+        let id = self
+            .docker
+            .inspect_image(&imported)
+            .await?
+            .id
+            .context("imported rootfs has no Docker image ID")?;
+        self.digest_cache.record_import(reference.digest.clone(), id.clone());
+        Ok(ResolvedSnapshot::Rootfs(id))
     }
 
-    pub(super) async fn try_restore_live_checkpoint(
+    pub(super) async fn restore_snapshot_image(&self, reference: &OciArtifactRef) -> anyhow::Result<String> {
+        match self.resolve_snapshot(reference).await? {
+            ResolvedSnapshot::Rootfs(id) => Ok(id),
+            ResolvedSnapshot::Checkpoint(_) => {
+                anyhow::bail!("checkpoint artifact requires SandboxImage::Snapshot.parent and live restore path")
+            }
+        }
+    }
+
+    pub(super) async fn restore_live_checkpoint(
         &self,
+        pulled: crate::snapshot::PulledSnapshotLayer,
         reference: &OciArtifactRef,
         parent: Option<&OciImageRef>,
         req: &LeaseRequest,
         lease_id: &LeaseId,
         assignment: Option<&trogon_sandbox_contract::LeaseAttemptIdentity>,
-    ) -> anyhow::Result<Option<ProviderLease>> {
-        let pulled = pull_snapshot_layer(&self.oci_client, reference).await?;
-        if !layer_is_checkpoint(&pulled.annotations) {
-            return Ok(None);
-        }
-
+    ) -> anyhow::Result<ProviderLease> {
         self.require_live_checkpoint()?;
-        verify_if_configured(self.cosign_verifier.as_ref(), reference)
-            .await
-            .map_err(trogon_sandbox_cosign::into_pull_error)?;
         let checkpoint_name = checkpoint_name_from_annotations(&pulled.annotations)
             .ok_or_else(|| anyhow::anyhow!("checkpoint artifact missing trogon.docker.checkpoint.name annotation"))?;
         let parent = parent.ok_or_else(|| {
@@ -148,6 +166,6 @@ impl DockerWorkerProvider {
 
         self.rollback_state.remember(lease_id, req).await;
         self.record_start_baseline(lease_id, &container_id).await;
-        Ok(Some(receipt))
+        Ok(receipt)
     }
 }

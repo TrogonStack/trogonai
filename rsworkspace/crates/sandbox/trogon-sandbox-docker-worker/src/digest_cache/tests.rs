@@ -43,3 +43,17 @@ fn a_poisoned_lock_still_serves_the_cache() -> TestResult {
     assert_eq!(cache.digests().len(), 1);
     Ok(())
 }
+
+#[test]
+fn locality_and_imported_image_have_distinct_lifetimes() -> TestResult {
+    let cache = DigestCache::new(1);
+    let first = digest("aaa")?;
+    cache.touch(first.clone());
+    assert_eq!(cache.imported_image(&first), None);
+    cache.record_import(first.clone(), "image-id".into());
+    cache.touch(first.clone());
+    assert_eq!(cache.imported_image(&first).as_deref(), Some("image-id"));
+    cache.touch(digest("bbb")?);
+    assert_eq!(cache.imported_image(&first), None);
+    Ok(())
+}

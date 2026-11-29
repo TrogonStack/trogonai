@@ -42,6 +42,8 @@ async fn warm_pool_reuses_containers_for_same_digest() -> TestResult {
     let provider = build_registry_provider(&zot, pool_config(3)).await?;
     let req = snapshot_lease_request(&artifact_ref, "warm-pool-test")?;
 
+    // Export advertises a digest before this daemon has imported its restore image.
+    provider.digest_cache.touch(artifact_ref.digest.clone());
     let cold_latency = lease_and_release(&provider, &req).await?;
     let population = provider.warm_pool_population().await;
     assert_eq!(

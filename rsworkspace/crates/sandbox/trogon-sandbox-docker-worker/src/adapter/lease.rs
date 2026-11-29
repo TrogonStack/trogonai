@@ -77,13 +77,18 @@ impl DockerWorkerProvider {
             .await?;
         }
 
-        if let SandboxImage::Snapshot { reference, parent } = req.spec.image()
-            && let Some(lease) = self
-                .try_restore_live_checkpoint(reference, parent.as_ref(), req, lease_id, assignment)
-                .await?
-        {
-            return Ok(lease);
-        }
+        let restored_image = if let SandboxImage::Snapshot { reference, parent } = req.spec.image() {
+            match self.resolve_snapshot(reference).await? {
+                snapshot_restore::ResolvedSnapshot::Rootfs(id) => Some(id),
+                snapshot_restore::ResolvedSnapshot::Checkpoint(layer) => {
+                    return self
+                        .restore_live_checkpoint(layer, reference, parent.as_ref(), req, lease_id, assignment)
+                        .await;
+                }
+            }
+        } else {
+            None
+        };
 
         // Warm containers are shaped at refill time, so a lease that asks for
         // its own size cannot be handed one.
@@ -172,7 +177,7 @@ impl DockerWorkerProvider {
 
         self.cold_start_count.fetch_add(1, Ordering::Relaxed);
 
-        let (prepared, _scratch) = self.prepare_lease_request(req, lease_id).await?;
+        let (prepared, _scratch) = self.prepare_lease_request(req, lease_id, restored_image).await?;
 
         let snapshot_meta = match req.spec.image() {
             SandboxImage::Snapshot { reference, .. } => Some((reference.digest.clone(), reference.clone())),
@@ -365,6 +370,7 @@ impl DockerWorkerProvider {
         &self,
         req: &LeaseRequest,
         lease_id: &LeaseId,
+        restored_image: Option<String>,
     ) -> anyhow::Result<(LeaseRequest, Option<PathBuf>)> {
         let mut req = req.clone();
         let mut scratch_dir: Option<PathBuf> = None;
@@ -415,11 +421,7 @@ impl DockerWorkerProvider {
             )?;
         }
 
-        if let SandboxImage::Snapshot { reference, .. } = req.spec.image() {
-            let image_ref = self
-                .restore_snapshot_image(reference)
-                .await
-                .context("restore snapshot image")?;
+        if let Some(image_ref) = restored_image {
             let image = SandboxImage::Registry {
                 reference: OciImageRef::parse_unqualified(&image_ref),
                 pull_secret: None,
