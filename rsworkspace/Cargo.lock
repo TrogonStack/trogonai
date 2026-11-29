@@ -3505,6 +3505,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "djs-core"
+version = "0.0.0"
+source = "git+https://github.com/earendil-works/djs?rev=dd9480ebcf7193afdf6569bab7826fd187599f3d#dd9480ebcf7193afdf6569bab7826fd187599f3d"
+dependencies = [
+ "djs-libm",
+]
+
+[[package]]
+name = "djs-embed"
+version = "0.0.0"
+source = "git+https://github.com/earendil-works/djs?rev=dd9480ebcf7193afdf6569bab7826fd187599f3d#dd9480ebcf7193afdf6569bab7826fd187599f3d"
+dependencies = [
+ "djs-core",
+ "djs-prelude",
+]
+
+[[package]]
+name = "djs-libm"
+version = "0.0.0"
+source = "git+https://github.com/earendil-works/djs?rev=dd9480ebcf7193afdf6569bab7826fd187599f3d#dd9480ebcf7193afdf6569bab7826fd187599f3d"
+
+[[package]]
+name = "djs-lzrc"
+version = "0.0.0"
+source = "git+https://github.com/earendil-works/djs?rev=dd9480ebcf7193afdf6569bab7826fd187599f3d#dd9480ebcf7193afdf6569bab7826fd187599f3d"
+
+[[package]]
+name = "djs-prelude"
+version = "0.0.0"
+source = "git+https://github.com/earendil-works/djs?rev=dd9480ebcf7193afdf6569bab7826fd187599f3d#dd9480ebcf7193afdf6569bab7826fd187599f3d"
+dependencies = [
+ "djs-core",
+ "djs-lzrc",
+]
+
+[[package]]
 name = "docker_credential"
 version = "1.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -13662,6 +13698,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogonai-harness-auth"
+version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "futures-executor",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "trogonai-harness-host",
+ "trogonai-harness-text",
+ "trogonai-harness-types",
+]
+
+[[package]]
 name = "trogonai-harness-host"
 version = "0.0.1"
 dependencies = [
@@ -13673,6 +13723,35 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "trogonai-harness-types",
+]
+
+[[package]]
+name = "trogonai-harness-jsonrpc"
+version = "0.0.1"
+dependencies = [
+ "futures-executor",
+ "futures-util",
+ "serde_json",
+ "thiserror 2.0.21",
+ "trogonai-harness-host",
+]
+
+[[package]]
+name = "trogonai-harness-script-djs"
+version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "djs-embed",
+ "trogonai-harness-host",
+]
+
+[[package]]
+name = "trogonai-harness-telemetry"
+version = "0.0.1"
+dependencies = [
+ "thiserror 2.0.21",
+ "trogonai-harness-host",
  "trogonai-harness-types",
 ]
 
@@ -13703,6 +13782,39 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "trogonai-harness-upgrade"
+version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures-executor",
+ "futures-util",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "trogonai-harness-host",
+ "trogonai-harness-text",
+ "trogonai-harness-types",
+]
+
+[[package]]
+name = "trogonai-harness-workspace"
+version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "criterion",
+ "futures-executor",
+ "regex",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "trogonai-harness-host",
+ "trogonai-harness-text",
+ "trogonai-harness-types",
 ]
 
 [[package]]
