@@ -5,6 +5,7 @@ mod docker_support;
 mod zot_support;
 
 use std::num::NonZeroU32;
+use std::process::ExitStatus;
 use std::sync::Arc;
 
 use anyhow::Context;
@@ -25,7 +26,25 @@ fn desktop_request(mut request: LeaseRequest) -> TestResult<LeaseRequest> {
     Ok(request)
 }
 
-async fn workbook(container: &str, action: &str, marker: &str, value: Option<&str>) -> anyhow::Result<()> {
+#[derive(Debug, thiserror::Error)]
+enum WorkbookError {
+    #[error("could not run workbook {action} on {container}: {source}")]
+    Run {
+        action: String,
+        container: String,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("workbook {action} on {container} exited with {status}: {}", String::from_utf8_lossy(.stderr))]
+    Exit {
+        action: String,
+        container: String,
+        status: ExitStatus,
+        stderr: Vec<u8>,
+    },
+}
+
+async fn workbook(container: &str, action: &str, marker: &str, value: Option<&str>) -> Result<(), WorkbookError> {
     let output = tokio::process::Command::new("docker")
         .args([
             "exec",
@@ -37,12 +56,20 @@ async fn workbook(container: &str, action: &str, marker: &str, value: Option<&st
         ])
         .args(value)
         .output()
-        .await?;
-    anyhow::ensure!(
-        output.status.success(),
-        "{action} on {container}: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+        .await
+        .map_err(|source| WorkbookError::Run {
+            action: action.to_owned(),
+            container: container.to_owned(),
+            source,
+        })?;
+    if !output.status.success() {
+        return Err(WorkbookError::Exit {
+            action: action.to_owned(),
+            container: container.to_owned(),
+            status: output.status,
+            stderr: output.stderr,
+        });
+    }
     Ok(())
 }
 
