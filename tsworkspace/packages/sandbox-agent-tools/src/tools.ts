@@ -4,7 +4,14 @@ import {
   FileOpUnsupportedError,
   SandboxWsError,
 } from '@trogonai/sandbox-ws-client';
-import type { Command, CommandFinished, Sandbox, SandboxWsClient, WireSearchMatch } from '@trogonai/sandbox-ws-client';
+import type {
+  Command,
+  CommandFinished,
+  Sandbox,
+  SandboxWsClient,
+  WireSearchMatch,
+  WireSkippedFile,
+} from '@trogonai/sandbox-ws-client';
 import { z } from 'zod';
 
 import { TOOL_NAMES, toolDescriptions, toolSchemas } from './schemas.js';
@@ -20,7 +27,7 @@ export interface NativeFileOps {
   search(
     path: string,
     opts: { pattern: string; glob?: string; maxResults: number },
-  ): Promise<{ matches: WireSearchMatch[]; truncated: boolean }>;
+  ): Promise<{ matches: WireSearchMatch[]; truncated: boolean; skipped: WireSkippedFile[] }>;
   list(
     path: string,
     opts: { recursive: boolean; maxEntries: number },
@@ -38,12 +45,12 @@ export function nativeFileOps(
       return { occurrences };
     },
     async search(path, opts) {
-      const { matches, truncated } = await client.searchFiles(sandboxId, path, {
+      const { matches, truncated, skipped } = await client.searchFiles(sandboxId, path, {
         pattern: opts.pattern,
         glob: opts.glob,
         maxResults: opts.maxResults,
       });
-      return { matches, truncated };
+      return { matches, truncated, skipped };
     },
     async list(path, opts) {
       const { entries, truncated } = await client.listDir(sandboxId, path, {
@@ -529,9 +536,9 @@ export function createSandboxTools(sandbox: ToolSandbox, options: SandboxToolsOp
   async function searchContents(path: string, pattern: string, glob: string | undefined, max: number): Promise<string> {
     if (native !== undefined) {
       try {
-        const { matches, truncated } = await native.search(path, { pattern, glob, maxResults: max });
+        const { matches, truncated, skipped } = await native.search(path, { pattern, glob, maxResults: max });
         const lines = matches.map((m) => (m.line === undefined ? m.path : `${m.path}:${m.line}: ${m.text ?? ''}`));
-        return searchReport(path, lines, truncated, max);
+        return searchReport(path, lines, truncated, max, skipped);
       } catch (err) {
         if (!(err instanceof FileOpUnsupportedError)) {
           throw err;
@@ -553,9 +560,20 @@ export function createSandboxTools(sandbox: ToolSandbox, options: SandboxToolsOp
     return searchReport(path, lines.slice(0, max), lines.length > max || result.truncated, max);
   }
 
-  function searchReport(path: string, lines: string[], truncated: boolean, max: number): string {
+  function searchReport(
+    path: string,
+    lines: string[],
+    truncated: boolean,
+    max: number,
+    skipped: readonly WireSkippedFile[] = [],
+  ): string {
     const head = lines.length === 0 ? `ok, no matches under ${path}` : `ok, ${lines.length} match(es) under ${path}`;
-    const note = truncated ? `Note: results capped at ${max}; narrow the path or glob.` : '';
+    const capped = truncated ? `Note: results capped at ${max}; narrow the path or glob.` : '';
+    const unread =
+      skipped.length === 0
+        ? ''
+        : `Note: ${skipped.length} file(s) could not be read and were not searched: ${skipped.map((s) => s.path).join(', ')}.`;
+    const note = [capped, unread].filter((part) => part.length > 0).join('\n');
     return verdict(head, note, clip(lines.join('\n'), cfg.maxOutputChars).text);
   }
 

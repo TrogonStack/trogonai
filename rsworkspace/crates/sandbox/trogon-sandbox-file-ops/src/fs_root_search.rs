@@ -3,7 +3,8 @@ use std::path::PathBuf;
 
 use regex::RegexBuilder;
 use trogon_sandbox_contract::{
-    FileCaseSensitivity, FileOp, FileOpResponse, FileResultTruncation, FileSearchSyntax, SearchMatch,
+    FileCaseSensitivity, FileOp, FileOpErrorKind, FileOpResponse, FileResultTruncation, FileSearchSyntax, SearchMatch,
+    SkippedFile,
 };
 
 use crate::constants::{MAX_MATCH_LINE_CHARS, MAX_SEARCH_SCAN_BYTES, REGEX_SIZE_LIMIT};
@@ -68,6 +69,7 @@ impl FsRoot {
 
         let mut matches = Vec::new();
         let mut truncated = false;
+        let mut skipped = Vec::new();
         let mut files_scanned = 0u64;
         let mut scanned_bytes = 0u64;
         'files: for (relative, host, length) in files {
@@ -96,13 +98,27 @@ impl FsRoot {
             if length > file_cap {
                 continue;
             }
-            scanned_bytes = scanned_bytes.saturating_add(length);
-            if scanned_bytes > MAX_SEARCH_SCAN_BYTES {
+            if scanned_bytes.saturating_add(length) > MAX_SEARCH_SCAN_BYTES {
                 truncated = true;
                 break;
             }
-            // A file that cannot be read has nothing to match, and still counts as scanned.
-            let bytes = fs::read(&host).unwrap_or_default();
+            // A file that cannot be read is reported as skipped, never counted as scanned.
+            let bytes = match fs::read(&host) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    skipped.push(SkippedFile {
+                        path: relative,
+                        kind: if error.kind() == std::io::ErrorKind::PermissionDenied {
+                            FileOpErrorKind::PermissionDenied
+                        } else {
+                            FileOpErrorKind::Io
+                        },
+                        message: error.to_string(),
+                    });
+                    continue;
+                }
+            };
+            scanned_bytes = scanned_bytes.saturating_add(length);
             files_scanned += 1;
             if bytes.iter().take(8192).any(|byte| *byte == 0) {
                 continue;
@@ -125,6 +141,7 @@ impl FsRoot {
         Ok(FileOpResponse::SearchResults {
             matches,
             truncated: FileResultTruncation::from(truncated),
+            skipped,
             files_scanned,
         })
     }

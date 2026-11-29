@@ -133,6 +133,7 @@ import type {
   WireFileStat,
   WireFileWatchEvent,
   WireSearchMatch,
+  WireSkippedFile,
   TerminalOpenRequest,
   TerminalOutputEvent,
 } from './wire.ts';
@@ -953,6 +954,7 @@ export class SandboxWsClient {
   ): Promise<{
     matches: WireSearchMatch[];
     truncated: boolean;
+    skipped: WireSkippedFile[];
     filesScanned: number;
   }> {
     const reply = await this.fileOp(
@@ -973,6 +975,7 @@ export class SandboxWsClient {
     return {
       matches: reply.matches,
       truncated: reply.truncated,
+      skipped: reply.skipped,
       filesScanned: reply.files_scanned,
     };
   }

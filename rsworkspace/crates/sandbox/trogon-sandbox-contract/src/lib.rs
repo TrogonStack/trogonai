@@ -877,7 +877,7 @@ pub use s3_bucket_name::S3BucketName;
 pub use s3_bucket_name_error::S3BucketNameError;
 pub use sandbox::*;
 pub use sdk_feature::SdkFeature;
-pub use search_match::SearchMatch;
+pub use search_match::{SearchMatch, SkippedFile};
 pub use secret::*;
 pub use service_account_id::ServiceAccountId;
 pub use set_snapshot_tag_request::SetSnapshotTagRequest;

@@ -258,6 +258,7 @@ fn collection_truncation_marks_only_search_results() {
     let results = |truncated| FileOpResponse::SearchResults {
         matches: vec![],
         truncated,
+        skipped: vec![],
         files_scanned: 3,
     };
     assert_eq!(
