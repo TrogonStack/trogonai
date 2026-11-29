@@ -15,6 +15,7 @@ use trogonai_harness_types::ToolName;
 use wasmtime::Engine;
 use wasmtime::component::Component;
 
+use crate::check_service::CheckAdmission;
 use crate::desktop_service::{DesktopAdmission, DesktopGrant, DesktopRequest};
 use crate::http_service::{HttpGrant, HttpLimits};
 use crate::mutation_approval::{ComponentMutationApproval, MutationWorkspace};
@@ -231,7 +232,7 @@ impl ToolRoleAuthority {
                  pass --allow-workspace-files or --admit-workspace"
             );
         }
-        if world == ToolRoleWorld::Process && self.process.is_none() {
+        if matches!(world, ToolRoleWorld::Process | ToolRoleWorld::Check) && self.process.is_none() {
             bail!(
                 "tool component {shown} runs processes, but process execution was not \
                  admitted; pass --admit-process"
@@ -322,6 +323,8 @@ pub struct NativeToolRoles {
     directories: Option<Arc<dyn DirectoryTree>>,
     /// The embedding's own filesystem, by path, for search.
     files: Option<Arc<dyn trogonai_harness_host::FileSystem>>,
+    /// The declared checks a `check-tool` role may run, and their receipts.
+    checks: Option<CheckAdmission>,
 }
 
 impl std::fmt::Debug for NativeToolRoles {
@@ -355,6 +358,7 @@ impl NativeToolRoles {
             budget: ResourceBudget::default(),
             directories: None,
             files: None,
+            checks: None,
         })
     }
 
@@ -409,6 +413,7 @@ impl NativeToolRoles {
             budget: ResourceBudget::default(),
             directories: None,
             files: None,
+            checks: None,
         })
     }
 
@@ -436,6 +441,20 @@ impl NativeToolRoles {
         self.directories = Some(directories);
         self.files = Some(files);
         self
+    }
+
+    /// Lets a `check-tool` role run the checks `admission` declares and keep
+    /// their receipts there. Without it, such a role's calls are unavailable.
+    #[must_use]
+    pub fn with_checks(mut self, admission: CheckAdmission) -> Self {
+        self.checks = Some(admission);
+        self
+    }
+
+    /// The declared checks a `check-tool` role was admitted to run.
+    #[must_use]
+    pub fn checks(&self) -> Option<&CheckAdmission> {
+        self.checks.as_ref()
     }
 
     /// Whether no tool was loaded.
@@ -584,6 +603,11 @@ impl NativeToolRoles {
         if role.world == ToolRoleWorld::Process {
             let grant = self.authority.process.clone().ok_or(RoleCallError::Unavailable)?;
             state = state.with_process_policy(grant, approved_command_policy(&request.input_json));
+        }
+        if role.world == ToolRoleWorld::Check {
+            let grant = self.authority.process.clone().ok_or(RoleCallError::Unavailable)?;
+            let admission = self.checks.clone().ok_or(RoleCallError::Unavailable)?;
+            state = state.with_check_policy(grant, admission);
         }
         if role.world == ToolRoleWorld::Pty {
             let grant = self.authority.pty.clone().ok_or(RoleCallError::Unavailable)?;

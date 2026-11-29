@@ -186,6 +186,9 @@ pub struct Settings {
     /// Which workspace servers the person approved or declined for this
     /// workspace. Only the person's own workspace block states these.
     pub language_server_approvals: Option<crate::language_servers::LanguageServerApprovals>,
+    /// The checks `run_check` may run, which replace rather than extend.
+    /// Only the person's own settings state these.
+    pub checks: Option<crate::checks::Checks>,
 }
 
 impl Settings {
@@ -314,6 +317,7 @@ impl Settings {
             language_server_timings,
             workspace_language_servers,
             language_server_approvals,
+            checks,
         } = incoming;
 
         self.models.merge(models)?;
@@ -359,6 +363,7 @@ impl Settings {
         self.language_server_timings = language_server_timings.or(self.language_server_timings);
         self.workspace_language_servers = workspace_language_servers.or(self.workspace_language_servers.take());
         self.language_server_approvals = language_server_approvals.or(self.language_server_approvals.take());
+        self.checks = checks.or(self.checks.take());
         Ok(())
     }
 

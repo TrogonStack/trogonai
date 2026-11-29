@@ -283,6 +283,7 @@ fn component_guest(named: &str) -> Option<(&'static str, &'static str)> {
             "component-otlp-exporter",
         ),
         "trogonai-desktop-tool.wasm" => ("crates/harness/trogonai-harness-desktop-tool", "component-desktop-tool"),
+        "trogonai-check-tool.wasm" => ("crates/harness/trogonai-harness-check-tool", "component-check-tool"),
         "trogonai-process-tool.wasm" => ("crates/harness/trogonai-harness-process-tool", "component-process-tool"),
         "trogonai-pty-tool.wasm" => ("crates/harness/trogonai-harness-pty-tool", "component-pty-tool"),
         "trogonai-lsp.wasm" => ("crates/harness/trogonai-harness-lsp-component", "component-lsp"),

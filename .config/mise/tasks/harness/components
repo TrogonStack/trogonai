@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Build and validate the harness component artifacts, recording their provenance"
-#MISE depends=["harness:component-test-fixtures", "harness:component-workspace-read-tool", "harness:component-search-tool", "harness:component-mutation-tool", "harness:component-process-tool", "harness:component-pty-tool", "harness:component-http-tool", "harness:component-desktop-tool", "harness:component-lsp", "harness:component-contract-checker", "harness:component-contract-approver", "harness:component-reference-roles", "harness:component-herdr-hook", "harness:component-otlp-exporter", "harness:component-core", "harness:component-term", "harness:component-proof"]
+#MISE depends=["harness:component-test-fixtures", "harness:component-workspace-read-tool", "harness:component-search-tool", "harness:component-mutation-tool", "harness:component-process-tool", "harness:component-check-tool", "harness:component-pty-tool", "harness:component-http-tool", "harness:component-desktop-tool", "harness:component-lsp", "harness:component-contract-checker", "harness:component-contract-approver", "harness:component-reference-roles", "harness:component-herdr-hook", "harness:component-otlp-exporter", "harness:component-core", "harness:component-term", "harness:component-proof"]
 set -euo pipefail
 
 ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
@@ -20,6 +20,7 @@ artifacts=(
   target/components/trogonai-rename-tool.wasm
   target/components/trogonai-copy-tool.wasm
   target/components/trogonai-process-tool.wasm
+  target/components/trogonai-check-tool.wasm
   target/components/trogonai-pty-tool.wasm
   target/components/trogonai-http-tool.wasm
   target/components/trogonai-desktop-tool.wasm

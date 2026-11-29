@@ -34,6 +34,7 @@ use wasmtime::{Config, Engine, StoreLimits, StoreLimitsBuilder};
 use wasmtime_wasi_http::{Error as HttpError, RequestOptions, WasiHttpHooks, default_send_request};
 
 mod boundary;
+pub mod check_service;
 pub mod desktop_service;
 pub mod http_service;
 mod invocation;
