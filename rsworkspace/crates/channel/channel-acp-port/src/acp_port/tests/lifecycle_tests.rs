@@ -136,6 +136,7 @@ fn conversation() -> ConversationRecord {
 
 fn event(text: Option<&str>) -> InboundEvent {
     InboundEvent {
+        thread: None,
         endpoint: Endpoint::new("telegram", "fixturebot", "42").expect("endpoint"),
         sender: Sender {
             platform_user_id: PlatformUserId::new("42").expect("sender"),

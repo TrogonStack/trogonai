@@ -486,7 +486,7 @@ async fn pipeline_routes_gateway_updates_to_the_agent_and_back() {
     let intruder_endpoint = Endpoint::new("telegram", "mybot", "99").expect("endpoint");
     assert!(
         store
-            .conversation_for(&intruder_endpoint)
+            .conversation_for(&trogon_channel::ConversationKey::chat(&intruder_endpoint))
             .await
             .expect("kv read")
             .is_none()
@@ -514,7 +514,7 @@ async fn pipeline_routes_gateway_updates_to_the_agent_and_back() {
 
     // The conversation and its principal outlive every session rotation.
     let (_, record) = store
-        .conversation_for(&endpoint)
+        .conversation_for(&trogon_channel::ConversationKey::chat(&endpoint))
         .await
         .expect("kv read")
         .expect("conversation exists");
@@ -806,7 +806,7 @@ async fn pipeline_keeps_the_session_when_a_fresh_one_fails_the_same_way() {
         .await
         .expect("handled");
     let session_before = store
-        .conversation_for(&endpoint)
+        .conversation_for(&trogon_channel::ConversationKey::chat(&endpoint))
         .await
         .expect("kv read")
         .expect("conversation exists")
@@ -828,7 +828,7 @@ async fn pipeline_keeps_the_session_when_a_fresh_one_fails_the_same_way() {
     // The point of the test: the conversation still holds the session it had,
     // and the session nobody got to use was handed back.
     let (_, record) = store
-        .conversation_for(&endpoint)
+        .conversation_for(&trogon_channel::ConversationKey::chat(&endpoint))
         .await
         .expect("kv read")
         .expect("conversation exists");
@@ -865,7 +865,7 @@ async fn pipeline_keeps_the_session_when_a_fresh_one_fails_the_same_way() {
         ]
     );
     let (_, record) = store
-        .conversation_for(&endpoint)
+        .conversation_for(&trogon_channel::ConversationKey::chat(&endpoint))
         .await
         .expect("kv read")
         .expect("conversation exists");
@@ -1215,7 +1215,7 @@ async fn pipeline_acks_and_drops_what_no_redelivery_would_fix() {
 
     // The conversation the reset created is still bound and still sessionless.
     let (_, record) = store
-        .conversation_for(&endpoint)
+        .conversation_for(&trogon_channel::ConversationKey::chat(&endpoint))
         .await
         .expect("kv read")
         .expect("conversation exists");
@@ -1223,7 +1223,13 @@ async fn pipeline_acks_and_drops_what_no_redelivery_would_fix() {
 
     // The refused command left the group's conversation intact: the sender was
     // not authorized for the command, which says nothing about the chat.
-    assert!(store.conversation_for(&group).await.expect("kv read").is_some());
+    assert!(
+        store
+            .conversation_for(&trogon_channel::ConversationKey::chat(&group))
+            .await
+            .expect("kv read")
+            .is_some()
+    );
 
     let info = settled_consumer_info(&stream, "bridge-test", 0).await;
     assert_eq!(info.num_ack_pending, 0);
@@ -1350,7 +1356,7 @@ async fn pipeline_leaves_no_partial_reply_behind_when_a_turn_fails() {
         ]
     );
     let (_, record) = store
-        .conversation_for(&endpoint)
+        .conversation_for(&trogon_channel::ConversationKey::chat(&endpoint))
         .await
         .expect("kv read")
         .expect("conversation exists");
@@ -1455,11 +1461,11 @@ impl Harness {
         }
     }
 
-    fn pipeline<'a>(
+    fn pipeline<'a, D>(
         &'a self,
         store: &'a ChannelStore,
-        decoder: &'a TelegramDecoder<'a>,
-    ) -> Pipeline<'a, FakePort, TelegramDecoder<'a>, FakeOutbound, UuidV7Generator, MockObjectStore> {
+        decoder: &'a D,
+    ) -> Pipeline<'a, FakePort, D, FakeOutbound, UuidV7Generator, MockObjectStore> {
         Pipeline {
             store,
             port: &self.port,
@@ -2063,4 +2069,72 @@ async fn a_new_session_stops_a_turn_still_waiting_for_room_without_running_it() 
     );
     let info = settled_consumer_info(&stream, "bridge-test", 0).await;
     assert_eq!(info.num_ack_pending, 0, "the stopped message is acked too");
+}
+
+/// Telegram's decoder, tagging each message with a thread named by its first
+/// word, to drive threads (which Telegram chats here do not have) through the
+/// shared pipeline.
+struct ThreadedDecoder<'a>(TelegramDecoder<'a>);
+
+impl channel_acp_port::DecodeInbound for ThreadedDecoder<'_> {
+    type ReplyTo = i64;
+
+    fn decode(&self, body: &[u8]) -> Option<(InboundEvent, i64)> {
+        let (mut event, reply_to) = self.0.decode(body)?;
+        let text = event.text.clone()?;
+        let (thread, rest) = text.split_once(' ')?;
+        event.thread = Some(trogon_channel::ThreadRef::new(thread).ok()?);
+        event.text = Some(rest.to_string());
+        Some((event, reply_to))
+    }
+}
+
+/// Two threads of one chat are two conversations: a slow turn in one does not
+/// hold up the other, and each gets its own agent session.
+#[tokio::test]
+async fn two_threads_of_one_chat_run_apart_and_keep_their_own_sessions() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "THREADS", std::time::Duration::from_secs(30), &[42]).await;
+    publish_update(&js, "threads.message", raw_update(1, 42, 42, "t1 slow")).await;
+    publish_update(&js, "threads.message", raw_update(2, 42, 42, "t2 fast")).await;
+
+    let harness = Harness::new("hi there");
+    let release_slow = harness.port.hold_prompt("slow");
+    let decoder = ThreadedDecoder(harness.decoder());
+    let pipeline = harness.pipeline(&store, &decoder);
+    let consumer: async_nats::jetstream::consumer::PullConsumer =
+        stream.get_consumer("bridge-test").await.expect("consumer");
+    let messages = consumer.messages().await.expect("messages").take(2);
+    let dead_letters = no_dead_letters(&js).await;
+
+    let release_once_the_other_thread_is_answered = async {
+        while harness.outbound.sent.borrow().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        release_slow.notify_one();
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(
+            pipeline.consume(
+                messages,
+                std::time::Duration::from_secs(5),
+                TurnLimit::default(),
+                &dead_letters
+            ),
+            release_once_the_other_thread_is_answered
+        )
+    })
+    .await
+    .expect("the second thread is answered while the first is still held");
+
+    let sessions: std::collections::BTreeSet<String> = harness
+        .port
+        .prompted
+        .borrow()
+        .iter()
+        .map(|(session, _)| session.clone())
+        .collect();
+    assert_eq!(sessions.len(), 2, "each thread prompted on a session of its own");
+    assert_eq!(*harness.port.sessions_created.borrow(), 2);
 }

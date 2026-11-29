@@ -18,9 +18,11 @@ Slack ◀─ chat.postMessage / chat.update ── channel-bridge-slack ◀─�
 - **Direct messages** (`message` events in an `im`) from a linked user, keyed on
   the user's id rather than the DM's channel id, so a user seeded with
   `CHANNEL_SEED_SLACK_USERS` is recognized there.
-- **Mentions of the bot in a channel** (`app_mention`), keyed on the channel and
-  answered in the thread of the message that asked, so a channel is not filled
-  with replies. As with Telegram groups, a channel needs its own linked endpoint
+- **Mentions of the bot in a channel** (`app_mention`), answered in the thread
+  of the message that asked, so a channel is not filled with replies. Each
+  thread is its own conversation, with its own agent session: threads run side
+  by side, and `/new` in one resets only that one. Access is still the
+  channel's. As with Telegram groups, a channel needs its own linked endpoint
   in the KV store.
 - **Slash commands** for this app. `/new` (or any configured trigger) resets
   the conversation, with any text after it as the first message; any other
@@ -77,9 +79,8 @@ works as a message after the mention (`@bot /new`).
 The bridge's own, beyond the shared ones in the architecture doc:
 
 - Interactions (buttons, modals) on the same stream are not read.
-- A conversation is the whole channel, not a thread: every thread in a channel
-  shares one agent session and one lane, so threads wait on each other and a
-  `/new` in one resets them all. Keying conversations below the endpoint is a
-  change for every platform, not this bridge.
+- A slash command addresses the channel, not a thread, so `/new` in a channel
+  resets the channel's own conversation; a mention's thread is reset with
+  `@bot /new` inside it.
 - The sender's display name is their user id; resolving names would cost a Web
   API call per message.

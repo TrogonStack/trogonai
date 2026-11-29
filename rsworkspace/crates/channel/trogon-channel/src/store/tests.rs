@@ -1,6 +1,7 @@
 use super::*;
 use crate::agent_port::AgentSessionId;
 use crate::conversation::AgentId;
+use crate::conversation_key::ConversationKey;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_std::UuidV7Generator;
 use uuid::Uuid;
@@ -135,7 +136,7 @@ async fn a_conversation_round_trips_through_its_buckets() {
     let mut record = record(&principal);
     let id = created(
         store
-            .create_conversation(&endpoint, &record, &UuidV7Generator)
+            .create_conversation(&key(&endpoint), &record, &UuidV7Generator)
             .await
             .expect("create conversation"),
     );
@@ -144,7 +145,7 @@ async fn a_conversation_round_trips_through_its_buckets() {
     store.update_conversation(&id, &record).await.expect("update");
 
     let (found_id, found) = store
-        .conversation_for(&endpoint)
+        .conversation_for(&key(&endpoint))
         .await
         .expect("conversation lookup")
         .expect("conversation is bound");
@@ -179,7 +180,7 @@ async fn a_binding_with_no_conversation_record_reads_as_unbound() {
 
     assert!(
         store
-            .conversation_for(&endpoint)
+            .conversation_for(&key(&endpoint))
             .await
             .expect("conversation lookup")
             .is_none(),
@@ -192,13 +193,13 @@ async fn a_binding_with_no_conversation_record_reads_as_unbound() {
     let record = record(&principal("user-3"));
     let fresh = created(
         store
-            .create_conversation(&endpoint, &record, &UuidV7Generator)
+            .create_conversation(&key(&endpoint), &record, &UuidV7Generator)
             .await
             .expect("re-point the dangling binding"),
     );
 
     let (bound_id, _) = store
-        .conversation_for(&endpoint)
+        .conversation_for(&key(&endpoint))
         .await
         .expect("conversation lookup")
         .expect("the endpoint routes again");
@@ -222,7 +223,7 @@ async fn a_second_conversation_on_one_endpoint_yields_to_the_one_already_bound()
     let endpoint = endpoint("666");
     let winner = created(
         store
-            .create_conversation(&endpoint, &record(&principal("user-6")), &ids)
+            .create_conversation(&key(&endpoint), &record(&principal("user-6")), &ids)
             .await
             .expect("first claim"),
     );
@@ -230,7 +231,7 @@ async fn a_second_conversation_on_one_endpoint_yields_to_the_one_already_bound()
     // What the loser sees: it read the endpoint as unbound before the winner
     // wrote, so it arrives with a record of its own already built.
     let outcome = store
-        .create_conversation(&endpoint, &record(&principal("user-6-again")), &ids)
+        .create_conversation(&key(&endpoint), &record(&principal("user-6-again")), &ids)
         .await
         .expect("losing the claim is not a failure");
     let loser = ConversationId::from_string(QUEUED_IDS[1].simple().to_string()).expect("conversation id");
@@ -246,7 +247,7 @@ async fn a_second_conversation_on_one_endpoint_yields_to_the_one_already_bound()
     );
 
     let (still_bound, _) = store
-        .conversation_for(&endpoint)
+        .conversation_for(&key(&endpoint))
         .await
         .expect("conversation lookup")
         .expect("the endpoint is still bound");
@@ -275,7 +276,7 @@ fn a_binding_hands_back_the_record_the_endpoint_routes_to() {
     let fresh = ConversationId::from_string("fresh").expect("conversation id");
     let bound = ConversationId::from_string("bound").expect("conversation id");
 
-    let (claimed, kept) = EndpointBinding::Created(fresh.clone()).into_conversation(&endpoint, mine.clone());
+    let (claimed, kept) = EndpointBinding::Created(fresh.clone()).into_conversation(&key(&endpoint), mine.clone());
     assert_eq!(claimed, fresh);
     assert_eq!(
         kept.principal, mine.principal,
@@ -283,7 +284,7 @@ fn a_binding_hands_back_the_record_the_endpoint_routes_to() {
     );
 
     let (yielded, adopted) =
-        EndpointBinding::AlreadyBound(bound.clone(), winner.clone()).into_conversation(&endpoint, mine);
+        EndpointBinding::AlreadyBound(bound.clone(), winner.clone()).into_conversation(&key(&endpoint), mine);
     assert_eq!(yielded, bound);
     assert_eq!(
         adopted.principal, winner.principal,
@@ -320,13 +321,13 @@ async fn a_lost_claim_whose_rollback_fails_reports_the_record_it_could_not_remov
     let endpoint = endpoint("777");
     let winner = created(
         store
-            .create_conversation(&endpoint, &record(&principal("user-7")), &ids)
+            .create_conversation(&key(&endpoint), &record(&principal("user-7")), &ids)
             .await
             .expect("first claim"),
     );
 
     let Err(error) = store
-        .create_conversation(&endpoint, &record(&principal("user-7-again")), &ids)
+        .create_conversation(&key(&endpoint), &record(&principal("user-7-again")), &ids)
         .await
     else {
         panic!("losing the claim without being able to roll back must not read as success");
@@ -351,7 +352,7 @@ async fn a_lost_claim_whose_rollback_fails_reports_the_record_it_could_not_remov
     );
 
     let (still_bound, _) = store
-        .conversation_for(&endpoint)
+        .conversation_for(&key(&endpoint))
         .await
         .expect("conversation lookup")
         .expect("the endpoint is still bound");
@@ -377,7 +378,7 @@ async fn a_failed_binding_takes_the_conversation_record_with_it() {
 
     let endpoint = endpoint("444");
     let Err(error) = store
-        .create_conversation(&endpoint, &record(&principal("user-4")), &UuidV7Generator)
+        .create_conversation(&key(&endpoint), &record(&principal("user-4")), &UuidV7Generator)
         .await
     else {
         panic!("create must fail when the binding cannot be written");
@@ -431,7 +432,7 @@ async fn a_rollback_that_also_fails_reports_the_record_it_could_not_remove() {
         .expect("drop the bindings bucket so only the bind fails");
 
     let Err(error) = store
-        .create_conversation(&endpoint("555"), &record(&principal("user-5")), &UuidV7Generator)
+        .create_conversation(&key(&endpoint("555")), &record(&principal("user-5")), &UuidV7Generator)
         .await
     else {
         panic!("create must fail when the binding cannot be written");
@@ -485,7 +486,7 @@ async fn a_refused_re_point_takes_the_conversation_record_with_it() {
         .expect("write dangling binding");
 
     let Err(error) = store
-        .create_conversation(&endpoint, &record(&principal("user-8")), &UuidV7Generator)
+        .create_conversation(&key(&endpoint), &record(&principal("user-8")), &UuidV7Generator)
         .await
     else {
         panic!("create must fail when the dangling binding cannot be replaced");
@@ -544,7 +545,7 @@ async fn a_claim_that_cannot_be_read_back_takes_the_conversation_record_with_it(
         .expect("write a binding nothing can decode");
 
     let Err(error) = store
-        .create_conversation(&endpoint, &record(&principal("user-9")), &UuidV7Generator)
+        .create_conversation(&key(&endpoint), &record(&principal("user-9")), &UuidV7Generator)
         .await
     else {
         panic!("create must fail when the claim it lost cannot be read");
@@ -698,7 +699,7 @@ async fn a_lookup_reports_a_binding_it_cannot_decode_and_a_record_it_cannot_read
         .await
         .expect("write a binding nothing can decode");
 
-    let Err(error) = store.conversation_for(&undecodable).await else {
+    let Err(error) = store.conversation_for(&key(&undecodable)).await else {
         panic!("a lookup must fail when the binding it finds is not a conversation id");
     };
     assert!(
@@ -710,7 +711,7 @@ async fn a_lookup_reports_a_binding_it_cannot_decode_and_a_record_it_cannot_read
     let record = record(&principal("user-8"));
     let bound = created(
         store
-            .create_conversation(&unreadable, &record, &UuidV7Generator)
+            .create_conversation(&key(&unreadable), &record, &UuidV7Generator)
             .await
             .expect("bind an endpoint to a record that can still be read"),
     );
@@ -722,7 +723,7 @@ async fn a_lookup_reports_a_binding_it_cannot_decode_and_a_record_it_cannot_read
         .await
         .expect("take the conversations bucket out from under the binding");
 
-    let Err(error) = store.conversation_for(&unreadable).await else {
+    let Err(error) = store.conversation_for(&key(&unreadable)).await else {
         panic!("a lookup must fail when the record its binding leads to cannot be read: {bound}");
     };
     assert!(
@@ -779,4 +780,47 @@ async fn the_handled_bucket_forgets_on_its_own() {
     let info = stream.info().await.expect("stream info");
     assert_eq!(info.config.max_age, HANDLED_RETENTION);
     assert_eq!(info.config.max_messages_per_subject, 1);
+}
+
+/// The binding key for a chat with no threads, which is the endpoint's own.
+fn key(endpoint: &Endpoint) -> ConversationKey {
+    ConversationKey::chat(endpoint)
+}
+
+/// Each thread of one chat is a conversation of its own, and the chat without
+/// a thread keeps the binding it always had, so nothing already stored moves.
+#[tokio::test]
+async fn each_thread_of_a_chat_binds_its_own_conversation() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let store = ChannelStore::ensure(&js, "threads").await.expect("store");
+    let endpoint = Endpoint::new("slack", "mybot", "C0CHAN").expect("endpoint");
+    let thread = |id: &str| ConversationKey::new(endpoint.clone(), Some(crate::ThreadRef::new(id).expect("thread")));
+
+    let mut bound = Vec::new();
+    for key in [key(&endpoint), thread("1"), thread("2")] {
+        let (id, _) = store
+            .create_conversation(&key, &record(&principal("user-t")), &UuidV7Generator)
+            .await
+            .expect("bound")
+            .into_conversation(&key, record(&principal("user-t")));
+        assert_eq!(
+            store
+                .conversation_for(&key)
+                .await
+                .expect("lookup")
+                .map(|(found, _)| found),
+            Some(id.clone())
+        );
+        bound.push(id);
+    }
+    bound.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+    bound.dedup();
+    assert_eq!(bound.len(), 3, "the chat and each thread are three conversations");
+
+    let legacy = js.get_key_value("channel_bindings_threads").await.expect("bucket");
+    assert!(
+        legacy.get(endpoint.kv_key()).await.expect("get").is_some(),
+        "the threadless conversation sits at the endpoint's own key"
+    );
 }

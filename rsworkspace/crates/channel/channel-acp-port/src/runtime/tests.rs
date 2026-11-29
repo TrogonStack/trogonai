@@ -122,7 +122,7 @@ async fn configured_principals_resolve_to_the_same_endpoints_after_restart() {
         );
         assert!(
             store
-                .conversation_for(&endpoint)
+                .conversation_for(&trogon_channel::ConversationKey::chat(&endpoint))
                 .await
                 .expect("conversation lookup")
                 .is_none()

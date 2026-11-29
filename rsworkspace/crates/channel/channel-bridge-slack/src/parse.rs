@@ -111,9 +111,14 @@ fn inbound(
     let ts = SlackTs::new(event.ts.as_deref()?).ok()?;
     let thread = event.thread_ts.as_deref().and_then(|raw| SlackTs::new(raw).ok());
 
+    // A channel mention is answered in a thread, rooted at the message that
+    // asked when it was not in one yet, and that thread is the conversation;
+    // a direct message is one conversation unless the user opened a thread.
+    let root = if in_channel { Some(thread.unwrap_or(ts)) } else { thread };
     Some(SlackInbound {
         event: InboundEvent {
             endpoint: endpoint(account, &user, channel, !in_channel)?,
+            thread: root.map(SlackTs::thread_ref),
             sender: sender(user),
             text: parsed.body,
             command: parsed.command,
@@ -121,10 +126,7 @@ fn inbound(
             message_ref: MessageRef::new(ts.to_string()).ok()?,
             occurred_at: i64::try_from(ts.seconds()).ok()?,
         },
-        reply_to: SlackTarget {
-            channel,
-            thread: if in_channel { Some(thread.unwrap_or(ts)) } else { thread },
-        },
+        reply_to: SlackTarget { channel, thread: root },
     })
 }
 
@@ -172,6 +174,8 @@ fn slash_command(
     Some(SlackInbound {
         event: InboundEvent {
             endpoint: endpoint(account, &user, channel, direct)?,
+            // A slash command is not part of a thread: it addresses the chat.
+            thread: None,
             sender: sender(user),
             text,
             command,

@@ -1,4 +1,5 @@
 use crate::conversation::{ConversationId, ConversationRecord};
+use crate::conversation_key::ConversationKey;
 use crate::endpoint::{Endpoint, PrincipalId};
 use crate::event::MessageRef;
 use async_nats::jetstream;
@@ -37,9 +38,10 @@ pub enum ChannelStoreError {
     Decode(#[from] serde_json::Error),
     /// The conversation record was written but binding its endpoint failed. The
     /// record has been rolled back, so the store is as it was before the call.
-    #[error("failed to bind endpoint {endpoint} to new conversation {conversation}: {source}")]
+    #[error("failed to bind {conversation_key} to new conversation {conversation}: {source}")]
     BindEndpoint {
-        endpoint: String,
+        /// The endpoint's key, or the endpoint-and-thread key of a thread.
+        conversation_key: String,
         conversation: ConversationId,
         #[source]
         source: ReserveEndpointError,
@@ -48,11 +50,11 @@ pub enum ChannelStoreError {
     /// still in the bucket with nothing pointing at it. Both failures are kept
     /// typed: the operator needs the key to sweep, and the cause to know why.
     #[error(
-        "failed to bind endpoint {endpoint} to new conversation {conversation} ({bind_error}), \
+        "failed to bind {conversation_key} to new conversation {conversation} ({bind_error}), \
          and removing the now-unreachable conversation record failed too: {source}"
     )]
     OrphanedConversation {
-        endpoint: String,
+        conversation_key: String,
         conversation: ConversationId,
         bind_error: ReserveEndpointError,
         #[source]
@@ -129,18 +131,18 @@ impl EndpointBinding {
     /// wants the same pair out of it.
     pub fn into_conversation(
         self,
-        endpoint: &Endpoint,
+        key: &ConversationKey,
         mine: ConversationRecord,
     ) -> (ConversationId, ConversationRecord) {
         match self {
             Self::Created(id) => {
-                info!(conversation = %id, endpoint = %endpoint, agent = %mine.agent_id, "Created conversation");
+                info!(conversation = %id, conversation_key = %key, agent = %mine.agent_id, "Created conversation");
                 (id, mine)
             }
             Self::AlreadyBound(id, bound) => {
                 info!(
                     conversation = %id,
-                    endpoint = %endpoint,
+                    conversation_key = %key,
                     agent = %bound.agent_id,
                     "Endpoint was bound while this conversation was being created; continuing on the one already bound"
                 );
@@ -286,14 +288,13 @@ impl ChannelStore {
         Ok(())
     }
 
-    /// Binding: which conversation this endpoint currently feeds.
+    /// Binding: which conversation this endpoint, or this thread of it,
+    /// currently feeds.
     pub async fn conversation_for(
         &self,
-        endpoint: &Endpoint,
+        key: &ConversationKey,
     ) -> Result<Option<(ConversationId, ConversationRecord)>, ChannelStoreError> {
-        Ok(self
-            .bound_conversation(self.bindings.get(endpoint.kv_key()).await?)
-            .await?)
+        Ok(self.bound_conversation(self.bindings.get(key.kv_key()).await?).await?)
     }
 
     /// The conversation an encoded binding leads to. An endpoint with no binding
@@ -339,7 +340,7 @@ impl ChannelStore {
     /// refused is an endpoint no message can get through.
     pub async fn create_conversation(
         &self,
-        endpoint: &Endpoint,
+        key: &ConversationKey,
         record: &ConversationRecord,
         ids: &impl NowV7,
     ) -> Result<EndpointBinding, ChannelStoreError> {
@@ -349,26 +350,26 @@ impl ChannelStore {
 
         self.conversations.put(id.as_str(), conversation.into()).await?;
 
-        let taken = match self.bindings.create(endpoint.kv_key(), binding.clone().into()).await {
+        let taken = match self.bindings.create(key.kv_key(), binding.clone().into()).await {
             Ok(_) => return Ok(EndpointBinding::Created(id)),
             Err(taken) if is_create_key_already_exists(&taken) => taken,
-            Err(source) => return Err(self.unwind(endpoint, id, source.into()).await),
+            Err(source) => return Err(self.unwind(key, id, source.into()).await),
         };
 
         // Reading the claim that won unwinds the record written above when it
         // fails, for the same reason the write failures do: the id is minted per
         // attempt, so a record left behind by a read that failed is one nothing
         // can ever reach again.
-        let (revision, bound) = match self.winning_claim(endpoint).await {
+        let (revision, bound) = match self.winning_claim(key).await {
             Ok(winner) => winner,
-            Err(source) => return Err(self.unwind(endpoint, id, source).await),
+            Err(source) => return Err(self.unwind(key, id, source).await),
         };
 
         if let Some((bound_id, bound_record)) = bound {
             return match self.conversations.delete(id.as_str()).await {
                 Ok(()) => Ok(EndpointBinding::AlreadyBound(bound_id, bound_record)),
                 Err(cleanup) => Err(ChannelStoreError::OrphanedConversation {
-                    endpoint: endpoint.kv_key(),
+                    conversation_key: key.kv_key(),
                     conversation: id,
                     bind_error: taken.into(),
                     source: cleanup,
@@ -377,13 +378,13 @@ impl ChannelStore {
         }
 
         info!(
-            endpoint = %endpoint,
+            conversation_key = %key,
             conversation = %id,
             "The endpoint's claim leads to no conversation record; taking it over"
         );
-        match self.bindings.update(endpoint.kv_key(), binding.into(), revision).await {
+        match self.bindings.update(key.kv_key(), binding.into(), revision).await {
             Ok(_) => Ok(EndpointBinding::Created(id)),
-            Err(source) => Err(self.unwind(endpoint, id, source.into()).await),
+            Err(source) => Err(self.unwind(key, id, source.into()).await),
         }
     }
 
@@ -399,9 +400,9 @@ impl ChannelStore {
     /// that emptied it cannot be lost twice.
     async fn winning_claim(
         &self,
-        endpoint: &Endpoint,
+        key: &ConversationKey,
     ) -> Result<(u64, Option<(ConversationId, ConversationRecord)>), ReserveEndpointError> {
-        let claimed = self.bindings.entry(endpoint.kv_key()).await?;
+        let claimed = self.bindings.entry(key.kv_key()).await?;
         let revision = claimed.as_ref().map_or(0, |claim| claim.revision);
         let bound = self.bound_conversation(claimed.map(|claim| claim.value)).await?;
         Ok((revision, bound))
@@ -413,18 +414,18 @@ impl ChannelStore {
     /// both causes are what makes that actionable.
     async fn unwind(
         &self,
-        endpoint: &Endpoint,
+        key: &ConversationKey,
         conversation: ConversationId,
         refused: ReserveEndpointError,
     ) -> ChannelStoreError {
         match self.conversations.delete(conversation.as_str()).await {
             Ok(()) => ChannelStoreError::BindEndpoint {
-                endpoint: endpoint.kv_key(),
+                conversation_key: key.kv_key(),
                 conversation,
                 source: refused,
             },
             Err(source) => ChannelStoreError::OrphanedConversation {
-                endpoint: endpoint.kv_key(),
+                conversation_key: key.kv_key(),
                 conversation,
                 bind_error: refused,
                 source,

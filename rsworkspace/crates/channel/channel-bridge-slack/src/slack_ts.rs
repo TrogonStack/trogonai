@@ -1,6 +1,8 @@
 #[cfg(test)]
 mod tests;
 
+use trogon_channel::ThreadRef;
+
 /// A Slack message timestamp, such as `1700000000.000100`. It is also the
 /// message's id within its channel: what a reply threads under and what an edit
 /// names. Kept as its two numbers so it is `Copy` and always renders the way
@@ -27,6 +29,17 @@ impl SlackTs {
             seconds: seconds.parse().map_err(|_| invalid())?,
             micros: micros.parse().map_err(|_| invalid())?,
         })
+    }
+
+    /// The thread this message is the root of, as a reference that can be part
+    /// of a KV key: its microseconds since the epoch, which is the timestamp
+    /// without the dot.
+    pub fn thread_ref(self) -> ThreadRef {
+        ThreadRef::from(
+            self.seconds
+                .saturating_mul(1_000_000)
+                .saturating_add(u64::from(self.micros)),
+        )
     }
 
     /// Whole seconds since the epoch, when the message was posted.
