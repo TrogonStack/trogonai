@@ -396,6 +396,7 @@ async fn provider(
             container_id: "command-fixture".into(),
             snapshot_digest: None,
             snapshot_reference: None,
+            _checkpoint_image: None,
             memory_mib: 128,
             cpu: 1.0,
             policy_file_path: None,

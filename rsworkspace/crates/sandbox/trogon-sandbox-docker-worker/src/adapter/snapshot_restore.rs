@@ -102,13 +102,11 @@ impl DockerWorkerProvider {
             .restore_from_checkpoint(run_spec, &checkpoint_name, process_dir.to_string_lossy().as_ref())
             .await
             .context("restore docker checkpoint");
-        if let Some(cell) = Arc::into_inner(load)
-            && let Some(image) = cell.into_inner()
-            && let Some(tag) = image.tag
-        {
-            tag.release().await;
-        }
+        // The lease keeps the rebuilt image until its container is torn down.
+        // Releasing it on failure lets Docker delete the image, or keeps its
+        // tag visible if a failed restore left a container behind.
         let container_id = restored?;
+        let checkpoint_image = load.get().is_some_and(|image| image.tag.is_some()).then_some(load);
 
         self.digest_cache.touch(reference.digest.clone());
         let registration_id = crate::fresh_id::fresh_id();
@@ -122,6 +120,7 @@ impl DockerWorkerProvider {
                 container_id: container_id.clone(),
                 snapshot_digest: Some(reference.digest.clone()),
                 snapshot_reference: Some(reference.clone()),
+                _checkpoint_image: checkpoint_image,
                 memory_mib: req.spec.memory_mib().get(),
                 cpu,
                 policy_file_path: None,
