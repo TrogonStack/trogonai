@@ -28,6 +28,12 @@ pub struct WorkerArgs {
     #[arg(long, env = "SANDBOX_DISPATCH_FENCE_FILE")]
     pub dispatch_fence_file: Option<PathBuf>,
 
+    /// Dispatch ledger. With it, and dispatch signatures required, the worker takes the dispatches and cleanups
+    /// addressed to it alone. Its worker id comes from the ledger, so recovery adopts the actors a previous run held;
+    /// `--worker-id` names the id a new ledger takes.
+    #[arg(long, env = "SANDBOX_SUBSTRATE_DISPATCH_LEDGER_FILE")]
+    pub dispatch_ledger_file: Option<PathBuf>,
+
     #[arg(long, env = "SANDBOX_NATS_URL", default_value = "nats://127.0.0.1:4222")]
     pub nats_url: String,
 

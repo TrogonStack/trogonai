@@ -28,7 +28,9 @@ pub use actor_index::{
     ACTOR_KV_BUCKET, ActorClaimId, ActorClaimIdError, ActorEntry, ActorIndex, ActorIndexError, ActorIndexResult,
     ActorOwner, ActorUid, ActorUidError, NatsActorIndex, claim, entry_key,
 };
-pub use adapter::{ActiveLease, PurgeOutcome, SubstrateError, SubstrateProvider, supports_tier};
+pub use adapter::{
+    ActiveLease, PurgeOutcome, SubstrateDispatchError, SubstrateError, SubstrateProvider, supports_tier,
+};
 pub use agent::{ActorAgent, ActorTarget, AgentError, ChunkSink, DiscardChunks};
 pub use ate_client::{
     AteError, AteResult, BearerTokenFile, ConnectError, ConnectSecurity, Control, ResourceRevision, TlsTrust,

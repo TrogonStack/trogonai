@@ -764,6 +764,7 @@ async fn providers_moving_to_targeted_dispatch_prefer_a_target_and_keep_legacy_w
         ProviderKind::KubeVirt,
         ProviderKind::LocalDocker,
         ProviderKind::Modal,
+        ProviderKind::Substrate,
         ProviderKind::Vercel,
     ] {
         assert!(prefers_targeted_dispatch(provider), "{provider:?}");

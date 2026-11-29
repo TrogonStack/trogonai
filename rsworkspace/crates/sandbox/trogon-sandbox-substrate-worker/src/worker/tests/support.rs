@@ -130,11 +130,23 @@ pub(super) async fn hold(
 
 impl Rig {
     pub(super) async fn start(router: Router) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::start_with_ledger(router, None).await
+    }
+
+    /// A worker that keeps its targeted dispatches in the ledger at `ledger`, when one is given.
+    pub(super) async fn start_with_ledger(
+        router: Router,
+        ledger: Option<&std::path::Path>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let server = JetStreamTestServer::start().await;
         let client = server.client().await;
         let js = server.jetstream().await;
         create_evidence_stream(&js).await?;
         let (provider, control, index) = provider_holding(router, &[HELD, MISROUTED]).await?;
+        if let Some(path) = ledger {
+            provider
+                .configure_dispatch_ledger(crate::adapter::tests_support::test_ledger(path, provider.worker_id())?)?;
+        }
         hold(&provider, &index, "01J3", Some(EXPOSED_PORT)).await?;
         let stop = CancellationToken::new();
         let task = tokio::spawn(run_with_authority(
@@ -188,10 +200,10 @@ impl Rig {
         Ok(serde_json::from_slice(&reply.payload)?)
     }
 
-    /// Whether the worker leaves `request` unanswered.
+    /// Whether `request` gets no reply: nothing answers it, or nothing subscribes to it at all.
     pub(super) async fn unanswered(&self, subject: String, payload: Bytes) -> Result<bool, Box<dyn std::error::Error>> {
         let outcome = tokio::time::timeout(Duration::from_millis(400), self.client.request(subject, payload)).await;
-        Ok(outcome.is_err())
+        Ok(!matches!(outcome, Ok(Ok(_))))
     }
 
     pub(super) async fn finish(self) -> TestResult {

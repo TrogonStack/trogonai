@@ -11,12 +11,13 @@ use tracing::{info, warn};
 use trogon_sandbox_actor_agent::BindLeaseRequest;
 use trogon_sandbox_contract::{
     CancelIntent, GetSandboxDomainResponse, IsolationTier, LeaseId, LeaseRequest, Port, ProviderKind, ProviderLease,
-    SandboxId, SandboxImage, SandboxPhase, SandboxSpec, TenantId, WorkerId, WorkspaceSource,
+    SandboxId, SandboxPhase, SandboxSpec, TenantId, WorkerId, WorkspaceSource,
 };
 use trogon_sandbox_protocol::subjects::evidence_subject;
 use trogon_sandbox_protocol::{
     AuthorityHost, AuthorityHostError, AuthorityResourceId, AuthorityTaskCompletion, AuthorityTaskScope, HeldLease,
-    LifecycleEmitter, Provider, ProviderError, PurgeOutcome as AuthorityPurgeOutcome, lifecycle_subject, run_phase,
+    LifecycleEmitter, Provider, ProviderError, PurgeOutcome as AuthorityPurgeOutcome, held_lease_count,
+    lifecycle_subject, run_phase,
 };
 
 use crate::actor_index::{ActorClaimId, ActorEntry, ActorIndex, ActorOwner, ActorUid, claim};
@@ -30,15 +31,22 @@ use crate::workspace::{self, WORKSPACE_DIR};
 
 mod active_lease;
 mod constants;
+mod image_reference;
 mod purge_outcome;
 mod retained_snapshot;
+mod substrate_dispatch_error;
 mod substrate_error;
+mod targeted_dispatch;
 
 pub use active_lease::ActiveLease;
 pub use purge_outcome::PurgeOutcome;
+pub use substrate_dispatch_error::SubstrateDispatchError;
 pub use substrate_error::SubstrateError;
 
 use constants::RESUME_POLL_INTERVAL;
+use image_reference::image_reference;
+pub(crate) use targeted_dispatch::SubstrateTargetedHost;
+use targeted_dispatch::{TargetedState, actor_address};
 
 /// Builds the per-lease lifecycle emitter.
 ///
@@ -71,6 +79,7 @@ pub struct SubstrateProvider {
     lifecycle: Option<EmitterFactory>,
     poll_interval: Duration,
     min_agent_protocol_version: u32,
+    targeted: TargetedState,
 }
 
 #[derive(Clone)]
@@ -151,6 +160,7 @@ impl SubstrateProvider {
             lifecycle: None,
             poll_interval: RESUME_POLL_INTERVAL,
             min_agent_protocol_version,
+            targeted: TargetedState::default(),
         })
     }
 
@@ -215,7 +225,8 @@ impl SubstrateProvider {
     }
 
     pub async fn current_lease_count(&self) -> u32 {
-        u32::try_from(self.active.lock().await.len()).unwrap_or(u32::MAX)
+        let served: Vec<LeaseId> = self.active.lock().await.keys().map(LeaseId::new).collect();
+        u32::try_from(held_lease_count(self.dispatch_ledger().map(AsRef::as_ref), served).await).unwrap_or(u32::MAX)
     }
 
     /// Restores a lease this worker fleet already owns, without touching the control plane.
@@ -309,7 +320,7 @@ impl SubstrateProvider {
         self.config.validate()?;
         crate::resources::validate_image_digest(&image_reference(req.spec.image())?)?;
 
-        let atespace = Atespace::for_tenant(&req.tenant)?;
+        let (atespace, actor) = actor_address(req, lease_id)?;
         let class = self.sandbox_class_for(req)?;
         let memory_mib = req.spec.memory_mib().get();
         let selector = self.config.size_selector(memory_mib).ok_or_else(|| {
@@ -317,11 +328,6 @@ impl SubstrateProvider {
                 "memory_mib {memory_mib} exceeds the largest configured substrate size class"
             ))
         })?;
-
-        let actor = match &req.name {
-            Some(name) => ActorName::for_named_lease(&atespace, name.as_str()),
-            None => ActorName::for_lease(lease_id)?,
-        };
 
         self.ensure_atespace(&atespace).await?;
 
@@ -1157,23 +1163,6 @@ impl Provider for SubstrateProvider {
 /// not populated `status` at all (never observed in practice, but `status` is `optional`).
 fn actor_state(actor: &proto::Actor) -> proto::ActorState {
     actor.status.as_ref().map(|status| status.state()).unwrap_or_default()
-}
-
-/// The tenant image a template is built from.
-fn image_reference(image: &SandboxImage) -> Result<String, SubstrateError> {
-    // Every variant but a registry image means "start from an artifact we produced", and this
-    // provider cannot: an actor is created from a substrate `SnapshotRef` the control plane
-    // owns, never from an OCI artifact.
-    let kind = match image {
-        SandboxImage::Registry { reference, .. } => return Ok(reference.allowlist_string()),
-        SandboxImage::Snapshot { .. } => "a snapshot artifact",
-        SandboxImage::SnapshotTag { .. } => "a snapshot tag",
-        SandboxImage::HyperlightModule { .. } => "a hyperlight module",
-        SandboxImage::NativeSnapshot { .. } => "a native provider snapshot",
-    };
-    Err(SubstrateError::InvalidSpec(format!(
-        "the substrate provider starts actors from registry images only, got {kind}"
-    )))
 }
 
 /// The worker's own copy of the broker's pre-dispatch checks.

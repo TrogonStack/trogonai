@@ -12,6 +12,7 @@ pub fn prefers_targeted_dispatch(provider: ProviderKind) -> bool {
             | ProviderKind::KubeVirt
             | ProviderKind::LocalDocker
             | ProviderKind::Modal
+            | ProviderKind::Substrate
             | ProviderKind::Vercel
     )
 }

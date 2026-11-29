@@ -8,5 +8,6 @@ mod launch_refusal_tests;
 mod redispatch_tests;
 mod serve_paths_tests;
 mod support;
+mod targeted_tests;
 mod units_tests;
 mod verbs_tests;
