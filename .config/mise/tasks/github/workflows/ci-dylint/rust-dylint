@@ -42,4 +42,9 @@ if [[ -n "${DYLINT_PACKAGES:-}" && "$DYLINT_PACKAGES" != all ]]; then
   fi
 fi
 
-cargo dylint --all "${scope[@]}" --no-deps -- --keep-going --all-features --all-targets
+# No --no-deps: dylint-driver still passes `--cfg dylint_lib="..."` to a
+# workspace dependency it skips registering lints for, so every
+# `cfg_attr(dylint_lib = ..., allow(<lint>))` there fails as an unknown lint
+# when a scoped run builds it. A --workspace run is unaffected, since every
+# member is a primary package.
+cargo dylint --all "${scope[@]}" -- --keep-going --all-features --all-targets
