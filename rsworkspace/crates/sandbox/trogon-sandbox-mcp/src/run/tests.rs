@@ -1,3 +1,6 @@
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
+
 use clap::Parser;
 use rmcp::ServiceExt;
 use trogon_std::env::InMemoryEnv;
@@ -79,6 +82,22 @@ async fn a_bad_policy_stops_the_server_before_it_serves() -> TestResult {
     let env = InMemoryEnv::new();
     let result = run(config(&["--root", "work"])?, &env, server_io).await;
     assert!(matches!(result, Err(RunError::Roots(_))));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_insecure_key_file_stops_the_server_before_it_serves() -> TestResult {
+    let home = tempfile::tempdir()?;
+    let dir = home.path().join(".config").join("trogon-sandbox-mcp");
+    std::fs::create_dir_all(&dir)?;
+    let file = dir.join("api-key");
+    std::fs::write(&file, "secret")?;
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644))?;
+    let env = InMemoryEnv::new();
+    env.set("HOME", home.path().to_string_lossy().to_string());
+    let (server_io, _client_io) = tokio::io::duplex(1024);
+    let result = run(config(&[])?, &env, server_io).await;
+    assert!(matches!(result, Err(RunError::ApiKey(_))));
     Ok(())
 }
 

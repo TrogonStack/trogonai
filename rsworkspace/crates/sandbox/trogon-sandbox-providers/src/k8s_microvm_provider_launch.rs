@@ -54,6 +54,8 @@ impl K8sMicroVmProvider {
 
         let run_as_ids = spec.user.as_deref().map(parse_run_as_user).transpose()?;
 
+        let effective_network_policy = effective_network_policy(&spec)?;
+
         let emitter = self.lifecycle.as_deref();
 
         let repo = &spec.repo;
@@ -303,37 +305,6 @@ impl K8sMicroVmProvider {
 
         let mut pod_selector_labels = BTreeMap::new();
         pod_selector_labels.insert(self.config.resource_naming.job_label().to_string(), job_name.clone());
-
-        // `spec.network_policy` is the richer, newer source of truth. When absent,
-        // fall back to translating the older `spec.egress_policy` enum into an
-        // equivalent `NetworkPolicy` so both paths converge on
-        // the same enforcement mechanism below.
-        let effective_network_policy: NetworkPolicy =
-            spec.network_policy
-                .clone()
-                .unwrap_or_else(|| match &spec.egress_policy {
-                    EgressPolicy::DenyAll => NetworkPolicy::DenyAll,
-                    EgressPolicy::AllowHosts(hosts) => NetworkPolicy::UserDefined {
-                        rules: hosts
-                            .iter()
-                            .filter_map(|h| match h.parse() {
-                                Ok(domain) => Some(DomainRule {
-                                    domain,
-                                    action: DomainRuleAction::PassThrough,
-                                }),
-                                Err(error) => {
-                                    tracing::warn!(host = %h, %error, "dropping invalid egress host");
-                                    None
-                                }
-                            })
-                            .collect(),
-                        allow_ranges: vec![],
-                        deny_ranges: vec![],
-                        denied_domains: vec![],
-                        opaque_tunnels: Default::default(),
-                        request_rules: vec![],
-                    },
-                });
 
         let network_policy_manifest = build_network_policy_manifest(
             &pod_selector_labels,
@@ -691,6 +662,45 @@ impl K8sMicroVmProvider {
                     .map_err(K8sProviderError::DeleteNetworkPolicy)?;
                 Ok(None)
             }
+        }
+    }
+}
+
+/// `spec.network_policy` is the richer, newer source of truth. When absent,
+/// the older `spec.egress_policy` enum is translated into an equivalent
+/// `NetworkPolicy`, so both paths converge on the same enforcement. A host
+/// that does not parse refuses the launch rather than being dropped, which
+/// would leave the sandbox with a narrower or different allow-list than the
+/// caller asked for.
+fn effective_network_policy(spec: &SandboxSpec) -> Result<NetworkPolicy, K8sProviderError> {
+    if let Some(policy) = &spec.network_policy {
+        return Ok(policy.clone());
+    }
+    match &spec.egress_policy {
+        EgressPolicy::DenyAll => Ok(NetworkPolicy::DenyAll),
+        EgressPolicy::AllowHosts(hosts) => {
+            let rules = hosts
+                .iter()
+                .map(|host| {
+                    host.parse()
+                        .map(|domain| DomainRule {
+                            domain,
+                            action: DomainRuleAction::PassThrough,
+                        })
+                        .map_err(|source| K8sProviderError::InvalidAllowedHost {
+                            host: host.clone(),
+                            source,
+                        })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(NetworkPolicy::UserDefined {
+                rules,
+                allow_ranges: vec![],
+                deny_ranges: vec![],
+                denied_domains: vec![],
+                opaque_tunnels: Default::default(),
+                request_rules: vec![],
+            })
         }
     }
 }

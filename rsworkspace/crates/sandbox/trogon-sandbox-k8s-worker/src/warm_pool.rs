@@ -266,7 +266,13 @@ impl WarmPool {
                 .annotations
                 .as_ref()
                 .and_then(|a| a.get(ANNOTATION_DIGEST))
-                .and_then(|d| Digest::new(d).ok());
+                .and_then(|d| match Digest::new(d) {
+                    Ok(digest) => Some(digest),
+                    Err(error) => {
+                        warn!(pod = ?pod.metadata.name, annotation = %d, error = %error, "ignoring an unparseable digest annotation on a warm pod");
+                        None
+                    }
+                });
             if state == Some(WarmSlotState::Failed)
                 && let Err(error) = self.delete_idle_pod(pod).await
             {

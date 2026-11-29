@@ -8,11 +8,11 @@ use tokio_util::sync::CancellationToken;
 use trogon_sandbox_client::ClientError;
 use trogon_sandbox_contract::{
     AccountLimits, CancelCommandLaunchRequest, CancelCommandLaunchResponse, CancelOperationRequest,
-    CancelOperationResponse, CreateSandboxGroupResponse, CreateSandboxUserResponse, DeleteEntityResponse,
+    CancelOperationResponse, CheckpointId, CreateSandboxGroupResponse, CreateSandboxUserResponse, DeleteEntityResponse,
     DeleteNamedSandboxResponse, DeleteSnapshotTagResponse, Digest, DriveId, DriveRecord, DriveStorage, EntityRef,
     ExecutionId, FileOpRequest, FileOpResponse, GetEntityResponse, GetLeaseByNameResponse, GetSandboxDomainResponse,
-    GroupMembershipAction, KillCommandResponse, LeaseGranted, LeaseId, LeaseName, LeaseReleasedReason, LeaseRequest,
-    LeaseUsage, ListEntitiesRequest, ListEntitiesResponse, ListProcessesResponse, NativeHandleResponse,
+    GroupMembershipAction, KillCommandResponse, LeaseError, LeaseGranted, LeaseId, LeaseName, LeaseReleasedReason,
+    LeaseRequest, LeaseUsage, ListEntitiesRequest, ListEntitiesResponse, ListProcessesResponse, NativeHandleResponse,
     NativeSnapshotAcceptance, NativeSnapshotDeleteResponse, NativeSnapshotRef, NetworkPolicy, OperationCapabilities,
     OperationId, OperationRecord, PauseLeaseResponse, PollCommandResponse, ProcessName, ReadLogsRequest,
     ReadLogsResponse, ReadyPorts, ReapLeasesRequest, ReapLeasesResponse, RestartCommandRequest, RestartCommandResponse,
@@ -95,6 +95,25 @@ pub trait SandboxBackend: Send + Sync {
         tenant: TenantId,
         lease_id: &LeaseId,
     ) -> Result<WakeLeaseResponse, ClientError>;
+
+    async fn checkpoint_lease(
+        &self,
+        _api_key: &str,
+        _tenant: TenantId,
+        _lease_id: &LeaseId,
+    ) -> Result<CheckpointId, ClientError> {
+        Err(ClientError::Denied(LeaseError::CheckpointUnsupported))
+    }
+
+    async fn reset_lease(
+        &self,
+        _api_key: &str,
+        _tenant: TenantId,
+        _lease_id: &LeaseId,
+        _checkpoint_id: Option<CheckpointId>,
+    ) -> Result<(), ClientError> {
+        Err(ClientError::Denied(LeaseError::ResetUnsupported))
+    }
 
     /// Snapshots running `lease_id` without stopping it. `accept_native` lets a
     /// provider-native receipt come back; clients that omit it get `Unsupported` there.

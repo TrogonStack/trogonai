@@ -1,8 +1,9 @@
 use trogon_sandbox_contract::{
-    DeleteLeaseRequest, DeleteLeaseResponse, LeaseId, OciArtifactRef, OperationId, PauseLeaseRequest,
-    PauseLeaseResponse, ResumeLeaseRequest, ResumeLeaseResponse, RollbackLeaseRequest, RollbackLeaseResponse,
-    StopLeaseRequest, StopLeaseResponse, SuspendLeaseRequest, SuspendLeaseResponse, SuspendRequestLevel, TenantId,
-    WakeLeaseRequest, WakeLeaseResponse,
+    CheckpointId, CheckpointLeaseRequest, CheckpointLeaseResponse, DeleteLeaseRequest, DeleteLeaseResponse, LeaseId,
+    OciArtifactRef, OperationId, PauseLeaseRequest, PauseLeaseResponse, ResetLeaseRequest, ResetLeaseResponse,
+    ResumeLeaseRequest, ResumeLeaseResponse, RollbackLeaseRequest, RollbackLeaseResponse, StopLeaseRequest,
+    StopLeaseResponse, SuspendLeaseRequest, SuspendLeaseResponse, SuspendRequestLevel, TenantId, WakeLeaseRequest,
+    WakeLeaseResponse,
 };
 use trogon_sandbox_protocol::subjects;
 
@@ -10,6 +11,36 @@ use crate::constants::{QUICK_VERB_TIMEOUT, SLOW_VERB_TIMEOUT};
 use crate::{ClientError, SandboxClient};
 
 impl SandboxClient {
+    /// Captures worker-local guest memory. The returned ID belongs to this lease.
+    pub async fn checkpoint_lease(&self, tenant: TenantId, lease_id: &LeaseId) -> Result<CheckpointId, ClientError> {
+        let request = CheckpointLeaseRequest {
+            tenant,
+            lease_id: lease_id.clone(),
+        };
+        match self.send_default(subjects::LEASE_CHECKPOINT_REQUEST, &request).await? {
+            CheckpointLeaseResponse::Checkpointed { checkpoint_id } => Ok(checkpoint_id),
+            CheckpointLeaseResponse::Denied(error) => Err(ClientError::Denied(error)),
+        }
+    }
+
+    /// Rewinds this lease in place. Omit the checkpoint to restore its grant state.
+    pub async fn reset_lease(
+        &self,
+        tenant: TenantId,
+        lease_id: &LeaseId,
+        checkpoint_id: Option<CheckpointId>,
+    ) -> Result<(), ClientError> {
+        let request = ResetLeaseRequest {
+            tenant,
+            lease_id: lease_id.clone(),
+            checkpoint_id,
+        };
+        match self.send_default(subjects::LEASE_RESET_REQUEST, &request).await? {
+            ResetLeaseResponse::Reset => Ok(()),
+            ResetLeaseResponse::Denied(error) => Err(ClientError::Denied(error)),
+        }
+    }
+
     /// Permanently deletes `lease_id`, purging anything that would let it be resumed later.
     /// Distinct from [`Self::cancel`], which preserves resumable state.
     pub async fn delete_lease(&self, tenant: TenantId, lease_id: &LeaseId) -> Result<(), ClientError> {

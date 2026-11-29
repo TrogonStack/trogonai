@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+#MISE description="Lease, use and release a sandbox through the broker and the docker worker"
+set -euo pipefail
+
+# The worker creates containers through the Engine API, which needs the lease image on the daemon.
+export SANDBOX_SMOKE_IMAGE="${SANDBOX_IMAGE:?}"
+docker pull "$SANDBOX_SMOKE_IMAGE"
+
+cd rsworkspace
+cargo test --locked -p trogon-sandbox-client --test docker_stack_smoke -- \
+  --ignored --nocapture lease_alpine_via_broker_and_docker_worker

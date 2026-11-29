@@ -4,6 +4,7 @@
 //! Dynamic Sessions session.
 
 mod aca_authority_host;
+mod aca_dispatch_error;
 mod aca_error;
 mod aca_session_api;
 mod aca_worker_provider;
@@ -37,6 +38,8 @@ mod session_delete_outcome;
 mod session_identifier;
 mod session_info;
 mod session_status;
+mod targeted;
+mod targeted_dispatch;
 mod token_endpoint;
 mod upload_directory;
 mod volume_backends;
@@ -49,6 +52,7 @@ mod worker_binding_error;
 mod worker_error;
 mod worker_event;
 
+pub use aca_dispatch_error::AcaDispatchError;
 pub use aca_error::AcaError;
 pub use aca_session_api::AcaSessionApi;
 pub use aca_worker_provider::AcaWorkerProvider;
@@ -79,7 +83,7 @@ pub use service_principal::ServicePrincipal;
 pub use session_delete_outcome::SessionDeleteOutcome;
 pub use session_identifier::SessionIdentifier;
 pub use session_info::SessionInfo;
-pub use session_status::SessionStatus;
+pub use session_status::{SessionStatus, SessionStatusError};
 pub use token_endpoint::fetch_dynamic_sessions_token;
 pub use upload_directory::upload_directory;
 pub use volume_backends::VolumeBackends;

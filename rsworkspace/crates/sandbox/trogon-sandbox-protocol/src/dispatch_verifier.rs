@@ -8,7 +8,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use ed25519_dalek::{Signature, Verifier as _, VerifyingKey};
 use serde_json::Value;
-use trogon_sandbox_contract::{DispatchAuth, DispatchTarget, LeaseId, TenantId, WorkerId};
+use trogon_sandbox_contract::{DispatchAuth, DispatchTarget, LeaseId, TenantId, WorkerDispatchProtocol, WorkerId};
 use trogon_std::env::ReadEnv;
 
 use crate::constants::{
@@ -48,6 +48,18 @@ impl DispatchVerifier {
     /// The enforcement mode.
     pub fn mode(&self) -> EnforcementMode {
         self.mode
+    }
+
+    /// The dispatch protocol a worker with or without a dispatch ledger may announce. A targeted cleanup runs only
+    /// when it is signed for its exact assignment, so targeted dispatch needs signatures required: then an unsigned
+    /// dispatch is refused as well, and no broker that does not sign can hold a targeted lease whose cleanup the
+    /// worker would refuse forever. Short of that, the worker stays on legacy dispatch.
+    pub fn dispatch_protocol(&self, has_ledger: bool) -> WorkerDispatchProtocol {
+        if has_ledger && self.mode == EnforcementMode::Require && !self.keys.is_empty() {
+            WorkerDispatchProtocol::TargetedV1
+        } else {
+            WorkerDispatchProtocol::Legacy
+        }
     }
 
     pub(crate) fn fence(&self) -> MutexGuard<'_, DispatchFence> {
@@ -148,12 +160,15 @@ impl DispatchVerifier {
         if mode == EnforcementMode::Require && verifier.keys.is_empty() {
             return Err(DispatchVerifierConfigError::RequireWithoutKeys);
         }
-        let fence_file = lookup(ENV_FENCE_FILE)
-            .filter(|path| !path.is_empty())
-            .map(PathBuf::from)
-            .or(default_fence);
-        if let Some(path) = fence_file {
-            // A journal that cannot be read leaves the fence in memory; the verifier and its keys still work.
+        let configured_fence = lookup(ENV_FENCE_FILE).filter(|path| !path.is_empty());
+        if let Some(path) = configured_fence {
+            // The operator asked for a durable fence, so a journal that cannot be opened is a startup error, never a
+            // silent downgrade to a fence that forgets leases on restart.
+            *verifier.fence() = DispatchFence::open(Path::new(&path))
+                .map_err(|source| DispatchVerifierConfigError::FenceFile { path, source })?;
+        } else if let Some(path) = default_fence {
+            // The default location is best effort: a journal that cannot be read leaves the fence in memory; the
+            // verifier and its keys still work.
             match DispatchFence::open(&path) {
                 Ok(fence) => *verifier.fence() = fence,
                 Err(error) => tracing::error!(

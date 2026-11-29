@@ -126,6 +126,9 @@ impl SandboxMcpServer {
         let wait = Duration::from_millis(u64::from(p.wait_ms.unwrap_or(0).min(MAX_READ_WAIT_MS)));
         let max_bytes = p.max_bytes.map_or(DEFAULT_READ_BYTES, |n| n as usize);
         let read = session.read(max_bytes, wait).await;
+        if let Some(reason) = read.failure {
+            return Err(ToolError::TerminalOutput(reason));
+        }
         Ok(Json(TerminalReadOutput {
             output: read.output,
             dropped_bytes: read.dropped_bytes,

@@ -61,6 +61,8 @@ pub const AUTH_HEADER: &str = "Sandbox-Dispatch-Auth";
 pub const ENV_SIGNING_KEY_FILE: &str = "SANDBOX_DISPATCH_SIGNING_KEY_FILE";
 /// Environment variable holding the broker's base64 signing seed.
 pub const ENV_SIGNING_KEY: &str = "SANDBOX_DISPATCH_SIGNING_KEY";
+/// Environment variable that lets a service start without a signing key, so it sends dispatches unsigned.
+pub const ENV_ALLOW_UNSIGNED_DISPATCH: &str = "SANDBOX_ALLOW_UNSIGNED_DISPATCH";
 /// Environment variable naming the signing key.
 pub const ENV_SIGNING_KEY_ID: &str = "SANDBOX_DISPATCH_SIGNING_KEY_ID";
 /// Environment variable holding the signed envelope lifetime in seconds.
@@ -156,6 +158,9 @@ pub(crate) const METADATA_RESERVE: usize = 1024;
 pub const DEFAULT_TUNNEL_CAP: u32 = 256;
 /// Per-stream retention applied when a request carries no `max_output_bytes`.
 pub const DEFAULT_MAX_OUTPUT_BYTES: usize = 1024 * 1024;
+/// Encoding room a command reply reserves for both streams' truncation markers: a marker is under 64 bytes, and the
+/// number-array encoding costs up to four bytes per byte.
+pub const COMMAND_REPLY_MARKER_ROOM: usize = 2 * 64 * 4;
 /// What replaces every redacted occurrence.
 pub const REDACTION_MARKER: &str = "[REDACTED]";
 /// Shortest registered value, in bytes, that is redacted. Shorter values are dropped when a `RedactionSet` is built.
@@ -250,6 +255,12 @@ pub const LEASE_SNAPSHOT_FILTER: &str = "sandbox.lease.snapshot.*";
 pub const LEASE_RESUME_FILTER: &str = "sandbox.lease.resume.*";
 /// Wildcard subscription for `lease_suspend` requests.
 pub const LEASE_SUSPEND_FILTER: &str = "sandbox.lease.suspend.*";
+/// Client request to checkpoint a running lease.
+pub const LEASE_CHECKPOINT_REQUEST: &str = "sandbox.lease.checkpoint.request";
+
+/// Client request to reset a running lease.
+pub const LEASE_RESET_REQUEST: &str = "sandbox.lease.reset.request";
+
 /// Wildcard subscription for `lease_rollback` requests.
 pub const LEASE_ROLLBACK_FILTER: &str = "sandbox.lease.rollback.*";
 /// Wildcard subscription for `lease_wake` requests.
@@ -436,3 +447,6 @@ pub const CONFIRMATIONS: u32 = 2;
 /// How long one authority request may take.
 pub(crate) const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) const MAX_LEGACY_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Why a targeted cleanup was refused: its signed scope does not name exactly the assignment it asks to clean up.
+pub const INVALID_CLEANUP_SCOPE: &str = "targeted cleanup requires exact verified assignment authority";

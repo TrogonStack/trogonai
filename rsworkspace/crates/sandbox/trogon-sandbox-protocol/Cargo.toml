@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
 publish = false
-description = "Sandbox protocol behavior: subjects, dispatch authentication, ledgers, policy evaluation, redaction, and sequencing"
+description = "Sandbox protocol behavior: subjects, dispatch authentication, ledgers, targeted serving, lifecycle events, policy evaluation, redaction, and sequencing"
 
 [lints]
 workspace = true

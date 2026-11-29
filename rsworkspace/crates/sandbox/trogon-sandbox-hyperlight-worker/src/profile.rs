@@ -20,6 +20,8 @@ pub fn capability_profile(max_warm_sandboxes: u32, max_concurrent_leases: u32) -
             layered_deltas: no,
             max_snapshot_size_bytes: None,
             supports_native_snapshots: no,
+            can_checkpoint: yes,
+            can_reset: yes,
             supports_in_place_rollback: no,
         },
         volume: VolumeCapability {
@@ -81,6 +83,9 @@ pub fn capability_profile(max_warm_sandboxes: u32, max_concurrent_leases: u32) -
         performance: PerformanceProfile {
             cold_start_p50_ms: 50,
             cold_restore_p50_ms: 100,
+            // KVM passthrough guest, measured by measure_lease_checkpoint_and_reset_p50.
+            checkpoint_p50_us: Some(880),
+            reset_p50_us: Some(309),
             max_concurrent_sandboxes: Some(max_concurrent_leases),
         },
         resources: ResourceCapability::default(),

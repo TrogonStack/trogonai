@@ -175,6 +175,7 @@ impl DockerWorkerProvider {
             Ok(_) | Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => {}
             Err(error) => return Err(host_failure(error)),
         }
+        self.terminals.close_lease(&self.js.client(), lease).await;
         if let Some(sidecar) = &record.sidecar_id {
             self.inner.engine().remove(sidecar).await.map_err(host_failure)?;
         }

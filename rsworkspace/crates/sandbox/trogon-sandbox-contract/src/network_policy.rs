@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{AllowRange, DeniedDomain, DomainRule, IpRange, OpaqueTunnelPolicy, RequestRule};
 
-/// Egress firewall mode for a sandbox, mirroring Vercel Sandbox's firewall wire shape.
+/// Egress firewall mode for a sandbox.
 ///
 /// `AllowAll` is unrestricted egress (the provider default). `DenyAll` denies all outbound traffic, including DNS.
 /// `UserDefined` is deny-by-default with explicit allow and deny IP ranges plus per-domain rules; `deny_ranges` and
@@ -21,7 +21,9 @@ pub enum NetworkPolicy {
         deny_ranges: Vec<IpRange>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         denied_domains: Vec<DeniedDomain>,
-        #[serde(default, skip_serializing_if = "OpaqueTunnelPolicy::is_allow")]
+        /// Refused when omitted; always serialized, so an older reader that took omission to mean `Allow` never
+        /// widens a policy written by a newer one.
+        #[serde(default)]
         opaque_tunnels: OpaqueTunnelPolicy,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         request_rules: Vec<RequestRule>,

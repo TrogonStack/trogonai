@@ -165,7 +165,8 @@ def workspace_crate(
         binaries = {},
         integration_tests = {},
         examples = {},
-        feature_variants = {}):
+        feature_variants = {},
+        build_script = None):
     """Declares the library, binaries, tests, doctests, and examples Cargo builds for this package.
 
     Dependencies, features, and targets come from Cargo. The arguments carry only
@@ -189,6 +190,7 @@ def workspace_crate(
         feature_variants: Maps a variant name to another set of Cargo features.
             Each variant declares every target again with those features, named
             with a `_<variant>` suffix, for feature sets Cargo checks separately.
+        build_script: A cargo_build_script target, required when Cargo declares a build script.
 
     Under `binaries`, `integration_tests`, and `examples`, the `*` entry applies
     to every target of that kind. `compile_data` and `data` entries are globs
@@ -199,6 +201,8 @@ def workspace_crate(
     crate = CRATES.get(package)
     if crate == None:
         fail("{} is not a member of the Cargo workspace".format(package))
+    if crate["has_build_script"] != bool(build_script):
+        fail("{} must set build_script exactly when Cargo declares a build script".format(package))
 
     name = crate["name"]
     compile_data = _files(compile_data)
@@ -209,7 +213,8 @@ def workspace_crate(
 
     # crate_aliases may return a select, which only `|` can merge into.
     aliases = crate_aliases(normal = True, normal_dev = True, proc_macro = True, proc_macro_dev = True) | crate["aliases"]
-    normal_deps = all_crate_deps(normal = True) + crate["deps"]
+    build_script_deps = [build_script] if build_script else []
+    normal_deps = all_crate_deps(normal = True) + crate["deps"] + build_script_deps
     normal_proc_macro_deps = all_crate_deps(proc_macro = True) + crate["proc_macro_deps"]
     test_deps = all_crate_deps(normal_dev = True) + crate["dev_deps"]
     test_proc_macro_deps = all_crate_deps(proc_macro_dev = True) + crate["dev_proc_macro_deps"]
@@ -228,6 +233,7 @@ def workspace_crate(
     for suffix, crate_features in variants.items():
         _crate_targets(
             crate = crate,
+            build_script_deps = build_script_deps,
             suffix = suffix,
             crate_features = crate_features,
             compile_data = compile_data,
@@ -250,6 +256,7 @@ def workspace_crate(
 
 def _crate_targets(
         crate,
+        build_script_deps,
         suffix,
         crate_features,
         compile_data,
@@ -427,7 +434,7 @@ def _crate_targets(
             target_compatible_with = ["@platforms//cpu:wasm32"],
             version = version,
             visibility = ["//visibility:public"],
-            deps = wasm["deps"],
+            deps = wasm["deps"] + build_script_deps,
         )
         if crate["component"]:
             decider_component(name = name, crate_name = library["crate_name"])

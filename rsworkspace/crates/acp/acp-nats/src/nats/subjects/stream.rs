@@ -70,12 +70,22 @@ impl AcpStream {
         }
     }
 
+    /// Consume-once streams are work queues, replayable ones keep their
+    /// limits (ADR#0055). COMMANDS is consumed once, by the agent durable
+    /// (ADR#0100).
+    pub fn retention(&self) -> RetentionPolicy {
+        match self {
+            Self::Commands => RetentionPolicy::WorkQueue,
+            Self::Responses | Self::ClientOps | Self::Global | Self::GlobalExt => RetentionPolicy::Limits,
+        }
+    }
+
     pub fn config(&self, prefix: &AcpPrefix) -> Config {
         Config {
             name: self.stream_name(prefix),
             subjects: self.subject_patterns(prefix),
             storage: StorageType::File,
-            retention: RetentionPolicy::Limits,
+            retention: self.retention(),
             max_age: DEFAULT_STREAM_MAX_AGE,
             discard: DiscardPolicy::Old,
             ..Default::default()

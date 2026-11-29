@@ -9,7 +9,7 @@ use super::constants::{MAX_UNSETTLED_RETRY_AFTER, POLL_EVERY, WAIT_SLACK};
 use super::lock::lock;
 use super::*;
 use crate::operations::OperationsError;
-use crate::operations::{Begun, ClaimToken, MAX_ATTEMPTS, Operations, RETRY_AFTER, Settled};
+use crate::operations::{Begun, CLAIM_RENEW_EVERY, ClaimToken, MAX_ATTEMPTS, Operations, RETRY_AFTER, Settled};
 use trogon_sandbox_contract::CancelOperationResponse as Response;
 use trogon_sandbox_contract::{
     RollbackLeaseRequest, RollbackLeaseResponse, SuspendLeaseRequest, SuspendLeaseResponse, WakeLeaseRequest,
@@ -46,6 +46,30 @@ pub(super) enum Outcome {
     /// Resource effects remain unresolved, so ownership must outlive the
     /// ordinary retry limit.
     Unsettled(LeaseError),
+}
+
+/// Runs `work` while refreshing the claim every [`CLAIM_RENEW_EVERY`], so the
+/// sweep never takes a claim from a driver that is still working. A lost
+/// claim does not stop `work`: what it writes after that is fenced, and
+/// abandoning it midway could strand what it started.
+async fn while_renewing<F: std::future::Future>(operations: &Operations, token: &ClaimToken, work: F) -> F::Output {
+    let mut work = std::pin::pin!(work);
+    let mut renew = tokio::time::interval_at(tokio::time::Instant::now() + CLAIM_RENEW_EVERY, CLAIM_RENEW_EVERY);
+    renew.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            biased;
+            output = &mut work => return output,
+            _ = renew.tick() => match operations.renew(token, SystemTime::now()).await {
+                Ok(true) => {}
+                Ok(false) => {
+                    warn!(operation_id = %token.id, "operation claim was taken over while it ran");
+                    return work.await;
+                }
+                Err(error) => warn!(%error, operation_id = %token.id, "renewing the operation claim failed"),
+            },
+        }
+    }
 }
 
 fn replay(record: &OperationRecord) -> Result<(OperationId, OperationResult), LeaseError> {
@@ -193,10 +217,10 @@ impl BrokerCore {
         operations: &Operations,
         tenant: &TenantId,
         id: &OperationId,
-        foreign_claims_are_stale: bool,
+        recovering: bool,
     ) -> Result<Option<OperationRecord>, OperationsError> {
         // Bound the future embedded in request and recovery callers as operation branches grow.
-        Box::pin(self.drive_operation_inner(operations, tenant, id, foreign_claims_are_stale)).await
+        Box::pin(self.drive_operation_inner(operations, tenant, id, recovering)).await
     }
 
     async fn drive_operation_inner(
@@ -204,7 +228,7 @@ impl BrokerCore {
         operations: &Operations,
         tenant: &TenantId,
         id: &OperationId,
-        foreign_claims_are_stale: bool,
+        recovering: bool,
     ) -> Result<Option<OperationRecord>, OperationsError> {
         let Some(found) = operations.get(tenant, id).await? else {
             return Ok(None);
@@ -224,7 +248,7 @@ impl BrokerCore {
         let _guard = {
             let mut driving = lock(&self.driving);
             let busy = driving.contains(&key);
-            if busy || !operations.is_reclaimable(&found.record, SystemTime::now(), foreign_claims_are_stale, false) {
+            if busy || !operations.is_reclaimable(&found.record, SystemTime::now(), recovering, false) {
                 return Ok(None);
             }
             driving.insert(key.clone());
@@ -236,7 +260,7 @@ impl BrokerCore {
         let Some((record, token)) = operations.claim(tenant, id, SystemTime::now()).await? else {
             return Ok(None);
         };
-        let outcome = match self.execute_operation(&record, &token).await {
+        let outcome = match while_renewing(operations, &token, self.execute_operation(&record, &token)).await {
             Outcome::Unsettled(reason) => {
                 let delay = if record.cancellation.is_some() {
                     RETRY_AFTER
@@ -305,7 +329,12 @@ impl BrokerCore {
                 })),
             };
         }
-        let result = self.execute_verb(record).await;
+        let Some(operations) = self.operations.clone() else {
+            return Outcome::Done(Err(LeaseError::Backend {
+                message: "durable operations are not enabled".to_string(),
+            }));
+        };
+        let result = super::operation_fence::fenced(operations, token.clone(), self.execute_verb(record)).await;
         // A dormancy dispatch that got no usable reply may have reached the
         // worker; the lease is left mid-transition and the retry finishes it.
         let dormancy_verb = matches!(
@@ -398,6 +427,7 @@ impl BrokerCore {
                 DeleteLeaseResponse::Deleted { .. } => Ok(OperationResult::Deleted),
                 // The first attempt already released the lease; finish what it left undone.
                 DeleteLeaseResponse::Denied(LeaseError::LeaseNotFound { .. }) if redrive => {
+                    super::operation_fence::ensure_claim_held().await?;
                     self.clear_deleted_lease_state(&lease_id, &tenant, None).await;
                     Ok(OperationResult::Deleted)
                 }
@@ -424,19 +454,20 @@ impl BrokerCore {
     }
 
     /// Re-drives every operation that has not finished. At startup, claims
-    /// held by any other owner count as stale: the previous process is gone.
+    /// an earlier process of this replica held count as stale: that process
+    /// is gone. Other replicas' claims wait until they stop renewing.
     /// Returns how many operations it took to a terminal state.
     pub async fn recover_operations(&self) -> usize {
         self.sweep_operations(true).await
     }
 
     /// Periodic pass over unfinished operations; takes over only claims that
-    /// stopped renewing.
+    /// stopped renewing (see [`while_renewing`]).
     pub async fn drive_pending_operations(&self) -> usize {
         self.sweep_operations(false).await
     }
 
-    async fn sweep_operations(&self, foreign_claims_are_stale: bool) -> usize {
+    async fn sweep_operations(&self, recovering: bool) -> usize {
         let Some(operations) = self.operations.clone() else {
             return 0;
         };
@@ -449,10 +480,7 @@ impl BrokerCore {
         };
         let mut finished = 0;
         for (tenant, id) in active {
-            match self
-                .drive_operation(&operations, &tenant, &id, foreign_claims_are_stale)
-                .await
-            {
+            match self.drive_operation(&operations, &tenant, &id, recovering).await {
                 Ok(Some(_)) => finished += 1,
                 Ok(None) => {}
                 Err(error) => warn!(%error, operation_id = %id, "re-driving operation failed"),

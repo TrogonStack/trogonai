@@ -312,6 +312,8 @@ const CLIENT_SUBSCRIPTIONS: &[(&str, ClientVerb)] = &[
     ("LEASE_RESUME_FILTER", ClientVerb::ResumeLease),
     ("LEASE_SUSPEND_FILTER", ClientVerb::SuspendLease),
     ("LEASE_WAKE_FILTER", ClientVerb::WakeLease),
+    ("LEASE_CHECKPOINT_REQUEST", ClientVerb::CheckpointLease),
+    ("LEASE_RESET_REQUEST", ClientVerb::ResetLease),
     ("LEASE_ROLLBACK_FILTER", ClientVerb::RollbackLease),
     ("LEASE_SNAPSHOT_FILTER", ClientVerb::SnapshotLease),
     ("SNAPSHOT_DELETE_REQUEST", ClientVerb::SnapshotDelete),

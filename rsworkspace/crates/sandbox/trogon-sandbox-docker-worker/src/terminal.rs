@@ -202,6 +202,9 @@ impl DockerTerminals {
         cwd: Option<String>,
         resume_from: Option<u64>,
     ) -> TerminalResponse {
+        // Cleanup holds this lease gate until teardown finishes. An open must either register before
+        // cleanup closes the terminals, or observe that the container has been released.
+        let _lease_gate = provider.authority_gate(lease_id).lock_owned().await;
         let _gate = self.open_gate.lock().await;
         let existing = self.held().get(id).cloned();
         if let Some(existing) = existing {

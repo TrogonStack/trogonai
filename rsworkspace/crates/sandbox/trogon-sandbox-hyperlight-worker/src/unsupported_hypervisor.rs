@@ -11,6 +11,16 @@ impl Hypervisor for UnsupportedHypervisor {
     type Warm = ();
     type Guest = ();
 
+    type Checkpoint = ();
+
+    fn checkpoint(&self, _: &mut ()) -> Result<(), HypervisorError> {
+        Err(HypervisorError::Unavailable)
+    }
+
+    fn reset(&self, _: &mut (), _: Option<&()>) -> Result<(), HypervisorError> {
+        Err(HypervisorError::Unavailable)
+    }
+
     fn is_available(&self) -> bool {
         false
     }

@@ -58,6 +58,14 @@ pub enum LeaseError {
     /// capture of it is allowed.
     #[error("snapshots are disabled for lease {lease_id}")]
     SnapshotsDisabled { lease_id: LeaseId },
+    #[error("local checkpoints are unsupported on the assigned worker")]
+    CheckpointUnsupported,
+    #[error("in-place reset is unsupported on the assigned worker")]
+    ResetUnsupported,
+    #[error("checkpoint {checkpoint_id} does not exist on this lease")]
+    CheckpointNotFound { checkpoint_id: crate::CheckpointId },
+    #[error("the lease already holds {limit} checkpoints")]
+    CheckpointLimit { limit: usize },
     #[error("checkpoint_running failed: {reason}")]
     CheckpointRunningFailed { reason: String },
     #[error("lease not found: {lease_id}")]

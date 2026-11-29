@@ -3,13 +3,14 @@ use std::sync::{Mutex, PoisonError};
 
 use trogon_sandbox_contract::LeaseId;
 
+use crate::lease_guest::LeaseGuest;
 use crate::{CleanupHandle, HandleStoreError, HyperlightError, Hypervisor, HypervisorError, RetainedHandles, WarmPool};
 
 /// The guests and warm runtimes one worker keeps. Every method blocks, so callers run them on
 /// the blocking thread pool.
 pub(crate) struct RuntimeState<H: Hypervisor> {
     pub(crate) hypervisor: H,
-    leases: RetainedHandles<H::Guest>,
+    leases: RetainedHandles<LeaseGuest<H>>,
     warm: Mutex<WarmPool<H::Warm>>,
 }
 
@@ -22,7 +23,7 @@ impl<H: Hypervisor> RuntimeState<H> {
         }
     }
 
-    pub(crate) fn leases(&self) -> &RetainedHandles<H::Guest> {
+    pub(crate) fn leases(&self) -> &RetainedHandles<LeaseGuest<H>> {
         &self.leases
     }
 
@@ -43,7 +44,13 @@ impl<H: Hypervisor> RuntimeState<H> {
     }
 
     pub(crate) fn retain(&self, lease: &LeaseId, guest: H::Guest) -> Result<(), HandleStoreError> {
-        self.leases.insert(lease, guest)
+        self.leases.insert(
+            lease,
+            LeaseGuest {
+                guest,
+                checkpoints: Default::default(),
+            },
+        )
     }
 
     /// Releases the guest `lease` holds. With `recycle` the runtime goes back to the warm pool.
@@ -58,9 +65,9 @@ impl<H: Hypervisor> RuntimeState<H> {
         Ok(true)
     }
 
-    fn recycle(&self, cleanup: CleanupHandle<H::Guest>) -> Result<(), HypervisorError> {
+    fn recycle(&self, cleanup: CleanupHandle<LeaseGuest<H>>) -> Result<(), HypervisorError> {
         let mut failure = None;
-        cleanup.dispose(|guest| match self.hypervisor.unload(guest) {
+        cleanup.dispose(|guest| match self.hypervisor.unload(guest.guest) {
             Ok(warm) => self.warm.lock().unwrap_or_else(PoisonError::into_inner).give(warm),
             Err(error) => failure = Some(error),
         });

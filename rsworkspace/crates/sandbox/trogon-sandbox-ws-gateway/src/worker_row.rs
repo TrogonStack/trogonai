@@ -7,6 +7,8 @@ use crate::unix_seconds::unix_seconds;
 struct CapabilitySummary<'a> {
     can_snapshot: CapabilitySupport,
     can_restore: CapabilitySupport,
+    can_checkpoint: CapabilitySupport,
+    can_reset: CapabilitySupport,
     can_checkpoint_running: CapabilitySupport,
     supports_warm_pool: CapabilitySupport,
     supports_named_tags: CapabilitySupport,
@@ -35,6 +37,8 @@ impl<'a> From<&'a WorkerHeartbeat> for WorkerRow<'a> {
             capability_summary: CapabilitySummary {
                 can_snapshot: profile.snapshot.can_snapshot,
                 can_restore: profile.snapshot.can_restore,
+                can_checkpoint: profile.snapshot.can_checkpoint,
+                can_reset: profile.snapshot.can_reset,
                 can_checkpoint_running: profile.snapshot.can_checkpoint_running,
                 supports_warm_pool: profile.lifecycle.supports_warm_pool,
                 supports_named_tags: profile.lifecycle.supports_named_tags,

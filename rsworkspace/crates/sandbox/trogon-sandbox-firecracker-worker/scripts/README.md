@@ -21,7 +21,7 @@ digest with `--squashfs-sha256 <hex>` (or `SANDBOX_SQUASHFS_SHA256`). The check 
 anything is unpacked, a mismatch fails the build, and the file is left untouched.
 
 The unit writes `/run/ate/actor-id` before the agent starts, from `ate.actor_id=<id>` on the
-kernel command line, falling back to the machine id. The host reaches the agent through the
+kernel command line and fails the boot when the argument is missing. The host reaches the agent through the
 hybrid vsock Unix socket: send `CONNECT 8110\n`, read `OK <port>`, then speak HTTP.
 
 
@@ -57,9 +57,6 @@ the engine's native iptables binary. Omit `--kernel-out`, which downloads the
 older CI kernel that still needs the compatibility wrapper. Boot with the
 matching custom `vmlinux`; configuration validation alone does not prove a
 container pipeline works in a guest.
-
-The build follows Firecracker's [kernel recipe](https://github.com/firecracker-microvm/firecracker/blob/v1.17.0/docs/rootfs-and-kernel-setup.md)
-and [kernel support policy](https://github.com/firecracker-microvm/firecracker/blob/v1.17.0/docs/kernel-policy.md).
 
 Inside Docker, use a Linux filesystem or named volume for `--cache-dir`. The
 rootfs population step needs nofollow symlink xattrs; a macOS shared mount can

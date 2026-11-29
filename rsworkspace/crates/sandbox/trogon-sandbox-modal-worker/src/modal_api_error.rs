@@ -1,4 +1,4 @@
-use std::path::StripPrefixError;
+use std::path::{PathBuf, StripPrefixError};
 
 /// Modal, or the bridge that talks to it, refused or failed a call.
 #[derive(Debug, thiserror::Error)]
@@ -19,10 +19,14 @@ pub enum ModalApiError {
     Spawn { python: String, source: std::io::Error },
     #[error("bridge op {op} exited with {status}: {stderr}")]
     Exited { op: String, status: String, stderr: String },
+    #[error("bridge op {op} did not finish within {seconds}s")]
+    TimedOut { op: String, seconds: u64 },
     #[error("the bridge exchange failed: {0}")]
     Io(#[from] std::io::Error),
     #[error("the bridge spoke invalid json: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("a symlink cannot be uploaded to the sandbox: {}", .0.display())]
+    SymlinkInUpload(PathBuf),
     #[error("a workspace path escaped its root: {0}")]
     StripPrefix(#[from] StripPrefixError),
 }

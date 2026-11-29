@@ -24,6 +24,8 @@ pub enum ClientVerb {
     ResumeLease,
     SuspendLease,
     WakeLease,
+    CheckpointLease,
+    ResetLease,
     RollbackLease,
     SnapshotLease,
     SnapshotDelete,
@@ -87,6 +89,8 @@ impl ClientVerb {
         Self::ResumeLease,
         Self::SuspendLease,
         Self::WakeLease,
+        Self::CheckpointLease,
+        Self::ResetLease,
         Self::RollbackLease,
         Self::SnapshotLease,
         Self::SnapshotDelete,
@@ -173,6 +177,8 @@ impl ClientVerb {
             | Self::ResumeLease
             | Self::SuspendLease
             | Self::WakeLease
+            | Self::CheckpointLease
+            | Self::ResetLease
             | Self::RollbackLease
             | Self::SnapshotLease
             | Self::SnapshotDelete

@@ -20,7 +20,7 @@ import {
   parseFileOpResponse,
   throwOnRefusal,
 } from './fileops.ts';
-import type { Digest, ExecutionId, LeaseId, StdinSeq } from './ids.ts';
+import type { CheckpointId, Digest, ExecutionId, LeaseId, StdinSeq } from './ids.ts';
 import { parseNativeSnapshotDeleteResponse, parseNativeSnapshotReference } from './native-snapshots.ts';
 import type {
   CancelOperationOptions,
@@ -274,6 +274,8 @@ const SERVER_DEFAULT_WAIT_SECONDS: Readonly<Record<string, number>> = {
   sandbox_resume_lease: 30,
   sandbox_suspend_lease: 30,
   sandbox_wake_lease: 30,
+  sandbox_checkpoint_lease: 30,
+  sandbox_reset_lease: 30,
   sandbox_snapshot_lease: 30,
   sandbox_snapshot_delete: 30,
   sandbox_native_snapshot_delete: 30,
@@ -1817,6 +1819,26 @@ export class SandboxWsClient {
       lease_id: leaseId,
       ...(opts?.acceptNative === true ? { accept_native: true } : {}),
     });
+  }
+
+  async checkpointLease(leaseId: LeaseId): Promise<CheckpointId> {
+    const response = await this.dispatch<unknown>('sandbox_checkpoint_lease', { lease_id: leaseId });
+    const parsed = z
+      .object({ outcome: z.literal('checkpointed'), checkpoint_id: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/) })
+      .safeParse(response);
+    if (!parsed.success)
+      throw new SandboxWsError('invalid_response', 'invalid checkpoint receipt', { outcomeUnknown: true });
+    return parsed.data.checkpoint_id as CheckpointId;
+  }
+
+  async resetLease(leaseId: LeaseId, checkpointId?: CheckpointId): Promise<void> {
+    const response = await this.dispatch<unknown>('sandbox_reset_lease', {
+      lease_id: leaseId,
+      ...(checkpointId === undefined ? {} : { checkpoint_id: checkpointId }),
+    });
+    if (!z.object({ outcome: z.literal('reset') }).safeParse(response).success) {
+      throw new SandboxWsError('invalid_response', 'invalid reset receipt', { outcomeUnknown: true });
+    }
   }
 
   /** Deletes a snapshot by digest. A repeat resolves `{ outcome: 'not_found' }`. */

@@ -16,7 +16,7 @@ async fn a_pause_that_lost_its_reply_finishes_after_a_restart() -> TestResult {
     let active: Arc<dyn ActiveLeaseStore> = Arc::new(InMemoryActiveLeaseStore::new());
     let store: Arc<dyn crate::operations::OperationStore> = Arc::new(crate::operations::InMemoryOperationStore::new());
     let tenant = TenantId::new("acme")?;
-    let first = core_over(bus.clone(), active.clone(), store.clone(), "broker-a")?;
+    let first = core_over(bus.clone(), active.clone(), store.clone(), "broker-a/1")?;
     let lease_id = running_lease_in(&first, &tenant, "crash-lease").await?;
 
     // The worker froze the sandbox, then the broker died before it could answer.
@@ -35,7 +35,7 @@ async fn a_pause_that_lost_its_reply_finishes_after_a_restart() -> TestResult {
         LeaseStatus::Running
     );
 
-    let second = core_over(bus.clone(), active.clone(), store.clone(), "broker-b")?;
+    let second = core_over(bus.clone(), active.clone(), store.clone(), "broker-a/2")?;
     assert_eq!(second.recover_operations().await, 1);
 
     let done = store_record(&store, &tenant, "crash-op").await?;
@@ -57,6 +57,100 @@ async fn a_pause_that_lost_its_reply_finishes_after_a_restart() -> TestResult {
     };
     assert_eq!(operation_id, Some(op_id("crash-op")?));
     assert_eq!(bus.calls.load(Ordering::SeqCst), 2);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_driver_keeps_renewing_its_claim_while_the_worker_works() -> TestResult {
+    let bus = FreezeWorkerBus::new(true);
+    let active: Arc<dyn ActiveLeaseStore> = Arc::new(InMemoryActiveLeaseStore::new());
+    let store: Arc<dyn crate::operations::OperationStore> = Arc::new(crate::operations::InMemoryOperationStore::new());
+    let tenant = TenantId::new("acme")?;
+    let core = core_over(bus.clone(), active, store.clone(), "broker-a/1")?;
+    let lease_id = running_lease_in(&core, &tenant, "slow-lease").await?;
+
+    // The worker never answers, so the pause runs as long as a slow freeze does.
+    let pause = core.handle_pause_lease(pause_with(&tenant, &lease_id, "slow-op", 600)?);
+    let mut pause = std::pin::pin!(pause);
+    let renewed_at = async || -> anyhow::Result<(u64, SystemTime)> {
+        let record = store_record(&store, &tenant, "slow-op").await?;
+        let claim = record.claim.context("claimed")?;
+        Ok((claim.generation, claim.renewed_at))
+    };
+    still_pending(&mut pause, crate::operations::CLAIM_RENEW_EVERY / 2).await?;
+    let (generation, claimed_at) = renewed_at().await?;
+    still_pending(&mut pause, crate::operations::CLAIM_RENEW_EVERY * 3).await?;
+    let (still, renewed) = renewed_at().await?;
+    assert_eq!(still, generation, "nobody took the claim over");
+    assert!(renewed > claimed_at, "the claim was refreshed while the freeze ran");
+    assert_eq!(bus.calls.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn another_replica_starting_up_leaves_a_live_claim_alone() -> TestResult {
+    let bus = FreezeWorkerBus::new(true);
+    let active: Arc<dyn ActiveLeaseStore> = Arc::new(InMemoryActiveLeaseStore::new());
+    let store: Arc<dyn crate::operations::OperationStore> = Arc::new(crate::operations::InMemoryOperationStore::new());
+    let tenant = TenantId::new("acme")?;
+    let first = core_over(bus.clone(), active.clone(), store.clone(), "broker-a/1")?;
+    let lease_id = running_lease_in(&first, &tenant, "peer-lease").await?;
+
+    // The first replica is still waiting on the worker when the second starts.
+    let pause = first.handle_pause_lease(pause_with(&tenant, &lease_id, "peer-op", 600)?);
+    let mut pause = std::pin::pin!(pause);
+    still_pending(&mut pause, Duration::from_millis(100)).await?;
+    let peer = core_over(bus.clone(), active, store.clone(), "broker-b/1")?;
+    assert_eq!(peer.recover_operations().await, 0);
+
+    let record = store_record(&store, &tenant, "peer-op").await?;
+    assert_eq!(record.claim.context("claimed")?.owner, "broker-a/1");
+    assert_eq!(bus.calls.load(Ordering::SeqCst), 1, "no second freeze");
+    Ok(())
+}
+
+/// Runs the test clock for `wait`, failing if `pending` finishes meanwhile.
+async fn still_pending<F: std::future::Future + Unpin>(pending: &mut F, wait: Duration) -> TestResult {
+    tokio::select! {
+        _ = pending => Err("the worker has not answered".into()),
+        () = tokio::time::sleep(wait) => Ok(()),
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_driver_whose_claim_was_taken_over_leaves_the_lease_alone() -> TestResult {
+    let bus = FreezeWorkerBus::new(true);
+    let active: Arc<dyn ActiveLeaseStore> = Arc::new(InMemoryActiveLeaseStore::new());
+    let store: Arc<dyn crate::operations::OperationStore> = Arc::new(crate::operations::InMemoryOperationStore::new());
+    let tenant = TenantId::new("acme")?;
+    let first = core_over(bus.clone(), active.clone(), store.clone(), "broker-a/1")?;
+    let lease_id = running_lease_in(&first, &tenant, "fenced-lease").await?;
+
+    let pause = first.handle_pause_lease(pause_with(&tenant, &lease_id, "fenced-op", 600)?);
+    let mut pause = std::pin::pin!(pause);
+    while bus.calls.load(Ordering::SeqCst) == 0 {
+        still_pending(&mut pause, Duration::from_millis(1)).await?;
+    }
+    // Another replica takes the operation over while the freeze is out.
+    let other = crate::operations::Operations::new(store.clone(), "broker-b/1");
+    other
+        .claim(&tenant, &op_id("fenced-op")?, SystemTime::now())
+        .await?
+        .context("taken over")?;
+    bus.release.notify_one();
+    let answer = pause.await;
+
+    assert!(
+        !matches!(answer, PauseLeaseResponse::Paused { .. }),
+        "the first driver does not report a pause it no longer owns: {answer:?}"
+    );
+    assert_eq!(
+        active.get(&lease_id).await?.ok_or("record missing")?.status,
+        LeaseStatus::Running,
+        "the superseded driver did not write the lease"
+    );
+    let record = store_record(&store, &tenant, "fenced-op").await?;
+    assert_eq!(record.claim.context("claimed")?.owner, "broker-b/1");
     Ok(())
 }
 
@@ -227,7 +321,7 @@ async fn without_an_operation_store_lifecycle_verbs_run_inline() -> TestResult {
 async fn a_targeted_create_that_lost_its_reply_runs_once_after_a_restart() -> TestResult {
     let bus = LaunchBus::new(true);
     let store = op_store();
-    let mut first = durable_core(bus.clone(), store.clone(), "broker-a")?;
+    let mut first = durable_core(bus.clone(), store.clone(), "broker-a/1")?;
     use_targeted_worker(&mut first, ProviderKind::Fly).await?;
     let tenant = TenantId::new("test-tenant")?;
 
@@ -281,7 +375,7 @@ async fn a_targeted_create_that_lost_its_reply_runs_once_after_a_restart() -> Te
 async fn a_legacy_create_that_lost_its_reply_waits_for_positive_reconciliation() -> TestResult {
     let bus = LaunchBus::new(true);
     let store = op_store();
-    let first = durable_core(bus.clone(), store.clone(), "broker-a")?;
+    let first = durable_core(bus.clone(), store.clone(), "broker-a/1")?;
     let tenant = TenantId::new("test-tenant")?;
 
     crash_mid_create(&first, create_with(ProviderKind::Mock, "legacy-crash")?).await;
@@ -463,7 +557,7 @@ async fn a_legacy_create_lost_reply_does_not_launch_on_another_replica_after_res
 async fn a_legacy_create_that_crashed_after_reserving_quota_does_not_reserve_twice() -> TestResult {
     let bus = LaunchBus::new(true);
     let store = op_store();
-    let first = durable_core(bus.clone(), store.clone(), "broker-a")?;
+    let first = durable_core(bus.clone(), store.clone(), "broker-a/1")?;
     let tenant = TenantId::new("test-tenant")?;
 
     crash_mid_create(&first, create_with(ProviderKind::Mock, "reserve-crash")?).await;
@@ -495,7 +589,7 @@ async fn a_legacy_create_that_crashed_after_reserving_quota_does_not_reserve_twi
 async fn a_legacy_create_without_a_quota_receipt_requires_manual_reconciliation() -> TestResult {
     let bus = LaunchBus::new(false);
     let store = op_store();
-    let first = durable_core(bus.clone(), store.clone(), "broker-a")?;
+    let first = durable_core(bus.clone(), store.clone(), "broker-a/1")?;
     let tenant = TenantId::new("test-tenant")?;
 
     // The lease reached the active-lease store, then the broker died
@@ -509,7 +603,7 @@ async fn a_legacy_create_without_a_quota_receipt_requires_manual_reconciliation(
     first.quota.decrement_active_leases(&tenant).await?;
     assert_eq!(quota_usage(&first, &tenant).await?, (60, 0));
 
-    let old = crate::operations::Operations::new(store.clone(), "broker-a");
+    let old = crate::operations::Operations::new(store.clone(), "broker-a/1");
     let request = OperationRequest::Create {
         request: Box::new(make_request(vec![ProviderKind::Mock])?),
         attempt_id: trogon_sandbox_contract::DispatchAttemptId::new("attempt-count")?,
@@ -560,7 +654,7 @@ async fn a_legacy_create_without_a_quota_receipt_requires_manual_reconciliation(
 async fn a_denied_durable_create_leaves_the_quota_untouched() -> TestResult {
     let bus = LaunchBus::new(false);
     let store = op_store();
-    let core = durable_core(bus.clone(), store.clone(), "broker-a")?;
+    let core = durable_core(bus.clone(), store.clone(), "broker-a/1")?;
     let tenant = TenantId::new("test-tenant")?;
     let mut request = create_with(ProviderKind::Mock, "denied-create")?;
     request = edit_request_spec(request, |parts| parts.memory_mib = NonZeroU32::MAX)?;
@@ -581,7 +675,7 @@ async fn a_denied_durable_create_leaves_the_quota_untouched() -> TestResult {
 async fn a_named_create_is_not_claimed_twice_across_a_redrive() -> TestResult {
     let bus = LaunchBus::new(true);
     let store = op_store();
-    let first = durable_core(bus.clone(), store.clone(), "broker-a")?;
+    let first = durable_core(bus.clone(), store.clone(), "broker-a/1")?;
     let tenant = TenantId::new("test-tenant")?;
     let mut request = create_with(ProviderKind::Mock, "named-crash")?;
     request.name = Some(LeaseName::new("shared-box")?);
@@ -614,7 +708,7 @@ async fn a_named_create_is_not_claimed_twice_across_a_redrive() -> TestResult {
 #[tokio::test]
 async fn a_repeated_create_operation_id_replays_without_a_second_launch() -> TestResult {
     let bus = LaunchBus::new(false);
-    let core = durable_core(bus.clone(), op_store(), "broker-a")?;
+    let core = durable_core(bus.clone(), op_store(), "broker-a/1")?;
 
     let LeaseResponse::Granted(first) = core
         .handle_lease_request(create_with(ProviderKind::Mock, "create-1")?)
@@ -638,7 +732,7 @@ async fn a_repeated_create_operation_id_replays_without_a_second_launch() -> Tes
 #[tokio::test]
 async fn a_create_operation_id_reused_for_a_different_request_is_a_conflict() -> TestResult {
     let bus = LaunchBus::new(false);
-    let core = durable_core(bus.clone(), op_store(), "broker-a")?;
+    let core = durable_core(bus.clone(), op_store(), "broker-a/1")?;
     core.handle_lease_request(create_with(ProviderKind::Mock, "create-1")?)
         .await;
 
@@ -656,7 +750,7 @@ async fn a_create_operation_id_reused_for_a_different_request_is_a_conflict() ->
 async fn a_restore_is_recorded_as_a_restore_operation() -> TestResult {
     let bus = LaunchBus::new(false);
     let store = op_store();
-    let core = durable_core(bus.clone(), store.clone(), "broker-a")?;
+    let core = durable_core(bus.clone(), store.clone(), "broker-a/1")?;
     let mut request = make_snapshot_request(vec![ProviderKind::Mock])?;
     request.operation_id = Some(op_id("restore-1")?);
     let response = core.handle_lease_request(request).await;
@@ -671,7 +765,7 @@ async fn a_restore_is_recorded_as_a_restore_operation() -> TestResult {
 async fn a_create_without_an_operation_id_leaves_no_record() -> TestResult {
     let bus = LaunchBus::new(false);
     let store = op_store();
-    let core = durable_core(bus.clone(), store.clone(), "broker-a")?;
+    let core = durable_core(bus.clone(), store.clone(), "broker-a/1")?;
     let response = core.handle_lease_request(make_request(vec![ProviderKind::Mock])?).await;
     assert!(matches!(response, LeaseResponse::Granted(_)));
     let operations = crate::operations::Operations::new(store, "reader");

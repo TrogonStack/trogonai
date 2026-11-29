@@ -9,12 +9,13 @@ use tokio::sync::Mutex;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use trogon_sandbox_contract::{
-    LeaseId, LifecycleEvent, ProviderDispatchPayload, ProviderKind, ProviderLease, SandboxId, SandboxPhase, WorkerId,
+    CheckpointLeaseRequest, CheckpointLeaseResponse, LeaseError, LeaseId, LifecycleEvent, ProviderDispatchPayload,
+    ProviderKind, ProviderLease, ResetLeaseRequest, ResetLeaseResponse, SandboxId, SandboxPhase, WorkerId,
 };
 use trogon_sandbox_protocol::{
     AuthorityConfig, AuthorityGuard, DEFAULT_HEARTBEAT_INTERVAL, NatsAuthorityOracle, PhaseTimer, Provider,
-    ProviderError, RedispatchGuard, decode_verified, lifecycle_subject, queue_subscribe_verified, spawn_heartbeat_loop,
-    subjects, subscribe_verified,
+    ProviderError, RedispatchGuard, SignedSubject, classify_subject, decode_verified, lifecycle_subject,
+    queue_subscribe_verified, spawn_heartbeat_loop, subjects, subscribe_verified,
 };
 
 use crate::cancel_subject::extract_cancel_lease_id;
@@ -37,6 +38,7 @@ struct Serving<H: Hypervisor> {
     js: jetstream::Context,
     provider: Arc<HyperlightWorkerProvider<H>>,
     active: Mutex<HashMap<LeaseId, CancellationToken>>,
+    worker_id: WorkerId,
     grants: RedispatchGuard,
 }
 
@@ -70,6 +72,16 @@ impl<H: Hypervisor> HyperlightWorker<H> {
         let cancel_subject = subjects::provider_cancel(ProviderKind::Hyperlight, &LeaseId::new(">"));
         let mut leases = queue_subscribe_verified(&self.client, lease_subject.clone(), QUEUE_GROUP).await?;
         let mut cancels = subscribe_verified(&self.client, cancel_subject.clone()).await?;
+        let mut checkpoints = subscribe_verified(
+            &self.client,
+            subjects::worker_checkpoint(ProviderKind::Hyperlight, &self.worker_id, &LeaseId::new(">")),
+        )
+        .await?;
+        let mut resets = subscribe_verified(
+            &self.client,
+            subjects::worker_reset(ProviderKind::Hyperlight, &self.worker_id, &LeaseId::new(">")),
+        )
+        .await?;
         self.client.flush().await?;
         self.spawn_heartbeat(stop.clone());
         tracing::info!(%lease_subject, %cancel_subject, "worker ready");
@@ -79,6 +91,7 @@ impl<H: Hypervisor> HyperlightWorker<H> {
             js: jetstream::new(self.client.clone()),
             provider: Arc::clone(&self.provider),
             active: Mutex::new(HashMap::new()),
+            worker_id: self.worker_id.clone(),
             grants: RedispatchGuard::new(),
         });
         let mut tasks = JoinSet::new();
@@ -91,12 +104,20 @@ impl<H: Hypervisor> HyperlightWorker<H> {
                 Some(message) = cancels.next() => {
                     tasks.spawn(Arc::clone(&serving).handle_cancel(message));
                 }
+                Some(message) = checkpoints.next() => {
+                    tasks.spawn(Arc::clone(&serving).handle_checkpoint(message));
+                }
+                Some(message) = resets.next() => {
+                    tasks.spawn(Arc::clone(&serving).handle_reset(message));
+                }
                 Some(_) = tasks.join_next() => {}
             }
         }
         tracing::info!("worker shutting down");
         leases.unsubscribe().await?;
         cancels.unsubscribe().await?;
+        checkpoints.unsubscribe().await?;
+        resets.unsubscribe().await?;
         drop(tasks);
         let _ = authority.await;
         Ok(())
@@ -215,6 +236,62 @@ impl<H: Hypervisor> Serving<H> {
             .await
             .inspect_err(|error| tracing::warn!(%error, "failed to reply to a lease request"))
             .ok();
+    }
+
+    // The two subscriptions already select the operation and the local worker. Require a
+    // classified subject here too, since the subscriber passes through unclassified subjects.
+    fn checkpoint_request<T: serde::de::DeserializeOwned>(
+        &self,
+        message: &Message,
+        lease_of: impl FnOnce(&T) -> &LeaseId,
+    ) -> serde_json::Result<T> {
+        let request = serde_json::from_slice(&message.payload)?;
+        match classify_subject(message.subject.as_str()) {
+            Some(SignedSubject::WorkerCheckpoint { worker, lease })
+                if worker == self.worker_id && &lease == lease_of(&request) =>
+            {
+                Ok(request)
+            }
+            _ => Err(serde::de::Error::custom("subject does not match the worker and lease")),
+        }
+    }
+
+    async fn handle_checkpoint(self: Arc<Self>, message: Message) {
+        if message.reply.is_none() {
+            return;
+        }
+        let result = match self.checkpoint_request(&message, |request: &CheckpointLeaseRequest| &request.lease_id) {
+            Ok(request) => self.provider.checkpoint(&request.lease_id).await,
+            Err(error) => Err(LeaseError::InvalidSpec {
+                reason: error.to_string(),
+            }),
+        };
+        let response = match result {
+            Ok(checkpoint_id) => CheckpointLeaseResponse::Checkpointed { checkpoint_id },
+            Err(error) => CheckpointLeaseResponse::Denied(error),
+        };
+        if let Err(error) = self.reply(message.reply, serde_json::to_vec(&response)).await {
+            tracing::warn!(%error, "failed to reply to checkpoint");
+        }
+    }
+
+    async fn handle_reset(self: Arc<Self>, message: Message) {
+        if message.reply.is_none() {
+            return;
+        }
+        let result = match self.checkpoint_request(&message, |request: &ResetLeaseRequest| &request.lease_id) {
+            Ok(request) => self.provider.reset(&request.lease_id, request.checkpoint_id).await,
+            Err(error) => Err(LeaseError::InvalidSpec {
+                reason: error.to_string(),
+            }),
+        };
+        let response = match result {
+            Ok(()) => ResetLeaseResponse::Reset,
+            Err(error) => ResetLeaseResponse::Denied(error),
+        };
+        if let Err(error) = self.reply(message.reply, serde_json::to_vec(&response)).await {
+            tracing::warn!(%error, "failed to reply to reset");
+        }
     }
 
     async fn handle_cancel(self: Arc<Self>, message: Message) {

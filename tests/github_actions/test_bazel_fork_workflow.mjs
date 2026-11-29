@@ -27,6 +27,63 @@ function evaluate(value, context) {
   return new Evaluator(expression, convert(context)).evaluate().coerceString();
 }
 
+const supplemental = ['cargo', 'sandbox-conformance', 'sandbox-windows', 'sandbox-ratchets'];
+
+test('Bazel result runs fast validation by default and gates the full suites on request', () => {
+  const gate = bazel.jobs.result;
+  assert.equal(gate.name, 'Bazel result');
+  assert.equal(gate.if, '${{ always() }}');
+  assert.ok(bazel.on.pull_request.types.includes('labeled'));
+  const fast = gate.steps.find((step) => step.run?.endsWith(':validate-pr'));
+  const full = gate.steps.find((step) => step.run?.endsWith('ci-bazel:result'));
+  for (const [event, labels, mode] of [
+    ['pull_request', [], false], ['pull_request', ['dependencies'], false],
+    ['pull_request', ['ci:full'], true], ['push', [], true],
+  ]) {
+    const context = { github: { event_name: event, event: { pull_request: { labels: labels.map((name) => ({ name })) } } } };
+    context.env = { FULL_BAZEL: evaluate(bazel.env.FULL_BAZEL, context) };
+    assert.equal(evaluate(bazel.jobs['choose-runner'].if, context), String(mode));
+    assert.equal(evaluate(fast.if, context), String(!mode));
+    assert.equal(evaluate(full.if, context), String(mode));
+    assert.equal(evaluate(bazel['run-name'], context), mode ? 'Full Bazel verification' : 'Bazel PR validation');
+    for (const id of supplemental) {
+      assert.equal(evaluate(bazel.jobs[id].if, context), String(mode && event === 'pull_request'));
+      assert.ok(gate.needs.includes(id));
+      const called = yaml.load(fs.readFileSync(path.join(root, bazel.jobs[id].uses), 'utf8'));
+      assert.ok('workflow_call' in called.on && !('pull_request' in called.on));
+      assert.deepEqual(called.on.push.branches, ['main']);
+    }
+  }
+});
+
+test('Dylint runs on every pull request and its result gates the fast path too', () => {
+  const gate = bazel.jobs.result;
+  const check = gate.steps.find((step) => step.name === 'Check Dylint');
+  const full = gate.steps.find((step) => step.run?.endsWith('ci-bazel:result'));
+  assert.notEqual(full, check);
+  assert.ok(gate.needs.includes('dylint'));
+  assert.equal(check.run, full.run);
+  assert.equal(check.env.SELECTED, 'true');
+  assert.equal(check.env.JOB_RESULTS, '${{ needs.dylint.result }}');
+  for (const [event, labels, fullRun] of [
+    ['pull_request', [], false], ['pull_request', ['ci:full'], true], ['push', [], true],
+  ]) {
+    const context = { github: { event_name: event, event: { pull_request: { labels: labels.map((name) => ({ name })) } } } };
+    context.env = { FULL_BAZEL: evaluate(bazel.env.FULL_BAZEL, context) };
+    assert.equal(evaluate(bazel.jobs.dylint.if, context), String(event === 'pull_request'));
+    assert.equal(evaluate(check.if, context), String(!fullRun));
+  }
+  const called = yaml.load(fs.readFileSync(path.join(root, bazel.jobs.dylint.uses), 'utf8'));
+  assert.ok('workflow_call' in called.on && !('pull_request' in called.on));
+  // The gate treats a skipped or cancelled Dylint as a failure, never a pass.
+  for (const [result, ok] of [['success', true], ['skipped', false], ['cancelled', false], ['failure', false]]) {
+    const run = spawnSync('bash', ['-c', 'source .config/mise/lib/ci-result.sh && ci_result "Bazel jobs"'], {
+      cwd: root, encoding: 'utf8', env: { ...process.env, SELECTION_RESULT: 'success', SELECTED: 'true', JOB_RESULTS: result },
+    });
+    assert.equal(run.status === 0, ok, `${result}: ${run.stderr}`);
+  }
+});
+
 test('a fork above 95% still reaches a baseline comparison and trusted publication', () => {
   const context = {
     github: { event_name: 'pull_request', repository: 'example/project', event: { pull_request: { head: { repo: { full_name: 'contributor/project' } } } } },
@@ -78,7 +135,8 @@ test('Bazel result requires the selected coverage job and refuses failure or can
     for (const outcome of ['success', 'failure', 'cancelled', 'skipped']) {
       const context = {
         github: { event_name: 'pull_request', repository: 'example/project', event: { pull_request: { head: { repo: { full_name: fork ? 'contributor/project' : 'example/project' } } } } },
-        needs: { verify: { result: 'success' }, coverage: { result: fork ? 'skipped' : outcome }, 'fork-coverage': { result: fork ? outcome : 'skipped' } },
+        needs: { ...Object.fromEntries(['choose-runner', ...supplemental].map((id) => [id, { result: 'success' }])),
+          verify: { result: 'success' }, coverage: { result: fork ? 'skipped' : outcome }, 'fork-coverage': { result: fork ? outcome : 'skipped' } },
       };
       assert.equal(evaluate(bazel.jobs.coverage.if, context), String(!fork));
       assert.equal(evaluate(bazel.jobs['fork-coverage'].if, context), String(fork));
@@ -88,6 +146,23 @@ test('Bazel result requires the selected coverage job and refuses failure or can
       });
       assert.equal(result.status === 0, outcome === 'success', `${fork}: ${outcome}: ${result.stderr}`);
     }
+  }
+});
+
+test('a full PR requires every supplemental suite to succeed', () => {
+  const step = bazel.jobs.result.steps.find((item) => item.env?.JOB_RESULTS);
+  const needs = Object.fromEntries(bazel.jobs.result.needs.map((id) => [id, { result: 'success' }]));
+  const github = { event_name: 'pull_request', repository: 'origin/project', event: { pull_request: { head: { repo: { full_name: 'origin/project' } } } } };
+  for (const id of supplemental) {
+    for (const outcome of ['failure', 'skipped', 'cancelled']) {
+      needs[id].result = outcome;
+      const results = step.env.JOB_RESULTS.replace(/\$\{\{[\s\S]*?\}\}/g, (expression) => evaluate(expression, { github, needs }));
+      const run = spawnSync(path.join(root, '.config/mise/tasks/github/workflows/ci-bazel/result'), [], {
+        env: { ...process.env, MISE_PROJECT_ROOT: root, SELECTION_RESULT: 'success', SELECTED: 'true', JOB_RESULTS: results },
+      });
+      assert.equal(run.status, 1, `${id} ${outcome}`);
+    }
+    needs[id].result = 'success';
   }
 });
 

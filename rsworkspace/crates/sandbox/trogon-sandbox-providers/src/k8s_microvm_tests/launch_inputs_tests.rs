@@ -82,9 +82,30 @@ async fn a_nats_backed_clone_credential_needs_a_nats_connection() -> TestResult 
 }
 
 #[tokio::test]
-async fn an_invalid_allowed_host_is_dropped_and_the_valid_ones_stay() -> TestResult {
+async fn an_invalid_allowed_host_refuses_the_launch_and_creates_nothing() -> TestResult {
     let mock = MockK8sOps::new(vec![]);
-    let hosts = vec!["not a host".to_string(), "registry.example.com".to_string()];
+    let hosts = vec!["registry.example.com".to_string(), "not a host".to_string()];
+
+    let result = provider(mock.clone())
+        .launch_with_options(
+            sample_spec(EgressPolicy::AllowHosts(hosts))?,
+            K8sLaunchOptions::default(),
+        )
+        .await;
+
+    assert!(
+        matches!(&result, Err(K8sProviderError::InvalidAllowedHost { host, .. }) if host == "not a host"),
+        "{:?}",
+        result.err()
+    );
+    assert!(mock.created_jobs().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn valid_allowed_hosts_launch() -> TestResult {
+    let mock = MockK8sOps::new(vec![]);
+    let hosts = vec!["registry.example.com".to_string(), "*.example.org".to_string()];
 
     provider(mock.clone())
         .launch(sample_spec(EgressPolicy::AllowHosts(hosts))?)

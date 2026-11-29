@@ -51,6 +51,21 @@ pub(crate) async fn call(ctx: &ToolContext, tool: &str, payload: &Value) -> Resu
             let lease_id = lease_payloads::lease_id(payload)?;
             encode(ctx.backend.resume_lease(ctx.api_key(), ctx.tenant(), &lease_id).await?)?
         }
+        "sandbox_checkpoint_lease" => {
+            let lease = lease_payloads::lease_id(payload)?;
+            let checkpoint_id = ctx
+                .backend
+                .checkpoint_lease(ctx.api_key(), ctx.tenant(), &lease)
+                .await?;
+            encode(trogon_sandbox_contract::CheckpointLeaseResponse::Checkpointed { checkpoint_id })?
+        }
+        "sandbox_reset_lease" => {
+            let request: lease_payloads::ResetPayload = from_payload(payload)?;
+            ctx.backend
+                .reset_lease(ctx.api_key(), ctx.tenant(), &request.lease_id, request.checkpoint_id)
+                .await?;
+            encode(trogon_sandbox_contract::ResetLeaseResponse::Reset)?
+        }
         "sandbox_snapshot_lease" => {
             let (lease_id, accept_native) = lease_payloads::snapshot_lease(payload)?;
             let response = ctx

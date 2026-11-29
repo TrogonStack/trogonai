@@ -132,6 +132,8 @@ async fn every_forwarded_call_reaches_the_bus_and_surfaces_its_failure() -> Test
             .snapshot_lease(key, tenant()?, &lease, NativeSnapshotAcceptance::Declined)
             .await,
     )?;
+    unanswered(backend.checkpoint_lease(key, tenant()?, &lease).await)?;
+    unanswered(backend.reset_lease(key, tenant()?, &lease, None).await)?;
     unanswered(backend.snapshot_delete(key, tenant()?, digest()?).await)?;
     unanswered(
         backend

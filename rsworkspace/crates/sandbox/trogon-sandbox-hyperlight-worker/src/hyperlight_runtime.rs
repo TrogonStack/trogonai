@@ -5,6 +5,7 @@ use trogon_sandbox_contract::{ArtifactType, LeaseId, OciArtifactRef, SandboxId, 
 use trogon_sandbox_oci::OciClient;
 use trogon_sandbox_protocol::AuthorityResourceId;
 
+use crate::lease_guest::LeaseGuest;
 use crate::runtime_state::RuntimeState;
 use crate::sandbox_source::SandboxSource;
 use crate::{
@@ -131,10 +132,37 @@ impl<H: Hypervisor> HyperlightRuntime<H> {
     }
 
     /// Releases the guest `lease` holds. Returns whether it held one.
-    pub(crate) async fn release(&self, lease: &LeaseId, recycle: bool) -> Result<bool, HyperlightError> {
+    pub(crate) async fn release(
+        &self,
+        lease: &LeaseId,
+        recycle: bool,
+        gate: tokio::sync::OwnedMutexGuard<()>,
+    ) -> Result<bool, HyperlightError> {
         let state = Arc::clone(&self.state);
         let lease = lease.clone();
-        blocking(move || state.release(&lease, recycle)).await
+        blocking(move || {
+            let _gate = gate;
+            state.release(&lease, recycle)
+        })
+        .await
+    }
+
+    /// Hold the lease gate inside the blocking task, even if its caller stops waiting.
+    pub(crate) async fn with_guest<T, F>(&self, lease: &LeaseId, work: F) -> Result<T, HyperlightError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&H, &mut LeaseGuest<H>) -> Result<T, HyperlightError> + Send + 'static,
+    {
+        let gate = self.gate(lease).lock_owned().await;
+        let state = Arc::clone(&self.state);
+        let lease = lease.clone();
+        blocking(move || {
+            let _gate = gate;
+            let handle = state.leases().get(&lease).ok_or(HyperlightError::NoLease(lease))?;
+            let mut held = handle.lock().unwrap_or_else(PoisonError::into_inner);
+            work(&state.hypervisor, &mut held)
+        })
+        .await
     }
 
     /// Snapshots the guest of `lease` and publishes it to `target`.
@@ -146,20 +174,14 @@ impl<H: Hypervisor> HyperlightRuntime<H> {
         if target.artifact_type != ArtifactType::HyperlightSnapshotV1 {
             return Err(HyperlightError::PublishArtifactType(target.artifact_type));
         }
-        let guest = self
-            .state
-            .leases()
-            .get(lease)
-            .ok_or_else(|| HyperlightError::NoLease(lease.as_str().to_owned()))?;
-        let state = Arc::clone(&self.state);
-        let blob = blocking(move || {
-            let mut held = guest.lock().unwrap_or_else(PoisonError::into_inner);
-            let scratch = tempfile::tempdir().map_err(HyperlightError::Scratch)?;
-            let layout = scratch.path().join("layout");
-            state.hypervisor.save_layout(&mut held, &layout)?;
-            Ok(pack_layout_dir(&layout)?)
-        })
-        .await?;
+        let blob = self
+            .with_guest(lease, |hypervisor, held| {
+                let scratch = tempfile::tempdir().map_err(HyperlightError::Scratch)?;
+                let layout = scratch.path().join("layout");
+                hypervisor.save_layout(&mut held.guest, &layout)?;
+                Ok(pack_layout_dir(&layout)?)
+            })
+            .await?;
         let registry = if target.registry.is_empty() {
             self.default_registry.as_str()
         } else {

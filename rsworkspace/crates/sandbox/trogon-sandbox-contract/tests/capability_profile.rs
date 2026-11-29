@@ -68,6 +68,8 @@ fn profile() -> Result<ProviderCapabilityProfile, Box<dyn std::error::Error>> {
             layered_deltas: CapabilitySupport::Unsupported,
             max_snapshot_size_bytes: None,
             supports_native_snapshots: CapabilitySupport::Supported,
+            can_checkpoint: CapabilitySupport::Unsupported,
+            can_reset: CapabilitySupport::Unsupported,
             supports_in_place_rollback: CapabilitySupport::Unsupported,
         },
         volume: VolumeCapability {
@@ -89,6 +91,8 @@ fn profile() -> Result<ProviderCapabilityProfile, Box<dyn std::error::Error>> {
         performance: PerformanceProfile {
             cold_start_p50_ms: 10,
             cold_restore_p50_ms: 20,
+            checkpoint_p50_us: None,
+            reset_p50_us: None,
             max_concurrent_sandboxes: Some(32),
         },
         resources: ResourceCapability {
@@ -138,6 +142,10 @@ fn fully_capable() -> Result<ProviderCapabilityProfile, Box<dyn std::error::Erro
     p.volume.supported_modes = vec![VolumeMode::ReadWrite];
     p.volume.supports_s3_backend = CapabilitySupport::Supported;
     p.volume.supports_fuse_mounts = CapabilitySupport::Supported;
+    p.snapshot.can_checkpoint = CapabilitySupport::Supported;
+    p.snapshot.can_reset = CapabilitySupport::Supported;
+    p.performance.checkpoint_p50_us = Some(200);
+    p.performance.reset_p50_us = Some(100);
     p.snapshot.can_snapshot = CapabilitySupport::Supported;
     p.snapshot.can_checkpoint_running = CapabilitySupport::Supported;
     p.snapshot.can_restore = CapabilitySupport::Supported;
@@ -244,6 +252,8 @@ fn sdk_features_preserve_their_wire_spellings() -> TestResult {
         "users",
         "drives",
         "snapshots",
+        "checkpoint",
+        "reset",
         "fork",
         "update_network_policy",
         "sandbox_domain",
@@ -313,6 +323,8 @@ fn tenant_profile_flattens_the_provider_profile() -> TestResult {
         ),
         (10, 20, Some(32))
     );
+    assert_eq!(summary.checkpoint_p50_us, Some(200));
+    assert_eq!(summary.reset_p50_us, Some(100));
     assert_eq!(summary.resources, source.resources);
     assert_eq!(summary.egress, EgressCapability::PROXIED);
     assert_eq!(summary.placement, source.placement);
@@ -526,7 +538,7 @@ fn changed_tenant_fields(
 #[test]
 fn each_profile_flag_backs_exactly_its_own_feature_bit_and_tenant_field() -> TestResult {
     let none = WorkerCapabilities::empty();
-    let cases: [(&str, &[SdkFeature], WorkerCapabilities, &[&str]); 33] = [
+    let cases: [(&str, &[SdkFeature], WorkerCapabilities, &[&str]); 35] = [
         (
             "/lifecycle/supports_pause_resume",
             &[SdkFeature::PauseResume],
@@ -551,6 +563,13 @@ fn each_profile_flag_backs_exactly_its_own_feature_bit_and_tenant_field() -> Tes
             WorkerCapabilities::SUPPORTS_SNAPSHOT,
             &["can_snapshot"],
         ),
+        (
+            "/snapshot/can_checkpoint",
+            &[SdkFeature::Checkpoint],
+            none,
+            &["can_checkpoint"],
+        ),
+        ("/snapshot/can_reset", &[SdkFeature::Reset], none, &["can_reset"]),
         (
             "/snapshot/can_checkpoint_running",
             &[],
@@ -789,6 +808,10 @@ fn tenant_profile_accepts_a_minimal_peer_and_omits_absent_limits() -> TestResult
         "cold_restore_p50_ms": 7,
     }))?;
     assert_eq!(parsed.provider, ProviderKind::Mock);
+    assert_eq!(parsed.can_checkpoint, CapabilitySupport::Unsupported);
+    assert_eq!(parsed.can_reset, CapabilitySupport::Unsupported);
+    assert_eq!(parsed.checkpoint_p50_us, None);
+    assert_eq!(parsed.reset_p50_us, None);
     assert_eq!(parsed.supported_volume_modes, [VolumeMode::ReadWrite]);
     assert_eq!(parsed.dormancy, DormancyCapability::NONE);
     assert_eq!(parsed.resource_limits, ResourceLimitMechanism::None);

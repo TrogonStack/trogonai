@@ -262,7 +262,7 @@ impl Envd {
         let reply = self
             .filesystem_unary(target, user, "GetWatcherEvents", WatcherIdBody { watcher_id })
             .await?;
-        Ok(WatcherBatch::from_reply(&reply))
+        WatcherBatch::from_reply(&reply)
     }
 
     /// `RemoveWatcher`.

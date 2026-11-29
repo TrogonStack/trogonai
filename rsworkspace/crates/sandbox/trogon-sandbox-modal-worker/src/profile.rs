@@ -26,6 +26,8 @@ pub(crate) fn for_config(config: &ModalConfig) -> ProviderCapabilityProfile {
             layered_deltas: off,
             max_snapshot_size_bytes: None,
             supports_native_snapshots: on,
+            can_checkpoint: off,
+            can_reset: off,
             supports_in_place_rollback: off,
         },
         volume: VolumeCapability {
@@ -85,6 +87,8 @@ pub(crate) fn for_config(config: &ModalConfig) -> ProviderCapabilityProfile {
         performance: PerformanceProfile {
             cold_start_p50_ms: COLD_START_P50_MS,
             cold_restore_p50_ms: 0,
+            checkpoint_p50_us: None,
+            reset_p50_us: None,
             max_concurrent_sandboxes: None,
         },
         resources: ResourceCapability {

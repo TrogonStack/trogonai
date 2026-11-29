@@ -21,29 +21,32 @@ where
     let (_tracing, _registry) =
         trogon_sandbox_observability::bootstrap("trogon-sandbox-ssh-gateway", SSH_GATEWAY, &args.observability)?;
 
+    let signer = DispatchSigner::from_env_required(&SystemEnv, args.allow_unsigned_dispatch.into())?;
+
     let nats = async_nats::connect(&args.nats_url).await?;
     info!(url = %args.nats_url, "connected to NATS");
+    let health = args.observability.health().clone();
+    health.require_nats(&nats);
 
     let api_keys = Arc::new(
         NatsKvApiKeyStore::new_with_bucket(async_nats::jetstream::new(nats.clone()), &args.api_key_bucket).await?,
     );
 
     let mut backend = NatsSshTunnelBackend::new(nats.clone());
-    match DispatchSigner::from_env(&SystemEnv)? {
+    match signer {
         Some(signer) => backend = backend.with_signer(Arc::new(signer)),
         None => warn!("no dispatch signing key; ssh attach and detach are sent unsigned"),
     }
 
     let broker = match &args.credential_broker_url {
-        Some(url) => async_nats::connect(url).await.ok(),
-        None => Some(nats),
+        Some(url) => async_nats::connect(url).await?,
+        None => nats,
     };
-    let key_mint = broker
-        .map(|client| SessionKeyMint::new(client, args.ssh_gateway_tenant.clone(), args.ssh_pull_secret_id.clone()))
-        .map(Arc::new);
-    if key_mint.is_none() {
-        warn!("credential broker unavailable; session tokens will not be registered");
-    }
+    let key_mint = Some(Arc::new(SessionKeyMint::new(
+        broker,
+        args.ssh_gateway_tenant.clone(),
+        args.ssh_pull_secret_id.clone(),
+    )));
 
     let host_key = load_or_generate_host_key(&args.host_key_path)?;
     let listener = TcpListener::bind(args.listen).await.map_err(GatewayRunError::Bind)?;
@@ -54,12 +57,14 @@ where
         max_connections: args.max_connections,
     }));
 
+    health.mark_started();
     let cancel = CancellationToken::new();
     let serve = run_server(listener, host_key, state, cancel.clone());
     tokio::pin!(serve);
     tokio::select! {
         result = &mut serve => result?,
         outcome = shutdown => {
+            health.begin_shutdown();
             cancel.cancel();
             outcome?;
             serve.await?;

@@ -31,6 +31,8 @@ pub static PROFILE: LazyLock<ProviderCapabilityProfile> = LazyLock::new(|| {
             supported_artifact_types: vec![ArtifactType::FirecrackerSnapshotV1],
             layered_deltas: off,
             supports_native_snapshots: off,
+            can_checkpoint: off,
+            can_reset: off,
             supports_in_place_rollback: off,
             max_snapshot_size_bytes: None,
         },
@@ -95,6 +97,8 @@ pub static PROFILE: LazyLock<ProviderCapabilityProfile> = LazyLock::new(|| {
             // a rootfs copy. Replace with an observed p50 before routing relies on it.
             cold_start_p50_ms: 2000,
             cold_restore_p50_ms: 0,
+            checkpoint_p50_us: None,
+            reset_p50_us: None,
             max_concurrent_sandboxes: None,
         },
         resources: Default::default(),

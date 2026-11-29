@@ -132,15 +132,36 @@ async fn a_snapshot_that_never_becomes_ready_times_out() -> TestResult {
     Ok(())
 }
 
+fn content_of(name: &str, snapshot: &str, pvc: &str) -> Value {
+    let mut item = content(name, json!({}), Some(pvc));
+    item["spec"] = json!({"virtualMachineSnapshotName": snapshot});
+    item
+}
+
 #[tokio::test]
-async fn the_snapshot_pvc_falls_back_to_contents_named_after_the_snapshot() -> TestResult {
+async fn the_snapshot_pvc_falls_back_to_contents_that_name_the_snapshot_exactly() -> TestResult {
     let cluster = FakeCluster::new();
     let ops = ops(&cluster)?;
     let labelled = json!({(SNAPSHOT_SOURCE_LABEL): "snap-1"});
     cluster.insert(CONTENTS, content("content-for-snap-1-empty", labelled, None));
     cluster.insert(CONTENTS, content("unrelated", json!({}), Some("other-pvc")));
-    cluster.insert(CONTENTS, content("content-for-snap-1", json!({}), Some("pvc-1")));
+    cluster.insert(CONTENTS, content_of("content-for-snap-10", "snap-10", "pvc-10"));
+    cluster.insert(CONTENTS, content_of("content-for-snap-1", "snap-1", "pvc-1"));
     assert_eq!(ops.snapshot_pvc_name("snap-1").await?, "pvc-1");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_content_whose_name_only_contains_the_snapshot_name_is_not_a_match() -> TestResult {
+    let cluster = FakeCluster::new();
+    let ops = ops(&cluster)?;
+    cluster.insert(CONTENTS, content("content-for-snap-1", json!({}), Some("pvc-1")));
+    cluster.insert(CONTENTS, content_of("content-for-snap-10", "snap-10", "pvc-10"));
+    let result = ops.snapshot_pvc_name("snap-1").await;
+    assert!(
+        matches!(result, Err(KubeVirtOpsError::SnapshotPvcMissing { .. })),
+        "{result:?}"
+    );
     Ok(())
 }
 

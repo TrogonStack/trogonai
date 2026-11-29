@@ -22,11 +22,10 @@ use trogon_sandbox_contract::{
 use trogon_sandbox_contract::{LifecycleEvent, ProviderLease, SandboxPhase};
 use trogon_sandbox_protocol::RedispatchGuard;
 use trogon_sandbox_protocol::subjects::worker_snapshot_export;
-use trogon_sandbox_protocol::{
-    AuthorityHostError, ProviderError, VerifiedRequest, queue_subscribe_verified, subscribe_verified,
-    subscribe_verified_context,
-};
 use trogon_sandbox_protocol::{PhaseTimer, Provider, lifecycle_subject};
+use trogon_sandbox_protocol::{
+    ProviderError, VerifiedRequest, queue_subscribe_verified, subscribe_verified, subscribe_verified_context,
+};
 use trogon_sandbox_ssh_gateway::{SshAttachRequest, SshDetachRequest};
 use trogon_std::env::SystemEnv;
 
@@ -35,11 +34,14 @@ use crate::terminal::DockerTerminals;
 
 mod constants;
 mod decode_error_reply;
+mod docker_authority_host;
+mod docker_targeted_host;
 mod encode_within;
-mod targeted;
 mod workspace;
 use constants::*;
 use decode_error_reply::DecodeErrorReply;
+use docker_authority_host::DockerAuthorityHost;
+use docker_targeted_host::DockerTargetedHost;
 use encode_within::{encode_poll_within, encode_run_within};
 use workspace::*;
 
@@ -94,7 +96,7 @@ pub async fn run(
 
     let active: ActiveLeases = Arc::new(Mutex::new(HashMap::new()));
     let grants = Arc::new(RedispatchGuard::new());
-    let terminals = Arc::new(DockerTerminals::default());
+    let terminals = Arc::clone(&docker_provider.terminals);
     let ssh_bridge = trogon_sandbox_ssh_gateway::SshStreamBridge::new(
         Arc::new(DockerSshHost {
             provider: Arc::clone(&docker_provider),
@@ -118,22 +120,17 @@ pub async fn run(
             docker_provider: Arc::clone(&docker_provider),
             active: Arc::clone(&active),
             grants: Arc::clone(&grants),
-            terminals: Arc::clone(&terminals),
-            client: client.clone(),
         }),
     );
     tokio::spawn(authority_guard.run(cancel.clone()));
 
-    targeted::serve(
-        &client,
-        &docker_provider,
-        &active,
-        &grants,
-        &terminals,
-        &current_leases,
-        &cancel,
-    )
-    .await?;
+    let targeted = DockerTargetedHost {
+        docker: Arc::clone(&docker_provider),
+        active: Arc::clone(&active),
+        grants: Arc::clone(&grants),
+        current: Arc::clone(&current_leases),
+    };
+    trogon_sandbox_protocol::serve_targeted(&client, targeted, &cancel).await?;
     client.flush().await?;
     docker_provider.mark_intake_ready();
 
@@ -837,51 +834,6 @@ async fn release_lease(
     }
 }
 
-/// What the authority guard needs from this worker.
-struct DockerAuthorityHost {
-    docker_provider: Arc<DockerWorkerProvider>,
-    active: ActiveLeases,
-    grants: Arc<RedispatchGuard>,
-    terminals: Arc<DockerTerminals>,
-    client: Client,
-}
-
-#[async_trait::async_trait]
-impl trogon_sandbox_protocol::AuthorityHost for DockerAuthorityHost {
-    async fn held_leases(&self) -> Result<Vec<trogon_sandbox_protocol::HeldLease>, AuthorityHostError> {
-        self.docker_provider.authority_held_leases().await
-    }
-
-    async fn freeze(
-        &self,
-        lease: &trogon_sandbox_protocol::HeldLease,
-    ) -> Result<trogon_sandbox_protocol::FreezeOutcome, AuthorityHostError> {
-        self.docker_provider.authority_freeze(lease).await
-    }
-
-    async fn thaw(
-        &self,
-        lease: &trogon_sandbox_protocol::HeldLease,
-    ) -> Result<trogon_sandbox_protocol::ThawOutcome, AuthorityHostError> {
-        self.docker_provider.authority_thaw(lease).await
-    }
-
-    async fn purge(
-        &self,
-        lease: &trogon_sandbox_protocol::HeldLease,
-    ) -> Result<trogon_sandbox_protocol::PurgeOutcome, AuthorityHostError> {
-        self.docker_provider
-            .authority_purge(lease, || async {
-                self.terminals.close_lease(&self.client, lease.lease_id()).await;
-                if let Some(token) = self.active.lock().await.remove(lease.lease_id()) {
-                    token.cancel();
-                }
-                self.grants.forget(lease.lease_id());
-            })
-            .await
-    }
-}
-
 async fn handle_snapshot_export_msg(
     msg: async_nats::Message,
     client: Client,
@@ -941,7 +893,10 @@ async fn handle_checkpoint_running_msg(
 
     let outcome = match provider.checkpoint_for_lease(&request.lease_id, &request.target).await {
         Ok(receipt) => SnapshotExportOutcome::Ok(receipt),
-        Err(e) => SnapshotExportOutcome::Err(SnapshotExportError::Transient { message: e.to_string() }),
+        Err(e) => SnapshotExportOutcome::Err(
+            e.downcast::<SnapshotExportError>()
+                .unwrap_or_else(|e| SnapshotExportError::Transient { message: e.to_string() }),
+        ),
     };
 
     let body = serde_json::to_vec(&outcome)?;

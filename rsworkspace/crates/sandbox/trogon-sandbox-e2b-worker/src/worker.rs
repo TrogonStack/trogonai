@@ -1,21 +1,17 @@
 mod cancel_dispatch;
 mod command_launches;
 mod constants;
+mod e2b_targeted_host;
 mod e2b_worker_error;
-mod fit_output;
 mod lease_dispatch;
 mod lease_ref;
 mod lease_verbs;
 mod log_exit;
 mod native_snapshot_delete;
 mod owned_cleanup;
-mod reply;
 mod respond_if_held;
 mod snapshot_cleanup;
 mod snapshot_export;
-mod targeted;
-mod targeted_cleanup;
-mod targeted_dispatch;
 
 use std::sync::Arc;
 
@@ -28,7 +24,7 @@ use tracing::info;
 use trogon_sandbox_contract::WorkerId;
 use trogon_sandbox_protocol::{
     AuthorityConfig, AuthorityGuard, NatsAuthorityOracle, Provider, RedispatchGuard, queue_subscribe_verified,
-    subscribe_verified,
+    serve_targeted, subscribe_verified,
 };
 use trogon_sandbox_ssh_gateway::{BridgeLimits, SshStreamBridge};
 
@@ -36,13 +32,13 @@ use crate::E2bWorkerProvider;
 use crate::terminal::{E2bSshHost, E2bTerminals};
 use cancel_dispatch::handle_cancel_msg;
 use command_launches::serve_command_launches;
+use e2b_targeted_host::E2bTargetedHost;
 use lease_dispatch::{ActiveLeases, handle_lease_msg};
 use lease_verbs::serve_lease_verbs;
 use native_snapshot_delete::serve_native_snapshot_delete;
 use owned_cleanup::serve_owned_cleanup;
 use snapshot_cleanup::spawn_snapshot_cleanup;
 use snapshot_export::serve_snapshot_export;
-use targeted::serve_targeted;
 
 pub use e2b_worker_error::E2bWorkerError;
 pub(crate) use log_exit::log_exit;
@@ -63,7 +59,11 @@ pub async fn run(
     e2b.configure_snapshots(js.clone())?;
     e2b.initialize_dispatch(js.clone()).await?;
     let provider: Arc<dyn Provider> = e2b.clone();
-    serve_targeted(&client, &js, &e2b, &cancel).await?;
+    let targeted = E2bTargetedHost {
+        e2b: Arc::clone(&e2b),
+        js: js.clone(),
+    };
+    serve_targeted(&client, targeted, &cancel).await?;
     serve_owned_cleanup(&client, &e2b, &cancel).await?;
     serve_native_snapshot_delete(&client, &e2b, &cancel).await?;
     spawn_snapshot_cleanup(Arc::clone(&e2b), cancel.clone());

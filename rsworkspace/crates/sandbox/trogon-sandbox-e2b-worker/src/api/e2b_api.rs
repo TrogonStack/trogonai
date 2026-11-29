@@ -5,6 +5,7 @@ use reqwest::header::HeaderValue;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+use super::PauseOutcome;
 use super::build_wire::BuildWire;
 use super::connect_request::ConnectRequest;
 use super::constants::{
@@ -13,6 +14,7 @@ use super::constants::{
 };
 use super::created_snapshot_wire::CreatedSnapshotWire;
 use super::memory_request::MemoryRequest;
+use super::pause_inspection_wire::PauseInspectionWire;
 use super::template_wire::TemplateWire;
 use super::{ApiError, CreatedSnapshot, E2bConfig, NativeSandboxAccess, NewSandbox, SandboxDetail, SandboxInfo};
 use crate::snapshots::{SnapshotBinding, SnapshotTemplateId};
@@ -182,14 +184,17 @@ impl E2bApi {
             .map(|_| ())
     }
 
-    pub async fn get_sandbox(&self, id: &str) -> Result<SandboxDetail, ApiError> {
+    async fn inspect<T: DeserializeOwned>(&self, id: &str) -> Result<T, ApiError> {
         let bytes = self.send::<()>(Method::GET, &Self::id_path(id, "")?, None).await?;
         Self::parse(&bytes)
     }
 
+    pub async fn get_sandbox(&self, id: &str) -> Result<SandboxDetail, ApiError> {
+        self.inspect(id).await
+    }
+
     pub(crate) async fn get_native_access(&self, id: &str) -> Result<NativeSandboxAccess, ApiError> {
-        let bytes = self.send::<()>(Method::GET, &Self::id_path(id, "")?, None).await?;
-        Self::parse(&bytes)
+        self.inspect(id).await
     }
 
     /// `Ok(false)` when the sandbox is already gone.
@@ -210,6 +215,21 @@ impl E2bApi {
         )
         .await
         .map(|_| ())
+    }
+
+    /// A conflict can also mean a concurrent resume won. Only the provider's state confirms a repeated pause.
+    pub(crate) async fn pause_or_confirm(&self, id: &str) -> Result<PauseOutcome, ApiError> {
+        match self.pause_sandbox(id).await {
+            Ok(()) => Ok(PauseOutcome::Paused),
+            Err(ApiError::Conflict(_)) => match self.inspect(id).await? {
+                PauseInspectionWire::Paused { sandbox_id } if sandbox_id == id => Ok(PauseOutcome::Paused),
+                PauseInspectionWire::Running { sandbox_id } if sandbox_id == id => Ok(PauseOutcome::StillRunning),
+                _ => Err(ApiError::Conflict(
+                    "inspection did not confirm the requested sandbox is paused".into(),
+                )),
+            },
+            Err(error) => Err(error),
+        }
     }
 
     /// Resumes a paused sandbox, or returns the running one. `timeout` is the new lifetime

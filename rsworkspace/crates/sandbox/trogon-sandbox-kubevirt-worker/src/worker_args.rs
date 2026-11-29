@@ -24,6 +24,10 @@ pub struct WorkerArgs {
     )]
     pub state_dir: PathBuf,
 
+    /// Durable dispatch database for this worker, outside its custody directory.
+    #[arg(long, env = "SANDBOX_DISPATCH_LEDGER_FILE")]
+    pub dispatch_ledger_file: Option<PathBuf>,
+
     /// Journal for the tenant and attempt each lease belongs to, so the dispatch fence survives a restart. Unset
     /// keeps it in memory.
     #[arg(long, env = "SANDBOX_DISPATCH_FENCE_FILE")]

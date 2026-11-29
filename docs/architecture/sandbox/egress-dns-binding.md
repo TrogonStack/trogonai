@@ -30,6 +30,34 @@ guest answer does not help. The cost is that the proxy's lookup can differ from
 the guest's (short TTLs, geo-steered or round-robin DNS), which can refuse a
 legitimate flow. The check never admits an address the proxy did not resolve.
 
+## Names the proxy never resolves
+
+A DNS query carries the name to whoever answers for its zone, so resolving a
+name is itself egress. A workload that cannot reach `attacker.example` could
+still send `<data>.attacker.example` to the attacker's name server if the
+proxy looked it up before refusing it. The explicit proxy (HTTP CONNECT,
+absolute-form plain HTTP and SOCKS5) therefore decides on the name before any
+lookup:
+
+1. A name that carries a secret sentinel (the `fake_value_` prefix of a minted
+   sentinel or the signature of a fake JWT, in any case) is refused with
+   `PolicyDenied` and never resolved, even when a rule would allow it.
+   `VettingResolver` enforces the same rule on every lookup it makes,
+   including the binding checks of transparent flows, so no caller can send
+   such a name to DNS.
+2. A denied domain refuses the name unresolved.
+3. A domain rule that matches the name allows it; the name is then resolved
+   to find the address to dial.
+4. A name no rule lists is resolved only when an allow range open on the
+   destination port (an unscoped range, or one scoped to that port) exists,
+   because only then can its address still admit it. Otherwise it goes to the
+   decider, when there is one, or is refused, without a lookup.
+
+The cost of rule 4 is unchanged policy semantics: when an allow range is open
+on the port, an unlisted name on that port is still looked up, since its
+address is what the range judges. Scope allow ranges to the ports they serve
+to keep that window narrow.
+
 ## Name-only allows on pass-through flows
 
 `NetworkOptions::domain_only_allows` (`DomainOnlyAllows`):
@@ -84,15 +112,16 @@ rule, a secret binding, the terminate-all switch and `RequireTermination`.
    TLS with no SNI.
 4. An exempt flow gets no HTTP inspection and no credential injection: request
    rules, secret substitution and `Transform`/`Forward` actions do not run.
-   `opaque_tunnels` still applies: a policy that refuses opaque tunnels refuses
-   an exempt flow.
+   `opaque_tunnels` still applies: a policy that refuses opaque tunnels, which
+   is every `user_defined` policy that does not set `"opaque_tunnels": "allow"`,
+   refuses an exempt flow.
 
 This is distinct from `tls_exclusions`, which only keeps a host out
 of terminate-all and secret termination and requires no binding.
 
 ## Configuring the daemon
 
-`trogon-sandbox-egress-proxyd` reads these environment variables; each is optional and unset keeps the default behavior. Workers that start the daemon pass them through, and the `sandbox-subprocess-worker` chart (`devops/helm/sandbox/charts/sandbox-subprocess-worker`) sets them from its `egressProxy` values.
+`trogon-sandbox-egress-proxyd` reads these environment variables; each is optional and unset keeps the default behavior. Workers that start the daemon pass them through, and the `trogon-sandbox-subprocess-worker` chart (`devops/helm/charts/trogon-sandbox-subprocess-worker`) sets them from its `egressProxy` values.
 
 | Variable | Effect |
 |----------|--------|
@@ -104,6 +133,14 @@ of terminate-all and secret termination and requires no binding.
 | `EGRESS_PROXY_TLS_EXEMPT_ADDRESSES` | Comma-separated CIDR ranges relayed without termination. |
 
 A malformed value stops the daemon at startup naming the variable. Set the revalidation interval at or below the binding TTL: a binding that expires between sweeps leaves a flow on a lapsed binding until the next sweep. Each sweep re-resolves every named open flow, so a very short interval costs DNS lookups.
+
+### Listen addresses
+
+| Variable or flag | Effect |
+|------------------|--------|
+| `EGRESS_PROXY_LISTEN_ADDR` | Transparent listener. Defaults to `127.0.0.1:3128`, where a sidecar's `iptables` redirect of locally generated traffic lands. `off` runs the explicit proxy alone. |
+| `EGRESS_PROXY_MUX_LISTEN_ADDR`, `--listen` | Authenticated explicit listener, a TCP address or `unix:<path>`. |
+| `EGRESS_PROXY_ALLOW_NON_LOOPBACK_LISTEN=true`, `--allow-non-loopback-listen` | Required to bind a non-loopback TCP address on either listener. Without it the daemon refuses to start, because every host that can reach the port would use the proxy. Set it only where traffic arrives on another interface, for example a proxy serving a VM tap, and give the listener that interface's address. |
 
 ## Residual risk
 

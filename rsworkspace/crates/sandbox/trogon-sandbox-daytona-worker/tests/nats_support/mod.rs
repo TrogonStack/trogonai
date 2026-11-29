@@ -12,9 +12,12 @@ use trogon_sandbox_contract::WorkerId;
 use trogon_sandbox_daytona_worker::{DaytonaWorkerError, DaytonaWorkerProvider};
 use trogon_sandbox_protocol::{nats_transfer, subjects};
 
-use crate::support::{Boxed, Fake, request_json};
+use crate::support::{Boxed, Fake, open_ledger, request_json};
 
 pub const SILENCE: Duration = Duration::from_millis(700);
+
+/// The worker every `Running` serves as.
+const WORKER: &str = "worker-1";
 
 const CONNECT_ATTEMPTS: u32 = 30;
 const CONNECT_ATTEMPT_BOUND: Duration = Duration::from_secs(5);
@@ -75,11 +78,20 @@ pub fn dispatch_json(lease: &str) -> Value {
 
 impl Running {
     pub async fn start() -> Result<Self, Boxed> {
+        Self::start_with_ledger(None).await
+    }
+
+    /// A worker that keeps its targeted dispatches in the ledger at `ledger`, when one is given.
+    pub async fn start_with_ledger(ledger: Option<&std::path::Path>) -> Result<Self, Boxed> {
         let nats = Nats::start().await;
         let client = nats.client().await;
         let fake = Fake::with_sandbox().await?;
-        let provider = Arc::new(fake.provider()?);
-        let worker_id = WorkerId::new("worker-1")?;
+        let provider = fake.provider()?;
+        let worker_id = WorkerId::new(WORKER)?;
+        if let Some(path) = ledger {
+            provider.configure_dispatch_ledger(open_ledger(path, WORKER)?)?;
+        }
+        let provider = Arc::new(provider);
         let cancel = CancellationToken::new();
         let task = tokio::spawn({
             let (client, provider, worker_id, cancel) =

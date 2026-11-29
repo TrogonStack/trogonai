@@ -1,0 +1,73 @@
+name: CI TLA+
+
+# TLC model-checks every config under tlaworkspace and compares what it finds
+# with the config's `\* expect:` line, so a spec change that breaks a design
+# or fixes a known gap fails here. Bazel does not run it: TLC needs Java and
+# minutes of CPU, and runs in a container instead.
+on:
+  push:
+    branches: [main]
+    paths: &tla-paths
+      - 'tlaworkspace/**'
+      - '.config/mise/tasks/tla/**'
+      - '.config/mise/tasks/github/workflows/ci-tla/**'
+      - '.github/workflows/ci-tla.yml'
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths: *tla-paths
+
+concurrency:
+  group: ci-tla-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  configs:
+    name: List model configs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      configs: ${{ steps.list.outputs.configs }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install mise
+        uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
+        with:
+          install: false
+          cache: false
+
+      - name: List every model config
+        id: list
+        run: mise run --skip-tools github:workflows:ci-tla:configs
+
+  check:
+    name: TLC (${{ matrix.config }})
+    needs: configs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        config: ${{ fromJSON(needs.configs.outputs.configs) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install mise
+        uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
+        with:
+          install: false
+          cache: false
+
+      - name: Model-check the config
+        env:
+          TLA_CONFIG: ${{ matrix.config }}
+        run: mise run --skip-tools github:workflows:ci-tla:check

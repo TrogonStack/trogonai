@@ -1,7 +1,10 @@
 use clap::Parser;
+use trogon_sandbox_actor_agent::MIN_AGENT_PROTOCOL_VERSION_ENV;
+use trogon_std::env::InMemoryEnv;
 
 use super::super::{ServeError, WorkerArgs};
 use super::support::TestResult;
+use crate::config::SubstrateConfig;
 
 const IMAGE: &str = "registry.example/agent@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
@@ -103,7 +106,7 @@ fn the_opt_in_conflicts_with_any_tls_material() {
 
 #[test]
 fn the_arguments_describe_a_valid_provider_configuration() -> TestResult {
-    let config = parse(&["--allow-insecure-router", "--agent-port", "9000"])?.substrate_config()?;
+    let config = parse(&["--allow-insecure-router", "--agent-port", "9000"])?.substrate_config(&InMemoryEnv::new())?;
 
     assert_eq!(config.agent_port, 9000);
     assert_eq!(config.agent_image, IMAGE);
@@ -116,7 +119,9 @@ fn an_invalid_configuration_is_refused() -> TestResult {
     let args = parse(&["--allow-insecure-router", "--agent-port", "0"])?;
 
     assert!(matches!(
-        args.substrate_config().err().ok_or("accepted port zero")?,
+        args.substrate_config(&InMemoryEnv::new())
+            .err()
+            .ok_or("accepted port zero")?,
         ServeError::Config(_)
     ));
     Ok(())
@@ -126,10 +131,10 @@ fn an_invalid_configuration_is_refused() -> TestResult {
 fn a_bad_size_class_or_router_setup_stops_the_configuration() -> TestResult {
     assert!(
         parse(&["--allow-insecure-router", "--size-class", "x"])?
-            .substrate_config()
+            .substrate_config(&InMemoryEnv::new())
             .is_err()
     );
-    assert!(parse(&[])?.substrate_config().is_err());
+    assert!(parse(&[])?.substrate_config(&InMemoryEnv::new()).is_err());
     Ok(())
 }
 
@@ -176,5 +181,26 @@ fn an_unreadable_ca_file_names_its_path() -> TestResult {
         .ok_or("read a missing CA file")?;
 
     assert!(matches!(error, ServeError::TlsCaFile { ref path, .. } if path == &missing));
+    Ok(())
+}
+
+#[test]
+fn the_minimum_protocol_override_is_parsed_once_into_the_configuration() -> TestResult {
+    let args = parse(&["--allow-insecure-router"])?;
+    let env = InMemoryEnv::new();
+    assert_eq!(
+        args.substrate_config(&env)?.min_agent_protocol_version,
+        SubstrateConfig::DEFAULT_MIN_AGENT_PROTOCOL_VERSION
+    );
+
+    env.set(MIN_AGENT_PROTOCOL_VERSION_ENV, " 0 ");
+    assert_eq!(args.substrate_config(&env)?.min_agent_protocol_version, 0);
+
+    env.set(MIN_AGENT_PROTOCOL_VERSION_ENV, "not-a-number");
+    let error = args.substrate_config(&env).err().ok_or("accepted a bad override")?;
+    assert!(
+        matches!(&error, ServeError::MinProtocolVersion(source) if source.name == MIN_AGENT_PROTOCOL_VERSION_ENV),
+        "{error:?}"
+    );
     Ok(())
 }

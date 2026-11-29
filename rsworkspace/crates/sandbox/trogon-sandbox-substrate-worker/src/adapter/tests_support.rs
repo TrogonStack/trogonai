@@ -13,7 +13,6 @@ use trogon_sandbox_contract::{
     LeaseName, LeasePersistence, LeasePrewarm, LeaseRequest, LeaseRequestKey, OciImageRef, ProviderKind, SandboxImage,
     SandboxSpec, SandboxSpecParts, SandboxTags, SubstrateSizeClasses, TenantId, WorkspaceSource,
 };
-use trogon_std::env::InMemoryEnv;
 
 use super::SubstrateProvider;
 use crate::actor_index::{ActorEntry, ActorIndex, ActorIndexError, ActorIndexResult};
@@ -459,6 +458,7 @@ pub(crate) fn config() -> Result<SubstrateConfig, Box<dyn Error>> {
         max_concurrent_leases: 64,
         router_tls: None,
         actor_cpu_millicores: 1000,
+        min_agent_protocol_version: SubstrateConfig::DEFAULT_MIN_AGENT_PROTOCOL_VERSION,
     })
 }
 
@@ -481,7 +481,6 @@ pub(crate) fn provider_over(
         control,
         TemplateRegistry::new(Arc::new(WarmTemplates)).with_poll_interval(Duration::from_millis(1)),
         index,
-        &InMemoryEnv::new(),
     )
     .map(|provider| provider.with_poll_interval(Duration::from_millis(1)))
 }

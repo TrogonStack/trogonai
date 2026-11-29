@@ -680,6 +680,8 @@ fn restore_capable_profile(provider: ProviderKind) -> ProviderCapabilityProfile 
             supported_artifact_types: vec![ArtifactType::HyperlightSnapshotV1],
             layered_deltas: no,
             supports_native_snapshots: no,
+            can_checkpoint: no,
+            can_reset: no,
             supports_in_place_rollback: no,
             max_snapshot_size_bytes: None,
         },
@@ -740,10 +742,62 @@ fn restore_capable_profile(provider: ProviderKind) -> ProviderCapabilityProfile 
         performance: PerformanceProfile {
             cold_start_p50_ms: 50,
             cold_restore_p50_ms: 100,
+            checkpoint_p50_us: None,
+            reset_p50_us: None,
             max_concurrent_sandboxes: Some(8),
         },
         resources: Default::default(),
         placement: Default::default(),
         ingress: Default::default(),
     }
+}
+
+/// Every provider part way through moving to targeted dispatch sends a lease to a targeted worker when one can take
+/// it, and to its legacy workers otherwise.
+#[tokio::test]
+async fn providers_moving_to_targeted_dispatch_prefer_a_target_and_keep_legacy_workers()
+-> Result<(), Box<dyn std::error::Error>> {
+    for provider in [
+        ProviderKind::AzureContainerApps,
+        ProviderKind::Daytona,
+        ProviderKind::E2b,
+        ProviderKind::KubeVirt,
+        ProviderKind::LocalDocker,
+        ProviderKind::Modal,
+        ProviderKind::Vercel,
+    ] {
+        assert!(prefers_targeted_dispatch(provider), "{provider:?}");
+        let registry = InMemoryWorkerRegistry::new(Duration::from_secs(30));
+        let mut legacy = hb("legacy", provider, 0, 4, Duration::ZERO)?;
+        legacy.profile.provider = provider;
+        registry.inject(legacy).await;
+        let only_legacy = select_provider(registry.as_ref(), &[provider], None, None)
+            .await
+            .map_err(|error| format!("{error:?}"))?;
+        assert_eq!(only_legacy.provider, provider);
+        assert!(
+            only_legacy.worker_id.is_none(),
+            "{provider:?} falls back to legacy dispatch"
+        );
+
+        let mut targeted = hb("targeted", provider, 1, 4, Duration::ZERO)?;
+        targeted.profile.provider = provider;
+        targeted.supports_lease_epoch = CapabilitySupport::Supported;
+        targeted.dispatch_protocol = WorkerDispatchProtocol::TargetedV1;
+        registry.inject(targeted).await;
+        let selected = select_provider(registry.as_ref(), &[provider], None, None)
+            .await
+            .map_err(|error| format!("{error:?}"))?;
+        assert_eq!(
+            selected.worker_id.as_ref().map(|worker| worker.as_str()),
+            Some("targeted"),
+            "{provider:?} prefers the targeted worker"
+        );
+    }
+    assert!(!prefers_targeted_dispatch(ProviderKind::Hyperlight));
+    assert!(
+        !prefers_targeted_dispatch(ProviderKind::Fly),
+        "fly requires targeted dispatch outright"
+    );
+    Ok(())
 }

@@ -35,6 +35,7 @@ ard-registry = { path = "crates/ard/ard-registry" }
 a2a-redaction = { path = "crates/a2a/a2a-redaction" }
 trogon-a2ui = { path = "crates/a2ui/trogon-a2ui" }
 acp-nats = { path = "crates/acp/acp-nats" }
+acp-nats-agent = { path = "crates/acp/acp-nats-agent" }
 grpc-nats-micro = { path = "crates/platform/grpc-nats-micro" }
 trogon-telemetry = { path = "crates/platform/trogon-telemetry" }
 mcp-nats = { path = "crates/mcp/mcp-nats" }
@@ -51,6 +52,8 @@ trogon-decider-nats-server = { path = "crates/decider/trogon-decider-nats-server
 trogon-decider-wit = { path = "crates/decider/trogon-decider-wit" }
 trogon-config-value = { path = "crates/platform/trogon-config-value" }
 trogon-claude-agent-sdk = { path = "crates/platform/trogon-claude-agent-sdk" }
+trogon-evaluation-bindings = { path = "crates/platform/trogon-evaluation-bindings" }
+trogon-evaluation-recurrence = { path = "crates/platform/trogon-evaluation-recurrence" }
 trogon-decider-guest-macros = { path = "crates/decider/trogon-decider-guest-macros" }
 trogon-decider-guest-sdk = { path = "crates/decider/trogon-decider-guest-sdk" }
 trogon-decider-sim = { path = "crates/decider/trogon-decider-sim" }
@@ -117,12 +120,23 @@ trogon-webhooks = { path = "crates/platform/trogon-webhooks" }
 trogon-policy-eval = { path = "crates/policy/trogon-policy-eval" }
 trogon-policy-cel = { path = "crates/policy/trogon-policy-cel" }
 trogon-channel = { path = "crates/channel/trogon-channel" }
+channel-acp-port = { path = "crates/channel/channel-acp-port" }
 channel-bridge-telegram = { path = "crates/channel/channel-bridge-telegram" }
 trogon-credential-aggregate = { path = "crates/credential/trogon-credential-aggregate" }
 trogon-credential-domain = { path = "crates/credential/trogon-credential-domain" }
 trogon-secret-store = { path = "crates/credential/trogon-secret-store" }
 trogon-secrets-client = { path = "crates/credential/trogon-secrets-client" }
 trogon-secrets-service = { path = "crates/credential/trogon-secrets-service" }
+trogonai-harness-auth = { path = "crates/harness/trogonai-harness-auth" }
+trogonai-harness-host = { path = "crates/harness/trogonai-harness-host" }
+trogonai-harness-jsonrpc = { path = "crates/harness/trogonai-harness-jsonrpc" }
+trogonai-harness-script-djs = { path = "crates/harness/trogonai-harness-script-djs" }
+trogonai-harness-telemetry = { path = "crates/harness/trogonai-harness-telemetry" }
+trogonai-harness-upgrade = { path = "crates/harness/trogonai-harness-upgrade" }
+trogonai-harness-workspace = { path = "crates/harness/trogonai-harness-workspace" }
+trogonai-harness-text = { path = "crates/harness/trogonai-harness-text" }
+trogonai-harness-types = { path = "crates/harness/trogonai-harness-types" }
+trogonai-harness-tool-text = { path = "crates/harness/trogonai-harness-tool-text" }
 
 # A2A
 a2a = { package = "a2a-lf", version = "=0.3.0" }
@@ -134,25 +148,27 @@ cel-parser = "=0.10.1"
 # ACP
 # Any bump must follow the upgrade ritual in docs/architecture/acp-conformance.md.
 # Unstable flags are enabled ahead of stabilization by policy (protocol v2 is watch-only).
-agent-client-protocol = { version = "=5.0.0", features = [
+agent-client-protocol = { version = "=5.6.1", features = [
+    "unstable_agent_skills",
     "unstable_auth_status",
     "unstable_end_turn_token_usage",
     "unstable_llm_providers",
     "unstable_mcp_over_acp",
-    "unstable_plan_operations",
+    "unstable_prompt_suggestions",
     "unstable_session_archive",
+    "unstable_session_cursors",
     "unstable_session_fork",
+    "unstable_session_options",
     "unstable_session_set_title",
     "unstable_session_status",
-    "unstable_session_system_prompt",
-    "unstable_subagents",
+    "unstable_speed_config_category",
 ] }
 # Keep the direct schema pin identical to the SDK's exact requirement so all
 # consumers share one set of protocol types and unified feature flags.
-agent-client-protocol-schema = { version = "=1.15.1", default-features = false }
+agent-client-protocol-schema = { version = "=1.22.0", default-features = false }
 # Server side only: the client feature requires reqwest 0.13, which conflicts
 # with the workspace's exact reqwest pin.
-agent-client-protocol-http = { version = "=5.0.0", default-features = false, features = ["server"] }
+agent-client-protocol-http = { version = "=5.6.1", default-features = false, features = ["server"] }
 
 # MCP
 rmcp = { version = "3.0.0", default-features = false, features = ["client", "server", "transport-io", "transport-async-rw", "transport-streamable-http-server"] }
@@ -163,6 +179,7 @@ async-compat = "=0.2.6"
 async-nats = { version = "=0.51.0", default-features = false, features = ["aws-lc-rs"] }
 async-trait = "=0.1.92"
 axum = { version = "=0.8.9", features = ["ws"] }
+axum-server = { version = "=0.8.0", default-features = false, features = ["tls-rustls"] }
 bollard = { version = "=0.20.2", default-features = false, features = ["pipe"] }
 bytes = "=1.12.1"
 base64 = "=0.23.1"
@@ -171,6 +188,8 @@ buffa = { version = "=0.9.2", features = ["json"] }
 buffa-types = { version = "=0.9.2", features = ["json"] }
 buffa-descriptor = { version = "=0.9.2" }
 futures = "=0.3.34"
+futures-core = { version = "=0.3.34", default-features = false, features = ["alloc"] }
+futures-executor = "=0.3.34"
 futures-util = "=0.3.34"
 http-body-util = "=0.1.4"
 hyper = { version = "=1.12.0", default-features = false }
@@ -220,6 +239,7 @@ google-cloud-pubsub = "=1.7.0"
 
 # Discord
 twilight-gateway = { version = "=0.17.1", default-features = false, features = ["rustls-native-roots"] }
+twilight-http = { version = "=0.17.1", default-features = false, features = ["rustls-native-roots"] }
 twilight-model = "=0.17.1"
 
 # Error handling
@@ -230,13 +250,13 @@ thiserror = "=2.0.21"
 authzed = { package = "spicedb-grpc-tonic", version = "=1.0.0" }
 tonic = { version = "=0.14.9", default-features = false, features = ["transport", "codegen", "router"] }
 tonic-prost = "=0.14.5"
-tonic-prost-build = "=0.14.6"
 moka = { version = "=0.12.16", features = ["future"] }
 
 # Object storage
 object_store = { version = "=0.14.2", default-features = false, features = ["aws", "azure", "fs", "gcp"] }
 
 # Misc
+criterion = { version = "=0.8.2", default-features = false, features = ["async_tokio", "cargo_bench_support"] }
 aes-gcm = "=0.11.0"
 fs2 = "=0.4.3"
 getrandom = "=0.4.3"
@@ -256,6 +276,8 @@ flate2 = "=1.1.10"
 # Runs Wasm components in Hyperlight guests. The fork tracks a host release whose
 # snapshots save to and load from an OCI image layout, which cross-host restore needs.
 hyperlight-wasm = { git = "https://github.com/yordis/hyperlight-wasm.git", rev = "28b6c052eaf2c0eade8c73de48c530e29eccc422" }
+# The djs embedding API moves with the engine and djs publishes no crates, so it is pinned to a commit.
+djs-embed = { version = "=0.0.0", git = "https://github.com/earendil-works/djs", rev = "dd9480ebcf7193afdf6569bab7826fd187599f3d" }
 toml = "=1.1.8"
 wasmtime = "=47.0.3"
 http = "=1.5.0"
@@ -309,14 +331,13 @@ tempfile = "=3.27.0"
 filetime = "=0.2.29"
 time = "=0.3.55"
 unicode-ident = "=1.0.24"
-url = "=2.5.8"
+url = "=2.5.9"
 deno_core = "=0.410.0"
 walkdir = "=2.5.0"
 uuid = { version = "=1.24.0", features = ["v4", "v7"] }
 prost = "=0.14.3"
 prost-reflect = "=0.14.7"
 prost-types = "=0.14.3"
-protox = "=0.10.0"
 serde_urlencoded = "=0.7.1"
 serde_yaml = "=0.9.34"
 wasmtime-wasi = "=47.0.3"
@@ -348,6 +369,9 @@ rustls-native-certs = "=0.8.3"
 sha1 = "=0.10.7"
 socket2 = { version = "=0.6.5", features = ["all"] }
 subtle = "=2.6.1"
+# The local UTC offset and zone abbreviation for a timestamp, from TZ or the
+# system zone, without unsafe or a libc lookup.
+jiff = { version = "=0.2.38", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 
 [profile.release]
 lto = "thin"

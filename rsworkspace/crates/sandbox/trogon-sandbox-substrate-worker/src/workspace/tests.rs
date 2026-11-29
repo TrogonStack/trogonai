@@ -11,7 +11,6 @@ use trogon_sandbox_contract::{
     CloneAuth, CommandOutput, EmptyObject, ExecutionId, LeaseError, LeaseId, RunCommandRequest, RunCommandResponse,
     RunCommandStartedResponse, SecretRef, TenantId, VolumeMode, WorkspaceSource,
 };
-use trogon_std::env::InMemoryEnv;
 
 use super::clone_url::authenticated_url;
 use super::redact::redact;
@@ -85,7 +84,7 @@ async fn agent_answering(response: RunCommandResponse) -> Result<(ActorAgent, Re
 }
 
 fn unroutable_agent() -> Result<ActorAgent, Box<dyn std::error::Error>> {
-    Ok(ActorAgent::new("127.0.0.1:1".parse()?, target()?, &InMemoryEnv::new()))
+    Ok(ActorAgent::new("127.0.0.1:1".parse()?, target()?))
 }
 
 fn completed(exit_code: i32, stderr: &str) -> RunCommandResponse {

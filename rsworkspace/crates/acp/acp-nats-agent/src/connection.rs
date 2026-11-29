@@ -1,28 +1,40 @@
-use acp_nats::jetstream::consumers::commands_observer;
+use crate::client_gate::{AdmitAll, ClientGate, scope_request_client};
+use crate::constants::SESSION_READY_SUFFIX;
+use acp_nats::jetstream::consumers::agent_commands_consumer;
 use acp_nats::jetstream::streams::commands_stream_name;
 use acp_nats::nats::subscriptions::{AllAgentExtSubject, AllAgentSubject, GlobalAllSubject};
-use acp_nats::nats::{GlobalAgentMethod, ParsedAgentSubject, SessionAgentMethod, parse_agent_subject};
+use acp_nats::nats::{AcpStream, GlobalAgentMethod, ParsedAgentSubject, SessionAgentMethod, parse_agent_subject};
 use acp_nats::wire::{
     encode_agent_error, encode_success, req_id_from_request_headers, response_id_from_request_headers,
 };
-use acp_nats::{AcpPrefix, AcpSessionId, AgentHandler, NatsClientProxy, ResponseSubject};
+use acp_nats::{AcpPrefix, AcpSessionId, AgentHandler, NatsClientProxy, ResponseSubject, requesting_client};
 use agent_client_protocol::v1::schema::{
     ArchiveSessionRequest, AuthStatusRequest, AuthenticateRequest, CancelNotification, CloseSessionRequest,
-    DeleteSessionRequest, DisableProviderRequest, ExtNotification, ExtRequest, ForkSessionRequest, InitializeRequest,
+    DeleteSessionRequest, DisableProviderRequest, ExtNotification, ExtRequest, ForkSessionRequest,
     ListProvidersRequest, ListSessionsRequest, LoadSessionRequest, LogoutRequest, NewSessionRequest, PromptRequest,
-    ResumeSessionRequest, SessionStatusRequest, SetProviderRequest, SetSessionConfigOptionRequest,
-    SetSessionModeRequest, SetSessionTitleRequest, UnarchiveSessionRequest,
+    ResumeSessionRequest, SessionId, SessionOptionsRequest, SessionStatusRequest, SetProviderRequest,
+    SetSessionConfigOptionRequest, SetSessionModeRequest, SetSessionTitleRequest, UnarchiveSessionRequest,
 };
 use async_nats::Message;
 use async_nats::jetstream::AckKind;
+use async_nats::jetstream::context::GetStreamError;
+use async_nats::jetstream::stream::RetentionPolicy;
 #[cfg(test)]
 use bytes::Bytes;
-use futures::StreamExt;
-use futures::future::LocalBoxFuture;
+use futures::future::{Either, LocalBoxFuture, Ready, ready};
+use futures::{FutureExt, StreamExt};
 use serde::de::Error;
+use serde_json::value::RawValue;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
+use trogon_nats::jetstream::{
+    ConsumerLoss, JetStreamCachedInfo, JetStreamConsumer, JetStreamCreateConsumer, JetStreamDeletedSequences,
+    JetStreamGetStream, JsAck, JsAckWith, JsDispatchMessage, JsMessageRef, is_get_stream_not_found, stream_sequence,
+};
 use trogon_nats::{FlushClient, PublishClient, RequestClient, SubscribeClient};
 
 #[derive(Debug, thiserror::Error)]
@@ -31,6 +43,17 @@ pub enum ConnectionError {
     Subscribe(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("jetstream error: {0}")]
     JetStream(#[source] Box<dyn std::error::Error + Send + Sync>),
+    #[error("stream {stream} no longer exists; restart the host to provision it again")]
+    CommandsStreamMissing { stream: String },
+    /// The durable reads COMMANDS from the start, which is only safe on the
+    /// declared work queue, where an ack deletes the command (ADR#0100); on
+    /// any other retention it would run every stored command again.
+    #[error("stream {stream} has {live:?} retention, not {declared:?}; delete it and provision again")]
+    CommandsRetentionMismatch {
+        stream: String,
+        live: RetentionPolicy,
+        declared: RetentionPolicy,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -49,7 +72,10 @@ enum DispatchError {
     Wire(#[from] acp_nats::wire::WireError),
 }
 
-use crate::constants::{DEFAULT_OPERATION_TIMEOUT, KEEPALIVE_INTERVAL};
+use crate::constants::{
+    DEFAULT_OPERATION_TIMEOUT, KEEPALIVE_INTERVAL, RESUBSCRIBE_DEADLINE, RESUBSCRIBE_MAX_DELAY, RESUBSCRIBE_MIN_DELAY,
+    SETTLED_RECHECK_INTERVAL,
+};
 
 pub struct AgentSideNatsConnection<N> {
     nats: N,
@@ -70,7 +96,7 @@ where
         let nats_for_serve = nats.clone();
         let prefix = acp_prefix.clone();
 
-        let io_task = async move { serve(agent, nats_for_serve, &prefix, spawn).await };
+        let io_task = async move { serve(agent, AdmitAll, nats_for_serve, &prefix, spawn).await };
 
         let conn = Self {
             nats,
@@ -88,7 +114,60 @@ where
         spawn: impl Fn(LocalBoxFuture<'static, ()>) + Copy + 'static,
     ) -> (Self, impl std::future::Future<Output = Result<(), ConnectionError>>)
     where
-        J: JetStreamGetStream + 'static,
+        J: JetStreamGetStream<Error = GetStreamError> + 'static,
+        J::Stream: JetStreamCreateConsumer + JetStreamDeletedSequences + JetStreamCachedInfo,
+        trogon_nats::jetstream::JsMessageOf<J>: JsDispatchMessage,
+        CommandsMessagesError<J>: ConsumerLoss,
+    {
+        Self::with_jetstream_gated(agent, AdmitAll, nats, js, acp_prefix, spawn)
+    }
+
+    /// [`Self::with_jetstream`], with every request first put to `gate`: one
+    /// it refuses never reaches the agent. For an agent that serves one
+    /// client, such as `acp-host`.
+    pub fn with_jetstream_gated<J>(
+        agent: impl AgentHandler + Sync + 'static,
+        gate: impl ClientGate + 'static,
+        nats: N,
+        js: J,
+        acp_prefix: AcpPrefix,
+        spawn: impl Fn(LocalBoxFuture<'static, ()>) + Copy + 'static,
+    ) -> (Self, impl std::future::Future<Output = Result<(), ConnectionError>>)
+    where
+        J: JetStreamGetStream<Error = GetStreamError> + 'static,
+        J::Stream: JetStreamCreateConsumer + JetStreamDeletedSequences + JetStreamCachedInfo,
+        CommandsMessagesError<J>: ConsumerLoss,
+        trogon_nats::jetstream::JsMessageOf<J>: JsDispatchMessage,
+    {
+        Self::with_jetstream_gated_until(agent, gate, nats, js, acp_prefix, spawn, std::future::pending())
+    }
+
+    /// [`Self::with_jetstream_gated`], serving until `stop` resolves and then
+    /// handing back every COMMANDS message it holds, so none waits out
+    /// `ack_wait` on a host that is going away.
+    ///
+    /// On `stop` it stops pulling first (the pull subscription goes, so no
+    /// command is delivered here again), then nacks every message already
+    /// delivered: the ones not yet dispatched and the ones the agent is still
+    /// working on, whose work is dropped. The future resolves once all of them
+    /// are nacked. Nothing is acked or answered after that, so the caller can
+    /// flush and close the NATS connection. A command the server sends in the
+    /// instant between the last read and the unsubscribe is still only
+    /// redelivered after `ack_wait`.
+    ///
+    pub fn with_jetstream_gated_until<J>(
+        agent: impl AgentHandler + Sync + 'static,
+        gate: impl ClientGate + 'static,
+        nats: N,
+        js: J,
+        acp_prefix: AcpPrefix,
+        spawn: impl Fn(LocalBoxFuture<'static, ()>) + Copy + 'static,
+        stop: impl std::future::Future<Output = ()> + 'static,
+    ) -> (Self, impl std::future::Future<Output = Result<(), ConnectionError>>)
+    where
+        J: JetStreamGetStream<Error = GetStreamError> + 'static,
+        J::Stream: JetStreamCreateConsumer + JetStreamDeletedSequences + JetStreamCachedInfo,
+        CommandsMessagesError<J>: ConsumerLoss,
         trogon_nats::jetstream::JsMessageOf<J>: JsDispatchMessage,
     {
         let nats_for_serve = nats.clone();
@@ -98,9 +177,12 @@ where
 
         let io_task = async move {
             let agent = Rc::new(agent);
+            let gate = Rc::new(gate);
 
-            let core = serve_global(agent.clone(), nats_for_serve, &prefix, spawn);
-            let jetstream = serve_js(agent, nats_for_js, js, &prefix_js, spawn);
+            // The JetStream side ends the run once `stop` has fired and its
+            // commands are settled; the core side ends with it.
+            let core = serve_global(agent.clone(), gate.clone(), nats_for_serve, &prefix, spawn);
+            let jetstream = serve_js(agent, gate, nats_for_js, js, &prefix_js, spawn, stop);
 
             tokio::select! {
                 result = core => result,
@@ -126,8 +208,9 @@ where
     }
 }
 
-async fn serve<N, A>(
+async fn serve<N, A, G>(
     agent: A,
+    gate: G,
     nats: N,
     prefix: &AcpPrefix,
     spawn: impl Fn(LocalBoxFuture<'static, ()>) + 'static,
@@ -135,6 +218,7 @@ async fn serve<N, A>(
 where
     N: SubscribeClient + PublishClient + FlushClient + Clone + 'static,
     A: AgentHandler + Sync + 'static,
+    G: ClientGate + 'static,
 {
     let global_wildcard = GlobalAllSubject::new(prefix);
     let session_wildcard = AllAgentSubject::new(prefix);
@@ -158,13 +242,15 @@ where
     let mut subscriber = futures::stream::select(global_sub, session_sub);
 
     let agent = Rc::new(agent);
+    let gate = Rc::new(gate);
     let nats = Rc::new(nats);
 
     while let Some(msg) = subscriber.next().await {
         let agent = agent.clone();
+        let gate = gate.clone();
         let nats = nats.clone();
         spawn(Box::pin(async move {
-            dispatch_message(msg, agent.as_ref(), nats.as_ref()).await;
+            dispatch_message(msg, agent.as_ref(), gate.as_ref(), nats.as_ref()).await;
         }));
     }
 
@@ -172,8 +258,9 @@ where
     Ok(())
 }
 
-async fn serve_global<N, A>(
+async fn serve_global<N, A, G>(
     agent: Rc<A>,
+    gate: Rc<G>,
     nats: N,
     prefix: &AcpPrefix,
     spawn: impl Fn(LocalBoxFuture<'static, ()>) + 'static,
@@ -181,6 +268,7 @@ async fn serve_global<N, A>(
 where
     N: SubscribeClient + PublishClient + FlushClient + Clone + 'static,
     A: AgentHandler + Sync + 'static,
+    G: ClientGate + 'static,
 {
     let global_wildcard = GlobalAllSubject::new(prefix);
     let ext_wildcard = AllAgentExtSubject::new(prefix);
@@ -207,9 +295,10 @@ where
 
     while let Some(msg) = subscriber.next().await {
         let agent = agent.clone();
+        let gate = gate.clone();
         let nats = nats.clone();
         spawn(Box::pin(async move {
-            dispatch_message(msg, agent.as_ref(), nats.as_ref()).await;
+            dispatch_message(msg, agent.as_ref(), gate.as_ref(), nats.as_ref()).await;
         }));
     }
 
@@ -217,24 +306,55 @@ where
     Ok(())
 }
 
-async fn dispatch_message<N: PublishClient + FlushClient, A: AgentHandler + Sync>(msg: Message, agent: &A, nats: &N) {
+/// Whether `subject` is the bridge's `session.ready` signal. The bridge
+/// publishes it on `{prefix}.v1.session.{id}.agent.ext.ready` once a session is
+/// set up, for its own clients to wait on. It falls inside the
+/// `session.*.agent.ext.>` space the agent serves, but it is no call to the
+/// agent: forwarding it would hand the agent a `_ready` notification on every
+/// new session and prompt.
+fn is_session_ready_signal(subject: &str) -> bool {
+    subject
+        .strip_suffix(SESSION_READY_SUFFIX)
+        .and_then(|rest| rest.rsplit_once('.'))
+        .is_some_and(|(head, _session_id)| head.ends_with(".session"))
+}
+
+async fn dispatch_message<N: PublishClient + FlushClient, A: AgentHandler + Sync, G: ClientGate>(
+    msg: Message,
+    agent: &A,
+    gate: &G,
+    nats: &N,
+) {
     let subject = msg.subject.as_str();
 
-    let parsed = match parse_agent_subject(subject) {
-        Some(p) => p,
-        None => return,
+    if is_session_ready_signal(subject) {
+        return;
+    }
+
+    let Some(parsed) = parse_agent_subject(subject) else {
+        reply_method_not_found(&msg, nats).await;
+        return;
     };
 
-    let (result, session_id) = match parsed {
-        ParsedAgentSubject::Global(method) => {
-            let r = dispatch_global(method, &msg, agent, nats).await;
-            (r, None)
+    let client = requesting_client(msg.headers.as_ref());
+    if let Err(refusal) = gate.admit(client) {
+        refuse(&msg, &refusal, nats).await;
+        return;
+    }
+
+    let (result, session_id) = scope_request_client(client, async {
+        match parsed {
+            ParsedAgentSubject::Global(method) => {
+                let r = dispatch_global(method, &msg, agent, nats).await;
+                (r, None)
+            }
+            ParsedAgentSubject::Session { session_id, method } => {
+                let r = dispatch_session(method, &session_id, &msg, agent, nats).await;
+                (r, Some(session_id))
+            }
         }
-        ParsedAgentSubject::Session { session_id, method } => {
-            let r = dispatch_session(method, &msg, agent, nats).await;
-            (r, Some(session_id))
-        }
-    };
+    })
+    .await;
 
     if let Err(e) = result {
         let sid = session_id.as_ref().map(|s| s.as_str()).unwrap_or("-");
@@ -254,7 +374,9 @@ async fn dispatch_global<N: PublishClient + FlushClient, A: AgentHandler + Sync>
                 msg,
                 method.protocol_method().as_str(),
                 nats,
-                |req: InitializeRequest| agent.initialize(req),
+                // As sent, so members the typed request does not name reach
+                // an agent that relays the handshake.
+                |params: serde_json::Value| agent.initialize_raw(params),
             )
             .await
         }
@@ -300,6 +422,15 @@ async fn dispatch_global<N: PublishClient + FlushClient, A: AgentHandler + Sync>
             )
             .await
         }
+        GlobalAgentMethod::SessionOptions => {
+            handle_jsonrpc_request(
+                msg,
+                method.protocol_method().as_str(),
+                nats,
+                |req: SessionOptionsRequest| agent.session_options(req),
+            )
+            .await
+        }
         GlobalAgentMethod::ProvidersList => {
             handle_jsonrpc_request(
                 msg,
@@ -327,14 +458,19 @@ async fn dispatch_global<N: PublishClient + FlushClient, A: AgentHandler + Sync>
             )
             .await
         }
-        GlobalAgentMethod::Ext(_) => {
+        GlobalAgentMethod::Ext(ref name) => {
+            // `method` is `#[serde(skip)]` in the ACP schema, so the body carries only
+            // the params; the subject token carries the exact name.
             if msg.reply.is_some() {
-                handle_jsonrpc_request(msg, method.protocol_method().as_str(), nats, |req: ExtRequest| {
-                    agent.ext_method(req)
+                handle_jsonrpc_request(msg, &name.protocol_method(), nats, |params: Arc<RawValue>| {
+                    agent.ext_method(ExtRequest::new(name.as_str(), params))
                 })
                 .await
             } else {
-                handle_notification(msg, |req: ExtNotification| agent.ext_notification(req)).await
+                handle_notification(msg, |params: Arc<RawValue>| {
+                    agent.ext_notification(ExtNotification::new(name.as_str(), params))
+                })
+                .await
             }
         }
     }
@@ -342,33 +478,45 @@ async fn dispatch_global<N: PublishClient + FlushClient, A: AgentHandler + Sync>
 
 async fn dispatch_session<N: PublishClient + FlushClient, A: AgentHandler + Sync>(
     method: SessionAgentMethod,
+    session_id: &AcpSessionId,
     msg: &Message,
     agent: &A,
     nats: &N,
 ) -> Result<(), DispatchError> {
     match method {
         SessionAgentMethod::Load => {
-            handle_jsonrpc_request(msg, method.protocol_method(), nats, |req: LoadSessionRequest| {
-                agent.load_session(req)
-            })
+            handle_jsonrpc_request(
+                msg,
+                method.protocol_method(),
+                nats,
+                in_session(session_id, |req: LoadSessionRequest| agent.load_session(req)),
+            )
             .await
         }
         SessionAgentMethod::Prompt => {
-            handle_jsonrpc_request(msg, method.protocol_method(), nats, |req: PromptRequest| {
-                agent.prompt(req)
-            })
+            handle_jsonrpc_request(
+                msg,
+                method.protocol_method(),
+                nats,
+                in_session(session_id, |req: PromptRequest| agent.prompt(req)),
+            )
             .await
         }
         SessionAgentMethod::Cancel => {
-            handle_wire_notification(msg, method.protocol_method(), |req: CancelNotification| {
-                agent.cancel(req)
-            })
+            handle_wire_notification(
+                msg,
+                method.protocol_method(),
+                in_session(session_id, |req: CancelNotification| agent.cancel(req)),
+            )
             .await
         }
         SessionAgentMethod::SetMode => {
-            handle_jsonrpc_request(msg, method.protocol_method(), nats, |req: SetSessionModeRequest| {
-                agent.set_session_mode(req)
-            })
+            handle_jsonrpc_request(
+                msg,
+                method.protocol_method(),
+                nats,
+                in_session(session_id, |req: SetSessionModeRequest| agent.set_session_mode(req)),
+            )
             .await
         }
         SessionAgentMethod::SetConfigOption => {
@@ -376,59 +524,192 @@ async fn dispatch_session<N: PublishClient + FlushClient, A: AgentHandler + Sync
                 msg,
                 method.protocol_method(),
                 nats,
-                |req: SetSessionConfigOptionRequest| agent.set_session_config_option(req),
+                in_session(session_id, |req: SetSessionConfigOptionRequest| {
+                    agent.set_session_config_option(req)
+                }),
             )
             .await
         }
         SessionAgentMethod::Fork => {
-            handle_jsonrpc_request(msg, method.protocol_method(), nats, |req: ForkSessionRequest| {
-                agent.fork_session(req)
-            })
+            handle_jsonrpc_request(
+                msg,
+                method.protocol_method(),
+                nats,
+                in_session(session_id, |req: ForkSessionRequest| agent.fork_session(req)),
+            )
             .await
         }
         SessionAgentMethod::Resume => {
-            handle_jsonrpc_request(msg, method.protocol_method(), nats, |req: ResumeSessionRequest| {
-                agent.resume_session(req)
-            })
+            handle_jsonrpc_request(
+                msg,
+                method.protocol_method(),
+                nats,
+                in_session(session_id, |req: ResumeSessionRequest| agent.resume_session(req)),
+            )
             .await
         }
         SessionAgentMethod::Close => {
-            handle_jsonrpc_request(msg, method.protocol_method(), nats, |req: CloseSessionRequest| {
-                agent.close_session(req)
-            })
+            handle_jsonrpc_request(
+                msg,
+                method.protocol_method(),
+                nats,
+                in_session(session_id, |req: CloseSessionRequest| agent.close_session(req)),
+            )
             .await
         }
         SessionAgentMethod::Archive => {
-            handle_jsonrpc_request(msg, method.protocol_method(), nats, |req: ArchiveSessionRequest| {
-                agent.archive_session(req)
-            })
+            handle_jsonrpc_request(
+                msg,
+                method.protocol_method(),
+                nats,
+                in_session(session_id, |req: ArchiveSessionRequest| agent.archive_session(req)),
+            )
             .await
         }
         SessionAgentMethod::Unarchive => {
-            handle_jsonrpc_request(msg, method.protocol_method(), nats, |req: UnarchiveSessionRequest| {
-                agent.unarchive_session(req)
-            })
+            handle_jsonrpc_request(
+                msg,
+                method.protocol_method(),
+                nats,
+                in_session(session_id, |req: UnarchiveSessionRequest| agent.unarchive_session(req)),
+            )
             .await
         }
         SessionAgentMethod::Status => {
-            handle_jsonrpc_request(msg, method.protocol_method(), nats, |req: SessionStatusRequest| {
-                agent.session_status(req)
-            })
+            handle_jsonrpc_request(
+                msg,
+                method.protocol_method(),
+                nats,
+                in_session(session_id, |req: SessionStatusRequest| agent.session_status(req)),
+            )
             .await
         }
         SessionAgentMethod::SetTitle => {
-            handle_jsonrpc_request(msg, method.protocol_method(), nats, |req: SetSessionTitleRequest| {
-                agent.set_session_title(req)
-            })
+            handle_jsonrpc_request(
+                msg,
+                method.protocol_method(),
+                nats,
+                in_session(session_id, |req: SetSessionTitleRequest| agent.set_session_title(req)),
+            )
             .await
         }
         SessionAgentMethod::Delete => {
-            handle_jsonrpc_request(msg, method.protocol_method(), nats, |req: DeleteSessionRequest| {
-                agent.delete_session(req)
-            })
+            handle_jsonrpc_request(
+                msg,
+                method.protocol_method(),
+                nats,
+                in_session(session_id, |req: DeleteSessionRequest| agent.delete_session(req)),
+            )
             .await
         }
     }
+}
+
+/// Answers a request the [`ClientGate`] refused with the refusal, so its
+/// sender sees why; a refused notification has no one to answer.
+async fn refuse<N: PublishClient + FlushClient>(msg: &Message, refusal: &agent_client_protocol::Error, nats: &N) {
+    let subject = msg.subject.as_str();
+    let client = requesting_client(msg.headers.as_ref());
+    warn!(subject, client, error = %refusal, "Refused a request from a client this agent does not serve");
+    let Some(reply_to) = msg.reply.as_deref() else {
+        return;
+    };
+    let id = response_id_from_request_headers(&msg.headers.clone().unwrap_or_default());
+    if let Err(error) = reply_wire(nats, reply_to, encode_agent_error(id, refusal)).await {
+        warn!(subject, error = %error, "Failed to send a refusal");
+    }
+}
+
+/// Requests and notifications that name the session they act on in their body.
+trait SessionScoped {
+    fn session_id(&self) -> &SessionId;
+}
+
+macro_rules! session_scoped {
+    ($($request:ty),+ $(,)?) => {
+        $(impl SessionScoped for $request {
+            fn session_id(&self) -> &SessionId {
+                &self.session_id
+            }
+        })+
+    };
+}
+
+session_scoped!(
+    LoadSessionRequest,
+    PromptRequest,
+    CancelNotification,
+    SetSessionModeRequest,
+    SetSessionConfigOptionRequest,
+    ForkSessionRequest,
+    ResumeSessionRequest,
+    CloseSessionRequest,
+    ArchiveSessionRequest,
+    UnarchiveSessionRequest,
+    SessionStatusRequest,
+    SetSessionTitleRequest,
+    DeleteSessionRequest,
+);
+
+/// Runs `handler` only when the body's `sessionId` is the session the subject
+/// names. The subject is what NATS permissions authorize, so a body naming
+/// another session is refused with invalid params instead of acting on it.
+fn in_session<'a, ReqT, Resp, F>(
+    subject_session: &'a AcpSessionId,
+    handler: impl FnOnce(ReqT) -> F + 'a,
+) -> impl FnOnce(ReqT) -> Either<F, Ready<agent_client_protocol::Result<Resp>>> + 'a
+where
+    ReqT: SessionScoped,
+    F: std::future::Future<Output = agent_client_protocol::Result<Resp>>,
+{
+    move |request| {
+        let body_session = request.session_id();
+        if body_session.0.as_ref() == subject_session.as_str() {
+            return Either::Left(handler(request));
+        }
+        warn!(
+            subject_session_id = subject_session.as_str(),
+            body_session_id = %body_session,
+            "Rejecting session request whose body names another session"
+        );
+        Either::Right(ready(Err(agent_client_protocol::Error::new(
+            agent_client_protocol::ErrorCode::INVALID_PARAMS,
+            format!("params.sessionId ({body_session}) does not match subject session id ({subject_session})"),
+        ))))
+    }
+}
+
+/// Answers a request on a subject that names no method this agent serves, so
+/// the caller gets `-32601` instead of waiting out its timeout. Notifications
+/// (no reply subject) are dropped.
+async fn reply_method_not_found<N: PublishClient + FlushClient>(msg: &Message, nats: &N) {
+    let subject = msg.subject.as_str();
+    let Some(reply_to) = msg.reply.as_deref() else {
+        debug!(subject, "Ignoring notification on unrecognized agent subject");
+        return;
+    };
+    let id = msg
+        .headers
+        .as_ref()
+        .map_or(jsonrpc_nats::ResponseId::Null, response_id_from_request_headers);
+    let encoded = encode_agent_error(id, &agent_client_protocol::Error::method_not_found());
+    let _ = reply_wire(nats, reply_to, encoded)
+        .await
+        .inspect_err(|error| warn!(subject, %error, "Failed to reply to unrecognized agent subject"));
+}
+
+/// Maps a request decode failure to its JSON-RPC error: a body that is not
+/// JSON at all is `-32700` Parse error; anything else is `-32602` Invalid params.
+fn request_decode_error(error: &acp_nats::wire::WireError) -> agent_client_protocol::Error {
+    let code = match error {
+        acp_nats::wire::WireError::Codec(jsonrpc_nats::CodecError::Deserialize(json))
+            if json.is_syntax() || json.is_eof() =>
+        {
+            agent_client_protocol::ErrorCode::PARSE_ERROR
+        }
+        _ => agent_client_protocol::ErrorCode::INVALID_PARAMS,
+    };
+    agent_client_protocol::Error::new(code, format!("Failed to deserialize request: {error}"))
 }
 
 async fn reply_wire<N: PublishClient + FlushClient>(
@@ -466,12 +747,8 @@ where
     let request: ReqT = match acp_nats::wire::decode_request_params(method, &headers, &msg.payload) {
         Ok(req) => req,
         Err(e) => {
-            let error = agent_client_protocol::Error::new(
-                agent_client_protocol::ErrorCode::INVALID_PARAMS,
-                format!("Failed to deserialize request: {e}"),
-            );
             let id = response_id_from_request_headers(&headers);
-            let encoded = encode_agent_error(id, &error);
+            let encoded = encode_agent_error(id, &request_decode_error(&e));
             let _ = reply_wire(nats, reply_to, encoded).await;
             return Err(DispatchError::DeserializeRequest(serde_json::Error::custom(format!(
                 "{e}"
@@ -518,64 +795,16 @@ where
     handler(request).await.map_err(DispatchError::NotificationHandler)
 }
 
-use trogon_nats::jetstream::{
-    JetStreamConsumer as _, JetStreamCreateConsumer as _, JetStreamGetStream, JsAckWith, JsDispatchMessage,
-};
-
-async fn handle_jsonrpc_request_with_keepalive<N, Resp, ReqT, F, M>(
-    msg: &Message,
-    method: &str,
-    nats: &N,
-    js_msg: &M,
-    handler: impl FnOnce(ReqT) -> F,
-) -> Result<(), DispatchError>
-where
-    N: PublishClient + FlushClient,
-    ReqT: serde::de::DeserializeOwned,
-    F: std::future::Future<Output = agent_client_protocol::Result<Resp>>,
-    Resp: serde::Serialize,
-    M: JsAckWith,
-{
-    let reply_to = msg.reply.as_deref().ok_or(DispatchError::NoReplySubject)?;
-    let headers = msg.headers.clone().unwrap_or_default();
-
-    let request: ReqT = match acp_nats::wire::decode_request_params(method, &headers, &msg.payload) {
-        Ok(req) => req,
-        Err(e) => {
-            let error = agent_client_protocol::Error::new(
-                agent_client_protocol::ErrorCode::INVALID_PARAMS,
-                format!("Failed to deserialize request: {e}"),
-            );
-            let id = response_id_from_request_headers(&headers);
-            let encoded = encode_agent_error(id, &error);
-            let _ = reply_wire(nats, reply_to, encoded).await;
-            return Err(DispatchError::DeserializeRequest(serde_json::Error::custom(format!(
-                "{e}"
-            ))));
-        }
-    };
-
-    let response_id = response_id_from_request_headers(&headers);
-    let handler_fut = handler(request);
-    tokio::pin!(handler_fut);
-
+/// Runs `fut` while sending JetStream in-progress acks every
+/// [`KEEPALIVE_INTERVAL`], so a long-running handler is not redelivered.
+async fn with_keepalive<M: JsAckWith, F: std::future::Future>(js_msg: &M, fut: F) -> F::Output {
+    tokio::pin!(fut);
     let mut keepalive = tokio::time::interval(KEEPALIVE_INTERVAL);
     keepalive.tick().await;
 
     loop {
         tokio::select! {
-            result = &mut handler_fut => {
-                return match result {
-                    Ok(resp) => {
-                        let encoded = encode_success(response_id, &resp)?;
-                        reply_wire(nats, reply_to, encoded).await
-                    }
-                    Err(err) => {
-                        let encoded = encode_agent_error(response_id, &err);
-                        reply_wire(nats, reply_to, encoded).await
-                    }
-                };
-            }
+            output = &mut fut => return output,
             _ = keepalive.tick() => {
                 let _ = js_msg.ack_with(AckKind::Progress).await
                     .inspect_err(|e| warn!(error = %e, "Failed to send in_progress keepalive"));
@@ -584,52 +813,104 @@ where
     }
 }
 
-async fn serve_js<N, J, A>(
+async fn serve_js<N, J, A, G>(
     agent: Rc<A>,
+    gate: Rc<G>,
     nats: N,
     js: J,
     prefix: &AcpPrefix,
     spawn: impl Fn(LocalBoxFuture<'static, ()>) + 'static,
+    stop: impl std::future::Future<Output = ()>,
 ) -> Result<(), ConnectionError>
 where
     N: PublishClient + FlushClient + Clone + 'static,
-    J: JetStreamGetStream + 'static,
+    J: JetStreamGetStream<Error = GetStreamError> + 'static,
+    J::Stream: JetStreamCreateConsumer + JetStreamDeletedSequences + JetStreamCachedInfo,
     trogon_nats::jetstream::JsMessageOf<J>: JsDispatchMessage,
+    CommandsMessagesError<J>: ConsumerLoss,
     A: AgentHandler + Sync + 'static,
+    G: ClientGate + 'static,
 {
     let stream_name = commands_stream_name(prefix);
-    let config = commands_observer();
 
     info!(stream = %stream_name, "Starting JetStream consumer for COMMANDS stream");
 
-    let stream = js
-        .get_stream(&stream_name)
-        .await
-        .map_err(|e| ConnectionError::JetStream(Box::new(e)))?;
-
-    let consumer = stream
-        .create_consumer(config)
-        .await
-        .map_err(|e| ConnectionError::JetStream(Box::new(e)))?;
-
-    let mut messages = consumer
-        .messages()
-        .await
-        .map_err(|e| ConnectionError::JetStream(Box::new(e)))?;
+    let deliveries = Deliveries::default();
+    let (mut stream, mut messages) = subscribe_commands(&js, &stream_name).await?;
+    let mut recheck = tokio::time::interval_at(
+        tokio::time::Instant::now() + SETTLED_RECHECK_INTERVAL,
+        SETTLED_RECHECK_INTERVAL,
+    );
+    recheck.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
     let nats = Rc::new(nats);
-
     let prefix = Rc::new(prefix.clone());
 
-    while let Some(msg_result) = messages.next().await {
+    // Every dispatch task holds a `settled` sender until its message is acked
+    // or nacked, and gives its message back once `nack_in_flight` is set.
+    let (settled, mut all_settled) = tokio::sync::mpsc::channel::<()>(1);
+    let (nack_in_flight, nack_signal) = tokio::sync::watch::channel(false);
+
+    tokio::pin!(stop);
+    loop {
+        let msg_result = tokio::select! {
+            biased;
+            () = &mut stop => break,
+            next = messages.next() => match next {
+                Some(msg_result) => msg_result,
+                None => {
+                    info!("JetStream COMMANDS consumer ended");
+                    return Ok(());
+                }
+            },
+            _ = recheck.tick() => {
+                deliveries.forget_deleted(&stream).await;
+                continue;
+            }
+        };
         match msg_result {
             Ok(js_msg) => {
+                let (js_msg, settle) = match deliveries.receive(js_msg) {
+                    Received::New(js_msg, settle) => (js_msg, settle),
+                    // Held and settled with the original (see `Deliveries`).
+                    Received::Running => {
+                        info!("Command redelivered while still running; not dispatching it again");
+                        continue;
+                    }
+                    Received::Settled(js_msg) => {
+                        info!(subject = %js_msg.message().subject, "Command delivered again after this host settled it; acking it");
+                        ack_redelivered(&js_msg).await;
+                        continue;
+                    }
+                };
                 let agent = agent.clone();
+                let gate = gate.clone();
                 let nats = nats.clone();
                 let prefix = prefix.clone();
+                let settled = settled.clone();
+                let mut nack_signal = nack_signal.clone();
                 spawn(Box::pin(async move {
-                    dispatch_js_message(js_msg, agent.as_ref(), nats.as_ref(), &prefix).await;
+                    tokio::select! {
+                        biased;
+                        () = dispatch_js_message(&js_msg, agent.as_ref(), gate.as_ref(), nats.as_ref(), &prefix) => {
+                            if let Some(settle) = settle { settle.finish().await; }
+                        }
+                        Ok(_) = nack_signal.wait_for(|nack| *nack) => {
+                            nack_for_redelivery(&js_msg).await;
+                            if let Some(settle) = settle { settle.hand_back().await; }
+                        }
+                    }
+                    drop(settled);
                 }));
+            }
+            Err(e) if e.consumer_lost() => {
+                warn!(error = %e, "COMMANDS consumer is gone; recreating it");
+                (stream, messages) = tokio::select! {
+                    biased;
+                    () = &mut stop => break,
+                    result = resubscribe_commands(&js, &stream_name) => result?,
+                };
+                deliveries.forget_deleted(&stream).await;
             }
             Err(e) => {
                 warn!(error = %e, "JetStream consumer error");
@@ -637,13 +918,280 @@ where
         }
     }
 
-    info!("JetStream COMMANDS consumer ended");
+    info!("Stopping the JetStream COMMANDS consumer; handing back undelivered commands");
+    // Stop pulling before nacking anything: a nacked command is redelivered
+    // at once, and it must not come back to this subscription.
+    let mut undispatched = Vec::new();
+    while let Some(Some(msg_result)) = messages.next().now_or_never() {
+        undispatched.extend(msg_result.ok());
+    }
+    drop(messages);
+    nack_in_flight.send_replace(true);
+    for js_msg in &undispatched {
+        nack_for_redelivery(js_msg).await;
+    }
+    drop(settled);
+    let _ = all_settled.recv().await;
+    info!(undispatched = undispatched.len(), "JetStream COMMANDS consumer stopped");
     Ok(())
 }
 
-async fn dispatch_js_message<N: PublishClient + FlushClient, A: AgentHandler + Sync, M: JsDispatchMessage>(
-    js_msg: M,
+type CommandsStream<J> = <J as JetStreamGetStream>::Stream;
+type CommandsConsumer<J> = <CommandsStream<J> as JetStreamCreateConsumer>::Consumer;
+type CommandsMessages<J> = <CommandsConsumer<J> as JetStreamConsumer>::Messages;
+/// The error the COMMANDS consumer's message stream yields for a JetStream
+/// client `J`. The JetStream constructors bound it by `ConsumerLoss`, so
+/// generic callers name it in their own bounds.
+pub type CommandsMessagesError<J> = <CommandsConsumer<J> as JetStreamConsumer>::MessagesError;
+
+/// Opens the stream, creates the durable consumer or binds to it, and starts
+/// pulling from it, with the same config at startup and after a loss
+/// (ADR#0100). Refuses a stream without the declared retention.
+async fn subscribe_commands<J>(
+    js: &J,
+    stream_name: &str,
+) -> Result<(CommandsStream<J>, CommandsMessages<J>), ConnectionError>
+where
+    J: JetStreamGetStream<Error = GetStreamError>,
+    J::Stream: JetStreamCreateConsumer + JetStreamCachedInfo,
+{
+    let stream = js.get_stream(stream_name).await.map_err(|e| {
+        if is_get_stream_not_found(&e) {
+            ConnectionError::CommandsStreamMissing {
+                stream: stream_name.to_owned(),
+            }
+        } else {
+            ConnectionError::JetStream(Box::new(e))
+        }
+    })?;
+
+    let live = stream.cached_info().config.retention;
+    let declared = AcpStream::Commands.retention();
+    if live != declared {
+        return Err(ConnectionError::CommandsRetentionMismatch {
+            stream: stream_name.to_owned(),
+            live,
+            declared,
+        });
+    }
+
+    let consumer = stream
+        .create_consumer(agent_commands_consumer())
+        .await
+        .map_err(|e| ConnectionError::JetStream(Box::new(e)))?;
+
+    let messages = consumer
+        .messages()
+        .await
+        .map_err(|e| ConnectionError::JetStream(Box::new(e)))?;
+    Ok((stream, messages))
+}
+
+/// Recreates the consumer after it was lost (see [`subscribe_commands`]).
+///
+/// The durable is recreated in place, since its config lives here; one that
+/// another host recreated first is bound to. The stream is not: its subjects,
+/// retention and limits are provisioned together with the other ACP streams,
+/// which were most likely lost with it. So a missing stream ends serving with
+/// [`ConnectionError::CommandsStreamMissing`].
+///
+/// Other failures (NATS unreachable) are retried with backoff for up to
+/// [`RESUBSCRIBE_DEADLINE`], then serving ends so the supervisor restarts the
+/// host.
+async fn resubscribe_commands<J>(
+    js: &J,
+    stream_name: &str,
+) -> Result<(CommandsStream<J>, CommandsMessages<J>), ConnectionError>
+where
+    J: JetStreamGetStream<Error = GetStreamError>,
+    J::Stream: JetStreamCreateConsumer + JetStreamCachedInfo,
+{
+    let deadline = tokio::time::Instant::now() + RESUBSCRIBE_DEADLINE;
+    let mut delay = RESUBSCRIBE_MIN_DELAY;
+    loop {
+        match subscribe_commands(js, stream_name).await {
+            Ok(subscribed) => {
+                info!(stream = stream_name, "Recreated the COMMANDS consumer");
+                return Ok(subscribed);
+            }
+            Err(e @ ConnectionError::JetStream(_)) if tokio::time::Instant::now() + delay < deadline => {
+                warn!(error = %e, retry_in = ?delay, "Failed to recreate the COMMANDS consumer");
+                tokio::time::sleep(delay).await;
+                delay = (delay * 2).min(RESUBSCRIBE_MAX_DELAY);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// The COMMANDS deliveries this host must recognise when they come again.
+///
+/// COMMANDS is a `WorkQueue` stream (ADR#0100): an ack that lands deletes the
+/// command, and every durable delivers all that remain. A command comes again
+/// when JetStream redelivers it (acks lost in a partition, `ack_wait` out) or
+/// when a recreated durable delivers it from the start.
+///
+/// - One this host is still running is held and acked with the original, so
+///   the request is not answered twice.
+/// - One this host settled is acked again without running it. Its ack can
+///   have been lost: sent to a durable that was gone, or before a new one had
+///   delivered it. A successful double ack proves nothing either: while no
+///   durable exists, NATS answers it and keeps the command. So a settled
+///   command stays tracked until the stream shows it deleted.
+///
+/// Per host on purpose: a command left unsettled by a host that stopped or
+/// crashed must run on the next host, which starts with nothing tracked.
+/// `tlaworkspace/acp-commands` checks this design (`WorkQueue`).
+struct Deliveries<M> {
+    by_sequence: Rc<RefCell<BTreeMap<u64, Delivery<M>>>>,
+}
+
+// By hand: a derive would require `M: Default` and `M: Clone`.
+impl<M> Default for Deliveries<M> {
+    fn default() -> Self {
+        Self {
+            by_sequence: Rc::default(),
+        }
+    }
+}
+
+impl<M> Clone for Deliveries<M> {
+    fn clone(&self) -> Self {
+        Self {
+            by_sequence: self.by_sequence.clone(),
+        }
+    }
+}
+
+enum Delivery<M> {
+    /// Not settled yet, with the latest redelivery to ack along with it.
+    /// Boxed so settled entries stay small.
+    Running(Option<Box<M>>),
+    /// Settled, and not yet seen deleted from the stream.
+    Settled,
+}
+
+/// What to do with a command the COMMANDS consumer delivered.
+enum Received<M> {
+    /// Not seen before: dispatch it, then [`Settle::finish`] it.
+    New(M, Option<Settle<M>>),
+    /// Still running here; held to settle with the original.
+    Running,
+    /// Already settled here: ack it without running it again.
+    Settled(M),
+}
+
+impl<M: JsDispatchMessage> Deliveries<M> {
+    fn receive(&self, js_msg: M) -> Received<M> {
+        let Some(sequence) = stream_sequence(js_msg.message()) else {
+            return Received::New(js_msg, None);
+        };
+        let mut by_sequence = self.by_sequence.borrow_mut();
+        match by_sequence.get_mut(&sequence) {
+            Some(Delivery::Running(held)) => {
+                *held = Some(Box::new(js_msg));
+                Received::Running
+            }
+            Some(Delivery::Settled) => Received::Settled(js_msg),
+            None => {
+                by_sequence.insert(sequence, Delivery::Running(None));
+                Received::New(
+                    js_msg,
+                    Some(Settle {
+                        deliveries: self.clone(),
+                        sequence,
+                    }),
+                )
+            }
+        }
+    }
+}
+
+impl<M> Deliveries<M> {
+    /// Stops tracking the settled commands the stream no longer holds, from
+    /// one request for its first sequence and the sequences deleted above it.
+    async fn forget_deleted<S: JetStreamDeletedSequences>(&self, stream: &S) {
+        if !self
+            .by_sequence
+            .borrow()
+            .values()
+            .any(|delivery| matches!(delivery, Delivery::Settled))
+        {
+            return;
+        }
+        let gone = match stream.deleted_sequences().await {
+            Ok(gone) => gone,
+            Err(error) => {
+                warn!(%error, "Could not read which settled commands were deleted");
+                return;
+            }
+        };
+        let deleted: std::collections::HashSet<u64> = gone.deleted.into_iter().collect();
+        self.by_sequence.borrow_mut().retain(|sequence, delivery| {
+            matches!(delivery, Delivery::Running(_))
+                || (*sequence >= gone.first_sequence && !deleted.contains(sequence))
+        });
+    }
+}
+
+/// Marks a dispatched command settled.
+struct Settle<M> {
+    deliveries: Deliveries<M>,
+    sequence: u64,
+}
+
+impl<M: JsAck + JsAckWith> Settle<M> {
+    /// A recreated durable can hold another delivery of this unfinished command.
+    async fn hand_back(self) {
+        let delivery = self.deliveries.by_sequence.borrow_mut().remove(&self.sequence);
+        if let Some(Delivery::Running(Some(held))) = delivery {
+            nack_for_redelivery(held.as_ref()).await;
+        }
+    }
+
+    /// Call once the command is settled; also acks a redelivery held
+    /// meanwhile. It stays tracked until [`Deliveries::forget_deleted`] sees
+    /// it deleted.
+    async fn finish(self) {
+        let held = match self
+            .deliveries
+            .by_sequence
+            .borrow_mut()
+            .insert(self.sequence, Delivery::Settled)
+        {
+            Some(Delivery::Running(held)) => held,
+            _ => None,
+        };
+        if let Some(redelivered) = held {
+            ack_redelivered(redelivered.as_ref()).await;
+        }
+    }
+}
+
+/// Acks a delivery of a command this host already ran or is running.
+async fn ack_redelivered(js_msg: &impl JsAck) {
+    let _ = js_msg
+        .ack()
+        .await
+        .inspect_err(|e| warn!(error = %e, "Failed to ack redelivered command"));
+}
+
+/// Gives a delivered command back to the consumer for another host.
+async fn nack_for_redelivery<M: JsAckWith>(js_msg: &M) {
+    if let Err(e) = js_msg.ack_with(AckKind::Nak(None)).await {
+        warn!(error = %e, "Failed to nack a JetStream command on shutdown");
+    }
+}
+
+async fn dispatch_js_message<
+    N: PublishClient + FlushClient,
+    A: AgentHandler + Sync,
+    G: ClientGate,
+    M: JsDispatchMessage,
+>(
+    js_msg: &M,
     agent: &A,
+    gate: &G,
     nats: &N,
     prefix: &AcpPrefix,
 ) {
@@ -689,93 +1237,33 @@ async fn dispatch_js_message<N: PublishClient + FlushClient, A: AgentHandler + S
     };
     let subject = msg.subject.as_str();
 
-    let result = match method {
-        SessionAgentMethod::Load => {
-            handle_jsonrpc_request(&msg, method.protocol_method(), nats, |req: LoadSessionRequest| {
-                agent.load_session(req)
-            })
-            .await
+    let client = requesting_client(msg.headers.as_ref());
+    if let Err(refusal) = gate.admit(client) {
+        refuse(&msg, &refusal, nats).await;
+        // Consumed: redelivering it would only be refused again.
+        if let Err(e) = js_msg.ack().await {
+            warn!(subject, error = %e, "Failed to ack refused JetStream message");
         }
-        SessionAgentMethod::Prompt => {
-            handle_jsonrpc_request_with_keepalive(
-                &msg,
-                method.protocol_method(),
-                nats,
-                &js_msg,
-                |req: PromptRequest| agent.prompt(req),
-            )
-            .await
+        return;
+    }
+
+    let result = scope_request_client(client, async {
+        match method {
+            SessionAgentMethod::Prompt => {
+                handle_jsonrpc_request(
+                    &msg,
+                    method.protocol_method(),
+                    nats,
+                    in_session(&session_id, |req: PromptRequest| {
+                        with_keepalive(js_msg, agent.prompt(req))
+                    }),
+                )
+                .await
+            }
+            other => dispatch_session(other, &session_id, &msg, agent, nats).await,
         }
-        SessionAgentMethod::Cancel => {
-            handle_wire_notification(&msg, method.protocol_method(), |req: CancelNotification| {
-                agent.cancel(req)
-            })
-            .await
-        }
-        SessionAgentMethod::SetMode => {
-            handle_jsonrpc_request(&msg, method.protocol_method(), nats, |req: SetSessionModeRequest| {
-                agent.set_session_mode(req)
-            })
-            .await
-        }
-        SessionAgentMethod::SetConfigOption => {
-            handle_jsonrpc_request(
-                &msg,
-                method.protocol_method(),
-                nats,
-                |req: SetSessionConfigOptionRequest| agent.set_session_config_option(req),
-            )
-            .await
-        }
-        SessionAgentMethod::Fork => {
-            handle_jsonrpc_request(&msg, method.protocol_method(), nats, |req: ForkSessionRequest| {
-                agent.fork_session(req)
-            })
-            .await
-        }
-        SessionAgentMethod::Resume => {
-            handle_jsonrpc_request(&msg, method.protocol_method(), nats, |req: ResumeSessionRequest| {
-                agent.resume_session(req)
-            })
-            .await
-        }
-        SessionAgentMethod::Close => {
-            handle_jsonrpc_request(&msg, method.protocol_method(), nats, |req: CloseSessionRequest| {
-                agent.close_session(req)
-            })
-            .await
-        }
-        SessionAgentMethod::Archive => {
-            handle_jsonrpc_request(&msg, method.protocol_method(), nats, |req: ArchiveSessionRequest| {
-                agent.archive_session(req)
-            })
-            .await
-        }
-        SessionAgentMethod::Unarchive => {
-            handle_jsonrpc_request(&msg, method.protocol_method(), nats, |req: UnarchiveSessionRequest| {
-                agent.unarchive_session(req)
-            })
-            .await
-        }
-        SessionAgentMethod::Status => {
-            handle_jsonrpc_request(&msg, method.protocol_method(), nats, |req: SessionStatusRequest| {
-                agent.session_status(req)
-            })
-            .await
-        }
-        SessionAgentMethod::SetTitle => {
-            handle_jsonrpc_request(&msg, method.protocol_method(), nats, |req: SetSessionTitleRequest| {
-                agent.set_session_title(req)
-            })
-            .await
-        }
-        SessionAgentMethod::Delete => {
-            handle_jsonrpc_request(&msg, method.protocol_method(), nats, |req: DeleteSessionRequest| {
-                agent.delete_session(req)
-            })
-            .await
-        }
-    };
+    })
+    .await;
 
     match &result {
         Ok(()) => {

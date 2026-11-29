@@ -12,7 +12,7 @@ impl Provider for KubeVirtProvider {
 
     async fn lease(&self, request: &LeaseRequest, lease_id: &LeaseId) -> Result<ProviderLease, ProviderError> {
         reject_unsupported_privileged(&request.spec, &self.profile)?;
-        self.lease_inner(request, lease_id)
+        self.lease_inner(request, lease_id, None)
             .await
             .map_err(ProviderError::backend)
     }

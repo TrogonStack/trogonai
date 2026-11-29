@@ -30,6 +30,34 @@ appears in `Debug` output or logs.
 | `SANDBOX_VERCEL_REGIONS` / `--regions` | Regions to advertise, comma separated. Default none, so a lease that names a region never reaches this worker. |
 | `SANDBOX_MAX_CONCURRENT_LEASES` / `--max-concurrent-leases` | Capacity announced in the heartbeat. Default 4. |
 | `SANDBOX_DISPATCH_FENCE_FILE` / `--dispatch-fence-file` | Dispatch fence file. See [Sign worker dispatches](./sign-worker-dispatches.md). |
+| `SANDBOX_VERCEL_DISPATCH_LEDGER_FILE` / `--dispatch-ledger-file` | Dispatch ledger. Set it to have the worker take dispatches and cleanups addressed to it alone. See [Targeted dispatch](#targeted-dispatch). |
+
+## Targeted dispatch
+
+With `SANDBOX_VERCEL_DISPATCH_LEDGER_FILE` set and `SANDBOX_DISPATCH_VERIFY=require`,
+the worker takes its id from the ledger and announces the `TargetedV1` dispatch
+protocol. The broker then sends a Vercel lease to a worker that announces it when
+one has capacity, and to legacy workers otherwise, so a fleet can move over one
+worker at a time.
+
+A targeted cleanup runs only when it is signed for exactly the lease, worker,
+attempt and epoch it names. A worker with a ledger whose signatures are not
+required therefore stays on the legacy protocol and logs a warning, rather than
+take leases whose cleanups it would refuse.
+
+- Each dispatch attempt is recorded in the ledger. A repeat of an attempt gets
+  its first receipt, and an attempt that was cleaned up is refused.
+- A cancel becomes a cleanup the worker must confirm. The broker keeps the lease
+  as cancelling and retries the cleanup until the worker reports the sandbox
+  deleted, so a delete that fails is retried instead of leaking the sandbox.
+- A cleanup finds the sandbox by the attempt's receipt, so it still works after
+  the worker restarts. Until then, the heartbeat counts the sandboxes the ledger
+  holds a receipt for, so a restart does not report their capacity as free.
+- The worker keeps serving the shared lease subject, so legacy dispatches still
+  reach it during a rollout.
+
+Keep the ledger file on storage that survives a restart, and give each worker
+its own file.
 
 ## How a lease maps to Vercel
 
@@ -112,6 +140,26 @@ its new session and routes. A successful snapshot receipt is returned even if
 resume fails, and the next operation or wake retries resume. If that retry also
 fails, operations can receive a vendor error against the old session.
 
+## Run the hosted tests
+
+Three test binaries run against a real Vercel team. They are ignored by default,
+cost money, and never run in CI. Start them with `--ignored` and the variables below.
+
+| Test binary | Variables it needs |
+|-------------|--------------------|
+| `hosted_conformance` | `SANDBOX_VERCEL_HOSTED_TEST=1`, `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, `VERCEL_PROJECT_ID`, `SANDBOX_CONFORMANCE_NATS_URL` and a running worker of the same team on that NATS server. Optional: `SANDBOX_CONFORMANCE_WORKER_ID`, `SANDBOX_CONFORMANCE_IMAGE`, `SANDBOX_VERCEL_API_URL`. |
+| `hosted_egress_diagnostic` | `SANDBOX_VERCEL_HOSTED_TEST=1`, `VERCEL_TOKEN`, `VERCEL_TEAM_ID`, `VERCEL_PROJECT_ID`. It reports what the allow-all and deny-all policies do and does not judge conformance. |
+| `hosted_image_contract` | The same as the diagnostic, plus `SANDBOX_VERCEL_PAID_TEST=1` because a snapshot is stored until the test retires it. The custom image test also needs `SANDBOX_VERCEL_CUSTOM_IMAGE`, a Ready image in the Vercel registry. |
+
+```sh
+cd rsworkspace
+SANDBOX_VERCEL_HOSTED_TEST=1 cargo test -p trogon-sandbox-vercel-worker --test hosted_conformance -- --ignored
+```
+
+Each lane removes what it created and fails if it cannot prove a sandbox or
+snapshot is gone. `hosted_snapshot_retirement` tests the retirement check itself
+against a loopback server, so it runs with the normal suite.
+
 ## Network policy
 
 | Policy | Vercel |
@@ -122,8 +170,10 @@ fails, operations can receive a vendor error against the old session.
 
 The worker refuses these with `InvalidNetworkPolicy`: denied domains, request
 rules, a policy that refuses opaque tunnels, any rule that is not pass-through,
-and any rule that names a port. Changing the policy of a running lease is
-refused. The worker applies it at create time only.
+and any rule that names a port. A user defined policy refuses opaque tunnels
+unless it sets `"opaque_tunnels": "allow"`, so one sent to this worker has to
+say so. Changing the policy of a running lease is refused. The worker applies it
+at create time only.
 
 ## Commands, files and ports
 

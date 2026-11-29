@@ -1,5 +1,6 @@
 //! Sandbox protocol behavior built on the validated contract types: subject and key builders, dispatch
-//! authentication, attempt ledgers, policy evaluation, redaction, and sequencing.
+//! authentication, attempt ledgers, the targeted serve loop and lifecycle events workers share, policy evaluation,
+//! redaction, and sequencing.
 
 mod activity_signal;
 mod attempt_ledger;
@@ -23,9 +24,11 @@ mod capped_output;
 mod capture_mask_error;
 mod classified;
 mod classify_subject;
+mod cleanup_authority;
 mod cleanup_state;
 mod command_exit;
 mod command_exit_error;
+mod command_reply_fit;
 mod compiled_fs_entry;
 mod constants;
 mod context_verified_subscriber;
@@ -87,7 +90,7 @@ mod guest_exec;
 mod handoff_error;
 mod heartbeat;
 mod held_lease;
-mod host_match;
+mod held_lease_count;
 mod illegal_transition_error;
 mod inject_scope_matching;
 mod js_regex;
@@ -129,6 +132,8 @@ mod provider;
 mod provider_error;
 mod provider_phases;
 mod proxy_routing;
+mod publish_lifecycle;
+mod publish_reply;
 mod purge_outcome;
 mod read_file_error;
 mod read_file_response;
@@ -150,6 +155,7 @@ mod sentinel;
 mod sentinel_registry;
 mod sentinel_registry_captures;
 mod sentinel_registry_jwt;
+mod serve_targeted;
 mod signed_subject;
 mod snapshot_error;
 mod snapshot_repository;
@@ -162,6 +168,7 @@ mod strip_rule;
 pub mod subjects;
 mod subscribe_verified;
 mod substrate_size_class_selection;
+mod targeted_host;
 mod terminal_frames;
 mod terminal_limits;
 mod terminal_replay_ring;
@@ -169,10 +176,12 @@ mod thaw_outcome;
 mod tls_trust;
 mod unknown_provider_kind_error;
 mod unpaired_reason;
+mod unsigned_dispatch;
 mod verb_scope;
 mod verified_request;
 mod verified_subscriber;
 mod verified_verb_scope;
+mod with_lifecycle;
 
 pub use activity_signal::ActivitySignal;
 pub use attempt_ledger::AttemptLedger;
@@ -195,19 +204,22 @@ pub use capped_output::CappedOutput;
 pub use capture_mask_error::CaptureMaskError;
 pub use classified::Classified;
 pub use classify_subject::classify_subject;
+pub use cleanup_authority::{cleanup_authority, refused_cleanup};
 pub use cleanup_state::CleanupState;
 pub use command_exit::{
     DETACHED_EXIT_POLL_FAILURES, DETACHED_EXIT_POLL_INTERVAL, await_detached_exit, publish_command_exit,
 };
 pub use command_exit_error::CommandExitError;
+pub use command_reply_fit::{fit_poll_command_response, fit_run_command_response};
 pub use compiled_fs_entry::CompiledFsEntry;
 pub use constants::{
-    AUTH_FIELD, AUTH_HEADER, ENV_FENCE_EPOCH, ENV_FENCE_FILE, ENV_PUBLIC_KEYS, ENV_PUBLIC_KEYS_FILE, ENV_SIGNING_KEY,
-    ENV_SIGNING_KEY_FILE, ENV_SIGNING_KEY_ID, ENV_SIGNING_TTL_SECS, ENV_VERIFY_MODE, OP_LEASE_DISPATCH,
+    AUTH_FIELD, AUTH_HEADER, ENV_ALLOW_UNSIGNED_DISPATCH, ENV_FENCE_EPOCH, ENV_FENCE_FILE, ENV_PUBLIC_KEYS,
+    ENV_PUBLIC_KEYS_FILE, ENV_SIGNING_KEY, ENV_SIGNING_KEY_FILE, ENV_SIGNING_KEY_ID, ENV_SIGNING_TTL_SECS,
+    ENV_VERIFY_MODE, OP_LEASE_DISPATCH,
 };
 pub use constants::{
-    CONFIRMATIONS, DEFAULT_CHECK_INTERVAL, DEFAULT_GRACE, DEFAULT_PARTITION_AFTER, ENV_WORKER_AUTHORITY,
-    MAX_LEASES_PER_REQUEST, MIN_LEASE_AGE,
+    COMMAND_REPLY_MARKER_ROOM, CONFIRMATIONS, DEFAULT_CHECK_INTERVAL, DEFAULT_GRACE, DEFAULT_PARTITION_AFTER,
+    ENV_WORKER_AUTHORITY, INVALID_CLEANUP_SCOPE, MAX_LEASES_PER_REQUEST, MIN_LEASE_AGE,
 };
 pub use context_verified_subscriber::ContextVerifiedSubscriber;
 pub use conventional_aws_pair::ConventionalAwsPair;
@@ -224,7 +236,7 @@ pub use detached_exit::DetachedExit;
 pub use dispatch_auth_error::DispatchAuthError;
 pub use dispatch_decode_error::DispatchDecodeError;
 pub use dispatch_fence_location::{register_fence_file, register_state_dir};
-pub use dispatch_global::{check_reassembled, decode_verified, global_verifier};
+pub use dispatch_global::{announced_dispatch_protocol, check_reassembled, decode_verified, global_verifier};
 pub use dispatch_malformed_error::DispatchMalformedError;
 pub use dispatch_public_key_error::DispatchPublicKeyError;
 pub use dispatch_sign_error::DispatchSignError;
@@ -272,7 +284,7 @@ pub use guest_exec::{
 pub use handoff_error::HandoffError;
 pub use heartbeat::{DEFAULT_HEARTBEAT_INTERVAL, spawn_heartbeat_loop};
 pub use held_lease::HeldLease;
-pub use host_match::HostMatch;
+pub use held_lease_count::held_lease_count;
 pub use illegal_transition_error::IllegalTransitionError;
 pub use inject_scope_matching::{
     DEFAULT_INJECT_PORT, inject_effective_pattern, inject_host_matches, inject_omitted_port, inject_path_matches,
@@ -324,9 +336,11 @@ pub use proxy_routing::{
     is_parent_proxy_url, no_proxy_bypasses, parent_proxy_bypasses, parent_proxy_route_for, resolve_parent_proxy,
     select_parent_proxy,
 };
+pub use publish_lifecycle::publish_lifecycle;
+pub use publish_reply::{publish_body, publish_json};
 pub use purge_outcome::PurgeOutcome;
 pub use read_file_error::ReadFileError;
-pub use read_file_response::read_file_response;
+pub use read_file_response::{encode_read_file_response_within, read_file_response};
 pub use real_value::RealValue;
 pub use redaction_set::{MIN_REDACTABLE_LEN, REDACTION_MARKER, RedactionSet};
 pub use redispatch_guard::RedispatchGuard;
@@ -344,6 +358,7 @@ pub use sandbox_phase_label::sandbox_phase_label;
 pub use sandbox_users::{home_dir_for_user, shared_dir_for_group};
 pub use sentinel::{SENTINEL_PREFIX, Sentinel};
 pub use sentinel_registry::SentinelRegistry;
+pub use serve_targeted::serve_targeted;
 pub use signed_subject::SignedSubject;
 pub use snapshot_error::SnapshotError;
 pub use snapshot_repository::{legacy_snapshot_repository_for_tenant, snapshot_repository_for_tenant};
@@ -360,6 +375,7 @@ pub use substrate_size_class_selection::{
     DEFAULT_SUBSTRATE_SIZE_CLASSES, default_substrate_size_classes, max_substrate_memory_mib,
     select_substrate_size_class,
 };
+pub use targeted_host::TargetedHost;
 pub use terminal_frames::{terminal_data_frame, terminal_input_bytes, terminal_output_bytes, terminal_output_seq};
 pub use terminal_limits::{
     MAX_TERMINAL_OUTPUT_CHUNK_BYTES, MAX_TERMINALS_PER_LEASE, TERMINAL_REPLAY_BYTES_ENV,
@@ -368,9 +384,12 @@ pub use terminal_limits::{
 pub use terminal_replay_ring::TerminalReplayRing;
 pub use thaw_outcome::ThawOutcome;
 pub use tls_trust::{CA_TRUST_ENV_VARS, ca_trust_env};
+pub use trogon_sandbox_contract::HostMatch;
 pub use unknown_provider_kind_error::UnknownProviderKindError;
 pub use unpaired_reason::UnpairedReason;
+pub use unsigned_dispatch::UnsignedDispatch;
 pub use verb_scope::VerbScope;
 pub use verified_request::VerifiedRequest;
 pub use verified_subscriber::VerifiedSubscriber;
 pub use verified_verb_scope::VerifiedVerbScope;
+pub use with_lifecycle::with_lifecycle;

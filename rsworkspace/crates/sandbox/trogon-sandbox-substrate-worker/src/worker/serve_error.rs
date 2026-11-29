@@ -36,6 +36,9 @@ pub enum ServeError {
     /// The router TLS material is not usable.
     #[error(transparent)]
     RouterTls(#[from] RouterTlsError),
+    /// The minimum agent protocol override is set but is not an unsigned integer.
+    #[error(transparent)]
+    MinProtocolVersion(#[from] trogon_sandbox_actor_agent::MinProtocolVersionError),
     /// The assembled configuration is not valid.
     #[error(transparent)]
     Config(#[from] SubstrateConfigError),

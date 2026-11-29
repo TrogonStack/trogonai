@@ -5,16 +5,7 @@ name: CI Dylint
 on:
   push:
     branches: [main]
-  pull_request:
-    types: [opened, synchronize, reopened]
-    paths:
-      - 'rsworkspace/**'
-      - '.config/mise/config.toml'
-      - '.config/mise/mise.lock'
-      - '.github/actions/setup-rust/**'
-      - '.config/mise/tasks/github/actions/setup-rust/**'
-      - '.config/mise/tasks/github/workflows/ci-dylint/**'
-      - '.github/workflows/ci-dylint.yml'
+  workflow_call:
 
 concurrency:
   group: ci-dylint-${{ github.ref }}
@@ -33,32 +24,74 @@ permissions:
   contents: read
 
 jobs:
+  # A pull request lints only the packages it changes, and the whole workspace
+  # when it changes what every package is linted with, carries ci:full, or lands
+  # on main. A pull request that changes no Rust package gets an empty list, and
+  # the dylint job then skips its steps instead of installing the toolchain.
+  scope:
+    name: Dylint scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      packages: ${{ steps.scope.outputs.packages }}
+      run-tests: ${{ steps.scope.outputs.run-tests }}
+    steps:
+      # The pull request checkout is a merge commit; its first parent is the base.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Install mise
+        uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
+        with:
+          install: false
+          cache: false
+
+      - name: Choose packages
+        id: scope
+        run: mise run --skip-tools github:workflows:ci-dylint:scope
+        env:
+          CI_FULL: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full') }}
+
   dylint:
     name: Dylint
+    needs: scope
     runs-on: ubuntu-latest
     permissions:
       actions: write
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ needs.scope.outputs.packages != '' }}
         with:
           persist-credentials: false
 
       - name: Setup Rust
+        if: ${{ needs.scope.outputs.packages != '' }}
         uses: ./.github/actions/setup-rust
         with:
           install-args: rust python cargo:cargo-dylint cargo:dylint-link
           dylint-toolchain-dir: rsworkspace/dylints/trogonai_dylint
 
       - name: Cache dependencies
+        if: ${{ needs.scope.outputs.packages != '' }}
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           prefix-key: v1-dylint
           workspaces: rsworkspace -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
+      # The tests read only the lint library, its toolchain and the setup, and
+      # every change to those selects the whole workspace.
       - name: Test repo Rust policy lints
+        if: ${{ needs.scope.outputs.run-tests == 'true' }}
         run: mise run github:workflows:ci-dylint:dylint-tests
 
       - name: Run repo Rust policy lints
+        if: ${{ needs.scope.outputs.packages != '' }}
         run: mise run --skip-tools github:workflows:ci-dylint:rust-dylint
+        env:
+          DYLINT_PACKAGES: ${{ needs.scope.outputs.packages }}

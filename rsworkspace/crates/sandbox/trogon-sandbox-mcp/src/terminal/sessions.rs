@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use futures::stream::BoxStream;
+use trogon_sandbox_client::ClientError;
 use trogon_sandbox_contract::{LeaseId, TerminalId, TerminalOutput};
 
 use super::session::Session;
@@ -19,7 +20,7 @@ impl Sessions {
         &self,
         lease_id: &LeaseId,
         terminal_id: &TerminalId,
-        output: BoxStream<'static, TerminalOutput>,
+        output: BoxStream<'static, Result<TerminalOutput, ClientError>>,
     ) -> Arc<Session> {
         let session = Session::start(output);
         lock(&self.open).insert((lease_id.clone(), terminal_id.clone()), Arc::clone(&session));

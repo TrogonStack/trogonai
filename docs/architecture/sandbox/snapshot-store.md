@@ -122,7 +122,7 @@ The snapshot registry is a trust root. Any identity that can push arbitrary arti
 - **Scan gate.** With `SANDBOX_REQUIRE_SCAN_PASS` enabled (the default), the builder scans the artifact before publish. A snapshot that fails the scan is not published.
 - **Pull secrets for base images.** `SandboxImage::Registry { pull_secret: Option<PullSecretId> }` references credentials held by the credential broker, never inlined on the wire. See [Add a pull secret](../../how-to/sandbox/add-a-pull-secret.md).
 - **Per-tenant isolation.** Registry access control limits tenants to pull-only against their own repository. Pushes use a single platform identity. See [Tenant-scoped snapshot registry RBAC](./registry-rbac.md).
-- **Garbage collection coordination.** The broker maintains the live digest set in KV so registry-side retention consults a known live set.
+- **Garbage collection coordination.** The broker maintains the live digest set in KV so registry-side retention consults a known live set. The Zot chart in `devops/helm/charts/zot` reaps unreferenced manifests: every retention policy it renders sets `deleteUntagged` to true, and `gc.delay` and `gc.interval` control how old an untagged manifest must be and how often the sweep runs. A registry other than Zot needs the equivalent setting, such as a Harbor project retention policy.
 
 ## Execution environment identity (`env_digest`)
 
@@ -147,9 +147,9 @@ A Firecracker memory snapshot only resumes correctly under the same VMM, kernel,
 **Signature verification on restore.** The Firecracker worker verifies the Cosign signature of a snapshot it pulls from the registry against a configured public key, and requires the signed payload to carry the same environment digest the snapshot records. A registry that relabels a snapshot, or serves one whose signature does not cover the digest, fails the check.
 
 - `--cosign-public-key` (`SANDBOX_COSIGN_PUBLIC_KEY`): path to a PEM public key.
-- `--cosign-verify` (`SANDBOX_COSIGN_VERIFY`): `off`, `warn` (default) or `require`. `warn` logs a failed or impossible verification and restores anyway. `require` refuses the restore (a signature error is reported as `SnapshotSignatureInvalid`), and the worker refuses to start without a key.
+- `--cosign-verify` (`SANDBOX_COSIGN_VERIFY`): `require` (default), `warn` or `off`. `warn` and `off` apply only when set explicitly. `warn` logs a failed or impossible verification and restores anyway. `require` refuses the restore (a signature error is reported as `SnapshotSignatureInvalid`), and the worker refuses to start without a key.
 
-Rollout: deploy with the default `warn`, configure the public key on every worker, watch the logs until no restore warns, then set `require`. Snapshots signed before the digest annotation existed verify on signature alone and are still governed by `--strict-snapshot-env`. Local (held) snapshots are not pulled from the registry and are not signature checked.
+Rollout: the worker refuses to start with the default `require` until a public key is configured. To roll the key out gradually, set `warn` explicitly, configure the public key on every worker, watch the logs until no restore warns, then remove the override so `require` applies. Snapshots signed before the digest annotation existed verify on signature alone and are still governed by `--strict-snapshot-env`. Local (held) snapshots are not pulled from the registry and are not signature checked.
 
 ## Three storage layers
 

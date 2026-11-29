@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use async_nats::Client;
 use async_nats::jetstream;
 use async_nats::jetstream::kv;
-use futures::StreamExt;
+use futures::{StreamExt, TryStreamExt};
 use serde::Serialize;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -93,7 +93,7 @@ impl NatsObservability {
         }
         let mut lives = HashMap::new();
         for (digest, (record, _)) in &records {
-            lives.insert(digest.clone(), self.fetch_live_snapshot(&record.tenant, digest).await);
+            lives.insert(digest.clone(), self.fetch_live_snapshot(&record.tenant, digest).await?);
         }
         let mut snapshots: Vec<SnapshotRow<'_>> = records
             .values()
@@ -162,20 +162,26 @@ impl NatsObservability {
 
     async fn kv_keys(&self, kv: &kv::Store) -> Result<Vec<String>, ObservabilityError> {
         let keys = kv.keys().await.map_err(ObservabilityError::read)?;
-        Ok(keys.filter_map(|key| async move { key.ok() }).collect().await)
+        keys.map(|key| key.map_err(ObservabilityError::read))
+            .try_collect()
+            .await
     }
 
-    async fn fetch_live_snapshot(&self, tenant: &TenantId, digest: &Digest) -> Option<LiveSnapshotEntry> {
-        let kv = self.open_kv(SNAPSHOT_LIVE_KV_BUCKET).await.ok()?;
-        let row = live_entry(&kv, &tenant_scoped_kv_key(tenant, digest.as_str()))
-            .await
-            .ok()??;
-        let value: Value = serde_json::from_slice(&row.value).ok()?;
+    async fn fetch_live_snapshot(
+        &self,
+        tenant: &TenantId,
+        digest: &Digest,
+    ) -> Result<Option<LiveSnapshotEntry>, ObservabilityError> {
+        let kv = self.open_kv(SNAPSHOT_LIVE_KV_BUCKET).await?;
+        let Some(row) = live_entry(&kv, &tenant_scoped_kv_key(tenant, digest.as_str())).await? else {
+            return Ok(None);
+        };
+        let value: Value = serde_json::from_slice(&row.value)?;
         if value.get("deleted").and_then(Value::as_bool) == Some(true) {
-            return None;
+            return Ok(None);
         }
-        let entry: LiveSnapshotEntry = serde_json::from_value(value).ok()?;
-        (entry.tenant == *tenant).then_some(entry)
+        let entry: LiveSnapshotEntry = serde_json::from_value(value)?;
+        Ok((entry.tenant == *tenant).then_some(entry))
     }
 }
 

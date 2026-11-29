@@ -8,10 +8,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use tokio::sync::{Mutex, OwnedMutexGuard};
 use tracing::{info, warn};
-use trogon_sandbox_actor_agent::{
-    BindLeaseRequest, MIN_AGENT_PROTOCOL_VERSION_ENV, MIN_SUPPORTED_AGENT_PROTOCOL_VERSION,
-    min_protocol_version_from_env,
-};
+use trogon_sandbox_actor_agent::BindLeaseRequest;
 use trogon_sandbox_contract::{
     CancelIntent, GetSandboxDomainResponse, IsolationTier, LeaseId, LeaseRequest, Port, ProviderKind, ProviderLease,
     SandboxId, SandboxImage, SandboxPhase, SandboxSpec, TenantId, WorkerId, WorkspaceSource,
@@ -21,7 +18,6 @@ use trogon_sandbox_protocol::{
     AuthorityHost, AuthorityHostError, AuthorityResourceId, AuthorityTaskCompletion, AuthorityTaskScope, HeldLease,
     LifecycleEmitter, Provider, ProviderError, PurgeOutcome as AuthorityPurgeOutcome, lifecycle_subject, run_phase,
 };
-use trogon_std::env::ReadEnv;
 
 use crate::actor_index::{ActorClaimId, ActorEntry, ActorIndex, ActorOwner, ActorUid, claim};
 use crate::agent::{ActorAgent, ActorTarget};
@@ -75,16 +71,6 @@ pub struct SubstrateProvider {
     lifecycle: Option<EmitterFactory>,
     poll_interval: Duration,
     min_agent_protocol_version: u32,
-}
-
-/// An environment with no variables, so an agent built from it keeps its default settings
-/// until the provider applies the ones it resolved once at construction.
-struct EmptyEnv;
-
-impl ReadEnv for EmptyEnv {
-    fn var(&self, _key: &str) -> Result<String, std::env::VarError> {
-        Err(std::env::VarError::NotPresent)
-    }
 }
 
 #[derive(Clone)]
@@ -150,8 +136,8 @@ impl SubstrateProvider {
         control: Arc<dyn Control>,
         templates: TemplateRegistry,
         index: Arc<dyn ActorIndex>,
-        env: &impl ReadEnv,
     ) -> Result<Self, SubstrateError> {
+        let min_agent_protocol_version = config.min_agent_protocol_version;
         Ok(Self {
             worker_id: WorkerId::new(format!("substrate-{}", ActorClaimId::generate().as_str()))?,
             config,
@@ -164,11 +150,7 @@ impl SubstrateProvider {
             actor_locks: Arc::new(Mutex::new(HashMap::new())),
             lifecycle: None,
             poll_interval: RESUME_POLL_INTERVAL,
-            min_agent_protocol_version: min_protocol_version_from_env(
-                env,
-                MIN_AGENT_PROTOCOL_VERSION_ENV,
-                MIN_SUPPORTED_AGENT_PROTOCOL_VERSION,
-            ),
+            min_agent_protocol_version,
         })
     }
 
@@ -280,8 +262,11 @@ impl SubstrateProvider {
     /// broadcast routing rule: the broker sends `run_command` to every worker on the
     /// provider, and only the one holding the lease answers.
     fn actor_agent(&self, target: ActorTarget) -> ActorAgent {
-        let agent = ActorAgent::new(self.config.router_endpoint.clone(), target, &EmptyEnv)
-            .with_min_agent_protocol_version(self.min_agent_protocol_version);
+        let agent = ActorAgent::with_minimum(
+            self.config.router_endpoint.clone(),
+            target,
+            self.min_agent_protocol_version,
+        );
         match &self.config.router_tls {
             Some(tls) => agent.with_router_tls(tls.clone()),
             None => agent,

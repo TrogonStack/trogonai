@@ -13,6 +13,8 @@ pub enum DispatchMalformedError {
     Json(#[from] serde_json::Error),
     #[error("command readiness cannot carry a transfer descriptor")]
     ReadinessTransfer,
+    #[error("local checkpoint requests cannot be transferred")]
+    CheckpointTransfer,
     #[error("native snapshot deletion cannot carry a transfer descriptor")]
     NativeSnapshotDeleteTransfer,
     #[error("owned cancellation cannot carry a transfer descriptor")]
