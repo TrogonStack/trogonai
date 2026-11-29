@@ -1,6 +1,6 @@
 use serde::{Deserialize, Deserializer, Serialize, de};
 
-use crate::command_readiness_request_wire::CommandReadinessRequestWire;
+use crate::command::command_readiness_request_wire::CommandReadinessRequestWire;
 use crate::{
     CommandReadinessRequestError, CommandReadinessTarget, LeaseId, ProviderKind, SandboxId, SandboxUserName, TenantId,
 };

@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::secret_binding_wire::SecretBindingWire;
+use crate::secret::secret_binding_wire::SecretBindingWire;
 use crate::{
     CredentialRequest, Extract, ExtractNoMatch, InjectHosts, InjectScope, MaskDuplicates, ResponseHeaderStrip,
     SecretBindingError, SecretBindingParts, SecretMode, SecretName, SecretTarget,

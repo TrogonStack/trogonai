@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::credential_ack_wire::CredentialAckWire;
+use crate::credential::credential_ack_wire::CredentialAckWire;
 use crate::{CredentialAckError, CredentialAckStatus};
 
 /// The credential broker's acknowledgement of a request that returns no token.

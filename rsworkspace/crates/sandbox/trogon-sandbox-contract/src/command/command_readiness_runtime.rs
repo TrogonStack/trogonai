@@ -3,7 +3,7 @@ use std::num::NonZeroU32;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
 use crate::Digest;
-use crate::command_readiness_runtime_wire::CommandReadinessRuntimeWire;
+use crate::command::command_readiness_runtime_wire::CommandReadinessRuntimeWire;
 use crate::constants::DIGEST_PREFIX;
 
 /// The sealed supervisor a sandbox runs, as a command readiness probe found it.

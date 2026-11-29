@@ -1,0 +1,40 @@
+//! Credential requests, issuance, rotation, injection and acknowledgements.
+
+mod credential_ack;
+mod credential_ack_error;
+mod credential_ack_outcome;
+mod credential_ack_status;
+mod credential_ack_wire;
+mod credential_audit_event;
+mod credential_error;
+mod credential_id;
+mod credential_injection;
+mod credential_issue_outcome;
+mod credential_issue_request;
+mod credential_issue_response;
+mod credential_provider;
+mod credential_provider_error;
+mod credential_request;
+mod credential_revoke_request;
+mod credential_rotate_request;
+mod credential_scope;
+mod credential_transform;
+
+pub use credential_ack::CredentialAck;
+pub use credential_ack_error::CredentialAckError;
+pub use credential_ack_outcome::CredentialAckOutcome;
+pub use credential_ack_status::CredentialAckStatus;
+pub use credential_audit_event::CredentialAuditEvent;
+pub use credential_error::CredentialError;
+pub use credential_id::CredentialId;
+pub use credential_injection::CredentialInjection;
+pub use credential_issue_outcome::CredentialIssueOutcome;
+pub use credential_issue_request::CredentialIssueRequest;
+pub use credential_issue_response::CredentialIssueResponse;
+pub use credential_provider::CredentialProvider;
+pub use credential_provider_error::CredentialProviderError;
+pub use credential_request::CredentialRequest;
+pub use credential_revoke_request::CredentialRevokeRequest;
+pub use credential_rotate_request::CredentialRotateRequest;
+pub use credential_scope::CredentialScope;
+pub use credential_transform::CredentialTransform;
