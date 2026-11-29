@@ -37,14 +37,18 @@ use crate::turn_limit::TurnLimit;
 pub trait DecodeInbound {
     /// Where a reply to the decoded message is sent.
     type ReplyTo: Copy;
+    /// Why a message the bridge does carry could not be placed yet (a lookup
+    /// that failed). Such a message is left for redelivery, like any failure,
+    /// never dropped or guessed at.
+    type Error: std::error::Error + 'static;
 
-    /// `None` for whatever the bridge does not carry, unparseable bytes
+    /// `Ok(None)` for whatever the bridge does not carry, unparseable bytes
     /// included: the pipeline acks and drops it, and it stays on the raw stream
     /// with full fidelity.
     ///
     /// Async because some platforms need a lookup to place a message (a
     /// Discord thread names its parent channel only through the API).
-    async fn decode(&self, body: &[u8]) -> Option<(InboundEvent, Self::ReplyTo)>;
+    async fn decode(&self, body: &[u8]) -> Result<Option<(InboundEvent, Self::ReplyTo)>, Self::Error>;
 }
 
 /// The endpoint of whoever sent a message, which is not the conversation's
@@ -82,6 +86,8 @@ where
     Ack(#[source] async_nats::Error),
     #[error("failed to redeem claim-checked message")]
     Claim(#[source] ClaimResolveError<SE>),
+    #[error("failed to place the message")]
+    Decode(#[source] Box<dyn std::error::Error>),
     #[error(transparent)]
     Store(#[from] ChannelStoreError),
     #[error("failed to create an agent session")]
@@ -555,7 +561,10 @@ where
             .resolve(msg.headers.as_ref(), msg.payload.clone())
             .await
             .map_err(PipelineError::Claim)?;
-        Ok(self.inbound.decode(&body).await)
+        self.inbound
+            .decode(&body)
+            .await
+            .map_err(|e| PipelineError::Decode(Box::new(e)))
     }
 
     /// Process one raw gateway message end to end. Unrecoverable messages

@@ -2,14 +2,18 @@
 mod tests;
 
 use channel_acp_port::DecodeInbound;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::time::Duration;
+
+use tokio::time::Instant;
 use tracing::warn;
 
 use trogon_channel::{
     ChannelAccount, CommandTriggers, InboundEvent, MessageRef, PlatformUserId, SafeToken, Sender, ThreadRef,
 };
 
+use crate::constants::{THREAD_LOOKUP_COOLDOWN, THREAD_LOOKUP_TIMEOUT};
 use crate::thread_parent::ThreadParent;
 use twilight_model::channel::Message;
 use twilight_model::id::Id;
@@ -44,6 +48,8 @@ pub struct DiscordInbound {
 /// it is one. A thread is keyed as its parent channel plus the thread, so it
 /// has the channel's access and a conversation of its own, and its reply goes
 /// in the thread.
+///
+/// Checks [`carried`] itself as well, so it stands on its own.
 pub fn inbound(
     message: &Message,
     bot: Id<UserMarker>,
@@ -113,59 +119,94 @@ fn strip_mentions_of(content: &str, bot: Id<UserMarker>) -> String {
         .to_string()
 }
 
+/// Why a carried guild message could not be placed yet: whether its channel
+/// is a thread is unknown. Left for redelivery, never guessed: read as a plain
+/// channel, a thread's message would land in a conversation, and an access
+/// check, that are not its own.
+#[derive(Debug, thiserror::Error)]
+pub enum PlaceError<E: std::error::Error + 'static> {
+    #[error("could not look up whether the channel is a thread")]
+    Lookup(#[source] E),
+    #[error("looking up whether the channel is a thread took longer than {0:?}")]
+    TimedOut(Duration),
+    #[error("a recent lookup failed; not asking Discord again for a while")]
+    CoolingDown,
+}
+
 /// The bridge's [`DecodeInbound`]: a raw `MESSAGE_CREATE` in, the event and the
 /// channel to answer in out.
 pub struct DiscordDecoder<'a, T> {
-    pub bot: Id<UserMarker>,
-    pub account: &'a ChannelAccount,
-    pub triggers: &'a CommandTriggers,
-    /// Tells a thread from a channel, looked up once per channel.
-    pub channels: T,
-    /// Each guild channel's parent once looked up (`None` for one that is not a
-    /// thread), so a busy thread is not looked up for every message.
-    pub parents: RefCell<HashMap<Id<ChannelMarker>, Option<Id<ChannelMarker>>>>,
+    bot: Id<UserMarker>,
+    account: &'a ChannelAccount,
+    triggers: &'a CommandTriggers,
+    /// Tells a thread from a channel.
+    channels: T,
+    /// Each guild channel's parent once looked up (`None` for one that is not
+    /// a thread). Never evicted: a thread never changes parent nor a channel
+    /// its kind, and it holds one small entry per channel the bot was spoken
+    /// to in.
+    parents: RefCell<HashMap<Id<ChannelMarker>, Option<Id<ChannelMarker>>>>,
+    /// Until when no lookup is attempted after one failed, so while Discord is
+    /// unreachable a message fails fast instead of holding up admission for
+    /// every chat behind it.
+    cooling_until: Cell<Option<Instant>>,
 }
 
-impl<T: ThreadParent> DiscordDecoder<'_, T> {
-    /// The channel `message` is in a thread of, if it is. A failed lookup is
-    /// logged and answered as "not a thread", which is how every message was
-    /// read before threads were, and is not cached, so the next message asks
-    /// again.
-    async fn thread_parent(&self, message: &Message) -> Option<Id<ChannelMarker>> {
-        message.guild_id?;
+impl<'a, T: ThreadParent> DiscordDecoder<'a, T> {
+    pub fn new(bot: Id<UserMarker>, account: &'a ChannelAccount, triggers: &'a CommandTriggers, channels: T) -> Self {
+        Self {
+            bot,
+            account,
+            triggers,
+            channels,
+            parents: RefCell::default(),
+            cooling_until: Cell::new(None),
+        }
+    }
+
+    /// The channel `message` is in a thread of, if it is.
+    async fn thread_parent(&self, message: &Message) -> Result<Option<Id<ChannelMarker>>, PlaceError<T::Error>> {
+        if message.guild_id.is_none() {
+            return Ok(None);
+        }
         let channel = message.channel_id;
         if let Some(known) = self.parents.borrow().get(&channel) {
-            return *known;
+            return Ok(*known);
         }
-        match self.channels.thread_parent(channel).await {
-            Ok(parent) => {
+        if self.cooling_until.get().is_some_and(|until| Instant::now() < until) {
+            return Err(PlaceError::CoolingDown);
+        }
+        let looked_up = tokio::time::timeout(THREAD_LOOKUP_TIMEOUT, self.channels.thread_parent(channel)).await;
+        let failure = match looked_up {
+            Ok(Ok(parent)) => {
                 self.parents.borrow_mut().insert(channel, parent);
-                parent
+                return Ok(parent);
             }
-            Err(e) => {
-                warn!(error = %e, channel = %channel, "Could not tell whether a channel is a thread; reading it as a channel");
-                None
-            }
-        }
+            Ok(Err(e)) => PlaceError::Lookup(e),
+            Err(_) => PlaceError::TimedOut(THREAD_LOOKUP_TIMEOUT),
+        };
+        self.cooling_until.set(Some(Instant::now() + THREAD_LOOKUP_COOLDOWN));
+        Err(failure)
     }
 }
 
 impl<T: ThreadParent> DecodeInbound for DiscordDecoder<'_, T> {
     type ReplyTo = Id<ChannelMarker>;
+    type Error = PlaceError<T::Error>;
 
-    async fn decode(&self, body: &[u8]) -> Option<(InboundEvent, Id<ChannelMarker>)> {
+    async fn decode(&self, body: &[u8]) -> Result<Option<(InboundEvent, Id<ChannelMarker>)>, Self::Error> {
         let message = match serde_json::from_slice::<Message>(body) {
             Ok(message) => message,
             Err(e) => {
                 warn!(error = %e, body_len = body.len(), "Unparseable Discord message; dropping");
-                return None;
+                return Ok(None);
             }
         };
         if !carried(&message, self.bot) {
-            return None;
+            return Ok(None);
         }
-        let parent = self.thread_parent(&message).await;
-        let DiscordInbound { event, reply_to } = inbound(&message, self.bot, self.account, self.triggers, parent)?;
-        Some((event, reply_to))
+        let parent = self.thread_parent(&message).await?;
+        Ok(inbound(&message, self.bot, self.account, self.triggers, parent)
+            .map(|DiscordInbound { event, reply_to }| (event, reply_to)))
     }
 }

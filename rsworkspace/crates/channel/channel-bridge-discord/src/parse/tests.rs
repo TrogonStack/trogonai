@@ -228,16 +228,6 @@ impl crate::thread_parent::ThreadParent for Channels {
     }
 }
 
-fn decoder(channels: Channels) -> DiscordDecoder<'static, Channels> {
-    DiscordDecoder {
-        bot: bot(),
-        account: Box::leak(Box::new(account())),
-        triggers: Box::leak(Box::new(CommandTriggers::default())),
-        channels,
-        parents: RefCell::default(),
-    }
-}
-
 fn body(message: &Message) -> Vec<u8> {
     serde_json::to_vec(message).expect("serialize")
 }
@@ -246,16 +236,22 @@ fn body(message: &Message) -> Vec<u8> {
 /// message in it.
 #[tokio::test]
 async fn a_threads_parent_is_looked_up_once() {
-    let decoder = decoder(Channels {
+    let (account, triggers) = (account(), CommandTriggers::default());
+    let channels = Channels {
         threads: HashMap::from([(THREAD_CHANNEL, GUILD_CHANNEL)]),
         ..Channels::default()
-    });
+    };
+    let decoder = DiscordDecoder::new(bot(), &account, &triggers, channels);
     let mut in_thread = message(&format!("<@{BOT}> hello"), true, false, true);
     in_thread.channel_id = Id::new(THREAD_CHANNEL);
 
     for _ in 0..3 {
-        let (event, reply_to) = decoder.decode(&body(&in_thread)).await.expect("carried");
-        assert_eq!(event.endpoint, account().endpoint_for(&SafeToken::from(GUILD_CHANNEL)));
+        let (event, reply_to) = decoder
+            .decode(&body(&in_thread))
+            .await
+            .expect("placed")
+            .expect("carried");
+        assert_eq!(event.endpoint, account.endpoint_for(&SafeToken::from(GUILD_CHANNEL)));
         assert_eq!(reply_to, Id::new(THREAD_CHANNEL));
     }
     assert_eq!(decoder.channels.lookups.get(), 1);
@@ -265,35 +261,34 @@ async fn a_threads_parent_is_looked_up_once() {
 /// direct message, which has no threads.
 #[tokio::test]
 async fn messages_that_need_no_lookup_cost_none() {
-    let decoder = decoder(Channels::default());
-    assert!(
-        decoder
-            .decode(&body(&message("no mention", true, false, false)))
-            .await
-            .is_none()
-    );
-    assert!(
-        decoder
-            .decode(&body(&message("hi", false, false, false)))
-            .await
-            .is_some()
-    );
+    let (account, triggers) = (account(), CommandTriggers::default());
+    let decoder = DiscordDecoder::new(bot(), &account, &triggers, Channels::default());
+    let dropped = decoder.decode(&body(&message("no mention", true, false, false))).await;
+    assert!(matches!(dropped, Ok(None)));
+    let direct = decoder.decode(&body(&message("hi", false, false, false))).await;
+    assert!(matches!(direct, Ok(Some(_))));
     assert_eq!(decoder.channels.lookups.get(), 0);
 }
 
-/// A lookup that fails reads the channel as a channel, as every message was
-/// read before threads were, and is asked again for the next message.
-#[tokio::test]
-async fn a_failed_lookup_reads_the_channel_as_a_channel_and_is_not_cached() {
-    let decoder = decoder(Channels {
+/// Whether a channel is a thread decides where its message belongs, so a
+/// failed lookup is a failure (left for redelivery) rather than a guess. After
+/// one, lookups pause for a while, so an unreachable Discord costs each
+/// message a quick failure instead of a timeout; then they resume.
+#[tokio::test(start_paused = true)]
+async fn a_failed_lookup_fails_the_message_and_pauses_lookups_for_a_while() {
+    let (account, triggers) = (account(), CommandTriggers::default());
+    let channels = Channels {
         failing: Some(GUILD_CHANNEL),
         ..Channels::default()
-    });
-    let mention = message(&format!("<@{BOT}> hi"), true, false, true);
-    for _ in 0..2 {
-        let (event, _) = decoder.decode(&body(&mention)).await.expect("carried");
-        assert_eq!(event.endpoint, account().endpoint_for(&SafeToken::from(GUILD_CHANNEL)));
-        assert_eq!(event.thread, None);
-    }
-    assert_eq!(decoder.channels.lookups.get(), 2, "not cached");
+    };
+    let decoder = DiscordDecoder::new(bot(), &account, &triggers, channels);
+    let mention = body(&message(&format!("<@{BOT}> hi"), true, false, true));
+
+    assert!(matches!(decoder.decode(&mention).await, Err(PlaceError::Lookup(_))));
+    assert!(matches!(decoder.decode(&mention).await, Err(PlaceError::CoolingDown)));
+    assert_eq!(decoder.channels.lookups.get(), 1, "not asked again while cooling down");
+
+    tokio::time::advance(crate::constants::THREAD_LOOKUP_COOLDOWN).await;
+    assert!(matches!(decoder.decode(&mention).await, Err(PlaceError::Lookup(_))));
+    assert_eq!(decoder.channels.lookups.get(), 2, "asked again once it has passed");
 }

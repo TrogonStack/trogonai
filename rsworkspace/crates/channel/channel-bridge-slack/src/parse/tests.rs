@@ -1,7 +1,6 @@
 use super::{SlackDecoder, SlackTarget, strip_mentions_of};
 use crate::slack_channel_id::SlackChannelId;
 use crate::slack_ts::SlackTs;
-use channel_acp_port::DecodeInbound;
 use trogon_channel::{ChannelAccount, Command, CommandTriggers, PlatformUserId, SafeToken};
 use trogon_std::time::FixedEpochClock;
 
@@ -39,11 +38,7 @@ fn decode(body: &[u8]) -> Option<(trogon_channel::InboundEvent, SlackTarget)> {
         triggers: &triggers,
         clock: FixedEpochClock::from_secs(1_700_000_123),
     };
-    // Slack needs no lookup, so its decode finishes on first poll.
-    tokio::runtime::Builder::new_current_thread()
-        .build()
-        .expect("runtime")
-        .block_on(decoder.decode(body))
+    decoder.place(body)
 }
 
 #[test]

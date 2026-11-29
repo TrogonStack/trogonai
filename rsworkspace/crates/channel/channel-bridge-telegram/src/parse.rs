@@ -53,8 +53,16 @@ pub struct TelegramDecoder<'a> {
 
 impl DecodeInbound for TelegramDecoder<'_> {
     type ReplyTo = i64;
+    type Error = std::convert::Infallible;
 
-    async fn decode(&self, body: &[u8]) -> Option<(InboundEvent, i64)> {
+    async fn decode(&self, body: &[u8]) -> Result<Option<(InboundEvent, i64)>, Self::Error> {
+        Ok(self.place(body))
+    }
+}
+
+impl TelegramDecoder<'_> {
+    /// Telegram needs no lookup, so placing a message is all of decoding it.
+    fn place(&self, body: &[u8]) -> Option<(InboundEvent, i64)> {
         let update = match serde_json::from_slice::<Update>(body) {
             Ok(update) => update,
             Err(e) => {

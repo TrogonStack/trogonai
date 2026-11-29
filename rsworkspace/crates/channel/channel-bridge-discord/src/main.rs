@@ -62,13 +62,12 @@ async fn main() -> anyhow::Result<()> {
         durable: INBOUND_DURABLE,
         filter_subjects: std::slice::from_ref(&config.inbound_subject),
         acknowledge: None,
-        inbound: parse::DiscordDecoder {
+        inbound: parse::DiscordDecoder::new(
             bot,
-            account: &settings.account,
-            triggers: &settings.command_triggers,
-            channels: thread_parent::DiscordChannels::new(http.clone()),
-            parents: std::cell::RefCell::default(),
-        },
+            &settings.account,
+            &settings.command_triggers,
+            thread_parent::DiscordChannels::new(http.clone()),
+        ),
         outbound: DiscordOutbound::new(http),
     }
     .serve()

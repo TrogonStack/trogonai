@@ -4,14 +4,17 @@ mod tests;
 use std::sync::Arc;
 
 use twilight_http::Client;
-use twilight_http::response::DeserializeBodyError;
 use twilight_model::channel::ChannelType;
+
+use crate::outbound::DiscordHttpError;
 use twilight_model::id::Id;
 use twilight_model::id::marker::ChannelMarker;
 
 /// Which channel a thread belongs to. A message in a Discord thread names only
 /// the thread, as its channel, and only the channel itself says it is a thread
-/// and of what: one lookup, the one operation this trait is.
+/// and of what: one lookup, the one operation this trait is. A question the
+/// bridge asks, answered from one API call, rather than a passthrough of that
+/// call: what a channel is matters here, not how Discord spells it.
 #[allow(async_fn_in_trait)]
 pub trait ThreadParent {
     type Error: std::error::Error + 'static;
@@ -19,15 +22,6 @@ pub trait ThreadParent {
     /// The channel `channel` is a thread of, or `None` for a channel that is
     /// not a thread.
     async fn thread_parent(&self, channel: Id<ChannelMarker>) -> Result<Option<Id<ChannelMarker>>, Self::Error>;
-}
-
-/// Why a channel could not be looked up.
-#[derive(Debug, thiserror::Error)]
-pub enum ChannelLookupError {
-    #[error(transparent)]
-    Http(#[from] twilight_http::Error),
-    #[error("Discord answered the channel lookup with a body that could not be read")]
-    Body(#[from] DeserializeBodyError),
 }
 
 /// [`ThreadParent`] over the Discord HTTP API.
@@ -42,7 +36,7 @@ impl DiscordChannels {
 }
 
 impl ThreadParent for DiscordChannels {
-    type Error = ChannelLookupError;
+    type Error = DiscordHttpError;
 
     async fn thread_parent(&self, channel: Id<ChannelMarker>) -> Result<Option<Id<ChannelMarker>>, Self::Error> {
         let channel = self.http.channel(channel).await?.model().await?;

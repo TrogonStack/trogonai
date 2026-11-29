@@ -280,8 +280,16 @@ impl<C: EpochClock> SlackDecoder<'_, C> {
 
 impl<C: EpochClock> DecodeInbound for SlackDecoder<'_, C> {
     type ReplyTo = SlackTarget;
+    type Error = std::convert::Infallible;
 
-    async fn decode(&self, body: &[u8]) -> Option<(InboundEvent, SlackTarget)> {
+    async fn decode(&self, body: &[u8]) -> Result<Option<(InboundEvent, SlackTarget)>, Self::Error> {
+        Ok(self.place(body))
+    }
+}
+
+impl<C: EpochClock> SlackDecoder<'_, C> {
+    /// Slack needs no lookup, so placing a message is all of decoding it.
+    pub(crate) fn place(&self, body: &[u8]) -> Option<(InboundEvent, SlackTarget)> {
         // Over HTTP a slash command is form-encoded; everything else, and a
         // command over Socket Mode, is JSON. An event is the common case, so it
         // is tried first.
