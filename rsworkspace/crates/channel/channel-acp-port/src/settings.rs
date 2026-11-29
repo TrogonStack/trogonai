@@ -11,7 +11,9 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use acp_nats::{AcpPrefix, AcpPrefixError, NatsConfig};
-use trogon_channel::{AgentId, ChannelAccount, CommandTriggerError, CommandTriggers, EndpointError, SafeToken};
+use trogon_channel::{
+    AgentId, ChannelAccount, CommandTriggerError, CommandTriggers, EndpointError, SafeToken, SafeTokenError,
+};
 use trogon_nats::jetstream::ClaimBucket;
 use trogon_std::env::ReadEnv;
 
@@ -24,6 +26,18 @@ pub enum UserIdFormat {
     Signed,
     /// An unsigned integer (Discord's snowflakes).
     Unsigned,
+    /// An opaque token such as Slack's `U0123ABCD`, accepted as long as it can
+    /// be part of an endpoint.
+    Token,
+}
+
+/// Why a seeded user id is not one in its platform's format.
+#[derive(Debug, thiserror::Error)]
+pub enum SeedUserError {
+    #[error(transparent)]
+    Number(#[from] std::num::ParseIntError),
+    #[error(transparent)]
+    Token(#[from] SafeTokenError),
 }
 
 /// The platform a bridge serves, as far as its configuration is concerned.
@@ -52,11 +66,12 @@ impl Platform {
         format!("CHANNEL_SEED_{}_USERS", self.env_prefix)
     }
 
-    fn parse_user(&self, entry: &str) -> Result<SafeToken, std::num::ParseIntError> {
-        match self.user_ids {
-            UserIdFormat::Signed => entry.parse::<i64>().map(SafeToken::from),
-            UserIdFormat::Unsigned => entry.parse::<u64>().map(SafeToken::from),
-        }
+    fn parse_user(&self, entry: &str) -> Result<SafeToken, SeedUserError> {
+        Ok(match self.user_ids {
+            UserIdFormat::Signed => SafeToken::from(entry.parse::<i64>()?),
+            UserIdFormat::Unsigned => SafeToken::from(entry.parse::<u64>()?),
+            UserIdFormat::Token => SafeToken::new(entry)?,
+        })
     }
 }
 
@@ -99,7 +114,7 @@ pub enum SettingsError {
         platform: &'static str,
         entry: String,
         #[source]
-        source: std::num::ParseIntError,
+        source: SeedUserError,
     },
     #[error("CHANNEL_NEW_SESSION_TRIGGERS is not a usable trigger list")]
     CommandTriggers(#[from] CommandTriggerError),

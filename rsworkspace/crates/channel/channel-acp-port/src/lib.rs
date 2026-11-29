@@ -49,4 +49,4 @@ pub use delivery_limit::DeliveryLimit;
 pub use outbound::{EditText, SendText, SendTyping};
 pub use pipeline::{DecodeInbound, Pipeline, PipelineError, sender_endpoint};
 pub use runtime::{BootError, BridgeRuntime, RunError, SeedError, ServeError, seed_principals};
-pub use settings::{BridgeSettings, Platform, SettingsError, UserIdFormat, non_blank_var};
+pub use settings::{BridgeSettings, Platform, SeedUserError, SettingsError, UserIdFormat, non_blank_var};

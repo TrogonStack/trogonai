@@ -5,8 +5,8 @@ between them knows nothing about Telegram. "Multi-channel" names the contract of
 that middle layer, not a count of channels: Telegram is described here, and
 everything between the platform edge and the agent is channel-neutral so a
 second channel is a new edge, never a new brain. Discord is that second edge
-(`channel-bridge-discord`); the ACP side both bridges use lives in
-`channel-acp-port`. An agent CLI reaches the same subjects through `acp-host`.
+(`channel-bridge-discord`) and Slack the third (`channel-bridge-slack`); the ACP
+side every bridge uses lives in `channel-acp-port`. An agent CLI reaches the same subjects through `acp-host`.
 
 ## The shape in one paragraph
 
