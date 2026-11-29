@@ -22,17 +22,24 @@ fi
 out="$out_dir/provenance.json"
 mkdir -p "$out_dir"
 
+# The SHA-256 of the named file, or of stdin when none is named. Linux has
+# coreutils' sha256sum, macOS ships shasum, and a Linux host without perl has
+# no shasum. Both print `<sha256>  <name>`, so either gives the same digest.
 sha256_of() {
-  shasum -a 256 "$1" | cut -d' ' -f1
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$@"
+  else
+    shasum -a 256 "$@"
+  fi | cut -d' ' -f1
 }
 
 # Every file under wit/, in byte order of its path, digested as the lines
-# `<sha256>  <path>` that shasum prints. tests/support/mod.rs computes the
-# same value in Rust; keep the two in step.
+# `<sha256>  <path>` that sha256sum and shasum print. tests/support/mod.rs
+# computes the same value in Rust; keep the two in step.
 wit_sha256=$(
   find wit -type f | LC_ALL=C sort | while IFS= read -r file; do
     printf '%s  %s\n' "$(sha256_of "$file")" "$file"
-  done | shasum -a 256 | cut -d' ' -f1
+  done | sha256_of
 )
 
 commit=$(git rev-parse HEAD 2>/dev/null || echo unknown)
