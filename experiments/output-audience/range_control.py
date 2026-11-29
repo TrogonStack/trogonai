@@ -3,6 +3,7 @@ import asyncio
 from contextlib import asynccontextmanager
 import json
 from math import ceil
+import signal
 
 from range_wire import encode
 
@@ -40,6 +41,15 @@ async def peer(command, config, env=None, *, expected_exit=0):
         if proc.returncode is None:
             proc.kill()
             await proc.wait()
+
+
+async def dump_stacks(processes):
+    """Ask live responders for thread stacks (SIGUSR1) and asyncio task stacks (SIGUSR2)."""
+    for sig in (signal.SIGUSR1, signal.SIGUSR2):
+        for proc in processes:
+            if proc.returncode is None:
+                proc.send_signal(sig)
+    await asyncio.sleep(1)
 
 
 def nearest_rank(values, q):

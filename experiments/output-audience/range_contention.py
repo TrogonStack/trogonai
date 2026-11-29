@@ -14,7 +14,7 @@ import time
 from uuid import uuid4
 
 from cross_host import remote_env, reverse_ports
-from range_control import call, collect_samples, nearest_rank, peer, receive, send
+from range_control import call, collect_samples, dump_stacks, nearest_rank, peer, receive, send
 from range_experiment import (REVOCATIONS, RangeStore, add_range_args, broker, new_passwords, recipient_command,
                               recipient_config)
 from range_fixed_rate import fixed_blocks, fixed_summary
@@ -203,7 +203,8 @@ async def run(args):
 
         def worker_peer(name, schedule, guard=args.guard):
             cfg = dict(directory=str(args.output), descriptor=args.descriptor, schedule=schedule, guard=guard,
-                       journal=args.journal, worker=name, password=passwords["service"], port=port)
+                       journal=args.journal, lock_wait=args.lock_wait, worker=name,
+                       password=passwords["service"], port=port)
             return peer([sys.executable, str(Path(__file__).with_name("range_ordering.py")), "worker"], cfg)
 
         async with AsyncExitStack() as stack:
@@ -221,19 +222,24 @@ async def run(args):
                 identities.append(await receive(process, "ready"))
                 workers[name] = process
                 await call(process, "listen", "listening")
-            commit_control = await blocked_commit(writer, store, args.journal)
-            async with remote("finance", "fixed_rate" if args.fixed_rate else "contention") as reader:
-                client = await receive(reader, "ready")
-                assert client["host"] != platform.node()
-                if args.fixed_rate:
-                    blocks = await fixed_blocks(reader, writer, workers)
-                else:
-                    blocks = await closed_loop(reader, writer)
-            async with remote("reader", "contention_revoked") as reader:
-                probe = await receive(reader, "hidden")
-                assert probe["host"] == client["host"] and probe["content_bytes"] == 0
-            for process in workers.values():
-                await call(process, "drain", "drained")
+            try:
+                commit_control = await blocked_commit(writer, store, args.journal)
+                async with remote("finance", "fixed_rate" if args.fixed_rate else "contention") as reader:
+                    client = await receive(reader, "ready")
+                    assert client["host"] != platform.node()
+                    if args.fixed_rate:
+                        blocks = await fixed_blocks(reader, writer, workers)
+                    else:
+                        blocks = await closed_loop(reader, writer)
+                async with remote("reader", "contention_revoked") as reader:
+                    probe = await receive(reader, "hidden")
+                    assert probe["host"] == client["host"] and probe["content_bytes"] == 0
+                for process in workers.values():
+                    await call(process, "drain", "drained")
+            except Exception:
+                # A lost reply or failed check leaves evidence of where each responder was waiting.
+                await dump_stacks([writer, *workers.values()])
+                raise
 
     flush = {}
     served = {}
@@ -251,7 +257,8 @@ async def run(args):
         assert sorted(rows) == sorted((r["operation"], r["receipt"]) for r in all_acks)
         assert db.execute("SELECT audience FROM artifacts WHERE id=?", (store.artifact,)).fetchone() == ("Finance",)
     summary = fixed_summary(blocks, flush) if args.fixed_rate else summarize(blocks, flush)
-    evidence = dict(guard="paired" if args.fixed_rate else args.guard, journal=args.journal, two_readers=shared_control,
+    evidence = dict(guard="paired" if args.fixed_rate else args.guard, journal=args.journal,
+                    lock_wait=args.lock_wait, two_readers=shared_control,
                     producer_host=platform.node(), responders=identities, client=client, final_public_probe=probe,
                     served=served, commit_control=commit_control, blocks=blocks, summary=summary)
     (args.output / "run.json").write_text(json.dumps(evidence) + "\n")
@@ -269,4 +276,6 @@ if __name__ == "__main__":
     load.add_argument("--guard", choices=("writer", "shared"), default="writer", help="closed-loop guard")
     parser.add_argument("--journal", choices=("delete", "wal"), default="delete",
                         help="SQLite journal mode for the policy database")
+    parser.add_argument("--lock-wait", choices=("busy-handler", "poll"), default="poll",
+                        help="wait for SQLite locks in its blocking busy handler or in short async retries")
     asyncio.run(run(parser.parse_args()))
