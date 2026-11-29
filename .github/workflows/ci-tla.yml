@@ -70,4 +70,4 @@ jobs:
       - name: Model-check the config
         env:
           TLA_CONFIG: ${{ matrix.config }}
-        run: mise run --skip-tools tla:check "$TLA_CONFIG"
+        run: mise run --skip-tools github:workflows:ci-tla:check
