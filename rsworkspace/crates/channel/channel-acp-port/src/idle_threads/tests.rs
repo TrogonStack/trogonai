@@ -11,9 +11,9 @@ use trogon_std::UuidV7Generator;
 
 #[derive(Debug, thiserror::Error)]
 #[error("unused")]
-struct Unused;
+struct UnusedError;
 
-impl trogon_channel::AgentPortError for Unused {
+impl trogon_channel::AgentPortError for UnusedError {
     fn is_session_lost(&self) -> bool {
         false
     }
@@ -24,14 +24,14 @@ impl trogon_channel::AgentPortError for Unused {
 struct Releases(RefCell<Vec<(String, ReleaseReason)>>);
 
 impl AgentPort for Releases {
-    type Error = Unused;
+    type Error = UnusedError;
 
     async fn create_session(&self, _: &ConversationRecord) -> Result<AgentSessionId, Self::Error> {
-        Err(Unused)
+        Err(UnusedError)
     }
 
     async fn prompt(&self, _: &AgentSessionId, _: &InboundEvent) -> Result<PromptOutcome, Self::Error> {
-        Err(Unused)
+        Err(UnusedError)
     }
 
     async fn cancel(&self, _: &AgentSessionId) -> Result<(), Self::Error> {
