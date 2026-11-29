@@ -34,6 +34,17 @@ impl BufferedRenderClient {
             .filter(|s| !s.trim().is_empty())
     }
 
+    /// What a session has written so far, left in place: a reply shown while
+    /// the agent is still writing it reads the buffer without taking it.
+    pub fn snapshot(&self, session_id: &str) -> Option<String> {
+        self.buffers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(session_id)
+            .filter(|s| !s.trim().is_empty())
+            .cloned()
+    }
+
     /// Drop whatever a session accumulated without sending it. A released
     /// session can still have text in flight, and none of it belongs to the
     /// conversation that moved on.

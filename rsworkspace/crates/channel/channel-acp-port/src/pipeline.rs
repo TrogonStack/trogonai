@@ -21,6 +21,7 @@ use crate::BufferedRenderClient;
 use crate::constants::{INBOUND_ACK_WAIT, INBOUND_MAX_DELIVER, NEW_SESSION_ACKNOWLEDGEMENT};
 use crate::dead_letters::{DeadLetters, Settled};
 use crate::lanes::Lanes;
+use crate::live_reply::LiveReply;
 
 /// Normalize one platform's raw inbound payload into the channel-neutral event
 /// and the place its reply goes.
@@ -56,6 +57,21 @@ pub trait SendText<T> {
     /// Split a reply into messages the platform accepts. Each platform measures
     /// its size limit its own way, so the split belongs to the sender.
     fn chunks<'t>(&self, text: &'t str) -> Vec<&'t str>;
+}
+
+/// Replace the text of a message this bridge sent, which is how a reply is
+/// shown as the agent writes it. One trait per outbound operation; never
+/// carries agent concepts.
+#[allow(async_fn_in_trait)]
+pub trait EditText<T>: SendText<T> {
+    type Edited;
+
+    async fn edit_text(&self, to: T, sent: &Self::Message, text: &str) -> Result<Self::Edited, Self::Error>;
+
+    /// How often a reply being written may be edited. Platforms rate-limit
+    /// edits per chat, and a reply that outruns the limit is throttled or
+    /// refused, so the platform's sender says how fast it can go.
+    fn edit_interval(&self) -> Duration;
 }
 
 /// The endpoint of whoever sent a message, which is not the conversation's
@@ -211,7 +227,7 @@ impl<P, D, O, G, S> Pipeline<'_, P, D, O, G, S>
 where
     P: AgentPort,
     D: DecodeInbound,
-    O: SendTyping<D::ReplyTo> + SendText<D::ReplyTo>,
+    O: SendTyping<D::ReplyTo> + EditText<D::ReplyTo>,
     G: NowV7,
     S: ObjectStoreGet,
 {
@@ -408,22 +424,59 @@ where
     /// Prompt, unless a `/new` stops the turn first (`None`). A stopped prompt
     /// is cancelled at the agent and whatever it streamed is discarded, so
     /// nothing of it leaks into the reply of the turn that comes next.
+    ///
+    /// While the agent writes, the reply so far is shown through `live` every
+    /// [`EditText::edit_interval`]. A turn that ends inside one interval shows
+    /// nothing here and is sent whole by the caller, as before streaming. A
+    /// failure to show is only logged: showing converges, so the next update,
+    /// or the caller's final one, puts the right text there.
     async fn prompt_or_stop(
         &self,
         session: &AgentSessionId,
         event: &InboundEvent,
         stop: &tokio::sync::Notify,
+        live: &mut LiveReply<<O as SendText<D::ReplyTo>>::Message>,
+        reply_to: D::ReplyTo,
     ) -> Option<Result<trogon_channel::PromptOutcome, P::Error>> {
-        tokio::select! {
-            result = self.port.prompt(session, event) => Some(result),
-            () = stop.notified() => {
-                if let Err(e) = self.port.cancel(session).await {
-                    warn!(error = %e, session = %session, "Failed to cancel a prompt stopped by /new");
+        let ended = tokio::sync::Notify::new();
+        let prompt = async {
+            let result = tokio::select! {
+                result = self.port.prompt(session, event) => Some(result),
+                () = stop.notified() => {
+                    if let Err(e) = self.port.cancel(session).await {
+                        warn!(error = %e, session = %session, "Failed to cancel a prompt stopped by /new");
+                    }
+                    self.renderer.discard(session.as_str());
+                    None
                 }
-                self.renderer.discard(session.as_str());
-                None
+            };
+            ended.notify_one();
+            result
+        };
+        let show = async {
+            let every = self.outbound.edit_interval();
+            if every.is_zero() {
+                return;
             }
-        }
+            let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + every, every);
+            ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                // An update already under way is finished rather than cut off,
+                // so a message is never sent without the bridge learning which.
+                tokio::select! {
+                    biased;
+                    () = ended.notified() => break,
+                    _ = ticks.tick() => {}
+                }
+                if let Some(text) = self.renderer.snapshot(session.as_str())
+                    && let Err(e) = live.show(self.outbound, reply_to, &text).await
+                {
+                    warn!(error = %e, session = %session, "Failed to show the reply so far; the next update corrects it");
+                }
+            }
+        };
+        let (result, ()) = tokio::join!(prompt, show);
+        result
     }
 
     /// A `/new` stopped this turn. Its message is acked, not left for
@@ -584,7 +637,11 @@ where
 
         let _ = self.outbound.typing(reply_to).await;
 
-        let Some(prompted) = self.prompt_or_stop(&active_session, event, &turn.stop).await else {
+        let mut live = LiveReply::new();
+        let Some(prompted) = self
+            .prompt_or_stop(&active_session, event, &turn.stop, &mut live, reply_to)
+            .await
+        else {
             return self.stopped(msg, event).await;
         };
         let outcome = match prompted {
@@ -612,7 +669,10 @@ where
                     }
                 };
 
-                let Some(retried) = self.prompt_or_stop(&fresh, event, &turn.stop).await else {
+                let Some(retried) = self
+                    .prompt_or_stop(&fresh, event, &turn.stop, &mut live, reply_to)
+                    .await
+                else {
                     // Nothing points at the fresh session yet, so the reset
                     // that stopped this turn cannot release it; this has to.
                     let release = self.port.release_session(&fresh, ReleaseReason::Unrecorded).await;
@@ -713,16 +773,17 @@ where
         record.last_activity_at = now_unix();
         self.store.update_conversation(&conversation_id, &record).await?;
 
+        // The finished reply, through the same messages it was shown in while
+        // being written, or sent whole if the turn was too quick to show.
         match self.renderer.take_buffer(active_session.as_str()) {
-            Some(text) => {
-                for chunk in self.outbound.chunks(&text) {
-                    self.outbound
-                        .send_text(reply_to, chunk)
-                        .await
-                        .map_err(PipelineError::SendText)?;
-                }
+            Some(text) => live
+                .show(self.outbound, reply_to, &text)
+                .await
+                .map_err(PipelineError::SendText)?,
+            None if live.is_empty() => {
+                warn!(outcome = ?outcome, session = %active_session, "Agent turn produced no text");
             }
-            None => warn!(outcome = ?outcome, session = %active_session, "Agent turn produced no text"),
+            None => {}
         }
 
         self.finish(msg, event).await

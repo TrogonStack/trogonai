@@ -36,9 +36,10 @@ Telegram ─HTTP─▶ webhook validated, published verbatim   trogon-gateway
                       ▼ ACP over acp-nats
                  ═══ agent works, streams notifications ═══
                       │
-                      ▼ buffer text, flush when the turn ends
+                      ▼ buffer text; show it as it grows, finish in place
                  Telegram Bot API ─HTTPS─▶               channel-bridge-telegram
-                 send_message, chunked at 4096           (same process)
+                 send_message + edit_message_text,       (same process)
+                 chunked at 4096
 ```
 
 Two processes, and that is the whole topology while the channel is text only.
@@ -448,10 +449,14 @@ that skips it does not see an error: it sees an empty body.
 8. **Platform structure over ACP via `_meta`**, dual-carried (text for any agent,
    `_meta` for participating agents); interactivity degrades gracefully with
    non-participating agents.
-9. **Text rendering should stream via edit-in-place** (`edit_text`), the pattern
-   both OpenClaw and Hermes converged on. Decided, not implemented: the Telegram
-   `Outbound` trait has only `typing` and `send_text`, so today the bridge buffers
-   and sends once at the end of the turn.
+9. **Text rendering streams via edit-in-place** (`edit_text`), the pattern both
+   OpenClaw and Hermes converged on. While a turn runs, the text so far is shown
+   every platform-chosen interval (3 seconds on Telegram, 1.5 on Discord, inside
+   each platform's edit limits): the first chunk is sent, then edited as it
+   grows, and a full chunk overflows into a new message. The finished reply is
+   settled through the same messages. Showing is convergent rather than
+   incremental, so a failed or skipped edit is corrected by the next one, and a
+   turn quicker than one interval is sent whole, exactly as before.
 10. **Recorded here, not in ADRs**, except where a decision constrains a component
     outside this design. Media placement did, because it decides what the gateway
     is allowed to become, so it is
@@ -467,11 +472,13 @@ them change the topology above.
   [ADR#0044](../adr/0044-inbound-media-fetch-out-of-band.md) settles where the
   fetch belongs; the downloader and the `channel_media_{prefix}` bucket do not
   exist.
-- **No streaming output.** The renderer buffers agent text for the whole turn and
-  sends it at the end, so the chat shows a typing indicator and then silence. Only
-  `AgentMessageChunk` text is kept; tool calls, plans, thoughts, and non-text
-  content blocks are logged and dropped, which is why an agent that answers only
-  through tool output produces "Agent turn produced no text" and an empty chat.
+- **Only message text is shown.** Only `AgentMessageChunk` text is kept; tool
+  calls, plans, thoughts, and non-text content blocks are logged and dropped,
+  which is why an agent that answers only through tool output produces "Agent
+  turn produced no text" and an empty chat.
+- **A turn that fails or is stopped mid-stream leaves its partial reply.** The
+  text shown so far stays in the chat; a redelivered turn answers in new
+  messages below it, and a `/new` that stops a turn leaves what it had written.
 - **Permission requests are always refused.** A chat has no permission surface, so
   `request_permission` returns `Cancelled`. That is the right default over
   silently granting, but it means the bridge only works against an agent
@@ -566,8 +573,10 @@ them change the topology above.
    one `typing` action before prompting, then accumulates the text of every
    `AgentMessageChunk` into a per-session buffer. Every other kind of session
    update is logged and dropped.
-6. When the turn ends, the bridge takes the buffer and sends it with
-   `send_message`, split at 4096 characters. Nothing reaches the chat before the
-   turn is over, so a long turn shows a typing indicator and then silence.
+6. While the turn runs, every few seconds the bridge reads the buffer without
+   taking it and shows the text so far: `send_message` the first time, then
+   `edit_message_text` as it grows, split at 4096 characters. When the turn
+   ends, it takes the buffer and settles the finished reply through the same
+   messages; a turn too quick to show anything is sent whole.
 7. The bridge acks the inbound message, which is when it becomes free to pull the
    next update.

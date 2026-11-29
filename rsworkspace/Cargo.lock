@@ -1970,6 +1970,7 @@ dependencies = [
  "anyhow",
  "channel-acp-port",
  "serde_json",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "trogon-channel",

@@ -30,6 +30,7 @@ mod constants;
 mod dead_letters;
 mod delivery_limit;
 mod lanes;
+mod live_reply;
 mod pipeline;
 mod runtime;
 mod settings;
@@ -44,6 +45,6 @@ pub use dead_letters::{
     HEADER_SOURCE_SUBJECT,
 };
 pub use delivery_limit::DeliveryLimit;
-pub use pipeline::{DecodeInbound, Pipeline, PipelineError, SendText, SendTyping, sender_endpoint};
+pub use pipeline::{DecodeInbound, EditText, Pipeline, PipelineError, SendText, SendTyping, sender_endpoint};
 pub use runtime::{BootError, BridgeRuntime, RunError, SeedError, ServeError, seed_principals};
 pub use settings::{BridgeSettings, Platform, SettingsError, UserIdFormat, non_blank_var};

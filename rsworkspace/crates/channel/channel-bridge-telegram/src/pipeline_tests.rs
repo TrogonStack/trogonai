@@ -3,7 +3,8 @@ use crate::parse::TelegramDecoder;
 use acp_nats::ClientHandler;
 use agent_client_protocol::v1::schema::{ContentBlock, ContentChunk, SessionNotification, SessionUpdate, TextContent};
 use channel_acp_port::{
-    BufferedRenderClient, DeadLetters, DeliveryLimit, Pipeline, PipelineError, SendText, SendTyping, chunk_utf16,
+    BufferedRenderClient, DeadLetters, DeliveryLimit, EditText, Pipeline, PipelineError, SendText, SendTyping,
+    chunk_utf16,
 };
 use futures::StreamExt;
 use std::cell::{Cell, RefCell};
@@ -82,6 +83,9 @@ struct FakePort {
     holds: RefCell<Vec<(String, Rc<tokio::sync::Notify>)>>,
     /// How long every turn takes, for scenarios about turns outliving `ack_wait`.
     turn_time: Cell<std::time::Duration>,
+    /// Text a turn writes first, and how long it then takes over the rest, for
+    /// scenarios about a reply shown while it is being written.
+    preamble: RefCell<Option<(String, std::time::Duration)>>,
 }
 
 /// Take away the bucket a scheduled failure needs, if one is scheduled. Dropping
@@ -117,6 +121,7 @@ impl FakePort {
             bucket_to_drop_on_creation: RefCell::new(None),
             holds: RefCell::new(Vec::new()),
             turn_time: Cell::new(std::time::Duration::ZERO),
+            preamble: RefCell::new(None),
         }
     }
 
@@ -211,7 +216,15 @@ impl trogon_channel::AgentPort for FakePort {
             return Ok(PromptOutcome::Completed);
         }
 
-        self.stream(session, &self.reply).await;
+        let preamble = self.preamble.borrow().clone();
+        match preamble {
+            Some((first, pause)) => {
+                self.stream(session, &first).await;
+                tokio::time::sleep(pause).await;
+                self.stream(session, &self.reply[first.len()..]).await;
+            }
+            None => self.stream(session, &self.reply).await,
+        }
         drop_scheduled_bucket(&self.bucket_to_drop).await;
         Ok(PromptOutcome::Completed)
     }
@@ -229,10 +242,25 @@ impl trogon_channel::AgentPort for FakePort {
     }
 }
 
-#[derive(Default)]
 struct FakeOutbound {
     typing: RefCell<u32>,
     sent: RefCell<Vec<(i64, String)>>,
+    /// Each edit as the message it replaced (its index in `sent`) and the text.
+    edits: RefCell<Vec<(usize, String)>>,
+    /// How often a reply being written is shown. An hour by default, so a
+    /// scenario that is not about streaming sees each reply sent whole.
+    edit_interval: Cell<std::time::Duration>,
+}
+
+impl Default for FakeOutbound {
+    fn default() -> Self {
+        Self {
+            typing: RefCell::default(),
+            sent: RefCell::default(),
+            edits: RefCell::default(),
+            edit_interval: Cell::new(std::time::Duration::from_secs(3600)),
+        }
+    }
 }
 
 impl SendTyping<i64> for FakeOutbound {
@@ -247,15 +275,29 @@ impl SendTyping<i64> for FakeOutbound {
 
 impl SendText<i64> for FakeOutbound {
     type Error = std::convert::Infallible;
-    type Message = ();
+    type Message = usize;
 
     async fn send_text(&self, chat_id: i64, text: &str) -> Result<Self::Message, Self::Error> {
-        self.sent.borrow_mut().push((chat_id, text.to_string()));
-        Ok(())
+        let mut sent = self.sent.borrow_mut();
+        sent.push((chat_id, text.to_string()));
+        Ok(sent.len() - 1)
     }
 
     fn chunks<'t>(&self, text: &'t str) -> Vec<&'t str> {
         chunk_utf16(text, TEXT_CHUNK_LIMIT)
+    }
+}
+
+impl EditText<i64> for FakeOutbound {
+    type Edited = ();
+
+    async fn edit_text(&self, _chat_id: i64, sent: &usize, text: &str) -> Result<Self::Edited, Self::Error> {
+        self.edits.borrow_mut().push((*sent, text.to_string()));
+        Ok(())
+    }
+
+    fn edit_interval(&self) -> std::time::Duration {
+        self.edit_interval.get()
     }
 }
 
@@ -1783,4 +1825,68 @@ async fn a_message_that_fails_its_last_delivery_becomes_a_dead_letter() {
         "the turn failure says so: {}",
         sources[1].1
     );
+}
+
+/// A long turn shows its reply while it is being written: the text so far goes
+/// out as soon as the next update comes round, and that same message is then
+/// edited to the finished reply instead of a second one being sent.
+#[tokio::test]
+async fn a_reply_is_shown_while_the_agent_writes_it_and_finished_in_place() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "LIVE", std::time::Duration::from_secs(30), &[42]).await;
+    publish_update(&js, "live.message", raw_update(1, 42, 42, "write something long")).await;
+
+    let harness = Harness::new("Hello world");
+    harness
+        .outbound
+        .edit_interval
+        .set(std::time::Duration::from_millis(100));
+    *harness.port.preamble.borrow_mut() = Some(("Hello".to_string(), std::time::Duration::from_millis(450)));
+    let decoder = harness.decoder();
+    let pipeline = harness.pipeline(&store, &decoder);
+    let consumer: async_nats::jetstream::consumer::PullConsumer =
+        stream.get_consumer("bridge-test").await.expect("consumer");
+    let mut messages = consumer.messages().await.expect("messages");
+    let msg = next_message(&mut messages).await;
+
+    pipeline.handle_message(&msg).await.expect("handled");
+
+    assert_eq!(
+        *harness.outbound.sent.borrow(),
+        [(42, "Hello".to_string())],
+        "the text so far is sent once, mid-turn, and nothing more is sent"
+    );
+    assert_eq!(
+        harness.outbound.edits.borrow().last(),
+        Some(&(0, "Hello world".to_string())),
+        "the finished reply replaces it in the same message"
+    );
+    let info = settled_consumer_info(&stream, "bridge-test", 0).await;
+    assert_eq!(info.num_ack_pending, 0);
+}
+
+/// A turn that ends before the first update is due is sent whole, exactly as
+/// before replies were streamed: no edits, one message.
+#[tokio::test]
+async fn a_quick_reply_is_sent_whole_without_edits() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "QUICK", std::time::Duration::from_secs(30), &[42]).await;
+    publish_update(&js, "quick.message", raw_update(1, 42, 42, "hi")).await;
+
+    let harness = Harness::new("hi there");
+    harness.outbound.edit_interval.set(std::time::Duration::from_secs(5));
+    let decoder = harness.decoder();
+    let pipeline = harness.pipeline(&store, &decoder);
+    let consumer: async_nats::jetstream::consumer::PullConsumer =
+        stream.get_consumer("bridge-test").await.expect("consumer");
+    let mut messages = consumer.messages().await.expect("messages");
+    pipeline
+        .handle_message(&next_message(&mut messages).await)
+        .await
+        .expect("handled");
+
+    assert_eq!(*harness.outbound.sent.borrow(), [(42, "hi there".to_string())]);
+    assert!(harness.outbound.edits.borrow().is_empty());
 }
