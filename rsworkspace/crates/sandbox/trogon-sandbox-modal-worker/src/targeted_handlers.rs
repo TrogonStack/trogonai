@@ -1,10 +1,8 @@
 use std::sync::Arc;
 
 use async_nats::{Client, Message};
-use trogon_sandbox_contract::{
-    ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload, ProviderDispatchReply, WorkerId,
-};
-use trogon_sandbox_protocol::{INVALID_CLEANUP_SCOPE, VerifiedRequest, decode_verified, nats_transfer};
+use trogon_sandbox_contract::{ProviderCleanupRequest, ProviderDispatchPayload, ProviderDispatchReply, WorkerId};
+use trogon_sandbox_protocol::{VerifiedRequest, cleanup_authority, decode_verified, nats_transfer, refused_cleanup};
 
 use crate::{ModalProvider, ModalWorkerError, NatsLifecycleEmitter};
 
@@ -49,16 +47,9 @@ pub(crate) async fn serve_targeted_cleanup(
     };
     let bytes = nats_transfer::receive(&client, &message).await?;
     let request: ProviderCleanupRequest = serde_json::from_slice(&bytes)?;
-    let exact = scope.is_some_and(|scope| {
-        scope.matches(message.subject.as_str(), &bytes) && scope.scope().names_assignment(&request)
-    });
-    let response = if exact {
-        provider.cleanup_dispatch(&request).await
-    } else {
-        ProviderCleanupResponse::Failed {
-            identity: request.identity.clone(),
-            message: INVALID_CLEANUP_SCOPE.to_owned(),
-        }
+    let response = match cleanup_authority(scope, message.subject.as_str(), &bytes, &request) {
+        Some(_) => provider.cleanup_dispatch(&request).await,
+        None => refused_cleanup(&request),
     };
     client.publish(reply, serde_json::to_vec(&response)?.into()).await?;
     Ok(())

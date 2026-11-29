@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex as StdMutex, OnceLock, PoisonError, Weak};
 
@@ -13,7 +13,7 @@ use trogon_sandbox_contract::{
 use trogon_sandbox_protocol::subjects::evidence_subject;
 use trogon_sandbox_protocol::{
     AttemptLedger, AuthorityResourceId, AuthorityTaskScope, LifecycleEmitter, Provider, ProviderError,
-    lifecycle_subject, reject_unsupported_privileged, run_phase,
+    held_lease_count, lifecycle_subject, reject_unsupported_privileged, run_phase,
 };
 
 use crate::active_aca_lease::ActiveAcaLease;
@@ -127,14 +127,8 @@ impl AcaWorkerProvider {
     /// holds a receipt for, such as those a restart lost track of. A ledger that cannot be read leaves only the
     /// served leases counted.
     pub async fn active_lease_count(&self) -> usize {
-        let mut leases: BTreeSet<LeaseId> = self.active.lock().await.keys().cloned().collect();
-        if let Some(ledger) = self.ledger.get() {
-            match ledger.held_leases().await {
-                Ok(held) => leases.extend(held),
-                Err(error) => warn!(%error, "the dispatch ledger could not be read for the lease count"),
-            }
-        }
-        leases.len()
+        let served: Vec<LeaseId> = self.active.lock().await.keys().cloned().collect();
+        held_lease_count(self.ledger.get().map(AsRef::as_ref), served).await
     }
 
     /// Marks the worker as serving every subject it answers on, which lets its heartbeats start.
