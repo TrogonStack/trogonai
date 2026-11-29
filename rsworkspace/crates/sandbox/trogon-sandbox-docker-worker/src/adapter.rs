@@ -1,6 +1,7 @@
 mod active_docker_lease;
 mod assigned;
 mod authority;
+mod checkpoint_probe;
 mod chunk_sequencer;
 mod command_control;
 mod command_custody;
@@ -64,7 +65,7 @@ use trogon_sandbox_contract::{
     SandboxImage, SandboxUserName, SnapshotPushTarget, StdinChunk, StdinEof, StdinMode, StdinSeq, StopCommandResponse,
     StopSignal, StreamedOutput, UnixSignal, WaitReadyResponse, WorkspaceSource, WriteStdinResponse,
 };
-use trogon_sandbox_contract::{HostMountAccess, S3BucketName, VolumeMode};
+use trogon_sandbox_contract::{CapabilitySupport, HostMountAccess, S3BucketName, VolumeMode};
 use trogon_sandbox_contract::{ProviderLease, SnapshotReceipt};
 use trogon_sandbox_cosign::{CosignVerifier, verify_if_configured};
 use trogon_sandbox_oci::{OciClient, OciClientConfig, RegistryHost};
@@ -79,9 +80,7 @@ use trogon_sandbox_volumes::{
 };
 use trogon_sandbox_volumes::{FuseMountConfig, FuseMountHandle, FuseMountManager};
 
-use crate::checkpoint::{
-    checkpoint_name_from_annotations, checkpoint_storage_dir, gzip_checkpoint, tar_checkpoint_dir, untar_checkpoint,
-};
+use crate::checkpoint::{checkpoint_name_from_annotations, gzip_checkpoint, tar_checkpoint_dir, untar_checkpoint};
 use crate::digest_cache::DigestCache;
 use crate::nats_lifecycle::NatsLifecycleEmitter;
 use crate::registry_auth::login_for_pull_secret;

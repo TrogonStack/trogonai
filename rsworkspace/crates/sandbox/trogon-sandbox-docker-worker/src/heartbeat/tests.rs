@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use trogon_sandbox_contract::{Digest, WorkerId};
+use trogon_sandbox_contract::{CapabilitySupport, Digest, WorkerId};
 
 use super::build_heartbeat;
 
@@ -20,7 +20,10 @@ fn heartbeat_includes_cached_digests_and_warm_pool() -> TestResult {
         vec![digest.clone()],
         warm_pool_population.clone(),
         None,
+        CapabilitySupport::Supported,
     );
+    assert!(heartbeat.profile.snapshot.can_checkpoint_running.is_supported());
+    assert!(!crate::PROFILE.snapshot.can_checkpoint_running.is_supported());
     assert_eq!(heartbeat.cached_digests, vec![digest]);
     assert_eq!(heartbeat.warm_pool_population, warm_pool_population);
     assert_eq!(heartbeat.capacity.max_concurrent_leases, 4);

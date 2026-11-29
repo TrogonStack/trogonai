@@ -10,6 +10,10 @@ on:
     - cron: '17 5 * * *'
   workflow_dispatch:
     inputs:
+      docker_checkpoint:
+        description: Verify a Docker live checkpoint restore with CRIU
+        type: boolean
+        default: false
       daytona:
         description: Also verify the Daytona worker (needs the DAYTONA_API_KEY secret)
         type: boolean
@@ -94,6 +98,35 @@ jobs:
       - name: Tear down
         if: always()
         run: mise run --skip-tools github:workflows:sandbox-live-verification:teardown
+
+  docker-checkpoint:
+    name: Docker live checkpoint restore
+    if: ${{ inputs.docker_checkpoint || (github.event_name == 'schedule' && vars.SANDBOX_LIVE_DOCKER_CHECKPOINT == 'true') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust
+
+      - name: Cache dependencies
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: v1-sandbox-live
+          shared-key: docker-checkpoint
+          workspaces: rsworkspace -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Prepare Docker and CRIU
+        run: mise run --skip-tools github:workflows:sandbox-live-verification:prepare-checkpoint
+
+      - name: Restore a live checkpoint through the worker
+        run: mise run --skip-tools github:workflows:sandbox-live-verification:docker-checkpoint
 
   daytona:
     name: Daytona worker
@@ -228,7 +261,7 @@ jobs:
   # further failing run, so a long outage is one thread and not a flood.
   notify-failure:
     name: Report failure
-    needs: [docker, daytona, vercel]
+    needs: [docker, docker-checkpoint, daytona, vercel]
     # Skipped jobs do not count as failures; a cancelled run is not reported.
     if: ${{ always() && github.ref == 'refs/heads/main' && contains(needs.*.result, 'failure') }}
     runs-on: ubuntu-latest

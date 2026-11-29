@@ -66,7 +66,7 @@ Taken from each worker's `ProviderCapabilityProfile`.
 
 | Worker | Live snapshot (`can_checkpoint_running`) | Start from a snapshot (`can_restore`) | Pause and resume |
 |---|---|---|---|
-| docker | yes | yes | yes |
+| docker | after the worker’s live restore probe passes | yes | yes |
 | firecracker | yes, when enabled by config | yes, when enabled by config | no |
 | kubevirt | yes | yes | no |
 | hyperlight | yes | yes | no |

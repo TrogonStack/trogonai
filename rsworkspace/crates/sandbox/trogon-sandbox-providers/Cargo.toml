@@ -30,6 +30,7 @@ kube = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_urlencoded = { workspace = true }
+tempfile = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-util = { workspace = true, features = ["io", "rt"] }
@@ -42,7 +43,6 @@ uuid = { workspace = true }
 
 [dev-dependencies]
 hyper = { workspace = true, features = ["http1", "server"] }
-tempfile = { workspace = true }
 tokio = { workspace = true, features = ["net", "test-util"] }
 tokio-tungstenite = { workspace = true }
 tower = { workspace = true, features = ["util"] }
