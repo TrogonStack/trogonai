@@ -5,7 +5,7 @@ name: Experiment hluk worker spike
 
 on:
   push:
-    branches: [experiments/hluk-worker-spike]
+    branches: [experiments/hluk-worker-spike, fix/sandbox-worker-bench-conformance]
 
 permissions:
   contents: read
@@ -38,6 +38,10 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          install-args: rust
       - name: hluk CLI semantics
         env:
           RUNS: '500'

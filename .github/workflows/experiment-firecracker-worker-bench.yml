@@ -5,7 +5,7 @@ name: Experiment firecracker worker bench
 
 on:
   push:
-    branches: [experiments/firecracker-worker-bench]
+    branches: [experiments/firecracker-worker-bench, fix/sandbox-worker-bench-conformance]
 
 permissions:
   contents: read

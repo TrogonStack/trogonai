@@ -8,7 +8,7 @@ set -uo pipefail
 
 root=${ROOT:-$(git rev-parse --show-toplevel)}
 version=${HLUK_VERSION:-v0.21.0}
-bin=${RUNNER_TEMP:-/tmp}/hluk-bin
+bin=${RUNNER_TEMP:-/tmp}/hluk-raw-console-bin
 export PATH=$bin:$PATH
 work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/hluk-spike.XXXXXX")
 runs=${RUNS:-50}
@@ -19,10 +19,12 @@ nats_url=nats://127.0.0.1:4222
 docker_image=sandbox-conformance:local
 
 install_hluk() {
-  command -v hluk >/dev/null && return
-  mkdir -p "$bin"
-  curl -fsSL "https://raw.githubusercontent.com/hyperlight-dev/hyperlight-unikraft/$version/install.sh" \
-    | HLUK_VERSION=$version HLUK_INSTALL_DIR=$bin sh >&2
+  local source=$work/hluk-source
+  [ -x "$bin/hluk" ] && return
+  git clone --quiet --depth 1 --branch "$version" https://github.com/hyperlight-dev/hyperlight-unikraft "$source" &&
+    git -C "$source" apply "$root/experiments/hluk-worker-spike/raw-console.patch" &&
+    (cd "$source" && cargo build --release --locked --bin hluk >&2) &&
+    install -Dm755 "$source/target/release/hluk" "$bin/hluk"
 }
 
 oneline() { tr '|\n' '  ' <<<"$1" | cut -c1-200; }
@@ -100,6 +102,11 @@ cmd_probe() {
   echo "| probe | exit | stdout | stderr |"
   echo "|---|---|---|---|"
   probe "bash warm-up (pull + snapshot)" hluk run --runtime bash --exec true
+  printf '\377\000\303' >"$work/expected.stdout"
+  printf '\376\000\342' >"$work/expected.stderr"
+  hluk run --runtime bash --exec "printf '\377\000\303'; printf '\376\000\342' >&2" \
+    >"$work/actual.stdout" 2>"$work/actual.stderr" || return 1
+  cmp "$work/expected.stdout" "$work/actual.stdout" && cmp "$work/expected.stderr" "$work/actual.stderr" || return 1
   probe "bash: stdout, stderr, exit 3" hluk run --runtime bash --exec 'echo out; echo err >&2; exit 3'
   probe "bash: unknown command" hluk run --runtime bash --exec 'definitely-not-a-command-xyz'
   probe "bash: sh -c 'exit 42'" hluk run --runtime bash --exec "'sh' '-c' 'exit 42'"
@@ -193,6 +200,7 @@ latency() { # provider image
 }
 
 cmd_measure() {
+  set -e
   install_hluk || exit 1
   host_info
   nats-server -a 127.0.0.1 -p 4222 >"$work/nats.log" 2>&1 &
@@ -222,7 +230,7 @@ cmd_measure() {
     SANDBOX_CONFORMANCE_NATS_URL=$nats_url SANDBOX_CONFORMANCE_IMAGE=bash \
       cargo test --release --locked -p trogon-sandbox-conformance --test conformance \
       -- --ignored --exact hluk_worker_conforms --nocapture --test-threads 1 2>"$work/conformance.err") |
-    grep '^| '
+    grep '^| ' || { tail -50 "$work/conformance.err" >&2; return 1; }
   tail -5 "$work/conformance.err" >&2
   echo "::group::hluk worker log" >&2
   tail -50 "$work/hluk-worker.log" >&2
@@ -244,7 +252,8 @@ cmd_measure() {
     latency local_docker "$docker_image"
     echo '```'
   else
-    echo "docker worker did not start; see the job log"
+    echo "docker worker did not start; see the job log" >&2
+    return 1
   fi
 }
 

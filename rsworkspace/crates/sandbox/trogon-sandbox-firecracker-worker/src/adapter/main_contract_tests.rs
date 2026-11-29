@@ -184,6 +184,30 @@ fn authority_identity(
 }
 
 #[tokio::test]
+async fn redispatch_returns_the_assigned_epoch_for_a_cached_grant() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let provider = provider(tmp.path(), "false", &tmp.path().join("base"));
+    let ledger = provider.dispatch_ledger().await?;
+    let identity = authority_identity(ledger)?;
+    ledger
+        .dispatch(&identity, || async {
+            lease_of(identity.lease_id.as_str(), &identity.lease_id)
+        })
+        .await?;
+    let grant = provider
+        .lease_dispatch(&trogon_sandbox_contract::ProviderDispatchPayload {
+            lease_id: identity.lease_id.clone(),
+            request: request(IMAGE)?,
+            target: Some(identity.target.clone()),
+            correlation_id: None,
+            resolved_drives: Vec::new(),
+        })
+        .await?;
+    assert_eq!(grant.epoch, identity.target.epoch);
+    Ok(())
+}
+
+#[tokio::test]
 async fn authority_cleanup_never_stops_a_replacement_process_with_the_same_lease_id() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let provider = provider(tmp.path(), "false", &tmp.path().join("b"));

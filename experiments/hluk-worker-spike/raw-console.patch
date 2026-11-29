@@ -1,0 +1,54 @@
+diff --git a/src/lib.rs b/src/lib.rs
+index 5fcf088..c166d7e 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1157,22 +1157,19 @@ impl Console {
+         self.decoders.lock().unwrap()[stream as usize].push_owned(bytes)
+     }
+ 
+-    /// Echo `text`, written to `stream`, to this process's stdout or stderr,
+-    /// flushed, unless echo is off.  `print!`/`eprint!`, which a test
+-    /// harness captures and which panic on a failed write, so
+-    /// `hluk run | head -1` ends when its reader does.
+-    fn emit(&self, stream: Stream, text: &str) {
+-        if !self.echo || text.is_empty() {
+-            return;
++    /// Echo guest bytes before decoding them for the text capture.
++    fn emit(&self, stream: Stream, bytes: &[u8]) -> std::io::Result<()> {
++        use std::io::Write;
++        if !self.echo || bytes.is_empty() {
++            return Ok(());
+         }
+         match stream {
+             Stream::Out => {
+-                use std::io::Write;
+-                print!("{text}");
+-                let _ = std::io::stdout().flush();
++                let mut out = std::io::stdout().lock();
++                out.write_all(bytes)?;
++                out.flush()
+             }
+-            // Unbuffered: nothing to flush.
+-            Stream::Err => eprint!("{text}"),
++            Stream::Err => std::io::stderr().lock().write_all(bytes),
+         }
+     }
+ 
+@@ -1190,7 +1187,6 @@ impl Console {
+     fn finish(&self) {
+         for stream in [Stream::Out, Stream::Err] {
+             let text = self.decoders.lock().unwrap()[stream as usize].finish();
+-            self.emit(stream, &text);
+             self.capture(stream, &text);
+         }
+     }
+@@ -1428,8 +1424,8 @@ impl GuestConfig {
+             // Captured after the echo, so a failed one (a closed pipe)
+             // leaves both captures as they were; the decoder has moved on.
+             let written = bytes.len() as i32;
++            console.emit(stream, &bytes).expect("write guest console");
+             let text = console.decode(stream, bytes);
+-            console.emit(stream, &text);
+             console.capture(stream, &text);
+             Ok(written)
+         }

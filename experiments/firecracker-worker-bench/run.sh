@@ -56,6 +56,7 @@ cmd_build() {
       --agent-bin "$target/x86_64-unknown-linux-musl/release/trogon-sandbox-actor-agent" \
       --out "$guest/rootfs.ext4" --size 1G --cache-dir "$base/cache" --kernel-out "$guest/vmlinux" >&2 &&
     cargo build --release --locked -p trogon-sandbox-firecracker-worker &&
+    cargo test --release --locked -p trogon-sandbox-firecracker-worker redispatch_returns_the_assigned_epoch_for_a_cached_grant &&
     cargo build --release --locked -p trogon-sandbox-conformance --example latency &&
     cargo test --release --locked -p trogon-sandbox-conformance --test conformance --no-run
 }
@@ -72,6 +73,7 @@ wait_for() { # log pattern seconds
 }
 
 cmd_measure() {
+  set -e
   install_firecracker || exit 1
   host_info
   nats-server -a 127.0.0.1 -p 4222 >"$work/nats.log" 2>&1 &
@@ -120,7 +122,7 @@ cmd_measure() {
     SANDBOX_CONFORMANCE_NATS_URL=$nats_url SANDBOX_CONFORMANCE_IMAGE=$image \
       cargo test --release --locked -p trogon-sandbox-conformance --test conformance \
       -- --ignored --exact firecracker_worker_conforms --nocapture --test-threads 1 2>"$work/conformance.err") |
-    grep '^| '
+    grep '^| ' || { tail -50 "$work/conformance.err" >&2; return 1; }
   tail -5 "$work/conformance.err" >&2
   echo "::group::firecracker worker log" >&2
   tail -80 "$work/worker.log" >&2
