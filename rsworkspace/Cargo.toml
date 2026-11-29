@@ -127,7 +127,13 @@ trogon-credential-domain = { path = "crates/credential/trogon-credential-domain"
 trogon-secret-store = { path = "crates/credential/trogon-secret-store" }
 trogon-secrets-client = { path = "crates/credential/trogon-secrets-client" }
 trogon-secrets-service = { path = "crates/credential/trogon-secrets-service" }
+trogonai-harness-auth = { path = "crates/harness/trogonai-harness-auth" }
 trogonai-harness-host = { path = "crates/harness/trogonai-harness-host" }
+trogonai-harness-jsonrpc = { path = "crates/harness/trogonai-harness-jsonrpc" }
+trogonai-harness-script-djs = { path = "crates/harness/trogonai-harness-script-djs" }
+trogonai-harness-telemetry = { path = "crates/harness/trogonai-harness-telemetry" }
+trogonai-harness-upgrade = { path = "crates/harness/trogonai-harness-upgrade" }
+trogonai-harness-workspace = { path = "crates/harness/trogonai-harness-workspace" }
 trogonai-harness-text = { path = "crates/harness/trogonai-harness-text" }
 trogonai-harness-types = { path = "crates/harness/trogonai-harness-types" }
 trogonai-harness-tool-text = { path = "crates/harness/trogonai-harness-tool-text" }
@@ -270,6 +276,8 @@ flate2 = "=1.1.10"
 # Runs Wasm components in Hyperlight guests. The fork tracks a host release whose
 # snapshots save to and load from an OCI image layout, which cross-host restore needs.
 hyperlight-wasm = { git = "https://github.com/yordis/hyperlight-wasm.git", rev = "28b6c052eaf2c0eade8c73de48c530e29eccc422" }
+# The djs embedding API moves with the engine and djs publishes no crates, so it is pinned to a commit.
+djs-embed = { version = "=0.0.0", git = "https://github.com/earendil-works/djs", rev = "dd9480ebcf7193afdf6569bab7826fd187599f3d" }
 toml = "=1.1.8"
 wasmtime = "=47.0.3"
 http = "=1.5.0"
