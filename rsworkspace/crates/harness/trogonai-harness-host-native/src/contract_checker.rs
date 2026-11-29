@@ -11,8 +11,9 @@
 //!
 //! Each call gets a fresh instance on a thread of its own, because the turn
 //! loop is not on a runtime the engine can drive and nothing a checker learns
-//! should outlive the verdict it was asked for. Cancelling the turn traps the
-//! instance at its next epoch tick; dropping it reaps any check still running.
+//! should outlive the verdict it was asked for. Cancellation wakes a waiting
+//! instance and traps a computing guest at its next epoch tick. Dropping the
+//! instance releases any running check to its process supervisor for cleanup.
 
 #![allow(
     refining_impl_trait_reachable,
@@ -305,7 +306,7 @@ impl WasmContractChecker {
                 .collect(),
             operation,
             budget,
-            cancelled: Arc::clone(cancel.as_flag()),
+            cancel: cancel.clone(),
         };
         let (answer, receiver) = oneshot::channel();
         std::thread::Builder::new()
@@ -334,7 +335,7 @@ struct Job {
     passed_env: BTreeMap<String, String>,
     operation: Operation,
     budget: Duration,
-    cancelled: Arc<AtomicBool>,
+    cancel: CancelToken,
 }
 
 impl Job {
@@ -357,7 +358,21 @@ impl Job {
                 })
                 .ok()
         };
-        let answered = runtime.block_on(self.instantiate_and_call());
+        // Epochs interrupt guest computation. A guest parked on a silent
+        // child also needs a wakeup while its Wasm code is suspended.
+        let cancel = self.cancel.clone();
+        let budget = self.budget;
+        let answered = runtime.block_on(async {
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => Err(CheckerError::Cancelled),
+                answer = tokio::time::timeout(budget, self.instantiate_and_call()) => {
+                    answer.unwrap_or_else(|_| Err(CheckerError::Failed(
+                        "the contract checker exceeded its deadline".to_owned(),
+                    )))
+                }
+            }
+        });
         ticking.store(false, Ordering::Relaxed);
         if let Some(ticker) = ticker {
             let _ = ticker.join();
@@ -384,7 +399,7 @@ impl Job {
                     .memories(4)
                     .build(),
                 deadline: Instant::now() + self.budget,
-                cancelled: Arc::clone(&self.cancelled),
+                cancelled: Arc::clone(self.cancel.as_flag()),
                 processes: LspProcesses::forwarding_stderr(self.allowed, vec![self.root.clone()])
                     .passing_env(self.passed_env),
                 reads: LspReads::listing([(WORKSPACE_ID.to_owned(), self.root.clone())]),
@@ -434,7 +449,7 @@ impl Job {
             Ok(Ok(answer)) => Ok(answer),
             Ok(Err(error)) => Err(error_in(error)),
             Err(trap) => {
-                if self.cancelled.load(Ordering::Relaxed) {
+                if self.cancel.is_cancelled() {
                     Err(CheckerError::Cancelled)
                 } else {
                     Err(CheckerError::Failed(trap.to_string()))
