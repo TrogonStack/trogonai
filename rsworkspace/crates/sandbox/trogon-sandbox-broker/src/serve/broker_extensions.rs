@@ -25,7 +25,7 @@ pub(super) async fn attach(
     jetstream: &jetstream::Context,
 ) -> Result<BrokerCore, ServeError> {
     let broker = with_command_logs(broker, cli, jetstream).await;
-    let broker = with_operations(broker, cli, jetstream).await;
+    let broker = with_operations(broker, cli, env, jetstream).await;
     let broker = broker
         .with_dispatch_signer_from_env(env, cli.allow_unsigned_dispatch.into())
         .map_err(|source| ServeError::DispatchSigner { source: source.into() })?;
@@ -50,14 +50,19 @@ async fn with_command_logs(broker: BrokerCore, cli: &Cli, jetstream: &jetstream:
     }
 }
 
-async fn with_operations(broker: BrokerCore, cli: &Cli, jetstream: &jetstream::Context) -> BrokerCore {
+async fn with_operations(
+    broker: BrokerCore,
+    cli: &Cli,
+    env: &impl ReadEnv,
+    jetstream: &jetstream::Context,
+) -> BrokerCore {
     match NatsKvOperationStore::new(jetstream.clone(), OPERATIONS_BUCKET, cli.jetstream_replicas).await {
         Ok(store) => {
             let process = generated_ulid();
             let replica = cli
                 .replica_id
                 .clone()
-                .or_else(|| std::env::var("HOSTNAME").ok())
+                .or_else(|| env.var("HOSTNAME").ok())
                 .filter(|replica| !replica.is_empty())
                 .unwrap_or_else(|| process.clone());
             let owner = format!("{OPERATION_OWNER_PREFIX}{replica}/{process}");
