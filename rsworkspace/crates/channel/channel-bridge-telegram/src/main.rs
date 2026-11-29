@@ -25,14 +25,15 @@ use {
     agent_client_protocol::schema::ProtocolVersion,
     agent_client_protocol::v1::schema::InitializeRequest,
     anyhow::Context as _,
-    async_nats::jetstream::consumer::DeliverPolicy,
-    channel_acp_port::{AcpBridge, AcpPort, BufferedRenderClient, Pipeline, SessionMethods},
+    channel_acp_port::{
+        AcpBridge, AcpPort, BufferedRenderClient, INBOUND_PROGRESS_INTERVAL, Pipeline, SessionMethods,
+        inbound_consumer_config,
+    },
     config::BridgeConfig,
-    futures::StreamExt,
     outbound::TelegramOutbound,
     std::sync::Arc,
     teloxide::Bot,
-    tracing::{error, info, warn},
+    tracing::{error, info},
     trogon_channel::store::PrincipalRecord,
     trogon_channel::{ChannelStore, PrincipalId, SafeToken},
     trogon_nats::jetstream::{ClaimResolver, NatsObjectStore},
@@ -81,22 +82,7 @@ async fn main() -> anyhow::Result<()> {
     );
     let consumer_name = format!("{}-{}", constants::INBOUND_DURABLE, config.channel_prefix);
     let consumer = stream
-        .get_or_create_consumer(
-            &consumer_name,
-            async_nats::jetstream::consumer::pull::Config {
-                durable_name: Some(consumer_name.clone()),
-                // Honoured only when the durable does not exist yet, so a
-                // first run answers what arrives from now on instead of
-                // replaying everything the stream still retains. Restarts
-                // resume from the durable's own ack floor.
-                deliver_policy: DeliverPolicy::New,
-                // Generous ack window: a prompt turn can legitimately run for
-                // minutes before the turn ends and we ack.
-                ack_wait: std::time::Duration::from_secs(600),
-                max_deliver: 5,
-                ..Default::default()
-            },
-        )
+        .get_or_create_consumer(&consumer_name, inbound_consumer_config(consumer_name.clone()))
         .await
         .context("failed to create inbound consumer")?;
     let messages = consumer.messages().await.context("failed to open inbound messages")?;
@@ -138,7 +124,7 @@ async fn run<M, S>(
     nats_client: async_nats::Client,
     store: ChannelStore,
     claims: ClaimResolver<NatsObjectStore>,
-    mut messages: M,
+    messages: M,
     bot: Bot,
     config: BridgeConfig,
     shutdown: S,
@@ -193,35 +179,18 @@ where
         ids: &UuidV7Generator,
     };
 
-    tokio::pin!(shutdown);
     // Only the shutdown signal is a clean exit. The other ways out leave the
     // bridge unable to serve, so they fail the process for its supervisor to
     // restart.
-    let outcome = loop {
-        tokio::select! {
-            () = &mut shutdown => {
-                info!("Shutting down");
-                break Ok(());
-            }
-            result = &mut client_task => {
-                break Err(anyhow::anyhow!("ACP client task ended; agent responses can no longer be rendered: {result:?}"));
-            }
-            next = messages.next() => {
-                let Some(next) = next else {
-                    break Err(anyhow::anyhow!("inbound consumer stream ended"));
-                };
-                match next {
-                    Ok(msg) => {
-                        if let Err(e) = pipeline.handle_message(&msg).await {
-                            // Left unacked on purpose: JetStream redelivers
-                            // (max_deliver bounds the retries).
-                            error!(error = ?e, "Failed to process update; leaving unacked for redelivery");
-                        }
-                    }
-                    Err(e) => warn!(error = %e, "Error receiving from inbound consumer"),
-                }
-            }
+    let outcome = tokio::select! {
+        () = shutdown => {
+            info!("Shutting down");
+            Ok(())
         }
+        result = &mut client_task => {
+            Err(anyhow::anyhow!("ACP client task ended; agent responses can no longer be rendered: {result:?}"))
+        }
+        () = pipeline.consume(messages, INBOUND_PROGRESS_INTERVAL) => Err(anyhow::anyhow!("inbound consumer stream ended")),
     };
 
     client_task.abort();

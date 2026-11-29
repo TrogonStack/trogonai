@@ -602,7 +602,7 @@ async fn a_bucket_created_with_a_different_config_between_the_get_and_the_create
     .await
     .expect("the other replica's create must land for there to be anything to recover");
 
-    create_bucket(&js, bucket.clone())
+    create_bucket(&js, registry_bucket(bucket.clone()))
         .await
         .expect("create_bucket must open the bucket the replica that beat it left behind");
 
@@ -639,7 +639,7 @@ async fn a_bucket_whose_subject_space_is_already_claimed_fails_to_create() {
     .await
     .expect("claim the bucket's subject space under an unrelated stream name");
 
-    let Err(error) = ensure_bucket(&js, bucket).await else {
+    let Err(error) = ensure_bucket(&js, registry_bucket(bucket)).await else {
         panic!("ensure_bucket must fail when STREAM.CREATE is rejected for a reason other than a name conflict");
     };
 
@@ -672,7 +672,7 @@ async fn a_recovery_read_that_also_fails_surfaces_as_a_bucket_read_failure() {
     .await
     .expect("the conflicting bucket must exist for there to be a recovery read to fail");
 
-    let Err(error) = create_bucket(&js, bucket.clone()).await else {
+    let Err(error) = create_bucket(&js, registry_bucket(bucket.clone())).await else {
         panic!("create_bucket must fail when its own recovery read also fails");
     };
     assert!(
@@ -729,4 +729,54 @@ async fn a_lookup_reports_a_binding_it_cannot_decode_and_a_record_it_cannot_read
         matches!(error, ChannelStoreError::Read(_)),
         "expected the read failure to surface as itself, got {error:?}"
     );
+}
+
+/// A message is unhandled until marked, and the mark is scoped to the endpoint
+/// it arrived on: platforms number messages per chat, so one chat's message 7
+/// says nothing about another's.
+#[tokio::test]
+async fn a_handled_message_is_remembered_for_its_endpoint_only() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let store = ChannelStore::ensure(&js, "handled").await.expect("ensure");
+    let message = MessageRef::from(7);
+    let (here, elsewhere) = (endpoint("111"), endpoint("222"));
+
+    assert!(!store.is_handled(&here, &message).await.expect("lookup"));
+    store.mark_handled(&here, &message).await.expect("mark");
+    store
+        .mark_handled(&here, &message)
+        .await
+        .expect("marking twice is harmless");
+
+    assert!(store.is_handled(&here, &message).await.expect("lookup"));
+    assert!(!store.is_handled(&elsewhere, &message).await.expect("lookup"));
+    assert!(!store.is_handled(&here, &MessageRef::from(8)).await.expect("lookup"));
+}
+
+/// A message reference is opaque and need not be a KV key (an email
+/// `Message-ID` carries `<`, `@` and `>`), yet it still has to be recordable.
+#[tokio::test]
+async fn a_message_reference_that_is_not_a_kv_key_is_still_recorded() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let store = ChannelStore::ensure(&js, "opaque").await.expect("ensure");
+    let message = MessageRef::new("<abc.123@mail.example>").expect("message ref");
+
+    store.mark_handled(&endpoint("111"), &message).await.expect("mark");
+    assert!(store.is_handled(&endpoint("111"), &message).await.expect("lookup"));
+}
+
+/// The marker bucket expires entries on its own; without a max age it would
+/// grow by one key per message forever.
+#[tokio::test]
+async fn the_handled_bucket_forgets_on_its_own() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    ChannelStore::ensure(&js, "ttl").await.expect("ensure");
+
+    let mut stream = js.get_stream("KV_channel_handled_ttl").await.expect("handled bucket");
+    let info = stream.info().await.expect("stream info");
+    assert_eq!(info.config.max_age, HANDLED_RETENTION);
+    assert_eq!(info.config.max_messages_per_subject, 1);
 }

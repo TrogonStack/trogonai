@@ -3,7 +3,13 @@
 //! decoding its raw payload ([`DecodeInbound`]) and talking to its API
 //! ([`SendTyping`], [`SendText`]).
 
-use tracing::{info, warn};
+use std::rc::Rc;
+use std::time::Duration;
+
+use async_nats::jetstream::AckKind;
+use async_nats::jetstream::consumer::{DeliverPolicy, pull};
+use futures::stream::{FuturesOrdered, FuturesUnordered, StreamExt as _};
+use tracing::{error, info, warn};
 use trogon_channel::{
     AgentId, AgentPort, AgentPortError as _, AgentSessionId, ChannelAccount, ChannelStore, ChannelStoreError, Command,
     ConversationId, ConversationRecord, Endpoint, InboundEvent, ReleaseReason, Sender,
@@ -12,7 +18,8 @@ use trogon_nats::jetstream::{ClaimResolveError, ClaimResolver, ObjectStoreGet};
 use trogon_std::NowV7;
 
 use crate::BufferedRenderClient;
-use crate::constants::NEW_SESSION_ACKNOWLEDGEMENT;
+use crate::constants::{INBOUND_ACK_WAIT, INBOUND_MAX_DELIVER, NEW_SESSION_ACKNOWLEDGEMENT};
+use crate::lanes::Lanes;
 
 /// Normalize one platform's raw inbound payload into the channel-neutral event
 /// and the place its reply goes.
@@ -120,6 +127,91 @@ where
     msg.ack().await.map_err(PipelineError::Ack)
 }
 
+/// The durable pull consumer [`Pipeline::consume`] is built for. Its delivery
+/// settings and the heartbeat in `consume` are one contract (the heartbeat
+/// must beat well inside `ack_wait`), so they live together here rather than
+/// in each bridge. A bridge adds only what is its own, such as a subject
+/// filter.
+pub fn inbound_consumer_config(durable_name: String) -> pull::Config {
+    pull::Config {
+        durable_name: Some(durable_name),
+        // Honoured only when the durable does not exist yet, so a first run
+        // answers what arrives from now on instead of replaying everything the
+        // stream still retains. Restarts resume from the durable's own ack
+        // floor.
+        deliver_policy: DeliverPolicy::New,
+        ack_wait: INBOUND_ACK_WAIT,
+        max_deliver: INBOUND_MAX_DELIVER,
+        ..Default::default()
+    }
+}
+
+/// One place for the failure that leaves a message to JetStream's
+/// redelivery, so every path reports it the same way.
+fn report_unacked(error: &dyn std::fmt::Debug, endpoint: Option<&Endpoint>) {
+    error!(?error, endpoint = ?endpoint.map(Endpoint::kv_key), "Failed to process inbound message; leaving unacked for redelivery");
+}
+
+/// A `/new` and whether its sender may use it, settled once on admission so
+/// the lane and the turn act on the same answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NewSession {
+    Authorized,
+    Refused,
+}
+
+/// Where an admitted message goes in its chat's lane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Admission {
+    /// Behind everything already there.
+    Queue,
+    /// Ahead of what is waiting, stopping the turn that is running. For an
+    /// authorized `/new`, which is usually sent to escape that turn.
+    Preempt,
+}
+
+/// A decoded message waiting for, or holding, its chat's lane. Shared rather
+/// than cloned: the lane keeps it for the heartbeat while its turn runs.
+struct Turn<R> {
+    msg: async_nats::jetstream::Message,
+    event: InboundEvent,
+    reply_to: R,
+    new_session: Option<NewSession>,
+    admission: Admission,
+    /// Raised when a `/new` preempts this turn. The turn stops at its prompt,
+    /// the one place it waits on the agent, so the writes around it are never
+    /// cut short; raised anywhere else, the turn simply finishes first.
+    stop: tokio::sync::Notify,
+}
+
+impl<R> Turn<R> {
+    /// The lane a message runs in: its endpoint, which is the chat it arrived
+    /// in. Messages in one chat feed one conversation and must reach it in
+    /// order; messages in two chats share nothing that needs ordering.
+    fn lane(&self) -> &Endpoint {
+        &self.event.endpoint
+    }
+}
+
+/// Admit a turn to its chat's lane, and return it if it should start now. A
+/// preempting turn stops the running one, unless that is itself preempting:
+/// it is already doing what this one asks.
+fn enqueue<R>(lanes: &mut Lanes<Endpoint, Rc<Turn<R>>>, turn: Rc<Turn<R>>) -> Option<Rc<Turn<R>>> {
+    let lane = turn.lane().clone();
+    match turn.admission {
+        Admission::Queue => lanes.push(lane, turn),
+        Admission::Preempt => {
+            if let Some(current) = lanes
+                .running(&lane)
+                .filter(|current| current.admission == Admission::Queue)
+            {
+                current.stop.notify_one();
+            }
+            lanes.push_ahead(lane, turn)
+        }
+    }
+}
+
 impl<P, D, O, G, S> Pipeline<'_, P, D, O, G, S>
 where
     P: AgentPort,
@@ -164,14 +256,157 @@ where
         Ok(())
     }
 
-    /// Process one raw gateway message end to end. Unrecoverable messages
-    /// (unparseable, unauthorized, kinds the bridge does not carry) are acked and
-    /// dropped; processing errors return `Err` with the message unacked so
-    /// JetStream redelivers.
-    pub async fn handle_message(
+    /// Consume inbound messages until the stream ends, then let the turns
+    /// already started finish. Each chat gets a lane: its messages reach the
+    /// agent one at a time and in order, while other chats' turns run alongside
+    /// instead of waiting behind it.
+    ///
+    /// Every message admitted and not yet acked, running or queued behind its
+    /// chat's running turn, is marked in progress every `progress_every`, which
+    /// must be shorter than the consumer's `ack_wait`. A turn legitimately runs
+    /// for minutes, and without that JetStream would redeliver a message that is
+    /// still being answered, or still waiting its turn, and prompt the agent with
+    /// it twice.
+    ///
+    /// Failures are logged and leave the message unacked, so JetStream redelivers
+    /// it (`max_deliver` bounds the retries). Errors receiving from the consumer
+    /// are logged and skipped. Dropping the future abandons any turns in flight,
+    /// which are then redelivered like any other unacked message.
+    pub async fn consume<M, E>(&self, mut messages: M, progress_every: Duration)
+    where
+        M: futures::Stream<Item = Result<async_nats::jetstream::Message, E>> + Unpin,
+        E: std::fmt::Display,
+    {
+        let mut lanes: Lanes<Endpoint, Rc<Turn<D::ReplyTo>>> = Lanes::default();
+        // Decoding can mean an object-store fetch, so it runs here, off the
+        // loop, instead of stalling every chat's turn. Ordered, so two messages
+        // from one chat still join their lane in the order they arrived.
+        let mut admitting = FuturesOrdered::new();
+        let mut running = FuturesUnordered::new();
+        let mut progress = tokio::time::interval_at(tokio::time::Instant::now() + progress_every, progress_every);
+        progress.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        let mut open = true;
+
+        while open || !admitting.is_empty() || !running.is_empty() {
+            tokio::select! {
+                next = messages.next(), if open => match next {
+                    None => open = false,
+                    Some(Err(e)) => warn!(error = %e, "Error receiving from inbound consumer"),
+                    Some(Ok(msg)) => admitting.push_back(self.admit(msg)),
+                },
+                Some(admitted) = admitting.next(), if !admitting.is_empty() => match admitted {
+                    Ok(Some(turn)) => {
+                        if let Some(start) = enqueue(&mut lanes, Rc::new(turn)) {
+                            running.push(self.run_turn(start));
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(e) => report_unacked(&e, None),
+                },
+                Some(lane) = running.next(), if !running.is_empty() => {
+                    if let Some(next) = lanes.finish(&lane) {
+                        running.push(self.run_turn(next));
+                    }
+                }
+                _ = progress.tick() => {
+                    for turn in lanes.iter() {
+                        if let Err(e) = turn.msg.ack_with(AckKind::Progress).await {
+                            warn!(error = %e, endpoint = %turn.lane(), "Failed to mark a pending message in progress");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Decode a raw message into a turn, or ack and drop one the bridge does
+    /// not carry. A `/new` is authorized here rather than in the turn, because
+    /// whether it may stop the chat's running turn has to be known before it is
+    /// queued. A redelivered one that was already answered preempts nothing: it
+    /// is only going to be acked, and stopping a later message for it would
+    /// lose that message.
+    async fn admit(
+        &self,
+        msg: async_nats::jetstream::Message,
+    ) -> Result<Option<Turn<D::ReplyTo>>, PipelineError<P::Error, S::Error, <O as SendText<D::ReplyTo>>::Error>> {
+        match self.decode(&msg).await? {
+            Some((event, reply_to)) => {
+                let new_session = match event.command {
+                    Some(Command::NewSession) if self.sender_is_authorized(&event).await? => {
+                        Some(NewSession::Authorized)
+                    }
+                    Some(Command::NewSession) => Some(NewSession::Refused),
+                    None => None,
+                };
+                let admission = if new_session == Some(NewSession::Authorized)
+                    && !self.store.is_handled(&event.endpoint, &event.message_ref).await?
+                {
+                    Admission::Preempt
+                } else {
+                    Admission::Queue
+                };
+                Ok(Some(Turn {
+                    msg,
+                    event,
+                    reply_to,
+                    new_session,
+                    admission,
+                    stop: tokio::sync::Notify::new(),
+                }))
+            }
+            None => ack(&msg).await.map(|()| None),
+        }
+    }
+
+    /// Run one turn to its end and hand back its lane, so the next message
+    /// waiting in that chat can start.
+    async fn run_turn(&self, turn: Rc<Turn<D::ReplyTo>>) -> Endpoint {
+        if let Err(e) = self.process(&turn).await {
+            report_unacked(&e, Some(turn.lane()));
+        }
+        turn.lane().clone()
+    }
+
+    /// Prompt, unless a `/new` stops the turn first (`None`). A stopped prompt
+    /// is cancelled at the agent and whatever it streamed is discarded, so
+    /// nothing of it leaks into the reply of the turn that comes next.
+    async fn prompt_or_stop(
+        &self,
+        session: &AgentSessionId,
+        event: &InboundEvent,
+        stop: &tokio::sync::Notify,
+    ) -> Option<Result<trogon_channel::PromptOutcome, P::Error>> {
+        tokio::select! {
+            result = self.port.prompt(session, event) => Some(result),
+            () = stop.notified() => {
+                if let Err(e) = self.port.cancel(session).await {
+                    warn!(error = %e, session = %session, "Failed to cancel a prompt stopped by /new");
+                }
+                self.renderer.discard(session.as_str());
+                None
+            }
+        }
+    }
+
+    /// A `/new` stopped this turn. Its message is acked, not left for
+    /// redelivery: the user asked to be rid of it, and a redelivery would replay
+    /// it into the very session the reset opens.
+    async fn stopped(
         &self,
         msg: &async_nats::jetstream::Message,
+        event: &InboundEvent,
     ) -> Result<(), PipelineError<P::Error, S::Error, <O as SendText<D::ReplyTo>>::Error>> {
+        info!(endpoint = %event.endpoint, "Turn stopped by /new; dropping its message");
+        ack(msg).await
+    }
+
+    /// Redeem and decode one raw gateway message. `None` is a message the bridge
+    /// does not carry, which the caller acks and drops.
+    async fn decode(
+        &self,
+        msg: &async_nats::jetstream::Message,
+    ) -> Result<Option<(InboundEvent, D::ReplyTo)>, PipelineError<P::Error, S::Error, <O as SendText<D::ReplyTo>>::Error>>
+    {
         // A message over the NATS max payload reaches the stream as an empty
         // body plus claim headers, so the parse below has to run on the redeemed
         // bytes. A failure here returns Err rather than acking: the message is
@@ -182,10 +417,51 @@ where
             .resolve(msg.headers.as_ref(), msg.payload.clone())
             .await
             .map_err(PipelineError::Claim)?;
+        Ok(self.inbound.decode(&body))
+    }
 
-        let Some((event, reply_to)) = self.inbound.decode(&body) else {
+    /// Process one raw gateway message end to end. Unrecoverable messages
+    /// (unparseable, unauthorized, kinds the bridge does not carry) are acked and
+    /// dropped; processing errors return `Err` with the message unacked so
+    /// JetStream redelivers.
+    pub async fn handle_message(
+        &self,
+        msg: &async_nats::jetstream::Message,
+    ) -> Result<(), PipelineError<P::Error, S::Error, <O as SendText<D::ReplyTo>>::Error>> {
+        match self.admit(msg.clone()).await? {
+            Some(turn) => self.process(&turn).await,
+            None => Ok(()),
+        }
+    }
+
+    /// The reply is out: remember the message, then ack it. A marker that cannot
+    /// be written is logged rather than failing the message, because the reply
+    /// has already been sent and leaving it unacked would guarantee the
+    /// duplicate the marker exists to prevent.
+    async fn finish(
+        &self,
+        msg: &async_nats::jetstream::Message,
+        event: &InboundEvent,
+    ) -> Result<(), PipelineError<P::Error, S::Error, <O as SendText<D::ReplyTo>>::Error>> {
+        if let Err(e) = self.store.mark_handled(&event.endpoint, &event.message_ref).await {
+            warn!(error = %e, endpoint = %event.endpoint, message = %event.message_ref, "Could not record the message as handled; a redelivery would answer it again");
+        }
+        ack(msg).await
+    }
+
+    /// Everything after decoding: identity, conversation, prompt, reply.
+    async fn process(
+        &self,
+        turn: &Turn<D::ReplyTo>,
+    ) -> Result<(), PipelineError<P::Error, S::Error, <O as SendText<D::ReplyTo>>::Error>> {
+        let (msg, event, reply_to) = (&turn.msg, &turn.event, turn.reply_to);
+        // Delivery is at least once: a turn whose reply went out but whose ack
+        // did not reach the server comes back. Answering it again would repeat
+        // the agent's work and the user's reply, so it is acked and dropped.
+        if self.store.is_handled(&event.endpoint, &event.message_ref).await? {
+            info!(endpoint = %event.endpoint, message = %event.message_ref, "Message already answered; acking the redelivery");
             return ack(msg).await;
-        };
+        }
 
         let Some(principal) = self.store.principal_for(&event.endpoint).await? else {
             info!(endpoint = %event.endpoint, "Unknown endpoint; ignoring (no principal linked)");
@@ -212,17 +488,19 @@ where
             }
         };
 
-        if event.command == Some(Command::NewSession) {
-            if self.sender_is_authorized(&event).await? {
+        match turn.new_session {
+            None => {}
+            Some(NewSession::Authorized) => {
                 self.release_current_session(&conversation_id, &mut record).await?;
                 if event.text.is_none() {
                     self.outbound
                         .send_text(reply_to, NEW_SESSION_ACKNOWLEDGEMENT)
                         .await
                         .map_err(PipelineError::SendText)?;
-                    return ack(msg).await;
+                    return self.finish(msg, event).await;
                 }
-            } else {
+            }
+            Some(NewSession::Refused) => {
                 // The command is refused, not the message. Whatever followed
                 // the trigger is still the user talking to the agent, and the
                 // trigger itself is never forwarded.
@@ -268,7 +546,10 @@ where
 
         let _ = self.outbound.typing(reply_to).await;
 
-        let outcome = match self.port.prompt(&active_session, &event).await {
+        let Some(prompted) = self.prompt_or_stop(&active_session, event, &turn.stop).await else {
+            return self.stopped(msg, event).await;
+        };
+        let outcome = match prompted {
             Ok(outcome) => outcome,
             // Only a session the agent no longer has is repaired here, and
             // repaired in place: sessions are ephemeral and belong to the
@@ -293,7 +574,20 @@ where
                     }
                 };
 
-                match self.port.prompt(&fresh, &event).await {
+                let Some(retried) = self.prompt_or_stop(&fresh, event, &turn.stop).await else {
+                    // Nothing points at the fresh session yet, so the reset
+                    // that stopped this turn cannot release it; this has to.
+                    let release = self.port.release_session(&fresh, ReleaseReason::Unrecorded).await;
+                    self.renderer.discard(active_session.as_str());
+                    info!(
+                        session = %fresh,
+                        cancelled = ?release.cancelled,
+                        closed = ?release.closed,
+                        "Released the session opened to repair a suspected loss; /new stopped its turn"
+                    );
+                    return self.stopped(msg, event).await;
+                };
+                match retried {
                     Ok(outcome) => {
                         record.current_session = Some(fresh.clone());
                         if let Err(error) = self.store.update_conversation(&conversation_id, &record).await {
@@ -393,6 +687,6 @@ where
             None => warn!(outcome = ?outcome, session = %active_session, "Agent turn produced no text"),
         }
 
-        ack(msg).await
+        self.finish(msg, event).await
     }
 }

@@ -13,17 +13,21 @@
 //!   streamed text until the turn ends and the bridge sends it.
 //! - [`chunk_utf16`] splits a reply to fit a platform's message limit.
 //! - [`Pipeline`] carries one inbound message to the agent and its reply back;
-//!   a bridge plugs in only its decoder and its outbound API.
+//!   a bridge plugs in only its decoder and its outbound API, and
+//!   [`Pipeline::consume`] runs it over the inbound stream, one lane per chat.
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 
 mod acp_port;
 mod buffered_render_client;
 mod chunk;
 mod constants;
+mod lanes;
 mod pipeline;
 
 pub use acp_port::{AcpBridge, AcpPort, AcpPortError, SessionMethod, SessionMethods};
 pub use buffered_render_client::BufferedRenderClient;
 pub use chunk::chunk_utf16;
-pub use constants::NEW_SESSION_ACKNOWLEDGEMENT;
-pub use pipeline::{DecodeInbound, Pipeline, PipelineError, SendText, SendTyping, sender_endpoint};
+pub use constants::{INBOUND_PROGRESS_INTERVAL, NEW_SESSION_ACKNOWLEDGEMENT};
+pub use pipeline::{
+    DecodeInbound, Pipeline, PipelineError, SendText, SendTyping, inbound_consumer_config, sender_endpoint,
+};

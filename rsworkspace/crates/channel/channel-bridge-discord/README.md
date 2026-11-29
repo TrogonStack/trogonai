@@ -51,7 +51,8 @@ this bridge reads; enable `MESSAGE_CONTENT` only if that changes.
 ## Known gaps
 
 The same as the Telegram bridge's (no streaming of tool calls or plans,
-permission requests refused, one message at a time), plus: the processing
-pipeline is a copy of Telegram's with the platform calls swapped. Making it
-generic over the platform would let both bridges share it, the way they now
-share the ACP port.
+permission requests refused, `/new` queued behind the turn it is meant to
+rescue); see the architecture doc's Known gaps. The inbound loop, the pipeline
+and the ACP port are shared with the Telegram bridge through
+`channel-acp-port`, so this crate holds only Discord parsing, rendering and
+configuration.

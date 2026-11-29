@@ -12,6 +12,7 @@ trogon-nats = { workspace = true }
 trogon-std = { workspace = true, features = ["uuid"] }
 
 async-nats = { workspace = true, features = ["jetstream", "kv"] }
+hex = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

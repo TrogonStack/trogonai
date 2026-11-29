@@ -1,5 +1,6 @@
 use crate::conversation::{ConversationId, ConversationRecord};
 use crate::endpoint::{Endpoint, PrincipalId};
+use crate::event::MessageRef;
 use async_nats::jetstream;
 use serde::{Deserialize, Serialize};
 use tracing::info;
@@ -152,15 +153,44 @@ pub struct PrincipalRecord {
     pub display_name: Option<String>,
 }
 
+/// How long a handled message is remembered. Redelivery of one stream message
+/// is bounded by the consumer (`max_deliver` times `ack_wait`, under an hour),
+/// and a platform that retries a webhook gives up well within a day, so a day
+/// outlives every way the same message can arrive twice.
+pub const HANDLED_RETENTION: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
 /// The four registries behind conversations, all JetStream KV, all owned by
-/// exactly one worker, the bridge. Config
-/// files never hold this state; the admin surface that seeds/mutates it is
-/// out of band by design.
+/// exactly one worker, the bridge, plus the short-lived record of which
+/// messages it has already answered. Config files never hold this state; the
+/// admin surface that seeds/mutates it is out of band by design.
 pub struct ChannelStore {
     principals: jetstream::kv::Store,
     endpoints: jetstream::kv::Store,
     bindings: jetstream::kv::Store,
     conversations: jetstream::kv::Store,
+    handled: jetstream::kv::Store,
+}
+
+/// The config every registry bucket is created with.
+fn registry_bucket(bucket: String) -> jetstream::kv::Config {
+    jetstream::kv::Config {
+        bucket,
+        history: 5,
+        storage: jetstream::stream::StorageType::File,
+        ..Default::default()
+    }
+}
+
+/// The handled-message bucket: one marker per key, expiring on its own so the
+/// bucket never needs sweeping.
+fn handled_bucket(bucket: String) -> jetstream::kv::Config {
+    jetstream::kv::Config {
+        bucket,
+        history: 1,
+        max_age: HANDLED_RETENTION,
+        storage: jetstream::stream::StorageType::File,
+        ..Default::default()
+    }
 }
 
 /// Opens a bucket, creating it only when JetStream says it is not there.
@@ -170,11 +200,17 @@ pub struct ChannelStore {
 /// probably does exist in that case, and `STREAM.CREATE` silently applies some
 /// divergent fields as an in-place update of the existing stream, so falling
 /// through would let a momentary read failure reconfigure live storage.
-async fn ensure_bucket(js: &jetstream::Context, bucket: String) -> Result<jetstream::kv::Store, ChannelStoreError> {
-    match js.get_key_value(&bucket).await {
+async fn ensure_bucket(
+    js: &jetstream::Context,
+    config: jetstream::kv::Config,
+) -> Result<jetstream::kv::Store, ChannelStoreError> {
+    match js.get_key_value(&config.bucket).await {
         Ok(store) => Ok(store),
-        Err(source) if is_get_key_value_not_found(&source) => create_bucket(js, bucket).await,
-        Err(source) => Err(ChannelStoreError::OpenBucket { bucket, source }),
+        Err(source) if is_get_key_value_not_found(&source) => create_bucket(js, config).await,
+        Err(source) => Err(ChannelStoreError::OpenBucket {
+            bucket: config.bucket,
+            source,
+        }),
     }
 }
 
@@ -182,17 +218,13 @@ async fn ensure_bucket(js: &jetstream::Context, bucket: String) -> Result<jetstr
 /// missing, split out so the interleaving it exists to survive can be staged
 /// rather than raced for: another replica creating the same bucket, with a
 /// config of its own, in the window this call opens.
-async fn create_bucket(js: &jetstream::Context, bucket: String) -> Result<jetstream::kv::Store, ChannelStoreError> {
+async fn create_bucket(
+    js: &jetstream::Context,
+    config: jetstream::kv::Config,
+) -> Result<jetstream::kv::Store, ChannelStoreError> {
+    let bucket = config.bucket.clone();
     info!(bucket = %bucket, "Creating channel KV bucket");
-    match js
-        .create_key_value(jetstream::kv::Config {
-            bucket: bucket.clone(),
-            history: 5,
-            storage: jetstream::stream::StorageType::File,
-            ..Default::default()
-        })
-        .await
-    {
+    match js.create_key_value(config).await {
         Ok(store) => Ok(store),
         // Another replica created it between the get and the create, which is
         // the one already-exists that means the bucket is ready rather than
@@ -208,11 +240,27 @@ async fn create_bucket(js: &jetstream::Context, bucket: String) -> Result<jetstr
 impl ChannelStore {
     pub async fn ensure(js: &jetstream::Context, prefix: &str) -> Result<Self, ChannelStoreError> {
         Ok(Self {
-            principals: ensure_bucket(js, format!("channel_principals_{prefix}")).await?,
-            endpoints: ensure_bucket(js, format!("channel_endpoints_{prefix}")).await?,
-            bindings: ensure_bucket(js, format!("channel_bindings_{prefix}")).await?,
-            conversations: ensure_bucket(js, format!("channel_conversations_{prefix}")).await?,
+            principals: ensure_bucket(js, registry_bucket(format!("channel_principals_{prefix}"))).await?,
+            endpoints: ensure_bucket(js, registry_bucket(format!("channel_endpoints_{prefix}"))).await?,
+            bindings: ensure_bucket(js, registry_bucket(format!("channel_bindings_{prefix}"))).await?,
+            conversations: ensure_bucket(js, registry_bucket(format!("channel_conversations_{prefix}"))).await?,
+            handled: ensure_bucket(js, handled_bucket(format!("channel_handled_{prefix}"))).await?,
         })
+    }
+
+    /// Whether this endpoint's message was already answered. Redelivery is
+    /// at-least-once, so a message whose reply went out but whose ack did not
+    /// comes back; this is what keeps it from being answered twice.
+    pub async fn is_handled(&self, endpoint: &Endpoint, message: &MessageRef) -> Result<bool, ChannelStoreError> {
+        Ok(self.handled.get(message.kv_key(endpoint)).await?.is_some())
+    }
+
+    /// Record that this endpoint's message has been answered. Written after the
+    /// reply and before the ack, so the only window left for a duplicate is a
+    /// crash between sending the reply and this write.
+    pub async fn mark_handled(&self, endpoint: &Endpoint, message: &MessageRef) -> Result<(), ChannelStoreError> {
+        self.handled.put(message.kv_key(endpoint), "1".into()).await?;
+        Ok(())
     }
 
     /// Identity: which principal owns this endpoint. `None` means the

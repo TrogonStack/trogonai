@@ -28,7 +28,7 @@ exactly one process.
 Telegram ─HTTP─▶ webhook validated, published verbatim   trogon-gateway
                  telegram.{update_type}, stream TELEGRAM (Telegram source, inbound only)
                       │
-                      ▼ durable consumer, ack_wait 600s
+                      ▼ durable consumer, ack_wait 600s, heartbeat 60s
                  normalize the Update into InboundEvent  channel-bridge-telegram
                  resolve principal + conversation in KV
                  dispatch the prompt through AgentPort
@@ -59,9 +59,16 @@ lives in both processes.
 `channel-bridge-telegram-{prefix}` on stream `TELEGRAM`
 (`TELEGRAM_INBOUND_STREAM`). `DeliverPolicy::New` means a first run answers what
 arrives from then on rather than replaying whatever the stream still retains;
-restarts resume from the durable's own ack floor. `ack_wait` is 600 seconds
-because a prompt turn legitimately runs for minutes, and a turn that fails is
-left unacked so JetStream redelivers, bounded by `max_deliver` 5. The bridge
+restarts resume from the durable's own ack floor. A prompt turn legitimately
+runs for minutes, so every message the bridge holds, running or queued behind
+its chat's running turn, is marked in progress every 60 seconds; `ack_wait` (600
+seconds) only expires for a bridge that stopped heartbeating, and a live turn is
+never redelivered from under itself. A turn that fails is left unacked so
+JetStream redelivers, bounded by `max_deliver` 5. Delivery is still at least
+once (an ack can be lost, a bridge can die between replying and acking), so a
+message whose reply went out is recorded in `channel_handled_{prefix}`, keyed
+by endpoint and `message_ref`, and a redelivery of it is acked without prompting
+the agent again. The bridge
 creates neither of the two resources it reads. The gateway provisions the stream
 and the claim bucket, sizing the bucket's retention against the longest-retained
 stream it serves; the bridge refuses to start if either resource is missing,
@@ -71,10 +78,23 @@ operator knob on either side: a claim only resolves in the bucket it was written
 to, so any value the two could disagree on is a value one of them is wrong
 about.
 
-**The bridge handles one update at a time.** The inbound loop awaits each turn to
-completion before pulling the next message. What the design requires is
-per-conversation serialization; what runs is global serialization, which is
-stricter than needed and a real limitation (see [Known gaps](#known-gaps)).
+**Each chat is a lane.** `Pipeline::consume` (in `channel-acp-port`, shared by
+every bridge) decodes messages as they arrive and queues each behind its chat's
+running turn: one chat's messages reach the agent one at a time and in order,
+while other chats' turns run alongside it. The lane is the chat endpoint rather
+than the conversation, which is the same thing until one conversation has
+several endpoints (see [Known gaps](#known-gaps)).
+
+A `/new` from a linked sender does not queue. It stops the chat's running turn
+and goes ahead of what is waiting (behind any earlier `/new`, so resets keep
+their order), since it is usually sent to escape that turn. The turn stops at
+its prompt, the one place it waits on the agent: the prompt is cancelled at the
+agent, its streamed output discarded, and its message acked rather than
+redelivered, because a redelivery would replay it into the session the reset
+opens. A turn caught anywhere else finishes first. Messages already waiting in
+the lane still run, in the new session. An unlinked sender's `/new` queues like
+any message and is refused when it runs, and a redelivered `/new` that was
+already answered stops nothing.
 
 The guard that keeps this from being a monolith: everything channel-neutral (the
 KV schemas and binding logic, the `AgentPort` trait, the inbound event and
@@ -216,13 +236,13 @@ slightly dishonest about them.
 
 ## State: JetStream KV buckets
 
-The four conversational registries live in JetStream KV, owned exclusively by
-the bridge. Config files carry only wiring (NATS connection, agent registry).
+The four conversational registries, and the short-lived record of answered
+messages, live in JetStream KV, owned exclusively by the bridge. Config files carry only wiring (NATS connection, agent registry).
 The admin surface for these buckets (CLI, config seeding, later GUI or MCP) is
 deliberately out of scope; KV is the source of truth and whatever tool mutates
 it is pluggable.
 
-"Owned exclusively" is a claim about these four, not about every bucket a
+"Owned exclusively" is a claim about these five, not about every bucket a
 channel deployment has. `channel_media_{prefix}` is a cross-component record:
 the downloader of [ADR#0044](../adr/0044-inbound-media-fetch-out-of-band.md)
 writes readiness there and the bridge's download tool reads it, which is what
@@ -234,6 +254,7 @@ makes it a handoff rather than a registry.
 | `channel_endpoints_{prefix}` | endpoint address | principal id |
 | `channel_bindings_{prefix}` | endpoint address | conversation id |
 | `channel_conversations_{prefix}` | conversation id | principal id, agent_id, current_session, activity timestamps |
+| `channel_handled_{prefix}` | endpoint address + hex `message_ref` | marker; entries expire after 24 hours |
 
 Access control is identity: an endpoint that resolves to no principal is rejected
 at the bridge, which logs, acks, and drops. This replaces the per-channel
@@ -438,11 +459,10 @@ them change the topology above.
   `request_permission` returns `Cancelled`. That is the right default over
   silently granting, but it means the bridge only works against an agent
   configured not to ask.
-- **A turn longer than `ack_wait` is prompted twice.** At 600 seconds the message
-  becomes redeliverable while the turn is still running, and nothing dedups on
-  `message_ref` even though the field exists for it. `max_deliver` 5 bounds the
-  duplicates. The same path makes any redelivery after a partial turn re-prompt
-  the agent.
+- **A redelivery after a partial turn re-prompts the agent.** Only a message whose
+  reply went out is recorded as handled, so a bridge that dies mid-turn, or
+  between sending the reply and writing the marker, answers that message again
+  once it is redelivered.
 - **Exhausted redeliveries go nowhere.** A message the bridge keeps failing on is
   dropped by JetStream after `max_deliver` 5 with no dead-letter subject, so a
   claim whose object genuinely expired, or a bucket misconfiguration, costs five
@@ -452,9 +472,12 @@ them change the topology above.
 - **The bridge exits if the agent is down at boot.** ACP `initialize` runs before
   the consumer opens and propagates its error, so an agent that is not yet
   reachable turns into a restart loop rather than a bridge that waits.
-- **No per-conversation concurrency.** The inbound loop awaits each turn to
-  completion, so one slow agent blocks every conversation, including the `/new`
-  meant to rescue it. This is the largest operational gap.
+- **Lanes are per endpoint, not per conversation.** A conversation reached from
+  two endpoints (cross-channel continuation, today only by a hand-written
+  binding) can take two prompts at once.
+- **No bound on concurrent turns** beyond the consumer's `max_ack_pending`
+  (1000 by default), so a burst across many chats prompts the agent that many
+  times at once.
 - **Groups need a hand-written KV entry.** Only `CHANNEL_SEED_TELEGRAM_USERS`
   exists, and it seeds user-id endpoints, which are DM endpoints. A bot added to a
   room stays silent until someone links the room's own endpoint, and there is no
