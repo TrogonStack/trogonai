@@ -1,0 +1,61 @@
+package trogonstack:trogonai@0.1.0;
+
+/// Contract-only product authentication workflow. Active worlds do not import
+/// this interface until a native auth adapter owns its complete lifecycle.
+interface authentication {
+  enum auth-error {
+    unsupported,
+    unavailable,
+    denied,
+    invalid-target,
+    conflict,
+    cancelled,
+    failed,
+  }
+
+  record provider-id {
+    value: string,
+  }
+
+  record account-id {
+    value: string,
+  }
+
+  variant target {
+    provider(provider-id),
+    mcp-server(string),
+  }
+
+  record account {
+    id: account-id,
+    label: string,
+    selected: bool,
+  }
+
+  variant status {
+    signed-out,
+    signed-in(list<account>),
+    expired,
+    unavailable,
+  }
+
+  variant sign-in-event {
+    visit-url(string),
+    waiting,
+    authenticated(account),
+    cancelled,
+  }
+
+  /// Events are single-consumer. Drop cancels an unsettled sign-in and releases
+  /// native callback listeners. A displayed URL is not opened automatically.
+  resource sign-in {
+    events: func() -> result<stream<result<sign-in-event, auth-error>>, auth-error>;
+    cancel: func();
+  }
+
+  inspect: async func(target: target) -> result<status, auth-error>;
+  begin: async func(target: target) -> result<sign-in, auth-error>;
+  select-account: async func(target: target, account: account-id) -> result<_, auth-error>;
+  logout: async func(target: target) -> result<_, auth-error>;
+}
+//@ async = true

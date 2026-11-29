@@ -1,0 +1,37 @@
+package trogonstack:trogonai-mcp@0.1.0;
+
+/// Guest export: an MCP server as a component. Lifecycle and catalog/call
+/// operations only; the host owns the wire.
+interface mcp {
+  use types.{
+    initialize-request,
+    initialize-result,
+    tool-page,
+    tool-call,
+    tool-call-result,
+    resource-page,
+    template-page,
+    resource-content,
+    prompt-page,
+    prompt-get,
+    prompt-result,
+    complete-request,
+    complete-result,
+    mcp-error,
+  };
+
+  initialize: async func(request: initialize-request) -> result<initialize-result, mcp-error>;
+  shutdown: async func() -> result<_, mcp-error>;
+
+  list-tools: async func(cursor: option<string>) -> result<tool-page, mcp-error>;
+  call-tool: async func(request: tool-call) -> result<tool-call-result, mcp-error>;
+
+  list-resources: async func(cursor: option<string>) -> result<resource-page, mcp-error>;
+  list-resource-templates: async func(cursor: option<string>) -> result<template-page, mcp-error>;
+  read-resource: async func(uri: string) -> result<resource-content, mcp-error>;
+
+  list-prompts: async func(cursor: option<string>) -> result<prompt-page, mcp-error>;
+  get-prompt: async func(request: prompt-get) -> result<prompt-result, mcp-error>;
+
+  complete: async func(request: complete-request) -> result<complete-result, mcp-error>;
+}

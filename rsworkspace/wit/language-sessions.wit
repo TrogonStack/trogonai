@@ -1,0 +1,40 @@
+package trogonstack:trogonai@0.1.0;
+
+/// Language servers for the agent's workspace, run by the host.
+///
+/// The agent asks in its own terms (paths, one-based lines and character
+/// columns) and never names a command: the host alone decides which language
+/// servers run for a workspace, from the person's own settings or, for an
+/// editor embedding the agent, from the servers it already runs. A server the
+/// host cannot reach is reported as `unavailable` for the files it would have
+/// answered for, so nothing here fails a turn.
+///
+/// Optional: a host without language services says so through `available`, and
+/// answers every `open` with `none`.
+interface language-sessions {
+  use trogonstack:trogonai-lsp/types@0.1.0.{
+    diagnostics-request, file-change, navigation, navigation-request, report,
+  };
+
+  /// The servers one agent session uses for its workspace. Dropping it stops
+  /// them.
+  resource session {
+    /// Tells the servers a file changed. Does not wait for analysis.
+    changed: async func(change: file-change);
+    /// What the servers say about the requested files.
+    diagnostics: async func(request: diagnostics-request) -> report;
+    /// What the servers know about a symbol or a file.
+    navigate: async func(request: navigation-request) -> navigation;
+    /// Stops every server. Later calls report `server-failed`.
+    shutdown: async func();
+  }
+
+  /// Whether this host can run language servers at all.
+  available: func() -> bool;
+
+  /// Opens the servers configured for the workspace with these absolute
+  /// roots, or `none` when nothing is configured there or the roots are not
+  /// ones the host admitted. The number is how long a step should wait for
+  /// diagnostics, in milliseconds.
+  open: func(roots: list<string>) -> option<tuple<session, u32>>;
+}

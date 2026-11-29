@@ -1,0 +1,364 @@
+//@ async = true
+package trogonstack:trogonai-provider@0.1.0;
+
+/// Provider ABI types. Derived from `trogonai-contracts` `StreamProvider`,
+/// `ToolChoice`, `VisionMode`, `AttemptOwner`, `StreamEvent`, `ProviderError`,
+/// `RequestData` / `ProviderRequest`, and `trogonai-types` `Message`.
+///
+/// Opaque bytes/JSON only for per-implementation payloads: a tool's input
+/// schema, MCP tool schema JSON, and `provider-state` the route wrote for
+/// itself. Conversation messages, tools, and stream events are records.
+interface types {
+  variant tool-choice {
+    auto,
+    none,
+    required,
+    named(string),
+  }
+
+  enum vision-mode {
+    unavailable,
+    optional,
+    required,
+  }
+
+  /// Which layer retries a failed attempt. Exactly one owner; nested retries
+  /// would double-bill.
+  enum attempt-owner {
+    transport,
+    agent,
+  }
+
+  enum risk {
+    read-only,
+    reversible,
+    irreversible,
+  }
+
+  enum permission-target {
+    tool-name,
+    path-existing,
+    path-optional-existing,
+    path-create-parent,
+    path-existing-parent,
+    command-cwd,
+    url,
+  }
+
+  /// Advertised tool. `input-schema-json` is the per-tool schema (opaque JSON).
+  record tool-spec {
+    name: string,
+    description: string,
+    input-schema-json: string,
+    risk: risk,
+    permission-target: permission-target,
+  }
+
+  record dynamic-function-tool {
+    name: string,
+    description: string,
+    input-schema-json: string,
+    mcp-binding: option<mcp-tool-binding>,
+  }
+
+  record mcp-tool-binding {
+    runtime-generation: u64,
+    connection-generation: u64,
+    catalog-generation: u64,
+    auth-generation: u64,
+    authority-id: u64,
+    definition-digest: list<u8>,
+  }
+
+  record tool-selection {
+    advertised: list<tool-spec>,
+    additional: list<tool-spec>,
+    selected-dynamic: list<dynamic-function-tool>,
+  }
+
+  record structured-response-format {
+    name: string,
+    description: string,
+    schema-json: string,
+  }
+
+  enum service-tier-preference { off, ultrafast }
+  enum premium-latency-capability { unknown, unsupported, ultrafast }
+  enum served-service-tier { standard, flex, priority, ultrafast }
+
+  record provider-options {
+    service-tier: service-tier-preference,
+    reasoning: option<string>,
+    fast: bool,
+    parallel-tool-calls: option<bool>,
+    prompt-caching: bool,
+    /// Gateway providers to try, first preference first.
+    provider-order: list<string>,
+    /// Whether provider-order restricts rather than prefers.
+    provider-strict: bool,
+  }
+
+  record request-options {
+    max-output-tokens: option<u32>,
+    vision: vision-mode,
+    response-format: option<structured-response-format>,
+    deadline-millis: option<u64>,
+    retries: attempt-owner,
+    provider: provider-options,
+  }
+
+  record image {
+    media-type: string,
+    data: list<u8>,
+  }
+
+  record message-images {
+    message-index: u32,
+    images: list<image>,
+  }
+
+  record tool-call {
+    id: string,
+    name: string,
+    arguments-json: string,
+    provenance: tool-provenance,
+    provisional-id: option<string>,
+  }
+
+  variant tool-provenance {
+    local,
+    provider-executed(string),
+  }
+
+  variant message {
+    system(string),
+    user(user-message),
+    permission-feedback(permission-feedback),
+    assistant(assistant-message),
+    tool-result(tool-result-message),
+  }
+
+  record user-message {
+    content: string,
+    images: list<image-attachment>,
+  }
+
+  record image-attachment {
+    id: u32,
+    path: string,
+    media-type: string,
+    snapshot-path: option<string>,
+    snapshot-sha256: option<string>,
+  }
+
+  record permission-feedback {
+    content: string,
+    tool-call-id: option<string>,
+  }
+
+  record assistant-message {
+    content: option<string>,
+    tool-calls: list<tool-call>,
+    provider-replay: option<provider-replay>,
+    standalone-response: bool,
+  }
+
+  record provider-replay {
+    provider: string,
+    model: string,
+    /// Opaque JSON meaningful only to the route that wrote it.
+    parts-json: string,
+  }
+
+  enum tool-status {
+    success,
+    error,
+    cancelled,
+    denied,
+  }
+
+  record tool-result-message {
+    tool-call-id: string,
+    tool-name: string,
+    content: string,
+    status: tool-status,
+    images: list<tool-output-image>,
+    output-fragments: list<tool-output-fragment>,
+  }
+
+  record tool-output-image {
+    /// Base64-encoded image bytes retained by the native serializer.
+    data-base64: string,
+    media-type: string,
+  }
+
+  record linked-resource {
+    uri: string,
+    media-type: option<string>,
+    text: option<string>,
+  }
+
+  variant tool-output-fragment {
+    /// One complete JSON value, preserved separately from its text projection.
+    json(string),
+    linked-resource(linked-resource),
+  }
+
+  record turn-request {
+    model: string,
+    /// Trusted system instructions; must not appear again in `messages`.
+    instructions: list<message>,
+    messages: list<message>,
+    tools: tool-selection,
+    tool-choice: tool-choice,
+    options: request-options,
+    images: list<message-images>,
+  }
+
+  enum finish-reason {
+    stop,
+    tool-calls,
+    length,
+    content-filter,
+    provider-error,
+    other,
+  }
+
+  record provider-usage {
+    input-tokens: option<u64>,
+    output-tokens: option<u64>,
+    cache-read-tokens: option<u64>,
+    cache-write-tokens: option<u64>,
+    reasoning-tokens: option<u64>,
+  }
+
+  /// What the host's model catalog says one model can do. A window of zero
+  /// is the catalog saying nothing about that size.
+  record model-capabilities {
+    model: string,
+    reasoning: bool,
+    reasoning-efforts: list<string>,
+    fast-mode: bool,
+    premium-latency: premium-latency-capability,
+    tool-use: bool,
+    vision: bool,
+    file-input: bool,
+    web-search: bool,
+    explicit-caching: bool,
+    implicit-caching: bool,
+    context-window: u32,
+    max-output-tokens: u32,
+  }
+
+  record turn-outcome {
+    content: option<string>,
+    tool-calls: list<tool-call>,
+    generation-id: option<string>,
+    /// The gateway provider that served the turn.
+    served-provider: option<string>,
+    served-service-tier: option<served-service-tier>,
+    usage: provider-usage,
+    billing: option<billing>,
+    generation-metadata-invalid: bool,
+    delivery-ambiguous: bool,
+    provider-result-fault: option<provider-result-fault>,
+    provider-failure-cause: option<provider-failure-cause>,
+    provider-failure-detail: option<string>,
+    /// Opaque route state for the next request of this turn.
+    provider-state-json: option<string>,
+    finish-reason: option<finish-reason>,
+  }
+
+  record billing {
+    created-at-millis: s64,
+    model: string,
+    total-cost: f64,
+    input-tokens: u64,
+    output-tokens: u64,
+    cache-read-tokens: u64,
+    cache-write-tokens: u64,
+    reasoning-tokens: option<u64>,
+    billable-web-search-calls: u64,
+  }
+
+  enum provider-result-fault {
+    identity-absent,
+    identity-empty,
+    identity-wrong-type,
+    unmatched,
+    ambiguous,
+    missing-result,
+    incomplete-streamed-input,
+    invalid-tool-input,
+    conflicting-tool-name,
+    malformed-provider-executed,
+    provenance-contradiction,
+    malformed-preliminary,
+    duplicate-result,
+  }
+
+  enum provider-failure-cause {
+    gateway-stream-timeout,
+    non-retryable,
+    rate-limited,
+  }
+
+  record tool-call-started {
+    id: string,
+    name: string,
+  }
+
+  record tool-arguments-chunk {
+    id: string,
+    chunk: string,
+  }
+
+  variant stream-event {
+    content(string),
+    reasoning(string),
+    tool-call-started(tool-call-started),
+    tool-arguments(tool-arguments-chunk),
+    finished(turn-outcome),
+  }
+
+  enum delivery {
+    definitely-unsent,
+    possibly-sent,
+  }
+
+  enum network-failure-cause {
+    transport-interrupted,
+    system-resumed,
+    connectivity-lost,
+    stream-stalled,
+  }
+
+  record network-failure {
+    cause: network-failure-cause,
+    delivery: delivery,
+  }
+
+  record rate-limited {
+    retry-after-millis: option<u64>,
+  }
+
+  record upstream-error {
+    status: u16,
+    message: string,
+  }
+
+  record transport-error {
+    message: string,
+    failure: network-failure,
+  }
+
+  variant provider-error {
+    unauthorized(string),
+    rate-limited(rate-limited),
+    bad-request(string),
+    upstream(upstream-error),
+    transport(transport-error),
+    malformed(string),
+    cancelled,
+  }
+}

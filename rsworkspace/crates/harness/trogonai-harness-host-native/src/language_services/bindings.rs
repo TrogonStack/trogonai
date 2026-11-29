@@ -1,5 +1,5 @@
 wasmtime::component::bindgen!({
-    path: "wit",
+    path: "../../../wit",
     world: "trogonstack:trogonai-lsp/language-server@0.1.0",
     with: {
         "wasi:clocks": wasmtime_wasi::p3::bindings::clocks,

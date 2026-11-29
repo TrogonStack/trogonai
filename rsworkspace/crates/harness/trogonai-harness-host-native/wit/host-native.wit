@@ -1,3 +1,0 @@
-// The root package the host's bindings are generated from. It declares no
-// worlds: each `bindgen!` names a world from a package under `deps/`.
-package trogonstack:trogonai-host-native@0.1.0;

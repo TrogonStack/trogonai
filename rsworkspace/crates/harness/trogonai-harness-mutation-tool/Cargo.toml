@@ -1,0 +1,33 @@
+[package]
+name = "trogonai-harness-mutation-tool"
+description = "workspace-mutation-tool role guest: write_file by default, edit_file with the `edit` feature, create_folder with the `create-folder` feature, delete_file with the `delete-file` feature, rename_file with the `rename-file` feature, copy_file with the `copy-file` feature."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+publish = false
+
+[lib]
+name = "trogonai_harness_mutation_tool"
+crate-type = ["cdylib"]
+
+[features]
+default = []
+edit = []
+create-folder = []
+delete-file = []
+rename-file = []
+copy-file = []
+
+[dependencies]
+serde_json = { workspace = true }
+wit-bindgen = { version = "=0.62.0", default-features = true, features = ["async-spawn", "inter-task-wakeup"] }
+
+[lints.rust]
+unsafe_code = "deny"
+unexpected_cfgs = { level = "deny", check-cfg = ['cfg(coverage)', 'cfg(coverage_nightly)', 'cfg(dylint_lib, values(any()))'] }
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

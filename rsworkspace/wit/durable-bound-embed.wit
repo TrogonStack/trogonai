@@ -1,0 +1,7 @@
+package trogonstack:trogonai@0.1.0;
+
+/// Explicit durable profile requiring an independently bound host provider.
+world durable-bound-embed {
+  include durable-embed;
+  import trogonstack:trogonai-provider/host-provider-binding@0.1.0;
+}

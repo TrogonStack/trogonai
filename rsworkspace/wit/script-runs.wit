@@ -1,0 +1,130 @@
+package trogonstack:trogonai@0.1.0;
+
+/// Running a short program the model wrote, in a sandbox the host owns.
+///
+/// Code mode lets the model chain MCP tool calls inside one program. The
+/// program never calls a tool itself: when it asks for one, or asks what tools
+/// exist, the run pauses and hands the request back, and the agent answers it
+/// under the turn's own policy. A run can only move past a pause by being
+/// answered, so a program cannot answer its own approval.
+///
+/// Optional: a host without a sandbox says so through `available`, and refuses
+/// every `start` as unavailable.
+interface script-runs {
+  /// The bounds one program runs under. None may be zero, and the host may
+  /// lower any of them.
+  record script-limits {
+    /// Wall-clock time for the whole run, including time spent paused.
+    deadline-ms: u64,
+    /// Instructions the engine may execute.
+    fuel: u64,
+    /// Bytes of memory the program may hold.
+    memory-bytes: u64,
+  }
+
+  /// How much a catalogue search tells the program about each tool.
+  enum search-detail { name, description, schema }
+
+  /// A program's search of the MCP tool catalogue.
+  record tool-search {
+    /// The words to match. Empty with a server lists that server's tools.
+    query: string,
+    /// When set, only this server's tools are considered.
+    server: option<string>,
+    /// How many matches to return. Zero means the agent's default.
+    limit: u32,
+    /// How much to say about each match.
+    detail: search-detail,
+  }
+
+  /// A tool the program asks to have called, exactly as it asked.
+  record tool-request {
+    name: string,
+    arguments-json: string,
+  }
+
+  /// What a paused program asked for.
+  variant script-request {
+    call-tool(tool-request),
+    list-servers,
+    search-tools(tool-search),
+    describe-tool(string),
+  }
+
+  /// The agent's answer to one request.
+  variant tool-answer {
+    /// The answer, as JSON.
+    value(string),
+    /// The request was refused or failed; the program sees a thrown error.
+    refused(string),
+  }
+
+  /// How a program ended without returning.
+  variant script-stop {
+    threw(string),
+    out-of-fuel,
+    out-of-memory,
+    deadline-exceeded,
+    cancelled,
+    invalid-result,
+    engine(string),
+  }
+
+  /// A program that returned.
+  record script-finished {
+    /// Its result as JSON.
+    value: string,
+    /// What it wrote to `console`, bounded by the host.
+    console: string,
+  }
+
+  /// A program that ended without a result.
+  record script-stopped {
+    /// How it ended.
+    stop: script-stop,
+    /// What it wrote to `console` before it ended, bounded by the host.
+    console: string,
+  }
+
+  /// Where a run is after it starts or after a request is answered.
+  variant script-step {
+    /// Paused until this request is answered.
+    paused(script-request),
+    /// The program returned.
+    finished(script-finished),
+    /// The program ended without a result.
+    stopped(script-stopped),
+  }
+
+  /// Why a program could not start.
+  variant start-error {
+    /// The host has no sandbox, or could not prepare it.
+    unavailable(string),
+    /// A limit was zero.
+    invalid-limits(string),
+  }
+
+  /// Why a run could not move.
+  enum run-error {
+    /// An answer was given to a run that is not paused, or none was given to
+    /// one that is.
+    not-paused,
+    /// The run already ended, or was cancelled.
+    abandoned,
+  }
+
+  /// One program. Dropping it abandons the run and cancels it.
+  resource run {
+    /// Runs to the first step when `answer` is `none`, and otherwise answers
+    /// the current pause and runs to the next step.
+    next: async func(answer: option<tool-answer>) -> result<script-step, run-error>;
+    /// Stops the run where it is.
+    cancel: func();
+  }
+
+  /// Whether this host can run programs at all.
+  available: func() -> bool;
+
+  /// Prepares `program` to run under `limits`. Nothing runs until `next`.
+  start: func(program: string, limits: script-limits) -> result<run, start-error>;
+}

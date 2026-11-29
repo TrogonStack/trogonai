@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+#MISE description="Validate the otel/semconv/harness Weaver registry against its naming policy and check the generated constants are current"
+set -euo pipefail
+
+ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
+cd "$ROOT"
+
+read -r -a weaver <<< "${WEAVER:-weaver}"
+committed="rsworkspace/crates/harness/trogonai-harness-otlp-exporter/src/semconv/mod.rs"
+
+"${weaver[@]}" registry check --registry otel/semconv/harness/registry --policy otel/semconv/harness/policies
+
+# Generated under the repository so a containerised Weaver can write it.
+scratch="rsworkspace/target/semconv-harness-check"
+rm -rf "$scratch"
+"${weaver[@]}" registry generate \
+  --registry otel/semconv/harness/registry \
+  --templates otel/semconv/harness/templates \
+  rust "$scratch"
+(cd rsworkspace && rustfmt --edition 2024 --config-path rustfmt.toml "target/semconv-harness-check/mod.rs")
+if ! diff -u "$committed" "$scratch/mod.rs"; then
+  echo "semconv: $committed is stale; run mise run semconv:harness-generate" >&2
+  exit 1
+fi

@@ -1,0 +1,119 @@
+package trogonstack:trogonai@0.1.0;
+
+interface workspace {
+  enum workspace-error {
+    unavailable,
+    invalid-contract,
+    invalid-input,
+    denied,
+    cancelled,
+    deadline,
+    too-large,
+    failed,
+  }
+
+  enum command-permission {
+    allow-sandboxed,
+    prompt,
+  }
+
+  record workspace-info {
+    root: string,
+    cwd: string,
+    home: string,
+    git-available: bool,
+    ephemeral: bool,
+    permission: command-permission,
+  }
+
+  record captured-output {
+    bytes: list<u8>,
+    total-bytes: u64,
+    truncated: bool,
+  }
+
+  record command-result {
+    exit-code: s32,
+    stdout: captured-output,
+    stderr: captured-output,
+  }
+
+  info: async func() -> result<option<workspace-info>, workspace-error>;
+  execute: async func(command: string, timeout-ms: u32) -> result<command-result, workspace-error>;
+}
+
+interface clipboard {
+  enum clipboard-error {
+    unavailable,
+    denied,
+    too-large,
+    failed,
+  }
+
+  read-text: async func() -> result<option<string>, clipboard-error>;
+  write-text: async func(text: string) -> result<_, clipboard-error>;
+}
+
+interface url-opener {
+  enum open-outcome {
+    opened,
+    unsupported,
+    denied,
+    failed,
+  }
+
+  open: async func(url: string) -> open-outcome;
+}
+
+interface terminal-host {
+  use types.{terminal-size};
+
+  /// One-based cursor cell. Both coordinates are at least 1.
+  record cursor {
+    row: u16,
+    column: u16,
+  }
+
+  /// An eight-bit color channel triple.
+  record rgb {
+    red: u8,
+    green: u8,
+    blue: u8,
+  }
+
+  /// A detected terminal background.
+  record background {
+    /// Whether the background is light enough for dark foreground text.
+    light: bool,
+    color: rgb,
+  }
+
+  enum terminal-error {
+    unavailable,
+    hung-up,
+    invalid-size,
+    /// The host probe deadline elapsed before a complete reply arrived.
+    timed-out,
+    failed,
+  }
+
+  enum input-readiness {
+    readable,
+    timed-out,
+    hung-up,
+  }
+
+  size: async func() -> result<terminal-size, terminal-error>;
+  poll-input: async func(timeout-ms: option<u32>) -> result<input-readiness, terminal-error>;
+  /// Labels the terminal. An empty title clears the label and hands the
+  /// terminal its own title back.
+  set-title: async func(title: string) -> result<_, terminal-error>;
+  set-raw-mode: async func(enabled: bool) -> result<_, terminal-error>;
+  /// Queries the cursor. The host writes the probe, enforces its deadline,
+  /// and consumes the control reply so those bytes do not become user input.
+  cursor-position: async func() -> result<cursor, terminal-error>;
+  /// Queries the background color. The host writes the probe, enforces its
+  /// deadline, and consumes the control reply so those bytes do not become
+  /// user input.
+  query-background: async func() -> result<background, terminal-error>;
+}

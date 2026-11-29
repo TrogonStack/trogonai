@@ -1,0 +1,38 @@
+[package]
+name = "trogonai-harness-workspace-read-tool"
+description = "workspace-read-tool role guests: read_file and list_files over host-admitted workspace handles."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+publish = false
+
+[lib]
+name = "trogonai_harness_workspace_read_tool"
+crate-type = ["cdylib"]
+
+[dependencies]
+trogonai-harness-tool-text = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+trogonai-harness-contracts = { workspace = true }
+trogonai-harness-text = { workspace = true }
+trogonai-harness-types = { workspace = true }
+trogonai-harness-workspace = { workspace = true }
+sha2 = { workspace = true }
+wit-bindgen = { version = "=0.62.0", default-features = true, features = ["async-spawn", "inter-task-wakeup"] }
+
+[features]
+default = []
+# Builds the list_files tool instead of read_file. One role component
+# describes exactly one tool, so each is its own artifact.
+list = []
+
+[lints.rust]
+unsafe_code = "deny"
+unexpected_cfgs = { level = "deny", check-cfg = ['cfg(coverage)', 'cfg(coverage_nightly)', 'cfg(dylint_lib, values(any()))'] }
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
