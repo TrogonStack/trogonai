@@ -29,6 +29,7 @@ use trogon_sandbox_contract::{
 use trogon_sandbox_protocol::subjects::{
     SNAPSHOT_ACCOUNTING_REQUEST, SNAPSHOT_PUBLISHED, SNAPSHOT_TAG_KV_BUCKET, lease_released, worker_snapshot_export,
 };
+use trogon_sandbox_snapshot_builder::security::{SbomRequirement, UnscoredFindings};
 use trogon_sandbox_snapshot_builder::{
     BuilderConfig, SnapshotBuilder, SnapshotBuilderError, SnapshotBuilderMetrics, SnapshotKvStore,
 };
@@ -95,6 +96,8 @@ fn fixture_config(server: &JetStreamTestServer) -> BuilderConfig {
         cosign_kms_uri: None,
         scan_cvss_threshold: 7.0,
         require_scan_pass: false,
+        unscored_findings: UnscoredFindings::Refuse,
+        sbom: SbomRequirement::Required,
         oci_insecure_registries: Vec::new(),
         dispatch_signer: None,
     }
@@ -148,7 +151,7 @@ fn fixture_release(id: &str, timestamp: u64, tag: Option<&str>) -> Boxed<LeaseRe
             target_repository: REPOSITORY.to_string(),
             retention: None,
             prewarm: None,
-            tag_name: tag.map(str::to_string),
+            tag_name: tag.map(SnapshotTagName::new).transpose()?,
         }),
         worker_id: Some(WorkerId::new(WORKER)?),
         correlation_id: None,

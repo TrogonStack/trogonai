@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
-use trogon_sandbox_snapshot_builder::security::{TrivyError, max_cvss_score, scan_path, trivy_available};
+use trogon_sandbox_snapshot_builder::security::{
+    TrivyError, UnscoredFindings, scan_path, summarize_cvss, trivy_available,
+};
 
 type Boxed<T> = Result<T, Box<dyn std::error::Error>>;
 type TestResult = Boxed<()>;
@@ -102,8 +104,8 @@ fn write_image_archive(dir: &Path, files: &[(&str, &[u8])]) -> Boxed<PathBuf> {
 
 /// The highest score the scanner reports for `input`, whether or not it reaches the ceiling.
 async fn observed_score(input: &Path) -> Boxed<f64> {
-    match scan_path(input, CVSS_CEILING, true).await {
-        Ok(report) => Ok(max_cvss_score(&report)?),
+    match scan_path(input, CVSS_CEILING, true, UnscoredFindings::Allow).await {
+        Ok(report) => Ok(summarize_cvss(&report)?.max_score),
         Err(TrivyError::PolicyViolation { max_score, .. }) => Ok(max_score),
         Err(error) => Err(error.into()),
     }
@@ -112,7 +114,7 @@ async fn observed_score(input: &Path) -> Boxed<f64> {
 async fn assert_blocked_at_the_policy_threshold(input: &Path) -> TestResult {
     let observed = observed_score(input).await?;
     assert!(observed >= POLICY_THRESHOLD, "observed score {observed}");
-    let outcome = scan_path(input, POLICY_THRESHOLD, true).await;
+    let outcome = scan_path(input, POLICY_THRESHOLD, true, UnscoredFindings::Allow).await;
     assert!(
         matches!(
             outcome,
@@ -152,9 +154,9 @@ async fn an_image_without_packages_passes_the_gate_with_its_report() -> TestResu
     with_trivy(async {
         let dir = tempfile::tempdir()?;
         let archive = write_image_archive(dir.path(), &[("etc/motd", b"fixture\n")])?;
-        let report = scan_path(&archive, POLICY_THRESHOLD, true).await?;
+        let report = scan_path(&archive, POLICY_THRESHOLD, true, UnscoredFindings::Allow).await?;
         assert!(!report.is_empty(), "a passing scan keeps the report it attaches");
-        assert!(max_cvss_score(&report)?.abs() < f64::EPSILON);
+        assert!(summarize_cvss(&report)?.max_score.abs() < f64::EPSILON);
         Ok(())
     })
     .await
@@ -167,7 +169,7 @@ async fn an_archive_that_is_not_an_image_fails_the_scan_instead_of_passing() -> 
         let dir = tempfile::tempdir()?;
         let archive = dir.path().join("empty.tar");
         std::fs::write(&archive, tar_of(&[])?)?;
-        let outcome = scan_path(&archive, POLICY_THRESHOLD, true).await;
+        let outcome = scan_path(&archive, POLICY_THRESHOLD, true, UnscoredFindings::Allow).await;
         assert!(matches!(outcome, Err(TrivyError::ScanFailed(_))), "{outcome:?}");
         Ok(())
     })

@@ -25,7 +25,9 @@ trogon-sandbox-snapshot-builder --nats-url nats://127.0.0.1:4222 --registry-url 
 ```
 
 Every flag has an environment variable, shown by `--help`. Scanning needs `trivy` and `syft` on the path, and
-signing needs `--cosign-kms-uri`. Metrics are served on the address from `--metrics-addr`:
+signing needs `--cosign-kms-uri`. A vulnerability with no CVSS score fails the gate unless
+`--allow-unscored-findings` is set, and a bill of materials that cannot be generated fails the pipeline unless
+`--allow-missing-sbom` is set. Metrics are served on the address from `--metrics-addr`:
 
 - `snapshot_builder_pushed_total` by `artifact_type`
 - `snapshot_builder_failed_total` by `reason`
