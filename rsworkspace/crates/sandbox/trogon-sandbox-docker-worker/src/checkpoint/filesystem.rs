@@ -1,5 +1,7 @@
-//! Store only the source container's committed writable layer. Reassemble it with
-//! the local, pinned parent image so defaults and lower layers come from Docker.
+//! Store only the layers the source container added to its original image. Reassemble
+//! them with the local, pinned parent image so defaults and lower layers come from Docker.
+//! A container restored from a checkpoint runs on a temporary rebuilt image, so its own
+//! checkpoint names that image's original parent and carries every layer on top of it.
 use std::fs::File;
 use std::io::{Read, Seek};
 use std::path::Path;
@@ -12,13 +14,19 @@ use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use tokio_util::io::ReaderStream;
 use trogon_sandbox_contract::Digest;
 
-const LAYER: &str = "writable.tar";
 const METADATA: &str = "filesystem.json";
+/// Names the original image a rebuilt checkpoint image extends.
+const PARENT_LABEL: &str = "sandbox.trogon.live/checkpoint-parent";
 
 #[derive(Deserialize, Serialize)]
 struct Filesystem {
     parent: Digest,
-    diff_id: Option<Digest>,
+    /// Diff IDs of the layers above `parent`, lowest first.
+    layers: Vec<Digest>,
+}
+
+fn layer_file(index: usize) -> String {
+    format!("writable-{index}.tar")
 }
 
 #[derive(Deserialize, Serialize)]
@@ -59,6 +67,20 @@ fn manifest(file: &mut File) -> anyhow::Result<Manifest> {
     Ok(manifest)
 }
 
+/// The image a checkpoint of a container running `image` must name as its parent.
+pub(crate) async fn checkpoint_parent(docker: &Docker, image: &str) -> anyhow::Result<Digest> {
+    let inspected = docker.inspect_image(image).await?;
+    let rebuilt_from = inspected
+        .config
+        .and_then(|config| config.labels)
+        .and_then(|mut labels| labels.remove(PARENT_LABEL));
+    let id = match rebuilt_from {
+        Some(parent) => docker.inspect_image(&parent).await?.id,
+        None => inspected.id,
+    };
+    Ok(Digest::new(id.context("source image ID")?)?)
+}
+
 pub(crate) async fn capture(docker: &Docker, parent: Digest, commit: &str, dir: &Path) -> anyhow::Result<()> {
     let original = docker
         .inspect_image(parent.as_str())
@@ -75,24 +97,28 @@ pub(crate) async fn capture(docker: &Docker, parent: Digest, commit: &str, dir: 
     let delta = committed
         .strip_prefix(original.as_slice())
         .context("committed layer chain does not extend the source image")?;
-    let diff_id = match delta {
-        [] => None,
-        [digest] => {
-            let mut image = save_image(docker, commit).await?;
-            let output = dir.join(LAYER);
-            tokio::task::spawn_blocking(move || {
-                let layer = manifest(&mut image)?.layers.pop().context("commit has no layers")?;
-                visit(&mut image, &layer, |r| {
-                    std::io::copy(r, &mut File::create_new(output)?)?;
+    let layers = delta.iter().cloned().map(Digest::new).collect::<Result<Vec<_>, _>>()?;
+    if !layers.is_empty() {
+        let mut image = save_image(docker, commit).await?;
+        let dir = dir.to_owned();
+        let count = layers.len();
+        tokio::task::spawn_blocking(move || {
+            let archived = manifest(&mut image)?.layers;
+            let start = archived
+                .len()
+                .checked_sub(count)
+                .context("commit archive lists fewer layers than its image")?;
+            for (index, layer) in archived[start..].iter().enumerate() {
+                visit(&mut image, layer, |r| {
+                    std::io::copy(r, &mut File::create_new(dir.join(layer_file(index)))?)?;
                     Ok(())
-                })
-            })
-            .await??;
-            Some(Digest::new(digest.clone())?)
-        }
-        _ => anyhow::bail!("Docker commit added more than one writable layer"),
-    };
-    std::fs::write(dir.join(METADATA), serde_json::to_vec(&Filesystem { parent, diff_id })?)?;
+                })?;
+            }
+            anyhow::Ok(())
+        })
+        .await??;
+    }
+    std::fs::write(dir.join(METADATA), serde_json::to_vec(&Filesystem { parent, layers })?)?;
     Ok(())
 }
 
@@ -104,16 +130,25 @@ fn append(builder: &mut tar::Builder<File>, name: &str, size: u64, contents: imp
     Ok(())
 }
 
-fn rebuild(mut base: File, delta: File, digest: Digest, tag: String) -> anyhow::Result<File> {
+fn rebuild(mut base: File, dir: &Path, fs: &Filesystem, tag: String) -> anyhow::Result<File> {
     let mut image = manifest(&mut base)?;
     let mut config: serde_json::Value = visit(&mut base, &image.config, |r| Ok(serde_json::from_reader(r)?))?;
     config["rootfs"]["diff_ids"]
         .as_array_mut()
         .context("invalid parent diff_ids")?
-        .push(serde_json::json!(digest));
+        .extend(fs.layers.iter().map(|digest| serde_json::json!(digest)));
     if let Some(history) = config["history"].as_array_mut() {
-        history.push(serde_json::json!({"created_by":"TrogonAI live checkpoint"}));
+        history.extend(
+            fs.layers
+                .iter()
+                .map(|_| serde_json::json!({"created_by":"TrogonAI live checkpoint"})),
+        );
     }
+    let labels = &mut config["config"]["Labels"];
+    if !labels.is_object() {
+        *labels = serde_json::json!({});
+    }
+    labels[PARENT_LABEL] = serde_json::json!(fs.parent);
     let mut builder = tar::Builder::new(tempfile::tempfile()?);
     // Copy only the layers listed by the trusted local base. Names in the incoming
     // checkpoint never become paths or image tags in the daemon's load archive.
@@ -129,8 +164,12 @@ fn rebuild(mut base: File, delta: File, digest: Digest, tag: String) -> anyhow::
     let config = serde_json::to_vec(&config)?;
     image.config = "checkpoint-config.json".into();
     append(&mut builder, &image.config, config.len() as u64, config.as_slice())?;
-    append(&mut builder, LAYER, delta.metadata()?.len(), delta)?;
-    image.layers.push(LAYER.into());
+    for index in 0..fs.layers.len() {
+        let name = layer_file(index);
+        let delta = File::open(dir.join(&name))?;
+        append(&mut builder, &name, delta.metadata()?.len(), delta)?;
+        image.layers.push(name);
+    }
     image.repo_tags = Some(vec![tag]);
     let manifest = serde_json::to_vec(&[image])?;
     append(
@@ -156,14 +195,14 @@ pub(crate) async fn restore(
     ensure!(base == fs.parent.as_str(), "checkpoint parent image has changed");
     let loaded = cell
         .get_or_try_init(|| async {
-            let Some(diff_id) = fs.diff_id else {
+            if fs.layers.is_empty() {
                 return anyhow::Ok(LoadedImage { image: base, tag: None });
-            };
+            }
             let archive = save_image(docker, &base).await?;
-            let delta = File::open(dir.join(LAYER))?;
             let tag = TemporaryTag::new(docker.clone());
             let name = tag.name.clone();
-            let image = tokio::task::spawn_blocking(move || rebuild(archive, delta, diff_id, name)).await??;
+            let dir = dir.to_owned();
+            let image = tokio::task::spawn_blocking(move || rebuild(archive, &dir, &fs, name)).await??;
             let stream = ReaderStream::new(tokio::fs::File::from_std(image));
             let options = bollard::query_parameters::ImportImageOptions::default();
             let mut response = docker.import_image_stream(options, stream, None);

@@ -202,6 +202,93 @@ async fn fork_workbook(children: usize, edits: WorkbookEdits) -> TestResult {
     Ok(assert_images_removed(&images).await?)
 }
 
+async fn sh(container: &str, script: &str) -> anyhow::Result<()> {
+    let output = tokio::process::Command::new("docker")
+        .args(["exec", container, "sh", "-c", script])
+        .output()
+        .await?;
+    anyhow::ensure!(
+        output.status.success(),
+        "{script} on {container}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
+/// A restored child runs on a temporary image, so its own checkpoint must still
+/// restore from the original Calc image after that child is gone, with every
+/// generation's files and the unsaved workbook intact.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires Linux Docker with CRIU and the Calc fixture image"]
+async fn restored_child_checkpoints_again() -> TestResult {
+    let registry = Zot::start().await?;
+    let mut worker = build_registry_provider(&registry, Default::default()).await?;
+    Arc::get_mut(&mut worker.provider)
+        .context("provider shared before probe")?
+        .probe_live_checkpoint()
+        .await?;
+
+    let leases = [fresh_lease_id(), fresh_lease_id(), fresh_lease_id()];
+    let mut images = Vec::new();
+    let result: TestResult = async {
+        let target = SnapshotPushTarget {
+            registry: registry.registry.clone(),
+            repository: "snapshots/test/calc".into(),
+            artifact_type: ArtifactType::SandboxRootfsV1,
+        };
+        let marker = fresh_id();
+        let mut request = desktop_request(lease_request_on_image("calc", BootMode::EntrypointDefault, IMAGE)?)?;
+        for (generation, lease) in leases.iter().enumerate() {
+            let container = worker.lease(&request, lease).await?.sandbox_id.to_string();
+            images.extend(image_of(&container, "{{.Image}}").await?);
+            if generation == 0 {
+                workbook(&container, "seed", &marker, None).await?;
+                workbook(&container, "edit", &marker, Some("generation-0")).await?;
+            } else {
+                workbook(&container, "verify", &marker, Some("generation-0")).await?;
+            }
+            for earlier in 0..generation {
+                sh(
+                    &container,
+                    &format!("test \"$(cat /var/tmp/generation-{earlier})\" = {marker}"),
+                )
+                .await?;
+            }
+            sh(&container, &format!("echo {marker} > /var/tmp/generation-{generation}")).await?;
+            let receipt = worker
+                .checkpoint_for_lease(lease, &target)
+                .await
+                .with_context(|| format!("checkpoint Calc generation {generation}"))?;
+            if generation > 0 {
+                // The next generation must not depend on this one's temporary image.
+                worker.cancel(&leases[generation - 1]).await?;
+            }
+            let artifact = OciArtifactRef {
+                registry: target.registry.clone(),
+                repository: target.repository.clone(),
+                digest: receipt.digest,
+                artifact_type: receipt.artifact_type,
+            };
+            request = desktop_request(snapshot_lease_with_parent(
+                &artifact,
+                "calc",
+                Some(OciImageRef::parse_unqualified(IMAGE)),
+            )?)?;
+        }
+        Ok(())
+    }
+    .await;
+
+    let cleanup = join_all(leases.iter().map(|lease| worker.cancel(lease))).await;
+    result?;
+    for cancelled in cleanup {
+        cancelled?;
+    }
+    images.sort();
+    images.dedup();
+    Ok(assert_images_removed(&images).await?)
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires Linux Docker with CRIU and the Calc fixture image"]
 async fn four_children_retain_independent_edits() -> TestResult {

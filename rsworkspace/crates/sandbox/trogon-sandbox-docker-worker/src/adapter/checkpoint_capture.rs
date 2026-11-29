@@ -4,6 +4,40 @@ use bollard::models::ContainerConfig;
 use bollard::query_parameters::{CommitContainerOptionsBuilder, RemoveImageOptionsBuilder};
 use trogon_sandbox_providers::CheckpointCreateSpec;
 
+const THAW_ATTEMPTS: u32 = 3;
+
+/// The checkpoint source is still paused, so it can no longer run work.
+#[derive(Debug, thiserror::Error)]
+#[error("could not thaw checkpoint source {container}{}", capture_failure(.capture))]
+pub(crate) struct SourceThawFailed {
+    container: String,
+    /// The capture failure that preceded the thaw, if there was one.
+    capture: Option<anyhow::Error>,
+    #[source]
+    source: bollard::errors::Error,
+}
+
+fn capture_failure(capture: &Option<anyhow::Error>) -> String {
+    capture
+        .as_ref()
+        .map(|error| format!(" after checkpoint failed: {error:#}"))
+        .unwrap_or_default()
+}
+
+async fn thaw(docker: &bollard::Docker, container: &str) -> Result<(), bollard::errors::Error> {
+    let mut attempt = 1;
+    loop {
+        match docker.unpause_container(container).await {
+            Err(error) if attempt < THAW_ATTEMPTS => {
+                tracing::warn!(%container, %error, attempt, "retrying checkpoint source thaw");
+                tokio::time::sleep(std::time::Duration::from_millis(200 * u64::from(attempt))).await;
+                attempt += 1;
+            }
+            result => return result,
+        }
+    }
+}
+
 impl DockerWorkerProvider {
     pub(crate) async fn checkpoint_container(
         &self,
@@ -29,8 +63,7 @@ impl DockerWorkerProvider {
                 .await?
                 .image
                 .context("source container image")?;
-            let parent = docker.inspect_image(&parent).await?.id.context("source image ID")?;
-            let parent = Digest::new(parent)?;
+            let parent = filesystem::checkpoint_parent(&docker, &parent).await?;
             docker
                 .pause_container(&container)
                 .await
@@ -51,25 +84,33 @@ impl DockerWorkerProvider {
                 anyhow::Ok(image.id)
             }
             .await;
-            let thaw = docker
-                .unpause_container(&container)
-                .await
-                .context("thaw checkpoint source");
+            let thawed = thaw(&docker, &container).await;
             drop(gate);
-            let image = match capture {
-                Ok(image) => image,
-                Err(error) => {
-                    thaw.with_context(|| format!("checkpoint failed ({error:#}) and source thaw failed"))?;
-                    return Err(error);
+            let remove = |image: String| {
+                let docker = docker.clone();
+                async move {
+                    let options = RemoveImageOptionsBuilder::new().noprune(true).build();
+                    docker.remove_image(&image, Some(options), None).await
                 }
             };
-            let captured = async {
-                thaw?;
-                filesystem::capture(&docker, parent, &image, dir.path()).await
-            }
-            .await;
-            let options = RemoveImageOptionsBuilder::new().noprune(true).build();
-            let cleanup = docker.remove_image(&image, Some(options), None).await;
+            let image = match (capture, thawed) {
+                (capture, Ok(())) => capture?,
+                (capture, Err(source)) => {
+                    if let Ok(image) = &capture
+                        && let Err(cleanup) = remove(image.clone()).await
+                    {
+                        tracing::warn!(%image, %cleanup, "failed to remove temporary checkpoint commit");
+                    }
+                    return Err(SourceThawFailed {
+                        container,
+                        capture: capture.err(),
+                        source,
+                    }
+                    .into());
+                }
+            };
+            let captured = filesystem::capture(&docker, parent, &image, dir.path()).await;
+            let cleanup = remove(image.clone()).await;
             if let Err(error) = captured {
                 if let Err(cleanup) = cleanup {
                     tracing::warn!(%image, %cleanup, "failed to remove temporary checkpoint commit");

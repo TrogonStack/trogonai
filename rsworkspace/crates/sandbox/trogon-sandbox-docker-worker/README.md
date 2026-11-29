@@ -29,16 +29,20 @@ hardening. Ordinary root filesystem snapshots and restores are available indepen
 ### Export
 
 1. The worker pauses the source container, captures its processes with CRIU, and commits the filesystem while
-   the source is still frozen. It resumes the parent before exporting or uploading the immutable commit.
-2. The worker stores the committed writable layer, the original Docker image ID and the CRIU files in a compressed
-   `SandboxRootfsV1` artifact. External volumes require their own storage lifecycle. The checkpoint layer carries
-   `trogon.docker.checkpoint.v1=true`, its checkpoint name and `trogon.docker.checkpoint.format=writable-layer-v2`.
+   the source is still frozen. It resumes the parent before exporting or uploading the immutable commit. If the
+   parent cannot be resumed after a few attempts, the worker retires the lease rather than leave it paused.
+2. The worker stores the layers the source added to its original Docker image, that image's ID and the CRIU files
+   in a compressed `SandboxRootfsV1` artifact. External volumes require their own storage lifecycle. The checkpoint
+   layer carries `trogon.docker.checkpoint.v1=true`, its checkpoint name and
+   `trogon.docker.checkpoint.format=writable-layer-v2`.
 
 ### Restore
 
 The worker verifies that the requested parent resolves to the captured image ID and combines its local layers and
-image configuration with the writable layer. Concurrent restores can share the temporary image until Docker has
-created their containers. Older, process-only checkpoints continue to restore from their specified parent image.
+image configuration with the checkpoint layers. Concurrent restores share the temporary image, which Docker deletes
+once every container restored from it is torn down. A restored child records the original image as its parent, so
+a checkpoint of that child restores from the same image as the first checkpoint. Older, process-only checkpoints
+continue to restore from their specified parent image.
 
 Each restore stages the CRIU files in its own container's Docker-managed checkpoint directory. The workers sharing
 a daemon serialize checkpoint starts because Docker can race when uploading identical checkpoint content to
