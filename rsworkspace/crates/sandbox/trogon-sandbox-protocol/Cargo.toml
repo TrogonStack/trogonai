@@ -35,5 +35,6 @@ uuid = { workspace = true }
 [dev-dependencies]
 tempfile = { workspace = true }
 trogon-nats = { workspace = true, features = ["test-support"] }
+trogon-std = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "test-util"] }
 tracing-subscriber = { workspace = true }
