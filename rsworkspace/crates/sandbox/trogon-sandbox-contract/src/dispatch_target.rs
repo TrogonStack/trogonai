@@ -7,7 +7,8 @@ use crate::{CommandReadinessTarget, DispatchAttemptId, LeaseEpoch, WorkerId};
 pub struct DispatchTarget {
     pub worker_id: WorkerId,
     pub attempt_id: DispatchAttemptId,
-    /// Present only when the worker supports lease epochs.
+    /// The epoch the broker recorded for the lease; a targeted dispatch always carries it. Absent from a target
+    /// recorded before epochs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub epoch: Option<LeaseEpoch>,
 }
