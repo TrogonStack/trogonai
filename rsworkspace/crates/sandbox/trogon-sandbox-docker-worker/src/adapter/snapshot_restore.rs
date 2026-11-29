@@ -66,8 +66,14 @@ impl DockerWorkerProvider {
         let format = CheckpointFormat::read(&pulled.annotations)?;
         let load = self.checkpoint_images.acquire(&reference.digest);
         let (image, process_dir) = if format == CheckpointFormat::WritableLayer {
-            let image =
-                crate::checkpoint::filesystem::restore(&self.docker, extract_dir.path(), &parent_ref, &load).await?;
+            let image = crate::checkpoint::filesystem::restore(
+                &self.docker,
+                extract_dir.path(),
+                &parent_ref,
+                &self.checkpoint_images,
+                &load,
+            )
+            .await?;
             (image, extract_dir.path().join(crate::checkpoint::PROCESS_DIR))
         } else {
             (parent_ref.clone(), extract_dir.path().to_owned())

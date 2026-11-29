@@ -41,7 +41,9 @@ hardening. Ordinary root filesystem snapshots and restores are available indepen
 
 The worker verifies that the requested parent resolves to the captured image ID and combines its local layers and
 image configuration with the checkpoint layers. Concurrent restores share the temporary image, which Docker deletes
-once every container restored from it is torn down. A restored child records the original image as its parent, so
+once every container restored from it is torn down. Temporary tags carry the worker's owner digest, so after a
+crash the next run with that owner removes its leftover tags once its old containers are gone. Tags from other
+workers on the same daemon are left alone. A restored child records the original image as its parent, so
 a checkpoint of that child restores from the same image as the first checkpoint. Older, process-only checkpoints
 continue to restore from their specified parent image.
 
