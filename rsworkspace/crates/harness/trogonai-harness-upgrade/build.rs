@@ -11,21 +11,23 @@ use std::process::Command;
 fn main() -> io::Result<()> {
     let mut directives = io::stdout().lock();
 
-    // The variable the build is told about from outside is read by `option_env!`
-    // in `src/revision.rs`, which prefers it. Cargo tracks that read itself, so
-    // this script never has to look at the environment: it always reports what
-    // git says, under its own name, and the outside value wins at the read.
+    // The explicit release stamp takes precedence over the detected revision in BUILD_REVISION.
     writeln!(directives, "cargo:rerun-if-env-changed=TROGONAI_AGENT_GIT_COMMIT")?;
+    writeln!(directives, "cargo:rerun-if-env-changed=TROGONAI_BAZEL_GIT_COMMIT")?;
+    let revision = match std::env::var("TROGONAI_BAZEL_GIT_COMMIT") {
+        // Bazel tracks the workspace status outside the sandbox.
+        Ok(revision) => revision,
+        Err(_) => {
+            for path in git_watch_paths() {
+                writeln!(directives, "cargo:rerun-if-changed={}", path.display())?;
+            }
+            read_git_commit()
+        }
+    };
     writeln!(
         directives,
-        "cargo:rustc-env=TROGONAI_AGENT_GIT_COMMIT_DETECTED={}",
-        read_git_commit()
-    )?;
-
-    for path in git_watch_paths() {
-        writeln!(directives, "cargo:rerun-if-changed={}", path.display())?;
-    }
-    Ok(())
+        "cargo:rustc-env=TROGONAI_AGENT_GIT_COMMIT_DETECTED={revision}"
+    )
 }
 
 fn read_git_commit() -> String {
