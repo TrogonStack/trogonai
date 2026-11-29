@@ -16,6 +16,7 @@ use agent_client_protocol::ErrorCode;
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{Implementation, InitializeRequest};
 use async_nats::jetstream::consumer::pull;
+use futures::StreamExt as _;
 use tracing::{info, warn};
 use trogon_channel::store::PrincipalRecord;
 use trogon_channel::{ChannelStore, ChannelStoreError, EndpointError, PrincipalId};
@@ -99,7 +100,6 @@ fn filters(single: &str, several: &[String]) -> Vec<String> {
 
 /// Answer every request on `requests` at once with an empty reply.
 async fn acknowledge(nats: async_nats::Client, mut requests: async_nats::Subscriber) {
-    use futures::StreamExt as _;
     while let Some(request) = requests.next().await {
         if let Some(reply) = request.reply
             && let Err(e) = nats.publish(reply, Default::default()).await
