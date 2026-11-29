@@ -8,6 +8,7 @@ workspace_crate(
         "assignment_storage_policy": {"tags": ["requires-network"]},
         "authority_intake_nats": {"tags": ["requires-network"]},
         "file_ops_nats": {"tags": ["requires-network"]},
+        "lifecycle_reply_restart": {"tags": ["requires-network"]},
         "native_fence_durability": {"tags": ["requires-network"]},
         "native_launch_cancellation": {"tags": ["requires-network"]},
         "native_launch_downgrade": {"tags": ["requires-network"]},

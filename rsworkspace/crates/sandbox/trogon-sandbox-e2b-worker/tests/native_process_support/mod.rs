@@ -10,6 +10,7 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use serde_json::json;
+use tokio::sync::oneshot;
 use url::Url;
 
 use crate::native_command_support::{Boxed, Guest};
@@ -32,10 +33,40 @@ pub struct Control {
     pub allow_lifecycle: AtomicBool,
     pub pauses: AtomicUsize,
     pub resume_timeouts: std::sync::Mutex<Vec<(u64, u64)>>,
-    paused: AtomicBool,
+    pub paused: AtomicBool,
+    pub state_changes: AtomicUsize,
+    next_reply: std::sync::Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
 }
 
 impl Control {
+    /// Signals after the next lifecycle effect and holds the HTTP response until released.
+    pub fn hold_next_reply(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (applied, observe) = oneshot::channel();
+        let (release, wait) = oneshot::channel();
+        let previous = self
+            .next_reply
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .replace((applied, wait));
+        assert!(previous.is_none(), "a lifecycle response is already armed");
+        (observe, release)
+    }
+
+    async fn apply_pause_state(&self, paused: bool) {
+        if self.paused.swap(paused, Ordering::SeqCst) != paused {
+            self.state_changes.fetch_add(1, Ordering::SeqCst);
+        }
+        let gate = self
+            .next_reply
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some((applied, wait)) = gate {
+            let _ = applied.send(());
+            let _ = wait.await;
+        }
+    }
+
     pub fn access_token(&self) -> &'static str {
         if self.recovered_access.load(Ordering::SeqCst) {
             "fixture-recovered-access"
@@ -98,11 +129,16 @@ async fn inspect(State(control): State<Arc<Control>>, Path(id): Path<String>, he
             Json(json!({"message":"exact native resource absent"})),
         );
     }
+    let state = if control.paused.load(Ordering::SeqCst) {
+        "paused"
+    } else {
+        "running"
+    };
     (
         StatusCode::OK,
         Json(json!({
-            "sandboxID":SANDBOX_ID, "state":if control.paused.load(Ordering::SeqCst) { "paused" } else { "running" }, "envdAccessToken":control.access_token(), "domain":"e2b.test",
-        "envdVersion":"0.2.0", "endAt":control.end_at.to_rfc3339(),
+            "sandboxID":SANDBOX_ID, "state":state, "envdAccessToken":control.access_token(), "domain":"e2b.test",
+            "envdVersion":"0.2.0", "endAt":control.end_at.to_rfc3339(),
         })),
     )
 }
@@ -157,7 +193,7 @@ async fn connect(
             Json(json!({"message":"resume exceeds the authoritative native deadline"})),
         );
     }
-    control.paused.store(false, Ordering::SeqCst);
+    control.apply_pause_state(false).await;
     (
         StatusCode::OK,
         Json(
@@ -171,7 +207,7 @@ async fn pause(State(control): State<Arc<Control>>, Path(id): Path<String>, head
     if !authenticated(&headers) || !control.allow_lifecycle.load(Ordering::SeqCst) || id != SANDBOX_ID {
         return StatusCode::CONFLICT;
     }
-    control.paused.store(true, Ordering::SeqCst);
+    control.apply_pause_state(true).await;
     StatusCode::NO_CONTENT
 }
 
@@ -207,6 +243,8 @@ impl Api {
             pauses: AtomicUsize::new(0),
             resume_timeouts: std::sync::Mutex::new(Vec::new()),
             paused: AtomicBool::new(false),
+            state_changes: AtomicUsize::new(0),
+            next_reply: Default::default(),
         });
         let app = axum::Router::new()
             .route("/v2/sandboxes", post(create))
