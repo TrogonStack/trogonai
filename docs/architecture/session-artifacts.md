@@ -169,6 +169,60 @@ needs to tell them apart. The one pair worth reading twice:
 under that id, so nothing was ever promised; `ARTIFACT_AVAILABILITY_MISSING`
 means the log made a promise the store did not keep.
 
+## Withdrawing access has to order against replies in flight
+
+`HIDDEN` is decided per request, but access can change between the decision and
+the reply. A reader authorized under the old policy can still be holding the
+bytes when the change commits. "Revoked" is only a guarantee if the range reader
+states which replies the change can still let through, and the answer cannot be
+inferred from the availability value alone.
+
+The contract the reader must keep: once a change that hides an artifact from a
+caller is acknowledged, no reply that was authorized under the earlier policy is
+handed to the transport afterwards. Replies the transport accepted before the
+acknowledgement can still arrive later. That boundary is inherent to any
+broker, so the guarantee is about publication order, not delivery.
+
+This differs from credential revocation
+([ADR#0049](../adr/0049-revocation-latency-target.md)). There, a cache becomes
+correct within a latency target and the TTL is the backstop. A range reply has
+no cache to invalidate. Once its bytes leave, the change can no longer reach
+them, so the bound has to come from ordering the decision and the publication
+against the policy write.
+
+The [output-audience experiments](https://github.com/TrogonStack/trogonai/blob/main/experiments/output-audience/README.md)
+tested this against a SQLite policy store, with responders on one host and a
+reader on another over NATS. They establish what any implementation of the
+range reader has to account for:
+
+- The decision and the publication need one serialization with the policy write.
+  A responder that reads the policy, releases its transaction and then publishes
+  can publish after the change commits. Holding a write reservation from the
+  audience check through the broker flush closed that window in every ordering,
+  crash and retry case tested.
+- A read transaction can carry the same guarantee if the policy commit waits
+  for it. In SQLite's rollback-journal mode a commit waits for every open
+  reader, so a reader that keeps its transaction through the broker flush
+  publishes before the change is acknowledged.
+- Snapshot isolation does not provide it. Under SQLite WAL, a policy commit does
+  not wait for open readers. A reader holding an older snapshot still sees the
+  old audience and publishes after the change is acknowledged. A store whose
+  reads never block writes needs the change itself to wait for readers that
+  started before it to finish publishing. Rechecking after publication is too
+  late, because the bytes are already gone.
+- The guarantee costs throughput. A write reservation per read let one reply
+  out at a time across the responder pool. Shared read transactions queued less
+  but made each policy commit wait for every open reader. The experiments
+  measured both. Their numbers come from a loaded test host and size nothing.
+- A policy change has to be idempotent under retry. The writer that crashed
+  after committing but before acknowledging was retried with the same operation
+  id. It had to return the original result, not apply the change a second time.
+
+None of this is built. The range reader, the availability resolver and the
+transport binding are still listed under Status as not shipped. Whichever store
+backs the availability resolver has to show how it keeps the contract above
+before `HIDDEN` can be relied on for an artifact whose access changes.
+
 ## Successive ranges are the streaming primitive
 
 There are no `service` definitions anywhere in `proto/`. Transport is JSON-RPC
