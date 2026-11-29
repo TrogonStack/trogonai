@@ -1,5 +1,5 @@
 use super::constants::{ENCRYPTION_ANNOTATION, KEY_ID_ANNOTATION};
-use super::encryption::{CheckpointKey, CheckpointKeys, CheckpointOpenError};
+use super::encryption::{CheckpointKey, CheckpointKeyError, CheckpointKeys, CheckpointOpenError};
 use super::format::CheckpointFormat;
 use super::*;
 use zeroize::Zeroizing;
@@ -45,7 +45,7 @@ fn sealed(keys: &CheckpointKeys, data: &[u8]) -> anyhow::Result<(Vec<u8>, BTreeM
 
 #[test]
 fn sealed_checkpoints_open_only_with_their_key_and_annotations() -> anyhow::Result<()> {
-    let keys = CheckpointKeys::new(Some(key(1)), vec![], false);
+    let keys = CheckpointKeys::new(Some(key(1)), vec![], false)?;
     let (archive, annotations) = sealed(&keys, b"process memory")?;
     assert!(!archive.windows(14).any(|window| window == b"process memory"));
     assert_eq!(
@@ -54,7 +54,7 @@ fn sealed_checkpoints_open_only_with_their_key_and_annotations() -> anyhow::Resu
     );
     assert_eq!(keys.open(archive.clone(), &annotations)?, b"process memory");
 
-    let other = CheckpointKeys::new(Some(key(2)), vec![], false);
+    let other = CheckpointKeys::new(Some(key(2)), vec![], false)?;
     assert!(matches!(
         other.open(archive.clone(), &annotations),
         Err(CheckpointOpenError::UnknownKey(_))
@@ -82,7 +82,7 @@ fn sealed_checkpoints_open_only_with_their_key_and_annotations() -> anyhow::Resu
 
 #[test]
 fn each_seal_uses_a_fresh_archive_key() -> anyhow::Result<()> {
-    let keys = CheckpointKeys::new(Some(key(1)), vec![], false);
+    let keys = CheckpointKeys::new(Some(key(1)), vec![], false)?;
     let (first, _) = sealed(&keys, b"same bytes")?;
     let (second, _) = sealed(&keys, b"same bytes")?;
     assert_ne!(first, second);
@@ -91,9 +91,9 @@ fn each_seal_uses_a_fresh_archive_key() -> anyhow::Result<()> {
 
 #[test]
 fn rotated_keys_still_open_older_checkpoints() -> anyhow::Result<()> {
-    let old = CheckpointKeys::new(Some(key(1)), vec![], false);
+    let old = CheckpointKeys::new(Some(key(1)), vec![], false)?;
     let (archive, annotations) = sealed(&old, b"before rotation")?;
-    let rotated = CheckpointKeys::new(Some(key(2)), vec![key(1)], true);
+    let rotated = CheckpointKeys::new(Some(key(2)), vec![key(1)], true)?;
     assert_eq!(rotated.open(archive, &annotations)?, b"before rotation");
     Ok(())
 }
@@ -109,10 +109,14 @@ fn plaintext_checkpoints_pass_unless_encryption_is_required() -> anyhow::Result<
     let (archive, unsealed_annotations) = sealed(&unsealed, b"no key")?;
     assert_eq!(archive, b"no key");
     assert!(!unsealed_annotations.contains_key(ENCRYPTION_ANNOTATION));
-    let strict = CheckpointKeys::new(Some(key(1)), vec![], true);
+    let strict = CheckpointKeys::new(Some(key(1)), vec![], true)?;
     assert!(matches!(
         strict.open(b"legacy".to_vec(), &annotations),
         Err(CheckpointOpenError::Plaintext)
+    ));
+    assert!(matches!(
+        CheckpointKeys::new(None, vec![key(1)], true),
+        Err(CheckpointKeyError::RequiredWithoutKey)
     ));
     Ok(())
 }

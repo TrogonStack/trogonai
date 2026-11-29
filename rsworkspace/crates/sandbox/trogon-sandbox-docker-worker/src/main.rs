@@ -380,7 +380,7 @@ async fn main() -> anyhow::Result<()> {
         checkpoint_key,
         decrypt_keys,
         args.require_encrypted_checkpoints,
-    ));
+    )?);
     // The owner sweep above removed every container restored from these images.
     match provider.sweep_checkpoint_images().await {
         Ok(removed) => info!(removed, "removed checkpoint images left by a previous run"),

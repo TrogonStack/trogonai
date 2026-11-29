@@ -74,7 +74,8 @@ Workers that restore each other's checkpoints need the same key. To rotate, give
 old key once no checkpoint sealed with it is still needed.
 
 Without a key the worker pushes checkpoints unencrypted and logs a warning. Unencrypted checkpoints still restore
-unless `--require-encrypted-checkpoints` is set; turn it on once none remain in use. Rootfs snapshots are not
+unless `--require-encrypted-checkpoints` is set; turn it on once none remain in use. That flag also needs
+`--checkpoint-key-file`, and the worker refuses to start without one. Rootfs snapshots are not
 encrypted.
 
 ### Moving checkpoints between hosts

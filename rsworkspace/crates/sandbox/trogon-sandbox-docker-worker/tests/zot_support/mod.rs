@@ -205,7 +205,11 @@ pub async fn build_registry_provider(zot: &Zot, warm_pool_config: WarmPoolConfig
     // such as those pushed directly by a test, still restore.
     let mut key = zeroize::Zeroizing::new([0u8; 32]);
     rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, key.as_mut_slice());
-    provider.set_checkpoint_keys(CheckpointKeys::new(Some(CheckpointKey::from_bytes(key)), vec![], false));
+    provider.set_checkpoint_keys(CheckpointKeys::new(
+        Some(CheckpointKey::from_bytes(key)),
+        vec![],
+        false,
+    )?);
     Ok(Rig {
         provider: Arc::new(provider),
         server,

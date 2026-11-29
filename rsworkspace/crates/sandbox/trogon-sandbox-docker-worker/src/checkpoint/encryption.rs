@@ -32,6 +32,8 @@ pub enum CheckpointKeyError {
     },
     #[error("checkpoint key {path} must hold {KEY_LEN} bytes as hex, for example from `openssl rand -hex 32`")]
     Format { path: PathBuf },
+    #[error("requiring encrypted checkpoints needs a key to encrypt new ones; set --checkpoint-key-file")]
+    RequiredWithoutKey,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -122,13 +124,22 @@ pub struct CheckpointKeys {
 
 impl CheckpointKeys {
     /// `seal` encrypts new checkpoints and also opens them. `open_only` keys
-    /// open checkpoints sealed before a rotation.
-    pub fn new(seal: Option<CheckpointKey>, open_only: Vec<CheckpointKey>, require_encrypted: bool) -> Self {
-        Self {
+    /// open checkpoints sealed before a rotation. Requiring encryption without
+    /// a sealing key is refused: the worker would push checkpoints it could
+    /// not restore.
+    pub fn new(
+        seal: Option<CheckpointKey>,
+        open_only: Vec<CheckpointKey>,
+        require_encrypted: bool,
+    ) -> Result<Self, CheckpointKeyError> {
+        if require_encrypted && seal.is_none() {
+            return Err(CheckpointKeyError::RequiredWithoutKey);
+        }
+        Ok(Self {
             seal,
             open: open_only,
             require_encrypted,
-        }
+        })
     }
 
     pub fn seals(&self) -> bool {
