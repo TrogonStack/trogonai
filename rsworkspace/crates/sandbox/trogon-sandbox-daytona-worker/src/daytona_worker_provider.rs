@@ -107,6 +107,11 @@ impl DaytonaWorkerProvider {
             .map(|js| NatsLifecycleEmitter::new(js, lifecycle_subject(lease)))
     }
 
+    /// The ledger targeted dispatches are kept in, when the worker keeps one.
+    pub fn dispatch_ledger(&self) -> Option<&Arc<AttemptLedger>> {
+        self.ledger.get()
+    }
+
     /// Binds the provider to the worker id it reports in leases. Binding the same id again is fine.
     pub fn bind_worker(&self, worker: &WorkerId) -> Result<(), DaytonaProviderError> {
         if self.worker_id.get_or_init(|| worker.clone()) != worker {

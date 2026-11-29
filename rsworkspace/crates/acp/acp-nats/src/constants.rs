@@ -55,3 +55,9 @@ pub const CAUSATION_ID_HEADER: &str = "X-Causation-Id";
 ///
 /// See `docs/how-to/retire-acp-notifications-stream.md`.
 pub const RETIRED_STREAM_SUFFIXES: [&str; 1] = ["NOTIFICATIONS"];
+
+/// The header naming the client that sent a request: the `clientInfo.name`
+/// from that client's last `initialize`. Absent when the client sent no
+/// `clientInfo`, when the name cannot travel as a header value, and on
+/// requests from older bridges.
+pub const ACP_CLIENT_HEADER: &str = "X-Acp-Client";

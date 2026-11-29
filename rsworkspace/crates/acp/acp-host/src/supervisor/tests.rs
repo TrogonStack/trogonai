@@ -697,4 +697,4 @@ async fn a_serving_failure_ends_the_run_and_serving_starts_again() {
     assert_eq!(serves.load(Ordering::SeqCst), 2);
 }
 
-mod redelivery;
+mod redelivery_tests;

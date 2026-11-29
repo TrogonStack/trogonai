@@ -18,11 +18,6 @@ impl DaytonaWorkerProvider {
             .map_err(|_| DaytonaDispatchError::AlreadyConfigured)
     }
 
-    /// The ledger targeted dispatches are kept in, when the worker keeps one.
-    pub fn dispatch_ledger(&self) -> Option<&Arc<AttemptLedger>> {
-        self.ledger.get()
-    }
-
     /// Leases the sandbox a targeted dispatch names, once per attempt. A repeat gets the first receipt, and an
     /// attempt that was cleaned up is refused. The lease's lifecycle events go where the provider publishes them.
     pub async fn lease_dispatch(

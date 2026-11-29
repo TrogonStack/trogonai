@@ -1095,7 +1095,7 @@ async fn an_inherited_listening_descriptor_serves_the_explicit_proxy() -> TestRe
     }
 }
 
-mod listen;
+mod listen_tests;
 mod secret_handoff_and_broker_tests;
 
 #[tokio::test]

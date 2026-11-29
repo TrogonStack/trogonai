@@ -5,6 +5,7 @@ common --enable_platform_specific_config
 # on PATH; the system compiler is the one Xcode provides.
 common:macos --repo_env=CC=/usr/bin/clang
 build --color=yes
+build --workspace_status_command=.config/bazel/workspace_status.sh
 test --test_output=errors
 
 # CI logs have no terminal to redraw the progress line in place, so every update
