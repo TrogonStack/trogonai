@@ -14,24 +14,7 @@ use std::path::{Path, PathBuf};
 
 use tracing::warn;
 
-/// Cumulative counts across a lease's vCPU threads, scaled up when the kernel had to
-/// multiplex the counters with other events.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct VcpuCounts {
-    pub(crate) cycles: u64,
-    pub(crate) instructions: u64,
-    pub(crate) llc_references: u64,
-    pub(crate) llc_misses: u64,
-}
-
-impl VcpuCounts {
-    fn add(&mut self, [cycles, instructions, llc_references, llc_misses]: [u64; EVENTS.len()]) {
-        self.cycles = self.cycles.saturating_add(cycles);
-        self.instructions = self.instructions.saturating_add(instructions);
-        self.llc_references = self.llc_references.saturating_add(llc_references);
-        self.llc_misses = self.llc_misses.saturating_add(llc_misses);
-    }
-}
+use super::vcpu_counts::VcpuCounts;
 
 /// Counter groups for every lease seen on the last sample, keyed by lease and thread id.
 #[derive(Default)]
@@ -97,7 +80,7 @@ impl VcpuCounters {
                 .collect();
             for tid in gone {
                 if let Some(group) = state.counted.remove(&tid) {
-                    state.retired.add(group.totals.scaled);
+                    accumulate(&mut state.retired, group.totals.scaled);
                 }
             }
             state.refused.retain(|tid| threads.contains(tid));
@@ -118,16 +101,23 @@ impl VcpuCounters {
             let mut total = state.retired;
             for group in state.counted.values_mut() {
                 match group.read() {
-                    Ok(values) => total.add(values),
+                    Ok(values) => accumulate(&mut total, values),
                     // A failed read (grouped reads can fail with ENOMEM) keeps what the
                     // thread had counted, so the lease's total does not dip.
-                    Err(_) => total.add(group.totals.scaled),
+                    Err(_) => accumulate(&mut total, group.totals.scaled),
                 }
             }
             counts.insert(lease.clone(), total);
         }
         counts
     }
+}
+
+fn accumulate(total: &mut VcpuCounts, [cycles, instructions, llc_references, llc_misses]: [u64; EVENTS.len()]) {
+    total.cycles = total.cycles.saturating_add(cycles);
+    total.instructions = total.instructions.saturating_add(instructions);
+    total.llc_references = total.llc_references.saturating_add(llc_references);
+    total.llc_misses = total.llc_misses.saturating_add(llc_misses);
 }
 
 fn cgroup_threads(cgroup: &Path) -> io::Result<Vec<i32>> {

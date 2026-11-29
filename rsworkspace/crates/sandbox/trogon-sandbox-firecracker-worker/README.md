@@ -15,6 +15,8 @@ launching one microVM per lease directly on the worker host.
   `trogon-sandbox-cosign`; `warm_pool` keeps prepared VMs ready.
 - `telemetry` exports optional per-lease resource signals (`--lease-telemetry`): CPU and pressure from each
   lease's jailer cgroup, and hardware counters on its vCPU threads, all read on the host.
+- `findings` adds up, per lease, the CPU-seconds its vCPU counters spend in a proof-of-work shape and reports a
+  lease that spends its budget (`--lease-enforcement observe`). It observes only.
 - `worker` is the NATS loop: it verifies dispatch envelopes, enforces worker authority and the attempt ledger, and
   publishes heartbeats, lifecycle events and command exit markers.
 
