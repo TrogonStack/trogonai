@@ -118,6 +118,22 @@ trogon-sandbox-k8s-worker:
 
 Each pod gets its own name, such as `<release>-sandbox-k8s-worker-0`, as `SANDBOX_K8S_WORKER_IDENTITY` through the downward API. Keep the identity stable across restarts and unique among running workers. The same identity appears on resource labels, lease grants, heartbeats and authority queries. An unset identity generates a new value at startup, so a later process cannot automatically recover the earlier process's resources.
 
+To enable signed targeted dispatch on a new StatefulSet, add the following to the same values. Choose a CSI storage class that supports `ReadWriteOncePod`. Omit `storageClassName` to use the cluster default.
+
+```yaml
+trogon-sandbox-k8s-worker:
+  workloadKind: StatefulSet
+  replicaCount: 3
+  dispatchStorage:
+    enabled: true
+    size: 1Gi
+    storageClassName: your-csi-class
+```
+
+Each ordinal mounts its own claim at `/var/lib/trogon/dispatch`. It stores the signed-request fence, dispatch attempts and confirmed Kubernetes UIDs there. With `global.dispatchAuth.verify: require` and the broker's public keys configured, the worker advertises targeted dispatch after its subscriptions are ready. The broker can still select a legacy worker during rollout.
+
+The StatefulSet retains claims across scale-down and deletion. Drain an ordinal before retiring it, and preserve its claim when recreating its controller. Kubernetes treats claim templates as immutable, so adding this option to an existing StatefulSet requires a planned controller replacement. Deleting a PVC can also delete its backing volume, depending on the storage class reclaim policy. [StatefulSet storage](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#stable-storage) · [Persistent volume access modes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#access-modes)
+
 Before upgrading an installation with unlabeled resources, inventory its live leases and reconcile each resource with its actual owner. Do not relabel or delete a resource because its name resembles a lease. When scaling down, drain the removed ordinal or preserve its identity for later recovery; other replicas leave its leases untouched. Set `recoverUnlabeledLeases` to `false` once no unlabeled leases remain.
 
 `orphanReclaimGraceSecs` (`SANDBOX_K8S_ORPHAN_RECLAIM_GRACE_SECS`) sets how long a no-deadline lease's owning replica must stay absent before another replica reclaims the lease. Unset uses the worker default; `0` turns the reclaim off.

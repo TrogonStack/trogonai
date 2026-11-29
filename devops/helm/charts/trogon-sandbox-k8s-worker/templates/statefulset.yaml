@@ -16,6 +16,22 @@ spec:
     matchLabels:
       app.kubernetes.io/name: sandbox-k8s-worker
       app.kubernetes.io/instance: {{ .Release.Name }}
+  {{- if .Values.dispatchStorage.enabled }}
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: Retain
+    whenScaled: Retain
+  volumeClaimTemplates:
+    - metadata:
+        name: dispatch-state
+      spec:
+        accessModes: ["ReadWriteOncePod"]
+        {{- if ne .Values.dispatchStorage.storageClassName nil }}
+        storageClassName: {{ .Values.dispatchStorage.storageClassName | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.dispatchStorage.size | quote }}
+  {{- end }}
   template:
     {{- include "trogon-sandbox-k8s-worker.podTemplate" . | nindent 4 }}
 {{- end }}
