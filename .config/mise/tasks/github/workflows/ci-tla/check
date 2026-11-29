@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#MISE description="Model-check the one TLA+ config this CI TLA+ matrix job was given"
+set -euo pipefail
+
+: "${TLA_CONFIG:?TLA_CONFIG is required}"
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+
+exec .config/mise/tasks/tla/check "$TLA_CONFIG"

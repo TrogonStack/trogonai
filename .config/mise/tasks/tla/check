@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Model-check the TLA+ specs in tlaworkspace with TLC, in a container"
-#USAGE arg "[configs]..." help="Model configs (.cfg) to check; defaults to every one under tlaworkspace"
+#USAGE arg "[configs]..." help="Model configs (.cfg) to check; defaults to every tracked one (tla:configs)"
 set -euo pipefail
 
 # TLC runs in a container so no host needs Java. Locally that is whatever
@@ -35,7 +35,7 @@ else
   configs=()
   while IFS= read -r config; do
     configs+=("$config")
-  done < <(cd "$root" && find tlaworkspace -name '*.cfg' | sort)
+  done < <("$root/.config/mise/tasks/tla/configs")
 fi
 
 # Each config states what TLC must find on its first line:
