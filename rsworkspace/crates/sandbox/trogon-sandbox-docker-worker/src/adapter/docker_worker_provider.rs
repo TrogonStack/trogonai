@@ -95,7 +95,7 @@ impl DockerWorkerProvider {
             native_custody: Mutex::new(HashMap::new()),
             authority_gates: std::sync::Mutex::new(HashMap::new()),
             authority_paused: Mutex::new(HashSet::new()),
-            terminals: Arc::default(),
+            terminals: Arc::new(crate::terminal::DockerTerminals::from_env(&trogon_std::env::SystemEnv)?),
             inner,
             default_image,
             browser_support: None,

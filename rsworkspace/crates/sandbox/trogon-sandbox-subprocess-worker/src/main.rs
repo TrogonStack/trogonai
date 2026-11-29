@@ -194,7 +194,7 @@ async fn serve() -> anyhow::Result<()> {
     };
     let workspaces = trogon_sandbox_subprocess_worker::WorkspaceRegistry::new();
     let terminals =
-        trogon_sandbox_subprocess_worker::terminal::SubprocessTerminals::new(Arc::new(nats.clone()), &SystemEnv);
+        trogon_sandbox_subprocess_worker::terminal::SubprocessTerminals::new(Arc::new(nats.clone()), &SystemEnv)?;
     let port_forwards = trogon_sandbox_subprocess_worker::port_forward::PortForwardRegistry::new();
     let worker = SubprocessWorker::new(config)?
         .with_workspace_registry(workspaces.clone())

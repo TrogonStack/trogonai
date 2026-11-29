@@ -198,7 +198,7 @@ pub async fn run(
 ) -> anyhow::Result<()> {
     let authority =
         trogon_sandbox_protocol::AuthorityConfig::new(trogon_sandbox_protocol::AuthorityMode::from_env(env)?);
-    let replay_bytes = trogon_sandbox_protocol::terminal_replay_bytes_from_env(env);
+    let replay_bytes = trogon_sandbox_protocol::terminal_replay_bytes_from_env(env)?;
     serve(client, js, provider, worker_id, cancel, authority, replay_bytes).await
 }
 

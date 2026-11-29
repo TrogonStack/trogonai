@@ -5,10 +5,12 @@
 //! to end, and a lease the worker does not hold is refused.
 
 use std::error::Error;
+
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
+use trogon_sandbox_protocol::TerminalReplayRing;
 
 use russh::keys::PublicKey;
 use tokio::sync::mpsc::Receiver;
@@ -26,7 +28,6 @@ use trogon_sandbox_subprocess_worker::isolation::limits::ResourceLimits;
 use trogon_sandbox_subprocess_worker::ssh_bridge::SubprocessSshHost;
 use trogon_sandbox_subprocess_worker::terminal::{FrameSink, SubprocessTerminals};
 use trogon_sandbox_subprocess_worker::{EgressPolicy, LaunchSpec};
-use trogon_std::env::SystemEnv;
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -92,7 +93,10 @@ async fn rig(backend: Arc<dyn IsolationBackend>) -> TestResult<Rig> {
     let client = server.client().await;
     let workspace = tempfile::tempdir()?;
     let root = workspace.path().canonicalize()?;
-    let terminals = SubprocessTerminals::new(Arc::new(client.clone()) as Arc<dyn FrameSink>, &SystemEnv);
+    let terminals = SubprocessTerminals::with_replay_bytes(
+        Arc::new(client.clone()) as Arc<dyn FrameSink>,
+        TerminalReplayRing::DEFAULT_CAPACITY,
+    );
     terminals.register_lease(&LeaseId::new(LEASE), spec_in(&root), backend);
     let bridge = SshStreamBridge::new(
         Arc::new(SubprocessSshHost(terminals)),

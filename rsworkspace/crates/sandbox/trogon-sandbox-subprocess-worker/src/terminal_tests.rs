@@ -10,8 +10,8 @@ use serde_json::{Value, json};
 use std::future::Future;
 use std::time::Duration;
 use trogon_sandbox_contract::PlatformOptions;
+use trogon_sandbox_protocol::TerminalReplayRing;
 use trogon_sandbox_protocol::{terminal_output_bytes, terminal_output_seq};
-use trogon_std::env::SystemEnv;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -96,7 +96,9 @@ struct Fixture {
 }
 
 fn fixture(leases: &[&str]) -> Result<Fixture, Box<dyn std::error::Error>> {
-    build_fixture(leases, |sink| SubprocessTerminals::new(sink, &SystemEnv))
+    build_fixture(leases, |sink| {
+        SubprocessTerminals::with_replay_bytes(sink, TerminalReplayRing::DEFAULT_CAPACITY)
+    })
 }
 
 fn fixture_with_replay(leases: &[&str], replay_bytes: usize) -> Result<Fixture, Box<dyn std::error::Error>> {
@@ -306,7 +308,7 @@ impl IsolationBackend for FirstReapBackend {
 async fn a_closed_terminals_late_reaper_preserves_the_reopened_id() -> anyhow::Result<()> {
     let workspace = tempfile::tempdir()?;
     let sink = Arc::new(Collect::default());
-    let terminals = SubprocessTerminals::new(sink.clone(), &SystemEnv);
+    let terminals = SubprocessTerminals::with_replay_bytes(sink.clone(), TerminalReplayRing::DEFAULT_CAPACITY);
     let reaped = Arc::new(tokio::sync::Notify::new());
     terminals.register_lease(
         &LeaseId::new("l1"),
@@ -408,7 +410,7 @@ impl std::task::Wake for PauseRevocation {
 async fn forgetting_an_old_lease_registration_preserves_its_same_id_replacement() -> anyhow::Result<()> {
     let workspace = tempfile::tempdir()?;
     let sink = Arc::new(Collect::default());
-    let terminals = SubprocessTerminals::new(sink.clone(), &SystemEnv);
+    let terminals = SubprocessTerminals::with_replay_bytes(sink.clone(), TerminalReplayRing::DEFAULT_CAPACITY);
     let lease = LeaseId::new("reused-lease");
     let unrelated = LeaseId::new("unrelated-lease");
     let forwards = PortForwardRegistry::new();
@@ -557,7 +559,8 @@ impl IsolationBackend for HeldLaunchBackend {
 #[tokio::test]
 async fn a_terminal_launch_finishing_after_lease_forget_is_reaped_without_admission() -> anyhow::Result<()> {
     let workspace = tempfile::tempdir()?;
-    let terminals = SubprocessTerminals::new(Arc::new(Collect::default()), &SystemEnv);
+    let terminals =
+        SubprocessTerminals::with_replay_bytes(Arc::new(Collect::default()), TerminalReplayRing::DEFAULT_CAPACITY);
     let backend = Arc::new(HeldLaunchBackend {
         started: Arc::new(tokio::sync::Notify::new()),
         release: Arc::new(tokio::sync::Notify::new()),
