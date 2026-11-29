@@ -150,7 +150,7 @@ Claim(b, k) ==
     /\ drv' = [drv EXCEPT ![b] = [op |-> k, gen |-> gen[k] + 1, pc |-> "claimed"]]
     /\ stopped' = [stopped EXCEPT ![b] = FALSE]
     /\ liveTakeover' = (liveTakeover \/ \E c \in Brokers \ {b} : Driving(c, k) /\ ~stopped[c])
-    /\ UNCHANGED <<begun, inc, booting, stalled, stopped, applied, restarts, stalls, lateEffect>>
+    /\ UNCHANGED <<begun, inc, booting, stalled, applied, restarts, stalls, lateEffect>>
 
 \* Startup recovery ends after its sweep; later sweeps take only stale claims.
 FinishBoot(b) ==
