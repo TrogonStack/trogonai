@@ -374,3 +374,42 @@ async fn a_single_failed_poll_followed_by_running_is_not_reported() -> TestResul
     assert!(locked(&events.0).is_empty());
     Ok(())
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_bare_container_is_accepted_without_waiting_out_the_settle_window() -> TestResult {
+    let script = Script::new(vec![SandboxStatus::Running]);
+    let started = tokio::time::Instant::now();
+    let handle = launch_alive(BootMode::Bare, |m| script.launch(m)).await?;
+    assert_eq!(handle.id(), "c1");
+    assert_eq!(started.elapsed(), Duration::ZERO);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_image_command_is_watched_for_the_whole_settle_window() -> TestResult {
+    let script = Script::new(vec![SandboxStatus::Running]);
+    let started = tokio::time::Instant::now();
+    launch_alive(BootMode::EntrypointDefault, |m| script.launch(m)).await?;
+    assert!(started.elapsed() >= SETTLE_WINDOW);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_image_command_that_exits_inside_the_settle_window_is_relaunched_bare() -> TestResult {
+    let modes = Mutex::new(Vec::new());
+    let handle = launch_alive(BootMode::EntrypointDefault, |mode| {
+        locked(&modes).push(mode);
+        // Up for the first few polls, then the image command finishes.
+        let up = if mode == BootMode::Bare { u32::MAX } else { 3 };
+        async move {
+            Ok::<Box<dyn SandboxHandle>, std::io::Error>(Box::new(LateExit {
+                up: Mutex::new(up),
+                after: SandboxStatus::Completed,
+            }))
+        }
+    })
+    .await?;
+    assert_eq!(handle.id(), "late");
+    assert_eq!(*locked(&modes), vec![BootMode::EntrypointDefault, BootMode::Bare]);
+    Ok(())
+}
