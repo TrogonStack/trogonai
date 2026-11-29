@@ -14,6 +14,7 @@ use bollard::query_parameters::{
 use bollard::{API_DEFAULT_VERSION, Docker, body_full};
 use bytes::Bytes;
 use futures::StreamExt;
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 use crate::docker::constants::{DEFAULT_DOCKER_SOCKET, REQUEST_TIMEOUT_SECS};
 use crate::{
@@ -47,7 +48,9 @@ pub struct BollardEngine {
 impl BollardEngine {
     /// Connects the way the Docker CLI does (`DOCKER_HOST`, then the default socket).
     pub fn connect() -> Result<Self, DockerError> {
-        let host = std::env::var("DOCKER_HOST").unwrap_or_else(|_| format!("unix://{DEFAULT_DOCKER_SOCKET}"));
+        let host = SystemEnv
+            .var("DOCKER_HOST")
+            .unwrap_or_else(|_| format!("unix://{DEFAULT_DOCKER_SOCKET}"));
         let socket_path = host.strip_prefix("unix://").map(PathBuf::from);
         let client = Docker::connect_with_host(&host).map_err(DockerError::Connect)?;
         Ok(Self {

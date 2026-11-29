@@ -8,6 +8,13 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        std_env_access,
+        reason = "A build script reads the environment Cargo and Bazel hand it; there is no injected environment to read through."
+    )
+)]
 fn main() -> io::Result<()> {
     let mut directives = io::stdout().lock();
 
