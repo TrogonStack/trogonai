@@ -3,6 +3,7 @@
 //! decoding its raw payload ([`DecodeInbound`]) and talking to its API
 //! ([`SendTyping`], [`SendText`]).
 
+use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -25,6 +26,7 @@ use crate::dead_letters::{DeadLetters, Settled};
 use crate::lanes::Lanes;
 use crate::live_reply::{LiveReply, interval_after};
 use crate::outbound::{EditText, SendText, SendTyping};
+use crate::turn_limit::TurnLimit;
 
 /// Normalize one platform's raw inbound payload into the channel-neutral event
 /// and the place its reply goes.
@@ -249,8 +251,18 @@ where
     /// receiving from the consumer are logged and skipped. Dropping the future
     /// abandons any turns in flight, which are then redelivered like any other
     /// unacked message.
-    pub async fn consume<M, E>(&self, mut messages: M, progress_every: Duration, dead_letters: &DeadLetters)
-    where
+    ///
+    /// At most `limit` turns run at once across every chat. A chat whose turn
+    /// is due while the bridge is at the limit waits, in the order its turn
+    /// became due (a `/new` ahead of the rest), and starts as the next turn
+    /// anywhere ends; it is heartbeated meanwhile like any pending message.
+    pub async fn consume<M, E>(
+        &self,
+        mut messages: M,
+        progress_every: Duration,
+        limit: TurnLimit,
+        dead_letters: &DeadLetters,
+    ) where
         M: futures::Stream<Item = Result<async_nats::jetstream::Message, E>> + Unpin,
         E: std::fmt::Display,
     {
@@ -260,10 +272,20 @@ where
         // from one chat still join their lane in the order they arrived.
         let mut admitting = FuturesOrdered::new();
         let mut running = FuturesUnordered::new();
+        // Turns due to start but held back by the limit.
+        let mut ready: VecDeque<Rc<Turn<D::ReplyTo>>> = VecDeque::new();
         let mut progress = interval_after(progress_every);
         let mut open = true;
 
-        while open || !admitting.is_empty() || !running.is_empty() {
+        loop {
+            while running.len() < limit.get()
+                && let Some(due) = ready.pop_front()
+            {
+                running.push(self.run_turn(due, dead_letters));
+            }
+            if !(open || !admitting.is_empty() || !running.is_empty()) {
+                break;
+            }
             tokio::select! {
                 next = messages.next(), if open => match next {
                     None => open = false,
@@ -282,13 +304,17 @@ where
                     }),
                 },
                 Some(admitted) = admitting.next(), if !admitting.is_empty() => {
-                    if let Some(start) = admitted.and_then(|turn| enqueue(&mut lanes, Rc::new(turn))) {
-                        running.push(self.run_turn(start, dead_letters));
+                    if let Some(due) = admitted.and_then(|turn| enqueue(&mut lanes, Rc::new(turn))) {
+                        if due.admission == Admission::Preempt {
+                            ready.push_front(due);
+                        } else {
+                            ready.push_back(due);
+                        }
                     }
                 }
                 Some(lane) = running.next(), if !running.is_empty() => {
                     if let Some(next) = lanes.finish(&lane) {
-                        running.push(self.run_turn(next, dead_letters));
+                        ready.push_back(next);
                     }
                 }
                 _ = progress.tick() => {

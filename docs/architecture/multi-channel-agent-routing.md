@@ -98,6 +98,13 @@ while other chats' turns run alongside it. The lane is the chat endpoint rather
 than the conversation, which is the same thing until one conversation has
 several endpoints (see [Known gaps](#known-gaps)).
 
+At most `CHANNEL_MAX_CONCURRENT_TURNS` turns (16 by default) run at once
+across every chat. A chat whose turn is due while the bridge is at the limit
+waits, in the order its turn became due and a `/new` ahead of the rest, and
+starts as the next turn anywhere ends; it stays heartbeated meanwhile, so a
+burst across many chats is answered in turn rather than handed to the agent
+all at once.
+
 A `/new` from a linked sender does not queue. It stops the chat's running turn
 and goes ahead of what is waiting (behind any earlier `/new`, so resets keep
 their order), since it is usually sent to escape that turn. The turn stops at
@@ -503,9 +510,6 @@ them change the topology above.
 - **Lanes are per endpoint, not per conversation.** A conversation reached from
   two endpoints (cross-channel continuation, today only by a hand-written
   binding) can take two prompts at once.
-- **No bound on concurrent turns** beyond the consumer's `max_ack_pending`
-  (1000 by default), so a burst across many chats prompts the agent that many
-  times at once.
 - **Groups need a hand-written KV entry.** Only `CHANNEL_SEED_TELEGRAM_USERS`
   exists, and it seeds user-id endpoints, which are DM endpoints. A bot added to a
   room stays silent until someone links the room's own endpoint, and there is no

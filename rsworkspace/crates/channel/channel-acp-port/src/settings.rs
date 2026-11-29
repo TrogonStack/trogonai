@@ -18,6 +18,7 @@ use trogon_nats::jetstream::ClaimBucket;
 use trogon_std::env::ReadEnv;
 
 use crate::bot_token::{BlankBotTokenError, BotToken};
+use crate::turn_limit::TurnLimit;
 
 /// How a platform writes the user ids a deployment seeds as principals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,6 +117,8 @@ pub enum SettingsError {
         #[source]
         source: SeedUserError,
     },
+    #[error("CHANNEL_MAX_CONCURRENT_TURNS is not a positive number of turns")]
+    TurnLimit(#[source] std::num::ParseIntError),
     #[error("CHANNEL_NEW_SESSION_TRIGGERS is not a usable trigger list")]
     CommandTriggers(#[from] CommandTriggerError),
     #[error("{} is not a usable ACP prefix", acp_nats::ENV_ACP_PREFIX)]
@@ -162,6 +165,9 @@ pub struct BridgeSettings {
     /// its direct messages with the bot. Bootstrap only; ongoing administration
     /// mutates the KV buckets out of band.
     pub seed_users: Vec<SafeToken>,
+    /// How many turns run at once across every chat
+    /// (`CHANNEL_MAX_CONCURRENT_TURNS`).
+    pub turn_limit: TurnLimit,
     /// Message text the bridge answers to itself. Configurable so a deployment
     /// can move out of the way of an agent that advertises the same triggers,
     /// or set none at all to forward everything.
@@ -206,6 +212,11 @@ impl BridgeSettings {
             None => Vec::new(),
         };
 
+        let turn_limit = match non_blank_var(env, "CHANNEL_MAX_CONCURRENT_TURNS") {
+            Some(raw) => raw.parse().map_err(SettingsError::TurnLimit)?,
+            None => TurnLimit::default(),
+        };
+
         // Read directly rather than through `non_blank_var`: this is the one
         // setting where blank is a value rather than an omission. An empty
         // trigger list means "recognize nothing, forward everything", which a
@@ -236,6 +247,7 @@ impl BridgeSettings {
             agent_id,
             agent_cwd,
             seed_users,
+            turn_limit,
             command_triggers,
         })
     }
