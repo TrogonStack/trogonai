@@ -745,6 +745,11 @@ mod logs_stdin_files;
     dylint_lib = "trogon_dylint_lints",
     expect(test_module_naming, reason = "the test module is named for the behavior it covers")
 )]
+mod lost_lease_reports;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(test_module_naming, reason = "the test module is named for the behavior it covers")
+)]
 mod mounts_and_network_policy;
 #[cfg_attr(
     dylint_lib = "trogon_dylint_lints",

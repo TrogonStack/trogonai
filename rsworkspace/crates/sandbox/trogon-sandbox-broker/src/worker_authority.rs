@@ -1,4 +1,4 @@
-//! Answers a worker asking which of the leases it holds are still its own.
+//! Answers a worker asking which of the leases it holds are still its own, and ends the leases it reports lost.
 //!
 //! The request arrives on `sandbox.worker.authority.{worker_id}` (see
 //! [`trogon_sandbox_protocol::subjects::worker_authority_check`]). Workers hold no
@@ -14,46 +14,75 @@
 //! that scoping one worker could ask about another worker's leases by naming
 //! it in both the subject and the body.
 //!
+//! The same subject scoping is what lets a worker end a lease. Each `lost`
+//! attempt must name the subject's worker, and it ends the lease only when the
+//! durable attempt journal still runs exactly that attempt there: the lease
+//! moves to Cancelling with reason Failed, and the broker's signed cleanup
+//! follows once the reply is out. A request naming another worker in any lost
+//! attempt, or carrying more than [`MAX_LOST_PER_REQUEST`], is not answered.
+//!
 //! A store failure is never answered as "owns nothing". The worker reads a
 //! missing answer as a failed check and waits out its partition window, while
-//! an empty answer would start freezing leases it should keep.
+//! an empty answer would start freezing leases it should keep. A store failure
+//! on a lost attempt answers `retry` for that attempt alone.
 
 use std::sync::Arc;
 
 use async_nats::Client;
 use bytes::Bytes;
+use tokio::time::Instant;
 use tracing::warn;
 use trogon_sandbox_contract::{
-    LeaseRecord, LeaseStatus, OwnedLease, WorkerAuthorityRequest, WorkerAuthorityResponse, WorkerId,
+    LeaseRecord, LeaseStatus, LostLeaseAnswer, LostLeaseOutcome, OwnedLease, WorkerAuthorityRequest,
+    WorkerAuthorityResponse, WorkerId,
 };
-use trogon_sandbox_protocol::MAX_LEASES_PER_REQUEST;
 use trogon_sandbox_protocol::subjects::parse_worker_authority_check;
+use trogon_sandbox_protocol::{MAX_LEASES_PER_REQUEST, MAX_LOST_PER_REQUEST};
 
 use crate::active_lease::ActiveLeaseStore;
+use crate::constants::LOST_REPORT_BUDGET;
+use crate::core::BrokerCore;
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum AuthorityRefusal {
     /// The subject names no worker.
     BadSubject,
-    /// The body names a different worker than the subject.
+    /// The body, or one of its lost attempts, names a different worker than the subject.
     WorkerMismatch,
     TooManyLeases,
+    /// The request reports more than [`MAX_LOST_PER_REQUEST`] lost attempts.
+    TooManyLost,
     /// The lease store could not be read.
     Store(String),
 }
 
-/// The leases in `request` that `store` still assigns to `subject_worker`.
-pub async fn answer(
-    store: &dyn ActiveLeaseStore,
-    subject_worker: &WorkerId,
-    request: &WorkerAuthorityRequest,
-) -> Result<WorkerAuthorityResponse, AuthorityRefusal> {
-    if &request.worker_id != subject_worker {
+/// Whether `request` may be answered for `subject_worker` at all.
+pub fn check(subject_worker: &WorkerId, request: &WorkerAuthorityRequest) -> Result<(), AuthorityRefusal> {
+    if &request.worker_id != subject_worker
+        || request
+            .lost
+            .iter()
+            .any(|identity| &identity.target.worker_id != subject_worker)
+    {
         return Err(AuthorityRefusal::WorkerMismatch);
     }
     if request.lease_ids.len() > MAX_LEASES_PER_REQUEST {
         return Err(AuthorityRefusal::TooManyLeases);
     }
+    if request.lost.len() > MAX_LOST_PER_REQUEST {
+        return Err(AuthorityRefusal::TooManyLost);
+    }
+    Ok(())
+}
+
+/// The leases in `request` that `store` still assigns to `subject_worker`. Lost attempts are answered by
+/// [`respond`].
+pub async fn answer(
+    store: &dyn ActiveLeaseStore,
+    subject_worker: &WorkerId,
+    request: &WorkerAuthorityRequest,
+) -> Result<WorkerAuthorityResponse, AuthorityRefusal> {
+    check(subject_worker, request)?;
     let mut owned = Vec::new();
     let mut not_assigned = Vec::new();
     for lease_id in &request.lease_ids {
@@ -80,6 +109,42 @@ pub async fn answer(
     })
 }
 
+/// The whole answer to `request`, lost attempts first, and the leases it moved to Cancelling. The caller finishes
+/// those with [`BrokerCore::finish_lost_lease`] whether or not it replies, since their move is already durable.
+pub async fn respond(
+    broker: &BrokerCore,
+    store: &dyn ActiveLeaseStore,
+    subject_worker: &WorkerId,
+    request: &WorkerAuthorityRequest,
+) -> (Result<WorkerAuthorityResponse, AuthorityRefusal>, Vec<LeaseRecord>) {
+    if let Err(refusal) = check(subject_worker, request) {
+        return (Err(refusal), Vec::new());
+    }
+    let deadline = Instant::now() + LOST_REPORT_BUDGET;
+    let mut lost = Vec::with_capacity(request.lost.len());
+    let mut cancelling = Vec::new();
+    for identity in &request.lost {
+        let report = tokio::time::timeout_at(deadline, broker.report_lost_lease(subject_worker, identity)).await;
+        let outcome = match report {
+            Ok((outcome, record)) => {
+                cancelling.extend(record);
+                outcome
+            }
+            Err(_) => LostLeaseOutcome::Retry,
+        };
+        broker.metrics().record_lost_lease_report(outcome);
+        lost.push(LostLeaseAnswer {
+            identity: identity.clone(),
+            outcome,
+        });
+    }
+    let response = answer(store, subject_worker, request).await.map(|mut response| {
+        response.lost = lost;
+        response
+    });
+    (response, cancelling)
+}
+
 /// An unrecorded owner grants no authority. Finished leases are never owned.
 fn assigned_to(record: &LeaseRecord, worker: &WorkerId) -> bool {
     if matches!(record.status, LeaseStatus::Released | LeaseStatus::Failed) {
@@ -88,9 +153,14 @@ fn assigned_to(record: &LeaseRecord, worker: &WorkerId) -> bool {
     record.worker_id.as_ref().is_some_and(|assigned| assigned == worker)
 }
 
-/// Serves one request message: decodes it, answers from `store` and replies.
-/// A request that cannot be answered gets no reply.
-pub async fn serve(client: &Client, store: &Arc<dyn ActiveLeaseStore>, message: async_nats::Message) {
+/// Serves one request message: decodes it, answers from `store` and `broker`, replies, then cleans up the leases
+/// it ended. A request that cannot be answered gets no reply.
+pub async fn serve(
+    client: &Client,
+    store: &Arc<dyn ActiveLeaseStore>,
+    broker: &Arc<BrokerCore>,
+    message: async_nats::Message,
+) {
     let Some(reply) = message.reply else {
         return;
     };
@@ -105,7 +175,8 @@ pub async fn serve(client: &Client, store: &Arc<dyn ActiveLeaseStore>, message: 
             return;
         }
     };
-    match answer(store.as_ref(), &subject_worker, &request).await {
+    let (response, cancelling) = respond(broker, store.as_ref(), &subject_worker, &request).await;
+    match response {
         Ok(response) => {
             if let Ok(payload) = serde_json::to_vec(&response) {
                 let _ = client.publish(reply, Bytes::from(payload)).await;
@@ -114,6 +185,10 @@ pub async fn serve(client: &Client, store: &Arc<dyn ActiveLeaseStore>, message: 
         Err(refusal) => {
             warn!(worker_id = %subject_worker, ?refusal, "worker authority request not answered");
         }
+    }
+    for record in cancelling {
+        let broker = Arc::clone(broker);
+        tokio::spawn(async move { broker.finish_lost_lease(record).await });
     }
 }
 

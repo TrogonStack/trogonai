@@ -1,6 +1,38 @@
 use super::*;
 
 impl BrokerCore {
+    /// Durably moves `record`, the current journal entry under `key`, to Cancelling for `reason`, and indexes it.
+    /// The caller holds the attempt lock. A journal that changed meanwhile fails with `CleanupTransitionLost`.
+    pub(super) async fn journal_cancelling(
+        &self,
+        record: &LeaseRecord,
+        key: &LeaseRequestKey,
+        reason: LeaseReleasedReason,
+    ) -> Result<LeaseRecord, DispatchTransactionError> {
+        let mut cancelling = record.clone();
+        cancelling.status = LeaseStatus::Cancelling;
+        let cancelling_attempt = cancelling
+            .dispatch_attempt
+            .as_mut()
+            .ok_or(DispatchTransactionError::MissingAttempt)?;
+        cancelling_attempt.cleanup_reason = Some(reason);
+        cancelling_attempt
+            .cleanup_started_at
+            .get_or_insert_with(SystemTime::now);
+        // The journaled dispatch only serves redispatch, which a cancelled
+        // or refused attempt never gets; it can hold the request's spec.
+        cancelling_attempt.pending_dispatch = None;
+        let transitioned = self
+            .idempotency
+            .replace_attempt(&record.tenant, key, record, &cancelling)
+            .await?;
+        if !transitioned {
+            return Err(DispatchTransactionError::CleanupTransitionLost);
+        }
+        self.active_leases.put(&cancelling).await?;
+        Ok(cancelling)
+    }
+
     pub(in crate::core) async fn cancel_targeted(
         &self,
         original: &LeaseRecord,
@@ -36,28 +68,7 @@ impl BrokerCore {
                     .as_ref()
                     .is_none_or(|current| current.cleanup_started_at.is_none()))
         {
-            let mut cancelling = record.clone();
-            cancelling.status = LeaseStatus::Cancelling;
-            let cancelling_attempt = cancelling
-                .dispatch_attempt
-                .as_mut()
-                .ok_or(DispatchTransactionError::MissingAttempt)?;
-            cancelling_attempt.cleanup_reason = Some(reason);
-            cancelling_attempt
-                .cleanup_started_at
-                .get_or_insert_with(SystemTime::now);
-            // The journaled dispatch only serves redispatch, which a cancelled
-            // or refused attempt never gets; it can hold the request's spec.
-            cancelling_attempt.pending_dispatch = None;
-            let transitioned = self
-                .idempotency
-                .replace_attempt(&record.tenant, key, &record, &cancelling)
-                .await?;
-            if !transitioned {
-                return Err(DispatchTransactionError::CleanupTransitionLost);
-            }
-            record = cancelling;
-            self.active_leases.put(&record).await?;
+            record = self.journal_cancelling(&record, key, reason).await?;
         }
         let identity = trogon_sandbox_contract::LeaseAttemptIdentity {
             lease_id: record.lease_id.clone(),
@@ -128,7 +139,8 @@ impl BrokerCore {
             lease_id: record.lease_id.clone(),
             tenant: record.tenant.clone(),
             reason,
-            snapshot_out: if was_running && intent == CancelIntent::Release {
+            // A lost sandbox left nothing to capture.
+            snapshot_out: if was_running && intent == CancelIntent::Release && reason != LeaseReleasedReason::Failed {
                 record.spec.snapshot_out().cloned()
             } else {
                 None
