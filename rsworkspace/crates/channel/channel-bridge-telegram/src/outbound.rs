@@ -51,10 +51,17 @@ impl SendText<i64> for TelegramOutbound {
 }
 
 impl EditText<i64> for TelegramOutbound {
-    type Edited = Message;
+    type Edited = ();
 
+    /// Telegram refuses an edit to the text a message already has. That is the
+    /// edit's goal reached, not a failure: an earlier edit can land while its
+    /// response is lost, and treating the refusal as an error would keep the
+    /// reply from ever recording that text as shown.
     async fn edit_text(&self, chat_id: i64, sent: &Self::Message, text: &str) -> Result<Self::Edited, Self::Error> {
-        self.bot.edit_message_text(ChatId(chat_id), sent.id, text).await
+        match self.bot.edit_message_text(ChatId(chat_id), sent.id, text).await {
+            Ok(_) | Err(teloxide::RequestError::Api(teloxide::ApiError::MessageNotModified)) => Ok(()),
+            Err(error) => Err(error),
+        }
     }
 
     fn edit_interval(&self) -> Duration {

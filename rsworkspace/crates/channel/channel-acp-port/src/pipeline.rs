@@ -483,8 +483,14 @@ where
         let mut live = LiveReply::new();
         let answered = self.answer(turn, &mut live).await;
         // A failed turn is redelivered and answered again in new messages, so
-        // what it showed is marked rather than left looking like the answer.
-        if answered.is_err() {
+        // what it showed is marked rather than left looking like the answer. A
+        // failed ack is not such a failure: it comes after the reply is
+        // finished (or after a `/new` closed it as stopped), and a redelivery
+        // finds the message already handled instead of answering it again.
+        if answered
+            .as_ref()
+            .is_err_and(|error| !matches!(error, PipelineError::Ack(_)))
+        {
             live.mark(self.outbound, turn.reply_to, REPLY_INTERRUPTED).await;
         }
         answered

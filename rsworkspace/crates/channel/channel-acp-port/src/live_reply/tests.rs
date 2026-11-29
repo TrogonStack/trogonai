@@ -10,6 +10,7 @@ struct Platform {
     calls: RefCell<Vec<String>>,
     sends: Cell<usize>,
     fail_edits: bool,
+    fail_sends: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -21,6 +22,9 @@ impl SendText<()> for Platform {
     type Message = usize;
 
     async fn send_text(&self, _to: (), text: &str) -> Result<Self::Message, Self::Error> {
+        if self.fail_sends {
+            return Err(Refused);
+        }
         self.calls.borrow_mut().push(format!("send {text}"));
         let sent = self.sends.get();
         self.sends.set(sent + 1);
@@ -98,4 +102,21 @@ async fn an_unfinished_reply_is_closed_with_a_note_and_an_empty_one_is_left_alon
     reply.show(&platform, (), "abc").await.expect("shown");
     reply.mark(&platform, (), "!!").await;
     assert_eq!(*platform.calls.borrow(), ["send abc", "edit 0 abc!", "send !"]);
+}
+
+/// A show that fails part way leaves its earlier chunks updated. The note then
+/// closes the text that show was bringing in, so it neither rewinds the chunk
+/// already updated nor leaves the chunk that failed unmarked.
+#[tokio::test]
+async fn a_note_after_a_partly_failed_show_closes_the_newer_text() {
+    let mut platform = Platform::default();
+    let mut reply = LiveReply::new();
+    reply.show(&platform, (), "ab").await.expect("shown");
+
+    platform.fail_sends = true;
+    assert!(reply.show(&platform, (), "abcdef").await.is_err());
+    platform.fail_sends = false;
+    reply.mark(&platform, (), "!!").await;
+
+    assert_eq!(*platform.calls.borrow(), ["send ab", "edit 0 abcd", "send ef!!"]);
 }
