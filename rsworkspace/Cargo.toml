@@ -139,6 +139,8 @@ trogonai-harness-types = { path = "crates/harness/trogonai-harness-types" }
 trogonai-harness-tool-text = { path = "crates/harness/trogonai-harness-tool-text" }
 trogonai-harness-images = { path = "crates/harness/trogonai-harness-images" }
 trogonai-harness-lsp = { path = "crates/harness/trogonai-harness-lsp" }
+trogonai-harness-mcp = { path = "crates/harness/trogonai-harness-mcp" }
+trogonai-harness-contracts = { path = "crates/harness/trogonai-harness-contracts" }
 
 # A2A
 a2a = { package = "a2a-lf", version = "=0.3.0" }
