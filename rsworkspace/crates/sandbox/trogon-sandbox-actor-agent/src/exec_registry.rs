@@ -99,8 +99,9 @@ impl ExecRegistry {
         let Some(execution) = self.find(execution_id).await else {
             return KillCommandResponse::NotFound;
         };
-        let state = execution.state.lock().await;
-        if matches!(&*state, ExecutionState::Completed(_)) {
+        // Release the state lock before awaiting the queue: once the owner stops reading kills,
+        // it takes this lock to record the result.
+        if matches!(&*execution.state.lock().await, ExecutionState::Completed(_)) {
             return KillCommandResponse::AlreadyCompleted;
         }
         match execution.kill.send(signal).await {

@@ -142,6 +142,8 @@ pub(crate) async fn supervise(job: Supervised) {
             }
         }
     }
+    // Nothing reads kills from here on, so a late kill reports the command as already completed.
+    drop(kill);
 
     let output = collector.finish(exit_code.unwrap_or(-1), timed_out.then_some(request.timeout_seconds));
     let output = report_read_failures(output, &read_failures);
