@@ -25,6 +25,7 @@ trogonai-harness-host = { workspace = true, features = ["memory"] }
 [lints.rust]
 unsafe_code = "deny"
 missing_docs = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(dylint_lib, values(any()))'] }
 
 [lints.clippy]
 all = { level = "warn", priority = -1 }
