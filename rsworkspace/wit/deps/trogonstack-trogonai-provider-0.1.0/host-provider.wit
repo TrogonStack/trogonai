@@ -1,0 +1,17 @@
+package trogonstack:trogonai-provider@0.1.0;
+
+/// Host-owned provider service for active application guests.
+///
+/// The host mints invocation and admission authority internally. Neither
+/// credentials nor authority resources cross this interface.
+interface host-provider {
+  use types.{turn-request, stream-event, provider-error, model-capabilities};
+
+  models: async func() -> result<list<string>, provider-error>;
+  /// The capabilities behind `models`, read with the same host-held credential.
+  model-catalog: async func() -> result<list<model-capabilities>, provider-error>;
+  /// Admission happens after request conversion and before upstream delivery.
+  /// Dropping the returned stream cancels the host-owned request.
+  stream-turn: async func(request: turn-request) -> result<stream<result<stream-event, provider-error>>, provider-error>;
+}
+//@ async = true

@@ -1,0 +1,212 @@
+# WIT contracts
+
+This directory is **contracts only**. Worlds here define ABIs. They do not add
+Wasmtime registries, Rust adapters, or `.wasm` implementations. The native
+host loads the `workspace-read-tool`, `workspace-mutation-tool`, `search-tool`, `process-tool`, `pty-tool`, `http-tool`, and `desktop-tool` roles through
+`--tool-component`; see
+`docs/reference/component-delivery.md`.
+
+## Packages
+
+| Package | Version | Owns | Worlds |
+| --- | --- | --- | --- |
+| `trogonstack:trogonai` | `0.1.0` | Lifecycle and typed session ABIs | `core`, `terminal`, `embed` |
+| `trogonstack:trogonai-tool` | `0.2.0` | Tool export plus host-admitted workspace/process/PTY/desktop imports | `pure-tool`, `workspace-read-tool`, `workspace-mutation-tool`, `search-tool`, `process-tool`, `pty-tool`, `http-tool`, `desktop-tool` |
+| `trogonstack:trogonai-provider` | `0.1.0` | Model turn stream | `stream-provider`, `http-provider` |
+| `trogonstack:trogonai-hook` | `0.2.0` | Seven agent-lifecycle events plus a pane-bound multiplexer channel | `pure-hook`, `status-hook`, `http-hook` |
+| `trogonstack:trogonai-script` | `0.3.0` | The code-mode JavaScript engine: runs one program, reaching its host only for tool calls, catalogue lookups and console lines. Custom because a sandboxed program whose every call the agent admits is trogonai product semantics | `script-sandbox` |
+| `trogonstack:trogonai-mcp` | `0.1.0` | In-process MCP server catalog/call | `mcp-server`, `mcp-server-next` |
+| `trogonstack:trogonai-lsp` | `0.1.0` | Language services: diagnostics for changed files and navigation (definition, references, hover, symbols), in paths and character columns rather than LSP URIs and offsets. Custom because WASI has no process package and language-server sessions are trogonai product semantics | `language-server` |
+| `trogonstack:trogonai-contract` | `0.1.0` | Task-contract judgement: digests the files a contract protects and runs its acceptance checks, reporting a met, unmet or tampered verdict. Custom because a contract and its verdict are trogonai product semantics; it imports exactly what `language-server` does. Also approval of a contract the model proposed, by a pure policy that imports nothing but the package's types | `contract-checker`, `contract-approver` |
+| `trogonstack:trogonai-telemetry` | `0.1.0` | Telemetry export: the agent's finished-operation records (turns, model requests, tool calls, each with its W3C span position and none of what a person typed) handed to an exporter that ships them. Custom because WASI has no exporter interface, and `wasi:otel` has the guest emit telemetry for the host to export, the opposite direction; the world imports only WASI clocks, random and HTTP. Also the `sink` interface `core` and `terminal` import, through which an agent running as a component hands the same records to its host | `otlp-exporter` |
+
+`trogonstack:trogonai@0.1.0` stays the shipped `core` / `terminal` ABI. Guests import
+stores and tools; `trogonai-harness-wasmtime-host` fills those slots. Native Rust is the
+adapter, not a second product.
+
+The additive `embed` world includes `core` and exports the `agent` interface in
+`embed.wit`. Its session resource drives the same ACP runtime through typed
+commands, retained receipts, and replayable observation streams. It is a new
+Rust product surface. Existing `core` and
+`terminal` imports and exports are unchanged. See the
+[embedding contract](../docs/reference/embedding.md) and
+[host verification guide](../docs/how-to/embed-session.md).
+
+`embed` introduces no dependency package. The WASI packages and digests already
+in `wkg.lock` apply unchanged.
+
+First-party packages live under `wit/deps/trogonstack-trogonai-*-0.1.0/` so they
+version independently of the embed package. Bump a package's `0.1.0` when that
+package's world import, export, or type is breaking. Additive host-only flags
+do not bump WIT. Do not couple these versions to each other or to
+`trogonstack:trogonai`.
+
+## Rules
+
+- **Independent plugs, never a bundle.** Each store is its own host slot.
+  Mixing memory sessions with native oauth and denied history is normal.
+- **Default-deny.** Missing capability ⇒ `unavailable` / `denied`. Host HTTP
+  policy (`DeniedHttp`, allowlists) stays on the implementation; importing
+  `wasi:http/client@0.3.0` is the wire, not a permit.
+- **No POSIX in guests.** No `wasi:filesystem`, no preopens, no guest
+  `std::fs`. Workspace confinement is product policy; tools receive host-opened
+  file handles and staged commits.
+- **WASI first.** Clocks, random, stdio/environment/terminal streams, and
+  outbound HTTP come from the vendored Preview 3 packages in `wit/deps/`. Do
+  not invent `trogonai-http-client`, trogonai clocks, trogonai entropy, trogonai stdio, or an trogonai
+  sockets clone.
+- **Custom imports only for trogonai product semantics.** Each custom import states
+  why WASI does not cover it (workspace handles, credential lease, PTY,
+  process spawn, hook events, MCP catalog, provider turn stream).
+- **Records first, opaque bytes last.** Types live in `types.wit`; operations
+  `use` them. JSON / `list<u8>` is only for per-implementation payloads (a
+  tool's argument document, MCP `arguments-json` / schema JSON, opaque
+  `provider-state`). Do not encode known structure as `messages-json`.
+- **Do not grow `core` / `terminal` until they contain every tool.** Extra
+  roles belong in the packages above. The `terminal` world imports
+  `script-runs` for parity with `core`: the terminal runs code-mode programs
+  the same way, not a new role.
+
+CI: `mise run wit-check` encodes the root package and every first-party package
+with Component Model async enabled, requires each world, and fails if a guest
+world imports `wasi:filesystem`. `mise run components` fails if `trogonai-core.wasm`
+or `trogonai-term.wasm` or `trogonai-embed.wasm` imports `wasi:filesystem`.
+
+## How you customize storage
+
+| Role | Direction | How you change it |
+| --- | --- | --- |
+| `core` / `terminal` | export lifecycle, import stores | Do not fork these to change storage |
+| Store interfaces in `stores.wit` | imported by those worlds | Implement the matching Rust trait and install the slot |
+
+There is no `session-store-provider` world. A NATS backend is another
+`SessionBackend` on `HostStores`. Guests keep importing `session-store`.
+
+```bash
+cargo run -p trogonai-harness-wasmtime-host -- core target/components/trogonai-core.wasm --native \
+  --session-store memory
+```
+
+`--session-store` / `--oauth-store` / `--config-store` / `--prompt-history` /
+`--result-store` each take `native`, `memory`, or `none`.
+
+`session-store`: `load` / `commit` (CAS) / `list-sessions` / `remove`. Bytes
+are native `DurableSessionState`; revision is a content stamp (SHA-256 on the
+native adapter).
+
+## Host-enforced limits
+
+Documented on the WIT types and enforced by native code today:
+
+| Surface | Limit |
+| --- | --- |
+| Host tools | 64 entries; 64 KiB schema and 64 KiB description each |
+| Hooks | 128-byte handler names; 4 KiB block reasons; 64 KiB continuation context; 1 MiB rewritten argument JSON |
+| MCP | 1 MiB discovery frames; 4 MiB feature frames; 8 MiB tool-result frames; 5 MiB encoded images; completion ≤ 100 values / 64 KiB total / 4 KiB each |
+
+## Capability profiles (`trogonai-tool`)
+
+| World | Extra imports | Why not WASI |
+| --- | --- | --- |
+| `pure-tool` | none | Needs no host capability |
+| `workspace-read-tool` | `workspace-files` | Host admits paths and lends handles; `wasi:filesystem` preopens a POSIX tree |
+| `workspace-mutation-tool` | `workspace-files` | Staged writes, host authorization, then commit; active |
+| `search-tool` | `workspace-search` | Admitted glob/grep, served by the host from the admitted roots, with grep output mode, context lines, and offset (`grep-options`) and a window, counts, and incomplete flag on the page; WASI 0.3 has no search package |
+| `process-tool` | `process` | WASI 0.3 has no spawn package; `wasi:cli/run` is the guest's own entry; `write-input` accepts only the input the core approved for the call; active |
+| `pty-tool` | `execution-values`, `pty` | No PTY package; `wasi:cli/terminal-*` is guest stdio; active |
+| `http-tool` | `wasi:clocks`, `wasi:random`, `wasi:http/client@0.3.0` | Standard WASI; the host grants hosts and schemes and caps body size and wall time; active |
+| `desktop-tool` | `url-opener` | No desktop-open package; same product rule as embed `url-opener`; active as `open_file` |
+
+Do not import `wasi:sockets` on PTY or MCP worlds. Transport and process
+ownership stay in the host.
+
+## Native-to-component mapping
+
+Tools by the world that serves or would serve them. The rows marked active
+with "component only" have no native implementation any more; the rest are
+constant tools from `trogonai-harness-tools` `builtin_tools` or runtime-injected
+tools that are still native.
+
+| Tool | World |
+| --- | --- |
+| `read_file`, `list_files` | `workspace-read-tool` (active, component only) |
+| `file_info`, `read_tool_result` | `workspace-read-tool` |
+| `glob_files`, `grep_files` | `search-tool` (active, component only) |
+| `semantic_search` | `search-tool` (proposed; the host refuses `semantic`) |
+| `write_file`, `edit_file`, `create_folder`, `delete_file`, `rename_file`, `copy_file` | `workspace-mutation-tool` (active, component only) |
+| `memory`, `skill` | `workspace-mutation-tool` |
+| `open_file` | `desktop-tool` (active) |
+| `--allow-workspace-files` `read_file` / `write_file` / `edit_file` (wasmtime `--native`) | `workspace-read-tool` / `workspace-mutation-tool` (active; the host serves no file tool of its own) |
+| `bash` / shell (runtime, needs process) | `process-tool` (active as `workspace_execute`) |
+| `terminal` (runtime, needs PTY) | `pty-tool` (active as `terminal_run`, the bounded one-shot subset; durable multi-call sessions are not served) |
+| `web_search`, `web_fetch` (runtime, needs HTTP) | `http-tool` |
+| MCP-backed dynamic tools | `trogonai-mcp` `mcp-server-next` plus host catalog, not legacy `mcp-server` and not `host-tools` fallback |
+
+A mutation-component write into a missing directory creates exactly the
+directories the staged change was approved with, from the deepest one that
+existed at approval, and then writes the file in the directory it created. Any
+other directory, or a replacement of the one it created, is refused; there is no
+native mutation committer to fall back to.
+
+A component that declares the `create-directory` file mutation is not staged:
+a new directory has no content to preview, so its call is approved as a path
+and runs directly. The host then admits a directory creation of exactly that
+path, with its missing parents, and nothing else. A component that declares no
+directory creation may still only create the parents of its approved path, so a
+write cannot turn its target into a directory.
+
+A component that declares the `remove` file mutation is approved as a path the
+same way. The host admits a removal of exactly that path, held to the revision
+the component looked at, and nothing else; no other component may remove
+anything.
+
+A component that declares the `rename` or `copy` file mutation names two paths,
+so its call is approved as a whole. The host admits that one move or copy from
+the approved source to the approved destination, in that order, and the
+destination's missing parents, and nothing else; no other component may move
+or copy anything.
+
+Providers (`StreamProvider` in `trogonai-harness-contracts`): `stream-provider` when the
+route needs no extra I/O; `http-provider` for HTTP routes, importing
+`wasi:http/client@0.3.0` and `credential-lease` (host-managed secrets, not a
+second HTTP WIT). The provider loader admits `stream-provider` only.
+
+Hooks (`PreToolUse`, `Stop`, `PostTurnEnd`, `AttentionRequired`, `TurnStart`,
+`SessionStart`, `SessionEnd`): `pure-hook`, `status-hook`, or `http-hook`.
+Unused event methods are still on the export so one world covers every event;
+a later loader chooses which to invoke. The hook loader admits `pure-hook` and
+`status-hook`. `status-hook` imports only `multiplexer`, a channel the host
+binds to the terminal multiplexer pane the agent runs in (Herdr's
+`HERDR_SOCKET_PATH` and `HERDR_PANE_ID`); the guest owns the request format and
+never sees a path or a socket. The interactive CLI hosts a `status-hook`
+component natively, selected by `TROGONAI_AGENT_HOOK_COMPONENT`.
+
+`trogonai-hook` moved to `0.2.0` when `TurnStart`, `SessionStart`, and `SessionEnd`
+joined the `hook` export: a guest built against `0.1.0` lacks those exports, so
+the host refuses it rather than calling a function it does not have.
+
+MCP: legacy `mcp-server` exports lifecycle, capability discovery, tools,
+resources/templates, prompts, and completion, and imports `host-callbacks`
+(progress, elicitation, and client-notification).
+The admitted loader is `mcp-server-next` (import `server-callbacks`, export
+`server-next`). External stdio/HTTP/SSE, OAuth, restart, authority epochs,
+trust policy, and JSON-RPC framing stay native.
+
+## Out of scope on every ABI here
+
+JS / jco / browser hosts are cancelled.
+
+- Dynamic `.wasm` plugin directory scanning or a host-tools registry of arbitrary guests
+- `http-provider` credential and egress, `http-hook`, and legacy `mcp-server`
+  (`host-callbacks` and the `mcp` export). Those worlds stay in WIT. Role
+  loaders refuse them, with no stub or native fallback. Admitted adapters are
+  `stream-provider`, `pure-hook`, `status-hook`, and `mcp-server-next`. `workspace-read-tool`,
+  `workspace-mutation-tool`, `search-tool`, `process-tool`, `pty-tool`,
+  `http-tool`, and `desktop-tool` are the active tool roles
+- In-tree NATS WIT
+- Adding `wasi:clocks/timezone`, `wasi:cli/exit`, or `wasi:http/handler` to
+  `core` / `terminal`
+- WASI key-value / blob / config proposals; `wasi:cli/run`; `wasi:sockets`
+  for MCP/PTY
+- Filesystem / keychain / real home paths inside guests
+- Process identity, job control, `HostLauncher`, host upgrade (native only)

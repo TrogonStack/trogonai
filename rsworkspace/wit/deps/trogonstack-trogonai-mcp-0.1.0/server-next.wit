@@ -1,0 +1,55 @@
+package trogonstack:trogonai-mcp@0.1.0;
+
+/// Request-scoped host callbacks for a server component.
+interface server-callbacks {
+  use types.{progress-event, elicitation-request, elicitation-response, mcp-error};
+
+  resource request-context {
+    report-progress: async func(event: progress-event) -> result<_, mcp-error>;
+    elicit: async func(request: elicitation-request) -> result<elicitation-response, mcp-error>;
+  }
+
+  resource subscription-context {
+    cancelled: func() -> bool;
+  }
+}
+//@ async = true
+
+/// Server component contract with retained interactive continuations and typed
+/// subscriptions. The native adapter owns framing and one component instance
+/// belongs to one client connection.
+interface server-next {
+  use server-callbacks.{request-context, subscription-context};
+  use client.{response, watch-filter, change-event, feature-request};
+  use types.{
+    initialize-request,
+    initialize-result,
+    tool-page,
+    tool-call,
+    elicitation-request,
+    elicitation-response,
+    mcp-error,
+  };
+
+  record answer { id: string, response: elicitation-response }
+  variant call-outcome {
+    settled(response),
+    input-required(own<continuation>),
+  }
+
+  /// Each resume is single-use. A successful resume settles this handle and
+  /// either completes or transfers authority to the successor continuation.
+  resource continuation {
+    requests: func() -> list<elicitation-request>;
+    resume: async func(answers: list<answer>) -> result<call-outcome, mcp-error>;
+    abandon: async func() -> result<_, mcp-error>;
+  }
+
+  initialize: async func(request: initialize-request) -> result<initialize-result, mcp-error>;
+  shutdown: async func() -> result<_, mcp-error>;
+  list-tools: async func(cursor: option<string>) -> result<tool-page, mcp-error>;
+  call-tool: async func(request: tool-call, context: own<request-context>) -> result<call-outcome, mcp-error>;
+  feature: async func(request: feature-request, context: own<request-context>) -> result<call-outcome, mcp-error>;
+  subscribe: async func(filter: watch-filter, context: own<subscription-context>) -> result<stream<result<change-event, mcp-error>>, mcp-error>;
+}
+//@ async = true

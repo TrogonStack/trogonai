@@ -1,0 +1,14 @@
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+cargo_build_script(
+    name = "trogonai-harness-mutation-tool_bs",
+    srcs = ["build.rs"],
+    crate_features = ["edit", "create-folder", "delete-file", "rename-file", "copy-file"],
+    edition = "2024",
+)
+
+workspace_crate(
+    build_script = ":trogonai-harness-mutation-tool_bs",
+    compile_data = ["//rsworkspace:wit"],
+)

@@ -1,0 +1,8 @@
+# Generates the plain name constants the OTLP exporter component writes.
+#
+# Plain constants rather than an OpenTelemetry SDK binding: the exporter
+# encodes OTLP by hand, so it builds for wasm with no SDK in it.
+templates:
+  - pattern: mod.rs.j2
+    filter: .
+    application_mode: single

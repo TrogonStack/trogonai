@@ -1,5 +1,5 @@
 wasmtime::component::bindgen!({
-    path: "wit",
+    path: "../../../wit",
     world: "trogonstack:trogonai-contract/contract-approver@0.1.0",
     with: {
         "trogonstack:trogonai-contract/types":
