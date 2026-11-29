@@ -28,16 +28,16 @@ pub(crate) const HOST_FUNCTIONS: [(u32, &str, bool); 5] = [
 /// name QuickJS gives them, and frames that are not the program's are dropped.
 pub(crate) const SETUP: &str = r#"
 (() => {
-pub(crate) const g = globalThis;
-pub(crate) const callTool = g.__callTool, writeConsole = g.__writeConsole, listServers = g.__listServers,
+const g = globalThis;
+const callTool = g.__callTool, writeConsole = g.__writeConsole, listServers = g.__listServers,
       searchTools = g.__searchTools, describeTool = g.__describeTool;
 for (const k of ["__callTool", "__writeConsole", "__listServers", "__searchTools", "__describeTool"]) delete g[k];
-pub(crate) const parse = JSON.parse, stringify = JSON.stringify, run = eval, now = Date.now;
-pub(crate) const isInteger = Number.isInteger, freeze = Object.freeze;
+const parse = JSON.parse, stringify = JSON.stringify, run = eval, now = Date.now;
+const isInteger = Number.isInteger, freeze = Object.freeze;
 
 // sfc32 over the seed's two halves, warmed up so nearby seeds diverge: the
 // QuickJS component's generator, so one seed draws the same numbers in both.
-pub(crate) const seed = (seedHigh, seedLow) => {
+const seed = (seedHigh, seedLow) => {
   let a = seedLow >>> 0, b = seedHigh >>> 0, c = (seedLow ^ 0x9e3779b9) >>> 0, d = (seedHigh ^ 0x85ebca6b) >>> 0;
   const next = () => {
     const t = (((a + b) >>> 0) + d) >>> 0;
@@ -52,16 +52,16 @@ pub(crate) const seed = (seedHigh, seedLow) => {
   Math.random = () => next() / 4294967296;
 };
 
-pub(crate) const call = async (name, args) => parse(await callTool(name, stringify(args)));
-pub(crate) const text = (value, what) => {
+const call = async (name, args) => parse(await callTool(name, stringify(args)));
+const text = (value, what) => {
   if (typeof value !== "string") throw new TypeError(what + " must be a string");
   return value;
 };
-pub(crate) const line = (value) => {
+const line = (value) => {
   if (!isInteger(value) || value < 1) throw new TypeError("lsp line must be a whole number of 1 or more");
   return value;
 };
-pub(crate) const at = (operation) => async (path, lineNumber, symbol, options) => {
+const at = (operation) => async (path, lineNumber, symbol, options) => {
   const o = options === undefined ? {} : options;
   if (typeof o !== "object" || o === null) throw new TypeError("lsp options must be an object");
   const args = {
@@ -74,7 +74,7 @@ pub(crate) const at = (operation) => async (path, lineNumber, symbol, options) =
   if (o.occurrence !== undefined) args.occurrence = o.occurrence;
   return call("lsp", args);
 };
-pub(crate) const lsp = freeze({
+const lsp = freeze({
   diagnostics: async (path) => call("lsp", { operation: "diagnostics", path: text(path, "lsp path"), format: "json" }),
   definition: at("definition"),
   references: at("references"),
@@ -82,8 +82,8 @@ pub(crate) const lsp = freeze({
   documentSymbols: async (path) => call("lsp", { operation: "document_symbols", path: text(path, "lsp path"), format: "json" }),
   workspaceSymbols: async (query) => call("lsp", { operation: "workspace_symbols", query: text(query, "lsp query"), format: "json" }),
 });
-pub(crate) const details = ["name", "description", "schema"];
-pub(crate) const mcp = freeze({
+const details = ["name", "description", "schema"];
+const mcp = freeze({
   call: async (name, args) => {
     if (typeof name !== "string") throw new TypeError("mcp.call needs a tool name");
     return call(name, args === undefined ? {} : args);
@@ -115,7 +115,7 @@ pub(crate) const mcp = freeze({
 
 // One printed value as a person reading the line expects it: strings as
 // they are, errors with their stack, everything else as JSON when it has one.
-pub(crate) const show = (value) => {
+const show = (value) => {
   if (typeof value === "string") return value;
   if (value instanceof Error) {
     const head = value.name + ": " + value.message;
@@ -133,10 +133,10 @@ pub(crate) const show = (value) => {
 // The host answers false once the run has printed all it may, so a program
 // printing in a loop stops crossing into the host.
 let printing = true;
-pub(crate) const print = (prefix) => (...values) => {
+const print = (prefix) => (...values) => {
   if (printing) printing = writeConsole(prefix + values.map(show).join(" "));
 };
-pub(crate) const console = freeze({
+const console = freeze({
   log: print(""),
   info: print(""),
   debug: print(""),
@@ -145,14 +145,14 @@ pub(crate) const console = freeze({
 });
 
 // The program's own frames of `stack`, under the name QuickJS gives them.
-pub(crate) const frames = (stack) => typeof stack !== "string" ? "" : stack
+const frames = (stack) => typeof stack !== "string" ? "" : stack
   .split("\n")
   .filter((frame) => frame.includes("<input>") && !frame.trimStart().startsWith("at <eval> ("))
   .map((frame) => frame.split("<input>").join("eval_script") + "\n")
   .join("");
 // What the model is told about a throw: an error's message and the program's
 // frames, as the QuickJS component tells it.
-pub(crate) const failure = (thrown) => {
+const failure = (thrown) => {
   if (thrown instanceof Error) {
     const stack = frames(thrown.stack);
     return stack.trim().length > 0 ? thrown.message + "\n" + stack : thrown.message;
