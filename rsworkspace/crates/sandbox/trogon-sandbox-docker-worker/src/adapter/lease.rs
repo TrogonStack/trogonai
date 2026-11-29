@@ -9,10 +9,16 @@ impl DockerWorkerProvider {
             let Some(active) = self.active.lock().await.get(lease_id.as_str()).cloned() else {
                 return Ok(());
             };
-            if self.container_is_paused(&active.container_id).await.unwrap_or(false) {
-                self.docker.unpause_container(&active.container_id).await?;
+            // A container that will not unpause is still torn down, never recycled,
+            // so a stuck pause cannot keep the lease registered.
+            let mut recyclable = active.warm_pool_eligible;
+            if self.container_is_paused(&active.container_id).await.unwrap_or(false)
+                && let Err(error) = self.docker.unpause_container(&active.container_id).await
+            {
+                warn!(lease_id = %lease_id, %error, "could not unpause container before teardown");
+                recyclable = false;
             }
-            let result = if active.warm_pool_eligible {
+            let result = if recyclable {
                 if let (Some(digest), Some(reference)) =
                     (active.snapshot_digest.clone(), active.snapshot_reference.clone())
                 {
@@ -120,6 +126,7 @@ impl DockerWorkerProvider {
                     container_id: warm.container_id.clone(),
                     snapshot_digest: Some(reference.digest.clone()),
                     snapshot_reference: Some(reference.clone()),
+                    _checkpoint_image: None,
                     memory_mib: req.spec.memory_mib().get(),
                     cpu,
                     policy_file_path: None,
@@ -270,6 +277,7 @@ impl DockerWorkerProvider {
                 container_id: sandbox_id.clone(),
                 snapshot_digest: snapshot_digest.clone(),
                 snapshot_reference: snapshot_meta.map(|(_, reference)| reference),
+                _checkpoint_image: None,
                 memory_mib: req.spec.memory_mib().get(),
                 cpu,
                 policy_file_path,

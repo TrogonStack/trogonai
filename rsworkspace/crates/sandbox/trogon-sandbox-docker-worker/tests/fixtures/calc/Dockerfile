@@ -5,4 +5,4 @@ RUN mkdir -p /home/trial /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix && chown 10
 COPY --chmod=0755 start-calc.sh /usr/local/bin/start-calc
 USER 1000:1000
 CMD ["/usr/local/bin/start-calc"]
-COPY workbook.py /usr/local/share/calc/workbook.py
+COPY workbook.py writer.py /usr/local/share/calc/

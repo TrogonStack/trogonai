@@ -37,6 +37,10 @@ pub enum DockerError {
     CheckpointStage(#[source] std::io::Error),
     #[error("checkpoint staging task failed")]
     CheckpointStageTask(#[source] tokio::task::JoinError),
+    #[error("could not lock Docker checkpoint start")]
+    CheckpointStartLock(#[source] std::io::Error),
+    #[error("could not enable loopback in restored Docker network namespace")]
+    CheckpointLoopback(#[source] std::io::Error),
     #[error("encode checkpoint start query")]
     CheckpointQuery(#[source] serde_urlencoded::ser::Error),
     #[error("build checkpoint start request")]

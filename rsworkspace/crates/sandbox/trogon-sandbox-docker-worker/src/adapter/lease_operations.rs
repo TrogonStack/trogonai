@@ -68,9 +68,19 @@ impl DockerWorkerProvider {
         lease_id: &LeaseId,
         target: &SnapshotPushTarget,
     ) -> anyhow::Result<SnapshotReceipt> {
-        let _gate = self.authority_gate(lease_id).lock_owned().await;
+        let gate = self.authority_gate(lease_id).lock_owned().await;
         let active = self.active_registration(lease_id).await?;
-        self.checkpoint_container(&active.container_id, target).await
+        let result = self.checkpoint_container(active.container_id, target, gate).await;
+        if let Err(error) = &result
+            && error.is::<super::checkpoint_capture::SourceThawError>()
+        {
+            // The capture task already stopped the paused source. Retire its lease
+            // so the registration does not outlive the container.
+            if let Err(retire) = Provider::cancel(self, lease_id).await {
+                tracing::warn!(lease = %lease_id.as_str(), %retire, "could not retire lease after failed thaw");
+            }
+        }
+        result
     }
 
     /// Pushes an updated `NetworkPolicy` to `lease_id`'s running egress
