@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Exercise ACP command replay against isolated JetStream testcontainers"
+set -euo pipefail
+cd "$MISE_PROJECT_ROOT/rsworkspace"
+exec cargo test --locked -p acp-nats-agent --test commands_replay

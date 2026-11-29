@@ -1,0 +1,43 @@
+name: ACP command recovery experiment
+
+on:
+  push:
+    branches: [test/chaos-testing-bleeding-edge]
+    paths:
+      - '.github/workflows/acp-command-chaos.yml'
+      - '.config/mise/tasks/github/workflows/acp-command-chaos/**'
+      - 'tlaworkspace/acp-commands/**'
+      - 'rsworkspace/crates/acp/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MISE_TASK_RUN_AUTO_INSTALL: 'false'
+
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
+        with:
+          install: false
+          cache: false
+      - run: mise run --skip-tools github:workflows:acp-command-chaos:model
+
+  jetstream:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+      - run: mise run --skip-tools github:workflows:acp-command-chaos:jetstream

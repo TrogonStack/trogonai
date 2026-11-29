@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Check repeated consumer losses and the known lost-ack counterexample"
+set -euo pipefail
+cd "$MISE_PROJECT_ROOT"
+exec mise run --skip-tools tla:check \
+  tlaworkspace/acp-commands/WorkQueue_OneHost_RepeatedLoss.cfg \
+  tlaworkspace/acp-commands/WorkQueue_OneHost_TrustDoubleAck.cfg

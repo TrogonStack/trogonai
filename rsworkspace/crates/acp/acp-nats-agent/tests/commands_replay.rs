@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use acp_nats::jetstream::consumers::COMMANDS_CONSUMER_DURABLE;
 use acp_nats::jetstream::provision::provision_streams;
-use acp_nats::jetstream::streams::commands_stream_name;
+use acp_nats::jetstream::streams::{commands_stream_name, responses_stream_name};
 use acp_nats::{AcpPrefix, AgentHandler};
 use acp_nats_agent::{AgentSideNatsConnection, ConnectionError};
 use agent_client_protocol::v1::schema::{
@@ -36,6 +36,7 @@ struct RecordingAgent {
     prompts: Arc<AtomicUsize>,
     /// How long each prompt runs before it answers.
     prompt_hold: Duration,
+    prompt_gate: Option<Arc<tokio::sync::Notify>>,
 }
 
 impl RecordingAgent {
@@ -71,7 +72,11 @@ impl AgentHandler for RecordingAgent {
 
     async fn prompt(&self, _args: PromptRequest) -> agent_client_protocol::Result<PromptResponse> {
         self.prompts.fetch_add(1, Ordering::SeqCst);
-        tokio::time::sleep(self.prompt_hold).await;
+        if let Some(gate) = &self.prompt_gate {
+            gate.notified().await;
+        } else {
+            tokio::time::sleep(self.prompt_hold).await;
+        }
         Ok(PromptResponse::new(StopReason::EndTurn))
     }
 
@@ -573,6 +578,47 @@ async fn host_starting_while_the_durable_is_gone_runs_what_was_left() -> TestRes
     })
     .await?;
     assert_eq!(second.cancelled(), ["while-gone"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn prompt_spans_two_consumer_losses() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let client = server.client().await;
+    let js = server.jetstream().await;
+    let prefix = AcpPrefix::new("repeatedloss")?;
+    provision_streams(&NatsJetStreamClient::new(js.clone()), &prefix).await?;
+    let stream = js.get_stream(commands_stream_name(&prefix)).await?;
+    let release = Arc::new(tokio::sync::Notify::new());
+    let agent = RecordingAgent {
+        prompt_gate: Some(release.clone()),
+        ..RecordingAgent::default()
+    };
+
+    run_agent_side(client, js.clone(), prefix.clone(), agent.clone(), || async {
+        wait_for_consumer(&js, &prefix).await?;
+        publish_prompt(&js, &prefix, "prompt-1").await?;
+        wait_for_prompts(&agent, 1).await?;
+        for marker in ["after-first-loss", "after-second-loss"] {
+            stream.delete_consumer(COMMANDS_CONSUMER_DURABLE).await?;
+            publish_cancel(&js, &prefix, marker).await?;
+            // The replacement has reached and settled the later marker. The
+            // held prompt must be the only command left before the next loss.
+            wait_until(|| async {
+                Ok(agent.cancelled().iter().any(|id| id == marker) && commands_left(&js, &prefix).await? == 1)
+            })
+            .await?;
+        }
+        release.notify_one();
+        wait_until(|| async { Ok(commands_left(&js, &prefix).await? == 0) }).await
+    })
+    .await?;
+    assert_eq!(agent.prompts(), 1);
+    assert_eq!(agent.cancelled(), ["after-first-loss", "after-second-loss"]);
+    let responses = js.get_stream(responses_stream_name(&prefix)).await?;
+    let subject = format!("{}.v1.session.s1.agent.response", prefix.as_str());
+    let mut counts = responses.info_with_subjects(subject).await?;
+    assert_eq!(counts.next().await.transpose()?.map(|(_, n)| n), Some(1));
     Ok(())
 }
 
