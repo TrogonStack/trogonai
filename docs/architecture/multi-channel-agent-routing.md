@@ -85,6 +85,17 @@ while other chats' turns run alongside it. The lane is the chat endpoint rather
 than the conversation, which is the same thing until one conversation has
 several endpoints (see [Known gaps](#known-gaps)).
 
+A `/new` from a linked sender does not queue. It stops the chat's running turn
+and goes ahead of what is waiting (behind any earlier `/new`, so resets keep
+their order), since it is usually sent to escape that turn. The turn stops at
+its prompt, the one place it waits on the agent: the prompt is cancelled at the
+agent, its streamed output discarded, and its message acked rather than
+redelivered, because a redelivery would replay it into the session the reset
+opens. A turn caught anywhere else finishes first. Messages already waiting in
+the lane still run, in the new session. An unlinked sender's `/new` queues like
+any message and is refused when it runs, and a redelivered `/new` that was
+already answered stops nothing.
+
 The guard that keeps this from being a monolith: everything channel-neutral (the
 KV schemas and binding logic, the `AgentPort` trait, the inbound event and
 render-command types) lives in the shared `trogon-channel` crate, not in the
@@ -461,9 +472,6 @@ them change the topology above.
 - **The bridge exits if the agent is down at boot.** ACP `initialize` runs before
   the consumer opens and propagates its error, so an agent that is not yet
   reachable turns into a restart loop rather than a bridge that waits.
-- **`/new` waits behind the turn it is meant to rescue.** Chats no longer block
-  one another, but a command is a message in its chat's lane, so a stuck turn
-  still holds up the reset sent to escape it until the turn ends or fails.
 - **Lanes are per endpoint, not per conversation.** A conversation reached from
   two endpoints (cross-channel continuation, today only by a hand-written
   binding) can take two prompts at once.
