@@ -814,10 +814,9 @@ async fn every_lease_the_worker_cannot_honor_is_refused_before_cloud_allocation(
         let request = request_with(|wire| match case {
             0 => wire["spec"]["network_policy"] = json!("deny_all"),
             1 => wire["spec"]["privileged"] = json!(true),
-            2 => wire["spec"]["workspace"] = json!({"host_mount": {"path": "/srv"}}),
+            2 => wire["spec"]["workspace"] = json!({"host_mount": {"path": "/srv", "readonly": false}}),
             3 => {
-                wire["spec"]["mounts"] =
-                    json!([{"source": {"backend": "s3", "bucket": "my-bucket", "prefix": ""}, "mount_path": "/m"}]);
+                wire["spec"]["mounts"] = json!([{"source": {"backend": "s3", "bucket": "my-bucket", "prefix": ""}, "mount_path": "/m", "readonly": false}]);
             }
             4 => wire["spec"]["user"] = json!("root"),
             5 => wire["ttl_seconds"] = json!(0),

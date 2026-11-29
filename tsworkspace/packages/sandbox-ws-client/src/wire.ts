@@ -249,7 +249,7 @@ export interface DriveMount {
 export interface WasiPreopenSpec {
   host_dir: string;
   guest_path: string;
-  readonly?: boolean;
+  readonly: boolean;
 }
 
 export interface WasiEgressRule {

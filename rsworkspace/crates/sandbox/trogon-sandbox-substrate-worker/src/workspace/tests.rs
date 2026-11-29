@@ -8,8 +8,8 @@ use axum::routing::post;
 use tokio::sync::Mutex;
 use trogon_sandbox_actor_agent::{EXEC_PATH, ExecFrame};
 use trogon_sandbox_contract::{
-    CloneAuth, CommandOutput, EmptyObject, ExecutionId, LeaseError, LeaseId, RunCommandRequest, RunCommandResponse,
-    RunCommandStartedResponse, SecretRef, TenantId, VolumeMode, WorkspaceSource,
+    CloneAuth, CommandOutput, EmptyObject, ExecutionId, HostMountAccess, LeaseError, LeaseId, RunCommandRequest,
+    RunCommandResponse, RunCommandStartedResponse, SecretRef, TenantId, VolumeMode, WorkspaceSource,
 };
 
 use super::clone_url::authenticated_url;
@@ -205,7 +205,7 @@ async fn unsupported_sources_are_named_in_the_error() -> TestResult {
     for source in [
         WorkspaceSource::HostMount {
             path: "/srv/x".to_string(),
-            access: Default::default(),
+            access: HostMountAccess::ReadWrite,
         },
         WorkspaceSource::S3Volume {
             bucket: "b".to_string(),
