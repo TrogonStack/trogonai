@@ -53,7 +53,7 @@ pub use delivery_limit::DeliveryLimit;
 pub use group_admission::{GroupAdmission, GroupAdmissionError};
 pub use outbound::{EditText, SendText, SendTyping};
 pub use pipeline::{DecodeInbound, Pipeline, PipelineError, sender_endpoint};
-pub use runtime::{BootError, BridgeRuntime, RunError, SeedError, ServeError, seed_principals};
+pub use runtime::{BootError, BridgeRuntime, Inbound, RunError, SeedError, ServeError, open_inbound, seed_principals};
 pub use settings::{BridgeSettings, Platform, SeedUserError, SettingsError, UserIdFormat, non_blank_var};
 pub use thread_idle_ttl::ThreadIdleTtl;
 pub use turn_limit::TurnLimit;

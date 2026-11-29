@@ -1057,3 +1057,81 @@ async fn racing_adoptions_leave_the_winners_name_on_the_room() {
         endpoints.delete(room.kv_key()).await.expect("closed");
     }
 }
+
+fn ready(object: &str) -> crate::MediaRecord {
+    crate::MediaRecord::Ready {
+        object_ref: object.to_string(),
+        mime: crate::event::MimeType::new("image/jpeg").expect("mime"),
+        size: 10,
+    }
+}
+
+/// A reader waiting on an attachment sees an outcome recorded before it began
+/// at once, and one recorded while it waits as it lands.
+#[tokio::test]
+async fn a_reader_sees_an_attachments_outcome_whenever_it_is_recorded() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let store = ChannelStore::ensure(&js, "media").await.expect("store");
+    let chat = endpoint("42");
+    let early = crate::PlatformRef::new("early").expect("ref");
+    let late = crate::PlatformRef::new("late").expect("ref");
+
+    store
+        .record_media(&chat, &early, &ready("o-early"))
+        .await
+        .expect("recorded");
+    assert!(matches!(
+        store.await_media(&chat, &early, std::time::Duration::from_secs(5)).await.expect("waited"),
+        crate::MediaOutcome::Recorded(crate::MediaRecord::Ready { object_ref, .. }) if object_ref == "o-early"
+    ));
+
+    let (outcome, ()) = tokio::join!(
+        store.await_media(&chat, &late, std::time::Duration::from_secs(5)),
+        async {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            store
+                .record_media(
+                    &chat,
+                    &late,
+                    &crate::MediaRecord::Failed {
+                        error: "too large".to_string(),
+                    },
+                )
+                .await
+                .expect("recorded");
+        }
+    );
+    assert_eq!(
+        outcome.expect("waited"),
+        crate::MediaOutcome::Recorded(crate::MediaRecord::Failed {
+            error: "too large".to_string()
+        })
+    );
+}
+
+/// Nothing recorded by the deadline is unavailable, decided by the deadline
+/// alone; and one account's record never answers for another's handle.
+#[tokio::test]
+async fn an_unrecorded_attachment_is_unavailable_and_accounts_do_not_share_records() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let store = ChannelStore::ensure(&js, "media2").await.expect("store");
+    let handle = crate::PlatformRef::new("shared-handle").expect("ref");
+    let ours = Endpoint::new("telegram", "bot", "42").expect("endpoint");
+    let theirs = Endpoint::new("telegram", "otherbot", "42").expect("endpoint");
+
+    store
+        .record_media(&theirs, &handle, &ready("theirs"))
+        .await
+        .expect("recorded");
+    assert_eq!(
+        store
+            .await_media(&ours, &handle, std::time::Duration::from_millis(300))
+            .await
+            .expect("waited"),
+        crate::MediaOutcome::Unavailable
+    );
+    assert!(!store.media_recorded(&ours, &handle).await.expect("checked"));
+    assert!(store.media_recorded(&theirs, &handle).await.expect("checked"));
+}

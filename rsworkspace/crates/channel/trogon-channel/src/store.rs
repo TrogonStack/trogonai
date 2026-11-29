@@ -2,13 +2,16 @@ use crate::agent_port::AgentSessionId;
 use crate::conversation::{ConversationId, ConversationRecord};
 use crate::conversation_key::ConversationKey;
 use crate::endpoint::{Endpoint, PrincipalId};
-use crate::event::MessageRef;
+use crate::event::{MessageRef, PlatformRef};
+use crate::media_record::{MediaOutcome, MediaRecord};
 use async_nats::jetstream;
 use futures::TryStreamExt as _;
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use tracing::info;
+use trogon_nats::jetstream::object_store::ProvisionObjectStoreError;
 use trogon_nats::jetstream::{
-    is_create_key_already_exists, is_create_key_value_already_exists, is_get_key_value_not_found,
+    NatsObjectStore, is_create_key_already_exists, is_create_key_value_already_exists, is_get_key_value_not_found,
 };
 use trogon_std::NowV7;
 
@@ -16,7 +19,7 @@ mod constants;
 #[cfg(test)]
 mod tests;
 
-use constants::HANDLED_RETENTION;
+use constants::{HANDLED_RETENTION, MEDIA_RETENTION};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ChannelStoreError {
@@ -48,6 +51,10 @@ pub enum ChannelStoreError {
     Adopt(#[source] async_nats::jetstream::kv::CreateError),
     #[error("failed to record who opened a chat")]
     RecordAdoption(#[source] async_nats::jetstream::kv::UpdateError),
+    #[error("failed to watch for an attachment's outcome")]
+    WatchMedia(#[source] async_nats::jetstream::kv::WatchError),
+    #[error("failed to read an attachment's outcome while waiting for it")]
+    ReadMedia(#[source] async_nats::jetstream::kv::WatcherError),
     #[error("failed to mark a conversation active")]
     MarkActive(#[source] async_nats::jetstream::kv::UpdateError),
     /// The conversation record was written but binding its endpoint failed. The
@@ -263,6 +270,7 @@ pub struct ChannelStore {
     bindings: jetstream::kv::Store,
     conversations: jetstream::kv::Store,
     handled: jetstream::kv::Store,
+    media: jetstream::kv::Store,
 }
 
 /// The config every registry bucket is created with.
@@ -277,14 +285,36 @@ fn registry_bucket(bucket: String) -> jetstream::kv::Config {
 
 /// The handled-message bucket: one marker per key, expiring on its own so the
 /// bucket never needs sweeping.
-fn handled_bucket(bucket: String) -> jetstream::kv::Config {
+/// A bucket of single-value keys that forget themselves after `max_age`: the
+/// handled bucket, and the media readiness bucket of ADR#0044, which keeps one
+/// outcome per attachment as long as the media itself.
+fn expiring_bucket(bucket: String, max_age: Duration) -> jetstream::kv::Config {
     jetstream::kv::Config {
         bucket,
         history: 1,
-        max_age: HANDLED_RETENTION,
+        max_age,
         storage: jetstream::stream::StorageType::File,
         ..Default::default()
     }
+}
+
+/// Open the object store an attachment's bytes are kept in, creating it if
+/// need be. A `ready` record's `object_ref` names an object here, so it is
+/// provisioned beside the records, with their retention, rather than by each
+/// downloader.
+pub async fn ensure_media_objects(
+    js: &jetstream::Context,
+    prefix: &str,
+) -> Result<NatsObjectStore, ProvisionObjectStoreError> {
+    NatsObjectStore::provision(
+        js,
+        jetstream::object_store::Config {
+            bucket: format!("channel_media_objects_{prefix}"),
+            max_age: MEDIA_RETENTION,
+            ..Default::default()
+        },
+    )
+    .await
 }
 
 /// Opens a bucket, creating it only when JetStream says it is not there.
@@ -338,7 +368,12 @@ impl ChannelStore {
             endpoints: ensure_bucket(js, registry_bucket(format!("channel_endpoints_{prefix}"))).await?,
             bindings: ensure_bucket(js, registry_bucket(format!("channel_bindings_{prefix}"))).await?,
             conversations: ensure_bucket(js, registry_bucket(format!("channel_conversations_{prefix}"))).await?,
-            handled: ensure_bucket(js, handled_bucket(format!("channel_handled_{prefix}"))).await?,
+            handled: ensure_bucket(
+                js,
+                expiring_bucket(format!("channel_handled_{prefix}"), HANDLED_RETENTION),
+            )
+            .await?,
+            media: ensure_bucket(js, expiring_bucket(format!("channel_media_{prefix}"), MEDIA_RETENTION)).await?,
         })
     }
 
@@ -703,6 +738,68 @@ impl ChannelStore {
             Err(e) if e.kind() == jetstream::kv::UpdateErrorKind::WrongLastRevision => Ok(Activity::Gone),
             Err(e) => Err(ChannelStoreError::MarkActive(e)),
         }
+    }
+
+    /// Record how fetching one attachment ended, keyed by the account that
+    /// received it and its handle ([`PlatformRef::kv_key`]): a handle means
+    /// nothing to any other account.
+    pub async fn record_media(
+        &self,
+        endpoint: &Endpoint,
+        attachment: &PlatformRef,
+        record: &MediaRecord,
+    ) -> Result<(), ChannelStoreError> {
+        self.media
+            .put(attachment.kv_key(endpoint), serde_json::to_vec(record)?.into())
+            .await?;
+        Ok(())
+    }
+
+    /// Whether an attachment's outcome is recorded yet, without waiting.
+    pub async fn media_recorded(
+        &self,
+        endpoint: &Endpoint,
+        attachment: &PlatformRef,
+    ) -> Result<bool, ChannelStoreError> {
+        Ok(self.media.get(attachment.kv_key(endpoint)).await?.is_some())
+    }
+
+    /// Wait up to `deadline` for an attachment's outcome. The watch starts from
+    /// the key's current value, so an outcome recorded before the wait began is
+    /// seen at once and one recorded during it as it lands; finding nothing is
+    /// where waiting starts, not a failure. Nothing by the deadline is
+    /// [`MediaOutcome::Unavailable`], which the deadline alone decides, so a
+    /// downloader that never writes cannot keep a reader waiting.
+    pub async fn await_media(
+        &self,
+        endpoint: &Endpoint,
+        attachment: &PlatformRef,
+        deadline: Duration,
+    ) -> Result<MediaOutcome, ChannelStoreError> {
+        use futures::StreamExt as _;
+        let key = attachment.kv_key(endpoint);
+        // Most reads come after the download: one get answers them without a
+        // watch. The watch replays history, so a record written in between is
+        // still seen.
+        if let Some(value) = self.media.get(&key).await? {
+            return Ok(MediaOutcome::Recorded(serde_json::from_slice(&value)?));
+        }
+        let mut watch = self
+            .media
+            .watch_with_history(key)
+            .await
+            .map_err(ChannelStoreError::WatchMedia)?;
+        let outcome = tokio::time::timeout(deadline, async {
+            while let Some(entry) = watch.next().await {
+                let entry = entry.map_err(ChannelStoreError::ReadMedia)?;
+                if entry.operation == jetstream::kv::Operation::Put {
+                    return Ok(MediaOutcome::Recorded(serde_json::from_slice(&entry.value)?));
+                }
+            }
+            Ok(MediaOutcome::Unavailable)
+        })
+        .await;
+        outcome.unwrap_or(Ok(MediaOutcome::Unavailable))
     }
 
     /// Update a conversation record in place (session replacement, activity).

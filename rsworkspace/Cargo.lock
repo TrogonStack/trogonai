@@ -2032,6 +2032,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "channel-downloader-telegram"
+version = "0.1.0"
+dependencies = [
+ "acp-nats",
+ "anyhow",
+ "async-nats",
+ "bytes",
+ "channel-acp-port",
+ "futures",
+ "serde_json",
+ "teloxide",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "trogon-channel",
+ "trogon-nats",
+ "trogon-std",
+ "trogon-telemetry",
+]
+
+[[package]]
 name = "chrono"
 version = "0.4.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"

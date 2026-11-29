@@ -1,0 +1,363 @@
+use super::{DownloadError, Downloader, Handled};
+use crate::fetch::{FetchError, FetchFile};
+use async_nats::jetstream::consumer::{PullConsumer, pull};
+use channel_acp_port::DeliveryLimit;
+use futures::StreamExt;
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::time::Duration;
+use trogon_channel::store::PrincipalRecord;
+use trogon_channel::{
+    ChannelAccount, ChannelStore, Endpoint, MediaOutcome, MediaRecord, MimeType, PlatformRef, PrincipalId, SafeToken,
+};
+use trogon_nats::jetstream::{ClaimBucket, ClaimBucketBinding, ClaimResolver, MockObjectStore};
+use trogon_nats::test_support::JetStreamTestServer;
+
+const LINKED_CHAT: i64 = 42;
+const UNLINKED_CHAT: i64 = 7;
+const MAX_BYTES: u64 = 1_000;
+
+#[derive(Debug, thiserror::Error)]
+#[error("scripted failure")]
+struct ScriptedError;
+
+enum Answer {
+    Bytes(&'static [u8]),
+    Refused,
+    Transient,
+}
+
+/// A platform answering fetches from a script, counting how often it is
+/// asked: a fetch nobody scripted is a fetch that should not have happened.
+#[derive(Default)]
+struct Files {
+    answers: RefCell<VecDeque<Answer>>,
+    asked: Cell<usize>,
+}
+
+impl Files {
+    fn answering(answers: impl IntoIterator<Item = Answer>) -> Self {
+        Self {
+            answers: RefCell::new(answers.into_iter().collect()),
+            asked: Cell::new(0),
+        }
+    }
+}
+
+impl FetchFile for Files {
+    type Error = ScriptedError;
+
+    async fn fetch(&self, _handle: &PlatformRef, _max: u64) -> Result<Vec<u8>, FetchError<Self::Error>> {
+        self.asked.set(self.asked.get() + 1);
+        match self.answers.borrow_mut().pop_front().expect("an unscripted fetch") {
+            Answer::Bytes(bytes) => Ok(bytes.to_vec()),
+            Answer::Refused => Err(FetchError::Refused(ScriptedError)),
+            Answer::Transient => Err(FetchError::Transient(ScriptedError)),
+        }
+    }
+}
+
+fn account() -> ChannelAccount {
+    ChannelAccount::new("telegram", "mybot").expect("valid account")
+}
+
+fn endpoint(chat: i64) -> Endpoint {
+    account().endpoint_for(&SafeToken::from(chat))
+}
+
+fn handle(id: &str) -> PlatformRef {
+    PlatformRef::new(id).expect("valid handle")
+}
+
+/// A direct message in `chat` carrying `content`, its text or its file.
+fn update(update_id: u64, chat: i64, field: &str, content: serde_json::Value) -> Vec<u8> {
+    let mut message = serde_json::json!({
+        "message_id": update_id,
+        "date": 1_700_000_000,
+        "chat": { "id": chat, "type": "private", "first_name": "Test" },
+        "from": { "id": chat, "is_bot": false, "first_name": "Test" },
+    });
+    message[field] = content;
+    serde_json::to_vec(&serde_json::json!({ "update_id": update_id, "message": message })).expect("serialize update")
+}
+
+fn document(update_id: u64, chat: i64, file_id: &str, size: u32) -> Vec<u8> {
+    let file = serde_json::json!({
+        "file_id": file_id,
+        "file_unique_id": format!("u-{file_id}"),
+        "file_size": size,
+        "mime_type": "application/pdf",
+    });
+    update(update_id, chat, "document", file)
+}
+
+fn text(update_id: u64, chat: i64) -> Vec<u8> {
+    update(update_id, chat, "text", serde_json::json!("no file here"))
+}
+
+struct World {
+    _server: JetStreamTestServer,
+    js: async_nats::jetstream::Context,
+    store: ChannelStore,
+    consumer: PullConsumer,
+    claims: ClaimResolver<MockObjectStore>,
+    objects: MockObjectStore,
+    account: ChannelAccount,
+}
+
+/// A stream the downloader reads, a durable allowing two deliveries, and a
+/// store where only [`LINKED_CHAT`] belongs to a principal.
+async fn world() -> World {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let stream = js
+        .create_stream(async_nats::jetstream::stream::Config {
+            name: "TELEGRAM".to_string(),
+            subjects: vec!["telegram.>".to_string()],
+            ..Default::default()
+        })
+        .await
+        .expect("create stream");
+    let consumer = stream
+        .create_consumer(pull::Config {
+            durable_name: Some("downloader".to_string()),
+            max_deliver: 2,
+            ack_wait: Duration::from_secs(30),
+            ..Default::default()
+        })
+        .await
+        .expect("create consumer");
+    let store = ChannelStore::ensure(&js, "test").await.expect("ensure store");
+    store
+        .link_endpoint(
+            &PrincipalId::new("telegram-42").expect("valid principal"),
+            &PrincipalRecord {
+                display_name: None,
+                adopted_by: None,
+            },
+            &endpoint(LINKED_CHAT),
+        )
+        .await
+        .expect("link");
+    World {
+        _server: server,
+        js,
+        store,
+        consumer,
+        claims: ClaimResolver::new(ClaimBucketBinding::for_test(
+            MockObjectStore::new(),
+            ClaimBucket::default(),
+        )),
+        objects: MockObjectStore::new(),
+        account: account(),
+    }
+}
+
+impl World {
+    async fn publish(&self, body: Vec<u8>) {
+        self.js
+            .publish("telegram.update", body.into())
+            .await
+            .expect("publish")
+            .await
+            .expect("stored");
+    }
+
+    async fn next(&self) -> async_nats::jetstream::Message {
+        let mut batch = self
+            .consumer
+            .fetch()
+            .max_messages(1)
+            .expires(Duration::from_secs(5))
+            .messages()
+            .await
+            .expect("fetch");
+        batch.next().await.expect("a message").expect("received")
+    }
+
+    /// Whether the consumer has nothing left to deliver or settle.
+    async fn settled(&self) -> bool {
+        for _ in 0..40 {
+            let info = self.consumer.clone().info().await.expect("info").clone();
+            if info.num_ack_pending == 0 && info.num_pending == 0 {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        false
+    }
+}
+
+impl World {
+    fn downloader<'a>(&'a self, files: &'a Files) -> Downloader<'a, Files, MockObjectStore, MockObjectStore> {
+        Downloader {
+            store: &self.store,
+            claims: &self.claims,
+            objects: &self.objects,
+            files,
+            account: &self.account,
+            max_bytes: MAX_BYTES,
+            limit: DeliveryLimit::from_max_deliver(2),
+        }
+    }
+}
+
+/// A file in a linked chat is fetched once, stored under its attachment key
+/// and recorded ready, which is what a reader sees; delivering the same update
+/// again finds the record and fetches nothing.
+#[tokio::test]
+async fn a_linked_chats_file_is_fetched_once_stored_and_recorded_ready() {
+    let world = world().await;
+    let files = Files::answering([Answer::Bytes(b"%PDF-1.7")]);
+    let downloader = world.downloader(&files);
+    world.publish(document(1, LINKED_CHAT, "doc-1", 8)).await;
+    world.publish(document(1, LINKED_CHAT, "doc-1", 8)).await;
+    let first = downloader.handle(&world.next().await).await.expect("handled");
+    let again = downloader.handle(&world.next().await).await.expect("handled");
+
+    let key = handle("doc-1").kv_key(&endpoint(LINKED_CHAT));
+    let ready = MediaRecord::Ready {
+        object_ref: key.clone(),
+        mime: MimeType::new("application/pdf").expect("mime"),
+        size: 8,
+    };
+    assert_eq!(first, Handled::Recorded(ready.clone()));
+    assert_eq!(again, Handled::AlreadyRecorded);
+    assert_eq!(files.asked.get(), 1, "a recorded file is not fetched again");
+    assert_eq!(
+        world.objects.stored_objects(),
+        [(key, bytes::Bytes::from_static(b"%PDF-1.7"))]
+    );
+    let read = world
+        .store
+        .await_media(&endpoint(LINKED_CHAT), &handle("doc-1"), Duration::from_secs(1))
+        .await
+        .expect("awaited");
+    assert_eq!(read, MediaOutcome::Recorded(ready));
+    assert!(world.settled().await, "both deliveries are acked");
+}
+
+/// No principal owns the chat, so the bot token is never spent on it and
+/// nothing is recorded; a message without a file is no work at all.
+#[tokio::test]
+async fn an_unlinked_chats_file_and_a_plain_message_are_acked_without_a_fetch() {
+    let world = world().await;
+    let files = Files::default();
+    let downloader = world.downloader(&files);
+
+    world.publish(document(1, UNLINKED_CHAT, "doc-1", 8)).await;
+    world.publish(text(2, LINKED_CHAT)).await;
+    assert_eq!(
+        downloader.handle(&world.next().await).await.expect("handled"),
+        Handled::Unlinked
+    );
+    assert_eq!(
+        downloader.handle(&world.next().await).await.expect("handled"),
+        Handled::NoMedia
+    );
+
+    assert_eq!(files.asked.get(), 0);
+    assert!(
+        !world
+            .store
+            .media_recorded(&endpoint(UNLINKED_CHAT), &handle("doc-1"))
+            .await
+            .expect("read")
+    );
+    assert!(world.settled().await);
+}
+
+/// A file Telegram says is over the limit is failed without being fetched, and
+/// one Telegram refuses is failed at once: neither gets better with time.
+#[tokio::test]
+async fn an_oversized_or_refused_file_is_recorded_failed() {
+    let world = world().await;
+    let files = Files::answering([Answer::Refused]);
+    let downloader = world.downloader(&files);
+
+    world.publish(document(1, LINKED_CHAT, "big", 1_001)).await;
+    world.publish(document(2, LINKED_CHAT, "gone", 8)).await;
+    let big = downloader.handle(&world.next().await).await.expect("handled");
+    let gone = downloader.handle(&world.next().await).await.expect("handled");
+
+    assert!(matches!(big, Handled::Recorded(MediaRecord::Failed { .. })), "{big:?}");
+    assert!(
+        matches!(gone, Handled::Recorded(MediaRecord::Failed { .. })),
+        "{gone:?}"
+    );
+    assert_eq!(files.asked.get(), 1, "only the file within the limit is asked for");
+    let outcome = world
+        .store
+        .await_media(&endpoint(LINKED_CHAT), &handle("big"), Duration::from_secs(1))
+        .await
+        .expect("awaited");
+    assert!(
+        matches!(outcome, MediaOutcome::Recorded(MediaRecord::Failed { .. })),
+        "{outcome:?}"
+    );
+    assert!(world.objects.stored_objects().is_empty());
+    assert!(world.settled().await);
+}
+
+/// A fetch that fails for now is tried again on redelivery; on the last
+/// delivery the failure is recorded before the ack rather than left as
+/// silence for a reader to time out on.
+#[tokio::test]
+async fn a_transient_failure_is_retried_and_recorded_failed_on_the_last_delivery() {
+    let world = world().await;
+    let files = Files::answering([Answer::Transient, Answer::Transient]);
+    let downloader = world.downloader(&files);
+
+    world.publish(document(1, LINKED_CHAT, "flaky", 8)).await;
+    let first = downloader.handle(&world.next().await).await.expect("handled");
+    assert_eq!(first, Handled::Retry);
+    assert!(
+        !world
+            .store
+            .media_recorded(&endpoint(LINKED_CHAT), &handle("flaky"))
+            .await
+            .expect("read"),
+        "a try that may yet succeed is not an outcome"
+    );
+
+    let last = downloader.handle(&world.next().await).await.expect("handled");
+    assert!(
+        matches!(last, Handled::Recorded(MediaRecord::Failed { .. })),
+        "{last:?}"
+    );
+    assert_eq!(files.asked.get(), 2);
+    assert!(world.settled().await);
+}
+
+/// A file that cannot be stored is not recorded ready, and the update is left
+/// for redelivery, which fetches and stores it.
+#[tokio::test]
+async fn a_file_that_cannot_be_stored_is_left_for_redelivery() {
+    let world = world().await;
+    let files = Files::answering([Answer::Bytes(b"one"), Answer::Bytes(b"one")]);
+    let downloader = world.downloader(&files);
+    world.objects.fail_next_put();
+
+    world.publish(document(1, LINKED_CHAT, "doc-1", 3)).await;
+    let msg = world.next().await;
+    let first = downloader.handle(&msg).await;
+    assert!(matches!(first, Err(DownloadError::Object(_))), "{first:?}");
+    assert!(
+        !world
+            .store
+            .media_recorded(&endpoint(LINKED_CHAT), &handle("doc-1"))
+            .await
+            .expect("read")
+    );
+
+    // Unacked, it comes back once its ack wait passes; a nak skips the wait.
+    msg.ack_with(async_nats::jetstream::AckKind::Nak(None))
+        .await
+        .expect("nak");
+    let second = downloader.handle(&world.next().await).await.expect("handled");
+    assert!(
+        matches!(second, Handled::Recorded(MediaRecord::Ready { .. })),
+        "{second:?}"
+    );
+    assert!(world.settled().await);
+}

@@ -149,13 +149,13 @@ pub async fn seed_principals(store: &ChannelStore, settings: &BridgeSettings) ->
 
 /// A bound inbound source: the claims its oversized messages are redeemed from
 /// and the messages themselves.
-pub(crate) struct Inbound {
-    pub(crate) claims: ClaimResolver<NatsObjectStore>,
-    pub(crate) messages: pull::Stream,
+pub struct Inbound {
+    pub claims: ClaimResolver<NatsObjectStore>,
+    pub messages: pull::Stream,
     /// The consumer's own delivery limit, which may predate this build's
     /// configuration: an existing durable keeps the settings it was created
     /// with.
-    pub(crate) limit: DeliveryLimit,
+    pub limit: DeliveryLimit,
 }
 
 /// Bind the stream, the claim bucket and the durable consumer the pipeline
@@ -167,7 +167,7 @@ pub(crate) struct Inbound {
 /// serves. Refusing to start without it turns a missing gateway into a boot
 /// failure, rather than into an oversized message that arrives one day and
 /// cannot be redeemed.
-pub(crate) async fn open_inbound(
+pub async fn open_inbound(
     js: &async_nats::jetstream::Context,
     settings: &BridgeSettings,
     durable: &str,

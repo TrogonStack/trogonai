@@ -5,3 +5,7 @@ use std::time::Duration;
 /// and a platform that retries a webhook gives up well within a day, so a day
 /// outlives every way the same message can arrive twice.
 pub(super) const HANDLED_RETENTION: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// How long an attachment's outcome, and so its media, is kept: long enough
+/// for an agent to come back to a file it was sent within the month.
+pub(super) const MEDIA_RETENTION: Duration = Duration::from_secs(30 * 24 * 60 * 60);
