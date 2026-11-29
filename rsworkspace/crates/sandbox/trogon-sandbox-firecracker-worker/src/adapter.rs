@@ -108,7 +108,10 @@ struct ActiveVm {
 
 #[derive(Default)]
 struct StartupRecovery {
-    lock: Option<crate::state::StateDirectoryLock>,
+    lock: Option<crate::state::DirectoryLock>,
+    /// Taken before sweeping half-written checkpoints, so a second worker pointed at the
+    /// same snapshot directory fails to start instead of losing a checkpoint mid-write.
+    snapshot_lock: Option<crate::state::DirectoryLock>,
     ready: bool,
 }
 
@@ -587,7 +590,12 @@ impl FirecrackerProvider {
             return Ok(0);
         }
         if startup.lock.is_none() {
-            startup.lock = Some(crate::state::StateDirectoryLock::acquire(&self.config.state_dir).await?);
+            startup.lock = Some(crate::state::DirectoryLock::acquire(self.config.state_dir.as_path()).await?);
+        }
+        if startup.snapshot_lock.is_none()
+            && let Some(snapshots) = &self.config.snapshots
+        {
+            startup.snapshot_lock = Some(crate::state::DirectoryLock::acquire(snapshots.dir.as_path()).await?);
         }
         let dirs = stale_dirs(&self.config.state_dir)
             .await
@@ -632,6 +640,11 @@ impl FirecrackerProvider {
                 reclaimed.push(lease);
             }
             cleaned += 1;
+        }
+        if let Some(snapshots) = &self.snapshots {
+            // A writer that died mid-checkpoint leaves its staging directory behind; nothing
+            // can restore from it, so it would only hold disk until removed.
+            snapshots.discard_unfinished().await;
         }
         startup.ready = true;
         drop(startup);
