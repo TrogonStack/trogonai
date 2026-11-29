@@ -39,16 +39,16 @@ impl ScriptLimits {
     ///
     /// # Errors
     ///
-    /// Returns [`ZeroLimit`] when any limit is zero.
-    pub fn new(deadline: Duration, fuel: u64, memory_bytes: usize) -> Result<Self, ZeroLimit> {
+    /// Returns [`ZeroLimitError`] when any limit is zero.
+    pub fn new(deadline: Duration, fuel: u64, memory_bytes: usize) -> Result<Self, ZeroLimitError> {
         if deadline.is_zero() {
-            return Err(ZeroLimit("deadline"));
+            return Err(ZeroLimitError("deadline"));
         }
         if fuel == 0 {
-            return Err(ZeroLimit("fuel"));
+            return Err(ZeroLimitError("fuel"));
         }
         if memory_bytes == 0 {
-            return Err(ZeroLimit("memory"));
+            return Err(ZeroLimitError("memory"));
         }
         Ok(Self {
             deadline,
@@ -92,7 +92,7 @@ impl Default for ScriptLimits {
 /// A limit given as zero.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("the script {0} limit must not be zero")]
-pub struct ZeroLimit(&'static str);
+pub struct ZeroLimitError(&'static str);
 
 /// What a run reads from outside its program: the time and its randomness.
 ///
@@ -249,7 +249,7 @@ pub enum ToolAnswer {
 
 /// How a program ended without returning.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum ScriptStop {
+pub enum ScriptStopError {
     /// The program threw, or did not parse; the text is the engine's message.
     #[error("the script failed: {0}")]
     Threw(String),
@@ -353,7 +353,7 @@ pub enum ScriptStep {
     /// The program ended without a result.
     Stopped {
         /// How it ended.
-        stop: ScriptStop,
+        stop: ScriptStopError,
         /// What it wrote to `console` before it ended, which is often why.
         console: ScriptConsole,
     },
@@ -375,7 +375,7 @@ impl ScriptStep {
     /// as a cancelled turn or a failed engine, where there is no console to
     /// keep.
     #[must_use]
-    pub fn stopped(stop: ScriptStop) -> Self {
+    pub fn stopped(stop: ScriptStopError) -> Self {
         Self::Stopped {
             stop,
             console: ScriptConsole::default(),
@@ -535,7 +535,7 @@ pub trait WaitingOn: Send {
     /// Answers `deferred` and continues the program.
     ///
     /// A request this run never deferred stops it with
-    /// [`ScriptStop::Engine`], because the core lost track of what it owes.
+    /// [`ScriptStopError::Engine`], because the core lost track of what it owes.
     async fn answer(self: Box<Self>, deferred: Deferred, answer: ToolAnswer) -> ScriptStep;
 }
 
@@ -555,7 +555,7 @@ pub trait ScriptSandbox: Send + Sync {
     /// The program reads `inputs` as its clock and the seed of its
     /// randomness. `cancel` is the turn's token: a run observes it at every
     /// pause and between instructions, and stops with
-    /// [`ScriptStop::Cancelled`].
+    /// [`ScriptStopError::Cancelled`].
     ///
     /// # Errors
     ///
@@ -571,49 +571,4 @@ pub trait ScriptSandbox: Send + Sync {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn console_text_within_the_bound_is_kept_as_written() {
-        let console = ScriptConsole::new("one\ntwo\n");
-        assert_eq!(console.as_str(), "one\ntwo\n");
-    }
-
-    #[test]
-    fn console_text_past_the_bound_keeps_whole_lines_and_says_so() {
-        let lines: String = (0..1000).map(|i| format!("line {i}\n")).collect();
-        let console = ScriptConsole::new(lines);
-        let text = console.as_str();
-        assert!(text.len() <= ScriptConsole::MAX_BYTES, "{} bytes", text.len());
-        let (kept, notice) = text
-            .strip_suffix('\n')
-            .and_then(|text| text.rsplit_once('\n'))
-            .expect("a notice line after the kept lines");
-        assert_eq!(notice, ScriptConsole::TRUNCATED);
-        let last = kept.lines().last().expect("some lines are kept");
-        assert!(last.starts_with("line ") && last[5..].parse::<u32>().is_ok(), "{last}");
-    }
-
-    #[test]
-    fn a_first_line_longer_than_the_bound_is_cut_inside_itself() {
-        let console = ScriptConsole::new("\u{e9}".repeat(ScriptConsole::MAX_BYTES));
-        let text = console.as_str();
-        assert!(text.len() <= ScriptConsole::MAX_BYTES);
-        assert!(text.starts_with('\u{e9}'));
-        assert!(text.ends_with(&format!("\n{}\n", ScriptConsole::TRUNCATED)));
-    }
-
-    #[test]
-    fn a_derived_seed_is_the_same_for_the_same_identity_and_differs_otherwise() {
-        let at = SystemTime::UNIX_EPOCH;
-        assert_eq!(
-            ScriptInputs::derived(at, "q-call").seed(),
-            ScriptInputs::derived(at, "q-call").seed()
-        );
-        assert_ne!(
-            ScriptInputs::derived(at, "q-call").seed(),
-            ScriptInputs::derived(at, "z-call").seed()
-        );
-    }
-}
+mod tests;
