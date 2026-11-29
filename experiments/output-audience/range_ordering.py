@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 from contextlib import AsyncExitStack, asynccontextmanager, closing
+import faulthandler
 import json
 from pathlib import Path
 import os
@@ -44,12 +45,35 @@ async def worker():
         print(json.dumps(dict(event=event, worker=cfg["worker"], pid=os.getpid(),
                               connection=nc.client_id, monotonic_ns=time.monotonic_ns(), **fields)), flush=True)
 
+    def dump_tasks():
+        for task in asyncio.all_tasks():
+            task.print_stack(file=sys.stderr)
+
+    # A controller that loses a reply asks every responder for its thread and task stacks.
+    faulthandler.register(signal.SIGUSR1, all_threads=True)
+    asyncio.get_running_loop().add_signal_handler(signal.SIGUSR2, dump_tasks)
+
+    async def until_free(statement):
+        # Poll mode retries SQLITE_BUSY in short asynchronous sleeps instead of SQLite's busy
+        # handler, which backs off to 25-100 ms sleeps and blocks the event loop while it waits.
+        if not poll:
+            return statement()
+        deadline = time.monotonic() + 15
+        while True:
+            try:
+                return statement()
+            except sqlite3.OperationalError as exc:
+                if exc.sqlite_errorcode != sqlite3.SQLITE_BUSY or time.monotonic() > deadline:
+                    raise
+            await asyncio.sleep(.0002)
+
     pending = asyncio.Queue() if cfg["worker"] == "A" else None
     resume_locked = asyncio.Event()
     resume_prepared = asyncio.Event()
     benchmark = cfg["schedule"] == "contention"
     shared = cfg.get("guard") == "shared"
     journal = cfg.get("journal", "delete")
+    poll = cfg["lock_wait"] == "poll"
     two_readers = cfg["schedule"] == "two_readers"
     flush_samples = {}
 
@@ -61,8 +85,14 @@ async def worker():
 
     @asynccontextmanager
     async def guard(read_id):
-        with closing(sqlite3.connect(store.database, timeout=15)) as db, db:
-            db.execute("BEGIN" if shared else "BEGIN IMMEDIATE")
+        with closing(sqlite3.connect(store.database, timeout=0 if poll else 15)) as db:
+            if shared:
+                db.execute("BEGIN")
+                if poll:
+                    # The first read takes the SHARED lock that a pending writer can refuse.
+                    await until_free(lambda: db.execute("SELECT 1 FROM artifacts LIMIT 1").fetchone())
+            else:
+                await until_free(lambda: db.execute("BEGIN IMMEDIATE"))
             if shared or benchmark:
                 mode, = db.execute("PRAGMA journal_mode").fetchone()
                 if mode != journal:
@@ -74,6 +104,8 @@ async def worker():
                 else:
                     await asyncio.wait_for(resume_locked.wait(), 15)
             yield db
+            # An exception skips this commit, and closing the connection rolls the transaction back.
+            await until_free(db.commit)
         if two_readers and read_id in ("first", "last"):
             emit("released", read_id=read_id)
 
@@ -108,11 +140,13 @@ async def worker():
                 lock = "busy"
                 if not benchmark:
                     emit("writer_busy")
-                db.execute("PRAGMA busy_timeout=15000")
-                db.execute("BEGIN IMMEDIATE")
+                if not poll:
+                    db.execute("PRAGMA busy_timeout=15000")
+                await until_free(lambda: db.execute("BEGIN IMMEDIATE"))
             acquired = time.monotonic_ns()
             # An immediate reservation can still meet an existing reader when upgrading at COMMIT.
-            db.execute("PRAGMA busy_timeout=15000")
+            if not poll:
+                db.execute("PRAGMA busy_timeout=15000")
             row = db.execute("SELECT artifact, receipt FROM revocations WHERE operation=?", (operation,)).fetchone()
             if row is None:
                 changed = db.execute("UPDATE artifacts SET audience='Finance' WHERE id=? AND audience='Public'",
@@ -131,7 +165,7 @@ async def worker():
                 emit("transaction_staged", operation=operation, receipt=receipt)
                 await asyncio.Future()
             commit_start = time.monotonic_ns()
-            db.commit()
+            await until_free(db.commit)
             sqlite_commit_ns = time.monotonic_ns() - commit_start
         if cfg.get("fault") == "writer_after_commit":
             emit("transaction_committed", operation=operation, receipt=receipt)
@@ -182,10 +216,12 @@ async def worker():
                 assert cfg["worker"] == "B"
                 await revoke(str(UUID(command.removeprefix("revoke "))))
             elif command == "regrant" and cfg["worker"] == "B" and cfg["schedule"] in (REGRANT, "contention", "two_readers"):
-                with closing(sqlite3.connect(store.database)) as db, db:
-                    changed = db.execute("UPDATE artifacts SET audience='Public' WHERE id=? AND audience='Finance'",
-                                         (store.artifact,))
+                # Polling responders would starve a regrant left in SQLite's backing-off busy handler.
+                with closing(sqlite3.connect(store.database, timeout=0 if poll else 5)) as db:
+                    changed = await until_free(lambda: db.execute(
+                        "UPDATE artifacts SET audience='Public' WHERE id=? AND audience='Finance'", (store.artifact,)))
                     assert changed.rowcount == 1
+                    await until_free(db.commit)
                 emit("regranted", artifact=store.artifact)
             else:
                 raise ValueError("unknown control command")
@@ -231,7 +267,7 @@ async def trial(args, schedule, port, remote_port, passwords):
 
     async with AsyncExitStack() as stack:
         async def start(name, expected_exit=0, fault=None):
-            cfg = dict(worker=name, schedule=schedule, port=port, directory=str(directory),
+            cfg = dict(worker=name, schedule=schedule, lock_wait="busy-handler", port=port, directory=str(directory),
                        descriptor=args.descriptor, password=passwords["service"], fault=fault)
             proc = await stack.enter_async_context(peer([sys.executable, __file__, "worker"], cfg,
                                                          expected_exit=expected_exit))

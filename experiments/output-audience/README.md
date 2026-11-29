@@ -329,11 +329,39 @@ every open reader. The writer guard therefore remains the default and `--guard s
 opt-in. Per-round revocation p95 varied by more than 10x within a guard, and about 100 ms of
 each remote acknowledgement is the SSH control channel.
 
-Each responder runs its SQLite guard on its asyncio event loop. A writer-guard `BEGIN IMMEDIATE`
-that meets a held reservation sleeps in SQLite's busy handler on that thread and stalls the
-responder's other in-flight requests. Some of the writer guard's queueing under load is
-therefore an artifact of this harness. A responder that takes the lock off its event loop
-could narrow the gap.
+These results used SQLite's busy handler (`--lock-wait busy-handler`). Each responder handles one
+request at a time, because the NATS client runs a subscription's callbacks in order. The writer
+guard therefore serializes reads across all four responders. Each responder holds its reservation
+through publication and the broker flush. A responder that finds the reservation taken sleeps in
+SQLite's busy handler, which backs off to sleeps of 25–100 ms and can leave the lock idle after
+its release.
+
+### Retry locks without the busy handler
+
+`--lock-wait poll` (the default) connects with a zero busy timeout. Waits for the responder's
+reservation or first read, and for the revoker's reservation, commit and regrant, all retry
+SQLITE_BUSY in 0.2 ms asynchronous sleeps with the same 15-second limit. Every lock holder must
+wait the same way. A writer left in SQLite's busy handler loses the lock to polling responders
+until its timeout expires.
+
+Runs alternated poll, busy handler, poll on a heavily loaded producer host (load 40–61 on 10
+cores):
+
+| Rate | Lock wait | Writer verified | Writer lock p95 | Shared verified | Shared commit p95 |
+| --- | --- | --- | --- | --- | --- |
+| 250/s | poll | 5000/5000, 5000/5000 | 76 ms, 71 ms | 5000/5000, 5000/5000 | 31 ms, 30 ms |
+| 250/s | busy handler | 3217/5000 | 433 ms | 5000/5000 | 48 ms |
+| 400/s | poll | 5992/8000, 3702/8000 | 162 ms, 119 ms | 8000/8000, 8000/8000 | 42 ms, 35 ms |
+| 400/s | busy handler | 1666/8000 | 1382 ms | 7440/8000 | 55 ms |
+
+Polling cut the writer guard's lock wait by roughly 6–10× and shortened the shared guard's
+commits. It did not remove the queueing that comes from one reservation at a time. The writer guard
+still dropped offers at 400 reads/s while shared reads verified every offer. It remains the default
+for its cutoff, and shared reads stay opt-in. The host load makes these numbers indicative only.
+
+If a measurement fails, for example because a probe gets no reply, the controller sends SIGUSR1
+and SIGUSR2 to every live responder before it stops them. Each responder then prints its thread
+stacks and asyncio task stacks to stderr.
 
 ### Repeat with WAL journal mode
 
