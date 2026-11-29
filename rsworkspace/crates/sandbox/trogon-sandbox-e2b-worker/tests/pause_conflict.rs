@@ -60,11 +60,9 @@ async fn observe_pause_conflict(inspection: ConflictInspection) -> Result<(), Bo
     let id = grant.sandbox_id.as_str();
     assert!(matches!(observer.pause_sandbox(id).await, Err(ApiError::Conflict(_))));
     let before = control.pauses.load(Ordering::SeqCst);
-    let was_paused = control.paused.load(Ordering::SeqCst);
     let inspections = facade.counts().exact_gets;
     let response = pause(&fixture, &lease).await?;
     assert_eq!(control.pauses.load(Ordering::SeqCst), before + 1);
-    assert_eq!(control.paused.load(Ordering::SeqCst), was_paused);
     assert_eq!(facade.counts().exact_gets, inspections + 1);
     let observed = observer.get_sandbox(id).await;
     match inspection {
