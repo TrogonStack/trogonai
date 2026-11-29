@@ -337,14 +337,14 @@ impl AttemptLedger {
         Ok(())
     }
 
-    fn gate(&self, identity: &LeaseAttemptIdentity) -> Arc<Mutex<()>> {
+    fn gate(&self, lease: &LeaseId) -> Arc<Mutex<()>> {
         let mut gates = self.gates.lock().unwrap_or_else(|error| error.into_inner());
         gates.retain(|_, gate| gate.strong_count() > 0);
-        if let Some(gate) = gates.get(identity.lease_id.as_str()).and_then(Weak::upgrade) {
+        if let Some(gate) = gates.get(lease.as_str()).and_then(Weak::upgrade) {
             return gate;
         }
         let gate = Arc::new(Mutex::new(()));
-        gates.insert(identity.lease_id.as_str().to_owned(), Arc::downgrade(&gate));
+        gates.insert(lease.as_str().to_owned(), Arc::downgrade(&gate));
         gate
     }
 
@@ -400,7 +400,7 @@ impl AttemptLedger {
         E: From<AttemptLedgerError>,
     {
         self.validate(identity)?;
-        let _gate = self.gate(identity).lock_owned().await;
+        let _gate = self.gate(&identity.lease_id).lock_owned().await;
         if let Some(receipt) = self.begin_attempt(identity, tenant).await? {
             return Ok(receipt);
         }
@@ -481,7 +481,8 @@ impl AttemptLedger {
     }
 
     /// Marks the attempt for cleanup, runs `teardown` on its record when a backend allocation was started, and
-    /// durably records the result. A repeated cleanup of a cleaned attempt succeeds without running `teardown`.
+    /// durably records the result. A repeated cleanup of a cleaned attempt succeeds without running `teardown`, and
+    /// so does a release of an attempt whose backend [`AttemptLedger::record_lease_lost`] recorded as gone.
     ///
     /// `tenant` is the tenant the cleanup was signed for, or `None` for one the worker starts itself, such as an
     /// authority purge. A cleanup signed for a tenant other than the attempt's is refused before it changes anything,
@@ -560,7 +561,7 @@ impl AttemptLedger {
             write_state(&tx, &state)?;
             tx.commit()?;
         }
-        let _gate = self.gate(identity).lock_owned().await;
+        let _gate = self.gate(&identity.lease_id).lock_owned().await;
         let state = {
             let database = self.database.lock().await;
             self.read(&database, &identity.target.attempt_id)?
@@ -570,7 +571,10 @@ impl AttemptLedger {
             return Ok(());
         }
         let completed_intent = state.intent;
-        if state.allocation_started {
+        // A backend the worker already saw gone has nothing left to release; a purge still runs, since it also
+        // destroys the lease's retained data.
+        let gone = state.backend_cleaned && completed_intent == CancelIntent::Release;
+        if state.allocation_started && !gone {
             teardown(state)
                 .await
                 .map_err(|error| AttemptLedgerError::Teardown(error.into()))?;
@@ -592,6 +596,8 @@ impl AttemptLedger {
         Ok(())
     }
 }
+
+mod lost_leases;
 
 #[cfg(test)]
 mod tests;
