@@ -1,0 +1,291 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use trogonai_harness_acp::embedding::SessionRuntime;
+use trogonai_harness_acp::jsonrpc::{FrameSink, RpcError, error_code};
+use trogonai_harness_acp::prompt::handle_prompt::AcpPromptHandler;
+use trogonai_harness_acp::prompt_seam::{PromptError, PromptHandler, PromptHandles, PromptRequest, TerminalOutcome};
+use trogonai_harness_acp::resolved_credential::ResolvedCredential;
+use trogonai_harness_acp::server::{ServerHost, ServerState};
+use trogonai_harness_acp::wasm_sessions::WasmSessionBackend;
+use trogonai_harness_agent::context_contract::{EmptyContextProvider, Registry as ContextRegistry};
+use trogonai_harness_agent::launch_config::LaunchConfig;
+use trogonai_harness_auth::CatalogAccess;
+use trogonai_harness_config::{MaxAgentSteps, PromptPolicy};
+use trogonai_harness_gateway::{ChatUrl, GatewayProvider};
+use trogonai_harness_host::memory::OfflineTransport;
+use trogonai_harness_host::{CancelToken, NoSecretStore, Tracer};
+use trogonai_harness_tooling::{
+    Mode, Modes, OutputLimit, Progress, ProviderRequest, ProviderResponse, SearchProvider, SearchProviderError,
+    WebSearchPolicy,
+};
+use trogonai_harness_types::ModeId;
+
+use crate::canonical::SelectedStore;
+use crate::observations::Observations;
+use crate::store::VolatileStore;
+use crate::{Error, Session, SessionId, SessionReopenError, StopReason, System};
+
+pub(crate) async fn open(system: &System) -> Result<Session, Error> {
+    compose(system, None).await
+}
+
+pub(crate) async fn reopen(system: &System, id: &SessionId) -> Result<Session, Error> {
+    if !system.profile.canonical_sessions {
+        return Err(Error::NotImplemented("canonical completed-session reopen"));
+    }
+    compose(system, Some(id)).await
+}
+
+pub(crate) struct Prepared {
+    state: ServerState<OfflineTransport>,
+    backend: Rc<WasmSessionBackend<SelectedStore>>,
+    handler: Rc<RecordingPrompt>,
+    pub(crate) store: SelectedStore,
+    stop: Rc<RefCell<Option<Rc<Observations>>>>,
+}
+
+impl Prepared {
+    pub(crate) fn clock(&self) -> Arc<dyn trogonai_harness_host::Clock> {
+        self.state.host.clock.clone()
+    }
+
+    pub(crate) async fn open_for_claim(
+        self,
+        identity: SessionId,
+        store: Arc<dyn trogonai_harness_host::handoff::HandoffStore>,
+        claim: trogonai_harness_host::handoff::WorkerClaim,
+    ) -> Result<SessionRuntime<OfflineTransport>, String> {
+        SessionRuntime::open_for_claim(
+            self.state,
+            self.backend,
+            self.handler,
+            &Default::default(),
+            identity,
+            store,
+            claim,
+        )
+        .await
+    }
+}
+
+pub(crate) async fn prepare(system: &System, reopen: Option<&SessionId>) -> Result<Prepared, Error> {
+    let capabilities = system.profile.factory.open()?;
+    let files = capabilities.platform.file_system();
+    let workspace = files
+        .canonicalize(&system.profile.workspace)
+        .await
+        .map_err(|error| Error::Runtime(error.to_string()))?;
+    if !files
+        .metadata(&workspace)
+        .await
+        .map_err(|error| Error::Runtime(error.to_string()))?
+        .is_dir
+    {
+        return Err(Error::InvalidInput("workspace must be a directory"));
+    }
+    let clock = capabilities.platform.clock_source();
+    let tracer = Arc::new(Tracer::new(Arc::clone(&clock)));
+    let managed_executions = Arc::new(trogonai_harness_tooling::managed_execution::Runtime::init(
+        None,
+        Arc::clone(&clock),
+        Arc::clone(&capabilities.timer),
+        trogonai_harness_acp::server::current_target_os(),
+    ));
+    let mut tools = trogonai_harness_tooling::Registry::new();
+    // The host serves the file tools, from components, never the runtime.
+    system.profile.factory.register_file_tools(
+        &mut tools,
+        &workspace,
+        capabilities.platform.shared_directories(),
+        capabilities.platform.shared_files(),
+        Arc::clone(&clock),
+        Arc::clone(&tracer),
+    )?;
+    let read_only = trogonai_harness_tools::builtin_tools::read_only_tools();
+    let mode = ModeId::new("sdk-read-only").expect("static mode name");
+    let modes = Modes::new(
+        mode.clone(),
+        read_only,
+        [Mode::new(mode, "Read-only workspace")
+            .confirming(system.profile.permission_mode)
+            .reading_only()],
+    );
+    let resolved = ResolvedCredential::unresolved();
+    let gateway = GatewayProvider::new(OfflineTransport, resolved.clone());
+    let mut cfg = LaunchConfig::new(
+        system.model.clone(),
+        MaxAgentSteps::from_count(64),
+        0,
+        ChatUrl::default(),
+        "/models",
+        gateway,
+        Box::new(NoSecretStore),
+        PromptPolicy::new(""),
+        ContextRegistry::new(Arc::new(EmptyContextProvider)),
+        modes,
+        200,
+        1024 * 1024,
+        2000,
+        4096,
+        OutputLimit::DEFAULT,
+        OutputLimit::DEFAULT,
+        64,
+    )
+    .with_workspace_root_override(workspace.clone())
+    .with_model_override(system.model.clone())
+    .with_stream_provider(system.provider.clone())
+    .with_tool_registry(tools)
+    .with_allow_acp_mcp(false);
+    cfg.provider_override = Some(trogonai_harness_types::ProviderId::Gateway);
+    cfg.permission_override = Some(system.profile.permission_mode);
+    cfg.permission_rules_override = system.profile.permission_rules.clone();
+    cfg.saved_directories_suppressed = true;
+    let host = ServerHost {
+        clock,
+        timer: capabilities.timer,
+        entropy: capabilities.entropy,
+        files,
+        environment: capabilities.environment,
+        cancel: CancelToken::new(),
+        tracer,
+        home: None,
+        search: Arc::new(NoSearch::default()),
+        log_options: trogonai_harness_session::log::Options::default(),
+        platform: capabilities.platform,
+        managed_executions,
+        login_shell: None,
+        usage_ledger: None,
+        language: None,
+        contract_checker: None,
+        telemetry: None,
+    };
+    let store = if system.profile.canonical_sessions {
+        let admitted = system
+            .profile
+            .factory
+            .canonical_sessions()?
+            .ok_or(SessionReopenError::Unavailable)?;
+        SelectedStore::canonical(admitted, &workspace, &system.model, &host).await?
+    } else {
+        SelectedStore::Volatile(VolatileStore::default())
+    };
+    if let Some(id) = reopen {
+        store.admit_reopen(id, &workspace, &system.model).await?;
+    }
+    let state = ServerState::new_with_resolved_credential(cfg, Box::new(NoFrames), host, resolved);
+    if let Some(metadata) = &system.model_metadata {
+        state.connection.borrow_mut().capability_resolver.adopt(
+            vec![metadata.clone()],
+            trogonai_harness_types::ProviderId::Gateway,
+            CatalogAccess::HostManaged,
+            state.host.clock.as_ref(),
+        );
+    }
+    let stop = Rc::new(RefCell::new(None));
+    let handler = Rc::new(RecordingPrompt {
+        stop: stop.clone(),
+        store: store.clone(),
+    });
+    let backend = Rc::new(WasmSessionBackend::new(store.clone()));
+    Ok(Prepared {
+        state,
+        backend,
+        handler,
+        store,
+        stop,
+    })
+}
+
+async fn compose(system: &System, reopen: Option<&SessionId>) -> Result<Session, Error> {
+    let Prepared {
+        state,
+        backend,
+        handler,
+        store,
+        stop,
+    } = prepare(system, reopen).await?;
+    let opened = match reopen {
+        None => SessionRuntime::open(state, backend, handler).await,
+        Some(id) => SessionRuntime::load_with_preferences(state, backend, handler, id, &Default::default()).await,
+    };
+    let runtime = Rc::new(opened.map_err(Error::Runtime)?);
+    let observations = Rc::new(Observations::new(runtime.id().clone()));
+    observations.bind_cancel(runtime.cancellation_handle());
+    runtime.observe(observations.clone()).await;
+    *stop.borrow_mut() = Some(observations.clone());
+    Ok(Session {
+        runtime,
+        observations,
+        store,
+        active: Default::default(),
+        commands: Default::default(),
+    })
+}
+
+struct RecordingPrompt {
+    stop: Rc<RefCell<Option<Rc<Observations>>>>,
+    store: SelectedStore,
+}
+
+#[async_trait(?Send)]
+impl PromptHandler<OfflineTransport> for RecordingPrompt {
+    async fn handle_prompt(
+        &self,
+        handles: PromptHandles<OfflineTransport>,
+        request: PromptRequest,
+    ) -> Result<TerminalOutcome, PromptError> {
+        if self.store.confirm_active().await.is_err() {
+            return Ok(TerminalOutcome::RpcError(RpcError::new(
+                error_code::INTERNAL_ERROR,
+                "canonical session writer is unavailable",
+            )));
+        }
+        let outcome = AcpPromptHandler.handle_prompt(handles, request).await?;
+        let reason = match &outcome {
+            TerminalOutcome::StopReason(reason) | TerminalOutcome::StopReasonWithUsage(reason, _) => {
+                Some(match reason {
+                    trogonai_harness_acp::wire::StopReason::EndTurn => StopReason::EndTurn,
+                    trogonai_harness_acp::wire::StopReason::MaxOutputTokens => StopReason::MaxOutputTokens,
+                    trogonai_harness_acp::wire::StopReason::MaxModelTurns => StopReason::MaxModelTurns,
+                    trogonai_harness_acp::wire::StopReason::Refused => StopReason::Refused,
+                    trogonai_harness_acp::wire::StopReason::Cancelled => StopReason::Cancelled,
+                })
+            }
+            _ => None,
+        };
+        if let Some(reason) = reason
+            && let Some(observations) = self.stop.borrow().as_ref()
+        {
+            observations.terminal(reason);
+        }
+        Ok(outcome)
+    }
+}
+
+struct NoFrames;
+
+impl FrameSink for NoFrames {
+    fn send(&mut self, _frame: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+#[derive(Default)]
+struct NoSearch(WebSearchPolicy);
+
+#[async_trait]
+impl SearchProvider for NoSearch {
+    fn policy(&self) -> &WebSearchPolicy {
+        &self.0
+    }
+    async fn execute(
+        &self,
+        _request: ProviderRequest,
+        _progress: &mut (dyn for<'a> FnMut(Progress<'a>) + Send),
+    ) -> Result<ProviderResponse, SearchProviderError> {
+        Err(SearchProviderError::Unavailable)
+    }
+}

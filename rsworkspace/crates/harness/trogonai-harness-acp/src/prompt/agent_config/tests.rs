@@ -1,0 +1,124 @@
+use trogonai_harness_contracts::provider::ToolChoice;
+
+use super::*;
+use crate::fixture::{Collected, active_session, server_state_writing};
+
+fn handles() -> PromptHandles<trogonai_harness_host::memory::OfflineTransport> {
+    let mut state = server_state_writing(Collected::default());
+    state.active_session = Some(active_session());
+    state.prompt_handles().expect("a session to run in")
+}
+
+fn sections() -> AgentConfigSections {
+    AgentConfigSections {
+        host_instructions: String::new(),
+        client_system_prompt: None,
+        skills_prompt_section: "skills".to_owned(),
+        explicit_skills_prompt_section: "named skill".to_owned(),
+        gateway_tools_json: "[{\"name\":\"bash\"}]".to_owned(),
+        custom_tool_guidance: "be careful".to_owned(),
+    }
+}
+
+#[test]
+fn a_turn_with_no_external_prompt_speaks_for_the_person_at_the_terminal() {
+    let handles = handles();
+
+    let config = build_agent_config(&handles, "gpt", sections(), None);
+
+    assert_eq!(ReviewOrigin::Root, config.authority.origin);
+    assert!(!config.authority.current_prompt_is_root_authority);
+    assert!(config.authority.messages.is_empty());
+    assert!(!config.authority.evidence_complete);
+}
+
+#[test]
+fn a_persistent_childs_turn_is_weighed_against_its_managers_words() {
+    let handles = handles();
+    let external = ExternalPrompt {
+        origin: ExternalPromptOrigin::PersistentChild,
+        root_user_messages: vec!["tidy the repo".to_owned()],
+        evidence_complete: true,
+    };
+
+    let config = build_agent_config(&handles, "gpt", sections(), Some(&external));
+
+    assert_eq!(ReviewOrigin::Subagent, config.authority.origin);
+    assert!(config.authority.current_prompt_is_root_authority);
+    assert_eq!(vec!["tidy the repo".to_owned()], config.authority.messages);
+    assert!(config.authority.evidence_complete);
+}
+
+#[test]
+fn a_clients_system_prompt_lands_after_the_hosts_own_instructions() {
+    let handles = handles();
+    let mut sections = sections();
+    sections.host_instructions = "host says hello".to_owned();
+    let client_prompt = ClientSystemPrompt::parse(Some(&serde_json::json!({
+        "systemPrompt": [{"type": "text", "text": "client text"}],
+    })))
+    .expect("valid params")
+    .expect("a client prompt");
+    sections.client_system_prompt = Some(client_prompt);
+
+    let config = build_agent_config(&handles, "gpt", sections, None);
+
+    assert!(
+        config
+            .preamble
+            .system_prompt
+            .ends_with("host says hello\n\n<client_instructions>\nclient text\n</client_instructions>")
+    );
+}
+
+#[test]
+fn the_preamble_carries_every_section_it_was_handed() {
+    let handles = handles();
+
+    let config = build_agent_config(&handles, "gpt", sections(), None);
+
+    assert_eq!("skills", config.preamble.skills_section);
+    assert_eq!("named skill", config.preamble.explicit_skills_section);
+    assert_eq!("be careful", config.preamble.custom_tool_guidance);
+    assert_eq!("[{\"name\":\"bash\"}]", config.advertised_tools_json);
+}
+
+#[test]
+fn the_turns_settings_come_from_the_sessions_own_settings() {
+    let handles = handles();
+    handles.session.settings_mut().first_call_tool_choice = ToolChoice::Required;
+
+    let config = build_agent_config(&handles, "gpt", sections(), None);
+
+    assert_eq!(ToolChoice::Required, config.settings.first_call_tool_choice);
+}
+
+#[test]
+fn the_sessions_gateway_routing_steers_its_turns() {
+    let handles = handles();
+    let routing = trogonai_harness_types::ProviderRouting::new(
+        trogonai_harness_types::ProviderOrder::from_slugs(["anthropic", "bedrock"]).expect("a valid order"),
+        true,
+    );
+    handles.session.settings_mut().provider_routing = routing.clone();
+
+    let config = build_agent_config(&handles, "gpt", sections(), None);
+
+    assert_eq!(routing, config.settings.routing);
+}
+
+#[test]
+fn the_cancel_token_reads_the_sessions_own_flag() {
+    let handles = handles();
+
+    let config = build_agent_config(&handles, "gpt", sections(), None);
+    handles
+        .session
+        .cancel_flag
+        .store(true, std::sync::atomic::Ordering::Release);
+
+    assert!(
+        config.cancel.is_cancelled(),
+        "the runtime has to hear the same cancellation the session does"
+    );
+}

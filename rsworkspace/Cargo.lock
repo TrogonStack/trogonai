@@ -9396,6 +9396,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "self_cell"
+version = "1.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2ab42ca02749e120097e328d91d415325bdf43b1c72c4c8badf37375fe40a813"
+
+[[package]]
 name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -13811,6 +13817,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogonai-harness-acp"
+version = "0.0.1"
+dependencies = [
+ "agent-client-protocol-schema",
+ "async-trait",
+ "futures-channel",
+ "futures-executor",
+ "futures-util",
+ "self_cell",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "trogonai-harness-agent",
+ "trogonai-harness-auth",
+ "trogonai-harness-composition",
+ "trogonai-harness-config",
+ "trogonai-harness-contracts",
+ "trogonai-harness-gateway",
+ "trogonai-harness-host",
+ "trogonai-harness-host-native",
+ "trogonai-harness-images",
+ "trogonai-harness-mcp",
+ "trogonai-harness-output",
+ "trogonai-harness-permissions",
+ "trogonai-harness-session",
+ "trogonai-harness-skills",
+ "trogonai-harness-subagent",
+ "trogonai-harness-telemetry",
+ "trogonai-harness-terminal",
+ "trogonai-harness-text",
+ "trogonai-harness-tooling",
+ "trogonai-harness-tools",
+ "trogonai-harness-types",
+ "trogonai-harness-usage",
+ "trogonai-harness-workspace",
+]
+
+[[package]]
 name = "trogonai-harness-agent"
 version = "0.0.1"
 dependencies = [
@@ -13896,6 +13941,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogonai-harness-composition"
+version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "futures-executor",
+ "futures-util",
+ "serde_json",
+ "thiserror 2.0.21",
+ "trogonai-harness-agent",
+ "trogonai-harness-auth",
+ "trogonai-harness-config",
+ "trogonai-harness-contracts",
+ "trogonai-harness-gateway",
+ "trogonai-harness-host",
+ "trogonai-harness-images",
+ "trogonai-harness-input",
+ "trogonai-harness-interaction",
+ "trogonai-harness-mcp",
+ "trogonai-harness-output",
+ "trogonai-harness-permissions",
+ "trogonai-harness-session",
+ "trogonai-harness-skills",
+ "trogonai-harness-text",
+ "trogonai-harness-tooling",
+ "trogonai-harness-tools",
+ "trogonai-harness-types",
+ "trogonai-harness-workspace",
+]
+
+[[package]]
 name = "trogonai-harness-config"
 version = "0.0.1"
 dependencies = [
@@ -13940,6 +14015,51 @@ dependencies = [
  "trogonai-harness-telemetry",
  "trogonai-harness-text",
  "trogonai-harness-types",
+]
+
+[[package]]
+name = "trogonai-harness-core"
+version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "futures-executor",
+ "futures-util",
+ "serde_json",
+ "thiserror 2.0.21",
+ "trogonai-harness-agent",
+ "trogonai-harness-auth",
+ "trogonai-harness-background",
+ "trogonai-harness-commands",
+ "trogonai-harness-composition",
+ "trogonai-harness-config",
+ "trogonai-harness-contracts",
+ "trogonai-harness-gateway",
+ "trogonai-harness-host",
+ "trogonai-harness-images",
+ "trogonai-harness-input",
+ "trogonai-harness-interaction",
+ "trogonai-harness-mcp",
+ "trogonai-harness-output",
+ "trogonai-harness-permissions",
+ "trogonai-harness-render",
+ "trogonai-harness-session",
+ "trogonai-harness-skills",
+ "trogonai-harness-terminal",
+ "trogonai-harness-text",
+ "trogonai-harness-tool-roles",
+ "trogonai-harness-tooling",
+ "trogonai-harness-tools",
+ "trogonai-harness-tui",
+ "trogonai-harness-types",
+ "trogonai-harness-upgrade",
+ "trogonai-harness-workspace",
+]
+
+[[package]]
+name = "trogonai-harness-core-component"
+version = "0.0.1"
+dependencies = [
+ "trogonai-harness-guest-runtime",
 ]
 
 [[package]]
@@ -14009,6 +14129,37 @@ dependencies = [
  "trogonai-harness-text",
  "trogonai-harness-types",
  "trogonai-harness-upgrade",
+]
+
+[[package]]
+name = "trogonai-harness-guest-runtime"
+version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures-channel",
+ "futures-executor",
+ "futures-util",
+ "serde_json",
+ "trogonai-harness-acp",
+ "trogonai-harness-agent",
+ "trogonai-harness-auth",
+ "trogonai-harness-config",
+ "trogonai-harness-contracts",
+ "trogonai-harness-gateway",
+ "trogonai-harness-host",
+ "trogonai-harness-images",
+ "trogonai-harness-mcp",
+ "trogonai-harness-output",
+ "trogonai-harness-permissions",
+ "trogonai-harness-session",
+ "trogonai-harness-subagent",
+ "trogonai-harness-telemetry",
+ "trogonai-harness-text",
+ "trogonai-harness-tooling",
+ "trogonai-harness-tools",
+ "trogonai-harness-types",
+ "wit-bindgen 0.62.0",
 ]
 
 [[package]]
@@ -14283,6 +14434,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogonai-harness-rap-host"
+version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures-executor",
+ "futures-util",
+ "getrandom 0.4.3",
+ "http",
+ "http-body",
+ "http-body-util",
+ "httparse",
+ "hyper",
+ "hyper-util",
+ "rcgen",
+ "rustls",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "trogonai-harness-acp",
+ "trogonai-harness-agent",
+ "trogonai-harness-host",
+ "trogonai-harness-host-native",
+ "trogonai-harness-session",
+ "trogonai-harness-types",
+ "url",
+]
+
+[[package]]
 name = "trogonai-harness-reference-contract-approver"
 version = "0.0.1"
 dependencies = [
@@ -14349,6 +14531,44 @@ dependencies = [
  "async-trait",
  "djs-embed",
  "trogonai-harness-host",
+]
+
+[[package]]
+name = "trogonai-harness-sdk"
+version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "futures-core",
+ "futures-util",
+ "serde_json",
+ "thiserror 2.0.21",
+ "trogonai-harness-acp",
+ "trogonai-harness-agent",
+ "trogonai-harness-auth",
+ "trogonai-harness-config",
+ "trogonai-harness-contracts",
+ "trogonai-harness-gateway",
+ "trogonai-harness-host",
+ "trogonai-harness-output",
+ "trogonai-harness-permissions",
+ "trogonai-harness-session",
+ "trogonai-harness-tooling",
+ "trogonai-harness-tools",
+ "trogonai-harness-types",
+]
+
+[[package]]
+name = "trogonai-harness-sdk-native"
+version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "rustix 1.1.6",
+ "trogonai-harness-host",
+ "trogonai-harness-host-native",
+ "trogonai-harness-sdk",
+ "trogonai-harness-tool-roles",
+ "trogonai-harness-tooling",
+ "trogonai-harness-types",
 ]
 
 [[package]]
@@ -14437,6 +14657,44 @@ dependencies = [
  "thiserror 2.0.21",
  "trogonai-harness-host",
  "trogonai-harness-types",
+]
+
+[[package]]
+name = "trogonai-harness-term"
+version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "futures-channel",
+ "futures-util",
+ "serde_json",
+ "trogonai-harness-acp",
+ "trogonai-harness-agent",
+ "trogonai-harness-auth",
+ "trogonai-harness-background",
+ "trogonai-harness-commands",
+ "trogonai-harness-config",
+ "trogonai-harness-contracts",
+ "trogonai-harness-core",
+ "trogonai-harness-gateway",
+ "trogonai-harness-guest-runtime",
+ "trogonai-harness-host",
+ "trogonai-harness-images",
+ "trogonai-harness-input",
+ "trogonai-harness-interaction",
+ "trogonai-harness-mcp",
+ "trogonai-harness-output",
+ "trogonai-harness-permissions",
+ "trogonai-harness-render",
+ "trogonai-harness-session",
+ "trogonai-harness-skills",
+ "trogonai-harness-terminal",
+ "trogonai-harness-text",
+ "trogonai-harness-tooling",
+ "trogonai-harness-tools",
+ "trogonai-harness-types",
+ "trogonai-harness-usage",
+ "trogonai-harness-workspace",
+ "wit-bindgen 0.62.0",
 ]
 
 [[package]]
@@ -14581,6 +14839,35 @@ dependencies = [
  "trogonai-harness-tooling",
  "trogonai-harness-types",
  "trogonai-harness-workspace",
+]
+
+[[package]]
+name = "trogonai-harness-tui"
+version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "criterion",
+ "futures-executor",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "trogonai-harness-agent",
+ "trogonai-harness-commands",
+ "trogonai-harness-config",
+ "trogonai-harness-contracts",
+ "trogonai-harness-gateway",
+ "trogonai-harness-host",
+ "trogonai-harness-images",
+ "trogonai-harness-input",
+ "trogonai-harness-mcp",
+ "trogonai-harness-output",
+ "trogonai-harness-permissions",
+ "trogonai-harness-render",
+ "trogonai-harness-session",
+ "trogonai-harness-skills",
+ "trogonai-harness-subagent",
+ "trogonai-harness-terminal",
+ "trogonai-harness-text",
+ "trogonai-harness-types",
 ]
 
 [[package]]

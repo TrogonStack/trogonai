@@ -3,7 +3,18 @@ load("//.config/bazel:rust.bzl", "workspace_crate")
 filegroup(
     name = "portable_journal_fixtures",
     srcs = glob(["tests/fixtures/portable_journal/**"]),
-    visibility = ["//rsworkspace/crates/harness/trogonai-harness-session:__pkg__"],
+    visibility = [
+        "//rsworkspace/crates/harness/trogonai-harness-acp:__pkg__",
+        "//rsworkspace/crates/harness/trogonai-harness-rap-host:__pkg__",
+        "//rsworkspace/crates/harness/trogonai-harness-session:__pkg__",
+    ],
+)
+
+# The acp crate's burst conformance test fingerprints this source file.
+filegroup(
+    name = "portable_journal_source",
+    srcs = ["src/portable_journal.rs"],
+    visibility = ["//rsworkspace/crates/harness/trogonai-harness-acp:__pkg__"],
 )
 
 workspace_crate(

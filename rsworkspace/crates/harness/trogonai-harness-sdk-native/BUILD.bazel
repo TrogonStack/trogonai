@@ -1,0 +1,16 @@
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+cargo_build_script(
+    name = "trogonai-harness-sdk-native_bs",
+    crate_root = "build.rs",
+    srcs = [
+        "build.rs",
+        "src/constants.rs",
+    ],
+    edition = "2024",
+)
+
+workspace_crate(
+    build_script = ":trogonai-harness-sdk-native_bs",
+)

@@ -1,0 +1,54 @@
+[package]
+name = "trogonai-harness-term"
+description = "Interactive trogonai terminal as a WASI 0.3 component."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+trogonai-harness-acp = { workspace = true }
+trogonai-harness-tools = { workspace = true }
+trogonai-harness-output = { workspace = true }
+trogonai-harness-guest-backend = { package = "trogonai-harness-guest-runtime", path = "../trogonai-harness-guest-runtime", version = "0.0.1", default-features = false }
+async-trait = { workspace = true }
+futures-channel = { workspace = true }
+futures-util = { workspace = true }
+trogonai-harness-agent = { workspace = true }
+trogonai-harness-auth = { workspace = true }
+trogonai-harness-background = { workspace = true }
+trogonai-harness-commands = { workspace = true }
+trogonai-harness-config = { workspace = true }
+trogonai-harness-contracts = { workspace = true }
+trogonai-harness-core = { workspace = true }
+trogonai-harness-gateway = { workspace = true }
+trogonai-harness-host = { workspace = true }
+trogonai-harness-images = { workspace = true }
+trogonai-harness-input = { workspace = true }
+trogonai-harness-interaction = { workspace = true }
+trogonai-harness-mcp = { workspace = true }
+trogonai-harness-permissions = { workspace = true }
+trogonai-harness-render = { workspace = true }
+trogonai-harness-terminal = { workspace = true }
+trogonai-harness-session = { workspace = true }
+trogonai-harness-skills = { workspace = true }
+trogonai-harness-tooling = { workspace = true }
+trogonai-harness-text = { workspace = true }
+trogonai-harness-types = { workspace = true }
+trogonai-harness-usage = { workspace = true }
+trogonai-harness-workspace = { workspace = true }
+serde_json = { workspace = true }
+wit-bindgen = { version = "=0.62.0", default-features = true, features = ["async-spawn", "inter-task-wakeup"] }
+
+[lints.rust]
+unsafe_code = "deny"
+unexpected_cfgs = { level = "deny", check-cfg = ['cfg(coverage)', 'cfg(coverage_nightly)', 'cfg(dylint_lib, values(any()))'] }
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

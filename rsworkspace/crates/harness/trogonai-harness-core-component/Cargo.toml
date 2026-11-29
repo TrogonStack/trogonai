@@ -1,0 +1,31 @@
+[package]
+name = "trogonai-harness-core-component"
+description = "Headless trogonai ACP server as a WASI 0.3 component."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+publish = false
+
+[lib]
+name = "trogonai_harness_core_component"
+crate-type = ["cdylib"]
+
+[dependencies]
+trogonai-harness-guest-runtime = { path = "../trogonai-harness-guest-runtime", version = "0.0.1" }
+
+[features]
+default = ["export-entrypoints"]
+export-entrypoints = ["trogonai-harness-guest-runtime/export-entrypoints"]
+embed = ["export-entrypoints", "trogonai-harness-guest-runtime/embed"]
+durable-worker = ["embed", "trogonai-harness-guest-runtime/durable-worker"]
+durable-bound-worker = ["durable-worker", "trogonai-harness-guest-runtime/durable-bound-worker"]
+
+[lints.rust]
+unsafe_code = "deny"
+unexpected_cfgs = { level = "deny", check-cfg = ['cfg(coverage)', 'cfg(coverage_nightly)', 'cfg(dylint_lib, values(any()))'] }
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
