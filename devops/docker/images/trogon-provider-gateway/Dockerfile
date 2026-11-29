@@ -21,9 +21,7 @@ RUN --mount=type=bind,source=rsworkspace,target=/src,rw \
 
 FROM debian:bookworm-20260518-slim AS runtime
 
-ARG OCI_REVISION
 LABEL org.opencontainers.image.source="https://github.com/TrogonStack/trogonai" \
-    org.opencontainers.image.revision="${OCI_REVISION}" \
     org.opencontainers.image.licenses="Apache-2.0"
 
 RUN apt-get update \

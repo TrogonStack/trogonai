@@ -32,9 +32,7 @@ RUN --mount=type=bind,source=rsworkspace,target=/src,rw \
 # prebuilt binaries, so those binaries load here.
 FROM debian:trixie-20261104-slim AS base
 
-ARG OCI_REVISION
 LABEL org.opencontainers.image.source="https://github.com/TrogonStack/trogonai" \
-    org.opencontainers.image.revision="${OCI_REVISION}" \
     org.opencontainers.image.licenses="Apache-2.0"
 
 RUN apt-get update \
