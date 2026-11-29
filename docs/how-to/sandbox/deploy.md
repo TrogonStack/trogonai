@@ -140,6 +140,14 @@ Before upgrading an installation with unlabeled resources, inventory its live le
 
 By default an agent whose lease names no user runs as uid 65532, whatever the image's `USER`, so images that default to root start. Set `honorImageUser: true` (`SANDBOX_K8S_HONOR_IMAGE_USER`) to keep the image's own non-root `USER`. An image whose `USER` is root, unset or not a numeric id falls back to uid 65532 with a warning, so the agent never runs as root. A lease that names a user always gets that user.
 
+### Verify cross-node recovery before rollout
+
+Use a disposable, single-replica worker StatefulSet in staging with the intended storage class and two schedulable nodes in the volume's topology. For a zonal disk, both nodes must be in the disk's zone.
+
+1. Grant a signed targeted lease. Record the worker ID, grant, Job UID, worker Pod UID and node, PVC and PV UIDs, and CSI volume handle.
+2. Set the test StatefulSet's Pod template node selector to the second node's `kubernetes.io/hostname` label. Wait for the replacement Pod to become Ready. Check that its Pod UID changed, the ordinal and volume identities stayed the same, and CSI completed the handoff automatically. For a driver that uses `VolumeAttachment`, also check the destination mount. A successful attachment can precede a failed mount.
+3. Check that the worker reports one occupied slot. Sign the same lease request and target again, preserving the attempt ID and epoch. Verify that replay returns the original grant and Kubernetes still has exactly one Job for the lease with the original UID. Send signed cleanup and check that the original Job, Pod, and any lease-owned Secrets or NetworkPolicies disappear and the occupied slot count returns to zero.
+
 ### Size the warm pool
 
 The Kubernetes worker keeps warm pods labelled `sandbox.trogon.live/warm-pool`, so a restarted worker counts them from the cluster instead of starting from empty. It also paces refill, so a restart or a burst of claims does not create a pod flood:
