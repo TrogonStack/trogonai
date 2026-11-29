@@ -3,7 +3,7 @@ use crate::constants::SESSION_READY_SUFFIX;
 use acp_nats::jetstream::consumers::agent_commands_consumer;
 use acp_nats::jetstream::streams::commands_stream_name;
 use acp_nats::nats::subscriptions::{AllAgentExtSubject, AllAgentSubject, GlobalAllSubject};
-use acp_nats::nats::{GlobalAgentMethod, ParsedAgentSubject, SessionAgentMethod, parse_agent_subject};
+use acp_nats::nats::{AcpStream, GlobalAgentMethod, ParsedAgentSubject, SessionAgentMethod, parse_agent_subject};
 use acp_nats::wire::{
     encode_agent_error, encode_success, req_id_from_request_headers, response_id_from_request_headers,
 };
@@ -18,6 +18,7 @@ use agent_client_protocol::v1::schema::{
 use async_nats::Message;
 use async_nats::jetstream::AckKind;
 use async_nats::jetstream::context::GetStreamError;
+use async_nats::jetstream::stream::RetentionPolicy;
 #[cfg(test)]
 use bytes::Bytes;
 use futures::future::{Either, LocalBoxFuture, Ready, ready};
@@ -31,8 +32,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use tracing::{debug, info, warn};
 use trogon_nats::jetstream::{
-    ConsumerLoss, JetStreamConsumer, JetStreamCreateConsumer, JetStreamDeletedSequences, JetStreamGetStream, JsAck,
-    JsAckWith, JsDispatchMessage, JsMessageRef, is_get_stream_not_found, stream_sequence,
+    ConsumerLoss, JetStreamCachedInfo, JetStreamConsumer, JetStreamCreateConsumer, JetStreamDeletedSequences,
+    JetStreamGetStream, JsAck, JsAckWith, JsDispatchMessage, JsMessageRef, is_get_stream_not_found, stream_sequence,
 };
 use trogon_nats::{FlushClient, PublishClient, RequestClient, SubscribeClient};
 
@@ -44,6 +45,15 @@ pub enum ConnectionError {
     JetStream(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("stream {stream} no longer exists; restart the host to provision it again")]
     CommandsStreamMissing { stream: String },
+    /// The durable reads COMMANDS from the start, which is only safe on the
+    /// declared work queue, where an ack deletes the command (ADR#0100); on
+    /// any other retention it would run every stored command again.
+    #[error("stream {stream} has {live:?} retention, not {declared:?}; delete it and provision again")]
+    CommandsRetentionMismatch {
+        stream: String,
+        live: RetentionPolicy,
+        declared: RetentionPolicy,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -105,7 +115,7 @@ where
     ) -> (Self, impl std::future::Future<Output = Result<(), ConnectionError>>)
     where
         J: JetStreamGetStream<Error = GetStreamError> + 'static,
-        J::Stream: JetStreamCreateConsumer + JetStreamDeletedSequences,
+        J::Stream: JetStreamCreateConsumer + JetStreamDeletedSequences + JetStreamCachedInfo,
         trogon_nats::jetstream::JsMessageOf<J>: JsDispatchMessage,
         CommandsMessagesError<J>: ConsumerLoss,
     {
@@ -125,7 +135,7 @@ where
     ) -> (Self, impl std::future::Future<Output = Result<(), ConnectionError>>)
     where
         J: JetStreamGetStream<Error = GetStreamError> + 'static,
-        J::Stream: JetStreamCreateConsumer + JetStreamDeletedSequences,
+        J::Stream: JetStreamCreateConsumer + JetStreamDeletedSequences + JetStreamCachedInfo,
         CommandsMessagesError<J>: ConsumerLoss,
         trogon_nats::jetstream::JsMessageOf<J>: JsDispatchMessage,
     {
@@ -156,7 +166,7 @@ where
     ) -> (Self, impl std::future::Future<Output = Result<(), ConnectionError>>)
     where
         J: JetStreamGetStream<Error = GetStreamError> + 'static,
-        J::Stream: JetStreamCreateConsumer + JetStreamDeletedSequences,
+        J::Stream: JetStreamCreateConsumer + JetStreamDeletedSequences + JetStreamCachedInfo,
         CommandsMessagesError<J>: ConsumerLoss,
         trogon_nats::jetstream::JsMessageOf<J>: JsDispatchMessage,
     {
@@ -815,7 +825,7 @@ async fn serve_js<N, J, A, G>(
 where
     N: PublishClient + FlushClient + Clone + 'static,
     J: JetStreamGetStream<Error = GetStreamError> + 'static,
-    J::Stream: JetStreamCreateConsumer + JetStreamDeletedSequences,
+    J::Stream: JetStreamCreateConsumer + JetStreamDeletedSequences + JetStreamCachedInfo,
     trogon_nats::jetstream::JsMessageOf<J>: JsDispatchMessage,
     CommandsMessagesError<J>: ConsumerLoss,
     A: AgentHandler + Sync + 'static,
@@ -936,14 +946,14 @@ pub type CommandsMessagesError<J> = <CommandsConsumer<J> as JetStreamConsumer>::
 
 /// Opens the stream, creates the durable consumer or binds to it, and starts
 /// pulling from it, with the same config at startup and after a loss
-/// (ADR#0100).
+/// (ADR#0100). Refuses a stream without the declared retention.
 async fn subscribe_commands<J>(
     js: &J,
     stream_name: &str,
 ) -> Result<(CommandsStream<J>, CommandsMessages<J>), ConnectionError>
 where
     J: JetStreamGetStream<Error = GetStreamError>,
-    J::Stream: JetStreamCreateConsumer,
+    J::Stream: JetStreamCreateConsumer + JetStreamCachedInfo,
 {
     let stream = js.get_stream(stream_name).await.map_err(|e| {
         if is_get_stream_not_found(&e) {
@@ -954,6 +964,16 @@ where
             ConnectionError::JetStream(Box::new(e))
         }
     })?;
+
+    let live = stream.cached_info().config.retention;
+    let declared = AcpStream::Commands.retention();
+    if live != declared {
+        return Err(ConnectionError::CommandsRetentionMismatch {
+            stream: stream_name.to_owned(),
+            live,
+            declared,
+        });
+    }
 
     let consumer = stream
         .create_consumer(agent_commands_consumer())
@@ -984,7 +1004,7 @@ async fn resubscribe_commands<J>(
 ) -> Result<(CommandsStream<J>, CommandsMessages<J>), ConnectionError>
 where
     J: JetStreamGetStream<Error = GetStreamError>,
-    J::Stream: JetStreamCreateConsumer,
+    J::Stream: JetStreamCreateConsumer + JetStreamCachedInfo,
 {
     let deadline = tokio::time::Instant::now() + RESUBSCRIBE_DEADLINE;
     let mut delay = RESUBSCRIBE_MIN_DELAY;
