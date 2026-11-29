@@ -1,21 +1,16 @@
-//! Lease identities, requests, records, accounting and lifecycle outcomes.
+//! Lease requests, records, attempts, accounting, quota reservations and lifecycle outcomes.
 
+mod attempt_quota_reservation;
 mod lease_accounting;
 mod lease_attempt_identity;
 mod lease_counters;
 mod lease_creation;
 mod lease_dispatch_attempt;
-mod lease_epoch;
-mod lease_epoch_error;
-mod lease_error;
 mod lease_failed;
 mod lease_failed_reason;
 mod lease_fork_request;
 mod lease_granted;
-mod lease_id;
 mod lease_list_row;
-mod lease_name;
-mod lease_name_error;
 mod lease_persistence;
 mod lease_prewarm;
 mod lease_record;
@@ -28,25 +23,19 @@ mod lease_response;
 mod lease_snapshot_receipt;
 mod lease_status;
 mod lease_summary;
-mod lease_ttl;
 mod lease_usage;
 
+pub use attempt_quota_reservation::AttemptQuotaReservation;
 pub use lease_accounting::LeaseAccounting;
 pub use lease_attempt_identity::LeaseAttemptIdentity;
 pub use lease_counters::LeaseCounters;
 pub use lease_creation::LeaseCreation;
 pub use lease_dispatch_attempt::LeaseDispatchAttempt;
-pub use lease_epoch::LeaseEpoch;
-pub use lease_epoch_error::LeaseEpochError;
-pub use lease_error::LeaseError;
 pub use lease_failed::LeaseFailed;
 pub use lease_failed_reason::LeaseFailedReason;
 pub use lease_fork_request::LeaseForkRequest;
 pub use lease_granted::LeaseGranted;
-pub use lease_id::LeaseId;
 pub use lease_list_row::LeaseListRow;
-pub use lease_name::LeaseName;
-pub use lease_name_error::LeaseNameError;
 pub use lease_persistence::LeasePersistence;
 pub use lease_prewarm::LeasePrewarm;
 pub use lease_record::LeaseRecord;
@@ -59,5 +48,4 @@ pub use lease_response::LeaseResponse;
 pub use lease_snapshot_receipt::LeaseSnapshotReceipt;
 pub use lease_status::LeaseStatus;
 pub use lease_summary::LeaseSummary;
-pub use lease_ttl::LeaseTtl;
 pub use lease_usage::LeaseUsage;
