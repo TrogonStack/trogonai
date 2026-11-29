@@ -60,6 +60,39 @@ async fn a_pause_that_lost_its_reply_finishes_after_a_restart() -> TestResult {
     Ok(())
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_driver_keeps_renewing_its_claim_while_the_worker_works() -> TestResult {
+    let bus = FreezeWorkerBus::new(true);
+    let active: Arc<dyn ActiveLeaseStore> = Arc::new(InMemoryActiveLeaseStore::new());
+    let store: Arc<dyn crate::operations::OperationStore> = Arc::new(crate::operations::InMemoryOperationStore::new());
+    let tenant = TenantId::new("acme")?;
+    let core = core_over(bus.clone(), active, store.clone(), "broker-a")?;
+    let lease_id = running_lease_in(&core, &tenant, "slow-lease").await?;
+
+    // The worker never answers, so the pause runs as long as a slow freeze does.
+    let pause = core.handle_pause_lease(pause_with(&tenant, &lease_id, "slow-op", 600)?);
+    let mut pause = std::pin::pin!(pause);
+    let renewed_at = async || -> anyhow::Result<(u64, SystemTime)> {
+        let record = store_record(&store, &tenant, "slow-op").await?;
+        let claim = record.claim.context("claimed")?;
+        Ok((claim.generation, claim.renewed_at))
+    };
+    tokio::select! {
+        _ = &mut pause => return Err("the worker never answers".into()),
+        () = tokio::time::sleep(crate::operations::CLAIM_RENEW_EVERY / 2) => {}
+    }
+    let (generation, claimed_at) = renewed_at().await?;
+    tokio::select! {
+        _ = &mut pause => return Err("the worker never answers".into()),
+        () = tokio::time::sleep(crate::operations::CLAIM_RENEW_EVERY * 3) => {}
+    }
+    let (still, renewed) = renewed_at().await?;
+    assert_eq!(still, generation, "nobody took the claim over");
+    assert!(renewed > claimed_at, "the claim was refreshed while the freeze ran");
+    assert_eq!(bus.calls.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_repeated_operation_id_replays_without_a_second_worker_call() -> TestResult {
     let bus = FreezeWorkerBus::new(false);

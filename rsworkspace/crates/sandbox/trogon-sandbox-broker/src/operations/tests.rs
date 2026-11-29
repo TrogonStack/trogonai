@@ -246,6 +246,38 @@ async fn the_same_owner_with_an_old_generation_is_fenced_too() -> TestResult {
 }
 
 #[tokio::test]
+async fn renewing_refreshes_only_the_holders_claim() -> TestResult {
+    let store: Arc<dyn OperationStore> = Arc::new(InMemoryOperationStore::new());
+    let old = shared(&store, "old");
+    let new = shared(&store, "new");
+    let now = SystemTime::now();
+    old.begin(&tenant("t")?, &id("op")?, &lease("l"), pause(), now).await?;
+    let (_, stale) = old.claim(&tenant("t")?, &id("op")?, now).await?.ok_or("absent")?;
+
+    let later = now + CLAIM_RENEW_EVERY;
+    assert!(old.renew(&stale, later).await?);
+    let renewed = old.get(&tenant("t")?, &id("op")?).await?.ok_or("absent")?.record;
+    assert_eq!(renewed.claim.as_ref().ok_or("absent")?.renewed_at, later);
+    assert!(!new.is_reclaimable(&renewed, now + STALE_CLAIM_AFTER, false, false));
+
+    let (_, fresh) = new.claim(&tenant("t")?, &id("op")?, later).await?.ok_or("absent")?;
+    assert!(!old.renew(&stale, later + CLAIM_RENEW_EVERY).await?);
+    let taken = new.get(&tenant("t")?, &id("op")?).await?.ok_or("absent")?.record;
+    let claim = taken.claim.as_ref().ok_or("absent")?;
+    assert_eq!(
+        (claim.owner.as_str(), claim.generation, claim.renewed_at),
+        ("new", fresh.generation, later)
+    );
+
+    let reason = LeaseError::Backend {
+        message: "worker unreachable".into(),
+    };
+    new.requeue(&fresh, &reason, later).await?;
+    assert!(!new.renew(&fresh, later).await?, "a queued record is not renewed");
+    Ok(())
+}
+
+#[tokio::test]
 async fn reclaimability_follows_state_owner_and_age() -> TestResult {
     let ops = ledger("me");
     let now = SystemTime::now();

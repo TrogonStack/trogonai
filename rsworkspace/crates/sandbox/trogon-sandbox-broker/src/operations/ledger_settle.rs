@@ -75,6 +75,37 @@ impl Operations {
         Err(OperationsError::UpdateCasExhausted)
     }
 
+    /// Refreshes the claim's `renewed_at`, only while `token` still holds it
+    /// on a running record. `false` when the claim moved on.
+    pub async fn renew(&self, token: &ClaimToken, now: SystemTime) -> Result<bool, OperationsError> {
+        for _ in 0..CAS_RETRIES {
+            let Some(found) = self.get(&token.tenant, &token.id).await? else {
+                return Ok(false);
+            };
+            let mut record = found.record;
+            if record.state != OperationState::Running {
+                return Ok(false);
+            }
+            let Some(claim) = record
+                .claim
+                .as_mut()
+                .filter(|c| c.owner == self.owner && c.generation == token.generation)
+            else {
+                return Ok(false);
+            };
+            claim.renewed_at = now;
+            if self
+                .store
+                .update(&op_key(&token.tenant, &token.id), encode(&record)?, found.revision)
+                .await?
+                .is_some()
+            {
+                return Ok(true);
+            }
+        }
+        Err(OperationsError::UpdateCasExhausted)
+    }
+
     /// Puts a failed attempt back in the queue for a later one. The claim is
     /// kept so its generation keeps counting up, and the old token is fenced
     /// because the record is no longer running.

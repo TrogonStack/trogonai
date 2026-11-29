@@ -9,7 +9,7 @@ use super::constants::{MAX_UNSETTLED_RETRY_AFTER, POLL_EVERY, WAIT_SLACK};
 use super::lock::lock;
 use super::*;
 use crate::operations::OperationsError;
-use crate::operations::{Begun, ClaimToken, MAX_ATTEMPTS, Operations, RETRY_AFTER, Settled};
+use crate::operations::{Begun, CLAIM_RENEW_EVERY, ClaimToken, MAX_ATTEMPTS, Operations, RETRY_AFTER, Settled};
 use trogon_sandbox_contract::CancelOperationResponse as Response;
 use trogon_sandbox_contract::{
     RollbackLeaseRequest, RollbackLeaseResponse, SuspendLeaseRequest, SuspendLeaseResponse, WakeLeaseRequest,
@@ -46,6 +46,31 @@ pub(super) enum Outcome {
     /// Resource effects remain unresolved, so ownership must outlive the
     /// ordinary retry limit.
     Unsettled(LeaseError),
+}
+
+/// Runs `work` while refreshing the claim every [`CLAIM_RENEW_EVERY`], so the
+/// sweep never takes a claim from a driver that is still working. A lost
+/// claim does not stop `work`: what it writes after that is fenced, and
+/// abandoning it midway could strand what it started.
+async fn while_renewing<F: std::future::Future>(operations: &Operations, token: &ClaimToken, work: F) -> F::Output {
+    let mut work = std::pin::pin!(work);
+    let mut renew = tokio::time::interval_at(tokio::time::Instant::now() + CLAIM_RENEW_EVERY, CLAIM_RENEW_EVERY);
+    renew.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut held = true;
+    loop {
+        tokio::select! {
+            biased;
+            output = &mut work => return output,
+            _ = renew.tick(), if held => match operations.renew(token, SystemTime::now()).await {
+                Ok(true) => {}
+                Ok(false) => {
+                    warn!(operation_id = %token.id, "operation claim was taken over while it ran");
+                    held = false;
+                }
+                Err(error) => warn!(%error, operation_id = %token.id, "renewing the operation claim failed"),
+            },
+        }
+    }
 }
 
 fn replay(record: &OperationRecord) -> Result<(OperationId, OperationResult), LeaseError> {
@@ -236,7 +261,7 @@ impl BrokerCore {
         let Some((record, token)) = operations.claim(tenant, id, SystemTime::now()).await? else {
             return Ok(None);
         };
-        let outcome = match self.execute_operation(&record, &token).await {
+        let outcome = match while_renewing(operations, &token, self.execute_operation(&record, &token)).await {
             Outcome::Unsettled(reason) => {
                 let delay = if record.cancellation.is_some() {
                     RETRY_AFTER
@@ -431,7 +456,7 @@ impl BrokerCore {
     }
 
     /// Periodic pass over unfinished operations; takes over only claims that
-    /// stopped renewing.
+    /// stopped renewing (see [`while_renewing`]).
     pub async fn drive_pending_operations(&self) -> usize {
         self.sweep_operations(false).await
     }
