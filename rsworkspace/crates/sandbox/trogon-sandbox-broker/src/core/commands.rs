@@ -440,8 +440,11 @@ impl BrokerCore {
         response: RunCommandResponse,
     ) -> Result<(), CommandLaunchError> {
         let launch = CommandLaunch::new(fingerprint, LaunchState::Done { response });
-        self.command_launches.finish(lease, key, &launch).await?;
-        self.retire_launch_after_replay_window(lease, key, launch);
+        if self.command_launches.finish(lease, key, &launch).await? {
+            self.retire_launch_after_replay_window(lease, key, launch);
+        } else {
+            debug!(lease_id = %lease, "launch key was forgotten or already settled; the late reply is not recorded");
+        }
         Ok(())
     }
 

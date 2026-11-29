@@ -27,8 +27,15 @@ pub trait CommandLaunchStore: Send + Sync {
         Err(CommandLaunchError::CustodyUnsupported)
     }
 
-    /// Records the worker's reply for a claimed key.
-    async fn finish(&self, lease: &LeaseId, key: &LaunchKey, launch: &CommandLaunch) -> Result<(), CommandLaunchError>;
+    /// Stores the reply only while the key is still pending for the same command, so a
+    /// late reply cannot revive a forgotten key or overwrite an answer retries already got.
+    /// Returns false when nothing was stored.
+    async fn finish(
+        &self,
+        lease: &LeaseId,
+        key: &LaunchKey,
+        launch: &CommandLaunch,
+    ) -> Result<bool, CommandLaunchError>;
 
     /// Drops a claimed key, so a retry dispatches again. Used when the launch
     /// never reached a worker.

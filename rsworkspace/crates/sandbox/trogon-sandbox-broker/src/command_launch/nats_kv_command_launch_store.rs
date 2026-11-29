@@ -35,6 +35,33 @@ impl NatsKvCommandLaunchStore {
         format!("{}.{key}", lease_token(lease))
     }
 
+    /// Stores `next` for `key` only while its current entry satisfies `accept`,
+    /// fenced on the entry's revision so a concurrent write wins.
+    async fn update_if(
+        &self,
+        lease: &LeaseId,
+        key: &LaunchKey,
+        accept: impl FnOnce(&CommandLaunch) -> bool,
+        next: &CommandLaunch,
+    ) -> Result<bool, CommandLaunchError> {
+        let storage = Self::key(lease, key);
+        let Some(entry) = self.kv.entry(&storage).await.map_err(CommandLaunchError::backend)? else {
+            return Ok(false);
+        };
+        if entry.operation != kv::Operation::Put || !accept(&serde_json::from_slice(&entry.value)?) {
+            return Ok(false);
+        }
+        match self
+            .kv
+            .update(&storage, serde_json::to_vec(next)?.into(), entry.revision)
+            .await
+        {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == kv::UpdateErrorKind::WrongLastRevision => Ok(false),
+            Err(error) => Err(CommandLaunchError::backend(error)),
+        }
+    }
+
     async fn custody_storage(&self) -> Result<&kv::Store, CommandLaunchError> {
         let custody = self
             .custody
@@ -174,7 +201,7 @@ impl CommandLaunchStore for NatsKvCommandLaunchStore {
             return Err(CommandLaunchError::LaunchUnavailable);
         }
         let launch: CommandLaunch = serde_json::from_slice(&entry.value)?;
-        if !(launch.fingerprint == authority.fingerprint && matches!(launch.state, LaunchState::Pending)) {
+        if !launch.is_pending_for(&authority.fingerprint) {
             return Err(CommandLaunchError::AuthorityMismatch);
         }
         let storage = Self::key(lease, key);
@@ -214,12 +241,19 @@ impl CommandLaunchStore for NatsKvCommandLaunchStore {
         Ok(Some(authority))
     }
 
-    async fn finish(&self, lease: &LeaseId, key: &LaunchKey, launch: &CommandLaunch) -> Result<(), CommandLaunchError> {
-        self.kv
-            .put(Self::key(lease, key), serde_json::to_vec(launch)?.into())
-            .await
-            .map_err(CommandLaunchError::backend)?;
-        Ok(())
+    async fn finish(
+        &self,
+        lease: &LeaseId,
+        key: &LaunchKey,
+        launch: &CommandLaunch,
+    ) -> Result<bool, CommandLaunchError> {
+        self.update_if(
+            lease,
+            key,
+            |current| current.is_pending_for(&launch.fingerprint),
+            launch,
+        )
+        .await
     }
 
     async fn forget(&self, lease: &LeaseId, key: &LaunchKey) -> Result<(), CommandLaunchError> {
@@ -237,23 +271,7 @@ impl CommandLaunchStore for NatsKvCommandLaunchStore {
         expected: &CommandLaunch,
         next: &CommandLaunch,
     ) -> Result<bool, CommandLaunchError> {
-        let storage = Self::key(lease, key);
-        let Some(entry) = self.kv.entry(&storage).await.map_err(CommandLaunchError::backend)? else {
-            return Ok(false);
-        };
-        if entry.operation != kv::Operation::Put || serde_json::from_slice::<CommandLaunch>(&entry.value)? != *expected
-        {
-            return Ok(false);
-        }
-        match self
-            .kv
-            .update(&storage, serde_json::to_vec(next)?.into(), entry.revision)
-            .await
-        {
-            Ok(_) => Ok(true),
-            Err(error) if error.kind() == kv::UpdateErrorKind::WrongLastRevision => Ok(false),
-            Err(error) => Err(CommandLaunchError::backend(error)),
-        }
+        self.update_if(lease, key, |current| current == expected, next).await
     }
 
     async fn forget_lease(&self, lease: &LeaseId) -> Result<(), CommandLaunchError> {
