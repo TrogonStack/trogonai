@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use futures::StreamExt;
 use serde_json::{Value, json};
 use trogon_nats::test_support::JetStreamTestServer;
-use trogon_sandbox_contract::ProviderKind;
+use trogon_sandbox_contract::{ProviderKind, SandboxId};
 
 use super::*;
 

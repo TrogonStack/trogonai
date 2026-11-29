@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::future::Future;
 use std::sync::Arc;
 
 use async_nats::Client;
@@ -7,87 +6,15 @@ use async_nats::jetstream;
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
-use trogon_sandbox_contract::{
-    LeaseId, LeaseRequest, LifecycleEvent, ProviderDispatchPayload, ProviderDispatchReply, ProviderLease, SandboxId,
-    SandboxPhase,
-};
-use trogon_sandbox_protocol::lifecycle_subject;
+use trogon_sandbox_contract::{LeaseId, LeaseRequest, ProviderDispatchPayload, ProviderDispatchReply, ProviderLease};
 use trogon_sandbox_protocol::{
-    PhaseTimer, Provider, ProviderError, RedispatchGuard, decode_verified, dispatch_failure_reply,
+    Provider, ProviderError, RedispatchGuard, decode_verified, dispatch_failure_reply, with_lifecycle,
 };
 
 use crate::VercelWorkerError;
 
 /// The cancellation token of every lease whose launch is in flight.
 pub(crate) type ActiveLeases = Arc<Mutex<HashMap<LeaseId, CancellationToken>>>;
-
-async fn publish_lifecycle(js: &jetstream::Context, subject: &str, event: &LifecycleEvent) {
-    let sent: Result<(), Box<dyn std::error::Error>> = async {
-        let payload = serde_json::to_vec(event)?;
-        js.publish(subject.to_owned(), payload.into()).await?;
-        Ok(())
-    }
-    .await;
-    if let Err(error) = sent {
-        warn!(subject, %error, "failed to publish lifecycle event");
-    }
-}
-
-/// Runs `allocate` for `lease_id` between its lifecycle events: Started and the allocation phase before, Completed or
-/// Failed after.
-#[tracing::instrument(skip_all, fields(lease_id = %lease_id))]
-pub(crate) async fn with_lifecycle<E: std::fmt::Display>(
-    lease_id: &LeaseId,
-    js: &jetstream::Context,
-    allocate: impl Future<Output = Result<ProviderLease, E>>,
-) -> Result<ProviderLease, E> {
-    let subject = lifecycle_subject(lease_id);
-    // A lease id the protocol would not accept as a sandbox id has no lifecycle events to name it in.
-    let named = SandboxId::new(lease_id.as_str()).ok();
-    if let Some(sandbox_id) = &named {
-        publish_lifecycle(
-            js,
-            &subject,
-            &LifecycleEvent::Started {
-                sandbox_id: sandbox_id.clone(),
-            },
-        )
-        .await;
-    }
-    let provision = PhaseTimer::start(SandboxPhase::Allocate);
-    publish_lifecycle(js, &subject, &provision.phase_started()).await;
-    let result = allocate.await;
-    match &result {
-        Ok(lease) => {
-            publish_lifecycle(js, &subject, &provision.complete()).await;
-            info!(sandbox_id = %lease.sandbox_id, "sandbox launched");
-            publish_lifecycle(
-                js,
-                &subject,
-                &LifecycleEvent::Completed {
-                    sandbox_id: lease.sandbox_id.clone(),
-                },
-            )
-            .await;
-        }
-        Err(error) => {
-            publish_lifecycle(js, &subject, &provision.fail(error.to_string())).await;
-            warn!(%error, "sandbox launch failed");
-            if let Some(sandbox_id) = named {
-                publish_lifecycle(
-                    js,
-                    &subject,
-                    &LifecycleEvent::Failed {
-                        sandbox_id,
-                        error: error.to_string(),
-                    },
-                )
-                .await;
-            }
-        }
-    }
-    result
-}
 
 async fn launch(
     request: &LeaseRequest,

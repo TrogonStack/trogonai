@@ -5,9 +5,8 @@ use trogon_sandbox_contract::{
     LeaseAttemptIdentity, LeaseId, ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload,
     ProviderKind, ProviderLease,
 };
-use trogon_sandbox_protocol::AttemptLedger;
+use trogon_sandbox_protocol::{AttemptLedger, with_lifecycle};
 
-use crate::lease_dispatch::with_lifecycle;
 use crate::{VercelDispatchError, VercelProviderError, VercelWorkerProvider};
 
 impl VercelWorkerProvider {

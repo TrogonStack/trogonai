@@ -1,5 +1,6 @@
 //! Sandbox protocol behavior built on the validated contract types: subject and key builders, dispatch
-//! authentication, attempt ledgers, policy evaluation, redaction, and sequencing.
+//! authentication, attempt ledgers, the targeted serve loop and lifecycle events workers share, policy evaluation,
+//! redaction, and sequencing.
 
 mod activity_signal;
 mod attempt_ledger;
@@ -131,6 +132,8 @@ mod provider;
 mod provider_error;
 mod provider_phases;
 mod proxy_routing;
+mod publish_lifecycle;
+mod publish_reply;
 mod purge_outcome;
 mod read_file_error;
 mod read_file_response;
@@ -152,6 +155,7 @@ mod sentinel;
 mod sentinel_registry;
 mod sentinel_registry_captures;
 mod sentinel_registry_jwt;
+mod serve_targeted;
 mod signed_subject;
 mod snapshot_error;
 mod snapshot_repository;
@@ -164,6 +168,7 @@ mod strip_rule;
 pub mod subjects;
 mod subscribe_verified;
 mod substrate_size_class_selection;
+mod targeted_host;
 mod terminal_frames;
 mod terminal_limits;
 mod terminal_replay_ring;
@@ -176,6 +181,7 @@ mod verb_scope;
 mod verified_request;
 mod verified_subscriber;
 mod verified_verb_scope;
+mod with_lifecycle;
 
 pub use activity_signal::ActivitySignal;
 pub use attempt_ledger::AttemptLedger;
@@ -330,6 +336,8 @@ pub use proxy_routing::{
     is_parent_proxy_url, no_proxy_bypasses, parent_proxy_bypasses, parent_proxy_route_for, resolve_parent_proxy,
     select_parent_proxy,
 };
+pub use publish_lifecycle::publish_lifecycle;
+pub use publish_reply::{publish_body, publish_json};
 pub use purge_outcome::PurgeOutcome;
 pub use read_file_error::ReadFileError;
 pub use read_file_response::{encode_read_file_response_within, read_file_response};
@@ -350,6 +358,7 @@ pub use sandbox_phase_label::sandbox_phase_label;
 pub use sandbox_users::{home_dir_for_user, shared_dir_for_group};
 pub use sentinel::{SENTINEL_PREFIX, Sentinel};
 pub use sentinel_registry::SentinelRegistry;
+pub use serve_targeted::serve_targeted;
 pub use signed_subject::SignedSubject;
 pub use snapshot_error::SnapshotError;
 pub use snapshot_repository::{legacy_snapshot_repository_for_tenant, snapshot_repository_for_tenant};
@@ -366,6 +375,7 @@ pub use substrate_size_class_selection::{
     DEFAULT_SUBSTRATE_SIZE_CLASSES, default_substrate_size_classes, max_substrate_memory_mib,
     select_substrate_size_class,
 };
+pub use targeted_host::TargetedHost;
 pub use terminal_frames::{terminal_data_frame, terminal_input_bytes, terminal_output_bytes, terminal_output_seq};
 pub use terminal_limits::{
     MAX_TERMINAL_OUTPUT_CHUNK_BYTES, MAX_TERMINALS_PER_LEASE, TERMINAL_REPLAY_BYTES_ENV,
@@ -382,3 +392,4 @@ pub use verb_scope::VerbScope;
 pub use verified_request::VerifiedRequest;
 pub use verified_subscriber::VerifiedSubscriber;
 pub use verified_verb_scope::VerifiedVerbScope;
+pub use with_lifecycle::with_lifecycle;

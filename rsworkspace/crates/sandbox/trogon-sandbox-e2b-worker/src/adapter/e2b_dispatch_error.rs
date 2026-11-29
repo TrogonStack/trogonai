@@ -34,6 +34,8 @@ pub enum E2bDispatchError {
     LedgerAlreadyConfigured,
     #[error("targeted dispatch is not configured")]
     NotConfigured,
+    #[error("targeted dispatch requires an assignment")]
+    Untargeted,
     #[error("targeted dispatch does not match this worker assignment")]
     TargetMismatch,
     #[error("targeted cleanup is not configured")]

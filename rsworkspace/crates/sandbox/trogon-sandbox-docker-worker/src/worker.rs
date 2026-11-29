@@ -35,11 +35,12 @@ use crate::terminal::DockerTerminals;
 
 mod constants;
 mod decode_error_reply;
+mod docker_targeted_host;
 mod encode_within;
-mod targeted;
 mod workspace;
 use constants::*;
 use decode_error_reply::DecodeErrorReply;
+use docker_targeted_host::DockerTargetedHost;
 use encode_within::{encode_poll_within, encode_run_within};
 use workspace::*;
 
@@ -124,16 +125,15 @@ pub async fn run(
     );
     tokio::spawn(authority_guard.run(cancel.clone()));
 
-    targeted::serve(
-        &client,
-        &docker_provider,
-        &active,
-        &grants,
-        &terminals,
-        &current_leases,
-        &cancel,
-    )
-    .await?;
+    let targeted = DockerTargetedHost {
+        docker: Arc::clone(&docker_provider),
+        active: Arc::clone(&active),
+        grants: Arc::clone(&grants),
+        terminals: Arc::clone(&terminals),
+        current: Arc::clone(&current_leases),
+        client: client.clone(),
+    };
+    trogon_sandbox_protocol::serve_targeted(&client, targeted, &cancel).await?;
     client.flush().await?;
     docker_provider.mark_intake_ready();
 
