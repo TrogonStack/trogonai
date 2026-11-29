@@ -103,7 +103,9 @@ across every chat. A chat whose turn is due while the bridge is at the limit
 waits, in the order its turn became due and a `/new` ahead of the rest, and
 starts as the next turn anywhere ends; it stays heartbeated meanwhile, so a
 burst across many chats is answered in turn rather than handed to the agent
-all at once.
+all at once. A turn a `/new` stops while it is still waiting ends without doing
+any of its work. The limit is per bridge process: two bridges, or two replicas
+sharing a durable, against one agent each run up to their own.
 
 A `/new` from a linked sender does not queue. It stops the chat's running turn
 and goes ahead of what is waiting (behind any earlier `/new`, so resets keep
