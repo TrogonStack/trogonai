@@ -8,12 +8,23 @@ use std::os::fd::RawFd;
 #[cfg(windows)]
 type RawFd = i32;
 
+/// What a settings document that holds a key the schema does not define
+/// means. Refusing is the default; `--allow-unknown-settings-keys` is the
+/// only way to drop such keys with a warning instead.
+#[derive(Debug, Default, Clone, Copy, Eq, PartialEq)]
+pub enum UnknownSettingsKeys {
+    #[default]
+    Refuse,
+    Allow,
+}
+
 #[derive(Debug, Default, Eq, PartialEq)]
 pub struct Args {
     pub debug: bool,
     pub settings: Option<PathBuf>,
     pub command_string: Option<String>,
     pub guest_view: bool,
+    pub unknown_keys: UnknownSettingsKeys,
     pub control_fd: Option<ControlFd>,
     pub command: Vec<String>,
 }
