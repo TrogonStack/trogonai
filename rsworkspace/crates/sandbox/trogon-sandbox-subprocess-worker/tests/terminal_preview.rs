@@ -18,7 +18,6 @@ use trogon_sandbox_protocol::{Provider, subjects, terminal_output_bytes};
 use trogon_sandbox_subprocess_worker::port_forward::PortForwardRegistry;
 use trogon_sandbox_subprocess_worker::terminal::{FrameSink, SubprocessTerminals};
 use trogon_sandbox_subprocess_worker::{FuseConfig, IsolationBackendKind, SubprocessWorker, WorkerConfig};
-use trogon_std::env::SystemEnv;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
