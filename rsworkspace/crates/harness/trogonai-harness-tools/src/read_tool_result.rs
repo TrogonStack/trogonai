@@ -85,22 +85,10 @@ impl ReadToolResultTool {
                 description: DESCRIPTION.into(),
                 input_schema: ObjectSchema::open(
                     vec![
-                        (
-                            "handle",
-                            Property::string("Stable handle from a prior tool_result_preview."),
-                        ),
-                        (
-                            "start_byte",
-                            Property::integer("Optional 1-based byte offset for range reads. Defaults to 1."),
-                        ),
-                        (
-                            "byte_count",
-                            Property::integer("Optional positive byte count for range reads. Bounded by the tool."),
-                        ),
-                        (
-                            "query",
-                            Property::string("Optional literal line query. When set, range fields are ignored."),
-                        ),
+                        ("handle", Property::string("The handle the preview gave.")),
+                        ("start_byte", Property::integer("1-based byte offset; defaults to 1.")),
+                        ("byte_count", Property::integer("Bytes to read; bounded.")),
+                        ("query", Property::string("Literal line query; ignores the range.")),
                     ],
                     vec!["handle"],
                 )

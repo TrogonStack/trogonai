@@ -1,5 +1,5 @@
 /// What the model is told the tool is for.
-pub(super) const SKILL_DESCRIPTION: &str = "Read an installed skill or one of its relative text resources in bounded chunks. Pass the exact advertised location when one is listed, then use next_offset to continue. When to use: the user explicitly invokes a listed skill or the task clearly matches one. When NOT to use: generic exploration, ordinary file edits, guessing from vague words, or installing a missing skill.";
+pub(super) const SKILL_DESCRIPTION: &str = "Read a listed skill's SKILL.md or one of its text resources, when the user invokes the skill or the task clearly matches it. Pass the advertised location, and continue with next_offset.";
 
 /// Where a managed install sits under a home directory.
 ///
