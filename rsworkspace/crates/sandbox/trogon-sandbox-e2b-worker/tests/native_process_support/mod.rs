@@ -17,6 +17,12 @@ use crate::native_command_support::{Boxed, Guest};
 
 pub const SANDBOX_ID: &str = "owned-production-native";
 
+/// A pause accepted by the provider that can finish after the requesting worker disconnects.
+pub struct HeldPause {
+    pub release: oneshot::Sender<()>,
+    pub applied: oneshot::Receiver<()>,
+}
+
 pub struct Control {
     guest: Arc<Guest>,
     end_at: chrono::DateTime<chrono::Utc>,
@@ -35,10 +41,22 @@ pub struct Control {
     pub resume_timeouts: std::sync::Mutex<Vec<(u64, u64)>>,
     pub paused: AtomicBool,
     pub state_changes: AtomicUsize,
+    next_pause: std::sync::Mutex<Option<oneshot::Sender<HeldPause>>>,
     next_reply: std::sync::Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
 }
 
 impl Control {
+    pub fn hold_next_pause_before_apply(&self) -> oneshot::Receiver<HeldPause> {
+        let (accepted, observe) = oneshot::channel();
+        let previous = self
+            .next_pause
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .replace(accepted);
+        assert!(previous.is_none(), "a provider pause is already armed");
+        observe
+    }
+
     /// Signals after the next lifecycle effect and holds the HTTP response until released.
     pub fn hold_next_reply(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
         let (applied, observe) = oneshot::channel();
@@ -207,6 +225,29 @@ async fn pause(State(control): State<Arc<Control>>, Path(id): Path<String>, head
     if !authenticated(&headers) || !control.allow_lifecycle.load(Ordering::SeqCst) || id != SANDBOX_ID {
         return StatusCode::CONFLICT;
     }
+    let hold = control
+        .next_pause
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
+    if let Some(accepted) = hold {
+        let (release, wait) = oneshot::channel();
+        let (applied, observe) = oneshot::channel();
+        // Model a provider that owns an accepted operation independently of its HTTP connection.
+        let operation = tokio::spawn(async move {
+            if wait.await.is_err() {
+                return StatusCode::SERVICE_UNAVAILABLE;
+            }
+            control.apply_pause_state(true).await;
+            let _ = applied.send(());
+            StatusCode::NO_CONTENT
+        });
+        let _ = accepted.send(HeldPause {
+            release,
+            applied: observe,
+        });
+        return operation.await.unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    }
     control.apply_pause_state(true).await;
     StatusCode::NO_CONTENT
 }
@@ -244,6 +285,7 @@ impl Api {
             resume_timeouts: std::sync::Mutex::new(Vec::new()),
             paused: AtomicBool::new(false),
             state_changes: AtomicUsize::new(0),
+            next_pause: Default::default(),
             next_reply: Default::default(),
         });
         let app = axum::Router::new()

@@ -14,6 +14,7 @@ use std::time::Duration;
 use ensure_support::Boxed;
 use restart_support::{Fixture, Lease, refuses, snapshot};
 use trogon_sandbox_contract::{FreezeAction, ProviderKind, SandboxFreezeRequest, SandboxFreezeResponse};
+use trogon_sandbox_e2b_worker::{E2bApi, E2bConfig};
 use trogon_sandbox_protocol::subjects;
 
 async fn request(fixture: &Fixture, lease: &Lease, action: FreezeAction) -> Result<SandboxFreezeResponse, Boxed> {
@@ -119,6 +120,64 @@ async fn applied_resume_survives_crash_and_original_lease_can_retry() -> Result<
     assert!(control.paused.load(Ordering::SeqCst));
     assert_eq!(control.pauses.load(Ordering::SeqCst), 2);
     assert_eq!(control.state_changes.load(Ordering::SeqCst), 3);
+    assert_eq!(control.creates.load(Ordering::SeqCst), 1);
+    assert_eq!(control.deletes.load(Ordering::SeqCst), 0);
+    replacement.stop()?;
+    fixture.finish().await
+}
+
+/// Characterizes the ResumePreserved counterexample when an accepted native pause outlives its caller.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn delayed_native_pause_undoes_acknowledged_resume_after_worker_restart() -> Result<(), Boxed> {
+    let fixture = Fixture::start("delayed-pause", 65).await?;
+    let control = &fixture.api.control;
+    control.allow_lifecycle.store(true, Ordering::SeqCst);
+    let (mut worker, heartbeat) = fixture.boot(&fixture.api.url, &fixture.native.url).await?;
+    let lease = Lease::new(&heartbeat, "delayed-pause", &[])?;
+    let grant = lease.grant(&fixture).await?;
+    let sandbox_id = grant.sandbox_id.as_str();
+    let observer = E2bApi::new(
+        E2bConfig::new(fixture.api.url.clone(), "e2b.test", "fixture-key")?,
+        Duration::from_secs(5),
+    )?;
+
+    let held = {
+        let accepted = control.hold_next_pause_before_apply();
+        let original = request(&fixture, &lease, FreezeAction::Pause);
+        tokio::pin!(original);
+        let held = tokio::select! {
+            arrived = tokio::time::timeout(Duration::from_secs(5), accepted) => arrived??,
+            reply = &mut original => panic!("worker answered before provider released the pause: {reply:?}"),
+        };
+        assert_eq!(control.pauses.load(Ordering::SeqCst), 1);
+        assert_eq!(control.state_changes.load(Ordering::SeqCst), 0);
+        assert!(worker.is_alive()?);
+        worker.kill()?;
+        held
+    };
+    let (mut replacement, recovered) = fixture.boot(&fixture.api.url, &fixture.native.url).await?;
+    assert_eq!(recovered.worker_id, lease.target.worker_id);
+    assert_eq!(recovered.capacity.current_leases, 1);
+    assert_eq!(
+        request(&fixture, &lease, FreezeAction::Pause).await?,
+        SandboxFreezeResponse::Done
+    );
+    assert_eq!(observer.get_sandbox(sandbox_id).await?.state, "paused");
+    assert_eq!(
+        request(&fixture, &lease, FreezeAction::Resume).await?,
+        SandboxFreezeResponse::Done
+    );
+    assert_eq!(observer.get_sandbox(sandbox_id).await?.state, "running");
+    assert_eq!(control.state_changes.load(Ordering::SeqCst), 2);
+
+    held.release
+        .send(())
+        .expect("the provider must still own the first pause");
+    tokio::time::timeout(Duration::from_secs(5), held.applied).await??;
+    assert_eq!(observer.get_sandbox(sandbox_id).await?.state, "paused");
+    assert_eq!(control.state_changes.load(Ordering::SeqCst), 3);
+    assert_eq!(control.pauses.load(Ordering::SeqCst), 2);
+    assert_eq!(control.connects.load(Ordering::SeqCst), 1);
     assert_eq!(control.creates.load(Ordering::SeqCst), 1);
     assert_eq!(control.deletes.load(Ordering::SeqCst), 0);
     replacement.stop()?;
