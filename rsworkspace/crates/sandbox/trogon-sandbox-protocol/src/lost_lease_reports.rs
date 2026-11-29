@@ -95,7 +95,6 @@ impl LostLeaseReports {
         match self.ledger.settle_lost(identity).await {
             Ok(true) => {
                 AuthorityStats::bump(&stats.lost_settled);
-                self.quiet_since.remove(identity);
             }
             // The backend may still exist, so the row stays for the cleanup that tears it down; reporting it again
             // on every check would change nothing.

@@ -83,6 +83,15 @@ pub async fn answer(
     request: &WorkerAuthorityRequest,
 ) -> Result<WorkerAuthorityResponse, AuthorityRefusal> {
     check(subject_worker, request)?;
+    answer_owned(store, subject_worker, request).await
+}
+
+/// The owned and not-assigned leases of an already checked `request`.
+async fn answer_owned(
+    store: &dyn ActiveLeaseStore,
+    subject_worker: &WorkerId,
+    request: &WorkerAuthorityRequest,
+) -> Result<WorkerAuthorityResponse, AuthorityRefusal> {
     let mut owned = Vec::new();
     let mut not_assigned = Vec::new();
     for lease_id in &request.lease_ids {
@@ -138,7 +147,7 @@ pub async fn respond(
             outcome,
         });
     }
-    let response = answer(store, subject_worker, request).await.map(|mut response| {
+    let response = answer_owned(store, subject_worker, request).await.map(|mut response| {
         response.lost = lost;
         response
     });

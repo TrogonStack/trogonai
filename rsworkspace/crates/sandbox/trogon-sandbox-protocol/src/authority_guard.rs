@@ -98,18 +98,16 @@ impl AuthorityGuard {
     pub async fn tick(&mut self) {
         let now = Instant::now();
         let lost = self.due_lost(now).await;
-        if self.config.mode == AuthorityMode::Off {
-            if !lost.is_empty() {
-                self.report_lost(&lost, now).await;
-            }
-            return;
-        }
-        let held = match self.host.held_leases().await {
-            Ok(held) => held,
-            Err(error) => {
-                AuthorityStats::bump(&self.stats.check_failures);
-                tracing::warn!(%error, "worker authority inventory failed; retaining pending ownership");
-                return;
+        let held = if self.config.mode == AuthorityMode::Off {
+            Vec::new()
+        } else {
+            match self.host.held_leases().await {
+                Ok(held) => held,
+                Err(error) => {
+                    AuthorityStats::bump(&self.stats.check_failures);
+                    tracing::warn!(%error, "worker authority inventory failed; retaining pending ownership");
+                    return;
+                }
             }
         };
         // Equality and hashing of a held lease never read the atomic flag inside its completion handle.
@@ -194,11 +192,12 @@ impl AuthorityGuard {
             chunks.push(&[]);
         }
         let mut combined = WorkerAuthorityResponse::default();
-        for (index, chunk) in chunks.into_iter().enumerate() {
+        let mut lost = lost.to_vec();
+        for chunk in chunks {
             let request = WorkerAuthorityRequest {
                 worker_id: self.worker_id.clone(),
                 lease_ids: chunk.to_vec(),
-                lost: if index == 0 { lost.to_vec() } else { Vec::new() },
+                lost: std::mem::take(&mut lost),
             };
             let answer = tokio::time::timeout(self.config.request_timeout, self.oracle.owned(&request))
                 .await
@@ -221,24 +220,6 @@ impl AuthorityGuard {
                 AuthorityStats::bump(&self.stats.check_failures);
                 tracing::warn!(worker_id = %self.worker_id, %error, "lost lease inventory failed; reporting later");
                 Vec::new()
-            }
-        }
-    }
-
-    /// Reports `lost` alone, as `off` mode does: nothing is frozen or purged on the answer.
-    async fn report_lost(&mut self, lost: &[LeaseAttemptIdentity], now: Instant) {
-        match self.ask(&[], lost).await {
-            Ok(response) => self.apply_lost(lost, &response, now).await,
-            Err(OracleError::NoResponders) => {
-                AuthorityStats::bump(&self.stats.no_responders);
-                if !self.warned_no_responders {
-                    self.warned_no_responders = true;
-                    tracing::warn!(worker_id = %self.worker_id, "no broker answers the lost lease report");
-                }
-            }
-            Err(error) => {
-                AuthorityStats::bump(&self.stats.check_failures);
-                tracing::warn!(worker_id = %self.worker_id, %error, "reporting lost leases failed; reporting again");
             }
         }
     }

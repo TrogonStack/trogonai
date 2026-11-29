@@ -7,19 +7,27 @@ use trogon_sandbox_contract::{CancelIntent, DispatchAttemptId, LeaseAttemptIdent
 
 use super::AttemptLedger;
 use crate::attempt_ledger_storage::write_state;
-use crate::constants::ATTEMPT_OF_LEASE;
+use crate::constants::{ATTEMPT_OF_LEASE, LOST_ATTEMPTS};
 use crate::{AttemptLedgerError, AttemptPhase, CleanupState, LostBackend};
 
 impl AttemptLedger {
     /// The attempts a worker reports lost: every started allocation queued for cleanup, whether a restart, a loss or
     /// the broker queued it.
     pub async fn lost_leases(&self) -> Result<Vec<CleanupState>, AttemptLedgerError> {
-        Ok(self
-            .try_states()
-            .await?
+        self.check_backing_file()?;
+        let database = self.database.lock().await;
+        let mut query = database.prepare(LOST_ATTEMPTS)?;
+        let attempts = query
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        attempts
             .into_iter()
-            .filter(|state| state.phase == AttemptPhase::CleanupRequested && state.allocation_started)
-            .collect())
+            .map(|attempt| {
+                let attempt = DispatchAttemptId::new(attempt).map_err(AttemptLedgerError::InvalidAttemptId)?;
+                self.read(&database, &attempt)?
+                    .ok_or(AttemptLedgerError::AttemptDisappeared)
+            })
+            .collect()
     }
 
     /// Queues the attempt `lease` runs under for cleanup because the worker lost it, and returns its identity. A
@@ -34,7 +42,6 @@ impl AttemptLedger {
         lease: &LeaseId,
         backend: LostBackend,
     ) -> Result<Option<LeaseAttemptIdentity>, AttemptLedgerError> {
-        let _gate = self.gate(lease).lock_owned().await;
         self.mark_lost(lease, backend, false).await
     }
 
@@ -53,7 +60,6 @@ impl AttemptLedger {
             .collect();
         let mut queued = Vec::new();
         for lease in unadopted {
-            let _gate = self.gate(&lease).lock_owned().await;
             if let Some(identity) = self.mark_lost(&lease, LostBackend::Unknown, true).await? {
                 queued.push(identity);
             }
@@ -93,6 +99,7 @@ impl AttemptLedger {
         backend: LostBackend,
         ready_only: bool,
     ) -> Result<Option<LeaseAttemptIdentity>, AttemptLedgerError> {
+        let _gate = self.gate(lease).lock_owned().await;
         self.check_backing_file()?;
         let mut database = self.database.lock().await;
         let tx = database.transaction_with_behavior(TransactionBehavior::Immediate)?;

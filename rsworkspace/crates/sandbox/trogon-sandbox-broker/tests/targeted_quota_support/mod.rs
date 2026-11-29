@@ -1,6 +1,9 @@
 //! Shared body of the targeted quota tests: a real broker process and NATS server,
 //! a synthetic worker that grants no native resource, and signed assigned dispatch.
-#![allow(dead_code, reason = "shared test support; the lost-lease binary ends its lease another way")]
+#![allow(
+    dead_code,
+    reason = "shared test support; the lost-lease binary ends its lease another way"
+)]
 
 use std::collections::{BTreeMap, HashMap};
 use std::error::Error;

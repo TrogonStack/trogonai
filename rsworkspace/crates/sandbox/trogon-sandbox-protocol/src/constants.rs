@@ -8,6 +8,8 @@ pub(crate) const HAS_TENANT_COLUMN: &str =
 pub(crate) const SQLITE_MAGIC: &[u8; 16] = b"SQLite format 3\0";
 pub(crate) const HAS_LEASE: &str = "SELECT EXISTS(SELECT 1 FROM attempts WHERE lease_id=?1)";
 pub(crate) const ATTEMPT_OF_LEASE: &str = "SELECT attempt_id FROM attempts WHERE lease_id=?1";
+pub(crate) const LOST_ATTEMPTS: &str =
+    "SELECT attempt_id FROM attempts WHERE phase=2 AND allocation_started=1 ORDER BY attempt_id";
 /// Verbs the broker sends to the worker holding a lease, as the fourth token of
 /// `sandbox.provider.<provider>.<verb>.<lease>`.
 pub(crate) const LEASE_VERBS: &[&str] = &[
