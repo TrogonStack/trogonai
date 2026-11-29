@@ -18,7 +18,7 @@ use crate::current_process::UserId;
 /// A name that was not usable as a single entry in a directory.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("`{0}` does not name a single entry in a directory")]
-pub struct UnsafeLeafName(pub String);
+pub struct UnsafeLeafNameError(pub String);
 
 /// The name of one entry inside a directory, and nothing more.
 ///
@@ -32,14 +32,14 @@ impl LeafName {
     ///
     /// # Errors
     ///
-    /// Returns [`UnsafeLeafName`] for an empty name, for `.` or `..`, and for
+    /// Returns [`UnsafeLeafNameError`] for an empty name, for `.` or `..`, and for
     /// anything containing a separator in either slash direction. Windows
     /// separators are refused on every platform, because the name may have come
     /// from a file written on another one.
-    pub fn new(name: impl Into<String>) -> Result<Self, UnsafeLeafName> {
+    pub fn new(name: impl Into<String>) -> Result<Self, UnsafeLeafNameError> {
         let name = name.into();
         if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
-            return Err(UnsafeLeafName(name));
+            return Err(UnsafeLeafNameError(name));
         }
         Ok(Self(name))
     }
@@ -204,7 +204,7 @@ impl Stat {
 /// [`Self::Other`], which always means the operation failed and never means
 /// anything about the path.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum HostFailure {
+pub enum HostFailureError {
     /// Nothing is there.
     #[error("no such entry")]
     NotFound,
@@ -245,7 +245,7 @@ pub enum HostFailure {
     Other(String),
 }
 
-impl HostFailure {
+impl HostFailureError {
     /// One word for a trace line, where a sentence would break the shape.
     ///
     /// Private state is traced as `step=... err=...`, so what goes after `err=` has to be a
@@ -303,39 +303,39 @@ impl<T> Opened<T> {
 #[async_trait]
 pub trait PrivateDirHandle: Send + Sync + Any {
     /// Describes this directory.
-    async fn stat(&self) -> Result<Stat, HostFailure>;
+    async fn stat(&self) -> Result<Stat, HostFailureError>;
 
     /// Describes a child, without following a link to reach it.
     ///
     /// `None` means nothing is there. A link to something that does not exist is
     /// something being there.
-    async fn stat_child(&self, name: &LeafName) -> Result<Option<Stat>, HostFailure>;
+    async fn stat_child(&self, name: &LeafName) -> Result<Option<Stat>, HostFailureError>;
 
     /// Sets this directory's permissions.
-    async fn set_permissions(&self, mode: Mode) -> Result<(), HostFailure>;
+    async fn set_permissions(&self, mode: Mode) -> Result<(), HostFailureError>;
 
     /// Flushes this directory's own contents, meaning the names in it.
     ///
     /// Renaming a file is durable only once the directory holding the name has
     /// been synced, which is why this exists separately from syncing a file.
-    async fn sync(&self) -> Result<(), HostFailure>;
+    async fn sync(&self) -> Result<(), HostFailureError>;
 
     /// Opens a child directory, creating it with `mode` if it is not there.
     ///
-    /// Fails with [`HostFailure::Symlink`] or [`HostFailure::WrongKind`] rather
+    /// Fails with [`HostFailureError::Symlink`] or [`HostFailureError::WrongKind`] rather
     /// than following or replacing whatever is in the way.
     async fn open_or_create_child_dir(
         &self,
         name: &LeafName,
         mode: Mode,
-    ) -> Result<Opened<Arc<dyn PrivateDirHandle>>, HostFailure>;
+    ) -> Result<Opened<Arc<dyn PrivateDirHandle>>, HostFailureError>;
 
     /// Opens a child file, creating it with `mode` if it is not there.
     async fn open_or_create_child_file(
         &self,
         name: &LeafName,
         mode: Mode,
-    ) -> Result<Opened<Box<dyn PrivateFileHandle>>, HostFailure>;
+    ) -> Result<Opened<Box<dyn PrivateFileHandle>>, HostFailureError>;
 
     /// The names of everything in this directory.
     ///
@@ -344,21 +344,21 @@ pub trait PrivateDirHandle: Send + Sync + Any {
     /// anything with the permissions, and one unusable name should not hide
     /// every usable one beside it. The order is whatever the host gives, so a
     /// caller that needs one sorts.
-    async fn children(&self) -> Result<Vec<LeafName>, HostFailure>;
+    async fn children(&self) -> Result<Vec<LeafName>, HostFailureError>;
 
     /// Opens a child directory that is already there, creating nothing.
     ///
     /// `None` means nothing is there, which is what a reader of private state
     /// asks: somebody who has never stored anything has no directory, and making
     /// one to discover that would write on a read.
-    async fn open_child_dir(&self, name: &LeafName) -> Result<Option<Arc<dyn PrivateDirHandle>>, HostFailure>;
+    async fn open_child_dir(&self, name: &LeafName) -> Result<Option<Arc<dyn PrivateDirHandle>>, HostFailureError>;
 
     /// Opens a child file that is already there, creating nothing.
     ///
     /// Opened for reading only, so a file its owner has made unwritable still
     /// reads. `None` means nothing is there; a symlink is something being there
-    /// and fails with [`HostFailure::Symlink`] rather than being followed.
-    async fn open_child_file(&self, name: &LeafName) -> Result<Option<Box<dyn PrivateFileHandle>>, HostFailure>;
+    /// and fails with [`HostFailureError::Symlink`] rather than being followed.
+    async fn open_child_file(&self, name: &LeafName) -> Result<Option<Box<dyn PrivateFileHandle>>, HostFailureError>;
 
     /// Opens a child file that is already there for writing, creating nothing.
     ///
@@ -370,7 +370,7 @@ pub trait PrivateDirHandle: Send + Sync + Any {
     async fn open_existing_child_file(
         &self,
         name: &LeafName,
-    ) -> Result<Option<Box<dyn PrivateFileHandle>>, HostFailure>;
+    ) -> Result<Option<Box<dyn PrivateFileHandle>>, HostFailureError>;
 
     /// Opens a child file that is already there for reading, following a link
     /// to reach it.
@@ -385,7 +385,10 @@ pub trait PrivateDirHandle: Send + Sync + Any {
     /// What is opened is the target, so [`PrivateFileHandle::stat`] describes
     /// the file the link reaches and the caller's checks land on it. `None`
     /// means the name is free, or the link is there and points at nothing.
-    async fn open_linked_child_file(&self, name: &LeafName) -> Result<Option<Box<dyn PrivateFileHandle>>, HostFailure>;
+    async fn open_linked_child_file(
+        &self,
+        name: &LeafName,
+    ) -> Result<Option<Box<dyn PrivateFileHandle>>, HostFailureError>;
 
     /// Opens a child file that is already there for writing, following a link
     /// to reach it.
@@ -396,7 +399,7 @@ pub trait PrivateDirHandle: Send + Sync + Any {
     async fn open_existing_linked_child_file(
         &self,
         name: &LeafName,
-    ) -> Result<Option<Box<dyn PrivateFileHandle>>, HostFailure>;
+    ) -> Result<Option<Box<dyn PrivateFileHandle>>, HostFailureError>;
 
     /// Creates a file nothing else can be holding, to be renamed over `base`.
     ///
@@ -407,22 +410,22 @@ pub trait PrivateDirHandle: Send + Sync + Any {
         &self,
         base: &LeafName,
         mode: Mode,
-    ) -> Result<(LeafName, Box<dyn PrivateFileHandle>), HostFailure>;
+    ) -> Result<(LeafName, Box<dyn PrivateFileHandle>), HostFailureError>;
 
     /// Renames a child over another name in this same directory.
     ///
     /// Replacing an existing name is atomic: a reader sees the old file or the
     /// new one.
-    async fn rename_child(&self, from: &LeafName, to: &LeafName) -> Result<(), HostFailure>;
+    async fn rename_child(&self, from: &LeafName, to: &LeafName) -> Result<(), HostFailureError>;
 
     /// Renames a child over another name in this same directory, refusing if
     /// `to` is already there.
     ///
     /// [`Self::rename_child`] with the one thing publishing something staged
     /// under a name nobody else could have taken needs: a `to` that exists
-    /// already means somebody else got there first, and [`HostFailure::AlreadyExists`]
+    /// already means somebody else got there first, and [`HostFailureError::AlreadyExists`]
     /// says so rather than silently taking their place.
-    async fn rename_child_exclusive(&self, from: &LeafName, to: &LeafName) -> Result<(), HostFailure>;
+    async fn rename_child_exclusive(&self, from: &LeafName, to: &LeafName) -> Result<(), HostFailureError>;
 
     /// Moves a child into `into`, over whatever name is already there.
     ///
@@ -433,16 +436,16 @@ pub trait PrivateDirHandle: Send + Sync + Any {
     ///
     /// Both directories have to belong to the same host, because a name cannot
     /// be moved between filesystems. A host handed a directory that is not its
-    /// own reports [`HostFailure::Other`] rather than copying.
+    /// own reports [`HostFailureError::Other`] rather than copying.
     async fn rename_child_into(
         &self,
         from: &LeafName,
         into: &dyn PrivateDirHandle,
         to: &LeafName,
-    ) -> Result<(), HostFailure>;
+    ) -> Result<(), HostFailureError>;
 
     /// Removes a child.
-    async fn remove_child(&self, name: &LeafName) -> Result<(), HostFailure>;
+    async fn remove_child(&self, name: &LeafName) -> Result<(), HostFailureError>;
 
     /// Removes a child and everything under it.
     ///
@@ -450,7 +453,7 @@ pub trait PrivateDirHandle: Send + Sync + Any {
     /// it. Anything that is not a directory is unlinked, symlinks included and
     /// never followed, because what is being removed is a name rather than what
     /// the name reaches.
-    async fn remove_child_tree(&self, name: &LeafName) -> Result<(), HostFailure> {
+    async fn remove_child_tree(&self, name: &LeafName) -> Result<(), HostFailureError> {
         let Some(stat) = self.stat_child(name).await? else {
             return Ok(());
         };
@@ -462,7 +465,7 @@ pub trait PrivateDirHandle: Send + Sync + Any {
             }
         }
         match self.remove_child(name).await {
-            Ok(()) | Err(HostFailure::NotFound) => Ok(()),
+            Ok(()) | Err(HostFailureError::NotFound) => Ok(()),
             Err(failure) => Err(failure),
         }
     }
@@ -472,17 +475,17 @@ pub trait PrivateDirHandle: Send + Sync + Any {
 #[async_trait]
 pub trait PrivateFileHandle: Send + Sync {
     /// Describes the open file itself, not the name it was opened by.
-    async fn stat(&self) -> Result<Stat, HostFailure>;
+    async fn stat(&self) -> Result<Stat, HostFailureError>;
 
     /// Sets this file's permissions.
-    async fn set_permissions(&self, mode: Mode) -> Result<(), HostFailure>;
+    async fn set_permissions(&self, mode: Mode) -> Result<(), HostFailureError>;
 
     /// Reads the whole file, as long as the whole of it fits `limit`.
     ///
-    /// Fails with [`HostFailure::TooLarge`] rather than returning a prefix. A
+    /// Fails with [`HostFailureError::TooLarge`] rather than returning a prefix. A
     /// caller reading private state is reading something it wrote, so a file
     /// that no longer fits is a file it did not write.
-    async fn read_all(&self, limit: usize) -> Result<Vec<u8>, HostFailure>;
+    async fn read_all(&self, limit: usize) -> Result<Vec<u8>, HostFailureError>;
 
     /// Reads a window of the file, starting at `offset`.
     ///
@@ -496,7 +499,7 @@ pub trait PrivateFileHandle: Send + Sync {
     /// Provided so a host only has to implement the unbounded read, at the cost
     /// of pulling the whole prefix into memory on that host. A host that can
     /// seek should override it, because that is the point of asking.
-    async fn read_range(&self, offset: u64, len: usize) -> Result<Vec<u8>, HostFailure> {
+    async fn read_range(&self, offset: u64, len: usize) -> Result<Vec<u8>, HostFailureError> {
         let whole = self.read_all(usize::MAX).await?;
         let start = usize::try_from(offset).unwrap_or(usize::MAX).min(whole.len());
         let end = start.saturating_add(len).min(whole.len());
@@ -504,7 +507,7 @@ pub trait PrivateFileHandle: Send + Sync {
     }
 
     /// Replaces the file's contents.
-    async fn write_all(&mut self, bytes: &[u8]) -> Result<(), HostFailure>;
+    async fn write_all(&mut self, bytes: &[u8]) -> Result<(), HostFailureError>;
 
     /// Writes into the file at `offset`, leaving the rest of it alone.
     ///
@@ -517,7 +520,7 @@ pub trait PrivateFileHandle: Send + Sync {
     /// Required rather than provided, because the obvious fallback is to read
     /// the file, splice, and write the whole of it back, which is precisely the
     /// rewrite a caller asking for this is trying not to do.
-    async fn write_at(&mut self, offset: u64, bytes: &[u8]) -> Result<(), HostFailure>;
+    async fn write_at(&mut self, offset: u64, bytes: &[u8]) -> Result<(), HostFailureError>;
 
     /// Cuts the file back to `length`, throwing away whatever followed it.
     ///
@@ -530,17 +533,17 @@ pub trait PrivateFileHandle: Send + Sync {
     ///
     /// Growing is not what this is for; a length past the end is left to the
     /// host, which is asked only to cut.
-    async fn set_length(&mut self, length: u64) -> Result<(), HostFailure>;
+    async fn set_length(&mut self, length: u64) -> Result<(), HostFailureError>;
 
     /// Flushes the file's contents to storage.
-    async fn sync(&self) -> Result<(), HostFailure>;
+    async fn sync(&self) -> Result<(), HostFailureError>;
 
     /// Takes the file's advisory lock if it is free.
     ///
     /// `Ok(false)` means somebody else holds it. Fails with
-    /// [`HostFailure::LocksUnsupported`] where the platform has no such thing,
+    /// [`HostFailureError::LocksUnsupported`] where the platform has no such thing,
     /// which is never reported as an acquired lock.
-    async fn try_lock(&self) -> Result<bool, HostFailure>;
+    async fn try_lock(&self) -> Result<bool, HostFailureError>;
 
     /// Releases the lock this handle holds.
     ///
@@ -567,21 +570,21 @@ pub enum DurableError {
     AccessDenied,
     /// Nothing was written and the old contents are still there.
     #[error("the file was not replaced: {0}")]
-    NotWritten(HostFailure),
+    NotWritten(HostFailureError),
     /// The new contents are in place but may not survive a crash.
     ///
     /// The rename succeeded, so a reader sees the new file; what failed is the
     /// confirmation that it is on storage. Callers that must know report this
     /// rather than success, because retrying is safe and assuming is not.
     #[error("the file was replaced but may not have reached storage: {0}")]
-    Indeterminate(HostFailure),
+    Indeterminate(HostFailureError),
     /// The host failed in a way that says nothing about the path.
     #[error("{0}")]
-    Host(HostFailure),
+    Host(HostFailureError),
 }
 
 impl DurableError {
-    /// One word for a trace line, as [`HostFailure::name`] is for the host.
+    /// One word for a trace line, as [`HostFailureError::name`] is for the host.
     #[must_use]
     pub const fn name(&self) -> &'static str {
         match self {
@@ -615,8 +618,8 @@ pub enum LockError {
     Unavailable(#[from] DurableError),
 }
 
-/// How long to wait between attempts at a busy lock.
-const LOCK_RETRY_INTERVAL: Duration = Duration::from_millis(10);
+mod constants;
+use constants::LOCK_RETRY_INTERVAL;
 
 /// A held advisory lock.
 ///
@@ -726,7 +729,7 @@ impl PrivateStore {
             .open_or_create_child_dir(name, Mode::PRIVATE_DIR)
             .await
             .map_err(|failure| match failure {
-                HostFailure::Symlink | HostFailure::WrongKind => DurableError::PathUnsafe,
+                HostFailureError::Symlink | HostFailureError::WrongKind => DurableError::PathUnsafe,
                 other => DurableError::Host(other),
             })?;
         let created = opened.was_created();
@@ -764,7 +767,7 @@ impl PrivateStore {
     /// and must not be written to as it is.
     pub async fn existing_child(&self, name: &LeafName) -> Result<Option<Self>, DurableError> {
         let Some(dir) = self.dir.open_child_dir(name).await.map_err(|failure| match failure {
-            HostFailure::Symlink | HostFailure::WrongKind => DurableError::PathUnsafe,
+            HostFailureError::Symlink | HostFailureError::WrongKind => DurableError::PathUnsafe,
             other => DurableError::Host(other),
         })?
         else {
@@ -853,9 +856,9 @@ impl PrivateStore {
             .stat_child(name)
             .await
             .map_err(DurableError::Indeterminate)?
-            .ok_or(DurableError::Indeterminate(HostFailure::NotFound))?;
+            .ok_or(DurableError::Indeterminate(HostFailureError::NotFound))?;
         if !stat.is_private_file() {
-            return Err(DurableError::Indeterminate(HostFailure::WrongKind));
+            return Err(DurableError::Indeterminate(HostFailureError::WrongKind));
         }
         Ok(())
     }
@@ -881,7 +884,7 @@ impl PrivateStore {
             .open_existing_linked_child_file(name)
             .await
             .map_err(DurableError::NotWritten)?
-            .ok_or(DurableError::NotWritten(HostFailure::NotFound))?;
+            .ok_or(DurableError::NotWritten(HostFailureError::NotFound))?;
 
         let stat = file.stat().await.map_err(DurableError::NotWritten)?;
         if !stat.is_lone_file() {
@@ -972,7 +975,7 @@ impl PrivateStore {
             match file.try_lock().await {
                 Ok(true) => return Ok(PrivateFileLock { file }),
                 Ok(false) => {}
-                Err(HostFailure::LocksUnsupported) => return Err(LockError::Unsupported),
+                Err(HostFailureError::LocksUnsupported) => return Err(LockError::Unsupported),
                 Err(failure) => return Err(DurableError::Host(failure).into()),
             }
             if clock.elapsed().saturating_sub(started) >= within {
@@ -997,7 +1000,7 @@ impl PrivateStore {
         let existing = match self.dir.stat_child(name).await {
             Ok(Some(stat)) => stat,
             Ok(None) => return Ok(()),
-            Err(HostFailure::Symlink | HostFailure::WrongKind) => {
+            Err(HostFailureError::Symlink | HostFailureError::WrongKind) => {
                 return Err(DurableError::PathUnsafe);
             }
             Err(failure) => return Err(DurableError::NotWritten(failure)),
@@ -1040,8 +1043,8 @@ impl PrivateStore {
     ) -> Result<Option<Box<dyn PrivateFileHandle>>, DurableError> {
         let file = match self.dir.open_child_file(name).await {
             Ok(Some(file)) => file,
-            Ok(None) | Err(HostFailure::NotFound) => return Ok(None),
-            Err(HostFailure::Symlink | HostFailure::WrongKind) => {
+            Ok(None) | Err(HostFailureError::NotFound) => return Ok(None),
+            Err(HostFailureError::Symlink | HostFailureError::WrongKind) => {
                 return Err(DurableError::PathUnsafe);
             }
             Err(failure) => return Err(DurableError::Host(failure)),
@@ -1072,7 +1075,7 @@ impl PrivateStore {
             .open_or_create_child_file(name, Mode::PRIVATE_FILE)
             .await
             .map_err(|failure| match failure {
-                HostFailure::Symlink | HostFailure::WrongKind => DurableError::PathUnsafe,
+                HostFailureError::Symlink | HostFailureError::WrongKind => DurableError::PathUnsafe,
                 other => DurableError::Host(other),
             })?;
         let created = opened.was_created();
@@ -1103,830 +1106,7 @@ impl std::fmt::Debug for PrivateStore {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::sync::Mutex;
-    use std::sync::atomic::{AtomicU32, Ordering};
-    use std::time::SystemTime;
-
-    use futures_executor::block_on;
-
-    use super::memory::MemoryPrivateDir;
-    use super::*;
-
-    const HOUR: Duration = Duration::from_secs(60 * 60);
-
-    /// Time that only moves when somebody waits for it.
-    struct FakeTime {
-        elapsed: Mutex<Duration>,
-        sleeps: AtomicU32,
-        wall_clock_runs_backwards: bool,
-        cancel_after: Option<(u32, CancelToken)>,
-    }
-
-    impl FakeTime {
-        fn new() -> Self {
-            Self {
-                elapsed: Mutex::new(Duration::ZERO),
-                sleeps: AtomicU32::new(0),
-                wall_clock_runs_backwards: false,
-                cancel_after: None,
-            }
-        }
-
-        fn cancelling_after(sleeps: u32, cancel: &CancelToken) -> Self {
-            Self {
-                cancel_after: Some((sleeps, cancel.clone())),
-                ..Self::new()
-            }
-        }
-
-        fn with_a_wall_clock_that_runs_backwards() -> Self {
-            Self {
-                wall_clock_runs_backwards: true,
-                ..Self::new()
-            }
-        }
-
-        fn sleeps(&self) -> u32 {
-            self.sleeps.load(Ordering::Acquire)
-        }
-    }
-
-    impl Clock for FakeTime {
-        fn now(&self) -> SystemTime {
-            let elapsed = self.elapsed();
-            if self.wall_clock_runs_backwards {
-                SystemTime::UNIX_EPOCH + HOUR - elapsed
-            } else {
-                SystemTime::UNIX_EPOCH + HOUR + elapsed
-            }
-        }
-
-        fn elapsed(&self) -> Duration {
-            *self.elapsed.lock().expect("no test panics while holding this")
-        }
-    }
-
-    #[async_trait]
-    impl Timer for FakeTime {
-        async fn sleep(&self, duration: Duration) {
-            *self.elapsed.lock().expect("no test panics while holding this") += duration;
-            let slept = self.sleeps.fetch_add(1, Ordering::AcqRel) + 1;
-            if let Some((after, cancel)) = &self.cancel_after
-                && slept >= *after
-            {
-                cancel.cancel();
-            }
-        }
-    }
-
-    fn leaf(name: &str) -> LeafName {
-        LeafName::new(name).expect("a name that names one entry")
-    }
-
-    #[test]
-    fn a_path_is_never_accepted_where_a_name_is_required() {
-        for refused in ["", ".", "..", "a/b", "..\\b", "/etc/passwd"] {
-            assert_eq!(
-                LeafName::new(refused),
-                Err(UnsafeLeafName(refused.to_owned())),
-                "`{refused}` reaches past the directory it was resolved in",
-            );
-        }
-        assert_eq!(leaf("auth.json").as_str(), "auth.json");
-        assert_eq!(leaf(".hidden").as_str(), ".hidden");
-    }
-
-    #[test]
-    fn a_replaced_file_is_readable_only_by_its_owner() {
-        let dir = MemoryPrivateDir::new();
-        let store = PrivateStore::new(Arc::clone(&dir) as Arc<dyn PrivateDirHandle>);
-
-        block_on(store.replace(&leaf("auth.json"), b"{\"token\":\"secret\"}")).expect("a writable directory");
-
-        assert_eq!(dir.read("auth.json").as_deref(), Some(&b"{\"token\":\"secret\"}"[..]));
-        assert_eq!(dir.mode_of("auth.json"), Some(Mode::PRIVATE_FILE));
-        assert_eq!(
-            dir.names(),
-            vec!["auth.json".to_owned()],
-            "the temporary file is not left behind",
-        );
-    }
-
-    #[test]
-    fn a_failure_before_the_rename_leaves_the_old_contents_exactly_as_they_were() {
-        let dir = MemoryPrivateDir::new();
-        dir.put_file("auth.json", &b"old"[..], Mode::PRIVATE_FILE);
-        dir.faults().fail_file_sync();
-        let store = PrivateStore::new(Arc::clone(&dir) as Arc<dyn PrivateDirHandle>);
-
-        let refused = block_on(store.replace(&leaf("auth.json"), b"new"));
-
-        assert!(
-            matches!(refused, Err(DurableError::NotWritten(_))),
-            "the caller has to know the old contents are still the live ones, got {refused:?}",
-        );
-        assert_eq!(dir.read("auth.json").as_deref(), Some(&b"old"[..]));
-        assert_eq!(dir.names(), vec!["auth.json".to_owned()]);
-    }
-
-    #[test]
-    fn a_replacement_that_reached_the_name_but_not_the_disk_is_indeterminate() {
-        let dir = MemoryPrivateDir::new();
-        dir.put_file("auth.json", &b"old"[..], Mode::PRIVATE_FILE);
-        dir.faults().fail_dir_sync();
-        let store = PrivateStore::new(Arc::clone(&dir) as Arc<dyn PrivateDirHandle>);
-
-        let reported = block_on(store.replace(&leaf("auth.json"), b"new"));
-
-        assert!(
-            matches!(reported, Err(DurableError::Indeterminate(_))),
-            "the rename already happened, so this is not a failure to write, got {reported:?}",
-        );
-        assert_eq!(
-            dir.read("auth.json").as_deref(),
-            Some(&b"new"[..]),
-            "a reader sees the new contents whether or not they survive a crash",
-        );
-    }
-
-    #[test]
-    fn a_symlink_where_private_state_belongs_is_never_written_through() {
-        let dir = MemoryPrivateDir::new();
-        dir.put_symlink("auth.json");
-        let store = PrivateStore::new(Arc::clone(&dir) as Arc<dyn PrivateDirHandle>);
-
-        assert_eq!(
-            block_on(store.replace(&leaf("auth.json"), b"secret")),
-            Err(DurableError::PathUnsafe),
-            "following it would write the token wherever the link points",
-        );
-        assert_eq!(dir.read("auth.json"), None);
-    }
-
-    #[test]
-    fn a_file_something_else_also_has_a_name_for_is_not_private_state() {
-        let dir = MemoryPrivateDir::new();
-        dir.put_linked_file("auth.json", &b"old"[..], Mode::PRIVATE_FILE, 2);
-        let store = PrivateStore::new(Arc::clone(&dir) as Arc<dyn PrivateDirHandle>);
-
-        assert_eq!(
-            block_on(store.replace(&leaf("auth.json"), b"new")),
-            Err(DurableError::PathUnsafe),
-            "the second name belongs to somebody who is not the owner of this one",
-        );
-    }
-
-    #[test]
-    fn a_directory_is_not_mistaken_for_a_file_to_replace() {
-        let dir = MemoryPrivateDir::new();
-        dir.put_dir("auth.json", Mode::PRIVATE_DIR);
-        let store = PrivateStore::new(Arc::clone(&dir) as Arc<dyn PrivateDirHandle>);
-
-        assert_eq!(
-            block_on(store.replace(&leaf("auth.json"), b"new")),
-            Err(DurableError::PathUnsafe),
-        );
-    }
-
-    #[test]
-    fn a_file_nobody_can_write_is_refused_before_anything_is_written() {
-        let dir = MemoryPrivateDir::new();
-        dir.put_file("auth.json", &b"old"[..], Mode::new(0o400));
-        let store = PrivateStore::new(Arc::clone(&dir) as Arc<dyn PrivateDirHandle>);
-
-        assert_eq!(
-            block_on(store.replace(&leaf("auth.json"), b"new")),
-            Err(DurableError::AccessDenied),
-        );
-        assert_eq!(
-            dir.names(),
-            vec!["auth.json".to_owned()],
-            "nothing is created for a replacement that cannot finish",
-        );
-    }
-
-    #[test]
-    fn a_directory_found_open_to_everyone_is_closed_before_it_is_used() {
-        let dir = MemoryPrivateDir::new();
-        dir.put_dir("sessions", Mode::new(0o755));
-        let store = PrivateStore::new(Arc::clone(&dir) as Arc<dyn PrivateDirHandle>);
-
-        let sessions = block_on(store.child(&leaf("sessions"))).expect("an existing directory");
-
-        let stat = block_on(sessions.handle().stat()).expect("a directory that is there");
-        assert_eq!(stat.mode, Mode::PRIVATE_DIR);
-        assert!(stat.is_private_dir());
-    }
-
-    #[test]
-    fn a_missing_directory_is_created_private_rather_than_reported_missing() {
-        let dir = MemoryPrivateDir::new();
-        let store = PrivateStore::new(Arc::clone(&dir) as Arc<dyn PrivateDirHandle>);
-
-        let sessions = block_on(store.child(&leaf("sessions"))).expect("a writable directory");
-
-        assert_eq!(dir.names(), vec!["sessions".to_owned()]);
-        let stat = block_on(sessions.handle().stat()).expect("the directory just created");
-        assert_eq!(stat.mode, Mode::PRIVATE_DIR);
-    }
-
-    #[test]
-    fn a_symlinked_directory_is_refused_rather_than_entered() {
-        let dir = MemoryPrivateDir::new();
-        dir.put_symlink("sessions");
-        let store = PrivateStore::new(Arc::clone(&dir) as Arc<dyn PrivateDirHandle>);
-
-        assert_eq!(
-            block_on(store.child(&leaf("sessions"))).err(),
-            Some(DurableError::PathUnsafe),
-        );
-    }
-
-    #[test]
-    fn a_lock_nobody_holds_is_taken_without_waiting() {
-        let dir = MemoryPrivateDir::new();
-        let store = PrivateStore::new(Arc::clone(&dir) as Arc<dyn PrivateDirHandle>);
-        let time = FakeTime::new();
-
-        let held = block_on(store.lock(
-            &leaf("sessions.lock"),
-            Duration::from_millis(50),
-            &time,
-            &time,
-            &CancelToken::new(),
-        ))
-        .expect("a lock nobody else wants");
-
-        assert_eq!(time.sleeps(), 0);
-        assert_eq!(dir.mode_of("sessions.lock"), Some(Mode::PRIVATE_FILE));
-        drop(held);
-    }
-
-    #[test]
-    fn a_reader_that_must_not_create_state_is_told_there_is_no_lock_file() {
-        let dir = MemoryPrivateDir::new();
-        let store = PrivateStore::new(Arc::clone(&dir) as Arc<dyn PrivateDirHandle>);
-        let time = FakeTime::new();
-
-        let held = block_on(store.lock_existing(
-            &leaf("usage.lock"),
-            Duration::from_millis(50),
-            &time,
-            &time,
-            &CancelToken::new(),
-        ))
-        .expect("asking is not itself a failure");
-
-        assert!(held.is_none());
-        assert!(dir.names().is_empty(), "asking created nothing");
-    }
-
-    #[test]
-    fn a_lock_file_that_is_already_there_is_locked_without_being_created() {
-        let dir = MemoryPrivateDir::new();
-        dir.put_file("usage.lock", Vec::new(), Mode::PRIVATE_FILE);
-        let store = PrivateStore::new(Arc::clone(&dir) as Arc<dyn PrivateDirHandle>);
-        let time = FakeTime::new();
-
-        let held = block_on(store.lock_existing(
-            &leaf("usage.lock"),
-            Duration::from_millis(50),
-            &time,
-            &time,
-            &CancelToken::new(),
-        ))
-        .expect("a lock nobody else wants");
-
-        assert!(held.is_some());
-        assert_eq!(time.sleeps(), 0);
-    }
-
-    #[test]
-    fn a_lock_file_anybody_could_have_written_is_not_locked() {
-        let dir = MemoryPrivateDir::new();
-        dir.put_file("usage.lock", Vec::new(), Mode::new(0o644));
-        let store = PrivateStore::new(Arc::clone(&dir) as Arc<dyn PrivateDirHandle>);
-        let time = FakeTime::new();
-
-        let refused = block_on(store.lock_existing(
-            &leaf("usage.lock"),
-            Duration::from_millis(50),
-            &time,
-            &time,
-            &CancelToken::new(),
-        ))
-        .expect_err("a lock on a file anybody may write locks nothing");
-
-        assert_eq!(refused, LockError::Unavailable(DurableError::PermissionsUnsupported));
-    }
-
-    #[test]
-    fn a_released_lock_is_free_for_the_next_caller() {
-        let dir = MemoryPrivateDir::new();
-        let store = PrivateStore::new(Arc::clone(&dir) as Arc<dyn PrivateDirHandle>);
-        let time = FakeTime::new();
-        let name = leaf("sessions.lock");
-        let wait = Duration::from_millis(50);
-
-        let held =
-            block_on(store.lock(&name, wait, &time, &time, &CancelToken::new())).expect("a lock nobody else wants");
-        held.release();
-
-        block_on(store.lock(&name, wait, &time, &time, &CancelToken::new()))
-            .expect("the lock the last caller let go of");
-    }
-
-    #[test]
-    fn a_lock_somebody_else_holds_is_given_up_on_only_after_the_whole_wait() {
-        let dir = MemoryPrivateDir::new();
-        dir.put_file("sessions.lock", Vec::new(), Mode::PRIVATE_FILE);
-        dir.hold_lock("sessions.lock");
-        let store = PrivateStore::new(Arc::clone(&dir) as Arc<dyn PrivateDirHandle>);
-        let time = FakeTime::new();
-
-        let refused = block_on(store.lock(
-            &leaf("sessions.lock"),
-            Duration::from_millis(50),
-            &time,
-            &time,
-            &CancelToken::new(),
-        ));
-
-        assert_eq!(refused.err(), Some(LockError::Busy));
-        assert_eq!(time.sleeps(), 5, "the holder is given every chance to finish");
-        assert_eq!(time.elapsed(), Duration::from_millis(50));
-    }
-
-    #[test]
-    fn a_lock_the_holder_let_go_of_is_free_for_the_next_caller() {
-        let dir = MemoryPrivateDir::new();
-        dir.put_file("sessions.lock", Vec::new(), Mode::PRIVATE_FILE);
-        dir.hold_lock("sessions.lock");
-        let store = PrivateStore::new(Arc::clone(&dir) as Arc<dyn PrivateDirHandle>);
-        let time = FakeTime::new();
-
-        dir.release_lock("sessions.lock");
-        let taken = block_on(store.lock(
-            &leaf("sessions.lock"),
-            Duration::from_millis(50),
-            &time,
-            &time,
-            &CancelToken::new(),
-        ));
-
-        assert!(taken.is_ok(), "nobody holds it any more");
-        assert_eq!(time.sleeps(), 0, "a released lock is taken outright, not waited for");
-    }
-
-    #[test]
-    fn the_directory_read_back_is_the_one_the_code_under_test_opened() {
-        let home = MemoryPrivateDir::new();
-
-        let opened =
-            block_on(home.open_or_create_child_dir(&leaf("sessions"), Mode::PRIVATE_DIR)).expect("a directory to make");
-        assert!(opened.was_created());
-        let made = opened.into_handle();
-        block_on(made.open_or_create_child_file(&leaf("marker"), Mode::PRIVATE_FILE)).expect("a file to put in it");
-        let read_back = home.dir("sessions").expect("the directory just made");
-
-        assert_eq!(
-            read_back.names(),
-            vec!["marker".to_owned()],
-            "reading a directory back does not replace it"
-        );
-        assert_eq!(
-            home.put_dir("sessions", Mode::PRIVATE_DIR).names(),
-            Vec::<String>::new(),
-            "and putting one there would have, which is why the reader exists"
-        );
-    }
-
-    #[test]
-    fn a_cancelled_caller_stops_waiting_for_the_lock_between_attempts() {
-        let dir = MemoryPrivateDir::new();
-        dir.put_file("sessions.lock", Vec::new(), Mode::PRIVATE_FILE);
-        dir.hold_lock("sessions.lock");
-        let store = PrivateStore::new(Arc::clone(&dir) as Arc<dyn PrivateDirHandle>);
-        let cancel = CancelToken::new();
-        let time = FakeTime::cancelling_after(1, &cancel);
-
-        let stopped = block_on(store.lock(&leaf("sessions.lock"), Duration::from_secs(60), &time, &time, &cancel));
-
-        assert_eq!(stopped.err(), Some(LockError::Cancelled));
-        assert_eq!(
-            time.elapsed(),
-            Duration::from_millis(10),
-            "a cancel is noticed at the next attempt, not at the deadline",
-        );
-    }
-
-    #[test]
-    fn a_host_without_locks_never_pretends_the_lock_was_taken() {
-        let dir = MemoryPrivateDir::new();
-        dir.faults().refuse_locks();
-        let store = PrivateStore::new(Arc::clone(&dir) as Arc<dyn PrivateDirHandle>);
-        let time = FakeTime::new();
-
-        let refused = block_on(store.lock(
-            &leaf("sessions.lock"),
-            Duration::from_millis(50),
-            &time,
-            &time,
-            &CancelToken::new(),
-        ));
-
-        assert_eq!(refused.err(), Some(LockError::Unsupported));
-    }
-
-    #[test]
-    fn the_wait_for_a_lock_ends_even_when_the_wall_clock_runs_backwards() {
-        let dir = MemoryPrivateDir::new();
-        dir.put_file("sessions.lock", Vec::new(), Mode::PRIVATE_FILE);
-        dir.hold_lock("sessions.lock");
-        let store = PrivateStore::new(Arc::clone(&dir) as Arc<dyn PrivateDirHandle>);
-        let time = FakeTime::with_a_wall_clock_that_runs_backwards();
-        let started_at = time.now();
-
-        let refused = block_on(store.lock(
-            &leaf("sessions.lock"),
-            Duration::from_millis(50),
-            &time,
-            &time,
-            &CancelToken::new(),
-        ));
-
-        assert!(
-            time.now() < started_at,
-            "the wall clock has to move the wrong way for this test to mean anything",
-        );
-        assert_eq!(
-            refused.err(),
-            Some(LockError::Busy),
-            "a deadline read off the wall clock would never arrive here",
-        );
-        assert_eq!(time.sleeps(), 5);
-    }
-
-    #[test]
-    fn reading_what_is_not_there_reports_nothing_rather_than_creating_it() {
-        let dir = MemoryPrivateDir::new();
-        dir.put_symlink("planted");
-
-        assert!(
-            block_on(dir.open_child_dir(&leaf("sessions")))
-                .expect("the directory is open")
-                .is_none()
-        );
-        assert!(
-            block_on(dir.open_child_file(&leaf("api-key")))
-                .expect("the directory is open")
-                .is_none()
-        );
-        assert_eq!(
-            block_on(dir.open_child_file(&leaf("planted"))).err(),
-            Some(HostFailure::Symlink),
-            "a link where a file was expected was followed",
-        );
-        assert_eq!(
-            dir.names(),
-            vec!["planted".to_owned()],
-            "a read made something that was not there",
-        );
-    }
-
-    #[test]
-    fn a_file_that_cannot_be_read_is_not_a_file_that_is_absent() {
-        let dir = MemoryPrivateDir::new();
-        dir.put_file("api-key", b"stored".to_vec(), Mode::PRIVATE_FILE);
-        let file = block_on(dir.open_child_file(&leaf("api-key")))
-            .expect("the directory is open")
-            .expect("the file is there");
-
-        assert_eq!(
-            block_on(file.read_all(b"stored".len())).expect("the whole file fits"),
-            b"stored",
-        );
-        assert_eq!(
-            block_on(file.read_all(b"stored".len() - 1)).err(),
-            Some(HostFailure::TooLarge),
-            "a file longer than the limit was truncated instead of refused",
-        );
-
-        dir.faults().fail_reads();
-        assert!(
-            block_on(file.read_all(64)).is_err(),
-            "a file that is there and unreadable read as though it were empty",
-        );
-    }
-
-    #[test]
-    fn a_directory_lists_the_names_it_holds() {
-        let home = MemoryPrivateDir::new();
-        block_on(home.open_or_create_child_file(&leaf("settings.json"), Mode::PRIVATE_FILE))
-            .expect("a file can be created");
-        block_on(home.open_or_create_child_dir(&leaf("backups"), Mode::PRIVATE_DIR))
-            .expect("a directory can be created");
-
-        let mut names = block_on(home.children()).expect("a directory can be listed");
-        names.sort();
-
-        assert_eq!(
-            names.iter().map(LeafName::as_str).collect::<Vec<_>>(),
-            ["backups", "settings.json"]
-        );
-    }
-
-    #[test]
-    fn a_directory_nobody_has_written_to_lists_nothing() {
-        let home = MemoryPrivateDir::new();
-
-        assert!(block_on(home.children()).expect("a directory can be listed").is_empty());
-    }
-
-    #[test]
-    fn a_listing_names_what_is_in_this_directory_and_not_what_is_under_it() {
-        let home = MemoryPrivateDir::new();
-        let Opened::Created(backups) = block_on(home.open_or_create_child_dir(&leaf("backups"), Mode::PRIVATE_DIR))
-            .expect("a directory can be created")
-        else {
-            panic!("the directory was not there to begin with");
-        };
-        block_on(backups.open_or_create_child_file(&leaf("settings.json.pre"), Mode::PRIVATE_FILE))
-            .expect("a file can be created");
-
-        let names = block_on(home.children()).expect("a directory can be listed");
-
-        assert_eq!(names.iter().map(LeafName::as_str).collect::<Vec<_>>(), ["backups"]);
-    }
-
-    #[test]
-    fn a_file_replaced_rather_than_written_into_is_a_different_entry() {
-        let dir = MemoryPrivateDir::new();
-        let store = PrivateStore::new(Arc::clone(&dir) as Arc<dyn PrivateDirHandle>);
-        block_on(store.replace(&leaf("state.json"), b"first")).expect("the directory takes it");
-        let before = block_on(dir.stat_child(&leaf("state.json")))
-            .expect("the directory is open")
-            .expect("the file is there");
-
-        block_on(store.replace(&leaf("state.json"), b"second")).expect("the directory takes it");
-        let after = block_on(dir.stat_child(&leaf("state.json")))
-            .expect("the directory is open")
-            .expect("the file is there");
-
-        assert_ne!(before.inode, after.inode);
-        assert!(after.modified_ns > before.modified_ns);
-    }
-
-    #[test]
-    fn writing_into_a_file_keeps_it_the_same_entry_and_moves_its_moment() {
-        let dir = MemoryPrivateDir::new();
-        dir.put_file("state.json", b"first".to_vec(), Mode::PRIVATE_FILE);
-        let before = block_on(dir.stat_child(&leaf("state.json")))
-            .expect("the directory is open")
-            .expect("the file is there");
-
-        let mut file = block_on(dir.open_child_file(&leaf("state.json")))
-            .expect("the directory is open")
-            .expect("the file is there");
-        block_on(file.write_all(b"second")).expect("the file is open for writing");
-        let after = block_on(file.stat()).expect("the file is open");
-
-        assert_eq!(before.inode, after.inode);
-        assert!(after.modified_ns > before.modified_ns);
-        assert_eq!(after.size, b"second".len() as u64);
-    }
-
-    #[test]
-    fn a_permission_change_moves_only_the_moment_that_is_about_the_file_itself() {
-        let dir = MemoryPrivateDir::new();
-        dir.put_file("state.json", b"first".to_vec(), Mode::new(0o644));
-        let file = block_on(dir.open_child_file(&leaf("state.json")))
-            .expect("the directory is open")
-            .expect("the file is there");
-        let before = block_on(file.stat()).expect("the file is open");
-
-        block_on(file.set_permissions(Mode::PRIVATE_FILE)).expect("permissions can be set");
-        let after = block_on(file.stat()).expect("the file is open");
-
-        assert_eq!(before.modified_ns, after.modified_ns);
-        assert!(after.changed_ns > before.changed_ns);
-    }
-
-    #[test]
-    fn a_window_of_a_file_is_read_without_reading_what_is_before_it() {
-        let dir = MemoryPrivateDir::new();
-        dir.put_file("log", b"0123456789".to_vec(), Mode::PRIVATE_FILE);
-        let file = block_on(dir.open_child_file(&leaf("log")))
-            .expect("the directory is open")
-            .expect("the file is there");
-
-        assert_eq!(block_on(file.read_range(3, 4)).expect("a window"), b"3456");
-        assert_eq!(block_on(file.read_range(8, 100)).expect("a window past the end"), b"89");
-        assert!(
-            block_on(file.read_range(50, 4))
-                .expect("an offset past the end")
-                .is_empty()
-        );
-    }
-
-    #[test]
-    fn a_record_written_where_the_last_one_ended_leaves_what_is_before_it_alone() {
-        let dir = MemoryPrivateDir::new();
-        dir.put_file("ledger", b"first\n".to_vec(), Mode::PRIVATE_FILE);
-        let mut file = block_on(dir.open_or_create_child_file(&leaf("ledger"), Mode::PRIVATE_FILE))
-            .expect("the directory is open")
-            .into_handle();
-
-        block_on(file.write_at(6, b"second\n")).expect("a record can be appended");
-
-        assert_eq!(dir.read("ledger").as_deref(), Some(&b"first\nsecond\n"[..]));
-    }
-
-    #[test]
-    fn a_write_past_the_end_grows_the_file_to_reach_it() {
-        let dir = MemoryPrivateDir::new();
-        dir.put_file("ledger", b"ab".to_vec(), Mode::PRIVATE_FILE);
-        let mut file = block_on(dir.open_or_create_child_file(&leaf("ledger"), Mode::PRIVATE_FILE))
-            .expect("the directory is open")
-            .into_handle();
-
-        block_on(file.write_at(4, b"cd")).expect("a file can be grown");
-
-        assert_eq!(dir.read("ledger").as_deref(), Some(&b"ab\0\0cd"[..]));
-    }
-
-    #[test]
-    fn two_entries_of_one_store_are_told_apart_by_number_and_not_by_store() {
-        let dir = MemoryPrivateDir::new();
-        dir.put_file("first", b"a".to_vec(), Mode::PRIVATE_FILE);
-        dir.put_file("second", b"b".to_vec(), Mode::PRIVATE_FILE);
-
-        let first = block_on(dir.stat_child(&leaf("first")))
-            .expect("the directory is open")
-            .expect("the entry is there");
-        let second = block_on(dir.stat_child(&leaf("second")))
-            .expect("the directory is open")
-            .expect("the entry is there");
-
-        assert_ne!(first.inode, second.inode);
-        assert_eq!(first.device, second.device);
-    }
-
-    #[test]
-    fn an_entry_of_one_store_is_not_the_entry_of_another_that_shares_its_number() {
-        let one = MemoryPrivateDir::new();
-        let other = MemoryPrivateDir::new();
-        one.put_file("ledger", b"a".to_vec(), Mode::PRIVATE_FILE);
-        other.put_file("ledger", b"b".to_vec(), Mode::PRIVATE_FILE);
-
-        let here = block_on(one.stat_child(&leaf("ledger")))
-            .expect("the directory is open")
-            .expect("the entry is there");
-        let there = block_on(other.stat_child(&leaf("ledger")))
-            .expect("the directory is open")
-            .expect("the entry is there");
-
-        assert_eq!(here.inode, there.inode);
-        assert_ne!(here.device, there.device);
-    }
-
-    #[test]
-    fn a_directory_made_under_a_store_stays_in_that_store() {
-        let dir = MemoryPrivateDir::new();
-        let child = dir.put_dir("sessions", Mode::PRIVATE_DIR);
-        child.put_file("ledger", b"a".to_vec(), Mode::PRIVATE_FILE);
-
-        let root = block_on(dir.stat()).expect("the directory is open");
-        let under = block_on(child.stat_child(&leaf("ledger")))
-            .expect("the directory is open")
-            .expect("the entry is there");
-
-        assert_eq!(root.device, under.device);
-    }
-
-    fn child_dir(parent: &dyn PrivateDirHandle, name: &str) -> Arc<dyn PrivateDirHandle> {
-        block_on(parent.open_or_create_child_dir(&leaf(name), Mode::PRIVATE_DIR))
-            .expect("a writable directory")
-            .into_handle()
-    }
-
-    fn write_file(parent: &dyn PrivateDirHandle, name: &str) {
-        block_on(parent.open_or_create_child_file(&leaf(name), Mode::PRIVATE_FILE)).expect("a writable directory");
-    }
-
-    #[test]
-    fn a_staged_directory_is_moved_whole_into_the_place_it_belongs() {
-        let root = MemoryPrivateDir::new();
-        let staging = child_dir(root.as_ref(), "staging");
-        write_file(staging.as_ref(), "record.json");
-
-        block_on(staging.rename_child_into(&leaf("record.json"), root.as_ref(), &leaf("record.json")))
-            .expect("both directories are this host's");
-
-        assert!(
-            block_on(staging.stat_child(&leaf("record.json")))
-                .expect("a readable directory")
-                .is_none()
-        );
-        assert!(
-            block_on(root.stat_child(&leaf("record.json")))
-                .expect("a readable directory")
-                .is_some()
-        );
-    }
-
-    #[test]
-    fn a_name_already_taken_refuses_an_exclusive_rename_rather_than_replacing_it() {
-        let root = MemoryPrivateDir::new();
-        child_dir(root.as_ref(), "s1");
-        let staging = child_dir(root.as_ref(), "creating+a");
-        write_file(staging.as_ref(), "events.jsonl");
-
-        let failure = block_on(root.rename_child_exclusive(&leaf("creating+a"), &leaf("s1")))
-            .expect_err("the name is already taken");
-
-        assert_eq!(failure, HostFailure::AlreadyExists);
-        assert!(
-            block_on(root.stat_child(&leaf("creating+a")))
-                .expect("a readable directory")
-                .is_some(),
-            "a refused rename leaves the staged directory where it was"
-        );
-    }
-
-    #[test]
-    fn moving_a_name_that_is_not_there_finds_nothing_to_move() {
-        let root = MemoryPrivateDir::new();
-        let staging = child_dir(root.as_ref(), "staging");
-
-        let failure = block_on(staging.rename_child_into(&leaf("gone"), root.as_ref(), &leaf("gone")))
-            .expect_err("nothing is there to move");
-
-        assert_eq!(failure, HostFailure::NotFound);
-    }
-
-    #[test]
-    fn everything_under_an_abandoned_directory_goes_with_it() {
-        let root = MemoryPrivateDir::new();
-        let abandoned = child_dir(root.as_ref(), "abandoned");
-        write_file(abandoned.as_ref(), "record.json");
-        let deeper = child_dir(abandoned.as_ref(), "images");
-        write_file(deeper.as_ref(), "shot.png");
-
-        block_on(root.remove_child_tree(&leaf("abandoned"))).expect("a writable directory");
-
-        assert!(
-            block_on(root.stat_child(&leaf("abandoned")))
-                .expect("a readable directory")
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn a_directory_that_was_already_removed_is_not_removed_again() {
-        let root = MemoryPrivateDir::new();
-
-        block_on(root.remove_child_tree(&leaf("never-there"))).expect("nothing to remove");
-    }
-}
+mod tests;
 
 #[cfg(test)]
-mod selected_profile_tests {
-    use super::*;
-    use crate::private_state::memory::MemoryPrivateDir;
-    use trogonai_harness_types::Profile;
-
-    #[test]
-    fn explicit_profile_context_preserves_clones_and_stops_at_child_capabilities() {
-        let root: Arc<dyn PrivateDirHandle> = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
-        let parent = PrivateStore::new(root);
-        assert_eq!(parent.profile_directory().as_str(), ".trogonai-agent");
-        let profile = Profile::at("/profiles/work");
-        let parent = parent.with_profile(&profile).unwrap();
-        let cloned = parent.clone();
-        assert_eq!(cloned.profile(), Some(&profile));
-        assert_eq!(cloned.profile_directory().as_str(), "work");
-        let child = futures_executor::block_on(cloned.child(&cloned.profile_directory())).unwrap();
-        assert!(child.profile().is_none());
-        assert_eq!(child.profile_directory().as_str(), ".trogonai-agent");
-        assert!(
-            futures_executor::block_on(child.handle().open_child_dir(&LeafName::new("work").unwrap()))
-                .unwrap()
-                .is_none()
-        );
-        let reopened = futures_executor::block_on(parent.existing_child(&parent.profile_directory()))
-            .unwrap()
-            .unwrap();
-        assert!(reopened.profile().is_none());
-    }
-
-    #[test]
-    fn invalid_explicit_profile_context_is_not_replaced_by_default() {
-        let root: Arc<dyn PrivateDirHandle> = MemoryPrivateDir::with_mode(Mode::PRIVATE_DIR);
-        assert!(matches!(
-            PrivateStore::new(root).with_profile(&Profile::at("relative")),
-            Err(DurableError::PathUnsafe)
-        ));
-    }
-}
+mod selected_profile_tests;

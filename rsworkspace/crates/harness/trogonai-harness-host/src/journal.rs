@@ -6,10 +6,8 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use trogonai_harness_types::hash::ContentHash;
 
-/// Maximum bytes returned by a snapshot-tail load.
-pub const MAX_LOAD_BYTES: usize = 8 * 1024 * 1024;
-/// Maximum events returned by a snapshot-tail load.
-pub const MAX_LOAD_EVENTS: usize = 8192;
+mod constants;
+pub use constants::{MAX_LOAD_BYTES, MAX_LOAD_EVENTS};
 
 /// A host-owned journal namespace.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

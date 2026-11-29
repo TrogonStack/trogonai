@@ -1,6 +1,8 @@
 use super::*;
 
 use std::num::NonZeroUsize;
+#[cfg(unix)]
+use std::os::unix::ffi::OsStringExt;
 
 use crate::{DirectoryCoverage, DirectoryEntryLimit};
 use futures_executor::block_on;
@@ -74,7 +76,6 @@ fn descendant_fanout_spends_one_immediate_slot_and_empty_is_complete() {
 #[cfg(unix)]
 #[test]
 fn opaque_memory_names_spend_capacity_before_text_projection() {
-    use std::os::unix::ffi::OsStringExt;
     block_on(async {
         let files = MemoryFileSystem::new()
             .with_bytes(Path::new("/w").join(OsString::from_vec(vec![0x80])), b"one".to_vec())

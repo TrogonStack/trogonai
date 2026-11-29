@@ -7,6 +7,7 @@ pub mod agent_identity;
 pub mod attached_process;
 pub mod background_process;
 pub mod cancel;
+mod child_entry;
 pub mod claim_guard;
 pub mod clipboard;
 pub mod clipboard_program;
@@ -25,6 +26,8 @@ pub mod executable;
 pub mod execution;
 pub mod file_descriptor_limit;
 pub mod file_read_limit;
+#[cfg(feature = "memory")]
+mod fixed_clock;
 pub mod foreground_child;
 pub mod foreground_session;
 pub mod fs;
@@ -54,6 +57,7 @@ pub mod process;
 pub mod process_lineage;
 pub mod profile;
 pub mod scope_lifecycle;
+mod scope_status;
 pub mod script_sandbox;
 pub mod secrets;
 pub mod selected_profile;
@@ -62,7 +66,7 @@ pub mod self_exe;
 pub mod test_support;
 pub mod workspace_directories;
 pub mod workspace_root_files;
-pub use selected_profile::{InvalidProfileRoot, selected_profile};
+pub use selected_profile::{InvalidProfileRootError, selected_profile};
 pub mod sign_in_storage;
 pub mod sound;
 pub mod standard_input;
@@ -104,7 +108,7 @@ pub use contract_checker::{CheckerError, ContractChecker};
 pub use current_process::{CurrentProcess, CurrentProcessError, NoCurrentProcess, UserId};
 pub use directory::{
     Child, ChildEntry, Directory, DirectoryTree, EntryState, FilePermissions, FinalSymlinkPolicy,
-    HandlePathUnavailable, OpenedRegularFile, StagedFile,
+    HandlePathUnavailableError, OpenedRegularFile, StagedFile,
 };
 pub use directory_batch::{DirectoryBatch, DirectoryCoverage, DirectoryEntryLimit};
 pub use directory_children_batch::DirectoryChildrenBatch;
@@ -130,7 +134,7 @@ pub use http_pool::GatewayHttpPool;
 pub use job_control::{JobControl, JobControlError};
 pub use js_host_clipboard::{ClipboardHost, JsHostClipboard};
 pub use js_host_tools::{
-    BRIDGE_MAX_RESULT_BYTES, HostToolCallCancelled, HostToolCallOutcome, JsHostTools, MAX_ENCODED_IMAGE_BYTES,
+    BRIDGE_MAX_RESULT_BYTES, HostToolCallCancelledError, HostToolCallOutcome, JsHostTools, MAX_ENCODED_IMAGE_BYTES,
     MAX_RESULT_FRAME_BYTES, MAX_TOOL_IMAGES, ToolsHost,
 };
 pub use language_services::{
@@ -145,8 +149,8 @@ pub use private_listener::{
 };
 pub use private_root::{NoPrivateRoots, PrivateRoots, PrivateStateError};
 pub use private_state::{
-    DurableError, FileKind, HostFailure, LeafName, LockError, Mode, Opened, PrivateDirHandle, PrivateFileHandle,
-    PrivateFileLock, PrivateStore, Stat, UnsafeLeafName,
+    DurableError, FileKind, HostFailureError, LeafName, LockError, Mode, Opened, PrivateDirHandle, PrivateFileHandle,
+    PrivateFileLock, PrivateStore, Stat, UnsafeLeafNameError,
 };
 pub use process::{
     Command, ExitStatus, OutputCompleteness, ParentEnvironment, Pipeline, PipelineEvent, PipelineEvents, PipelineSpawn,
@@ -160,8 +164,8 @@ pub use process_lineage::{
 pub use profile::{Capability, RuntimeProfile};
 pub use script_sandbox::{
     DeferrableRun, Deferred, PausedRun, PendingRequest, ScriptConsole, ScriptInputs, ScriptLimits, ScriptRequest,
-    ScriptSandbox, ScriptStartError, ScriptStep, ScriptStop, SearchDetail, ToolAnswer, ToolRequest, ToolSearch,
-    WaitingOn, WaitingRun, ZeroLimit,
+    ScriptSandbox, ScriptStartError, ScriptStep, ScriptStopError, SearchDetail, ToolAnswer, ToolRequest, ToolSearch,
+    WaitingOn, WaitingRun, ZeroLimitError,
 };
 pub use secrets::{
     LaunchOutcome, NoSecretStore, NoUrlOpener, SecretError, SecretStore, SecretStorePresence, UrlOpener,
@@ -171,7 +175,7 @@ pub use self_exe::{
 };
 pub use sign_in_storage::{
     KEYCHAIN_DISABLE_VARIABLE, MAX_OAUTH_SESSION_BYTES, OAUTH_SESSION_SERVICE_NAME, SignInStorageBackend,
-    SignInStorageUnavailable, combine_sign_in_presence, keychain_disabled, select_sign_in_storage_backend,
+    SignInStorageUnavailableError, combine_sign_in_presence, keychain_disabled, select_sign_in_storage_backend,
     sign_in_destination_available, sign_in_storage_backend,
 };
 pub use sound::{NoSoundPlayer, SoundError, SoundPlayer};
@@ -664,123 +668,4 @@ impl std::fmt::Debug for Host {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_macos_can_confine_the_commands_it_spawns() {
-        let macos = Capabilities::for_target(Target::Native(OperatingSystem::MacOs));
-        assert!(macos.os_sandbox);
-        assert!(macos.background_processes);
-        assert!(macos.url_open);
-        assert!(macos.native_url_open);
-        assert_eq!(macos.terminal, TerminalSupport::Supported);
-
-        let linux = Capabilities::for_target(Target::Native(OperatingSystem::Linux));
-        assert!(!linux.os_sandbox);
-        assert!(linux.background_processes);
-        assert!(linux.url_open);
-        assert_eq!(linux.terminal, TerminalSupport::Supported);
-    }
-
-    #[test]
-    fn a_platform_that_opens_urls_does_not_always_open_them_itself() {
-        let linux = Capabilities::for_target(Target::Native(OperatingSystem::Linux));
-        assert!(
-            linux.url_open && !linux.native_url_open,
-            "xdg-open is a helper, not the platform"
-        );
-    }
-
-    #[test]
-    fn a_platform_without_a_pty_gets_no_background_processes_either() {
-        for os in [OperatingSystem::Windows, OperatingSystem::Wasi] {
-            let capabilities = Capabilities::for_target(Target::Native(os));
-            assert!(!capabilities.background_processes, "{os:?}");
-            assert!(!capabilities.url_open, "{os:?}");
-            assert!(!capabilities.native_url_open, "{os:?}");
-            assert_eq!(capabilities.terminal, TerminalSupport::Unsupported, "{os:?}");
-        }
-    }
-
-    #[test]
-    fn an_unrecognised_platform_is_offered_nothing_it_might_not_have() {
-        let other = Capabilities::for_target(Target::Native(OperatingSystem::Other));
-        assert!(!other.os_sandbox);
-        assert!(!other.url_open);
-        assert_eq!(other.terminal, TerminalSupport::Unsupported);
-    }
-
-    #[test]
-    fn a_sandboxed_build_gets_none_of_the_platform_underneath_it() {
-        for os in [OperatingSystem::Wasi, OperatingSystem::Other, OperatingSystem::Linux] {
-            let capabilities = Capabilities::for_target(Target::Wasm(os));
-            assert!(!capabilities.os_sandbox, "{os:?}");
-            assert!(!capabilities.background_processes, "{os:?}");
-            assert!(!capabilities.url_open, "{os:?}");
-            assert!(!capabilities.native_url_open, "{os:?}");
-        }
-    }
-
-    #[test]
-    fn the_most_restrictive_profile_is_what_a_bare_wasm_build_resolves_to() {
-        assert_eq!(
-            Capabilities::SANDBOXED,
-            Capabilities::for_target(Target::Wasm(OperatingSystem::Other))
-        );
-    }
-
-    #[test]
-    fn every_platform_has_something_to_call_itself() {
-        for os in [
-            OperatingSystem::MacOs,
-            OperatingSystem::Linux,
-            OperatingSystem::Windows,
-            OperatingSystem::Wasi,
-            OperatingSystem::Other,
-        ] {
-            assert!(!os.name().is_empty(), "{os:?}");
-        }
-    }
-
-    #[cfg(feature = "memory")]
-    #[test]
-    fn a_host_asked_for_nothing_extra_still_answers_every_optional_call() {
-        let host = memory::memory_host(memory::MemoryFileSystem::new());
-
-        assert!(
-            futures_executor::block_on(host.clipboard().copy("trogonai")).is_err(),
-            "a host given no clipboard has none"
-        );
-        host.terminal_title().clear();
-        assert_eq!(
-            host.operating_system_text(),
-            Target::current().operating_system().name()
-        );
-    }
-
-    #[cfg(feature = "memory")]
-    #[test]
-    fn a_host_that_asked_the_platform_reports_what_it_found_rather_than_the_tag() {
-        let host = Host::builder(
-            Capabilities::SANDBOXED,
-            Arc::new(memory::FixedClock::new()),
-            Arc::new(memory::MemoryFileSystem::new()),
-            Arc::new(memory::OfflineTransport),
-            Arc::new(NoSecretStore),
-            Arc::new(NoUrlOpener),
-        )
-        .with_operating_system_text("Darwin 25.6.0")
-        .build();
-
-        assert_eq!(host.operating_system_text(), "Darwin 25.6.0");
-    }
-
-    #[test]
-    fn a_sandbox_still_knows_which_platform_is_underneath_it() {
-        assert_eq!(
-            Target::Wasm(OperatingSystem::Wasi).operating_system(),
-            OperatingSystem::Wasi
-        );
-    }
-}
+mod tests;

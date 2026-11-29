@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use trogonai_harness_host::handoff::HandoffStore;
 use trogonai_harness_host::memory::MemoryJournalStore;
-use trogonai_harness_host::scope_lifecycle::ScopeAdminStore;
+use trogonai_harness_host::scope_lifecycle::{ScopeAdminError, ScopeAdminStore, ScopeChangeId, ScopeGeneration};
 use trogonai_harness_host::test_support::scope_lifecycle as cases;
 
 #[derive(Default)]
@@ -24,7 +24,6 @@ trogonai_harness_host::scope_cases!(MemoryFixture::default());
 
 #[test]
 fn host_mutation_identity_and_generation_are_bounded_before_any_effect() {
-    use trogonai_harness_host::scope_lifecycle::{ScopeAdminError, ScopeChangeId, ScopeGeneration};
     assert_eq!(ScopeGeneration::new(0), Err(ScopeAdminError::Invalid));
     for id in ["".to_owned(), "host\nchange".to_owned(), "x".repeat(129)] {
         assert_eq!(ScopeChangeId::new(id), Err(ScopeAdminError::Invalid));
