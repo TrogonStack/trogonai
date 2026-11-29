@@ -74,8 +74,8 @@ impl DockerWorkerProvider {
         if let Err(error) = &result
             && error.is::<super::checkpoint_capture::SourceThawFailed>()
         {
-            // A paused source can no longer run work, and only an authority freeze
-            // can be thawed later, so retire the lease instead of leaving it stuck.
+            // The capture task already stopped the paused source. Retire its lease
+            // so the registration does not outlive the container.
             if let Err(retire) = Provider::cancel(self, lease_id).await {
                 tracing::warn!(lease = %lease_id.as_str(), %retire, "could not retire lease after failed thaw");
             }

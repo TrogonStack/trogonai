@@ -96,6 +96,11 @@ impl DockerWorkerProvider {
             let image = match (capture, thawed) {
                 (capture, Ok(())) => capture?,
                 (capture, Err(source)) => {
+                    // Stop the source here so it cannot stay paused even if the
+                    // requester is gone before its lease is retired.
+                    if let Err(error) = engine.kill(&container).await {
+                        tracing::warn!(%container, %error, "could not stop checkpoint source after failed thaw");
+                    }
                     if let Ok(image) = &capture
                         && let Err(cleanup) = remove(image.clone()).await
                     {
