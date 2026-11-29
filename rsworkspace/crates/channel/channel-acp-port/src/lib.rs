@@ -28,6 +28,7 @@ mod buffered_render_client;
 mod chunk;
 mod constants;
 mod dead_letters;
+mod delivery_limit;
 mod lanes;
 mod pipeline;
 mod runtime;
@@ -39,9 +40,10 @@ pub use buffered_render_client::BufferedRenderClient;
 pub use chunk::chunk_utf16;
 pub use constants::NEW_SESSION_ACKNOWLEDGEMENT;
 pub use dead_letters::{
-    DEAD_LETTER_RETENTION, DeadLetterError, DeadLetters, HEADER_DELIVERIES, HEADER_ERROR, HEADER_SOURCE_SEQUENCE,
-    HEADER_SOURCE_STREAM, HEADER_SOURCE_SUBJECT,
+    DeadLetters, EnsureDeadLettersError, HEADER_DELIVERIES, HEADER_ERROR, HEADER_SOURCE_SEQUENCE, HEADER_SOURCE_STREAM,
+    HEADER_SOURCE_SUBJECT,
 };
+pub use delivery_limit::DeliveryLimit;
 pub use pipeline::{DecodeInbound, Pipeline, PipelineError, SendText, SendTyping, sender_endpoint};
 pub use runtime::{BootError, BridgeRuntime, RunError, SeedError, ServeError, seed_principals};
 pub use settings::{BridgeSettings, Platform, SettingsError, UserIdFormat, non_blank_var};

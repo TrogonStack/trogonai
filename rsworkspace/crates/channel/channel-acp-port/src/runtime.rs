@@ -24,8 +24,9 @@ use trogon_std::UuidV7Generator;
 use trogon_std::signal::shutdown_signal;
 use trogon_telemetry::ServiceName;
 
-use crate::constants::{INBOUND_MAX_DELIVER, INBOUND_PROGRESS_INTERVAL};
-use crate::dead_letters::DeadLetters;
+use crate::constants::INBOUND_PROGRESS_INTERVAL;
+use crate::dead_letters::{DeadLetters, EnsureDeadLettersError};
+use crate::delivery_limit::DeliveryLimit;
 use crate::pipeline::{DecodeInbound, Pipeline, SendText, SendTyping, inbound_consumer_config};
 use crate::settings::BridgeSettings;
 use crate::{AcpBridge, AcpPort, BufferedRenderClient, SessionMethods};
@@ -86,8 +87,8 @@ pub enum ServeError {
     Connect(#[from] trogon_nats::ConnectError),
     #[error("failed to open the channel store")]
     Store(#[from] ChannelStoreError),
-    #[error("failed to open the dead-letter stream")]
-    DeadLetters(#[source] async_nats::jetstream::context::CreateStreamError),
+    #[error(transparent)]
+    DeadLetters(#[from] EnsureDeadLettersError),
     #[error(transparent)]
     Seed(#[from] SeedError),
     #[error(transparent)]
@@ -121,6 +122,10 @@ pub async fn seed_principals(store: &ChannelStore, settings: &BridgeSettings) ->
 pub(crate) struct Inbound {
     pub(crate) claims: ClaimResolver<NatsObjectStore>,
     pub(crate) messages: pull::Stream,
+    /// The consumer's own delivery limit, which may predate this build's
+    /// configuration: an existing durable keeps the settings it was created
+    /// with.
+    pub(crate) limit: DeliveryLimit,
 }
 
 /// Bind the stream, the claim bucket and the durable consumer the pipeline
@@ -158,12 +163,17 @@ pub(crate) async fn open_inbound(
         filter_subject: filter_subject.unwrap_or_default().to_string(),
         ..inbound_consumer_config(durable.clone())
     };
-    let consumer = stream
+    let consumer: async_nats::jetstream::consumer::PullConsumer = stream
         .get_or_create_consumer(&durable, config)
         .await
         .map_err(BootError::Consumer)?;
+    let limit = DeliveryLimit::from_max_deliver(consumer.cached_info().config.max_deliver);
     let messages = consumer.messages().await.map_err(BootError::Messages)?;
-    Ok(Inbound { claims, messages })
+    Ok(Inbound {
+        claims,
+        messages,
+        limit,
+    })
 }
 
 /// One bridge: the shared settings plus what is its platform's own.
@@ -199,10 +209,12 @@ where
         let js = async_nats::jetstream::new(nats.clone());
         let store = ChannelStore::ensure(&js, &settings.channel_prefix).await?;
         seed_principals(&store, settings).await?;
-        let dead_letters = DeadLetters::ensure(&js, &settings.channel_prefix, INBOUND_MAX_DELIVER)
-            .await
-            .map_err(ServeError::DeadLetters)?;
-        let Inbound { claims, messages } = open_inbound(&js, settings, self.durable, self.filter_subject).await?;
+        let Inbound {
+            claims,
+            messages,
+            limit,
+        } = open_inbound(&js, settings, self.durable, self.filter_subject).await?;
+        let dead_letters = DeadLetters::ensure(&js, &settings.channel_prefix, limit).await?;
 
         // The ACP connection is not `Send`, so its client task runs on this
         // thread.

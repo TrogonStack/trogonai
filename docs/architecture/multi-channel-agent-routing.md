@@ -70,9 +70,13 @@ included, into the environment's dead-letter stream
 `CHANNEL_DEAD_LETTERS_{prefix}` (subject
 `channel.dead_letters.{prefix}.{source stream}`, kept 30 days), stamps where it
 came from, how many deliveries it took and the error, and only then terminates
-it. The bridge decides this itself rather than listening for JetStream's
-max-deliveries advisory, which is core NATS and lost to a bridge that is down
-when it fires. Delivery is still at least
+it. The last delivery is the consumer's own `max_deliver`, read back from the
+consumer at boot, since an existing durable keeps the settings it was created
+with. The bridge decides this in the failure path, where it still holds the
+message and its error, rather than reacting to JetStream's max-deliveries
+advisory, which carries neither. A claim-checked message is dead-lettered as
+its claim headers, so its body is only recoverable while the claim object
+outlives it. Delivery is still at least
 once (an ack can be lost, a bridge can die between replying and acking), so a
 message whose reply went out is recorded in `channel_handled_{prefix}`, keyed
 by endpoint and `message_ref`, and a redelivery of it is acked without prompting
@@ -476,11 +480,14 @@ them change the topology above.
   reply went out is recorded as handled, so a bridge that dies mid-turn, or
   between sending the reply and writing the marker, answers that message again
   once it is redelivered.
-- **A delivery that never fails is never dead-lettered.** A bridge that dies
-  mid-turn on every delivery (a crash, an OOM) never reaches the failure path,
-  so JetStream drops that message after `max_deliver` with only its advisory.
-  Nothing replays dead letters yet either; they are for inspection, and replay
-  is publishing one back to its source subject by hand.
+- **A last delivery that does not fail in the bridge is not dead-lettered.** A
+  bridge that dies mid-turn on every delivery (a crash, an OOM), one whose last
+  delivery outlives `ack_wait` without a heartbeat, or one that cannot store the
+  copy, never settles it, so JetStream drops the message with only its
+  max-deliveries advisory. A stream capturing that advisory, with the original
+  fetched by sequence from the inbound stream, would close the gap. Nothing
+  replays dead letters yet either; they are for inspection, and replay is
+  publishing one back to its source subject by hand.
 - **The bridge exits if the agent is down at boot.** ACP `initialize` runs before
   the consumer opens and propagates its error, so an agent that is not yet
   reachable turns into a restart loop rather than a bridge that waits.

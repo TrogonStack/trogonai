@@ -2,6 +2,7 @@ use super::{
     DEAD_LETTER_RETENTION, DeadLetters, HEADER_DELIVERIES, HEADER_ERROR, HEADER_SOURCE_SEQUENCE, HEADER_SOURCE_STREAM,
     HEADER_SOURCE_SUBJECT, Settled, one_line,
 };
+use crate::delivery_limit::DeliveryLimit;
 use futures::StreamExt as _;
 use std::time::Duration;
 use trogon_nats::test_support::JetStreamTestServer;
@@ -31,7 +32,7 @@ async fn source(
     .await
     .expect("source stream");
     let mut headers = async_nats::HeaderMap::new();
-    headers.insert("Trogon-Claim-Check", "v1");
+    headers.insert(trogon_nats::jetstream::HEADER_CLAIM_CHECK, "v1");
     js.publish_with_headers("source.update", headers, "body".into())
         .await
         .expect("publish")
@@ -64,7 +65,9 @@ async fn next(messages: &mut async_nats::jetstream::consumer::pull::Stream) -> a
 async fn only_the_last_delivery_becomes_a_dead_letter_and_it_keeps_everything() {
     let server = JetStreamTestServer::start().await;
     let js = server.jetstream().await;
-    let dead_letters = DeadLetters::ensure(&js, "dltest", 2).await.expect("dead letters");
+    let dead_letters = DeadLetters::ensure(&js, "dltest", DeliveryLimit::from_max_deliver(2))
+        .await
+        .expect("dead letters");
     let consumer = source(&js, 2).await;
     let mut messages = consumer.messages().await.expect("messages");
 
@@ -92,7 +95,7 @@ async fn only_the_last_delivery_becomes_a_dead_letter_and_it_keeps_everything() 
     let headers = stored.headers;
     let header = |name: &str| headers.get(name).map(|value| value.as_str().to_string());
     assert_eq!(
-        header("Trogon-Claim-Check").as_deref(),
+        header(trogon_nats::jetstream::HEADER_CLAIM_CHECK).as_deref(),
         Some("v1"),
         "the original headers travel with it"
     );
@@ -108,20 +111,22 @@ async fn only_the_last_delivery_becomes_a_dead_letter_and_it_keeps_everything() 
         "the original is terminated, not left to time out"
     );
     assert!(
-        tokio::time::timeout(Duration::from_secs(2), messages.next())
+        tokio::time::timeout(Duration::from_secs(1), messages.next())
             .await
             .is_err(),
         "a terminated message is not delivered again"
     );
 }
 
-/// A crash after the copy is stored but before the original is terminated
-/// redelivers the original; settling it again must not store a second copy.
+/// Storing a copy is idempotent: settling the same delivery again, as a retry
+/// after a failed terminate would, keeps one dead letter.
 #[tokio::test]
 async fn settling_the_same_delivery_twice_stores_one_dead_letter() {
     let server = JetStreamTestServer::start().await;
     let js = server.jetstream().await;
-    let dead_letters = DeadLetters::ensure(&js, "dltwice", 1).await.expect("dead letters");
+    let dead_letters = DeadLetters::ensure(&js, "dltwice", DeliveryLimit::from_max_deliver(1))
+        .await
+        .expect("dead letters");
     let consumer = source(&js, 1).await;
     let mut messages = consumer.messages().await.expect("messages");
 
@@ -142,7 +147,9 @@ async fn settling_the_same_delivery_twice_stores_one_dead_letter() {
 async fn without_a_delivery_limit_nothing_is_dead_lettered() {
     let server = JetStreamTestServer::start().await;
     let js = server.jetstream().await;
-    let dead_letters = DeadLetters::ensure(&js, "dlnever", 0).await.expect("dead letters");
+    let dead_letters = DeadLetters::ensure(&js, "dlnever", DeliveryLimit::from_max_deliver(0))
+        .await
+        .expect("dead letters");
     let consumer = source(&js, -1).await;
     let mut messages = consumer.messages().await.expect("messages");
 

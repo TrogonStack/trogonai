@@ -6,7 +6,7 @@ use trogon_std::log_capture::{CapturedEvents, CapturedLogs, LevelFilter, LogLeve
 use super::{constants::PLATFORM, runtime};
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::InitializeResponse;
-use channel_acp_port::{BridgeSettings, DeadLetters};
+use channel_acp_port::{BridgeSettings, DeadLetters, DeliveryLimit};
 use futures::{StreamExt, stream};
 use std::time::Duration;
 use teloxide::Bot;
@@ -45,7 +45,9 @@ impl RuntimeFixture {
                 .await
                 .unwrap(),
         );
-        let dead_letters = DeadLetters::ensure(&js, &settings.channel_prefix, 0).await.unwrap();
+        let dead_letters = DeadLetters::ensure(&js, &settings.channel_prefix, DeliveryLimit::Unlimited)
+            .await
+            .unwrap();
         Self {
             _server: server,
             nats,

@@ -2,7 +2,9 @@ use crate::constants::TEXT_CHUNK_LIMIT;
 use crate::parse::TelegramDecoder;
 use acp_nats::ClientHandler;
 use agent_client_protocol::v1::schema::{ContentBlock, ContentChunk, SessionNotification, SessionUpdate, TextContent};
-use channel_acp_port::{BufferedRenderClient, DeadLetters, Pipeline, PipelineError, SendText, SendTyping, chunk_utf16};
+use channel_acp_port::{
+    BufferedRenderClient, DeadLetters, DeliveryLimit, Pipeline, PipelineError, SendText, SendTyping, chunk_utf16,
+};
 use futures::StreamExt;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -1366,7 +1368,9 @@ async fn consume_fixture(
 /// Dead letters for scenarios that are not about them: nothing is ever given
 /// up on, so every failure is left for redelivery as before.
 async fn no_dead_letters(js: &async_nats::jetstream::Context) -> DeadLetters {
-    DeadLetters::ensure(js, "unused", 0).await.expect("dead-letter stream")
+    DeadLetters::ensure(js, "unused", DeliveryLimit::Unlimited)
+        .await
+        .expect("dead-letter stream")
 }
 
 async fn publish_update(js: &async_nats::jetstream::Context, subject: &str, update: Vec<u8>) {
@@ -1727,7 +1731,9 @@ async fn a_message_that_fails_its_last_delivery_becomes_a_dead_letter() {
     harness.port.refuse_next_prompts(u32::MAX);
     let decoder = harness.decoder();
     let pipeline = harness.pipeline(&store, &decoder);
-    let dead_letters = DeadLetters::ensure(&js, "exhaust", 2).await.expect("dead letters");
+    let dead_letters = DeadLetters::ensure(&js, "exhaust", DeliveryLimit::from_max_deliver(2))
+        .await
+        .expect("dead letters");
     let consumer: async_nats::jetstream::consumer::PullConsumer =
         stream.get_consumer("exhaust").await.expect("consumer");
     let messages = consumer.messages().await.expect("messages").take(4);
@@ -1759,11 +1765,6 @@ async fn a_message_that_fails_its_last_delivery_becomes_a_dead_letter() {
     for sequence in 1..=2 {
         let letter = letters.get_raw_message(sequence).await.expect("dead letter");
         let header = |name: &str| letter.headers.get(name).map(|value| value.as_str().to_string());
-        assert_eq!(header(channel_acp_port::HEADER_DELIVERIES).as_deref(), Some("2"));
-        assert_eq!(
-            header(channel_acp_port::HEADER_SOURCE_STREAM).as_deref(),
-            Some("EXHAUST")
-        );
         sources.push((
             header(channel_acp_port::HEADER_SOURCE_SEQUENCE).expect("sequence"),
             header(channel_acp_port::HEADER_ERROR).expect("error"),

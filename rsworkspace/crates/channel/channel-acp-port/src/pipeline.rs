@@ -290,10 +290,13 @@ where
                     None => open = false,
                     Some(Err(e)) => warn!(error = %e, "Error receiving from inbound consumer"),
                     Some(Ok(msg)) => admitting.push_back(async move {
+                        // Kept to settle a failure with, since admitting takes
+                        // the message; a clone shares its payload.
+                        let kept = msg.clone();
                         match self.admit(msg).await {
                             Ok(admitted) => admitted,
-                            Err((msg, e)) => {
-                                self.fail(&msg, &e, None, dead_letters).await;
+                            Err(e) => {
+                                self.fail(&kept, &e, None, dead_letters).await;
                                 None
                             }
                         }
@@ -326,46 +329,11 @@ where
     /// queued. A redelivered one that was already answered preempts nothing: it
     /// is only going to be acked, and stopping a later message for it would
     /// lose that message.
-    ///
-    /// A failure hands the message back with the error, so the caller can
-    /// settle it.
-    #[allow(clippy::type_complexity)]
     async fn admit(
         &self,
         msg: async_nats::jetstream::Message,
-    ) -> Result<
-        Option<Turn<D::ReplyTo>>,
-        (
-            async_nats::jetstream::Message,
-            PipelineError<P::Error, S::Error, <O as SendText<D::ReplyTo>>::Error>,
-        ),
-    > {
-        match self.classify(&msg).await {
-            Ok(Some((event, reply_to, new_session, admission))) => Ok(Some(Turn {
-                msg,
-                event,
-                reply_to,
-                new_session,
-                admission,
-                stop: tokio::sync::Notify::new(),
-            })),
-            Ok(None) => Ok(None),
-            Err(e) => Err((msg, e)),
-        }
-    }
-
-    /// The decoding and the `/new` decisions behind [`admit`](Self::admit),
-    /// borrowing the message so a failure leaves it with the caller. A message
-    /// the bridge does not carry is acked here and comes back as `None`.
-    #[allow(clippy::type_complexity)]
-    async fn classify(
-        &self,
-        msg: &async_nats::jetstream::Message,
-    ) -> Result<
-        Option<(InboundEvent, D::ReplyTo, Option<NewSession>, Admission)>,
-        PipelineError<P::Error, S::Error, <O as SendText<D::ReplyTo>>::Error>,
-    > {
-        match self.decode(msg).await? {
+    ) -> Result<Option<Turn<D::ReplyTo>>, PipelineError<P::Error, S::Error, <O as SendText<D::ReplyTo>>::Error>> {
+        match self.decode(&msg).await? {
             Some((event, reply_to)) => {
                 let new_session = match event.command {
                     Some(Command::NewSession) if self.sender_is_authorized(&event).await? => {
@@ -381,9 +349,16 @@ where
                 } else {
                     Admission::Queue
                 };
-                Ok(Some((event, reply_to, new_session, admission)))
+                Ok(Some(Turn {
+                    msg,
+                    event,
+                    reply_to,
+                    new_session,
+                    admission,
+                    stop: tokio::sync::Notify::new(),
+                }))
             }
-            None => ack(msg).await.map(|()| None),
+            None => ack(&msg).await.map(|()| None),
         }
     }
 
@@ -425,7 +400,7 @@ where
                 );
             }
             Err(settle_error) => {
-                error!(?error, ?endpoint, settle_error = ?settle_error, "Failed to process inbound message, and could not store it as a dead letter; leaving unacked");
+                error!(?error, ?endpoint, settle_error = ?settle_error, "Failed to process inbound message, and could not store it as a dead letter; if this was its last delivery, it is lost");
             }
         }
     }
@@ -491,7 +466,7 @@ where
         &self,
         msg: &async_nats::jetstream::Message,
     ) -> Result<(), PipelineError<P::Error, S::Error, <O as SendText<D::ReplyTo>>::Error>> {
-        match self.admit(msg.clone()).await.map_err(|(_, e)| e)? {
+        match self.admit(msg.clone()).await? {
             Some(turn) => self.process(&turn).await,
             None => Ok(()),
         }
