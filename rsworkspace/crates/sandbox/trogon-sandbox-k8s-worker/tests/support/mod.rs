@@ -314,12 +314,10 @@ impl State {
                 self.next_uid += 1;
                 current["metadata"]["resourceVersion"] = json!(self.next_uid.to_string());
                 let result = current.clone();
-                if current["metadata"]["deletionTimestamp"].is_string()
-                    && current["metadata"]["finalizers"].as_array().is_some_and(Vec::is_empty)
-                {
-                    self.objects.remove(&key);
-                }
-                if resume {
+                let finalized = current["metadata"]["deletionTimestamp"].is_string()
+                    && current["metadata"]["finalizers"].as_array().is_some_and(Vec::is_empty);
+                // A Job this patch finalized is gone, so it starts no Pod.
+                if !(finalized && self.remove_object(&key).is_some()) && resume {
                     self.start_job_pod(&result);
                 }
                 (200, result)
@@ -356,17 +354,8 @@ impl State {
                     }
                     return (202, current.clone());
                 }
-                let Some(removed) = self.objects.remove(&key) else {
+                if self.remove_object(&key).is_none() {
                     return (404, status(404, "NotFound"));
-                };
-                let uid = removed["metadata"]["uid"].clone();
-                if collection == "jobs" {
-                    self.objects.retain(|(kind, _), object| {
-                        kind != "pods"
-                            || !object["metadata"]["ownerReferences"]
-                                .as_array()
-                                .is_some_and(|owners| owners.iter().any(|owner| owner["uid"] == uid))
-                    });
                 }
                 (200, success())
             }

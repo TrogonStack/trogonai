@@ -30,6 +30,7 @@ mod host_mount;
 mod image_label;
 mod image_ref;
 mod k8s_error;
+mod k8s_label_value;
 mod k8s_microvm_config;
 mod k8s_microvm_handle;
 mod k8s_microvm_provider;

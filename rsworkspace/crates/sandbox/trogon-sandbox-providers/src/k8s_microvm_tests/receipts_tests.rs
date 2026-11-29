@@ -101,3 +101,81 @@ async fn a_receipt_scoped_workspace_secret_is_recorded() -> TestResult {
     assert_eq!(receipts[0].kind(), K8sResourceKind::Secret);
     Ok(())
 }
+
+/// A recorder that keeps what it persisted and fails the first `failures` writes.
+#[derive(Default)]
+struct Recorder {
+    recorded: Mutex<Vec<K8sResourceReceipt>>,
+    failures: std::sync::atomic::AtomicUsize,
+}
+
+impl K8sReceiptRecorder for Recorder {
+    fn allocation_id(&self) -> uuid::Uuid {
+        uuid::Uuid::nil()
+    }
+    fn creating_job(&self, _: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        Ok(())
+    }
+    fn claiming(&self, _: &K8sResourceReceipt) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        Ok(())
+    }
+    fn record(&self, receipt: &K8sResourceReceipt) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        if self
+            .failures
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1))
+            .is_ok()
+        {
+            return Err("disk full".into());
+        }
+        self.recorded
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(receipt.clone());
+        Ok(())
+    }
+}
+
+fn secret_metadata() -> ObjectMeta {
+    ObjectMeta {
+        name: Some("lease-secret".into()),
+        namespace: Some("default".into()),
+        uid: Some("uid-1".into()),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn installing_a_recorder_alone_persists_what_the_launch_creates() -> TestResult {
+    let recorder = Arc::new(Recorder::default());
+    let p = provider(MockK8sOps::new(vec![])).with_receipt_recorder(recorder.clone());
+
+    p.record_created_resource(K8sResourceKind::Secret, &secret_metadata())?;
+
+    assert_eq!(
+        recorder.recorded.lock().unwrap_or_else(PoisonError::into_inner).len(),
+        1
+    );
+    Ok(())
+}
+
+#[test]
+fn a_receipt_that_failed_to_persist_is_persisted_on_retry() -> TestResult {
+    let recorder = Arc::new(Recorder {
+        failures: 1.into(),
+        ..Default::default()
+    });
+    let p = provider(MockK8sOps::new(vec![])).with_receipt_recorder(recorder.clone());
+
+    assert!(
+        p.record_created_resource(K8sResourceKind::Secret, &secret_metadata())
+            .is_err()
+    );
+    p.record_created_resource(K8sResourceKind::Secret, &secret_metadata())?;
+
+    assert_eq!(
+        recorder.recorded.lock().unwrap_or_else(PoisonError::into_inner).len(),
+        1
+    );
+    assert_eq!(p.resource_receipts().len(), 1, "the local receipt is kept once");
+    Ok(())
+}

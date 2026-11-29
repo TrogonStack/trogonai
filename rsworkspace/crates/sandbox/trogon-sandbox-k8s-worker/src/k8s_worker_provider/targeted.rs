@@ -57,6 +57,23 @@ impl TargetedHost for K8sTargetedHost {
         if tenant != payload.request.tenant || current != *target {
             return Err(K8sDispatchError::Foreign.into());
         }
+        // The broker may redeliver after restart or rollback. An old receipt alone cannot prove
+        // the backing Job or Pod still exists. Check the pinned owner and its ready Pod.
+        if !self.provider.active.lock().await.contains_key(lease) {
+            // A Pod that was not ready when the worker restarted is served once it is.
+            let unserved = self.provider.inner.confirmed_assignment_inventory(lease).await?;
+            for mut item in unserved.into_iter().filter(|item| {
+                item.lease_id == lease.as_str()
+                    && !item.expired
+                    && item.preparing_revision.is_none()
+                    && item.allocation.is_some()
+            }) {
+                if self.store.observe(&mut item)? {
+                    self.provider.adopt_observed(lease.clone(), item).await?;
+                }
+            }
+        }
+        let mut found = self.provider.inner.confirmed_assignment_inventory(lease).await?;
         let held = self
             .provider
             .active
@@ -65,9 +82,6 @@ impl TargetedHost for K8sTargetedHost {
             .get(lease)
             .cloned()
             .ok_or(K8sDispatchError::Foreign)?;
-        // The broker may redeliver after restart or rollback. An old receipt alone cannot prove
-        // the backing Job or Pod still exists. Check the pinned owner and its ready Pod.
-        let mut found = self.provider.inner.confirmed_assignment_inventory(lease).await?;
         for item in found.iter_mut().filter(|item| {
             item.lease_id == lease.as_str()
                 && item.owner == held.owner

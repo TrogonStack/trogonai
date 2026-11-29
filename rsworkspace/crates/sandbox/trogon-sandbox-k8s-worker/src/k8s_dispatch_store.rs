@@ -62,6 +62,7 @@ impl K8sDispatchStore {
         let mut database = Connection::open(path)?;
         database.pragma_update(None, "synchronous", "FULL")?;
         database.pragma_update(None, "foreign_keys", "ON")?;
+        database.busy_timeout(crate::constants::DISPATCH_STORE_BUSY_TIMEOUT)?;
         let tx = database.transaction()?;
         tx.execute_batch("CREATE TABLE IF NOT EXISTS k8s_namespace (id INTEGER PRIMARY KEY CHECK(id=1), namespace TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS k8s_assignments (lease TEXT PRIMARY KEY, tenant TEXT NOT NULL, target TEXT NOT NULL);
@@ -268,3 +269,6 @@ impl K8sDispatchStore {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

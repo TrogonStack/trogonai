@@ -36,8 +36,11 @@ impl K8sMicroVmProvider {
         scoped
     }
 
+    /// Persists every resource the launch creates or claims through `recorder`. Installing a recorder also tracks
+    /// the receipts locally, which the durable record is made from.
     pub fn with_receipt_recorder(mut self, recorder: std::sync::Arc<dyn crate::K8sReceiptRecorder>) -> Self {
         self.recorder = Some(recorder);
+        self.receipts.get_or_insert_with(Default::default);
         self
     }
 
@@ -67,9 +70,11 @@ impl K8sMicroVmProvider {
             let mut receipts = locked(receipts);
             if !receipts.contains(&receipt) {
                 receipts.push(receipt.clone());
-                if let Some(recorder) = &self.recorder {
-                    recorder.record(&receipt).map_err(K8sProviderError::RecordReceipt)?;
-                }
+            }
+            // The local receipt stays for rollback even when persisting fails, so a retry must persist it again.
+            // The recorder's write is idempotent.
+            if let Some(recorder) = &self.recorder {
+                recorder.record(&receipt).map_err(K8sProviderError::RecordReceipt)?;
             }
         }
         Ok(())
@@ -354,11 +359,7 @@ impl K8sMicroVmProvider {
         let mut selector = format!("{LABEL_WORKER_IDENTITY}={identity},{LABEL_LEASE_ID}");
         if let Some(lease) = lease {
             // Only strings usable as label values can have reached the cluster.
-            if lease.is_empty()
-                || !lease
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
-            {
+            if !crate::k8s_label_value::is_label_value(lease) {
                 return Ok(Vec::new());
             }
             selector.push('=');

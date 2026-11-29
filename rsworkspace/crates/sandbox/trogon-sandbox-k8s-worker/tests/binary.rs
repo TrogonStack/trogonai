@@ -678,3 +678,75 @@ async fn an_unreadable_dispatch_store_counts_only_the_served_leases() -> TestRes
     assert!(stop(child).await?.success());
     Ok(())
 }
+
+/// Marks every Pod in the fixture ready or not ready.
+fn set_pods_ready(cluster: &Cluster, ready: bool) {
+    for ((kind, _), object) in cluster.state().objects.iter_mut() {
+        if kind == "pods" {
+            object["status"]["phase"] = json!(if ready { "Running" } else { "Pending" });
+            object["status"]["containerStatuses"][0]["ready"] = json!(ready);
+        }
+    }
+}
+
+/// A lease whose Pod is not ready when the worker restarts, as after a node move, is served once its Pod is ready:
+/// a redelivered dispatch returns its grant instead of refusing a lease the worker no longer serves.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_lease_whose_pod_was_not_ready_at_restart_is_served_once_it_is() -> TestResult {
+    let nats = JetStreamTestServer::start().await;
+    let cluster = Cluster::start().await?;
+    let directory = tempfile::tempdir()?;
+    let config = kubeconfig(directory.path(), cluster.endpoint())?;
+    let (mut command, api) = signed_command(&nats, &config, directory.path()).await?;
+    let (mut child, _) = serve(&mut command, &nats).await?;
+    let request = lease_request()?;
+    let grant = api.dispatch("lease-moved", "attempt-a", &request).await?;
+    assert_eq!(grant["attempt_id"], "attempt-a", "{grant}");
+    child.kill().await?;
+
+    set_pods_ready(&cluster, false);
+    let (child, beat) = serve(&mut command, &nats).await?;
+    assert_eq!(beat["capacity"]["current_leases"], 1, "{beat}");
+    set_pods_ready(&cluster, true);
+    assert_eq!(grant, api.dispatch("lease-moved", "attempt-a", &request).await?);
+
+    let cleaned = api.cleanup("lease-moved", "attempt-a", "attempt-a").await?;
+    assert_eq!(cleaned["outcome"], "cleaned", "{cleaned}");
+    assert!(cluster.names("jobs").is_empty());
+    assert!(stop(child).await?.success());
+    Ok(())
+}
+
+/// A worker killed while an attempt is still starting leaves its Job behind. The redelivered dispatch is refused,
+/// because that allocation can no longer finish, and the cleanup the broker sends for a refusal reclaims the Job.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_attempt_interrupted_while_starting_is_refused_and_its_job_reclaimed() -> TestResult {
+    let nats = JetStreamTestServer::start().await;
+    let cluster = Cluster::start().await?;
+    let directory = tempfile::tempdir()?;
+    let config = kubeconfig(directory.path(), cluster.endpoint())?;
+    let (mut command, api) = signed_command(&nats, &config, directory.path()).await?;
+    let (mut child, _) = serve(&mut command, &nats).await?;
+    cluster.state().pod_phase = Some("Pending".into());
+    let request = lease_request()?;
+    tokio::select! {
+        reply = api.dispatch("lease-cut", "attempt-a", &request) => {
+            return Err(format!("the dispatch was answered before the worker stopped: {reply:?}").into());
+        }
+        started = until(|| !cluster.names("pods").is_empty()) => started?,
+    }
+    child.kill().await?;
+
+    cluster.state().pod_phase = None;
+    set_pods_ready(&cluster, true);
+    let (child, _) = serve(&mut command, &nats).await?;
+    let refused = api.dispatch("lease-cut", "attempt-a", &request).await?;
+    assert!(refused["provider_error"].is_string(), "{refused}");
+    let cleaned = api.cleanup("lease-cut", "attempt-a", "attempt-a").await?;
+    assert_eq!(cleaned["outcome"], "cleaned", "{cleaned}");
+    for kind in ["jobs", "pods", "secrets"] {
+        assert!(cluster.names(kind).is_empty(), "{kind}");
+    }
+    assert!(stop(child).await?.success());
+    Ok(())
+}

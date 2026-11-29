@@ -13,6 +13,22 @@ impl State {
         self.objects.insert((collection.into(), name), object.clone());
         object
     }
+
+    /// Removes an object. A removed Job takes the Pods it owns with it, as background garbage collection does
+    /// whether the Job goes on DELETE or once a PATCH clears its last finalizer.
+    pub(super) fn remove_object(&mut self, key: &(String, String)) -> Option<Value> {
+        let removed = self.objects.remove(key)?;
+        if key.0 == "jobs" {
+            let uid = &removed["metadata"]["uid"];
+            self.objects.retain(|(kind, _), object| {
+                kind != "pods"
+                    || !object["metadata"]["ownerReferences"]
+                        .as_array()
+                        .is_some_and(|owners| owners.iter().any(|owner| owner["uid"] == *uid))
+            });
+        }
+        Some(removed)
+    }
 }
 
 /// Applies a JSON merge patch as the API does, including deleting individual annotation keys.

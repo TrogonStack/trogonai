@@ -16,18 +16,7 @@ impl K8sWorkerProvider {
     /// recorded twice.
     pub async fn recover_leases(&self) -> Result<LeaseRecovery, K8sWorkerError> {
         let mut recovery = LeaseRecovery::default();
-        let ready: HashSet<_> = match &self.dispatch_store {
-            Some(store) => store
-                .ledger
-                .try_states()
-                .await
-                .map_err(crate::K8sDispatchError::from)?
-                .into_iter()
-                .filter(|state| state.phase == trogon_sandbox_protocol::AttemptPhase::Ready)
-                .map(|state| state.identity.lease_id)
-                .collect(),
-            None => HashSet::new(),
-        };
+        let ready = self.ready_assignments().await?;
         for mut found in self.inner.confirmed_lease_inventory().await? {
             let lease_id = LeaseId::new(found.lease_id.clone());
             let _gate = self.authority_gate(&lease_id).lock_owned().await;
@@ -46,67 +35,116 @@ impl K8sWorkerProvider {
             if found.allocation.is_some() && !ready.contains(&lease_id) {
                 continue;
             }
-            let Some(pod) = found.pod else {
-                continue;
-            };
-            let request = if let Some(secret) = found.resources.iter().find(|receipt| {
-                receipt.kind() == K8sResourceKind::Secret
-                    && receipt.name() == lease_request_secret_name(found.owner.name())
-            }) {
-                let request = self.load_request(found.owner.name()).await;
-                // A Secret replaced between inventory and the read cannot supply a rollback request.
-                if self.inner.resource_is_held(secret).await? {
-                    request
-                } else {
-                    None
-                }
-            } else {
-                None
-            };
-            let is_warm_pod = found.owner.kind() == K8sResourceKind::Pod;
-            let request_persisted = request.is_some();
-            let mut active = self.active.lock().await;
-            if active.contains_key(&lease_id) {
-                continue;
+            match self.adopt_observed(lease_id, found).await? {
+                Some(true) => recovery.warm += 1,
+                Some(false) => recovery.cold += 1,
+                None => {}
             }
-            if is_warm_pod {
-                recovery.warm += 1;
-            } else {
-                recovery.cold += 1;
-            }
-            active.insert(
-                lease_id,
-                ActiveK8sLease {
-                    sandbox_id: found.owner.name().to_string(),
-                    pod_name: pod.name().to_string(),
-                    owner: found.owner,
-                    resources: found.resources,
-                    is_warm_pod,
-                    request_persisted,
-                    request,
-                },
-            );
         }
         Ok(recovery)
     }
 
+    /// The leases whose targeted attempt reached `Ready`: only those may be adopted from the cluster.
+    async fn ready_assignments(&self) -> Result<HashSet<LeaseId>, K8sWorkerError> {
+        let Some(store) = &self.dispatch_store else {
+            return Ok(HashSet::new());
+        };
+        Ok(store
+            .ledger
+            .try_states()
+            .await
+            .map_err(crate::K8sDispatchError::from)?
+            .into_iter()
+            .filter(|state| state.phase == trogon_sandbox_protocol::AttemptPhase::Ready)
+            .map(|state| state.identity.lease_id)
+            .collect())
+    }
+
+    /// Serves a lease observed in the cluster that this worker does not serve yet, once its sandbox Pod is ready.
+    /// Called with the lease gate, for a lease whose assignment was observed and is neither expired nor preparing.
+    /// Returns whether a warm Pod or a Job was adopted, or `None` when the Pod is not ready, the lease is already
+    /// served, or its cleanup is pending.
+    pub(super) async fn adopt_observed(
+        &self,
+        lease_id: LeaseId,
+        found: ConfirmedK8sLease,
+    ) -> Result<Option<bool>, K8sWorkerError> {
+        let Some(pod) = found.pod else {
+            return Ok(None);
+        };
+        if self.cleanup.lock().await.contains_key(&lease_id) {
+            return Ok(None);
+        }
+        let request = if let Some(secret) = found.resources.iter().find(|receipt| {
+            receipt.kind() == K8sResourceKind::Secret && receipt.name() == lease_request_secret_name(found.owner.name())
+        }) {
+            let request = self.load_request(found.owner.name()).await;
+            // A Secret replaced between inventory and the read cannot supply a rollback request.
+            if self.inner.resource_is_held(secret).await? {
+                request
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let is_warm_pod = found.owner.kind() == K8sResourceKind::Pod;
+        let mut active = self.active.lock().await;
+        if active.contains_key(&lease_id) {
+            return Ok(None);
+        }
+        active.insert(
+            lease_id,
+            ActiveK8sLease {
+                sandbox_id: found.owner.name().to_string(),
+                pod_name: pod.name().to_string(),
+                owner: found.owner,
+                resources: found.resources,
+                is_warm_pod,
+                request_persisted: request.is_some(),
+                request,
+            },
+        );
+        Ok(Some(is_warm_pod))
+    }
+
+    /// Tears down expired and interrupted leases, retries pending cleanup, and adopts a lease whose Pod was not
+    /// ready when the worker started, such as one rescheduled by the same node move that restarted the worker.
+    /// Returns how many expired or interrupted leases it released.
     pub async fn sweep_expired_leases(&self) -> Result<usize, K8sWorkerError> {
-        let inventory = self.inner.confirmed_lease_inventory().await;
         let mut error = None;
-        let mut expired = HashSet::new();
-        match inventory {
+        let mut reclaimed = HashSet::new();
+        match self.inner.confirmed_lease_inventory().await {
             Ok(found) => {
-                for mut found in found
-                    .into_iter()
-                    .filter(|found| found.expired || found.preparing_revision.is_some())
-                {
+                let ready = match self.ready_assignments().await {
+                    Ok(ready) => ready,
+                    Err(cause) => {
+                        error = Some(cause);
+                        HashSet::new()
+                    }
+                };
+                for mut found in found {
                     let lease = LeaseId::new(found.lease_id.clone());
                     // An allocation holds this gate until it has recorded its grant or failed.
                     let Ok(_gate) = self.authority_gate(&lease).try_lock_owned() else {
                         continue;
                     };
-                    if self.observed_assignment(&mut found)? && self.queue_observed_cleanup(&lease, &found).await {
-                        expired.insert(lease);
+                    match self.observed_assignment(&mut found) {
+                        Ok(true) => {}
+                        Ok(false) => continue,
+                        Err(cause) => {
+                            error.get_or_insert(cause.into());
+                            continue;
+                        }
+                    }
+                    if found.expired || found.preparing_revision.is_some() {
+                        if self.queue_observed_cleanup(&lease, &found).await {
+                            reclaimed.insert(lease);
+                        }
+                    } else if (found.allocation.is_none() || ready.contains(&lease))
+                        && let Err(cause) = self.adopt_observed(lease, found).await
+                    {
+                        error.get_or_insert(cause);
                     }
                 }
             }
@@ -119,7 +157,7 @@ impl K8sWorkerProvider {
                 continue;
             };
             match self.retry_lease_cleanup(&lease).await {
-                Ok(released) => swept += usize::from(released && expired.contains(&lease)),
+                Ok(released) => swept += usize::from(released && reclaimed.contains(&lease)),
                 Err(cause) => {
                     tracing::warn!(lease_id = %lease, error = %cause, "Kubernetes lease cleanup remains pending");
                     error.get_or_insert(cause);
@@ -184,7 +222,7 @@ impl K8sWorkerProvider {
                 tokio::select! {
                     _ = ticker.tick() => match self.sweep_expired_leases().await {
                         Ok(0) => {}
-                        Ok(swept) => tracing::info!(swept, "tore down expired leases"),
+                        Ok(swept) => tracing::info!(swept, "tore down expired or interrupted leases"),
                         Err(error) => tracing::warn!(error = %error, "lease job sweep failed"),
                     },
                     _ = cancel.cancelled() => break,

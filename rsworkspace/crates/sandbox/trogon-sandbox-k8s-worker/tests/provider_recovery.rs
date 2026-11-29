@@ -452,3 +452,34 @@ async fn authority_purges_leases_kept_for_cleanup() -> TestResult {
     assert_eq!(provider.active_lease_count().await, 0);
     Ok(())
 }
+
+/// A lease whose Pod was not ready when the worker restarted is adopted by a later sweep once the Pod is ready, so
+/// its verbs find the sandbox again instead of waiting for the lease to expire.
+#[tokio::test]
+async fn a_sweep_adopts_a_lease_whose_pod_became_ready_after_recovery() -> TestResult {
+    let world = World::start().await?;
+    let first = world.restarted(identified(), false).await?;
+    let lease = lease_id("lease-late");
+    first.lease(&lease_request()?, &lease).await?;
+    let pod_ready = |ready: bool| {
+        for ((kind, _), object) in world.cluster.state().objects.iter_mut() {
+            if kind == "pods" {
+                object["status"]["phase"] = json!(if ready { "Running" } else { "Pending" });
+                object["status"]["containerStatuses"][0]["ready"] = json!(ready);
+            }
+        }
+    };
+    pod_ready(false);
+    let second = world.restarted(identified(), false).await?;
+    assert_eq!(second.recover_leases().await?.cold, 0);
+    assert!(!second.holds_lease(&lease).await);
+
+    pod_ready(true);
+    assert_eq!(
+        second.sweep_expired_leases().await?,
+        0,
+        "an adopted lease is not counted as expired"
+    );
+    assert!(second.holds_lease(&lease).await);
+    Ok(())
+}
