@@ -92,6 +92,38 @@ impl K8sMicroVmProvider {
         Ok(observed == *receipt)
     }
 
+    /// Starts deletion at the revision where the Job was still preparing. A changed Job
+    /// must be inventoried again before touching any of its dependents.
+    pub async fn discard_preparing_job(
+        &self,
+        owner: &K8sResourceReceipt,
+        revision: &str,
+    ) -> Result<bool, K8sProviderError> {
+        if owner.kind() != K8sResourceKind::Job || owner.namespace() != self.config.namespace {
+            return Err(K8sOwnershipError::JobOutsideNamespace.into());
+        }
+        if let Err(error) = self.ops.delete_resource(owner, Some(revision)).await {
+            let Some(current) = self
+                .ops
+                .resource_metadata(owner.kind(), owner.namespace(), owner.name())
+                .await?
+            else {
+                return Ok(true);
+            };
+            let observed = K8sResourceReceipt::from_metadata(owner.kind(), owner.namespace(), &current)?;
+            if observed.name() != owner.name() {
+                return Err(K8sOwnershipError::InspectionNameMismatch.into());
+            }
+            if observed == *owner && current.deletion_timestamp.is_none() {
+                if current.resource_version.as_deref() != Some(revision) {
+                    return Ok(false);
+                }
+                return Err(error.into());
+            }
+        }
+        Ok(true)
+    }
+
     pub async fn owned_resource_receipts(
         &self,
         owner: &K8sResourceReceipt,
@@ -349,6 +381,17 @@ impl K8sMicroVmProvider {
                 owner,
                 pod,
                 resources,
+                preparing_revision: job.metadata.resource_version.filter(|_| {
+                    job.spec.as_ref().and_then(|spec| spec.suspend) == Some(true)
+                        && job
+                            .metadata
+                            .annotations
+                            .as_ref()
+                            .and_then(|annotations| {
+                                annotations.get(crate::k8s_ops::constants::PREPARING_JOB_ANNOTATION)
+                            })
+                            .is_some_and(|value| value == "true")
+                }),
                 expired,
             });
         }
@@ -403,6 +446,7 @@ impl K8sMicroVmProvider {
                 owner: owner.clone(),
                 pod: (pod_is_running(&pod) && pod.metadata.deletion_timestamp.is_none()).then_some(owner),
                 resources,
+                preparing_revision: None,
                 expired: pod.metadata.deletion_timestamp.is_some()
                     || listing.clock.is_some_and(|now| warm_pod_outlived_deadline(&pod, now)),
             });

@@ -10,7 +10,9 @@ use support::*;
 use tokio::process::{Child, Command};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_sandbox_contract::ProviderKind;
+use trogon_sandbox_protocol::Provider;
 use trogon_sandbox_protocol::{nats_transfer, subjects};
+use trogon_sandbox_providers::K8sMicroVmConfig;
 
 const BINARY: &str = env!("CARGO_BIN_EXE_trogon-sandbox-k8s-worker");
 const UNUSED_NATS: &str = "nats://127.0.0.1:9";
@@ -121,6 +123,37 @@ async fn serve(command: &mut Command, nats: &JetStreamTestServer) -> Boxed<(Chil
 async fn stop(mut child: Child) -> Boxed<std::process::ExitStatus> {
     interrupt(&child)?;
     Ok(tokio::time::timeout(Duration::from_secs(60), child.wait()).await??)
+}
+
+#[tokio::test]
+async fn the_first_heartbeat_reserves_a_slot_for_unfinished_cleanup_after_restart() -> TestResult {
+    let world = World::persisting(K8sMicroVmConfig::new(NAMESPACE).with_worker_identity("worker-binary")).await?;
+    let lease = lease_id("lease-incomplete");
+    world.cluster.state().lose_job_create_reply = true;
+    assert!(world.provider.lease(&lease_request()?, &lease).await.is_err());
+    let name = world.cluster.names("jobs").pop().ok_or("missing preparing Job")?;
+    let key = ("jobs".to_string(), name);
+    world.cluster.state().objects.get_mut(&key).ok_or("missing Job")?["metadata"]["finalizers"] =
+        json!(["fixture.example/cleanup"]);
+    let directory = tempfile::tempdir()?;
+    let config = kubeconfig(directory.path(), world.cluster.endpoint())?;
+    let url = format!("nats://{}", world.nats.address());
+    let (child, beat) = serve(&mut worker(&url, &config), &world.nats).await?;
+    assert_eq!(beat["capacity"]["current_leases"], 1);
+    assert!(world.cluster.state().objects[&key]["metadata"]["deletionTimestamp"].is_string());
+    assert!(stop(child).await?.success());
+
+    world
+        .cluster
+        .state()
+        .objects
+        .get_mut(&key)
+        .ok_or("Job deleted before finalization")?["metadata"]["finalizers"] = json!([]);
+    let (child, beat) = serve(&mut worker(&url, &config), &world.nats).await?;
+    assert_eq!(beat["capacity"]["current_leases"], 0);
+    assert!(world.cluster.names("jobs").is_empty());
+    assert!(stop(child).await?.success());
+    Ok(())
 }
 
 #[tokio::test]

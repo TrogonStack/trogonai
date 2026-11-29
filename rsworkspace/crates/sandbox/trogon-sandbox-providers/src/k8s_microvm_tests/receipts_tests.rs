@@ -49,11 +49,25 @@ async fn a_receipt_scoped_warm_pod_owns_the_policy_applied_after_its_claim() -> 
         .apply_network_policy_to_claimed_warm_pod(&pod_name, "lease-a", &NetworkPolicy::DenyAll)
         .await?;
 
-    assert!(policy.is_some());
-    let owners = mock.resource_owners();
-    let (resource, owner) = owners.last().ok_or("no ownership was recorded")?;
-    assert_eq!(resource.kind(), K8sResourceKind::NetworkPolicy);
-    assert_eq!((owner.kind(), owner.name()), (K8sResourceKind::Pod, pod_name.as_str()));
+    let [created] = mock
+        .created_network_policies()
+        .try_into()
+        .map_err(|_| "expected one policy")?;
+    assert_eq!(created.metadata.name, policy);
+    let receipts = p.resource_receipts();
+    let pod = receipts
+        .iter()
+        .find(|r| r.kind() == K8sResourceKind::Pod && r.name() == pod_name)
+        .ok_or("missing Pod receipt")?;
+    assert!(
+        pod.owns(&created.metadata),
+        "policy create must carry the claimed Pod UID"
+    );
+    assert!(
+        receipts
+            .iter()
+            .any(|r| r.kind() == K8sResourceKind::NetworkPolicy && Some(r.uid()) == created.metadata.uid.as_deref())
+    );
     Ok(())
 }
 
@@ -70,6 +84,7 @@ async fn a_policy_for_a_pod_this_scope_never_recorded_has_no_owner_to_attach_to(
         matches!(result, Err(K8sProviderError::WarmPolicyWithoutOwner)),
         "{result:?}"
     );
+    assert!(mock.created_network_policies().is_empty());
     Ok(())
 }
 

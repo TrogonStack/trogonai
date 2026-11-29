@@ -1,8 +1,9 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
 use trogon_sandbox_contract::{LeaseId, NetworkPolicy, SandboxSpec};
-use trogon_sandbox_providers::{K8sResourceKind, lease_request_secret_name};
+use trogon_sandbox_providers::{ConfirmedK8sLease, K8sResourceKind, lease_request_secret_name};
 
 use crate::active_k8s_lease::ActiveK8sLease;
 use crate::{K8sWorkerError, K8sWorkerProvider, LeaseRecovery};
@@ -18,12 +19,11 @@ impl K8sWorkerProvider {
         for found in self.inner.confirmed_lease_inventory().await? {
             let lease_id = LeaseId::new(found.lease_id.clone());
             let _gate = self.authority_gate(&lease_id).lock_owned().await;
-            if found.expired {
-                match self.inner.release_resources(&found.resources).await {
-                    Ok(()) => recovery.swept += 1,
-                    Err(error) => {
-                        tracing::warn!(lease_id = %lease_id, %error, "retaining expired Kubernetes cleanup receipts");
-                        self.cleanup.lock().await.insert(lease_id, found.resources);
+            if found.expired || found.preparing_revision.is_some() {
+                if self.queue_observed_cleanup(&lease_id, &found).await {
+                    match self.retry_lease_cleanup(&lease_id).await {
+                        Ok(released) => recovery.swept += usize::from(released),
+                        Err(error) => tracing::warn!(%lease_id, %error, "Kubernetes cleanup remains pending"),
                     }
                 }
                 continue;
@@ -67,34 +67,81 @@ impl K8sWorkerProvider {
     }
 
     pub async fn sweep_expired_leases(&self) -> Result<usize, K8sWorkerError> {
-        let expired = self.inner.confirmed_lease_inventory().await?;
-        let mut swept = 0;
-        for found in expired.into_iter().filter(|found| found.expired) {
-            let lease_id = LeaseId::new(found.lease_id.clone());
-            let _gate = self.authority_gate(&lease_id).lock_owned().await;
-            if self
-                .active
-                .lock()
-                .await
-                .get(&lease_id)
-                .is_some_and(|held| held.owner != found.owner)
-            {
-                continue;
+        let inventory = self.inner.confirmed_lease_inventory().await;
+        let mut error = None;
+        let mut expired = HashSet::new();
+        match inventory {
+            Ok(found) => {
+                for found in found
+                    .into_iter()
+                    .filter(|found| found.expired || found.preparing_revision.is_some())
+                {
+                    let lease = LeaseId::new(found.lease_id.clone());
+                    // An allocation holds this gate until it has recorded its grant or failed.
+                    let Ok(_gate) = self.authority_gate(&lease).try_lock_owned() else {
+                        continue;
+                    };
+                    if self.queue_observed_cleanup(&lease, &found).await {
+                        expired.insert(lease);
+                    }
+                }
             }
-            self.cleanup
-                .lock()
-                .await
-                .entry(lease_id.clone())
-                .or_insert(found.resources);
-            self.cancel_locked(&lease_id).await?;
-            swept += 1;
+            Err(cause) => error = Some(cause.into()),
         }
         let pending: Vec<_> = self.cleanup.lock().await.keys().cloned().collect();
+        let mut swept = 0;
         for lease in pending {
-            let _gate = self.authority_gate(&lease).lock_owned().await;
-            self.cancel_locked(&lease).await?;
+            let Ok(_gate) = self.authority_gate(&lease).try_lock_owned() else {
+                continue;
+            };
+            match self.retry_lease_cleanup(&lease).await {
+                Ok(released) => swept += usize::from(released && expired.contains(&lease)),
+                Err(cause) => {
+                    tracing::warn!(lease_id = %lease, error = %cause, "Kubernetes lease cleanup remains pending");
+                    error.get_or_insert(cause);
+                }
+            }
         }
-        Ok(swept)
+        error.map_or(Ok(swept), Err)
+    }
+
+    /// Called with the lease gate. Inventory may have observed a Job just before its
+    /// allocation completed, so check local custody and the observed Job revision.
+    async fn queue_observed_cleanup(&self, lease: &LeaseId, found: &ConfirmedK8sLease) -> bool {
+        if self
+            .active
+            .lock()
+            .await
+            .get(lease)
+            .is_some_and(|held| held.owner != found.owner || !found.expired)
+        {
+            return false;
+        }
+        self.cleanup
+            .lock()
+            .await
+            .entry(lease.clone())
+            .or_default()
+            .observe(found)
+    }
+
+    async fn retry_lease_cleanup(&self, lease: &LeaseId) -> Result<bool, K8sWorkerError> {
+        let Some(receipts) = self.confirmed_cleanup(lease).await? else {
+            return Ok(false);
+        };
+        let different_owner = self
+            .active
+            .lock()
+            .await
+            .get(lease)
+            .is_some_and(|held| !receipts.contains(&held.owner));
+        if different_owner {
+            self.inner.release_resources(&receipts).await?;
+            self.cleanup.lock().await.remove(lease);
+        } else {
+            self.cancel_locked(lease).await?;
+        }
+        Ok(true)
     }
 
     /// Runs [`Self::sweep_expired_leases`] every `interval` until `cancel`.

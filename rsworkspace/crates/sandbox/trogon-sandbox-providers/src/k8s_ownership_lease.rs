@@ -7,4 +7,6 @@ pub struct ConfirmedK8sLease {
     pub pod: Option<K8sResourceReceipt>,
     pub resources: Vec<K8sResourceReceipt>,
     pub expired: bool,
+    /// Job revision observed with both the worker's preparation annotation and suspension.
+    pub preparing_revision: Option<String>,
 }

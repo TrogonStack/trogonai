@@ -262,9 +262,18 @@ impl K8sMicroVmProvider {
             return Err(K8sProviderError::WarmPodPolicyNeedsEgressProxy);
         }
         let selector = BTreeMap::from([(LABEL_LEASE_ID.to_string(), lease_id.to_string())]);
-        let Some(manifest) = build_network_policy_manifest(&selector, policy, &self.config.namespace, pod_name) else {
+        let Some(mut manifest) = build_network_policy_manifest(&selector, policy, &self.config.namespace, pod_name)
+        else {
             return Ok(None);
         };
+        if self.receipts.is_some() {
+            let owner = self
+                .resource_receipts()
+                .into_iter()
+                .find(|receipt| receipt.kind() == K8sResourceKind::Pod && receipt.name() == pod_name)
+                .ok_or(K8sProviderError::WarmPolicyWithoutOwner)?;
+            manifest.metadata.owner_references = Some(vec![owner.owner_reference()]);
+        }
         let name = manifest.metadata.name.clone();
         let created = self
             .ops
@@ -272,16 +281,6 @@ impl K8sMicroVmProvider {
             .await
             .map_err(K8sProviderError::CreateWarmPodNetworkPolicy)?;
         self.record_created_resource(K8sResourceKind::NetworkPolicy, &created.metadata)?;
-        if self.receipts.is_some() {
-            let owner = self
-                .resource_receipts()
-                .into_iter()
-                .find(|receipt| receipt.kind() == K8sResourceKind::Pod && receipt.name() == pod_name)
-                .ok_or(K8sProviderError::WarmPolicyWithoutOwner)?;
-            let kind = K8sResourceKind::NetworkPolicy;
-            let receipt = K8sResourceReceipt::from_metadata(kind, &self.config.namespace, &created.metadata)?;
-            self.ops.set_resource_owner(&receipt, &owner).await?;
-        }
         Ok(name)
     }
 

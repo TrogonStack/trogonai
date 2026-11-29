@@ -150,6 +150,14 @@ impl K8sOps for RealK8sOps {
         Ok(crate::k8s_ownership_cluster::inspect_resource_metadata(&self.client, kind, namespace, name).await?)
     }
 
+    async fn resume_owned_job(&self, owner: &K8sResourceReceipt) -> Result<Job, K8sOpsError> {
+        let jobs = Api::<Job>::namespaced(self.client.clone(), owner.namespace());
+        let patch = serde_json::json!({"metadata": {"uid": owner.uid(), "annotations": {(crate::k8s_ops::constants::PREPARING_JOB_ANNOTATION): null}}, "spec": {"suspend": false}});
+        Ok(jobs
+            .patch(owner.name(), &PatchParams::default(), &Patch::Merge(patch))
+            .await?)
+    }
+
     async fn delete_resource(
         &self,
         receipt: &K8sResourceReceipt,
