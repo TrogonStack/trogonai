@@ -6,7 +6,10 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use crate::handoff::{ClaimRequest, HandoffError, HandoffStore, RecoveryLimit, Settlement, WorkerClaim, WorkerId};
+use crate::handoff::{
+    ClaimRequest, HandoffError, HandoffStore, RecoveryLimit, Settlement, WorkerAdmissionId, WorkerAdmissionMetadata,
+    WorkerAdmissionRequest, WorkerAdmissionStatus, WorkerClaim, WorkerId, worker_admission_fingerprint,
+};
 use crate::journal::{JournalId, JournalStoreError, LoadBounds};
 use crate::scope_lifecycle::{
     MAX_SCOPE_CHANGES, ScopeAdmin, ScopeAdminError, ScopeAdminStore, ScopeChange, ScopeChangeId, ScopeDisposition,
@@ -408,10 +411,6 @@ pub fn unchanged_dispositions_cannot_reauthorize_or_consume_generations(fixture:
 }
 
 pub fn prepared_admission_cannot_revive_its_source_generation_after_resume(fixture: impl Fixture) {
-    use crate::handoff::{
-        WorkerAdmissionId, WorkerAdmissionMetadata, WorkerAdmissionRequest, WorkerAdmissionStatus,
-        worker_admission_fingerprint,
-    };
     block_on(async {
         let source = claim(&fixture).await;
         let store = fixture.store();

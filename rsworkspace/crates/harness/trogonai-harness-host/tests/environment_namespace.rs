@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use trogonai_harness_host::{
-    AgentIdentity, Command, Environment, InvalidProfileRoot, MapEnvironment, ParentEnvironment, selected_profile,
+    AgentIdentity, Command, Environment, InvalidProfileRootError, MapEnvironment, ParentEnvironment, selected_profile,
 };
 use trogonai_harness_types::Profile;
 
@@ -58,7 +58,7 @@ fn an_invalid_application_home_fails_instead_of_selecting_the_default() {
 
         assert_eq!(
             selected_profile(&environment),
-            Err(InvalidProfileRoot),
+            Err(InvalidProfileRootError),
             "invalid explicit root: {root:?}"
         );
     }
@@ -78,7 +78,7 @@ fn an_opaque_application_home_fails_instead_of_looking_unset() {
         }
     }
 
-    assert_eq!(selected_profile(&OpaqueProfileRoot), Err(InvalidProfileRoot));
+    assert_eq!(selected_profile(&OpaqueProfileRoot), Err(InvalidProfileRootError));
 }
 
 #[test]

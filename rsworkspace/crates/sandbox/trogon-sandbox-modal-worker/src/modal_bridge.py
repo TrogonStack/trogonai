@@ -45,8 +45,20 @@ def _state_of(sandbox):
     return "finished", code
 
 
+def _lookup_app(modal, req, create_if_missing):
+    """The app sandboxes are created under, in the configured environment.
+
+    An app made by `App.lookup(create_if_missing=True)` is a deployed app, which is what
+    named sandboxes need.
+    """
+    kwargs = {"create_if_missing": create_if_missing}
+    if req.get("environment"):
+        kwargs["environment_name"] = req["environment"]
+    return modal.App.lookup(req["app_name"], **kwargs)
+
+
 def op_create(modal, req):
-    app = modal.App.lookup(req["app_name"], create_if_missing=True)
+    app = _lookup_app(modal, req, create_if_missing=True)
     if req.get("image_id"):
         # A filesystem snapshot taken by `snapshot`; the id is the `modal.Image` object id.
         image = modal.Image.from_id(req["image_id"])
@@ -75,10 +87,14 @@ def op_create(modal, req):
         kwargs["outbound_cidr_allowlist"] = list(req["outbound_cidr_allowlist"])
     if req.get("encrypted_ports"):
         kwargs["encrypted_ports"] = [int(p) for p in req["encrypted_ports"]]
+    # Tags and the name go in with the create call, so the sandbox is never visible untagged and Modal refuses a
+    # second running sandbox under the same name.
+    if req.get("tags"):
+        kwargs["tags"] = dict(req["tags"])
+    if req.get("name"):
+        kwargs["name"] = req["name"]
 
     sandbox = modal.Sandbox.create(**kwargs)
-    if req.get("tags"):
-        sandbox.set_tags(dict(req["tags"]))
 
     state, exit_code = _state_of(sandbox)
     return {"id": sandbox.object_id, "state": state, "exit_code": exit_code}
@@ -110,9 +126,27 @@ def op_write_file(modal, req):
 
 
 def op_terminate(modal, req):
+    """Terminate the sandbox and wait until Modal reports it finished.
+
+    `terminate()` is a no-op for a sandbox that already finished, so a repeat is safe.
+    """
     sandbox = modal.Sandbox.from_id(req["sandbox_id"])
-    sandbox.terminate()
-    return {"terminated": True}
+    exit_code = sandbox.terminate(wait=True)
+    return {"terminated": True, "exit_code": exit_code}
+
+
+def op_find_tagged(modal, req):
+    """List the unfinished sandboxes of the app that carry one tag.
+
+    `Sandbox.list` returns only sandboxes that have not finished. An app that does not
+    exist has none.
+    """
+    try:
+        app = _lookup_app(modal, req, create_if_missing=False)
+    except modal.exception.NotFoundError:
+        return {"sandbox_ids": []}
+    tags = {req["key"]: req["value"]}
+    return {"sandbox_ids": [sandbox.object_id for sandbox in modal.Sandbox.list(app_id=app.app_id, tags=tags)]}
 
 
 def op_tunnels(modal, req):
@@ -152,6 +186,7 @@ OPS = {
     "exec": op_exec,
     "write_file": op_write_file,
     "terminate": op_terminate,
+    "find_tagged": op_find_tagged,
     "tunnels": op_tunnels,
     "snapshot": op_snapshot,
 }

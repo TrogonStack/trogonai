@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use crate::private_state::{HostFailure, PrivateDirHandle};
+use crate::private_state::{HostFailureError, PrivateDirHandle};
 
 /// Why an absolute path could not be opened as a private directory.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -31,7 +31,7 @@ pub enum PrivateStateError {
     Traversal(PathBuf),
     /// The filesystem refused a step of the walk.
     #[error("{0}")]
-    Host(HostFailure),
+    Host(HostFailureError),
 }
 
 /// Opens a fresh [`PrivateDirHandle`] at an absolute path.
@@ -45,7 +45,7 @@ pub trait PrivateRoots: Send + Sync {
     /// [`PrivateStateError::NotAbsolute`] for a relative path,
     /// [`PrivateStateError::Traversal`] for a path with a `.` or `..`
     /// component, and [`PrivateStateError::Host`] for anything the filesystem
-    /// refused along the way, including [`HostFailure::Symlink`] for a
+    /// refused along the way, including [`HostFailureError::Symlink`] for a
     /// component that turned out to be a link.
     fn open_dir(&self, path: &Path) -> Result<Arc<dyn PrivateDirHandle>, PrivateStateError>;
 }
@@ -71,22 +71,24 @@ pub async fn open_profile_parent(
     let parent = root
         .parent()
         .filter(|_| root.file_name().is_some())
-        .ok_or(PrivateStateError::Host(HostFailure::WrongKind))?;
+        .ok_or(PrivateStateError::Host(HostFailureError::WrongKind))?;
     let mut missing = Vec::new();
     let mut candidate = parent;
     let mut handle = loop {
         match roots.open_dir(candidate) {
             Ok(handle) => break handle,
-            Err(PrivateStateError::Host(HostFailure::NotFound)) if !create => return Ok(None),
-            Err(PrivateStateError::Host(HostFailure::NotFound)) => {
+            Err(PrivateStateError::Host(HostFailureError::NotFound)) if !create => return Ok(None),
+            Err(PrivateStateError::Host(HostFailureError::NotFound)) => {
                 let name = candidate
                     .file_name()
                     .and_then(|name| name.to_str())
-                    .ok_or(PrivateStateError::Host(HostFailure::WrongKind))?;
-                missing.push(crate::LeafName::new(name).map_err(|_| PrivateStateError::Host(HostFailure::WrongKind))?);
+                    .ok_or(PrivateStateError::Host(HostFailureError::WrongKind))?;
+                missing.push(
+                    crate::LeafName::new(name).map_err(|_| PrivateStateError::Host(HostFailureError::WrongKind))?,
+                );
                 candidate = candidate
                     .parent()
-                    .ok_or(PrivateStateError::Host(HostFailure::NotFound))?;
+                    .ok_or(PrivateStateError::Host(HostFailureError::NotFound))?;
             }
             Err(error) => return Err(error),
         }
@@ -116,12 +118,4 @@ impl PrivateRoots for NoPrivateRoots {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_host_with_nowhere_to_open_says_so_rather_than_failing_obscurely() {
-        let opened = NoPrivateRoots.open_dir(Path::new("/tmp/trogonai-terminal-host"));
-        assert_eq!(opened.err(), Some(PrivateStateError::Unsupported));
-    }
-}
+mod tests;

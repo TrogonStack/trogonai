@@ -1,4 +1,7 @@
-use async_nats::jetstream::{context::GetStreamError, stream::InfoError};
+use async_nats::jetstream::{
+    context::GetStreamError,
+    stream::{InfoError, RetentionPolicy},
+};
 use tracing::info;
 use trogon_nats::jetstream::{
     JetStreamContext, JetStreamGetStream, JetStreamGetStreamInfo, ProvisionedStreamField, is_get_stream_not_found,
@@ -23,6 +26,15 @@ pub enum ProvisionError<Source> {
     },
     #[error("stream {stream} has no exclusive subject ownership for ACP prefix {}", .prefix.as_str())]
     OwnershipMismatch { stream: String, prefix: AcpPrefix },
+    /// NATS cannot change a stream's retention in place, so provisioning
+    /// refuses instead of dropping what the stream holds. Delete the stream
+    /// and provision again (ADR#0100).
+    #[error("stream {stream} has {live:?} retention, not {declared:?}; delete it and provision again")]
+    RetentionMismatch {
+        stream: String,
+        live: RetentionPolicy,
+        declared: RetentionPolicy,
+    },
     #[error("stream provisioning failed for {stream}")]
     Reconcile {
         stream: String,
@@ -55,6 +67,7 @@ where
 {
     let configs: Vec<_> = streams.into_iter().map(|stream| stream.config(prefix)).collect();
     let namespace = AcpSubjectNamespace::new(prefix);
+    let mut retention_mismatch = None;
     // Stream names normalize distinct prefixes, so check every owner before any write.
     for config in &configs {
         let current = match js.get_stream(&config.name).await {
@@ -77,6 +90,17 @@ where
                 prefix: prefix.clone(),
             });
         }
+        if info.config.retention != config.retention && retention_mismatch.is_none() {
+            retention_mismatch = Some(ProvisionError::RetentionMismatch {
+                stream: config.name.clone(),
+                live: info.config.retention,
+                declared: config.retention,
+            });
+        }
+    }
+    // Reported once every stream is inspected, and before any write.
+    if let Some(mismatch) = retention_mismatch {
+        return Err(mismatch);
     }
     for config in configs {
         let name = config.name.clone();

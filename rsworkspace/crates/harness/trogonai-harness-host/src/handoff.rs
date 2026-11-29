@@ -9,15 +9,10 @@ use trogonai_harness_types::{ContentHash, UnixMillis};
 use crate::journal::{
     JournalCursor, JournalEpoch, JournalId, JournalLoad, JournalStore, JournalStoreError, LoadBounds,
 };
+use crate::scope_status::ScopeStatus;
 
-/// Maximum successor claims allowed for one unresolved turn.
-pub const MAX_RECOVERY_CLAIMS: usize = 64;
-/// Maximum terminal repair claims before a session remains durably halted.
-pub const MAX_TERMINAL_REPAIRS: usize = 2;
-/// Maximum immutable worker-admission identities retained per journal.
-pub const MAX_WORKER_ADMISSIONS: usize = 64;
-/// Maximum immutable host metadata bytes bound to one worker admission.
-pub const MAX_WORKER_ADMISSION_BYTES: usize = 8 * 1024;
+mod constants;
+pub use constants::{MAX_RECOVERY_CLAIMS, MAX_TERMINAL_REPAIRS, MAX_WORKER_ADMISSION_BYTES, MAX_WORKER_ADMISSIONS};
 
 /// A bounded successor budget for one unresolved turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -356,7 +351,7 @@ pub trait HandoffStore: JournalStore {
     /// Active at generation one. An unknown backend must refuse, never assume
     /// Active. Every claim/effect/claimed-write transaction must enforce policy
     /// and bind its claim generation so explicit resume cannot revive old claims.
-    async fn scope_status(&self, _journal: &JournalId) -> Result<crate::scope_lifecycle::ScopeStatus, HandoffError> {
+    async fn scope_status(&self, _journal: &JournalId) -> Result<ScopeStatus, HandoffError> {
         Err(HandoffError::Unsupported)
     }
 
@@ -483,38 +478,4 @@ pub trait HandoffStore: JournalStore {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn admission_metadata_and_identity_are_bounded_before_store_effects() {
-        assert_eq!(WorkerAdmissionMetadata::new(Vec::new()), Err(HandoffError::Invalid));
-        assert_eq!(
-            WorkerAdmissionMetadata::new(vec![0; MAX_WORKER_ADMISSION_BYTES + 1]),
-            Err(HandoffError::Invalid)
-        );
-        assert_eq!(
-            WorkerAdmissionMetadata::new(vec![0; MAX_WORKER_ADMISSION_BYTES])
-                .expect("exact finite metadata bound")
-                .as_bytes()
-                .len(),
-            MAX_WORKER_ADMISSION_BYTES
-        );
-        assert_eq!(WorkerAdmissionId::new(""), Err(HandoffError::Invalid));
-        assert_eq!(WorkerAdmissionId::new("x".repeat(129)), Err(HandoffError::Invalid));
-    }
-
-    #[test]
-    fn recovery_limit_rejects_zero_and_unbounded_host_recovery() {
-        assert_eq!(RecoveryLimit::new(0), Err(HandoffError::Invalid));
-        assert_eq!(RecoveryLimit::new(MAX_RECOVERY_CLAIMS + 1), Err(HandoffError::Invalid));
-        assert!(RecoveryLimit::default().get() <= MAX_RECOVERY_CLAIMS);
-    }
-
-    #[test]
-    fn worker_identity_rejects_empty_overlong_and_control_values() {
-        for value in ["".to_owned(), "x".repeat(129), "worker\n".to_owned()] {
-            assert_eq!(WorkerId::new(value), Err(HandoffError::Invalid));
-        }
-    }
-}
+mod tests;

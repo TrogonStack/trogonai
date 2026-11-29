@@ -95,6 +95,7 @@ fn bridge_values_deserialize_and_specs_serialize_without_unset_fields() -> TestR
         region: None,
         env: Vec::new(),
         tags: Vec::new(),
+        name: None,
         block_network: false,
         outbound_cidr_allowlist: Vec::new(),
         encrypted_ports: Vec::new(),

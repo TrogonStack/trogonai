@@ -13,3 +13,7 @@ pub const SESSION_READY_SUFFIX: &str = ".agent.ext.ready";
 pub const RESUBSCRIBE_DEADLINE: Duration = acp_nats::jetstream::consumers::COMMANDS_ACK_WAIT;
 pub const RESUBSCRIBE_MIN_DELAY: Duration = Duration::from_millis(250);
 pub const RESUBSCRIBE_MAX_DELAY: Duration = Duration::from_secs(10);
+
+/// How often a host checks whether the commands it settled are deleted from
+/// COMMANDS, so it can stop tracking them.
+pub const SETTLED_RECHECK_INTERVAL: Duration = Duration::from_secs(10);

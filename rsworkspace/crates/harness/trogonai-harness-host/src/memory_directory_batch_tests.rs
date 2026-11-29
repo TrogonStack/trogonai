@@ -1,4 +1,8 @@
+#[cfg(unix)]
+use std::ffi::OsString;
 use std::num::NonZeroUsize;
+#[cfg(unix)]
+use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 
 use futures_executor::block_on;
@@ -282,9 +286,6 @@ fn failures_preserve_refusal_kind_and_do_not_turn_absence_into_empty_coverage() 
 #[cfg(unix)]
 #[test]
 fn non_utf8_children_are_retained_and_spend_the_raw_budget() {
-    use std::ffi::OsString;
-    use std::os::unix::ffi::OsStringExt;
-
     block_on(async {
         let name = Path::new("/w").join(OsString::from_vec(vec![0xff]));
         let files = MemoryFileSystem::new().with_bytes(&name, b"bytes".to_vec());

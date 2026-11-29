@@ -1,12 +1,9 @@
 use crate::client_gate::{AdmitAll, ClientGate, scope_request_client};
 use crate::constants::SESSION_READY_SUFFIX;
-use acp_nats::constants::RESUME_REWIND;
-use acp_nats::jetstream::consumers::{
-    COMMANDS_CONSUMER_DURABLE, agent_commands_consumer, resumed_agent_commands_consumer,
-};
+use acp_nats::jetstream::consumers::agent_commands_consumer;
 use acp_nats::jetstream::streams::commands_stream_name;
 use acp_nats::nats::subscriptions::{AllAgentExtSubject, AllAgentSubject, GlobalAllSubject};
-use acp_nats::nats::{GlobalAgentMethod, ParsedAgentSubject, SessionAgentMethod, parse_agent_subject};
+use acp_nats::nats::{AcpStream, GlobalAgentMethod, ParsedAgentSubject, SessionAgentMethod, parse_agent_subject};
 use acp_nats::wire::{
     encode_agent_error, encode_success, req_id_from_request_headers, response_id_from_request_headers,
 };
@@ -20,8 +17,8 @@ use agent_client_protocol::v1::schema::{
 };
 use async_nats::Message;
 use async_nats::jetstream::AckKind;
-use async_nats::jetstream::consumer::{DeliverPolicy, pull};
 use async_nats::jetstream::context::GetStreamError;
+use async_nats::jetstream::stream::RetentionPolicy;
 #[cfg(test)]
 use bytes::Bytes;
 use futures::future::{Either, LocalBoxFuture, Ready, ready};
@@ -32,11 +29,11 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 use tracing::{debug, info, warn};
 use trogon_nats::jetstream::{
-    ConsumerLoss, JetStreamConsumer, JetStreamCreateConsumer, JetStreamGetOrCreateConsumer, JetStreamGetStream, JsAck,
-    JsAckWith, JsDispatchMessage, JsMessageRef, is_get_stream_not_found, stream_sequence,
+    ConsumerLoss, JetStreamCachedInfo, JetStreamConsumer, JetStreamCreateConsumer, JetStreamDeletedSequences,
+    JetStreamGetStream, JsAck, JsAckWith, JsDispatchMessage, JsMessageRef, is_get_stream_not_found, stream_sequence,
 };
 use trogon_nats::{FlushClient, PublishClient, RequestClient, SubscribeClient};
 
@@ -48,6 +45,15 @@ pub enum ConnectionError {
     JetStream(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("stream {stream} no longer exists; restart the host to provision it again")]
     CommandsStreamMissing { stream: String },
+    /// The durable reads COMMANDS from the start, which is only safe on the
+    /// declared work queue, where an ack deletes the command (ADR#0100); on
+    /// any other retention it would run every stored command again.
+    #[error("stream {stream} has {live:?} retention, not {declared:?}; delete it and provision again")]
+    CommandsRetentionMismatch {
+        stream: String,
+        live: RetentionPolicy,
+        declared: RetentionPolicy,
+    },
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -68,6 +74,7 @@ enum DispatchError {
 
 use crate::constants::{
     DEFAULT_OPERATION_TIMEOUT, KEEPALIVE_INTERVAL, RESUBSCRIBE_DEADLINE, RESUBSCRIBE_MAX_DELAY, RESUBSCRIBE_MIN_DELAY,
+    SETTLED_RECHECK_INTERVAL,
 };
 
 pub struct AgentSideNatsConnection<N> {
@@ -108,7 +115,7 @@ where
     ) -> (Self, impl std::future::Future<Output = Result<(), ConnectionError>>)
     where
         J: JetStreamGetStream<Error = GetStreamError> + 'static,
-        J::Stream: JetStreamGetOrCreateConsumer,
+        J::Stream: JetStreamCreateConsumer + JetStreamDeletedSequences + JetStreamCachedInfo,
         trogon_nats::jetstream::JsMessageOf<J>: JsDispatchMessage,
         CommandsMessagesError<J>: ConsumerLoss,
     {
@@ -128,7 +135,7 @@ where
     ) -> (Self, impl std::future::Future<Output = Result<(), ConnectionError>>)
     where
         J: JetStreamGetStream<Error = GetStreamError> + 'static,
-        J::Stream: JetStreamGetOrCreateConsumer,
+        J::Stream: JetStreamCreateConsumer + JetStreamDeletedSequences + JetStreamCachedInfo,
         CommandsMessagesError<J>: ConsumerLoss,
         trogon_nats::jetstream::JsMessageOf<J>: JsDispatchMessage,
     {
@@ -159,7 +166,7 @@ where
     ) -> (Self, impl std::future::Future<Output = Result<(), ConnectionError>>)
     where
         J: JetStreamGetStream<Error = GetStreamError> + 'static,
-        J::Stream: JetStreamGetOrCreateConsumer,
+        J::Stream: JetStreamCreateConsumer + JetStreamDeletedSequences + JetStreamCachedInfo,
         CommandsMessagesError<J>: ConsumerLoss,
         trogon_nats::jetstream::JsMessageOf<J>: JsDispatchMessage,
     {
@@ -818,7 +825,7 @@ async fn serve_js<N, J, A, G>(
 where
     N: PublishClient + FlushClient + Clone + 'static,
     J: JetStreamGetStream<Error = GetStreamError> + 'static,
-    J::Stream: JetStreamGetOrCreateConsumer,
+    J::Stream: JetStreamCreateConsumer + JetStreamDeletedSequences + JetStreamCachedInfo,
     trogon_nats::jetstream::JsMessageOf<J>: JsDispatchMessage,
     CommandsMessagesError<J>: ConsumerLoss,
     A: AgentHandler + Sync + 'static,
@@ -828,8 +835,13 @@ where
 
     info!(stream = %stream_name, "Starting JetStream consumer for COMMANDS stream");
 
-    let resume = CommandsResume::starting_now();
-    let mut messages = subscribe_commands(&js, &stream_name, agent_commands_consumer()).await?;
+    let deliveries = Deliveries::default();
+    let (mut stream, mut messages) = subscribe_commands(&js, &stream_name).await?;
+    let mut recheck = tokio::time::interval_at(
+        tokio::time::Instant::now() + SETTLED_RECHECK_INTERVAL,
+        SETTLED_RECHECK_INTERVAL,
+    );
+    recheck.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
     let nats = Rc::new(nats);
     let prefix = Rc::new(prefix.clone());
@@ -851,18 +863,22 @@ where
                     return Ok(());
                 }
             },
+            _ = recheck.tick() => {
+                deliveries.forget_deleted(&stream).await;
+                continue;
+            }
         };
         match msg_result {
             Ok(js_msg) => {
-                let (js_msg, settle) = match resume.receive(js_msg) {
+                let (js_msg, settle) = match deliveries.receive(js_msg) {
                     Received::New(js_msg, settle) => (js_msg, settle),
-                    // Held and settled with the original (see `CommandsResume`).
+                    // Held and settled with the original (see `Deliveries`).
                     Received::Running => {
                         info!("Command redelivered while still running; not dispatching it again");
                         continue;
                     }
                     Received::Settled(js_msg) => {
-                        info!(subject = %js_msg.message().subject, "Command replayed after this host settled it; acking it");
+                        info!(subject = %js_msg.message().subject, "Command delivered again after this host settled it; acking it");
                         ack_redelivered(&js_msg).await;
                         continue;
                     }
@@ -889,12 +905,12 @@ where
             }
             Err(e) if e.consumer_lost() => {
                 warn!(error = %e, "COMMANDS consumer is gone; recreating it");
-                let config = resumed_agent_commands_consumer(resume.start_replay());
-                messages = tokio::select! {
+                (stream, messages) = tokio::select! {
                     biased;
                     () = &mut stop => break,
-                    result = resubscribe_commands(&js, &stream_name, config) => result?,
+                    result = resubscribe_commands(&js, &stream_name) => result?,
                 };
+                deliveries.forget_deleted(&stream).await;
             }
             Err(e) => {
                 warn!(error = %e, "JetStream consumer error");
@@ -920,29 +936,24 @@ where
     Ok(())
 }
 
-type CommandsConsumer<J> = <<J as JetStreamGetStream>::Stream as JetStreamCreateConsumer>::Consumer;
+type CommandsStream<J> = <J as JetStreamGetStream>::Stream;
+type CommandsConsumer<J> = <CommandsStream<J> as JetStreamCreateConsumer>::Consumer;
 type CommandsMessages<J> = <CommandsConsumer<J> as JetStreamConsumer>::Messages;
 /// The error the COMMANDS consumer's message stream yields for a JetStream
 /// client `J`. The JetStream constructors bound it by `ConsumerLoss`, so
 /// generic callers name it in their own bounds.
 pub type CommandsMessagesError<J> = <CommandsConsumer<J> as JetStreamConsumer>::MessagesError;
 
-/// Opens the stream, creates or updates the durable consumer from `config`,
-/// and starts pulling from it.
-///
-/// An update that NATS refuses binds to the existing durable as it is. NATS
-/// will not move a durable's start position, and the start positions here
-/// differ: `New` at startup, the [`CommandsResume`] point on a recreate, and
-/// whatever another host recreated it with. Updating when NATS allows it still
-/// rolls out changes such as a new `ack_wait` to a durable that already exists.
+/// Opens the stream, creates the durable consumer or binds to it, and starts
+/// pulling from it, with the same config at startup and after a loss
+/// (ADR#0100). Refuses a stream without the declared retention.
 async fn subscribe_commands<J>(
     js: &J,
     stream_name: &str,
-    config: pull::Config,
-) -> Result<CommandsMessages<J>, ConnectionError>
+) -> Result<(CommandsStream<J>, CommandsMessages<J>), ConnectionError>
 where
     J: JetStreamGetStream<Error = GetStreamError>,
-    J::Stream: JetStreamGetOrCreateConsumer,
+    J::Stream: JetStreamCreateConsumer + JetStreamCachedInfo,
 {
     let stream = js.get_stream(stream_name).await.map_err(|e| {
         if is_get_stream_not_found(&e) {
@@ -954,33 +965,35 @@ where
         }
     })?;
 
-    let consumer = match stream.create_consumer(config.clone()).await {
-        Ok(consumer) => consumer,
-        Err(error) => {
-            debug!(%error, "COMMANDS consumer update refused; binding to the existing one");
-            stream
-                .get_or_create_consumer(COMMANDS_CONSUMER_DURABLE, config)
-                .await
-                .map_err(|e| ConnectionError::JetStream(Box::new(e)))?
-        }
-    };
+    let live = stream.cached_info().config.retention;
+    let declared = AcpStream::Commands.retention();
+    if live != declared {
+        return Err(ConnectionError::CommandsRetentionMismatch {
+            stream: stream_name.to_owned(),
+            live,
+            declared,
+        });
+    }
 
-    consumer
+    let consumer = stream
+        .create_consumer(agent_commands_consumer())
+        .await
+        .map_err(|e| ConnectionError::JetStream(Box::new(e)))?;
+
+    let messages = consumer
         .messages()
         .await
-        .map_err(|e| ConnectionError::JetStream(Box::new(e)))
+        .map_err(|e| ConnectionError::JetStream(Box::new(e)))?;
+    Ok((stream, messages))
 }
 
-/// Recreates the consumer after it was lost, starting from `config`'s deliver
-/// policy (see [`CommandsResume`]).
+/// Recreates the consumer after it was lost (see [`subscribe_commands`]).
 ///
 /// The durable is recreated in place, since its config lives here; one that
-/// another host recreated first, or that was never really gone, is bound to
-/// as it is (see [`subscribe_commands`]). The stream is not: its subjects,
-/// retention and limits are provisioned by the host at startup, together with the other ACP streams, which were most likely lost
-/// with it. So a missing stream ends serving with
-/// [`ConnectionError::CommandsStreamMissing`], and the supervisor's restart
-/// provisions everything again.
+/// another host recreated first is bound to. The stream is not: its subjects,
+/// retention and limits are provisioned together with the other ACP streams,
+/// which were most likely lost with it. So a missing stream ends serving with
+/// [`ConnectionError::CommandsStreamMissing`].
 ///
 /// Other failures (NATS unreachable) are retried with backoff for up to
 /// [`RESUBSCRIBE_DEADLINE`], then serving ends so the supervisor restarts the
@@ -988,19 +1001,18 @@ where
 async fn resubscribe_commands<J>(
     js: &J,
     stream_name: &str,
-    config: pull::Config,
-) -> Result<CommandsMessages<J>, ConnectionError>
+) -> Result<(CommandsStream<J>, CommandsMessages<J>), ConnectionError>
 where
     J: JetStreamGetStream<Error = GetStreamError>,
-    J::Stream: JetStreamGetOrCreateConsumer,
+    J::Stream: JetStreamCreateConsumer + JetStreamCachedInfo,
 {
     let deadline = tokio::time::Instant::now() + RESUBSCRIBE_DEADLINE;
     let mut delay = RESUBSCRIBE_MIN_DELAY;
     loop {
-        match subscribe_commands(js, stream_name, config.clone()).await {
-            Ok(messages) => {
+        match subscribe_commands(js, stream_name).await {
+            Ok(subscribed) => {
                 info!(stream = stream_name, "Recreated the COMMANDS consumer");
-                return Ok(messages);
+                return Ok(subscribed);
             }
             Err(e @ ConnectionError::JetStream(_)) if tokio::time::Instant::now() + delay < deadline => {
                 warn!(error = %e, retry_in = ?delay, "Failed to recreate the COMMANDS consumer");
@@ -1012,42 +1024,50 @@ where
     }
 }
 
-/// Where a recreated COMMANDS durable starts, and which of the commands it
-/// replays this host already has.
+/// The COMMANDS deliveries this host must recognise when they come again.
 ///
-/// It starts at the oldest command this host is still running, or right after
-/// the highest stream sequence it saw when none is running. A running command
-/// must be on the new durable: an ack on the lost one settles nothing, and if
-/// this host dies first, only the new durable's `ack_wait` hands the command
-/// to another host. Before any command arrived, it starts at the time this
-/// host subscribed, less [`RESUME_REWIND`] for clock skew between host and
-/// server, which may run a command acked just before then a second time.
+/// COMMANDS is a `WorkQueue` stream (ADR#0100): an ack that lands deletes the
+/// command, and every durable delivers all that remain. A command comes again
+/// when JetStream redelivers it (acks lost in a partition, `ack_wait` out) or
+/// when a recreated durable delivers it from the start.
 ///
-/// A delivery of a command this host is running (a replay, or acks lost in a
-/// partition) is held and acked with the original; one it already settled is
-/// acked without running it again. Commands that another host held unsettled
-/// are delivered again, as they would be after that host's `ack_wait`.
+/// - One this host is still running is held and acked with the original, so
+///   the request is not answered twice.
+/// - One this host settled is acked again without running it. Its ack can
+///   have been lost: sent to a durable that was gone, or before a new one had
+///   delivered it. A successful double ack proves nothing either: while no
+///   durable exists, NATS answers it and keeps the command. So a settled
+///   command stays tracked until the stream shows it deleted.
 ///
 /// Per host on purpose: a command left unsettled by a host that stopped or
 /// crashed must run on the next host, which starts with nothing tracked.
-struct CommandsResume<M> {
-    subscribed_at: SystemTime,
-    deliveries: Rc<RefCell<Deliveries<M>>>,
+/// `tlaworkspace/acp-commands` checks this design (`WorkQueue`).
+struct Deliveries<M> {
+    by_sequence: Rc<RefCell<BTreeMap<u64, Delivery<M>>>>,
 }
 
-struct Deliveries<M> {
-    last_sequence: Option<u64>,
-    /// Commands from the oldest running one on. Settled ones are kept while a
-    /// replay may still deliver them.
-    by_sequence: BTreeMap<u64, Delivery<M>>,
-    /// The highest sequence a recreated durable replays, while it does.
-    replaying_through: Option<u64>,
+// By hand: a derive would require `M: Default` and `M: Clone`.
+impl<M> Default for Deliveries<M> {
+    fn default() -> Self {
+        Self {
+            by_sequence: Rc::default(),
+        }
+    }
+}
+
+impl<M> Clone for Deliveries<M> {
+    fn clone(&self) -> Self {
+        Self {
+            by_sequence: self.by_sequence.clone(),
+        }
+    }
 }
 
 enum Delivery<M> {
     /// Not settled yet, with the latest redelivery to ack along with it.
     /// Boxed so settled entries stay small.
     Running(Option<Box<M>>),
+    /// Settled, and not yet seen deleted from the stream.
     Settled,
 }
 
@@ -1061,110 +1081,86 @@ enum Received<M> {
     Settled(M),
 }
 
-impl<M: JsDispatchMessage> CommandsResume<M> {
-    fn starting_now() -> Self {
-        Self {
-            subscribed_at: SystemTime::now(),
-            deliveries: Rc::new(RefCell::new(Deliveries {
-                last_sequence: None,
-                by_sequence: BTreeMap::new(),
-                replaying_through: None,
-            })),
-        }
-    }
-
+impl<M: JsDispatchMessage> Deliveries<M> {
     fn receive(&self, js_msg: M) -> Received<M> {
         let Some(sequence) = stream_sequence(js_msg.message()) else {
             return Received::New(js_msg, None);
         };
-        let mut deliveries = self.deliveries.borrow_mut();
-        deliveries.last_sequence = deliveries.last_sequence.max(Some(sequence));
-        let received = match deliveries.by_sequence.get_mut(&sequence) {
+        let mut by_sequence = self.by_sequence.borrow_mut();
+        match by_sequence.get_mut(&sequence) {
             Some(Delivery::Running(held)) => {
                 *held = Some(Box::new(js_msg));
                 Received::Running
             }
             Some(Delivery::Settled) => Received::Settled(js_msg),
             None => {
-                deliveries.by_sequence.insert(sequence, Delivery::Running(None));
+                by_sequence.insert(sequence, Delivery::Running(None));
                 Received::New(
                     js_msg,
                     Some(Settle {
-                        deliveries: self.deliveries.clone(),
+                        deliveries: self.clone(),
                         sequence,
                     }),
                 )
             }
-        };
-        if deliveries.replaying_through.is_some_and(|through| sequence >= through) {
-            deliveries.replaying_through = None;
-            deliveries.prune();
-        }
-        received
-    }
-
-    /// The deliver policy for recreating the lost durable. Starts the replay
-    /// it delivers, so call it once per recreate.
-    fn start_replay(&self) -> DeliverPolicy {
-        let mut deliveries = self.deliveries.borrow_mut();
-        let oldest_running = deliveries
-            .by_sequence
-            .iter()
-            .find_map(|(sequence, delivery)| matches!(delivery, Delivery::Running(_)).then_some(*sequence));
-        if oldest_running.is_some() {
-            deliveries.replaying_through = deliveries.last_sequence;
-        }
-        match oldest_running.or_else(|| deliveries.last_sequence.map(|sequence| sequence.saturating_add(1))) {
-            Some(start_sequence) => DeliverPolicy::ByStartSequence { start_sequence },
-            None => DeliverPolicy::ByStartTime {
-                start_time: self
-                    .subscribed_at
-                    .checked_sub(RESUME_REWIND)
-                    .unwrap_or(SystemTime::UNIX_EPOCH)
-                    .into(),
-            },
         }
     }
 }
 
 impl<M> Deliveries<M> {
-    /// Drops the settled commands before the oldest running one.
-    fn prune(&mut self) {
-        while let Some(entry) = self.by_sequence.first_entry()
-            && matches!(entry.get(), Delivery::Settled)
+    /// Stops tracking the settled commands the stream no longer holds, from
+    /// one request for its first sequence and the sequences deleted above it.
+    async fn forget_deleted<S: JetStreamDeletedSequences>(&self, stream: &S) {
+        if !self
+            .by_sequence
+            .borrow()
+            .values()
+            .any(|delivery| matches!(delivery, Delivery::Settled))
         {
-            entry.remove();
+            return;
         }
+        let gone = match stream.deleted_sequences().await {
+            Ok(gone) => gone,
+            Err(error) => {
+                warn!(%error, "Could not read which settled commands were deleted");
+                return;
+            }
+        };
+        let deleted: std::collections::HashSet<u64> = gone.deleted.into_iter().collect();
+        self.by_sequence.borrow_mut().retain(|sequence, delivery| {
+            matches!(delivery, Delivery::Running(_))
+                || (*sequence >= gone.first_sequence && !deleted.contains(sequence))
+        });
     }
 }
 
 /// Marks a dispatched command settled.
 struct Settle<M> {
-    deliveries: Rc<RefCell<Deliveries<M>>>,
+    deliveries: Deliveries<M>,
     sequence: u64,
 }
 
 impl<M: JsAck + JsAckWith> Settle<M> {
     /// A recreated durable can hold another delivery of this unfinished command.
     async fn hand_back(self) {
-        let delivery = self.deliveries.borrow_mut().by_sequence.remove(&self.sequence);
+        let delivery = self.deliveries.by_sequence.borrow_mut().remove(&self.sequence);
         if let Some(Delivery::Running(Some(held))) = delivery {
             nack_for_redelivery(held.as_ref()).await;
         }
     }
 
-    /// Call once the command is settled; also acks a redelivery held meanwhile.
+    /// Call once the command is settled; also acks a redelivery held
+    /// meanwhile. It stays tracked until [`Deliveries::forget_deleted`] sees
+    /// it deleted.
     async fn finish(self) {
-        let held = {
-            let mut deliveries = self.deliveries.borrow_mut();
-            let held = match deliveries.by_sequence.insert(self.sequence, Delivery::Settled) {
-                Some(Delivery::Running(held)) => held,
-                _ => None,
-            };
-            if deliveries.replaying_through.is_none() {
-                deliveries.prune();
-            }
-            held
+        let held = match self
+            .deliveries
+            .by_sequence
+            .borrow_mut()
+            .insert(self.sequence, Delivery::Settled)
+        {
+            Some(Delivery::Running(held)) => held,
+            _ => None,
         };
         if let Some(redelivered) = held {
             ack_redelivered(redelivered.as_ref()).await;

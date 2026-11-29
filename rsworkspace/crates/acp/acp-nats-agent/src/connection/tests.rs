@@ -13,6 +13,20 @@ use tracing_subscriber::util::SubscriberInitExt;
 use trogon_nats::MockNatsClient;
 use trogon_nats::jetstream::{MockJetStreamConsumer, MockJetStreamConsumerFactory};
 
+/// A mock JetStream whose COMMANDS stream has `retention`.
+fn commands_stream(retention: RetentionPolicy) -> MockJetStreamConsumerFactory {
+    let factory = MockJetStreamConsumerFactory::new();
+    factory.set_info(trogon_nats::jetstream::mocks::mock_stream_info_with_retention(
+        retention,
+    ));
+    factory
+}
+
+/// As provisioned (ADR#0100).
+fn work_queue_commands() -> MockJetStreamConsumerFactory {
+    commands_stream(RetentionPolicy::WorkQueue)
+}
+
 struct MockAgent {
     initialized: Mutex<bool>,
     cancelled: Mutex<Vec<String>>,
@@ -680,7 +694,7 @@ fn make_js_msg<T: serde::Serialize>(subject: &str, args: &T, reply: Option<&str>
 async fn with_jetstream_runs_both_loops() {
     let nats = MockNatsClient::new();
     let agent = MockAgent::new();
-    let factory = MockJetStreamConsumerFactory::new();
+    let factory = work_queue_commands();
 
     // Global + ext subs — drop immediately to end serve_global
     let global_tx = nats.inject_messages();
@@ -782,7 +796,7 @@ async fn serve_global_dispatches_message() {
 async fn serve_js_dispatches_message() {
     let nats = MockNatsClient::new();
     let agent = MockAgent::new();
-    let factory = MockJetStreamConsumerFactory::new();
+    let factory = work_queue_commands();
 
     let (consumer, tx) = MockJetStreamConsumer::new();
     factory.add_consumer(consumer);
@@ -823,7 +837,7 @@ async fn serve_js_dispatches_message() {
 async fn serve_js_handles_consumer_stream_error() {
     let nats = MockNatsClient::new();
     let agent = MockAgent::new();
-    let factory = MockJetStreamConsumerFactory::new();
+    let factory = work_queue_commands();
 
     let (consumer, tx) = MockJetStreamConsumer::new();
     factory.add_consumer(consumer);
@@ -855,7 +869,7 @@ async fn serve_js_handles_consumer_stream_error() {
 async fn serve_js_consumer_creation_failure() {
     let nats = MockNatsClient::new();
     let agent = MockAgent::new();
-    let factory = MockJetStreamConsumerFactory::new();
+    let factory = work_queue_commands();
 
     let local = tokio::task::LocalSet::new();
     local
@@ -1786,7 +1800,7 @@ impl AgentHandler for StuckLoadAgent {
 #[tokio::test]
 async fn stopping_nacks_in_flight_and_undispatched_commands_and_returns() {
     let nats = MockNatsClient::new();
-    let factory = MockJetStreamConsumerFactory::new();
+    let factory = work_queue_commands();
     let (consumer, tx) = MockJetStreamConsumer::new();
     factory.add_consumer(consumer);
     let agent = Rc::new(StuckLoadAgent { loads: Mutex::new(0) });
@@ -1946,7 +1960,7 @@ async fn yield_until(mut reached: impl FnMut() -> bool) {
 async fn serve_js_does_not_dispatch_a_redelivery_of_an_in_flight_command() {
     let nats = MockNatsClient::new();
     let agent = Rc::new(GatedPromptAgent::default());
-    let factory = MockJetStreamConsumerFactory::new();
+    let factory = work_queue_commands();
     let (consumer, tx) = MockJetStreamConsumer::new();
     factory.add_consumer(consumer);
 
@@ -2017,7 +2031,7 @@ async fn serve_js_does_not_dispatch_a_redelivery_of_an_in_flight_command() {
 async fn serve_js_recreates_a_lost_consumer() {
     let nats = MockNatsClient::new();
     let agent = MockAgent::new();
-    let factory = MockJetStreamConsumerFactory::new();
+    let factory = work_queue_commands();
     let (lost, lost_tx) = MockJetStreamConsumer::new();
     let (recreated, recreated_tx) = MockJetStreamConsumer::new();
     factory.add_consumer(lost);
@@ -2061,18 +2075,13 @@ async fn serve_js_recreates_a_lost_consumer() {
 
 /// Runs `serve_js` over a consumer that yields `before_loss` and is then
 /// deleted, and returns the configs it bound the durable with.
-async fn durable_configs_around_a_loss(
-    before_loss: Vec<MockJsMessage>,
-) -> Vec<async_nats::jetstream::consumer::pull::Config> {
+async fn durable_configs_around_a_loss() -> Vec<async_nats::jetstream::consumer::pull::Config> {
     let nats = MockNatsClient::new();
-    let factory = MockJetStreamConsumerFactory::new();
+    let factory = work_queue_commands();
     let (lost, lost_tx) = MockJetStreamConsumer::new();
     let (recreated, recreated_tx) = MockJetStreamConsumer::new();
     factory.add_consumer(lost);
     factory.add_consumer(recreated);
-    for msg in before_loss {
-        lost_tx.unbounded_send(Ok(msg)).unwrap();
-    }
     lost_tx
         .unbounded_send(Err(trogon_nats::mocks::MockError::consumer_deleted()))
         .unwrap();
@@ -2110,13 +2119,13 @@ fn cancel_delivered_at(stream_sequence: u64) -> MockJsMessage {
 
 #[tokio::test]
 async fn handing_back_an_in_flight_command_nacks_its_held_redelivery() {
-    let resume = CommandsResume::starting_now();
+    let deliveries = Deliveries::default();
     let original = cancel_delivered_at(41);
     let redelivery = MockJsMessage::new(original.message().clone());
-    let Received::New(_, Some(settle)) = resume.receive(original) else {
+    let Received::New(_, Some(settle)) = deliveries.receive(original) else {
         panic!("expected a new command with a stream sequence");
     };
-    assert!(matches!(resume.receive(redelivery.clone()), Received::Running));
+    assert!(matches!(deliveries.receive(redelivery.clone()), Received::Running));
 
     settle.hand_back().await;
 
@@ -2127,39 +2136,85 @@ async fn handing_back_an_in_flight_command_nacks_its_held_redelivery() {
 }
 
 #[tokio::test]
-async fn recreated_consumer_starts_at_the_oldest_command_still_running() {
-    // Both are still running when the durable is lost, so the recreated one
-    // must deliver them again for another host to take over if this one dies.
-    let configs = durable_configs_around_a_loss(vec![cancel_delivered_at(41), cancel_delivered_at(40)]).await;
+async fn recreated_consumer_uses_the_startup_config() {
+    // The recreated durable delivers every command still in the WorkQueue
+    // stream, from the start, as at startup.
+    let configs = durable_configs_around_a_loss().await;
 
-    let policies: Vec<_> = configs.iter().map(|config| config.deliver_policy).collect();
-    assert_eq!(
-        policies,
-        [
-            DeliverPolicy::New,
-            DeliverPolicy::ByStartSequence { start_sequence: 40 }
-        ]
-    );
-    assert!(
-        configs
-            .iter()
-            .all(|config| config.durable_name.as_deref() == Some(COMMANDS_CONSUMER_DURABLE))
-    );
+    assert_eq!(configs, [agent_commands_consumer(), agent_commands_consumer()]);
 }
 
 #[tokio::test]
-async fn recreated_consumer_starts_before_subscribing_when_nothing_arrived() {
-    let before = SystemTime::now();
-    let configs = durable_configs_around_a_loss(Vec::new()).await;
+async fn a_commands_stream_that_is_not_a_work_queue_is_refused_before_any_consumer() {
+    // Reading from the start would run every command a Limits stream keeps.
+    let factory = commands_stream(RetentionPolicy::Limits);
 
-    let DeliverPolicy::ByStartTime { start_time } = configs[1].deliver_policy else {
-        panic!("expected a start time, got {:?}", configs[1].deliver_policy);
+    let result = serve_js(
+        Rc::new(MockAgent::new()),
+        Rc::new(AdmitAll),
+        MockNatsClient::new(),
+        factory.clone(),
+        &test_prefix(),
+        |_| {},
+        std::future::pending(),
+    )
+    .await;
+
+    assert!(matches!(
+        result,
+        Err(ConnectionError::CommandsRetentionMismatch {
+            live: RetentionPolicy::Limits,
+            declared: RetentionPolicy::WorkQueue,
+            ..
+        })
+    ));
+    assert!(factory.consumer_configs().is_empty());
+}
+
+/// Receives command `sequence` as new and settles it.
+async fn settle(deliveries: &Deliveries<MockJsMessage>, sequence: u64) {
+    let Received::New(_, Some(settle)) = deliveries.receive(cancel_delivered_at(sequence)) else {
+        panic!("command {sequence} is new");
     };
-    let start_time = SystemTime::from(start_time);
-    let earliest = before - RESUME_REWIND;
-    assert!(
-        (earliest..earliest + Duration::from_secs(5)).contains(&start_time),
-        "{start_time:?} is not {RESUME_REWIND:?} before subscribing"
+    settle.finish().await;
+}
+
+fn tracked(deliveries: &Deliveries<MockJsMessage>) -> Vec<u64> {
+    deliveries.by_sequence.borrow().keys().copied().collect()
+}
+
+#[tokio::test]
+async fn a_settled_command_is_acked_again_not_run() {
+    let deliveries = Deliveries::default();
+    settle(&deliveries, 5).await;
+
+    assert!(matches!(
+        deliveries.receive(cancel_delivered_at(5)),
+        Received::Settled(_)
+    ));
+}
+
+#[tokio::test]
+async fn settled_commands_are_forgotten_once_the_stream_deletes_them() {
+    let factory = work_queue_commands();
+    // 4 is below the first sequence and 6 was deleted; the stream still holds 7.
+    factory.set_deleted_sequences(trogon_nats::jetstream::DeletedSequences {
+        first_sequence: 5,
+        deleted: vec![6],
+    });
+    let stream = factory.get_stream("ACP_COMMANDS").await.unwrap();
+    let deliveries = Deliveries::default();
+    for sequence in [4, 6, 7] {
+        settle(&deliveries, sequence).await;
+    }
+    deliveries.receive(cancel_delivered_at(3));
+
+    deliveries.forget_deleted(&stream).await;
+
+    assert_eq!(
+        tracked(&deliveries),
+        [3, 7],
+        "settled 7 stays, running 3 is never dropped"
     );
 }
 

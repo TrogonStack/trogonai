@@ -3,9 +3,14 @@
 #![cfg(feature = "test-support")]
 
 use std::sync::Arc;
-use trogonai_harness_host::handoff::HandoffStore;
+use trogonai_harness_host::handoff::{
+    ClaimRequest, HandoffError, HandoffStore, RecoveryLimit, WorkerAdmissionId, WorkerAdmissionMetadata,
+    WorkerAdmissionRequest, WorkerAdmissionStatus, WorkerId, worker_admission_fingerprint,
+};
+use trogonai_harness_host::journal::{JournalId, JournalStoreError, LoadBounds};
 use trogonai_harness_host::memory::{FixedClock, MemoryJournalStore};
 use trogonai_harness_host::test_support::worker_admission as cases;
+use trogonai_harness_types::UnixMillis;
 
 struct MemoryFixture {
     clock: Arc<FixedClock>,
@@ -35,13 +40,6 @@ trogonai_harness_host::admission_cases!(MemoryFixture::new());
 
 #[test]
 fn an_internal_claim_reply_loss_cannot_publish_a_claim_without_its_admitted_phase() {
-    use trogonai_harness_host::handoff::{
-        ClaimRequest, HandoffError, RecoveryLimit, WorkerAdmissionId, WorkerAdmissionMetadata, WorkerAdmissionRequest,
-        WorkerAdmissionStatus, WorkerId, worker_admission_fingerprint,
-    };
-    use trogonai_harness_host::journal::{JournalId, JournalStoreError, LoadBounds};
-    use trogonai_harness_types::UnixMillis;
-
     futures_executor::block_on(async {
         let fixture = MemoryFixture::new();
         let id = JournalId::new("internal-reply-loss").expect("journal identity");

@@ -28,12 +28,13 @@ use tokio::io::AsyncReadExt;
 use super::message::{JsAck, JsAckWith, JsDoubleAck, JsDoubleAckWith, JsMessageRef};
 use super::object_store::{ObjectStoreGet, ObjectStorePut};
 use super::traits::{
-    JetStreamConsumer, JetStreamContext, JetStreamCreateConsumer, JetStreamCreateKeyValue, JetStreamDeleteConsumer,
-    JetStreamFirstRawMessageBySubject, JetStreamGetKeyValue, JetStreamGetOrCreateConsumer, JetStreamGetRawMessage,
-    JetStreamGetStream, JetStreamGetStreamInfo, JetStreamKeyValueCreateWithTtl, JetStreamKeyValueDeleteExpectRevision,
-    JetStreamKeyValueStatus, JetStreamKeyValueUpdate, JetStreamKvCreate, JetStreamKvEntry, JetStreamKvGet,
-    JetStreamKvKeys, JetStreamLastRawMessageBySubject, JetStreamPublishMessage, JetStreamPublisher,
-    JetStreamSubjectPurger, ProvisionedStreamField, reconciled_stream_config,
+    DeletedSequences, JetStreamCachedInfo, JetStreamConsumer, JetStreamContext, JetStreamCreateConsumer,
+    JetStreamCreateKeyValue, JetStreamDeleteConsumer, JetStreamDeletedSequences, JetStreamFirstRawMessageBySubject,
+    JetStreamGetKeyValue, JetStreamGetRawMessage, JetStreamGetStream, JetStreamGetStreamInfo,
+    JetStreamKeyValueCreateWithTtl, JetStreamKeyValueDeleteExpectRevision, JetStreamKeyValueStatus,
+    JetStreamKeyValueUpdate, JetStreamKvCreate, JetStreamKvEntry, JetStreamKvGet, JetStreamKvKeys,
+    JetStreamLastRawMessageBySubject, JetStreamPublishMessage, JetStreamPublisher, JetStreamSubjectPurger,
+    ProvisionedStreamField, reconciled_stream_config,
 };
 use crate::mocks::MockError;
 
@@ -1288,6 +1289,13 @@ fn status_from_settings(bucket: &str, settings: MockKeyValueSettings) -> async_n
     }
 }
 
+/// An empty stream's info with the given retention, for code that checks it.
+pub fn mock_stream_info_with_retention(retention: stream::RetentionPolicy) -> stream::Info {
+    let mut info = mock_stream_info(0, 0);
+    info.config.retention = retention;
+    info
+}
+
 fn mock_stream_info(messages: u64, last_sequence: u64) -> stream::Info {
     let first_sequence = if messages == 0 { 0 } else { 1 };
     serde_json::from_value(serde_json::json!({
@@ -1331,6 +1339,7 @@ pub struct MockJetStreamConsumerFactory {
     info_result: Arc<Mutex<Option<stream::Info>>>,
     raw_messages_by_sequence: Arc<Mutex<HashMap<u64, Result<StreamMessage, LastRawMessageErrorKind>>>>,
     raw_message_calls: Arc<Mutex<Vec<u64>>>,
+    deleted_sequences: Arc<Mutex<DeletedSequences>>,
     deleted_consumers: Arc<Mutex<Vec<String>>>,
     consumer_configs: Arc<Mutex<Vec<pull::Config>>>,
 }
@@ -1347,6 +1356,7 @@ impl Clone for MockJetStreamConsumerFactory {
             info_result: self.info_result.clone(),
             raw_messages_by_sequence: self.raw_messages_by_sequence.clone(),
             raw_message_calls: self.raw_message_calls.clone(),
+            deleted_sequences: self.deleted_sequences.clone(),
             deleted_consumers: self.deleted_consumers.clone(),
             consumer_configs: self.consumer_configs.clone(),
         }
@@ -1365,6 +1375,7 @@ impl MockJetStreamConsumerFactory {
             info_result: Arc::new(Mutex::new(None)),
             raw_messages_by_sequence: Arc::new(Mutex::new(HashMap::new())),
             raw_message_calls: Arc::new(Mutex::new(Vec::new())),
+            deleted_sequences: Arc::default(),
             deleted_consumers: Arc::new(Mutex::new(Vec::new())),
             consumer_configs: Arc::new(Mutex::new(Vec::new())),
         }
@@ -1375,7 +1386,7 @@ impl MockJetStreamConsumerFactory {
         self.deleted_consumers.lock().unwrap().clone()
     }
 
-    /// Configs passed to `create_consumer` or `get_or_create_consumer` on any
+    /// Configs passed to `create_consumer` on any
     /// stream this factory opened, one per call.
     pub fn consumer_configs(&self) -> Vec<pull::Config> {
         self.consumer_configs.lock().unwrap().clone()
@@ -1415,6 +1426,11 @@ impl MockJetStreamConsumerFactory {
             .insert(sequence, Err(kind));
     }
 
+    /// What `deleted_sequences` reports for any stream this factory opened.
+    pub fn set_deleted_sequences(&self, deleted: DeletedSequences) {
+        *self.deleted_sequences.lock().unwrap() = deleted;
+    }
+
     pub fn get_stream_calls(&self) -> Vec<String> {
         self.get_stream_calls.lock().unwrap().clone()
     }
@@ -1442,6 +1458,7 @@ pub struct MockJetStreamStream {
     info_result: Arc<Mutex<Option<stream::Info>>>,
     raw_messages_by_sequence: Arc<Mutex<HashMap<u64, Result<StreamMessage, LastRawMessageErrorKind>>>>,
     raw_message_calls: Arc<Mutex<Vec<u64>>>,
+    deleted_sequences: Arc<Mutex<DeletedSequences>>,
     deleted_consumers: Arc<Mutex<Vec<String>>>,
     consumer_configs: Arc<Mutex<Vec<pull::Config>>>,
 }
@@ -1500,6 +1517,7 @@ impl JetStreamGetStream for MockJetStreamConsumerFactory {
             info_result: self.info_result.clone(),
             raw_messages_by_sequence: self.raw_messages_by_sequence.clone(),
             raw_message_calls: self.raw_message_calls.clone(),
+            deleted_sequences: self.deleted_sequences.clone(),
             deleted_consumers: self.deleted_consumers.clone(),
             consumer_configs: self.consumer_configs.clone(),
         })
@@ -1559,16 +1577,6 @@ impl JetStreamCreateConsumer for MockJetStreamStream {
     }
 }
 
-impl JetStreamGetOrCreateConsumer for MockJetStreamStream {
-    async fn get_or_create_consumer(
-        &self,
-        _name: &str,
-        config: pull::Config,
-    ) -> Result<MockJetStreamConsumer, MockError> {
-        self.create_consumer(config).await
-    }
-}
-
 impl JetStreamDeleteConsumer for MockJetStreamStream {
     type Error = MockError;
     type Response = ();
@@ -1597,6 +1605,22 @@ impl JetStreamGetStreamInfo for MockJetStreamStream {
             Some(info) => Ok(info),
             None => Err(stream::InfoError::new(RequestErrorKind::Other)),
         }
+    }
+}
+
+impl JetStreamCachedInfo for MockJetStreamStream {
+    fn cached_info(&self) -> stream::Info {
+        self.info_result
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("set_info before reading a mock stream's cached info")
+    }
+}
+
+impl JetStreamDeletedSequences for MockJetStreamStream {
+    async fn deleted_sequences(&self) -> Result<DeletedSequences, stream::InfoError> {
+        Ok(self.deleted_sequences.lock().unwrap().clone())
     }
 }
 

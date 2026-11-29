@@ -7,8 +7,8 @@ use async_nats::jetstream::context::GetStreamError;
 use std::future::Future;
 use tracing::warn;
 use trogon_nats::jetstream::{
-    ConsumerLoss, JetStreamContext, JetStreamGetOrCreateConsumer, JetStreamGetStream, JetStreamGetStreamInfo,
-    JsDispatchMessage, JsMessageOf,
+    ConsumerLoss, JetStreamCachedInfo, JetStreamContext, JetStreamCreateConsumer, JetStreamDeletedSequences,
+    JetStreamGetStream, JetStreamGetStreamInfo, JsDispatchMessage, JsMessageOf,
 };
 use trogon_nats::{FlushClient, PublishClient, RequestClient, SubscribeClient};
 
@@ -37,7 +37,8 @@ where
     A: AgentHandler + Send + Sync + 'static,
     N: SubscribeClient + RequestClient + PublishClient + FlushClient + Clone + 'static,
     J: JetStreamContext + JetStreamGetStream<Error = GetStreamError> + 'static,
-    <J as JetStreamGetStream>::Stream: JetStreamGetStreamInfo + JetStreamGetOrCreateConsumer,
+    <J as JetStreamGetStream>::Stream:
+        JetStreamGetStreamInfo + JetStreamCreateConsumer + JetStreamDeletedSequences + JetStreamCachedInfo,
     CommandsMessagesError<J>: ConsumerLoss,
     JsMessageOf<J>: JsDispatchMessage,
 {
@@ -75,7 +76,7 @@ where
     A: AgentHandler + Send + Sync + 'static,
     N: SubscribeClient + RequestClient + PublishClient + FlushClient + Clone + 'static,
     J: JetStreamGetStream<Error = GetStreamError> + 'static,
-    J::Stream: JetStreamGetOrCreateConsumer,
+    J::Stream: JetStreamCreateConsumer + JetStreamDeletedSequences + JetStreamCachedInfo,
     CommandsMessagesError<J>: ConsumerLoss,
     JsMessageOf<J>: JsDispatchMessage,
 {

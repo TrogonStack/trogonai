@@ -12,7 +12,7 @@ use async_trait::async_trait;
 use crate::cancel::CancelToken;
 use crate::script_sandbox::{
     DeferrableRun, Deferred, PausedRun, PendingRequest, ScriptConsole, ScriptInputs, ScriptLimits, ScriptRequest,
-    ScriptSandbox, ScriptStartError, ScriptStep, ScriptStop, ToolAnswer, ToolRequest, WaitingOn, WaitingRun,
+    ScriptSandbox, ScriptStartError, ScriptStep, ScriptStopError, ToolAnswer, ToolRequest, WaitingOn, WaitingRun,
 };
 
 /// One thing a scripted program does.
@@ -37,7 +37,7 @@ pub enum ScriptedAction {
     /// because a JSON number cannot hold every `u64`.
     ReturnInputs,
     /// Ends this way.
-    Stop(ScriptStop),
+    Stop(ScriptStopError),
     /// Writes this text to `console`, as `console.log` does with a line.
     /// The run keeps going.
     Print(String),
@@ -103,7 +103,7 @@ struct Group {
 impl ScriptedRun {
     fn advance(mut self) -> ScriptStep {
         if self.cancel.is_cancelled() {
-            return ScriptStep::stopped(ScriptStop::Cancelled);
+            return ScriptStep::stopped(ScriptStopError::Cancelled);
         }
         if let Some(group) = self.group.as_mut() {
             if let Some(request) = group.unasked.pop_front() {
@@ -210,7 +210,7 @@ impl WaitingOn for ScriptedRun {
             .as_mut()
             .and_then(|group| group.deferred.remove(&deferred.id()).map(|slot| (group, slot)));
         let Some((group, slot)) = slot else {
-            return ScriptStep::stopped(ScriptStop::Engine(
+            return ScriptStep::stopped(ScriptStopError::Engine(
                 "an answer arrived for a request this run never deferred".to_owned(),
             ));
         };
@@ -219,149 +219,47 @@ impl WaitingOn for ScriptedRun {
     }
 }
 
+/// The shape `ReturnInputs` hands back; field order is output order.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InputsPayload {
+    started_at_ms: u64,
+    seed: String,
+}
+
+/// One entry of the array `ReturnAnswers` hands back.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum AnswerPayload<'a> {
+    Value(serde_json::Value),
+    Refused(&'a str),
+}
+
 fn inputs_json(inputs: ScriptInputs) -> String {
     let started_at_ms = inputs
         .started_at()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_millis());
-    serde_json::json!({
-        "startedAtMs": u64::try_from(started_at_ms).unwrap_or(u64::MAX),
-        "seed": inputs.seed().to_string(),
-    })
-    .to_string()
+    let payload = InputsPayload {
+        started_at_ms: u64::try_from(started_at_ms).unwrap_or(u64::MAX),
+        seed: inputs.seed().to_string(),
+    };
+    serde_json::to_string(&payload).expect("a struct of plain fields serializes")
 }
 
 fn answers_json(answers: &[ToolAnswer]) -> String {
-    let items: Vec<serde_json::Value> = answers
+    let items: Vec<AnswerPayload<'_>> = answers
         .iter()
         .map(|answer| match answer {
-            ToolAnswer::Value(json) => serde_json::json!({
-                "value": serde_json::from_str::<serde_json::Value>(json)
+            ToolAnswer::Value(json) => AnswerPayload::Value(
+                serde_json::from_str::<serde_json::Value>(json)
                     .unwrap_or_else(|_| serde_json::Value::String(json.clone())),
-            }),
-            ToolAnswer::Refused(message) => serde_json::json!({ "refused": message }),
+            ),
+            ToolAnswer::Refused(message) => AnswerPayload::Refused(message),
         })
         .collect();
-    serde_json::Value::Array(items).to_string()
+    serde_json::to_string(&items).expect("answer payloads serialize")
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn inputs() -> ScriptInputs {
-        ScriptInputs::new(std::time::UNIX_EPOCH, 7)
-    }
-
-    #[test]
-    fn a_scripted_program_pauses_on_each_call_and_returns_the_answers_it_got() {
-        let sandbox = ScriptedSandbox::new(vec![
-            ScriptedAction::Call(ToolRequest::new("mcp__docs__search", r#"{"q":"a"}"#)),
-            ScriptedAction::Call(ToolRequest::new("mcp__docs__get", r#"{"id":1}"#)),
-            ScriptedAction::ReturnAnswers,
-        ]);
-        let step = futures_executor::block_on(sandbox.start(
-            "return 1",
-            ScriptLimits::default(),
-            inputs(),
-            CancelToken::new(),
-        ))
-        .expect("started");
-        let ScriptStep::Paused(first) = step else {
-            panic!("expected the first call");
-        };
-        assert_eq!(
-            first.request(),
-            &ScriptRequest::CallTool(ToolRequest::new("mcp__docs__search", r#"{"q":"a"}"#))
-        );
-        let step = futures_executor::block_on(first.answer(ToolAnswer::Value("[1,2]".into())));
-        let ScriptStep::Paused(second) = step else {
-            panic!("expected the second call");
-        };
-        let step = futures_executor::block_on(second.answer(ToolAnswer::Refused("denied".into())));
-        let ScriptStep::Finished { result: json, .. } = step else {
-            panic!("expected a result");
-        };
-        assert_eq!(json, r#"[{"value":[1,2]},{"refused":"denied"}]"#);
-    }
-
-    #[test]
-    fn a_cancelled_run_stops_at_its_next_pause() {
-        let cancel = CancelToken::new();
-        let sandbox = ScriptedSandbox::new(vec![
-            ScriptedAction::Call(ToolRequest::new("mcp__docs__search", "{}")),
-            ScriptedAction::ReturnAnswers,
-        ]);
-        let step = futures_executor::block_on(sandbox.start("x", ScriptLimits::default(), inputs(), cancel.clone()))
-            .expect("started");
-        let ScriptStep::Paused(pending) = step else {
-            panic!("expected a call");
-        };
-        cancel.cancel();
-        let step = futures_executor::block_on(pending.answer(ToolAnswer::Value("1".into())));
-        assert!(matches!(
-            step,
-            ScriptStep::Stopped {
-                stop: ScriptStop::Cancelled,
-                ..
-            }
-        ));
-    }
-
-    #[test]
-    fn concurrent_calls_can_be_deferred_and_answered_out_of_order() {
-        let sandbox = ScriptedSandbox::new(vec![
-            ScriptedAction::Concurrently(vec![
-                ToolRequest::new("mcp__docs__a", "{}"),
-                ToolRequest::new("mcp__docs__b", "{}"),
-            ]),
-            ScriptedAction::ReturnAnswers,
-        ]);
-        let step =
-            futures_executor::block_on(sandbox.start("x", ScriptLimits::default(), inputs(), CancelToken::new()))
-                .expect("started");
-        let ScriptStep::Paused(first) = step else {
-            panic!("expected the first call");
-        };
-        assert!(first.can_defer());
-        let (a, step) = futures_executor::block_on(first.defer()).expect("deferrable");
-        let ScriptStep::Paused(second) = step else {
-            panic!("expected the second call before any answer");
-        };
-        let (b, step) = futures_executor::block_on(second.defer()).expect("deferrable");
-        let ScriptStep::Waiting(waiting) = step else {
-            panic!("expected the run to wait on both");
-        };
-        let step = futures_executor::block_on(waiting.answer(b, ToolAnswer::Value("2".into())));
-        let ScriptStep::Waiting(waiting) = step else {
-            panic!("expected the run to wait on the first");
-        };
-        let step = futures_executor::block_on(waiting.answer(a, ToolAnswer::Value("1".into())));
-        let ScriptStep::Finished { result: json, .. } = step else {
-            panic!("expected a result");
-        };
-        assert_eq!(json, r#"[{"value":1},{"value":2}]"#);
-    }
-
-    #[test]
-    fn a_plain_call_cannot_be_deferred() {
-        let sandbox = ScriptedSandbox::new(vec![ScriptedAction::Call(ToolRequest::new("mcp__docs__a", "{}"))]);
-        let step =
-            futures_executor::block_on(sandbox.start("x", ScriptLimits::default(), inputs(), CancelToken::new()))
-                .expect("started");
-        let ScriptStep::Paused(pending) = step else {
-            panic!("expected a call");
-        };
-        assert!(!pending.can_defer());
-        assert!(futures_executor::block_on(pending.defer()).is_err());
-    }
-
-    #[test]
-    fn a_zero_limit_is_refused_by_name() {
-        let zero = ScriptLimits::new(std::time::Duration::ZERO, 1, 1);
-        assert_eq!(
-            zero.err().map(|e| e.to_string()),
-            Some("the script deadline limit must not be zero".to_owned())
-        );
-    }
-}
+mod tests;

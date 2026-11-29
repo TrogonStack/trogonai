@@ -73,12 +73,12 @@ pub use command_token::{invokes, invokes_with_arguments};
 pub use composer::{Composer, Selection, SelectionEdge};
 pub use cursor::{TextCursor, is_word_character};
 pub use diff::{
-    ArithmeticOverflow, BoundedDiffProjection, BoundedPreviewError, CONTEXT_LINES, DIFF_BLOCK_END_PREFIX,
-    DIFF_BLOCK_START_PREFIX, DiffBlockId, DiffEntry, DiffEntryPayload, DiffLine, DiffStatOverflow, FileChangeFullView,
-    FileChangePreview, FileReview, FormatStyles, FullDiff, InvalidPreviewOptions, LineOp, MAX_ENCODED_LABEL_BYTES,
-    MAX_ENCODED_LINE_BYTES, MAX_ENCODED_PATH_BYTES, MAX_ENCODED_PREVIEW_BYTES, MAX_PREVIEW_LINES,
-    MAX_REQUEST_PROJECTION_BYTES, PreviewLine, PreviewOp, PreviewOptions, PreviewPath, PreviewRow, PreviewSummary,
-    PreviewValidationError, ProjectedLine, REVIEW_CONTEXT_LINES, ReviewRow, ReviewViewport, Stats,
+    ArithmeticOverflowError, BoundedDiffProjection, BoundedPreviewError, CONTEXT_LINES, DIFF_BLOCK_END_PREFIX,
+    DIFF_BLOCK_START_PREFIX, DiffBlockId, DiffEntry, DiffEntryPayload, DiffLine, DiffStatOverflowError,
+    FileChangeFullView, FileChangePreview, FileReview, FormatStyles, FullDiff, InvalidPreviewOptionsError, LineOp,
+    MAX_ENCODED_LABEL_BYTES, MAX_ENCODED_LINE_BYTES, MAX_ENCODED_PATH_BYTES, MAX_ENCODED_PREVIEW_BYTES,
+    MAX_PREVIEW_LINES, MAX_REQUEST_PROJECTION_BYTES, PreviewLine, PreviewOp, PreviewOptions, PreviewPath, PreviewRow,
+    PreviewSummary, PreviewValidationError, ProjectedLine, REVIEW_CONTEXT_LINES, ReviewRow, ReviewViewport, Stats,
     build_bounded_preview, capture_review_lines, compute, format_change_full_diff, format_change_payload,
     format_change_preview, format_persisted_change_payload, format_review_rows, format_unified, marked_diff_block_id,
     wrap_with_markers,
@@ -119,7 +119,7 @@ pub use subagent_request_arguments::{
     project_subagent_result_content,
 };
 pub use terminal::{
-    Escaped, InvalidUtf8, PathTail, PathTailError, ProseDisplay, TerminalSafe, TerminalSafeEncoder, Utf8Validator,
+    Escaped, InvalidUtf8Error, PathTail, PathTailError, ProseDisplay, TerminalSafe, TerminalSafeEncoder, Utf8Validator,
     is_terminal_safe, utf8_sequence_len, visible_width_when_escaped,
 };
 pub use terminal_controls::{TerminalControlFilter, strip_terminal_controls};

@@ -5,19 +5,8 @@
 //! reply from standard input. Keeping those exchanges behind a host capability
 //! prevents a core crate from reaching platform I/O directly.
 
-use core::time::Duration;
-
-/// Maximum time allowed for a cursor-position reply.
-pub const CURSOR_QUERY_TIMEOUT: Duration = Duration::from_millis(100);
-
-/// Maximum time allowed for an OSC 11 background-color reply.
-pub const BACKGROUND_QUERY_TIMEOUT: Duration = Duration::from_millis(200);
-
-/// The terminal cursor-position request.
-pub const CURSOR_POSITION_QUERY: &[u8] = b"\x1b[6n";
-
-/// The OSC 11 request for the terminal's background color.
-pub const BACKGROUND_COLOR_QUERY: &[u8] = b"\x1b]11;?\x1b\\";
+mod constants;
+pub use constants::{BACKGROUND_COLOR_QUERY, BACKGROUND_QUERY_TIMEOUT, CURSOR_POSITION_QUERY, CURSOR_QUERY_TIMEOUT};
 
 /// A one-based terminal cursor position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -156,38 +145,4 @@ fn normalize_component(bytes: &[u8]) -> Option<u32> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cursor_parser_finds_a_report_surrounded_by_other_bytes() {
-        assert_eq!(
-            parse_cursor_position(b"noise\x1b[42;7Rtail"),
-            TerminalPosition::new(42, 7)
-        );
-    }
-
-    #[test]
-    fn cursor_parser_rejects_zero_and_garbage_coordinates() {
-        for reply in [
-            b"garbage".as_slice(),
-            b"\x1b[0;1R",
-            b"\x1b[1;0R",
-            b"\x1b[;1R",
-            b"\x1b[1;R",
-        ] {
-            assert_eq!(parse_cursor_position(reply), None, "{reply:?}");
-        }
-    }
-
-    #[test]
-    fn background_parser_accepts_both_terminators_and_component_widths() {
-        let white = parse_terminal_background(b"\x1b]11;rgb:f/f/f\x07").expect("white");
-        assert!(white.light);
-        assert_eq!(white.rgb.red, 0xff);
-
-        let black = parse_terminal_background(b"\x1b]11;rgb:0000/0000/0000\x1b\\").expect("black");
-        assert!(!black.light);
-        assert_eq!(black.rgb.red, 0);
-    }
-}
+mod tests;
