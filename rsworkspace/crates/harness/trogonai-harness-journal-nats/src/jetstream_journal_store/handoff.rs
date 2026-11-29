@@ -26,7 +26,7 @@ use trogonai_harness_types::hash::ContentHash;
 
 use super::{Inner, JetStreamJournalStore, Needs, Step, Subjects, View, append_step, checkpoint_step};
 use crate::authority::{Authority, Transaction};
-use crate::constants::CHECK_TIMEOUT;
+use crate::constants::{CHECK_TIMEOUT, MAX_ATTEMPTS, REREAD_BACKOFF};
 use crate::record;
 
 impl Inner {
@@ -120,12 +120,21 @@ impl Inner {
     /// after the head first read is delivered, so none lands unseen.
     async fn revoked(&self, claim: WorkerClaim) {
         let subjects = self.subjects(claim.journal_id());
+        let mut moved = 0;
         loop {
             let view = match self.view(&subjects, Needs::AUTHORITY).await {
                 Ok(Some(view)) => view,
-                Ok(None) => continue,
-                Err(_) => return,
+                // A checkpoint purged the authority the head named; the next
+                // read sees the head that replaced it. A journal that keeps
+                // moving that fast is answered as revoked, as an unreadable one is.
+                Ok(None) if moved < MAX_ATTEMPTS => {
+                    moved += 1;
+                    tokio::time::sleep(REREAD_BACKOFF).await;
+                    continue;
+                }
+                Ok(None) | Err(_) => return,
             };
+            moved = 0;
             if view
                 .authority
                 .revokes(claim.journal_id(), view.head.cursor.epoch, &claim)

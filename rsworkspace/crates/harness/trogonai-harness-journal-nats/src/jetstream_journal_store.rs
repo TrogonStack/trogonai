@@ -303,7 +303,8 @@ impl Inner {
             Some(stored) if stored.sequence == sequence => stored.payload.clone(),
             _ => match self.stream.get_raw_message(sequence).await {
                 Ok(message) => message.payload,
-                Err(_) => return Ok(None),
+                Err(error) if error.kind() == LastRawMessageErrorKind::NoMessageFound => return Ok(None),
+                Err(_) => return Err(JournalStoreError::Unavailable),
             },
         };
         let authority: Arc<Authority> =

@@ -39,3 +39,7 @@ pub(crate) const CHECK_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Journals whose last authority one store handle keeps decoded.
 pub(crate) const MAX_CACHED_AUTHORITIES: usize = 1024;
+
+/// How long a revocation waiter backs off before re-reading a journal whose
+/// authority was purged under it.
+pub(crate) const REREAD_BACKOFF: Duration = Duration::from_millis(20);
