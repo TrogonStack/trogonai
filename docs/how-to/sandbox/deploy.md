@@ -142,11 +142,13 @@ By default an agent whose lease names no user runs as uid 65532, whatever the im
 
 ### Verify cross-node recovery before rollout
 
-Use a disposable, single-replica worker StatefulSet in staging with the intended storage class and two schedulable nodes in the volume's topology. For a zonal disk, both nodes must be in the disk's zone.
+Use a disposable cluster with its own kubeconfig and a single-replica worker StatefulSet. Two local VMs with a shared CSI block storage backend can exercise node recovery. Pick two schedulable nodes in the volume's topology. For a zonal disk, both nodes must be in the disk's zone. Record the CSI driver, storage class, filesystem, and worker image digest with the result.
 
 1. Grant a signed targeted lease. Record the worker ID, grant, Job UID, worker Pod UID and node, PVC and PV UIDs, and CSI volume handle.
 2. Set the test StatefulSet's Pod template node selector to the second node's `kubernetes.io/hostname` label. Wait for the replacement Pod to become Ready. Check that its Pod UID changed, the ordinal and volume identities stayed the same, and CSI completed the handoff automatically. For a driver that uses `VolumeAttachment`, also check the destination mount. A successful attachment can precede a failed mount.
 3. Check that the worker reports one occupied slot. Sign the same lease request and target again, preserving the attempt ID and epoch. Verify that replay returns the original grant and Kubernetes still has exactly one Job for the lease with the original UID. Send signed cleanup and check that the original Job, Pod, and any lease-owned Secrets or NetworkPolicies disappear and the occupied slot count returns to zero.
+
+To test abrupt loss of the worker node, keep the control plane, CSI controller, storage backend, NATS, and lease Pod on the surviving node. Grant a fresh lease and record the same identifiers. Power off the worker VM from the hypervisor. Verify there that it is off before applying the `node.kubernetes.io/out-of-service` taint with the `NoExecute` effect. A missed heartbeat alone cannot establish that the old writer has stopped. Allow the StatefulSet to schedule on the survivor, then repeat the mount, replay, and cleanup checks above. Report the taint and the time from power-off to readiness so the result describes operator-assisted recovery. [Kubernetes non-graceful node shutdown](https://kubernetes.io/docs/concepts/cluster-administration/node-shutdown/#non-graceful-node-shutdown)
 
 ### Size the warm pool
 
