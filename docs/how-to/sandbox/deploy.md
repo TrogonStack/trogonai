@@ -118,7 +118,7 @@ trogon-sandbox-k8s-worker:
 
 Each pod gets its own name, such as `<release>-sandbox-k8s-worker-0`, as `SANDBOX_K8S_WORKER_IDENTITY` through the downward API. Keep the identity stable across restarts and unique among running workers. The same identity appears on resource labels, lease grants, heartbeats and authority queries. An unset identity generates a new value at startup, so a later process cannot automatically recover the earlier process's resources.
 
-To enable signed targeted dispatch on a new StatefulSet, add the following to the same values. Choose a CSI storage class that supports `ReadWriteOncePod`. Omit `storageClassName` to use the cluster default.
+To enable signed targeted dispatch on a new StatefulSet, choose a CSI storage class that supports `ReadWriteOncePod` and can reattach a block volume to another eligible node. The worker opens its SQLite ledger in WAL mode, so use a filesystem such as ext4 or XFS on that volume. SQLite documents network filesystems such as NFS as unsupported for WAL. Omit `storageClassName` only when the default class meets these requirements. [SQLite WAL requirements](https://sqlite.org/wal.html#overview)
 
 ```yaml
 trogon-sandbox-k8s-worker:
