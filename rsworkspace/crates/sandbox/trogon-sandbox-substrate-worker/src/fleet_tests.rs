@@ -134,6 +134,7 @@ fn owned_entry() -> Result<ActorEntry, Box<dyn Error>> {
         lease_id,
         named: false,
         retained: false,
+        disposable: false,
         owner: Some(ActorOwner {
             worker_id: WorkerId::new("substrate-owner-a")?,
             claim_id: ActorClaimId::generate(),

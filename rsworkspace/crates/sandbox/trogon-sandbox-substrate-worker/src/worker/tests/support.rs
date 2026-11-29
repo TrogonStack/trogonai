@@ -104,6 +104,7 @@ pub(super) async fn hold(
         lease_id: lease_id.clone(),
         named: false,
         retained: false,
+        disposable: false,
         owner: Some(ActorOwner {
             worker_id: provider.worker_id().clone(),
             claim_id: ActorClaimId::generate(),

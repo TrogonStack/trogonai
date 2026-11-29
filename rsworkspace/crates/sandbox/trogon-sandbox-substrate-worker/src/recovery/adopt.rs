@@ -32,10 +32,11 @@ pub(super) async fn adopt(provider: &SubstrateProvider, entry: &ActorEntry, acto
                 atespace,
                 actor: name,
                 named: entry.named,
-                // Recovery cannot see the original request, and a named actor that survived
-                // a restart is by definition one worth keeping. Guessing `false` here would
-                // let a later cancel delete a tenant's persisted state.
-                persistent: entry.named,
+                // The claim records whether a named lease asked not to keep its state. An entry
+                // from before that was recorded reads as not disposable, so a named actor whose
+                // intent is unknown is kept: guessing otherwise would let a later cancel delete a
+                // tenant's persisted state.
+                persistent: entry.named && !entry.disposable,
                 // The port the lease exposed is not recorded anywhere the worker can read
                 // back, so a recovered lease reports no exposed port until it is re-leased.
                 // Under-reporting produces a `PortNotExposed`, which is recoverable;

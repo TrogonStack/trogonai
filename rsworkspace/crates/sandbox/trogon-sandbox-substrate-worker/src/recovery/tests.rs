@@ -89,6 +89,7 @@ fn entry(actor: &str, lease: &str, named: bool, retained: bool) -> Result<ActorE
         lease_id: LeaseId::new(lease),
         named,
         retained,
+        disposable: false,
         owner: Some(ActorOwner {
             worker_id: WorkerId::new("recovery-test-worker")?,
             claim_id: ActorClaimId::generate(),

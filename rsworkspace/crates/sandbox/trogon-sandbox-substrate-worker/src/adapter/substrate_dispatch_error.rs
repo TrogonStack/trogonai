@@ -24,3 +24,12 @@ pub enum SubstrateDispatchError {
     #[error(transparent)]
     Provider(#[from] SubstrateError),
 }
+
+impl trogon_sandbox_protocol::LedgerFailure for SubstrateDispatchError {
+    fn ledger_failure(&self) -> Option<&AttemptLedgerError> {
+        match self {
+            Self::Ledger(error) => Some(error),
+            _ => None,
+        }
+    }
+}
