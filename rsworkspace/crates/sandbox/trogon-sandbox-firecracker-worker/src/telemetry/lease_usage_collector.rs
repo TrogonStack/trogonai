@@ -92,17 +92,28 @@ impl LeaseUsageCollector {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(error),
         };
-        let mut leases: Vec<_> = entries
-            .filter_map(Result::ok)
-            .filter_map(|entry| {
-                let lease = entry.file_name().into_string().ok()?;
-                let cgroup = entry.path().join("vm");
-                is_cgroup(&cgroup).then_some((lease, cgroup))
-            })
-            .collect();
-        leases.sort();
-        Ok(leases)
+        leases_in(entries.map(|entry| entry.map(|entry| (entry.file_name(), entry.path()))))
     }
+}
+
+/// The `(lease, vm cgroup)` pairs among a parent's `(name, path)` children, in lease order.
+/// An error while listing fails the whole list, so a partial listing is never taken for
+/// the set of live leases.
+fn leases_in(
+    children: impl Iterator<Item = std::io::Result<(std::ffi::OsString, PathBuf)>>,
+) -> std::io::Result<Vec<(String, PathBuf)>> {
+    let mut leases = Vec::new();
+    for child in children {
+        let (name, path) = child?;
+        let cgroup = path.join("vm");
+        if let Ok(lease) = name.into_string()
+            && is_cgroup(&cgroup)
+        {
+            leases.push((lease, cgroup));
+        }
+    }
+    leases.sort();
+    Ok(leases)
 }
 
 #[cfg(target_os = "linux")]

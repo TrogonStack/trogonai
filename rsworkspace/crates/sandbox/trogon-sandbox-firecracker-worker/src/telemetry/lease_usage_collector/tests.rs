@@ -140,3 +140,20 @@ fn a_cgroup_parent_that_cannot_be_listed_scrapes_empty_instead_of_failing() -> T
     assert!(registry.gather().is_empty());
     Ok(())
 }
+
+#[test]
+fn an_error_while_listing_children_fails_the_whole_listing() -> TestResult {
+    let root = tempfile::tempdir()?;
+    lease(root.path(), "lease-a", 1_000_000, false)?;
+    let children = vec![
+        Ok((std::ffi::OsString::from("lease-a"), root.path().join("lease-a"))),
+        Err(std::io::Error::other("entry vanished mid-listing")),
+    ];
+    assert!(leases_in(children.into_iter()).is_err());
+    let complete = vec![Ok((std::ffi::OsString::from("lease-a"), root.path().join("lease-a")))];
+    assert_eq!(
+        leases_in(complete.into_iter())?,
+        vec![("lease-a".to_owned(), root.path().join("lease-a").join("vm"))]
+    );
+    Ok(())
+}
