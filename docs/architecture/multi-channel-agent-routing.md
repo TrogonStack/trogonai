@@ -102,6 +102,22 @@ with no threads is keyed exactly as its endpoint always was. A conversation
 reached from several endpoints is still several lanes (see
 [Known gaps](#known-gaps)).
 
+A thread's conversation that stays quiet longer than
+`CHANNEL_THREAD_IDLE_HOURS` (a week by default) is forgotten: every bridge
+sweeps for them (a twenty-fourth of that, between a minute and an hour apart),
+drops the thread's binding and record, and releases its agent session, so a
+later message there starts afresh. On Slack every top-level mention opens a
+thread, and without this each would hold an agent session for good. A turn in
+a thread marks its record active before it prompts, at the revision it read,
+and the sweep purges a record only at the revision it found idle: whichever
+reaches the record first wins, so a thread a turn is using is kept, and a turn
+that arrives just after its thread was forgotten starts a fresh conversation
+rather than writing the old one back. The session is released only once the
+record is gone. A chat's own conversation is never swept: one per chat, it is
+bounded by the chats there are. Every bridge replica sweeps the whole bucket,
+reading each thread's binding and record in turn; at very many threads, one
+sweeper under a lease and a single scan of the buckets would be cheaper.
+
 At most `CHANNEL_MAX_CONCURRENT_TURNS` turns (16 by default) run at once
 across every chat. A chat whose turn is due while the bridge is at the limit
 waits, in the order its turn became due and a `/new` ahead of the rest, and
@@ -513,12 +529,6 @@ them change the topology above.
   fetched by sequence from the inbound stream, would close the gap. Nothing
   replays dead letters yet either; they are for inspection, and replay is
   publishing one back to its source subject by hand.
-- **Nothing reclaims a conversation that has gone quiet.** On Slack every
-  top-level mention opens a thread, and so a conversation record, a binding and
-  an agent session, none of which is released except by `/new`. The buckets
-  have no expiry and `last_activity_at` is written but never read; an
-  idle-release path driven by it (release the session, drop the thread's
-  binding) is the fix.
 - **Discord threads are endpoints of their own.** A Discord thread has its own
   channel id, so today it needs its own linked endpoint, where Slack threads
   share their channel's access. Keying a Discord thread as its parent channel

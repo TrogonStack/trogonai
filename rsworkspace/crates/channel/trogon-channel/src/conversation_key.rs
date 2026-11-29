@@ -26,6 +26,18 @@ impl ConversationKey {
         Self::new(endpoint.clone(), None)
     }
 
+    /// Whether this is a thread's conversation rather than a chat's own.
+    pub fn is_thread(&self) -> bool {
+        self.thread.is_some()
+    }
+
+    /// Whether a binding KV key is a thread's: an endpoint's three tokens plus
+    /// the thread's, where a chat's own is the endpoint's alone. Tokens hold
+    /// no dots, so counting them reads the key back.
+    pub fn is_thread_kv_key(key: &str) -> bool {
+        key.split('.').count() == 4
+    }
+
     /// The binding's KV key: the endpoint's own key, followed by the thread
     /// when there is one.
     pub fn kv_key(&self) -> String {

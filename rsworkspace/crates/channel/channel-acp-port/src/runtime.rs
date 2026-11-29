@@ -29,6 +29,7 @@ use trogon_telemetry::ServiceName;
 use crate::constants::{INBOUND_PROGRESS_INTERVAL, INITIALIZE_BACKOFF_MAX, INITIALIZE_BACKOFF_START};
 use crate::dead_letters::{DeadLetters, EnsureDeadLettersError};
 use crate::delivery_limit::DeliveryLimit;
+use crate::idle_threads::forget_idle_threads;
 use crate::outbound::{EditText, SendTyping};
 use crate::pipeline::{DecodeInbound, Pipeline, inbound_consumer_config};
 use crate::settings::BridgeSettings;
@@ -350,15 +351,17 @@ where
                 agent_id: &self.settings.agent_id,
                 ids: &UuidV7Generator,
             };
-            pipeline
-                .consume(
-                    messages,
-                    INBOUND_PROGRESS_INTERVAL,
-                    self.settings.turn_limit,
-                    dead_letters,
-                )
-                .await;
-            Err(RunError::InboundEnded)
+            let consume = pipeline.consume(
+                messages,
+                INBOUND_PROGRESS_INTERVAL,
+                self.settings.turn_limit,
+                dead_letters,
+            );
+            let forget = forget_idle_threads(store, &port, renderer.as_ref(), self.settings.thread_idle);
+            tokio::select! {
+                () = consume => Err(RunError::InboundEnded),
+                never = forget => match never {},
+            }
         };
 
         // One place says how a bridge ends, whether it is still waiting for its
