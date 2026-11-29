@@ -48,6 +48,26 @@ impl<K: Eq + Hash, T: Clone> Lanes<K, T> {
         }
     }
 
+    /// Admit an item ahead of everything waiting on its key. Like [`push`], it
+    /// comes back to be started now when the key is idle; otherwise it is next,
+    /// and the caller decides what happens to the running item.
+    ///
+    /// [`push`]: Lanes::push
+    pub(crate) fn push_front(&mut self, key: K, item: T) -> Option<T> {
+        match self.lanes.get_mut(&key) {
+            Some(lane) => {
+                lane.queued.push_front(item);
+                None
+            }
+            None => self.push(key, item),
+        }
+    }
+
+    /// The item the key is working on, if it is busy.
+    pub(crate) fn running(&self, key: &K) -> Option<&T> {
+        self.lanes.get(key).map(|lane| &lane.running)
+    }
+
     /// The key's running item is done. Its next item comes back to be started,
     /// or the key goes idle and is forgotten, so an idle key costs nothing.
     pub(crate) fn finish(&mut self, key: &K) -> Option<T> {

@@ -36,3 +36,20 @@ fn finishing_an_unknown_key_is_a_no_op() {
     let mut lanes: Lanes<&str, i32> = Lanes::default();
     assert_eq!(lanes.finish(&"a"), None);
 }
+
+#[test]
+fn an_item_pushed_to_the_front_runs_next_without_touching_the_running_one() {
+    let mut lanes = Lanes::default();
+    assert_eq!(lanes.push_front("a", 1), Some(1), "an idle key starts it at once");
+    lanes.push("a", 2);
+    assert_eq!(lanes.push_front("a", 3), None);
+    assert_eq!(
+        lanes.running(&"a"),
+        Some(&1),
+        "the running item is the caller's to stop"
+    );
+    assert_eq!(lanes.running(&"b"), None);
+
+    assert_eq!(lanes.finish(&"a"), Some(3), "the front item jumps the queue");
+    assert_eq!(lanes.finish(&"a"), Some(2), "what was already waiting still runs");
+}

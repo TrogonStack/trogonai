@@ -1571,3 +1571,58 @@ async fn messages_pending_longer_than_ack_wait_are_not_redelivered_while_heartbe
         "redeliveries that queue behind the turn still answering them are recognized as answered"
     );
 }
+
+/// `/new` is how a user rescues a chat from a turn that will not end, so it
+/// cannot wait behind that turn. The stuck turn is held forever: unless `/new`
+/// stops it, the scenario never finishes. The stopped message is acked rather
+/// than redelivered, because a redelivery would replay it into the new session.
+#[tokio::test]
+async fn new_session_stops_the_running_turn_instead_of_waiting_behind_it() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "RESCUE", std::time::Duration::from_secs(30), &[42]).await;
+    publish_update(&js, "rescue.message", raw_update(1, 42, 42, "stuck")).await;
+
+    let harness = Harness::new("hi there");
+    let decoder = harness.decoder();
+    let pipeline = harness.pipeline(&store, &decoder);
+    let (port, outbound) = (&harness.port, &harness.outbound);
+    let _never_released = port.hold_prompt("stuck");
+    let consumer: async_nats::jetstream::consumer::PullConsumer =
+        stream.get_consumer("bridge-test").await.expect("consumer");
+    let messages = consumer.messages().await.expect("messages").take(2);
+
+    let reset_once_stuck = async {
+        while port.prompted.borrow().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        publish_update(&js, "rescue.message", raw_update(2, 42, 42, "/new")).await;
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(
+            pipeline.consume(messages, std::time::Duration::from_secs(5)),
+            reset_once_stuck
+        )
+    })
+    .await
+    .expect("/new must not wait for the turn it is meant to stop");
+
+    let prompted: Vec<String> = port.prompted.borrow().iter().map(|(_, text)| text.clone()).collect();
+    assert_eq!(prompted, ["stuck"], "the reset itself never reaches the agent");
+    assert_eq!(
+        *port.released.borrow(),
+        [("sess-1".to_string(), ReleaseReason::NewSession)],
+        "the session the stuck turn ran on is released, which cancels it agent-side"
+    );
+    let sent: Vec<String> = outbound.sent.borrow().iter().map(|(_, text)| text.clone()).collect();
+    assert_eq!(
+        sent,
+        [channel_acp_port::NEW_SESSION_ACKNOWLEDGEMENT],
+        "the stuck turn is never answered"
+    );
+    let info = settled_consumer_info(&stream, "bridge-test", 0).await;
+    assert_eq!(
+        info.num_ack_pending, 0,
+        "the stopped message is acked, not left to be redelivered"
+    );
+}

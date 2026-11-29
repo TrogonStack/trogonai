@@ -158,6 +158,12 @@ struct Turn<R> {
     msg: async_nats::jetstream::Message,
     event: InboundEvent,
     reply_to: R,
+    /// An authorized `/new`. It exists to rescue a chat from a turn that is
+    /// stuck or unwanted, so it cannot wait behind that turn: it stops it and
+    /// goes next.
+    preempts: bool,
+    /// Stops this turn when it is running and a `/new` arrives in its chat.
+    cancel: tokio::sync::Notify,
 }
 
 impl<R> Turn<R> {
@@ -254,7 +260,18 @@ where
                 Some(admitted) = admitting.next(), if !admitting.is_empty() => match admitted {
                     Ok(Some(turn)) => {
                         let turn = Rc::new(turn);
-                        if let Some(start) = lanes.push(turn.lane().clone(), turn) {
+                        let lane = turn.lane().clone();
+                        let start = if turn.preempts {
+                            // One reset never stops another: the running one is
+                            // already doing what this one asks.
+                            if let Some(current) = lanes.running(&lane).filter(|current| !current.preempts) {
+                                current.cancel.notify_one();
+                            }
+                            lanes.push_front(lane, turn)
+                        } else {
+                            lanes.push(lane, turn)
+                        };
+                        if let Some(start) = start {
                             running.push(self.run_turn(start));
                         }
                     }
@@ -278,22 +295,49 @@ where
     }
 
     /// Decode a raw message into a turn, or ack and drop one the bridge does
-    /// not carry.
+    /// not carry. Authorization for `/new` is settled here rather than in the
+    /// turn, because whether it may stop the chat's running turn has to be known
+    /// before it is queued; an unauthorized one queues like any message and is
+    /// refused when it runs.
     async fn admit(
         &self,
         msg: async_nats::jetstream::Message,
     ) -> Result<Option<Turn<D::ReplyTo>>, PipelineError<P::Error, S::Error, <O as SendText<D::ReplyTo>>::Error>> {
         match self.decode(&msg).await? {
-            Some((event, reply_to)) => Ok(Some(Turn { msg, event, reply_to })),
+            Some((event, reply_to)) => {
+                let preempts = event.command == Some(Command::NewSession) && self.sender_is_authorized(&event).await?;
+                Ok(Some(Turn {
+                    msg,
+                    event,
+                    reply_to,
+                    preempts,
+                    cancel: tokio::sync::Notify::new(),
+                }))
+            }
             None => ack(&msg).await.map(|()| None),
         }
     }
 
-    /// Run one turn to its end and hand back its lane, so the next message
-    /// waiting in that chat can start.
+    /// Run one turn to its end, or until a `/new` stops it, and hand back its
+    /// lane so the next message waiting in that chat can start.
+    ///
+    /// A stopped turn's message is acked, not left for redelivery: the user
+    /// asked to be rid of it, and a redelivery would replay it into the very
+    /// session the reset opens. The agent's side of the turn is cancelled by
+    /// the reset itself, which releases the session it was running on.
     async fn run_turn(&self, turn: Rc<Turn<D::ReplyTo>>) -> Endpoint {
-        if let Err(e) = self.process(&turn.msg, &turn.event, turn.reply_to).await {
-            report_unacked(&e, Some(turn.lane()));
+        tokio::select! {
+            result = self.process(&turn.msg, &turn.event, turn.reply_to) => {
+                if let Err(e) = result {
+                    report_unacked(&e, Some(turn.lane()));
+                }
+            }
+            () = turn.cancel.notified() => {
+                info!(endpoint = %turn.lane(), "Turn stopped by /new; dropping its message");
+                if let Err(e) = turn.msg.ack().await {
+                    warn!(error = %e, endpoint = %turn.lane(), "Failed to acknowledge a turn stopped by /new; its redelivery will be answered");
+                }
+            }
         }
         turn.lane().clone()
     }
