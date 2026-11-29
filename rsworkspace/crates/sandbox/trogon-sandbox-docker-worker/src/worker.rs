@@ -941,7 +941,10 @@ async fn handle_checkpoint_running_msg(
 
     let outcome = match provider.checkpoint_for_lease(&request.lease_id, &request.target).await {
         Ok(receipt) => SnapshotExportOutcome::Ok(receipt),
-        Err(e) => SnapshotExportOutcome::Err(SnapshotExportError::Transient { message: e.to_string() }),
+        Err(e) => SnapshotExportOutcome::Err(
+            e.downcast::<SnapshotExportError>()
+                .unwrap_or_else(|e| SnapshotExportError::Transient { message: e.to_string() }),
+        ),
     };
 
     let body = serde_json::to_vec(&outcome)?;

@@ -35,7 +35,7 @@ pub static PROFILE: LazyLock<ProviderCapabilityProfile> = LazyLock::new(|| Provi
     provider: ProviderKind::LocalDocker,
     snapshot: SnapshotCapability {
         can_snapshot: CapabilitySupport::Supported,
-        can_checkpoint_running: CapabilitySupport::Supported,
+        can_checkpoint_running: CapabilitySupport::Unsupported,
         can_restore: CapabilitySupport::Supported,
         supported_artifact_types: vec![ArtifactType::SandboxRootfsV1],
         layered_deltas: CapabilitySupport::Unsupported,

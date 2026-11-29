@@ -58,9 +58,6 @@ pub const SIDECAR_READY_POLL: std::time::Duration = std::time::Duration::from_mi
 /// Host name the sidecar resolves to reach a loopback NATS server on the Docker host.
 pub const DOCKER_HOST_ALIAS: &str = "host.docker.internal";
 
-/// Docker Engine API version used for requests bollard does not model.
-pub const ENGINE_API_VERSION: &str = "v1.43";
-
 /// Socket the Docker daemon listens on unless told otherwise.
 pub const DEFAULT_DOCKER_SOCKET: &str = "/var/run/docker.sock";
 
