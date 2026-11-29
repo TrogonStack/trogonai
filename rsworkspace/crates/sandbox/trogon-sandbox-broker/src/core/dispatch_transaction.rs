@@ -25,9 +25,6 @@ pub(super) struct TargetedAdmission {
     pub lease_id: LeaseId,
     pub provider: ProviderKind,
     pub target: DispatchTarget,
-    /// The target worker advertised `supports_lease_epoch`, so the minted
-    /// epoch is stamped on its dispatch and signed requests.
-    pub epoch_capable: bool,
     pub request: LeaseRequest,
     pub dispatch: LeaseRequest,
     pub drive_records: HashMap<DriveId, DriveRecord>,
