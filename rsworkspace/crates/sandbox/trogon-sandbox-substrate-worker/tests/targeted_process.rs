@@ -7,6 +7,8 @@
 
 #![cfg(unix)]
 
+mod support;
+
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
@@ -14,8 +16,6 @@ use std::time::Duration;
 use futures::StreamExt;
 use serde_json::{Value, json};
 use tokio::process::{Child, Command};
-use tonic::service::Routes;
-use tonic::transport::Server;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_sandbox_contract::{
     DispatchAttemptId, LeaseEpoch, LeaseId, ProviderKind, TenantId, WorkerDispatchProtocol, WorkerHeartbeat, WorkerId,
@@ -23,21 +23,13 @@ use trogon_sandbox_contract::{
 use trogon_sandbox_protocol::{AUTH_HEADER, DispatchSigner, VerbScope, subjects};
 use trogon_std::env::{ReadEnv, SystemEnv};
 
-type Boxed<T> = Result<T, Box<dyn std::error::Error>>;
+use support::{Boxed, control_plane};
+
 type TestResult = Boxed<()>;
 
 const WAIT: Duration = Duration::from_secs(60);
 const LEASE: &str = "lease-signed";
 const ATTEMPT: &str = "attempt-a";
-
-/// A control plane with no services: every call is refused.
-fn control_plane() -> Boxed<(String, tokio::task::JoinHandle<()>)> {
-    let address = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
-    let task = tokio::spawn(async move {
-        let _ = Server::builder().add_routes(Routes::default()).serve(address).await;
-    });
-    Ok((format!("http://{address}"), task))
-}
 
 fn worker_command(
     nats: &JetStreamTestServer,
@@ -45,23 +37,12 @@ fn worker_command(
     ledger: &Path,
     signer: Option<&DispatchSigner>,
 ) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_trogon-sandbox-substrate-worker"));
+    let mut command = support::worker(nats.address(), control);
     command
         .env_clear()
         .env("PATH", SystemEnv.var("PATH").unwrap_or_default())
         .env("RUST_LOG", "off")
         .env("SANDBOX_SUBSTRATE_DISPATCH_LEDGER_FILE", ledger)
-        .args([
-            "--nats-url",
-            nats.address(),
-            "--ate-api-endpoint",
-            control,
-            "--allow-insecure-router",
-            "--agent-image",
-            "registry.example/agent@sha256:0000000000000000000000000000000000000000000000000000000000000000",
-            "--metrics-addr",
-            "127.0.0.1:0",
-        ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

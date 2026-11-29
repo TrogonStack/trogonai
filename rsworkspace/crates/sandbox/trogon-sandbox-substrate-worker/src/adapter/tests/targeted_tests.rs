@@ -5,29 +5,22 @@
 use std::path::Path;
 
 use serde_json::json;
+use tempfile::TempDir;
 use trogon_sandbox_contract::{
-    DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, ProviderCleanupRequest, ProviderCleanupResponse,
-    ProviderDispatchPayload, ProviderKind, WorkerId,
+    LeaseAttemptIdentity, ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload, ProviderKind,
+    WorkerId,
 };
-use trogon_sandbox_protocol::{AttemptLedger, AttemptLedgerError};
+use trogon_sandbox_protocol::AttemptLedgerError;
 
-use super::super::tests_support::{FakeControl, TestResult, lease_request};
+use super::super::tests_support::{
+    FakeControl, TARGETED_ATTEMPT as ATTEMPT, TestResult, attempt_target, cleanup_request, lease_request, test_ledger,
+};
 use super::lease_tests::{healthy_agent, provider_serving};
 use super::*;
 use crate::actor_index::ActorIndex;
 use crate::ate_client::AteError;
 
 type Boxed<T> = Result<T, Box<dyn Error>>;
-
-const ATTEMPT: &str = "attempt-a";
-
-fn ledger(path: &Path, worker: &WorkerId) -> Boxed<Arc<AttemptLedger>> {
-    Ok(Arc::new(AttemptLedger::open_for_adoption(
-        path.join("ledger.sqlite3"),
-        ProviderKind::Substrate,
-        Some(worker.clone()),
-    )?))
-}
 
 /// A provider with a dispatch ledger, over `control` and `index`, whose agent serves `lease`.
 async fn targeted(
@@ -41,17 +34,40 @@ async fn targeted(
     if let Some(worker) = worker {
         provider = provider.with_worker_id(worker.clone());
     }
-    let ledger = ledger(directory, provider.worker_id())?;
+    let ledger = test_ledger(directory, provider.worker_id())?;
     provider.configure_dispatch_ledger(ledger)?;
     Ok(provider)
 }
 
-fn target(provider: &SubstrateProvider) -> Boxed<DispatchTarget> {
-    Ok(DispatchTarget {
-        worker_id: provider.worker_id().clone(),
-        attempt_id: DispatchAttemptId::new(ATTEMPT)?,
-        epoch: Some(trogon_sandbox_contract::LeaseEpoch::new(1)?),
-    })
+/// A targeted provider serving one lease, with the fakes and ledger directory it runs on.
+struct Rig {
+    control: Arc<FakeControl>,
+    index: Arc<MemoryActorIndex>,
+    directory: TempDir,
+    lease_id: LeaseId,
+    lease: ActiveLease,
+    provider: SubstrateProvider,
+}
+
+impl Rig {
+    async fn start(lease_id: &str, lease: ActiveLease) -> Boxed<Self> {
+        let control = Arc::new(FakeControl::running().with_transitions());
+        let index = Arc::new(MemoryActorIndex::default());
+        let directory = tempfile::tempdir()?;
+        let provider = targeted(&control, &index, &lease, directory.path(), None).await?;
+        Ok(Self {
+            control,
+            index,
+            directory,
+            lease_id: LeaseId::new(lease_id),
+            lease,
+            provider,
+        })
+    }
+
+    async fn anonymous(lease_id: &str) -> Boxed<Self> {
+        Self::start(lease_id, anonymous(&LeaseId::new(lease_id), false, None)?).await
+    }
 }
 
 fn dispatch(
@@ -63,39 +79,42 @@ fn dispatch(
     Ok(serde_json::from_value(json!({
         "lease_id": lease_id.as_str(),
         "request": serde_json::to_value(lease_request(name, persistent)?)?,
-        "target": serde_json::to_value(target(provider)?)?,
+        "target": serde_json::to_value(attempt_target(provider.worker_id())?)?,
     }))?)
 }
 
 fn cleanup(provider: &SubstrateProvider, lease_id: &LeaseId) -> Boxed<ProviderCleanupRequest> {
-    Ok(serde_json::from_value(json!({
-        "identity": {
-            "lease_id": lease_id.as_str(),
-            "provider": "substrate",
-            "target": serde_json::to_value(target(provider)?)?,
-        },
-        "intent": "release",
-    }))?)
+    cleanup_request(provider.worker_id(), lease_id)
+}
+
+/// Records `lease`'s actor as the attempt's receipt, as a dispatch does before it creates anything.
+async fn seed_receipt(provider: &SubstrateProvider, lease_id: &LeaseId, lease: &ActiveLease) -> TestResult {
+    let ledger = provider.dispatch_ledger().ok_or("no ledger")?;
+    let identity = LeaseAttemptIdentity {
+        lease_id: lease_id.clone(),
+        provider: ProviderKind::Substrate,
+        target: attempt_target(provider.worker_id())?,
+    };
+    let receipt = provider.grant(lease_id, lease.sandbox_id())?;
+    ledger
+        .dispatch(&identity, || async { Ok::<_, SubstrateError>(receipt) })
+        .await?;
+    Ok(())
 }
 
 fn cleaned(response: &ProviderCleanupResponse) -> bool {
     matches!(response, ProviderCleanupResponse::Cleaned { .. })
 }
 
-fn setup() -> (Arc<FakeControl>, Arc<MemoryActorIndex>) {
-    (
-        Arc::new(FakeControl::running().with_transitions()),
-        Arc::new(MemoryActorIndex::default()),
-    )
-}
-
 #[tokio::test]
 async fn a_targeted_receipt_names_the_worker_attempt_epoch_and_actor() -> TestResult {
-    let (control, index) = setup();
-    let directory = tempfile::tempdir()?;
-    let lease_id = LeaseId::new("01J0");
-    let lease = anonymous(&lease_id, false, None)?;
-    let provider = targeted(&control, &index, &lease, directory.path(), None).await?;
+    let Rig {
+        lease_id,
+        lease,
+        provider,
+        directory: _directory,
+        ..
+    } = Rig::anonymous("01J0").await?;
 
     let receipt = provider
         .lease_dispatch(&dispatch(&provider, &lease_id, None, false)?)
@@ -111,11 +130,13 @@ async fn a_targeted_receipt_names_the_worker_attempt_epoch_and_actor() -> TestRe
 
 #[tokio::test]
 async fn a_repeated_attempt_returns_the_first_receipt_without_a_second_allocation() -> TestResult {
-    let (control, index) = setup();
-    let directory = tempfile::tempdir()?;
-    let lease_id = LeaseId::new("01J0");
-    let lease = anonymous(&lease_id, false, None)?;
-    let provider = targeted(&control, &index, &lease, directory.path(), None).await?;
+    let Rig {
+        control,
+        lease_id,
+        provider,
+        directory: _directory,
+        ..
+    } = Rig::anonymous("01J0").await?;
     let payload = dispatch(&provider, &lease_id, None, false)?;
 
     let first = provider.lease_dispatch(&payload).await?;
@@ -133,11 +154,12 @@ async fn a_repeated_attempt_returns_the_first_receipt_without_a_second_allocatio
 
 #[tokio::test]
 async fn a_dispatch_for_another_worker_or_without_an_attempt_is_refused() -> TestResult {
-    let (control, index) = setup();
-    let directory = tempfile::tempdir()?;
-    let lease_id = LeaseId::new("01J0");
-    let lease = anonymous(&lease_id, false, None)?;
-    let provider = targeted(&control, &index, &lease, directory.path(), None).await?;
+    let Rig {
+        lease_id,
+        provider,
+        directory: _directory,
+        ..
+    } = Rig::anonymous("01J0").await?;
     let mut foreign = dispatch(&provider, &lease_id, None, false)?;
     if let Some(target) = foreign.target.as_mut() {
         target.worker_id = WorkerId::new("someone-else")?;
@@ -162,11 +184,14 @@ async fn a_dispatch_for_another_worker_or_without_an_attempt_is_refused() -> Tes
 
 #[tokio::test]
 async fn a_cleanup_deletes_an_anonymous_actor_once_and_a_repeat_is_confirmed_without_deleting() -> TestResult {
-    let (control, index) = setup();
-    let directory = tempfile::tempdir()?;
-    let lease_id = LeaseId::new("01J0");
-    let lease = anonymous(&lease_id, false, None)?;
-    let provider = targeted(&control, &index, &lease, directory.path(), None).await?;
+    let Rig {
+        control,
+        lease_id,
+        lease,
+        provider,
+        directory: _directory,
+        ..
+    } = Rig::anonymous("01J0").await?;
     provider
         .lease_dispatch(&dispatch(&provider, &lease_id, None, false)?)
         .await?;
@@ -186,11 +211,14 @@ async fn a_cleanup_deletes_an_anonymous_actor_once_and_a_repeat_is_confirmed_wit
 /// does, and still confirms the attempt as cleaned.
 #[tokio::test]
 async fn a_cleanup_of_a_named_persistent_lease_retains_its_suspended_actor() -> TestResult {
-    let (control, index) = setup();
-    let directory = tempfile::tempdir()?;
-    let lease_id = LeaseId::new("01J1");
-    let lease = named("work", true)?;
-    let provider = targeted(&control, &index, &lease, directory.path(), None).await?;
+    let Rig {
+        control,
+        lease_id,
+        lease,
+        provider,
+        directory: _directory,
+        ..
+    } = Rig::start("01J1", named("work", true)?).await?;
     provider
         .lease_dispatch(&dispatch(&provider, &lease_id, Some("work"), true)?)
         .await?;
@@ -206,11 +234,14 @@ async fn a_cleanup_of_a_named_persistent_lease_retains_its_suspended_actor() -> 
 
 #[tokio::test]
 async fn a_failed_delete_is_reported_and_a_retry_deletes_the_actor() -> TestResult {
-    let (control, index) = setup();
-    let directory = tempfile::tempdir()?;
-    let lease_id = LeaseId::new("01J0");
-    let lease = anonymous(&lease_id, false, None)?;
-    let provider = targeted(&control, &index, &lease, directory.path(), None).await?;
+    let Rig {
+        control,
+        lease_id,
+        lease,
+        provider,
+        directory: _directory,
+        ..
+    } = Rig::anonymous("01J0").await?;
     provider
         .lease_dispatch(&dispatch(&provider, &lease_id, None, false)?)
         .await?;
@@ -234,11 +265,13 @@ async fn a_failed_delete_is_reported_and_a_retry_deletes_the_actor() -> TestResu
 
 #[tokio::test]
 async fn a_dispatch_after_its_cleanup_is_refused_without_an_actor() -> TestResult {
-    let (control, index) = setup();
-    let directory = tempfile::tempdir()?;
-    let lease_id = LeaseId::new("01J0");
-    let lease = anonymous(&lease_id, false, None)?;
-    let provider = targeted(&control, &index, &lease, directory.path(), None).await?;
+    let Rig {
+        lease_id,
+        lease,
+        provider,
+        directory: _directory,
+        ..
+    } = Rig::anonymous("01J0").await?;
     let cleaned_up = provider.cleanup_dispatch(&cleanup(&provider, &lease_id)?).await;
     assert!(cleaned(&cleaned_up), "{cleaned_up:?}");
 
@@ -258,11 +291,15 @@ async fn a_dispatch_after_its_cleanup_is_refused_without_an_actor() -> TestResul
 /// dispatch gets its first receipt, and the cleanup still deletes the actor.
 #[tokio::test]
 async fn after_a_restart_recovery_adopts_the_lease_and_its_cleanup_deletes_the_actor() -> TestResult {
-    let (control, index) = setup();
-    let directory = tempfile::tempdir()?;
-    let lease_id = LeaseId::new("01J0");
-    let lease = anonymous(&lease_id, false, None)?;
-    let provider = targeted(&control, &index, &lease, directory.path(), None).await?;
+    let Rig {
+        control,
+        index,
+        lease_id,
+        lease,
+        provider,
+        directory,
+        ..
+    } = Rig::anonymous("01J0").await?;
     let payload = dispatch(&provider, &lease_id, None, false)?;
     let receipt = provider.lease_dispatch(&payload).await?;
     let worker = provider.worker_id().clone();
@@ -287,11 +324,15 @@ async fn after_a_restart_recovery_adopts_the_lease_and_its_cleanup_deletes_the_a
 /// went away while the worker was down.
 #[tokio::test]
 async fn after_a_restart_a_replay_for_an_actor_that_is_gone_is_refused() -> TestResult {
-    let (control, index) = setup();
-    let directory = tempfile::tempdir()?;
-    let lease_id = LeaseId::new("01J0");
-    let lease = anonymous(&lease_id, false, None)?;
-    let provider = targeted(&control, &index, &lease, directory.path(), None).await?;
+    let Rig {
+        control,
+        index,
+        lease_id,
+        lease,
+        provider,
+        directory,
+        ..
+    } = Rig::anonymous("01J0").await?;
     let payload = dispatch(&provider, &lease_id, None, false)?;
     provider.lease_dispatch(&payload).await?;
     let worker = provider.worker_id().clone();
@@ -312,11 +353,14 @@ async fn after_a_restart_a_replay_for_an_actor_that_is_gone_is_refused() -> Test
 /// The actor address is recorded before anything is created, so a failed allocation is still cleaned up.
 #[tokio::test]
 async fn a_failed_allocation_is_cleaned_up() -> TestResult {
-    let (control, index) = setup();
-    let directory = tempfile::tempdir()?;
-    let lease_id = LeaseId::new("01J0");
-    let lease = anonymous(&lease_id, false, None)?;
-    let provider = targeted(&control, &index, &lease, directory.path(), None).await?;
+    let Rig {
+        control,
+        lease_id,
+        lease,
+        provider,
+        directory: _directory,
+        ..
+    } = Rig::anonymous("01J0").await?;
     control.fail_create_with(AteError::Unavailable {
         message: "no capacity".into(),
     });
@@ -356,28 +400,22 @@ async fn unconfirmed_attempt(
         owner.actor_uid = None;
     }
     index.put(&unbound).await?;
-    let ledger = provider.dispatch_ledger().ok_or("no ledger")?;
-    let identity = LeaseAttemptIdentity {
-        lease_id: lease_id.clone(),
-        provider: ProviderKind::Substrate,
-        target: target(provider)?,
-    };
-    let receipt = provider.grant(lease_id, lease.sandbox_id())?;
-    ledger
-        .dispatch(&identity, || async { Ok::<_, SubstrateError>(receipt) })
-        .await?;
-    Ok(())
+    seed_receipt(provider, lease_id, lease).await
 }
 
 /// The claim was taken exclusively before the create, so an actor under its name is this attempt's: its UID is bound
 /// to the claim and it is deleted.
 #[tokio::test]
 async fn an_unconfirmed_claim_whose_actor_exists_is_bound_and_deleted() -> TestResult {
-    let (control, index) = setup();
-    let directory = tempfile::tempdir()?;
-    let lease_id = LeaseId::new("01J0");
-    let lease = anonymous(&lease_id, false, None)?;
-    let provider = targeted(&control, &index, &lease, directory.path(), None).await?;
+    let Rig {
+        control,
+        index,
+        lease_id,
+        lease,
+        provider,
+        directory: _directory,
+        ..
+    } = Rig::anonymous("01J0").await?;
     unconfirmed_attempt(&provider, &index, &lease_id, &lease).await?;
 
     let response = provider.cleanup_dispatch(&cleanup(&provider, &lease_id)?).await;
@@ -391,11 +429,15 @@ async fn an_unconfirmed_claim_whose_actor_exists_is_bound_and_deleted() -> TestR
 /// No actor under the claim's name means the create never happened, so the claim is dropped and nothing is deleted.
 #[tokio::test]
 async fn an_unconfirmed_claim_whose_actor_is_absent_is_dropped() -> TestResult {
-    let (control, index) = setup();
-    let directory = tempfile::tempdir()?;
-    let lease_id = LeaseId::new("01J0");
-    let lease = anonymous(&lease_id, false, None)?;
-    let provider = targeted(&control, &index, &lease, directory.path(), None).await?;
+    let Rig {
+        control,
+        index,
+        lease_id,
+        lease,
+        provider,
+        directory: _directory,
+        ..
+    } = Rig::anonymous("01J0").await?;
     unconfirmed_attempt(&provider, &index, &lease_id, &lease).await?;
     control.fail_get_with(AteError::NotFound {
         message: "no such actor".into(),
@@ -412,21 +454,16 @@ async fn an_unconfirmed_claim_whose_actor_is_absent_is_dropped() -> TestResult {
 /// A named actor that a newer lease has taken over is not the old attempt's to end.
 #[tokio::test]
 async fn a_cleanup_leaves_an_actor_a_newer_lease_now_claims() -> TestResult {
-    let (control, index) = setup();
-    let directory = tempfile::tempdir()?;
-    let lease_id = LeaseId::new("01J1");
-    let lease = named("work", false)?;
-    let provider = targeted(&control, &index, &lease, directory.path(), None).await?;
-    let ledger = provider.dispatch_ledger().ok_or("no ledger")?;
-    let identity = LeaseAttemptIdentity {
-        lease_id: lease_id.clone(),
-        provider: ProviderKind::Substrate,
-        target: target(&provider)?,
-    };
-    let receipt = provider.grant(&lease_id, lease.sandbox_id())?;
-    ledger
-        .dispatch(&identity, || async { Ok::<_, SubstrateError>(receipt) })
-        .await?;
+    let Rig {
+        control,
+        index,
+        lease_id,
+        lease,
+        provider,
+        directory: _directory,
+        ..
+    } = Rig::start("01J1", named("work", false)?).await?;
+    seed_receipt(&provider, &lease_id, &lease).await?;
     index
         .put(&owned_entry(&provider, &LeaseId::new("01J9"), &lease)?)
         .await?;

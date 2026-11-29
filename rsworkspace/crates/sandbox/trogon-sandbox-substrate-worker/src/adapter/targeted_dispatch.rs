@@ -11,11 +11,11 @@ use async_trait::async_trait;
 use tokio::sync::watch;
 use trogon_sandbox_contract::{
     CancelIntent, LeaseAttemptIdentity, LeaseId, LeaseRequest, ProviderCleanupRequest, ProviderCleanupResponse,
-    ProviderDispatchPayload, ProviderKind, ProviderLease, SandboxId, TenantId,
+    ProviderDispatchPayload, ProviderKind, ProviderLease, TenantId,
 };
-use trogon_sandbox_protocol::subjects::evidence_subject;
 use trogon_sandbox_protocol::{AttemptLedger, TargetedHost};
 
+use super::active_lease::{actor_sandbox_id, split_actor_sandbox_id};
 use super::{SubstrateDispatchError, SubstrateError, SubstrateProvider, actor_uid};
 use crate::actor_index::ActorEntry;
 use crate::ate_client::AteError;
@@ -23,18 +23,10 @@ use crate::naming::{ActorName, Atespace};
 use crate::proto;
 
 /// The worker's targeted dispatch state: its ledger, when it keeps one, and whether it serves every subject yet.
+#[derive(Default)]
 pub(crate) struct TargetedState {
     ledger: OnceLock<Arc<AttemptLedger>>,
     ready: watch::Sender<bool>,
-}
-
-impl Default for TargetedState {
-    fn default() -> Self {
-        Self {
-            ledger: OnceLock::new(),
-            ready: watch::Sender::new(false),
-        }
-    }
 }
 
 /// The actor that serves `req` under `lease_id`: a named lease's tenant-scoped actor, or one named for the lease.
@@ -51,7 +43,7 @@ impl SubstrateProvider {
     /// Keeps targeted dispatches in `ledger`, whose worker id this provider takes as its own.
     pub fn configure_dispatch_ledger(&self, ledger: Arc<AttemptLedger>) -> Result<(), SubstrateDispatchError> {
         if ledger.worker_id() != self.worker_id() {
-            return Err(SubstrateDispatchError::TargetMismatch);
+            return Err(SubstrateDispatchError::ForeignLedger);
         }
         self.targeted
             .ledger
@@ -94,14 +86,8 @@ impl SubstrateProvider {
         let receipt = ledger
             .dispatch(&identity, || async {
                 let (atespace, actor) = actor_address(&dispatch.request, &dispatch.lease_id)?;
-                let planned = ProviderLease {
-                    epoch: identity.target.epoch,
-                    sandbox_id: SandboxId::new(format!("{}/{}", atespace.as_str(), actor.as_str()))
-                        .map_err(SubstrateError::from)?,
-                    evidence_subject: evidence_subject(&dispatch.lease_id),
-                    worker_id: None,
-                    attempt_id: None,
-                };
+                let mut planned = self.grant(&dispatch.lease_id, actor_sandbox_id(&atespace, &actor))?;
+                planned.epoch = identity.target.epoch;
                 ledger.record_backend_receipt(&identity, planned).await?;
                 let mut lease = self.lease_inner(&dispatch.request, &dispatch.lease_id).await?;
                 lease.epoch = identity.target.epoch;
@@ -139,10 +125,7 @@ impl SubstrateProvider {
                 let Some(receipt) = state.receipt else {
                     return Ok(());
                 };
-                let (atespace, actor) = receipt
-                    .sandbox_id
-                    .as_str()
-                    .split_once('/')
+                let (atespace, actor) = split_actor_sandbox_id(receipt.sandbox_id.as_str())
                     .ok_or(SubstrateDispatchError::UnreadableReceipt)?;
                 self.release_attempt(&state.identity.lease_id, atespace, actor, state.intent)
                     .await
@@ -158,8 +141,9 @@ impl SubstrateProvider {
         intent: CancelIntent,
     ) -> Result<(), SubstrateDispatchError> {
         if self.active_lease(lease_id).await.is_some() {
-            // `false` means a newer lease of the same name took the actor over, so nothing of this attempt remains.
-            self.cancel_expected(lease_id, intent, None).await?;
+            // Whether it ended the actor or found a newer lease of the same name holding it, nothing of this attempt
+            // remains.
+            let _ended = self.cancel_expected(lease_id, intent, None).await?;
             return Ok(());
         }
         let entry = self
@@ -209,8 +193,9 @@ impl SubstrateProvider {
             Err(error) => return Err(SubstrateError::from(error).into()),
         };
         let mut bound = entry.clone();
-        let owner = bound.owner.as_mut().ok_or(SubstrateDispatchError::UnconfirmedClaim)?;
-        owner.actor_uid = Some(actor_uid(&actor)?);
+        if let Some(owner) = bound.owner.as_mut() {
+            owner.actor_uid = Some(actor_uid(&actor)?);
+        }
         self.exchange_ownership(Some(&entry), Some(&bound)).await?;
         Ok(Some(bound))
     }

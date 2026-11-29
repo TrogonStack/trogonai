@@ -67,9 +67,11 @@ pub enum ServeError {
     #[error(transparent)]
     Provider(#[from] SubstrateError),
 
+    /// The dispatch ledger could not be opened.
     #[error(transparent)]
     Ledger(#[from] AttemptLedgerError),
 
+    /// The dispatch ledger could not be attached to the provider.
     #[error(transparent)]
     Dispatch(#[from] SubstrateDispatchError),
     /// The worker identity was rejected.

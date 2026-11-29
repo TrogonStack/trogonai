@@ -9,6 +9,8 @@ pub enum SubstrateDispatchError {
     NotConfigured,
     #[error("the worker already keeps a dispatch ledger")]
     AlreadyConfigured,
+    #[error("the dispatch ledger belongs to another worker id")]
+    ForeignLedger,
     #[error("a targeted dispatch must name its attempt")]
     Untargeted,
     #[error("the dispatch is addressed to another worker or provider")]
@@ -17,8 +19,6 @@ pub enum SubstrateDispatchError {
     NotHeld,
     #[error("the attempt's receipt does not name an actor address")]
     UnreadableReceipt,
-    #[error("the attempt's actor claim has no confirmed resource UID; reconcile it before cleaning up")]
-    UnconfirmedClaim,
     #[error(transparent)]
     Ledger(#[from] AttemptLedgerError),
     #[error(transparent)]

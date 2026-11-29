@@ -3,12 +3,11 @@ use std::sync::Arc;
 use async_nats::jetstream;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
+use trogon_sandbox_contract::ProviderKind;
+use trogon_sandbox_protocol::AttemptLedger;
 use trogon_std::env::ReadEnv;
 
 use crate::actor_index::NatsActorIndex;
-use trogon_sandbox_contract::ProviderKind;
-use trogon_sandbox_protocol::AttemptLedger;
-
 use crate::adapter::SubstrateProvider;
 use crate::ate_client::TonicControl;
 use crate::recovery::{self, RecoveryError, RecoveryReport};
@@ -44,25 +43,23 @@ pub async fn serve(args: &WorkerArgs, env: &impl ReadEnv, cancel: CancellationTo
     let provider =
         SubstrateProvider::new(config, Arc::new(control), templates, index)?.with_lifecycle_stream(js.clone());
     // A dispatch ledger fixes the worker id across restarts, so recovery adopts the actors this worker held.
-    let ledger = match &args.dispatch_ledger_file {
-        Some(path) => Some(Arc::new(AttemptLedger::open_for_adoption(
-            path,
-            ProviderKind::Substrate,
-            args.worker_id.clone(),
-        )?)),
-        None => None,
+    let provider = match &args.dispatch_ledger_file {
+        Some(path) => {
+            let ledger = Arc::new(AttemptLedger::open_for_adoption(
+                path,
+                ProviderKind::Substrate,
+                args.worker_id.clone(),
+            )?);
+            let provider = provider.with_worker_id(ledger.worker_id().clone());
+            provider.configure_dispatch_ledger(ledger)?;
+            provider
+        }
+        None => match &args.worker_id {
+            Some(worker_id) => provider.with_worker_id(worker_id.clone()),
+            None => provider,
+        },
     };
-    let worker_id = ledger
-        .as_ref()
-        .map(|ledger| ledger.worker_id())
-        .or(args.worker_id.as_ref());
-    let provider = Arc::new(match worker_id {
-        Some(worker_id) => provider.with_worker_id(worker_id.clone()),
-        None => provider,
-    });
-    if let Some(ledger) = ledger {
-        provider.configure_dispatch_ledger(ledger)?;
-    }
+    let provider = Arc::new(provider);
     let worker_id = provider.worker_id().clone();
 
     // Before the first subscription, so no lease or exec request is served while the active

@@ -46,7 +46,7 @@ use trogon_sandbox_contract::{
     NetworkPolicyUpdateResponse, PollCommandRequest, PollCommandResponse, ProviderDispatchPayload,
     ProviderDispatchReply, ProviderKind, ProviderLease, PurgeNamedRequest, PurgeNamedResponse, RunCommandRequest,
     RunCommandResponse, SandboxId, SnapshotExportError, SnapshotExportOutcome, WorkerCapabilities, WorkerCapacity,
-    WorkerHeartbeat, WorkerId, WriteStdinRequest, WriteStdinResponse,
+    WorkerDispatchProtocol, WorkerHeartbeat, WorkerId, WriteStdinRequest, WriteStdinResponse,
 };
 use trogon_sandbox_protocol::{
     AuthorityConfig, AuthorityGuard, AuthorityMode, DEFAULT_HEARTBEAT_INTERVAL, DETACHED_EXIT_POLL_FAILURES,
@@ -379,13 +379,12 @@ pub fn spawn_heartbeat_task(client: Client, provider: Arc<SubstrateProvider>, ca
             move || {
                 let (worker_id, provider) = (worker_id.clone(), provider.clone());
                 async move {
-                    let mut beat = build_heartbeat(
+                    build_heartbeat(
                         &worker_id,
                         provider.config().max_concurrent_leases,
                         provider.current_lease_count().await,
-                    );
-                    beat.dispatch_protocol = protocol;
-                    beat
+                        protocol,
+                    )
                 }
             },
         );
@@ -396,6 +395,7 @@ pub(crate) fn build_heartbeat(
     worker_id: &WorkerId,
     max_concurrent_leases: u32,
     current_leases: u32,
+    dispatch_protocol: WorkerDispatchProtocol,
 ) -> WorkerHeartbeat {
     let profile = crate::profile::PROFILE.clone();
     WorkerHeartbeat {
@@ -415,7 +415,7 @@ pub(crate) fn build_heartbeat(
         cached_digests: Vec::new(),
         profile,
         warm_pool_population: std::collections::HashMap::new(),
-        dispatch_protocol: Default::default(),
+        dispatch_protocol,
         native_volume_bindings: Vec::new(),
     }
 }
