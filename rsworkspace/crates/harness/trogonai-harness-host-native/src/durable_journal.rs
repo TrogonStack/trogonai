@@ -177,28 +177,33 @@ impl DurableJournalStore {
         &self,
         state: &mut State,
         prefix: bool,
-        floor: Option<UnixMillis>,
         decide: impl FnOnce(&mut Transaction<'_>) -> Result<T, E>,
     ) -> Result<T, E>
     where
         E: From<JournalStoreError>,
     {
-        let id = state.id.clone();
-        let prefix = prefix.then(|| state.load());
+        let cursor = state.cursor();
+        // The decision only reads the prefix, so it is lent out, not copied.
+        let prefix = prefix.then(|| JournalLoad {
+            cursor,
+            snapshot: state.snapshot.take(),
+            events: std::mem::take(&mut state.events),
+        });
         let mut transaction = Transaction::new(
-            &id,
-            state.authority.clone(),
-            state.cursor(),
+            &state.id,
+            std::mem::take(&mut state.authority),
+            cursor,
             prefix.as_ref(),
             self.sample(),
         );
-        if let Some(floor) = floor {
-            transaction.raise_clock_floor(floor);
-        }
         let result = decide(&mut transaction);
         let (authority, epoch, changed) = transaction.into_parts();
+        state.authority = authority;
+        if let Some(prefix) = prefix {
+            state.snapshot = prefix.snapshot;
+            state.events = prefix.events;
+        }
         if changed {
-            state.authority = authority;
             if epoch != state.epoch {
                 // A new writer epoch fences every older append retry.
                 state.epoch = epoch;
@@ -222,7 +227,7 @@ impl DurableJournalStore {
         E: From<JournalStoreError>,
     {
         let (_guard, mut state) = self.read(id, self.limits.lock_timeout).await?;
-        self.decide_in(&mut state, prefix, None, decide).await
+        self.decide_in(&mut state, prefix, decide).await
     }
 
     /// Reads `id`'s authority after confirming its durability.
@@ -269,21 +274,11 @@ impl DurableJournalStore {
             Some(bounds) => state.payload_bytes()? > bounds.bytes() || state.events.len() > bounds.events(),
             None => false,
         };
-        self.decide_in(&mut state, false, Some(sampled_clock), |transaction| {
-            match transaction.current(claim, access) {
-                Err(HandoffError::Deadline) => {
-                    if transaction.clock_moved() {
-                        transaction.persist();
-                    }
-                    return Err(HandoffError::Deadline);
-                }
-                checked => checked?,
-            }
+        self.decide_in(&mut state, false, |transaction| -> Result<(), HandoffError> {
+            transaction.raise_clock_floor(sampled_clock);
+            transaction.confirm(claim, access)?;
             if too_large {
                 return Err(JournalStoreError::TooLarge.into());
-            }
-            if transaction.clock_moved() {
-                transaction.persist();
             }
             Ok(())
         })
@@ -297,7 +292,7 @@ impl DurableJournalStore {
     /// The synchronous effect-boundary check, which persists the clock it saw.
     async fn check_current(&self, claim: &WorkerClaim, access: ClaimAccess) -> Result<(), HandoffError> {
         let (_guard, mut state) = self.read(claim.journal_id(), Duration::ZERO).await?;
-        self.decide_in(&mut state, false, None, |transaction| {
+        self.decide_in(&mut state, false, |transaction| {
             transaction.current(claim, access)?;
             transaction.persist();
             Ok(())
@@ -315,9 +310,14 @@ impl DurableJournalStore {
         write: impl FnOnce(&mut State) -> Result<(T, bool), JournalStoreError>,
     ) -> Result<T, JournalStoreError> {
         let (_guard, mut state) = self.read(claim.journal_id(), self.limits.lock_timeout).await?;
-        let id = state.id.clone();
-        let mut transaction = Transaction::new(&id, state.authority.clone(), state.cursor(), None, self.sample());
-        let authorized = transaction.authorize(claim);
+        let mut transaction = Transaction::new(
+            &state.id,
+            std::mem::take(&mut state.authority),
+            state.cursor(),
+            None,
+            self.sample(),
+        );
+        let authorized = transaction.current(claim, ClaimAccess::Journal);
         let (authority, _, changed) = transaction.into_parts();
         state.authority = authority;
         if authorized.is_err() {
@@ -382,11 +382,11 @@ impl State {
         }
     }
 
-    fn load(&self) -> JournalLoad {
+    fn into_load(self) -> JournalLoad {
         JournalLoad {
             cursor: self.cursor(),
-            snapshot: self.snapshot.clone(),
-            events: self.events.clone(),
+            snapshot: self.snapshot,
+            events: self.events,
         }
     }
 
@@ -494,11 +494,7 @@ impl JournalStore for DurableJournalStore {
             return Err(JournalStoreError::TooLarge);
         }
         self.confirm().await?;
-        Ok(JournalLoad {
-            cursor: state.cursor(),
-            snapshot: state.snapshot,
-            events: state.events,
-        })
+        Ok(state.into_load())
     }
 
     async fn append(
@@ -570,7 +566,7 @@ impl HandoffStore for DurableJournalStore {
         &self,
         request: WorkerAdmissionRequest,
     ) -> Result<WorkerAdmissionReceipt, HandoffError> {
-        self.decide(&request.source.journal_id().clone(), true, |transaction| {
+        self.decide(request.source.journal_id(), true, |transaction| {
             transaction.prepare(&request)
         })
         .await
@@ -635,11 +631,7 @@ impl HandoffStore for DurableJournalStore {
         bounds: LoadBounds,
     ) -> Result<JournalLoad, HandoffError> {
         let (_guard, state) = self.confirmed_claim_state(claim, access, Some(bounds)).await?;
-        Ok(JournalLoad {
-            cursor: state.cursor(),
-            snapshot: state.snapshot,
-            events: state.events,
-        })
+        Ok(state.into_load())
     }
 
     async fn revoked(&self, claim: &WorkerClaim) {

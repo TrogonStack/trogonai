@@ -92,7 +92,7 @@ fn an_observed_expiry_is_persisted_before_it_is_refused() {
     let id = id();
     let (authority, epoch, claim) = claimed(&id, "first");
     let mut late = transaction(&id, authority, epoch, 1_000);
-    assert_eq!(late.authorize(&claim), Err(HandoffError::Deadline));
+    assert_eq!(late.current(&claim, ClaimAccess::Journal), Err(HandoffError::Deadline));
     assert!(late.changed());
     assert_eq!(late.authority().last_clock, Some(1_000));
 }

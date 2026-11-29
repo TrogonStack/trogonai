@@ -200,6 +200,14 @@ impl Authority {
     }
 }
 
+/// Whether a claim acquires a prepared admission or an ordinary one; only
+/// the former may take a destination a preparation reserved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Admission {
+    Ordinary,
+    Prepared,
+}
+
 /// One decision against the authority and cursor a store read together.
 #[derive(Debug)]
 pub struct Transaction<'a> {
@@ -285,7 +293,7 @@ impl<'a> Transaction<'a> {
     }
 
     /// Current authority for `claim`, persisting an observed expiry.
-    pub fn authorize(&mut self, claim: &WorkerClaim) -> Result<(), HandoffError> {
+    fn authorize(&mut self, claim: &WorkerClaim) -> Result<(), HandoffError> {
         self.authority.owns(self.id, self.epoch, claim)?;
         if self.now()? >= claim.deadline() {
             self.persist();
@@ -316,14 +324,13 @@ impl<'a> Transaction<'a> {
 
     /// Whether the clock high-water differs from the one the decision read,
     /// as a sample or a raised floor makes it.
-    #[must_use]
-    pub fn clock_moved(&self) -> bool {
+    fn clock_moved(&self) -> bool {
         self.authority.last_clock != self.read_clock
     }
 
     /// Acquires `request`, or returns its original claim on an exact retry.
     pub fn claim(&mut self, request: ClaimRequest, kind: ClaimKind) -> Result<WorkerClaim, HandoffError> {
-        self.claim_in(request, kind == ClaimKind::Terminal, false)
+        self.claim_in(request, kind, Admission::Ordinary)
     }
 
     /// Admits execution once for `claim`.
@@ -356,10 +363,10 @@ impl<'a> Transaction<'a> {
         }
         match self.authorize(claim) {
             Ok(()) => (),
+            // A worker cut off by its deadline may still record why it stopped,
+            // unless the clock rolled back behind the high-water.
             Err(HandoffError::Deadline) if matches!(outcome, Settlement::Cutoff | Settlement::EngineStopped) => {
-                if self.now()? < claim.deadline() {
-                    return Err(HandoffError::Deadline);
-                }
+                self.now()?;
             }
             Err(error) => return Err(error),
         }
@@ -429,7 +436,7 @@ impl<'a> Transaction<'a> {
             return Ok(WorkerClaim::confirmed(request.destination.clone(), epoch));
         }
         self.check_admission(request, HandoffError::AdmissionConflict)?;
-        let claim = self.claim_in(request.destination.clone(), false, true)?;
+        let claim = self.claim_in(request.destination.clone(), ClaimKind::Execution, Admission::Prepared)?;
         self.authority.admissions[index].admitted = Some(claim.epoch());
         Ok(claim)
     }
@@ -481,9 +488,10 @@ impl<'a> Transaction<'a> {
     fn claim_in(
         &mut self,
         request: ClaimRequest,
-        terminal: bool,
-        admission: bool,
+        kind: ClaimKind,
+        admission: Admission,
     ) -> Result<WorkerClaim, HandoffError> {
+        let terminal = kind == ClaimKind::Terminal;
         let scope = self.authority.scope_status();
         if scope.disposition != ScopeDisposition::Active {
             return Err(HandoffError::Fenced);
@@ -509,7 +517,7 @@ impl<'a> Transaction<'a> {
             }
             return receipt.claim(self.id);
         }
-        if !admission
+        if admission == Admission::Ordinary
             && self
                 .authority
                 .admissions
