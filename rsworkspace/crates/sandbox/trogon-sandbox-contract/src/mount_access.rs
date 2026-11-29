@@ -2,12 +2,11 @@ use serde::{Deserialize, Serialize};
 
 /// Whether a lease may write to a directory mounted into its sandbox.
 ///
-/// It serializes as the JSON boolean `readonly`, `true` for `ReadOnly`, so existing peers keep parsing it. An
-/// omitted value reads as `ReadWrite`.
-#[derive(Debug, Clone, Copy, Default, Eq, PartialEq, Hash, Serialize, Deserialize)]
+/// It serializes as the JSON boolean `readonly`, `true` for `ReadOnly`, so existing peers keep parsing it. The
+/// field is required on the wire: an omitted value is rejected, never read as `ReadWrite`.
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Hash, Serialize, Deserialize)]
 #[serde(from = "bool", into = "bool")]
 pub enum MountAccess {
-    #[default]
     ReadWrite,
     ReadOnly,
 }

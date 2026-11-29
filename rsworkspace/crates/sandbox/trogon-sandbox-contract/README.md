@@ -240,7 +240,7 @@ are broker policy and are not part of these types.
 with `CloneAuth`, `host_mount` mounts a host directory, `s3_volume` mounts an S3
 prefix in a `VolumeMode` with an optional seed snapshot, and `empty` starts from
 nothing. A host mount's `HostMountAccess` serializes as the JSON boolean
-`readonly`, and an omitted value reads as `ReadWrite`. `CloneAuth` is `none`,
+`readonly`, which is required: an omitted value is rejected. `CloneAuth` is `none`,
 `bearer_token`, or `basic`, and each secret is a `SecretRef`, either a NATS
 key-value entry or a literal. `Debug` and `Display` never show a literal value,
 but serialization carries it to the worker. These types describe where a

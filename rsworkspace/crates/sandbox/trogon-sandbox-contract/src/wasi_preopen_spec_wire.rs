@@ -7,6 +7,6 @@ use crate::MountAccess;
 pub(crate) struct WasiPreopenSpecWire {
     pub(crate) host_dir: String,
     pub(crate) guest_path: String,
-    #[serde(default, rename = "readonly")]
+    #[serde(rename = "readonly")]
     pub(crate) access: MountAccess,
 }
