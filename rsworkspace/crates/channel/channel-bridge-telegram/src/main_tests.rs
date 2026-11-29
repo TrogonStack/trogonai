@@ -275,7 +275,7 @@ async fn runtime_continues_after_receive_and_message_processing_errors() {
             record.level == LogLevel::Error
                 && record
                     .message
-                    .contains("Failed to process update; leaving unacked for redelivery")
+                    .contains("Failed to process inbound message; leaving unacked for redelivery")
                 && record.message.contains("MissingKey")
         }));
         assert!(records.iter().any(|record| {
@@ -285,7 +285,7 @@ async fn runtime_continues_after_receive_and_message_processing_errors() {
     }
     let events = events.events();
     assert!(events.iter().any(|event| {
-        event.message() == Some("Failed to process update; leaving unacked for redelivery")
+        event.message() == Some("Failed to process inbound message; leaving unacked for redelivery")
             && event.field("error").is_some_and(|error| error.contains("MissingKey"))
     }));
     assert!(

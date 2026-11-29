@@ -11465,6 +11465,7 @@ name = "trogon-channel"
 version = "0.1.0"
 dependencies = [
  "async-nats",
+ "hex",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

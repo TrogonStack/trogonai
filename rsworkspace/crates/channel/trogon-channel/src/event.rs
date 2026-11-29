@@ -96,6 +96,15 @@ impl MessageRef {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// KV key for this message's record in `channel_handled_{prefix}`. Scoped
+    /// by endpoint because platforms number messages per chat (a Telegram
+    /// `message_id` repeats across chats), and hex-encoded because the reference
+    /// is opaque and may hold bytes no KV key accepts (an email `Message-ID`
+    /// carries `@` and `<`).
+    pub fn kv_key(&self, endpoint: &Endpoint) -> String {
+        format!("{}.{}", endpoint.kv_key(), hex::encode(&self.0))
+    }
 }
 
 /// A platform that numbers its messages hands the id over as an integer, whose
