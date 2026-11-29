@@ -61,7 +61,7 @@ Every option is a flag and an environment variable.
 | `SANDBOX_FIRECRACKER_AGENT_VSOCK_PORT` | Guest agent vsock port. Default `8110`. |
 | `SANDBOX_FIRECRACKER_BOOT_TIMEOUT` | Budget for the API socket to appear and, separately, for the agent to answer. Default `30` seconds. |
 | `SANDBOX_FIRECRACKER_MAX_CONCURRENT_LEASES` | Cap on live VMs. Default `8`. |
-| `SANDBOX_FIRECRACKER_SNAPSHOT_DIR` | Optional host-local checkpoint store, outside the state directory. |
+| `SANDBOX_FIRECRACKER_SNAPSHOT_DIR` | Optional host-local checkpoint store, outside the state directory. One worker owns it: a second worker started on the same directory fails to start. |
 | `SANDBOX_FIRECRACKER_MAX_SNAPSHOTS` | Host-local checkpoints retained. Default `4`. |
 | `SANDBOX_FIRECRACKER_SNAPSHOT_MAX_ROOTFS_BYTES` | Restored root disk budget. Default 4 GiB. |
 | `SANDBOX_FIRECRACKER_WARM_POOL_MAX_SNAPSHOTS` | Cached pristine snapshots. Default `0`, which disables the pool. |
@@ -129,6 +129,8 @@ A lease asking for something this worker cannot provide is refused with an `Inva
 ## Checkpoints and forks
 
 A worker started with `--snapshot-dir` checkpoints running leases and restores new leases from those checkpoints. A checkpoint pauses the guest, writes its memory and device state, copies its root filesystem sparsely and resumes it. The worker keeps the newest `--max-snapshots` checkpoints and reports what it holds in its heartbeat, so the broker routes restores to it.
+
+Each worker needs its own snapshot directory. At startup the worker locks it and removes checkpoints a crashed writer left half written, so a second worker pointed at the same directory fails to start.
 
 Snapshots stay on the host that took them. With several workers for the provider, the broker picks the provider, not the worker, so a restore can land on a worker without the snapshot and is refused there. With the root helper, leases that have a network device are neither checkpointed nor restored.
 
