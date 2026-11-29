@@ -10,6 +10,7 @@ use support::*;
 use tempfile::TempDir;
 use trogon_sandbox_contract::ProviderCleanupResponse;
 use trogon_sandbox_daytona_worker::DaytonaWorkerProvider;
+use trogon_sandbox_protocol::Provider;
 
 const WORKER: &str = "daytona-worker-1";
 const LEASE: &str = "l1";
@@ -239,5 +240,42 @@ async fn the_list_follows_every_page() -> TestResult {
     let listed = rig.fake.calls("GET", "/sandbox");
     assert_eq!(listed.len(), 2);
     assert!(listed[1].query.contains("cursor=page-2"), "{}", listed[1].query);
+    Ok(())
+}
+
+/// The attempt's labels name its sandbox, so a leftover goes even while the lease holds another sandbox, which stays
+/// held.
+#[tokio::test]
+async fn a_labelled_leftover_goes_while_the_lease_holds_another_sandbox() -> TestResult {
+    let fake = Fake::with_sandbox().await?;
+    let directory = tempfile::tempdir()?;
+    let provider = fake.provider()?;
+    let ledger = open_ledger(&directory.path().join("ledger.sqlite3"), WORKER)?;
+    provider.configure_dispatch_ledger(ledger.clone())?;
+    within(provider.lease(&request()?, &lease_id(LEASE))).await??;
+    let identity = targeted_cleanup(LEASE, WORKER, ATTEMPT)?.identity;
+    let failed = ledger
+        .dispatch(&identity, || async {
+            Err::<trogon_sandbox_contract::ProviderLease, _>(trogon_sandbox_protocol::AttemptLedgerError::Locked)
+        })
+        .await;
+    assert!(failed.is_err(), "{failed:?}");
+    let leftover = json!({
+        "items": [{"id": "sbx-old", "state": "error", "desiredState": "started", "labels": owner_labels()}],
+        "nextCursor": null,
+    });
+    fake.script(
+        "GET",
+        "/sandbox",
+        vec![Reply::json(200, leftover), Reply::json(200, empty_page())],
+    );
+    fake.json("DELETE", "/sandbox/sbx-old", 200, json!({}));
+
+    let response = within(provider.cleanup_dispatch(&targeted_cleanup(LEASE, WORKER, ATTEMPT)?)).await?;
+
+    assert!(cleaned(&response), "{response:?}");
+    assert_eq!(fake.count("DELETE", "/sandbox/sbx-old"), 1);
+    assert_eq!(fake.count("DELETE", &sandbox_route()), 0, "the held sandbox stays");
+    assert_eq!(provider.active_lease_count().await, 1);
     Ok(())
 }

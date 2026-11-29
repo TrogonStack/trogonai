@@ -99,8 +99,10 @@ impl DaytonaWorkerProvider {
         if found.is_empty() {
             return Ok(());
         }
+        // The labels say each one is this attempt's, so it goes even while the lease holds another sandbox.
         for sandbox in &found {
-            self.release_exact(&identity.lease_id, &sandbox.id).await?;
+            self.release_attempt_sandbox(&identity.lease_id, &sandbox.id, Held::MayDiffer)
+                .await?;
         }
         if self.api.list_labelled_sandboxes(&labels).await?.is_empty() {
             Ok(())
@@ -109,9 +111,19 @@ impl DaytonaWorkerProvider {
         }
     }
 
-    /// Deletes the native snapshots `sandbox` still owns, then `sandbox` itself, and drops the lease if this worker
-    /// still holds it. A sandbox that is already gone counts as deleted.
+    /// Deletes the receipt's `sandbox`, which must be the one the lease holds, if it holds one.
     async fn release_exact(&self, lease_id: &LeaseId, sandbox: &str) -> Result<(), DaytonaDispatchError> {
+        self.release_attempt_sandbox(lease_id, sandbox, Held::MustMatch).await
+    }
+
+    /// Deletes the native snapshots `sandbox` still owns, then `sandbox` itself, and drops the lease if it holds
+    /// `sandbox`. A sandbox that is already gone counts as deleted.
+    async fn release_attempt_sandbox(
+        &self,
+        lease_id: &LeaseId,
+        sandbox: &str,
+        rule: Held,
+    ) -> Result<(), DaytonaDispatchError> {
         let gate = self.lease_gate(lease_id);
         let _held = gate.lock().await;
         let held = self
@@ -120,7 +132,8 @@ impl DaytonaWorkerProvider {
             .await
             .get(lease_id.as_str())
             .map(|lease| lease.id.clone());
-        if held.as_deref().is_some_and(|held| held != sandbox) {
+        let holds_it = held.as_deref() == Some(sandbox);
+        if held.is_some() && !holds_it && rule == Held::MustMatch {
             return Err(DaytonaDispatchError::ForeignSandbox);
         }
         let api = self.clean_native_snapshots(sandbox).await?;
@@ -129,10 +142,19 @@ impl DaytonaWorkerProvider {
             api.delete_sandbox(sandbox).await.map(drop)
         })
         .await?;
-        if held.is_some() {
+        if holds_it {
             self.active.lock().await.remove(lease_id.as_str());
             self.exec.forget_lease(lease_id.as_str()).await;
         }
         Ok(())
     }
+}
+
+/// Whether a sandbox may be deleted while the lease holds a different one.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Held {
+    /// A receipt names the sandbox: any other held sandbox means the receipt and the lease disagree.
+    MustMatch,
+    /// The attempt's labels name the sandbox: a sandbox held for the lease belongs to someone else and stays.
+    MayDiffer,
 }
