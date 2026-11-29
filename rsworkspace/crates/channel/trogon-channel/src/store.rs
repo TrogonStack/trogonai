@@ -38,9 +38,10 @@ pub enum ChannelStoreError {
     Decode(#[from] serde_json::Error),
     /// The conversation record was written but binding its endpoint failed. The
     /// record has been rolled back, so the store is as it was before the call.
-    #[error("failed to bind endpoint {endpoint} to new conversation {conversation}: {source}")]
+    #[error("failed to bind {conversation_key} to new conversation {conversation}: {source}")]
     BindEndpoint {
-        endpoint: String,
+        /// The endpoint's key, or the endpoint-and-thread key of a thread.
+        conversation_key: String,
         conversation: ConversationId,
         #[source]
         source: ReserveEndpointError,
@@ -49,11 +50,11 @@ pub enum ChannelStoreError {
     /// still in the bucket with nothing pointing at it. Both failures are kept
     /// typed: the operator needs the key to sweep, and the cause to know why.
     #[error(
-        "failed to bind endpoint {endpoint} to new conversation {conversation} ({bind_error}), \
+        "failed to bind {conversation_key} to new conversation {conversation} ({bind_error}), \
          and removing the now-unreachable conversation record failed too: {source}"
     )]
     OrphanedConversation {
-        endpoint: String,
+        conversation_key: String,
         conversation: ConversationId,
         bind_error: ReserveEndpointError,
         #[source]
@@ -368,7 +369,7 @@ impl ChannelStore {
             return match self.conversations.delete(id.as_str()).await {
                 Ok(()) => Ok(EndpointBinding::AlreadyBound(bound_id, bound_record)),
                 Err(cleanup) => Err(ChannelStoreError::OrphanedConversation {
-                    endpoint: key.kv_key(),
+                    conversation_key: key.kv_key(),
                     conversation: id,
                     bind_error: taken.into(),
                     source: cleanup,
@@ -419,12 +420,12 @@ impl ChannelStore {
     ) -> ChannelStoreError {
         match self.conversations.delete(conversation.as_str()).await {
             Ok(()) => ChannelStoreError::BindEndpoint {
-                endpoint: key.kv_key(),
+                conversation_key: key.kv_key(),
                 conversation,
                 source: refused,
             },
             Err(source) => ChannelStoreError::OrphanedConversation {
-                endpoint: key.kv_key(),
+                conversation_key: key.kv_key(),
                 conversation,
                 bind_error: refused,
                 source,

@@ -21,12 +21,9 @@ impl ConversationKey {
         Self { endpoint, thread }
     }
 
-    pub fn endpoint(&self) -> &Endpoint {
-        &self.endpoint
-    }
-
-    pub fn thread(&self) -> Option<&ThreadRef> {
-        self.thread.as_ref()
+    /// A chat's own conversation, on a platform or in a chat without threads.
+    pub fn chat(endpoint: &Endpoint) -> Self {
+        Self::new(endpoint.clone(), None)
     }
 
     /// The binding's KV key: the endpoint's own key, followed by the thread

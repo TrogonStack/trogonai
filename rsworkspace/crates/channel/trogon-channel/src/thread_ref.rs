@@ -1,7 +1,7 @@
 #[cfg(test)]
 mod tests;
 
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 
 use crate::endpoint::EndpointError;
 use crate::safe_token::SafeToken;
@@ -11,7 +11,7 @@ use crate::safe_token::SafeToken;
 /// is its own conversation: its own agent session, its own lane, its own
 /// `/new`. Part of a KV key, so it is held to the same token rules as an
 /// endpoint's parts.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ThreadRef(SafeToken);
 
@@ -36,11 +36,5 @@ impl From<u64> for ThreadRef {
 impl std::fmt::Display for ThreadRef {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())
-    }
-}
-
-impl<'de> Deserialize<'de> for ThreadRef {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Self::new(String::deserialize(deserializer)?).map_err(serde::de::Error::custom)
     }
 }

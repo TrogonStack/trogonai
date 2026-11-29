@@ -486,7 +486,7 @@ async fn pipeline_routes_gateway_updates_to_the_agent_and_back() {
     let intruder_endpoint = Endpoint::new("telegram", "mybot", "99").expect("endpoint");
     assert!(
         store
-            .conversation_for(&trogon_channel::ConversationKey::new(intruder_endpoint.clone(), None))
+            .conversation_for(&trogon_channel::ConversationKey::chat(&intruder_endpoint))
             .await
             .expect("kv read")
             .is_none()
@@ -514,7 +514,7 @@ async fn pipeline_routes_gateway_updates_to_the_agent_and_back() {
 
     // The conversation and its principal outlive every session rotation.
     let (_, record) = store
-        .conversation_for(&trogon_channel::ConversationKey::new(endpoint.clone(), None))
+        .conversation_for(&trogon_channel::ConversationKey::chat(&endpoint))
         .await
         .expect("kv read")
         .expect("conversation exists");
@@ -806,7 +806,7 @@ async fn pipeline_keeps_the_session_when_a_fresh_one_fails_the_same_way() {
         .await
         .expect("handled");
     let session_before = store
-        .conversation_for(&trogon_channel::ConversationKey::new(endpoint.clone(), None))
+        .conversation_for(&trogon_channel::ConversationKey::chat(&endpoint))
         .await
         .expect("kv read")
         .expect("conversation exists")
@@ -828,7 +828,7 @@ async fn pipeline_keeps_the_session_when_a_fresh_one_fails_the_same_way() {
     // The point of the test: the conversation still holds the session it had,
     // and the session nobody got to use was handed back.
     let (_, record) = store
-        .conversation_for(&trogon_channel::ConversationKey::new(endpoint.clone(), None))
+        .conversation_for(&trogon_channel::ConversationKey::chat(&endpoint))
         .await
         .expect("kv read")
         .expect("conversation exists");
@@ -865,7 +865,7 @@ async fn pipeline_keeps_the_session_when_a_fresh_one_fails_the_same_way() {
         ]
     );
     let (_, record) = store
-        .conversation_for(&trogon_channel::ConversationKey::new(endpoint.clone(), None))
+        .conversation_for(&trogon_channel::ConversationKey::chat(&endpoint))
         .await
         .expect("kv read")
         .expect("conversation exists");
@@ -1215,7 +1215,7 @@ async fn pipeline_acks_and_drops_what_no_redelivery_would_fix() {
 
     // The conversation the reset created is still bound and still sessionless.
     let (_, record) = store
-        .conversation_for(&trogon_channel::ConversationKey::new(endpoint.clone(), None))
+        .conversation_for(&trogon_channel::ConversationKey::chat(&endpoint))
         .await
         .expect("kv read")
         .expect("conversation exists");
@@ -1225,7 +1225,7 @@ async fn pipeline_acks_and_drops_what_no_redelivery_would_fix() {
     // not authorized for the command, which says nothing about the chat.
     assert!(
         store
-            .conversation_for(&trogon_channel::ConversationKey::new(group.clone(), None))
+            .conversation_for(&trogon_channel::ConversationKey::chat(&group))
             .await
             .expect("kv read")
             .is_some()
@@ -1356,7 +1356,7 @@ async fn pipeline_leaves_no_partial_reply_behind_when_a_turn_fails() {
         ]
     );
     let (_, record) = store
-        .conversation_for(&trogon_channel::ConversationKey::new(endpoint.clone(), None))
+        .conversation_for(&trogon_channel::ConversationKey::chat(&endpoint))
         .await
         .expect("kv read")
         .expect("conversation exists");

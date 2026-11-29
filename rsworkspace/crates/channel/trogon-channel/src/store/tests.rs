@@ -784,7 +784,7 @@ async fn the_handled_bucket_forgets_on_its_own() {
 
 /// The binding key for a chat with no threads, which is the endpoint's own.
 fn key(endpoint: &Endpoint) -> ConversationKey {
-    ConversationKey::new(endpoint.clone(), None)
+    ConversationKey::chat(endpoint)
 }
 
 /// Each thread of one chat is a conversation of its own, and the chat without

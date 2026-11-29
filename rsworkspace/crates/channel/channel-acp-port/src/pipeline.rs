@@ -360,7 +360,7 @@ where
                     // marked in one round rather than one message at a time.
                     let marks = lanes.iter().map(|turn| async move {
                         if let Err(e) = turn.msg.ack_with(AckKind::Progress).await {
-                            warn!(error = %e, conversation = %turn.lane(), "Failed to mark a pending message in progress");
+                            warn!(error = %e, conversation_key = %turn.lane(), "Failed to mark a pending message in progress");
                         }
                     });
                     futures::future::join_all(marks).await;
@@ -414,7 +414,7 @@ where
     /// waiting in that chat can start.
     async fn run_turn(&self, turn: Rc<Turn<D::ReplyTo>>, dead_letters: &DeadLetters) -> ConversationKey {
         if turn.stopped.get() {
-            if let Err(e) = self.stopped(&turn.msg, &turn.event).await {
+            if let Err(e) = self.stopped(&turn.msg, turn.lane()).await {
                 self.fail(&turn.msg, &e, Some(turn.lane()), dead_letters).await;
             }
             return turn.lane().clone();
@@ -440,7 +440,7 @@ where
             Ok(Settled::Retry { delivered }) => {
                 error!(
                     ?error,
-                    ?conversation,
+                    conversation_key = ?conversation,
                     delivered,
                     "Failed to process inbound message; leaving unacked for redelivery"
                 );
@@ -448,13 +448,13 @@ where
             Ok(Settled::DeadLettered { delivered }) => {
                 error!(
                     ?error,
-                    ?conversation,
+                    conversation_key = ?conversation,
                     delivered,
                     "Failed to process inbound message on its last delivery; stored as a dead letter"
                 );
             }
             Err(settle_error) => {
-                error!(?error, ?conversation, settle_error = ?settle_error, "Failed to process inbound message, and could not store it as a dead letter; if this was its last delivery, it is lost");
+                error!(?error, conversation_key = ?conversation, settle_error = ?settle_error, "Failed to process inbound message, and could not store it as a dead letter; if this was its last delivery, it is lost");
             }
         }
     }
@@ -495,9 +495,9 @@ where
     async fn stopped(
         &self,
         msg: &async_nats::jetstream::Message,
-        event: &InboundEvent,
+        key: &ConversationKey,
     ) -> Result<(), PipelineError<P::Error, S::Error, <O as SendText<D::ReplyTo>>::Error>> {
-        info!(endpoint = %event.endpoint, "Turn stopped by /new; dropping its message");
+        info!(conversation_key = %key, "Turn stopped by /new; dropping its message");
         ack(msg).await
     }
 
@@ -675,7 +675,7 @@ where
             .await
         else {
             live.mark(self.outbound, reply_to, REPLY_STOPPED).await;
-            return self.stopped(msg, event).await;
+            return self.stopped(msg, turn.lane()).await;
         };
         let outcome = match prompted {
             Ok(outcome) => outcome,
@@ -714,7 +714,7 @@ where
                         "Released the session opened to repair a suspected loss; /new stopped its turn"
                     );
                     live.mark(self.outbound, reply_to, REPLY_STOPPED).await;
-                    return self.stopped(msg, event).await;
+                    return self.stopped(msg, turn.lane()).await;
                 };
                 match retried {
                     Ok(outcome) => {

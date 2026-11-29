@@ -513,6 +513,20 @@ them change the topology above.
   fetched by sequence from the inbound stream, would close the gap. Nothing
   replays dead letters yet either; they are for inspection, and replay is
   publishing one back to its source subject by hand.
+- **Nothing reclaims a conversation that has gone quiet.** On Slack every
+  top-level mention opens a thread, and so a conversation record, a binding and
+  an agent session, none of which is released except by `/new`. The buckets
+  have no expiry and `last_activity_at` is written but never read; an
+  idle-release path driven by it (release the session, drop the thread's
+  binding) is the fix.
+- **Discord threads are endpoints of their own.** A Discord thread has its own
+  channel id, so today it needs its own linked endpoint, where Slack threads
+  share their channel's access. Keying a Discord thread as its parent channel
+  plus a `ThreadRef` would make the two agree.
+- **A Slack slash command addresses the channel, not a thread.** Slack sends no
+  thread with it, so `/new` as a slash command in a channel resets the
+  channel's own conversation, which mentions (each in its own thread) never
+  use; a thread is reset with `@bot /new` inside it.
 - **Lanes are per conversation key, not per conversation.** A conversation
   reached from two endpoints (cross-channel continuation, today only by a
   hand-written binding) can take two prompts at once.
