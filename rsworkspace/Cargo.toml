@@ -284,7 +284,7 @@ hyperlight-wasm = { git = "https://github.com/yordis/hyperlight-wasm.git", rev =
 # The djs embedding API moves with the engine and djs publishes no crates, so it is pinned to a commit.
 djs-embed = { version = "=0.0.0", git = "https://github.com/earendil-works/djs", rev = "dd9480ebcf7193afdf6569bab7826fd187599f3d" }
 toml = "=1.1.8"
-wasmtime = "=47.0.3"
+wasmtime = "=49.0.7"
 http = "=1.5.0"
 regex = "=1.12.3"
 http-auth = { version = "=0.1.10", default-features = false }
@@ -345,8 +345,8 @@ prost-reflect = "=0.14.7"
 prost-types = "=0.14.3"
 serde_urlencoded = "=0.7.1"
 serde_yaml = "=0.9.34"
-wasmtime-wasi = "=47.0.3"
-wat = "=1.252.0"
+wasmtime-wasi = "=49.0.7"
+wat = "=1.258.3"
 wit-bindgen = "=0.63.0"
 
 # Auth callout

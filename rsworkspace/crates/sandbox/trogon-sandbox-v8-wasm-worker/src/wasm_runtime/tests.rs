@@ -12,8 +12,8 @@ fn ephemeral_bind_is_the_only_inbound_shape_permitted() -> TestResult {
     assert!(egress_use_allowed(&allowed, granted, SocketAddrUse::TcpConnect));
     for addr in [wildcard, granted] {
         assert!(!egress_use_allowed(&allowed, addr, SocketAddrUse::UdpBind));
-        assert!(!egress_use_allowed(&allowed, addr, SocketAddrUse::UdpConnect));
-        assert!(!egress_use_allowed(&allowed, addr, SocketAddrUse::UdpOutgoingDatagram));
+        assert!(!egress_use_allowed(&allowed, addr, SocketAddrUse::UdpSend));
+        assert!(!egress_use_allowed(&allowed, addr, SocketAddrUse::UdpReceive));
     }
     assert!(!egress_use_allowed(&allowed, granted, SocketAddrUse::TcpBind));
     assert!(!egress_use_allowed(&allowed, wildcard, SocketAddrUse::TcpConnect));
@@ -33,9 +33,6 @@ async fn the_socket_check_admits_only_listed_connect_destinations() -> TestResul
 
 #[test]
 fn read_only_preopens_cannot_mutate() {
-    assert_eq!(preopen_perms(MountAccess::ReadOnly), (DirPerms::READ, FilePerms::READ));
-    assert_eq!(
-        preopen_perms(MountAccess::ReadWrite),
-        (DirPerms::all(), FilePerms::all())
-    );
+    assert_eq!(preopen_perms(MountAccess::ReadOnly), FsPerms::ReadOnly);
+    assert_eq!(preopen_perms(MountAccess::ReadWrite), FsPerms::ReadWrite);
 }
