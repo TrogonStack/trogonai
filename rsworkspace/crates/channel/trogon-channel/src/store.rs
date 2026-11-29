@@ -44,6 +44,8 @@ pub enum ChannelStoreError {
     ReadBindingKey(#[source] async_nats::jetstream::kv::WatcherError),
     #[error("failed to forget an idle conversation")]
     Forget(#[source] async_nats::jetstream::kv::PurgeError),
+    #[error("failed to link a chat to the principal who spoke in it")]
+    Adopt(#[source] async_nats::jetstream::kv::CreateError),
     #[error("failed to mark a conversation active")]
     MarkActive(#[source] async_nats::jetstream::kv::UpdateError),
     /// The conversation record was written but binding its endpoint failed. The
@@ -346,6 +348,29 @@ impl ChannelStore {
             .put(endpoint.kv_key(), serde_json::to_vec(principal)?.into())
             .await?;
         Ok(())
+    }
+
+    /// Link an endpoint no principal owns yet to `principal`, without touching
+    /// the principal's record. Claimed rather than written, so of two adoptions
+    /// racing for one chat the first wins and both continue with its
+    /// principal, which comes back here.
+    pub async fn adopt_endpoint(
+        &self,
+        principal: &PrincipalId,
+        endpoint: &Endpoint,
+    ) -> Result<PrincipalId, ChannelStoreError> {
+        match self
+            .endpoints
+            .create(endpoint.kv_key(), serde_json::to_vec(principal)?.into())
+            .await
+        {
+            Ok(_) => Ok(principal.clone()),
+            Err(e) if is_create_key_already_exists(&e) => match self.principal_for(endpoint).await? {
+                Some(owner) => Ok(owner),
+                None => Err(ChannelStoreError::Adopt(e)),
+            },
+            Err(e) => Err(ChannelStoreError::Adopt(e)),
+        }
     }
 
     /// Binding: which conversation this endpoint, or this thread of it,

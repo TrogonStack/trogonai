@@ -544,10 +544,11 @@ them change the topology above.
 - **Lanes are per conversation key, not per conversation.** A conversation
   reached from two endpoints (cross-channel continuation, today only by a
   hand-written binding) can take two prompts at once.
-- **Groups need a hand-written KV entry.** Only `CHANNEL_SEED_TELEGRAM_USERS`
-  exists, and it seeds user-id endpoints, which are DM endpoints. A bot added to a
-  room stays silent until someone links the room's own endpoint, and there is no
-  admin surface for that.
+- **A group is opened by whoever links it first.** With `CHANNEL_GROUP_ADMISSION`
+  at its default, `linked-sender`, a linked user speaking in a group no
+  principal owns links the group to their own principal, and everyone in it is
+  then answered as that principal. There is no admin surface to move or revoke
+  such a link; `manual` restores linking out of band only.
 - **A group's principal names a room, not a human**, so it cannot take part in
   cross-channel continuation.
 - **Cross-channel continuation needs a binding written by hand**, and there is no

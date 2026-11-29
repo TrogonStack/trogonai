@@ -350,6 +350,7 @@ where
                 account: &self.settings.account,
                 agent_id: &self.settings.agent_id,
                 ids: &UuidV7Generator,
+                group_admission: self.settings.group_admission,
             };
             let consume = pipeline.consume(
                 messages,

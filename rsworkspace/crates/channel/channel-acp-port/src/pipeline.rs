@@ -13,7 +13,8 @@ use futures::stream::{FuturesOrdered, FuturesUnordered, StreamExt as _};
 use tracing::{error, info, warn};
 use trogon_channel::{
     Activity, AgentId, AgentPort, AgentPortError as _, AgentSessionId, ChannelAccount, ChannelStore, ChannelStoreError,
-    Command, ConversationId, ConversationKey, ConversationRecord, Endpoint, InboundEvent, ReleaseReason, Sender,
+    Command, ConversationId, ConversationKey, ConversationRecord, Endpoint, InboundEvent, PrincipalId, ReleaseReason,
+    Sender,
 };
 use trogon_nats::jetstream::{ClaimResolveError, ClaimResolver, ObjectStoreGet};
 use trogon_std::NowV7;
@@ -24,6 +25,7 @@ use crate::constants::{
     REPLY_UNANSWERED,
 };
 use crate::dead_letters::{DeadLetters, Settled};
+use crate::group_admission::GroupAdmission;
 use crate::lanes::Lanes;
 use crate::live_reply::{LiveReply, interval_after};
 use crate::outbound::{EditText, SendText, SendTyping};
@@ -59,6 +61,8 @@ pub struct Pipeline<'a, P, D, O, G, S> {
     pub account: &'a ChannelAccount,
     pub agent_id: &'a AgentId,
     pub ids: &'a G,
+    /// Who may open a group chat no principal owns yet.
+    pub group_admission: GroupAdmission,
 }
 
 /// Failures while processing one inbound message. Source errors stay typed so
@@ -243,6 +247,27 @@ where
     G: NowV7,
     S: ObjectStoreGet,
 {
+    /// A group chat no principal owns, opened by a sender who is linked
+    /// themselves: link the chat to that sender's principal, as
+    /// [`GroupAdmission::LinkedSender`] allows. `None` when the policy is
+    /// manual, the chat is the sender's own (a direct message), or the sender
+    /// is unknown too.
+    async fn adopt(&self, event: &InboundEvent) -> Result<Option<PrincipalId>, ChannelStoreError> {
+        if self.group_admission == GroupAdmission::Manual {
+            return Ok(None);
+        }
+        let sender = sender_endpoint(self.account, &event.sender);
+        if sender == event.endpoint {
+            return Ok(None);
+        }
+        let Some(principal) = self.store.principal_for(&sender).await? else {
+            return Ok(None);
+        };
+        let owner = self.store.adopt_endpoint(&principal, &event.endpoint).await?;
+        info!(endpoint = %event.endpoint, principal = %owner, sender = %sender, "Linked a group chat to the principal who spoke in it");
+        Ok(Some(owner))
+    }
+
     /// Whether the individual who sent this message is a known principal. The
     /// conversation gate authorizes the chat, which in a group is everyone in
     /// it; destructive commands ask the narrower question.
@@ -588,9 +613,15 @@ where
             return ack(msg).await;
         }
 
-        let Some(principal) = self.store.principal_for(&event.endpoint).await? else {
-            info!(endpoint = %event.endpoint, "Unknown endpoint; ignoring (no principal linked)");
-            return ack(msg).await;
+        let principal = match self.store.principal_for(&event.endpoint).await? {
+            Some(principal) => principal,
+            None => match self.adopt(event).await? {
+                Some(principal) => principal,
+                None => {
+                    info!(endpoint = %event.endpoint, "Unknown endpoint; ignoring (no principal linked)");
+                    return ack(msg).await;
+                }
+            },
         };
 
         let now = now_unix();

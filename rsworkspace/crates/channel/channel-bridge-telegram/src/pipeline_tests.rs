@@ -501,6 +501,7 @@ async fn pipeline_routes_gateway_updates_to_the_agent_and_back() {
         account: &account,
         agent_id: &agent_id,
         ids: &UuidV7Generator,
+        group_admission: channel_acp_port::GroupAdmission::default(),
     };
 
     for _ in 0..6 {
@@ -645,6 +646,7 @@ async fn pipeline_redeems_a_claim_checked_update() {
         account: &account,
         agent_id: &agent_id,
         ids: &UuidV7Generator,
+        group_admission: channel_acp_port::GroupAdmission::default(),
     };
 
     let msg = next_message(&mut messages).await;
@@ -742,6 +744,7 @@ async fn pipeline_leaves_an_unredeemable_claim_unacked() {
         account: &account,
         agent_id: &agent_id,
         ids: &UuidV7Generator,
+        group_admission: channel_acp_port::GroupAdmission::default(),
     };
 
     let msg = next_message(&mut messages).await;
@@ -825,6 +828,7 @@ async fn pipeline_keeps_the_session_when_a_fresh_one_fails_the_same_way() {
         account: &account,
         agent_id: &agent_id,
         ids: &UuidV7Generator,
+        group_admission: channel_acp_port::GroupAdmission::default(),
     };
 
     pipeline
@@ -997,6 +1001,7 @@ async fn pipeline_hands_back_a_fresh_session_it_could_not_record() {
         account: &account,
         agent_id: &agent_id,
         ids: &UuidV7Generator,
+        group_admission: channel_acp_port::GroupAdmission::default(),
     };
 
     pipeline
@@ -1104,6 +1109,7 @@ async fn pipeline_hands_back_a_first_session_it_could_not_record() {
         account: &account,
         agent_id: &agent_id,
         ids: &UuidV7Generator,
+        group_admission: channel_acp_port::GroupAdmission::default(),
     };
 
     // The conversation is created, the session is minted, and the bucket the
@@ -1218,6 +1224,7 @@ async fn pipeline_acks_and_drops_what_no_redelivery_would_fix() {
         account: &account,
         agent_id: &agent_id,
         ids: &UuidV7Generator,
+        group_admission: channel_acp_port::GroupAdmission::default(),
     };
 
     for _ in 0..4 {
@@ -1329,6 +1336,7 @@ async fn pipeline_leaves_no_partial_reply_behind_when_a_turn_fails() {
         account: &account,
         agent_id: &agent_id,
         ids: &UuidV7Generator,
+        group_admission: channel_acp_port::GroupAdmission::default(),
     };
 
     pipeline
@@ -1502,6 +1510,7 @@ impl Harness {
             account: &self.account,
             agent_id: &self.agent_id,
             ids: &UuidV7Generator,
+            group_admission: channel_acp_port::GroupAdmission::default(),
         }
     }
 }
@@ -2345,4 +2354,57 @@ async fn a_status_shown_before_a_repair_that_answers_nothing_is_closed() {
     );
     let info = settled_consumer_info(&stream, "bridge-test", 0).await;
     assert_eq!(info.num_ack_pending, 0);
+}
+
+/// A group no principal owns is opened by a linked sender speaking in it: the
+/// group is linked to that sender's principal and answered, while a stranger
+/// in an unlinked group is still ignored, and with the manual policy only an
+/// out-of-band link opens a group.
+#[tokio::test]
+async fn a_linked_sender_opens_an_unlinked_group_and_a_stranger_does_not() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "ADOPT", std::time::Duration::from_secs(30), &[42]).await;
+    let harness = Harness::new("hi there");
+    let decoder = harness.decoder();
+    let mut pipeline = harness.pipeline(&store, &decoder);
+    let consumer: async_nats::jetstream::consumer::PullConsumer =
+        stream.get_consumer("bridge-test").await.expect("consumer");
+    let mut messages = consumer.messages().await.expect("messages");
+    let group = |chat: i64| Endpoint::new("telegram", "mybot", chat.to_string()).expect("endpoint");
+
+    publish_update(&js, "adopt.message", raw_group_update(1, -100, 7, "hello")).await;
+    pipeline
+        .handle_message(&next_message(&mut messages).await)
+        .await
+        .expect("handled");
+    assert!(
+        store.principal_for(&group(-100)).await.expect("lookup").is_none(),
+        "a stranger links nothing"
+    );
+
+    publish_update(&js, "adopt.message", raw_group_update(2, -100, 42, "hello")).await;
+    pipeline
+        .handle_message(&next_message(&mut messages).await)
+        .await
+        .expect("handled");
+    assert_eq!(
+        store.principal_for(&group(-100)).await.expect("lookup"),
+        Some(PrincipalId::new("telegram-42").expect("principal")),
+        "the linked sender's principal now owns the group"
+    );
+
+    pipeline.group_admission = channel_acp_port::GroupAdmission::Manual;
+    publish_update(&js, "adopt.message", raw_group_update(3, -200, 42, "hello")).await;
+    pipeline
+        .handle_message(&next_message(&mut messages).await)
+        .await
+        .expect("handled");
+    assert!(
+        store.principal_for(&group(-200)).await.expect("lookup").is_none(),
+        "manual links nothing"
+    );
+
+    let answered: Vec<i64> = harness.outbound.sent.borrow().iter().map(|(chat, _)| *chat).collect();
+    assert_eq!(answered, [-100], "only the adopted group is answered");
 }
