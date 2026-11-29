@@ -76,7 +76,7 @@ fn the_authority_round_trips_through_its_record() {
     let id = id();
     let mut claiming = transaction(&id, Authority::default(), JournalCursor::INITIAL.epoch, 0);
     let claim = claiming.claim(request("first", None), false, false).unwrap();
-    claiming.current_mut(&claim).unwrap().target = Some(
+    claiming.current_mut().unwrap().target = Some(
         RecoveryTargetFixture {
             turn_id: NonZeroU64::MIN,
         }

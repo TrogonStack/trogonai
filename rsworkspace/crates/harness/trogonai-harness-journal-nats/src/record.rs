@@ -17,17 +17,6 @@ pub(crate) struct Retry {
     pub(crate) digest: ContentHash,
 }
 
-/// Where a journal's current worker authority is stored.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum AuthorityAt {
-    /// No claim or scope change has been recorded.
-    None,
-    /// The head record is the authority record.
-    Head,
-    /// The authority record at this stream sequence.
-    Sequence(u64),
-}
-
 /// A journal's state as its last record states it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Head {
@@ -36,7 +25,9 @@ pub(crate) struct Head {
     pub(crate) guard: u64,
     pub(crate) cursor: JournalCursor,
     pub(crate) retry: Option<Retry>,
-    pub(crate) authority: AuthorityAt,
+    /// The stream sequence of the journal's current authority record, if
+    /// any claim or scope change has been recorded.
+    pub(crate) authority: Option<u64>,
 }
 
 impl Head {
@@ -45,7 +36,7 @@ impl Head {
             guard: 0,
             cursor: JournalCursor::INITIAL,
             retry: None,
-            authority: AuthorityAt::None,
+            authority: None,
         }
     }
 
@@ -58,14 +49,12 @@ impl Head {
             .map(|value| parse_retry(value.as_str()))
             .transpose()?;
         let authority = if is_authority {
-            AuthorityAt::Head
+            Some(guard)
         } else {
-            match headers.get(AUTHORITY_HEADER) {
-                Some(value) => {
-                    AuthorityAt::Sequence(value.as_str().parse().map_err(|_| JournalStoreError::Unavailable)?)
-                }
-                None => AuthorityAt::None,
-            }
+            headers
+                .get(AUTHORITY_HEADER)
+                .map(|value| value.as_str().parse().map_err(|_| JournalStoreError::Unavailable))
+                .transpose()?
         };
         Ok(Self {
             guard,
@@ -73,15 +62,6 @@ impl Head {
             retry,
             authority,
         })
-    }
-
-    /// The authority a record written on top of this head must name.
-    pub(crate) fn authority_sequence(&self) -> Option<u64> {
-        match self.authority {
-            AuthorityAt::None => None,
-            AuthorityAt::Head => Some(self.guard),
-            AuthorityAt::Sequence(sequence) => Some(sequence),
-        }
     }
 }
 

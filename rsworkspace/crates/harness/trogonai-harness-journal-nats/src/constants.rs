@@ -37,6 +37,5 @@ pub(crate) const MAX_RECEIPTS: usize = 4096;
 /// refuses as unavailable.
 pub(crate) const CHECK_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// How long a revocation waiter goes without a record before it re-reads the
-/// authority anyway, so a missed message or a passing deadline still wakes it.
-pub(crate) const REVOCATION_POLL: Duration = Duration::from_secs(1);
+/// Journals whose last authority one store handle keeps decoded.
+pub(crate) const MAX_CACHED_AUTHORITIES: usize = 1024;

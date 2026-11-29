@@ -1,5 +1,6 @@
+use std::collections::HashMap;
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use async_nats::HeaderMap;
 use async_nats::header::{NATS_EXPECTED_LAST_SUBJECT_SEQUENCE, NATS_EXPECTED_STREAM};
@@ -22,9 +23,9 @@ use crate::JournalStreamConfig;
 use crate::authority::Authority;
 use crate::constants::{
     AUTHORITY_TOKEN, BLOB_TOKEN, EVENT_TOKEN, EXPECTED_LAST_SUBJECT_SEQUENCE_SUBJECT, MAX_ATTEMPTS,
-    RECORD_OVERHEAD_BYTES, SEQUENCE_HEADER, SNAPSHOT_TOKEN, TAIL_READ_TIMEOUT,
+    MAX_CACHED_AUTHORITIES, RECORD_OVERHEAD_BYTES, SEQUENCE_HEADER, SNAPSHOT_TOKEN, TAIL_READ_TIMEOUT,
 };
-use crate::record::{self, AuthorityAt, Head, Retry};
+use crate::record::{self, Head, Retry};
 
 mod handoff;
 
@@ -55,6 +56,10 @@ struct Inner {
     config: JournalStreamConfig,
     max_record_bytes: usize,
     clock: Arc<dyn Clock>,
+    /// The last authority read per journal, by its stream sequence. A record
+    /// at a sequence never changes, so a cached one is never stale; the head
+    /// still comes from a fresh read and only names which record is current.
+    authorities: Mutex<HashMap<String, (u64, Arc<Authority>)>>,
 }
 
 /// The subjects of one journal.
@@ -111,6 +116,25 @@ enum Step<T> {
     },
 }
 
+impl<T> Step<T> {
+    fn map<U>(self, f: impl FnOnce(T) -> U) -> Step<U> {
+        match self {
+            Self::Done(value) => Step::Done(f(value)),
+            Self::Write {
+                subject,
+                headers,
+                payload,
+                then,
+            } => Step::Write {
+                subject,
+                headers,
+                payload,
+                then: f(then),
+            },
+        }
+    }
+}
+
 /// What a guarded write needs read alongside the head.
 #[derive(Clone, Copy)]
 struct Needs {
@@ -132,7 +156,7 @@ impl Needs {
 /// One consistent read of a journal: its head, and what the write needs.
 struct View {
     head: Head,
-    authority: Authority,
+    authority: Arc<Authority>,
     prefix: Option<JournalLoad>,
 }
 
@@ -177,6 +201,7 @@ impl JetStreamJournalStore {
                 config,
                 max_record_bytes,
                 clock,
+                authorities: Mutex::default(),
             }),
             runtime: Handle::current(),
         })
@@ -260,18 +285,41 @@ impl Inner {
 
     /// The authority the head names, or `None` if a checkpoint purged it
     /// after the head was read.
-    async fn authority(&self, head: &Head, last: Option<&Stored>) -> Result<Option<Authority>, JournalStoreError> {
-        let payload = match head.authority {
-            AuthorityAt::None => return Ok(Some(Authority::default())),
-            AuthorityAt::Head => last.ok_or(JournalStoreError::Unavailable)?.payload.clone(),
-            AuthorityAt::Sequence(sequence) => match self.stream.get_raw_message(sequence).await {
+    async fn authority(
+        &self,
+        subjects: &Subjects,
+        head: &Head,
+        last: Option<&Stored>,
+    ) -> Result<Option<Arc<Authority>>, JournalStoreError> {
+        let Some(sequence) = head.authority else {
+            return Ok(Some(Arc::default()));
+        };
+        if let Some((cached, authority)) = self.cache().get(&subjects.base)
+            && *cached == sequence
+        {
+            return Ok(Some(Arc::clone(authority)));
+        }
+        let payload = match last {
+            Some(stored) if stored.sequence == sequence => stored.payload.clone(),
+            _ => match self.stream.get_raw_message(sequence).await {
                 Ok(message) => message.payload,
                 Err(_) => return Ok(None),
             },
         };
-        serde_json::from_slice(&payload)
-            .map(Some)
-            .map_err(|_| JournalStoreError::Unavailable)
+        let authority: Arc<Authority> =
+            Arc::new(serde_json::from_slice(&payload).map_err(|_| JournalStoreError::Unavailable)?);
+        let mut cache = self.cache();
+        if cache.len() >= MAX_CACHED_AUTHORITIES {
+            cache.clear();
+        }
+        cache.insert(subjects.base.clone(), (sequence, Arc::clone(&authority)));
+        Ok(Some(authority))
+    }
+
+    fn cache(&self) -> std::sync::MutexGuard<'_, HashMap<String, (u64, Arc<Authority>)>> {
+        self.authorities
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// One consistent read of what `needs` asks for, or `None` if the journal
@@ -279,12 +327,12 @@ impl Inner {
     async fn view(&self, subjects: &Subjects, needs: Needs) -> Result<Option<View>, JournalStoreError> {
         let (head, last) = self.head_record(subjects).await?;
         let authority = if needs.authority {
-            match self.authority(&head, last.as_ref()).await? {
+            match self.authority(subjects, &head, last.as_ref()).await? {
                 Some(authority) => authority,
                 None => return Ok(None),
             }
         } else {
-            Authority::default()
+            Arc::default()
         };
         let prefix = match needs.prefix {
             Some(bounds) => match self.load_at(subjects, &head, last, bounds).await? {
@@ -533,14 +581,23 @@ impl Inner {
         let Some(sequence) = sequence else {
             return;
         };
-        for subject in [&subjects.event, &subjects.snapshot] {
-            if let Err(error) = self.stream.purge().filter(subject.as_str()).sequence(sequence).await {
-                tracing::warn!(%error, "journal tail purge failed after checkpoint");
+        let purge = |filter: &str, keep: Option<u64>| {
+            let purge = self.stream.purge().filter(filter);
+            async move {
+                let purged = match keep {
+                    Some(keep) => purge.keep(keep).await,
+                    None => purge.sequence(sequence).await,
+                };
+                if let Err(error) = purged {
+                    tracing::warn!(%error, "journal purge failed after checkpoint");
+                }
             }
-        }
-        if let Err(error) = self.stream.purge().filter(subjects.authority.as_str()).keep(1).await {
-            tracing::warn!(%error, "journal authority purge failed after checkpoint");
-        }
+        };
+        futures_util::join!(
+            purge(&subjects.event, None),
+            purge(&subjects.snapshot, None),
+            purge(&subjects.authority, Some(1)),
+        );
     }
 
     async fn put_blob(&self, id: &JournalId, digest: ContentHash, bytes: Bytes) -> Result<(), JournalStoreError> {
@@ -639,7 +696,7 @@ fn append_step(
     }
     Ok(Step::Write {
         subject: subjects.event.clone(),
-        headers: record::headers(receipt, Some(Retry { expected, digest }), head.authority_sequence()),
+        headers: record::headers(receipt, Some(Retry { expected, digest }), head.authority),
         payload: event.clone(),
         then: receipt,
     })
@@ -657,7 +714,7 @@ fn checkpoint_step(
     }
     Ok(Step::Write {
         subject: subjects.snapshot.clone(),
-        headers: record::headers(expected, head.retry, head.authority_sequence()),
+        headers: record::headers(expected, head.retry, head.authority),
         payload: snapshot.clone(),
         then: (),
     })

@@ -9,7 +9,6 @@ workspace_crate(
     ],
     # These start NATS in a container through Docker.
     integration_tests = {
-        "claims": {"tags": ["requires-network"]},
         "journal_store": {"tags": ["requires-network"]},
         "kernel": {"tags": ["requires-network"]},
         "scope_lifecycle": {"tags": ["requires-network"]},

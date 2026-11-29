@@ -46,7 +46,9 @@ impl Nats {
         let (server, context) = runtime.block_on(async {
             let server = JetStreamTestServer::start().await;
             let context = server.jetstream().await;
-            context.create_stream(incarnation().stream_config(1)).await.unwrap();
+            JetStreamJournalStore::create(context.clone(), incarnation(), 1, clock.clone())
+                .await
+                .unwrap();
             (server, context)
         });
         Self {

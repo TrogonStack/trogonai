@@ -1,12 +1,11 @@
 //! Worker claim cases every [`HandoffStore`] implementation must pass.
 //!
-//! A store's own test file implements [`Fixture`] and invokes
-//! [`claim_cases!`](crate::claim_cases) to declare one test per case. Each
+//! A store's worker admission test file invokes
+//! [`claim_cases!`](crate::claim_cases) with its fixture as well. Each
 //! [`Fixture::store`] call may open an independent handle, as a restarted
 //! host would, and every handle must see the others' acknowledged writes.
 
 use std::num::NonZeroU64;
-use std::sync::Arc;
 use std::time::Duration;
 
 use futures_executor::block_on;
@@ -16,15 +15,10 @@ use crate::handoff::{
     ClaimRequest, HandoffError, HandoffStore, RecoveryLimit, RecoveryTarget, Settlement, WorkerClaim, WorkerId,
 };
 use crate::journal::{JournalCursor, JournalEpoch, JournalId, JournalStoreError, LoadBounds};
-use crate::memory::FixedClock;
 
-/// A store under test and the host clock its claims are checked against.
-pub trait Fixture {
-    /// A handle on the store under test.
-    fn store(&self) -> Arc<dyn HandoffStore>;
-    /// The host authority clock the store reads, starting at the Unix epoch.
-    fn clock(&self) -> Arc<FixedClock>;
-}
+/// A store under test and the host clock its claims are checked against;
+/// the same fixture as the worker admission cases.
+pub use super::worker_admission::Fixture;
 
 fn id() -> JournalId {
     JournalId::new("claimed-session").unwrap()

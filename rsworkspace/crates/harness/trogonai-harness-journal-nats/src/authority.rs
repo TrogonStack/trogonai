@@ -271,12 +271,7 @@ impl Transaction<'_> {
         prefix_error: HandoffError,
     ) -> Result<(), HandoffError> {
         self.authority.owns(self.id, self.epoch, &request.source)?;
-        if !request.source.can_execute() {
-            return Err(HandoffError::RecoveryExhausted);
-        }
-        if self.authority.claims.last().is_some_and(|claim| claim.target.is_some()) {
-            return Err(HandoffError::RecoveryRequired);
-        }
+        self.execution(&request.source)?;
         if request.destination.journal_id != *self.id
             || request.destination.predecessor != Some(request.source.epoch())
             || request.destination.worker == *request.source.worker()
@@ -367,9 +362,8 @@ impl Transaction<'_> {
         Ok(receipt)
     }
 
-    /// The current receipt, after checking it is exactly `claim`.
-    pub(crate) fn current_mut(&mut self, claim: &WorkerClaim) -> Result<&mut ClaimReceipt, HandoffError> {
-        self.authority.receipt(self.id, claim)?;
+    /// The current receipt, once a check has proved it is the caller's.
+    pub(crate) fn current_mut(&mut self) -> Result<&mut ClaimReceipt, HandoffError> {
         self.authority.claims.last_mut().ok_or(HandoffError::Fenced)
     }
 }

@@ -37,6 +37,7 @@ impl cases::Fixture for MemoryFixture {
 }
 
 trogonai_harness_host::admission_cases!(MemoryFixture::new());
+trogonai_harness_host::claim_cases!(MemoryFixture::new());
 
 #[test]
 fn an_internal_claim_reply_loss_cannot_publish_a_claim_without_its_admitted_phase() {

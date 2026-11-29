@@ -1,5 +1,5 @@
-//! The JetStream store holds to the atomic worker admission contract, through
-//! independently opened handles.
+//! The JetStream store holds to the atomic worker admission and worker claim
+//! contracts, through independently opened handles.
 
 #[path = "support/nats.rs"]
 mod nats;
@@ -22,3 +22,4 @@ impl worker_admission::Fixture for Fixture {
 }
 
 trogonai_harness_host::admission_cases!(Fixture(nats::Nats::start()));
+trogonai_harness_host::claim_cases!(Fixture(nats::Nats::start()));

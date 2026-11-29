@@ -20,19 +20,17 @@ fn a_record_states_its_whole_head() {
             guard: 42,
             cursor,
             retry: Some(retry),
-            authority: AuthorityAt::Sequence(9),
+            authority: Some(9),
         }
     );
-    assert_eq!(head.authority_sequence(), Some(9));
     let plain = Head::from_record(1, false, &headers(cursor, None, None)).unwrap();
-    assert_eq!((plain.retry, plain.authority), (None, AuthorityAt::None));
+    assert_eq!((plain.retry, plain.authority), (None, None));
 }
 
 #[test]
 fn an_authority_record_is_its_own_authority() {
     let head = Head::from_record(12, true, &headers(JournalCursor::INITIAL, None, Some(3))).unwrap();
-    assert_eq!(head.authority, AuthorityAt::Head);
-    assert_eq!(head.authority_sequence(), Some(12));
+    assert_eq!(head.authority, Some(12));
 }
 
 #[test]
