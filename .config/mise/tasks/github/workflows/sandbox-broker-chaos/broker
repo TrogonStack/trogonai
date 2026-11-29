@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Exercise the broker takeover experiment and the durable operation recovery suite"
+set -euo pipefail
+cd "$MISE_PROJECT_ROOT/rsworkspace"
+exec cargo test --locked -p trogon-sandbox-broker --lib core::tests::durable_operations::

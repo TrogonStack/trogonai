@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#MISE description="Compare startup takeover and late effects with replica-scoped recovery and fencing"
+set -euo pipefail
+cd "$MISE_PROJECT_ROOT"
+exec mise run --skip-tools tla:check \
+  tlaworkspace/sandbox-operations/Code_TwoBrokers_LiveTakeover.cfg \
+  tlaworkspace/sandbox-operations/Code_TwoBrokers_LateEffect.cfg \
+  tlaworkspace/sandbox-operations/Renew_StartupOwn_Fenced.cfg

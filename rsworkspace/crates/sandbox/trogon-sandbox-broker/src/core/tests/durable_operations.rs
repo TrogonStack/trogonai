@@ -3,6 +3,8 @@ use super::*;
 use crate::operations::{Entry, InMemoryOperationStore, NatsKvOperationStore, OperationStore};
 use crate::quota::NatsKvQuotaStore;
 
+mod broker_takeover_tests;
+
 #[cfg_attr(
     dylint_lib = "trogon_dylint_lints",
     expect(test_module_naming, reason = "the test module is named for the behavior it covers")
