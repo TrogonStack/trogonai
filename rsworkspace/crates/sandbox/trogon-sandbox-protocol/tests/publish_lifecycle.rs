@@ -3,7 +3,7 @@
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_sandbox_contract::{LifecycleEvent, SandboxId};
 
-use trogon_sandbox_protocol::publish_lifecycle;
+use trogon_sandbox_protocol::{LifecyclePublishError, publish_lifecycle, store_lifecycle};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -13,7 +13,11 @@ async fn a_subject_no_stream_captures_is_logged_and_never_fails() -> TestResult 
     let event = LifecycleEvent::Started {
         sandbox_id: SandboxId::new("sandbox-1")?,
     };
-    publish_lifecycle(&server.jetstream().await, "sandbox.lifecycle.nobody-captures", &event).await;
+    let js = server.jetstream().await;
+    publish_lifecycle(&js, "sandbox.lifecycle.nobody-captures", &event).await;
+    // No stream acknowledges the event, so it is reported as not stored rather than passing as sent.
+    let stored = store_lifecycle(&js, "sandbox.lifecycle.nobody-captures", &event).await;
+    assert!(matches!(stored, Err(LifecyclePublishError::Publish(_))), "{stored:?}");
     Ok(())
 }
 
@@ -32,6 +36,7 @@ async fn a_captured_event_is_stored() -> TestResult {
         sandbox_id: SandboxId::new("sandbox-1")?,
     };
     publish_lifecycle(&context, "sandbox.lifecycle.captured", &event).await;
+    // The publish returns only once the stream has acknowledged storing the event.
     let mut stream = context.get_stream("lifecycle_fixture").await?;
     assert_eq!(stream.info().await?.state.messages, 1);
     Ok(())

@@ -159,12 +159,8 @@ async fn a_lease_publishes_its_lifecycle_to_the_evidence_stream() -> TestResult 
 
     Provider::lease(&provider, &lease_request(None, false)?, &lease_id).await?;
 
-    // The emitter does not wait for the stream's ack, so the server may store the events after the lease returns.
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
-    while stream.info().await?.state.messages == 0 {
-        assert!(tokio::time::Instant::now() < deadline, "no lifecycle event was stored");
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
+    // Each lifecycle event is stored before the lease moves on, so the stream holds them once the lease returns.
+    assert!(stream.info().await?.state.messages > 0);
     Ok(())
 }
 
