@@ -133,13 +133,14 @@ async fn runtime_honors_shutdown_while_inbound_stream_remains_open() {
                     &fixture.claims,
                     &fixture.dead_letters,
                     stream::pending(),
-                    std::future::ready(()),
+                    // Once the agent has answered, so the bridge is serving
+                    // when it is told to stop.
+                    async { initialized.await.unwrap() },
                 ),
             )
             .await
             .unwrap()
             .unwrap();
-            initialized.await.unwrap();
         })
         .await;
 }

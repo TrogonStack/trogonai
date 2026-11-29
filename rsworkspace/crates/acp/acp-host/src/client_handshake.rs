@@ -201,12 +201,12 @@ impl ClientHandshake {
 
     /// Records that a freshly launched child did not answer `request` within
     /// [`INITIALIZE_TIMEOUT`], and returns the error to fail its run with. A
-    /// silent child refused nothing, so the request is kept for the next one.
+    /// silent child refused nothing, so the request is kept for the next one,
+    /// and the client is told the agent is unavailable, which it may wait out.
     pub fn time_out(&self, request: &ClientInitialize) -> Error {
-        let error = Error::new(
-            ErrorCode::INTERNAL_ERROR,
-            format!("the agent did not answer initialize within {INITIALIZE_TIMEOUT:?}"),
-        );
+        let error = unavailable(format!(
+            "the agent did not answer initialize within {INITIALIZE_TIMEOUT:?}"
+        ));
         answer_waiters(&mut self.lock(), request, &Err(error.clone()));
         error
     }
@@ -220,6 +220,13 @@ fn answer_waiters(state: &mut State, request: &ClientInitialize, result: &Result
     for waiter in state.waiters.extract_if(.., |waiter| waiter.request == *request) {
         let _ = waiter.answer.send(result.clone());
     }
+}
+
+/// The agent cannot answer now but nothing refused the request: the error a
+/// client waits out and asks again after, as for a NATS timeout or no
+/// responders. Distinct from a refusal, which the client should not retry.
+pub fn unavailable(message: impl Into<String>) -> Error {
+    Error::new(ErrorCode::new(acp_nats::AGENT_UNAVAILABLE), message.into())
 }
 
 fn superseded() -> Error {
@@ -251,9 +258,8 @@ impl PendingInitialize {
     pub async fn answer(self) -> Result<InitializeResponse> {
         match tokio::time::timeout(REINITIALIZE_TIMEOUT, self.0).await {
             Ok(Ok(result)) => result,
-            Ok(Err(_)) => Err(Error::internal_error().data("the acp-host stopped before the agent was relaunched")),
-            Err(_) => Err(Error::new(
-                ErrorCode::INTERNAL_ERROR,
+            Ok(Err(_)) => Err(unavailable("the acp-host stopped before the agent was relaunched")),
+            Err(_) => Err(unavailable(
                 "the agent was relaunched for this initialize but did not answer it in time",
             )),
         }
