@@ -171,6 +171,7 @@ impl AuthorityGuard {
             let request = WorkerAuthorityRequest {
                 worker_id: self.worker_id.clone(),
                 lease_ids: chunk.to_vec(),
+                lost: Vec::new(),
             };
             let answer = tokio::time::timeout(self.config.request_timeout, self.oracle.owned(&request))
                 .await

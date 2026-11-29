@@ -73,7 +73,11 @@ pub async fn answer(
             None => {}
         }
     }
-    Ok(WorkerAuthorityResponse { owned, not_assigned })
+    Ok(WorkerAuthorityResponse {
+        owned,
+        not_assigned,
+        lost: Vec::new(),
+    })
 }
 
 /// An unrecorded owner grants no authority. Finished leases are never owned.

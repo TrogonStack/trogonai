@@ -428,6 +428,7 @@ async fn authority_worker_reclaims_its_exact_process_after_a_positive_heartbeat(
                 let response = WorkerAuthorityResponse {
                     owned: Vec::new(),
                     not_assigned: query.lease_ids,
+                    lost: Vec::new(),
                 };
                 let (Some(reply), Ok(payload)) = (message.reply, serde_json::to_vec(&response)) else {
                     return;

@@ -37,6 +37,7 @@ impl AuthorityOracle for DockerAuthorityOracle {
         Ok(WorkerAuthorityResponse {
             owned,
             not_assigned: Vec::new(),
+            lost: Vec::new(),
         })
     }
 }

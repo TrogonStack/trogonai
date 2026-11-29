@@ -275,6 +275,7 @@ async fn the_authority_check_reclaims_the_exact_vm_after_a_heartbeat_confirmed_i
                 let verdict = WorkerAuthorityResponse {
                     owned: Vec::new(),
                     not_assigned: query.lease_ids,
+                    lost: Vec::new(),
                 };
                 if let (Some(reply), Ok(body)) = (message.reply, serde_json::to_vec(&verdict)) {
                     let _ = client.publish(reply, body.into()).await;

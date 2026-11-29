@@ -17,6 +17,7 @@ fn request(worker_id: &str, leases: &[&str]) -> Result<WorkerAuthorityRequest, B
     Ok(WorkerAuthorityRequest {
         worker_id: worker(worker_id)?,
         lease_ids: leases.iter().map(|id| LeaseId::new(*id)).collect(),
+        lost: Vec::new(),
     })
 }
 
@@ -59,6 +60,7 @@ async fn it_returns_only_the_listed_leases_assigned_to_the_asker_with_their_epoc
                 epoch: Some(LeaseEpoch::new(3)?),
             }],
             not_assigned: vec![LeaseId::new("moved"), LeaseId::new("done")],
+            lost: Vec::new(),
         }),
         "an unknown lease is in neither list"
     );
