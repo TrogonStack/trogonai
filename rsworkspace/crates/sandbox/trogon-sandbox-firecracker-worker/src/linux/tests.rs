@@ -64,3 +64,25 @@ fn root_helper_cannot_launch_a_jailed_vmm() {
         .map(|error| error.kind());
     assert_eq!(kind, Some(clap::error::ErrorKind::ArgumentConflict));
 }
+
+#[test]
+fn lease_telemetry_is_off_unless_asked_for() -> Result<(), clap::Error> {
+    assert_eq!(parse(&[])?.lease_telemetry, LeaseTelemetry::Off);
+    assert_eq!(
+        parse(&["--lease-telemetry", "hardware"])?.lease_telemetry,
+        LeaseTelemetry::Hardware
+    );
+    assert!(parse(&["--lease-telemetry", "pmu"]).is_err());
+    Ok(())
+}
+
+#[test]
+fn lease_telemetry_needs_the_jailer_cgroups() {
+    let jailer = PathBuf::from("/jailer");
+    assert!(require_jailer_for_telemetry(None, LeaseTelemetry::Off).is_ok());
+    assert!(require_jailer_for_telemetry(Some(&jailer), LeaseTelemetry::Hardware).is_ok());
+    let refused = require_jailer_for_telemetry(None, LeaseTelemetry::Cgroup)
+        .err()
+        .map(|error| error.to_string());
+    assert!(refused.is_some_and(|error| error.contains("--lease-telemetry cgroup") && error.contains("--jailer")));
+}
