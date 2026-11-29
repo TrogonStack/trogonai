@@ -22,11 +22,10 @@ use trogon_sandbox_contract::{
 use trogon_sandbox_contract::{LifecycleEvent, ProviderLease, SandboxPhase};
 use trogon_sandbox_protocol::RedispatchGuard;
 use trogon_sandbox_protocol::subjects::worker_snapshot_export;
-use trogon_sandbox_protocol::{
-    AuthorityHostError, ProviderError, VerifiedRequest, queue_subscribe_verified, subscribe_verified,
-    subscribe_verified_context,
-};
 use trogon_sandbox_protocol::{PhaseTimer, Provider, lifecycle_subject};
+use trogon_sandbox_protocol::{
+    ProviderError, VerifiedRequest, queue_subscribe_verified, subscribe_verified, subscribe_verified_context,
+};
 use trogon_sandbox_ssh_gateway::{SshAttachRequest, SshDetachRequest};
 use trogon_std::env::SystemEnv;
 
@@ -35,11 +34,13 @@ use crate::terminal::DockerTerminals;
 
 mod constants;
 mod decode_error_reply;
+mod docker_authority_host;
 mod docker_targeted_host;
 mod encode_within;
 mod workspace;
 use constants::*;
 use decode_error_reply::DecodeErrorReply;
+use docker_authority_host::DockerAuthorityHost;
 use docker_targeted_host::DockerTargetedHost;
 use encode_within::{encode_poll_within, encode_run_within};
 use workspace::*;
@@ -830,48 +831,6 @@ async fn release_lease(
         warn!(lease_id = %lease_id, error = %e, "cancel failed");
     } else {
         info!(lease_id = %lease_id, "lease released");
-    }
-}
-
-/// What the authority guard needs from this worker.
-struct DockerAuthorityHost {
-    docker_provider: Arc<DockerWorkerProvider>,
-    active: ActiveLeases,
-    grants: Arc<RedispatchGuard>,
-}
-
-#[async_trait::async_trait]
-impl trogon_sandbox_protocol::AuthorityHost for DockerAuthorityHost {
-    async fn held_leases(&self) -> Result<Vec<trogon_sandbox_protocol::HeldLease>, AuthorityHostError> {
-        self.docker_provider.authority_held_leases().await
-    }
-
-    async fn freeze(
-        &self,
-        lease: &trogon_sandbox_protocol::HeldLease,
-    ) -> Result<trogon_sandbox_protocol::FreezeOutcome, AuthorityHostError> {
-        self.docker_provider.authority_freeze(lease).await
-    }
-
-    async fn thaw(
-        &self,
-        lease: &trogon_sandbox_protocol::HeldLease,
-    ) -> Result<trogon_sandbox_protocol::ThawOutcome, AuthorityHostError> {
-        self.docker_provider.authority_thaw(lease).await
-    }
-
-    async fn purge(
-        &self,
-        lease: &trogon_sandbox_protocol::HeldLease,
-    ) -> Result<trogon_sandbox_protocol::PurgeOutcome, AuthorityHostError> {
-        self.docker_provider
-            .authority_purge(lease, || async {
-                if let Some(token) = self.active.lock().await.remove(lease.lease_id()) {
-                    token.cancel();
-                }
-                self.grants.forget(lease.lease_id());
-            })
-            .await
     }
 }
 
