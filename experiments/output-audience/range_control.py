@@ -15,11 +15,12 @@ async def send(proc, value):
 
 
 async def receive(proc, event, timeout=60):
+    """Read the next event, which must be `event` or one of the events in the set `event`."""
     line = await asyncio.wait_for(proc.stdout.readline(), timeout)
     if not line:
         raise RuntimeError(f"process {proc.pid} exited before {event}")
     value = json.loads(line)
-    assert value["event"] == event, (event, value)
+    assert value["event"] in ({event} if isinstance(event, str) else event), (event, value)
     return value
 
 
@@ -33,7 +34,8 @@ async def peer(command, config, env=None, *, expected_exit=0):
     proc = await asyncio.create_subprocess_exec(*command, env=env, stdin=asyncio.subprocess.PIPE,
                                                 stdout=asyncio.subprocess.PIPE)
     try:
-        await send(proc, config)
+        if config is not None:
+            await send(proc, config)
         yield proc
         proc.stdin.close()
         assert await asyncio.wait_for(proc.wait(), 15) == expected_exit

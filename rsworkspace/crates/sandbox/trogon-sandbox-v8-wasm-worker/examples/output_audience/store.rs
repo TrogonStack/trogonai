@@ -10,7 +10,7 @@ pub(super) enum Audience {
 }
 
 impl Audience {
-    fn name(self) -> &'static str {
+    pub(super) fn name(self) -> &'static str {
         match self {
             Self::Finance => "Finance",
             Self::Public => "Public",

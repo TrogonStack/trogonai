@@ -168,6 +168,13 @@ def serving(http):
 
 @contextmanager
 def broker_port(nats_server, directory, extra_args=()):
+    with broker_process(nats_server, directory, extra_args) as (port, _):
+        yield port
+
+
+@contextmanager
+def broker_process(nats_server, directory, extra_args=()):
+    """Start a loopback JetStream broker and yield its client port and process."""
     with tempfile.TemporaryDirectory() as scratch, (directory / "nats.log").open("wb") as log:
         broker = subprocess.Popen([nats_server, "-a", "127.0.0.1", "-p", "-1", "-js", "-sd", scratch,
                                    "--ports_file_dir", scratch, *extra_args], stdout=log, stderr=log)
@@ -180,7 +187,7 @@ def broker_port(nats_server, directory, extra_args=()):
             else:
                 raise RuntimeError(f"NATS did not start; see {log.name}")
             client_port = urlparse(json.loads(files[0].read_text())["nats"][0]).port
-            yield client_port
+            yield client_port, broker
         finally:
             broker.terminate()
             broker.wait(timeout=10)

@@ -384,3 +384,51 @@ which is that guard's main cost. Two WAL runs and one complete DELETE run on a b
 At 400 reads/s, one WAL writer block let 2,900 of 8,000 offers miss their deadline. DELETE
 journal mode with the writer guard therefore stays the default. These timings came from a loaded
 host and are not a clean measurement.
+
+## Compare policy stores against the cutoff
+
+`store_cutoff.py` asks which policy stores can keep the range reader's revocation cutoff
+from the [session artifacts contract](https://github.com/TrogonStack/trogonai/blob/main/docs/architecture/session-artifacts.md).
+Once a change that hides an artifact is acknowledged, no reply authorized under the earlier
+policy may reach the transport afterwards. Each scenario starts one reader that decides under
+the Public policy and then waits. The controller revokes, and then releases the reader. An
+observer on the broker flags any Public reply that arrives after the acknowledgement.
+
+A stall freezes the reader's event loop with a blocking read, as a paused process would. Its
+heartbeats, watches and broker pings stop while server-side timeouts keep running. The
+async-nats scenarios use the `output_audience` example's `stalled-reply` subcommand, because
+the platform's services use that client.
+
+From `rsworkspace/`, with Docker for Postgres and the example built as above:
+
+```sh
+uv pip install --python target/output-audience-venv/bin/python 'psycopg[binary]==3.2.13'
+target/output-audience-venv/bin/python ../experiments/output-audience/store_cutoff.py \
+  --nats-server "$(command -v nats-server)" --output target/store-cutoff.json
+```
+
+Two runs, on nats-server 2.14.10 and Postgres 17.2, gave the same verdict for every scenario:
+
+| Scenario | Cutoff | Revocation |
+| --- | --- | --- |
+| `kv-snapshot`: read the KV value, then publish | violated | acknowledged at once |
+| `kv-barrier`: readers lease, watch the key, and re-decide before publishing | kept | waits for each reader to see the change |
+| `kv-barrier-stall`: a reader stalls until its lease expires | violated | acknowledged after the lease expired |
+| `kv-barrier-stall-kick`: the revoker closes the stalled reader's connection | kept | acknowledged after the fence |
+| `kv-barrier-stall-kick-reconnect-nats-py`: the nats-py reader reconnects | kept | nats-py drops a publish buffered across the reconnect |
+| `kv-stall-kick-reconnect-async-nats`: the async-nats reader reconnects | violated | async-nats delivers its queued reply after reconnecting |
+| `kv-stall-revoke-credentials-async-nats`: remove the reader's user, then fence | kept | the broker refuses the reconnect |
+| `pg-snapshot`: a plain `SELECT`, then publish | violated | acknowledged at once |
+| `pg-share`: `SELECT ... FOR SHARE` held through the publication | kept | the `UPDATE` waits for the reader |
+| `pg-share-stall-session-timeout`: the server ends the idle reader's session | violated | acknowledged once the lock was released |
+| `pg-share-stall-lock-timeout`: the revoker sets `lock_timeout` | kept | refused after 2 s |
+
+Every store either blocks revocation behind a stalled reader or eventually releases the
+reader's claim. Releasing it is safe only if the broker also stops that reader from
+publishing. A NATS kick does not do this on its own, because async-nats replays a reply queued
+across the reconnect. The broker has to refuse the reader's credentials. This experiment removes
+the user with a config reload. Revoking the user's JWT should be the operator-mode equivalent,
+but that is untested here. Postgres row locks keep the cutoff while the reader's session lives.
+A session timeout releases the lock without telling the reader, so a bounded wait has to be the
+revoker's `lock_timeout`. The cost is that revocation fails while a reader is stalled.
+
