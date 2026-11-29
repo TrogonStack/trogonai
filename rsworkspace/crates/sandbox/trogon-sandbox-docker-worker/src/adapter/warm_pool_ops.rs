@@ -379,7 +379,7 @@ impl DockerWorkerProvider {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         };
-        tokio::time::timeout(CONTAINER_DISPOSAL_TIMEOUT, confirmation)
+        tokio::time::timeout(super::disposal_deadline::removal_wait_limit(), confirmation)
             .await
             .map_err(|_| {
                 anyhow::anyhow!(

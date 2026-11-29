@@ -141,6 +141,10 @@ while [ "$pass" -lt 5 ]; do
   sleep 0.1 2>/dev/null || sleep 1
 done
 exit $found"#;
+/// How long the broker waits for a worker's reply to a targeted cleanup. A
+/// worker must finish its cleanup, including any wait for the container to
+/// disappear, inside this window or the broker gives up on the reply.
+pub const WORKER_CLEANUP_REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 /// How often workers publish a heartbeat unless they have a reason to differ.
 pub const DEFAULT_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(10);
 /// The port an omitted port means under `InjectScopeVersion::V2`.
