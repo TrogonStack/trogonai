@@ -1,0 +1,150 @@
+//! Live Docker checkpoint conformance for an unsaved LibreOffice Calc workbook.
+//! See the worker README for fixture build and privileged test commands.
+
+mod docker_support;
+mod zot_support;
+
+use std::num::NonZeroU32;
+use std::process::ExitStatus;
+use std::sync::Arc;
+
+use anyhow::Context;
+use docker_support::{TestResult, fresh_id, fresh_lease_id, lease_request_on_image};
+use futures::future::join_all;
+use trogon_sandbox_contract::{
+    ArtifactType, BootMode, LeaseRequest, OciArtifactRef, OciImageRef, SandboxSpec, SnapshotPushTarget,
+};
+use trogon_sandbox_protocol::Provider;
+use zot_support::{Zot, build_registry_provider, snapshot_lease_with_parent};
+
+const IMAGE: &str = "localhost/trogon-calc:test";
+
+fn desktop_request(mut request: LeaseRequest) -> TestResult<LeaseRequest> {
+    let mut spec = request.spec.into_parts();
+    spec.memory_mib = NonZeroU32::new(2048).context("positive desktop memory limit")?;
+    request.spec = SandboxSpec::new(spec)?;
+    Ok(request)
+}
+
+#[derive(Debug, thiserror::Error)]
+enum WorkbookError {
+    #[error("could not run workbook {action} on {container}: {source}")]
+    Run {
+        action: String,
+        container: String,
+        #[source]
+        source: std::io::Error,
+    },
+    #[error("workbook {action} on {container} exited with {status}: {}", String::from_utf8_lossy(.stderr))]
+    Exit {
+        action: String,
+        container: String,
+        status: ExitStatus,
+        stderr: Vec<u8>,
+    },
+}
+
+async fn workbook(container: &str, action: &str, marker: &str, value: Option<&str>) -> Result<(), WorkbookError> {
+    let output = tokio::process::Command::new("docker")
+        .args([
+            "exec",
+            container,
+            "/usr/bin/python3",
+            "/usr/local/share/calc/workbook.py",
+            action,
+            marker,
+        ])
+        .args(value)
+        .output()
+        .await
+        .map_err(|source| WorkbookError::Run {
+            action: action.to_owned(),
+            container: container.to_owned(),
+            source,
+        })?;
+    if !output.status.success() {
+        return Err(WorkbookError::Exit {
+            action: action.to_owned(),
+            container: container.to_owned(),
+            status: output.status,
+            stderr: output.stderr,
+        });
+    }
+    Ok(())
+}
+
+async fn fork_workbook(children: usize) -> TestResult {
+    let registry = Zot::start().await?;
+    let mut worker = build_registry_provider(&registry, Default::default()).await?;
+    Arc::get_mut(&mut worker.provider)
+        .context("provider shared before probe")?
+        .probe_live_checkpoint()
+        .await?;
+
+    let parent = fresh_lease_id();
+    let leases: Vec<_> = (0..children).map(|_| fresh_lease_id()).collect();
+    let result: TestResult = async {
+        let source = desktop_request(lease_request_on_image("calc", BootMode::EntrypointDefault, IMAGE)?)?;
+        let source = worker.lease(&source, &parent).await?.sandbox_id.to_string();
+        let marker = fresh_id();
+        workbook(&source, "seed", &marker, None).await?;
+        let target = SnapshotPushTarget {
+            registry: registry.registry.clone(),
+            repository: "snapshots/test/calc".into(),
+            artifact_type: ArtifactType::SandboxRootfsV1,
+        };
+        let receipt = worker
+            .checkpoint_for_lease(&parent, &target)
+            .await
+            .context("checkpoint seeded Calc workbook")?;
+        let artifact = OciArtifactRef {
+            registry: target.registry,
+            repository: target.repository,
+            digest: receipt.digest,
+            artifact_type: receipt.artifact_type,
+        };
+        let request = desktop_request(snapshot_lease_with_parent(
+            &artifact,
+            "calc",
+            Some(OciImageRef::parse_unqualified(IMAGE)),
+        )?)?;
+        // Let every in-flight restore finish before cleanup, even if a sibling fails.
+        let restored = join_all(leases.iter().map(|lease| worker.lease(&request, lease))).await;
+        let mut workbooks = Vec::new();
+        for (index, child) in restored.into_iter().enumerate() {
+            let container = child
+                .with_context(|| format!("restore Calc child {index} of {children}"))?
+                .sandbox_id
+                .to_string();
+            let value = format!("child-{index}");
+            workbook(&container, "edit", &marker, Some(&value)).await?;
+            workbooks.push((container, value));
+        }
+        workbook(&source, "edit", &marker, Some("parent")).await?;
+        for (container, value) in &workbooks {
+            workbook(container, "verify", &marker, Some(value)).await?;
+        }
+        workbook(&source, "verify", &marker, Some("parent")).await?;
+        Ok(())
+    }
+    .await;
+
+    let cleanup = join_all(leases.iter().chain([&parent]).map(|lease| worker.cancel(lease))).await;
+    result?;
+    for cancelled in cleanup {
+        cancelled?;
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires Linux Docker with CRIU and the Calc fixture image"]
+async fn four_children_retain_independent_edits() -> TestResult {
+    fork_workbook(4).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires Linux Docker with CRIU and the Calc fixture image"]
+async fn eight_children_retain_independent_edits() -> TestResult {
+    fork_workbook(8).await
+}

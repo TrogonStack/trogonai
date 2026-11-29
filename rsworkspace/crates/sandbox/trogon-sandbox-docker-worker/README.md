@@ -66,8 +66,26 @@ In GitHub Actions, select **Docker live checkpoint restore** using the `docker_c
 | Test target | Needs |
 | --- | --- |
 | `live_checkpoint` | Docker in experimental mode, CRIU, and a local zot registry. |
+| `calc_fork` | The live checkpoint host requirements and the Calc fixture built below. |
 | `egress_sidecar` | Docker, the `sandbox-egress-proxyd:dev` image (override with `SANDBOX_EGRESS_PROXY_IMAGE`), and a cached `busybox:1.36.1`. `only_proxied_tcp_leaves_the_sandbox` also needs internet access: it checks that DNS to `1.1.1.1` is refused and that `example.com` is reached through the proxy. |
 | `conformance_egress_probe` | `SANDBOX_DOCKER_EGRESS_PROBE_TEST=1`, a cached Python 3 image without `nc` named in `SANDBOX_DOCKER_PYTHON_NO_NC_IMAGE`, the cached egress image, Docker and `nats-server`. Its invalid endpoint lane runs by default. |
 | `command_readiness_process`, `custodian_signal_process`, `targeted_command_fence` | Docker, a cached `node:22`, `nats-server`, and a static command supervisor named in `SANDBOX_DOCKER_COMMAND_SUPERVISOR`. |
 | `trusted_native_observer` | `SANDBOX_DOCKER_TRUSTED_OBSERVER=1`, Docker on Unix, and cached `python:3.12-slim` and `node:22` images. |
 | `composed_named_cancellation` | `SANDBOX_DOCKER_COMPOSED_NAMED=1`, the command supervisor, Docker, cached `node:22`, SpiceDB and egress proxy images, `grpcurl`, `nats-server` and a built `trogon-sandbox-broker`. Its diagnostic tail lanes run by default. |
+
+### Fork an unsaved Calc workbook
+
+This opt-in test checks a desktop workload beyond the worker's PID 1 startup probe. It opens a new
+Calc workbook, writes a marker in A1, selects B3 and requests a live checkpoint through the worker.
+Four or eight concurrent leases restore that checkpoint. Each child must retain its own B3 edit after
+all its siblings and the source have written to the same cell.
+
+Run from `rsworkspace` on the Linux Docker host. The test executable needs access to the Docker data root.
+
+```sh
+docker build -t localhost/trogon-calc:test crates/sandbox/trogon-sandbox-docker-worker/tests/fixtures/calc
+binary=$(cargo test --locked -p trogon-sandbox-docker-worker --test calc_fork --no-run \
+    --message-format=json-render-diagnostics | jq -ers 'map(select(.target.name == "calc_fork" and .executable != null) | .executable) | unique | select(length == 1) | first')
+sudo env DOCKER_HOST=unix:///var/run/docker.sock TESTCONTAINERS_RYUK_DISABLED=true \
+    "$binary" --ignored --test-threads=1 --nocapture
+```
