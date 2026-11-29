@@ -9,7 +9,7 @@ mod constants;
 pub use constants::JSON_OPTION;
 
 /// Every top-level command the runtime answers to.
-pub static TOP_LEVEL_SPECS: [TopLevelSpec; 27] = [
+pub static TOP_LEVEL_SPECS: [TopLevelSpec; 28] = [
     TopLevelSpec::new(TopLevelKind::Help, "help", "help", "Show this help")
         .with_aliases(&["--help", "-h"]),
     TopLevelSpec::new(
@@ -189,6 +189,20 @@ pub static TOP_LEVEL_SPECS: [TopLevelSpec; 27] = [
     )
     .with_options(&[JSON_OPTION]),
     TopLevelSpec::new(
+        TopLevelKind::Lint,
+        "lint",
+        "lint [PATH...] [--json]",
+        "Check instruction and skill files against the workspace",
+    )
+    .with_options(&[JSON_OPTION])
+    .with_details(&[
+        "With no PATH, checks every AGENTS.md and CLAUDE.md in the workspace and",
+        "every workspace skill. Reports links and paths that no longer exist, mise",
+        "tasks, package scripts and cargo packages that are not defined, package",
+        "manager instructions the lockfiles contradict, and instruction files too",
+        "long to load whole. Exits non-zero when there is an error.",
+    ]),
+    TopLevelSpec::new(
         TopLevelKind::Teams,
         "teams",
         "teams",
@@ -329,6 +343,7 @@ static TOP_LEVEL_HELP_GROUPS: [TopLevelHelpGroup; 5] = [
         TopLevelHelpEntry::command(TopLevelKind::Completion, "completion <shell>"),
         TopLevelHelpEntry::command(TopLevelKind::Status, "status"),
         TopLevelHelpEntry::command(TopLevelKind::Doctor, "doctor"),
+        TopLevelHelpEntry::command(TopLevelKind::Lint, "lint [PATH...]"),
         TopLevelHelpEntry::command(TopLevelKind::Models, "models"),
         TopLevelHelpEntry::command(TopLevelKind::Provider, "provider <name> [<model>]"),
         TopLevelHelpEntry::command(TopLevelKind::Mcp, "mcp <command> ..."),
@@ -429,6 +444,7 @@ static HEADLESS_TOP_LEVEL_HELP_GROUPS: [TopLevelHelpGroup; 5] = [
         TopLevelHelpEntry::command(TopLevelKind::Completion, "completion <shell>"),
         TopLevelHelpEntry::command(TopLevelKind::Status, "status"),
         TopLevelHelpEntry::command(TopLevelKind::Doctor, "doctor"),
+        TopLevelHelpEntry::command(TopLevelKind::Lint, "lint [PATH...]"),
         TopLevelHelpEntry::command(TopLevelKind::Models, "models"),
         TopLevelHelpEntry::command(TopLevelKind::Provider, "provider <name> [<model>]"),
         TopLevelHelpEntry::command(TopLevelKind::Mcp, "mcp <command> ..."),

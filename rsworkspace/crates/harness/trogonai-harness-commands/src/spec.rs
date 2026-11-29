@@ -47,6 +47,8 @@ pub enum TopLevelKind {
     Lsp,
     /// `trogonai-agent doctor`.
     Doctor,
+    /// `trogonai-agent lint`.
+    Lint,
     /// `trogonai-agent teams`.
     Teams,
     /// `trogonai-agent session`.
