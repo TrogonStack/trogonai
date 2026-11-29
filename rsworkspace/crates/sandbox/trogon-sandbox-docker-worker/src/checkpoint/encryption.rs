@@ -9,9 +9,9 @@
 //! repository and artifact reference are not bound, so a copy of the archive
 //! together with those annotations still opens wherever it is stored. These
 //! checks apply only to an archive that is opened as encrypted: while plaintext
-//! checkpoints are allowed, an archive stripped of its encryption annotations
-//! restores without any check, so require encryption or verify signatures to
-//! rule that out.
+//! checkpoints are allowed, a registry writer can replace the archive with a
+//! valid plaintext one, which restores without any check. Require encryption
+//! or verify signatures to rule that out.
 //! Sealed layout: salt, nonce, then ciphertext with its tag.
 use std::collections::BTreeMap;
 
