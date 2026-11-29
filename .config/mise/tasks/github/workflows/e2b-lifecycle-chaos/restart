@@ -2,7 +2,7 @@
 #MISE description="Crash the E2B worker between a native lifecycle effect and its reply"
 set -euo pipefail
 cd "$MISE_PROJECT_ROOT/rsworkspace"
-cargo test --locked -p trogon-sandbox-e2b-worker --lib pause
+cargo test --locked -p trogon-sandbox-e2b-worker --lib -- --test-threads=4
 cargo test --locked -p trogon-sandbox-e2b-worker --test authority_pause_envd
 cargo test --locked -p trogon-sandbox-e2b-worker --test lifecycle_reply_restart
 exec cargo test --locked -p trogon-sandbox-e2b-worker --test native_recovery_refusal paused_native_state_refuses_automatic_adoption -- --exact

@@ -1048,7 +1048,7 @@ async fn a_pause_conflict_on_a_manual_lease_stays_unconfirmed_while_running() ->
     p.lease(&request()?, &id).await?;
     assert!(matches!(
         p.set_paused_for_lease(&id, true).await,
-        SandboxFreezeResponse::Done
+        SandboxFreezeResponse::Denied(LeaseError::Backend { .. })
     ));
     assert!(p.freeze(&held_sbx1(&id)?).await.is_err());
     Ok(())
