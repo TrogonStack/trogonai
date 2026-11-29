@@ -95,7 +95,8 @@ about.
 every bridge) decodes messages as they arrive and queues each behind its chat's
 running turn: one chat's messages reach the agent one at a time and in order,
 while other chats' turns run alongside it. The lane is the conversation key: the
-chat endpoint, or one thread of it on a platform that has threads (Slack), so
+chat endpoint, or one thread of it on a platform that has threads (Slack,
+Discord), so
 each thread is its own conversation, with its own agent session, lane and
 `/new`, while the endpoint alone stays the unit of identity and access. A chat
 with no threads is keyed exactly as its endpoint always was. A conversation
@@ -538,10 +539,6 @@ them change the topology above.
   fetched by sequence from the inbound stream, would close the gap. Nothing
   replays dead letters yet either; they are for inspection, and replay is
   publishing one back to its source subject by hand.
-- **Discord threads are endpoints of their own.** A Discord thread has its own
-  channel id, so today it needs its own linked endpoint, where Slack threads
-  share their channel's access. Keying a Discord thread as its parent channel
-  plus a `ThreadRef` would make the two agree.
 - **A Slack slash command addresses the channel, not a thread.** Slack sends no
   thread with it, so `/new` as a slash command in a channel resets the
   channel's own conversation, which mentions (each in its own thread) never

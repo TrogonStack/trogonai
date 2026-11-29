@@ -65,6 +65,7 @@ fn a_direct_message_is_keyed_on_the_user_and_answered_in_the_dm_channel() {
         bot(),
         &account(),
         &CommandTriggers::default(),
+        None,
     )
     .expect("carried");
 
@@ -82,6 +83,7 @@ fn a_guild_message_that_mentions_the_bot_is_keyed_on_the_channel_without_the_men
         bot(),
         &account(),
         &CommandTriggers::default(),
+        None,
     )
     .expect("carried");
 
@@ -97,6 +99,7 @@ fn the_nickname_mention_form_is_stripped_too() {
         bot(),
         &account(),
         &CommandTriggers::default(),
+        None,
     )
     .expect("carried");
 
@@ -110,6 +113,7 @@ fn a_guild_message_that_does_not_mention_the_bot_is_not_carried() {
         bot(),
         &account(),
         &CommandTriggers::default(),
+        None,
     );
     assert!(carried.is_none());
 }
@@ -121,6 +125,7 @@ fn messages_from_bots_are_never_carried() {
         bot(),
         &account(),
         &CommandTriggers::default(),
+        None,
     );
     assert!(carried.is_none());
 }
@@ -132,6 +137,7 @@ fn a_bare_mention_with_nothing_said_is_not_carried() {
         bot(),
         &account(),
         &CommandTriggers::default(),
+        None,
     );
     assert!(carried.is_none());
 }
@@ -143,6 +149,7 @@ fn a_new_session_trigger_is_read_as_a_command() {
         bot(),
         &account(),
         &CommandTriggers::default(),
+        None,
     )
     .expect("carried");
 
@@ -157,10 +164,136 @@ fn the_sender_endpoint_is_the_user_even_in_a_guild_channel() {
         bot(),
         &account(),
         &CommandTriggers::default(),
+        None,
     )
     .expect("carried");
 
     let sender = sender_endpoint(&account(), &inbound.event.sender);
     assert_eq!(sender.peer(), USER.to_string());
     assert_ne!(sender, inbound.event.endpoint);
+}
+
+const THREAD_CHANNEL: u64 = 8100;
+
+/// A message in a thread of a guild channel is keyed as that channel plus the
+/// thread: the channel's access, a conversation of its own, the reply in the
+/// thread.
+#[test]
+fn a_thread_message_is_keyed_on_its_parent_channel_and_answered_in_the_thread() {
+    let mut in_thread = message(&format!("<@{BOT}> look at this"), true, false, true);
+    in_thread.channel_id = Id::new(THREAD_CHANNEL);
+    let inbound = inbound(
+        &in_thread,
+        bot(),
+        &account(),
+        &CommandTriggers::default(),
+        Some(Id::new(GUILD_CHANNEL)),
+    )
+    .expect("carried");
+
+    assert_eq!(
+        inbound.event.endpoint,
+        account().endpoint_for(&SafeToken::from(GUILD_CHANNEL)),
+        "the parent channel's endpoint, so its access"
+    );
+    assert_eq!(
+        inbound.event.thread.as_ref().map(trogon_channel::ThreadRef::as_str),
+        Some(THREAD_CHANNEL.to_string().as_str())
+    );
+    assert_eq!(inbound.reply_to, Id::new(THREAD_CHANNEL), "answered in the thread");
+}
+
+/// Answers thread lookups from a fixed table, counting them, and failing for a
+/// channel it is told to.
+#[derive(Default)]
+struct Channels {
+    threads: HashMap<u64, u64>,
+    failing: Option<u64>,
+    lookups: std::cell::Cell<u32>,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("lookup refused")]
+struct Refused;
+
+impl crate::thread_parent::ThreadParent for Channels {
+    type Error = Refused;
+
+    async fn thread_parent(&self, channel: Id<ChannelMarker>) -> Result<Option<Id<ChannelMarker>>, Self::Error> {
+        self.lookups.set(self.lookups.get() + 1);
+        if self.failing == Some(channel.get()) {
+            return Err(Refused);
+        }
+        Ok(self.threads.get(&channel.get()).map(|parent| Id::new(*parent)))
+    }
+}
+
+fn decoder(channels: Channels) -> DiscordDecoder<'static, Channels> {
+    DiscordDecoder {
+        bot: bot(),
+        account: Box::leak(Box::new(account())),
+        triggers: Box::leak(Box::new(CommandTriggers::default())),
+        channels,
+        parents: RefCell::default(),
+    }
+}
+
+fn body(message: &Message) -> Vec<u8> {
+    serde_json::to_vec(message).expect("serialize")
+}
+
+/// A thread is looked up once, then read from the cache for every later
+/// message in it.
+#[tokio::test]
+async fn a_threads_parent_is_looked_up_once() {
+    let decoder = decoder(Channels {
+        threads: HashMap::from([(THREAD_CHANNEL, GUILD_CHANNEL)]),
+        ..Channels::default()
+    });
+    let mut in_thread = message(&format!("<@{BOT}> hello"), true, false, true);
+    in_thread.channel_id = Id::new(THREAD_CHANNEL);
+
+    for _ in 0..3 {
+        let (event, reply_to) = decoder.decode(&body(&in_thread)).await.expect("carried");
+        assert_eq!(event.endpoint, account().endpoint_for(&SafeToken::from(GUILD_CHANNEL)));
+        assert_eq!(reply_to, Id::new(THREAD_CHANNEL));
+    }
+    assert_eq!(decoder.channels.lookups.get(), 1);
+}
+
+/// Nothing is looked up for a message that is not carried anyway, nor for a
+/// direct message, which has no threads.
+#[tokio::test]
+async fn messages_that_need_no_lookup_cost_none() {
+    let decoder = decoder(Channels::default());
+    assert!(
+        decoder
+            .decode(&body(&message("no mention", true, false, false)))
+            .await
+            .is_none()
+    );
+    assert!(
+        decoder
+            .decode(&body(&message("hi", false, false, false)))
+            .await
+            .is_some()
+    );
+    assert_eq!(decoder.channels.lookups.get(), 0);
+}
+
+/// A lookup that fails reads the channel as a channel, as every message was
+/// read before threads were, and is asked again for the next message.
+#[tokio::test]
+async fn a_failed_lookup_reads_the_channel_as_a_channel_and_is_not_cached() {
+    let decoder = decoder(Channels {
+        failing: Some(GUILD_CHANNEL),
+        ..Channels::default()
+    });
+    let mention = message(&format!("<@{BOT}> hi"), true, false, true);
+    for _ in 0..2 {
+        let (event, _) = decoder.decode(&body(&mention)).await.expect("carried");
+        assert_eq!(event.endpoint, account().endpoint_for(&SafeToken::from(GUILD_CHANNEL)));
+        assert_eq!(event.thread, None);
+    }
+    assert_eq!(decoder.channels.lookups.get(), 2, "not cached");
 }

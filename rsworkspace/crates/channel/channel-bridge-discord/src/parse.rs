@@ -2,8 +2,15 @@
 mod tests;
 
 use channel_acp_port::DecodeInbound;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use tracing::warn;
-use trogon_channel::{ChannelAccount, CommandTriggers, InboundEvent, MessageRef, PlatformUserId, SafeToken, Sender};
+
+use trogon_channel::{
+    ChannelAccount, CommandTriggers, InboundEvent, MessageRef, PlatformUserId, SafeToken, Sender, ThreadRef,
+};
+
+use crate::thread_parent::ThreadParent;
 use twilight_model::channel::Message;
 use twilight_model::id::Id;
 use twilight_model::id::marker::{ChannelMarker, UserMarker};
@@ -32,19 +39,22 @@ pub struct DiscordInbound {
 /// - messages with no words left once the mention is removed.
 ///
 /// Whatever is dropped here stays on the raw stream with full fidelity.
+///
+/// `thread_parent` is the channel the message's channel is a thread of, when
+/// it is one. A thread is keyed as its parent channel plus the thread, so it
+/// has the channel's access and a conversation of its own, and its reply goes
+/// in the thread.
 pub fn inbound(
     message: &Message,
     bot: Id<UserMarker>,
     account: &ChannelAccount,
     triggers: &CommandTriggers,
+    thread_parent: Option<Id<ChannelMarker>>,
 ) -> Option<DiscordInbound> {
-    if message.author.bot {
+    if !carried(message, bot) {
         return None;
     }
     let in_guild = message.guild_id.is_some();
-    if in_guild && !message.mentions.iter().any(|mention| mention.id == bot) {
-        return None;
-    }
 
     let text = strip_mentions_of(&message.content, bot);
     if text.is_empty() {
@@ -52,15 +62,18 @@ pub fn inbound(
     }
     let parsed = triggers.parse(&text, account.account());
 
-    let peer = if in_guild {
-        SafeToken::from(message.channel_id.get())
-    } else {
-        SafeToken::from(message.author.id.get())
+    let (peer, thread) = match (in_guild, thread_parent) {
+        (true, Some(parent)) => (
+            SafeToken::from(parent.get()),
+            Some(ThreadRef::from(message.channel_id.get())),
+        ),
+        (true, None) => (SafeToken::from(message.channel_id.get()), None),
+        (false, _) => (SafeToken::from(message.author.id.get()), None),
     };
 
     Some(DiscordInbound {
         event: InboundEvent {
-            thread: None,
+            thread,
             endpoint: account.endpoint_for(&peer),
             sender: Sender {
                 platform_user_id: PlatformUserId::from(message.author.id.get()),
@@ -82,6 +95,13 @@ pub fn inbound(
     })
 }
 
+/// Whether the bridge carries a message at all: never one from a bot, and in a
+/// guild only one that mentions this bot. Checked before anything is looked
+/// up, so the channels of messages that will be dropped anyway cost nothing.
+fn carried(message: &Message, bot: Id<UserMarker>) -> bool {
+    !message.author.bot && (message.guild_id.is_none() || message.mentions.iter().any(|mention| mention.id == bot))
+}
+
 /// Remove `<@id>` and `<@!id>` mentions of the bot: they address the message,
 /// they are not part of what the user is saying.
 fn strip_mentions_of(content: &str, bot: Id<UserMarker>) -> String {
@@ -95,16 +115,45 @@ fn strip_mentions_of(content: &str, bot: Id<UserMarker>) -> String {
 
 /// The bridge's [`DecodeInbound`]: a raw `MESSAGE_CREATE` in, the event and the
 /// channel to answer in out.
-pub struct DiscordDecoder<'a> {
+pub struct DiscordDecoder<'a, T> {
     pub bot: Id<UserMarker>,
     pub account: &'a ChannelAccount,
     pub triggers: &'a CommandTriggers,
+    /// Tells a thread from a channel, looked up once per channel.
+    pub channels: T,
+    /// Each guild channel's parent once looked up (`None` for one that is not a
+    /// thread), so a busy thread is not looked up for every message.
+    pub parents: RefCell<HashMap<Id<ChannelMarker>, Option<Id<ChannelMarker>>>>,
 }
 
-impl DecodeInbound for DiscordDecoder<'_> {
+impl<T: ThreadParent> DiscordDecoder<'_, T> {
+    /// The channel `message` is in a thread of, if it is. A failed lookup is
+    /// logged and answered as "not a thread", which is how every message was
+    /// read before threads were, and is not cached, so the next message asks
+    /// again.
+    async fn thread_parent(&self, message: &Message) -> Option<Id<ChannelMarker>> {
+        message.guild_id?;
+        let channel = message.channel_id;
+        if let Some(known) = self.parents.borrow().get(&channel) {
+            return *known;
+        }
+        match self.channels.thread_parent(channel).await {
+            Ok(parent) => {
+                self.parents.borrow_mut().insert(channel, parent);
+                parent
+            }
+            Err(e) => {
+                warn!(error = %e, channel = %channel, "Could not tell whether a channel is a thread; reading it as a channel");
+                None
+            }
+        }
+    }
+}
+
+impl<T: ThreadParent> DecodeInbound for DiscordDecoder<'_, T> {
     type ReplyTo = Id<ChannelMarker>;
 
-    fn decode(&self, body: &[u8]) -> Option<(InboundEvent, Id<ChannelMarker>)> {
+    async fn decode(&self, body: &[u8]) -> Option<(InboundEvent, Id<ChannelMarker>)> {
         let message = match serde_json::from_slice::<Message>(body) {
             Ok(message) => message,
             Err(e) => {
@@ -112,7 +161,11 @@ impl DecodeInbound for DiscordDecoder<'_> {
                 return None;
             }
         };
-        let DiscordInbound { event, reply_to } = inbound(&message, self.bot, self.account, self.triggers)?;
+        if !carried(&message, self.bot) {
+            return None;
+        }
+        let parent = self.thread_parent(&message).await;
+        let DiscordInbound { event, reply_to } = inbound(&message, self.bot, self.account, self.triggers, parent)?;
         Some((event, reply_to))
     }
 }

@@ -281,7 +281,7 @@ impl<C: EpochClock> SlackDecoder<'_, C> {
 impl<C: EpochClock> DecodeInbound for SlackDecoder<'_, C> {
     type ReplyTo = SlackTarget;
 
-    fn decode(&self, body: &[u8]) -> Option<(InboundEvent, SlackTarget)> {
+    async fn decode(&self, body: &[u8]) -> Option<(InboundEvent, SlackTarget)> {
         // Over HTTP a slash command is form-encoded; everything else, and a
         // command over Socket Mode, is JSON. An event is the common case, so it
         // is tried first.

@@ -1748,7 +1748,9 @@ async fn a_redelivered_new_session_that_was_already_answered_stops_nothing() {
     let (port, outbound) = (&harness.port, &harness.outbound);
     let release_later = port.hold_prompt("later");
     let replayed = raw_update(2, 42, 42, "/new");
-    let (event, _) = channel_acp_port::DecodeInbound::decode(&decoder, &replayed).expect("decodes");
+    let (event, _) = channel_acp_port::DecodeInbound::decode(&decoder, &replayed)
+        .await
+        .expect("decodes");
     store
         .mark_handled(&event.endpoint, &event.message_ref)
         .await
@@ -2114,8 +2116,8 @@ struct ThreadedDecoder<'a>(TelegramDecoder<'a>);
 impl channel_acp_port::DecodeInbound for ThreadedDecoder<'_> {
     type ReplyTo = i64;
 
-    fn decode(&self, body: &[u8]) -> Option<(InboundEvent, i64)> {
-        let (mut event, reply_to) = self.0.decode(body)?;
+    async fn decode(&self, body: &[u8]) -> Option<(InboundEvent, i64)> {
+        let (mut event, reply_to) = self.0.decode(body).await?;
         let text = event.text.clone()?;
         let (thread, rest) = text.split_once(' ')?;
         event.thread = Some(trogon_channel::ThreadRef::new(thread).ok()?);

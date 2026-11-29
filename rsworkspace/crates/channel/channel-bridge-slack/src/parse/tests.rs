@@ -33,13 +33,17 @@ fn direct(user: &str, text: &str) -> serde_json::Value {
 fn decode(body: &[u8]) -> Option<(trogon_channel::InboundEvent, SlackTarget)> {
     let account = account();
     let triggers = CommandTriggers::default();
-    SlackDecoder {
+    let decoder = SlackDecoder {
         bot: PlatformUserId::new(BOT).expect("bot"),
         account: &account,
         triggers: &triggers,
         clock: FixedEpochClock::from_secs(1_700_000_123),
-    }
-    .decode(body)
+    };
+    // Slack needs no lookup, so its decode finishes on first poll.
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .expect("runtime")
+        .block_on(decoder.decode(body))
 }
 
 #[test]

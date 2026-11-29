@@ -33,6 +33,7 @@ use crate::turn_limit::TurnLimit;
 
 /// Normalize one platform's raw inbound payload into the channel-neutral event
 /// and the place its reply goes.
+#[allow(async_fn_in_trait)]
 pub trait DecodeInbound {
     /// Where a reply to the decoded message is sent.
     type ReplyTo: Copy;
@@ -40,7 +41,10 @@ pub trait DecodeInbound {
     /// `None` for whatever the bridge does not carry, unparseable bytes
     /// included: the pipeline acks and drops it, and it stays on the raw stream
     /// with full fidelity.
-    fn decode(&self, body: &[u8]) -> Option<(InboundEvent, Self::ReplyTo)>;
+    ///
+    /// Async because some platforms need a lookup to place a message (a
+    /// Discord thread names its parent channel only through the API).
+    async fn decode(&self, body: &[u8]) -> Option<(InboundEvent, Self::ReplyTo)>;
 }
 
 /// The endpoint of whoever sent a message, which is not the conversation's
@@ -551,7 +555,7 @@ where
             .resolve(msg.headers.as_ref(), msg.payload.clone())
             .await
             .map_err(PipelineError::Claim)?;
-        Ok(self.inbound.decode(&body))
+        Ok(self.inbound.decode(&body).await)
     }
 
     /// Process one raw gateway message end to end. Unrecoverable messages

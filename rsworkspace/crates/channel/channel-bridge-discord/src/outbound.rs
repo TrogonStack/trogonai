@@ -24,11 +24,11 @@ static NO_PINGS: AllowedMentions = AllowedMentions {
 };
 
 pub struct DiscordOutbound {
-    http: Client,
+    http: std::sync::Arc<Client>,
 }
 
 impl DiscordOutbound {
-    pub fn new(http: Client) -> Self {
+    pub fn new(http: std::sync::Arc<Client>) -> Self {
         Self { http }
     }
 }

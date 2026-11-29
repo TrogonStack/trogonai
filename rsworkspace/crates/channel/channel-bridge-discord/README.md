@@ -21,6 +21,12 @@ Discord ◀─ HTTP API ── channel-bridge-discord ◀── session/update
   needs its own linked endpoint in the KV store, or, with
   `CHANNEL_GROUP_ADMISSION=linked-sender`, is opened in its own name by the
   first linked user who mentions the bot there.
+- **Mentions in a thread** of such a channel, keyed as the channel plus the
+  thread: the channel's access, so a thread needs no endpoint of its own, and a
+  conversation of its own, with its own agent session and `/new`; the reply
+  goes in the thread. Discord names a thread's parent only through the API, so
+  each thread is looked up once (`GET /channels/{id}`) and remembered; a
+  lookup that fails reads the thread as a channel of its own, as before.
 - Never messages from bots, including its own.
 
 The bot's own user id is read from Discord at boot, so mentions and self
