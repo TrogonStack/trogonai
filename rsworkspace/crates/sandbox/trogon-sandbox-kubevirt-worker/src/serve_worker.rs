@@ -29,10 +29,12 @@ pub async fn serve_worker(args: &WorkerArgs, cancel: CancellationToken) -> Resul
         Arc::new(OciClient::new(config.oci.clone())),
         Arc::new(S3RestoreStores::new(SystemEnv)),
     ));
-    let provider = Arc::new(
-        KubeVirtProvider::new(config, kube, &args.state_dir, snapshots)?
-            .with_max_concurrent_leases(args.max_concurrent_leases),
-    );
+    let mut provider = KubeVirtProvider::new(config, kube, &args.state_dir, snapshots)?
+        .with_max_concurrent_leases(args.max_concurrent_leases);
+    if let Some(path) = &args.dispatch_ledger_file {
+        provider = provider.with_dispatch_ledger(path)?;
+    }
+    let provider = Arc::new(provider);
     provider.recover_leases().await?;
 
     let access = Arc::new(KubeVirtGuestAccess::new(

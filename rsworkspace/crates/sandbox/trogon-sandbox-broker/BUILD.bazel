@@ -16,6 +16,7 @@ workspace_crate(
         "docker_targeted_quota": {"tags": ["requires-network"]},
         "daytona_targeted_quota": {"tags": ["requires-network"]},
         "e2b_targeted_quota": {"tags": ["requires-network"]},
+        "kubevirt_targeted_quota": {"tags": ["requires-network"]},
         "modal_targeted_quota": {"tags": ["requires-network"]},
         "vercel_targeted_quota": {"tags": ["requires-network"]},
     },
