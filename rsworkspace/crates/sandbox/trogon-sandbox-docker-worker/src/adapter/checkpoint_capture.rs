@@ -4,12 +4,12 @@ use bollard::models::ContainerConfig;
 use bollard::query_parameters::{CommitContainerOptionsBuilder, RemoveImageOptionsBuilder};
 use trogon_sandbox_providers::CheckpointCreateSpec;
 
-const THAW_ATTEMPTS: u32 = 3;
+use super::constants::THAW_ATTEMPTS;
 
 /// The checkpoint source is still paused, so it can no longer run work.
 #[derive(Debug, thiserror::Error)]
 #[error("could not thaw checkpoint source {container}{}", capture_failure(.capture))]
-pub(crate) struct SourceThawFailed {
+pub(crate) struct SourceThawError {
     container: String,
     /// The capture failure that preceded the thaw, if there was one.
     capture: Option<anyhow::Error>,
@@ -106,7 +106,7 @@ impl DockerWorkerProvider {
                     {
                         tracing::warn!(%image, %cleanup, "failed to remove temporary checkpoint commit");
                     }
-                    return Err(SourceThawFailed {
+                    return Err(SourceThawError {
                         container,
                         capture: capture.err(),
                         source,

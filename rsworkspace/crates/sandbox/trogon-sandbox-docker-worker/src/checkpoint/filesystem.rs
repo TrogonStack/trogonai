@@ -10,19 +10,26 @@ use anyhow::{Context, ensure};
 use bollard::Docker;
 use futures::TryStreamExt;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use tokio_util::io::ReaderStream;
 use trogon_sandbox_contract::Digest;
 
-const METADATA: &str = "filesystem.json";
-/// Names the original image a rebuilt checkpoint image extends.
-const PARENT_LABEL: &str = "sandbox.trogon.live/checkpoint-parent";
+use super::images::{LoadedImage, TemporaryTag};
+
+use super::constants::{CHECKPOINT_PARENT_LABEL, FILESYSTEM_METADATA};
 
 #[derive(Deserialize, Serialize)]
 struct Filesystem {
     parent: Digest,
     /// Diff IDs of the layers above `parent`, lowest first.
     layers: Vec<Digest>,
+}
+
+/// One image history entry for a checkpoint layer.
+#[derive(Serialize)]
+struct History {
+    created_by: &'static str,
 }
 
 fn layer_file(index: usize) -> String {
@@ -73,7 +80,7 @@ pub(crate) async fn checkpoint_parent(docker: &Docker, image: &str) -> anyhow::R
     let rebuilt_from = inspected
         .config
         .and_then(|config| config.labels)
-        .and_then(|mut labels| labels.remove(PARENT_LABEL));
+        .and_then(|mut labels| labels.remove(CHECKPOINT_PARENT_LABEL));
     let id = match rebuilt_from {
         Some(parent) => docker.inspect_image(&parent).await?.id,
         None => inspected.id,
@@ -118,7 +125,10 @@ pub(crate) async fn capture(docker: &Docker, parent: Digest, commit: &str, dir: 
         })
         .await??;
     }
-    std::fs::write(dir.join(METADATA), serde_json::to_vec(&Filesystem { parent, layers })?)?;
+    std::fs::write(
+        dir.join(FILESYSTEM_METADATA),
+        serde_json::to_vec(&Filesystem { parent, layers })?,
+    )?;
     Ok(())
 }
 
@@ -132,23 +142,22 @@ fn append(builder: &mut tar::Builder<File>, name: &str, size: u64, contents: imp
 
 fn rebuild(mut base: File, dir: &Path, fs: &Filesystem, tag: String) -> anyhow::Result<File> {
     let mut image = manifest(&mut base)?;
-    let mut config: serde_json::Value = visit(&mut base, &image.config, |r| Ok(serde_json::from_reader(r)?))?;
+    let mut config: Value = visit(&mut base, &image.config, |r| Ok(serde_json::from_reader(r)?))?;
     config["rootfs"]["diff_ids"]
         .as_array_mut()
         .context("invalid parent diff_ids")?
-        .extend(fs.layers.iter().map(|digest| serde_json::json!(digest)));
+        .extend(fs.layers.iter().map(|digest| Value::String(digest.as_str().to_owned())));
     if let Some(history) = config["history"].as_array_mut() {
-        history.extend(
-            fs.layers
-                .iter()
-                .map(|_| serde_json::json!({"created_by":"TrogonAI live checkpoint"})),
-        );
+        let entry = serde_json::to_value(History {
+            created_by: "TrogonAI live checkpoint",
+        })?;
+        history.extend(fs.layers.iter().map(|_| entry.clone()));
     }
     let labels = &mut config["config"]["Labels"];
     if !labels.is_object() {
-        *labels = serde_json::json!({});
+        *labels = Value::Object(serde_json::Map::new());
     }
-    labels[PARENT_LABEL] = serde_json::json!(fs.parent);
+    labels[CHECKPOINT_PARENT_LABEL] = Value::String(fs.parent.as_str().to_owned());
     let mut builder = tar::Builder::new(tempfile::tempfile()?);
     // Copy only the layers listed by the trusted local base. Names in the incoming
     // checkpoint never become paths or image tags in the daemon's load archive.
@@ -189,8 +198,7 @@ pub(crate) async fn restore(
     parent: &str,
     cell: &tokio::sync::OnceCell<super::images::LoadedImage>,
 ) -> anyhow::Result<String> {
-    use super::images::{LoadedImage, TemporaryTag};
-    let fs: Filesystem = serde_json::from_reader(File::open(dir.join(METADATA))?)?;
+    let fs: Filesystem = serde_json::from_reader(File::open(dir.join(FILESYSTEM_METADATA))?)?;
     let base = docker.inspect_image(parent).await?.id.context("parent image ID")?;
     ensure!(base == fs.parent.as_str(), "checkpoint parent image has changed");
     let loaded = cell

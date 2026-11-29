@@ -72,7 +72,7 @@ impl DockerWorkerProvider {
         let active = self.active_registration(lease_id).await?;
         let result = self.checkpoint_container(active.container_id, target, gate).await;
         if let Err(error) = &result
-            && error.is::<super::checkpoint_capture::SourceThawFailed>()
+            && error.is::<super::checkpoint_capture::SourceThawError>()
         {
             // The capture task already stopped the paused source. Retire its lease
             // so the registration does not outlive the container.

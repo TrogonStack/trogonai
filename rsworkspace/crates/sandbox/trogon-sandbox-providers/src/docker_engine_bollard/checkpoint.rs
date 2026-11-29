@@ -1,4 +1,5 @@
-use std::os::unix::fs::PermissionsExt;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -98,9 +99,6 @@ impl BollardEngine {
     }
 
     async fn enable_checkpoint_loopback(&self, id: &str) -> Result<(), DockerError> {
-        use std::os::fd::AsRawFd;
-        use std::os::unix::fs::MetadataExt;
-
         let inspect = self
             .client
             .inspect_container(id, None)

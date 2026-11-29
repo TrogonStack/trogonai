@@ -15,8 +15,7 @@ mod constants;
 pub(crate) mod filesystem;
 pub(crate) mod format;
 pub(crate) mod images;
-pub(crate) const PROCESS_DIR: &str = "process";
-
+pub(crate) use constants::PROCESS_DIR;
 pub use constants::{CHECKPOINT_LAYER_ANNOTATION, CHECKPOINT_NAME_ANNOTATION};
 
 pub fn is_checkpoint_layer(annotations: &BTreeMap<String, String>) -> bool {

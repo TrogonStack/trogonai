@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 
-const ANNOTATION: &str = "trogon.docker.checkpoint.format";
-const WRITABLE_LAYER: &str = "writable-layer-v2";
+use super::constants::{FORMAT_ANNOTATION, WRITABLE_LAYER_FORMAT};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum CheckpointFormat {
@@ -11,16 +10,16 @@ pub(crate) enum CheckpointFormat {
 
 impl CheckpointFormat {
     pub(crate) fn read(annotations: &BTreeMap<String, String>) -> anyhow::Result<Self> {
-        match annotations.get(ANNOTATION).map(String::as_str) {
+        match annotations.get(FORMAT_ANNOTATION).map(String::as_str) {
             None => Ok(Self::Processes),
-            Some(WRITABLE_LAYER) => Ok(Self::WritableLayer),
+            Some(WRITABLE_LAYER_FORMAT) => Ok(Self::WritableLayer),
             Some(value) => anyhow::bail!("unsupported Docker checkpoint format {value}"),
         }
     }
 
     pub(crate) fn annotate(self, annotations: &mut BTreeMap<String, String>) {
         if self == Self::WritableLayer {
-            annotations.insert(ANNOTATION.into(), WRITABLE_LAYER.into());
+            annotations.insert(FORMAT_ANNOTATION.into(), WRITABLE_LAYER_FORMAT.into());
         }
     }
 }

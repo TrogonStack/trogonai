@@ -71,3 +71,6 @@ pub(crate) const RUNTIME_FILE_NAME: &str = "supervisor";
 
 /// Region an S3 volume uses when the worker is not configured with one.
 pub(crate) const DEFAULT_VOLUME_REGION: &str = "us-east-1";
+
+/// How many times a checkpoint tries to unpause its source before retiring the lease.
+pub(crate) const THAW_ATTEMPTS: u32 = 3;

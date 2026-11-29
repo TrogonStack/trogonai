@@ -1,3 +1,4 @@
+use super::format::CheckpointFormat;
 use super::*;
 
 #[test]
@@ -17,7 +18,6 @@ fn extraction_rejects_link_entries() -> anyhow::Result<()> {
 
 #[test]
 fn checkpoint_format_round_trip_and_unknown_version() -> anyhow::Result<()> {
-    use super::format::CheckpointFormat;
     let mut annotations = BTreeMap::new();
     assert_eq!(CheckpointFormat::read(&annotations)?, CheckpointFormat::Processes);
     CheckpointFormat::WritableLayer.annotate(&mut annotations);

@@ -1,4 +1,5 @@
 use super::*;
+use crate::checkpoint::format::CheckpointFormat;
 
 /// Image ref a snapshot digest is restored to locally, matching the tag
 /// `DockerWorkerProvider::restore_snapshot_image` imports under. Recomputing
@@ -62,7 +63,6 @@ impl DockerWorkerProvider {
         untar_checkpoint(&pulled.data, extract_dir.path())?;
 
         let parent_ref = parent.allowlist_string();
-        use crate::checkpoint::format::CheckpointFormat;
         let format = CheckpointFormat::read(&pulled.annotations)?;
         let load = self.checkpoint_images.acquire(&reference.digest);
         let (image, process_dir) = if format == CheckpointFormat::WritableLayer {
