@@ -658,7 +658,7 @@ mod reconcile_flow;
     expect(test_module_naming, reason = "the test module is named for the behavior it covers")
 )]
 mod local_checkpoints;
-mod rollback_flow;
+mod rollback_flow_tests;
 
 #[cfg_attr(
     dylint_lib = "trogon_dylint_lints",

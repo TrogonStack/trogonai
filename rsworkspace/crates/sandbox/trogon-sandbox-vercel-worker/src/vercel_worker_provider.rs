@@ -48,6 +48,11 @@ impl VercelWorkerProvider {
         }
     }
 
+    /// The ledger targeted dispatches are kept in, when the worker keeps one.
+    pub fn dispatch_ledger(&self) -> Option<&Arc<AttemptLedger>> {
+        self.ledger.get()
+    }
+
     /// Binds the provider to the worker id it reports in leases. Binding the same id again is fine.
     pub fn bind_worker(&self, worker: &WorkerId) -> Result<(), VercelProviderError> {
         if self.worker_id.get_or_init(|| worker.clone()) != worker {

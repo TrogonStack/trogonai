@@ -207,4 +207,4 @@ async fn the_retry_window_starts_once_the_host_is_connected() {
     assert_eq!(*sends.last().unwrap() - sends[0], Duration::from_millis(9500));
 }
 
-mod nats_restart;
+mod nats_restart_tests;
