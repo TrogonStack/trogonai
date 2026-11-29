@@ -784,6 +784,48 @@ fn a_no_content_bad_request_keeps_the_http_refusal_ending() {
 }
 
 #[test]
+fn a_request_the_provider_refused_leaves_no_checkpoint_for_the_next_prompt_to_keep() {
+    let rig = Rig::new();
+    let config = a_config();
+    let storage = StoredTurn::new(&rig, &config);
+    let provider = ScriptedRecovery::with(vec![terminal(SENTINEL)]);
+    *provider.initial_failure.lock().unwrap() = Some(ProviderError::BadRequest("the input was rejected".into()));
+
+    run_recording(&rig, &config, &a_named_job(), &provider, &storage).unwrap();
+
+    assert_eq!(provider.request_count(), 1);
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
+    assert!(
+        !storage.checkpoints.borrow().is_empty(),
+        "the turn kept a checkpoint before the request was refused"
+    );
+    // A checkpoint left behind would be kept as an interrupted turn when the next
+    // prompt arrives, and every later request would carry the refused input.
+    assert_eq!(
+        futures_executor::block_on(storage.persisted()).recovery_checkpoint,
+        None
+    );
+}
+
+#[test]
+fn a_refused_credential_keeps_its_checkpoint_for_after_the_person_signs_in() {
+    let rig = Rig::new();
+    let config = a_config();
+    let storage = StoredTurn::new(&rig, &config);
+    let provider = ScriptedRecovery::with(vec![terminal(SENTINEL)]);
+    *provider.initial_failure.lock().unwrap() = Some(ProviderError::Unauthorized("the key was revoked".into()));
+
+    let _ = run_recording(&rig, &config, &a_named_job(), &provider, &storage);
+
+    assert!(
+        futures_executor::block_on(storage.persisted())
+            .recovery_checkpoint
+            .is_some(),
+        "the request may be fine once the credential is renewed"
+    );
+}
+
+#[test]
 fn a_no_content_malformed_provider_failure_keeps_its_safe_actionable_diagnostic() {
     let rig = Rig::new();
     let config = a_config();
