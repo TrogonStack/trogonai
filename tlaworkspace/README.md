@@ -25,6 +25,7 @@ when TLC finds anything else:
 ```
 \* expect: pass
 \* expect: violation NoStrandedCommand
+\* expect: violation liveness
 ```
 
 A known gap stays as an expected violation, so fixing it shows up as a changed
@@ -106,6 +107,41 @@ its claim every `CLAIM_RENEW_EVERY` while it runs, an owner id names its
 replica so startup recovery takes only that replica's claims, and the
 lifecycle verbs run inside a fence of their claim (`core::operation_fence`).
 Creates fence their worker send through `save_dispatch`.
+
+### `targeted-dispatch`: handing a lease to one worker and taking it back
+
+A broker replica admits a lease in its attempt journal, sends the dispatch to
+the worker it picked, and commits the grant with a compare-and-swap. A
+timeout leaves the lease Pending for any replica to redrive the same attempt,
+and a refusal, a release or the deadline cancels it: Cancelling, a cleanup
+request, Released once the worker confirms (`trogon-sandbox-broker`,
+`core::dispatch_transaction`). The worker keeps one ledger row per attempt and
+never deletes it (`trogon-sandbox-protocol`, `AttemptLedger`), and its
+authority guard purges a lease the broker no longer confirms
+(`AuthorityGuard`). `TargetedDispatch.tla` models one lease on one worker
+with two broker replicas, a worker restart, request timeouts at any moment
+and stale puts to the active-lease index. It checks
+`NoLivePurge` (the guard never purges a lease the broker still owns),
+`ReleasedMeansGone` (a Released lease has no sandbox), `RunningIsServed` (a
+running lease's row stays Ready) and `EventuallyGone` (every lease ends
+Released with nothing left on the backend).
+
+| Design | Result | Config |
+| --- | --- | --- |
+| The epoch comes from a second registry query | Purges a live lease. The dispatch carries an epoch only if that query still lists the chosen worker, which it does not once a newer heartbeat shows the worker full; the record always stores epoch 1, so the guard never confirms the lease. With the guard enforcing, it purges the sandbox; under the default `warn`, it reports a live lease as unconfirmed. | `Code_EpochRace_LivePurge` |
+| Cleanup finds the sandbox by a receipt recorded once the backend has named it (Daytona, Vercel, E2B) | A failed launch leaves a Starting row with no receipt. Its cleanup is refused on every retry, so the lease stays Cancelling and its quota is never refunded. When the launch's best-effort delete of a sandbox it could not start also fails, that sandbox is never removed: the guard reports only rows with a receipt. | `Code_ReceiptAfter_Stuck` |
+| By a receipt for an id the worker chose, recorded before the backend call (ACA) | The same loop, for an allocation that fails before it records the receipt. | `Code_ReceiptFirst_Stuck` |
+| Receipt first, and a started attempt with no receipt is confirmed with no teardown | Holds for every property, liveness included: with the receipt recorded before the backend call, no receipt means nothing was created. | `ReceiptFirstAck` |
+| A restart reopens Ready rows for cleanup (`AttemptLedger::open`) | A running lease loses its Ready row on a worker restart: the worker stops serving it, while the broker keeps it Running until its deadline. Workers that adopt coherent rows (`open_for_adoption`) keep it. | `Open_RestartUnserved` |
+| The worker loses its ledger file | A cleanup for the lost row is recorded with no teardown, so the lease is Released with its sandbox still running, and the guard has no row to report. | `LostLedger_Orphan` |
+| The epoch always sent, cleanup by lease id, adopting restarts | Holds for every property, liveness included. | `Fixed` |
+
+The races the protocol is built for hold in every design: a redrive racing a
+cancel, a grant arriving after a cancel, a dispatch sent after its journal
+write lost to a cancel, and stale index puts. The worker's row does the work:
+it is never deleted, a cleanup that arrives first records the attempt
+Cleaned so a later dispatch is refused, and an allocation a cleanup overtook
+is torn down once it releases the lease's gate.
 
 ### E2B pause admission after worker replacement
 
