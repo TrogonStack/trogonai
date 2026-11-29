@@ -95,7 +95,7 @@ pub async fn run(
 
     let active: ActiveLeases = Arc::new(Mutex::new(HashMap::new()));
     let grants = Arc::new(RedispatchGuard::new());
-    let terminals = Arc::new(DockerTerminals::default());
+    let terminals = Arc::clone(&docker_provider.terminals);
     let ssh_bridge = trogon_sandbox_ssh_gateway::SshStreamBridge::new(
         Arc::new(DockerSshHost {
             provider: Arc::clone(&docker_provider),
@@ -119,8 +119,6 @@ pub async fn run(
             docker_provider: Arc::clone(&docker_provider),
             active: Arc::clone(&active),
             grants: Arc::clone(&grants),
-            terminals: Arc::clone(&terminals),
-            client: client.clone(),
         }),
     );
     tokio::spawn(authority_guard.run(cancel.clone()));
@@ -129,9 +127,7 @@ pub async fn run(
         docker: Arc::clone(&docker_provider),
         active: Arc::clone(&active),
         grants: Arc::clone(&grants),
-        terminals: Arc::clone(&terminals),
         current: Arc::clone(&current_leases),
-        client: client.clone(),
     };
     trogon_sandbox_protocol::serve_targeted(&client, targeted, &cancel).await?;
     client.flush().await?;
@@ -842,8 +838,6 @@ struct DockerAuthorityHost {
     docker_provider: Arc<DockerWorkerProvider>,
     active: ActiveLeases,
     grants: Arc<RedispatchGuard>,
-    terminals: Arc<DockerTerminals>,
-    client: Client,
 }
 
 #[async_trait::async_trait]
@@ -872,7 +866,6 @@ impl trogon_sandbox_protocol::AuthorityHost for DockerAuthorityHost {
     ) -> Result<trogon_sandbox_protocol::PurgeOutcome, AuthorityHostError> {
         self.docker_provider
             .authority_purge(lease, || async {
-                self.terminals.close_lease(&self.client, lease.lease_id()).await;
                 if let Some(token) = self.active.lock().await.remove(lease.lease_id()) {
                     token.cancel();
                 }

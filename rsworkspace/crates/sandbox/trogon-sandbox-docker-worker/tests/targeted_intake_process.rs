@@ -15,8 +15,9 @@ use trogon_sandbox_contract::{
     CancelIntent, LeaseId, ProviderDispatchPayload, ProviderKind, SandboxImage, TenantId, WorkerHeartbeat,
 };
 use trogon_sandbox_contract::{
-    DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, ProviderCleanupRequest,
-    ProviderCleanupResponse, ProviderDispatchReply, ProviderLease, WorkerDispatchProtocol, WorkerId,
+    DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, LifecycleEvent, ProviderCleanupRequest,
+    ProviderCleanupResponse, ProviderDispatchReply, ProviderLease, SandboxPhase, TerminalDimension, TerminalId,
+    TerminalOp, TerminalOutput, TerminalRequest, TerminalResponse, WorkerDispatchProtocol, WorkerId,
 };
 use trogon_sandbox_protocol::{AUTH_HEADER, DispatchSigner, OP_LEASE_DISPATCH, VerbScope};
 
@@ -216,6 +217,73 @@ async fn retained(native: &Native, grant: &ProviderLease, lease: &LeaseId) -> an
     Ok(())
 }
 
+async fn open_terminal(
+    nats: &Nats,
+    signer: &DispatchSigner,
+    dispatch: &ProviderDispatchPayload,
+) -> anyhow::Result<TerminalId> {
+    let subject = trogon_sandbox_protocol::subjects::provider_terminal(ProviderKind::LocalDocker, &dispatch.lease_id);
+    let terminal_id = TerminalId::new(fresh_id())?;
+    let body = serde_json::to_vec(&TerminalRequest {
+        lease_id: dispatch.lease_id.clone(),
+        terminal_id: terminal_id.clone(),
+        op: TerminalOp::Open {
+            cols: TerminalDimension::new(80)?,
+            rows: TerminalDimension::new(24)?,
+            cmd: vec![],
+            env: Default::default(),
+            cwd: None,
+            resume_from: None,
+        },
+    })?;
+    let headers = headers(signer, &subject, &body, dispatch)?;
+    let reply = nats.client.request_with_headers(subject, headers, body.into()).await?;
+    ensure!(
+        serde_json::from_slice::<TerminalResponse>(&reply.payload)?
+            == TerminalResponse::Opened {
+                terminal_id: terminal_id.clone()
+            },
+        "the worker did not open the assigned lease's terminal"
+    );
+    Ok(terminal_id)
+}
+
+async fn assert_exit_before_reclaim(
+    mut events: async_nats::Subscriber,
+    lease_id: &LeaseId,
+    terminal_id: &TerminalId,
+) -> anyhow::Result<()> {
+    let output = trogon_sandbox_protocol::subjects::terminal_output(terminal_id);
+    let lifecycle = trogon_sandbox_protocol::lifecycle_subject(lease_id);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let mut exited = false;
+        while let Some(event) = events.next().await {
+            if event.subject.as_str() == output
+                && matches!(serde_json::from_slice(&event.payload)?, TerminalOutput::Exit { .. })
+            {
+                exited = true;
+            }
+            if event.subject.as_str() == lifecycle
+                && matches!(
+                    serde_json::from_slice(&event.payload)?,
+                    LifecycleEvent::PhaseStarted {
+                        phase: SandboxPhase::Reclaim,
+                        ..
+                    }
+                )
+            {
+                ensure!(
+                    exited,
+                    "Docker began reclaiming the container before the terminal received Exit"
+                );
+                return Ok(());
+            }
+        }
+        anyhow::bail!("event stream ended before Docker began reclaiming the container")
+    })
+    .await?
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn production_worker_adopts_exact_signed_targeted_assignment_once() -> anyhow::Result<()> {
     let nats = Nats::start().await?;
@@ -285,6 +353,7 @@ async fn production_worker_adopts_exact_signed_targeted_assignment_once() -> any
         ensure!(replay == grant, "same signed assignment must replay the exact first native grant");
         retained(&native, &grant, &targeted_lease).await?;
 
+        let terminal_id = open_terminal(&nats, &signer, &assigned).await?;
         let mut stale = assigned.clone();
         stale.target.as_mut().context("fixture state not prepared")?.epoch = Some(LeaseEpoch::FIRST);
         let mut foreign = assigned.clone();
@@ -314,10 +383,15 @@ async fn production_worker_adopts_exact_signed_targeted_assignment_once() -> any
                 "stale or foreign targeted cleanup was not explicitly rejected");
             retained(&native, &grant, &targeted_lease).await?;
         }
+        // Subscribe after the refusals. Only the accepted cleanup should close the terminal and start reclaim.
+        // One subscription preserves the publication order across the two subjects.
+        let events = nats.client.subscribe("sandbox.*.*.*").await?;
+        nats.client.flush().await?;
         let response: ProviderCleanupResponse = serde_json::from_value(cleanup(&nats, &signer, &assigned, &target.worker_id).await?)?;
         ensure!(matches!(response, ProviderCleanupResponse::Cleaned { ref identity, intent: CancelIntent::Release }
             if identity.lease_id == targeted_lease && identity.provider == ProviderKind::LocalDocker && identity.target == target),
             "targeted cleanup did not acknowledge the exact signed identity");
+        assert_exit_before_reclaim(events, &targeted_lease, &terminal_id).await?;
         native.wait_absent(grant.sandbox_id.as_str()).await?;
         ensure!(!matches!(dispatch(&nats, &signer, &subject, &assigned).await?, ProviderDispatchReply::Granted(_)), "cleaned assignment replay resurrected native ownership");
         ensure!(native.owned().await?.is_empty(), "cleaned assignment replay created another container");

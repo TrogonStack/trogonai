@@ -9,9 +9,7 @@ pub(super) struct DockerTargetedHost {
     pub(super) docker: Arc<DockerWorkerProvider>,
     pub(super) active: ActiveLeases,
     pub(super) grants: Arc<RedispatchGuard>,
-    pub(super) terminals: Arc<DockerTerminals>,
     pub(super) current: Arc<AtomicU32>,
-    pub(super) client: Client,
 }
 
 #[async_trait::async_trait]
@@ -40,7 +38,6 @@ impl TargetedHost for DockerTargetedHost {
         let response = self.docker.cleanup_targeted(request, tenant).await;
         if matches!(response, ProviderCleanupResponse::Cleaned { .. }) {
             let lease_id = &request.identity.lease_id;
-            self.terminals.close_lease(&self.client, lease_id).await;
             if let Some(token) = self.active.lock().await.remove(lease_id) {
                 token.cancel();
             }
