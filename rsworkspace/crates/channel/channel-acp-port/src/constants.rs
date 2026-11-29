@@ -62,3 +62,11 @@ pub(crate) const DEFAULT_MAX_CONCURRENT_TURNS: std::num::NonZeroUsize = std::num
 /// configured: a week, long enough to pick an exchange back up after a
 /// weekend.
 pub(crate) const DEFAULT_THREAD_IDLE_HOURS: std::num::NonZeroU64 = std::num::NonZeroU64::MIN.saturating_add(7 * 24 - 1);
+
+/// Starts the line that tells a user what the agent is doing while it works
+/// through a tool, before the tool's own title.
+pub(crate) const TOOL_RUNNING_PREFIX: &str = "Working: ";
+
+/// The reply to a turn that acted through tools without writing anything, so
+/// the chat shows it finished rather than nothing at all.
+pub const TOOLS_ONLY_REPLY: &str = "Done.";
