@@ -12,3 +12,16 @@ pub(crate) const FILESYSTEM_METADATA: &str = "filesystem.json";
 pub(crate) const CHECKPOINT_PARENT_LABEL: &str = "sandbox.trogon.live/checkpoint-parent";
 /// Repository of the temporary tags that keep rebuilt checkpoint images alive.
 pub(crate) const TEMPORARY_REPOSITORY: &str = "trogon-sandbox-live";
+/// Layer annotation naming the cipher a checkpoint archive is sealed with.
+pub(crate) const ENCRYPTION_ANNOTATION: &str = "trogon.docker.checkpoint.encryption";
+/// Layer annotation naming the key a sealed checkpoint archive needs.
+pub(crate) const KEY_ID_ANNOTATION: &str = "trogon.docker.checkpoint.key-id";
+/// HKDF-SHA256 derives a fresh AES-256-GCM key for each archive from the configured key.
+pub(crate) const ENCRYPTION_ALGORITHM: &str = "hkdf-sha256-aes-256-gcm-v1";
+/// Separates checkpoint archive keys from any other use of the same key material.
+pub(crate) const KEY_DERIVATION_INFO: &[u8] = b"trogon.docker.checkpoint archive key v1";
+pub(crate) const KEY_LEN: usize = 32;
+pub(crate) const SALT_LEN: usize = 32;
+pub(crate) const NONCE_LEN: usize = 12;
+/// Hex digits of the key fingerprint used as its id.
+pub(crate) const KEY_ID_LEN: usize = 16;

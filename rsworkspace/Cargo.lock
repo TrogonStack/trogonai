@@ -12517,6 +12517,7 @@ dependencies = [
 name = "trogon-sandbox-docker-worker"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm",
  "anyhow",
  "async-nats",
  "async-trait",
@@ -12526,6 +12527,9 @@ dependencies = [
  "clap",
  "flate2",
  "futures",
+ "hex",
+ "hkdf 0.13.0",
+ "rand_core 0.6.4",
  "reqwest 0.12.28",
  "sandbox-command-supervisor",
  "serde",
@@ -12552,6 +12556,7 @@ dependencies = [
  "trogon-sandbox-volumes",
  "trogon-std",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

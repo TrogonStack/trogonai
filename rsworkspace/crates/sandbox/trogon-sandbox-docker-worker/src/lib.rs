@@ -30,6 +30,7 @@ pub mod terminal;
 pub mod warm_pool;
 pub mod worker;
 
+pub use checkpoint::encryption::{CheckpointKey, CheckpointKeyError, CheckpointKeys};
 pub use checkpoint::{
     CHECKPOINT_LAYER_ANNOTATION, CHECKPOINT_NAME_ANNOTATION, checkpoint_layer, checkpoint_name_from_annotations,
     checkpoint_storage_dir, gzip_checkpoint, is_checkpoint_layer, tar_checkpoint_dir, untar_checkpoint,

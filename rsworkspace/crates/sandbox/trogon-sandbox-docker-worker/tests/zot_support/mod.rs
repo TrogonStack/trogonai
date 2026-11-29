@@ -14,6 +14,7 @@ use trogon_sandbox_docker_worker::adapter::{self, DockerWorkerProvider};
 use trogon_sandbox_docker_worker::digest_cache::DigestCache;
 use trogon_sandbox_docker_worker::snapshot::{gzip_tar, push_rootfs_artifact};
 use trogon_sandbox_docker_worker::warm_pool::WarmPoolConfig;
+use trogon_sandbox_docker_worker::{CheckpointKey, CheckpointKeys};
 use trogon_sandbox_oci::{OciClient, OciClientConfig, RegistryHost};
 use trogon_sandbox_providers::{BollardEngine, ContainerRunSpec, DockerEngine, LocalDockerProvider};
 use trogon_sandbox_volumes::VolumeRegion;
@@ -186,7 +187,7 @@ pub async fn build_registry_provider(zot: &Zot, warm_pool_config: WarmPoolConfig
     let nats_url = server.address().to_string();
     let inner = LocalDockerProvider::with_default_engine("sandbox-egress-proxyd:dev".to_string())?
         .with_owner(format!("zot-test-{}", fresh_id()));
-    let provider = DockerWorkerProvider::new(
+    let mut provider = DockerWorkerProvider::new(
         inner,
         ALPINE_IMAGE.to_string(),
         server.jetstream().await,
@@ -200,6 +201,11 @@ pub async fn build_registry_provider(zot: &Zot, warm_pool_config: WarmPoolConfig
         None,
         warm_pool_config,
     )?;
+    // Checkpoints these lanes capture travel encrypted. Older plaintext ones,
+    // such as those pushed directly by a test, still restore.
+    let mut key = zeroize::Zeroizing::new([0u8; 32]);
+    rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, key.as_mut_slice());
+    provider.set_checkpoint_keys(CheckpointKeys::new(Some(CheckpointKey::from_bytes(key)), vec![], false));
     Ok(Rig {
         provider: Arc::new(provider),
         server,

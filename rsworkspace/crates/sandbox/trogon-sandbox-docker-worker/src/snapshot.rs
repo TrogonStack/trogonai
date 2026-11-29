@@ -59,28 +59,17 @@ pub async fn push_checkpoint_artifact(
     gz_tar: Vec<u8>,
     checkpoint_name: &str,
 ) -> anyhow::Result<(trogon_sandbox_contract::OciArtifactRef, u64)> {
-    push_checkpoint(
-        client,
-        registry,
-        repository,
-        gz_tar,
-        checkpoint_name,
-        crate::checkpoint::format::CheckpointFormat::Processes,
-    )
-    .await
+    push_checkpoint(client, registry, repository, checkpoint_layer(gz_tar, checkpoint_name)).await
 }
 
+/// Pushes a checkpoint layer that is already annotated and, when configured, sealed.
 pub(crate) async fn push_checkpoint(
     client: &OciClient,
     registry: &str,
     repository: &str,
-    data: Vec<u8>,
-    name: &str,
-    format: crate::checkpoint::format::CheckpointFormat,
+    layer: Layer,
 ) -> anyhow::Result<(trogon_sandbox_contract::OciArtifactRef, u64)> {
-    let bytes = data.len() as u64;
-    let mut layer = checkpoint_layer(data, name);
-    format.annotate(&mut layer.annotations);
+    let bytes = layer.data.len() as u64;
     push_artifact_with_layers(client, registry, repository, vec![layer], bytes).await
 }
 

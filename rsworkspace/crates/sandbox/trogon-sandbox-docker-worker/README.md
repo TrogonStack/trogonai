@@ -54,6 +54,29 @@ task's cgroup and enables loopback inside that namespace before returning the le
 or failure, and the worker removes a target whose restore fails. The parent image reference is required for both
 checkpoint formats. Building a child image uses temporary disk space for Docker's export of the local base image.
 
+### Encryption
+
+A checkpoint holds the sandbox's memory, so anything the workload held, such as tokens or an unsaved document,
+travels with it. Give the worker `--checkpoint-key-file` (`SANDBOX_CHECKPOINT_KEY_FILE`), a file with 32 random bytes
+as hex, to encrypt every checkpoint before it is pushed:
+
+```sh
+umask 077 && openssl rand -hex 32 > checkpoint.key
+```
+
+Each archive gets its own AES-256-GCM key, derived from the configured key with HKDF-SHA256 and a random salt. The
+checkpoint name, format, key id and algorithm are authenticated with the ciphertext, so an archive cannot be moved
+to another artifact or relabeled. The layer records the algorithm in `trogon.docker.checkpoint.encryption` and the
+key's fingerprint in `trogon.docker.checkpoint.key-id`. The key itself never leaves the worker.
+
+Workers that restore each other's checkpoints need the same key. To rotate, give workers the new key as
+`--checkpoint-key-file` and the old one as `--checkpoint-decrypt-key-file`, which only opens checkpoints. Retire the
+old key once no checkpoint sealed with it is still needed.
+
+Without a key the worker pushes checkpoints unencrypted and logs a warning. Unencrypted checkpoints still restore
+unless `--require-encrypted-checkpoints` is set; turn it on once none remain in use. Rootfs snapshots are not
+encrypted.
+
 ### Moving checkpoints between hosts
 
 CRIU state is not portable. A restore on another machine needs a matching kernel version and configuration, cgroup

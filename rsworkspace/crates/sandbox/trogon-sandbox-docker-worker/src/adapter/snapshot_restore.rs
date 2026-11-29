@@ -60,7 +60,12 @@ impl DockerWorkerProvider {
         })?;
 
         let extract_dir = crate::checkpoint::checkpoint_scratch_dir()?;
-        untar_checkpoint(&pulled.data, extract_dir.path())?;
+        let keys = Arc::clone(&self.checkpoint_keys);
+        let annotations = pulled.annotations.clone();
+        let archive = tokio::task::spawn_blocking(move || keys.open(pulled.data, &annotations))
+            .await?
+            .context("open checkpoint archive")?;
+        untar_checkpoint(&archive, extract_dir.path())?;
 
         let parent_ref = parent.allowlist_string();
         let format = CheckpointFormat::read(&pulled.annotations)?;
