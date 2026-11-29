@@ -1249,6 +1249,13 @@ export interface WireSearchMatch {
   text?: string;
 }
 
+/** A file a content search could not read; it is not counted in `files_scanned`. */
+export interface WireSkippedFile {
+  path: string;
+  kind: FileOpErrorKind;
+  message: string;
+}
+
 export type FileOpErrorKind =
   | 'invalid_path'
   | 'permission_denied'
@@ -1322,7 +1329,13 @@ export type FileOpResponse =
   | { outcome: 'written'; bytes: number; size: number }
   | { outcome: 'edited'; occurrences: number; size: number }
   | { outcome: 'edit_rejected'; occurrences: number; expected: number }
-  | { outcome: 'search_results'; matches: WireSearchMatch[]; truncated: boolean; files_scanned: number }
+  | {
+      outcome: 'search_results';
+      matches: WireSearchMatch[];
+      truncated: boolean;
+      skipped: WireSkippedFile[];
+      files_scanned: number;
+    }
   | { outcome: 'removed'; existed: boolean }
   | { outcome: 'created'; already_existed: boolean }
   | { outcome: 'renamed' }

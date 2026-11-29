@@ -7,6 +7,7 @@ use trogon_sandbox_contract::{
     FileOpResponse, FileOverwrite, FileParentCreation, FilePresence, FileReadEnd, FileRecursion, FileResultTruncation,
     FileSearchSyntax, FileSha256, FileSha256Error, FileStat, FileWatchEvent, FileWatchEventKind, FileWatchOverflow,
     FileWatchOverflowEvidence, FileWatchTarget, FileWriteTruncation, LeaseError, LeaseId, SandboxUserName, SearchMatch,
+    SkippedFile,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -532,11 +533,17 @@ fn every_response_variant_round_trips() -> TestResult {
                     text: None,
                 }],
                 truncated: FileResultTruncation::Truncated,
+                skipped: vec![SkippedFile {
+                    path: "b".to_string(),
+                    kind: FileOpErrorKind::PermissionDenied,
+                    message: "denied".to_string(),
+                }],
                 files_scanned: 4,
             },
             json!({
                 "outcome": "search_results", "matches": [{"path": "a", "line": 1}],
-                "truncated": true, "files_scanned": 4
+                "truncated": true, "files_scanned": 4,
+                "skipped": [{"path": "b", "kind": "permission_denied", "message": "denied"}]
             }),
         ),
         (

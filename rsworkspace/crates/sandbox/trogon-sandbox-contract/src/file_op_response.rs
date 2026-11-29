@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Base64Data, FileOpErrorKind, FilePresence, FileReadEnd, FileResultTruncation, FileSha256, FileStat, FileWatchEvent,
-    FileWatchOverflow, LeaseError, SearchMatch,
+    FileWatchOverflow, LeaseError, SearchMatch, SkippedFile,
 };
 
 /// A worker's answer to a file operation request, tagged by `outcome`.
@@ -42,6 +42,8 @@ pub enum FileOpResponse {
     SearchResults {
         matches: Vec<SearchMatch>,
         truncated: FileResultTruncation,
+        /// Files the search could not read. They are not counted in `files_scanned`.
+        skipped: Vec<SkippedFile>,
         files_scanned: u64,
     },
     Removed {

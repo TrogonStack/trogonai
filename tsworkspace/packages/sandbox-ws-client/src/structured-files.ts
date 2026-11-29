@@ -74,6 +74,7 @@ export const fileSearchResultSchema = z.object({
     )
     .max(FILE_OP_MAX_ENTRIES),
   truncated: z.boolean(),
+  skipped: z.array(z.object({ path: filePath, kind: z.string(), message: z.string() })).max(FILE_OP_MAX_ENTRIES),
   filesScanned: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
 });
 

@@ -1449,7 +1449,7 @@ export class MemorySandboxClient implements SandboxClientApi {
       }
       if (truncated) break;
     }
-    return { matches, truncated, filesScanned };
+    return { matches, truncated, skipped: [], filesScanned };
   }
 
   async readFile(leaseId: LeaseId, path: string): Promise<ReadFileResponse> {

@@ -7,11 +7,11 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::UNIX_EPOCH;
 
 use sha2::{Digest, Sha256};
-use trogon_sandbox_contract::{FileKind, FileSha256, FileStat, FileWriteTruncation};
+use trogon_sandbox_contract::{FileKind, FileOpErrorKind, FileSha256, FileStat, FileWriteTruncation};
 
 use crate::containment::require_inside;
 use crate::content_hash::encode_digest;
-use crate::{ManifestEntry, dirfd};
+use crate::{FileOpError, ManifestEntry, dirfd};
 
 /// Mutations on the host tree run one at a time, so an edit's read-check-write is never
 /// interleaved with another writer in the same worker.
@@ -238,18 +238,30 @@ pub(crate) fn sorted_entries(dir: &Path) -> io::Result<Vec<fs::DirEntry>> {
     Ok(entries)
 }
 
-pub(crate) fn manifest_entry(host: &Path, metadata: &Metadata, hashing: bool) -> ManifestEntry {
+/// Fingerprints one path. `sandbox_path` names the entry in the error when its modification time
+/// or, with `hashing` on, its content cannot be read: the entry is never recorded with an empty
+/// stamp or a missing hash.
+pub(crate) fn manifest_entry(
+    host: &Path,
+    metadata: &Metadata,
+    hashing: bool,
+    sandbox_path: &str,
+) -> Result<ManifestEntry, FileOpError> {
     if metadata.is_dir() {
-        return ManifestEntry::directory();
+        return Ok(ManifestEntry::directory());
     }
-    let stamp = metadata
+    let modified = metadata
         .modified()
-        .ok()
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .map(|duration| format!("{}.{:09}", duration.as_secs(), duration.subsec_nanos()))
-        .unwrap_or_default();
-    let hash = (hashing && metadata.is_file()).then(|| hash_file(host).ok()).flatten();
-    ManifestEntry::file(metadata.len(), Some(stamp), hash)
+        .map_err(|e| FileOpError::from_io(e, sandbox_path))?
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| FileOpError::failed(FileOpErrorKind::Io, format!("{sandbox_path}: modification time: {e}")))?;
+    let stamp = format!("{}.{:09}", modified.as_secs(), modified.subsec_nanos());
+    let hash = if hashing && metadata.is_file() {
+        Some(hash_file(host).map_err(|e| FileOpError::from_io(e, sandbox_path))?)
+    } else {
+        None
+    };
+    Ok(ManifestEntry::file(metadata.len(), Some(stamp), hash))
 }
 
 fn hash_file(path: &Path) -> io::Result<FileSha256> {

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::collections::btree_map;
 
-use crate::{ManifestDiff, ManifestEntry};
+use crate::{ManifestDiff, ManifestEntry, ManifestParseError};
 
 /// Paths, as the sandbox addresses them, mapped to their fingerprints in path order.
 #[derive(Debug, Clone, Default, Eq, PartialEq)]
@@ -13,24 +13,33 @@ impl Manifest {
     }
 
     /// Parses `stat -c '%F|%s|%y|%n'` lines. A name may contain `|`, so the name is the rest.
-    /// Lines that do not have four fields are skipped.
-    pub fn from_stat_output(text: &str) -> Self {
+    /// Blank lines are ignored. A line without four fields, or a file line whose size is not a
+    /// number, is an error: a listing that cannot be read is never treated as a smaller tree.
+    pub fn from_stat_output(text: &str) -> Result<Self, ManifestParseError> {
         let mut out = Self::new();
-        for line in text.lines() {
+        for (index, line) in text.lines().enumerate() {
+            if line.is_empty() {
+                continue;
+            }
+            let line_number = index + 1;
             let mut fields = line.splitn(4, '|');
             let (Some(kind), Some(size), Some(stamp), Some(name)) =
                 (fields.next(), fields.next(), fields.next(), fields.next())
             else {
-                continue;
+                return Err(ManifestParseError::MissingFields { line: line_number });
             };
             let entry = if kind.contains("directory") {
                 ManifestEntry::directory()
             } else {
-                ManifestEntry::file(size.trim().parse().unwrap_or(0), Some(stamp.to_string()), None)
+                let size = size.trim().parse().map_err(|_| ManifestParseError::BadSize {
+                    line: line_number,
+                    size: size.to_string(),
+                })?;
+                ManifestEntry::file(size, Some(stamp.to_string()), None)
             };
             out.insert(name.to_string(), entry);
         }
-        out
+        Ok(out)
     }
 
     pub fn insert(&mut self, path: impl Into<String>, entry: ManifestEntry) -> Option<ManifestEntry> {

@@ -71,7 +71,7 @@ const SHAPES: Record<string, Shape> = {
   written: { bytes: 'number', size: 'number' },
   edited: { occurrences: 'number', size: 'number' },
   edit_rejected: { occurrences: 'number', expected: 'number' },
-  search_results: { matches: 'array', truncated: 'boolean', files_scanned: 'number' },
+  search_results: { matches: 'array', truncated: 'boolean', skipped: 'array', files_scanned: 'number' },
   removed: { existed: 'boolean' },
   created: { already_existed: 'boolean' },
   renamed: {},
