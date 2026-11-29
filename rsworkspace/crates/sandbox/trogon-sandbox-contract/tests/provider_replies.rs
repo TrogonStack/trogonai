@@ -79,6 +79,13 @@ fn dispatch_replies_are_told_apart_by_their_fields() -> TestResult {
             native_error: "unknown key".to_owned()
         }
     );
+    let unavailable = canonical::<ProviderDispatchReply>(json!({ "unavailable": "ledger locked" }))?;
+    assert_eq!(
+        unavailable,
+        ProviderDispatchReply::Unavailable {
+            unavailable: "ledger locked".to_owned()
+        }
+    );
     Ok(())
 }
 

@@ -19,4 +19,9 @@ pub enum ProviderDispatchReply {
     NativeRejected {
         native_error: String,
     },
+    /// The worker could not act on the dispatch now, and the attempt is as it was: the broker sends it
+    /// again rather than tear down an attempt that may be running.
+    Unavailable {
+        unavailable: String,
+    },
 }

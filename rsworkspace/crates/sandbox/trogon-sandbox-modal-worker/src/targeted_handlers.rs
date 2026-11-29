@@ -21,9 +21,7 @@ pub(crate) async fn serve_targeted_dispatch(
             let emitter = NatsLifecycleEmitter::new(client.clone(), &dispatch.lease_id);
             match provider.lease_dispatch(&emitter, &dispatch).await {
                 Ok(lease) => ProviderDispatchReply::Granted(lease),
-                Err(error) => ProviderDispatchReply::LaunchFailed {
-                    provider_error: error.to_string(),
-                },
+                Err(error) => trogon_sandbox_protocol::targeted_failure_reply(&error),
             }
         }
     };

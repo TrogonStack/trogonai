@@ -24,3 +24,12 @@ pub enum DaytonaDispatchError {
     #[error(transparent)]
     Api(#[from] DaytonaApiError),
 }
+
+impl trogon_sandbox_protocol::LedgerFailure for DaytonaDispatchError {
+    fn ledger_failure(&self) -> Option<&trogon_sandbox_protocol::AttemptLedgerError> {
+        match self {
+            Self::Ledger(error) => Some(error),
+            _ => None,
+        }
+    }
+}

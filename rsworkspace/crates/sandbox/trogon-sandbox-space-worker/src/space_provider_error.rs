@@ -95,3 +95,12 @@ pub enum SpaceProviderError {
     #[error("the unfinished create did not stop in time")]
     AbortTimeout,
 }
+
+impl trogon_sandbox_protocol::LedgerFailure for SpaceProviderError {
+    fn ledger_failure(&self) -> Option<&trogon_sandbox_protocol::AttemptLedgerError> {
+        match self {
+            Self::Ledger(error) => Some(error),
+            _ => None,
+        }
+    }
+}

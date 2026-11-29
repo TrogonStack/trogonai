@@ -3,8 +3,8 @@
 use serde_json::{Map, Value, json};
 use trogon_sandbox_contract::{ProviderDispatchReply, ProviderKind};
 use trogon_sandbox_protocol::{
-    NativeOptionsError, ProviderError, dispatch_failure_reply, optional_bool, optional_choice, optional_u64,
-    options_for, reject_unknown_keys,
+    AttemptLedgerError, LedgerFailure, NativeOptionsError, ProviderError, dispatch_failure_reply, optional_bool,
+    optional_choice, optional_u64, options_for, reject_unknown_keys, targeted_failure_reply,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -113,4 +113,57 @@ fn failure_reply_distinguishes_native_errors() -> TestResult {
         ProviderDispatchReply::LaunchFailed { provider_error } if provider_error.contains("boom")
     ));
     Ok(())
+}
+
+#[test]
+fn a_ledger_failure_that_left_the_attempt_alone_is_unavailable_not_a_launch_failure() -> TestResult {
+    for unavailable in [
+        AttemptLedgerError::Locked,
+        AttemptLedgerError::Io(std::io::Error::other("disk")),
+    ] {
+        assert!(
+            matches!(
+                targeted_failure_reply(&unavailable),
+                ProviderDispatchReply::Unavailable { .. }
+            ),
+            "{unavailable}"
+        );
+    }
+    for outcome in [
+        AttemptLedgerError::Allocation("image missing".into()),
+        // An earlier allocation never finished, so the attempt needs cleanup.
+        AttemptLedgerError::AlreadyStarted,
+        AttemptLedgerError::Cancelled,
+        AttemptLedgerError::CancelledDuringAllocation,
+        AttemptLedgerError::AttemptIdentityReused,
+    ] {
+        assert!(
+            matches!(
+                targeted_failure_reply(&outcome),
+                ProviderDispatchReply::LaunchFailed { .. }
+            ),
+            "{outcome}"
+        );
+    }
+    assert!(matches!(
+        targeted_failure_reply(&ProviderError::backend(std::io::Error::other("no ledger involved"))),
+        ProviderDispatchReply::LaunchFailed { .. }
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_backend_provider_error_exposes_the_ledger_failure_it_boxes() {
+    let boxed = ProviderError::backend(AttemptLedgerError::Locked);
+    assert!(matches!(boxed.ledger_failure(), Some(AttemptLedgerError::Locked)));
+    assert!(
+        ProviderError::backend(std::io::Error::other("boom"))
+            .ledger_failure()
+            .is_none()
+    );
+    let erased: Box<dyn std::error::Error + Send + Sync> = Box::new(AttemptLedgerError::Locked);
+    assert!(matches!(
+        erased.as_ref().ledger_failure(),
+        Some(AttemptLedgerError::Locked)
+    ));
 }

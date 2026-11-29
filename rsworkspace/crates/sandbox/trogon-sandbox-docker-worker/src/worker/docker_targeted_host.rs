@@ -12,20 +12,36 @@ pub(super) struct DockerTargetedHost {
     pub(super) current: Arc<AtomicU32>,
 }
 
+/// A failed Docker dispatch, told apart by the ledger failure behind it.
+#[derive(Debug)]
+pub(super) struct DockerDispatchError(anyhow::Error);
+
+impl std::fmt::Display for DockerDispatchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl trogon_sandbox_protocol::LedgerFailure for DockerDispatchError {
+    fn ledger_failure(&self) -> Option<&trogon_sandbox_protocol::AttemptLedgerError> {
+        self.0.downcast_ref()
+    }
+}
+
 #[async_trait::async_trait]
 impl TargetedHost for DockerTargetedHost {
     const PROVIDER: ProviderKind = ProviderKind::LocalDocker;
-    type Error = anyhow::Error;
+    type Error = DockerDispatchError;
 
     fn dispatch_ledger(&self) -> Option<&Arc<AttemptLedger>> {
         self.docker.dispatch_ledger()
     }
 
-    async fn dispatch(&self, payload: ProviderDispatchPayload) -> anyhow::Result<ProviderLease> {
+    async fn dispatch(&self, payload: ProviderDispatchPayload) -> Result<ProviderLease, DockerDispatchError> {
         self.current.fetch_add(1, Ordering::Relaxed);
         let granted = self.docker.dispatch_targeted(&payload).await;
         self.current.fetch_sub(1, Ordering::Relaxed);
-        let receipt = granted?;
+        let receipt = granted.map_err(DockerDispatchError)?;
         self.active
             .lock()
             .await

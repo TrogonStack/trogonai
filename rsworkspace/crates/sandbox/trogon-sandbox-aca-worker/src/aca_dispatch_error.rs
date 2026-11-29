@@ -31,3 +31,12 @@ pub enum AcaDispatchError {
     #[error(transparent)]
     Aca(#[from] AcaError),
 }
+
+impl trogon_sandbox_protocol::LedgerFailure for AcaDispatchError {
+    fn ledger_failure(&self) -> Option<&AttemptLedgerError> {
+        match self {
+            Self::Ledger(error) => Some(error),
+            _ => None,
+        }
+    }
+}

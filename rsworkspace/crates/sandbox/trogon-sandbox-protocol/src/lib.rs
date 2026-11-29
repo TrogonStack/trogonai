@@ -104,6 +104,7 @@ mod kv_key;
 mod lease_epoch_assignment;
 mod lease_error_subject;
 mod ledger_authority_host;
+mod ledger_failure;
 mod lifecycle_emitter;
 mod lifecycle_subject;
 mod literal_path_ext;
@@ -304,6 +305,7 @@ pub use kv_key::{
 pub use lease_epoch_assignment::lease_epoch_for_assignment;
 pub use lease_error_subject::LeaseErrorSubject;
 pub use ledger_authority_host::LedgerAuthorityHost;
+pub use ledger_failure::LedgerFailure;
 pub use lifecycle_emitter::LifecycleEmitter;
 pub use lifecycle_subject::lifecycle_subject;
 pub use literal_path_ext::LiteralPathExt;
@@ -314,6 +316,7 @@ pub use masked_claim::MaskedClaim;
 pub use masked_jwt::MaskedJwt;
 pub use native::{
     dispatch_failure_reply, optional_bool, optional_choice, optional_u64, options_for, reject_unknown_keys,
+    targeted_failure_reply,
 };
 pub use native_options_error::NativeOptionsError;
 pub use nats_authority_oracle::NatsAuthorityOracle;

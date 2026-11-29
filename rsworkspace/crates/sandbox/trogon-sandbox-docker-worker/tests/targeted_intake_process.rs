@@ -77,6 +77,9 @@ fn granted(reply: ProviderDispatchReply) -> anyhow::Result<ProviderLease> {
         ProviderDispatchReply::NativeRejected { .. } => {
             anyhow::bail!("actual worker rejected native options")
         }
+        ProviderDispatchReply::Unavailable { .. } => {
+            anyhow::bail!("actual worker could not act on the dispatch")
+        }
     }
 }
 

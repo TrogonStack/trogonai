@@ -210,7 +210,7 @@ async fn initial_assigned_snapshot_adopts_the_exact_legacy_warm_native_custody()
             _ => false,
         };
         let provenance_refusal = matches!(&reply, ProviderDispatchReply::LaunchFailed { provider_error } if provider_error.contains("does not match its running owned native lease"));
-        let outcome = match &reply { ProviderDispatchReply::Granted(_) => "granted", ProviderDispatchReply::LaunchFailed { .. } => "launch_failed", ProviderDispatchReply::DispatchRejected { .. } => "dispatch_rejected", ProviderDispatchReply::NativeRejected { .. } => "native_rejected" };
+        let outcome = match &reply { ProviderDispatchReply::Granted(_) => "granted", ProviderDispatchReply::LaunchFailed { .. } => "launch_failed", ProviderDispatchReply::DispatchRejected { .. } => "dispatch_rejected", ProviderDispatchReply::NativeRejected { .. } => "native_rejected", ProviderDispatchReply::Unavailable { .. } => "unavailable" };
         let exact_native_pin = birth_pin.verify(&docker, &native).await.is_ok();
         let allocations_unchanged = native.owned().await?.into_iter().collect::<BTreeSet<_>>() == before;
         let replay = targeted_warm_support::dispatch(&nats, &signer, &assigned_subject, &assigned).await?;

@@ -93,6 +93,34 @@ async fn targeted_worker_denials_keep_claims_until_exact_cleanup_then_preserve_f
 }
 
 #[tokio::test]
+async fn a_worker_that_could_not_act_leaves_the_attempt_pending_with_its_claims() -> TestResult {
+    // A redrive whose payload the worker could not receive must not tear down an attempt that may
+    // already be running: the broker keeps it pending and sends it again.
+    let unavailable = ProviderDispatchReply::Unavailable {
+        unavailable: "payload transfer failed".into(),
+    };
+    let (core, bus, drive, request) = native_failure_fixture(Some(serde_json::to_vec(&unavailable)?.into())).await?;
+    bus.cleanup_mode.store(1, Ordering::SeqCst);
+    let response = core.handle_lease_request(request.clone()).await;
+    assert!(
+        matches!(response, LeaseResponse::Denied(LeaseError::Backend { .. })),
+        "{response:?}"
+    );
+    let record = core.active_leases.all().await?.pop().ok_or("no lease record")?;
+    assert_eq!(record.status, LeaseStatus::Pending, "no cleanup was started");
+    assert_eq!(
+        core.drive_store
+            .get(&drive)
+            .await?
+            .ok_or("record missing")?
+            .attached_lease,
+        Some(record.lease_id.clone())
+    );
+    assert_eq!(core.quota.active_lease_count(&request.tenant).await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn targeted_worker_denial_releases_its_claims_once_the_worker_confirms_cleanup() -> TestResult {
     let denial = ProviderDispatchReply::LaunchFailed {
         provider_error: "insufficient free disk space".into(),

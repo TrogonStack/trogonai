@@ -6,7 +6,7 @@ use trogon_sandbox_contract::{
     ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload, ProviderKind, ProviderLease, TenantId,
 };
 
-use crate::AttemptLedger;
+use crate::{AttemptLedger, LedgerFailure};
 
 /// What [`serve_targeted`](crate::serve_targeted) acts on: the worker side of the assignments the broker addresses to
 /// one worker alone. The serve loop owns the subjects, decoding, signature scope and replies; a host supplies only how
@@ -16,8 +16,9 @@ pub trait TargetedHost: Send + Sync + 'static {
     /// The provider whose worker subjects this host serves.
     const PROVIDER: ProviderKind;
 
-    /// Why a dispatch could not be granted; replied to the broker as a launch failure.
-    type Error: Display + Send;
+    /// Why a dispatch could not be granted, answered as
+    /// [`targeted_failure_reply`](crate::targeted_failure_reply) says.
+    type Error: Display + LedgerFailure + Send;
 
     /// The ledger the host keeps its assignments in. A host without one takes no assignments.
     fn dispatch_ledger(&self) -> Option<&Arc<AttemptLedger>>;

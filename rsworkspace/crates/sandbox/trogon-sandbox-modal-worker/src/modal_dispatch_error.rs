@@ -24,3 +24,12 @@ pub enum ModalDispatchError {
     #[error(transparent)]
     Api(#[from] ModalApiError),
 }
+
+impl trogon_sandbox_protocol::LedgerFailure for ModalDispatchError {
+    fn ledger_failure(&self) -> Option<&AttemptLedgerError> {
+        match self {
+            Self::Ledger(error) => Some(error),
+            _ => None,
+        }
+    }
+}
