@@ -230,3 +230,59 @@ fn another_slash_command_sends_its_text_and_an_empty_one_is_dropped() {
     assert!(decode(&form("/ask", "  ", "D0DM")).is_none());
     assert!(decode(b"not=a&command=form").is_none(), "missing fields");
 }
+
+/// Each thread in a channel is its own conversation: a mention that starts one
+/// is keyed on its own message, and every later mention in that thread lands
+/// in the same conversation, while another thread does not.
+#[test]
+fn each_channel_thread_is_its_own_conversation() {
+    let opener = event(serde_json::json!({
+        "type": "app_mention", "channel": "C0CHAN", "user": "U42",
+        "text": "<@UBOT> first", "ts": "1700000000.000100",
+    }));
+    let follow_up = event(serde_json::json!({
+        "type": "app_mention", "channel": "C0CHAN", "user": "U7",
+        "text": "<@UBOT> and then", "ts": "1700000000.000500", "thread_ts": "1700000000.000100",
+    }));
+    let elsewhere = event(serde_json::json!({
+        "type": "app_mention", "channel": "C0CHAN", "user": "U42",
+        "text": "<@UBOT> unrelated", "ts": "1700000000.000900",
+    }));
+
+    let (opener, _) = decode(&opener).expect("carried");
+    let (follow_up, _) = decode(&follow_up).expect("carried");
+    let (elsewhere, _) = decode(&elsewhere).expect("carried");
+    assert_eq!(
+        opener.thread.as_ref().map(trogon_channel::ThreadRef::as_str),
+        Some("1700000000000100")
+    );
+    assert_eq!(
+        opener.conversation_key(),
+        follow_up.conversation_key(),
+        "one thread, one conversation"
+    );
+    assert_ne!(
+        opener.conversation_key(),
+        elsewhere.conversation_key(),
+        "a new thread is a new one"
+    );
+    assert_eq!(
+        opener.endpoint, elsewhere.endpoint,
+        "though both are the channel's, for access"
+    );
+}
+
+/// A direct message is one conversation unless the user opens a thread in it.
+#[test]
+fn a_direct_message_has_no_thread_unless_one_is_opened() {
+    let (plain, _) = decode(&event(direct("U42", "hi"))).expect("carried");
+    assert_eq!(plain.thread, None);
+
+    let mut threaded = direct("U42", "in a thread");
+    threaded["thread_ts"] = "1700000000.000001".into();
+    let (threaded, _) = decode(&event(threaded)).expect("carried");
+    assert_eq!(
+        threaded.thread.as_ref().map(trogon_channel::ThreadRef::as_str),
+        Some("1700000000000001")
+    );
+}

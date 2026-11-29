@@ -94,9 +94,13 @@ about.
 **Each chat is a lane.** `Pipeline::consume` (in `channel-acp-port`, shared by
 every bridge) decodes messages as they arrive and queues each behind its chat's
 running turn: one chat's messages reach the agent one at a time and in order,
-while other chats' turns run alongside it. The lane is the chat endpoint rather
-than the conversation, which is the same thing until one conversation has
-several endpoints (see [Known gaps](#known-gaps)).
+while other chats' turns run alongside it. The lane is the conversation key: the
+chat endpoint, or one thread of it on a platform that has threads (Slack), so
+each thread is its own conversation, with its own agent session, lane and
+`/new`, while the endpoint alone stays the unit of identity and access. A chat
+with no threads is keyed exactly as its endpoint always was. A conversation
+reached from several endpoints is still several lanes (see
+[Known gaps](#known-gaps)).
 
 At most `CHANNEL_MAX_CONCURRENT_TURNS` turns (16 by default) run at once
 across every chat. A chat whose turn is due while the bridge is at the limit
@@ -509,9 +513,9 @@ them change the topology above.
   fetched by sequence from the inbound stream, would close the gap. Nothing
   replays dead letters yet either; they are for inspection, and replay is
   publishing one back to its source subject by hand.
-- **Lanes are per endpoint, not per conversation.** A conversation reached from
-  two endpoints (cross-channel continuation, today only by a hand-written
-  binding) can take two prompts at once.
+- **Lanes are per conversation key, not per conversation.** A conversation
+  reached from two endpoints (cross-channel continuation, today only by a
+  hand-written binding) can take two prompts at once.
 - **Groups need a hand-written KV entry.** Only `CHANNEL_SEED_TELEGRAM_USERS`
   exists, and it seeds user-id endpoints, which are DM endpoints. A bot added to a
   room stays silent until someone links the room's own endpoint, and there is no

@@ -27,6 +27,7 @@ pub fn inbound_event(update: &Update, account: &ChannelAccount, triggers: &Comma
     // takes an integer without a failure case, so nothing an update carries can
     // spoil this event. The account was checked once, at boot.
     Some(InboundEvent {
+        thread: None,
         endpoint: account.endpoint_for(&SafeToken::from(msg.chat.id.0)),
         sender: Sender {
             platform_user_id: PlatformUserId::from(from.id.0),

@@ -21,3 +21,9 @@ fn what_is_not_a_timestamp_is_refused() {
         assert!(SlackTs::new(raw).is_err(), "{raw:?}");
     }
 }
+
+#[test]
+fn a_thread_is_named_by_its_roots_timestamp_without_the_dot() {
+    let root = SlackTs::new("1700000000.000100").expect("ts");
+    assert_eq!(root.thread_ref().as_str(), "1700000000000100");
+}

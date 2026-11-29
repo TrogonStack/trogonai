@@ -13,7 +13,7 @@ use futures::stream::{FuturesOrdered, FuturesUnordered, StreamExt as _};
 use tracing::{error, info, warn};
 use trogon_channel::{
     AgentId, AgentPort, AgentPortError as _, AgentSessionId, ChannelAccount, ChannelStore, ChannelStoreError, Command,
-    ConversationId, ConversationRecord, Endpoint, InboundEvent, ReleaseReason, Sender,
+    ConversationId, ConversationKey, ConversationRecord, Endpoint, InboundEvent, ReleaseReason, Sender,
 };
 use trogon_nats::jetstream::{ClaimResolveError, ClaimResolver, ObjectStoreGet};
 use trogon_std::NowV7;
@@ -162,14 +162,16 @@ struct Turn<R> {
     /// Set with `stop`, so a turn stopped before it started (waiting for room
     /// under the turn limit) ends at once instead of doing a turn's work first.
     stopped: std::cell::Cell<bool>,
+    /// The conversation the message belongs to, worked out once.
+    key: ConversationKey,
 }
 
 impl<R> Turn<R> {
-    /// The lane a message runs in: its endpoint, which is the chat it arrived
-    /// in. Messages in one chat feed one conversation and must reach it in
-    /// order; messages in two chats share nothing that needs ordering.
-    fn lane(&self) -> &Endpoint {
-        &self.event.endpoint
+    /// The lane a message runs in: its conversation, which is its chat, or its
+    /// thread on a platform that has them. Messages in one conversation must
+    /// reach it in order; messages in two share nothing that needs ordering.
+    fn lane(&self) -> &ConversationKey {
+        &self.key
     }
 }
 
@@ -215,7 +217,7 @@ impl<T> Ready<T> {
 /// Admit a turn to its chat's lane, and return it if it should start now. A
 /// preempting turn stops the running one, unless that is itself preempting:
 /// it is already doing what this one asks.
-fn enqueue<R>(lanes: &mut Lanes<Endpoint, Rc<Turn<R>>>, turn: Rc<Turn<R>>) -> Option<Rc<Turn<R>>> {
+fn enqueue<R>(lanes: &mut Lanes<ConversationKey, Rc<Turn<R>>>, turn: Rc<Turn<R>>) -> Option<Rc<Turn<R>>> {
     let lane = turn.lane().clone();
     match turn.admission {
         Admission::Queue => lanes.push(lane, turn),
@@ -309,7 +311,7 @@ where
         M: futures::Stream<Item = Result<async_nats::jetstream::Message, E>> + Unpin,
         E: std::fmt::Display,
     {
-        let mut lanes: Lanes<Endpoint, Rc<Turn<D::ReplyTo>>> = Lanes::default();
+        let mut lanes: Lanes<ConversationKey, Rc<Turn<D::ReplyTo>>> = Lanes::default();
         // Decoding can mean an object-store fetch, so it runs here, off the
         // loop, instead of stalling every chat's turn. Ordered, so two messages
         // from one chat still join their lane in the order they arrived.
@@ -358,7 +360,7 @@ where
                     // marked in one round rather than one message at a time.
                     let marks = lanes.iter().map(|turn| async move {
                         if let Err(e) = turn.msg.ack_with(AckKind::Progress).await {
-                            warn!(error = %e, endpoint = %turn.lane(), "Failed to mark a pending message in progress");
+                            warn!(error = %e, conversation = %turn.lane(), "Failed to mark a pending message in progress");
                         }
                     });
                     futures::future::join_all(marks).await;
@@ -395,6 +397,7 @@ where
                 };
                 Ok(Some(Turn {
                     msg,
+                    key: event.conversation_key(),
                     event,
                     reply_to,
                     new_session,
@@ -409,7 +412,7 @@ where
 
     /// Run one turn to its end and hand back its lane, so the next message
     /// waiting in that chat can start.
-    async fn run_turn(&self, turn: Rc<Turn<D::ReplyTo>>, dead_letters: &DeadLetters) -> Endpoint {
+    async fn run_turn(&self, turn: Rc<Turn<D::ReplyTo>>, dead_letters: &DeadLetters) -> ConversationKey {
         if turn.stopped.get() {
             if let Err(e) = self.stopped(&turn.msg, &turn.event).await {
                 self.fail(&turn.msg, &e, Some(turn.lane()), dead_letters).await;
@@ -429,15 +432,15 @@ where
         &self,
         msg: &async_nats::jetstream::Message,
         error: &PipelineError<P::Error, S::Error, <O as SendText<D::ReplyTo>>::Error>,
-        endpoint: Option<&Endpoint>,
+        conversation: Option<&ConversationKey>,
         dead_letters: &DeadLetters,
     ) {
-        let endpoint = endpoint.map(Endpoint::kv_key);
+        let conversation = conversation.map(ConversationKey::kv_key);
         match dead_letters.settle(msg, error).await {
             Ok(Settled::Retry { delivered }) => {
                 error!(
                     ?error,
-                    ?endpoint,
+                    ?conversation,
                     delivered,
                     "Failed to process inbound message; leaving unacked for redelivery"
                 );
@@ -445,13 +448,13 @@ where
             Ok(Settled::DeadLettered { delivered }) => {
                 error!(
                     ?error,
-                    ?endpoint,
+                    ?conversation,
                     delivered,
                     "Failed to process inbound message on its last delivery; stored as a dead letter"
                 );
             }
             Err(settle_error) => {
-                error!(?error, ?endpoint, settle_error = ?settle_error, "Failed to process inbound message, and could not store it as a dead letter; if this was its last delivery, it is lost");
+                error!(?error, ?conversation, settle_error = ?settle_error, "Failed to process inbound message, and could not store it as a dead letter; if this was its last delivery, it is lost");
             }
         }
     }
@@ -589,7 +592,8 @@ where
         };
 
         let now = now_unix();
-        let (conversation_id, mut record) = match self.store.conversation_for(&event.endpoint).await? {
+        let key = turn.lane();
+        let (conversation_id, mut record) = match self.store.conversation_for(key).await? {
             Some(found) => found,
             None => {
                 // Routing policy: every new conversation binds to the single
@@ -602,9 +606,9 @@ where
                     last_activity_at: now,
                 };
                 self.store
-                    .create_conversation(&event.endpoint, &record, self.ids)
+                    .create_conversation(key, &record, self.ids)
                     .await?
-                    .into_conversation(&event.endpoint, record)
+                    .into_conversation(key, record)
             }
         };
 
