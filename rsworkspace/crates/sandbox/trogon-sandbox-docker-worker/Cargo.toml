@@ -34,7 +34,7 @@ tar = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "fs", "time"] }
-tokio-util = { workspace = true, features = ["rt"] }
+tokio-util = { workspace = true, features = ["io", "rt"] }
 tracing = { workspace = true }
 trogon-nats = { workspace = true }
 trogon-sandbox-contract = { workspace = true }

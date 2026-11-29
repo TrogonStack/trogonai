@@ -12,6 +12,10 @@ use trogon_sandbox_oci::Layer;
 use crate::snapshot::ROOTFS_LAYER_MEDIA_TYPE;
 
 mod constants;
+pub(crate) mod filesystem;
+pub(crate) mod format;
+pub(crate) mod images;
+pub(crate) const PROCESS_DIR: &str = "process";
 
 pub use constants::{CHECKPOINT_LAYER_ANNOTATION, CHECKPOINT_NAME_ANNOTATION};
 

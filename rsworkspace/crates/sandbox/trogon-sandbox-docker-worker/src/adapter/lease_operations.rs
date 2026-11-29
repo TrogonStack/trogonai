@@ -68,9 +68,9 @@ impl DockerWorkerProvider {
         lease_id: &LeaseId,
         target: &SnapshotPushTarget,
     ) -> anyhow::Result<SnapshotReceipt> {
-        let _gate = self.authority_gate(lease_id).lock_owned().await;
+        let gate = self.authority_gate(lease_id).lock_owned().await;
         let active = self.active_registration(lease_id).await?;
-        self.checkpoint_container(&active.container_id, target).await
+        self.checkpoint_container(active.container_id, target, gate).await
     }
 
     /// Pushes an updated `NetworkPolicy` to `lease_id`'s running egress

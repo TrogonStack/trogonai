@@ -61,11 +61,22 @@ impl DockerWorkerProvider {
         let extract_dir = crate::checkpoint::checkpoint_scratch_dir()?;
         untar_checkpoint(&pulled.data, extract_dir.path())?;
 
+        let parent_ref = parent.allowlist_string();
+        use crate::checkpoint::format::CheckpointFormat;
+        let format = CheckpointFormat::read(&pulled.annotations)?;
+        let load = self.checkpoint_images.acquire(&reference.digest);
+        let (image, process_dir) = if format == CheckpointFormat::WritableLayer {
+            let image =
+                crate::checkpoint::filesystem::restore(&self.docker, extract_dir.path(), &parent_ref, &load).await?;
+            (image, extract_dir.path().join(crate::checkpoint::PROCESS_DIR))
+        } else {
+            (parent_ref.clone(), extract_dir.path().to_owned())
+        };
         let cpu = lease_cpus(&req.spec);
-        let runtime_mount = self.prepare_runtime_mount(&parent.allowlist_string()).await?;
+        let runtime_mount = self.prepare_runtime_mount(&parent_ref).await?;
         let run_spec = ContainerRunSpec {
             name: format!("restored-chk-{}", crate::fresh_id::fresh_id()),
-            image: parent.allowlist_string(),
+            image,
             memory_mib: req.spec.memory_mib().get(),
             cpu,
             env: vec![],
@@ -86,15 +97,18 @@ impl DockerWorkerProvider {
             labels: self.inner.owner_labels("restored", Some(lease_id.as_str())),
         };
 
-        let container_id = self
+        let restored = self
             .inner
-            .restore_from_checkpoint(
-                run_spec,
-                &checkpoint_name,
-                extract_dir.path().to_string_lossy().as_ref(),
-            )
+            .restore_from_checkpoint(run_spec, &checkpoint_name, process_dir.to_string_lossy().as_ref())
             .await
-            .context("restore docker checkpoint")?;
+            .context("restore docker checkpoint");
+        if let Some(cell) = Arc::into_inner(load)
+            && let Some(image) = cell.into_inner()
+            && let Some(tag) = image.tag
+        {
+            tag.release().await;
+        }
+        let container_id = restored?;
 
         self.digest_cache.touch(reference.digest.clone());
         let registration_id = crate::fresh_id::fresh_id();

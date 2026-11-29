@@ -1,6 +1,7 @@
 mod active_docker_lease;
 mod assigned;
 mod authority;
+mod checkpoint_capture;
 mod checkpoint_probe;
 mod chunk_sequencer;
 mod command_control;
@@ -85,16 +86,16 @@ use crate::digest_cache::DigestCache;
 use crate::nats_lifecycle::NatsLifecycleEmitter;
 use crate::registry_auth::login_for_pull_secret;
 use crate::rollback_state::RollbackStateStore;
-use crate::snapshot::{
-    gunzip_tar, gzip_tar, layer_is_checkpoint, pull_snapshot_layer, push_checkpoint_artifact, push_rootfs_artifact,
-};
+use crate::snapshot::{gunzip_tar, gzip_tar, layer_is_checkpoint, pull_snapshot_layer, push_rootfs_artifact};
 use crate::warm_pool::{WarmContainer, WarmPool, WarmPoolConfig};
 
+use trogon_sandbox_providers::ContainerRunSpec;
+#[cfg(test)]
+use trogon_sandbox_providers::InspectStatus;
 use trogon_sandbox_providers::{
     ContainerHardening, LocalDockerProvider, SandboxProvider, WORKSPACE_MOUNT_PATH, lease_cpus,
     translate_lease_request_to_sandbox_spec,
 };
-use trogon_sandbox_providers::{ContainerRunSpec, InspectStatus};
 
 use command_task::CommandTask;
 use constants::{

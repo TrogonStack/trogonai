@@ -73,7 +73,31 @@ async fn workbook(container: &str, action: &str, marker: &str, value: Option<&st
     Ok(())
 }
 
-async fn fork_workbook(children: usize) -> TestResult {
+async fn writer(container: &str, op: &str) -> anyhow::Result<()> {
+    let output = tokio::process::Command::new("docker")
+        .args([
+            "exec",
+            container,
+            "/usr/bin/python3",
+            "/usr/local/share/calc/writer.py",
+            op,
+        ])
+        .output()
+        .await?;
+    anyhow::ensure!(
+        output.status.success(),
+        "writer {op}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
+enum WorkbookEdits {
+    Idle,
+    Continuous,
+}
+
+async fn fork_workbook(children: usize, edits: WorkbookEdits) -> TestResult {
     let registry = Zot::start().await?;
     let mut worker = build_registry_provider(&registry, Default::default()).await?;
     Arc::get_mut(&mut worker.provider)
@@ -88,6 +112,9 @@ async fn fork_workbook(children: usize) -> TestResult {
         let source = worker.lease(&source, &parent).await?.sandbox_id.to_string();
         let marker = fresh_id();
         workbook(&source, "seed", &marker, None).await?;
+        if matches!(edits, WorkbookEdits::Continuous) {
+            writer(&source, "start").await?;
+        }
         let target = SnapshotPushTarget {
             registry: registry.registry.clone(),
             repository: "snapshots/test/calc".into(),
@@ -121,7 +148,13 @@ async fn fork_workbook(children: usize) -> TestResult {
             workbooks.push((container, value));
         }
         workbook(&source, "edit", &marker, Some("parent")).await?;
+        if matches!(edits, WorkbookEdits::Continuous) {
+            writer(&source, "verify").await?;
+        }
         for (container, value) in &workbooks {
+            if matches!(edits, WorkbookEdits::Continuous) {
+                writer(container, "verify").await?;
+            }
             workbook(container, "verify", &marker, Some(value)).await?;
         }
         workbook(&source, "verify", &marker, Some("parent")).await?;
@@ -140,11 +173,17 @@ async fn fork_workbook(children: usize) -> TestResult {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires Linux Docker with CRIU and the Calc fixture image"]
 async fn four_children_retain_independent_edits() -> TestResult {
-    fork_workbook(4).await
+    fork_workbook(4, WorkbookEdits::Idle).await
 }
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires Linux Docker with CRIU and the Calc fixture image"]
 async fn eight_children_retain_independent_edits() -> TestResult {
-    fork_workbook(8).await
+    fork_workbook(8, WorkbookEdits::Idle).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires Linux Docker with CRIU and the Calc fixture image"]
+async fn active_workbook_and_writable_layer_resume_together() -> TestResult {
+    fork_workbook(1, WorkbookEdits::Continuous).await
 }

@@ -46,7 +46,8 @@ pub(crate) const SIGNAL_EXEC_USER: &str = "0";
 
 pub(crate) const OUTPUT_SETTLE_GRACE: Duration = Duration::from_secs(5);
 
-pub(crate) const CONTAINER_DISPOSAL_TIMEOUT: Duration = Duration::from_secs(5);
+// Docker auto-removal can continue for several seconds after a batch of desktop tasks exits.
+pub(crate) const CONTAINER_DISPOSAL_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub(crate) const OP_QUEUED: u8 = 0;
 

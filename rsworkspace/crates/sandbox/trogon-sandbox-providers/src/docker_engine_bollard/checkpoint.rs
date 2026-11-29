@@ -65,10 +65,25 @@ impl BollardEngine {
             .body(Full::new(Bytes::new()))
             .map_err(DockerError::CheckpointRequestBuild)?;
 
+        // Each start uploads common blobs to containerd. Its content store can
+        // reject simultaneous commits even for different checkpoint names.
+        let lock = tokio::task::spawn_blocking(move || {
+            let file = std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(root.join("trogon-checkpoint-start.lock"))?;
+            file.lock()?;
+            std::io::Result::Ok(file)
+        })
+        .await
+        .map_err(DockerError::CheckpointStageTask)?
+        .map_err(DockerError::CheckpointStartLock)?;
         let response = tokio::time::timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS), client.request(request))
             .await
             .map_err(DockerError::CheckpointTimeout)?
             .map_err(DockerError::CheckpointRequest)?;
+        drop(lock);
         let status = response.status();
         if !status.is_success() {
             let body = response
@@ -78,6 +93,73 @@ impl BollardEngine {
                 .map(|b| String::from_utf8_lossy(&b.to_bytes()).into_owned())
                 .unwrap_or_default();
             return Err(DockerError::CheckpointRejected { status, body });
+        }
+        self.enable_checkpoint_loopback(container_id).await
+    }
+
+    async fn enable_checkpoint_loopback(&self, id: &str) -> Result<(), DockerError> {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::MetadataExt;
+
+        let inspect = self
+            .client
+            .inspect_container(id, None)
+            .await
+            .map_err(DockerError::api("inspect restored container"))?;
+        if inspect.config.and_then(|c| c.network_disabled) != Some(true) {
+            return Ok(());
+        }
+        let invalid = |message| DockerError::CheckpointLoopback(std::io::Error::other(message));
+        let pid = inspect
+            .state
+            .and_then(|s| s.pid)
+            .filter(|p| *p > 0)
+            .ok_or_else(|| invalid("restored task has no PID"))?;
+        let task = std::fs::File::open(format!("/proc/{pid}")).map_err(DockerError::CheckpointLoopback)?;
+        let proc = PathBuf::from(format!("/proc/self/fd/{}", task.as_raw_fd()));
+        let ns = std::fs::File::open(proc.join("ns/net")).map_err(DockerError::CheckpointLoopback)?;
+        let target = ns.metadata().map_err(DockerError::CheckpointLoopback)?;
+        for path in ["/proc/self/ns/net", "/proc/1/ns/net"] {
+            let host = std::fs::metadata(path).map_err(DockerError::CheckpointLoopback)?;
+            if host.dev() == target.dev() && host.ino() == target.ino() {
+                return Err(invalid("restore target shares a host network namespace"));
+            }
+        }
+        // PID numbers returned by a socket-mounted daemon may name unrelated tasks
+        // in the worker's PID namespace. Prove membership from the host's cgroup
+        // record before using the pinned namespace descriptor.
+        let cgroups = std::fs::read_to_string(proc.join("cgroup")).map_err(DockerError::CheckpointLoopback)?;
+        let scope = format!("docker-{id}.scope");
+        if !cgroups.lines().any(|line| {
+            line.splitn(3, ':')
+                .nth(2)
+                .is_some_and(|path| path.split('/').any(|part| part == id || part == scope))
+        }) {
+            return Err(invalid(
+                "cannot verify Docker task cgroup from the worker PID namespace",
+            ));
+        }
+        let current = self
+            .client
+            .inspect_container(id, None)
+            .await
+            .map_err(DockerError::api("recheck restored task PID"))?;
+        if current.state.and_then(|s| s.pid) != Some(pid) {
+            return Err(invalid("restored task changed during namespace lookup"));
+        }
+        // The open namespace fd pins the target through exec. Run the host's ip
+        // utility with only its network namespace changed.
+        let path = format!("/proc/{}/fd/{}", std::process::id(), ns.as_raw_fd());
+        let result = tokio::process::Command::new("nsenter")
+            .arg(format!("--net={path}"))
+            .args(["--", "ip", "link", "set", "dev", "lo", "up"])
+            .output()
+            .await
+            .map_err(DockerError::CheckpointLoopback)?;
+        if !result.status.success() {
+            return Err(DockerError::CheckpointLoopback(std::io::Error::other(
+                String::from_utf8_lossy(&result.stderr).into_owned(),
+            )));
         }
         Ok(())
     }

@@ -21,27 +21,31 @@ hardening. Ordinary root filesystem snapshots and restores are available indepen
 - CRIU is installed on the host and `criu check` succeeds.
 - The worker uses the daemon's Unix socket and can read and write checkpoint files in the same filesystem as the
   daemon, including the target container's checkpoint directory under the Docker data root.
+- The Linux worker can see the daemon’s task PIDs and cgroups and has `nsenter` and `ip` to enable private loopback.
 - The configured sandbox image provides `sleep inf`, `sh`, `cat`, `ls`, and `readlink` for the probe.
 - Some kernels and cgroup v2 setups still make CRIU fail on interactive workloads unless the container runs with a
   relaxed seccomp profile.
 
 ### Export
 
-1. The checkpoint is created with the container left running, into a scratch directory the worker can write, not the
-   daemon's own checkpoint directory under `/var/lib/docker`, which needs root.
-2. That directory is tarred, gzipped and pushed as a `SandboxRootfsV1` artifact. Its layer carries the annotations
-   `trogon.docker.checkpoint.v1=true` and `trogon.docker.checkpoint.name=<name>`, which tell it apart from a root
-   filesystem export of the same artifact type.
+1. The worker pauses the source container, captures its processes with CRIU, and commits the filesystem while
+   the source is still frozen. It resumes the parent before exporting or uploading the immutable commit.
+2. The worker stores the committed writable layer, the original Docker image ID and the CRIU files in a compressed
+   `SandboxRootfsV1` artifact. External volumes require their own storage lifecycle. The checkpoint layer carries
+   `trogon.docker.checkpoint.v1=true`, its checkpoint name and `trogon.docker.checkpoint.format=writable-layer-v2`.
 
 ### Restore
 
-A lease restores a checkpoint through `SandboxImage::Snapshot` with `parent` set to the image the checkpoint was taken
-from. The worker pulls the artifact, sees the checkpoint annotations, extracts it into a scratch directory, creates a
-stopped container from `parent` and stages the checkpoint in that container’s Docker-managed checkpoint directory.
-It negotiates the API version with the same daemon and starts the container by checkpoint name.
-The offline restore gets its own network namespace and private loopback host files. The worker keeps their bind
-sources until Docker removes the container and reclaims leftovers for its owner on startup. Without `parent` the worker has no
-image to recreate the container from.
+The worker verifies that the requested parent resolves to the captured image ID and combines its local layers and
+image configuration with the writable layer. Concurrent restores can share the temporary image until Docker has
+created their containers. Older, process-only checkpoints continue to restore from their specified parent image.
+
+Each restore stages the CRIU files in its own container's Docker-managed checkpoint directory. The workers sharing
+a daemon serialize checkpoint starts because Docker can race when uploading identical checkpoint content to
+containerd. Each offline child gets independent network files and a private network namespace. The worker verifies the
+task's cgroup and enables loopback inside that namespace before returning the lease. Staging is removed on success
+or failure, and the worker removes a target whose restore fails. The parent image reference is required for both
+checkpoint formats. Building a child image uses temporary disk space for Docker's export of the local base image.
 
 ### Moving checkpoints between hosts
 
@@ -78,7 +82,8 @@ In GitHub Actions, select **Docker live checkpoint restore** using the `docker_c
 This opt-in test checks a desktop workload beyond the worker's PID 1 startup probe. It opens a new
 Calc workbook, writes a marker in A1, selects B3 and requests a live checkpoint through the worker.
 Four or eight concurrent leases restore that checkpoint. Each child must retain its own B3 edit after
-all its siblings and the source have written to the same cell.
+all its siblings and the source have written to the same cell. A single-child case continuously edits A2 while
+tracking the same sequence in writer memory and an append-only file. Both copies must continue advancing after restore.
 
 Run from `rsworkspace` on the Linux Docker host. The test executable needs access to the Docker data root.
 

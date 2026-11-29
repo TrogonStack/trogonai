@@ -14,3 +14,17 @@ fn extraction_rejects_link_entries() -> anyhow::Result<()> {
     assert!(dir.path().join("checkpoint/linked").symlink_metadata().is_err());
     Ok(())
 }
+
+#[test]
+fn checkpoint_format_round_trip_and_unknown_version() -> anyhow::Result<()> {
+    use super::format::CheckpointFormat;
+    let mut annotations = BTreeMap::new();
+    assert_eq!(CheckpointFormat::read(&annotations)?, CheckpointFormat::Processes);
+    CheckpointFormat::WritableLayer.annotate(&mut annotations);
+    assert_eq!(CheckpointFormat::read(&annotations)?, CheckpointFormat::WritableLayer);
+    for version in annotations.values_mut() {
+        *version = "unknown".into();
+    }
+    assert!(CheckpointFormat::read(&annotations).is_err());
+    Ok(())
+}
