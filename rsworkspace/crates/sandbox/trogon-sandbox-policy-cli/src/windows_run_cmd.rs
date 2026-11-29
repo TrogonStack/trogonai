@@ -12,7 +12,7 @@ use trogon_sandbox_policy_exec::{
 };
 use trogon_std::env::{ReadEnv, SystemEnv};
 
-use crate::args::{Args, CommandLine, ControlFd};
+use crate::args::{Args, CommandLine, ControlFd, UnknownSettingsKeys};
 use crate::control::{ControlChannel, ControlEvent, next_event, report};
 use crate::debug::Debug;
 use crate::source::SettingsSource;
@@ -46,7 +46,7 @@ pub(crate) fn run(args: Args) -> i32 {
         None => HostPaths::new(cwd.clone()),
     };
     let source = SettingsSource::choose(args.settings, home);
-    let settings = match source.load(Some(&host)) {
+    let settings = match source.load(Some(&host), args.unknown_keys) {
         Ok(settings) => settings,
         Err(refusal) => {
             report(refusal);
@@ -94,6 +94,7 @@ pub(crate) fn run(args: Args) -> i32 {
         host: &host,
         workspace: &cwd,
         debug: &debug,
+        unknown_keys: args.unknown_keys,
     };
     match runtime.block_on(supervised.run(run, control)) {
         Ok(code) => code,
@@ -109,6 +110,7 @@ struct Supervised<'a> {
     host: &'a HostPaths,
     workspace: &'a Path,
     debug: &'a Debug,
+    unknown_keys: UnknownSettingsKeys,
 }
 
 impl Supervised<'_> {
@@ -173,23 +175,36 @@ impl Supervised<'_> {
             return;
         }
         let fd = fd.map(|fd| fd.to_string()).unwrap_or_default();
-        let rejected = |detail: &str| {
+        let rejected = |at: &str, detail: &str| {
+            let place = if at.is_empty() {
+                String::new()
+            } else {
+                format!(" (at {at})")
+            };
             report(format_args!(
-                "Invalid config on control fd {fd}: ignored, previous config still in force"
+                "Invalid config on control fd {fd}: ignored, previous config still in force{place}"
             ));
             self.debug
                 .log(format_args!("Rejected update on control fd {fd}: {detail}"));
         };
-        let settings = match SandboxSettings::from_json_lenient(&line, Some(self.host)) {
+        let settings = match self.unknown_keys.parse(&line, Some(self.host)) {
             Ok(settings) => settings,
-            Err(err) => return rejected(&format!("at {:?}", err.path())),
+            Err(err) => {
+                return rejected(
+                    &format!("{}: {}", err.path(), err.message()),
+                    &format!("at {:?}", err.path()),
+                );
+            }
         };
         let config = match settings.to_standard_config(self.workspace) {
             Ok(config) => config,
-            Err(err) => return rejected(&err.to_string()),
+            Err(err) => return rejected("", &err.to_string()),
         };
         if let Err(err) = handle.update_config(config).await {
-            return rejected(&err.to_string());
+            return rejected("", &err.to_string());
+        }
+        for warning in settings.warnings() {
+            self.debug.log(format_args!("Warning: {warning}"));
         }
         self.debug.log(format_args!(
             "Config updated from control fd {fd}: allowed domains [{}]",

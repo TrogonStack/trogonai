@@ -10,7 +10,7 @@ use trogon_sandbox_policy_exec::{
 };
 use trogon_std::env::{ReadEnv, SystemEnv};
 
-use crate::args::{Args, CommandLine, ControlFd};
+use crate::args::{Args, CommandLine, ControlFd, UnknownSettingsKeys};
 use crate::control::{ControlChannel, ControlEvent, next_event, report};
 use crate::debug::Debug;
 use crate::shell;
@@ -60,6 +60,7 @@ struct Prepared {
     workspace: PathBuf,
     control: Option<ControlChannel>,
     host: Option<HostPaths>,
+    unknown_keys: UnknownSettingsKeys,
 }
 
 fn shell_spec(text: String, env: &impl ReadEnv) -> CommandSpec {
@@ -99,7 +100,7 @@ async fn prepare(args: &Args, debug: &Debug, env: &impl ReadEnv) -> Result<Prepa
     let source = SettingsSource::choose(args.settings.clone(), env.var_os("HOME").map(PathBuf::from));
     let workspace = std::env::current_dir().map_err(|err| fail(format!("cannot read the current directory: {err}")))?;
     let host = (!args.guest_view).then(|| host_paths(&workspace, env));
-    let settings = source.load(host.as_ref()).map_err(fail)?;
+    let settings = source.load(host.as_ref(), args.unknown_keys).map_err(fail)?;
     let control = match control_fd {
         Some(fd) => Some(ControlChannel::open(fd).map_err(|why| {
             report(format_args!(
@@ -145,6 +146,7 @@ async fn prepare(args: &Args, debug: &Debug, env: &impl ReadEnv) -> Result<Prepa
         workspace,
         control,
         host,
+        unknown_keys: args.unknown_keys,
     })
 }
 
@@ -167,6 +169,7 @@ async fn execute(prepared: Prepared, mut interrupts: Interrupts, debug: &Debug) 
         workspace,
         control,
         host,
+        unknown_keys,
     } = prepared;
     let control_fd = control.as_ref().map(ControlChannel::fd);
     let mut updates = control.map(|channel| {
@@ -196,7 +199,7 @@ async fn execute(prepared: Prepared, mut interrupts: Interrupts, debug: &Debug) 
             event = next_event(&mut updates) => match event {
                 ControlEvent::Line(line) => {
                     delivered_any = true;
-                    apply_update(&runtime, &workspace, host.as_ref(), &line, control_fd, debug).await;
+                    apply_update(&runtime, &workspace, host.as_ref(), unknown_keys, &line, control_fd, debug).await;
                 }
                 ControlEvent::Closed => updates = None,
                 ControlEvent::Failed(err) => {
@@ -244,6 +247,7 @@ async fn apply_update(
     runtime: &PolicyExec,
     workspace: &Path,
     host: Option<&HostPaths>,
+    unknown_keys: UnknownSettingsKeys,
     line: &str,
     fd: Option<ControlFd>,
     debug: &Debug,
@@ -252,22 +256,35 @@ async fn apply_update(
         return;
     }
     let fd = fd.map(|fd| fd.to_string()).unwrap_or_default();
-    let rejected = |detail: &str| {
+    let rejected = |at: &str, detail: &str| {
+        let place = if at.is_empty() {
+            String::new()
+        } else {
+            format!(" (at {at})")
+        };
         report(format_args!(
-            "Invalid config on control fd {fd}: ignored, previous config still in force"
+            "Invalid config on control fd {fd}: ignored, previous config still in force{place}"
         ));
         debug.log(format_args!("Rejected update on control fd {fd}: {detail}"));
     };
-    let settings = match SandboxSettings::from_json_lenient(line, host) {
+    let settings = match unknown_keys.parse(line, host) {
         Ok(settings) => settings,
-        Err(err) => return rejected(&format!("at {:?}", err.path())),
+        Err(err) => {
+            return rejected(
+                &format!("{}: {}", err.path(), err.message()),
+                &format!("at {:?}", err.path()),
+            );
+        }
     };
     let config = match config_of(workspace, &settings) {
         Ok(config) => config,
-        Err(err) => return rejected(&err),
+        Err(err) => return rejected("", &err),
     };
     if let Err(err) = runtime.update_config(config).await {
-        return rejected(&err.to_string());
+        return rejected("", &err.to_string());
+    }
+    for warning in settings.warnings() {
+        debug.log(format_args!("Warning: {warning}"));
     }
     debug.log(format_args!(
         "Config updated from control fd {fd}: allowed domains [{}]",

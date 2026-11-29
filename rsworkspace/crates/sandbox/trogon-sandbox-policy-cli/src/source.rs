@@ -1,6 +1,26 @@
 use std::path::{Path, PathBuf};
 
-use trogon_sandbox_policy_exec::{HostPaths, SandboxSettings, SettingsFile};
+use trogon_sandbox_policy_exec::{HostPaths, SandboxSettings, SettingsError, SettingsFile};
+
+use crate::args::UnknownSettingsKeys;
+
+impl UnknownSettingsKeys {
+    pub fn read_file(self, path: &Path, host: Option<&HostPaths>) -> SettingsFile {
+        match (self, host) {
+            (Self::Allow, _) => SettingsFile::read_lenient(path, host),
+            (Self::Refuse, Some(host)) => SettingsFile::read_for_host(path, host),
+            (Self::Refuse, None) => SettingsFile::read(path),
+        }
+    }
+
+    pub fn parse(self, json: &str, host: Option<&HostPaths>) -> Result<SandboxSettings, SettingsError> {
+        match (self, host) {
+            (Self::Allow, _) => SandboxSettings::from_json_lenient(json, host),
+            (Self::Refuse, Some(host)) => SandboxSettings::from_json_for_host(json, host),
+            (Self::Refuse, None) => SandboxSettings::from_json(json),
+        }
+    }
+}
 
 /// Where the settings come from. A file that was asked for must load; only
 /// an absent default file falls back to the built-in settings.
@@ -20,14 +40,14 @@ impl SettingsSource {
         }
     }
 
-    pub fn load(&self, host: Option<&HostPaths>) -> Result<SandboxSettings, Refusal> {
+    pub fn load(&self, host: Option<&HostPaths>, keys: UnknownSettingsKeys) -> Result<SandboxSettings, Refusal> {
         match self {
             Self::NoHome => built_in(host),
-            Self::Default(path) => match read_file(path, host) {
+            Self::Default(path) => match keys.read_file(path, host) {
                 SettingsFile::Missing => built_in(host),
                 file => Self::settings(file, path, FILE_RULES),
             },
-            Self::Requested(path) => match read_file(path, host) {
+            Self::Requested(path) => match keys.read_file(path, host) {
                 SettingsFile::Missing => Self::settings(SettingsFile::Missing, path, REQUESTED_RULES),
                 file => Self::settings(file, path, FILE_RULES),
             },
@@ -45,10 +65,6 @@ impl SettingsSource {
             }),
         }
     }
-}
-
-fn read_file(path: &Path, host: Option<&HostPaths>) -> SettingsFile {
-    SettingsFile::read_lenient(path, host)
 }
 
 fn built_in(host: Option<&HostPaths>) -> Result<SandboxSettings, Refusal> {

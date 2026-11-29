@@ -1,4 +1,5 @@
 use super::*;
+use crate::args::UnknownSettingsKeys;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 type Json = serde_json::Value;
@@ -103,6 +104,24 @@ fn the_guest_view_flag_is_taken_before_the_first_unknown_option() -> TestResult 
     };
     assert!(args.guest_view);
     assert_eq!(args.command, ["echo"]);
+    Ok(())
+}
+
+#[test]
+fn unknown_settings_keys_are_refused_unless_the_flag_allows_them() -> TestResult {
+    for (words, expected) in [
+        (&["echo"][..], UnknownSettingsKeys::Refuse),
+        (
+            &["--allow-unknown-settings-keys", "echo"][..],
+            UnknownSettingsKeys::Allow,
+        ),
+    ] {
+        let Invocation::Run(args) = Invocation::parse(&argv(words), "0.0.0") else {
+            return Err("not a run".into());
+        };
+        assert_eq!(args.unknown_keys, expected);
+        assert_eq!(args.command, ["echo"]);
+    }
     Ok(())
 }
 
