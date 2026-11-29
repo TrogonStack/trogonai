@@ -23,4 +23,23 @@ export GIT_CONFIG_COUNT=1
 export GIT_CONFIG_KEY_0=clone.defaultRemoteName
 export GIT_CONFIG_VALUE_0=master
 
-cargo dylint --all --workspace --no-deps -- --keep-going --all-features --all-targets
+# DYLINT_PACKAGES is a space separated list of package names to lint; empty or
+# "all" lints the whole workspace.
+scope=(--workspace)
+if [[ -n "${DYLINT_PACKAGES:-}" && "$DYLINT_PACKAGES" != all ]]; then
+  scope=()
+  read -r -a packages <<<"$DYLINT_PACKAGES"
+  for package in "${packages[@]}"; do
+    if [[ ! "$package" =~ ^[A-Za-z0-9_-]+$ ]]; then
+      echo "::error::invalid package name in DYLINT_PACKAGES: $package"
+      exit 1
+    fi
+    scope+=(-p "$package")
+  done
+  if [[ ${#scope[@]} -eq 0 ]]; then
+    echo "::error::DYLINT_PACKAGES holds no package name"
+    exit 1
+  fi
+fi
+
+cargo dylint --all "${scope[@]}" --no-deps -- --keep-going --all-features --all-targets

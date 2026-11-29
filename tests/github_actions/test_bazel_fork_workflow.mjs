@@ -27,7 +27,7 @@ function evaluate(value, context) {
   return new Evaluator(expression, convert(context)).evaluate().coerceString();
 }
 
-const supplemental = ['cargo', 'dylint', 'sandbox-conformance', 'sandbox-windows', 'sandbox-ratchets'];
+const supplemental = ['cargo', 'sandbox-conformance', 'sandbox-windows', 'sandbox-ratchets'];
 
 test('Bazel result runs fast validation by default and gates the full suites on request', () => {
   const gate = bazel.jobs.result;
@@ -53,6 +53,34 @@ test('Bazel result runs fast validation by default and gates the full suites on 
       assert.ok('workflow_call' in called.on && !('pull_request' in called.on));
       assert.deepEqual(called.on.push.branches, ['main']);
     }
+  }
+});
+
+test('Dylint runs on every pull request and its result gates the fast path too', () => {
+  const gate = bazel.jobs.result;
+  const check = gate.steps.find((step) => step.name === 'Check Dylint');
+  const full = gate.steps.find((step) => step.run?.endsWith('ci-bazel:result'));
+  assert.notEqual(full, check);
+  assert.ok(gate.needs.includes('dylint'));
+  assert.equal(check.run, full.run);
+  assert.equal(check.env.SELECTED, 'true');
+  assert.equal(check.env.JOB_RESULTS, '${{ needs.dylint.result }}');
+  for (const [event, labels, fullRun] of [
+    ['pull_request', [], false], ['pull_request', ['ci:full'], true], ['push', [], true],
+  ]) {
+    const context = { github: { event_name: event, event: { pull_request: { labels: labels.map((name) => ({ name })) } } } };
+    context.env = { FULL_BAZEL: evaluate(bazel.env.FULL_BAZEL, context) };
+    assert.equal(evaluate(bazel.jobs.dylint.if, context), String(event === 'pull_request'));
+    assert.equal(evaluate(check.if, context), String(!fullRun));
+  }
+  const called = yaml.load(fs.readFileSync(path.join(root, bazel.jobs.dylint.uses), 'utf8'));
+  assert.ok('workflow_call' in called.on && !('pull_request' in called.on));
+  // The gate treats a skipped or cancelled Dylint as a failure, never a pass.
+  for (const [result, ok] of [['success', true], ['skipped', false], ['cancelled', false], ['failure', false]]) {
+    const run = spawnSync('bash', ['-c', 'source .config/mise/lib/ci-result.sh && ci_result "Bazel jobs"'], {
+      cwd: root, encoding: 'utf8', env: { ...process.env, SELECTION_RESULT: 'success', SELECTED: 'true', JOB_RESULTS: result },
+    });
+    assert.equal(run.status === 0, ok, `${result}: ${run.stderr}`);
   }
 });
 

@@ -305,8 +305,10 @@ jobs:
       actions: write
       contents: read
 
+  # Dylint runs on every pull request, scoped to the Rust packages it changes
+  # unless ci:full selects the whole workspace.
   dylint:
-    if: *full-pr
+    if: ${{ github.event_name == 'pull_request' }}
     uses: ./.github/workflows/ci-dylint.yml
     permissions:
       actions: write
@@ -359,4 +361,14 @@ jobs:
             ${{ needs.verify.result }}
             ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && needs['fork-coverage'].result || needs.coverage.result }}
             ${{ github.event_name == 'pull_request' && format('{0} {1} {2} {3} {4}', needs.cargo.result, needs.dylint.result, needs.sandbox-conformance.result, needs.sandbox-windows.result, needs.sandbox-ratchets.result) || '' }}
+        run: mise run --skip-tools github:workflows:ci-bazel:result
+
+      # Dylint is the one supplemental job every pull request runs, so it gates
+      # the fast path too. A skipped or cancelled run must fail, never pass.
+      - name: Check Dylint
+        if: ${{ env.FULL_BAZEL != 'true' }}
+        env:
+          SELECTION_RESULT: success
+          SELECTED: 'true'
+          JOB_RESULTS: ${{ needs.dylint.result }}
         run: mise run --skip-tools github:workflows:ci-bazel:result
