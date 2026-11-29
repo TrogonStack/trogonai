@@ -97,7 +97,7 @@ async fn seed_receipt(provider: &SubstrateProvider, lease_id: &LeaseId, lease: &
     };
     let receipt = provider.grant(lease_id, lease.sandbox_id())?;
     ledger
-        .dispatch(&identity, || async { Ok::<_, SubstrateError>(receipt) })
+        .dispatch(&identity, || async { Ok::<_, SubstrateDispatchError>(receipt) })
         .await?;
     Ok(())
 }
