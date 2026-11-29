@@ -17,7 +17,7 @@ use trogon_sandbox_contract::{ProviderKind, WorkerId};
 use trogon_sandbox_cosign::CosignVerifier;
 use trogon_sandbox_docker_worker::heartbeat::{spawn_heartbeat_task, spawn_warm_pool_sweeper};
 use trogon_sandbox_docker_worker::{
-    CheckpointKey, CheckpointKeys, adapter, browser, digest_cache, resources, warm_pool, worker,
+    CheckpointKey, CheckpointKeys, CheckpointPolicy, adapter, browser, digest_cache, resources, warm_pool, worker,
 };
 use trogon_sandbox_oci::RegistryHost;
 use trogon_sandbox_providers::ContainerHardening;
@@ -379,7 +379,11 @@ async fn main() -> anyhow::Result<()> {
     provider.set_checkpoint_keys(CheckpointKeys::new(
         checkpoint_key,
         decrypt_keys,
-        args.require_encrypted_checkpoints,
+        if args.require_encrypted_checkpoints {
+            CheckpointPolicy::RequireEncrypted
+        } else {
+            CheckpointPolicy::AllowPlaintext
+        },
     )?);
     // The owner sweep above removed every container restored from these images.
     match provider.sweep_checkpoint_images().await {

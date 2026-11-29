@@ -65,8 +65,8 @@ umask 077 && openssl rand -hex 32 > checkpoint.key
 ```
 
 Each archive gets its own AES-256-GCM key, derived from the configured key with HKDF-SHA256 and a random salt. The
-checkpoint name, format, key id and algorithm are authenticated with the ciphertext, so an archive cannot be moved
-to another artifact or relabeled. The layer records the algorithm in `trogon.docker.checkpoint.encryption` and the
+checkpoint name, format, key id and algorithm are authenticated with the ciphertext, so changing any of them makes
+decryption fail. The registry, repository and artifact reference are not authenticated. The layer records the algorithm in `trogon.docker.checkpoint.encryption` and the
 key's fingerprint in `trogon.docker.checkpoint.key-id`. The key itself never leaves the worker.
 
 Workers that restore each other's checkpoints need the same key. To rotate, give workers the new key as

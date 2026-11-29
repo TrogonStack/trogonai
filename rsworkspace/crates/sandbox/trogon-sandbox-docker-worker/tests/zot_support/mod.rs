@@ -14,7 +14,7 @@ use trogon_sandbox_docker_worker::adapter::{self, DockerWorkerProvider};
 use trogon_sandbox_docker_worker::digest_cache::DigestCache;
 use trogon_sandbox_docker_worker::snapshot::{gzip_tar, push_rootfs_artifact};
 use trogon_sandbox_docker_worker::warm_pool::WarmPoolConfig;
-use trogon_sandbox_docker_worker::{CheckpointKey, CheckpointKeys};
+use trogon_sandbox_docker_worker::{CheckpointKey, CheckpointKeys, CheckpointPolicy};
 use trogon_sandbox_oci::{OciClient, OciClientConfig, RegistryHost};
 use trogon_sandbox_providers::{BollardEngine, ContainerRunSpec, DockerEngine, LocalDockerProvider};
 use trogon_sandbox_volumes::VolumeRegion;
@@ -208,7 +208,7 @@ pub async fn build_registry_provider(zot: &Zot, warm_pool_config: WarmPoolConfig
     provider.set_checkpoint_keys(CheckpointKeys::new(
         Some(CheckpointKey::from_bytes(key)),
         vec![],
-        false,
+        CheckpointPolicy::AllowPlaintext,
     )?);
     Ok(Rig {
         provider: Arc::new(provider),
