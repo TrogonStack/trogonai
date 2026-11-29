@@ -66,7 +66,10 @@ umask 077 && openssl rand -hex 32 > checkpoint.key
 
 Each archive gets its own AES-256-GCM key, derived from the configured key with HKDF-SHA256 and a random salt. The
 checkpoint name, format, key id and algorithm are authenticated with the ciphertext, so changing any of them makes
-decryption fail. The registry, repository and artifact reference are not authenticated. The layer records the algorithm in `trogon.docker.checkpoint.encryption` and the
+decryption fail. The registry, repository and artifact reference are not authenticated. These checks cover only an
+archive that is stored encrypted. While unencrypted checkpoints are allowed, someone who can write to the registry
+can replace an archive with an unencrypted one that restores without any check, and the worker logs a warning when
+it restores one. Set `--require-encrypted-checkpoints` or verify cosign signatures to rule that out. The layer records the algorithm in `trogon.docker.checkpoint.encryption` and the
 key's fingerprint in `trogon.docker.checkpoint.key-id`. The key itself never leaves the worker.
 
 Workers that restore each other's checkpoints need the same key. To rotate, give workers the new key as

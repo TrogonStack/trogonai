@@ -7,7 +7,11 @@
 //! The checkpoint name, format, key id and algorithm are authenticated with the
 //! ciphertext, so changing any of them makes decryption fail. The registry,
 //! repository and artifact reference are not bound, so a copy of the archive
-//! together with those annotations still opens wherever it is stored.
+//! together with those annotations still opens wherever it is stored. These
+//! checks apply only to an archive that is opened as encrypted: while plaintext
+//! checkpoints are allowed, an archive stripped of its encryption annotations
+//! restores without any check, so require encryption or verify signatures to
+//! rule that out.
 //! Sealed layout: salt, nonce, then ciphertext with its tag.
 use std::collections::BTreeMap;
 
@@ -108,11 +112,11 @@ impl CheckpointKeys {
         annotations: &BTreeMap<String, String>,
     ) -> Result<Vec<u8>, CheckpointOpenError> {
         let Some(algorithm) = annotations.get(ENCRYPTION_ANNOTATION) else {
-            return if self.policy == CheckpointPolicy::RequireEncrypted {
-                Err(CheckpointOpenError::Plaintext)
-            } else {
-                Ok(data)
-            };
+            if self.policy == CheckpointPolicy::RequireEncrypted {
+                return Err(CheckpointOpenError::Plaintext);
+            }
+            tracing::warn!("restoring an unencrypted checkpoint without authenticating it");
+            return Ok(data);
         };
         if algorithm != ENCRYPTION_ALGORITHM {
             return Err(CheckpointOpenError::Algorithm(algorithm.clone()));
