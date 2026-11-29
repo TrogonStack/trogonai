@@ -54,6 +54,13 @@ grep -q 'serviceImage.tag is required' "${work}/unpinned.log"
 echo "== helm template (defaults with every image pinned)"
 helm template ci "${chart}" -f "${pins}" > "${work}/default.yaml"
 
+# The worker creates and reconciles per-lease NetworkPolicies in the lease namespace.
+yq eval --exit-status '
+  select(.kind == "Role" and .metadata.name == "ci-sandbox-k8s-worker-lease" and .metadata.namespace == "sandbox-leases")
+  | .rules[] | select(.apiGroups | contains(["networking.k8s.io"])) | select(.resources | contains(["networkpolicies"]))
+  | .verbs | contains(["get", "create", "update", "patch", "delete"])
+' "${work}/default.yaml" >/dev/null
+
 echo "== every rendered image is <repository>:<tag>@sha256:<digest> from our registry"
 helm template ci "${chart}" -f "${pins}" --set trogon-sandbox-docker-worker.enabled=true \
   --set trogon-sandbox-kubevirt-worker.enabled=true \
