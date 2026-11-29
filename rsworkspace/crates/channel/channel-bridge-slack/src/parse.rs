@@ -96,15 +96,15 @@ fn inbound(
     let ts = SlackTs::new(event.ts.as_deref()?).ok()?;
     let thread = event.thread_ts.as_deref().and_then(|raw| SlackTs::new(raw).ok());
 
-    let peer = if in_channel {
-        SafeToken::new(channel.as_str()).ok()?
+    let endpoint = if in_channel {
+        account.endpoint_for(&SafeToken::new(channel.as_str()).ok()?)
     } else {
-        SafeToken::new(user.as_str()).ok()?
+        account.endpoint_for(user.token())
     };
 
     Some(SlackInbound {
         event: InboundEvent {
-            endpoint: account.endpoint_for(&peer),
+            endpoint,
             // Events carry only the user's id; a name would cost an API call
             // per message, and nothing downstream needs more than an id yet.
             sender: Sender {
@@ -127,24 +127,14 @@ fn inbound(
 /// Remove `<@BOT>` mentions: they address the message, they are not part of
 /// what the user is saying. Slack also writes `<@BOT|name>` in some clients.
 fn strip_mentions_of(text: &str, bot: &PlatformUserId) -> String {
-    let id = bot.as_str();
-    let mut rest = text;
     let mut kept = String::with_capacity(text.len());
-    let open = format!("<@{id}");
-    while let Some(start) = rest.find(&open) {
-        let after = &rest[start + open.len()..];
-        let end = match after.as_bytes().first() {
-            Some(b'>') => Some(1),
-            Some(b'|') => after.find('>').map(|close| close + 1),
-            _ => None,
-        };
-        match end {
-            Some(end) => {
-                kept.push_str(&rest[..start]);
-                rest = &after[end..];
-            }
-            None => {
-                kept.push_str(&rest[..start + open.len()]);
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once("<@") {
+        kept.push_str(before);
+        match after.split_once('>') {
+            Some((inner, tail)) if inner.split('|').next() == Some(bot.as_str()) => rest = tail,
+            _ => {
+                kept.push_str("<@");
                 rest = after;
             }
         }

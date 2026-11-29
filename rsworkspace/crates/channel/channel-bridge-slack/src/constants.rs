@@ -13,15 +13,12 @@ pub const PLATFORM: Platform = Platform {
     user_ids: UserIdFormat::Token,
 };
 
-/// The gateway's subject prefix for the same integration, `slack-{id}`.
-pub const DEFAULT_SUBJECT_PREFIX: &str = "slack-primary";
-
 /// Durable consumer identity on the inbound stream. JetStream keys the ack
 /// floor by this string, so it is deployment state rather than a build
 /// artifact name.
 pub const INBOUND_DURABLE: &str = "channel-bridge-slack";
 
-/// The Slack Web API.
+/// The Slack Web API, unless `SLACK_API_BASE_URL` names another (GovSlack).
 pub const SLACK_API: &str = "https://slack.com/api";
 
 /// How much of a reply goes in one message, in UTF-16 code units. Slack takes
@@ -29,10 +26,22 @@ pub const SLACK_API: &str = "https://slack.com/api";
 /// escaping can lengthen a chunk after it is cut.
 pub const TEXT_CHUNK_LIMIT: usize = 3500;
 
-/// How often a reply being written is edited. `chat.update` is limited to
-/// about fifty calls a minute per workspace, shared by every conversation the
-/// bot is answering, so a chat edits no more than every three seconds.
+/// How often a reply being written is edited, in one conversation. Every
+/// conversation's edits also share the workspace-wide limit in
+/// [`UPDATE_EVERY`], which the client enforces.
 pub const EDIT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// The longest a rate-limited call waits before its one retry.
 pub const MAX_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Spacing between `chat.update` calls across the whole workspace: Slack allows
+/// about fifty a minute, shared by every conversation the bot is answering.
+pub const UPDATE_EVERY: std::time::Duration = std::time::Duration::from_millis(1200);
+
+/// Spacing between `chat.postMessage` calls in one channel, which Slack limits
+/// to about one a second.
+pub const POST_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// The longest a Web API call may take before it is given up as hung, so a
+/// stalled Slack cannot hold a conversation forever.
+pub const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);

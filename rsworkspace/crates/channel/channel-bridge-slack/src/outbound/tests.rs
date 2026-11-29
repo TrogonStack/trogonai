@@ -80,7 +80,7 @@ async fn a_refusal_names_the_method_and_slacks_reason() {
 async fn a_rate_limited_call_is_retried_after_the_wait_slack_asks_for() {
     let server = MockServer::start().await;
     Mock::given(path("/chat.postMessage"))
-        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "1"))
+        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "2"))
         .up_to_n_times(1)
         .mount(&server)
         .await;
@@ -96,7 +96,9 @@ async fn a_rate_limited_call_is_retried_after_the_wait_slack_asks_for() {
         .send_text(thread(), "hi")
         .await
         .expect("posted on retry");
-    assert!(started.elapsed() >= std::time::Duration::from_secs(1));
+    // Longer than the channel's own one-second spacing, so only the pause
+    // Slack asked for can account for it.
+    assert!(started.elapsed() >= std::time::Duration::from_secs(2));
 }
 
 #[tokio::test]
@@ -115,4 +117,27 @@ async fn the_bot_is_identified_by_auth_test() {
 #[test]
 fn slack_formatting_characters_are_escaped() {
     assert_eq!(escape("a & b <@U1> <!here>"), "a &amp; b &lt;@U1&gt; &lt;!here&gt;");
+}
+
+/// An `ok` answer that lacks what Slack documents is its own failure, not a
+/// refusal with no reason.
+#[tokio::test]
+async fn an_answer_missing_its_fields_is_not_mistaken_for_a_refusal() {
+    let server = MockServer::start().await;
+    Mock::given(path("/chat.postMessage"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "ok": true })))
+        .mount(&server)
+        .await;
+
+    let error = outbound(&server).send_text(thread(), "hi").await.expect_err("no ts");
+    assert!(
+        matches!(
+            error,
+            SlackApiError::Body {
+                method: "chat.postMessage",
+                ..
+            }
+        ),
+        "{error:?}"
+    );
 }

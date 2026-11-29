@@ -69,28 +69,24 @@ fn a_mention_in_a_channel_is_keyed_on_the_channel_and_answered_in_its_thread() {
         "type": "app_mention", "channel": "C0CHAN", "user": "U42",
         "text": "<@UBOT> what is up", "ts": "1700000000.000200", "event_ts": "1700000000.000200",
     }));
-    let (event, reply_to) = decode(&mention).expect("carried");
+    let (inbound, reply_to) = decode(&mention).expect("carried");
     assert_eq!(
-        event.endpoint,
+        inbound.endpoint,
         account().endpoint_for(&SafeToken::new("C0CHAN").expect("peer"))
     );
-    assert_eq!(event.text.as_deref(), Some("what is up"));
+    assert_eq!(inbound.text.as_deref(), Some("what is up"));
     assert_eq!(reply_to.thread, Some(SlackTs::new("1700000000.000200").expect("ts")));
 
-    let in_thread = event_with_thread();
+    let in_thread = event(serde_json::json!({
+        "type": "app_mention", "channel": "C0CHAN", "user": "U42",
+        "text": "<@UBOT> and this?", "ts": "1700000000.000300", "thread_ts": "1700000000.000001",
+    }));
     let (_, reply_to) = decode(&in_thread).expect("carried");
     assert_eq!(
         reply_to.thread,
         Some(SlackTs::new("1700000000.000001").expect("ts")),
         "a mention inside a thread is answered in that thread"
     );
-}
-
-fn event_with_thread() -> Vec<u8> {
-    event(serde_json::json!({
-        "type": "app_mention", "channel": "C0CHAN", "user": "U42",
-        "text": "<@UBOT> and this?", "ts": "1700000000.000300", "thread_ts": "1700000000.000001",
-    }))
 }
 
 #[test]
@@ -141,4 +137,5 @@ fn only_the_bots_own_mentions_are_removed() {
     assert_eq!(strip_mentions_of("<@UBOT> hi <@UOTHER>", &bot), "hi <@UOTHER>");
     assert_eq!(strip_mentions_of("<@UBOT|mybot> hi", &bot), "hi");
     assert_eq!(strip_mentions_of("<@UBOTX> hi", &bot), "<@UBOTX> hi");
+    assert_eq!(strip_mentions_of("a < b <@UBOT>", &bot), "a < b");
 }

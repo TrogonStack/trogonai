@@ -31,14 +31,15 @@ impl SlackChannelId {
         if let Some(invalid) = raw.chars().find(|c| !c.is_ascii_alphanumeric()) {
             return Err(SlackChannelIdError::InvalidCharacter(invalid));
         }
-        if raw.len() > Self::MAX_LEN {
-            return Err(SlackChannelIdError::TooLong { max: Self::MAX_LEN });
-        }
+        let too_long = SlackChannelIdError::TooLong { max: Self::MAX_LEN };
         let mut bytes = [0; Self::MAX_LEN];
-        bytes[..raw.len()].copy_from_slice(raw.as_bytes());
+        bytes
+            .get_mut(..raw.len())
+            .ok_or(too_long.clone())?
+            .copy_from_slice(raw.as_bytes());
         Ok(Self {
             bytes,
-            len: u8::try_from(raw.len()).map_err(|_| SlackChannelIdError::TooLong { max: Self::MAX_LEN })?,
+            len: u8::try_from(raw.len()).map_err(|_| too_long)?,
         })
     }
 

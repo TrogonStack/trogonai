@@ -23,5 +23,6 @@ tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "ti
 tracing = { workspace = true }
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util", "time"] }
 trogon-std = { workspace = true, features = ["test-support"] }
 wiremock = { workspace = true }

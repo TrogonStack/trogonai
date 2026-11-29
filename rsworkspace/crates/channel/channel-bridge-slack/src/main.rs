@@ -12,6 +12,7 @@
 mod config;
 mod constants;
 mod outbound;
+mod pace;
 mod parse;
 mod slack_channel_id;
 mod slack_ts;
@@ -21,7 +22,7 @@ use {
     anyhow::Context as _,
     channel_acp_port::BridgeRuntime,
     config::BridgeConfig,
-    constants::{INBOUND_DURABLE, SLACK_API},
+    constants::{INBOUND_DURABLE, REQUEST_TIMEOUT},
     outbound::SlackOutbound,
     tracing::{error, info},
     trogon_std::env::SystemEnv,
@@ -41,20 +42,23 @@ async fn main() -> anyhow::Result<()> {
 
     info!("Slack channel bridge starting");
 
-    let slack = SlackOutbound::new(reqwest::Client::new(), settings.bot_token.clone(), SLACK_API);
+    let http = reqwest::Client::builder()
+        .timeout(REQUEST_TIMEOUT)
+        .build()
+        .context("could not build the Slack HTTP client")?;
+    let slack = SlackOutbound::new(http, settings.bot_token.clone(), config.api_base.clone());
     let bot = slack
         .bot_user()
         .await
         .context("could not identify the bot; is SLACK_BOT_TOKEN a valid bot token?")?;
     info!(bot = %bot, "Identified Slack bot");
 
-    let filter = config.inbound_filter();
     let result = BridgeRuntime {
         settings,
         service: ServiceName::ChannelBridgeSlack,
         client_info: Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION")),
         durable: INBOUND_DURABLE,
-        filter_subject: Some(&filter),
+        filter_subject: Some(&config.inbound_filter),
         inbound: parse::SlackDecoder {
             bot,
             account: &settings.account,
