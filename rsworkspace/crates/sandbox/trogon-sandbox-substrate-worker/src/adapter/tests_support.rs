@@ -165,6 +165,10 @@ impl FakeControl {
         *locked(&self.delete_error) = Some(error);
     }
 
+    pub(crate) fn recover_deletes(&self) {
+        *locked(&self.delete_error) = None;
+    }
+
     pub(crate) fn fail_atespace_with(&self, error: AteError) {
         *locked(&self.atespace_error) = Some(error);
     }

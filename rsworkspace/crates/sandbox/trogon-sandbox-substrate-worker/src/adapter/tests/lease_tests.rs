@@ -13,7 +13,7 @@ use crate::agent::tests::{agent_router, serve};
 use crate::ate_client::AteError;
 
 /// An agent that is ready and accepts every bind.
-fn healthy_agent() -> Router {
+pub(super) fn healthy_agent() -> Router {
     Router::new()
         .route(READYZ_PATH, get(|| async { StatusCode::OK }))
         .route(BIND_PATH, post(|| async { StatusCode::OK }))
@@ -27,7 +27,7 @@ fn refusing_agent() -> Router {
 }
 
 /// A provider whose router fronts `agent` for the actor `lease` names.
-async fn provider_serving(
+pub(super) async fn provider_serving(
     control: Arc<FakeControl>,
     index: Arc<dyn crate::actor_index::ActorIndex>,
     lease: &ActiveLease,

@@ -1,9 +1,10 @@
 use std::path::PathBuf;
 
 use trogon_sandbox_contract::{SubstrateSizeClassError, TokenError};
+use trogon_sandbox_protocol::AttemptLedgerError;
 
 use crate::actor_index::ActorIndexError;
-use crate::adapter::SubstrateError;
+use crate::adapter::{SubstrateDispatchError, SubstrateError};
 use crate::ate_client::ConnectError;
 use crate::config::SubstrateConfigError;
 use crate::router_tls::RouterTlsError;
@@ -65,6 +66,12 @@ pub enum ServeError {
     /// The provider could not be built.
     #[error(transparent)]
     Provider(#[from] SubstrateError),
+
+    #[error(transparent)]
+    Ledger(#[from] AttemptLedgerError),
+
+    #[error(transparent)]
+    Dispatch(#[from] SubstrateDispatchError),
     /// The worker identity was rejected.
     #[error(transparent)]
     WorkerId(#[from] TokenError),

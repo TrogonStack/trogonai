@@ -32,6 +32,10 @@ async fn the_heartbeat_task_publishes_the_providers_live_lease_count() -> TestRe
     client.flush().await?;
     let cancel = CancellationToken::new();
     spawn_heartbeat_task(client.clone(), provider.clone(), cancel.clone());
+    // `run` marks the provider ready once it serves every subject; until then nothing is published.
+    let early = tokio::time::timeout(std::time::Duration::from_millis(300), beats.next()).await;
+    assert!(early.is_err(), "a heartbeat went out before the worker was ready");
+    provider.mark_ready();
 
     let beat = tokio::time::timeout(WAIT, beats.next()).await?.ok_or("no heartbeat")?;
     cancel.cancel();

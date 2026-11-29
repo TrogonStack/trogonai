@@ -130,11 +130,26 @@ pub(super) async fn hold(
 
 impl Rig {
     pub(super) async fn start(router: Router) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::start_with_ledger(router, None).await
+    }
+
+    /// A worker that keeps its targeted dispatches in the ledger at `ledger`, when one is given.
+    pub(super) async fn start_with_ledger(
+        router: Router,
+        ledger: Option<&std::path::Path>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let server = JetStreamTestServer::start().await;
         let client = server.client().await;
         let js = server.jetstream().await;
         create_evidence_stream(&js).await?;
         let (provider, control, index) = provider_holding(router, &[HELD, MISROUTED]).await?;
+        if let Some(path) = ledger {
+            provider.configure_dispatch_ledger(Arc::new(trogon_sandbox_protocol::AttemptLedger::open_for_adoption(
+                path.join("ledger.sqlite3"),
+                trogon_sandbox_contract::ProviderKind::Substrate,
+                Some(provider.worker_id().clone()),
+            )?))?;
+        }
         hold(&provider, &index, "01J3", Some(EXPOSED_PORT)).await?;
         let stop = CancellationToken::new();
         let task = tokio::spawn(run_with_authority(

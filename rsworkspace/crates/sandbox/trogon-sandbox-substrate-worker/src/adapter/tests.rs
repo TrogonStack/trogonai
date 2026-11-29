@@ -17,6 +17,7 @@ mod lease_tests;
 mod purge_named_tests;
 mod resume_tests;
 mod retention_tests;
+mod targeted_tests;
 mod validation_tests;
 
 /// The UID the control plane reports for every actor a test creates.
