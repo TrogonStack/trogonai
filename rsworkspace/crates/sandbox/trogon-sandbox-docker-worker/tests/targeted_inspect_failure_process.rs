@@ -37,7 +37,7 @@ async fn heartbeat(
     sub: &mut async_nats::Subscriber,
     worker: &mut Worker,
 ) -> anyhow::Result<WorkerHeartbeat> {
-    let message = tokio::time::timeout(Duration::from_secs(15), sub.next())
+    let message = tokio::time::timeout(targeted_process_support::WORKER_READY_TIMEOUT, sub.next())
         .await?
         .context("actual fault-fixture worker heartbeat absent")?;
     let heartbeat: WorkerHeartbeat = serde_json::from_slice(&message.payload)?;
