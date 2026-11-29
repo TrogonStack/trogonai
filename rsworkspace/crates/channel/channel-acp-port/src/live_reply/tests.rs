@@ -23,7 +23,7 @@ impl SendText<()> for Platform {
 
     async fn send_text(&self, _to: (), text: &str) -> Result<Self::Message, Self::Error> {
         if self.fail_sends {
-            return Err(Refused);
+            return Err(RefusedError);
         }
         self.calls.borrow_mut().push(format!("send {text}"));
         let sent = self.sends.get();
