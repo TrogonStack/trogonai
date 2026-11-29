@@ -6,4 +6,5 @@ exec mise run --skip-tools tla:check \
   tlaworkspace/sandbox-operations/Code_TwoBrokers_LiveTakeover.cfg \
   tlaworkspace/sandbox-operations/Code_TwoBrokers_LateEffect.cfg \
   tlaworkspace/sandbox-operations/Renew_StartupOwn_Fenced.cfg \
-  tlaworkspace/sandbox-worker-delivery/*.cfg
+  tlaworkspace/sandbox-worker-delivery/*.cfg \
+  tlaworkspace/e2b-pause-transition/*.cfg

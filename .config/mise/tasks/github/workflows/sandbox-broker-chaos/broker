@@ -2,4 +2,5 @@
 #MISE description="Exercise the broker takeover experiment and the durable operation recovery suite"
 set -euo pipefail
 cd "$MISE_PROJECT_ROOT/rsworkspace"
+cargo test --locked -p trogon-sandbox-broker --lib core::tests::pause_resume::
 exec cargo test --locked -p trogon-sandbox-broker --lib core::tests::durable_operations::

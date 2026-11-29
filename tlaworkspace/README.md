@@ -131,3 +131,22 @@ through applying an effect and recording the pair.
 | Worker checks when applying, remembers in memory | No | The resume is preserved and both operations finish. |
 | Worker checks when applying, remembers in memory | Yes | A restart forgets the resume's position and admits the delayed pause. |
 | Worker checks when applying, remembers durably | Yes | The resume is preserved and both operations finish. |
+
+### E2B pause transition during worker restart
+
+`e2b-pause-transition` refines the delayed worker effect into a pause waiting for
+provider admission and a pause committed to a native transition. The original
+worker disconnects once. A replacement then pauses and resumes the same sandbox.
+E2B's public tests cover cancellation before and after transition acquisition,
+and its connect handler waits for an in-progress transition. These sources motivate
+the assumptions about cancellation and serialization. [Cancellation tests](https://github.com/e2b-dev/runtime/blob/75d4fae5065c4a0ebf3a2c4dfeb28f79d8fd9d99/packages/api/internal/orchestrator/pause_context_test.go#L82) · [Connect handler](https://github.com/e2b-dev/runtime/blob/75d4fae5065c4a0ebf3a2c4dfeb28f79d8fd9d99/packages/api/internal/handlers/sandbox_connect.go#L152-L185)
+
+| Configuration | Assumptions and expected result |
+| --- | --- |
+| `CommittedWaits` | Disconnect cancels waiting work. Already committed work finishes and replacement calls wait for it. The acknowledged resume persists, and under weak fairness recovery finishes. |
+| `CommittedCanOverlap` | Disconnect still cancels waiting work. Allowing the replacement to overtake a committed pause lets that pause undo the resume. |
+| `LateAdmission` | Committed transitions serialize. A request still in transit at disconnect can first reach admission after the replacement has resumed, then pause the sandbox. |
+
+The model combines each successful replacement call and its reply in one step.
+It checks ordering for one sandbox. HTTP conflicts and failed state inspections
+are exercised separately by the E2B worker tests.
