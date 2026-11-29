@@ -243,9 +243,9 @@ backend = "cargo:protoc-gen-tonic"
 specifiers = ["0.5.0"]
 
 [[tools."cargo:wasm-tools"]]
-version = "1.250.0"
+version = "1.261.0"
 backend = "cargo:wasm-tools"
-specifiers = ["1.250.0"]
+specifiers = ["1.261.0"]
 
 [[tools."github:nats-io/nats-server"]]
 version = "2.14.10"
