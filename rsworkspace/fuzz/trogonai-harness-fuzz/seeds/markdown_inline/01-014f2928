@@ -1,0 +1,4 @@
+See [the docs](https://example.com/a?b=c "title") or <https://example.org> or https://bare.example/x.
+[ref][1] and ![image](pic.png)
+
+[1]: https://example.com/ref

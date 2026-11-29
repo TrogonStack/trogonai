@@ -183,6 +183,55 @@ export default async () => {
             ],
           },
           {
+            text: "Harness",
+            collapsed: true,
+            items: [
+              {
+                text: "How-to",
+                items: [
+                  { text: "Validate a Release", link: "/how-to/harness/validate-release" },
+                  { text: "Capture HTTP", link: "/how-to/harness/capture-http" },
+                  { text: "Verify an Embedded Session", link: "/how-to/harness/embed-session" },
+                  { text: "Run Headless Commands in Docker", link: "/how-to/harness/docker-execution" },
+                  { text: "Trust an Extra CA", link: "/how-to/harness/trust-an-extra-ca" },
+                  { text: "Measure Worker Lifetimes", link: "/how-to/harness/measure-worker-lifetimes" },
+                  { text: "Run Fuzzing Locally", link: "/how-to/harness/run-fuzzing-locally" },
+                  { text: "Turn a Fuzz Crash into a Seed", link: "/how-to/harness/turn-a-fuzz-crash-into-a-seed" },
+                  { text: "Fix a Stale Fuzz Seed", link: "/how-to/harness/fix-a-stale-fuzz-seed" },
+                  { text: "Add a Fuzz Target", link: "/how-to/harness/add-a-fuzz-target" },
+                ],
+              },
+              {
+                text: "Reference",
+                items: [
+                  { text: "Documentation Map", link: "/reference/harness/documentation-map" },
+                  { text: "Behavior Decisions", link: "/reference/harness/divergences" },
+                  { text: "Session and Settings Formats", link: "/reference/harness/formats" },
+                  { text: "ACP and MCP Capabilities", link: "/reference/harness/protocols" },
+                  { text: "Headless Output", link: "/reference/harness/headless-output" },
+                  { text: "Release Surface", link: "/reference/harness/release" },
+                  { text: "HTTP Recording Format", link: "/reference/harness/http-recordings" },
+                  { text: "Typed Session Embedding", link: "/reference/harness/embedding" },
+                  { text: "Session Host", link: "/reference/harness/session-host" },
+                  { text: "External Work Profile", link: "/reference/harness/external-work-profile" },
+                  { text: "Egress Policy", link: "/reference/harness/egress" },
+                  { text: "Component Evidence", link: "/reference/harness/component-evidence" },
+                  { text: "Component Delivery", link: "/reference/harness/component-delivery" },
+                  { text: "Telemetry Export", link: "/reference/harness/telemetry" },
+                  { text: "Fuzzing", link: "/reference/harness/fuzzing" },
+                ],
+              },
+              {
+                text: "Explanation",
+                items: [
+                  { text: "Harness Architecture", link: "/architecture/harness" },
+                  { text: "How Fuzzing Works", link: "/architecture/harness/fuzzing" },
+                  { text: "Seed-Driven Fuzzing", link: "/architecture/harness/fuzzing-seed-driven-alternative" },
+                ],
+              },
+            ],
+          },
+          {
             text: "Protocols",
             collapsed: true,
             items: [
