@@ -72,3 +72,34 @@ is unsettled, so there is no floor to keep. What it still needs is lost acks
 handled: an ack can go to a durable that is gone, and an ack sent to a lost
 durable may or may not delete the command, so a host keeps a settled command
 until a double ack confirms it.
+
+### `sandbox-operations`: broker replicas driving durable operations
+
+Broker replicas drive sandbox operations (pause, resume, suspend, wake,
+delete, rollback, create) by claiming their KV records
+(`trogon-sandbox-broker`, `operations::ledger` and `core::operation_driver`).
+A claim stamps `(owner, generation, renewed_at)`; another driver takes it over
+once it is older than `STALE_CLAIM_AFTER`, and a starting broker takes over
+claims at once during recovery. `SandboxOperations.tla` compares renewing the
+claim or not, three startup rules, and fencing effects on the lease or not,
+against two properties: `NoLiveTakeover` (a claim is never taken from a driver
+that has not stopped since it claimed) and `NoLateEffect` (no effect lands on
+the lease after its operation is done or a newer claim acted). The passing
+design also checks `AllDone`, that every operation finishes.
+
+With two brokers and two operations on one lease, TLC finds:
+
+| Design | Result | Config |
+| --- | --- | --- |
+| The code: no renewal, startup takes every foreign claim, verbs unfenced | Takes a claim from a driver still working, with no crash or stall: `renewed_at` is written only by `claim`, so a claim reads as stale 60s after it was taken while a dispatch may run for 600s. | `Code_TwoBrokers_LiveTakeover` |
+| | Lands the taken-over driver's effect after the operation finished, again with no fault: a pause from the first driver can undo the resume that followed. | `Code_TwoBrokers_LateEffect` |
+| Fencing alone | Keeps the lease right with restarts and stalls, but drivers still run the same attempt side by side. | `Fenced_NoRenew` |
+| Renewal, startup takes every foreign claim | A broker restart takes the claims of live peers: owner ids are per process, so every other owner looks like the previous process. | `Renew_StartupAll_LiveTakeover` |
+| Renewal, startup takes only its own replica's claims, unfenced | Takes claims only from stopped drivers, but a driver that stalls past the timeout can lose its claim after it resumes, before it renews, and then act anyway. | `Renew_StartupOwn_Unfenced_LateEffect` |
+| Renewal, own-replica startup, fenced | Holds for both properties, and every operation finishes, with a restart and a stall. | `Renew_StartupOwn_Fenced` |
+
+So renewal is what stops healthy drivers from losing claims, and fencing is
+what keeps a driver that did stall from acting on a superseded claim; neither
+covers the other. The create path already fences its worker send:
+`save_dispatch` checks the generation first. The lifecycle verbs run through
+`execute_verb` with no claim token.
