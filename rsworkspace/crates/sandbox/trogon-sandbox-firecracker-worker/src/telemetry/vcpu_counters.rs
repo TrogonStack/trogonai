@@ -1,10 +1,10 @@
 //! Hardware counters on a lease's vCPU threads, opened from the host with
 //! `perf_event_open`.
 //!
-//! A vCPU thread spends its time in guest mode, so counting it from the host measures the
-//! guest's own work without anything running inside the guest. Counting is restricted to
-//! user mode: the guest's applications are counted, while the guest kernel and the host
-//! kernel's handling of VM exits are not.
+//! A vCPU thread spends most of its time in guest mode, so counting it from the host
+//! measures the guest's own work without anything running inside the guest. Counting is
+//! restricted to guest user mode: the guest's applications are counted, while the guest
+//! kernel and the host's handling of VM exits (in the VMM and the host kernel) are not.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -49,6 +49,26 @@ struct LeaseThreads {
 }
 
 impl VcpuCounters {
+    /// Whether the kernel's generic cache events count the last-level cache on this host,
+    /// which is verified only for x86_64 Intel. On AMD Zen they count L2, and on ARM64 PMUv3
+    /// L1D. Returns the CPU vendor otherwise.
+    pub(crate) fn verify_llc_events() -> Result<(), String> {
+        let vendor = std::fs::read_to_string("/proc/cpuinfo")
+            .ok()
+            .and_then(|cpuinfo| {
+                cpuinfo.lines().find_map(|line| {
+                    line.strip_prefix("vendor_id")
+                        .map(|rest| rest.trim_start_matches([' ', '\t', ':']).to_owned())
+                })
+            })
+            .unwrap_or_else(|| "unknown".to_owned());
+        if cfg!(target_arch = "x86_64") && vendor == "GenuineIntel" {
+            Ok(())
+        } else {
+            Err(vendor)
+        }
+    }
+
     /// Opens and reads one counter group on the calling thread, so a host without a usable
     /// PMU, or a kernel that forbids counting, is reported when the worker starts.
     pub(crate) fn probe() -> io::Result<()> {
@@ -97,8 +117,11 @@ impl VcpuCounters {
             }
             let mut total = state.retired;
             for group in state.counted.values_mut() {
-                if let Ok(values) = group.read() {
-                    total.add(values);
+                match group.read() {
+                    Ok(values) => total.add(values),
+                    // A failed read (grouped reads can fail with ENOMEM) keeps what the
+                    // thread had counted, so the lease's total does not dip.
+                    Err(_) => total.add(group.totals.scaled),
                 }
             }
             counts.insert(lease.clone(), total);
@@ -207,7 +230,12 @@ fn open_event(tid: i32, config: u64, leader: Option<&File>) -> io::Result<OwnedF
         config,
         read_format: PERF_FORMAT_TOTAL_TIME_ENABLED | PERF_FORMAT_TOTAL_TIME_RUNNING | PERF_FORMAT_GROUP,
         // Only the leader starts disabled; members follow it once the group is enabled.
-        flags: ATTR_EXCLUDE_KERNEL | ATTR_EXCLUDE_HV | if leader.is_none() { ATTR_DISABLED } else { 0 },
+        // Guest mode only: the vCPU thread's own host work (VM exit handling in the VMM and
+        // the kernel) is excluded, and so is the guest kernel.
+        flags: ATTR_EXCLUDE_KERNEL
+            | ATTR_EXCLUDE_HV
+            | ATTR_EXCLUDE_HOST
+            | if leader.is_none() { ATTR_DISABLED } else { 0 },
         ..PerfEventAttr::default()
     };
     let group = leader.map_or(-1, |leader| leader.as_raw_fd());
@@ -254,7 +282,7 @@ mod tests;
 
 mod constants;
 use constants::{
-    ATTR_DISABLED, ATTR_EXCLUDE_HV, ATTR_EXCLUDE_KERNEL, EVENTS, PERF_ATTR_SIZE_VER0, PERF_EVENT_IOC_ENABLE,
-    PERF_FLAG_FD_CLOEXEC, PERF_FORMAT_GROUP, PERF_FORMAT_TOTAL_TIME_ENABLED, PERF_FORMAT_TOTAL_TIME_RUNNING,
-    PERF_IOC_FLAG_GROUP, PERF_TYPE_HARDWARE,
+    ATTR_DISABLED, ATTR_EXCLUDE_HOST, ATTR_EXCLUDE_HV, ATTR_EXCLUDE_KERNEL, EVENTS, PERF_ATTR_SIZE_VER0,
+    PERF_EVENT_IOC_ENABLE, PERF_FLAG_FD_CLOEXEC, PERF_FORMAT_GROUP, PERF_FORMAT_TOTAL_TIME_ENABLED,
+    PERF_FORMAT_TOTAL_TIME_RUNNING, PERF_IOC_FLAG_GROUP, PERF_TYPE_HARDWARE,
 };

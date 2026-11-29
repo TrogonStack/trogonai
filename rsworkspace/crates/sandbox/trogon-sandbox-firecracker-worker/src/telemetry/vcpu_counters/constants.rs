@@ -22,6 +22,7 @@ pub(super) const PERF_FORMAT_GROUP: u64 = 1 << 3;
 pub(super) const ATTR_DISABLED: u64 = 1 << 0;
 pub(super) const ATTR_EXCLUDE_KERNEL: u64 = 1 << 5;
 pub(super) const ATTR_EXCLUDE_HV: u64 = 1 << 6;
+pub(super) const ATTR_EXCLUDE_HOST: u64 = 1 << 19;
 
 pub(super) const PERF_FLAG_FD_CLOEXEC: libc::c_ulong = 1 << 3;
 /// `_IO('$', 0)`.

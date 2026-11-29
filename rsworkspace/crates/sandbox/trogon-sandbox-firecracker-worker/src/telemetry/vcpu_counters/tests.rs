@@ -83,7 +83,7 @@ fn a_lease_whose_cgroup_is_gone_is_left_out() -> TestResult {
 
 #[test]
 #[ignore = "needs hardware performance counters: a PMU and kernel.perf_event_paranoid <= 2"]
-fn a_busy_vcpu_thread_is_counted_from_outside() -> TestResult {
+fn host_work_on_a_vcpu_thread_is_not_counted() -> TestResult {
     VcpuCounters::probe()?;
     let stop = Arc::new(AtomicBool::new(false));
     let (tid_tx, tid_rx) = mpsc::channel();
@@ -104,24 +104,24 @@ fn a_busy_vcpu_thread_is_counted_from_outside() -> TestResult {
     let leases = [("lease-a".to_owned(), cgroup.path().to_path_buf())];
     let mut counters = VcpuCounters::default();
 
-    let first = counters.sample(&leases).get("lease-a").copied().unwrap_or_default();
+    counters.sample(&leases);
+    assert_eq!(
+        counters.leases.get("lease-a").map(|lease| lease.counted.len()),
+        Some(1),
+        "the thread named like a vCPU gets a counter group"
+    );
     std::thread::sleep(Duration::from_millis(200));
-    let second = counters.sample(&leases).get("lease-a").copied().unwrap_or_default();
+    let busy = counters.sample(&leases).get("lease-a").copied().unwrap_or_default();
     stop.store(true, Ordering::Relaxed);
     let _ = spinning.join();
-
-    assert!(second.cycles > first.cycles, "{first:?} -> {second:?}");
-    assert!(second.instructions > first.instructions, "{first:?} -> {second:?}");
-    // A tight arithmetic loop retires well over one instruction per cycle.
-    let ipc = (second.instructions - first.instructions) as f64 / (second.cycles - first.cycles) as f64;
-    assert!(ipc > 1.0, "ipc {ipc}");
+    // The thread never enters a guest, so guest-only counters see none of its busy loop.
+    assert_eq!(busy, VcpuCounts::default());
 
     // A vCPU thread that leaves the cgroup keeps its counts in the lease's total.
     let without_thread = lease_cgroup(&[current_tid()])?;
     let leases = [("lease-a".to_owned(), without_thread.path().to_path_buf())];
-    let third = counters.sample(&leases).get("lease-a").copied().unwrap_or_default();
-    assert!(third.cycles >= second.cycles, "{second:?} -> {third:?}");
-    assert!(third.instructions >= second.instructions, "{second:?} -> {third:?}");
+    assert_eq!(counters.sample(&leases).get("lease-a").copied(), Some(busy));
+    assert_eq!(counters.leases.get("lease-a").map(|lease| lease.counted.len()), Some(0));
 
     assert!(counters.sample(&[]).is_empty());
     assert!(

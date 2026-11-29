@@ -34,6 +34,11 @@ pub enum LeaseUsageError {
     HardwareCountersUnavailable(#[source] std::io::Error),
     #[error("hardware counters are only supported on Linux")]
     HardwareCountersUnsupported,
+    #[error(
+        "hardware counters are only verified on x86_64 Intel, where the kernel's generic cache events count the \
+         last-level cache; this host reports {vendor:?}; use --lease-telemetry cgroup"
+    )]
+    HardwareCountersUnverified { vendor: String },
 }
 
 impl LeaseUsageCollector {
@@ -79,9 +84,13 @@ impl LeaseUsageCollector {
 
     /// Every `(lease, cgroup)` under the root that holds a VMM cgroup, in lease order.
     /// Other children of the parent, such as the worker's own subgroup, have no `vm` child.
-    fn lease_cgroups(&self) -> Vec<(String, PathBuf)> {
-        let Ok(entries) = std::fs::read_dir(&self.leases_root) else {
-            return Vec::new();
+    /// A parent that does not exist yet holds no leases; any other failure to list it is an
+    /// error, so a transient failure is not mistaken for every lease being released.
+    fn lease_cgroups(&self) -> std::io::Result<Vec<(String, PathBuf)>> {
+        let entries = match std::fs::read_dir(&self.leases_root) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
         };
         let mut leases: Vec<_> = entries
             .filter_map(Result::ok)
@@ -92,7 +101,7 @@ impl LeaseUsageCollector {
             })
             .collect();
         leases.sort();
-        leases
+        Ok(leases)
     }
 }
 
@@ -101,6 +110,7 @@ fn open_counters(mode: LeaseTelemetry) -> Result<Option<Mutex<VcpuCounters>>, Le
     if !mode.reads_hardware_counters() {
         return Ok(None);
     }
+    VcpuCounters::verify_llc_events().map_err(|vendor| LeaseUsageError::HardwareCountersUnverified { vendor })?;
     VcpuCounters::probe().map_err(LeaseUsageError::HardwareCountersUnavailable)?;
     Ok(Some(Mutex::new(VcpuCounters::default())))
 }
@@ -122,7 +132,20 @@ impl Collector for LeaseUsageCollector {
                 return Vec::new();
             }
         };
-        let leases = self.lease_cgroups();
+        // Held across discovery and sampling, so overlapping scrapes cannot sample an older
+        // lease list after a newer one and close the counters of a lease that just appeared.
+        #[cfg(target_os = "linux")]
+        let mut counters = self
+            .counters
+            .as_ref()
+            .map(|counters| counters.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+        let leases = match self.lease_cgroups() {
+            Ok(leases) => leases,
+            Err(error) => {
+                warn!(%error, root = %self.leases_root.display(), "listing lease cgroups failed");
+                return Vec::new();
+            }
+        };
         for (lease, cgroup) in &leases {
             // A lease released during the scrape has no cgroup left to read.
             if let Ok(usage) = CgroupUsage::read(cgroup) {
@@ -130,12 +153,8 @@ impl Collector for LeaseUsageCollector {
             }
         }
         #[cfg(target_os = "linux")]
-        if let Some(counters) = &self.counters {
-            let counts = counters
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .sample(&leases);
-            for (lease, counts) in counts {
+        if let Some(counters) = counters.as_mut() {
+            for (lease, counts) in counters.sample(&leases) {
                 families.record_vcpu(&lease, &counts);
             }
         }

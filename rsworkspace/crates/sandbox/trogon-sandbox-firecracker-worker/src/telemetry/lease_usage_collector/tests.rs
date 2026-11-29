@@ -129,3 +129,14 @@ fn hardware_counters_are_refused_off_linux() -> TestResult {
     assert!(matches!(result, Err(LeaseUsageError::HardwareCountersUnsupported)));
     Ok(())
 }
+
+#[test]
+fn a_cgroup_parent_that_cannot_be_listed_scrapes_empty_instead_of_failing() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let not_a_directory = dir.path().join("parent");
+    std::fs::write(&not_a_directory, "")?;
+    let registry = Registry::new();
+    LeaseUsageCollector::register(&registry, not_a_directory, LeaseTelemetry::Cgroup)?;
+    assert!(registry.gather().is_empty());
+    Ok(())
+}

@@ -156,7 +156,7 @@ After installation, check the service journal, the worker heartbeat, a lease wit
 The jailer caps each lease's CPU, memory and processes, but a lease can use everything it is allowed for its whole lifetime. Set `SANDBOX_FIRECRACKER_LEASE_TELEMETRY` to export what each lease does with that budget. Every value is read on the host, from the lease's cgroup and the VMM's vCPU threads, so nothing in the guest can switch it off or change it. The worker only exports the values and takes no action on them.
 
 - `cgroup` exports CPU time, time held back by the CPU limit, and CPU and memory pressure (PSI) per lease. A kernel without PSI exports no pressure series rather than zeros.
-- `hardware` adds cycles, instructions, and last-level cache references and misses, counted on the lease's `fc_vcpu` threads in guest user mode. The worker opens one counter group when it starts and refuses to start when the host cannot count, for example in a VM without a virtual PMU.
+- `hardware` adds cycles, instructions, and last-level cache references and misses, counted on the lease's `fc_vcpu` threads in guest user mode only: the guest kernel and the host's handling of VM exits are excluded. It is only verified on x86_64 Intel, where the kernel's generic cache events count the last-level cache; on AMD Zen they count L2 and on ARM64 L1D, so the worker refuses to start in `hardware` mode on other hosts. It also opens one counter group when it starts and refuses to start when the host cannot count, for example in a VM without a virtual PMU.
 
 Each series carries a `lease` label and disappears when the lease's cgroup is removed. Compute ratios at query time, for example instructions per cycle:
 
