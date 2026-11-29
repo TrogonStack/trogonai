@@ -52,3 +52,8 @@ pub(crate) const INITIALIZE_BACKOFF_START: std::time::Duration = std::time::Dura
 /// The longest wait between asks, so an agent that comes back is found within
 /// half a minute however long it was gone.
 pub(crate) const INITIALIZE_BACKOFF_MAX: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// How many turns a bridge runs at once unless configured: enough for a team's
+/// chats to be answered side by side, few enough that one agent is not handed
+/// a crowd.
+pub(crate) const DEFAULT_MAX_CONCURRENT_TURNS: std::num::NonZeroUsize = std::num::NonZeroUsize::MIN.saturating_add(15);

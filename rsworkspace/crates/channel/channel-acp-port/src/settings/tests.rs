@@ -261,3 +261,18 @@ fn token_user_ids_are_taken_as_they_are_and_refused_if_they_cannot_be_endpoints(
     };
     assert!(matches!(error, SettingsError::SeedUser { .. }), "{error}");
 }
+
+/// The turn limit has a default, and a value that is not a positive count is
+/// refused as the variable it came from.
+#[test]
+fn the_turn_limit_defaults_and_refuses_what_is_not_a_count() {
+    let env = InMemoryEnv::new();
+    env.set("TELEGRAM_BOT_TOKEN", "secret-token");
+    assert_eq!(load(&env).expect("settings").turn_limit.get(), 16);
+
+    env.set("CHANNEL_MAX_CONCURRENT_TURNS", "4");
+    assert_eq!(load(&env).expect("settings").turn_limit.get(), 4);
+
+    env.set("CHANNEL_MAX_CONCURRENT_TURNS", "0");
+    assert!(matches!(rejection(&env), SettingsError::TurnLimit(_)));
+}

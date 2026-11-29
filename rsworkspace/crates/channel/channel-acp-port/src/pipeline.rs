@@ -3,6 +3,7 @@
 //! decoding its raw payload ([`DecodeInbound`]) and talking to its API
 //! ([`SendTyping`], [`SendText`]).
 
+use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -25,6 +26,7 @@ use crate::dead_letters::{DeadLetters, Settled};
 use crate::lanes::Lanes;
 use crate::live_reply::{LiveReply, interval_after};
 use crate::outbound::{EditText, SendText, SendTyping};
+use crate::turn_limit::TurnLimit;
 
 /// Normalize one platform's raw inbound payload into the channel-neutral event
 /// and the place its reply goes.
@@ -157,6 +159,9 @@ struct Turn<R> {
     /// the one place it waits on the agent, so the writes around it are never
     /// cut short; raised anywhere else, the turn simply finishes first.
     stop: tokio::sync::Notify,
+    /// Set with `stop`, so a turn stopped before it started (waiting for room
+    /// under the turn limit) ends at once instead of doing a turn's work first.
+    stopped: std::cell::Cell<bool>,
 }
 
 impl<R> Turn<R> {
@@ -165,6 +170,45 @@ impl<R> Turn<R> {
     /// order; messages in two chats share nothing that needs ordering.
     fn lane(&self) -> &Endpoint {
         &self.event.endpoint
+    }
+}
+
+/// Turns due to start but held back by the turn limit, in the order they
+/// became due, except that a `/new` goes ahead of the rest (behind any earlier
+/// `/new`), the same rule a chat's own lane keeps.
+struct Ready<T> {
+    turns: VecDeque<Rc<Turn<T>>>,
+    ahead: usize,
+}
+
+impl<T> Default for Ready<T> {
+    fn default() -> Self {
+        Self {
+            turns: VecDeque::new(),
+            ahead: 0,
+        }
+    }
+}
+
+impl<T> Ready<T> {
+    fn push(&mut self, turn: Rc<Turn<T>>) {
+        match turn.admission {
+            Admission::Preempt => {
+                self.turns.insert(self.ahead, turn);
+                self.ahead += 1;
+            }
+            Admission::Queue => self.turns.push_back(turn),
+        }
+    }
+
+    fn pop(&mut self) -> Option<Rc<Turn<T>>> {
+        let turn = self.turns.pop_front()?;
+        self.ahead = self.ahead.saturating_sub(1);
+        Some(turn)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.turns.is_empty()
     }
 }
 
@@ -181,6 +225,7 @@ fn enqueue<R>(lanes: &mut Lanes<Endpoint, Rc<Turn<R>>>, turn: Rc<Turn<R>>) -> Op
                 .filter(|current| current.admission == Admission::Queue)
             {
                 current.stop.notify_one();
+                current.stopped.set(true);
             }
             lanes.push_ahead(lane, turn)
         }
@@ -249,8 +294,18 @@ where
     /// receiving from the consumer are logged and skipped. Dropping the future
     /// abandons any turns in flight, which are then redelivered like any other
     /// unacked message.
-    pub async fn consume<M, E>(&self, mut messages: M, progress_every: Duration, dead_letters: &DeadLetters)
-    where
+    ///
+    /// At most `limit` turns run at once across every chat. A chat whose turn
+    /// is due while the bridge is at the limit waits, in the order its turn
+    /// became due (a `/new` ahead of the rest), and starts as the next turn
+    /// anywhere ends; it is heartbeated meanwhile like any pending message.
+    pub async fn consume<M, E>(
+        &self,
+        mut messages: M,
+        progress_every: Duration,
+        limit: TurnLimit,
+        dead_letters: &DeadLetters,
+    ) where
         M: futures::Stream<Item = Result<async_nats::jetstream::Message, E>> + Unpin,
         E: std::fmt::Display,
     {
@@ -260,10 +315,17 @@ where
         // from one chat still join their lane in the order they arrived.
         let mut admitting = FuturesOrdered::new();
         let mut running = FuturesUnordered::new();
+        // Turns due to start but held back by the limit.
+        let mut ready = Ready::default();
         let mut progress = interval_after(progress_every);
         let mut open = true;
 
-        while open || !admitting.is_empty() || !running.is_empty() {
+        while open || !admitting.is_empty() || !running.is_empty() || !ready.is_empty() {
+            while running.len() < limit.get()
+                && let Some(due) = ready.pop()
+            {
+                running.push(self.run_turn(due, dead_letters));
+            }
             tokio::select! {
                 next = messages.next(), if open => match next {
                     None => open = false,
@@ -282,21 +344,24 @@ where
                     }),
                 },
                 Some(admitted) = admitting.next(), if !admitting.is_empty() => {
-                    if let Some(start) = admitted.and_then(|turn| enqueue(&mut lanes, Rc::new(turn))) {
-                        running.push(self.run_turn(start, dead_letters));
+                    if let Some(due) = admitted.and_then(|turn| enqueue(&mut lanes, Rc::new(turn))) {
+                        ready.push(due);
                     }
                 }
                 Some(lane) = running.next(), if !running.is_empty() => {
                     if let Some(next) = lanes.finish(&lane) {
-                        running.push(self.run_turn(next, dead_letters));
+                        ready.push(next);
                     }
                 }
                 _ = progress.tick() => {
-                    for turn in lanes.iter() {
+                    // All at once: a backlog held back by the turn limit is
+                    // marked in one round rather than one message at a time.
+                    let marks = lanes.iter().map(|turn| async move {
                         if let Err(e) = turn.msg.ack_with(AckKind::Progress).await {
                             warn!(error = %e, endpoint = %turn.lane(), "Failed to mark a pending message in progress");
                         }
-                    }
+                    });
+                    futures::future::join_all(marks).await;
                 }
             }
         }
@@ -335,6 +400,7 @@ where
                     new_session,
                     admission,
                     stop: tokio::sync::Notify::new(),
+                    stopped: std::cell::Cell::new(false),
                 }))
             }
             None => ack(&msg).await.map(|()| None),
@@ -344,6 +410,12 @@ where
     /// Run one turn to its end and hand back its lane, so the next message
     /// waiting in that chat can start.
     async fn run_turn(&self, turn: Rc<Turn<D::ReplyTo>>, dead_letters: &DeadLetters) -> Endpoint {
+        if turn.stopped.get() {
+            if let Err(e) = self.stopped(&turn.msg, &turn.event).await {
+                self.fail(&turn.msg, &e, Some(turn.lane()), dead_letters).await;
+            }
+            return turn.lane().clone();
+        }
         if let Err(e) = self.process(&turn).await {
             self.fail(&turn.msg, &e, Some(turn.lane()), dead_letters).await;
         }

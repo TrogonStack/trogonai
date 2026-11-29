@@ -35,6 +35,7 @@ mod outbound;
 mod pipeline;
 mod runtime;
 mod settings;
+mod turn_limit;
 
 pub(crate) use acp_port::{AcpBridge, AcpPort, SessionMethods};
 pub use bot_token::{BlankBotTokenError, BotToken};
@@ -50,3 +51,4 @@ pub use outbound::{EditText, SendText, SendTyping};
 pub use pipeline::{DecodeInbound, Pipeline, PipelineError, sender_endpoint};
 pub use runtime::{BootError, BridgeRuntime, RunError, SeedError, ServeError, seed_principals};
 pub use settings::{BridgeSettings, Platform, SeedUserError, SettingsError, UserIdFormat, non_blank_var};
+pub use turn_limit::TurnLimit;

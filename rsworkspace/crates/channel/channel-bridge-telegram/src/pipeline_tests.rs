@@ -4,7 +4,7 @@ use acp_nats::ClientHandler;
 use agent_client_protocol::v1::schema::{ContentBlock, ContentChunk, SessionNotification, SessionUpdate, TextContent};
 use channel_acp_port::{
     BufferedRenderClient, DeadLetters, DeliveryLimit, EditText, Pipeline, PipelineError, SendText, SendTyping,
-    chunk_utf16,
+    TurnLimit, chunk_utf16,
 };
 use futures::StreamExt;
 use std::cell::{Cell, RefCell};
@@ -1505,7 +1505,12 @@ async fn consume_answers_other_chats_while_one_turn_is_slow_and_keeps_each_chat_
     };
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         tokio::join!(
-            pipeline.consume(messages, std::time::Duration::from_secs(5), &dead_letters),
+            pipeline.consume(
+                messages,
+                std::time::Duration::from_secs(5),
+                TurnLimit::default(),
+                &dead_letters
+            ),
             release_once_fast_is_answered
         )
     })
@@ -1598,7 +1603,7 @@ async fn messages_pending_longer_than_ack_wait_are_not_redelivered_while_heartbe
         let messages = messages.take_until(deadline);
         tokio::time::timeout(
             std::time::Duration::from_secs(20),
-            pipeline.consume(messages, progress_every, &dead_letters),
+            pipeline.consume(messages, progress_every, TurnLimit::default(), &dead_letters),
         )
         .await
         .expect("consume drains once the stream ends");
@@ -1654,7 +1659,12 @@ async fn new_session_stops_the_running_turn_instead_of_waiting_behind_it() {
     };
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         tokio::join!(
-            pipeline.consume(messages, std::time::Duration::from_secs(5), &dead_letters),
+            pipeline.consume(
+                messages,
+                std::time::Duration::from_secs(5),
+                TurnLimit::default(),
+                &dead_letters
+            ),
             reset_once_stuck
         )
     })
@@ -1718,7 +1728,12 @@ async fn a_redelivered_new_session_that_was_already_answered_stops_nothing() {
     };
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         tokio::join!(
-            pipeline.consume(messages, std::time::Duration::from_secs(5), &dead_letters),
+            pipeline.consume(
+                messages,
+                std::time::Duration::from_secs(5),
+                TurnLimit::default(),
+                &dead_letters
+            ),
             replay_then_release
         )
     })
@@ -1780,7 +1795,12 @@ async fn a_message_that_fails_its_last_delivery_becomes_a_dead_letter() {
     let messages = consumer.messages().await.expect("messages").take(4);
     tokio::time::timeout(
         std::time::Duration::from_secs(20),
-        pipeline.consume(messages, std::time::Duration::from_secs(5), &dead_letters),
+        pipeline.consume(
+            messages,
+            std::time::Duration::from_secs(5),
+            TurnLimit::default(),
+            &dead_letters,
+        ),
     )
     .await
     .expect("both messages are delivered twice and then settled");
@@ -1929,4 +1949,118 @@ async fn a_partial_reply_whose_turn_fails_is_marked_as_interrupted() {
         harness.outbound.edits.borrow().last(),
         Some(&(0, "Hello\n\n(interrupted; answering again)".to_string()))
     );
+}
+
+/// Lanes keep one chat in order but bound nothing across chats; the turn limit
+/// does. With room for one turn, a second chat's message waits while the
+/// first chat's turn runs, and goes as soon as it ends, rather than being
+/// dropped or prompting the agent alongside it.
+#[tokio::test]
+async fn turns_past_the_limit_wait_for_a_running_turn_to_end() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "LIMIT", std::time::Duration::from_secs(30), &[42, 43]).await;
+    publish_update(&js, "limit.message", raw_update(1, 42, 42, "first")).await;
+    publish_update(&js, "limit.message", raw_update(2, 43, 43, "second")).await;
+
+    let harness = Harness::new("hi there");
+    let release_first = harness.port.hold_prompt("first");
+    let decoder = harness.decoder();
+    let pipeline = harness.pipeline(&store, &decoder);
+    let consumer: async_nats::jetstream::consumer::PullConsumer =
+        stream.get_consumer("bridge-test").await.expect("consumer");
+    let messages = consumer.messages().await.expect("messages").take(2);
+    let one_turn = TurnLimit::new(std::num::NonZeroUsize::MIN);
+    let dead_letters = no_dead_letters(&js).await;
+
+    let watch = async {
+        // Long enough for an unlimited bridge to have prompted both chats.
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        let prompted: Vec<String> = harness.port.prompted.borrow().iter().map(|(_, t)| t.clone()).collect();
+        release_first.notify_one();
+        prompted
+    };
+    let ((), while_held) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(
+            pipeline.consume(messages, std::time::Duration::from_secs(5), one_turn, &dead_letters),
+            watch
+        )
+    })
+    .await
+    .expect("the held chat's turn ends and the waiting one runs");
+
+    assert_eq!(while_held, ["first"], "the second chat waits for room");
+    let prompted: Vec<String> = harness.port.prompted.borrow().iter().map(|(_, t)| t.clone()).collect();
+    assert_eq!(prompted, ["first", "second"], "and then it runs");
+    let info = settled_consumer_info(&stream, "bridge-test", 0).await;
+    assert_eq!(info.num_ack_pending, 0);
+}
+
+/// A turn waiting for room under the limit that a `/new` stops never starts its
+/// work: no prompt, no session, no reply. The reset itself is answered once
+/// there is room.
+#[tokio::test]
+async fn a_new_session_stops_a_turn_still_waiting_for_room_without_running_it() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "WAITING", std::time::Duration::from_secs(30), &[42, 43]).await;
+    publish_update(&js, "waiting.message", raw_update(1, 42, 42, "busy")).await;
+    publish_update(&js, "waiting.message", raw_update(2, 43, 43, "never run")).await;
+
+    let harness = Harness::new("hi there");
+    let release_busy = harness.port.hold_prompt("busy");
+    let decoder = harness.decoder();
+    let pipeline = harness.pipeline(&store, &decoder);
+    let consumer: async_nats::jetstream::consumer::PullConsumer =
+        stream.get_consumer("bridge-test").await.expect("consumer");
+    let messages = consumer.messages().await.expect("messages").take(3);
+    let one_turn = TurnLimit::new(std::num::NonZeroUsize::MIN);
+    let dead_letters = no_dead_letters(&js).await;
+
+    let reset_then_release = async {
+        while harness.port.prompted.borrow().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        // The second chat's message is admitted and waiting by now.
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        publish_update(&js, "waiting.message", raw_update(3, 43, 43, "/new")).await;
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        release_busy.notify_one();
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(
+            pipeline.consume(messages, std::time::Duration::from_secs(5), one_turn, &dead_letters),
+            reset_then_release
+        )
+    })
+    .await
+    .expect("every message settles");
+
+    let prompted: Vec<String> = harness.port.prompted.borrow().iter().map(|(_, t)| t.clone()).collect();
+    assert_eq!(prompted, ["busy"], "the stopped turn never reached the agent");
+    assert_eq!(
+        *harness.port.sessions_created.borrow(),
+        1,
+        "nor opened a session the reset would only release"
+    );
+    assert_eq!(
+        *harness.outbound.typing.borrow(),
+        1,
+        "nor showed the user it was typing"
+    );
+    let to_43: Vec<String> = harness
+        .outbound
+        .sent
+        .borrow()
+        .iter()
+        .filter(|(chat, _)| *chat == 43)
+        .map(|(_, text)| text.clone())
+        .collect();
+    assert_eq!(
+        to_43,
+        [channel_acp_port::NEW_SESSION_ACKNOWLEDGEMENT],
+        "only the reset is answered there"
+    );
+    let info = settled_consumer_info(&stream, "bridge-test", 0).await;
+    assert_eq!(info.num_ack_pending, 0, "the stopped message is acked too");
 }

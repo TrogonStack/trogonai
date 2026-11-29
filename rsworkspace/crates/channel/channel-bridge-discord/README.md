@@ -42,7 +42,7 @@ cleanly.
 | `DISCORD_INBOUND_STREAM` | `DISCORD` | Stream the gateway's Discord source provisions. |
 | `DISCORD_INBOUND_SUBJECT` | `discord.message_create` | Filter on that stream. |
 | `CHANNEL_SEED_DISCORD_USERS` | none | Comma-separated Discord user ids to link at boot. |
-| `CHANNEL_PREFIX`, `CHANNEL_AGENT_ID`, `CHANNEL_AGENT_CWD`, `CHANNEL_NEW_SESSION_TRIGGERS`, `ACP_PREFIX`, `NATS_*` | | As for `channel-bridge-telegram`. |
+| `CHANNEL_PREFIX`, `CHANNEL_AGENT_ID`, `CHANNEL_AGENT_CWD`, `CHANNEL_NEW_SESSION_TRIGGERS`, `CHANNEL_MAX_CONCURRENT_TURNS`, `ACP_PREFIX`, `NATS_*` | | As for `channel-bridge-telegram`. |
 
 The gateway's default intents exclude privileged ones. Discord still sends
 message content for DMs and for messages that mention the bot, which is all

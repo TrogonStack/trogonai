@@ -289,7 +289,12 @@ where
                 ids: &UuidV7Generator,
             };
             pipeline
-                .consume(messages, INBOUND_PROGRESS_INTERVAL, dead_letters)
+                .consume(
+                    messages,
+                    INBOUND_PROGRESS_INTERVAL,
+                    self.settings.turn_limit,
+                    dead_letters,
+                )
                 .await;
             Err(RunError::InboundEnded)
         };
