@@ -177,63 +177,70 @@ bytes when the change commits. "Revoked" is only a guarantee if the range reader
 states which replies the change can still let through, and the answer cannot be
 inferred from the availability value alone.
 
-The contract the reader must keep: once a change that hides an artifact from a
-caller is acknowledged, no reply that was authorized under the earlier policy is
-handed to the transport afterwards. Replies the transport accepted before the
-acknowledgement can still arrive later. That boundary is inherent to any
-broker, so the guarantee is about publication order, not delivery.
+The range reader keeps a two-part contract:
 
-This differs from credential revocation
-([ADR#0049](../adr/0049-revocation-latency-target.md)). There, a cache becomes
-correct within a latency target and the TTL is the backstop. A range reply has
-no cache to invalidate. Once its bytes leave, the change can no longer reach
-them, so the bound has to come from ordering the decision and the publication
-against the policy write.
+1. **New checks see the change.** Once a change that hides an artifact from a
+   caller is acknowledged, every access check that starts afterwards denies it.
+   The reader reads the policy at a revision no older than the acknowledged
+   change, such as a NATS KV revision or a Postgres read after commit. This is
+   the [Zanzibar](https://research.google/pubs/zanzibar-googles-consistent-global-authorization-system/)
+   "new enemy" rule. It is cheap in every store tested.
+2. **Replies already authorized drain within a stated window.** A reply whose
+   check passed before the acknowledgement can still be delivered, but only
+   within a bound the deployment states, as
+   [ADR#0049](../adr/0049-revocation-latency-target.md) does for credentials.
+   The bound is a deadline carried with the request and enforced where the
+   reply is delivered. A responder cannot enforce it on itself, because a
+   process can pause between its check and its publication for any length of
+   time.
+
+An artifact that needs a hard cutoff, where no old-policy reply reaches the
+caller after the acknowledgement, gets it by fencing the recipient, not the
+responders. The broker revokes the caller's permission on its reply subject or
+refuses its credentials, or a delivery gateway drops replies stamped with a
+policy revision older than the caller's latest change. This is the fencing-token
+pattern: only the receiving side can reject a stale write. Making every
+responder serialize its publication with the policy write was tested and costs
+more for a weaker result, as below.
 
 The [output-audience experiments](https://github.com/TrogonStack/trogonai/blob/main/experiments/output-audience/README.md)
-tested this against a SQLite policy store, with responders on one host and a
-reader on another over NATS. They establish what any implementation of the
-range reader has to account for:
+tried to hold a hard cutoff at the responders, using SQLite, Postgres and NATS
+KV policy stores, with responders on one host and a reader on another over NATS.
+They show why the contract above does not ask for that:
 
-- The decision and the publication need one serialization with the policy write.
+- It needs the decision and the publication serialized with the policy write.
   A responder that reads the policy, releases its transaction and then publishes
   can publish after the change commits. Holding a write reservation from the
   audience check through the broker flush closed that window in every ordering,
   crash and retry case tested.
-- A read transaction can carry the same guarantee if the policy commit waits
-  for it. In SQLite's rollback-journal mode a commit waits for every open
-  reader, so a reader that keeps its transaction through the broker flush
-  publishes before the change is acknowledged.
-- Snapshot isolation does not provide it. Under SQLite WAL, a policy commit does
-  not wait for open readers. A reader holding an older snapshot still sees the
-  old audience and publishes after the change is acknowledged. A store whose
-  reads never block writes needs the change itself to wait for readers that
-  started before it to finish publishing. Rechecking after publication is too
-  late, because the bytes are already gone.
-- The guarantee costs throughput. A write reservation per read let one reply
-  out at a time across the responder pool. Shared read transactions queued less
-  but made each policy commit wait for every open reader. The experiments
-  measured both. Their numbers come from a loaded test host and size nothing.
-- A policy change has to be idempotent under retry. The writer that crashed
-  after committing but before acknowledging was retried with the same operation
-  id. It had to return the original result, not apply the change a second time.
-- A stalled reader forces a choice between blocking and fencing. A reader can
-  pause between its decision and its publication. Either the change waits for
-  it, possibly forever, or a timeout releases the reader's claim. A released
-  reader that wakes still publishes its old reply unless the broker has stopped
-  it. Postgres `SELECT ... FOR SHARE` held through the publication keeps the
-  contract while the reader's session lives. If the server ends that session,
-  the lock is released without the reader knowing, so the bound has to be the
-  writer's `lock_timeout`, which refuses the change instead. A NATS KV policy
-  works when readers lease, watch the key and re-decide before publishing. A
-  stalled reader then has to be fenced at the broker. Closing its connection is
-  not enough: async-nats delivered the reply it had queued after reconnecting.
-  The broker also has to refuse the reader's credentials.
+- It costs throughput. A write reservation per read let one reply out at a time
+  across the responder pool. Shared read transactions in SQLite's
+  rollback-journal mode queued less but made each policy commit wait for every
+  open reader. The numbers come from a loaded test host and size nothing.
+- Snapshot isolation does not provide it. Under SQLite WAL, a Postgres plain
+  `SELECT` or a NATS KV get, a reader holding an older snapshot still sees the
+  old audience and publishes after the change is acknowledged.
+- A stalled reader forces a choice between blocking the change and releasing the
+  reader. Postgres `SELECT ... FOR SHARE` held through the publication keeps the
+  cutoff while the reader's session lives. If the server ends that session, the
+  lock is released without the reader knowing, so the only safe bound is the
+  writer's `lock_timeout`, which refuses the change instead. A KV lease, watch
+  and re-decide barrier holds until a stall outlasts the lease.
+- Closing a stalled reader's connection is not a fence. async-nats delivered the
+  reply it had queued after reconnecting. Refusing the reader's credentials at
+  the broker did keep the cutoff. The fence that held was the broker's, which is
+  why the hard cutoff above is placed there.
+
+Whichever contract an artifact uses, a policy change has to be idempotent under
+retry. The writer that crashed after committing but before acknowledging was
+retried with the same operation id. It had to return the original result, not
+apply the change a second time.
 
 None of this is built. The range reader, the availability resolver and the
 transport binding are still listed under Status as not shipped. Whichever store
-backs the availability resolver has to show how it keeps the contract above
-before `HIDDEN` can be relied on for an artifact whose access changes.
+backs the availability resolver has to show how it keeps part 1 and states the
+window for part 2 before `HIDDEN` can be relied on for an artifact whose access
+changes.
 
 ## Successive ranges are the streaming primitive
 
