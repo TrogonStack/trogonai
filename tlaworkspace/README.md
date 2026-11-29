@@ -4,7 +4,7 @@ Formal models of protocols the code depends on, checked with TLC. A model
 covers the design, not the Rust: a passing check means the design holds under
 every interleaving within the model's bounds, and the code still needs its own
 tests. TLA+ has its own toolchain (TLC), which is why it gets a workspace of its
-own (ADR#0005).
+own ([ADR#0005](../docs/adr/0005-polyglot-workspace-layout.md)).
 
 ## Checking
 
