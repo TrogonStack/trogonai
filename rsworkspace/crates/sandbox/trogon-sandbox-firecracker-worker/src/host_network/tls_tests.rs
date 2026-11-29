@@ -926,4 +926,4 @@ async fn a_policy_update_cannot_add_a_credential_provider_the_lease_was_not_star
     Ok(())
 }
 
-mod native_roots;
+mod native_roots_tests;

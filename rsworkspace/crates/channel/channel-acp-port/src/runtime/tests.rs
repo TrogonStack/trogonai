@@ -55,8 +55,10 @@ async fn a_missing_stream_is_a_boot_failure_that_names_it() {
     let Err(error) = open_inbound(&js, &settings("NOWHERE", ""), "bridge-boot", None).await else {
         panic!("a bridge must not start without its stream");
     };
-    assert!(matches!(error, BootError::StreamMissing { .. }), "{error:?}");
-    assert!(error.to_string().contains("'NOWHERE'"), "{error}");
+    assert!(
+        matches!(&error, BootError::StreamMissing { stream, .. } if stream == "NOWHERE"),
+        "{error:?}"
+    );
 }
 
 /// Without the claim bucket an oversized message arrives one day and cannot be
