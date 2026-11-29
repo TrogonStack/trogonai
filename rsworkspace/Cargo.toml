@@ -137,6 +137,8 @@ trogonai-harness-workspace = { path = "crates/harness/trogonai-harness-workspace
 trogonai-harness-text = { path = "crates/harness/trogonai-harness-text" }
 trogonai-harness-types = { path = "crates/harness/trogonai-harness-types" }
 trogonai-harness-tool-text = { path = "crates/harness/trogonai-harness-tool-text" }
+trogonai-harness-images = { path = "crates/harness/trogonai-harness-images" }
+trogonai-harness-lsp = { path = "crates/harness/trogonai-harness-lsp" }
 
 # A2A
 a2a = { package = "a2a-lf", version = "=0.3.0" }
@@ -267,6 +269,7 @@ signal-hook-registry = "=1.4.8"
 nix = { version = "=0.31.2", default-features = false, features = ["fs", "signal", "term", "user"] }
 chrono = "=0.4.45"
 ipnet = "=2.12.1"
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 k8s-openapi = { version = "=0.28.0", features = ["latest"] }
 kube = { version = "=4.2.0", default-features = false, features = ["aws-lc-rs", "client", "runtime", "rustls-tls", "ws"] }
 chrono-tz = "=0.10.4"
