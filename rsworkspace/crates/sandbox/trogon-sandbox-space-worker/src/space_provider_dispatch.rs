@@ -27,7 +27,7 @@ impl SpaceProvider {
             target,
         };
         self.ledger
-            .dispatch(&identity, || {
+            .dispatch(&identity, &request.tenant, || {
                 self.lease_inner(request, &dispatch.lease_id, Some(&identity))
             })
             .await
@@ -35,7 +35,8 @@ impl SpaceProvider {
 
     /// Deletes the sandbox of a dispatch attempt and records the result.
     pub async fn cleanup_dispatch(&self, request: &ProviderCleanupRequest) -> ProviderCleanupResponse {
-        self.ledger.cleanup(request, |state| self.teardown(state)).await
+        // This worker's cleanups carry no signed scope, so none names a tenant for the ledger to check.
+        self.ledger.cleanup(request, None, |state| self.teardown(state)).await
     }
 
     async fn teardown(&self, state: CleanupState) -> Result<(), SpaceProviderError> {

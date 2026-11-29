@@ -176,7 +176,7 @@ async fn a_lease_whose_attempt_is_being_cleaned_stops_serving_commands() -> Test
     let rig = rig().await?;
     let identity = dispatched(&rig, "lease-1").await?;
     rig.ledger
-        .cleanup(&cleanup_request(identity.clone()), |_| async {
+        .cleanup(&cleanup_request(identity.clone()), None, |_| async {
             Err::<(), std::io::Error>(std::io::Error::other("vendor down"))
         })
         .await;
@@ -318,7 +318,7 @@ async fn a_cleanup_of_an_attempt_without_a_receipt_fails() -> TestResult {
     let identity = identity("lease-1", epoch()?)?;
     let attempt = rig
         .ledger
-        .dispatch(&identity, || async {
+        .dispatch(&identity, &trogon_sandbox_contract::TenantId::new("t")?, || async {
             Err::<ProviderLease, _>(trogon_sandbox_protocol::AttemptLedgerError::Allocation("no".into()))
         })
         .await;
@@ -348,7 +348,7 @@ async fn a_cleanup_of_a_lease_this_process_does_not_hold_skips_a_sandbox_already
         .reserve(&TenantId::new("t")?, &identity, Some(recovery))
         .await?;
     rig.ledger
-        .dispatch(&identity, || async {
+        .dispatch(&identity, &trogon_sandbox_contract::TenantId::new("t")?, || async {
             Ok::<_, trogon_sandbox_protocol::AttemptLedgerError>(adopted)
         })
         .await?;

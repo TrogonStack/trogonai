@@ -40,7 +40,7 @@ impl TargetedHost for K8sTargetedHost {
         let receipt = self
             .store
             .ledger
-            .dispatch(&identity, || async {
+            .dispatch(&identity, &payload.request.tenant, || async {
                 let _gate = self.provider.authority_gate(lease).lock_owned().await;
                 let mut receipt = self
                     .provider
@@ -163,7 +163,7 @@ impl K8sTargetedHost {
         }
         self.store
             .ledger
-            .cleanup(request, |state| async move {
+            .cleanup(request, tenant, |state| async move {
                 let _gate = self.provider.authority_gate(lease).lock_owned().await;
                 // Cleanup can arrive while dispatch is still acquiring its first resource.
                 // Re-read custody after the ledger has waited out that allocation.

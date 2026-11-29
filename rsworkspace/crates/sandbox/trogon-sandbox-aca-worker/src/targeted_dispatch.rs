@@ -41,7 +41,7 @@ impl AcaWorkerProvider {
             target,
         };
         ledger
-            .dispatch(&identity, || async {
+            .dispatch(&identity, &dispatch.request.tenant, || async {
                 let session = SessionIdentifier::generate();
                 let planned = ProviderLease {
                     epoch: identity.target.epoch,
@@ -79,7 +79,7 @@ impl AcaWorkerProvider {
             return failed(AcaDispatchError::TargetMismatch);
         }
         ledger
-            .cleanup(request, |state| async move {
+            .cleanup(request, Some(tenant), |state| async move {
                 if state.backend_cleaned {
                     return Ok(());
                 }

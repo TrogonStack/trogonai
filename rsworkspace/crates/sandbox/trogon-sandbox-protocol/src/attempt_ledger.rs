@@ -10,7 +10,7 @@ use serde::Deserialize;
 use tokio::sync::Mutex;
 use trogon_sandbox_contract::{
     CancelIntent, DispatchAttemptId, LeaseAttemptIdentity, LeaseId, ProviderCleanupRequest, ProviderCleanupResponse,
-    ProviderKind, ProviderLease, WorkerId,
+    ProviderKind, ProviderLease, TenantId, WorkerId,
 };
 
 use crate::attempt_ledger_storage::{create_private_file, initialize, read_state, write_state};
@@ -380,10 +380,16 @@ impl AttemptLedger {
         Ok(())
     }
 
-    /// Runs `allocate` for a new attempt, durably recording the start before and the receipt after. An attempt that
-    /// was already allocated returns its receipt without running `allocate` again. A failed `allocate` comes back as
-    /// its own error, so a ledger failure raised inside it still reads as one rather than as the attempt's outcome.
-    pub async fn dispatch<F, Fut, E>(&self, identity: &LeaseAttemptIdentity, allocate: F) -> Result<ProviderLease, E>
+    /// Runs `allocate` for a new attempt of `tenant`, durably recording the start, with the tenant, before and the
+    /// receipt after. An attempt that was already allocated returns its receipt without running `allocate` again; one
+    /// recorded for another tenant is refused. A failed `allocate` comes back as its own error, so a ledger failure
+    /// raised inside it still reads as one rather than as the attempt's outcome.
+    pub async fn dispatch<F, Fut, E>(
+        &self,
+        identity: &LeaseAttemptIdentity,
+        tenant: &TenantId,
+        allocate: F,
+    ) -> Result<ProviderLease, E>
     where
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<ProviderLease, E>>,
@@ -391,7 +397,7 @@ impl AttemptLedger {
     {
         self.validate(identity)?;
         let _gate = self.gate(identity).lock_owned().await;
-        if let Some(receipt) = self.begin_attempt(identity).await? {
+        if let Some(receipt) = self.begin_attempt(identity, tenant).await? {
             return Ok(receipt);
         }
         let receipt = allocate().await?;
@@ -402,12 +408,13 @@ impl AttemptLedger {
     async fn begin_attempt(
         &self,
         identity: &LeaseAttemptIdentity,
+        tenant: &TenantId,
     ) -> Result<Option<ProviderLease>, AttemptLedgerError> {
         self.check_backing_file()?;
         let mut database = self.database.lock().await;
         let tx = database.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if let Some(existing) = self.read(&tx, &identity.target.attempt_id)? {
-            if existing.identity != *identity {
+            if existing.identity != *identity || existing.tenant.as_ref().is_some_and(|owner| owner != tenant) {
                 return Err(AttemptLedgerError::AttemptIdentityReused);
             }
             return match existing.phase {
@@ -428,6 +435,7 @@ impl AttemptLedger {
                 phase: AttemptPhase::Starting,
                 intent: CancelIntent::Release,
                 backend_cleaned: false,
+                tenant: Some(tenant.clone()),
             },
         )?;
         tx.commit()?;
@@ -470,17 +478,27 @@ impl AttemptLedger {
 
     /// Marks the attempt for cleanup, runs `teardown` on its record when a backend allocation was started, and
     /// durably records the result. A repeated cleanup of a cleaned attempt succeeds without running `teardown`.
-    pub async fn cleanup<F, Fut, E>(&self, request: &ProviderCleanupRequest, teardown: F) -> ProviderCleanupResponse
+    ///
+    /// `tenant` is the tenant the cleanup was signed for, or `None` for one the worker starts itself, such as an
+    /// authority purge. A cleanup signed for a tenant other than the attempt's is refused before it changes anything,
+    /// so it cannot cancel an allocation in flight or retire a ready attempt.
+    pub async fn cleanup<F, Fut, E>(
+        &self,
+        request: &ProviderCleanupRequest,
+        tenant: Option<&TenantId>,
+        teardown: F,
+    ) -> ProviderCleanupResponse
     where
         F: FnOnce(CleanupState) -> Fut,
         Fut: Future<Output = Result<(), E>>,
         E: Into<Box<dyn std::error::Error + Send + Sync>>,
     {
-        match self.cleanup_inner(request, teardown).await {
+        match self.cleanup_inner(request, tenant, teardown).await {
             Ok(()) => ProviderCleanupResponse::Cleaned {
                 identity: request.identity.clone(),
                 intent: request.intent,
             },
+            Err(AttemptLedgerError::CleanupTenantMismatch) => crate::refused_cleanup(request),
             Err(error) => ProviderCleanupResponse::Failed {
                 identity: request.identity.clone(),
                 message: error.to_string(),
@@ -491,6 +509,7 @@ impl AttemptLedger {
     async fn cleanup_inner<F, Fut, E>(
         &self,
         request: &ProviderCleanupRequest,
+        tenant: Option<&TenantId>,
         teardown: F,
     ) -> Result<(), AttemptLedgerError>
     where
@@ -509,6 +528,10 @@ impl AttemptLedger {
                     if existing.identity != *identity {
                         return Err(AttemptLedgerError::CleanupIdentityReused);
                     }
+                    // Checked in the transaction that would mark the attempt, so no allocation can slip between.
+                    if tenant.is_some_and(|signed| existing.tenant.as_ref().is_some_and(|owner| owner != signed)) {
+                        return Err(AttemptLedgerError::CleanupTenantMismatch);
+                    }
                     if existing.phase == AttemptPhase::Cleaned
                         && (existing.intent == CancelIntent::Purge || request.intent == CancelIntent::Release)
                     {
@@ -523,6 +546,7 @@ impl AttemptLedger {
                     phase: AttemptPhase::CleanupRequested,
                     intent: request.intent,
                     backend_cleaned: false,
+                    tenant: tenant.cloned(),
                 },
             };
             if request.intent == CancelIntent::Purge {

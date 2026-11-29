@@ -159,7 +159,7 @@ impl DockerWorkerProvider {
             .dispatch_ledger()
             .context("Docker targeted intake is unavailable")?;
         let receipt = ledger
-            .dispatch(&identity, || async {
+            .dispatch(&identity, &payload.request.tenant, || async {
                 let _gate = self.authority_gate(&payload.lease_id).lock_owned().await;
                 ensure!(
                     !self.active.lock().await.contains_key(payload.lease_id.as_str()),
@@ -244,7 +244,7 @@ impl DockerWorkerProvider {
             return failed(anyhow::anyhow!("Docker targeted cleanup is unavailable"));
         };
         ledger
-            .cleanup(request, |state| async move {
+            .cleanup(request, Some(tenant), |state| async move {
                 let receipt = state
                     .receipt
                     .context("started Docker allocation has no retained native receipt")?;

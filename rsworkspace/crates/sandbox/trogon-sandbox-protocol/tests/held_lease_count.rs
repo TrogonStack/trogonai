@@ -28,16 +28,20 @@ fn identity(ledger: &AttemptLedger, lease: &str) -> Boxed<LeaseAttemptIdentity> 
 async fn dispatched(ledger: &AttemptLedger, lease: &str) -> Boxed<LeaseAttemptIdentity> {
     let identity = identity(ledger, lease)?;
     ledger
-        .dispatch(&identity, || async {
-            Ok::<_, AttemptLedgerError>(ProviderLease {
-                epoch: None,
-                sandbox_id: SandboxId::new(format!("sandbox-{lease}"))
-                    .map_err(|error| AttemptLedgerError::Allocation(error.into()))?,
-                evidence_subject: format!("sandbox.evidence.{lease}"),
-                worker_id: None,
-                attempt_id: None,
-            })
-        })
+        .dispatch(
+            &identity,
+            &trogon_sandbox_contract::TenantId::new("tenant-a")?,
+            || async {
+                Ok::<_, AttemptLedgerError>(ProviderLease {
+                    epoch: None,
+                    sandbox_id: SandboxId::new(format!("sandbox-{lease}"))
+                        .map_err(|error| AttemptLedgerError::Allocation(error.into()))?,
+                    evidence_subject: format!("sandbox.evidence.{lease}"),
+                    worker_id: None,
+                    attempt_id: None,
+                })
+            },
+        )
         .await?;
     Ok(identity)
 }
@@ -63,7 +67,7 @@ async fn the_ledgers_receipted_leases_count_once_beside_the_served_ones_until_cl
         intent: CancelIntent::Release,
     };
     ledger
-        .cleanup(&request, |_| async { Ok::<(), std::io::Error>(()) })
+        .cleanup(&request, None, |_| async { Ok::<(), std::io::Error>(()) })
         .await;
     assert_eq!(held_lease_count(Some(&ledger), leases(&["a", "b"])).await, 2);
     Ok(())
