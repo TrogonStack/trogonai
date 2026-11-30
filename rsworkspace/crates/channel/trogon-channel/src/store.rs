@@ -4,6 +4,7 @@ use crate::conversation_key::ConversationKey;
 use crate::endpoint::{Endpoint, PrincipalId};
 use crate::event::MessageRef;
 use async_nats::jetstream;
+use futures::TryStreamExt as _;
 use serde::{Deserialize, Serialize};
 use tracing::info;
 use trogon_nats::jetstream::{
@@ -498,7 +499,6 @@ impl ChannelStore {
     /// conversation ever started. An entry that cannot be read is logged and
     /// skipped, so one bad record cannot stop every sweep after it.
     pub async fn idle_threads(&self, idle_since: i64) -> Result<Vec<IdleThread>, ChannelStoreError> {
-        use futures::TryStreamExt as _;
         let keys: Vec<String> = self
             .bindings
             .keys()
