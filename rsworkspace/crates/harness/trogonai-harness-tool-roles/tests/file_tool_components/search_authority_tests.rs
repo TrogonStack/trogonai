@@ -257,8 +257,10 @@ fn swapping_the_root_while_the_prompt_waits_cannot_widen_a_once_approval() {
         return;
     };
     // The root the approval held is gone, and the one now at its path was never
-    // approved: neither is read, and the page does not claim to be complete.
-    assert!(result.content.contains(INCOMPLETE), "{}", result.content);
+    // approved: neither is read, and the call is refused rather than answered
+    // with an empty page that reads as "nothing matches".
+    assert_eq!(result.status, ToolStatus::Denied, "{}", result.content);
+    assert!(!result.content.contains(INCOMPLETE), "{}", result.content);
     assert!(!result.content.contains("substituted scope"));
     assert!(!result.content.contains("original scope"));
 }
@@ -308,10 +310,16 @@ fn a_gate_without_resolved_reads_refuses_before_reading_any_content() {
     else {
         return;
     };
-    // The gate cannot say whether a file may be read, so no file is: the page
-    // says it may be incomplete rather than standing as a complete negative.
+    // The gate cannot say whether a file may be read, so no file is: the call
+    // fails rather than standing as an empty page that reads as a negative.
     assert_eq!(hook.reads.load(Ordering::SeqCst), 0, "{}", result.content);
-    assert!(result.content.contains(INCOMPLETE), "{}", result.content);
+    assert_eq!(result.status, ToolStatus::Error, "{}", result.content);
+    assert!(
+        result.content.contains("read policy is unavailable"),
+        "{}",
+        result.content
+    );
+    assert!(!result.content.contains(INCOMPLETE), "{}", result.content);
     assert!(!result.content.contains("unsupported gate secret"));
 }
 
