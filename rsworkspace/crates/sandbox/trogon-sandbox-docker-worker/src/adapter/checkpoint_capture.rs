@@ -1,5 +1,5 @@
 use super::*;
-use crate::checkpoint::{PROCESS_DIR, filesystem, format::CheckpointFormat};
+use crate::checkpoint::{PROCESS_DIR, checkpoint_layer, filesystem, format::CheckpointFormat};
 use bollard::models::ContainerConfig;
 use bollard::query_parameters::{CommitContainerOptionsBuilder, RemoveImageOptionsBuilder};
 use trogon_sandbox_providers::CheckpointCreateSpec;
@@ -130,21 +130,22 @@ impl DockerWorkerProvider {
             anyhow::Ok((name, dir))
         })
         .await??;
-        let data = tokio::task::spawn_blocking(move || gzip_checkpoint(&tar_checkpoint_dir(dir.path())?)).await??;
+        let keys = Arc::clone(&self.checkpoint_keys);
+        let checkpoint = name.clone();
+        let layer = tokio::task::spawn_blocking(move || {
+            let mut layer = checkpoint_layer(gzip_checkpoint(&tar_checkpoint_dir(dir.path())?)?, &checkpoint);
+            CheckpointFormat::WritableLayer.annotate(&mut layer.annotations);
+            layer.data = keys.seal(std::mem::take(&mut layer.data), &mut layer.annotations)?;
+            anyhow::Ok(layer)
+        })
+        .await??;
         let registry = if target.registry.is_empty() {
             self.default_registry.as_str()
         } else {
             target.registry.as_str()
         };
-        let (artifact_ref, bytes) = crate::snapshot::push_checkpoint(
-            &self.oci_client,
-            registry,
-            &target.repository,
-            data,
-            &name,
-            CheckpointFormat::WritableLayer,
-        )
-        .await?;
+        let (artifact_ref, bytes) =
+            crate::snapshot::push_checkpoint(&self.oci_client, registry, &target.repository, layer).await?;
         self.digest_cache.touch(artifact_ref.digest.clone());
         Ok(SnapshotReceipt {
             digest: artifact_ref.digest,

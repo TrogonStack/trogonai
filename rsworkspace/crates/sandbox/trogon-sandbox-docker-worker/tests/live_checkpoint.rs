@@ -242,6 +242,11 @@ async fn frozen_lease_checkpoints_and_stays_frozen() -> TestResult {
             digest: receipt.digest,
             artifact_type: receipt.artifact_type,
         };
+        let pushed = pull_snapshot_layer(&zot.oci_client()?, &artifact).await?;
+        assert!(
+            pushed.annotations.contains_key("trogon.docker.checkpoint.encryption"),
+            "the pushed checkpoint must be encrypted"
+        );
         let request = snapshot_lease_with_parent(
             &artifact,
             "checkpoint-test",

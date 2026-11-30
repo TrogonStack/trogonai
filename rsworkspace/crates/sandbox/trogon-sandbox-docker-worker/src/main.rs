@@ -16,7 +16,9 @@ use tracing::{info, warn};
 use trogon_sandbox_contract::{ProviderKind, WorkerId};
 use trogon_sandbox_cosign::CosignVerifier;
 use trogon_sandbox_docker_worker::heartbeat::{spawn_heartbeat_task, spawn_warm_pool_sweeper};
-use trogon_sandbox_docker_worker::{adapter, browser, digest_cache, resources, warm_pool, worker};
+use trogon_sandbox_docker_worker::{
+    CheckpointKey, CheckpointKeys, CheckpointPolicy, adapter, browser, digest_cache, resources, warm_pool, worker,
+};
 use trogon_sandbox_oci::RegistryHost;
 use trogon_sandbox_providers::ContainerHardening;
 use trogon_sandbox_volumes::{VolumeEndpoint, VolumeRegion};
@@ -97,6 +99,29 @@ struct Args {
         help = "PEM path for Cosign snapshot verification (required when restoring signed snapshots)"
     )]
     cosign_public_key: Option<std::path::PathBuf>,
+
+    #[arg(
+        long,
+        env = "SANDBOX_CHECKPOINT_KEY_FILE",
+        help = "File holding a 32-byte hex key (for example from `openssl rand -hex 32`) that encrypts every live checkpoint this worker pushes and opens the ones it restores. Workers that restore each other's checkpoints need the same key. Keep the file at mode 0600. Unset: checkpoints are pushed unencrypted"
+    )]
+    checkpoint_key_file: Option<std::path::PathBuf>,
+
+    #[arg(
+        long = "checkpoint-decrypt-key-file",
+        env = "SANDBOX_CHECKPOINT_DECRYPT_KEY_FILES",
+        value_delimiter = ',',
+        help = "Further key files that only open checkpoints, such as the key in use before a rotation. Repeat the flag, or separate paths with commas"
+    )]
+    checkpoint_decrypt_key_files: Vec<std::path::PathBuf>,
+
+    #[arg(
+        long,
+        env = "SANDBOX_REQUIRE_ENCRYPTED_CHECKPOINTS",
+        default_value_t = false,
+        help = "Refuse to restore a checkpoint that is not encrypted. Turn it on once no unencrypted checkpoints remain in use"
+    )]
+    require_encrypted_checkpoints: bool,
 
     #[arg(long, env = "SANDBOX_VOLUME_S3_REGION", default_value = "us-east-1")]
     volume_s3_region: String,
@@ -337,6 +362,29 @@ async fn main() -> anyhow::Result<()> {
     )?
     .with_browser_support(browser_support);
     provider.scope_checkpoint_images(owner_digest.clone());
+    let checkpoint_key = args
+        .checkpoint_key_file
+        .as_deref()
+        .map(CheckpointKey::load)
+        .transpose()?;
+    let decrypt_keys = args
+        .checkpoint_decrypt_key_files
+        .iter()
+        .map(|path| CheckpointKey::load(path))
+        .collect::<Result<Vec<_>, _>>()?;
+    match &checkpoint_key {
+        Some(key) => info!(key_id = key.id(), "live checkpoints are encrypted"),
+        None => warn!("no --checkpoint-key-file; live checkpoints, which hold sandbox memory, are pushed unencrypted"),
+    }
+    provider.set_checkpoint_keys(CheckpointKeys::new(
+        checkpoint_key,
+        decrypt_keys,
+        if args.require_encrypted_checkpoints {
+            CheckpointPolicy::RequireEncrypted
+        } else {
+            CheckpointPolicy::AllowPlaintext
+        },
+    )?);
     // The owner sweep above removed every container restored from these images.
     match provider.sweep_checkpoint_images().await {
         Ok(removed) => info!(removed, "removed checkpoint images left by a previous run"),

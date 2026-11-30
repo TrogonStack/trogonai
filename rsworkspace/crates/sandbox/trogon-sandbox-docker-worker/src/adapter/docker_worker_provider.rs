@@ -14,6 +14,7 @@ pub struct DockerWorkerProvider {
     pub default_image: String,
     pub(super) live_checkpoint: CapabilitySupport,
     pub(super) checkpoint_images: crate::checkpoint::images::ImageLoads,
+    pub(super) checkpoint_keys: Arc<crate::checkpoint::encryption::CheckpointKeys>,
     pub(super) browser_support: Option<crate::browser::BrowserSupport>,
     pub js: jetstream::Context,
     pub nats_url: String,
@@ -106,6 +107,7 @@ impl DockerWorkerProvider {
             browser_support: None,
             live_checkpoint: CapabilitySupport::Unsupported,
             checkpoint_images: Default::default(),
+            checkpoint_keys: Default::default(),
             js,
             nats_url,
             worker_id,
@@ -137,6 +139,11 @@ impl DockerWorkerProvider {
 
     /// Scopes temporary checkpoint image tags to this worker's owner, so a later
     /// run can sweep the ones a crash left behind.
+    /// Keys that seal checkpoints before they are pushed and open them on restore.
+    pub fn set_checkpoint_keys(&mut self, keys: crate::checkpoint::encryption::CheckpointKeys) {
+        self.checkpoint_keys = Arc::new(keys);
+    }
+
     pub fn scope_checkpoint_images(&mut self, scope: String) {
         self.checkpoint_images = crate::checkpoint::images::ImageLoads::scoped(scope);
     }

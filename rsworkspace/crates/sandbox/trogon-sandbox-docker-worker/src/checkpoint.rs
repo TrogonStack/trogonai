@@ -11,7 +11,11 @@ use trogon_sandbox_oci::Layer;
 
 use crate::snapshot::ROOTFS_LAYER_MEDIA_TYPE;
 
+pub mod checkpoint_key;
+pub mod checkpoint_key_error;
+pub mod checkpoint_policy;
 mod constants;
+pub mod encryption;
 pub(crate) mod filesystem;
 pub(crate) mod format;
 pub(crate) mod images;
