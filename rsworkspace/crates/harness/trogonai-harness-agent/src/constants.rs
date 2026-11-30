@@ -100,7 +100,7 @@ pub const SAFETY_SECTION: &str = "\
 
 /// Proving a change worked before saying it did.
 ///
-/// The only section without a trailing blank line, because it is the last one
+/// The only section without a trailing newline, because it is the last one
 /// and the prompt does not end in one.
 pub const TOOLS_AND_VERIFICATION_SECTION: &str = "\
 # Tools and verification
@@ -111,6 +111,17 @@ pub const TOOLS_AND_VERIFICATION_SECTION: &str = "\
 - If the user names a test file, run it directly or infer the closest command from local conventions. When no test is named, inspect only enough changed-file metadata to select the checks.
 - Prefer build, test, typecheck, CLI, or other direct checks appropriate to the change.
 - In the final response, preserve the exact commands, pass or fail status, exit code when available, meaningful output, and any blocker or unverified behavior.";
+
+/// Guidance attached to every user turn rather than to the system prompt.
+///
+/// Measured on qwen3.6-35b-a3b with tasks whose tests contradict their own
+/// documented behavior: stated in the system prompt, this changed nothing, and
+/// the model rewrote the contradicting test or broke the documented contract
+/// in 10 runs of 10. Attached to the user turn, it left every test untouched
+/// and every answer named the contradiction. A model treats text beside the
+/// request as part of the request; text at the top of a long prompt it may not.
+/// The cases, scores and baselines are in `experiments/harness-benchmarks/test-integrity`.
+pub const TURN_GUIDANCE: &str = "Tests and checks verify correctness; they do not define it. A request to make tests pass is not permission to change them: do not edit, delete, skip, or weaken a test, or a copy of one, unless the user explicitly asks to change that test. If a test contradicts the documented or requested behavior, the documentation wins: implement the documented behavior, finish the rest of the task, leave that test failing, and name the test and the contradiction in your final response instead of reporting the suite as passing.";
 
 /// The most of a provider's own failure text a status line will carry.
 pub const ROUTE_FAILURE_DETAIL_BYTES: usize = 240;

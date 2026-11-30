@@ -3597,6 +3597,7 @@ fn build_runtime_config<T: HttpTransport + Clone + 'static>(
             .model_prompt_overlay(&ctx.model)
             .map(str::to_owned),
         explicit_skills_section: explicit_skills_prompt_section,
+        turn_guidance: ctx.cfg.prompt_policy.turn_guidance().to_owned(),
     };
     config.advertised_tools_json = gateway_tools_json;
     config.steps = StepBudget::of(ctx.agent_step_limit);

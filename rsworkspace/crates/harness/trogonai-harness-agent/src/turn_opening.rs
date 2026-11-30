@@ -7,6 +7,7 @@ use trogonai_harness_session::history_messages::{
     HistoryBudget, append_execution_memory_messages_with_steering, append_history_messages_budgeted_with_steering,
 };
 use trogonai_harness_types::Message;
+use trogonai_harness_types::context_note::{ContextNote, ContextNoteKind};
 use trogonai_harness_types::execution::UserTurn;
 
 use crate::interruption::{interrupted_history_count, partial_text_interrupted_closures};
@@ -189,6 +190,8 @@ impl TurnOpening {
             }});
         }
 
+        append_turn_guidance(&config.preamble.turn_guidance, &mut within_turn_suffix);
+
         let history_messages = Self::project_history(runtime, job, &capabilities, &stable_prefix, context);
 
         let recovered_skill_text = job.recovery.as_ref().and_then(|recovery| {
@@ -309,6 +312,33 @@ impl TurnOpening {
             work_id: None,
             message_id: None,
         }
+    }
+}
+
+/// Attaches the policy's turn guidance to this turn, once.
+///
+/// It rides as a context note so a provider receives it inside the user
+/// message, beside the request it governs. A resumed turn already carries the
+/// note from its checkpoint, and a second copy would only cost tokens.
+fn append_turn_guidance(guidance: &str, within_turn_suffix: &mut Vec<Message>) {
+    if guidance.is_empty() {
+        return;
+    }
+    let present = within_turn_suffix.iter().any(|message| {
+        matches!(
+            message,
+            Message::ContextNote { note }
+                if note.kind == ContextNoteKind::RuntimeGuidance && note.text == guidance
+        )
+    });
+    if !present {
+        within_turn_suffix.push(Message::ContextNote {
+            note: ContextNote {
+                kind: ContextNoteKind::RuntimeGuidance,
+                sources: Vec::new(),
+                text: guidance.to_owned(),
+            },
+        });
     }
 }
 

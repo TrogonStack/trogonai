@@ -38,6 +38,9 @@ pub struct SystemPreamble {
     pub model_overlay: Option<String>,
     /// Full named-skill instructions bound to the originating user turn.
     pub explicit_skills_section: String,
+    /// Guidance attached once to each user turn as a context note, which a
+    /// provider receives beside the request instead of in the system prompt.
+    pub turn_guidance: String,
 }
 
 impl SystemPreamble {

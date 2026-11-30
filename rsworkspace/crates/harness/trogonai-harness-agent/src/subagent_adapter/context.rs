@@ -208,6 +208,8 @@ pub struct Config<'call> {
     pub skills_prompt_section: String,
     /// The skills the model was told to use by name.
     pub explicit_skills_prompt_section: String,
+    /// What each of the model's turns carries beside the request.
+    pub turn_guidance: String,
     /// The tools the gateway is told about, already rendered.
     pub gateway_tools_json: String,
     /// What the model is told about tools the runtime did not write.
