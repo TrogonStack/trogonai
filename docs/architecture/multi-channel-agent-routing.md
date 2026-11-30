@@ -264,8 +264,9 @@ finds no principal, logs, acks, and drops. A group works only once its own chat
 endpoint is linked to a principal: by an operator, or, with
 `CHANNEL_GROUP_ADMISSION=linked-sender` (opt in; `manual` is the default), by a
 linked member speaking there, which links the room in its own name
-(`room-{channel}-{account}-{peer}`) with that member recorded as `adopted_by`
-on the room's principal, never under the member's own. Then:
+(`room-{n}-{channel}-{n}-{account}-{n}-{peer}`, each `{n}` the length of the
+part after it, so that two rooms never share a name) with that member recorded
+as `adopted_by` on the room's principal, never under the member's own. Then:
 
 - **The room is the unit of conversation.** One endpoint means one binding, one
   conversation, one session. Members share the agent's context, which is the
