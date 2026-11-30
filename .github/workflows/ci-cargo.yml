@@ -1,8 +1,8 @@
 name: CI Cargo
 
 # Runs the rsworkspace tests that Bazel tags manual or skips: trybuild, nested
-# cargo builds, tests that read files outside their Bazel package, and the
-# Wasm host tests that load the built components.
+# cargo builds, tests that read files outside their Bazel package, the Wasm
+# host tests that load the built components, and the Docker execution tests.
 # Bazel runs everything else.
 on:
   push:
@@ -74,3 +74,35 @@ jobs:
           # The stack Bazel gives the harness CLI tests in their BUILD.bazel env;
           # the ones it skips drive the whole agent on one thread here too.
           RUST_MIN_STACK: '67108864'
+
+  docker-execution:
+    name: Docker execution tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Require Docker
+        run: mise run --skip-tools github:workflows:ci-cargo:docker-require
+
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust
+
+      - name: Cache dependencies
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: v1-cargo-docker
+          workspaces: rsworkspace -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build the test image
+        run: mise run --skip-tools github:workflows:ci-cargo:docker-build-image
+
+      - name: Run the Docker execution tests
+        run: mise run --skip-tools github:workflows:ci-cargo:docker-tests
+        env:
+          # Keep scratch space under the runner's temp directory so the bind
+          # mounts the tests hand the daemon resolve.
+          TMPDIR: ${{ runner.temp }}
