@@ -53,5 +53,14 @@ jobs:
       - name: Build the Wasm components
         run: mise run github:workflows:ci-cargo:wasm-components
 
+      # The harness tests run completion scripts in real zsh and fish and
+      # drive tmux, none of which the hosted image ships.
+      - name: Install the test shells
+        run: mise run --skip-tools github:workflows:ci-cargo:install-test-shells
+
       - name: Run the tests Bazel does not
         run: mise run --skip-tools github:workflows:ci-cargo:bazel-manual-tests
+        env:
+          # The stack Bazel gives the harness CLI tests in their BUILD.bazel env;
+          # the ones it skips drive the whole agent on one thread here too.
+          RUST_MIN_STACK: '67108864'

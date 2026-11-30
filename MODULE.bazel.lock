@@ -323,11 +323,11 @@
     },
     "@@mise-bazel+//mise:extensions.bzl%mise": {
       "general": {
-        "bzlTransitiveDigest": "3dTwqS2AQbfxsPxmYUGs+dSLAUr/ppSv3POyJgRacb8=",
+        "bzlTransitiveDigest": "oqExs+Dhi8DUpisSBDLh6pcthJv3wydT66xHJLp2kNs=",
         "usagesDigest": "dnMvMkyLB/1kjDqZO50ReUEi0SbRl1IoO08MaAMa6NE=",
         "recordedInputs": [
           "REPO_MAPPING:mise-bazel+,toml.bzl toml.bzl+",
-          "FILE:@@//.config/mise/config.toml 6ce8a972512dbf63a9761c82d9e5c6dfcb6a337f0c320b2858d8828823c158b7"
+          "FILE:@@//.config/mise/config.toml de2f045307592b36f8c56d2f6172b45f7ba667597f83bfbf907e15c9309861c7"
         ],
         "generatedRepoSpecs": {
           "mise_bazel": {

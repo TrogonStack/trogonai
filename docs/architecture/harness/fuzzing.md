@@ -72,12 +72,15 @@ fails would land in `artifacts/<target>/` next to the real crash.
 | `harness:fuzz-check` | Seed replay and example tests in the fuzz crate, plus a short run of the Markdown targets from their seeds | A change that breaks a known input |
 | `harness:fuzz` or `harness:fuzz-run` | Each property target fuzzed from its seeds and local corpus, or one target for as long as you like | Inputs nobody has seen yet |
 
-No trogonai CI workflow runs these tasks yet, so both are run locally. The
-split is deliberate and would carry over to a CI job. A check that gates a
-change has to give the same answer every time it runs, so it only replays
-inputs already on disk. Searching for new inputs is open ended and sometimes
-finds a bug in code nobody touched, so it belongs on a schedule where a
-failure becomes a crash file to look at, not a blocked pull request.
+The `CI Harness` workflow runs `harness:fuzz-check` on pull requests and on
+`main`, which includes a bounded 30 second `harness:fuzz-run` of each Markdown
+target. Nothing runs `harness:fuzz`, or a longer `harness:fuzz-run`, on a
+schedule yet, so open ended runs happen locally. The split is deliberate. A
+check that gates a change has to give the same answer every time it runs, so
+for the property targets it only replays inputs already on disk. Searching
+for new inputs is open ended and sometimes finds a bug in code nobody touched,
+so it belongs on a schedule where a failure becomes a crash file to look at,
+not a blocked pull request.
 
 The Markdown targets follow the same model. `harness:fuzz-check` also runs
 each one for a short, bounded time from its committed seeds, and `harness:fuzz`

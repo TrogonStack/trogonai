@@ -54,8 +54,8 @@ decodes the same bytes: the longest valid UTF-8 prefix.
 | --- | --- | --- |
 | `harness:fuzz` | `FUZZ_SECONDS` (default 30) | Runs `harness:fuzz-run` for every target in the `harness:fuzz` column in turn |
 | `harness:fuzz-promote` | `<target> <crash> <name>` | Copies `<crash>` to `seeds/<target>/<name>`, then runs `<target>::tests::seeds_pass_every_property` and prints `Reproduces` or `Does not reproduce` |
-| `harness:fuzz-run` | `FUZZ_TARGET` (required), `FUZZ_SECONDS` (default 600) | `cargo fuzz run <target> corpus/<target> seeds/<target>` with the libFuzzer options below; `-max_len` depends on the target |
-| `harness:fuzz-minimize` | `FUZZ_TARGET` (required) | `cargo fuzz cmin <target> corpus/<target>`; does nothing when the corpus directory is missing |
+| `harness:fuzz-run` | `FUZZ_TARGET` (required), `FUZZ_SECONDS` (default 600) | `cargo fuzz run --fuzz-dir . <target> corpus/<target> seeds/<target>` with the libFuzzer options below; `-max_len` depends on the target |
+| `harness:fuzz-minimize` | `FUZZ_TARGET` (required) | `cargo fuzz cmin --fuzz-dir . <target> corpus/<target>`; does nothing when the corpus directory is missing |
 | `harness:fuzz-check` | none | `cargo fmt --check` and `cargo test` in the fuzz crate, then `harness:fuzz-run` for 30 seconds on each Markdown target |
 
 `harness:fuzz-promote` rejects an unknown target, a missing crash file, a name that
@@ -83,6 +83,6 @@ inputs only to the first corpus directory, which is `corpus/<target>/` in
 
 ## Continuous integration
 
-No trogonai CI workflow runs the harness fuzz targets yet: there is no pull request job and no scheduled run. Run them locally with the tasks above. For the committed seeds, `harness:fuzz-check` is the closest equivalent to a pull request check: it runs the format check, replays every seed through `cargo test`, then fuzzes each Markdown target for 30 seconds.
+The `CI Harness` workflow (`.github/workflows/ci-harness.yml`) runs `harness:fuzz-check` on pull requests that touch the harness crates, the fuzz crate or the fuzz tasks, and on pushes to `main` that do. It runs the format check, replays every seed through `cargo test`, then fuzzes each Markdown target for 30 seconds. When the job fails, it uploads `artifacts/` as `harness-fuzz-artifacts`.
 
-Without a scheduled run there is no shared corpus. Each checkout grows its own `corpus/<target>/` directory, which is ignored by git. When a local run finds a crash, keep it by promoting it to a seed with `harness:fuzz-promote`; see [Turn a fuzz crash into a seed](/how-to/harness/turn-a-fuzz-crash-into-a-seed).
+No workflow runs `harness:fuzz` or `harness:fuzz-run` on a schedule, so there is no shared corpus. Each checkout grows its own `corpus/<target>/` directory, which is ignored by git. When a local run finds a crash, keep it by promoting it to a seed with `harness:fuzz-promote`; see [Turn a fuzz crash into a seed](/how-to/harness/turn-a-fuzz-crash-into-a-seed).
