@@ -535,6 +535,57 @@ fn every_root_contributes_in_the_order_it_was_named() {
     assert!(discovery.diagnostics.is_empty());
 }
 
+fn discover_beside_home(files: &MemoryFileSystem) -> SkillDiscovery {
+    block_on(load_visible_skills(
+        files,
+        Some(Path::new("/vol/repo/app")),
+        Some(Path::new("/home/dev")),
+        Path::new("/opt/trogonai/skills"),
+        &shared_only(),
+    ))
+}
+
+#[test]
+fn a_home_beside_the_workspace_stops_the_walk_at_the_enclosing_repo_and_nothing_above_it_is_read() {
+    let files = MemoryFileSystem::new()
+        .with_file("/vol/repo/.git", "gitdir: /elsewhere\n")
+        .with_file(
+            "/vol/repo/app/.trogonai-agent/skills/near/SKILL.md",
+            skill_file("near", "a"),
+        )
+        .with_file(
+            "/vol/repo/.trogonai-agent/skills/project/SKILL.md",
+            skill_file("project", "b"),
+        )
+        .with_file(
+            "/vol/.trogonai-agent/skills/outside/SKILL.md",
+            skill_file("outside", "c"),
+        );
+
+    let discovery = discover_beside_home(&files);
+
+    assert_eq!(names(&discovery), ["near", "project"]);
+    assert!(discovery.diagnostics.is_empty());
+}
+
+#[test]
+fn a_home_beside_the_workspace_with_no_repo_reads_only_the_workspace_root() {
+    let files = MemoryFileSystem::new()
+        .with_file(
+            "/vol/repo/app/.trogonai-agent/skills/near/SKILL.md",
+            skill_file("near", "a"),
+        )
+        .with_file(
+            "/vol/repo/.trogonai-agent/skills/above/SKILL.md",
+            skill_file("above", "b"),
+        );
+
+    let discovery = discover_beside_home(&files);
+
+    assert_eq!(names(&discovery), ["near"]);
+    assert!(discovery.diagnostics.is_empty());
+}
+
 #[test]
 fn one_unreadable_candidate_does_not_cost_the_rest_of_its_root() {
     let files = MemoryFileSystem::new()
