@@ -4,14 +4,14 @@
 
 #![cfg(unix)]
 
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
@@ -74,14 +74,27 @@ fn text(bytes: &[u8]) -> String {
 }
 
 /// A loopback chat completions endpoint that answers once and keeps the
-/// request head it was sent.
-fn serve_one_answer() -> (String, thread::JoinHandle<()>, Arc<Mutex<Option<String>>>) {
+/// request head it was sent. It gives up when nothing connects within
+/// `patience`, leaving the captured head empty.
+fn serve_one_answer(patience: Duration) -> (String, thread::JoinHandle<()>, Arc<Mutex<Option<String>>>) {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(None));
     let captured = Arc::clone(&seen);
     let worker = thread::spawn(move || {
-        let (mut socket, _) = listener.accept().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let deadline = Instant::now() + patience;
+        let mut socket = loop {
+            match listener.accept() {
+                Ok((socket, _)) => break socket,
+                Err(error) if error.kind() == ErrorKind::WouldBlock && Instant::now() < deadline => {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) if error.kind() == ErrorKind::WouldBlock => return,
+                Err(error) => panic!("accepting the agent's connection failed: {error}"),
+            }
+        };
+        socket.set_nonblocking(false).unwrap();
         socket.set_read_timeout(Some(WAIT)).unwrap();
         let mut request = Vec::new();
         let mut byte = [0];
@@ -126,7 +139,7 @@ fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
 
 #[test]
 fn an_ask_through_a_configured_provider_sends_its_session_header() {
-    let (origin, worker, seen) = serve_one_answer();
+    let (origin, worker, seen) = serve_one_answer(WAIT);
     let profile = Profile::new(json!({
         "provider": "router",
         "models": {"router": "router/model"},
@@ -144,9 +157,9 @@ fn an_ask_through_a_configured_provider_sends_its_session_header() {
         &["ask", "--json", "--timeout", "8000", "Reply with the marker."],
         &[("ROUTER_TOKEN", "router-only")],
     );
-    worker.join().unwrap();
 
-    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert!(output.status.success(), "{}: {}", output.status, text(&output.stderr));
+    worker.join().unwrap();
     assert!(text(&output.stdout).contains(MARKER), "{}", text(&output.stdout));
     let head = seen
         .lock()
@@ -157,4 +170,15 @@ fn an_ask_through_a_configured_provider_sends_its_session_header() {
     assert!(!session.is_empty(), "no conversation id was sent: {head}");
     let agent = header(&head, "user-agent").unwrap_or_default();
     assert!(agent.starts_with("trogonai/"), "{head}");
+}
+
+#[test]
+fn an_endpoint_nobody_connects_to_stops_waiting() {
+    let (_origin, worker, seen) = serve_one_answer(Duration::from_millis(100));
+    let started = Instant::now();
+
+    worker.join().unwrap();
+
+    assert!(started.elapsed() < WAIT, "the endpoint kept waiting for a connection");
+    assert!(seen.lock().unwrap().is_none());
 }
