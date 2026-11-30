@@ -50,8 +50,6 @@ pub enum E2bDispatchError {
     RecoveryTenantMismatch,
     #[error("retained native receipt changed assignment")]
     ReceiptChangedAssignment,
-    #[error("unsettled native allocation must retain nonready custody")]
-    UnsettledNotRetained,
     #[error("ready assignment lacks a native receipt")]
     ReadyLacksReceipt,
     #[error("ready assignment lacks durable ownership")]
@@ -62,6 +60,10 @@ pub enum E2bDispatchError {
     AdoptionLacksRecovery,
     #[error("exact native identity or running state could not be confirmed")]
     NativeIdentityUnconfirmed,
+    #[error("the native sandbox no longer exists")]
+    NativeSandboxGone,
+    #[error("the native sandbox is paused")]
+    NativeSandboxPaused,
     #[error("native recovery has no access token")]
     RecoveryLacksToken,
     #[error("native recovery would replace an already held lease")]

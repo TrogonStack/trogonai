@@ -1,10 +1,10 @@
 use async_nats::jetstream::Context;
 use trogon_sandbox_contract::{LeaseAttemptIdentity, LeaseId, Port, ProviderLease};
-use trogon_sandbox_protocol::{AttemptPhase, global_verifier};
+use trogon_sandbox_protocol::{AttemptLedger, AttemptPhase, CleanupState, LostBackend, global_verifier};
 
-use super::constants::STATE_RUNNING;
+use super::constants::{STATE_PAUSED, STATE_RUNNING};
 use super::{ActiveLease, E2bDispatchError, E2bWorkerProvider, LeaseAccess, LeaseLifetime, PauseOwnership};
-use crate::api::validate_domain;
+use crate::api::{ApiError, NativeSandboxAccess, validate_domain};
 use crate::assignments::Assignment;
 use crate::envd::EnvdTarget;
 
@@ -35,17 +35,60 @@ impl E2bWorkerProvider {
                     .await?;
                 assignment = self.assignments.load(&state.identity).await?;
             }
-            if state.allocation_started {
-                if state.phase != AttemptPhase::Ready || state.backend_cleaned {
-                    return Err(E2bDispatchError::UnsettledNotRetained);
-                }
-                let receipt = state.receipt.as_ref().ok_or(E2bDispatchError::ReadyLacksReceipt)?;
-                let assignment = assignment.ok_or(E2bDispatchError::ReadyLacksOwnership)?;
-                self.adopt_native_assignment(&state.identity, receipt, assignment)
-                    .await?;
+            if !Self::adoptable(&state) {
+                continue;
             }
+            let receipt = state.receipt.as_ref().ok_or(E2bDispatchError::ReadyLacksReceipt)?;
+            let assignment = assignment.ok_or(E2bDispatchError::ReadyLacksOwnership)?;
+            let adopted = self.adopt_native_assignment(&state.identity, receipt, assignment).await;
+            Self::record_unadopted(ledger, &state.identity.lease_id, adopted).await?;
         }
         Ok(())
+    }
+
+    /// Whether recovery adopts the native sandbox of `state`: a started allocation that is ready and not torn down.
+    /// Any other started allocation is left to the cleanup its ledger row already queues.
+    pub(super) fn adoptable(state: &CleanupState) -> bool {
+        state.allocation_started && state.phase == AttemptPhase::Ready && !state.backend_cleaned
+    }
+
+    /// Records in `ledger` what a failed adoption of `lease` learned about its native sandbox, so the broker ends a
+    /// lease this worker can no longer serve. A paused sandbox is left ready; any other failure aborts recovery.
+    pub(super) async fn record_unadopted(
+        ledger: &AttemptLedger,
+        lease: &LeaseId,
+        adopted: Result<(), E2bDispatchError>,
+    ) -> Result<(), E2bDispatchError> {
+        let backend = match adopted {
+            Ok(()) => return Ok(()),
+            Err(E2bDispatchError::NativeSandboxPaused) => {
+                tracing::warn!(lease_id = %lease, "leaving a paused E2B sandbox unadopted");
+                return Ok(());
+            }
+            Err(E2bDispatchError::NativeSandboxGone) => LostBackend::Gone,
+            Err(E2bDispatchError::NativeIdentityUnconfirmed) => LostBackend::Unknown,
+            Err(error) => return Err(error),
+        };
+        tracing::warn!(lease_id = %lease, ?backend, "reporting an E2B lease lost on restart");
+        ledger.record_lease_lost(lease, backend).await?;
+        Ok(())
+    }
+
+    /// The access of the running native sandbox `sandbox_id`, or why recovery cannot adopt it.
+    pub(super) async fn confirm_native(&self, sandbox_id: &str) -> Result<NativeSandboxAccess, E2bDispatchError> {
+        let access = match self.api.get_native_access(sandbox_id).await {
+            Ok(access) => access,
+            Err(ApiError::NotFound(_)) => return Err(E2bDispatchError::NativeSandboxGone),
+            Err(error) => return Err(error.into()),
+        };
+        if access.sandbox_id != sandbox_id {
+            return Err(E2bDispatchError::NativeIdentityUnconfirmed);
+        }
+        match access.state.as_str() {
+            STATE_RUNNING => Ok(access),
+            STATE_PAUSED => Err(E2bDispatchError::NativeSandboxPaused),
+            _ => Err(E2bDispatchError::NativeIdentityUnconfirmed),
+        }
     }
 
     pub(super) fn verify_receipt_identity(
@@ -116,10 +159,7 @@ impl E2bWorkerProvider {
             };
             return self.install_recovered(&identity.lease_id, retained).await;
         }
-        let access = self.api.get_native_access(receipt.sandbox_id.as_str()).await?;
-        if access.sandbox_id != receipt.sandbox_id.as_str() || access.state != STATE_RUNNING {
-            return Err(E2bDispatchError::NativeIdentityUnconfirmed);
-        }
+        let access = self.confirm_native(receipt.sandbox_id.as_str()).await?;
         let lifetime = LeaseLifetime::from_native(&access.end_at)?;
         let token = access.token.ok_or(E2bDispatchError::RecoveryLacksToken)?.into_value()?;
         let config = self.api.config();
