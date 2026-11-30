@@ -1,0 +1,9 @@
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+workspace_crate(
+    integration_tests = {
+        "*": {"compile_data": ["tests/*/mod.rs"]},
+        # Calls the real Agent37 API with a funded key, so it runs only through Cargo with --ignored.
+        "live": {"tags": ["manual", "requires-network"]},
+    },
+)

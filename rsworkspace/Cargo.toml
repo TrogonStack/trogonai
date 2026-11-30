@@ -73,6 +73,7 @@ trogon-service-config = { path = "crates/platform/trogon-service-config" }
 trogon-sandbox-aca-worker = { path = "crates/sandbox/trogon-sandbox-aca-worker" }
 trogon-sandbox-actor-agent = { path = "crates/sandbox/trogon-sandbox-actor-agent", default-features = false }
 trogon-sandbox-admin = { path = "crates/sandbox/trogon-sandbox-admin" }
+trogon-sandbox-agent37-worker = { path = "crates/sandbox/trogon-sandbox-agent37-worker" }
 trogon-sandbox-auth = { path = "crates/sandbox/trogon-sandbox-auth" }
 trogon-sandbox-broker = { path = "crates/sandbox/trogon-sandbox-broker" }
 trogon-sandbox-capability-matrix = { path = "crates/sandbox/trogon-sandbox-capability-matrix" }

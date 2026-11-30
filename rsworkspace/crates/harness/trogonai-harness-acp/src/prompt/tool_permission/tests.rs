@@ -227,7 +227,7 @@ fn a_denied_file_mutation_preflight_is_refused_without_reading_the_call() {
     let bench = Bench::new();
     let outcome = bench.with_admission(PermissionMode::Auto, None, |admission| {
         futures_executor::block_on(admission.prepared_file_mutation_permission(
-            FileMutationPreflight::Denied,
+            FileMutationPreflight::Denied(None),
             &a_call("fs_write"),
             None,
         ))

@@ -62,6 +62,18 @@ pub(crate) const MODAL_VOLUME_REGION: &str = "us-east-1";
 /// The modal worker's default volume credential (`--volume-credential-id`).
 pub(crate) const MODAL_VOLUME_CREDENTIAL_ID: &str = "modal-volume";
 
+/// The agent37 worker's default lease capacity (`--max-leases`).
+pub(crate) const AGENT37_MAX_LEASES: usize = 4;
+
+/// The agent37 worker's default boot timeout (`--boot-timeout-seconds`).
+pub(crate) const AGENT37_BOOT_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// The agent37 worker's default state directory (`--state-dir`). Only named, never opened, while rendering.
+pub(crate) const AGENT37_STATE_DIR: &str = "/var/lib/trogon-sandbox-agent37";
+
+/// `--template` has no default, so agent37 is rendered with this template. It does not reach the profile.
+pub(crate) const AGENT37_TEMPLATE: &str = "agent37-base";
+
 /// The fly worker's default lease capacity (`--max-leases`).
 pub(crate) const FLY_MAX_LEASES: usize = 4;
 
