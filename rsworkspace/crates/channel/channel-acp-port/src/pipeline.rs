@@ -21,6 +21,7 @@ use trogon_std::NowV7;
 use crate::BufferedRenderClient;
 use crate::constants::{
     INBOUND_ACK_WAIT, INBOUND_MAX_DELIVER, NEW_SESSION_ACKNOWLEDGEMENT, REPLY_INTERRUPTED, REPLY_STOPPED,
+    REPLY_UNANSWERED,
 };
 use crate::dead_letters::{DeadLetters, Settled};
 use crate::lanes::Lanes;
@@ -716,6 +717,10 @@ where
                     }
                 };
 
+                // What the first attempt showed stays up until the retry writes
+                // something, and whatever it was doing has stopped.
+                live.drop_status(self.outbound, reply_to).await;
+
                 let Some(retried) = self.prompt_or_stop(&fresh, event, &turn.stop, live, reply_to).await else {
                     // Nothing points at the fresh session yet, so the reset
                     // that stopped this turn cannot release it; this has to.
@@ -825,10 +830,12 @@ where
                 .show(self.outbound, reply_to, &text)
                 .await
                 .map_err(PipelineError::SendText)?,
-            None if live.is_empty() => {
+            // A repaired session can write nothing after the lost one showed
+            // something. Nothing follows, so that is closed as it stands.
+            None => {
                 warn!(outcome = ?outcome, session = %active_session, "Agent turn produced no text");
+                live.mark(self.outbound, reply_to, REPLY_UNANSWERED).await;
             }
-            None => {}
         }
 
         self.finish(msg, event).await

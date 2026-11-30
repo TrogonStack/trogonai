@@ -25,6 +25,10 @@ pub(crate) const REPLY_INTERRUPTED: &str = "\n\n(interrupted; answering again)";
 /// Closes a partial reply whose turn a `/new` stopped.
 pub(crate) const REPLY_STOPPED: &str = "\n\n(stopped)";
 
+/// Closes a partial reply whose turn ended without writing the rest: a session
+/// was lost part way and the fresh one answered nothing.
+pub(crate) const REPLY_UNANSWERED: &str = "\n\n(ended without an answer)";
+
 /// How long a dead letter is kept. Long enough for someone to notice, look and
 /// replay after a weekend or a holiday; it is not an archive.
 pub(crate) const DEAD_LETTER_RETENTION: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);

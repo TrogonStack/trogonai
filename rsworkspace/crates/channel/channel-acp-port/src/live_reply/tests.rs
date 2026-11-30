@@ -168,3 +168,66 @@ async fn a_closing_note_follows_the_text_not_the_status_line() {
     reply.mark(&platform, (), "!").await;
     assert_eq!(platform.calls.borrow().last().map(String::as_str), Some("edit 0 !"));
 }
+
+/// A retry may answer with less than the attempt before it showed, leaving that
+/// attempt's later messages as they were, so the status line comes off first.
+#[tokio::test]
+async fn a_dropped_status_line_is_not_left_in_a_message_the_retry_never_reaches() {
+    let platform = Platform::default();
+    let mut reply = LiveReply::new();
+    reply
+        .show_progress(&platform, (), &progress("abcde", Some("w")))
+        .await
+        .expect("shown");
+    reply.drop_status(&platform, ()).await;
+    reply.show(&platform, (), "xy").await.expect("shown");
+    assert_eq!(
+        *platform.calls.borrow(),
+        ["send abcd", "send e\n\nw", "edit 1 e", "edit 0 xy"]
+    );
+}
+
+/// A status line showing alone has no text to fall back to, and stays until
+/// the retry replaces it.
+#[tokio::test]
+async fn a_status_line_showing_alone_is_not_dropped() {
+    let platform = Platform::default();
+    let mut reply = LiveReply::new();
+    reply
+        .show_progress(&platform, (), &progress("", Some("w")))
+        .await
+        .expect("shown");
+    reply.drop_status(&platform, ()).await;
+    assert_eq!(*platform.calls.borrow(), ["send w"]);
+}
+
+/// Dropping the line is best effort: the retry goes ahead whatever the
+/// platform says.
+#[tokio::test]
+async fn a_status_line_the_platform_will_not_drop_does_not_stop_the_retry() {
+    let mut platform = Platform::default();
+    let mut reply = LiveReply::new();
+    reply
+        .show_progress(&platform, (), &progress("a", Some("w")))
+        .await
+        .expect("shown");
+    platform.fail_edits = true;
+    reply.drop_status(&platform, ()).await;
+    platform.fail_edits = false;
+    reply.show(&platform, (), "ab").await.expect("shown");
+    assert_eq!(*platform.calls.borrow(), ["send a\n\nw", "edit 0 ab"]);
+}
+
+/// A retry's status line keeps to the messages its own text fills: one a
+/// longer attempt before it left could keep the line after a short answer.
+#[tokio::test]
+async fn a_retrys_status_line_does_not_spill_into_an_earlier_attempts_message() {
+    let platform = Platform::default();
+    let mut reply = LiveReply::new();
+    reply.show(&platform, (), "abcde").await.expect("shown");
+    reply
+        .show_progress(&platform, (), &progress("xy", Some("w")))
+        .await
+        .expect("shown");
+    assert_eq!(*platform.calls.borrow(), ["send abcd", "send e", "edit 0 xy"]);
+}

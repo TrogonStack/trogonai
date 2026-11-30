@@ -87,7 +87,7 @@ struct FakePort {
     /// scenarios about a reply shown while it is being written. A failing turn
     /// pauses there before failing.
     preamble: Cell<Option<(usize, std::time::Duration)>>,
-    /// A tool a turn runs before it writes anything, and how long it runs, for
+    /// A tool the next turn runs before it writes anything, and how long it runs, for
     /// scenarios about showing what the agent is doing.
     tool: RefCell<Option<(String, std::time::Duration)>>,
 }
@@ -210,7 +210,7 @@ impl trogon_channel::AgentPort for FakePort {
             release.notified().await;
         }
         tokio::time::sleep(self.turn_time.get()).await;
-        let tool = self.tool.borrow().clone();
+        let tool = self.tool.borrow_mut().take();
         if let Some((title, runs_for)) = tool {
             self.notify(
                 session,
@@ -2300,4 +2300,49 @@ async fn a_late_tool_call_does_not_answer_for_the_next_turn() {
         .expect("handled");
 
     assert!(harness.outbound.sent.borrow().is_empty(), "nothing was done or said");
+}
+
+/// A session lost part way is repaired on a fresh one, and a fresh one that
+/// writes nothing leaves no answer to replace what the first attempt showed. It
+/// is closed as it stands, not left saying the agent is still working.
+#[tokio::test]
+async fn a_status_shown_before_a_repair_that_answers_nothing_is_closed() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "MUTE", std::time::Duration::from_secs(30), &[42]).await;
+    publish_update(&js, "mute.message", raw_update(1, 42, 42, "check the build")).await;
+
+    let harness = Harness::new("unused");
+    harness
+        .outbound
+        .edit_interval
+        .set(std::time::Duration::from_millis(100));
+    *harness.port.tool.borrow_mut() = Some(("Run cargo test".to_string(), std::time::Duration::from_millis(450)));
+    harness.port.reject_next_prompts(1);
+    harness.port.stay_silent_for_next_turns(1);
+    let decoder = harness.decoder();
+    let pipeline = harness.pipeline(&store, &decoder);
+    let consumer: async_nats::jetstream::consumer::PullConsumer =
+        stream.get_consumer("bridge-test").await.expect("consumer");
+    let mut messages = consumer.messages().await.expect("messages");
+    pipeline
+        .handle_message(&next_message(&mut messages).await)
+        .await
+        .expect("handled");
+
+    assert_eq!(
+        *harness.port.sessions_created.borrow(),
+        2,
+        "repaired on a fresh session"
+    );
+    assert_eq!(
+        *harness.outbound.sent.borrow(),
+        [(42, "Working: Run cargo test…".to_string())]
+    );
+    assert_eq!(
+        harness.outbound.edits.borrow().last(),
+        Some(&(0, "\n\n(ended without an answer)".to_string()))
+    );
+    let info = settled_consumer_info(&stream, "bridge-test", 0).await;
+    assert_eq!(info.num_ack_pending, 0);
 }

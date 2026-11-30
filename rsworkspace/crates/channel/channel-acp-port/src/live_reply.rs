@@ -108,17 +108,36 @@ impl<M> LiveReply<M> {
         }
     }
 
+    /// Take the status line out from under the text showing, before a retry
+    /// whose answer may be too short to reach the chunk the line is in. A line
+    /// showing alone stays: it is in the first chunk, which anything shown next
+    /// replaces. Best effort, like [`mark`](Self::mark).
+    pub(crate) async fn drop_status<T, O>(&mut self, outbound: &O, to: T)
+    where
+        T: Copy,
+        O: EditText<T, Message = M>,
+    {
+        if self.is_empty() || !has_text(&self.text) {
+            return;
+        }
+        let text = self.text.clone();
+        if let Err(e) = self.show(outbound, to, &text).await {
+            warn!(error = %e, "Failed to take the status line off a partial reply");
+        }
+    }
+
     /// Whether anything of the reply has reached the user yet.
     pub(crate) fn is_empty(&self) -> bool {
         self.shown.is_empty()
     }
 
     /// Show a turn under way: its text, and below it the status line, but
-    /// only where the line fits in the messages already showing. A line that
-    /// would spill into a message of its own is left out, since a message can
-    /// be edited but not taken back, and would be left saying the agent is
-    /// working long after it stopped. What is remembered, for a closing note,
-    /// is the text alone.
+    /// only where the line fits in the messages the text itself fills. A line
+    /// that would spill past them is left out, since a message can be edited
+    /// but not taken back, and would be left saying the agent is working long
+    /// after it stopped. That goes for a message an earlier attempt left there
+    /// too: the finished text may never reach it. What is remembered, for a
+    /// closing note, is the text alone.
     pub(crate) async fn show_progress<T, O>(&mut self, outbound: &O, to: T, progress: &Progress) -> Result<(), O::Error>
     where
         T: Copy,
@@ -131,7 +150,7 @@ impl<M> LiveReply<M> {
                 } else {
                     status.clone()
                 };
-                let room = outbound.chunks(&progress.text).len().max(self.shown.len()).max(1);
+                let room = outbound.chunks(&progress.text).len().max(1);
                 if outbound.chunks(&with_status).len() <= room {
                     with_status
                 } else {
