@@ -6,7 +6,8 @@ installs. The tasks and their settings are listed in the
 
 ## Replay the seeds
 
-No trogonai CI workflow runs the fuzz tasks yet, so run them locally.
+The `CI Harness` workflow replays the seeds on pull requests that touch the fuzz
+crate. Replaying them locally finds the same failures before you push.
 
 This needs no fuzzer. It is the seed replay that `harness:fuzz-check` runs:
 

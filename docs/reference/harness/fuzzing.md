@@ -83,6 +83,6 @@ inputs only to the first corpus directory, which is `corpus/<target>/` in
 
 ## Continuous integration
 
-No trogonai CI workflow runs the harness fuzz targets yet: there is no pull request job and no scheduled run. Run them locally with the tasks above. For the committed seeds, `harness:fuzz-check` is the closest equivalent to a pull request check: it runs the format check, replays every seed through `cargo test`, then fuzzes each Markdown target for 30 seconds.
+The `CI Harness` workflow (`.github/workflows/ci-harness.yml`) runs `harness:fuzz-check` on pull requests that touch the harness crates, the fuzz crate or the fuzz tasks, and on pushes to `main` that do. It runs the format check, replays every seed through `cargo test`, then fuzzes each Markdown target for 30 seconds. When the job fails, it uploads `artifacts/` as `harness-fuzz-artifacts`.
 
-Without a scheduled run there is no shared corpus. Each checkout grows its own `corpus/<target>/` directory, which is ignored by git. When a local run finds a crash, keep it by promoting it to a seed with `harness:fuzz-promote`; see [Turn a fuzz crash into a seed](/how-to/harness/turn-a-fuzz-crash-into-a-seed).
+No workflow runs `harness:fuzz` or `harness:fuzz-run` on a schedule, so there is no shared corpus. Each checkout grows its own `corpus/<target>/` directory, which is ignored by git. When a local run finds a crash, keep it by promoting it to a seed with `harness:fuzz-promote`; see [Turn a fuzz crash into a seed](/how-to/harness/turn-a-fuzz-crash-into-a-seed).

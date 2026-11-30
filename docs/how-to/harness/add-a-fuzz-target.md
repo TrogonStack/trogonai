@@ -1,8 +1,8 @@
 # Add a fuzz target
 
 A target is a property checked on generated input, run by the fuzzer and
-replayed from committed seeds by `harness:fuzz-check`. No trogonai CI workflow
-runs these tasks yet, so run them locally. For the model behind it, see [How fuzzing works](/architecture/harness/fuzzing). `url_policy` is a
+replayed from committed seeds by `harness:fuzz-check`. The `CI Harness` workflow
+runs that task on pull requests that touch the fuzz crate. For the model behind it, see [How fuzzing works](/architecture/harness/fuzzing). `url_policy` is a
 compact example to copy from.
 
 ## Write the property

@@ -22,6 +22,9 @@ The sample size and measurement time are fixed in each bench, so every run
 uses the same harness. The machine still differs. The first ceilings were
 recorded on a local aarch64 machine, with room above that median so
 `ubuntu-latest` can pass. Tighten a ceiling after measuring on that runner.
+The `CI Harness` workflow runs the bench and `harness:bench-check` there, and
+uploads the `estimates.json` files of each run as the
+`harness-criterion-<attempt>` artifact.
 
 To change a ceiling on purpose:
 

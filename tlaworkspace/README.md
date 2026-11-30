@@ -49,7 +49,8 @@ mise run tla:harness-traces
 
 It drives the walks through `cargo test` and replays each one with
 `everystate conform` ([everystate](https://github.com/mattzcarey/everystate),
-a TLC-compatible checker pinned in `.config/mise/config.toml`).
+a TLC-compatible checker pinned in `.config/mise/config.toml`). The `CI Harness`
+workflow runs it on pull requests that touch the harness crates or the model.
 
 ## Models
 
