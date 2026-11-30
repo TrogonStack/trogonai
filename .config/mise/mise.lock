@@ -279,6 +279,35 @@ checksum_source = "mise-versions"
 url = "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-30/wasi-sdk-30.0-x86_64-macos.tar.gz"
 url_api = "https://api.github.com/repos/WebAssembly/wasi-sdk/releases/assets/349659810"
 
+[[tools."github:crate-ci/typos"]]
+version = "1.52.2"
+backend = "github:crate-ci/typos"
+specifiers = ["1.52.2"]
+
+[tools."github:crate-ci/typos"."platforms.linux-arm64"]
+checksum = "sha256:f2f54b567f5f4688f000f1bf85c585ee22cce3b55befc9418bcdd4c5adc16595"
+url = "https://github.com/crate-ci/typos/releases/download/v1.52.2/typos-v1.52.2-aarch64-unknown-linux-musl.tar.gz"
+url_api = "https://api.github.com/repos/crate-ci/typos/releases/assets/733786825"
+provenance = "github-attestations"
+
+[tools."github:crate-ci/typos"."platforms.linux-x64"]
+checksum = "sha256:3b13d1291281d39d01822e54035636487a7a0f228e70097899b1e33aeb0e7e93"
+url = "https://github.com/crate-ci/typos/releases/download/v1.52.2/typos-v1.52.2-x86_64-unknown-linux-musl.tar.gz"
+url_api = "https://api.github.com/repos/crate-ci/typos/releases/assets/733787189"
+provenance = "github-attestations"
+
+[tools."github:crate-ci/typos"."platforms.macos-arm64"]
+checksum = "sha256:b8e7b8b81f28cc808fd763b6d935536e15ba1ef72613bbb6d628b58a891da7ef"
+url = "https://github.com/crate-ci/typos/releases/download/v1.52.2/typos-v1.52.2-aarch64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/crate-ci/typos/releases/assets/733789873"
+provenance = "github-attestations"
+
+[tools."github:crate-ci/typos"."platforms.macos-x64"]
+checksum = "sha256:2c1e5cd3be644005d27543d7d83a32dbba36eb285bc12678818709938a63a988"
+url = "https://github.com/crate-ci/typos/releases/download/v1.52.2/typos-v1.52.2-x86_64-apple-darwin.tar.gz"
+url_api = "https://api.github.com/repos/crate-ci/typos/releases/assets/733789561"
+provenance = "github-attestations"
+
 [[tools."github:mattzcarey/everystate"]]
 version = "0.4.2"
 backend = "github:mattzcarey/everystate"

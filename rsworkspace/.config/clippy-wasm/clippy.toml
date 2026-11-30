@@ -1,0 +1,8 @@
+# Read by `mise run github:workflows:ci-harness:wasm-clock-guard`, which lints
+# the crates built into components with only this rule enabled.
+disallowed-methods = [
+  { path = "std::time::Instant::now", reason = "std has no clock on wasm32-unknown-unknown and panics; read trogonai_harness_host::Clock instead" },
+  { path = "std::time::Instant::elapsed", reason = "calls Instant::now, which panics on wasm32-unknown-unknown; read trogonai_harness_host::Clock instead" },
+  { path = "std::time::SystemTime::now", reason = "std has no clock on wasm32-unknown-unknown and panics; read trogonai_harness_host::Clock instead" },
+  { path = "std::time::SystemTime::elapsed", reason = "calls SystemTime::now, which panics on wasm32-unknown-unknown; read trogonai_harness_host::Clock instead" },
+]

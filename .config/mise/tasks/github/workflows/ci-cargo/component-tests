@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+#MISE description="Run the Wasm host component tests against the built components"
+set -euo pipefail
+
+# Bazel skips these tests because they load rsworkspace/target/components,
+# which only `mise run harness:components` produces. Extra args go to libtest.
+# The tests compare file modes written by the host, so pin the umask the
+# fixtures assume.
+umask 0022
+root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+cd "$root/rsworkspace"
+exec cargo test --locked --no-fail-fast -p trogonai-harness-wasmtime-host --all-features \
+  --config 'profile.test.package."*".opt-level=3' \
+  --config 'profile.test.debug-assertions=true' \
+  --config 'profile.test.overflow-checks=true' \
+  -- "$@"
