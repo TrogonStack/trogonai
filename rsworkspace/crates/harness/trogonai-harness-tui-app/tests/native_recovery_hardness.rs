@@ -33,12 +33,18 @@ fn committed(profile: &Profile, count: usize, master: &rustix::fd::OwnedFd) {
 }
 
 fn queue(profile: &Profile) -> Value {
+    queue_if_written(profile).expect("durable input queue")
+}
+
+/// The queue once the session has written it, for a poll that runs before then.
+fn queue_if_written(profile: &Profile) -> Option<Value> {
     let path = profile
         .home()
         .join(".trogonai-agent/sessions")
         .join(profile.only_session_id())
         .join("turn-queue/turns.json");
-    serde_json::from_slice(&std::fs::read(path).expect("durable input queue")).unwrap()
+    let bytes = std::fs::read(path).ok()?;
+    Some(serde_json::from_slice(&bytes).unwrap())
 }
 
 fn full_access(profile: &Profile) {
@@ -217,11 +223,13 @@ fn rejected_input_is_not_reflushed_by_reopen_or_explicit_pending_queue_resume() 
     committed(&profile, 1, &first.master);
     first.submit(POISON);
     pty_harness::read_master_until(&first.master, Duration::from_secs(8), |_| {
-        queue(&profile)["records"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|record| record["input"]["text"] == POISON && record["phase"] == "interrupted")
+        queue_if_written(&profile).is_some_and(|queue| {
+            queue["records"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|record| record["input"]["text"] == POISON && record["phase"] == "interrupted")
+        })
     });
     assert_eq!(provider.request_count(), 2);
     assert!(
