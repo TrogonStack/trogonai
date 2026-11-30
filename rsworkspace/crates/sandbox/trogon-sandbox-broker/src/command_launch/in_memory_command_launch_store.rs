@@ -31,6 +31,27 @@ impl InMemoryCommandLaunchStore {
         }
     }
 
+    /// Stores `next` for `key` only while its current entry satisfies `accept`.
+    async fn swap_if(
+        &self,
+        lease: &LeaseId,
+        key: &LaunchKey,
+        accept: impl FnOnce(&CommandLaunch) -> bool,
+        next: &CommandLaunch,
+    ) -> bool {
+        let mut journal = self.live().await;
+        match journal
+            .launches
+            .get_mut(&(lease.as_str().to_string(), key.as_str().to_string()))
+        {
+            Some(current) if accept(&current.0) => {
+                *current = (next.clone(), Instant::now());
+                true
+            }
+            _ => false,
+        }
+    }
+
     async fn live(&self) -> tokio::sync::MutexGuard<'_, InMemoryLaunchJournal> {
         let mut journal = self.journal.lock().await;
         let max_age = self.max_age;
@@ -75,7 +96,7 @@ impl CommandLaunchStore for InMemoryCommandLaunchStore {
             .launches
             .get(&slot)
             .ok_or(CommandLaunchError::LaunchUnavailable)?;
-        if !(launch.fingerprint == authority.fingerprint && matches!(launch.state, LaunchState::Pending)) {
+        if !launch.is_pending_for(&authority.fingerprint) {
             return Err(CommandLaunchError::AuthorityMismatch);
         }
         journal.authorities.insert(slot, authority.clone());
@@ -96,12 +117,20 @@ impl CommandLaunchStore for InMemoryCommandLaunchStore {
         Ok(Some(authority.clone()))
     }
 
-    async fn finish(&self, lease: &LeaseId, key: &LaunchKey, launch: &CommandLaunch) -> Result<(), CommandLaunchError> {
-        self.live().await.launches.insert(
-            (lease.as_str().to_string(), key.as_str().to_string()),
-            (launch.clone(), Instant::now()),
-        );
-        Ok(())
+    async fn finish(
+        &self,
+        lease: &LeaseId,
+        key: &LaunchKey,
+        launch: &CommandLaunch,
+    ) -> Result<bool, CommandLaunchError> {
+        Ok(self
+            .swap_if(
+                lease,
+                key,
+                |current| current.is_pending_for(&launch.fingerprint),
+                launch,
+            )
+            .await)
     }
 
     async fn forget(&self, lease: &LeaseId, key: &LaunchKey) -> Result<(), CommandLaunchError> {
@@ -118,17 +147,7 @@ impl CommandLaunchStore for InMemoryCommandLaunchStore {
         expected: &CommandLaunch,
         next: &CommandLaunch,
     ) -> Result<bool, CommandLaunchError> {
-        let mut journal = self.live().await;
-        match journal
-            .launches
-            .get_mut(&(lease.as_str().to_string(), key.as_str().to_string()))
-        {
-            Some(current) if current.0 == *expected => {
-                *current = (next.clone(), Instant::now());
-                Ok(true)
-            }
-            _ => Ok(false),
-        }
+        Ok(self.swap_if(lease, key, |current| current == expected, next).await)
     }
 
     async fn forget_lease(&self, lease: &LeaseId) -> Result<(), CommandLaunchError> {

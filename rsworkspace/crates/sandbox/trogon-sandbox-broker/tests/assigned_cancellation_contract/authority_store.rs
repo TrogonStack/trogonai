@@ -92,7 +92,12 @@ impl CommandLaunchStore for FailingStore {
         self.inner.cancellation_authority(lease, key).await
     }
 
-    async fn finish(&self, lease: &LeaseId, key: &LaunchKey, launch: &CommandLaunch) -> Result<(), CommandLaunchError> {
+    async fn finish(
+        &self,
+        lease: &LeaseId,
+        key: &LaunchKey,
+        launch: &CommandLaunch,
+    ) -> Result<bool, CommandLaunchError> {
         self.inner.finish(lease, key, launch).await
     }
 
@@ -724,5 +729,49 @@ async fn ordinary_custody_lookup_does_not_provision_a_missing_namespace() -> Tes
         matches!(error.kind(), jetstream::context::GetStreamErrorKind::JetStream(ref server)
         if server.error_code() == jetstream::ErrorCode::STREAM_NOT_FOUND)
     );
+    Ok(())
+}
+/// A reply recorded after its key was forgotten, or after a retry settled the
+/// key as lost, must not rewrite what the key already answers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_late_reply_cannot_rewrite_a_key_that_is_no_longer_pending() -> TestResult {
+    let (harness, record) = fixture(Arc::new(InMemoryCommandLaunchStore::new())).await?;
+    let memory = InMemoryCommandLaunchStore::new();
+    let durable = NatsKvCommandLaunchStore::new(jetstream::new(harness.client.clone()), "late-reply", 1).await?;
+    let lease = &record.lease_id;
+    let launch = key("late-launch")?;
+    let print = launch_fingerprint(&record, "late-launch")?;
+    let reply = |execution: &str| -> TestResult<CommandLaunch> {
+        Ok(CommandLaunch::new(
+            print.clone(),
+            LaunchState::Done {
+                response: serde_json::from_value(
+                    json!({"outcome":"started", "execution_id": execution, "origin":"created"}),
+                )?,
+            },
+        ))
+    };
+    for store in [&memory as &dyn CommandLaunchStore, &durable as &dyn CommandLaunchStore] {
+        assert_eq!(store.claim(lease, &launch, &print).await?, Claim::Claimed);
+        store.forget_lease(lease).await?;
+        assert!(!store.finish(lease, &launch, &reply("after-the-lease-ended")?).await?);
+        assert_eq!(
+            store.claim(lease, &launch, &print).await?,
+            Claim::Claimed,
+            "the late reply brought the forgotten key back"
+        );
+        let Claim::Existing(pending) = store.claim(lease, &launch, &print).await? else {
+            return Err("the claimed key must read back as pending".into());
+        };
+        let lost = reply("settled-as-lost")?;
+        assert!(store.replace(lease, &launch, &pending, &lost).await?);
+        assert!(!store.finish(lease, &launch, &reply("the-first-dispatch")?).await?);
+        assert_eq!(
+            store.claim(lease, &launch, &print).await?,
+            Claim::Existing(lost),
+            "the late reply replaced the answer retries already gave"
+        );
+        store.forget_lease(lease).await?;
+    }
     Ok(())
 }

@@ -351,9 +351,14 @@ pub(super) async fn seed_launch(
         recorded_at: Some(SystemTime::now() - age),
         state,
     };
-    core.command_launches
-        .finish(lease_id, &LaunchKey::new(key)?, &launch)
-        .await?;
+    // Seed the way the broker does: claim the key, then swap the claim for the seeded entry.
+    let key = LaunchKey::new(key)?;
+    let launches = &core.command_launches;
+    anyhow::ensure!(launches.claim(lease_id, &key, &launch.fingerprint).await? == Claim::Claimed);
+    let Claim::Existing(claimed) = launches.claim(lease_id, &key, &launch.fingerprint).await? else {
+        anyhow::bail!("the claimed key must read back");
+    };
+    anyhow::ensure!(launches.replace(lease_id, &key, &claimed, &launch).await?);
     Ok(())
 }
 
@@ -370,7 +375,12 @@ impl CommandLaunchStore for SizeLimitedLaunchStore {
         self.inner.claim(lease, key, fingerprint).await
     }
 
-    async fn finish(&self, lease: &LeaseId, key: &LaunchKey, launch: &CommandLaunch) -> Result<(), CommandLaunchError> {
+    async fn finish(
+        &self,
+        lease: &LeaseId,
+        key: &LaunchKey,
+        launch: &CommandLaunch,
+    ) -> Result<bool, CommandLaunchError> {
         if serde_json::to_vec(launch)?.len() > self.limit {
             return Err(CommandLaunchError::backend(std::io::Error::other(
                 "maximum payload exceeded",

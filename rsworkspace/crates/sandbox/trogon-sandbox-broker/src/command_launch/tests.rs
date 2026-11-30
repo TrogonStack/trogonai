@@ -29,7 +29,8 @@ async fn in_memory_replace_only_applies_to_the_expected_entry() -> TestResult {
     let store = InMemoryCommandLaunchStore::new();
     let l = lease("l1");
     let first = done("f");
-    store.finish(&l, &key()?, &first).await?;
+    assert_eq!(store.claim(&l, &key()?, "f").await?, Claim::Claimed);
+    assert!(store.finish(&l, &key()?, &first).await?);
     let retired = first.retired();
     assert!(store.replace(&l, &key()?, &first, &retired).await?);
     assert!(!store.replace(&l, &key()?, &first, &retired).await?);
