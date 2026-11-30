@@ -41,6 +41,18 @@ pub enum OpenDirError {
     /// path is refused rather than resolved.
     #[error("{0} moves through the tree with . or ..")]
     Traversal(PathBuf),
+    /// A component of the path is a symlink.
+    ///
+    /// The walk refuses links so that nothing redirects it, which includes a
+    /// link the caller did not make, such as `/tmp` on macOS. The message names
+    /// both paths so the caller can spell the path without the link.
+    #[error("{}: {} is a symlink; use the resolved path instead", path.display(), link.display())]
+    Symlink {
+        /// The path that was being opened.
+        path: PathBuf,
+        /// The component of it that is a symlink.
+        link: PathBuf,
+    },
     /// The filesystem refused a step of the walk.
     #[error("{0}")]
     Host(#[from] HostFailureError),
@@ -67,6 +79,7 @@ pub fn open_private_dir(path: &Path) -> Result<Arc<dyn PrivateDirHandle>, OpenDi
     }
 
     let mut dir = open_root()?;
+    let mut walked = PathBuf::from("/");
     for component in path.as_os_str().as_bytes().split(|byte| *byte == b'/') {
         if component.is_empty() {
             continue;
@@ -74,7 +87,9 @@ pub fn open_private_dir(path: &Path) -> Result<Arc<dyn PrivateDirHandle>, OpenDi
         if component == b"." || component == b".." {
             return Err(OpenDirError::Traversal(path.to_path_buf()));
         }
-        dir = open_child_dir(&dir, OsStr::from_bytes(component))?;
+        let name = OsStr::from_bytes(component);
+        walked.push(name);
+        dir = open_walked_dir(&dir, name, path, &walked)?;
     }
     Ok(Arc::new(NativePrivateDir { dir }))
 }
@@ -118,14 +133,22 @@ pub fn open_profile_parent(
         Err(error) => return Err(error),
     }
     let mut dir = open_root()?;
+    let mut walked = PathBuf::from("/");
     for component in parent.as_os_str().as_bytes().split(|byte| *byte == b'/') {
         if component.is_empty() {
             continue;
         }
         let name = OsStr::from_bytes(component);
+        walked.push(name);
         dir = match open_child_dir(&dir, name) {
             Ok(child) => child,
             Err(HostFailureError::NotFound) if !create => return Ok(None),
+            Err(HostFailureError::Symlink) => {
+                return Err(OpenDirError::Symlink {
+                    path: root.to_path_buf(),
+                    link: walked,
+                });
+            }
             Err(HostFailureError::NotFound) => {
                 let created = match rustix::fs::mkdirat(&dir, name, posix_mode(Mode::PRIVATE_DIR)) {
                     Ok(()) => true,
@@ -151,10 +174,31 @@ fn open_root() -> Result<File, HostFailureError> {
         .map_err(translate_errno)
 }
 
+/// Opens one component of a walk, naming the whole path and the component when a link is in the way.
+fn open_walked_dir(parent: &File, name: &OsStr, path: &Path, walked: &Path) -> Result<File, OpenDirError> {
+    open_child_dir(parent, name).map_err(|failure| match failure {
+        HostFailureError::Symlink => OpenDirError::Symlink {
+            path: path.to_path_buf(),
+            link: walked.to_path_buf(),
+        },
+        other => OpenDirError::Host(other),
+    })
+}
+
 fn open_child_dir(parent: &File, name: &OsStr) -> Result<File, HostFailureError> {
-    rustix::fs::openat(parent, name, dir_flags(), PosixMode::empty())
-        .map(File::from)
-        .map_err(translate_errno)
+    match rustix::fs::openat(parent, name, dir_flags(), PosixMode::empty()) {
+        Ok(opened) => Ok(File::from(opened)),
+        // With `O_DIRECTORY`, a symlink is reported as `ENOTDIR` on some
+        // platforms and as a loop on others, so ask what the name is before
+        // reporting the wrong kind.
+        Err(Errno::NOTDIR) => match rustix::fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(raw) if rustix::fs::FileType::from_raw_mode(raw.st_mode) == rustix::fs::FileType::Symlink => {
+                Err(HostFailureError::Symlink)
+            }
+            _ => Err(HostFailureError::WrongKind),
+        },
+        Err(error) => Err(translate_errno(error)),
+    }
 }
 
 const fn dir_flags() -> OFlags {
@@ -647,6 +691,7 @@ impl PrivateRoots for NativePrivateRoots {
         open_private_dir(path).map_err(|error| match error {
             OpenDirError::NotAbsolute(path) => PrivateStateError::NotAbsolute(path),
             OpenDirError::Traversal(path) => PrivateStateError::Traversal(path),
+            OpenDirError::Symlink { path, link } => PrivateStateError::Symlink { path, link },
             OpenDirError::Host(failure) => PrivateStateError::Host(failure),
         })
     }

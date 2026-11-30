@@ -97,12 +97,12 @@ fn a_symlink_in_the_path_fails_the_walk_instead_of_redirecting_it() {
     std::os::unix::fs::symlink(root.join("real"), root.join("link")).expect("the scratch tree is writable");
 
     let followed = refused(open_private_dir(&root.join("link").join("child")));
-    assert!(
-        matches!(
-            followed,
-            OpenDirError::Host(HostFailureError::Symlink | HostFailureError::WrongKind)
-        ),
-        "a symlink was walked through: {followed:?}"
+    assert_eq!(
+        followed,
+        OpenDirError::Symlink {
+            path: root.join("link").join("child"),
+            link: root.join("link"),
+        }
     );
 
     assert_eq!(
@@ -632,5 +632,48 @@ fn everything_under_an_abandoned_directory_goes_with_it() {
         block_on(root.stat_child(&leaf("abandoned")))
             .expect("the scratch tree is readable")
             .is_none()
+    );
+}
+
+#[test]
+fn a_symlinked_directory_is_reported_as_a_symlink_that_names_the_path_and_the_link() {
+    let tree = TempTree::new("symlink-message");
+    let root = tree.root().canonicalize().expect("the scratch tree exists");
+    std::fs::create_dir_all(root.join("real")).expect("the scratch tree is writable");
+    std::os::unix::fs::symlink(root.join("real"), root.join("link")).expect("the scratch tree is writable");
+    let path = root.join("link").join("profile");
+
+    let expected = || (path.clone(), root.join("link"));
+
+    let (path, link) = expected();
+    assert_eq!(
+        refused(open_private_dir(&path)),
+        OpenDirError::Symlink {
+            path: path.clone(),
+            link: link.clone(),
+        }
+    );
+    assert_eq!(
+        refused(NativePrivateRoots.open_dir(&path)),
+        PrivateStateError::Symlink { path, link }
+    );
+}
+
+#[test]
+fn a_profile_behind_a_symlinked_ancestor_is_reported_as_a_symlink() {
+    let tree = TempTree::new("symlink-profile");
+    let root = tree.root().canonicalize().expect("the scratch tree exists");
+    std::fs::create_dir_all(root.join("real")).expect("the scratch tree is writable");
+    std::os::unix::fs::symlink(root.join("real"), root.join("link")).expect("the scratch tree is writable");
+    let profile = trogonai_harness_types::Profile::at(root.join("link").join("profile"));
+
+    let error = refused(open_profile_parent(&profile, None, true));
+
+    assert_eq!(
+        error,
+        OpenDirError::Symlink {
+            path: root.join("link").join("profile"),
+            link: root.join("link"),
+        }
     );
 }

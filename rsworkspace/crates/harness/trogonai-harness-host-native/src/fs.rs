@@ -45,7 +45,9 @@ impl NativeFileSystem {
         let name = LeafName::new(name).map_err(|_| DurableError::PathUnsafe)?;
         let dir = open_private_dir(parent).map_err(|error| match error {
             OpenDirError::Host(failure) => DurableError::NotWritten(failure),
-            OpenDirError::NotAbsolute(_) | OpenDirError::Traversal(_) => DurableError::PathUnsafe,
+            OpenDirError::NotAbsolute(_) | OpenDirError::Traversal(_) | OpenDirError::Symlink { .. } => {
+                DurableError::PathUnsafe
+            }
         })?;
         if !dir.stat().await.map_err(DurableError::NotWritten)?.is_private_dir() {
             return Err(DurableError::PermissionsUnsupported);
