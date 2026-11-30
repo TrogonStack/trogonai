@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+#MISE description="Mark the highest published v<major>.<minor>.<patch> release as the repository's latest release"
+set -euo pipefail
+
+: "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
+: "${GH_TOKEN:?GH_TOKEN is required}"
+
+# The upgrader discovers the stable trogonai-agent build through
+# /releases/latest, which only ever names one release in the whole
+# repository. Any other component's release that takes that spot hides the
+# agent from every installed copy, so whichever release just published hands
+# it back to the highest agent version.
+latest="$(
+    gh api --paginate "repos/${GITHUB_REPOSITORY}/releases" \
+        --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name' |
+        { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } |
+        sort -V | tail -n 1
+)"
+if [[ -z "$latest" ]]; then
+    echo "No published trogonai-agent release yet; leaving the latest release alone"
+    exit 0
+fi
+gh release edit "$latest" --repo "$GITHUB_REPOSITORY" --latest
+echo "Latest release: $latest"

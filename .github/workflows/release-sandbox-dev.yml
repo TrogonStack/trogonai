@@ -156,3 +156,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: mise run --skip-tools github:workflows:release-sandbox-dev:release-upload
+
+      - name: Keep trogonai-agent the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: mise run --skip-tools github:workflows:release-sandbox-dev:keep-agent-latest

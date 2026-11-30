@@ -22,6 +22,33 @@
           "jsonpath": "$.package[?(@.name.value===\"acp-nats-stdio\")].version"
         }
       ]
+    },
+    "rsworkspace/crates/harness": {
+      "component": "trogonai-agent",
+      "release-type": "simple",
+      "include-component-in-tag": false,
+      "extra-files": [
+        {
+          "type": "toml",
+          "path": "/rsworkspace/crates/harness/trogonai-harness-cli/Cargo.toml",
+          "jsonpath": "$.package.version"
+        },
+        {
+          "type": "toml",
+          "path": "/rsworkspace/crates/harness/trogonai-harness-tui-app/Cargo.toml",
+          "jsonpath": "$.package.version"
+        },
+        {
+          "type": "toml",
+          "path": "/rsworkspace/Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value===\"trogonai-harness-cli\")].version"
+        },
+        {
+          "type": "toml",
+          "path": "/rsworkspace/Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value===\"trogonai-harness-tui-app\")].version"
+        }
+      ]
     }
   },
   "plugins": [
