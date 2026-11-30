@@ -60,6 +60,11 @@ pub(crate) struct ClaimReceipt {
 }
 
 impl ClaimReceipt {
+    /// Whether a successor must recover what this claim left.
+    pub(crate) fn unresolved(&self) -> bool {
+        !matches!(self.outcome, Some(Outcome::Completed | Outcome::Failed))
+    }
+
     pub(crate) fn claim(&self, id: &JournalId) -> Result<WorkerClaim, HandoffError> {
         let request = self.request.request(id)?;
         Ok(if self.execution {

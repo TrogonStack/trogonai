@@ -371,6 +371,11 @@ impl MemoryJournalStore {
         if worker_admission_fingerprint(&prefix) != request.prefix_fingerprint {
             return Err(HandoffError::AdmissionConflict);
         }
+        if state.claims.get(request.source.journal_id()).is_some_and(|source| {
+            source.recoveries >= source.recovery_limit.min(request.destination.recovery_limit.get())
+        }) {
+            return Err(HandoffError::RecoveryExhausted);
+        }
         if self.now(state)? >= request.destination.deadline {
             return Err(HandoffError::Deadline);
         }

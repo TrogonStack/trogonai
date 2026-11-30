@@ -14,9 +14,9 @@ mod records;
 use serde::{Deserialize, Serialize};
 
 use crate::handoff::{
-    ClaimAccess, ClaimRequest, HandoffError, MAX_RECEIPTS, MAX_RECOVERY_CLAIMS, MAX_TERMINAL_REPAIRS,
-    MAX_WORKER_ADMISSIONS, RecoveryTarget, Settlement, WorkerAdmissionId, WorkerAdmissionReceipt,
-    WorkerAdmissionRequest, WorkerAdmissionStatus, WorkerClaim, worker_admission_fingerprint,
+    ClaimAccess, ClaimRequest, HandoffError, MAX_RECEIPTS, MAX_TERMINAL_REPAIRS, MAX_WORKER_ADMISSIONS, RecoveryTarget,
+    Settlement, WorkerAdmissionId, WorkerAdmissionReceipt, WorkerAdmissionRequest, WorkerAdmissionStatus, WorkerClaim,
+    worker_admission_fingerprint,
 };
 use crate::journal::{JournalCursor, JournalEpoch, JournalId, JournalLoad, JournalStoreError};
 use crate::scope_lifecycle::{ScopeChange, ScopeChangeReceipt, ScopeLedger};
@@ -29,13 +29,46 @@ use trogonai_harness_types::UnixMillis;
 #[serde(deny_unknown_fields)]
 pub struct Authority {
     claims: Vec<ClaimReceipt>,
-    recoveries: usize,
-    recovery_limit: usize,
-    terminal_repairs: usize,
+    budget: Budget,
     halted: bool,
     last_clock: Option<i64>,
     admissions: Vec<StoredAdmission>,
     scope: ScopeLedger,
+}
+
+/// What unresolved work has spent of its recovery and terminal repair allowance.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Budget {
+    recoveries: usize,
+    recovery_limit: usize,
+    terminal_repairs: usize,
+}
+
+impl Budget {
+    /// The budget once a claim of `kind` allowing `limit` recoveries succeeds `previous`.
+    fn spend(self, previous: Option<&ClaimReceipt>, limit: usize, kind: ClaimKind) -> Result<Self, HandoffError> {
+        let (recoveries, recovery_limit) = if previous.is_some_and(ClaimReceipt::unresolved) {
+            (self.recoveries.saturating_add(1), self.recovery_limit.min(limit))
+        } else {
+            (0, limit)
+        };
+        let exhausted = recoveries > recovery_limit;
+        let terminal_repairs = match kind {
+            ClaimKind::Execution if exhausted => return Err(HandoffError::RecoveryExhausted),
+            ClaimKind::Execution => 0,
+            ClaimKind::Terminal if !exhausted => return Err(HandoffError::Invalid),
+            ClaimKind::Terminal if self.terminal_repairs >= MAX_TERMINAL_REPAIRS => {
+                return Err(HandoffError::RecoveryExhausted);
+            }
+            ClaimKind::Terminal => self.terminal_repairs + 1,
+        };
+        Ok(Self {
+            recoveries: recoveries.min(recovery_limit),
+            recovery_limit,
+            terminal_repairs,
+        })
+    }
 }
 
 /// Whether a claim may execute or only repair exhausted journal work.
@@ -96,18 +129,14 @@ impl Authority {
     /// a journal at `cursor`, such as one read back corrupted or tampered.
     pub fn validate(&self, id: &JournalId, cursor: JournalCursor) -> Result<(), JournalStoreError> {
         let invalid = || JournalStoreError::Invalid;
-        if self.claims.len() > MAX_RECEIPTS
-            || self.terminal_repairs > MAX_TERMINAL_REPAIRS
-            || self.recoveries > self.recovery_limit
-            || self.recovery_limit > MAX_RECOVERY_CLAIMS
-            || self.admissions.len() > MAX_WORKER_ADMISSIONS
-        {
+        if self.claims.len() > MAX_RECEIPTS || self.admissions.len() > MAX_WORKER_ADMISSIONS {
             return Err(invalid());
         }
         self.scope.validate_journal(id).map_err(|_| invalid())?;
         let scope = self.scope.status();
         let mut workers = std::collections::BTreeSet::new();
-        let mut previous = None;
+        let mut previous: Option<&ClaimReceipt> = None;
+        let mut budget = Budget::default();
         let mut previous_generation = ScopeGeneration::initial();
         for receipt in &self.claims {
             let generation = receipt.scope_generation;
@@ -116,23 +145,38 @@ impl Authority {
                 || generation > scope.generation
                 || generation < previous_generation
                 || !workers.insert(receipt.request.worker.as_str())
-                || receipt.request.predecessor != previous
-                || receipt.epoch.get() <= previous.map_or(1, JournalEpoch::get)
+                || receipt.request.predecessor != previous.map(|previous| previous.epoch)
+                || receipt.epoch
+                    != previous
+                        .map_or(JournalCursor::INITIAL.epoch, |previous| previous.epoch)
+                        .successor()?
                 || (!receipt.execution && receipt.outcome.is_some_and(|outcome| outcome != Outcome::Failed))
             {
                 return Err(invalid());
             }
+            let kind = if receipt.execution {
+                ClaimKind::Execution
+            } else {
+                ClaimKind::Terminal
+            };
+            budget = budget
+                .spend(previous, receipt.request.recovery_limit, kind)
+                .map_err(|_| invalid())?;
             previous_generation = generation;
-            previous = Some(receipt.epoch);
+            previous = Some(receipt);
+        }
+        if self.budget != budget {
+            return Err(invalid());
         }
         match previous {
-            Some(epoch) => {
+            Some(receipt) => {
+                let epoch = receipt.epoch;
                 let expected = if self.halted { epoch.successor()? } else { epoch };
-                if cursor.epoch != expected || self.recovery_limit == 0 {
+                if cursor.epoch != expected || self.last_clock.is_none() {
                     return Err(invalid());
                 }
             }
-            None if cursor.epoch.get() != 1 || self.halted || self.recovery_limit != 0 => return Err(invalid()),
+            None if cursor.epoch != JournalCursor::INITIAL.epoch || self.halted => return Err(invalid()),
             None => {}
         }
         let mut identities = std::collections::BTreeSet::new();
@@ -539,36 +583,24 @@ impl<'a> Transaction<'a> {
         {
             return Err(HandoffError::Fenced);
         }
-        let unresolved =
-            previous.is_some_and(|receipt| !matches!(receipt.outcome, Some(Outcome::Completed | Outcome::Failed)));
-        let (recoveries, recovery_limit) = if unresolved {
-            (
-                self.authority
-                    .recoveries
-                    .checked_add(1)
-                    .ok_or(HandoffError::RecoveryExhausted)?,
-                self.authority.recovery_limit.min(request.recovery_limit.get()),
-            )
-        } else {
-            (0, request.recovery_limit.get())
+        let budget = match self
+            .authority
+            .budget
+            .spend(previous, request.recovery_limit.get(), kind)
+        {
+            Err(HandoffError::RecoveryExhausted) if terminal => {
+                self.epoch = self.epoch.successor()?;
+                self.authority.halted = true;
+                self.persist();
+                return Err(HandoffError::RecoveryExhausted);
+            }
+            spent => spent?,
         };
-        if terminal && recoveries <= recovery_limit {
-            return Err(HandoffError::Invalid);
-        }
-        if !terminal && recoveries > recovery_limit {
-            return Err(HandoffError::RecoveryExhausted);
-        }
-        if terminal && self.authority.terminal_repairs >= MAX_TERMINAL_REPAIRS {
-            self.epoch = self.epoch.successor()?;
-            self.authority.halted = true;
-            self.persist();
-            return Err(HandoffError::RecoveryExhausted);
-        }
         if self.authority.claims.len() >= MAX_RECEIPTS {
             return Err(JournalStoreError::TooLarge.into());
         }
         let target = previous
-            .filter(|_| unresolved)
+            .filter(|previous| previous.unresolved())
             .and_then(|receipt| receipt.target.clone());
         let epoch = self.epoch.successor()?;
         let receipt = ClaimReceipt {
@@ -582,13 +614,7 @@ impl<'a> Transaction<'a> {
         };
         let claim = receipt.claim(self.id)?;
         self.epoch = epoch;
-        self.authority.recoveries = recoveries.min(recovery_limit);
-        self.authority.recovery_limit = recovery_limit;
-        self.authority.terminal_repairs = if terminal {
-            self.authority.terminal_repairs + 1
-        } else {
-            0
-        };
+        self.authority.budget = budget;
         self.authority.claims.push(receipt);
         self.persist();
         Ok(claim)
@@ -623,6 +649,16 @@ impl<'a> Transaction<'a> {
             .any(|claim| claim.request.worker == request.destination.worker.as_str())
         {
             return Err(HandoffError::AdmissionConflict);
+        }
+        // A reservation its own destination claim could not be granted would
+        // only block that worker.
+        self.authority.budget.spend(
+            self.authority.claims.last(),
+            request.destination.recovery_limit.get(),
+            ClaimKind::Execution,
+        )?;
+        if self.authority.claims.len() >= MAX_RECEIPTS {
+            return Err(JournalStoreError::TooLarge.into());
         }
         let now = self.now()?;
         if now >= request.source.deadline() || now >= request.destination.deadline {

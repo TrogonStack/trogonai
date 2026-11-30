@@ -1,6 +1,6 @@
 use std::num::NonZeroU64;
 
-use crate::handoff::{RecoveryLimit, WorkerId};
+use crate::handoff::{RecoveryLimit, WorkerAdmissionMetadata, WorkerId};
 use crate::journal::JournalSequence;
 
 use super::*;
@@ -82,9 +82,10 @@ fn a_clock_floor_from_before_the_transaction_counts_as_movement() {
     let mut behind = transaction(&id, authority, epoch, 250);
     behind.raise_clock_floor(UnixMillis::new(400));
     assert_eq!(
-        behind.current(&claim, ClaimAccess::Journal),
+        behind.confirm(&claim, ClaimAccess::Journal),
         Err(HandoffError::Deadline)
     );
+    assert!(behind.changed(), "only the raised floor accounts for the write");
 }
 
 #[test]
@@ -130,8 +131,101 @@ fn an_authority_that_disagrees_with_its_journal_is_refused() {
         Err(JournalStoreError::Invalid),
         "an epoch past the first needs a claim"
     );
-    let mut forged: serde_json::Value = serde_json::to_value(&authority).unwrap();
-    forged["recoveries"] = 99.into();
+    forged_is_refused(&authority, epoch, "a budget its claims did not spend", |forged| {
+        forged["budget"]["recoveries"] = 1.into();
+    });
+    forged_is_refused(&authority, epoch, "claims without a clock", |forged| {
+        forged["last_clock"] = serde_json::Value::Null;
+    });
+    let skipped = epoch.successor().unwrap();
+    forged_is_refused(&authority, skipped, "a first claim past the second epoch", |forged| {
+        forged["claims"][0]["epoch"] = skipped.get().into();
+    });
+}
+
+fn forged_is_refused(
+    authority: &Authority,
+    epoch: JournalEpoch,
+    reason: &str,
+    forge: impl FnOnce(&mut serde_json::Value),
+) {
+    let mut forged = serde_json::to_value(authority).unwrap();
+    forge(&mut forged);
     let forged: Authority = serde_json::from_value(forged).unwrap();
-    assert_eq!(forged.validate(&id, at(epoch)), Err(JournalStoreError::Invalid));
+    assert_eq!(
+        forged.validate(&id(), at(epoch)),
+        Err(JournalStoreError::Invalid),
+        "{reason}"
+    );
+}
+
+/// An unsettled claim, `successors` unresolved claims of `kind` later.
+fn succeeded(
+    id: &JournalId,
+    (mut authority, mut epoch): (Authority, JournalEpoch),
+    kind: ClaimKind,
+    successors: usize,
+) -> (Authority, JournalEpoch, WorkerClaim) {
+    let mut claim = None;
+    for _ in 0..successors {
+        let mut next = transaction(id, authority, epoch, 0);
+        let worker = format!("worker-{}", epoch.get());
+        let predecessor = (epoch != JournalCursor::INITIAL.epoch).then_some(epoch);
+        claim = Some(next.claim(request(&worker, predecessor), kind).unwrap());
+        (authority, epoch, _) = next.into_parts();
+    }
+    (authority, epoch, claim.unwrap())
+}
+
+#[test]
+fn an_exhausted_and_halted_authority_validates_at_every_step() {
+    let id = id();
+    let limit = RecoveryLimit::default().get();
+    let initial = (Authority::default(), JournalCursor::INITIAL.epoch);
+    let (authority, epoch, _) = succeeded(&id, initial, ClaimKind::Execution, limit + 1);
+    assert_eq!(authority.validate(&id, at(epoch)), Ok(()));
+    let (authority, epoch, claim) = succeeded(&id, (authority, epoch), ClaimKind::Terminal, MAX_TERMINAL_REPAIRS);
+    assert_eq!(authority.validate(&id, at(epoch)), Ok(()));
+
+    let mut halting = transaction(&id, authority.clone(), epoch, 0);
+    assert_eq!(
+        halting.claim(request("too-late", Some(epoch)), ClaimKind::Terminal),
+        Err(HandoffError::RecoveryExhausted)
+    );
+    let (halted, halted_epoch, changed) = halting.into_parts();
+    assert!(changed && halted.halted);
+    assert_eq!(halted.validate(&id, at(halted_epoch)), Ok(()));
+
+    let mut settling = transaction(&id, authority, epoch, 0);
+    settling.settle(&claim, Settlement::Failed).unwrap();
+    let (authority, epoch, _) = settling.into_parts();
+    let (authority, epoch, _) = succeeded(&id, (authority, epoch), ClaimKind::Execution, 1);
+    assert_eq!(authority.budget.recoveries, 0);
+    assert_eq!(authority.validate(&id, at(epoch)), Ok(()));
+}
+
+#[test]
+fn an_admission_its_budget_cannot_grant_is_never_reserved() {
+    let id = id();
+    let limit = RecoveryLimit::default().get();
+    for (claims, expected) in [(limit, Ok(())), (limit + 1, Err(HandoffError::RecoveryExhausted))] {
+        let initial = (Authority::default(), JournalCursor::INITIAL.epoch);
+        let (authority, epoch, source) = succeeded(&id, initial, ClaimKind::Execution, claims);
+        let load = JournalLoad {
+            cursor: at(epoch),
+            snapshot: None,
+            events: Vec::new(),
+        };
+        let admission = WorkerAdmissionRequest {
+            id: WorkerAdmissionId::new("admission").unwrap(),
+            source,
+            destination: request("destination", Some(epoch)),
+            expected: load.cursor,
+            prefix_fingerprint: worker_admission_fingerprint(&load),
+            metadata: WorkerAdmissionMetadata::new(b"profile".to_vec()).unwrap(),
+        };
+        let mut preparing = Transaction::new(&id, authority, load.cursor, Some(&load), Some(UnixMillis::new(0)));
+        assert_eq!(preparing.prepare(&admission).map(|_| ()), expected);
+        assert_eq!(preparing.changed(), expected.is_ok());
+    }
 }
