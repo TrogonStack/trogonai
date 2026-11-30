@@ -49,7 +49,7 @@ pub struct DiscordInbound {
 /// has the channel's access and a conversation of its own, and its reply goes
 /// in the thread.
 ///
-/// Checks [`carried`] itself as well, so it stands on its own.
+/// Applies [`carried_text`] itself as well, so it stands on its own.
 pub fn inbound(
     message: &Message,
     bot: Id<UserMarker>,
@@ -57,15 +57,8 @@ pub fn inbound(
     triggers: &CommandTriggers,
     thread_parent: Option<Id<ChannelMarker>>,
 ) -> Option<DiscordInbound> {
-    if !carried(message, bot) {
-        return None;
-    }
+    let text = carried_text(message, bot)?;
     let in_guild = message.guild_id.is_some();
-
-    let text = strip_mentions_of(&message.content, bot);
-    if text.is_empty() {
-        return None;
-    }
     let parsed = triggers.parse(&text, account.account());
 
     let (peer, thread) = match (in_guild, thread_parent) {
@@ -101,11 +94,16 @@ pub fn inbound(
     })
 }
 
-/// Whether the bridge carries a message at all: never one from a bot, and in a
-/// guild only one that mentions this bot. Checked before anything is looked
+/// What a message says to the bot, if the bridge carries it at all: never one
+/// from a bot, in a guild only one that mentions this bot, and only one with
+/// words left once the mention is removed. Checked before anything is looked
 /// up, so the channels of messages that will be dropped anyway cost nothing.
-fn carried(message: &Message, bot: Id<UserMarker>) -> bool {
-    !message.author.bot && (message.guild_id.is_none() || message.mentions.iter().any(|mention| mention.id == bot))
+fn carried_text(message: &Message, bot: Id<UserMarker>) -> Option<String> {
+    let addressed = message.guild_id.is_none() || message.mentions.iter().any(|mention| mention.id == bot);
+    if message.author.bot || !addressed {
+        return None;
+    }
+    Some(strip_mentions_of(&message.content, bot)).filter(|text| !text.is_empty())
 }
 
 /// Remove `<@id>` and `<@!id>` mentions of the bot: they address the message,
@@ -202,7 +200,7 @@ impl<T: ThreadParent> DecodeInbound for DiscordDecoder<'_, T> {
                 return Ok(None);
             }
         };
-        if !carried(&message, self.bot) {
+        if carried_text(&message, self.bot).is_none() {
             return Ok(None);
         }
         let parent = self.thread_parent(&message).await?;

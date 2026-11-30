@@ -265,6 +265,9 @@ async fn messages_that_need_no_lookup_cost_none() {
     let decoder = DiscordDecoder::new(bot(), &account, &triggers, Channels::default());
     let dropped = decoder.decode(&body(&message("no mention", true, false, false))).await;
     assert!(matches!(dropped, Ok(None)));
+    let bare = format!("<@{BOT}>");
+    let bare = decoder.decode(&body(&message(&bare, true, false, true))).await;
+    assert!(matches!(bare, Ok(None)), "a bare mention says nothing");
     let direct = decoder.decode(&body(&message("hi", false, false, false))).await;
     assert!(matches!(direct, Ok(Some(_))));
     assert_eq!(decoder.channels.lookups.get(), 0);
