@@ -10,11 +10,11 @@ use serde_json::json;
 use support::*;
 use tempfile::TempDir;
 use trogon_sandbox_contract::{
-    DispatchAttemptId, LeaseEpoch, LeaseId, ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload,
-    TenantId, WorkerId,
+    DispatchAttemptId, LeaseAttemptIdentity, LeaseEpoch, LeaseId, ProviderCleanupRequest, ProviderCleanupResponse,
+    ProviderDispatchPayload, TenantId, WorkerAuthorityRequest, WorkerAuthorityResponse, WorkerId,
 };
 use trogon_sandbox_daytona_worker::{DaytonaDispatchError, DaytonaWorkerProvider};
-use trogon_sandbox_protocol::AttemptLedger;
+use trogon_sandbox_protocol::{AttemptLedger, AuthorityConfig, AuthorityMode, AuthorityOracle, OracleError};
 
 const WORKER: &str = "daytona-worker-1";
 
@@ -281,5 +281,44 @@ async fn an_accepted_cleanup_retires_the_lease_before_deleting_its_sandbox() -> 
     assert!(cleaned(&response), "{response:?}");
     assert_eq!(retired, vec![(LeaseId::new("l1"), 0)]);
     assert_eq!(rig.deletes(), 1);
+    Ok(())
+}
+
+/// A broker that records every attempt reported lost and answers each check with nothing owned.
+#[derive(Default)]
+struct RecordingBroker(Mutex<Vec<LeaseAttemptIdentity>>);
+
+#[async_trait::async_trait]
+impl AuthorityOracle for RecordingBroker {
+    async fn owned(&self, request: &WorkerAuthorityRequest) -> Result<WorkerAuthorityResponse, OracleError> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .extend(request.lost.iter().cloned());
+        Ok(WorkerAuthorityResponse::default())
+    }
+}
+
+#[tokio::test]
+async fn a_restarted_worker_reports_the_attempt_it_lost_on_its_authority_check() -> TestResult {
+    let rig = Rig::start().await?;
+    within(rig.provider.lease_dispatch(&dispatch("l1", "attempt-a")?)).await??;
+    let rig = rig.restarted()?;
+    let provider = Arc::new(rig.provider);
+    let broker = Arc::new(RecordingBroker::default());
+    let mut guard = provider.authority_guard(
+        AuthorityConfig::new(AuthorityMode::Off),
+        WorkerId::new(WORKER)?,
+        broker.clone(),
+    );
+
+    guard.tick().await;
+
+    let reported = broker
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    assert_eq!(reported, vec![cleanup("l1", "attempt-a")?.identity]);
     Ok(())
 }

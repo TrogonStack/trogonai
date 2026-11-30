@@ -3,10 +3,10 @@ use std::sync::Arc;
 use async_nats::jetstream;
 use trogon_sandbox_contract::{
     LeaseAttemptIdentity, LeaseId, ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload,
-    ProviderKind, ProviderLease, SandboxId, TenantId,
+    ProviderKind, ProviderLease, SandboxId, TenantId, WorkerId,
 };
 use trogon_sandbox_protocol::subjects::evidence_subject;
-use trogon_sandbox_protocol::{AttemptLedger, with_lifecycle};
+use trogon_sandbox_protocol::{AttemptLedger, AuthorityConfig, AuthorityGuard, AuthorityOracle, with_lifecycle};
 
 use crate::{VercelDispatchError, VercelProviderError, VercelWorkerProvider};
 
@@ -18,6 +18,21 @@ impl VercelWorkerProvider {
         self.ledger
             .set(ledger)
             .map_err(|_| VercelDispatchError::AlreadyConfigured)
+    }
+
+    /// The authority guard for this provider as `worker_id`. With a dispatch ledger it also reports the attempts the
+    /// ledger queued for cleanup, so the broker ends the leases a restart lost.
+    pub fn authority_guard(
+        self: &Arc<Self>,
+        config: AuthorityConfig,
+        worker_id: WorkerId,
+        oracle: Arc<dyn AuthorityOracle>,
+    ) -> AuthorityGuard {
+        let guard = AuthorityGuard::new(config, worker_id, oracle, self.clone());
+        match self.dispatch_ledger() {
+            Some(ledger) => guard.with_loss_ledger(Arc::clone(ledger)),
+            None => guard,
+        }
     }
 
     /// Leases the sandbox a targeted dispatch names, once per attempt. A repeat gets the first receipt, and an

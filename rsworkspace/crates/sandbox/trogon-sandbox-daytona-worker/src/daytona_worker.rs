@@ -9,8 +9,8 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 use trogon_sandbox_contract::WorkerId;
 use trogon_sandbox_protocol::{
-    AuthorityConfig, AuthorityGuard, AuthorityMode, NatsAuthorityOracle, Provider, RedispatchGuard,
-    queue_subscribe_verified, serve_targeted, subscribe_verified,
+    AuthorityConfig, AuthorityMode, NatsAuthorityOracle, Provider, RedispatchGuard, queue_subscribe_verified,
+    serve_targeted, subscribe_verified,
 };
 use trogon_sandbox_ssh_gateway::{BridgeLimits, SshStreamBridge};
 use trogon_std::env::SystemEnv;
@@ -55,11 +55,10 @@ pub async fn run(
     let mut cancels = subscribe_verified(&client, subjects::CANCEL).await?;
     let active = Arc::new(Mutex::new(HashMap::new()));
     let grants = Arc::new(RedispatchGuard::new());
-    let authority = AuthorityGuard::new(
+    let authority = daytona.authority_guard(
         authority_config,
         worker_id.clone(),
         Arc::new(NatsAuthorityOracle::new(client.clone(), worker_id.clone())),
-        daytona.clone(),
     );
     tokio::spawn(authority.run(cancel.clone()));
     daytona.mark_ready();
