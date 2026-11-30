@@ -11,10 +11,12 @@ cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}/rsworkspace/fuzz/trog
 # cargo-fuzz needs nightly for the sanitizer flags, while mise pins the stable
 # toolchain everything else builds with. mise shims and wrappers reset
 # RUSTUP_TOOLCHAIN to that pin, so the nightly binaries go first on PATH and
-# cargo-fuzz runs from its install path instead of through a shim.
+# cargo-fuzz runs from its install path instead of through a shim. Unless told
+# the fuzz directory, cargo-fuzz looks for it as fuzz/ beside the nearest
+# ordinary Cargo package, which here is rsworkspace.
 rustup toolchain install "$toolchain" --profile minimal --no-self-update
 nightly_bin="$(dirname "$(rustup which --toolchain "$toolchain" cargo)")"
-fuzz_command=("$(mise which cargo-fuzz)" fuzz run)
+fuzz_command=("$(mise which cargo-fuzz)" fuzz run --fuzz-dir .)
 
 # The Markdown targets build without the protocol hosts, so they need no native
 # component engine, and take longer documents than the protocol targets.

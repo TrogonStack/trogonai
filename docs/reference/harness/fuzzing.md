@@ -54,8 +54,8 @@ decodes the same bytes: the longest valid UTF-8 prefix.
 | --- | --- | --- |
 | `harness:fuzz` | `FUZZ_SECONDS` (default 30) | Runs `harness:fuzz-run` for every target in the `harness:fuzz` column in turn |
 | `harness:fuzz-promote` | `<target> <crash> <name>` | Copies `<crash>` to `seeds/<target>/<name>`, then runs `<target>::tests::seeds_pass_every_property` and prints `Reproduces` or `Does not reproduce` |
-| `harness:fuzz-run` | `FUZZ_TARGET` (required), `FUZZ_SECONDS` (default 600) | `cargo fuzz run <target> corpus/<target> seeds/<target>` with the libFuzzer options below; `-max_len` depends on the target |
-| `harness:fuzz-minimize` | `FUZZ_TARGET` (required) | `cargo fuzz cmin <target> corpus/<target>`; does nothing when the corpus directory is missing |
+| `harness:fuzz-run` | `FUZZ_TARGET` (required), `FUZZ_SECONDS` (default 600) | `cargo fuzz run --fuzz-dir . <target> corpus/<target> seeds/<target>` with the libFuzzer options below; `-max_len` depends on the target |
+| `harness:fuzz-minimize` | `FUZZ_TARGET` (required) | `cargo fuzz cmin --fuzz-dir . <target> corpus/<target>`; does nothing when the corpus directory is missing |
 | `harness:fuzz-check` | none | `cargo fmt --check` and `cargo test` in the fuzz crate, then `harness:fuzz-run` for 30 seconds on each Markdown target |
 
 `harness:fuzz-promote` rejects an unknown target, a missing crash file, a name that

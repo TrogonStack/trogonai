@@ -12,11 +12,11 @@ if [ ! -d "corpus/${target}" ]; then
   exit 0
 fi
 
-# Nightly first on PATH, as in harness:fuzz-run.
+# Nightly first on PATH and the fuzz directory named, as in harness:fuzz-run.
 rustup toolchain install "$toolchain" --profile minimal --no-self-update
 nightly_bin="$(dirname "$(rustup which --toolchain "$toolchain" cargo)")"
 
 export RUSTFLAGS="--cap-lints warn"
 
 PATH="${nightly_bin}:${PATH}" RUSTUP_TOOLCHAIN="$toolchain" \
-  "$(mise which cargo-fuzz)" fuzz cmin "${target}" "corpus/${target}"
+  "$(mise which cargo-fuzz)" fuzz cmin --fuzz-dir . "${target}" "corpus/${target}"
