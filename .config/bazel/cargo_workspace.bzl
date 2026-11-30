@@ -19,6 +19,41 @@ def _as_set(items):
 def _dep_key(dep):
     return dep.get("rename") or dep["name"]
 
+def _locked_versions(lockfile):
+    """Maps each package name in Cargo.lock to every version locked for it."""
+    versions = {}
+    for block in lockfile.split("[[package]]")[1:]:
+        name = None
+        version = None
+        for line in block.splitlines():
+            if line.startswith("name = "):
+                name = line.removeprefix("name = ").strip('"')
+            elif line.startswith("version = "):
+                version = line.removeprefix("version = ").strip('"')
+        if name and version:
+            versions.setdefault(name, []).append(version)
+    return versions
+
+def _external_label(package, dep, locked):
+    """The `@crates` label of an external dependency.
+
+    crate_universe drops the unversioned alias of a crate that workspace members
+    depend on at more than one version, and keeps only `<name>-<version>`, so
+    such a dependency names its version, which the exact requirement gives.
+    """
+    versions = locked.get(dep["name"], [])
+    if len(versions) < 2:
+        return "@crates//:" + _dep_key(dep)
+    exact = dep["req"].removeprefix("=")
+    if dep["req"].startswith("=") and exact in versions:
+        return "@crates//:{}-{}".format(dep["name"], exact)
+    fail("{} depends on {} {}, which Cargo.lock holds at {}; pin it exactly".format(
+        package["name"],
+        dep["name"],
+        dep["req"],
+        ", ".join(versions),
+    ))
+
 def _feature_closure(package, requested):
     """Resolves features the way Cargo does for one package.
 
@@ -198,7 +233,7 @@ def _relative(path, root):
 def _dirname(path):
     return path.rpartition("/")[0]
 
-def _crate(package, workspace_package, workspace_root, by_dir, unified, wasm):
+def _crate(package, workspace_package, workspace_root, by_dir, unified, wasm, locked):
     manifest_dir = _dirname(package["manifest_path"])
     bazel_package = workspace_package + "/" + _relative(manifest_dir, workspace_root)
 
@@ -253,7 +288,7 @@ def _crate(package, workspace_package, workspace_root, by_dir, unified, wasm):
         elif dep["optional"] and key not in resolved.activated:
             # crate_universe's resolution leaves this optional dependency out
             # of all_crate_deps, so it is listed explicitly.
-            label = "@crates//:" + key
+            label = _external_label(package, dep, locked)
             proc_macro = False
         else:
             continue
@@ -331,6 +366,7 @@ def _cargo_workspace_impl(rctx):
     by_dir = {_dirname(package["manifest_path"]): package for package in packages}
     unified = _unified_features(packages, by_name)
     wasm = _wasm_features(packages, by_name, by_dir)
+    locked = _locked_versions(rctx.read(rctx.attr.lockfile))
 
     crates = {}
     watched_dirs = {}
@@ -348,7 +384,7 @@ def _cargo_workspace_impl(rctx):
         for target_dir in _TARGET_DIRS:
             watched_dirs[manifest_dir + "/" + target_dir] = True
 
-        bazel_package, crate = _crate(package, workspace_package, workspace_root, by_dir, unified, wasm)
+        bazel_package, crate = _crate(package, workspace_package, workspace_root, by_dir, unified, wasm, locked)
         crates[bazel_package] = crate
 
     for directory in sorted(watched_dirs.keys()):

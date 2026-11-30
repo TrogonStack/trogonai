@@ -14,6 +14,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 #[cfg(unix)]
 use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
+#[cfg(target_os = "macos")]
 use trogonai_harness_host::CurrentProcess;
 use trogonai_harness_host::process::Command;
 
