@@ -1,9 +1,11 @@
 use trogonai_harness_types::process_token::TokenMatch;
 
+#[cfg(target_os = "macos")]
 use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 use super::*;
 use crate::scratch::TempTree;
+#[cfg(target_os = "macos")]
 use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
 

@@ -674,10 +674,6 @@ fn stat_birth(raw: &Stat) -> FileBirth {
 
 /// Plain stat carries no creation time on the remaining platforms.
 #[cfg(not(target_vendor = "apple"))]
-#[cfg_attr(
-    target_os = "linux",
-    expect(dead_code, reason = "Linux reads every entry through statx")
-)]
 fn stat_birth(_: &Stat) -> FileBirth {
     FileBirth::Unreported
 }
@@ -695,10 +691,6 @@ fn device_number(raw: &Stat) -> u64 {
 }
 
 #[cfg(not(target_vendor = "apple"))]
-#[cfg_attr(
-    target_os = "linux",
-    expect(dead_code, reason = "Linux reads every entry through statx")
-)]
 fn device_number(raw: &Stat) -> u64 {
     widen(raw.st_dev)
 }
@@ -711,10 +703,6 @@ fn widen(value: impl Into<u64>) -> u64 {
 ///
 /// The platform types it signed and never reports a negative one.
 #[expect(clippy::cast_sign_loss, reason = "matches how std widens st_size")]
-#[cfg_attr(
-    target_os = "linux",
-    expect(dead_code, reason = "Linux reads every entry through statx")
-)]
 fn file_size(raw: &Stat) -> u64 {
     raw.st_size as u64
 }
