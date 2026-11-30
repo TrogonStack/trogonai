@@ -141,6 +141,13 @@ impl BufferedRenderClient {
         self.buffers.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    /// A prompt is about to run: tool calls reported since the last turn was
+    /// taken belong to that one, arriving late, so the new turn starts without
+    /// them.
+    pub(crate) fn begin_turn(&self, session_id: &str) {
+        self.existing_turn(session_id, |turn| turn.tools.clear());
+    }
+
     /// Take a session's finished reply, if it has one. A turn that only used
     /// tools answers [`TOOLS_ONLY_REPLY`].
     pub fn take_buffer(&self, session_id: &str) -> Option<String> {

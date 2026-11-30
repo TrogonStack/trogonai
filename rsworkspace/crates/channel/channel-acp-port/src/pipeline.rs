@@ -473,6 +473,7 @@ where
         live: &mut LiveReply<<O as SendText<D::ReplyTo>>::Message>,
         reply_to: D::ReplyTo,
     ) -> Option<Result<trogon_channel::PromptOutcome, P::Error>> {
+        self.renderer.begin_turn(session.as_str());
         let prompt = async {
             tokio::select! {
                 result = self.port.prompt(session, event) => Some(result),

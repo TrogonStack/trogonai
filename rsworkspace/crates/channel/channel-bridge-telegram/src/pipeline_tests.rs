@@ -2270,3 +2270,34 @@ async fn a_turn_that_only_used_tools_is_answered_done() {
         [(42, channel_acp_port::TOOLS_ONLY_REPLY.to_string())]
     );
 }
+
+/// A tool call the agent reported after its turn ended does not answer for the
+/// next turn, which did nothing.
+#[tokio::test]
+async fn a_late_tool_call_does_not_answer_for_the_next_turn() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "LATE", std::time::Duration::from_secs(30), &[42]).await;
+    publish_update(&js, "late.message", raw_update(1, 42, 42, "anything new?")).await;
+
+    let harness = Harness::new("unused");
+    harness.port.stay_silent_for_next_turns(1);
+    harness
+        .port
+        .notify(
+            &AgentSessionId::new("sess-1").expect("session id"),
+            SessionUpdate::ToolCall(agent_client_protocol::v1::schema::ToolCall::new("late", "Deploy")),
+        )
+        .await;
+    let decoder = harness.decoder();
+    let pipeline = harness.pipeline(&store, &decoder);
+    let consumer: async_nats::jetstream::consumer::PullConsumer =
+        stream.get_consumer("bridge-test").await.expect("consumer");
+    let mut messages = consumer.messages().await.expect("messages");
+    pipeline
+        .handle_message(&next_message(&mut messages).await)
+        .await
+        .expect("handled");
+
+    assert!(harness.outbound.sent.borrow().is_empty(), "nothing was done or said");
+}

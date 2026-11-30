@@ -228,6 +228,20 @@ async fn a_late_tool_update_does_not_touch_the_turn_under_way() {
     assert_eq!(client.take_buffer("s").as_deref(), Some(crate::TOOLS_ONLY_REPLY));
 }
 
+/// A tool call reported after its turn was taken is not the next turn's: not
+/// shown running, and not answered for.
+#[tokio::test]
+async fn a_late_tool_call_is_dropped_when_the_next_turn_begins() {
+    let client = BufferedRenderClient::new();
+    start(&client, "running", "Deploy").await;
+    start(&client, "failed", "Deploy").await;
+    finish(&client, "failed", ToolCallStatus::Failed).await;
+
+    client.begin_turn("s");
+    assert_eq!(client.snapshot("s"), None);
+    assert_eq!(client.take_buffer("s"), None);
+}
+
 /// A tool title comes from the agent and may be a whole command; it is shown
 /// as its first line, cut short.
 #[tokio::test]
