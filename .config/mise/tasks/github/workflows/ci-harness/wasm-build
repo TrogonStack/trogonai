@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+#MISE description="Build the harness crates that must stay host independent for wasm32-unknown-unknown"
+set -euo pipefail
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}/rsworkspace"
+
+# These crates reach the operating system only through the host seam, so they
+# compile for a target with no OS. A direct std::fs, process or socket call
+# added to any of them breaks this build before it reaches a component.
+crates=(
+  types text telemetry tool-text host contracts config gateway
+  input permissions tooling tools agent
+  composition core acp term core-component guest-runtime
+  workspace-read-tool search-tool mutation-tool process-tool pty-tool http-tool desktop-tool
+  lsp lsp-component contract-checker reference-contract-approver
+  auth output skills images workspace
+  session upgrade tui render
+  reference-provider reference-hook reference-mcp-server
+  herdr-hook otlp-exporter
+)
+
+packages=()
+for crate in "${crates[@]}"; do
+  packages+=(-p "trogonai-harness-${crate}")
+done
+
+cargo build --locked --target wasm32-unknown-unknown "${packages[@]}"
