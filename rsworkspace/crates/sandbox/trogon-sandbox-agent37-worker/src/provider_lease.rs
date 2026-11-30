@@ -123,7 +123,7 @@ impl Agent37Provider {
             target,
         };
         self.ledger
-            .dispatch(&identity, || {
+            .dispatch(&identity, &request.tenant, || {
                 self.lease_inner(request, &dispatch.lease_id, Some(&identity))
             })
             .await
