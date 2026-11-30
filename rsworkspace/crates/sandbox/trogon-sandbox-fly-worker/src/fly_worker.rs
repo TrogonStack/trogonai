@@ -8,7 +8,7 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use trogon_sandbox_contract::{
     CapabilitySupport, ProviderCleanupRequest, ProviderDispatchPayload, ProviderDispatchReply, ProviderKind,
-    WorkerCapabilities, WorkerCapacity, WorkerDispatchProtocol, WorkerHeartbeat,
+    WorkerCapabilities, WorkerCapacity, WorkerHeartbeat,
 };
 use trogon_sandbox_protocol::{
     AuthorityConfig, AuthorityGuard, AuthorityHostError, DEFAULT_HEARTBEAT_INTERVAL, LedgerAuthorityHost,
@@ -132,7 +132,7 @@ async fn heartbeat(provider: &FlyProvider) -> WorkerHeartbeat {
     let profile = provider.profile();
     WorkerHeartbeat {
         worker_id: provider.dispatch_ledger().worker_id().clone(),
-        dispatch_protocol: WorkerDispatchProtocol::TargetedV1,
+        dispatch_protocol: trogon_sandbox_protocol::announced_dispatch_protocol(true),
         native_volume_bindings: provider.native_volume_bindings(),
         provider: ProviderKind::Fly,
         capacity: WorkerCapacity {

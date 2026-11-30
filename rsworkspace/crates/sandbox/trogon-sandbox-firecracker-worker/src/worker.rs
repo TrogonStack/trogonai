@@ -533,7 +533,7 @@ pub(crate) fn build_heartbeat(
         cached_digests,
         profile,
         warm_pool_population: std::collections::HashMap::new(),
-        dispatch_protocol: trogon_sandbox_contract::WorkerDispatchProtocol::TargetedV1,
+        dispatch_protocol: trogon_sandbox_protocol::announced_dispatch_protocol(true),
         native_volume_bindings: Default::default(),
     }
 }

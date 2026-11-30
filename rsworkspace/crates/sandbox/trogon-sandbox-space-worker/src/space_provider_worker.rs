@@ -2,7 +2,7 @@ use std::time::SystemTime;
 
 use trogon_sandbox_contract::{
     ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload, ProviderDispatchReply, ProviderKind,
-    WorkerCapabilities, WorkerCapacity, WorkerDispatchProtocol, WorkerHeartbeat,
+    WorkerCapabilities, WorkerCapacity, WorkerHeartbeat,
 };
 use trogon_sandbox_protocol::{VerifiedVerbScope, answer_signed_cleanup, decode_verified};
 
@@ -57,7 +57,7 @@ impl SpaceProvider {
         let profile = self.profile();
         WorkerHeartbeat {
             worker_id: self.dispatch_ledger().worker_id().clone(),
-            dispatch_protocol: WorkerDispatchProtocol::TargetedV1,
+            dispatch_protocol: trogon_sandbox_protocol::announced_dispatch_protocol(true),
             native_volume_bindings: Vec::new(),
             provider: ProviderKind::Space,
             capacity: WorkerCapacity {

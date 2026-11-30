@@ -47,7 +47,8 @@ async fn the_worker_announces_targeted_dispatch_in_its_heartbeat() -> TestResult
         .await?
         .ok_or("no heartbeat")?;
     let beat: WorkerHeartbeat = serde_json::from_slice(&message.payload)?;
-    assert_eq!(beat.dispatch_protocol, WorkerDispatchProtocol::TargetedV1);
+    // A targeted cleanup needs a signature, so without required signatures the worker stays on legacy dispatch.
+    assert_eq!(beat.dispatch_protocol, WorkerDispatchProtocol::Legacy);
     assert_eq!(beat.capacity.max_concurrent_leases, 2);
     running.stop().await
 }

@@ -65,10 +65,8 @@ async fn the_heartbeat_counts_the_leases_it_holds() -> TestResult {
     assert_eq!(heartbeat.capacity.current_leases, 1);
     assert_eq!(heartbeat.capacity.max_concurrent_leases, 4);
     assert_eq!(heartbeat.worker_id.as_str(), rig.worker());
-    assert!(matches!(
-        heartbeat.dispatch_protocol,
-        WorkerDispatchProtocol::TargetedV1
-    ));
+    // A targeted cleanup needs a signature, so without required signatures the worker stays on legacy dispatch.
+    assert!(matches!(heartbeat.dispatch_protocol, WorkerDispatchProtocol::Legacy));
     Ok(())
 }
 
