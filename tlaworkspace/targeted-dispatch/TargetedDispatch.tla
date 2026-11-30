@@ -40,6 +40,8 @@
 (* the journal, never the index: a Pending or Running attempt with the    *)
 (* reported epoch is compare-and-swapped to Cancelling, which the          *)
 (* reconcilers then clean up; anything else is left alone.                *)
+(* Running stands for Paused and Suspended too: the code ends all three,   *)
+(* since a wake goes to the worker that no longer holds the sandbox.       *)
 (*                                                                         *)
 (* Switches:                                                               *)
 (*   EpochRace   the dispatch carries an epoch only when a second registry *)

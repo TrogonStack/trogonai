@@ -46,6 +46,7 @@ impl BrokerCore {
                 },
                 cleanup_reason: None,
                 cleanup_started_at: None,
+                sandbox_lost: false,
                 pending_dispatch: None,
             }),
             quota_reservation: None,

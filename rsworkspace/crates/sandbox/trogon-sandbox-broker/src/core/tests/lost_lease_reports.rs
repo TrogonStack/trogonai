@@ -215,9 +215,9 @@ async fn each_lease_status_gets_its_answer() -> TestResult {
     for (status, outcome, moved) in [
         (LeaseStatus::Pending, LostLeaseOutcome::Releasing, true),
         (LeaseStatus::Paused, LostLeaseOutcome::Releasing, true),
+        (LeaseStatus::Suspended, LostLeaseOutcome::Releasing, true),
         (LeaseStatus::Suspending, LostLeaseOutcome::Retry, false),
         (LeaseStatus::Waking, LostLeaseOutcome::Retry, false),
-        (LeaseStatus::Suspended, LostLeaseOutcome::Ended, false),
         (LeaseStatus::Failed, LostLeaseOutcome::Ended, false),
         (LeaseStatus::Released, LostLeaseOutcome::Ended, false),
     ] {
@@ -261,13 +261,25 @@ impl IdempotencyStore for JournalOutage {
     }
 }
 
-/// A journal whose every compare-and-swap loses, as when another replica moved the lease first.
-struct LosingJournal(Arc<dyn IdempotencyStore>);
+/// What a [`TamperedJournal`] does with each compare-and-swap.
+#[derive(Clone, Copy)]
+enum Swap {
+    /// It loses, as when another replica moved the lease first.
+    Loses,
+    /// It is applied, and the reply then takes this long.
+    RepliesAfter(Duration),
+}
+
+/// A journal that reads normally and tampers with its compare-and-swaps.
+struct TamperedJournal {
+    journal: Arc<dyn IdempotencyStore>,
+    swap: Swap,
+}
 
 #[async_trait::async_trait]
-impl IdempotencyStore for LosingJournal {
+impl IdempotencyStore for TamperedJournal {
     async fn get(&self, tenant: &TenantId, key: &str) -> Result<Option<LeaseGranted>, IdempotencyStoreError> {
-        self.0.get(tenant, key).await
+        self.journal.get(tenant, key).await
     }
     async fn put_if_absent(
         &self,
@@ -275,23 +287,30 @@ impl IdempotencyStore for LosingJournal {
         key: &str,
         response: &LeaseGranted,
     ) -> Result<Option<LeaseGranted>, IdempotencyStoreError> {
-        self.0.put_if_absent(tenant, key, response).await
+        self.journal.put_if_absent(tenant, key, response).await
     }
     async fn get_attempt(
         &self,
         tenant: &TenantId,
         key: &LeaseRequestKey,
     ) -> Result<Option<LeaseRecord>, IdempotencyStoreError> {
-        self.0.get_attempt(tenant, key).await
+        self.journal.get_attempt(tenant, key).await
     }
     async fn replace_attempt(
         &self,
-        _: &TenantId,
-        _: &LeaseRequestKey,
-        _: &LeaseRecord,
-        _: &LeaseRecord,
+        tenant: &TenantId,
+        key: &LeaseRequestKey,
+        expected: &LeaseRecord,
+        next: &LeaseRecord,
     ) -> Result<bool, IdempotencyStoreError> {
-        Ok(false)
+        match self.swap {
+            Swap::Loses => Ok(false),
+            Swap::RepliesAfter(delay) => {
+                let swapped = self.journal.replace_attempt(tenant, key, expected, next).await;
+                tokio::time::sleep(delay).await;
+                swapped
+            }
+        }
     }
 }
 
@@ -303,7 +322,10 @@ async fn a_store_failure_or_a_lost_swap_answers_retry() -> TestResult {
     let identity = identity_of(&record)?;
     let journal_store = core.idempotency.clone();
 
-    core.idempotency = Arc::new(LosingJournal(journal_store.clone()));
+    core.idempotency = Arc::new(TamperedJournal {
+        journal: journal_store.clone(),
+        swap: Swap::Loses,
+    });
     assert_eq!(
         core.report_lost_lease(&worker, &identity).await,
         (LostLeaseOutcome::Retry, None)
@@ -316,17 +338,12 @@ async fn a_store_failure_or_a_lost_swap_answers_retry() -> TestResult {
     );
 
     // The authority answer is still sent: only the lost attempt retries.
-    let (response, cancelling) = respond(
-        &core,
-        core.active_leases.as_ref(),
-        &worker,
-        &WorkerAuthorityRequest {
-            worker_id: worker.clone(),
-            lease_ids: vec![record.lease_id.clone()],
-            lost: vec![identity.clone()],
-        },
-    )
-    .await;
+    let request = WorkerAuthorityRequest {
+        worker_id: worker.clone(),
+        lease_ids: vec![record.lease_id.clone()],
+        lost: vec![identity.clone()],
+    };
+    let (response, endings) = respond(&core, core.active_leases.as_ref(), &worker, &request).await;
     let response = response.map_err(|refusal| format!("{refusal:?}"))?;
     assert_eq!(
         response.lost,
@@ -342,7 +359,7 @@ async fn a_store_failure_or_a_lost_swap_answers_retry() -> TestResult {
             epoch: record.epoch,
         }]
     );
-    assert!(cancelling.is_empty());
+    assert!(endings.is_empty());
     Ok(())
 }
 
@@ -354,19 +371,14 @@ async fn a_request_naming_another_worker_in_a_lost_attempt_moves_nothing() -> Te
     let mut foreign = identity_of(&record)?;
     foreign.target.worker_id = WorkerId::new("another-worker")?;
 
-    let (response, cancelling) = respond(
-        &core,
-        core.active_leases.as_ref(),
-        &worker,
-        &WorkerAuthorityRequest {
-            worker_id: worker.clone(),
-            lease_ids: Vec::new(),
-            lost: vec![identity_of(&record)?, foreign],
-        },
-    )
-    .await;
+    let request = WorkerAuthorityRequest {
+        worker_id: worker.clone(),
+        lease_ids: Vec::new(),
+        lost: vec![identity_of(&record)?, foreign],
+    };
+    let (response, endings) = respond(&core, core.active_leases.as_ref(), &worker, &request).await;
     assert_eq!(response, Err(AuthorityRefusal::WorkerMismatch));
-    assert!(cancelling.is_empty());
+    assert!(endings.is_empty());
     assert_eq!(journal(&core, &record).await?.status, LeaseStatus::Running);
     Ok(())
 }
@@ -378,17 +390,12 @@ async fn a_lost_report_answers_beside_the_owned_leases_and_hands_back_what_it_mo
     let worker = worker_of(&record)?;
     let identity = identity_of(&record)?;
 
-    let (response, cancelling) = respond(
-        &core,
-        core.active_leases.as_ref(),
-        &worker,
-        &WorkerAuthorityRequest {
-            worker_id: worker.clone(),
-            lease_ids: vec![record.lease_id.clone()],
-            lost: vec![identity.clone()],
-        },
-    )
-    .await;
+    let request = WorkerAuthorityRequest {
+        worker_id: worker.clone(),
+        lease_ids: vec![record.lease_id.clone()],
+        lost: vec![identity.clone()],
+    };
+    let (response, endings) = respond(&core, core.active_leases.as_ref(), &worker, &request).await;
     let response = response.map_err(|refusal| format!("{refusal:?}"))?;
     assert_eq!(
         response.lost,
@@ -402,7 +409,7 @@ async fn a_lost_report_answers_beside_the_owned_leases_and_hands_back_what_it_mo
         1,
         "a cancelling lease is still the worker's until it ends"
     );
-    assert_eq!(cancelling.len(), 1);
+    assert_eq!(endings.len(), 1);
     let metrics = core.metrics().gather_text()?;
     assert!(metrics.contains(r#"sandbox_broker_lost_lease_reports_total{outcome="releasing"} 1"#));
     Ok(())
@@ -446,26 +453,93 @@ async fn a_report_stuck_behind_a_running_cleanup_answers_retry_within_the_budget
     let bus = Arc::new(CapturingBus::new(mock_provider_response()?));
     let (core, record) = granted(bus).await?;
     let worker = worker_of(&record)?;
-    let _cleanup = core.attempt_lock(&record.lease_id).lock_owned().await;
+    let cleanup = core.attempt_lock(&record.lease_id).lock_owned().await;
 
     let started = tokio::time::Instant::now();
-    let (response, cancelling) = respond(
-        &core,
-        core.active_leases.as_ref(),
-        &worker,
-        &WorkerAuthorityRequest {
-            worker_id: worker.clone(),
-            lease_ids: Vec::new(),
-            lost: vec![identity_of(&record)?],
-        },
-    )
-    .await;
+    let request = WorkerAuthorityRequest {
+        worker_id: worker.clone(),
+        lease_ids: Vec::new(),
+        lost: vec![identity_of(&record)?],
+    };
+    let (response, mut endings) = respond(&core, core.active_leases.as_ref(), &worker, &request).await;
     let response = response.map_err(|refusal| format!("{refusal:?}"))?;
     assert_eq!(response.lost[0].outcome, LostLeaseOutcome::Retry);
-    assert!(cancelling.is_empty());
     assert!(
         started.elapsed() < Duration::from_secs(5),
         "the answer beats the worker's request timeout"
     );
+    drop(cleanup);
+    let ending = endings.pop().ok_or("the report carries on after the reply")?;
+    assert!(
+        ending.await.is_some(),
+        "the lease still running once the cleanup lets go is ended"
+    );
+    assert_eq!(journal(&core, &record).await?.status, LeaseStatus::Cancelling);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_report_that_outlasts_the_budget_after_its_move_still_cleans_up() -> TestResult {
+    let bus = Arc::new(CapturingBus::new(mock_provider_response()?));
+    let (mut core, record) = granted(bus).await?;
+    core.idempotency = Arc::new(TamperedJournal {
+        journal: core.idempotency.clone(),
+        swap: Swap::RepliesAfter(Duration::from_secs(10)),
+    });
+    let worker = worker_of(&record)?;
+    let request = WorkerAuthorityRequest {
+        worker_id: worker.clone(),
+        lease_ids: Vec::new(),
+        lost: vec![identity_of(&record)?],
+    };
+
+    let (response, mut endings) = respond(&core, core.active_leases.as_ref(), &worker, &request).await;
+    let response = response.map_err(|refusal| format!("{refusal:?}"))?;
+    assert_eq!(response.lost[0].outcome, LostLeaseOutcome::Retry);
+    assert_eq!(journal(&core, &record).await?.status, LeaseStatus::Cancelling);
+
+    let ending = endings.pop().ok_or("the report carries on after the reply")?;
+    let cancelling = ending.await.ok_or("the moved lease is handed back to finish")?;
+    assert!(
+        core.usage
+            .get(&record.tenant, &record.lease_id)
+            .await?
+            .is_some_and(|usage| usage.ended_at.is_some()),
+        "the usage figures stop at the loss"
+    );
+    core.finish_lost_lease(cancelling).await;
+    assert_eq!(journal(&core, &record).await?.status, LeaseStatus::Released);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_suspended_lease_reported_lost_is_released_as_failed() -> TestResult {
+    let bus = Arc::new(CapturingBus::new(mock_provider_response()?));
+    let (core, record) = granted(bus.clone()).await?;
+    put_status(&core, &record, LeaseStatus::Suspended).await?;
+
+    let (outcome, cancelling) = core
+        .report_lost_lease(&worker_of(&record)?, &identity_of(&record)?)
+        .await;
+    assert_eq!(outcome, LostLeaseOutcome::Releasing);
+    core.finish_lost_lease(cancelling.ok_or("cancelling record")?).await;
+    assert_eq!(journal(&core, &record).await?.status, LeaseStatus::Released);
+    let released = released_event(&bus)?.ok_or("release announced")?;
+    assert_eq!(released.reason, LeaseReleasedReason::Failed);
+    assert_eq!(released.snapshot_out, None);
+    assert_eq!(core.quota.active_lease_count(&record.tenant).await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_release_of_a_lease_nobody_lost_still_captures_its_snapshot() -> TestResult {
+    let bus = Arc::new(CapturingBus::new(mock_provider_response()?));
+    let (core, record) = granted(bus.clone()).await?;
+
+    core.cancel_targeted(&record, CancelIntent::Release, LeaseReleasedReason::Failed)
+        .await?;
+    let released = released_event(&bus)?.ok_or("release announced")?;
+    assert_eq!(released.reason, LeaseReleasedReason::Failed);
+    assert_eq!(released.snapshot_out.as_ref(), record.spec.snapshot_out());
     Ok(())
 }

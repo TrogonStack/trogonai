@@ -30,6 +30,8 @@ use std::sync::Arc;
 
 use async_nats::Client;
 use bytes::Bytes;
+use futures::FutureExt;
+use futures::future::{self, BoxFuture};
 use tokio::time::Instant;
 use tracing::warn;
 use trogon_sandbox_contract::{
@@ -118,28 +120,39 @@ async fn answer_owned(
     })
 }
 
-/// The whole answer to `request`, lost attempts first, and the leases it moved to Cancelling. The caller finishes
-/// those with [`BrokerCore::finish_lost_lease`] whether or not it replies, since their move is already durable.
-pub async fn respond(
-    broker: &BrokerCore,
+/// A lost report that has work left after the reply. It resolves to the lease the report moved to Cancelling, if any,
+/// for [`BrokerCore::finish_lost_lease`] to clean up.
+pub type LostLeaseEnding<'a> = BoxFuture<'a, Option<LeaseRecord>>;
+
+/// The whole answer to `request`, lost attempts first, and the reports with work left. The caller runs those to
+/// completion whether or not it replies: a report's move may already be durable, and one that outlasted
+/// [`LOST_REPORT_BUDGET`] is answered `retry` while it carries on.
+pub async fn respond<'a>(
+    broker: &'a BrokerCore,
     store: &dyn ActiveLeaseStore,
-    subject_worker: &WorkerId,
-    request: &WorkerAuthorityRequest,
-) -> (Result<WorkerAuthorityResponse, AuthorityRefusal>, Vec<LeaseRecord>) {
+    subject_worker: &'a WorkerId,
+    request: &'a WorkerAuthorityRequest,
+) -> (
+    Result<WorkerAuthorityResponse, AuthorityRefusal>,
+    Vec<LostLeaseEnding<'a>>,
+) {
     if let Err(refusal) = check(subject_worker, request) {
         return (Err(refusal), Vec::new());
     }
     let deadline = Instant::now() + LOST_REPORT_BUDGET;
     let mut lost = Vec::with_capacity(request.lost.len());
-    let mut cancelling = Vec::new();
+    let mut endings: Vec<LostLeaseEnding<'a>> = Vec::new();
     for identity in &request.lost {
-        let report = tokio::time::timeout_at(deadline, broker.report_lost_lease(subject_worker, identity)).await;
-        let outcome = match report {
+        let mut report = broker.report_lost_lease(subject_worker, identity).boxed();
+        let outcome = match tokio::time::timeout_at(deadline, report.as_mut()).await {
             Ok((outcome, record)) => {
-                cancelling.extend(record);
+                endings.extend(record.map(|record| future::ready(Some(record)).boxed()));
                 outcome
             }
-            Err(_) => LostLeaseOutcome::Retry,
+            Err(_) => {
+                endings.push(report.map(|(_, record)| record).boxed());
+                LostLeaseOutcome::Retry
+            }
         };
         broker.metrics().record_lost_lease_report(outcome);
         lost.push(LostLeaseAnswer {
@@ -151,7 +164,7 @@ pub async fn respond(
         response.lost = lost;
         response
     });
-    (response, cancelling)
+    (response, endings)
 }
 
 /// An unrecorded owner grants no authority. Finished leases are never owned.
@@ -184,7 +197,7 @@ pub async fn serve(
             return;
         }
     };
-    let (response, cancelling) = respond(broker, store.as_ref(), &subject_worker, &request).await;
+    let (response, endings) = respond(broker, store.as_ref(), &subject_worker, &request).await;
     match response {
         Ok(response) => {
             if let Ok(payload) = serde_json::to_vec(&response) {
@@ -195,10 +208,12 @@ pub async fn serve(
             warn!(worker_id = %subject_worker, ?refusal, "worker authority request not answered");
         }
     }
-    for record in cancelling {
-        let broker = Arc::clone(broker);
-        tokio::spawn(async move { broker.finish_lost_lease(record).await });
-    }
+    future::join_all(endings.into_iter().map(|ending| async move {
+        if let Some(record) = ending.await {
+            broker.finish_lost_lease(record).await;
+        }
+    }))
+    .await;
 }
 
 #[cfg(test)]

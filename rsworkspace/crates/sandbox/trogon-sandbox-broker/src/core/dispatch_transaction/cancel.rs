@@ -1,13 +1,15 @@
 use super::*;
 
 impl BrokerCore {
-    /// Durably moves `record`, the current journal entry under `key`, to Cancelling for `reason`, and indexes it.
+    /// Durably moves `record`, the current journal entry under `key`, to Cancelling for `reason`, and indexes it. A
+    /// `sandbox_lost` move stays marked on the attempt, so its release announces nothing to capture.
     /// The caller holds the attempt lock. A journal that changed meanwhile fails with `CleanupTransitionLost`.
     pub(super) async fn journal_cancelling(
         &self,
         record: &LeaseRecord,
         key: &LeaseRequestKey,
         reason: LeaseReleasedReason,
+        sandbox_lost: bool,
     ) -> Result<LeaseRecord, DispatchTransactionError> {
         let mut cancelling = record.clone();
         cancelling.status = LeaseStatus::Cancelling;
@@ -16,6 +18,7 @@ impl BrokerCore {
             .as_mut()
             .ok_or(DispatchTransactionError::MissingAttempt)?;
         cancelling_attempt.cleanup_reason = Some(reason);
+        cancelling_attempt.sandbox_lost |= sandbox_lost;
         cancelling_attempt
             .cleanup_started_at
             .get_or_insert_with(SystemTime::now);
@@ -68,7 +71,7 @@ impl BrokerCore {
                     .as_ref()
                     .is_none_or(|current| current.cleanup_started_at.is_none()))
         {
-            record = self.journal_cancelling(&record, key, reason).await?;
+            record = self.journal_cancelling(&record, key, reason, false).await?;
         }
         let identity = trogon_sandbox_contract::LeaseAttemptIdentity {
             lease_id: record.lease_id.clone(),
@@ -135,12 +138,15 @@ impl BrokerCore {
             return Ok(());
         }
         self.entity_run_ended(&record, &format!("{reason:?}")).await;
+        let sandbox_lost = record
+            .dispatch_attempt
+            .as_ref()
+            .is_some_and(|attempt| attempt.sandbox_lost);
         let event = LeaseReleased {
             lease_id: record.lease_id.clone(),
             tenant: record.tenant.clone(),
             reason,
-            // A lost sandbox left nothing to capture.
-            snapshot_out: if was_running && intent == CancelIntent::Release && reason != LeaseReleasedReason::Failed {
+            snapshot_out: if was_running && intent == CancelIntent::Release && !sandbox_lost {
                 record.spec.snapshot_out().cloned()
             } else {
                 None

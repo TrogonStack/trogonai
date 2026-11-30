@@ -50,6 +50,7 @@ async fn local_checkpoints_use_the_assigned_workers_capabilities_and_preserve_th
         accounting: LeaseAccounting::Tenant,
         cleanup_reason: None,
         cleanup_started_at: None,
+        sandbox_lost: false,
         pending_dispatch: None,
     });
     core.active_leases.put(&record).await?;

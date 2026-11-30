@@ -5,7 +5,8 @@ use super::*;
 impl BrokerCore {
     /// Ends the lease `worker` reports it lost with `identity`, when the durable journal still runs exactly that
     /// attempt on that worker. A live attempt moves to Cancelling with reason Failed and is returned, for
-    /// [`BrokerCore::finish_lost_lease`] to clean up once the worker has its answer.
+    /// [`BrokerCore::finish_lost_lease`] to clean up once the worker has its answer. A suspended attempt is ended too:
+    /// a wake goes to the same worker, which no longer holds the sandbox to wake.
     ///
     /// Nothing here is fenced: like the reconciler, every write is a compare-and-swap on the attempt journal, so a
     /// verb racing the report fails on the changed journal, and a report racing a verb answers `Retry`.
@@ -51,12 +52,12 @@ impl BrokerCore {
             return (LostLeaseOutcome::Ended, None);
         }
         match record.status {
-            LeaseStatus::Released | LeaseStatus::Failed | LeaseStatus::Suspended => (LostLeaseOutcome::Ended, None),
+            LeaseStatus::Released | LeaseStatus::Failed => (LostLeaseOutcome::Ended, None),
             LeaseStatus::Suspending | LeaseStatus::Waking => (LostLeaseOutcome::Retry, None),
             LeaseStatus::Cancelling => (LostLeaseOutcome::Releasing, None),
-            LeaseStatus::Pending | LeaseStatus::Running | LeaseStatus::Paused => {
+            LeaseStatus::Pending | LeaseStatus::Running | LeaseStatus::Paused | LeaseStatus::Suspended => {
                 match self
-                    .journal_cancelling(&record, &key, LeaseReleasedReason::Failed)
+                    .journal_cancelling(&record, &key, LeaseReleasedReason::Failed, true)
                     .await
                 {
                     Ok(cancelling) => {
