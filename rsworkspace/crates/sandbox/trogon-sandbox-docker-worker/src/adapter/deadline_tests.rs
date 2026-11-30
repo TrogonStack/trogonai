@@ -1043,6 +1043,29 @@ async fn a_deferred_cleanup_keeps_its_checkpoint_image_until_the_container_is_go
 }
 
 #[tokio::test]
+async fn a_deferred_cleanup_keeps_its_mark_until_the_lease_is_released() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let api = DockerApi::start(SignalReply::ApiError).await?;
+    let (provider, lease) = stopped_but_present(&api, server.client().await).await?;
+    // Holds the cleanup between its teardown and the lease's release.
+    let blocked = provider.controlled_executions.lock().await;
+    let cleanup = provider.cancel_locked_with(&lease, Removal::Defer);
+    tokio::pin!(cleanup);
+    let early = tokio::time::timeout(Duration::from_secs(1), &mut cleanup).await;
+    let held = provider.active.lock().await.contains_key(lease.as_str());
+    let marked = provider.tearing_down.lock().await.contains("command-fixture");
+    drop(blocked);
+    let finished = tokio::time::timeout(Duration::from_secs(5), &mut cleanup).await;
+    let still_marked = provider.tearing_down.lock().await.contains("command-fixture");
+    api.shutdown().await?;
+    assert!(early.is_err() && held, "the cleanup released the lease early");
+    assert!(marked, "the exit watcher could see a held, unmarked, stopped container");
+    assert!(matches!(finished, Ok(Ok(()))), "{finished:?}");
+    assert!(!still_marked, "the mark outlived the lease");
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_confirmed_teardown_still_waits_for_the_container_to_disappear() -> TestResult {
     let server = JetStreamTestServer::start().await;
     let api = DockerApi::start(SignalReply::ApiError).await?;

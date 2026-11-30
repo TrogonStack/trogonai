@@ -326,7 +326,9 @@ impl DockerWorkerProvider {
     }
 
     /// Kills `container_id` and, by `removal`, waits for it to disappear or
-    /// only to stop. See [`Removal`].
+    /// only to stop. See [`Removal`]. A deferred teardown that succeeds leaves
+    /// the container marked as tearing down; the caller clears the mark once it
+    /// has released the lease.
     pub(super) async fn teardown_container_with(
         &self,
         lease_id: &LeaseId,
@@ -338,9 +340,12 @@ impl DockerWorkerProvider {
         let result = self
             .teardown_container_marked(lease_id, container_id, sidecar_id, removal)
             .await;
-        // The watcher has stopped by now if it polled during the teardown, so
-        // the mark is only needed while the kill and removal run.
-        self.tearing_down.lock().await.remove(container_id);
+        // Waiting for removal gives the watcher time to poll and stop. A
+        // deferred teardown can finish between two polls, so its mark stays
+        // until the lease is released; the watcher would report a crash otherwise.
+        if removal == Removal::Confirm || result.is_err() {
+            self.tearing_down.lock().await.remove(container_id);
+        }
         result
     }
 

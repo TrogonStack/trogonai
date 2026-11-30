@@ -58,6 +58,7 @@ impl DockerWorkerProvider {
                 self.forget_executions(lease_id).await;
                 self.rollback_state.forget(lease_id).await;
                 self.active.lock().await.remove(lease_id.as_str());
+                self.tearing_down.lock().await.remove(&active.container_id);
                 self.authority_paused
                     .lock()
                     .await
