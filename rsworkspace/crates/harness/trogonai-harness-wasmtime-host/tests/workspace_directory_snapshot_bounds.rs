@@ -6,6 +6,10 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(target_os = "linux")]
+use std::ffi::OsString;
+#[cfg(target_os = "linux")]
+use std::os::unix::ffi::OsStringExt as _;
 use std::os::unix::fs::PermissionsExt;
 use trogonai_harness_host::DirectoryEntryLimit;
 use trogonai_harness_types::FileKind;
@@ -426,9 +430,6 @@ fn commit_revalidates_a_directory_destination_before_rename_effects() {
 
 #[cfg(target_os = "linux")]
 fn add_opaque_children(root: &TempRoot, relative: &str, count: usize) {
-    use std::ffi::OsString;
-    use std::os::unix::ffi::OsStringExt as _;
-
     for index in 0..count {
         let mut name = vec![0xff];
         name.extend_from_slice(format!("opaque-{index:04}").as_bytes());
@@ -439,8 +440,6 @@ fn add_opaque_children(root: &TempRoot, relative: &str, count: usize) {
 #[cfg(target_os = "linux")]
 #[test]
 fn opaque_names_are_charged_before_utf8_projection() {
-    use std::os::unix::ffi::OsStringExt as _;
-
     let root = TempRoot::new();
     add_opaque_children(&root, "", SNAPSHOT_CAPACITY);
     let files = admitted(&root, true);
@@ -456,7 +455,7 @@ fn opaque_names_are_charged_before_utf8_projection() {
             .entries
             .is_empty()
     );
-    fs::write(root.path(std::ffi::OsString::from_vec(vec![0xfe])), b"").expect("raw growth");
+    fs::write(root.path(OsString::from_vec(vec![0xfe])), b"").expect("raw growth");
     assert_eq!(files.stat("main", ""), Err(WorkspaceFileError::LimitExceeded));
     assert_eq!(
         files.directory("main", "", None, 1),
