@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use terminal_acceptance_tests::private_modes;
+
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 use terminal_acceptance_tests::Profile;
@@ -115,7 +117,7 @@ fn ask_usage(read: Option<u64>, write: Option<u64>) -> Value {
     }
     let gateway = Gateway::new(usage);
     let profile = Profile::new("ask-cache-usage", None, false);
-    std::fs::write(
+    private_modes::write_private(
         profile.home().join(".trogonai-agent/settings.json"),
         json!({
             "models":{"gateway":"rust/fixture1"},"context":false,"session_titles":false

@@ -27,6 +27,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
+#[path = "support/private_modes.rs"]
+mod private_modes;
+
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, PartialEq)]
@@ -174,7 +177,7 @@ fn fixture(scenario: Scenario) -> Fixture {
         "trogonai-kill9-{stamp}-{}",
         NEXT.fetch_add(1, Ordering::Relaxed)
     ));
-    std::fs::create_dir_all(dir.join("home")).unwrap();
+    private_modes::create_private_dir_all(dir.join("home")).unwrap();
     std::fs::create_dir_all(dir.join("work")).unwrap();
     let dir = dir.canonicalize().unwrap();
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
@@ -191,7 +194,7 @@ fn fixture(scenario: Scenario) -> Fixture {
         "protocol":"openai-chat-completions","base_url":format!("http://127.0.0.1:{port}/v1"),
         "auth":{"type":"none"},
         "model_metadata":{"mock":{"context_window":100000,"max_output_tokens":4000,"supports_tool_use":true}}}}});
-    std::fs::write(dir.join("home/settings.json"), settings.to_string()).unwrap();
+    private_modes::write_private(dir.join("home/settings.json"), settings.to_string()).unwrap();
     if scenario == Scenario::Script {
         let server = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp_script_steps_server.py");
         let config = json!({"mcp":{"steps":{
@@ -199,7 +202,7 @@ fn fixture(scenario: Scenario) -> Fixture {
             "args":["-I","-S",server,dir.join("calls.log")],
             "required":true
         }}});
-        std::fs::write(dir.join("home/mcp.json"), config.to_string()).unwrap();
+        private_modes::write_private(dir.join("home/mcp.json"), config.to_string()).unwrap();
     }
     Fixture { dir, requests, port }
 }

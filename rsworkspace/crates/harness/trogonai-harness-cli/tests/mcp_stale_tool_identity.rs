@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use terminal_acceptance_tests::private_modes;
+
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 use terminal_acceptance_tests as terminal_acceptance;
@@ -46,7 +48,7 @@ fn ask(label: &str, replies: Vec<Reply>) -> Run {
     let profile = prepared_profile(label, &provider);
     let wire = profile.home().join("mutable-wire.internal.trogonai.md");
     let mcp = json!({"mcp":{"wire":{"command":"/usr/bin/python3","args":["-I","-S",fixture(),"stdio-mutable",wire],"required":true}}});
-    std::fs::write(profile.home().join(".trogonai-agent/mcp.json"), mcp.to_string()).unwrap();
+    private_modes::write_private(profile.home().join(".trogonai-agent/mcp.json"), mcp.to_string()).unwrap();
     let child = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"))
         .args(["ask", "Use the wire echo tool."])
         .env_clear()

@@ -43,6 +43,9 @@ use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+#[path = "support/private_modes.rs"]
+mod private_modes;
+
 /// How long a host-managed short-circuit or an argument-parse failure is
 /// given to exit before the test kills it and fails loudly. Both paths do
 /// no network and no OAuth, so a real pass finishes in well under a second;
@@ -280,7 +283,7 @@ fn write_settings(path: &Path, contents: &str) {
 #[test]
 fn trogonai_provider_on_the_selected_provider_still_asks_for_a_model_when_none_is_saved() {
     let home = TempHome::create("provider-selected-without-model");
-    std::fs::create_dir_all(home.path().join(".trogonai-agent")).expect("a profile directory");
+    private_modes::create_private_dir_all(home.path().join(".trogonai-agent")).expect("a profile directory");
     let settings = home.path().join(".trogonai-agent/settings.json");
 
     write_settings(&settings, r#"{"provider":"codex","models":{"codex":"gpt-saved"}}"#);

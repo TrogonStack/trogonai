@@ -18,6 +18,8 @@ use trogonai_harness_host_native::clock::{BlockingTimer, SystemClock};
 use trogonai_harness_mcp::credential_store::{CredentialQuery, CredentialStore};
 use trogonai_harness_types::Credential;
 
+use terminal_acceptance_tests::private_modes;
+
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 
@@ -213,7 +215,7 @@ fn wait_until(mut condition: impl FnMut() -> bool) {
 }
 
 fn configure(home: &Path, base: &str) {
-    std::fs::write(
+    private_modes::write_private(
         home.join(".trogonai-agent/mcp.json"),
         json!({"mcp":{"wire":{
             "type":"http", "url":format!("{base}/mcp"), "required":true,

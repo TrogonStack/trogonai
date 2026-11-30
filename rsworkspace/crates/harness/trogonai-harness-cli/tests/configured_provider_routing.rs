@@ -14,6 +14,9 @@ use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
 use std::sync::atomic::AtomicBool;
 
+#[path = "support/private_modes.rs"]
+mod private_modes;
+
 const NETWORK_POLICY: &str =
     r#"(version 1) (allow default) (deny network-outbound) (allow network-outbound (remote ip "localhost:*"))"#;
 const WAIT: Duration = Duration::from_secs(8);
@@ -30,7 +33,7 @@ impl Profile {
         ));
         std::fs::create_dir(&path).unwrap();
         let path = path.canonicalize().expect("the scratch home was just created");
-        std::fs::create_dir(path.join(".trogonai-agent")).unwrap();
+        private_modes::create_private_dir_all(path.join(".trogonai-agent")).unwrap();
         let path = path.canonicalize().unwrap();
         Self(path)
     }
@@ -122,7 +125,7 @@ fn assert_native_ask_route(authenticated: bool) {
         "provider":"wire", "models":{"wire":"wire/model"}, "session_titles":false,
         "providers":{"wire":{"protocol":"openai-chat-completions","base_url":format!("http://{address}/v1"),"auth":if authenticated { json!({"type":"bearer","env":"TROGONAI_CONFIGURED_LOOPBACK_KEY"}) } else { json!({"type":"none"}) },"tool_choice_mode":"send"}}
     });
-    std::fs::write(profile.0.join(".trogonai-agent/settings.json"), settings.to_string()).unwrap();
+    private_modes::write_private(profile.0.join(".trogonai-agent/settings.json"), settings.to_string()).unwrap();
     let mut child = sandboxed(env!("CARGO_BIN_EXE_trogonai-agent"))
         .args([
             "ask",
@@ -244,7 +247,7 @@ fn a_native_ask_retries_a_cut_connection_without_leaving_a_token_request_open() 
         requests
     });
     let profile = Profile::new();
-    std::fs::write(
+    private_modes::write_private(
         profile.0.join(".trogonai-agent/settings.json"),
         json!({
             "provider":"wire", "models":{"wire":"wire/model"},
@@ -377,7 +380,7 @@ fn a_native_acp_prompt_completes_without_an_extra_client_frame_or_stdin_eof() {
         requests
     });
     let profile = Profile::new();
-    std::fs::write(profile.0.join(".trogonai-agent/settings.json"), json!({"provider":"wire", "models":{"wire":"wire/model"}, "context":false, "session_titles":false, "providers":{"wire":{"protocol":"openai-chat-completions","base_url":format!("http://{address}/v1"),"auth":{"type":"none"}}}}).to_string()).unwrap();
+    private_modes::write_private(profile.0.join(".trogonai-agent/settings.json"), json!({"provider":"wire", "models":{"wire":"wire/model"}, "context":false, "session_titles":false, "providers":{"wire":{"protocol":"openai-chat-completions","base_url":format!("http://{address}/v1"),"auth":{"type":"none"}}}}).to_string()).unwrap();
     let mut child = AcpChild(
         sandboxed(env!("CARGO_BIN_EXE_trogonai-agent"))
             .args(["acp", "--model", "wire/model"])
@@ -510,7 +513,7 @@ fn trogonai_in(profile: &Profile, args: &[&str]) -> Command {
 
 fn profile_for(address: std::net::SocketAddr) -> Profile {
     let profile = Profile::new();
-    std::fs::write(
+    private_modes::write_private(
         profile.0.join(".trogonai-agent/settings.json"),
         json!({
             "provider":"wire", "models":{"wire":"wire/model"},
