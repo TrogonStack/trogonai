@@ -131,8 +131,8 @@ async fn a_cleanup_deletes_the_sandbox_once_and_a_repeat_is_confirmed_without_de
     let rig = Rig::start().await?;
     within(rig.provider.lease_dispatch(&dispatch("l1", "attempt-a")?, None)).await??;
 
-    let first = within(rig.provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?)).await?;
-    let again = within(rig.provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?)).await?;
+    let first = within(rig.provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?, None)).await?;
+    let again = within(rig.provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?, None)).await?;
 
     assert!(cleaned(&first), "{first:?}");
     assert!(cleaned(&again), "{again:?}");
@@ -153,11 +153,11 @@ async fn a_failed_cleanup_is_reported_and_a_retry_deletes_the_sandbox() -> TestR
         vec![(500, json!({"error": {"message": "boom"}})), (200, json!({}))],
     );
 
-    let failed = within(rig.provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?)).await?;
+    let failed = within(rig.provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?, None)).await?;
     assert!(matches!(failed, ProviderCleanupResponse::Failed { .. }), "{failed:?}");
     assert_eq!(rig.provider.active_lease_count().await, 1, "the sandbox is still held");
 
-    let retried = within(rig.provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?)).await?;
+    let retried = within(rig.provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?, None)).await?;
     assert!(cleaned(&retried), "{retried:?}");
     assert_eq!(rig.deletes(), 2);
     assert_eq!(rig.provider.active_lease_count().await, 0);
@@ -169,7 +169,7 @@ async fn a_dispatch_after_its_cleanup_is_refused_without_a_sandbox() -> TestResu
     let rig = Rig::start().await?;
     let payload = dispatch("l1", "attempt-a")?;
     within(rig.provider.lease_dispatch(&payload, None)).await??;
-    within(rig.provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?)).await?;
+    within(rig.provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?, None)).await?;
 
     let again = within(rig.provider.lease_dispatch(&payload, None)).await?;
 
@@ -186,7 +186,7 @@ async fn a_cleanup_after_a_restart_deletes_the_sandbox_the_receipt_names() -> Te
     // The restart lost the worker's own record of the lease, but its sandbox still takes a capacity slot.
     assert_eq!(rig.provider.active_lease_count().await, 1);
 
-    let response = within(rig.provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?)).await?;
+    let response = within(rig.provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?, None)).await?;
 
     assert!(cleaned(&response), "{response:?}");
     assert_eq!(rig.deletes(), 1);
@@ -225,7 +225,7 @@ async fn a_worker_without_a_ledger_takes_no_targeted_dispatch_or_cleanup() -> Te
     let provider = fake.provider()?;
 
     let dispatched = within(provider.lease_dispatch(&dispatch("l1", "attempt-a")?, None)).await?;
-    let cleaned_up = within(provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?)).await?;
+    let cleaned_up = within(provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?, None)).await?;
 
     assert!(
         matches!(dispatched, Err(VercelDispatchError::NotConfigured)),

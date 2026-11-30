@@ -194,7 +194,7 @@ async fn redispatch_returns_the_assigned_epoch_for_a_cached_grant() -> TestResul
     let ledger = provider.dispatch_ledger().await?;
     let identity = authority_identity(ledger)?;
     ledger
-        .dispatch(&identity, || async {
+        .dispatch(&identity, &trogon_sandbox_contract::TenantId::new("t")?, || async {
             lease_of(identity.lease_id.as_str(), &identity.lease_id)
         })
         .await?;
@@ -218,7 +218,7 @@ async fn authority_cleanup_never_stops_a_replacement_process_with_the_same_lease
     let ledger = provider.dispatch_ledger().await?;
     let identity = authority_identity(ledger)?;
     ledger
-        .dispatch(&identity, || async {
+        .dispatch(&identity, &trogon_sandbox_contract::TenantId::new("t")?, || async {
             held_lease(&provider, &identity.lease_id).await?;
             lease_of(identity.lease_id.as_str(), &identity.lease_id)
         })
@@ -259,7 +259,7 @@ async fn retained_nonce_cleanup(mode: u8) -> anyhow::Result<()> {
     let ledger = provider.dispatch_ledger().await?;
     let identity = authority_identity(ledger)?;
     ledger
-        .dispatch(&identity, || async {
+        .dispatch(&identity, &trogon_sandbox_contract::TenantId::new("t")?, || async {
             held_lease(&provider, &identity.lease_id).await?;
             lease_of(identity.lease_id.as_str(), &identity.lease_id)
         })
@@ -383,7 +383,7 @@ async fn authority_worker_reclaims_its_exact_process_after_a_positive_heartbeat(
     let ledger = provider.dispatch_ledger().await?.clone();
     let identity = authority_identity(&ledger)?;
     ledger
-        .dispatch(&identity, || async {
+        .dispatch(&identity, &trogon_sandbox_contract::TenantId::new("t")?, || async {
             held_lease(&provider, &identity.lease_id).await?;
             lease_of(identity.lease_id.as_str(), &identity.lease_id)
         })

@@ -953,6 +953,15 @@ impl HostTool {
                     authorization,
                 })),
                 Err(trogonai_harness_host::SearchReadError::Cancelled) => Err(ToolError::Cancelled),
+                // A gate that cannot judge a held read, or a root no longer
+                // what the approval held, fails the call: an empty page
+                // would read as "nothing matches".
+                Err(error @ trogonai_harness_host::SearchReadError::Unsupported) => {
+                    Err(ToolError::Failed(error.to_string()))
+                }
+                Err(error @ trogonai_harness_host::SearchReadError::Denied) if approved => {
+                    Err(ToolError::Denied(error.to_string()))
+                }
                 Err(_) => Ok(Some(unjudged)),
             };
         }

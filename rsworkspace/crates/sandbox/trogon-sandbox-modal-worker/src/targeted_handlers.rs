@@ -46,7 +46,7 @@ pub(crate) async fn serve_targeted_cleanup(
     let bytes = nats_transfer::receive(&client, &message).await?;
     let request: ProviderCleanupRequest = serde_json::from_slice(&bytes)?;
     let response = match cleanup_authority(scope, message.subject.as_str(), &bytes, &request) {
-        Some(_) => provider.cleanup_dispatch(&request).await,
+        Some(scope) => provider.cleanup_dispatch(&request, Some(&scope.tenant)).await,
         None => refused_cleanup(&request),
     };
     client.publish(reply, serde_json::to_vec(&response)?.into()).await?;

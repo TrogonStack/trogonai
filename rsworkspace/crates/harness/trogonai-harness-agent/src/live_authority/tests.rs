@@ -132,6 +132,7 @@ fn a_refusal_keeps_what_the_call_would_still_need() {
         tool_failure: Some("no".to_owned()),
         feedback: Some("not this one".to_owned()),
         auto_review: None,
+        rule: None,
     };
     let PermissionOutcome::Refused {
         denial,

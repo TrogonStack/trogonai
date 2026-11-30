@@ -244,6 +244,32 @@ fn assert_streaming_runs_at_most_one_retention_pass(store: impl Fn() -> Transcri
 }
 
 #[test]
+fn streaming_past_a_finite_cap_runs_a_retention_pass_only_once_per_slack() {
+    let cap = 64 << 10;
+    let mut store = TranscriptStore::new(4 << 20, cap);
+    for index in 0..4_000 {
+        store.append_raw_transcript_entry_classified(
+            format!("listing-row-{index}\n").as_bytes(),
+            RawEntryClass::CommandOutput,
+        );
+    }
+    store.stream_assistant_chunk(b"reply: ");
+    assert!(store.retained_structured_bytes() <= cap);
+    let before = FULL_RETENTION_PASSES.with(std::cell::Cell::get);
+    let chunk = b"streamed reply text ";
+    let chunks = 2_000;
+    for _ in 0..chunks {
+        store.stream_assistant_chunk(chunk);
+        assert!(store.retained_structured_bytes() <= cap);
+    }
+    let passes = FULL_RETENTION_PASSES.with(std::cell::Cell::get) - before;
+    assert!(
+        passes * 16 <= chunks,
+        "{chunks} streamed chunks past the cap ran {passes} full retention passes"
+    );
+}
+
+#[test]
 fn structured_retention_prunes_old_raw_transcript_entries_past_cap() {
     let mut store = TranscriptStore::new(128, 32);
     for index in 0..8 {

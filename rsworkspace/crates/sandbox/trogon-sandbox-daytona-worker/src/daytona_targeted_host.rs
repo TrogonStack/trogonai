@@ -30,8 +30,8 @@ impl TargetedHost for DaytonaTargetedHost {
 
     /// Like a legacy cancel, first ends the lease's terminals and guest session, so no client is left on a hung
     /// terminal once the sandbox is gone.
-    async fn cleanup(&self, request: &ProviderCleanupRequest, _tenant: &TenantId) -> ProviderCleanupResponse {
+    async fn cleanup(&self, request: &ProviderCleanupRequest, tenant: &TenantId) -> ProviderCleanupResponse {
         self.terminals.close_lease(&request.identity.lease_id).await;
-        self.daytona.cleanup_dispatch(request).await
+        self.daytona.cleanup_dispatch(request, Some(tenant)).await
     }
 }

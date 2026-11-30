@@ -514,6 +514,7 @@ impl Layout {
             tool_failure: None,
             feedback: None,
             auto_review: None,
+            rule: None,
         };
         let outcome = futures_executor::block_on(trogonai_harness_tooling::permission_outcome_asking(
             settled,

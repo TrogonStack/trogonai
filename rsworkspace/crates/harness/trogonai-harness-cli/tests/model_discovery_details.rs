@@ -13,6 +13,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
+#[path = "support/private_modes.rs"]
+mod private_modes;
+
 const WAIT: Duration = Duration::from_secs(10);
 
 struct CatalogFixture {
@@ -140,9 +143,9 @@ impl Profile {
             "trogonai-model-details-{}-{stamp}-{sequence}",
             std::process::id()
         ));
-        std::fs::create_dir_all(path.join(".trogonai-agent")).unwrap();
+        private_modes::create_private_dir_all(path.join(".trogonai-agent")).unwrap();
         let path = path.canonicalize().unwrap();
-        std::fs::write(
+        private_modes::write_private(
             path.join(".trogonai-agent/settings.json"),
             json!({"models":{"gateway":"provider/fast-lane-model"},"session_titles":false,"context":false}).to_string(),
         )
@@ -382,7 +385,7 @@ fn native_fast_reaches_the_provider_and_explicit_off_survives_reopening() {
 fn native_premium_is_host_admitted_delivered_and_explicit_off_survives_resume() {
     let fixture = CatalogFixture::for_premium(true);
     let profile = Profile::new();
-    std::fs::write(
+    private_modes::write_private(
         profile.0.join(".trogonai-agent/settings.json"),
         json!({"models":{"gateway":"openai/gpt-6-astra"},"session_titles":false,"context":false}).to_string(),
     )

@@ -4,6 +4,8 @@ use std::process::Command;
 
 use serde_json::json;
 
+use terminal_acceptance_tests::private_modes;
+
 #[path = "support/pty_harness.rs"]
 mod pty_harness_tests;
 #[path = "support/terminal_acceptance.rs"]
@@ -55,7 +57,7 @@ fn check_trace(scope: Option<&str>, expect_event: bool, refusal: Option<Refusal>
         json!({"command":"/bin/sh", "args":["-c", "printf 'SERVICE_PASSWORD=%s\\n' \"$SERVICE_PASSWORD\" >&2; exit 1"], "restart_limit":0,
             "env":{"SERVICE_PASSWORD":"fixture-sensitive-value"}})
     };
-    std::fs::write(
+    private_modes::write_private(
         profile.home().join(".trogonai-agent/mcp.json"),
         json!({"mcp":{"trace-fixture":server}}).to_string(),
     )

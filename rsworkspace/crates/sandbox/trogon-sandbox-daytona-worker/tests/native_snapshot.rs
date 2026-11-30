@@ -270,12 +270,12 @@ async fn a_targeted_cleanup_deletes_unkept_snapshots_before_the_sandbox() -> Tes
         ],
     );
 
-    let failed = served.provider.cleanup_dispatch(&targeted_cleanup()?).await;
+    let failed = served.provider.cleanup_dispatch(&targeted_cleanup()?, None).await;
     assert!(matches!(failed, ProviderCleanupResponse::Failed { .. }), "{failed:?}");
     assert_eq!(served.fake.count("DELETE", &sandbox_route()), 0);
     assert_eq!(served.provider.active_lease_count().await, 1);
 
-    let cleaned = served.provider.cleanup_dispatch(&targeted_cleanup()?).await;
+    let cleaned = served.provider.cleanup_dispatch(&targeted_cleanup()?, None).await;
     assert!(
         matches!(cleaned, ProviderCleanupResponse::Cleaned { .. }),
         "{cleaned:?}"
@@ -311,7 +311,7 @@ async fn a_targeted_cleanup_after_a_restart_still_deletes_the_snapshots_and_the_
         "the ledger still holds the sandbox"
     );
 
-    let cleaned = restarted.cleanup_dispatch(&targeted_cleanup()?).await;
+    let cleaned = restarted.cleanup_dispatch(&targeted_cleanup()?, None).await;
 
     assert!(
         matches!(cleaned, ProviderCleanupResponse::Cleaned { .. }),

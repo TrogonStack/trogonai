@@ -12,6 +12,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
+#[path = "support/private_modes.rs"]
+mod private_modes;
+
 const WAIT: Duration = Duration::from_secs(10);
 const KEY: &str = "sk-proj-loopback-only";
 const MODEL: &str = "gpt-loopback-6";
@@ -172,9 +175,9 @@ impl Profile {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        std::fs::create_dir_all(path.join(".trogonai-agent")).unwrap();
+        private_modes::create_private_dir_all(path.join(".trogonai-agent")).unwrap();
         let path = path.canonicalize().unwrap();
-        std::fs::write(path.join(".trogonai-agent/settings.json"), settings.to_string()).unwrap();
+        private_modes::write_private(path.join(".trogonai-agent/settings.json"), settings.to_string()).unwrap();
         std::fs::write(path.join("flag.txt"), "enabled = true\n").unwrap();
         Self(path)
     }

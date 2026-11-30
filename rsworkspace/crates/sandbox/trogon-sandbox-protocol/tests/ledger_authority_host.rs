@@ -41,15 +41,19 @@ async fn allocation(ledger: &AttemptLedger) -> Result<LeaseAttemptIdentity, Box<
     let identity = identity_for(ledger, "authority-lease", "authority-attempt")?;
     let sandbox_id = SandboxId::new("owned-machine")?;
     ledger
-        .dispatch(&identity, || async {
-            Ok::<_, AttemptLedgerError>(ProviderLease {
-                sandbox_id,
-                evidence_subject: "sandbox.evidence.authority-lease".to_owned(),
-                worker_id: None,
-                attempt_id: None,
-                epoch: None,
-            })
-        })
+        .dispatch(
+            &identity,
+            &trogon_sandbox_contract::TenantId::new("tenant-a")?,
+            || async {
+                Ok::<_, AttemptLedgerError>(ProviderLease {
+                    sandbox_id,
+                    evidence_subject: "sandbox.evidence.authority-lease".to_owned(),
+                    worker_id: None,
+                    attempt_id: None,
+                    epoch: None,
+                })
+            },
+        )
         .await?;
     Ok(identity)
 }
@@ -78,7 +82,7 @@ async fn inventory_lists_started_attempts_and_a_failed_cleanup_is_retried() -> T
             let backend_present = backend_present.clone();
             async move {
                 Ok(ledger
-                    .cleanup(&request, |_state| async move {
+                    .cleanup(&request, None, |_state| async move {
                         if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
                             return Err(std::io::Error::other("owned backend deletion failed"));
                         }
@@ -189,7 +193,7 @@ async fn replies_that_do_not_confirm_the_exact_purge_are_rejected_until_one_does
                     3 => cleaned(&request.identity, CancelIntent::Purge),
                     _ => {
                         ledger
-                            .cleanup(&request, |_| async { Ok::<_, std::io::Error>(()) })
+                            .cleanup(&request, None, |_| async { Ok::<_, std::io::Error>(()) })
                             .await
                     }
                 })
@@ -331,6 +335,7 @@ async fn an_attempt_whose_allocation_never_started_is_not_held() -> TestResult {
                 identity,
                 intent: CancelIntent::Release,
             },
+            None,
             |_| async { Ok::<_, std::io::Error>(()) },
         )
         .await;
@@ -425,7 +430,7 @@ async fn cleanup_requested_over_nats_purges_and_then_reports_settled() -> TestRe
                     continue;
                 };
                 let response = ledger
-                    .cleanup(&request, |_| async { Ok::<_, std::io::Error>(()) })
+                    .cleanup(&request, None, |_| async { Ok::<_, std::io::Error>(()) })
                     .await;
                 let Ok(body) = serde_json::to_vec(&response) else {
                     continue;

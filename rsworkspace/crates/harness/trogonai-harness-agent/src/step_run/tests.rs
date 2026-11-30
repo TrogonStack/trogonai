@@ -305,6 +305,7 @@ fn dispatched(
         output: preparation(),
         tracer: &tracer,
         trace_context: TraceContext::default(),
+        identical_failure_escalation: &mut crate::tool_admission::IdenticalFailureEscalationState::default(),
     };
     block_on(dispatchable_group(seams, group, &PreparedCalls::default(), 0, prepared))
 }
@@ -402,7 +403,11 @@ fn grouped_permission_refusals_project_denied_without_dispatch_or_disclosure() {
         assert!(is_permission_denied(content));
         assert_eq!(
             *content,
-            PermissionDenied::new(ToolName::new("read_file").unwrap(), DenialReason::UserDenied).to_json()
+            trogonai_harness_contracts::PermissionDenied::new(
+                ToolName::new("read_file").unwrap(),
+                DenialReason::UserDenied
+            )
+            .to_json()
         );
         assert_eq!(*status, trogonai_harness_types::ToolStatus::Denied);
     }
@@ -1828,6 +1833,7 @@ fn denied(
         },
         call,
         DenialReason::UserDenied,
+        None,
         said,
     ))
     .expect("a sink that accepts everything");

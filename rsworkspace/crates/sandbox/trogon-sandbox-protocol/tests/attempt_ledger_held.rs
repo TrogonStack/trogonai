@@ -38,9 +38,17 @@ async fn a_lease_with_a_receipt_is_held_until_its_cleanup_and_through_a_restart(
     let ledger = AttemptLedger::open(&path, ProviderKind::Fly, None)?;
     let held = identity(&ledger, "lease-a", "attempt-a")?;
     let failed = identity(&ledger, "lease-b", "attempt-b")?;
-    ledger.dispatch(&held, || async { receipt("backend-a") }).await?;
+    ledger
+        .dispatch(&held, &trogon_sandbox_contract::TenantId::new("tenant-a")?, || async {
+            receipt("backend-a")
+        })
+        .await?;
     let refused = ledger
-        .dispatch(&failed, || async { Err::<ProviderLease, Boxed>("no capacity".into()) })
+        .dispatch(
+            &failed,
+            &trogon_sandbox_contract::TenantId::new("tenant-a")?,
+            || async { Err::<ProviderLease, Boxed>("no capacity".into()) },
+        )
         .await;
     assert!(refused.is_err());
     assert_eq!(
@@ -61,7 +69,7 @@ async fn a_lease_with_a_receipt_is_held_until_its_cleanup_and_through_a_restart(
         identity: held,
         intent: CancelIntent::Release,
     };
-    ledger.cleanup(&request, |_| async { Ok::<(), Boxed>(()) }).await;
+    ledger.cleanup(&request, None, |_| async { Ok::<(), Boxed>(()) }).await;
     assert!(ledger.held_leases().await?.is_empty());
     Ok(())
 }

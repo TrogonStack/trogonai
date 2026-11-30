@@ -4,6 +4,8 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 use terminal_acceptance_tests::Reply;
+
+use terminal_acceptance_tests::private_modes;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 fn run_ask(profile: &terminal_acceptance_tests::Profile, label: &str, extra: &[&str]) {
@@ -94,7 +96,7 @@ fn check_native_mcp(description_repeats: usize) {
     std::fs::write(settings_path, settings.to_string()).unwrap();
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp_slow_server.py");
     let log = profile.home().join("slow-wire.internal.trogonai.md");
-    std::fs::write(
+    private_modes::write_private(
         profile.home().join(".trogonai-agent/mcp.json"),
         json!({"mcp":{"slow":{
             "command":"/usr/bin/python3", "args":["-I","-S",fixture,log,description_repeats.to_string()],

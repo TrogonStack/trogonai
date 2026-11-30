@@ -30,7 +30,7 @@ impl ProxmoxProvider {
             target,
         };
         self.ledger
-            .dispatch(&identity, || {
+            .dispatch(&identity, &dispatch.request.tenant, || {
                 self.lease_inner(&dispatch.request, &dispatch.lease_id, Some(&identity))
             })
             .await

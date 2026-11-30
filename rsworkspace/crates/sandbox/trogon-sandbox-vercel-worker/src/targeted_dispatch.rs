@@ -3,7 +3,7 @@ use std::sync::Arc;
 use async_nats::jetstream;
 use trogon_sandbox_contract::{
     LeaseAttemptIdentity, LeaseId, ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload,
-    ProviderKind, ProviderLease,
+    ProviderKind, ProviderLease, TenantId,
 };
 use trogon_sandbox_protocol::{AttemptLedger, with_lifecycle};
 
@@ -42,7 +42,7 @@ impl VercelWorkerProvider {
             Ok::<_, VercelProviderError>(lease)
         };
         ledger
-            .dispatch(&identity, || async {
+            .dispatch(&identity, &dispatch.request.tenant, || async {
                 let launched = match lifecycle {
                     Some(js) => with_lifecycle(&dispatch.lease_id, js, allocate()).await,
                     None => allocate().await,
@@ -54,7 +54,12 @@ impl VercelWorkerProvider {
 
     /// Deletes the sandbox a targeted cleanup names and records the result. The sandbox is found by the attempt's
     /// receipt, so a cleanup still works after a restart lost the worker's own record of the lease.
-    pub async fn cleanup_dispatch(&self, request: &ProviderCleanupRequest) -> ProviderCleanupResponse {
+    /// `tenant` is the tenant the cleanup was signed for; the ledger refuses one signed for another tenant.
+    pub async fn cleanup_dispatch(
+        &self,
+        request: &ProviderCleanupRequest,
+        tenant: Option<&TenantId>,
+    ) -> ProviderCleanupResponse {
         let failed = |error: VercelDispatchError| ProviderCleanupResponse::Failed {
             identity: request.identity.clone(),
             message: error.to_string(),
@@ -67,7 +72,7 @@ impl VercelWorkerProvider {
             return failed(VercelDispatchError::TargetMismatch);
         }
         ledger
-            .cleanup(request, |state| async move {
+            .cleanup(request, tenant, |state| async move {
                 if state.backend_cleaned {
                     return Ok(());
                 }

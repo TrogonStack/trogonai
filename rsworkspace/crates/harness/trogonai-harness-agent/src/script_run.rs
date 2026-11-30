@@ -738,12 +738,15 @@ async fn approve(
             denial,
             tool_failure,
             feedback,
+            rule,
             ..
         }) => {
             // The same body a direct call's refusal carries, and the one the
             // gate's own refusal reaches the program with.
             let mut message = tool_failure.unwrap_or_else(|| {
-                trogonai_harness_contracts::PermissionDenied::new(call.name.clone(), denial).to_json()
+                trogonai_harness_contracts::PermissionDenied::new(call.name.clone(), denial)
+                    .with_rule(rule)
+                    .to_json()
             });
             if let Some(feedback) = feedback {
                 let _ = write!(message, "\n\nThey said: {feedback}");

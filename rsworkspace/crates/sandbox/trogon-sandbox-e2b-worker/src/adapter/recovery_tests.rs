@@ -126,7 +126,7 @@ async fn an_attempt_that_never_allocated_is_left_for_cleanup_on_restart() -> Tes
         intent: CancelIntent::Release,
     };
     ledger
-        .cleanup(&request, |_| async { Ok::<(), std::io::Error>(()) })
+        .cleanup(&request, None, |_| async { Ok::<(), std::io::Error>(()) })
         .await;
     // A crash between recording the cleanup request and settling it leaves the attempt requested.
     rusqlite::Connection::open(&path)?.execute("UPDATE attempts SET phase=2, backend_cleaned=0", [])?;

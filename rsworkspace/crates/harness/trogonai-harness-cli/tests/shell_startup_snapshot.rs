@@ -20,6 +20,9 @@ use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
 use std::sync::mpsc;
 
+#[path = "support/private_modes.rs"]
+mod private_modes;
+
 /// Startup lines that end the first shell to read them, the capture, before
 /// it can report anything, and let every later shell through.
 const CAPTURED_ONCE_THEN_KEPT_OUT: &str =
@@ -38,7 +41,7 @@ impl Home {
         ));
         std::fs::create_dir(&path).unwrap();
         let path = path.canonicalize().unwrap();
-        std::fs::create_dir(path.join(".trogonai-agent")).unwrap();
+        private_modes::create_private_dir_all(path.join(".trogonai-agent")).unwrap();
         std::fs::write(
             path.join(".bash_profile"),
             format!(
@@ -200,7 +203,7 @@ fn read_request(mut stream: &TcpStream) -> Value {
 }
 
 fn configure(home: &Home, model: &Model) {
-    std::fs::write(
+    private_modes::write_private(
         home.0.join(".trogonai-agent/settings.json"),
         json!({
             "provider":"wire","models":{"wire":"wire/model"},"context":false,"session_titles":false,

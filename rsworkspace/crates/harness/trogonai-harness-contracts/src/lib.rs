@@ -76,8 +76,8 @@ pub use mutation::{
 };
 pub use pattern::{DirectoryTreePattern, GlobPattern};
 pub use permission::{
-    AllowAll, DenialReason, PermissionAction, PermissionDecision, PermissionGate, PermissionMode, RuleDecision,
-    SessionGrant, ToolAdvertisement,
+    AllowAll, DenialReason, DenyingRule, PermissionAction, PermissionDecision, PermissionGate, PermissionMode,
+    RuleDecision, SessionGrant, ToolAdvertisement,
 };
 pub use presentation::{CallPresentation, LabelArgKind};
 pub use provider::{

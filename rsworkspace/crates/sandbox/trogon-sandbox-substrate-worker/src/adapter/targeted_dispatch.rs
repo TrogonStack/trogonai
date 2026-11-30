@@ -84,7 +84,7 @@ impl SubstrateProvider {
             target,
         };
         let receipt = ledger
-            .dispatch(&identity, || async {
+            .dispatch(&identity, &dispatch.request.tenant, || async {
                 let (atespace, actor) = actor_address(&dispatch.request, &dispatch.lease_id)?;
                 let mut planned = self.grant(&dispatch.lease_id, actor_sandbox_id(&atespace, &actor))?;
                 planned.epoch = identity.target.epoch;
@@ -104,7 +104,12 @@ impl SubstrateProvider {
     /// recovery adopted after a restart, ends as a cancel ends it: a named persistent lease's actor is suspended and
     /// retained, anything else is deleted. Otherwise the actor the receipt names is deleted if this attempt still
     /// claims it. An attempt with no receipt created nothing.
-    pub async fn cleanup_dispatch(&self, request: &ProviderCleanupRequest) -> ProviderCleanupResponse {
+    /// `tenant` is the tenant the cleanup was signed for, if any; the ledger refuses one signed for another tenant.
+    pub async fn cleanup_dispatch(
+        &self,
+        request: &ProviderCleanupRequest,
+        tenant: Option<&TenantId>,
+    ) -> ProviderCleanupResponse {
         let failed = |error: SubstrateDispatchError| ProviderCleanupResponse::Failed {
             identity: request.identity.clone(),
             message: error.to_string(),
@@ -118,7 +123,7 @@ impl SubstrateProvider {
             return failed(SubstrateDispatchError::TargetMismatch);
         }
         ledger
-            .cleanup(request, |state| async move {
+            .cleanup(request, tenant, |state| async move {
                 if state.backend_cleaned {
                     return Ok(());
                 }
@@ -251,7 +256,7 @@ impl TargetedHost for SubstrateTargetedHost {
         self.provider.lease_dispatch(&payload).await
     }
 
-    async fn cleanup(&self, request: &ProviderCleanupRequest, _tenant: &TenantId) -> ProviderCleanupResponse {
-        self.provider.cleanup_dispatch(request).await
+    async fn cleanup(&self, request: &ProviderCleanupRequest, tenant: &TenantId) -> ProviderCleanupResponse {
+        self.provider.cleanup_dispatch(request, Some(tenant)).await
     }
 }

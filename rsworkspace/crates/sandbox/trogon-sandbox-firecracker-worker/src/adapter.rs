@@ -26,7 +26,7 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_contract::{ProviderLease, SandboxPhase};
 use trogon_sandbox_protocol::ProviderError as ProviderFailure;
-use trogon_sandbox_protocol::{LifecycleEmitter, Provider, run_phase};
+use trogon_sandbox_protocol::{AttemptLedger, LifecycleEmitter, Provider, run_phase};
 
 use crate::agent::{DiscardChunks, GuestAgent};
 use crate::api::FirecrackerApi;
@@ -313,7 +313,7 @@ impl FirecrackerProvider {
             target,
         };
         ledger
-            .dispatch(&identity, || async {
+            .dispatch(&identity, &payload.request.tenant, || async {
                 let receipt = lease_of(payload.lease_id.as_str(), &payload.lease_id)?;
                 ledger.record_backend_receipt(&identity, receipt).await?;
                 Ok::<_, anyhow::Error>(
@@ -342,7 +342,7 @@ impl FirecrackerProvider {
                 };
             }
         };
-        let response = ledger.cleanup(request, |state| self.cleanup_resource(state)).await;
+        let response = AttemptLedger::cleanup(ledger, request, None, |s| self.cleanup_resource(s)).await;
         if matches!(
             response,
             trogon_sandbox_contract::ProviderCleanupResponse::Cleaned { .. }

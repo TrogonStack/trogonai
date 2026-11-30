@@ -97,7 +97,11 @@ async fn seed_receipt(provider: &SubstrateProvider, lease_id: &LeaseId, lease: &
     };
     let receipt = provider.grant(lease_id, lease.sandbox_id())?;
     ledger
-        .dispatch(&identity, || async { Ok::<_, SubstrateDispatchError>(receipt) })
+        .dispatch(
+            &identity,
+            &trogon_sandbox_contract::TenantId::new("tenant-a")?,
+            || async { Ok::<_, SubstrateDispatchError>(receipt) },
+        )
         .await?;
     Ok(())
 }
@@ -196,8 +200,8 @@ async fn a_cleanup_deletes_an_anonymous_actor_once_and_a_repeat_is_confirmed_wit
         .lease_dispatch(&dispatch(&provider, &lease_id, None, false)?)
         .await?;
 
-    let first = provider.cleanup_dispatch(&cleanup(&provider, &lease_id)?).await;
-    let again = provider.cleanup_dispatch(&cleanup(&provider, &lease_id)?).await;
+    let first = provider.cleanup_dispatch(&cleanup(&provider, &lease_id)?, None).await;
+    let again = provider.cleanup_dispatch(&cleanup(&provider, &lease_id)?, None).await;
 
     assert!(cleaned(&first), "{first:?}");
     assert!(cleaned(&again), "{again:?}");
@@ -223,7 +227,7 @@ async fn a_cleanup_of_a_named_persistent_lease_retains_its_suspended_actor() -> 
         .lease_dispatch(&dispatch(&provider, &lease_id, Some("work"), true)?)
         .await?;
 
-    let response = provider.cleanup_dispatch(&cleanup(&provider, &lease_id)?).await;
+    let response = provider.cleanup_dispatch(&cleanup(&provider, &lease_id)?, None).await;
 
     assert!(cleaned(&response), "{response:?}");
     assert_eq!(control.delete_count(), 0);
@@ -249,13 +253,13 @@ async fn a_failed_delete_is_reported_and_a_retry_deletes_the_actor() -> TestResu
         message: "control plane down".into(),
     });
 
-    let failed = provider.cleanup_dispatch(&cleanup(&provider, &lease_id)?).await;
+    let failed = provider.cleanup_dispatch(&cleanup(&provider, &lease_id)?, None).await;
 
     assert!(matches!(failed, ProviderCleanupResponse::Failed { .. }), "{failed:?}");
     assert_eq!(provider.current_lease_count().await, 1, "the actor is still held");
     control.recover_deletes();
 
-    let retried = provider.cleanup_dispatch(&cleanup(&provider, &lease_id)?).await;
+    let retried = provider.cleanup_dispatch(&cleanup(&provider, &lease_id)?, None).await;
 
     assert!(cleaned(&retried), "{retried:?}");
     assert!(indexed(&provider, &lease).await?.is_none());
@@ -272,7 +276,7 @@ async fn a_dispatch_after_its_cleanup_is_refused_without_an_actor() -> TestResul
         directory: _directory,
         ..
     } = Rig::anonymous("01J0").await?;
-    let cleaned_up = provider.cleanup_dispatch(&cleanup(&provider, &lease_id)?).await;
+    let cleaned_up = provider.cleanup_dispatch(&cleanup(&provider, &lease_id)?, None).await;
     assert!(cleaned(&cleaned_up), "{cleaned_up:?}");
 
     let late = provider
@@ -311,7 +315,7 @@ async fn after_a_restart_recovery_adopts_the_lease_and_its_cleanup_deletes_the_a
     assert_eq!(restarted.current_lease_count().await, 1);
     assert_eq!(restarted.lease_dispatch(&payload).await?, receipt);
 
-    let response = restarted.cleanup_dispatch(&cleanup(&restarted, &lease_id)?).await;
+    let response = restarted.cleanup_dispatch(&cleanup(&restarted, &lease_id)?, None).await;
 
     assert!(cleaned(&response), "{response:?}");
     assert_eq!(control.delete_count(), 1);
@@ -380,7 +384,7 @@ async fn a_failed_allocation_is_cleaned_up() -> TestResult {
         "the actor address was recorded before the create"
     );
 
-    let response = provider.cleanup_dispatch(&cleanup(&provider, &lease_id)?).await;
+    let response = provider.cleanup_dispatch(&cleanup(&provider, &lease_id)?, None).await;
 
     assert!(cleaned(&response), "{response:?}");
     assert!(indexed(&provider, &lease).await?.is_none());
@@ -418,7 +422,7 @@ async fn an_unconfirmed_claim_whose_actor_exists_is_bound_and_deleted() -> TestR
     } = Rig::anonymous("01J0").await?;
     unconfirmed_attempt(&provider, &index, &lease_id, &lease).await?;
 
-    let response = provider.cleanup_dispatch(&cleanup(&provider, &lease_id)?).await;
+    let response = provider.cleanup_dispatch(&cleanup(&provider, &lease_id)?, None).await;
 
     assert!(cleaned(&response), "{response:?}");
     assert_eq!(control.delete_count(), 1);
@@ -443,7 +447,7 @@ async fn an_unconfirmed_claim_whose_actor_is_absent_is_dropped() -> TestResult {
         message: "no such actor".into(),
     });
 
-    let response = provider.cleanup_dispatch(&cleanup(&provider, &lease_id)?).await;
+    let response = provider.cleanup_dispatch(&cleanup(&provider, &lease_id)?, None).await;
 
     assert!(cleaned(&response), "{response:?}");
     assert_eq!(control.delete_count(), 0);
@@ -468,7 +472,7 @@ async fn a_cleanup_leaves_an_actor_a_newer_lease_now_claims() -> TestResult {
         .put(&owned_entry(&provider, &LeaseId::new("01J9"), &lease)?)
         .await?;
 
-    let response = provider.cleanup_dispatch(&cleanup(&provider, &lease_id)?).await;
+    let response = provider.cleanup_dispatch(&cleanup(&provider, &lease_id)?, None).await;
 
     assert!(cleaned(&response), "{response:?}");
     assert_eq!(control.delete_count(), 0);
@@ -516,7 +520,7 @@ async fn an_unheld_named_persistent_lease_keeps_its_actor_on_release() -> TestRe
         "the restart holds nothing"
     );
 
-    let response = restarted.cleanup_dispatch(&cleanup(&restarted, &lease_id)?).await;
+    let response = restarted.cleanup_dispatch(&cleanup(&restarted, &lease_id)?, None).await;
 
     assert!(cleaned(&response), "{response:?}");
     assert_eq!(
@@ -546,7 +550,7 @@ async fn an_unheld_named_disposable_lease_deletes_its_actor_on_release() -> Test
     assert!(indexed(&provider, &lease).await?.is_some_and(|entry| entry.disposable));
     let restarted = restarted_unadopted(&control, &index, &lease, directory.path(), provider).await?;
 
-    let response = restarted.cleanup_dispatch(&cleanup(&restarted, &lease_id)?).await;
+    let response = restarted.cleanup_dispatch(&cleanup(&restarted, &lease_id)?, None).await;
 
     assert!(cleaned(&response), "{response:?}");
     assert_eq!(control.delete_count(), 1);
@@ -573,7 +577,7 @@ async fn an_unheld_named_persistent_lease_is_deleted_on_purge() -> TestResult {
     let mut purge = cleanup(&restarted, &lease_id)?;
     purge.intent = CancelIntent::Purge;
 
-    let response = restarted.cleanup_dispatch(&purge).await;
+    let response = restarted.cleanup_dispatch(&purge, None).await;
 
     assert!(cleaned(&response), "{response:?}");
     assert_eq!(control.delete_count(), 1);
@@ -606,7 +610,7 @@ async fn recovery_adopts_a_named_disposable_lease_as_disposable() -> TestResult 
             .is_some_and(|held| !held.persistent)
     );
 
-    let response = restarted.cleanup_dispatch(&cleanup(&restarted, &lease_id)?).await;
+    let response = restarted.cleanup_dispatch(&cleanup(&restarted, &lease_id)?, None).await;
 
     assert!(cleaned(&response), "{response:?}");
     assert_eq!(control.delete_count(), 1);

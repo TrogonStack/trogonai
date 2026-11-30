@@ -169,9 +169,11 @@ async fn a_ledger_failure_inside_an_allocation_reaches_the_reply_as_unavailable(
         },
     };
     let failed = ledger
-        .dispatch(&identity, || async {
-            Err::<ProviderLease, _>(ProviderError::from(AttemptLedgerError::Locked))
-        })
+        .dispatch(
+            &identity,
+            &trogon_sandbox_contract::TenantId::new("tenant-a")?,
+            || async { Err::<ProviderLease, _>(ProviderError::from(AttemptLedgerError::Locked)) },
+        )
         .await;
     let Err(error) = failed else {
         return Err("the allocation failed".into());

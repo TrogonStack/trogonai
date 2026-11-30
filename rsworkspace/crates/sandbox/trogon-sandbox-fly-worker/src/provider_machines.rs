@@ -226,8 +226,9 @@ impl FlyProvider {
 
     /// Tears down the attempt a cleanup request names, wherever its Machine is.
     pub async fn cleanup_dispatch(&self, request: &ProviderCleanupRequest) -> ProviderCleanupResponse {
+        // This worker's cleanups carry no signed scope, so none names a tenant for the ledger to check.
         self.ledger
-            .cleanup(request, |state| async move {
+            .cleanup(request, None, |state| async move {
                 if state.backend_cleaned {
                     return Ok(());
                 }

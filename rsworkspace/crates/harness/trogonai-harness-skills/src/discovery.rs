@@ -29,7 +29,7 @@ use crate::contract::{
     resolve_metadata,
 };
 use crate::diagnostic::{SKILL_FILE_NAME, SkillDiagnostic, SkillDiagnosticCause, SkillDiagnosticScope};
-use crate::roots::{SkillRoot, visible_skill_roots};
+use crate::roots::{SkillRoot, visible_skill_roots_within};
 use crate::skill::{Skill, SkillName};
 
 /// Everything one walk over the visible roots found, and everything it lost.
@@ -47,7 +47,7 @@ pub struct SkillDiscovery {
 
 /// Reads every root a session can see and returns what is in them.
 ///
-/// The roots are [`visible_skill_roots`]; this only reads them. A caller that
+/// The roots are [`visible_skill_roots_within`]; this only reads them. A caller that
 /// wants to know where discovery would look without touching the filesystem
 /// asks that function directly.
 pub async fn load_visible_skills(
@@ -79,10 +79,39 @@ pub async fn load_visible_skills_with_authorities(
 ) -> SkillDiscovery {
     let mut discovery = SkillDiscovery::default();
     let mut canonical_skill_paths = CanonicalSkillPaths::default();
-    for root in visible_skill_roots(workspace_root, home, managed_skills_dir, policy) {
+    let project_boundary = match workspace_root {
+        Some(workspace_root) => project_boundary(files, workspace_root, home).await,
+        None => None,
+    };
+    for root in visible_skill_roots_within(
+        workspace_root,
+        home,
+        managed_skills_dir,
+        policy,
+        project_boundary.as_deref(),
+    ) {
         append_skills_from_root(files, authorities, &mut discovery, &mut canonical_skill_paths, &root).await;
     }
     discovery
+}
+
+/// Where the workspace walk must stop when home is not above the workspace.
+///
+/// Home then marks no boundary, so the nearest directory holding a `.git` entry
+/// stands in for it, a file included because a linked worktree has one. With no
+/// such directory the workspace root is the whole project. `None` means home
+/// does bound the walk, or there is no home, and the walk is left as it was.
+async fn project_boundary(files: &dyn FileSystem, workspace_root: &Path, home: Option<&Path>) -> Option<PathBuf> {
+    let home = home?;
+    if workspace_root.starts_with(home) {
+        return None;
+    }
+    for directory in workspace_root.ancestors() {
+        if files.entry_exists(&directory.join(".git")).await.unwrap_or(false) {
+            return Some(directory.to_path_buf());
+        }
+    }
+    Some(workspace_root.to_path_buf())
 }
 
 /// Deduplicates filesystem aliases without collapsing distinct skills that share

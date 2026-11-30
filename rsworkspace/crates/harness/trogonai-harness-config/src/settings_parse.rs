@@ -412,6 +412,11 @@ pub(crate) fn read_effort(value: &Value) -> Result<ReasoningEffort, SettingsPars
 /// permission. A person writing the narrow form should not have to write the
 /// wide one first, and a person writing the wide one should not have to name
 /// every permission the runtime has.
+///
+/// A target's action may also be written `{ "action": "deny", "fix": "..." }`,
+/// where `fix` is what the model is told to do instead when the rule refuses a
+/// call. Only that narrowest form takes one, because at the permission level an
+/// object already means a set of targets.
 fn read_permission_rules(value: &Value) -> Result<PermissionRuleSet, SettingsParseError> {
     if let Some(action) = value.as_str() {
         return Ok(PermissionRuleSet::new(vec![PermissionRule::new(
@@ -444,18 +449,49 @@ fn read_permission_rules(value: &Value) -> Result<PermissionRuleSet, SettingsPar
             expected: "neither an action nor a set of them",
         })?;
         for (pattern, action) in targets {
-            let action = action.as_str().ok_or(SettingsParseError::WrongType {
-                key: "permission",
-                expected: "neither an action nor a set of them",
-            })?;
-            rules.push(PermissionRule::new(
-                permission,
-                pattern.trim_matches(PADDING),
-                read_permission_action(action)?,
-            ));
+            rules.push(read_target_rule(permission, pattern.trim_matches(PADDING), action)?);
         }
     }
     Ok(PermissionRuleSet::new(rules))
+}
+
+/// One target's rule, written as an action or as an action with a fix.
+pub(crate) fn read_target_rule(
+    permission: &str,
+    pattern: &str,
+    value: &Value,
+) -> Result<PermissionRule, SettingsParseError> {
+    let wrong_type = || SettingsParseError::WrongType {
+        key: "permission",
+        expected: "neither an action nor a set of them",
+    };
+    if let Some(action) = value.as_str() {
+        return Ok(PermissionRule::new(
+            permission,
+            pattern,
+            read_permission_action(action)?,
+        ));
+    }
+    let object = value.as_object().ok_or_else(wrong_type)?;
+    if object.keys().any(|key| !matches!(key.as_str(), "action" | "fix")) {
+        return Err(SettingsParseError::UnknownValue {
+            key: "permission",
+            expected: "only an action and a fix",
+        });
+    }
+    let action = string_at(object, "action")?.ok_or_else(wrong_type)?;
+    let rule = PermissionRule::new(permission, pattern, read_permission_action(action)?);
+    let Some(fix) = string_at(object, "fix")? else {
+        return Ok(rule);
+    };
+    let fix = fix.trim();
+    if fix.is_empty() || rule.action != PermissionAction::Deny {
+        return Err(SettingsParseError::UnknownValue {
+            key: "permission",
+            expected: "a fix that says something, on a deny rule",
+        });
+    }
+    Ok(rule.with_fix(fix))
 }
 
 /// What one rule says to do.

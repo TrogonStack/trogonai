@@ -47,10 +47,33 @@ pub fn visible_skill_roots(
     managed_skills_dir: &Path,
     policy: &RootPolicy<'_>,
 ) -> Vec<SkillRoot> {
+    visible_skill_roots_within(workspace_root, home, managed_skills_dir, policy, None)
+}
+
+/// Like [`visible_skill_roots`], with the outermost workspace directory named.
+///
+/// `project_boundary` is the last directory the workspace walk reads, for a
+/// workspace whose home directory marks no boundary. Finding it takes a look at
+/// the filesystem, which a pure function cannot take, so the caller decides and
+/// says. `None` leaves the walk to stop at home or at the filesystem root.
+#[must_use]
+pub fn visible_skill_roots_within(
+    workspace_root: Option<&Path>,
+    home: Option<&Path>,
+    managed_skills_dir: &Path,
+    policy: &RootPolicy<'_>,
+    project_boundary: Option<&Path>,
+) -> Vec<SkillRoot> {
     let mut roots: Vec<SkillRoot> = Vec::new();
 
     if let Some(workspace_root) = workspace_root {
-        append_workspace_roots(&mut roots, workspace_root, home, policy.workspace_roots);
+        append_workspace_roots(
+            &mut roots,
+            workspace_root,
+            home,
+            project_boundary,
+            policy.workspace_roots,
+        );
     }
 
     if let Some(source) = policy.managed_root_source {
@@ -73,10 +96,14 @@ pub fn visible_skill_roots(
 /// past home the directories belong to the person rather than to the project,
 /// and their skills arrive through the global roots with the home directory as
 /// their authority instead.
+///
+/// When home is not above the workspace the walk never meets it, so the caller
+/// may name a `project_boundary` to stop after instead.
 fn append_workspace_roots(
     roots: &mut Vec<SkillRoot>,
     workspace_root: &Path,
     home: Option<&Path>,
+    project_boundary: Option<&Path>,
     specs: &[RootSpec<'_>],
 ) {
     let mut current = Some(workspace_root);
@@ -86,6 +113,9 @@ fn append_workspace_roots(
         }
         for spec in specs {
             append_spec_root(roots, directory, *spec);
+        }
+        if project_boundary == Some(directory) {
+            break;
         }
         current = directory.parent();
     }

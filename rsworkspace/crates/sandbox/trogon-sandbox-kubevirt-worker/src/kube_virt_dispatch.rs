@@ -48,7 +48,7 @@ impl KubeVirtDispatch<'_> {
         };
         let receipt = self
             .ledger
-            .dispatch(&identity, || async {
+            .dispatch(&identity, &dispatch.request.tenant, || async {
                 reject_unsupported_privileged(&dispatch.request.spec, self.provider.profile())?;
                 let allocate = async {
                     let mut lease = self
@@ -91,7 +91,7 @@ impl KubeVirtDispatch<'_> {
         close_terminals: impl Future<Output = ()>,
     ) -> ProviderCleanupResponse {
         self.ledger
-            .cleanup(request, |state| async move {
+            .cleanup(request, Some(tenant), |state| async move {
                 if state.backend_cleaned {
                     return Ok(());
                 }

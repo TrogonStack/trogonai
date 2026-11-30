@@ -86,7 +86,9 @@ pub use resource_limit::{
     skill_chunk_blocked_marker, skill_chunk_notice, skill_file_blocked_marker, skill_file_blocked_notice,
     write_skill_file_blocked_marker,
 };
-pub use roots::{GLOBAL_ROOTS, ROOT_POLICY, SkillRoot, WORKSPACE_ROOTS, visible_skill_roots};
+pub use roots::{
+    GLOBAL_ROOTS, ROOT_POLICY, SkillRoot, WORKSPACE_ROOTS, visible_skill_roots, visible_skill_roots_within,
+};
 pub use runtime::SkillRuntime;
 pub use skill::{Skill, SkillGroup, SkillName, SkillResolution, display_source, resolve_skill};
 pub use skill_prompt::{

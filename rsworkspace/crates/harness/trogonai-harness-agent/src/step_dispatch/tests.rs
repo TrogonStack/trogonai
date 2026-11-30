@@ -143,6 +143,7 @@ impl CallPermission for Refuses {
             tool_failure: None,
             feedback: Some("not that one".to_owned()),
             auto_review: None,
+            rule: None,
         })
     }
 }

@@ -143,7 +143,8 @@ impl ProxmoxProvider {
     pub async fn cleanup_dispatch(&self, request: &ProviderCleanupRequest) -> ProviderCleanupResponse {
         let response = self
             .ledger
-            .cleanup(request, |state| async move { self.cleanup_attempt(&state).await })
+            // This worker's cleanups carry no signed scope, so none names a tenant for the ledger to check.
+            .cleanup(request, None, |state| async move { self.cleanup_attempt(&state).await })
             .await;
         if matches!(response, ProviderCleanupResponse::Cleaned { .. })
             && let Err(error) = self.forget_cleaned_attempt(&request.identity).await

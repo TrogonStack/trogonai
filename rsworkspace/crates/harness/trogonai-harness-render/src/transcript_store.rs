@@ -508,6 +508,23 @@ impl TranscriptStore {
         cap == usize::MAX || self.retained_structured_bytes() <= cap
     }
 
+    /// Where an over-cap pass evicts down to. Stopping exactly at the cap would
+    /// leave the next append over it again and run another full pass, so a
+    /// pass that has to evict frees a slack below the cap and the following
+    /// appends skip the pass until that slack is used up. Caps too small to
+    /// leave a useful slack keep evicting exactly to the cap.
+    fn retention_eviction_target(&self) -> usize {
+        let cap = self.max_retained_transcript_bytes;
+        if cap == usize::MAX || self.retained_structured_bytes() <= cap {
+            return cap;
+        }
+        let slack = cap / RETENTION_LOW_WATER_DIVISOR;
+        if slack < RETENTION_MIN_SLACK_BYTES {
+            return cap;
+        }
+        cap - slack
+    }
+
     /// Proves, in tests, that skipping a pass is unobservable: the full pass on
     /// a copy must report no change and leave the retained state identical.
     #[cfg(test)]
@@ -537,6 +554,7 @@ impl TranscriptStore {
         #[cfg(test)]
         FULL_RETENTION_PASSES.with(|passes| passes.set(passes.get() + 1));
         let cap = self.max_retained_transcript_bytes;
+        let eviction_target = self.retention_eviction_target();
         let mut entry_ids = self.rebuild_entry_id_set();
         let mut changed = self.prune_orphaned_folded_command_blocks(&entry_ids);
         if self.prune_orphaned_command_output_blocks(&mut entry_ids) {
@@ -558,7 +576,7 @@ impl TranscriptStore {
             let mut command_output_block_index = self.build_command_output_block_index();
             let mut prune_scan_index = 0;
 
-            while total > cap {
+            while total > eviction_target {
                 let prune_index =
                     self.command.entries[prune_scan_index..]
                         .iter()
@@ -1938,7 +1956,7 @@ fn theme_owns_raw_entry(class: RawEntryClass) -> bool {
 }
 
 mod constants;
-use constants::{DARK_TO_LIGHT, LIGHT_TO_DARK};
+use constants::{DARK_TO_LIGHT, LIGHT_TO_DARK, RETENTION_LOW_WATER_DIVISOR, RETENTION_MIN_SLACK_BYTES};
 
 /// Escape rewrites between two themes. Builtin flips keep the pinned token tables;
 /// any custom theme pairs every slot's old escape with its new one, longest first so

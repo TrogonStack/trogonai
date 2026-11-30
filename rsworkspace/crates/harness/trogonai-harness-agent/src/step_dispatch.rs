@@ -911,7 +911,9 @@ async fn dispatch_one_call(
             .await?;
             return Ok(SerialCall::Next);
         }
-        PermissionOutcome::Refused { denial, feedback, .. } => {
+        PermissionOutcome::Refused {
+            denial, feedback, rule, ..
+        } => {
             settle_denied_call(
                 DeniedCallSeams {
                     statuses: state.statuses,
@@ -925,6 +927,7 @@ async fn dispatch_one_call(
                 },
                 call,
                 denial,
+                rule,
                 feedback.as_deref(),
             )
             .await?;
@@ -1120,6 +1123,7 @@ async fn run_group(
             output: seams.output,
             tracer: seams.tracer,
             trace_context: seams.trace_context,
+            identical_failure_escalation: state.identical_failure_escalation,
         },
         &mut group,
         preparations,
