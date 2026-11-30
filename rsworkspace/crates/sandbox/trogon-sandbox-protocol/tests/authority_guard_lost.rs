@@ -7,7 +7,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use trogon_sandbox_contract::{
     DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, LeaseId, LostLeaseAnswer, LostLeaseOutcome,
-    OwnedLease, ProviderCleanupRequest, ProviderKind, ProviderLease, SandboxId, WorkerAuthorityRequest,
+    OwnedLease, ProviderCleanupRequest, ProviderKind, ProviderLease, SandboxId, TenantId, WorkerAuthorityRequest,
     WorkerAuthorityResponse,
 };
 use trogon_sandbox_protocol::{
@@ -111,7 +111,7 @@ impl Worker {
         let identity = self.identity(lease)?;
         let sandbox = SandboxId::new(format!("backend-{lease}"))?;
         self.ledger
-            .dispatch(&identity, || async {
+            .dispatch(&identity, &TenantId::new("t")?, || async {
                 Ok::<_, trogon_sandbox_protocol::AttemptLedgerError>(ProviderLease {
                     epoch: None,
                     sandbox_id: sandbox,

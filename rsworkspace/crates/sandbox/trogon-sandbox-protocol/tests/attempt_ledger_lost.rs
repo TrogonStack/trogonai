@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use trogon_sandbox_contract::{
     CancelIntent, DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, LeaseId, ProviderCleanupRequest,
-    ProviderCleanupResponse, ProviderKind, ProviderLease, SandboxId,
+    ProviderCleanupResponse, ProviderKind, ProviderLease, SandboxId, TenantId,
 };
 use trogon_sandbox_protocol::{AttemptLedger, AttemptPhase, LostBackend};
 
@@ -44,7 +44,9 @@ fn receipt(sandbox: &str) -> Result<ProviderLease, Boxed> {
 async fn ready(ledger: &AttemptLedger, lease: &str) -> Result<LeaseAttemptIdentity, Boxed> {
     let identity = identity(ledger, lease)?;
     let sandbox = format!("backend-{lease}");
-    ledger.dispatch(&identity, || async { receipt(&sandbox) }).await?;
+    ledger
+        .dispatch(&identity, &TenantId::new("t")?, || async { receipt(&sandbox) })
+        .await?;
     Ok(identity)
 }
 
@@ -56,7 +58,7 @@ async fn clean(ledger: &AttemptLedger, identity: &LeaseAttemptIdentity, intent: 
         intent,
     };
     let response = ledger
-        .cleanup(&request, |_| async {
+        .cleanup(&request, None, |_| async {
             ran.store(true, Ordering::SeqCst);
             Ok::<(), Boxed>(())
         })
@@ -173,7 +175,7 @@ async fn recording_a_loss_waits_for_the_dispatch_in_flight() -> TestResult {
         let (ledger, lost, entered, resume) = (ledger.clone(), lost.clone(), entered.clone(), resume.clone());
         async move {
             ledger
-                .dispatch(&lost, || async {
+                .dispatch(&lost, &TenantId::new("t")?, || async {
                     entered.notify_one();
                     resume.notified().await;
                     receipt("backend-racing")
@@ -263,7 +265,9 @@ async fn an_attempt_a_purge_escalated_is_not_settled() -> TestResult {
         intent: CancelIntent::Purge,
     };
     let failed = ledger
-        .cleanup(&request, |_| async { Err::<(), Boxed>("snapshot store down".into()) })
+        .cleanup(&request, None, |_| async {
+            Err::<(), Boxed>("snapshot store down".into())
+        })
         .await;
     assert!(matches!(failed, ProviderCleanupResponse::Failed { .. }));
 

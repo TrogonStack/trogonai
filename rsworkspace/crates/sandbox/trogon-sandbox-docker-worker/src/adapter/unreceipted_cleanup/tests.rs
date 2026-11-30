@@ -426,7 +426,9 @@ async fn a_restart_reports_a_lost_attempt_whose_cleanup_confirms_the_container_a
         epoch: identity.target.epoch,
     };
     rig.ledger
-        .dispatch(&identity, || async { Ok::<_, anyhow::Error>(receipt) })
+        .dispatch(&identity, &TenantId::new("acme")?, || async {
+            Ok::<_, anyhow::Error>(receipt)
+        })
         .await?;
     let rig = rig.restarted().await?;
 

@@ -438,7 +438,7 @@ async fn dispatched_provider(
         identity.target.attempt_id = DispatchAttemptId::new(format!("attempt-{lease}"))?;
         let sandbox = SandboxId::new(format!("sbx-{}", lease.to_lowercase()))?;
         ledger
-            .dispatch(&identity, || async {
+            .dispatch(&identity, &TenantId::new("t")?, || async {
                 Ok::<_, AttemptLedgerError>(ProviderLease {
                     epoch: identity.target.epoch,
                     sandbox_id: sandbox,

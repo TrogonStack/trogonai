@@ -150,7 +150,9 @@ async fn ready_ledger(
     )?);
     let receipt = receipt(identity)?;
     ledger
-        .dispatch(identity, || async { Ok::<_, AttemptLedgerError>(receipt) })
+        .dispatch(identity, &TenantId::new("t")?, || async {
+            Ok::<_, AttemptLedgerError>(receipt)
+        })
         .await?;
     Ok(ledger)
 }

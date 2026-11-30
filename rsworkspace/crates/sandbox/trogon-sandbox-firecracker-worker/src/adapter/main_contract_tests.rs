@@ -592,7 +592,7 @@ async fn dispatched(
     let identity = authority_identity(ledger)?;
     let pid = std::sync::OnceLock::new();
     ledger
-        .dispatch(&identity, || async {
+        .dispatch(&identity, &trogon_sandbox_contract::TenantId::new("t")?, || async {
             let (_, held) = held_lease(provider, &identity.lease_id).await?;
             pid.get_or_init(|| held);
             lease_of(identity.lease_id.as_str(), &identity.lease_id)
@@ -645,7 +645,7 @@ async fn a_restart_records_the_reclaimed_dispatch_lost_with_its_backend_gone() -
         let ledger = first.dispatch_ledger().await?;
         let identity = authority_identity(ledger)?;
         ledger
-            .dispatch(&identity, || async {
+            .dispatch(&identity, &trogon_sandbox_contract::TenantId::new("t")?, || async {
                 lease_of(identity.lease_id.as_str(), &identity.lease_id)
             })
             .await?;
