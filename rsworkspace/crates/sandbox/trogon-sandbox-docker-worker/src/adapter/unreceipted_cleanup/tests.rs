@@ -13,7 +13,7 @@ use tokio::task::JoinHandle;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_sandbox_contract::{
     CancelIntent, DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, LeaseId, ProviderCleanupRequest,
-    ProviderCleanupResponse, ProviderKind, ProviderLease, TenantId, WorkerId,
+    ProviderCleanupResponse, ProviderKind, ProviderLease, SandboxId, TenantId, WorkerId,
 };
 use trogon_sandbox_protocol::AttemptLedger;
 use trogon_sandbox_providers::{
@@ -176,7 +176,31 @@ impl Rig {
     async fn start(containers: Containers) -> Result<Self, Box<dyn Error>> {
         let server = JetStreamTestServer::start().await;
         let directory = tempfile::tempdir()?;
-        let containers = Arc::new(containers);
+        let api = AbsentApi::start().await?;
+        Self::assemble(server, directory, api, Arc::new(containers)).await
+    }
+
+    /// Stops this worker and starts it again on the same state directory and containers.
+    async fn restarted(self) -> Result<Self, Box<dyn Error>> {
+        let Self {
+            _server: server,
+            _directory: directory,
+            _api: api,
+            containers,
+            provider,
+            ledger,
+        } = self;
+        drop(provider);
+        drop(ledger);
+        Self::assemble(server, directory, api, containers).await
+    }
+
+    async fn assemble(
+        server: JetStreamTestServer,
+        directory: tempfile::TempDir,
+        api: AbsentApi,
+        containers: Arc<Containers>,
+    ) -> Result<Self, Box<dyn Error>> {
         let inner = LocalDockerProvider::new(Arc::clone(&containers) as Arc<dyn DockerEngine>, "unused".into())
             .with_owner(OWNER);
         let ledger = Arc::new(AttemptLedger::open(
@@ -199,7 +223,6 @@ impl Rig {
             default_warm_pool_config(),
         )?
         .with_dispatch_ledger(Arc::clone(&ledger))?;
-        let api = AbsentApi::start().await?;
         provider.docker = Docker::connect_with_http(&api.endpoint, 10, bollard::API_DEFAULT_VERSION)?;
         Ok(Self {
             _server: server,
@@ -388,5 +411,38 @@ async fn an_unreceipted_cleanup_is_refused_while_a_labelled_container_remains() 
         "{response:?}"
     );
     assert_eq!(rig.removed(), vec!["stuck".to_owned()]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restart_reports_a_lost_attempt_whose_cleanup_confirms_the_container_absent() -> TestResult {
+    let rig = Rig::start(Containers::default()).await?;
+    let identity = identity("attempt-a")?;
+    let receipt = ProviderLease {
+        sandbox_id: SandboxId::new("removed-by-the-sweep")?,
+        evidence_subject: "unused".into(),
+        worker_id: Some(identity.target.worker_id.clone()),
+        attempt_id: Some(identity.target.attempt_id.clone()),
+        epoch: identity.target.epoch,
+    };
+    rig.ledger
+        .dispatch(&identity, || async { Ok::<_, anyhow::Error>(receipt) })
+        .await?;
+    let rig = rig.restarted().await?;
+
+    let lost = rig.ledger.lost_leases().await?;
+    assert_eq!(
+        lost.iter().map(|state| &state.identity).collect::<Vec<_>>(),
+        vec![&identity]
+    );
+    assert!(
+        !lost[0].backend_cleaned,
+        "the startup sweep names no lease, so the cleanup checks Docker"
+    );
+
+    let response = rig.cleanup(&identity).await?;
+
+    assert!(cleaned(&response), "{response:?}");
+    assert!(rig.ledger.lost_leases().await?.is_empty());
     Ok(())
 }

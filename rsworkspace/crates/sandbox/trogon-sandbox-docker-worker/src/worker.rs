@@ -26,7 +26,6 @@ use trogon_sandbox_protocol::{
     ProviderError, VerifiedRequest, queue_subscribe_verified, subscribe_verified, subscribe_verified_context,
 };
 use trogon_sandbox_ssh_gateway::{SshAttachRequest, SshDetachRequest};
-use trogon_std::env::SystemEnv;
 
 use crate::adapter::DockerWorkerProvider;
 use crate::terminal::DockerTerminals;
@@ -39,7 +38,6 @@ mod encode_within;
 mod workspace;
 use constants::*;
 use decode_error_reply::DecodeErrorReply;
-use docker_authority_host::DockerAuthorityHost;
 use docker_targeted_host::DockerTargetedHost;
 use encode_within::{encode_poll_within, encode_run_within};
 use workspace::*;
@@ -105,20 +103,8 @@ pub async fn run(
         trogon_sandbox_ssh_gateway::BridgeLimits::default(),
     );
 
-    let authority_mode = trogon_sandbox_protocol::AuthorityMode::from_env(&SystemEnv)?;
-    let authority_guard = trogon_sandbox_protocol::AuthorityGuard::new(
-        trogon_sandbox_protocol::AuthorityConfig::new(authority_mode),
-        authority_worker.clone(),
-        Arc::new(trogon_sandbox_protocol::NatsAuthorityOracle::new(
-            client.clone(),
-            authority_worker.clone(),
-        )),
-        Arc::new(DockerAuthorityHost {
-            docker_provider: Arc::clone(&docker_provider),
-            active: Arc::clone(&active),
-            grants: Arc::clone(&grants),
-        }),
-    );
+    let authority_guard =
+        docker_authority_host::authority_guard(&client, &authority_worker, &docker_provider, &active, &grants)?;
     tokio::spawn(authority_guard.run(cancel.clone()));
 
     let targeted = DockerTargetedHost {
