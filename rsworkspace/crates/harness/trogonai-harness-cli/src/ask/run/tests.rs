@@ -8206,6 +8206,19 @@ fn a_shell_call_naming_no_shell_is_given_the_accounts_login_shell_and_reaches_th
 #[test]
 fn a_subagent_call_constructed_by_the_real_model_loop_is_dispatched_by_the_managed_driver_and_reported_in_the_final_json()
  {
+    // The parent turn polls the child's whole turn inside its own tool
+    // call, which in a debug build needs more than a test thread's 2 MiB.
+    // The interactive worker runs turns on a 16 MiB thread for the same
+    // reason; the headless binary has the main thread's 8 MiB.
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(subagent_call_from_the_model_loop_is_reported_in_the_final_json)
+        .expect("the test thread starts")
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+}
+
+fn subagent_call_from_the_model_loop_is_reported_in_the_final_json() {
     let parent_turn = concat!(
         "data: {\"type\":\"tool-input-start\",\"id\":\"c1\",\"toolName\":\"subagent\"}\n\n",
         "data: {\"type\":\"tool-input-delta\",\"id\":\"c1\",\"delta\":\"{\\\"command\\\":{\\\"create\\\":{\\\"name\\\":\\\"reviewer\\\",\\\"mode\\\":\\\"one_off\\\",\\\"prompt\\\":\\\"say hi\\\"}}}\"}\n\n",

@@ -94,6 +94,9 @@ fn a_managed_child_without_answer_delivery_cannot_gain_authority_on_reopen() {
         .args([
             "ask",
             "--json",
+            // `ask` offers `subagent` only on request, and this run delegates.
+            "--tools",
+            "+subagent",
             "--provider",
             "pty",
             "--model",

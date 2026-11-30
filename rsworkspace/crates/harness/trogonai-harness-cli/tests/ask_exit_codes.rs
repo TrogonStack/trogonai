@@ -23,12 +23,13 @@ fn ask_command(profile: &Profile) -> Command {
         .env("TROGONAI_AGENT_DISABLE_KEYCHAIN", "1")
         .env("TROGONAI_AGENT_AUTO_UPGRADE", "0")
         .current_dir(profile.workspace());
-    if !cfg!(trogonai_embedded_contract_checker) {
-        command.env(
-            "TROGONAI_AGENT_CONTRACT_CHECKER_COMPONENT",
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../../target/components/trogonai-contract-checker.wasm"),
-        );
+    // A named component that is missing stops the binary before any test runs,
+    // so name it only once `mise run components` has built it. The contract
+    // tests that need it are ignored without it.
+    let checker = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../target/components/trogonai-contract-checker.wasm");
+    if !cfg!(trogonai_embedded_contract_checker) && checker.is_file() {
+        command.env("TROGONAI_AGENT_CONTRACT_CHECKER_COMPONENT", checker);
     }
     command
 }
