@@ -1,8 +1,9 @@
 name: CI Cargo
 
 # Runs the rsworkspace tests that Bazel tags manual or skips: trybuild, nested
-# cargo builds, and tests that read files outside their Bazel package. Bazel
-# runs everything else.
+# cargo builds, tests that read files outside their Bazel package, and the
+# Wasm host tests that load the built components.
+# Bazel runs everything else.
 on:
   push:
     branches: [main]
@@ -52,6 +53,15 @@ jobs:
 
       - name: Build the Wasm components
         run: mise run github:workflows:ci-cargo:wasm-components
+
+      # Before any test can write into the tree: the components must be the
+      # exact product set built from this clean revision.
+      - name: Verify the component provenance
+        run: mise run --skip-tools github:workflows:ci-cargo:verify-component-provenance
+
+      # Bazel skips the Wasm host tests that load the built components.
+      - name: Run the component tests
+        run: mise run --skip-tools github:workflows:ci-cargo:component-tests
 
       # The harness tests run completion scripts in real zsh and fish and
       # drive tmux, none of which the hosted image ships.

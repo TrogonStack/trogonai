@@ -117,6 +117,24 @@ fn source_only_changes_invalidate_trap_and_recovery_artifacts() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn ci_verifies_the_complete_product_manifest_and_current_source() {
+    let crate_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let task = crate_root.join("../../../../.config/mise/tasks/github/workflows/ci-cargo/verify-component-provenance");
+    let output = std::process::Command::new("python3")
+        .arg(crate_root.join("tests/fixtures/component_provenance.py"))
+        .arg(task)
+        .output()
+        .expect("run the CI provenance verifier acceptance");
+    assert!(
+        output.status.success(),
+        "CI provenance verifier acceptance failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+}
+
 #[test]
 fn core_embed_and_terminal_refuse_changed_shared_source_inputs() {
     for (named, guest, directories) in [
