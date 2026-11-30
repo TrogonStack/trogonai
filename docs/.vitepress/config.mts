@@ -407,6 +407,7 @@ export default async () => {
                   { text: "Federation Inventory", link: "/research/workload-identity/federation-inventory" },
                   { text: "JWT-SVID Issuer Spike", link: "/research/workload-identity/jwt-svid-issuer-spike" },
                   { text: "Identity & KMS Adapter Roadmap", link: "/research/workload-identity/adapter-roadmap" },
+                  { text: "Zero Trust Customer Identity", link: "/research/customer-identity/README" },
                 ],
               },
             ],
