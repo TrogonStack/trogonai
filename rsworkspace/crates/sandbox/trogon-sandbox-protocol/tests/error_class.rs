@@ -50,6 +50,7 @@ fn lease_error_samples() -> Vec<(Value, bool)> {
             json!({"kind": "checkpoint_running_unsupported", "provider": "mock"}),
             false,
         ),
+        (json!({"kind": "command_concurrency_limit", "limit": 32}), true),
         (json!({"kind": "checkpoint_running_failed", "reason": "r"}), true),
         (json!({"kind": "checkpoint_unsupported"}), false),
         (json!({"kind": "reset_unsupported"}), false),
@@ -128,7 +129,7 @@ fn every_lease_error_variant_is_classified_with_a_matching_kind() -> TestResult 
         assert!(!class.hint.is_empty(), "{tag}");
         assert!(seen.insert(tag.clone()), "duplicate sample {tag}");
     }
-    assert_eq!(seen.len(), 46);
+    assert_eq!(seen.len(), 47);
     Ok(())
 }
 

@@ -19,7 +19,39 @@ pub struct CommandOutput {
 }
 
 impl CommandOutput {
+    /// A provider that reports the terminating signal separately uses the shell's 128 + signal convention.
+    pub fn from_exit(code: Option<i32>, signal: Option<i32>) -> Option<i32> {
+        match signal {
+            Some(signal @ 1..=127) => Some(128 + signal),
+            _ => code,
+        }
+    }
+
+    pub fn process_exit_code(status: std::process::ExitStatus) -> Option<i32> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::ExitStatusExt;
+            Self::from_exit(status.code(), status.signal())
+        }
+        #[cfg(not(unix))]
+        status.code()
+    }
+
     /// The `exit_code` every worker reports alongside a timeout, so a caller can tell a deadline kill from a command
     /// that exited on its own without knowing which provider ran it.
     pub const TIMED_OUT_EXIT_CODE: i32 = -1;
+}
+
+#[cfg(test)]
+mod exit_tests {
+    use super::CommandOutput;
+
+    #[test]
+    fn preserves_native_status_and_reports_known_signals() {
+        assert_eq!(CommandOutput::from_exit(Some(125), None), Some(125));
+        assert_eq!(CommandOutput::from_exit(None, Some(9)), Some(137));
+        assert_eq!(CommandOutput::from_exit(Some(0), Some(9)), Some(137));
+        assert_eq!(CommandOutput::from_exit(Some(7), Some(0)), Some(7));
+        assert_eq!(CommandOutput::from_exit(None, None), None);
+    }
 }

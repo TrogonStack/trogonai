@@ -33,6 +33,26 @@ pub async fn wait_for_tcp(
 
 /// Waits until the broker answers a tenant limits request for `tenant`.
 pub async fn wait_for_broker(nats_url: &str, tenant: &TenantId, timeout: Duration) -> Result<(), DevError> {
+    wait_for_broker_with_headers(nats_url, tenant, timeout, async_nats::HeaderMap::new()).await
+}
+
+pub async fn wait_for_authenticated_broker(
+    nats_url: &str,
+    tenant: &TenantId,
+    timeout: Duration,
+    token: &trogon_sandbox_auth::BearerToken,
+) -> Result<(), DevError> {
+    let mut headers = async_nats::HeaderMap::new();
+    headers.insert("Authorization", format!("Bearer {}", token.expose_secret()).as_str());
+    wait_for_broker_with_headers(nats_url, tenant, timeout, headers).await
+}
+
+async fn wait_for_broker_with_headers(
+    nats_url: &str,
+    tenant: &TenantId,
+    timeout: Duration,
+    headers: async_nats::HeaderMap,
+) -> Result<(), DevError> {
     let deadline = tokio::time::Instant::now() + timeout;
     let client = tokio::time::timeout_at(deadline, async_nats::connect(nats_url))
         .await
@@ -46,9 +66,12 @@ pub async fn wait_for_broker(nats_url: &str, tenant: &TenantId, timeout: Duratio
         if tokio::time::Instant::now() >= deadline {
             return Err(DevError::BrokerDeadline);
         }
-        let reply = tokio::time::timeout_at(deadline, client.request(TENANT_LIMITS_REQUEST, payload.clone()))
-            .await
-            .map_err(|_| DevError::BrokerDeadline)?;
+        let reply = tokio::time::timeout_at(
+            deadline,
+            client.request_with_headers(TENANT_LIMITS_REQUEST, headers.clone(), payload.clone()),
+        )
+        .await
+        .map_err(|_| DevError::BrokerDeadline)?;
         match reply {
             Ok(reply) => {
                 return match serde_json::from_slice::<GetAccountLimitsResponse>(&reply.payload)

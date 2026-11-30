@@ -100,6 +100,7 @@ pub static PROFILE: LazyLock<ProviderCapabilityProfile> = LazyLock::new(|| {
             vcpu_millis: None,
             disk_mib: None,
             reports_usage_gauges: off,
+            enforces_cpu_time_limit: off,
         },
         placement: PlacementCapability {
             regions: Vec::new(),

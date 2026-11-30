@@ -285,6 +285,8 @@ pub struct BrokerCore {
     attempt_locks: std::sync::Mutex<std::collections::HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>>,
     /// Dispatches whose outcome stayed unknown (reply lost or undecodable),
     /// keyed by lease id, so the reconciler can re-send the identical attempt.
+    terminal_trust: Option<trogon_sandbox_protocol::terminal_receipt::TerminalTrust>,
+    terminal_cursor: std::sync::Mutex<String>,
     pending_redrives: std::sync::Mutex<std::collections::HashMap<String, PendingRedrive>>,
     /// Records pause, resume and delete so a restart or a lost reply keeps
     /// their outcome. `None` runs them inline with no record.
@@ -373,6 +375,8 @@ impl BrokerCore {
             lifetime: LifetimePolicy::default(),
             metrics,
             attempt_locks: std::sync::Mutex::new(std::collections::HashMap::new()),
+            terminal_trust: None,
+            terminal_cursor: Default::default(),
             pending_redrives: std::sync::Mutex::new(std::collections::HashMap::new()),
             operations: None,
             dispatch_signer: None,

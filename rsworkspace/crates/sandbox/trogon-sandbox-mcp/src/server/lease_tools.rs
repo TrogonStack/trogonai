@@ -12,7 +12,7 @@ use trogon_sandbox_protocol::subjects;
 use super::SandboxMcpServer;
 use super::evidence::notify_evidence;
 use crate::ack::Ack;
-use crate::constants::LEASE_REQUEST_TIMEOUT;
+use crate::constants::{DARWIN_LEASE_REQUEST_TIMEOUT, LEASE_REQUEST_TIMEOUT};
 use crate::inputs::lease_inputs::{
     EvidenceNotification, ExtendTimeoutInput, ExtendTimeoutOutput, LeaseIdInput, LimitsInput, ListCapabilitiesInput,
     ListLeasesInput, ReapLeasesInput, SubscribeEvidenceOutput, WaitReleasedInput,
@@ -31,7 +31,17 @@ impl SandboxMcpServer {
         let mut request: LeaseRequest =
             serde_json::from_value(params.0.into()).map_err(|e| ToolError::invalid("lease request", e))?;
         request.tenant = self.state.tenant().clone();
-        let granted = self.client()?.lease(&request, LEASE_REQUEST_TIMEOUT).await?;
+        let timeout = if request
+            .spec
+            .platform()
+            .guest
+            .is_some_and(|guest| guest.os == trogon_sandbox_contract::GuestOs::Darwin)
+        {
+            DARWIN_LEASE_REQUEST_TIMEOUT
+        } else {
+            LEASE_REQUEST_TIMEOUT
+        };
+        let granted = self.client()?.lease(&request, timeout).await?;
         json_reply(&granted)
     }
 

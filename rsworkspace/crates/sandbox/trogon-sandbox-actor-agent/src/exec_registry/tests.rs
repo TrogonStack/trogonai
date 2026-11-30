@@ -33,6 +33,27 @@ fn quick() -> StdinDeadlines {
 }
 
 #[tokio::test]
+async fn occupied_command_slots_return_a_typed_refusal() -> Result<(), Box<dyn Error>> {
+    let registry = ExecRegistry::new();
+    let _reserved = registry.slots.clone().acquire_many_owned(COMMAND_LIMIT as u32).await?;
+    let request = serde_json::from_value(json!({"lease_id":"lease","command":["/bin/true"],"timeout_seconds":5}))?;
+    let binding = LeaseBinding {
+        lease_id: trogon_sandbox_contract::LeaseId::new("lease"),
+        env: Default::default(),
+        working_dir: None,
+        exposed_port: None,
+    };
+    let mut frames = registry.run(request, binding).await;
+    assert!(matches!(
+        frames.recv().await,
+        Some(ExecFrame::Response(RunCommandResponse::Denied(
+            LeaseError::CommandConcurrencyLimit { limit: COMMAND_LIMIT }
+        )))
+    ));
+    Ok(())
+}
+
+#[tokio::test]
 async fn killing_an_execution_whose_owner_is_gone_is_already_completed() {
     let registry = ExecRegistry::new();
     let (kill, receiver) = mpsc::channel(1);

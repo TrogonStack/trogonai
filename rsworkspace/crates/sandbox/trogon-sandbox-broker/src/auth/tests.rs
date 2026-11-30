@@ -330,6 +330,7 @@ const CLIENT_SUBSCRIPTIONS: &[(&str, ClientVerb)] = &[
     ("LEASE_WAIT_READY_FILTER", ClientVerb::WaitReady),
     ("LEASE_WAIT_SANDBOX_READY_FILTER", ClientVerb::WaitSandboxReady),
     ("LEASE_GET_DOMAIN_FILTER", ClientVerb::GetDomain),
+    ("LEASE_PREVIEW_HTTP_FILTER", ClientVerb::PreviewHttp),
     ("LEASE_TERMINAL_FILTER", ClientVerb::Terminal),
     ("LEASE_NATIVE_HANDLE_FILTER", ClientVerb::NativeHandle),
     ("LEASE_SSH_ACCESS_FILTER", ClientVerb::SshAccess),

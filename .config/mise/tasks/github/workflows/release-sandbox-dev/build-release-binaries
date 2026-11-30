@@ -9,6 +9,10 @@ cd "$ROOT/rsworkspace"
 
 args=()
 for binary in $SANDBOX_DEV_BINARIES; do
-    args+=(--package "$binary" --bin "$binary")
+    package="$binary"
+    if [[ "$binary" == trogon-sandbox-darwin-image ]]; then
+        package=trogon-sandbox-darwin-runtime
+    fi
+    args+=(--package "$package" --bin "$binary")
 done
 cargo build --locked --release "${args[@]}"

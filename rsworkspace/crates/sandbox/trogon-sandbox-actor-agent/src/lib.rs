@@ -16,6 +16,8 @@ mod actor_identity;
 mod bind_lease_request;
 mod bind_lease_response;
 mod constants;
+mod control_disk;
+pub use control_disk::ControlDisk;
 mod exec_begin;
 mod exec_frame;
 mod guest_call_failure;
@@ -33,12 +35,15 @@ mod actor_identity_error;
 mod actor_identity_source;
 #[cfg(feature = "server")]
 mod agent_state;
+mod application_ports;
 #[cfg(feature = "server")]
 mod binding_error;
 #[cfg(feature = "server")]
 mod binding_state;
 #[cfg(feature = "server")]
 mod command_builder;
+#[cfg(feature = "server")]
+mod control_tls;
 #[cfg(feature = "server")]
 mod entropy_reseed_error;
 #[cfg(feature = "server")]
@@ -49,6 +54,14 @@ mod exec_registry;
 mod execution;
 #[cfg(feature = "server")]
 mod files;
+#[cfg(feature = "server")]
+mod guest_file_op;
+pub use application_ports::{ApplicationPorts, MAX_APPLICATION_PORTS, reserved_application_port};
+pub const APPLICATION_PORTS_PATH: &str = "/_sandbox/v1/application/ports";
+pub const APPLICATION_HTTP_PATH: &str = "/_sandbox/v1/application/http";
+#[cfg(feature = "server")]
+mod application_http;
+pub const FILE_OP_PATH: &str = "/_sandbox/v1/files/op";
 #[cfg(feature = "server")]
 mod handlers;
 #[cfg(feature = "server")]
@@ -145,6 +158,10 @@ pub use binding_error::BindingError;
 #[cfg(feature = "server")]
 pub use binding_state::BindingState;
 #[cfg(feature = "server")]
+pub use control_tls::{ControlTlsError, control_disk_tls, control_tls_config, serve_control_tls};
+/// Authenticated worker request to flush an idle guest filesystem before a cold disk capture.
+pub const COLD_DISK_FLUSH_PATH: &str = "/_sandbox/cold-disk/flush";
+#[cfg(feature = "server")]
 pub use entropy_reseed_error::EntropyReseedError;
 #[cfg(feature = "server")]
 pub use entropy_reseeder::EntropyReseeder;
@@ -159,7 +176,7 @@ pub use lease_binding::LeaseBinding;
 #[cfg(feature = "server")]
 pub use reverse_proxy::ReverseProxy;
 #[cfg(feature = "server")]
-pub use router::router;
+pub use router::{control_router, router, vsock_router};
 #[cfg(feature = "server")]
 pub use serve::{serve, serve_vsock};
 #[cfg(feature = "server")]

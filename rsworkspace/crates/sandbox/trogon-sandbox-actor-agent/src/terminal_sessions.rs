@@ -197,8 +197,9 @@ impl TerminalSessions {
             None => reap(&mut child, &session, hang_up).await,
         };
         self.lock().remove(&id);
-        // A command killed by a signal has no exit code, as the wire type says.
-        let exit_code = status.ok().and_then(|status| status.code());
+        let exit_code = status
+            .ok()
+            .and_then(trogon_sandbox_contract::CommandOutput::process_exit_code);
         let _ = frames.send(TerminalOutput::Exit { seq, exit_code }).await;
     }
 }

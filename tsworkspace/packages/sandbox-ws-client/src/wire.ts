@@ -16,6 +16,7 @@ export const providerKindSchema = z.enum([
   'proxmox',
   'hyperlight',
   'v8_wasm',
+  'darwin_vm',
   'kube_virt',
   'azure_container_apps',
   'substrate',
@@ -289,7 +290,26 @@ export interface SecretBinding {
   source: CredentialRequest;
 }
 
+export const guestTargetSchema = z
+  .strictObject({
+    os: z.enum(['darwin', 'linux']),
+    architecture: z.enum(['arm64', 'amd64']),
+    execution_mode: z.enum(['native']).optional(),
+    accelerator: z.literal('metal').optional(),
+  })
+  .refine(
+    (guest) =>
+      !guest.accelerator ||
+      (guest.os === 'darwin' &&
+        guest.architecture === 'arm64' &&
+        (guest.execution_mode === undefined || guest.execution_mode === 'native')),
+    { message: 'Metal requires a native Darwin ARM64 guest' },
+  );
+
+export type GuestTarget = z.infer<typeof guestTargetSchema>;
+
 export interface SandboxSpec {
+  platform?: { guest?: GuestTarget } & Record<string, unknown>;
   image: SandboxImage;
   workspace: WorkspaceSource;
   env: Record<string, string>;
@@ -384,6 +404,7 @@ export const capabilityRequirementsSchema = z.strictObject({
   needs_file_archive: z.boolean().optional(),
   needs_output_redaction: z.boolean().optional(),
   needs_usage_gauges: z.boolean().optional(),
+  needs_cpu_time_limit: z.boolean().optional(),
   needs_terminal: z.boolean().optional(),
   needs_network_policy_update: z.boolean().optional(),
   needs_sandbox_groups: z.boolean().optional(),
@@ -1076,6 +1097,7 @@ export type SshAccessResponse =
   | { outcome: 'denied' };
 
 export type GetSandboxDomainResponse =
+  | { outcome: 'preview_only'; url: string; expires_at: number }
   | {
       outcome: 'available';
       endpoint: string;

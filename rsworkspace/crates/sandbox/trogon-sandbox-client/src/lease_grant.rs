@@ -2,9 +2,9 @@ use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
 use trogon_sandbox_contract::{
-    ExtendLeaseTimeoutRequest, ExtendLeaseTimeoutResponse, LeaseGranted, LeaseId, LeaseRequest, LeaseResponse,
-    NetworkPolicy, NetworkPolicyUpdateRequest, NetworkPolicyUpdateResponse, OperationId, SandboxTags,
-    UpdateLeaseTagsRequest, UpdateLeaseTagsResponse,
+    ExtendLeaseTimeoutRequest, ExtendLeaseTimeoutResponse, LeaseError, LeaseGranted, LeaseId, LeaseRequest,
+    LeaseResponse, NetworkPolicy, NetworkPolicyUpdateRequest, NetworkPolicyUpdateResponse, OperationId, SandboxTags,
+    SdkFeature, UpdateLeaseTagsRequest, UpdateLeaseTagsResponse,
 };
 use trogon_sandbox_protocol::subjects;
 
@@ -17,7 +17,35 @@ impl SandboxClient {
             .send::<_, LeaseResponse>(subjects::LEASE_REQUEST, request, timeout)
             .await?
         {
-            LeaseResponse::Granted(granted) => Ok(granted),
+            LeaseResponse::Granted(granted) => {
+                if let Some(requirements) = request
+                    .required_capabilities
+                    .as_ref()
+                    .filter(|r| r.needs_cpu_time_limit.is_required())
+                    && !granted
+                        .capabilities
+                        .iter()
+                        .any(|f| f == SdkFeature::CpuTimeLimit.as_str())
+                {
+                    if granted.created.is_created() {
+                        let _ = self
+                            .call_bytes(
+                                &subjects::lease_cancel(&granted.lease_id),
+                                Vec::new(),
+                                QUICK_VERB_TIMEOUT,
+                            )
+                            .await;
+                        return Err(crate::TransportError::UnconfirmedCapabilityCleanup {
+                            lease_id: granted.lease_id,
+                        }
+                        .into());
+                    }
+                    return Err(ClientError::Denied(LeaseError::NoWorkerSatisfiesCapabilities {
+                        requirements: requirements.clone(),
+                    }));
+                }
+                Ok(granted)
+            }
             LeaseResponse::Denied(error) => Err(ClientError::Denied(error)),
         }
     }

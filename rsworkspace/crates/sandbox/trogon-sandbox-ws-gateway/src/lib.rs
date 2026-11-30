@@ -62,6 +62,7 @@ mod provider_capability_entry;
 mod random_hex;
 mod resource_payloads;
 mod response_bodies;
+mod routed_preview;
 mod router;
 mod run;
 mod run_command_outcome;

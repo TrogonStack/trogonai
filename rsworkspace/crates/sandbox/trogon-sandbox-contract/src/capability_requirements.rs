@@ -91,6 +91,9 @@ pub struct CapabilityRequirements {
     /// worker's resource gauge support.
     #[serde(default)]
     pub needs_usage_gauges: CapabilityNeed,
+    /// Requires enforcement of the lease's cumulative execution CPU seconds across all guest work.
+    #[serde(default, skip_serializing_if = "CapabilityNeed::is_optional")]
+    pub needs_cpu_time_limit: CapabilityNeed,
     /// The caller intends to open a terminal. Checked against the
     /// worker's terminal support.
     #[serde(default)]

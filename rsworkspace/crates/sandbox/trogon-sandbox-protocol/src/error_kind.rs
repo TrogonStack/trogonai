@@ -17,6 +17,7 @@ impl ErrorKind for LeaseError {
             Self::Unauthorized { .. } => "unauthorized",
             Self::NoWorkerSatisfiesCapabilities { .. } => "no_worker_satisfies_capabilities",
             Self::NoWorkerCanRestoreSnapshot { .. } => "no_worker_can_restore_snapshot",
+            Self::CommandConcurrencyLimit { .. } => "command_concurrency_limit",
             Self::TooManyActiveLeases { .. } => "too_many_active_leases",
             Self::TooManyTaggedLeases { .. } => "too_many_tagged_leases",
             Self::SnapshotQuotaExceeded { .. } => "snapshot_quota_exceeded",

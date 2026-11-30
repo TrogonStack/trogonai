@@ -47,7 +47,10 @@ pub(crate) fn initialize(
             epoch TEXT,
             tenant TEXT
         );
-        CREATE INDEX IF NOT EXISTS attempts_by_phase ON attempts(phase);",
+        CREATE INDEX IF NOT EXISTS attempts_by_phase ON attempts(phase);
+        CREATE TABLE IF NOT EXISTS terminal_owners (
+            attempt_id TEXT PRIMARY KEY REFERENCES attempts(attempt_id), tenant TEXT NOT NULL, reason TEXT
+        );",
     )?;
     let has_epoch: bool = tx.query_row(HAS_EPOCH_COLUMN, [], |row| row.get(0))?;
     if !has_epoch {

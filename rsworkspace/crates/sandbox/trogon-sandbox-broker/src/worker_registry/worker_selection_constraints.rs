@@ -1,5 +1,11 @@
 #[derive(Debug, Clone, Copy, Default)]
 pub struct WorkerSelectionConstraints<'a> {
+    pub guest_spec: Option<(
+        &'a trogon_sandbox_contract::TenantId,
+        &'a trogon_sandbox_contract::SandboxSpec,
+    )>,
+    pub guest: Option<trogon_sandbox_contract::GuestTarget>,
+    pub isolation_tier: Option<trogon_sandbox_contract::IsolationTier>,
     pub native_volume_bindings: &'a [trogon_sandbox_contract::NativeVolumeBinding],
     pub snapshot_input: Option<trogon_sandbox_contract::ArtifactType>,
     pub snapshot_output: Option<trogon_sandbox_contract::ArtifactType>,

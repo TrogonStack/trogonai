@@ -1,3 +1,7 @@
+mod terminal;
+#[cfg(test)]
+mod terminal_tests;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{File, OpenOptions, TryLockError};
 use std::future::Future;

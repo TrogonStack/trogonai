@@ -17,6 +17,8 @@ pub(crate) const API_KEY_PATH_SEGMENTS: [&str; 3] = [".config", "trogon-sandbox-
 pub(crate) const EVIDENCE_LOGGER: &str = "sandbox.evidence";
 /// How long a lease request waits for the broker.
 pub(crate) const LEASE_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+/// The broker's cold-boot dispatch budget for an explicitly targeted Darwin guest.
+pub(crate) const DARWIN_LEASE_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
 /// How often a progress run polls for its command's result.
 pub(crate) const COMPLETION_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
 /// How long past its own timeout a progress run waits for its command's result.

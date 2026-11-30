@@ -4,6 +4,7 @@
 
 mod bootstrap;
 mod constants;
+mod doctor;
 mod health;
 mod metrics_addr;
 mod metrics_server;
@@ -20,6 +21,7 @@ pub use constants::{
     SNAPSHOT_BUILDER, SPACE_WORKER, SSH_GATEWAY, SUBPROCESS_WORKER, SUBSTRATE_WORKER, V8_WASM_WORKER, VERCEL_WORKER,
     WS_GATEWAY,
 };
+pub use doctor::{CheckReport, CheckStatus, DOCTOR_PROBE_TIMEOUT, worker_doctor_options};
 pub use health::{Dependency, DependencyState, Health, Liveness, NatsDependency, NotReady, Readiness};
 pub use metrics_addr::metrics_addr;
 pub use metrics_server::{serve_metrics, serve_metrics_on, spawn_metrics_server};

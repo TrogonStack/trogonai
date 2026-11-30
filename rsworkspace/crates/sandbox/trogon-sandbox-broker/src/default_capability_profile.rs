@@ -97,6 +97,7 @@ pub fn default_capability_profile() -> ProviderCapabilityProfile {
             vcpu_millis: ResourceRange::new(100, 64_000).ok(),
             disk_mib: ResourceRange::new(64, 1_048_576).ok(),
             reports_usage_gauges: no,
+            enforces_cpu_time_limit: no,
         },
         placement: Default::default(),
         ingress: Default::default(),

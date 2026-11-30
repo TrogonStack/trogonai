@@ -841,3 +841,5 @@ mod worker_replies_and_delete;
     expect(test_module_naming, reason = "the test module is named for the behavior it covers")
 )]
 mod worker_requirements;
+
+mod terminal_receipts;

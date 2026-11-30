@@ -11,8 +11,8 @@ use crate::Base64Data;
 pub enum TerminalOutput {
     /// Bytes the terminal produced, with stdout and stderr merged. `data` is base64.
     Data { seq: u64, data: Base64Data },
-    /// The terminal ended. `exit_code` is absent when the process was killed by a signal or the code is
-    /// unknown.
+    /// The terminal ended. `exit_code` is `128 + N` for an observed Unix signal `N` and is absent
+    /// when the process status is unavailable.
     Exit {
         seq: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]

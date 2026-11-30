@@ -174,6 +174,7 @@ mod substrate_size_class_selection;
 mod targeted_host;
 mod terminal_frames;
 mod terminal_limits;
+pub mod terminal_receipt;
 mod terminal_replay_bytes_error;
 mod terminal_replay_ring;
 mod thaw_outcome;

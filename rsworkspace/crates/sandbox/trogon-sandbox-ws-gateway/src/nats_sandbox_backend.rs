@@ -544,6 +544,14 @@ impl SandboxBackend for NatsSandboxBackend {
         self.client_with_key(api_key).get_sandbox_domain(lease_id, port).await
     }
 
+    async fn preview_http(
+        &self,
+        api_key: &str,
+        request: &trogon_sandbox_contract::GuestPreviewRequest,
+    ) -> Result<trogon_sandbox_contract::PreviewHttpResult, ClientError> {
+        self.client_with_key(api_key).preview_http(request).await
+    }
+
     async fn native_handle(&self, api_key: &str, lease_id: &LeaseId) -> Result<NativeHandleResponse, ClientError> {
         self.client_with_key(api_key).native_handle(lease_id).await
     }

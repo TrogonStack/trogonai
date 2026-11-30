@@ -8,6 +8,12 @@ use crate::{ClockError, SessionStoreError};
 /// Why the preview proxy refused or failed a request.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum PreviewError {
+    #[error("the preview exchange exceeds its size limit")]
+    TooLarge,
+    #[error("the request cannot be forwarded as an application preview")]
+    InvalidRequest,
+    #[error("the application response was invalid")]
+    InvalidResponse,
     #[error("preview access is not enabled")]
     Disabled,
     #[error("the preview token expired")]
@@ -37,6 +43,9 @@ pub(crate) enum PreviewError {
 impl PreviewError {
     fn status_and_code(&self) -> (StatusCode, &'static str) {
         match self {
+            Self::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "preview_too_large"),
+            Self::InvalidRequest => (StatusCode::BAD_REQUEST, "invalid_preview_request"),
+            Self::InvalidResponse => (StatusCode::BAD_GATEWAY, "invalid_preview_response"),
             Self::Disabled => (StatusCode::NOT_FOUND, "preview_disabled"),
             Self::Expired => (StatusCode::UNAUTHORIZED, "preview_token_expired"),
             Self::InvalidToken => (StatusCode::UNAUTHORIZED, "invalid_preview_token"),

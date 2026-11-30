@@ -43,24 +43,29 @@ pub(crate) async fn readyz() -> StatusCode {
     StatusCode::OK
 }
 
-pub(crate) async fn bind(State(state): Shared, Json(request): Json<BindLeaseRequest>) -> Response {
-    let applied = request
+pub(crate) fn bind_receipt(
+    state: &AgentState,
+    request: &BindLeaseRequest,
+) -> Result<Option<BindLeaseResponse>, crate::EntropyReseedError> {
+    Ok(request
         .entropy_seed
         .as_ref()
         .map(|seed| apply_seed(state.entropy_reseeder.as_ref(), seed))
-        .transpose();
-    let receipt = match applied {
+        .transpose()?
+        .map(|entropy_reseed| BindLeaseResponse {
+            lease_id: request.lease_id.clone(),
+            entropy_reseed,
+        }))
+}
+
+pub(crate) async fn bind(State(state): Shared, Json(request): Json<BindLeaseRequest>) -> Response {
+    let receipt = match bind_receipt(&state, &request) {
         Ok(receipt) => receipt,
         Err(error) => return (StatusCode::SERVICE_UNAVAILABLE, error.to_string()).into_response(),
     };
-    let lease_id = request.lease_id.clone();
     state.binding.bind(LeaseBinding::from(request)).await;
     match receipt {
-        Some(entropy_reseed) => Json(BindLeaseResponse {
-            lease_id,
-            entropy_reseed,
-        })
-        .into_response(),
+        Some(receipt) => Json(receipt).into_response(),
         None => StatusCode::NO_CONTENT.into_response(),
     }
 }
@@ -181,6 +186,10 @@ pub(crate) async fn identity(State(state): Shared) -> Response {
 
 /// Everything outside the agent's own paths goes to the workload the lease exposes.
 pub(crate) async fn proxy(State(state): Shared, request: Request) -> Response {
+    let path = request.uri().path();
+    if path == crate::RESERVED_PATH_PREFIX.trim_end_matches('/') || path.starts_with(crate::RESERVED_PATH_PREFIX) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     match state.binding.exposed_port().await {
         Some(port) => state.proxy.forward(port, request).await,
         None => (

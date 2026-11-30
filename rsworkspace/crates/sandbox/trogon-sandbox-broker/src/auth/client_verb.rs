@@ -42,6 +42,7 @@ pub enum ClientVerb {
     WaitReady,
     WaitSandboxReady,
     GetDomain,
+    PreviewHttp,
     Terminal,
     NativeHandle,
     SshAccess,
@@ -107,6 +108,7 @@ impl ClientVerb {
         Self::WaitReady,
         Self::WaitSandboxReady,
         Self::GetDomain,
+        Self::PreviewHttp,
         Self::Terminal,
         Self::NativeHandle,
         Self::SshAccess,
@@ -154,6 +156,7 @@ impl ClientVerb {
             | Self::WaitReady
             | Self::WaitSandboxReady
             | Self::GetDomain
+            | Self::PreviewHttp
             | Self::Terminal
             | Self::NativeHandle
             | Self::SshAccess

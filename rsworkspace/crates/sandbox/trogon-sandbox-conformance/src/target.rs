@@ -40,6 +40,8 @@ pub struct Target {
     pub spec: Option<SandboxSpec>,
     /// Upper bound for any single request or wait.
     pub timeout: Duration,
+    /// Lease lifetime, including provider allocation time. Cold-boot targets need time for the check after grant.
+    pub lease_ttl_seconds: u32,
     /// Require exactly exit 127 for an unknown command instead of any failure.
     pub strict_unknown_command_exit: bool,
     /// The worker declares `lifecycle.supports_pause_resume`; enables the pause and resume check.
@@ -102,6 +104,7 @@ impl Target {
             image: "alpine:3.20".to_string(),
             spec: None,
             timeout: Duration::from_secs(30),
+            lease_ttl_seconds: 120,
             strict_unknown_command_exit: false,
             supports_pause_resume: false,
             graceful_stop: false,
@@ -359,7 +362,7 @@ impl Target {
             tenant: ids::tenant()?,
             provider_pref: vec![self.kind],
             spec: self.spec()?,
-            ttl_seconds: 120,
+            ttl_seconds: self.lease_ttl_seconds,
             idempotency_key: ids::fresh_request_key()?,
             isolation_tier: None,
             host_imports: vec![],

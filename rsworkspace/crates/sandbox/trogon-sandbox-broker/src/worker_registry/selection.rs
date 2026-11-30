@@ -28,6 +28,7 @@ pub async fn lacks_snapshot_persistence(
     registry: &dyn WorkerRegistry,
     provider_pref: &[ProviderKind],
     artifact: trogon_sandbox_contract::ArtifactType,
+    guest: Option<trogon_sandbox_contract::GuestTarget>,
 ) -> bool {
     let constraints = WorkerSelectionConstraints {
         snapshot_input: Some(artifact),
@@ -36,7 +37,17 @@ pub async fn lacks_snapshot_persistence(
     };
     let mut known = false;
     for provider in provider_pref {
-        let workers = registry.eligible_for(*provider, None).await;
+        let mut workers = registry.eligible_for(*provider, None).await;
+        if let Some(target) = guest {
+            workers.retain(|worker| {
+                worker.dispatch_protocol == trogon_sandbox_contract::WorkerDispatchProtocol::TargetedV1
+                    && worker
+                        .profile
+                        .placement
+                        .guest
+                        .is_some_and(|runtime| target.matches(runtime))
+            });
+        }
         if workers.is_empty() {
             continue;
         }
@@ -59,11 +70,31 @@ async fn candidate(
     cached_only: bool,
     constraints: WorkerSelectionConstraints<'_>,
 ) -> Option<ProviderSelection> {
+    if provider == ProviderKind::DarwinVm && constraints.guest.is_none() {
+        return None;
+    }
     let optional_targeted = prefers_targeted_dispatch(provider);
-    if requires_targeted_dispatch(provider) || optional_targeted {
+    let strict_cpu = requirements.is_some_and(|r| r.needs_cpu_time_limit.is_required());
+    if requires_targeted_dispatch(provider) || optional_targeted || constraints.guest.is_some() || strict_cpu {
         let mut workers = registry.eligible_for(provider, requirements).await;
         workers.retain(|worker| {
             worker.dispatch_protocol == trogon_sandbox_contract::WorkerDispatchProtocol::TargetedV1
+                && constraints.guest.is_none_or(|target| {
+                    constraints.guest_spec.is_none_or(|(tenant, spec)| {
+                        match worker.profile.placement.guest_boot.as_ref() {
+                            Some(boot) => boot.accepts_on(&worker.worker_id, tenant, spec),
+                            None => provider != ProviderKind::DarwinVm,
+                        }
+                    }) && worker.profile.provider == provider
+                        && worker
+                            .profile
+                            .placement
+                            .guest
+                            .is_some_and(|runtime| target.matches(runtime))
+                        && constraints
+                            .isolation_tier
+                            .is_none_or(|tier| worker.profile.isolation.supported_tiers.contains(&tier))
+                })
                 && (!optional_targeted || worker.supports_lease_epoch.is_supported())
                 && supports_snapshot_formats(&worker.profile, constraints)
                 && constraints.native_volume_bindings.iter().all(|required| {
@@ -84,7 +115,7 @@ async fn candidate(
             locality_hit: cached_only,
             worker_id: Some(worker.worker_id.clone()),
         });
-        if selected.is_some() || !optional_targeted {
+        if selected.is_some() || !optional_targeted || constraints.guest.is_some() || strict_cpu {
             return selected;
         }
         let legacy = registry.eligible_for(provider, requirements).await;

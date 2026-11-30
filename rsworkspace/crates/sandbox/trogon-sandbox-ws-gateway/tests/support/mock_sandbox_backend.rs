@@ -777,6 +777,21 @@ impl SandboxBackend for MockSandboxBackend {
         Ok(())
     }
 
+    async fn preview_http(
+        &self,
+        _api_key: &str,
+        req: &trogon_sandbox_contract::GuestPreviewRequest,
+    ) -> Result<trogon_sandbox_contract::PreviewHttpResult, ClientError> {
+        use trogon_sandbox_contract::{GuestPreviewResponse, PreviewHttpResult};
+        let mut headers = req.headers.clone();
+        headers.push(("x-path".into(), req.path_and_query.clone()));
+        Ok(PreviewHttpResult::Completed(GuestPreviewResponse {
+            status: 201,
+            headers,
+            body: req.body.clone(),
+        }))
+    }
+
     async fn get_sandbox_domain(
         &self,
         _api_key: &str,

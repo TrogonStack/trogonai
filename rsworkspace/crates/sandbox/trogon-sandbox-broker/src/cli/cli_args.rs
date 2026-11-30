@@ -40,6 +40,10 @@ pub struct Cli {
     #[arg(long, env = "SANDBOX_ACTIVE_LEASE_BUCKET", default_value = "sandbox-active-leases")]
     pub active_lease_bucket: String,
 
+    /// Operator-owned deployment identifier and per-worker receipt verification keys.
+    #[arg(long, env = "SANDBOX_TERMINAL_TRUST_FILE")]
+    pub terminal_trust_file: Option<std::path::PathBuf>,
+
     /// Milliseconds between orphan-lease reclamation sweeps.
     ///
     /// # Known limitation (multi-broker HA)

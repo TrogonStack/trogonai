@@ -31,6 +31,7 @@ export const LEASE_ERROR_KINDS = [
   'no_worker_satisfies_capabilities',
   'no_worker_can_restore_snapshot',
   'too_many_active_leases',
+  'command_concurrency_limit',
   'too_many_tagged_leases',
   'snapshot_quota_exceeded',
   'snapshot_tag_not_found',
@@ -86,6 +87,7 @@ export const LEASE_ERROR_CLASSES: Record<LeaseErrorKind, ErrorClass> = {
     'no worker can restore this snapshot; choose a provider that supports its format',
   ),
   too_many_active_leases: permanent('the tenant is at its active lease cap; release a lease before creating another'),
+  command_concurrency_limit: transient('wait for an active guest command to finish, then retry'),
   too_many_tagged_leases: permanent(
     'this user (tag value) is at its active lease cap; release one of its leases first',
   ),

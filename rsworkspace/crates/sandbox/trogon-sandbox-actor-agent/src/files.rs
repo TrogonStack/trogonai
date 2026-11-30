@@ -1,8 +1,8 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Output, Stdio};
+use std::process::{ExitStatus, Stdio};
 
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, Command};
 use trogon_sandbox_contract::{
     LeaseError, ReadFileRequest, ReadFileResponse, SandboxFileWrite, WriteFilesRequest, WriteFilesResponse,
@@ -13,6 +13,15 @@ use crate::constants::FILES_SHELL;
 use crate::lease_fault::backend;
 use crate::shell_quote::shell_quote;
 use crate::target_user::TargetUser;
+use trogon_sandbox_protocol::nats_transfer::MAX_TRANSFER_BYTES;
+
+mod direct;
+
+const READ_TOO_LARGE: i32 = 75;
+#[cfg(target_os = "macos")]
+const DESCRIPTOR_SIZE: &str = "stat -L -f %z /dev/fd/0";
+#[cfg(not(target_os = "macos"))]
+const DESCRIPTOR_SIZE: &str = "stat -L -c %s /proc/self/fd/0";
 
 /// Writes files into the actor's own filesystem.
 ///
@@ -46,38 +55,70 @@ pub async fn read_file(request: &ReadFileRequest, binding: &LeaseBinding) -> Rea
     let path = resolve(&request.path, base_dir(user.as_ref(), binding).as_deref());
 
     match user.as_ref() {
-        Some(user) => read_as_user(FILES_SHELL, &path, user).await,
-        None => read_directly(&path).await,
+        Some(user) if !user.is_root() => read_as_user(FILES_SHELL, &path, user).await,
+        _ => read_directly(&path).await,
     }
 }
 
 async fn write_one(file: &SandboxFileWrite, base: Option<&str>, user: Option<&TargetUser>) -> Result<(), LeaseError> {
     let path = resolve(&file.path, base);
     match user {
-        Some(user) => write_as_user(FILES_SHELL, &path, &file.content, file.mode, user).await,
-        None => write_directly(&path, &file.content, file.mode).await,
+        Some(user) if !user.is_root() => write_as_user(FILES_SHELL, &path, &file.content, file.mode, user).await,
+        _ => write_directly(&path, &file.content, file.mode).await,
     }
 }
 
 async fn read_directly(path: &Path) -> ReadFileResponse {
-    match tokio::fs::read(path).await {
-        Ok(data) => ReadFileResponse::Content { data },
+    let opened = match open_regular(path, direct::Access::Read).await {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return ReadFileResponse::NotFound,
+        Err(error) => return ReadFileResponse::Denied(backend(format!("failed to read {}: {error}", path.display()))),
+    };
+    let metadata = match opened.metadata().await {
+        Ok(metadata) => metadata,
+        Err(error) => return ReadFileResponse::Denied(backend(format!("failed to stat {}: {error}", path.display()))),
+    };
+    if metadata.len() > MAX_TRANSFER_BYTES as u64 {
+        return too_large(path, metadata.len());
+    }
+    let mut data = Vec::new();
+    match opened.take(MAX_TRANSFER_BYTES as u64 + 1).read_to_end(&mut data).await {
+        Ok(_) => read_result(path, data),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => ReadFileResponse::NotFound,
         Err(error) => ReadFileResponse::Denied(backend(format!("failed to read {}: {error}", path.display()))),
     }
 }
 
+async fn open_regular(path: &Path, access: direct::Access) -> std::io::Result<tokio::fs::File> {
+    let path = path.to_owned();
+    let file = tokio::task::spawn_blocking(move || direct::regular(&path, access)).await??;
+    Ok(tokio::fs::File::from_std(file))
+}
+
+fn read_result(path: &Path, data: Vec<u8>) -> ReadFileResponse {
+    if data.len() > MAX_TRANSFER_BYTES {
+        return too_large(path, data.len() as u64);
+    }
+    ReadFileResponse::Content { data }
+}
+
+fn too_large(path: &Path, bytes: u64) -> ReadFileResponse {
+    ReadFileResponse::Denied(LeaseError::FileTooLargeForTransport {
+        path: path.display().to_string(),
+        bytes,
+        max_payload_bytes: MAX_TRANSFER_BYTES as u64,
+    })
+}
+
 async fn write_directly(path: &Path, content: &[u8], mode: Option<u32>) -> Result<(), LeaseError> {
-    // A bare filename has an empty parent, which is the working directory and needs no creating.
-    let parent = path.parent().unwrap_or(Path::new(""));
-    tokio::fs::create_dir_all(parent)
-        .await
-        .map_err(|e| backend(format!("failed to create {}: {e}", parent.display())))?;
-    tokio::fs::write(path, content)
-        .await
-        .map_err(|e| backend(format!("failed to write {}: {e}", path.display())))?;
+    let failure = |e| backend(format!("failed to write {}: {e}", path.display()));
+    let mut file = open_regular(path, direct::Access::Write).await.map_err(failure)?;
+    file.set_len(0).await.map_err(failure)?;
+    file.write_all(content).await.map_err(failure)?;
+    file.flush().await.map_err(failure)?;
     match mode {
-        Some(mode) => tokio::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+        Some(mode) => file
+            .set_permissions(std::fs::Permissions::from_mode(mode))
             .await
             .map_err(|e| backend(format!("failed to chmod {}: {e}", path.display()))),
         None => Ok(()),
@@ -109,32 +150,38 @@ async fn write_as_user(
         let _ = stdin.write_all(content).await;
         let _ = stdin.shutdown().await;
     }
-    let output = child
-        .wait_with_output()
-        .await
-        .map_err(|e| backend(format!("failed to write {}: {e}", path.display())))?;
+    let (status, _, stderr) = capture_child(child, 0).await.map_err(failure_to_capture)?;
 
-    if output.status.success() {
+    if status.success() {
         return Ok(());
     }
     Err(backend(format!(
         "failed to write {} as {}: {}",
         path.display(),
         user.name(),
-        stderr_of(&output.stderr)
+        stderr_of(&stderr)
     )))
 }
 
 async fn read_as_user(shell: &str, path: &Path, user: &TargetUser) -> ReadFileResponse {
-    let output = match capture_as_user(shell, path, user).await {
+    let (status, data, stderr) = match capture_as_user(shell, path, user).await {
         Ok(output) => output,
         Err(error) => return ReadFileResponse::Denied(error),
     };
 
-    if output.status.success() {
-        return ReadFileResponse::Content { data: output.stdout };
+    if status.success() {
+        return read_result(path, data);
     }
-    let stderr = stderr_of(&output.stderr);
+    if status.code() == Some(READ_TOO_LARGE) {
+        return match std::str::from_utf8(&data)
+            .ok()
+            .and_then(|size| size.trim_end().parse::<u64>().ok())
+        {
+            Some(bytes) if bytes > MAX_TRANSFER_BYTES as u64 => too_large(path, bytes),
+            _ => ReadFileResponse::Denied(backend("file helper returned an invalid file size".into())),
+        };
+    }
+    let stderr = stderr_of(&stderr);
     // Only a path that does not exist is "not found": a file that exists but belongs to another user is exactly what
     // asking for `as_user` is meant to surface as a denial, and calling it missing would be a lie.
     if stderr.contains("No such file or directory") {
@@ -147,17 +194,61 @@ async fn read_as_user(shell: &str, path: &Path, user: &TargetUser) -> ReadFileRe
     )))
 }
 
-async fn capture_as_user(shell: &str, path: &Path, user: &TargetUser) -> Result<Output, LeaseError> {
-    let script = format!("cat -- {}", shell_quote(&path.to_string_lossy()));
+async fn capture_as_user(
+    shell: &str,
+    path: &Path,
+    user: &TargetUser,
+) -> Result<(ExitStatus, Vec<u8>, Vec<u8>), LeaseError> {
+    // Opening as the target user before sizing prevents metadata disclosure on denied reads
+    // and keeps the size check tied to the descriptor used for the transfer.
+    let script = format!(
+        r#"exec < {path}
+if size=$({DESCRIPTOR_SIZE} 2>/dev/null) && [ "$size" -gt {MAX_TRANSFER_BYTES} ]; then
+    printf '%s\n' "$size"
+    exit {READ_TOO_LARGE}
+fi
+exec head -c {bounded}"#,
+        path = shell_quote(&path.to_string_lossy()),
+        bounded = MAX_TRANSFER_BYTES + 1,
+    );
     let child = spawn_as_user(shell, &script, user, Stdio::null())?;
-    child
-        .wait_with_output()
-        .await
-        .map_err(|e| backend(format!("failed to read {}: {e}", path.display())))
+    tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        capture_child(child, MAX_TRANSFER_BYTES + 1),
+    )
+    .await
+    .map_err(|_| backend("file helper read timed out".into()))?
+    .map_err(failure_to_capture)
+}
+
+fn failure_to_capture(error: std::io::Error) -> LeaseError {
+    backend(format!("file helper failed: {error}"))
+}
+
+async fn capture_child(mut child: Child, max_stdout: usize) -> std::io::Result<(ExitStatus, Vec<u8>, Vec<u8>)> {
+    async fn bounded(stream: impl AsyncReadExt + Unpin, limit: usize) -> std::io::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        stream.take(limit as u64).read_to_end(&mut bytes).await?;
+        Ok(bytes)
+    }
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| std::io::Error::other("file helper missing stdout"))?;
+    let stderr = child
+        .stderr
+        .take()
+        .ok_or_else(|| std::io::Error::other("file helper missing stderr"))?;
+    tokio::try_join!(child.wait(), bounded(stdout, max_stdout), bounded(stderr, 512))
 }
 
 fn spawn_as_user(shell: &str, script: &str, user: &TargetUser, stdin: Stdio) -> Result<Child, LeaseError> {
     let mut command = Command::new(shell);
+    command
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("LC_ALL", "C")
+        .kill_on_drop(true);
     command.arg("-c").arg(script);
     command.stdin(stdin);
     command.stdout(Stdio::piped());

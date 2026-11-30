@@ -33,6 +33,7 @@ The TypeScript client for the sandbox broker is covered separately in [the sandb
 
 | Page | Use it to |
 |---|---|
+| [Run a native Darwin worker on macOS](../../how-to/sandbox/run-a-darwin-worker.md) | Run ARM64 Darwin guests on Apple Silicon |
 | [Run the Firecracker worker](../../how-to/sandbox/firecracker-worker.md) | Run leases in Firecracker microVMs |
 | [Run the Daytona worker](../../how-to/sandbox/daytona-worker.md) | Run leases on Daytona |
 | [Run the E2B worker](../../how-to/sandbox/e2b-worker.md) | Run leases on E2B |
@@ -89,6 +90,7 @@ The TypeScript client for the sandbox broker is covered separately in [the sandb
 
 | Page | Lists |
 |---|---|
+| [Native Darwin on macOS](./native-darwin-macos.md) | Capabilities, real-guest acceptance boundaries and remaining qualification |
 | [Provider option matrix](./provider-option-matrix.md) | Where each worker's declared capabilities live, and Docker hardening defaults |
 | [Trogon OCI media types](./media-types.md) | Media types of snapshot artifacts and their layers |
 | [NATS permissions for a client credential](./client-nats-permissions.md) | Subjects a client credential needs |

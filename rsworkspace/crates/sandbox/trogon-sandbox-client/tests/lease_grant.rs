@@ -25,6 +25,58 @@ async fn lease_returns_granted_when_broker_grants() -> TestResult {
 }
 
 #[tokio::test]
+async fn strict_lease_refuses_unproven_grants_and_cancels_only_created_leases() -> TestResult {
+    use trogon_sandbox_contract::{CancelLeaseResponse, CapabilityNeed, CapabilityRequirements, LeaseCreation};
+    let mut request = sample_request()?;
+    request.required_capabilities = Some(CapabilityRequirements {
+        needs_cpu_time_limit: CapabilityNeed::Required,
+        ..Default::default()
+    });
+    for created in [LeaseCreation::Existing, LeaseCreation::Created] {
+        let mut grant = sample_granted();
+        grant.created = created;
+        let bus = MockBus::scripted(vec![
+            Reply::json(&LeaseResponse::Granted(grant.clone()))?,
+            Reply::json(&CancelLeaseResponse::Cancelled)?,
+        ]);
+        let log = bus.log();
+        let result = bus.into_client().lease(&request, Duration::from_secs(1)).await;
+        if created.is_created() {
+            assert!(matches!(result,
+                Err(ClientError::Transport(trogon_sandbox_client::TransportError::UnconfirmedCapabilityCleanup { lease_id }))
+                if lease_id == grant.lease_id
+            ));
+            assert_eq!(log.all().len(), 2);
+            assert_eq!(log.all()[1].subject, format!("sandbox.lease.cancel.{}", grant.lease_id));
+            let bus = MockBus::scripted(vec![
+                Reply::json(&LeaseResponse::Granted(grant.clone()))?,
+                Reply::Timeout,
+            ]);
+            let err = bus
+                .into_client()
+                .lease(&request, Duration::from_secs(1))
+                .await
+                .err()
+                .ok_or("unconfirmed capability cleanup should return an error")?;
+            assert!(
+                matches!(err, ClientError::Transport(trogon_sandbox_client::TransportError::UnconfirmedCapabilityCleanup { lease_id }) if lease_id == grant.lease_id)
+            );
+        } else {
+            assert!(matches!(
+                result,
+                Err(ClientError::Denied(LeaseError::NoWorkerSatisfiesCapabilities { .. }))
+            ));
+            assert_eq!(log.only()?.subject, "sandbox.lease.request");
+        }
+        grant.capabilities.push("cpu_time_limit".into());
+        let (client, log) = client_replying(&LeaseResponse::Granted(grant.clone()))?;
+        assert_eq!(client.lease(&request, Duration::from_secs(1)).await?, grant);
+        assert_eq!(log.only()?.subject, "sandbox.lease.request");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn lease_returns_denied_when_broker_denies_quota_exceeded() -> TestResult {
     let error = LeaseError::QuotaExceeded { tenant: tenant()? };
     let (client, _) = client_replying(&LeaseResponse::Denied(error))?;
@@ -184,5 +236,47 @@ async fn a_scripted_timeout_then_a_reply_is_served_in_order() -> TestResult {
     let first = client.lease(&sample_request()?, Duration::from_secs(1)).await;
     assert!(matches!(first, Err(ClientError::Timeout(_))));
     client.lease(&sample_request()?, Duration::from_secs(1)).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn legacy_cancelled_ack_does_not_confirm_strict_cpu_cleanup() -> TestResult {
+    strict_cpu_cleanup_remains_unconfirmed(trogon_sandbox_contract::CancelLeaseResponse::Cancelled).await
+}
+
+#[tokio::test]
+async fn cancel_refusal_does_not_confirm_strict_cpu_cleanup() -> TestResult {
+    strict_cpu_cleanup_remains_unconfirmed(trogon_sandbox_contract::CancelLeaseResponse::Denied(
+        LeaseError::Backend {
+            message: "fixture cancellation refused".into(),
+        },
+    ))
+    .await
+}
+
+async fn strict_cpu_cleanup_remains_unconfirmed(cancel: trogon_sandbox_contract::CancelLeaseResponse) -> TestResult {
+    use trogon_sandbox_contract::{CapabilityNeed, CapabilityRequirements, LeaseCreation};
+    let mut request = sample_request()?;
+    request.required_capabilities = Some(CapabilityRequirements {
+        needs_cpu_time_limit: CapabilityNeed::Required,
+        ..Default::default()
+    });
+    let mut grant = sample_granted();
+    grant.created = LeaseCreation::Created;
+    let bus = MockBus::scripted(vec![
+        Reply::json(&LeaseResponse::Granted(grant.clone()))?,
+        Reply::json(&cancel)?,
+    ]);
+    let log = bus.log();
+    let result = bus.into_client().lease(&request, Duration::from_secs(1)).await;
+    assert!(
+        matches!(result,
+            Err(ClientError::Transport(trogon_sandbox_client::TransportError::UnconfirmedCapabilityCleanup { lease_id }))
+            if lease_id == grant.lease_id
+        ),
+        "a cancellation acknowledgement is not terminal release proof"
+    );
+    assert_eq!(log.all().len(), 2);
+    assert_eq!(log.all()[1].subject, format!("sandbox.lease.cancel.{}", grant.lease_id));
     Ok(())
 }

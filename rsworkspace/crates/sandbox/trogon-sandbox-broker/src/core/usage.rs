@@ -75,7 +75,11 @@ impl BrokerCore {
             total.paused_seconds = total.paused_seconds.saturating_add(usage.paused_seconds);
             total.suspended_seconds = total.suspended_seconds.saturating_add(usage.suspended_seconds);
         };
-        for record in records.iter().filter(|r| r.tenant == req.tenant) {
+        for record in records
+            .iter()
+            .filter(|r| r.tenant == req.tenant)
+            .filter(|r| !matches!(r.status, LeaseStatus::Released | LeaseStatus::Failed))
+        {
             let entry = by_lease
                 .remove(record.lease_id.as_str())
                 .unwrap_or_else(|| UsageEntry::new(record));

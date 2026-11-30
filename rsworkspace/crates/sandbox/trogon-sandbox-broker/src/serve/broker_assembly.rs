@@ -31,7 +31,14 @@ pub(super) fn assemble(cli: &Cli, services: &BrokerServices) -> Result<BrokerCor
         config(cli),
         services.metrics.clone(),
     );
+    let trust = cli
+        .terminal_trust_file
+        .as_deref()
+        .map(trogon_sandbox_protocol::terminal_receipt::TerminalTrust::load)
+        .transpose()
+        .map_err(ServeError::opening("terminal receipt trust configuration"))?;
     Ok(broker
+        .with_terminal_trust(trust)
         .with_max_command_output_bytes(cli.max_command_output_bytes)
         .with_orphan_drive_claim_grace(Duration::from_secs(cli.orphan_drive_claim_grace_secs))
         .with_command_launch_store(Arc::clone(&services.leases.command_launches))

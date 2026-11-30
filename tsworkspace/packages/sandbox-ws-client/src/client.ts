@@ -8,7 +8,7 @@ import {
   retainCommandLaunchAuthority,
 } from './command-launch.ts';
 import type { CancelCommandLaunchResponse } from './command-launch.ts';
-import { errorFromCode, SandboxWsError, TimeoutError, TransportError } from './errors.ts';
+import { errorFromCode, LeaseDeniedError, SandboxWsError, TimeoutError, TransportError } from './errors.ts';
 import {
   base64ToBytes,
   bytesToBase64,
@@ -599,10 +599,41 @@ export class SandboxWsClient {
 
   async lease(request: LeaseRequest, opts?: { timeoutSeconds?: number }): Promise<LeaseGranted> {
     const payload: Record<string, unknown> = { ...request };
-    if (opts?.timeoutSeconds !== undefined) {
-      payload.timeout_seconds = opts.timeoutSeconds;
+    // A cold ARM64 guest can use the broker's full provider dispatch budget.
+    const timeoutSeconds = opts?.timeoutSeconds ?? (request.spec?.platform?.guest?.os === 'darwin' ? 600 : undefined);
+    if (timeoutSeconds !== undefined) {
+      payload.timeout_seconds = timeoutSeconds;
     }
-    return this.dispatch<LeaseGranted>('sandbox_lease', payload);
+    const grant = await this.dispatch<LeaseGranted>('sandbox_lease', payload);
+    if (
+      request.required_capabilities?.needs_cpu_time_limit &&
+      !(Array.isArray(grant.capabilities) && grant.capabilities.includes('cpu_time_limit'))
+    ) {
+      const details = { variant: 'no_worker_satisfies_capabilities', leaseId: grant.lease_id };
+      if (grant.created === true) {
+        try {
+          await this.cancel(grant.lease_id);
+        } catch (cause) {
+          throw new LeaseDeniedError(
+            'The lease lacks the required CPU time limit and its cancellation was not confirmed',
+            {
+              ...details,
+              outcomeUnknown: true,
+              hint: 'Check the lease before retrying.',
+              cause,
+            },
+          );
+        }
+        // Older gateways acknowledged cancellation before the broker confirmed it.
+        throw new LeaseDeniedError('The lease lacks the required CPU time limit and cancellation was requested', {
+          ...details,
+          outcomeUnknown: true,
+          hint: 'Check that the lease was released before retrying.',
+        });
+      }
+      throw new LeaseDeniedError('The lease lacks the required CPU time limit', details);
+    }
+    return grant;
   }
 
   async cancel(leaseId: LeaseId): Promise<void> {

@@ -175,6 +175,24 @@ impl DispatchVerifier {
                 }
                 self.check_verb_fence(lease, auth)
             }
+            SignedSubject::TerminalStatus { worker } => {
+                let request: crate::terminal_receipt::TerminalQuery =
+                    serde_json::from_slice(payload).map_err(json_error)?;
+                let target = &request.identity.target;
+                if transferred
+                    || request.identity.provider != trogon_sandbox_contract::ProviderKind::DarwinVm
+                    || &target.worker_id != worker
+                    || auth.worker_id.as_ref() != Some(worker)
+                    || auth.lease_id != request.identity.lease_id
+                    || auth.tenant != request.tenant
+                    || auth.attempt_id.as_ref() != Some(&target.attempt_id)
+                    || target.epoch.is_none()
+                    || auth.epoch != target.epoch
+                {
+                    return Err(DispatchAuthError::StaleAttempt);
+                }
+                Ok(())
+            }
             SignedSubject::Cleanup => {
                 let body = body_value(payload)?;
                 if pointer_str(&body, "/identity/lease_id") != Some(auth.lease_id.as_str()) {

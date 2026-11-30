@@ -89,10 +89,12 @@ impl SigningBus {
     fn lease_to_look_up(&self, kind: &SignedSubject, payload: &[u8]) -> Result<LeaseId, Option<VerbScope>> {
         match kind {
             SignedSubject::LeaseVerb { lease } | SignedSubject::WorkerCheckpoint { lease, .. } => Ok(lease.clone()),
-            SignedSubject::Cleanup => serde_json::from_slice::<serde_json::Value>(payload)
-                .ok()
-                .and_then(|body| Some(LeaseId::new(body.pointer("/identity/lease_id")?.as_str()?)))
-                .ok_or(None),
+            SignedSubject::Cleanup | SignedSubject::TerminalStatus { .. } => {
+                serde_json::from_slice::<serde_json::Value>(payload)
+                    .ok()
+                    .and_then(|body| Some(LeaseId::new(body.pointer("/identity/lease_id")?.as_str()?)))
+                    .ok_or(None)
+            }
             SignedSubject::SshSession { .. }
             | SignedSubject::SnapshotExport
             | SignedSubject::WorkerCommandReadiness { .. } => Err(None),

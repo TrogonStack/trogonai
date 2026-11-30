@@ -8,6 +8,8 @@ use crate::{ContainerOverrides, FilesystemOptions, LinuxOptions, LiteralPath, Ma
 /// its defaults, so an empty object reads as no opt-ins.
 #[derive(Debug, Clone, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct PlatformOptions {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guest: Option<crate::GuestTarget>,
     #[serde(default, skip_serializing_if = "MacosOptions::is_default")]
     pub macos: MacosOptions,
     #[serde(default, skip_serializing_if = "LinuxOptions::is_default")]

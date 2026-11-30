@@ -72,6 +72,44 @@ describe('sandbox create', () => {
     expect(printed).toContain('lease-created');
   });
 
+  it('routes native Darwin with the pinned image and Metal acceleration', async () => {
+    let payload: unknown;
+    onRequest(gateway, 'sandbox_lease', (frame, socket) => {
+      payload = frame.payload;
+      sendResult(socket, frame.id, {
+        lease_id: 'darwin-test',
+        provider: 'darwin_vm',
+        sandbox_id: 'darwin-test',
+        evidence_subject: 'sandbox.evidence.darwin-test.>',
+        deadline: { secs_since_epoch: 1000, nanos_since_epoch: 0 },
+      });
+    });
+    const digest = 'sha256:' + 'ab'.repeat(32);
+    expect(
+      await runCli(
+        baseArgv(gateway, [
+          'create',
+          '--image',
+          'images.example/guest:test@' + digest,
+          '--guest',
+          'darwin/arm64',
+          '--execution-mode',
+          'native',
+          '--accelerator',
+          'metal',
+          '--json',
+        ]),
+      ),
+    ).toBe(0);
+    expect(payload).toMatchObject({
+      provider_pref: ['darwin_vm'],
+      spec: {
+        image: { reference: { registry: 'images.example', repository: 'guest', tag: 'test', digest } },
+        platform: { guest: { os: 'darwin', architecture: 'arm64', execution_mode: 'native', accelerator: 'metal' } },
+      },
+    });
+  });
+
   it('sends retention toggles for --no-monitoring and --no-snapshots', async () => {
     const specs: unknown[] = [];
     onRequest(gateway, 'sandbox_lease', (frame, socket) => {

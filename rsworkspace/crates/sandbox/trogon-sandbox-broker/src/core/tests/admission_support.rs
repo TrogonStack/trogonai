@@ -213,6 +213,7 @@ pub(super) fn sized_resources() -> anyhow::Result<ResourceCapability> {
         vcpu_millis: Some(ResourceRange::new(250, 4000)?),
         disk_mib: None,
         reports_usage_gauges: CapabilitySupport::Unsupported,
+        enforces_cpu_time_limit: CapabilitySupport::Unsupported,
     })
 }
 
