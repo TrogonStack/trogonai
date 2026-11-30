@@ -1,15 +1,17 @@
 //! The lease lifecycle: one microVM per lease, from a rootfs copy to a bound guest agent.
 
+mod checkpoint_error;
 mod constants;
 mod guest_lifecycle;
 mod lease_loss;
 mod retained_snapshots;
+pub use checkpoint_error::CheckpointError;
+use checkpoint_error::failed;
 use constants::NO_TTL_RESERVATION_SPAN;
 use guest_lifecycle::*;
 pub use lease_loss::LeaseLoss;
 
 use std::collections::HashMap;
-use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -20,7 +22,7 @@ use tracing::{info, warn};
 use trogon_sandbox_actor_agent::{BindLeaseRequest, GuestEntropySeed};
 use trogon_sandbox_contract::{
     ArtifactType, Digest, LeaseError, LeaseId, LeaseRequest, NetworkPolicy, NetworkPolicyUpdateResponse, ProviderKind,
-    RunCommandRequest, RunCommandResponse, SnapshotExportError,
+    RunCommandRequest, RunCommandResponse,
 };
 use trogon_sandbox_contract::{ProviderLease, SandboxPhase};
 use trogon_sandbox_protocol::ProviderError as ProviderFailure;
@@ -56,31 +58,6 @@ impl EmitterFactory {
 #[async_trait]
 pub trait LeaseLossSink: Send + Sync {
     async fn lost(&self, lease_id: &LeaseId, loss: &LeaseLoss);
-}
-
-/// Why a running lease could not be checkpointed.
-#[derive(Debug, thiserror::Error)]
-pub enum CheckpointError {
-    #[error("this worker does not hold the lease")]
-    NotHeld,
-    #[error("{0}")]
-    Unsupported(String),
-    #[error("checkpointing the microVM failed: {0}")]
-    Failed(String),
-}
-
-impl CheckpointError {
-    pub fn to_wire(&self) -> SnapshotExportError {
-        let message = self.to_string();
-        match self {
-            Self::Unsupported(_) => SnapshotExportError::Unsupported { message },
-            Self::NotHeld | Self::Failed(_) => SnapshotExportError::Permanent { message },
-        }
-    }
-}
-
-fn failed(error: impl fmt::Display) -> CheckpointError {
-    CheckpointError::Failed(error.to_string())
 }
 
 /// What a verb for a lease can reach on this worker.
