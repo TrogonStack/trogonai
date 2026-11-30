@@ -47,6 +47,7 @@ struct RemoteExecution {
     cleanup_ack_only: AtomicBool,
     resource_present: AtomicBool,
     cleanup_attempts: AtomicUsize,
+    sidecar_running: AtomicBool,
     /// Whether the container was still present at each image removal.
     image_removals: StdMutex<Vec<bool>>,
 }
@@ -99,6 +100,7 @@ impl DockerApi {
             cleanup_ack_only: AtomicBool::new(false),
             resource_present: AtomicBool::new(true),
             cleanup_attempts: AtomicUsize::new(0),
+            sidecar_running: AtomicBool::new(false),
             image_removals: StdMutex::default(),
         });
         let stop = CancellationToken::new();
@@ -304,6 +306,16 @@ async fn serve(mut stream: TcpStream, remote: Arc<RemoteExecution>) -> Result<()
             )
             .await
         }
+    } else if path.ends_with("/containers/sidecar-fixture/json") {
+        json_reply(
+            &mut stream,
+            "200 OK",
+            serde_json::json!({
+                "Id":"sidecar-fixture",
+                "State":{"Running":remote.sidecar_running.load(Ordering::SeqCst)},
+            }),
+        )
+        .await
     } else if path.contains("/images/") {
         let in_use = remote.resource_present.load(Ordering::SeqCst);
         locked(&remote.image_removals).push(in_use);
@@ -1039,6 +1051,37 @@ async fn a_deferred_cleanup_keeps_its_checkpoint_image_until_the_container_is_go
         "the image was removed while its container was present"
     );
     assert_eq!(removals?, vec![false]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_deferred_cleanup_holds_the_lease_until_its_sidecar_stops() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let api = DockerApi::start(SignalReply::ApiError).await?;
+    api.remote.sidecar_running.store(true, Ordering::SeqCst);
+    let (provider, lease) = stopped_but_present(&api, server.client().await).await?;
+    provider
+        .active
+        .lock()
+        .await
+        .get_mut(lease.as_str())
+        .ok_or("the fixture lease is not active")?
+        .sidecar_id = Some("sidecar-fixture".into());
+    let cleanup = provider.cancel_locked_with(&lease, Removal::Defer);
+    tokio::pin!(cleanup);
+    let early = tokio::time::timeout(Duration::from_secs(1), &mut cleanup).await;
+    let held = provider.active.lock().await.contains_key(lease.as_str());
+    api.remote.sidecar_running.store(false, Ordering::SeqCst);
+    // Both are still present: the fixture refuses any removal, as Docker does mid-removal.
+    let finished = tokio::time::timeout(Duration::from_secs(5), &mut cleanup).await;
+    let released = !provider.active.lock().await.contains_key(lease.as_str());
+    api.shutdown().await?;
+    assert!(
+        early.is_err() && held,
+        "the cleanup released the lease while its sidecar ran"
+    );
+    assert!(matches!(finished, Ok(Ok(()))), "{finished:?}");
+    assert!(released, "the cleanup kept the lease");
     Ok(())
 }
 

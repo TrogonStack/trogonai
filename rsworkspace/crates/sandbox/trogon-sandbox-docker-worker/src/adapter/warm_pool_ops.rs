@@ -325,8 +325,8 @@ impl DockerWorkerProvider {
             .await
     }
 
-    /// Kills `container_id` and, by `removal`, waits for it to disappear or
-    /// only to stop. See [`Removal`]. A deferred teardown that succeeds leaves
+    /// Kills `container_id` and its sidecar and, by `removal`, waits for the
+    /// container to disappear or only for both to stop. See [`Removal`]. A deferred teardown that succeeds leaves
     /// the container marked as tearing down; the caller clears the mark once it
     /// has released the lease.
     pub(super) async fn teardown_container_with(
@@ -367,8 +367,12 @@ impl DockerWorkerProvider {
         }
         self.inner.tear_down(container_id, Some(lifecycle.as_ref())).await?;
         if removal == Removal::Defer {
-            deferred_removal::confirm_stopped(&self.docker, container_id, disposal_deadline::removal_wait_limit())
-                .await?;
+            // Docker is already removing the sidecar too, so it is only waited
+            // for, not removed again. Until both have stopped the lease stays
+            // held, and a retried cleanup kills them again.
+            for id in std::iter::once(container_id).chain(sidecar_id) {
+                deferred_removal::confirm_stopped(&self.docker, id, disposal_deadline::removal_wait_limit()).await?;
+            }
             self.finish_removal_in_background(lease_id, container_id).await;
             return Ok(());
         }

@@ -256,7 +256,7 @@ impl DockerWorkerProvider {
                     && receipt.epoch == state.identity.target.epoch,
                 "Docker cleanup receipt changed its exact assignment"
             );
-            // Answer once the container has stopped; removal finishes in the background.
+            // Answer once the container and its sidecar have stopped; removal finishes in the background.
             let held = self
                 .teardown_held_locked(&state.identity.lease_id, Removal::Defer, |held| {
                     ensure!(
@@ -291,8 +291,8 @@ impl DockerWorkerProvider {
 
     /// Tears down the lease's held registration for a cleanup, with the lease's authority gate held, when `claim`
     /// accepts it; `claim` refuses a registration the cleanup must not leave by returning an error. The registration
-    /// never returns to the warm pool: its terminals close, it is cancelled, and, by `removal`, its container is confirmed
-    /// gone or only stopped. Its sidecar is confirmed gone. Returns whether a registration was torn down.
+    /// never returns to the warm pool: its terminals close, it is cancelled, and, by `removal`, its container and sidecar
+    /// are confirmed gone or only stopped. Returns whether a registration was torn down.
     pub(super) async fn teardown_held_locked(
         &self,
         lease: &LeaseId,
@@ -312,11 +312,13 @@ impl DockerWorkerProvider {
         };
         self.terminals.close_lease(&self.js.client(), lease).await;
         self.cancel_locked_with(lease, removal).await?;
-        if let Some(sidecar) = sidecar {
-            self.inner.engine().remove(&sidecar).await?;
-            self.confirm_container_absence(&sidecar).await?;
-        }
+        // A deferred teardown has already waited for the sidecar to stop, and
+        // Docker is removing it.
         if removal == Removal::Confirm {
+            if let Some(sidecar) = sidecar {
+                self.inner.engine().remove(&sidecar).await?;
+                self.confirm_container_absence(&sidecar).await?;
+            }
             self.confirm_container_absence(&container).await?;
         }
         Ok(true)
