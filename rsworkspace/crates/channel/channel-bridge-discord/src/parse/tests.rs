@@ -295,3 +295,49 @@ async fn a_failed_lookup_fails_the_message_and_pauses_lookups_for_a_while() {
     assert!(matches!(decoder.decode(&mention).await, Err(PlaceError::Lookup(_))));
     assert_eq!(decoder.channels.lookups.get(), 2, "asked again once it has passed");
 }
+
+/// The first lookup fails only once a second one has been answered, as when
+/// two messages of one channel are admitted together and Discord refuses one.
+#[derive(Default)]
+struct RefusesTheFirst {
+    lookups: std::cell::Cell<u32>,
+    answered: tokio::sync::Notify,
+}
+
+impl crate::thread_parent::ThreadParent for RefusesTheFirst {
+    type Error = LookupRefusedError;
+
+    async fn thread_parent(&self, _: Id<ChannelMarker>) -> Result<Option<Id<ChannelMarker>>, Self::Error> {
+        let earlier = self.lookups.replace(self.lookups.get() + 1);
+        if earlier == 0 {
+            self.answered.notified().await;
+            return Err(LookupRefusedError);
+        }
+        self.answered.notify_one();
+        Ok(Some(Id::new(GUILD_CHANNEL)))
+    }
+}
+
+/// A lookup that fails after another answered the same question takes that
+/// answer: its message is placed, and lookups of other channels go on.
+#[tokio::test(start_paused = true)]
+async fn a_lookup_that_fails_after_another_was_answered_uses_its_answer() {
+    let (account, triggers) = (account(), CommandTriggers::default());
+    let decoder = DiscordDecoder::new(bot(), &account, &triggers, RefusesTheFirst::default());
+    let mut in_thread = message(&format!("<@{BOT}> hello"), true, false, true);
+    in_thread.channel_id = Id::new(THREAD_CHANNEL);
+    let in_thread = body(&in_thread);
+
+    let (refused, answered) = tokio::join!(decoder.decode(&in_thread), decoder.decode(&in_thread));
+    assert_eq!(decoder.channels.lookups.get(), 2, "both asked");
+    for placed in [refused, answered] {
+        let (event, _) = placed.expect("placed").expect("carried");
+        assert_eq!(event.endpoint, account.endpoint_for(&SafeToken::from(GUILD_CHANNEL)));
+    }
+
+    let elsewhere = body(&message(&format!("<@{BOT}> hi"), true, false, true));
+    assert!(
+        matches!(decoder.decode(&elsewhere).await, Ok(Some(_))),
+        "not cooling down"
+    );
+}

@@ -162,14 +162,20 @@ impl<'a, T: ThreadParent> DiscordDecoder<'a, T> {
         }
     }
 
+    /// The parent of `channel` if it was looked up already: `Some(None)` for a
+    /// channel known not to be a thread.
+    fn known_parent(&self, channel: Id<ChannelMarker>) -> Option<Option<Id<ChannelMarker>>> {
+        self.parents.borrow().get(&channel).copied()
+    }
+
     /// The channel `message` is in a thread of, if it is.
     async fn thread_parent(&self, message: &Message) -> Result<Option<Id<ChannelMarker>>, PlaceError<T::Error>> {
         if message.guild_id.is_none() {
             return Ok(None);
         }
         let channel = message.channel_id;
-        if let Some(known) = self.parents.borrow().get(&channel) {
-            return Ok(*known);
+        if let Some(known) = self.known_parent(channel) {
+            return Ok(known);
         }
         if self.cooling_until.get().is_some_and(|until| Instant::now() < until) {
             return Err(PlaceError::CoolingDown);
@@ -183,6 +189,12 @@ impl<'a, T: ThreadParent> DiscordDecoder<'a, T> {
             Ok(Err(e)) => PlaceError::Lookup(e),
             Err(_) => PlaceError::TimedOut(THREAD_LOOKUP_TIMEOUT),
         };
+        // Messages are admitted concurrently, so another lookup of this channel
+        // may have been answered while this one was failing. The answer does
+        // not change, so it is this message's too, and Discord is reachable.
+        if let Some(known) = self.known_parent(channel) {
+            return Ok(known);
+        }
         self.cooling_until.set(Some(Instant::now() + THREAD_LOOKUP_COOLDOWN));
         Err(failure)
     }
