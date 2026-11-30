@@ -9,7 +9,7 @@ use tokio::sync::{Notify, oneshot};
 /// host reads (`clientInfo`, for the claim).
 ///
 /// The child gets the params, not the typed request: the v1
-/// `ClientCapabilities` keeps only the members the schema names, and fx reads
+/// `ClientCapabilities` keeps only the members the schema names, and trogonai-agent reads
 /// the host tools a client offers from a member of its own,
 /// `clientCapabilities.libtrogonai`. Two are the same `initialize` when their
 /// params are equal JSON.

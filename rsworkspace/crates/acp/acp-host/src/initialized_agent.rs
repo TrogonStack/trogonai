@@ -26,7 +26,7 @@ use tracing::{info, warn};
 ///
 /// The child must see the client's own `initialize`, exactly as sent: its
 /// protocol version, capabilities, `clientInfo` and `_meta` are how the client
-/// tells the agent what it offers (fx reads the host tools it may call from
+/// tells the agent what it offers (trogonai-agent reads the host tools it may call from
 /// `clientCapabilities.libtrogonai`, a member the typed request would drop;
 /// see [`ClientInitialize`]). But ACP
 /// has a client send `initialize` once per connection, and the host's

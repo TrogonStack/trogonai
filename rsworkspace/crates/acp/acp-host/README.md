@@ -14,7 +14,7 @@ NATS client ─ACP over acp-nats─▶ acp-host ─ACP over stdio─▶ agent CL
 
 | Agent | `ACP_HOST_AGENT` |
 | --- | --- |
-| fx.rs | `trogonai-agent acp` |
+| trogonai-agent | `trogonai-agent acp` |
 | Claude Code | `npx -y @zed-industries/claude-agent-acp` |
 | Codex | `npx -y @zed-industries/codex-acp` |
 | Pi | `npx -y pi-acp` |
@@ -62,7 +62,7 @@ than in the spec. `Debug` output of the spec prints env names, never values.
   initialize the child with defaults of its own. The client's `initialize`
   params go to the child exactly as sent: its protocol version,
   `clientCapabilities`, `clientInfo` and `_meta`, including members the ACP
-  schema does not name. fx reads the host tools a client offers from one of
+  schema does not name. trogonai-agent reads the host tools a client offers from one of
   those, `clientCapabilities.libtrogonai`. The client gets the child's real
   answer, and the host keeps the request:
   - the same `initialize` again is answered from the child's first reply,
@@ -89,7 +89,7 @@ than in the spec. `Debug` output of the spec prints env names, never values.
   - the host keeps that `initialize` in memory only. **After the host itself
     restarts it has none**, so if its client carries on without initializing
     again, the first request initializes the child with protocol v1 and no
-    capabilities (no host tools, for fx). When the client does initialize
+    capabilities (no host tools, for trogonai-agent). When the client does initialize
     again, that `initialize` differs from the default, so it relaunches the
     child as above, and any session the client loaded in between is dropped
     with it. A client that restarts with the host avoids this by initializing
@@ -102,7 +102,7 @@ than in the spec. `Debug` output of the spec prints env names, never values.
   `session/request_permission`, `fs/*` and `terminal/*` from the child go to
   `{prefix}.v1.session.{id}.client.*` for the session they name.
 - **Extension calls are routed by their `sessionId`.** A child's extension
-  request or notification (a method starting with `_`, such as fx's
+  request or notification (a method starting with `_`, such as trogonai-agent's
   `_libtrogonai/tool_call` and `_libtrogonai/hook`) goes to
   `{prefix}.v1.session.{id}.client.ext.{method}` with the method name exactly
   as the child sent it, for the session named by the `sessionId` member of
@@ -119,7 +119,7 @@ than in the spec. `Debug` output of the spec prints env names, never values.
 - **Relaunch on exit.** If the child exits, it is relaunched after 1s, doubling
   per short-lived run up to 30s, and reset after a run that lasted 60s. The
   new child is initialized with the client's last `initialize` (see above).
-  Whether a session survives a relaunch depends on the agent. fx keeps
+  Whether a session survives a relaunch depends on the agent. trogonai-agent keeps
   sessions on disk and reloads one when the client sends `session/load`, so
   its sessions carry on; an agent that keeps sessions only in memory has never
   heard of the old id, and the client has to open a new session. For about

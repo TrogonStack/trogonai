@@ -576,7 +576,7 @@ them change the topology above.
 - **The host's child is initialized with the client's `initialize`.** The
   child receives the claiming client's own request params, exactly as sent:
   protocol version, capabilities, `clientInfo` and `_meta`, including members
-  the ACP schema does not name. That is how fx learns which host tools a
+  the ACP schema does not name. That is how trogonai-agent learns which host tools a
   client offers (`clientCapabilities.libtrogonai`). The host keeps the request
   and re-sends it to every relaunched child. A client that initializes again
   with different parameters gets a fresh child initialized with them, because
