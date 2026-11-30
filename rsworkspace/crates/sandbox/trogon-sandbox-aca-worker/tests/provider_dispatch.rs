@@ -349,7 +349,7 @@ async fn a_cleanup_of_an_attempt_that_failed_before_naming_a_session_is_confirme
     let ledger = rig.provider().dispatch_ledger().ok_or("no dispatch ledger")?;
     let identity = cleanup("l1", "attempt-a")?.identity;
     let failed = ledger
-        .dispatch(&identity, || async {
+        .dispatch(&identity, &tenant()?, || async {
             Err::<trogon_sandbox_contract::ProviderLease, _>(AttemptLedgerError::Locked)
         })
         .await;

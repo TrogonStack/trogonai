@@ -241,10 +241,10 @@ async fn a_create_that_fails_after_reaching_vercel_is_cleaned_up_by_its_recorded
         SANDBOX,
         vec![(500, json!({"error": {"message": "boom"}})), (200, json!({}))],
     );
-    let failed = within(rig.provider.cleanup_dispatch(&cleanup("l1", ATTEMPT)?)).await?;
+    let failed = within(rig.provider.cleanup_dispatch(&cleanup("l1", ATTEMPT)?, None)).await?;
     assert!(matches!(failed, ProviderCleanupResponse::Failed { .. }), "{failed:?}");
 
-    let retried = within(rig.provider.cleanup_dispatch(&cleanup("l1", ATTEMPT)?)).await?;
+    let retried = within(rig.provider.cleanup_dispatch(&cleanup("l1", ATTEMPT)?, None)).await?;
     assert!(cleaned(&retried), "{retried:?}");
     assert_eq!(rig.deletes(), 2);
     assert_eq!(rig.provider.active_lease_count().await, 0);
@@ -260,7 +260,7 @@ async fn a_create_vercel_refused_is_cleaned_up_once_its_name_is_not_found() -> T
         .on("DELETE", SANDBOX, 404, json!({"error": {"message": "not found"}}));
 
     let launched = within(rig.provider.lease_dispatch(&dispatch("l1", ATTEMPT)?, None)).await?;
-    let response = within(rig.provider.cleanup_dispatch(&cleanup("l1", ATTEMPT)?)).await?;
+    let response = within(rig.provider.cleanup_dispatch(&cleanup("l1", ATTEMPT)?, None)).await?;
 
     assert!(launched.is_err(), "{launched:?}");
     assert!(cleaned(&response), "{response:?}");
@@ -277,7 +277,7 @@ async fn a_dispatch_refused_before_create_is_cleaned_up_without_a_delete() -> Te
     payload.request = request_with(|wire| wire["ttl_seconds"] = json!(10_000_000))?;
 
     let launched = within(rig.provider.lease_dispatch(&payload, None)).await?;
-    let response = within(rig.provider.cleanup_dispatch(&cleanup("l1", ATTEMPT)?)).await?;
+    let response = within(rig.provider.cleanup_dispatch(&cleanup("l1", ATTEMPT)?, None)).await?;
 
     assert!(
         matches!(launched, Err(VercelDispatchError::Provider(_))),

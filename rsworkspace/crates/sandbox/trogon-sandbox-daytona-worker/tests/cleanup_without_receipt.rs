@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 use support::*;
 use tempfile::TempDir;
-use trogon_sandbox_contract::ProviderCleanupResponse;
+use trogon_sandbox_contract::{ProviderCleanupResponse, TenantId};
 use trogon_sandbox_daytona_worker::DaytonaWorkerProvider;
 use trogon_sandbox_protocol::Provider;
 
@@ -51,7 +51,7 @@ impl Rig {
     async fn cleanup(&self) -> Result<ProviderCleanupResponse, Boxed> {
         within(
             self.provider
-                .cleanup_dispatch(&targeted_cleanup(LEASE, WORKER, ATTEMPT)?),
+                .cleanup_dispatch(&targeted_cleanup(LEASE, WORKER, ATTEMPT)?, None),
         )
         .await
     }
@@ -255,7 +255,7 @@ async fn a_labelled_leftover_goes_while_the_lease_holds_another_sandbox() -> Tes
     within(provider.lease(&request()?, &lease_id(LEASE))).await??;
     let identity = targeted_cleanup(LEASE, WORKER, ATTEMPT)?.identity;
     let failed = ledger
-        .dispatch(&identity, || async {
+        .dispatch(&identity, &TenantId::new("t")?, || async {
             Err::<trogon_sandbox_contract::ProviderLease, _>(trogon_sandbox_protocol::AttemptLedgerError::Locked)
         })
         .await;
@@ -271,7 +271,7 @@ async fn a_labelled_leftover_goes_while_the_lease_holds_another_sandbox() -> Tes
     );
     fake.json("DELETE", "/sandbox/sbx-old", 200, json!({}));
 
-    let response = within(provider.cleanup_dispatch(&targeted_cleanup(LEASE, WORKER, ATTEMPT)?)).await?;
+    let response = within(provider.cleanup_dispatch(&targeted_cleanup(LEASE, WORKER, ATTEMPT)?, None)).await?;
 
     assert!(cleaned(&response), "{response:?}");
     assert_eq!(fake.count("DELETE", "/sandbox/sbx-old"), 1);

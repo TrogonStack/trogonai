@@ -187,7 +187,7 @@ async fn an_attempt_that_failed_before_its_resource_record_is_cleaned_without_te
         Some(trogon_sandbox_contract::LeaseEpoch::new(3)?),
     )?;
     let failed = ledger
-        .dispatch(&identity, || async {
+        .dispatch(&identity, &trogon_sandbox_contract::TenantId::new("t")?, || async {
             Err::<ProviderLease, _>(trogon_sandbox_protocol::AttemptLedgerError::Locked)
         })
         .await;
@@ -240,7 +240,7 @@ async fn a_purge_of_an_attempt_without_a_resource_record_waits_for_the_retained_
         .await?;
     let snapshot_dir = depot.directory(&identity.lease_id);
     let failed = ledger
-        .dispatch(&identity, || async {
+        .dispatch(&identity, &trogon_sandbox_contract::TenantId::new("t")?, || async {
             Err::<ProviderLease, _>(trogon_sandbox_protocol::AttemptLedgerError::Locked)
         })
         .await;

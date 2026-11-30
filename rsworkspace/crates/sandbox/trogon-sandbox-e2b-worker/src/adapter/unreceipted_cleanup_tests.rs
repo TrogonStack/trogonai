@@ -97,7 +97,7 @@ async fn allocate_without_receipt(rig: &Rig, identity: &LeaseAttemptIdentity) ->
     let request = request()?;
     let result = rig
         .ledger
-        .dispatch(identity, || async {
+        .dispatch(identity, &TenantId::new("t")?, || async {
             std::fs::rename(&ledger, &moved).map_err(AttemptLedgerError::PathUnavailable)?;
             let allocated = rig
                 .provider

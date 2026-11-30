@@ -216,7 +216,7 @@ impl Rig {
         let identity = identity(attempt)?;
         let failed = self
             .ledger
-            .dispatch(&identity, || async {
+            .dispatch(&identity, &TenantId::new("acme")?, || async {
                 Err::<ProviderLease, _>(anyhow::anyhow!("failed before the container existed"))
             })
             .await;

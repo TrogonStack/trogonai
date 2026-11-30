@@ -26,7 +26,7 @@
     "rsworkspace/crates/sandbox/trogon-sandbox-fence-helper/src/profile_plan/tests.rs": 1677,
     "rsworkspace/crates/sandbox/trogon-sandbox-fence-helper/src/state_db.rs": 2042,
     "rsworkspace/crates/sandbox/trogon-sandbox-file-ops/tests/fs_root.rs": 1203,
-    "rsworkspace/crates/sandbox/trogon-sandbox-firecracker-worker/src/adapter.rs": 1324,
+    "rsworkspace/crates/sandbox/trogon-sandbox-firecracker-worker/src/adapter.rs": 1235,
     "rsworkspace/crates/sandbox/trogon-sandbox-firecracker-worker/src/worker.rs": 1150,
     "rsworkspace/crates/sandbox/trogon-sandbox-fly-worker/tests/provider_lifecycle.rs": 1200,
     "rsworkspace/crates/sandbox/trogon-sandbox-k8s-worker/tests/support/mod.rs": 1141,
