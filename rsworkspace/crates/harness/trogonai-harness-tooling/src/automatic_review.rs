@@ -124,6 +124,7 @@ impl AutomaticReview<'_> {
                 tool_failure: None,
                 feedback: None,
                 auto_review: Some(verdict),
+                rule: None,
             }));
         }
         Ok(verdict)

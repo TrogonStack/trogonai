@@ -258,7 +258,10 @@ fn a_rule_that_refuses_the_path_is_the_whole_answer() {
 
     let outcome = decided(admit(&files, &call(&writing("after\n")), &session).expect("admitted"));
 
-    assert!(matches!(outcome, FileMutationPreflight::Denied));
+    let FileMutationPreflight::Denied(Some(rule)) = outcome else {
+        panic!("the rule should refuse the write and be named: {outcome:?}");
+    };
+    assert_eq!(rule.rule(), "write_file: note.txt");
 }
 
 #[test]
@@ -407,7 +410,7 @@ fn an_answer_this_session_already_refused_is_not_asked_again_either() {
         .settle(&change, &session.request(&root()))
         .expect("the change can be shown");
 
-    assert!(matches!(outcome, FileMutationPreflight::Denied));
+    assert!(matches!(outcome, FileMutationPreflight::Denied(None)));
 }
 
 #[test]

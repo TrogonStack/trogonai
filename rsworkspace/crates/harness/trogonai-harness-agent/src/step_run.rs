@@ -18,7 +18,7 @@ use trogonai_harness_types::{ArgumentIntegrity, Message, ToolCall, ToolName, Too
 
 use async_trait::async_trait;
 use trogonai_harness_contracts::is_mutation_tool;
-use trogonai_harness_contracts::{DenialReason, PermissionDenied, PermissionMode, ScopeKind, is_failure};
+use trogonai_harness_contracts::{DenialReason, DenyingRule, PermissionMode, ScopeKind, is_failure};
 use trogonai_harness_tooling::Registry;
 use trogonai_harness_tooling::command_admission::{PermissionOutcome, ToolExecutionAuthority};
 use trogonai_harness_tooling::dispatch::trace_denied_web_search;
@@ -376,6 +376,8 @@ pub struct GroupDispatchSeams<'a, 'turn> {
     pub tracer: &'a Tracer,
     /// What that record is filed under.
     pub trace_context: TraceContext,
+    /// How often each stored rule has refused a call this turn.
+    pub identical_failure_escalation: &'a mut crate::tool_admission::IdenticalFailureEscalationState,
 }
 
 /// Asks about every member of a run that still needs running.
@@ -442,8 +444,8 @@ pub async fn dispatchable_group(
             } => {
                 group.precompute(index, preflight_failure(message));
             }
-            PermissionOutcome::Refused { denial, .. } => {
-                refuse(&mut seams, group, index, call, denial)?;
+            PermissionOutcome::Refused { denial, rule, .. } => {
+                refuse(&mut seams, group, index, call, denial, rule)?;
             }
             PermissionOutcome::Admitted { authority, .. } => {
                 if !matches!(authority, ToolExecutionAuthority::Ordinary) {
@@ -996,9 +998,9 @@ fn refuse(
     index: usize,
     call: &ToolCall,
     denial: DenialReason,
+    rule: Option<DenyingRule>,
 ) -> Result<(), LifecycleDeliveryFailedError> {
-    let denied = PermissionDenied::new(call.name.clone(), denial);
-    let model_output = denied.to_json();
+    let model_output = crate::tool_admission::denied_output(call, denial, rule, seams.identical_failure_escalation);
     let closed = seams.statuses.finish_denied_call(
         seams.rows,
         call,
@@ -1536,12 +1538,13 @@ pub async fn settle_denied_call(
     mut seams: DeniedCallSeams<'_, '_, '_>,
     call: &ToolCall,
     denial: DenialReason,
+    rule: Option<DenyingRule>,
     said: Option<&str>,
 ) -> Result<(), LifecycleDeliveryFailedError> {
     if let Some(vision) = seams.vision.as_mut() {
         append_authorized_vision_attempt_ids(vision.settled, call, vision.catalog);
     }
-    let denied_output = PermissionDenied::new(call.name.clone(), denial).to_json();
+    let denied_output = crate::tool_admission::denied_output(call, denial, rule, seams.identical_failure_escalation);
     seams.statuses.finish_denied_call(
         seams.recording.rows,
         call,

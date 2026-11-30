@@ -11,12 +11,12 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use trogonai_harness_contracts::RuleDecision;
 use trogonai_harness_contracts::mutation::{
     FileTargetDisposition, MAX_FILE_TARGET_PROOF_BYTES, MutationInput, MutationOperation, PermissionTargetKind,
     PolicyEvaluatedFileTargets, ResolutionFailure, ResolvedFileMutationTargets, ResolvedPermissionTarget,
     TraversalAnchor, TraversalDirectory, TraversalScope, TraversalState, proof_charge,
 };
+use trogonai_harness_contracts::{DenyingRule, RuleDecision};
 use trogonai_harness_host::{Child, Directory, DirectoryTree, FsError};
 use trogonai_harness_types::{FileIdentity, ToolName};
 use trogonai_harness_workspace::{
@@ -24,7 +24,7 @@ use trogonai_harness_workspace::{
 };
 
 use crate::grant::SessionGrants;
-use crate::rule::PermissionRuleSet;
+use crate::rule::{PermissionRule, PermissionRuleSet};
 
 /// Resolves a mutation call into a proof of what it would touch.
 ///
@@ -291,6 +291,8 @@ pub enum FileTargetPolicy {
     Denied {
         /// Which permission target the rule refused.
         target_index: usize,
+        /// The rule that refused it.
+        rule: Option<DenyingRule>,
     },
     /// Every target is already settled.
     Allowed(PolicyEvaluatedFileTargets),
@@ -334,16 +336,17 @@ pub fn evaluate_prepared(
 
     for (index, item) in prepared.items().iter().enumerate() {
         let path = prepared.permission_path(item);
-        let rule = path_rule_decision(rules, root, &tool, path);
+        let matched = path_rule(rules, root, &tool, path);
+        let rule = matched.map_or(RuleDecision::None, PermissionRule::decision);
         let granted = session_grants.allows(&tool, path) || local_grants.allows(&tool, path);
         if rule == RuleDecision::Deny && first_denied.is_none() {
-            first_denied = Some(index);
+            first_denied = Some((index, matched.map(PermissionRule::denying)));
         }
         answers.push((rule, granted));
     }
 
-    if let Some(target_index) = first_denied {
-        return FileTargetPolicy::Denied { target_index };
+    if let Some((target_index, rule)) = first_denied {
+        return FileTargetPolicy::Denied { target_index, rule };
     }
 
     let prompt_required = answers
@@ -478,13 +481,23 @@ pub fn path_rule_decision(
     tool: &ToolName,
     target_path: &str,
 ) -> RuleDecision {
+    path_rule(rules, root, tool, target_path).map_or(RuleDecision::None, PermissionRule::decision)
+}
+
+/// The stored rule that decides `tool` writing `target_path`, so a refusal can name it.
+fn path_rule<'rules>(
+    rules: &'rules PermissionRuleSet,
+    root: &WorkspaceRoot,
+    tool: &ToolName,
+    target_path: &str,
+) -> Option<&'rules PermissionRule> {
     let relative = root.relativize(Path::new(target_path));
     let pattern = match relative.to_str() {
         Some("") => ".",
         Some(pattern) => pattern,
         None => target_path,
     };
-    rules.decision_for_tool(tool, pattern, RuleDecision::None)
+    rules.rule_for_tool(tool, pattern)
 }
 
 fn tool_name(operation: MutationOperation) -> ToolName {

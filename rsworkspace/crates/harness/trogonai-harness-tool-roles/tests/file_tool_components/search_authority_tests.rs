@@ -176,6 +176,7 @@ fn approved_search(files: MemoryFileSystem, swap: bool) -> Option<DispatchOutcom
         tool_failure: None,
         feedback: None,
         auto_review: None,
+        rule: None,
     };
     let outcome = block_on(permission_outcome_asking(
         settled,

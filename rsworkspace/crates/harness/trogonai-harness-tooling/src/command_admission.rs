@@ -3,7 +3,7 @@
 //! Nothing in this module asks anyone anything. It is the vocabulary the asking
 //! layer answers in, and the shape execution reads.
 
-use trogonai_harness_contracts::{CommandEnvironment, DenialReason, MutationApprover};
+use trogonai_harness_contracts::{CommandEnvironment, DenialReason, DenyingRule, MutationApprover};
 
 /// How a command is executed once admitted.
 ///
@@ -302,6 +302,8 @@ pub enum PermissionOutcome<'mutation> {
         feedback: Option<String>,
         /// The automatic review that refused it, when one did.
         auto_review: Option<Verdict>,
+        /// The stored rule that refused it, when one did.
+        rule: Option<DenyingRule>,
     },
 }
 
@@ -326,6 +328,20 @@ impl<'mutation> PermissionOutcome<'mutation> {
             tool_failure: None,
             feedback: None,
             auto_review: None,
+            rule: None,
+        }
+    }
+
+    /// A policy refusal, naming the stored rule that made it when one did.
+    #[must_use]
+    pub const fn refused_by_rule(rule: Option<DenyingRule>) -> Self {
+        Self::Refused {
+            denial: DenialReason::PolicyDenied,
+            requirement: None,
+            tool_failure: None,
+            feedback: None,
+            auto_review: None,
+            rule,
         }
     }
 
@@ -338,6 +354,7 @@ impl<'mutation> PermissionOutcome<'mutation> {
             tool_failure: Some(message.into()),
             feedback: None,
             auto_review: None,
+            rule: None,
         }
     }
 

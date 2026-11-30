@@ -144,6 +144,40 @@ impl SessionGrant {
     }
 }
 
+/// The stored rule that refused a call, spelled the way its author wrote it.
+///
+/// The model is told which rule matched and what its author said to do instead,
+/// because a refusal that only names its kind leaves the model guessing which
+/// part of the call to change, and the usual guess is to try it again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DenyingRule {
+    rule: String,
+    fix: Option<String>,
+}
+
+impl DenyingRule {
+    /// The rule written as `permission: pattern`, with what to do instead when its author said.
+    #[must_use]
+    pub fn new(permission: &str, pattern: &str, fix: Option<&str>) -> Self {
+        Self {
+            rule: format!("{permission}: {pattern}"),
+            fix: fix.map(str::to_owned),
+        }
+    }
+
+    /// The rule as `permission: pattern`.
+    #[must_use]
+    pub fn rule(&self) -> &str {
+        &self.rule
+    }
+
+    /// What the rule's author said to do instead, when they said.
+    #[must_use]
+    pub fn fix(&self) -> Option<&str> {
+        self.fix.as_deref()
+    }
+}
+
 /// What the gate decided about one call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PermissionDecision {
@@ -165,6 +199,8 @@ pub enum PermissionDecision {
         reason: String,
         /// Which kind of refusal this is.
         denial: DenialReason,
+        /// The stored rule that refused it, when one did.
+        rule: Option<DenyingRule>,
     },
 }
 
@@ -178,9 +214,16 @@ impl PermissionDecision {
     /// A policy denial.
     #[must_use]
     pub fn policy_denied(reason: impl Into<String>) -> Self {
+        Self::denied_by_rule(reason, None)
+    }
+
+    /// A policy denial, naming the stored rule that made it when one did.
+    #[must_use]
+    pub fn denied_by_rule(reason: impl Into<String>, rule: Option<DenyingRule>) -> Self {
         Self::Deny {
             reason: reason.into(),
             denial: DenialReason::PolicyDenied,
+            rule,
         }
     }
 

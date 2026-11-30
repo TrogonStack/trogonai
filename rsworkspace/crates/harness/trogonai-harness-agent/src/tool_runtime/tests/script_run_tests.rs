@@ -701,6 +701,7 @@ impl crate::step_run::CallPermission for Approving {
                 tool_failure: None,
                 feedback: Some("not now".to_owned()),
                 auto_review: None,
+                rule: None,
             }
         })
     }
@@ -726,6 +727,7 @@ impl PermissionGate for DeniesEveryMcpTool {
             PermissionDecision::Deny {
                 reason: "a rule denies it".into(),
                 denial: DenialReason::PolicyDenied,
+                rule: None,
             }
         }
     }

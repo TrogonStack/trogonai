@@ -1182,3 +1182,32 @@ fn a_key_with_something_awkward_in_it_survives_the_round_trip() {
         document
     );
 }
+
+#[test]
+fn a_rule_added_with_a_fix_is_written_with_it() {
+    let mut document = json!({});
+    let rule = PermissionRule::new("bash", "git push *", PermissionAction::Deny).with_fix("Open a pull request.");
+
+    let application =
+        apply_permission_mutation(&mut document, &user(PermissionPatch::Add(rule))).expect("a well-formed document");
+
+    assert!(application.changed);
+    assert_eq!(
+        document,
+        json!({ "permission": { "bash": { "git push *": { "action": "deny", "fix": "Open a pull request." } } } })
+    );
+}
+
+#[test]
+fn adding_a_rule_again_without_a_fix_keeps_the_fix_a_person_wrote() {
+    let written =
+        json!({ "permission": { "bash": { "git push *": { "action": "deny", "fix": "Open a pull request." } } } });
+    let mut document = written.clone();
+
+    let application =
+        apply_permission_mutation(&mut document, &user(add("bash", "git push *", PermissionAction::Deny)))
+            .expect("a well-formed document");
+
+    assert!(!application.changed);
+    assert_eq!(document, written);
+}

@@ -99,7 +99,7 @@ pub use rule::{
     PermissionName, PermissionRule, PermissionRuleSet, RunRulesRefused, RunRulesRefusedError, WEB_FETCH_PERMISSION,
     WEB_SEARCH_PERMISSION, mutates_the_filesystem,
 };
-pub use rule_match::{RuleMatchPattern, rule_decision_for};
+pub use rule_match::{RuleMatchPattern, rule_decision_for, rule_for};
 pub use session_state::{
     ApplyOutcome, ApplyStatus, ConfirmedDecision, ConfirmedRuleEvent, DisplayIdentity, IdentityError,
     LEGACY_SCHEMA_VERSION, MAX_DISPLAY_IDENTITY_BYTES, MAX_IDENTITY_BYTES, MAX_RULES, MigrationError, RevokeRule,

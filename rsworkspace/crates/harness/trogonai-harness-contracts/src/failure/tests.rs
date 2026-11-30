@@ -482,3 +482,77 @@ fn a_legacy_shell_correction_counts_only_unexecuted_string_problems() {
         assert_eq!(FieldCorrection::inspect(output), None);
     }
 }
+
+#[test]
+fn a_refusal_by_a_rule_names_the_rule_and_what_its_author_said_to_do_instead() {
+    let rule = DenyingRule::new("bash", "git push *", Some("Open a pull request instead."));
+    let body = PermissionDenied::new(tool("run_command"), DenialReason::PolicyDenied)
+        .with_rule(Some(rule))
+        .to_json();
+
+    assert_eq!(field(&body, "rule"), "bash: git push *");
+    assert_eq!(field(&body, "fix"), "Open a pull request instead.");
+    assert!(field(&body, "suggestion").contains("do what the rule's fix says instead"));
+    assert!(is_permission_denied(&body));
+    assert_eq!(denial_reason(&body), Some(DenialReason::PolicyDenied));
+}
+
+#[test]
+fn a_rule_without_a_fix_is_named_and_keeps_the_general_advice() {
+    let body = PermissionDenied::new(tool("run_command"), DenialReason::PolicyDenied)
+        .with_rule(Some(DenyingRule::new("bash", "rm *", None)))
+        .to_json();
+
+    assert_eq!(field(&body, "rule"), "bash: rm *");
+    assert!(error_of(&body).get("fix").is_none());
+    assert_eq!(
+        field(&body, "suggestion"),
+        PermissionDenied::new(tool("run_command"), DenialReason::PolicyDenied).suggestion()
+    );
+}
+
+#[test]
+fn a_secret_written_into_a_rule_does_not_reach_the_model() {
+    let token = "ghp_0123456789abcdefghijklmnopqrstuvwxyzAB";
+    let body = PermissionDenied::new(tool("run_command"), DenialReason::PolicyDenied)
+        .with_rule(Some(DenyingRule::new(
+            "bash",
+            &format!("curl -H {token} *"),
+            Some(&format!("use {token}")),
+        )))
+        .to_json();
+
+    assert!(!body.contains(token), "{body}");
+}
+
+#[test]
+fn a_rule_that_keeps_refusing_says_so_in_a_body_that_is_still_a_refusal() {
+    let refused = |count| {
+        PermissionDenied::new(tool("run_command"), DenialReason::PolicyDenied)
+            .with_rule(Some(DenyingRule::new(
+                "bash",
+                "git push *",
+                Some("Open a pull request instead."),
+            )))
+            .with_refusals_this_turn(count)
+            .to_json()
+    };
+
+    let first = refused(1);
+    let repeated = refused(3);
+
+    assert!(error_of(&first).get("refused_this_turn").is_none());
+    assert_eq!(error_of(&repeated).get("refused_this_turn"), Some(&Value::from(3)));
+    assert!(field(&repeated, "suggestion").contains("Stop trying variations"));
+    assert_eq!(field(&repeated, "fix"), "Open a pull request instead.");
+    assert!(is_permission_denied(&repeated));
+}
+
+#[test]
+fn a_count_without_a_rule_to_count_against_is_not_shown() {
+    let body = PermissionDenied::new(tool("run_command"), DenialReason::UserDenied)
+        .with_refusals_this_turn(4)
+        .to_json();
+
+    assert!(error_of(&body).get("refused_this_turn").is_none());
+}

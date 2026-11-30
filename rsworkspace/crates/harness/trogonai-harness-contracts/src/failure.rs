@@ -13,7 +13,7 @@ use trogonai_harness_host::HostFailureError;
 use trogonai_harness_text::mask_secrets;
 use trogonai_harness_types::{ArgumentDiagnostic, ArgumentFailure, ToolName};
 
-use crate::DenialReason;
+use crate::{DenialReason, DenyingRule};
 
 mod constants;
 use constants::ADAPTER_FAILURE_PREFIXES;
@@ -355,13 +355,42 @@ impl ExecutionFailure {
 pub struct PermissionDenied {
     tool_name: ToolName,
     reason: DenialReason,
+    rule: Option<DenyingRule>,
+    refusals_this_turn: u32,
 }
 
 impl PermissionDenied {
     /// The refusal of `tool_name` for `reason`.
     #[must_use]
     pub const fn new(tool_name: ToolName, reason: DenialReason) -> Self {
-        Self { tool_name, reason }
+        Self {
+            tool_name,
+            reason,
+            rule: None,
+            refusals_this_turn: 0,
+        }
+    }
+
+    /// The same refusal, naming the stored rule that made it when one did.
+    #[must_use]
+    pub fn with_rule(mut self, rule: Option<DenyingRule>) -> Self {
+        self.rule = rule;
+        self
+    }
+
+    /// The same refusal, saying how many calls its rule has refused this turn, this one included.
+    ///
+    /// A model refused by a rule tends to try a slightly different call the same
+    /// rule refuses too. Each attempt looks new to a counter keyed on the exact
+    /// arguments, so the count is kept per rule by the turn and only shown here.
+    #[must_use]
+    pub const fn with_refusals_this_turn(mut self, count: u32) -> Self {
+        self.refusals_this_turn = count;
+        self
+    }
+
+    fn repeated(&self) -> bool {
+        self.rule.is_some() && self.refusals_this_turn >= 2
     }
 
     /// The call that was refused.
@@ -410,8 +439,17 @@ impl PermissionDenied {
     /// A user who said no is not a prompt that was never shown: the first must
     /// not be asked again, and the second can be if the session is rerun where
     /// asking is possible.
+    ///
+    /// A rule whose author said what to do instead is the better answer than any
+    /// general advice, so the suggestion points at it.
     #[must_use]
-    pub const fn suggestion(&self) -> &'static str {
+    pub fn suggestion(&self) -> &'static str {
+        if self.repeated() {
+            return "The tool did not run. This rule has refused more than one call this turn. Stop trying variations of this call: follow the rule's fix if it has one, otherwise tell the user what is blocked.";
+        }
+        if self.rule.as_ref().is_some_and(|rule| rule.fix().is_some()) {
+            return "The tool did not run. Do not retry unchanged; do what the rule's fix says instead.";
+        }
         match self.reason {
             DenialReason::UserDenied => {
                 "The tool did not run. Do not retry unchanged; explain the denial or use a safer allowed alternative."
@@ -437,6 +475,13 @@ impl PermissionDenied {
             message: mask_secrets(self.message()).into_string(),
             reason: self.reason,
             denied: true,
+            rule: self.rule.as_ref().map(|rule| mask_secrets(rule.rule()).into_string()),
+            fix: self
+                .rule
+                .as_ref()
+                .and_then(DenyingRule::fix)
+                .map(|fix| mask_secrets(fix).into_string()),
+            refused_this_turn: self.repeated().then_some(self.refusals_this_turn),
             suggestion: mask_secrets(self.suggestion()).into_string(),
         })
     }
@@ -836,6 +881,12 @@ struct DeniedWire {
     message: String,
     reason: DenialReason,
     denied: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rule: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fix: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refused_this_turn: Option<u32>,
     suggestion: String,
 }
 

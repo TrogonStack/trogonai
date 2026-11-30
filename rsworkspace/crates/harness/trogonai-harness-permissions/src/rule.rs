@@ -7,7 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use trogonai_harness_contracts::{PermissionAction, PermissionMode, RuleDecision};
+use trogonai_harness_contracts::{DenyingRule, PermissionAction, PermissionMode, RuleDecision};
 use trogonai_harness_types::ToolName;
 
 use crate::domain::DomainPattern;
@@ -67,6 +67,9 @@ pub struct PermissionRule {
     pub pattern: GlobPattern,
     /// What to do about them.
     pub action: PermissionAction,
+    /// What to do instead, shown to the model when this rule refuses a call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 impl PermissionRule {
@@ -77,7 +80,27 @@ impl PermissionRule {
             permission: permission.into(),
             pattern: pattern.into(),
             action,
+            fix: None,
         }
+    }
+
+    /// The same rule, telling the model what to do instead when it refuses a call.
+    #[must_use]
+    pub fn with_fix(mut self, fix: impl Into<String>) -> Self {
+        self.fix = Some(fix.into());
+        self
+    }
+
+    /// What this rule decides about a call it matches.
+    #[must_use]
+    pub fn decision(&self) -> RuleDecision {
+        RuleDecision::from(self.action)
+    }
+
+    /// This rule as the model is shown it when it refuses a call.
+    #[must_use]
+    pub fn denying(&self) -> DenyingRule {
+        DenyingRule::new(self.permission.as_str(), self.pattern.as_str(), self.fix.as_deref())
     }
 
     fn covers(&self, permission: &PermissionName, tool: Option<&ToolName>) -> bool {
@@ -200,8 +223,14 @@ impl PermissionRuleSet {
     /// too, which is how a user narrows `edit` down to just `write_file`.
     #[must_use]
     pub fn decision_for_tool(&self, tool: &ToolName, target: &str, fallback: RuleDecision) -> RuleDecision {
-        let permission = PermissionName::for_tool(tool);
-        self.matched(&permission, Some(tool), target).unwrap_or(fallback)
+        self.rule_for_tool(tool, target)
+            .map_or(fallback, PermissionRule::decision)
+    }
+
+    /// The rule that decides `tool` on `target`, so a caller that refuses can name it.
+    #[must_use]
+    pub fn rule_for_tool(&self, tool: &ToolName, target: &str) -> Option<&PermissionRule> {
+        self.matched_rule(&PermissionName::for_tool(tool), Some(tool), target)
     }
 
     /// Whether the rules prove they refuse every possible target of `tool`.
@@ -231,17 +260,23 @@ impl PermissionRuleSet {
     }
 
     fn matched(&self, permission: &PermissionName, tool: Option<&ToolName>, target: &str) -> Option<RuleDecision> {
+        self.matched_rule(permission, tool, target)
+            .map(PermissionRule::decision)
+    }
+
+    fn matched_rule(
+        &self,
+        permission: &PermissionName,
+        tool: Option<&ToolName>,
+        target: &str,
+    ) -> Option<&PermissionRule> {
         if permission.as_str() == WEB_FETCH_PERMISSION {
             return self.matched_web_fetch(target);
         }
-        self.rules
-            .iter()
-            .filter(|rule| {
-                rule.covers(permission, tool)
-                    && rule_target_matches(permission, RuleDecision::from(rule.action), &rule.pattern, target)
-            })
-            .map(|rule| RuleDecision::from(rule.action))
-            .next_back()
+        self.rules.iter().rfind(|rule| {
+            rule.covers(permission, tool)
+                && rule_target_matches(permission, RuleDecision::from(rule.action), &rule.pattern, target)
+        })
     }
 
     /// How many `web_fetch` rules can never match anything.
@@ -260,19 +295,15 @@ impl PermissionRuleSet {
             .count()
     }
 
-    fn matched_web_fetch(&self, target: &str) -> Option<RuleDecision> {
+    fn matched_web_fetch(&self, target: &str) -> Option<&PermissionRule> {
         if !DomainPattern::is_canonical(target) {
             return None;
         }
-        self.rules
-            .iter()
-            .filter(|rule| {
-                rule.permission.as_str() == WEB_FETCH_PERMISSION
-                    && DomainPattern::is_canonical(rule.pattern.as_str())
-                    && rule.pattern.as_str() == target
-            })
-            .map(|rule| RuleDecision::from(rule.action))
-            .next_back()
+        self.rules.iter().rfind(|rule| {
+            rule.permission.as_str() == WEB_FETCH_PERMISSION
+                && DomainPattern::is_canonical(rule.pattern.as_str())
+                && rule.pattern.as_str() == target
+        })
     }
 
     /// A blanket deny stands only if nothing after it lets anything back through.

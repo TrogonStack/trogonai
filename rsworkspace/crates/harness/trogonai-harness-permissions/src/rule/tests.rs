@@ -495,3 +495,45 @@ fn web_fetch_is_never_wholly_denied() {
         "its targets are domains, and no glob covers all of them"
     );
 }
+
+#[test]
+fn the_rule_named_in_a_refusal_is_the_one_that_decided_it() {
+    let set = PermissionRuleSet::new(vec![
+        PermissionRule::new("edit", "*", PermissionAction::Deny).with_fix("Ask before editing."),
+        PermissionRule::new("edit", "/work/secrets/**", PermissionAction::Deny).with_fix("Leave secrets alone."),
+    ]);
+
+    let rule = set
+        .rule_for_tool(&tool("write_file"), "/work/secrets/k")
+        .expect("a rule decided");
+
+    assert_eq!(rule.pattern.as_str(), "/work/secrets/**");
+    assert_eq!(rule.denying().rule(), "edit: /work/secrets/**");
+    assert_eq!(rule.denying().fix(), Some("Leave secrets alone."));
+}
+
+#[test]
+fn the_rule_named_for_a_call_is_the_last_one_that_matched_it() {
+    let set = rules(&[
+        ("edit", "*", PermissionAction::Deny),
+        ("edit", "/work/**", PermissionAction::Allow),
+    ]);
+
+    let deciding = |target| set.rule_for_tool(&tool("write_file"), target).map(|rule| rule.action);
+
+    assert_eq!(deciding("/work/a.txt"), Some(PermissionAction::Allow));
+    assert_eq!(deciding("/elsewhere"), Some(PermissionAction::Deny));
+    assert_eq!(rules(&[]).rule_for_tool(&tool("write_file"), "/elsewhere"), None);
+}
+
+#[test]
+fn a_fix_survives_being_stored_and_read_back() {
+    let rule = PermissionRule::new("bash", "git push *", PermissionAction::Deny).with_fix("Open a pull request.");
+    let plain = PermissionRule::new("bash", "ls", PermissionAction::Allow);
+
+    let stored = serde_json::to_value(PermissionRuleSet::new(vec![rule.clone(), plain.clone()])).expect("serializes");
+    let read: PermissionRuleSet = serde_json::from_value(stored.clone()).expect("deserializes");
+
+    assert_eq!(read.rules(), [rule, plain]);
+    assert!(stored[1].get("fix").is_none(), "a rule without a fix stores no fix");
+}

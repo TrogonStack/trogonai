@@ -5,8 +5,8 @@ use trogonai_harness_contracts::{DenialReason, PermissionMode, RuleDecision};
 use trogonai_harness_host::trace_log;
 use trogonai_harness_permissions::classification::ReviewTurnContext;
 use trogonai_harness_permissions::grant::SessionGrants;
-use trogonai_harness_permissions::rule::PermissionRuleSet;
-use trogonai_harness_permissions::rule_match::rule_decision_for;
+use trogonai_harness_permissions::rule::{PermissionRule, PermissionRuleSet};
+use trogonai_harness_permissions::rule_match::rule_for;
 use trogonai_harness_permissions::session_state::{ConfirmedDecision, SessionPermissions};
 use trogonai_harness_permissions::target::{CallTargets, TargetKind};
 use trogonai_harness_types::ToolCall;
@@ -173,9 +173,10 @@ impl ResolvedAdmission<'_> {
         let mut all_by_rule = true;
         let mut used_grant = false;
         for entry in policy_targets.iter() {
-            match rule_decision_for(self.rules, self.scope.primary(), &tool, &entry.target, kind) {
+            let matched = rule_for(self.rules, self.scope.primary(), &tool, &entry.target, kind);
+            match matched.map_or(RuleDecision::None, PermissionRule::decision) {
                 RuleDecision::Deny => {
-                    return Ok(PermissionOutcome::refused(DenialReason::PolicyDenied));
+                    return Ok(PermissionOutcome::refused_by_rule(matched.map(PermissionRule::denying)));
                 }
                 RuleDecision::Allow => {}
                 RuleDecision::Ask => {
@@ -213,6 +214,7 @@ impl ResolvedAdmission<'_> {
                 tool_failure: None,
                 feedback: None,
                 auto_review: None,
+                rule: None,
             });
         }
 
@@ -293,6 +295,7 @@ impl ResolvedAdmission<'_> {
             tool_failure,
             feedback,
             auto_review,
+            rule: None,
         })
     }
 

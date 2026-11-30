@@ -250,7 +250,17 @@ fn a_rule_refusing_the_parent_is_reported_even_when_the_entry_only_asks() {
     ))
     .expect("the target resolves");
 
-    assert_eq!(policy, FileTargetPolicy::Denied { target_index: 1 });
+    assert_eq!(
+        policy,
+        FileTargetPolicy::Denied {
+            target_index: 1,
+            rule: Some(trogonai_harness_contracts::DenyingRule::new(
+                "edit",
+                "existing/a/b",
+                None
+            )),
+        }
+    );
 }
 
 #[test]
@@ -268,7 +278,13 @@ fn a_grant_covering_everything_does_not_reopen_a_directory_a_rule_closed() {
     ))
     .expect("the target resolves");
 
-    assert_eq!(policy, FileTargetPolicy::Denied { target_index: 2 });
+    assert_eq!(
+        policy,
+        FileTargetPolicy::Denied {
+            target_index: 2,
+            rule: Some(trogonai_harness_contracts::DenyingRule::new("edit", "existing/a", None)),
+        }
+    );
 }
 
 #[test]
@@ -384,7 +400,13 @@ fn the_workspace_root_itself_matches_a_rule_written_as_a_dot() {
     ))
     .expect("the target resolves");
 
-    assert_eq!(policy, FileTargetPolicy::Denied { target_index: 1 });
+    assert_eq!(
+        policy,
+        FileTargetPolicy::Denied {
+            target_index: 1,
+            rule: Some(trogonai_harness_contracts::DenyingRule::new("edit", ".", None)),
+        }
+    );
 }
 
 #[test]

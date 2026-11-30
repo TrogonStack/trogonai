@@ -15,7 +15,7 @@ use trogonai_harness_workspace::WorkspaceRoot;
 use crate::grant::SessionGrants;
 use crate::mutation::{FileTargetPolicy, FileTargetPreparer, evaluate_prepared};
 use crate::projection::RuleProjection;
-use crate::rule::PermissionRuleSet;
+use crate::rule::{PermissionRule, PermissionRuleSet};
 use crate::snapshot::PermissionsSnapshot;
 use crate::target::{ArgumentTargets, TargetError, TargetResolver};
 
@@ -124,12 +124,25 @@ impl RuleGate {
     }
 
     fn resolved_path_decision(&self, spec: &ToolSpec, path: &str, context: &ToolContext) -> RuleDecision {
+        self.resolved_path_match(spec, path, context).0
+    }
+
+    /// What the rules say about `path`, with the rule that said it.
+    ///
+    /// A path read with no workspace to resolve it against is refused with no
+    /// rule to name, because no rule was consulted.
+    fn resolved_path_match(
+        &self,
+        spec: &ToolSpec,
+        path: &str,
+        context: &ToolContext,
+    ) -> (RuleDecision, Option<&PermissionRule>) {
         let kind = crate::target::TargetKind::from(spec.permission_target);
-        if self.resolved_read_projection && kind.is_path() {
+        let rule = if self.resolved_read_projection && kind.is_path() {
             let Some(root) = context.primary_root().and_then(|path| WorkspaceRoot::new(path).ok()) else {
-                return RuleDecision::Deny;
+                return (RuleDecision::Deny, None);
             };
-            crate::rule_match::rule_decision_for(
+            crate::rule_match::rule_for(
                 self.rules(),
                 &root,
                 &spec.name,
@@ -137,8 +150,9 @@ impl RuleGate {
                 kind,
             )
         } else {
-            self.rules().decision_for_tool(&spec.name, path, RuleDecision::None)
-        }
+            self.rules().rule_for_tool(&spec.name, path)
+        };
+        (rule.map_or(RuleDecision::None, PermissionRule::decision), rule)
     }
 
     /// What happens when no rule and no grant speaks.
@@ -166,6 +180,7 @@ impl RuleGate {
         let refuse = |reason: String| PermissionDecision::Deny {
             reason,
             denial: DenialReason::PermissionRequired,
+            rule: None,
         };
 
         let input = match mutation_input(spec, arguments) {
@@ -210,10 +225,10 @@ impl RuleGate {
             &self.grants,
             &self.local_grants,
         ) {
-            FileTargetPolicy::Denied { target_index } => PermissionDecision::policy_denied(format!(
-                "a permission rule denies {} on {}",
-                spec.name, paths[target_index]
-            )),
+            FileTargetPolicy::Denied { target_index, rule } => PermissionDecision::denied_by_rule(
+                format!("a permission rule denies {} on {}", spec.name, paths[target_index]),
+                rule,
+            ),
             FileTargetPolicy::Allowed(targets) => PermissionDecision::allow(format!(
                 "{} on {} is already permitted",
                 spec.name,
@@ -244,6 +259,7 @@ impl RuleGate {
         PermissionDecision::Deny {
             reason: format!("{} is not read-only and no rule permits it", spec.name),
             denial: DenialReason::PermissionRequired,
+            rule: None,
         }
     }
 }
@@ -325,6 +341,7 @@ impl PermissionGate for RuleGate {
                 return PermissionDecision::Deny {
                     reason: error.to_string(),
                     denial: DenialReason::PermissionRequired,
+                    rule: None,
                 };
             }
         };
@@ -333,12 +350,13 @@ impl PermissionGate for RuleGate {
         let mut authorized_by_rule = true;
         for entry in targets.iter() {
             let target = entry.target.as_str();
-            match self.resolved_path_decision(spec, target, context) {
+            let (decision, rule) = self.resolved_path_match(spec, target, context);
+            match decision {
                 RuleDecision::Deny => {
-                    return PermissionDecision::policy_denied(format!(
-                        "a permission rule denies {} on {target}",
-                        spec.name
-                    ));
+                    return PermissionDecision::denied_by_rule(
+                        format!("a permission rule denies {} on {target}", spec.name),
+                        rule.map(PermissionRule::denying),
+                    );
                 }
                 RuleDecision::Allow => {}
                 // A grant answers an `ask` rule for the target it names, and only
