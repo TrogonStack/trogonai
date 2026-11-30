@@ -6,10 +6,11 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use trogon_sandbox_contract::{
-    CancelIntent, DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, LeaseId, ProviderKind, WorkerId,
+    CancelIntent, DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, LeaseId, ProviderKind, TenantId,
+    WorkerId,
 };
 
-use crate::constants::{HAS_EPOCH_COLUMN, MAX_RECEIPT_BYTES};
+use crate::constants::{HAS_EPOCH_COLUMN, HAS_TENANT_COLUMN, MAX_RECEIPT_BYTES};
 use crate::subjects::provider_token;
 use crate::{AttemptLedgerError, AttemptPhase, CleanupState};
 
@@ -43,13 +44,18 @@ pub(crate) fn initialize(
             allocation_started INTEGER NOT NULL CHECK (allocation_started IN (0, 1)),
             backend_cleaned INTEGER NOT NULL CHECK (backend_cleaned IN (0, 1)),
             receipt BLOB,
-            epoch TEXT
+            epoch TEXT,
+            tenant TEXT
         );
         CREATE INDEX IF NOT EXISTS attempts_by_phase ON attempts(phase);",
     )?;
     let has_epoch: bool = tx.query_row(HAS_EPOCH_COLUMN, [], |row| row.get(0))?;
     if !has_epoch {
         tx.execute("ALTER TABLE attempts ADD COLUMN epoch TEXT", [])?;
+    }
+    let has_tenant: bool = tx.query_row(HAS_TENANT_COLUMN, [], |row| row.get(0))?;
+    if !has_tenant {
+        tx.execute("ALTER TABLE attempts ADD COLUMN tenant TEXT", [])?;
     }
     let version: Option<String> = tx
         .query_row("SELECT value FROM metadata WHERE key = 'version'", [], |row| row.get(0))
@@ -102,10 +108,11 @@ pub(crate) fn write_state(database: &Connection, state: &CleanupState) -> Result
         return Err(AttemptLedgerError::ReceiptTooLarge);
     }
     let changed = database.execute(
-        "INSERT INTO attempts(attempt_id,lease_id,phase,intent,allocation_started,backend_cleaned,receipt,epoch)
-        VALUES (?1,?2,?3,?4,?5,?6,?7,?8)
+        "INSERT INTO attempts(attempt_id,lease_id,phase,intent,allocation_started,backend_cleaned,receipt,epoch,tenant)
+        VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)
         ON CONFLICT(attempt_id) DO UPDATE SET phase=excluded.phase,intent=excluded.intent,
-            allocation_started=excluded.allocation_started,backend_cleaned=excluded.backend_cleaned,receipt=excluded.receipt
+            allocation_started=excluded.allocation_started,backend_cleaned=excluded.backend_cleaned,receipt=excluded.receipt,
+            tenant=excluded.tenant
         WHERE attempts.lease_id=excluded.lease_id AND attempts.epoch IS excluded.epoch",
         params![
             state.identity.target.attempt_id.as_str(),
@@ -115,7 +122,8 @@ pub(crate) fn write_state(database: &Connection, state: &CleanupState) -> Result
             state.allocation_started,
             state.backend_cleaned,
             receipt,
-            state.identity.target.epoch.map(|epoch| epoch.get().to_string())
+            state.identity.target.epoch.map(|epoch| epoch.get().to_string()),
+            state.tenant.as_ref().map(TenantId::as_str)
         ],
     )?;
     if changed != 1 {
@@ -124,7 +132,16 @@ pub(crate) fn write_state(database: &Connection, state: &CleanupState) -> Result
     Ok(())
 }
 
-type Row = (String, i64, i64, bool, bool, Option<Vec<u8>>, Option<String>);
+type Row = (
+    String,
+    i64,
+    i64,
+    bool,
+    bool,
+    Option<Vec<u8>>,
+    Option<String>,
+    Option<String>,
+);
 
 pub(crate) fn read_state(
     database: &Connection,
@@ -134,7 +151,7 @@ pub(crate) fn read_state(
 ) -> Result<Option<CleanupState>, AttemptLedgerError> {
     let row: Option<Row> = database
         .query_row(
-            "SELECT lease_id,phase,intent,allocation_started,backend_cleaned,receipt,epoch FROM attempts WHERE attempt_id=?1",
+            "SELECT lease_id,phase,intent,allocation_started,backend_cleaned,receipt,epoch,tenant FROM attempts WHERE attempt_id=?1",
             [attempt.as_str()],
             |row| {
                 Ok((
@@ -145,11 +162,12 @@ pub(crate) fn read_state(
                     row.get(4)?,
                     row.get(5)?,
                     row.get(6)?,
+                    row.get(7)?,
                 ))
             },
         )
         .optional()?;
-    let Some((lease_id, phase, intent, allocation_started, backend_cleaned, receipt, epoch)) = row else {
+    let Some((lease_id, phase, intent, allocation_started, backend_cleaned, receipt, epoch, tenant)) = row else {
         return Ok(None);
     };
     let epoch = epoch
@@ -160,6 +178,9 @@ pub(crate) fn read_state(
                 .and_then(|value| LeaseEpoch::new(value).ok())
                 .ok_or(AttemptLedgerError::InvalidEpoch)
         })
+        .transpose()?;
+    let tenant = tenant
+        .map(|value| TenantId::new(value).map_err(AttemptLedgerError::InvalidTenant))
         .transpose()?;
     let intent = match intent {
         0 => CancelIntent::Release,
@@ -181,6 +202,7 @@ pub(crate) fn read_state(
         allocation_started,
         backend_cleaned,
         receipt: receipt.map(|bytes| serde_json::from_slice(&bytes)).transpose()?,
+        tenant,
     }))
 }
 

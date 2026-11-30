@@ -79,10 +79,14 @@ async fn assert_fenced(ledger: &AttemptLedger, expected: &LeaseAttemptIdentity) 
     assert_eq!(state.phase, AttemptPhase::CleanupRequested);
     let allocations = AtomicUsize::new(0);
     let outcome = ledger
-        .dispatch(expected, || async {
-            allocations.fetch_add(1, Ordering::SeqCst);
-            receipt()
-        })
+        .dispatch(
+            expected,
+            &trogon_sandbox_contract::TenantId::new("tenant-a")?,
+            || async {
+                allocations.fetch_add(1, Ordering::SeqCst);
+                receipt()
+            },
+        )
         .await;
     assert!(
         matches!(outcome, Err(AttemptLedgerError::Cancelled)),
@@ -98,7 +102,13 @@ async fn default_reopen_still_fences_ready_receipts() -> TestResult {
     let path = dir.path().join("attempts.sqlite3");
     let ledger = open(&path)?;
     let expected = identity()?;
-    let native = ledger.dispatch(&expected, || async { receipt() }).await?;
+    let native = ledger
+        .dispatch(
+            &expected,
+            &trogon_sandbox_contract::TenantId::new("tenant-a")?,
+            || async { receipt() },
+        )
+        .await?;
     drop(ledger);
 
     let ledger = open(&path)?;
@@ -119,7 +129,13 @@ async fn adoption_reopen_retains_exact_ready_assignment_without_reallocation() -
     let path = dir.path().join("attempts.sqlite3");
     let ledger = open(&path)?;
     let expected = identity()?;
-    let native = ledger.dispatch(&expected, || async { receipt() }).await?;
+    let native = ledger
+        .dispatch(
+            &expected,
+            &trogon_sandbox_contract::TenantId::new("tenant-a")?,
+            || async { receipt() },
+        )
+        .await?;
     assert_eq!(native.worker_id.as_ref(), Some(&expected.target.worker_id));
     assert_eq!(native.attempt_id.as_ref(), Some(&expected.target.attempt_id));
     assert_eq!(native.epoch, expected.target.epoch);
@@ -143,10 +159,14 @@ async fn adoption_reopen_retains_exact_ready_assignment_without_reallocation() -
         assert_eq!(state.receipt.as_ref(), Some(&native));
         let allocations = AtomicUsize::new(0);
         let replay = ledger
-            .dispatch(&expected, || async {
-                allocations.fetch_add(1, Ordering::SeqCst);
-                receipt()
-            })
+            .dispatch(
+                &expected,
+                &trogon_sandbox_contract::TenantId::new("tenant-a")?,
+                || async {
+                    allocations.fetch_add(1, Ordering::SeqCst);
+                    receipt()
+                },
+            )
             .await?;
         assert_eq!(replay, native);
         assert_eq!(allocations.load(Ordering::SeqCst), 0);
@@ -162,12 +182,16 @@ async fn adoption_reopen_never_promotes_interrupted_allocation() -> TestResult {
         let ledger = open(&path)?;
         let expected = identity()?;
         let outcome = ledger
-            .dispatch(&expected, || async {
-                if has_receipt {
-                    ledger.record_backend_receipt(&expected, receipt()?).await?;
-                }
-                Err::<ProviderLease, Boxed>(boxed("allocation reply was lost before Ready"))
-            })
+            .dispatch(
+                &expected,
+                &trogon_sandbox_contract::TenantId::new("tenant-a")?,
+                || async {
+                    if has_receipt {
+                        ledger.record_backend_receipt(&expected, receipt()?).await?;
+                    }
+                    Err::<ProviderLease, Boxed>(boxed("allocation reply was lost before Ready"))
+                },
+            )
             .await;
         assert!(outcome.is_err());
         let states = ledger.try_states().await?;
@@ -191,13 +215,19 @@ async fn adoption_reopen_preserves_explicit_release_and_purge_fences() -> TestRe
         let path = dir.path().join("attempts.sqlite3");
         let ledger = open(&path)?;
         let expected = identity()?;
-        let native = ledger.dispatch(&expected, || async { receipt() }).await?;
+        let native = ledger
+            .dispatch(
+                &expected,
+                &trogon_sandbox_contract::TenantId::new("tenant-a")?,
+                || async { receipt() },
+            )
+            .await?;
         let request = ProviderCleanupRequest {
             identity: expected.clone(),
             intent,
         };
         let response = ledger
-            .cleanup(&request, |_| async {
+            .cleanup(&request, None, |_| async {
                 Err::<(), Boxed>(boxed("native absence is not proven"))
             })
             .await;
@@ -214,7 +244,7 @@ async fn adoption_reopen_preserves_explicit_release_and_purge_fences() -> TestRe
         let counter = &sound;
         let wanted = expected.clone();
         let response = ledger
-            .cleanup(&request, |state| async move {
+            .cleanup(&request, None, |state| async move {
                 if state.intent == intent && state.identity == wanted {
                     counter.fetch_add(1, Ordering::SeqCst);
                 }
@@ -234,13 +264,19 @@ async fn adoption_reopen_never_replays_a_cleaned_attempt() -> TestResult {
     let path = dir.path().join("attempts.sqlite3");
     let ledger = open(&path)?;
     let expected = identity()?;
-    ledger.dispatch(&expected, || async { receipt() }).await?;
+    ledger
+        .dispatch(
+            &expected,
+            &trogon_sandbox_contract::TenantId::new("tenant-a")?,
+            || async { receipt() },
+        )
+        .await?;
     let request = ProviderCleanupRequest {
         identity: expected.clone(),
         intent: CancelIntent::Purge,
     };
     assert!(cleaned(
-        &ledger.cleanup(&request, |_| async { Ok::<(), Boxed>(()) }).await
+        &ledger.cleanup(&request, None, |_| async { Ok::<(), Boxed>(()) }).await
     ));
     drop(ledger);
 
@@ -248,10 +284,14 @@ async fn adoption_reopen_never_replays_a_cleaned_attempt() -> TestResult {
     assert!(ledger.try_states().await?.is_empty());
     let allocations = AtomicUsize::new(0);
     let outcome = ledger
-        .dispatch(&expected, || async {
-            allocations.fetch_add(1, Ordering::SeqCst);
-            receipt()
-        })
+        .dispatch(
+            &expected,
+            &trogon_sandbox_contract::TenantId::new("tenant-a")?,
+            || async {
+                allocations.fetch_add(1, Ordering::SeqCst);
+                receipt()
+            },
+        )
         .await;
     assert!(matches!(outcome, Err(AttemptLedgerError::Cancelled)));
     assert_eq!(allocations.load(Ordering::SeqCst), 0);
@@ -266,7 +306,13 @@ async fn adoption_reopen_fences_a_ready_receipt_from_another_epoch() -> TestResu
     let expected = identity()?;
     let mut stale = receipt()?;
     stale.epoch = Some(LeaseEpoch::new(6)?);
-    ledger.dispatch(&expected, || async { Ok::<_, Boxed>(stale) }).await?;
+    ledger
+        .dispatch(
+            &expected,
+            &trogon_sandbox_contract::TenantId::new("tenant-a")?,
+            || async { Ok::<_, Boxed>(stale) },
+        )
+        .await?;
     let states = ledger.try_states().await?;
     assert_eq!(states.first().map(|state| state.phase), Some(AttemptPhase::Ready));
     drop(ledger);
@@ -284,7 +330,11 @@ async fn adoption_reopen_fences_a_ready_receipt_without_native_identity() -> Tes
     let mut incomplete = receipt()?;
     incomplete.sandbox_id = SandboxId::new("   ").map_err(other)?;
     ledger
-        .dispatch(&expected, || async { Ok::<_, Boxed>(incomplete) })
+        .dispatch(
+            &expected,
+            &trogon_sandbox_contract::TenantId::new("tenant-a")?,
+            || async { Ok::<_, Boxed>(incomplete) },
+        )
         .await?;
     let states = ledger.try_states().await?;
     assert_eq!(states.first().map(|state| state.phase), Some(AttemptPhase::Ready));
@@ -324,7 +374,13 @@ async fn adoption_reopen_fences_a_ready_record_that_is_not_coherent() -> TestRes
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("attempts.sqlite3");
         let ledger = open(&path)?;
-        ledger.dispatch(&expected, || async { receipt() }).await?;
+        ledger
+            .dispatch(
+                &expected,
+                &trogon_sandbox_contract::TenantId::new("tenant-a")?,
+                || async { receipt() },
+            )
+            .await?;
         drop(ledger);
         let connection = Connection::open(&path)?;
         match name {
@@ -350,16 +406,20 @@ async fn exact_lease_ownership_survives_every_attempt_phase_and_cleaned_reopen()
     let unknown = LeaseId::new("another-adoption-lease");
     assert!(!ledger.has_lease(&expected.lease_id).await?);
     ledger
-        .dispatch(&expected, || async {
-            let states = ledger.try_states().await?;
-            if states.first().map(|state| state.phase) != Some(AttemptPhase::Starting) {
-                return Err(boxed("the attempt must be Starting while allocating"));
-            }
-            if !ledger.has_lease(&expected.lease_id).await? || ledger.has_lease(&unknown).await? {
-                return Err(boxed("ownership must be exact while allocating"));
-            }
-            receipt()
-        })
+        .dispatch(
+            &expected,
+            &trogon_sandbox_contract::TenantId::new("tenant-a")?,
+            || async {
+                let states = ledger.try_states().await?;
+                if states.first().map(|state| state.phase) != Some(AttemptPhase::Starting) {
+                    return Err(boxed("the attempt must be Starting while allocating"));
+                }
+                if !ledger.has_lease(&expected.lease_id).await? || ledger.has_lease(&unknown).await? {
+                    return Err(boxed("ownership must be exact while allocating"));
+                }
+                receipt()
+            },
+        )
         .await?;
     let states = ledger.try_states().await?;
     assert_eq!(states.first().map(|state| state.phase), Some(AttemptPhase::Ready));
@@ -369,7 +429,7 @@ async fn exact_lease_ownership_survives_every_attempt_phase_and_cleaned_reopen()
         intent: CancelIntent::Release,
     };
     let response = ledger
-        .cleanup(&request, |_| async {
+        .cleanup(&request, None, |_| async {
             Err::<(), Boxed>(boxed("owned native cleanup is still pending"))
         })
         .await;
@@ -381,7 +441,7 @@ async fn exact_lease_ownership_survives_every_attempt_phase_and_cleaned_reopen()
     );
     assert!(ledger.has_lease(&expected.lease_id).await?);
     assert!(cleaned(
-        &ledger.cleanup(&request, |_| async { Ok::<(), Boxed>(()) }).await
+        &ledger.cleanup(&request, None, |_| async { Ok::<(), Boxed>(()) }).await
     ));
     assert!(ledger.try_states().await?.is_empty());
     assert!(
@@ -396,10 +456,14 @@ async fn exact_lease_ownership_survives_every_attempt_phase_and_cleaned_reopen()
     assert!(!ledger.has_lease(&unknown).await?);
     let allocations = AtomicUsize::new(0);
     let outcome = ledger
-        .dispatch(&expected, || async {
-            allocations.fetch_add(1, Ordering::SeqCst);
-            receipt()
-        })
+        .dispatch(
+            &expected,
+            &trogon_sandbox_contract::TenantId::new("tenant-a")?,
+            || async {
+                allocations.fetch_add(1, Ordering::SeqCst);
+                receipt()
+            },
+        )
         .await;
     assert!(
         outcome.is_err(),
@@ -418,7 +482,13 @@ async fn exact_lease_lookup_refuses_missing_or_replaced_backing_file() -> TestRe
     let ledger = open(&path)?;
     let expected = identity()?;
     let unknown = LeaseId::new("another-adoption-lease");
-    ledger.dispatch(&expected, || async { receipt() }).await?;
+    ledger
+        .dispatch(
+            &expected,
+            &trogon_sandbox_contract::TenantId::new("tenant-a")?,
+            || async { receipt() },
+        )
+        .await?;
     assert!(ledger.has_lease(&expected.lease_id).await?);
     assert!(!ledger.has_lease(&unknown).await?);
     std::fs::rename(&path, &retained)?;
@@ -450,7 +520,13 @@ async fn an_adoption_reopen_with_an_undecodable_attempt_id_is_refused() -> TestR
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("attempts.sqlite3");
     let ledger = open(&path)?;
-    ledger.dispatch(&identity()?, || async { receipt() }).await?;
+    ledger
+        .dispatch(
+            &identity()?,
+            &trogon_sandbox_contract::TenantId::new("tenant-a")?,
+            || async { receipt() },
+        )
+        .await?;
     drop(ledger);
     sql(&path, "UPDATE attempts SET attempt_id='bad.id'")?;
     let outcome = AttemptLedger::open_for_adoption(&path, ProviderKind::E2b, Some(worker()?));
@@ -463,7 +539,13 @@ async fn an_adoption_reopen_with_a_corrupt_receipt_is_refused() -> TestResult {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("attempts.sqlite3");
     let ledger = open(&path)?;
-    ledger.dispatch(&identity()?, || async { receipt() }).await?;
+    ledger
+        .dispatch(
+            &identity()?,
+            &trogon_sandbox_contract::TenantId::new("tenant-a")?,
+            || async { receipt() },
+        )
+        .await?;
     drop(ledger);
     sql(&path, "UPDATE attempts SET receipt=X'7B'")?;
     let outcome = AttemptLedger::open_for_adoption(&path, ProviderKind::E2b, Some(worker()?));

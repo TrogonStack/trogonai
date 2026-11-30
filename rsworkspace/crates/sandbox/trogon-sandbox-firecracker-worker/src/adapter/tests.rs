@@ -137,7 +137,7 @@ async fn a_restarted_legacy_attempt_without_resource_proof_stays_unconfirmed() -
             },
         };
         let result = ledger
-            .dispatch(&identity, || async {
+            .dispatch(&identity, &trogon_sandbox_contract::TenantId::new("t")?, || async {
                 ledger
                     .record_backend_receipt(&identity, lease_of(identity.lease_id.as_str(), &identity.lease_id)?)
                     .await?;

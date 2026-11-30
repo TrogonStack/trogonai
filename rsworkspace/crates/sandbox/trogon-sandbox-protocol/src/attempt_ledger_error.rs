@@ -36,6 +36,12 @@ pub enum AttemptLedgerError {
     /// The database belongs to another provider.
     #[error("dispatch database provider mismatch")]
     ProviderMismatch,
+    /// A cleanup was signed for a tenant other than the one the attempt was dispatched for.
+    #[error("the cleanup is signed for another tenant than the attempt's")]
+    CleanupTenantMismatch,
+    /// A stored tenant is not a valid tenant id.
+    #[error("invalid stored tenant: {0}")]
+    InvalidTenant(trogon_sandbox_contract::TenantIdError),
     /// The database holds attempts but no metadata.
     #[error("dispatch database metadata is missing")]
     MetadataMissing,
@@ -136,7 +142,8 @@ impl AttemptLedgerError {
             | Self::ForeignIdentity
             | Self::EmptyLease
             | Self::BackendIdentityChanged
-            | Self::AlreadyStarted => true,
+            | Self::AlreadyStarted
+            | Self::CleanupTenantMismatch => true,
             Self::Io(_)
             | Self::Sqlite(_)
             | Self::Json(_)
@@ -155,6 +162,7 @@ impl AttemptLedgerError {
             | Self::InvalidPhase
             | Self::InvalidIntent
             | Self::InvalidEpoch
+            | Self::InvalidTenant(_)
             | Self::RecoveredAttemptDisappeared
             | Self::ReceiptTooLarge
             | Self::PathUnavailable(_)

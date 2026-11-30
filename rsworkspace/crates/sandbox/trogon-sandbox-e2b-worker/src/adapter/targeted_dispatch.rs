@@ -113,7 +113,7 @@ impl E2bWorkerProvider {
             .reserve(&request.tenant, identity, Some(Recovery::from_request(request)))
             .await?;
         let receipt = ledger
-            .dispatch(identity, || {
+            .dispatch(identity, &request.tenant, || {
                 with_lifecycle(
                     &identity.lease_id,
                     context,
@@ -155,7 +155,7 @@ impl E2bWorkerProvider {
             return failed(error.into());
         }
         ledger
-            .cleanup(request, |state| async move {
+            .cleanup(request, Some(tenant), |state| async move {
                 let receipt = state.receipt.ok_or(E2bDispatchError::CleanupWithoutReceipt)?;
                 self.assignments
                     .bind_native(&state.identity, receipt.sandbox_id.as_str())

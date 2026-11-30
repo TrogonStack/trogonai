@@ -40,7 +40,7 @@ impl DaytonaWorkerProvider {
             Ok::<_, DaytonaProviderError>(lease)
         };
         ledger
-            .dispatch(&identity, || async {
+            .dispatch(&identity, &dispatch.request.tenant, || async {
                 let launched = match &self.lifecycle {
                     Some(js) => with_lifecycle(&dispatch.lease_id, js, allocate()).await,
                     None => allocate().await,
@@ -53,7 +53,12 @@ impl DaytonaWorkerProvider {
     /// Deletes the sandbox a targeted cleanup names, with the native snapshots it still owns, and records the result.
     /// The sandbox is found by the attempt's receipt, so a cleanup still works after a restart lost the worker's own
     /// record of the lease.
-    pub async fn cleanup_dispatch(&self, request: &ProviderCleanupRequest) -> ProviderCleanupResponse {
+    /// `tenant` is the tenant the cleanup was signed for, if any; the ledger refuses one signed for another tenant.
+    pub async fn cleanup_dispatch(
+        &self,
+        request: &ProviderCleanupRequest,
+        tenant: Option<&trogon_sandbox_contract::TenantId>,
+    ) -> ProviderCleanupResponse {
         let failed = |error: DaytonaDispatchError| ProviderCleanupResponse::Failed {
             identity: request.identity.clone(),
             message: error.to_string(),
@@ -67,7 +72,7 @@ impl DaytonaWorkerProvider {
             return failed(DaytonaDispatchError::TargetMismatch);
         }
         ledger
-            .cleanup(request, |state| async move {
+            .cleanup(request, tenant, |state| async move {
                 if state.backend_cleaned {
                     return Ok(());
                 }

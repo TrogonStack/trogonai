@@ -70,7 +70,7 @@ impl Rig {
     }
 
     async fn cleanup(&self, lease: &str, attempt: &str) -> Boxed<ProviderCleanupResponse> {
-        Ok(self.provider().cleanup_dispatch(&cleanup(lease, attempt)?).await)
+        Ok(self.provider().cleanup_dispatch(&cleanup(lease, attempt)?, None).await)
     }
 
     fn created(&self) -> usize {

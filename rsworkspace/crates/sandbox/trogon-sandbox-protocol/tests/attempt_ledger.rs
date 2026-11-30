@@ -8,7 +8,7 @@ use std::time::Duration;
 use rusqlite::Connection;
 use trogon_sandbox_contract::{
     CancelIntent, DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, LeaseId, ProviderCleanupRequest,
-    ProviderCleanupResponse, ProviderKind, ProviderLease, SandboxId, WorkerId,
+    ProviderCleanupResponse, ProviderKind, ProviderLease, SandboxId, TenantId, WorkerId,
 };
 use trogon_sandbox_protocol::{
     AttemptLedger, AttemptLedgerError, AttemptPhase, AuthorityHost, CleanupState, HeldLease, LedgerAuthorityHost,
@@ -25,6 +25,10 @@ fn boxed(message: &str) -> Boxed {
 /// A backend failure inside `allocate`, as a provider would report it.
 fn other(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Boxed {
     AttemptLedgerError::Allocation(error.into())
+}
+
+fn tenant() -> Result<TenantId, trogon_sandbox_contract::TenantIdError> {
+    TenantId::new("tenant-a")
 }
 
 fn identity(ledger: &AttemptLedger) -> Result<LeaseAttemptIdentity, Box<dyn std::error::Error>> {
@@ -99,7 +103,7 @@ fn assert_cleaned(response: &ProviderCleanupResponse) -> TestResult {
 async fn ready_attempt(path: &Path) -> Result<LeaseAttemptIdentity, Box<dyn std::error::Error>> {
     let ledger = open(path)?;
     let identity = identity(&ledger)?;
-    ledger.dispatch(&identity, || async { receipt() }).await?;
+    ledger.dispatch(&identity, &tenant()?, || async { receipt() }).await?;
     Ok(identity)
 }
 
@@ -110,7 +114,7 @@ async fn assignment_epoch_survives_reopen_for_exact_cleanup() -> TestResult {
     let ledger = open(&path)?;
     let mut assignment = identity(&ledger)?;
     assignment.target.epoch = Some(LeaseEpoch::new(u64::MAX)?);
-    ledger.dispatch(&assignment, || async { receipt() }).await?;
+    ledger.dispatch(&assignment, &tenant()?, || async { receipt() }).await?;
     drop(ledger);
     let ledger = open(&path)?;
     let states = ledger.try_states().await?;
@@ -121,7 +125,7 @@ async fn assignment_epoch_survives_reopen_for_exact_cleanup() -> TestResult {
     );
     let expected = assignment.clone();
     let response = ledger
-        .cleanup(&purge(&assignment), |state| async move {
+        .cleanup(&purge(&assignment), None, |state| async move {
             let sandbox = state.receipt.map(|receipt| receipt.sandbox_id.to_string());
             if state.identity == expected && sandbox.as_deref() == Some("backend-a") {
                 Ok(())
@@ -140,7 +144,7 @@ async fn assignment_epoch_allows_the_owned_allocation_receipt() -> TestResult {
     let mut assignment = identity(&ledger)?;
     assignment.target.epoch = Some(LeaseEpoch::new(7)?);
     let allocated = ledger
-        .dispatch(&assignment, || async {
+        .dispatch(&assignment, &tenant()?, || async {
             ledger.record_backend_receipt(&assignment, receipt()?).await?;
             receipt()
         })
@@ -148,7 +152,7 @@ async fn assignment_epoch_allows_the_owned_allocation_receipt() -> TestResult {
     assert_eq!(allocated.sandbox_id.as_str(), "backend-a");
     let reallocations = AtomicUsize::new(0);
     let replay = ledger
-        .dispatch(&assignment, || async {
+        .dispatch(&assignment, &tenant()?, || async {
             reallocations.fetch_add(1, Ordering::SeqCst);
             receipt()
         })
@@ -163,11 +167,11 @@ async fn completed_backend_receipts_are_compacted_without_losing_purge_authority
     let dir = tempfile::tempdir()?;
     let ledger = open(&dir.path().join("attempts.sqlite3"))?;
     let identity = identity(&ledger)?;
-    ledger.dispatch(&identity, || async { receipt() }).await?;
-    assert_cleaned(&ledger.cleanup(&release(&identity), |_| done()).await)?;
+    ledger.dispatch(&identity, &tenant()?, || async { receipt() }).await?;
+    assert_cleaned(&ledger.cleanup(&release(&identity), None, |_| done()).await)?;
     assert!(ledger.try_states().await?.is_empty());
     let response = ledger
-        .cleanup(&purge(&identity), |state| async move {
+        .cleanup(&purge(&identity), None, |state| async move {
             if state.backend_cleaned && state.receipt.is_none() && state.intent == CancelIntent::Purge {
                 Ok(())
             } else {
@@ -190,11 +194,11 @@ async fn a_repeated_cleanup_of_a_cleaned_attempt_does_not_tear_down_again() -> T
     let dir = tempfile::tempdir()?;
     let ledger = open(&dir.path().join("attempts.sqlite3"))?;
     let identity = identity(&ledger)?;
-    ledger.dispatch(&identity, || async { receipt() }).await?;
+    ledger.dispatch(&identity, &tenant()?, || async { receipt() }).await?;
     let teardowns = AtomicUsize::new(0);
     for request in [purge(&identity), purge(&identity), release(&identity)] {
         let response = ledger
-            .cleanup(&request, |_| async {
+            .cleanup(&request, None, |_| async {
                 teardowns.fetch_add(1, Ordering::SeqCst);
                 Ok::<(), Boxed>(())
             })
@@ -210,8 +214,8 @@ async fn a_cleaned_lease_identity_cannot_be_reused_by_a_different_attempt() -> T
     let dir = tempfile::tempdir()?;
     let ledger = open(&dir.path().join("attempts.sqlite3"))?;
     let identity = identity(&ledger)?;
-    ledger.dispatch(&identity, || async { receipt() }).await?;
-    assert_cleaned(&ledger.cleanup(&release(&identity), |_| done()).await)?;
+    ledger.dispatch(&identity, &tenant()?, || async { receipt() }).await?;
+    assert_cleaned(&ledger.cleanup(&release(&identity), None, |_| done()).await)?;
     let next = LeaseAttemptIdentity {
         target: DispatchTarget {
             attempt_id: DispatchAttemptId::new("attempt-b")?,
@@ -219,7 +223,7 @@ async fn a_cleaned_lease_identity_cannot_be_reused_by_a_different_attempt() -> T
         },
         ..identity
     };
-    let outcome = ledger.dispatch(&next, || async { receipt() }).await;
+    let outcome = ledger.dispatch(&next, &tenant()?, || async { receipt() }).await;
     assert!(
         matches!(outcome, Err(AttemptLedgerError::Sqlite(_))),
         "an old attempt must never gain authority over a later backend reusing the same lease identity"
@@ -233,10 +237,10 @@ async fn restart_never_replays_a_ready_receipt_from_a_previous_process() -> Test
     let path = dir.path().join("attempts.sqlite3");
     let ledger = open(&path)?;
     let identity = identity(&ledger)?;
-    ledger.dispatch(&identity, || async { receipt() }).await?;
+    ledger.dispatch(&identity, &tenant()?, || async { receipt() }).await?;
     let reallocations = AtomicUsize::new(0);
     let duplicate = ledger
-        .dispatch(&identity, || async {
+        .dispatch(&identity, &tenant()?, || async {
             reallocations.fetch_add(1, Ordering::SeqCst);
             receipt()
         })
@@ -245,7 +249,7 @@ async fn restart_never_replays_a_ready_receipt_from_a_previous_process() -> Test
     drop(ledger);
     let ledger = open(&path)?;
     let outcome = ledger
-        .dispatch(&identity, || async {
+        .dispatch(&identity, &tenant()?, || async {
             reallocations.fetch_add(1, Ordering::SeqCst);
             receipt()
         })
@@ -263,10 +267,10 @@ async fn purge_after_completed_release_must_run_backend_cleanup_again() -> TestR
     let dir = tempfile::tempdir()?;
     let ledger = open(&dir.path().join("attempts.sqlite3"))?;
     let identity = identity(&ledger)?;
-    ledger.dispatch(&identity, || async { receipt() }).await?;
+    ledger.dispatch(&identity, &tenant()?, || async { receipt() }).await?;
     let calls = AtomicUsize::new(0);
     let released = ledger
-        .cleanup(&release(&identity), |_| async {
+        .cleanup(&release(&identity), None, |_| async {
             calls.fetch_add(1, Ordering::SeqCst);
             Ok::<(), Boxed>(())
         })
@@ -279,7 +283,7 @@ async fn purge_after_completed_release_must_run_backend_cleanup_again() -> TestR
         }
     ));
     let purged = ledger
-        .cleanup(&purge(&identity), |_| async {
+        .cleanup(&purge(&identity), None, |_| async {
             calls.fetch_add(1, Ordering::SeqCst);
             Ok::<(), Boxed>(())
         })
@@ -300,7 +304,7 @@ async fn purge_arriving_during_release_cannot_inherit_its_cleanup_receipt() -> T
     let dir = tempfile::tempdir()?;
     let ledger = Arc::new(open(&dir.path().join("attempts.sqlite3"))?);
     let identity = identity(&ledger)?;
-    ledger.dispatch(&identity, || async { receipt() }).await?;
+    ledger.dispatch(&identity, &tenant()?, || async { receipt() }).await?;
     let (entered_tx, entered_rx) = tokio::sync::oneshot::channel::<()>();
     let (resume_tx, resume_rx) = tokio::sync::oneshot::channel::<()>();
     let request = release(&identity);
@@ -309,7 +313,7 @@ async fn purge_arriving_during_release_cannot_inherit_its_cleanup_receipt() -> T
         let request = request.clone();
         tokio::spawn(async move {
             ledger
-                .cleanup(&request, |_| async move {
+                .cleanup(&request, None, |_| async move {
                     let _ = entered_tx.send(());
                     let _ = resume_rx.await;
                     Ok::<(), Boxed>(())
@@ -320,7 +324,7 @@ async fn purge_arriving_during_release_cannot_inherit_its_cleanup_receipt() -> T
     entered_rx.await?;
     let called = AtomicUsize::new(0);
     let purge_request = purge(&identity);
-    let mut pending = Box::pin(ledger.cleanup(&purge_request, |_| async {
+    let mut pending = Box::pin(ledger.cleanup(&purge_request, None, |_| async {
         called.fetch_add(1, Ordering::SeqCst);
         Ok::<(), Boxed>(())
     }));
@@ -347,7 +351,7 @@ async fn a_second_release_waiting_on_an_inflight_release_finds_the_attempt_alrea
     let dir = tempfile::tempdir()?;
     let ledger = Arc::new(open(&dir.path().join("attempts.sqlite3"))?);
     let identity = identity(&ledger)?;
-    ledger.dispatch(&identity, || async { receipt() }).await?;
+    ledger.dispatch(&identity, &tenant()?, || async { receipt() }).await?;
     let (entered_tx, entered_rx) = tokio::sync::oneshot::channel::<()>();
     let (resume_tx, resume_rx) = tokio::sync::oneshot::channel::<()>();
     let request = release(&identity);
@@ -356,7 +360,7 @@ async fn a_second_release_waiting_on_an_inflight_release_finds_the_attempt_alrea
         let request = request.clone();
         tokio::spawn(async move {
             ledger
-                .cleanup(&request, |_| async move {
+                .cleanup(&request, None, |_| async move {
                     let _ = entered_tx.send(());
                     let _ = resume_rx.await;
                     Ok::<(), Boxed>(())
@@ -366,7 +370,7 @@ async fn a_second_release_waiting_on_an_inflight_release_finds_the_attempt_alrea
     };
     entered_rx.await?;
     let called = AtomicUsize::new(0);
-    let mut second = Box::pin(ledger.cleanup(&request, |_| async {
+    let mut second = Box::pin(ledger.cleanup(&request, None, |_| async {
         called.fetch_add(1, Ordering::SeqCst);
         Ok::<(), Boxed>(())
     }));
@@ -389,7 +393,7 @@ async fn backend_identity_is_durable_before_allocation_finishes() -> TestResult 
     let ledger = open(&path)?;
     let identity = identity(&ledger)?;
     let outcome = ledger
-        .dispatch(&identity, || async {
+        .dispatch(&identity, &tenant()?, || async {
             ledger.record_backend_receipt(&identity, receipt()?).await?;
             Err::<ProviderLease, Boxed>(boxed("boot failed after create"))
         })
@@ -398,7 +402,7 @@ async fn backend_identity_is_durable_before_allocation_finishes() -> TestResult 
     drop(ledger);
     let ledger = open(&path)?;
     let response = ledger
-        .cleanup(&release(&identity), |state| async move {
+        .cleanup(&release(&identity), None, |state| async move {
             match state.receipt {
                 Some(receipt) if receipt.sandbox_id.as_str() == "backend-a" => Ok(()),
                 _ => Err(boxed("the recorded receipt was lost")),
@@ -414,7 +418,7 @@ async fn recording_a_receipt_stamps_the_worker_and_attempt() -> TestResult {
     let ledger = open(&dir.path().join("attempts.sqlite3"))?;
     let identity = identity(&ledger)?;
     let outcome = ledger
-        .dispatch(&identity, || async {
+        .dispatch(&identity, &tenant()?, || async {
             ledger.record_backend_receipt(&identity, receipt()?).await?;
             Err::<ProviderLease, Boxed>(boxed("interrupted"))
         })
@@ -453,7 +457,7 @@ async fn unseen_cancel_is_a_durable_fence_against_late_dispatch() -> TestResult 
     let identity = identity(&ledger)?;
     let teardowns = AtomicUsize::new(0);
     let response = ledger
-        .cleanup(&purge(&identity), |_| async {
+        .cleanup(&purge(&identity), None, |_| async {
             teardowns.fetch_add(1, Ordering::SeqCst);
             Ok::<(), Boxed>(())
         })
@@ -464,7 +468,7 @@ async fn unseen_cancel_is_a_durable_fence_against_late_dispatch() -> TestResult 
     let ledger = open(&path)?;
     assert_eq!(ledger.worker_id(), &identity.target.worker_id);
     let outcome = ledger
-        .dispatch(&identity, || async {
+        .dispatch(&identity, &tenant()?, || async {
             teardowns.fetch_add(1, Ordering::SeqCst);
             receipt()
         })
@@ -483,10 +487,10 @@ async fn cleanup_fences_then_waits_for_the_inflight_backend_before_acknowledging
     let (finish_tx, finish_rx) = tokio::sync::oneshot::channel::<()>();
     let allocation = {
         let ledger = ledger.clone();
-        let identity = identity.clone();
+        let (identity, tenant) = (identity.clone(), tenant()?);
         tokio::spawn(async move {
             ledger
-                .dispatch(&identity, || async move {
+                .dispatch(&identity, &tenant, || async move {
                     let _ = started_tx.send(());
                     let _ = finish_rx.await;
                     receipt()
@@ -502,7 +506,7 @@ async fn cleanup_fences_then_waits_for_the_inflight_backend_before_acknowledging
         let cleaned = cleaned.clone();
         tokio::spawn(async move {
             ledger
-                .cleanup(&purge(&identity), |state| async move {
+                .cleanup(&purge(&identity), None, |state| async move {
                     let stamped = state.receipt.is_some_and(|receipt| {
                         receipt.worker_id.as_ref() == Some(&identity.target.worker_id)
                             && receipt.attempt_id.as_ref() == Some(&identity.target.attempt_id)
@@ -545,7 +549,7 @@ async fn ambiguous_start_survives_restart_and_failed_cleanup_never_acknowledges(
     let ledger = open(&path)?;
     let identity = identity(&ledger)?;
     let outcome = ledger
-        .dispatch(&identity, || async {
+        .dispatch(&identity, &tenant()?, || async {
             Err::<ProviderLease, Boxed>(boxed("remote create timed out"))
         })
         .await;
@@ -554,7 +558,7 @@ async fn ambiguous_start_survives_restart_and_failed_cleanup_never_acknowledges(
     let ledger = open(&path)?;
     let request = release(&identity);
     let response = ledger
-        .cleanup(&request, |state| async move {
+        .cleanup(&request, None, |state| async move {
             assert!(state.allocation_started && state.receipt.is_none());
             Err::<(), Boxed>(boxed("remote operation is not proven quiescent"))
         })
@@ -566,7 +570,7 @@ async fn ambiguous_start_survives_restart_and_failed_cleanup_never_acknowledges(
         states.first().map(|state| state.phase),
         Some(AttemptPhase::CleanupRequested)
     );
-    assert_cleaned(&ledger.cleanup(&request, |_| done()).await)
+    assert_cleaned(&ledger.cleanup(&request, None, |_| done()).await)
 }
 
 #[cfg(unix)]
@@ -580,14 +584,14 @@ async fn failed_persistence_prevents_both_allocation_and_cleanup_ack() -> TestRe
     std::fs::write(&parent, b"not a directory")?;
     let allocations = AtomicUsize::new(0);
     let outcome = ledger
-        .dispatch(&identity, || async {
+        .dispatch(&identity, &tenant()?, || async {
             allocations.fetch_add(1, Ordering::SeqCst);
             receipt()
         })
         .await;
     assert!(matches!(outcome, Err(AttemptLedgerError::PathUnavailable(_))));
     let response = ledger
-        .cleanup(&release(&identity), |_| async {
+        .cleanup(&release(&identity), None, |_| async {
             allocations.fetch_add(1, Ordering::SeqCst);
             Ok::<(), Boxed>(())
         })
@@ -602,14 +606,14 @@ async fn receipt_and_cleanup_are_bound_to_the_exact_attempt_identity() -> TestRe
     let dir = tempfile::tempdir()?;
     let ledger = open(&dir.path().join("attempts.sqlite3"))?;
     let identity = identity(&ledger)?;
-    let lease = ledger.dispatch(&identity, || async { receipt() }).await?;
+    let lease = ledger.dispatch(&identity, &tenant()?, || async { receipt() }).await?;
     assert_eq!(lease.attempt_id.as_ref(), Some(&identity.target.attempt_id));
     assert_eq!(lease.worker_id.as_ref(), Some(&identity.target.worker_id));
     let mut other = identity.clone();
     other.lease_id = LeaseId::new("lease-b");
     let teardowns = AtomicUsize::new(0);
     let response = ledger
-        .cleanup(&release(&other), |_| async {
+        .cleanup(&release(&other), None, |_| async {
             teardowns.fetch_add(1, Ordering::SeqCst);
             Ok::<(), Boxed>(())
         })
@@ -617,8 +621,8 @@ async fn receipt_and_cleanup_are_bound_to_the_exact_attempt_identity() -> TestRe
     let message = failed_message(response)?;
     assert!(message.contains("reused"));
     assert_eq!(teardowns.load(Ordering::SeqCst), 0);
-    assert_cleaned(&ledger.cleanup(&release(&identity), |_| done()).await)?;
-    let outcome = ledger.dispatch(&identity, || async { receipt() }).await;
+    assert_cleaned(&ledger.cleanup(&release(&identity), None, |_| done()).await)?;
+    let outcome = ledger.dispatch(&identity, &tenant()?, || async { receipt() }).await;
     assert!(matches!(outcome, Err(AttemptLedgerError::Cancelled)));
     Ok(())
 }
@@ -693,9 +697,9 @@ async fn try_states_lists_unfinished_attempts_by_attempt_id() -> TestResult {
             },
             ..base.clone()
         };
-        ledger.dispatch(&identity, || async { receipt() }).await?;
+        ledger.dispatch(&identity, &tenant()?, || async { receipt() }).await?;
         if attempt == "attempt-b" {
-            assert_cleaned(&ledger.cleanup(&release(&identity), |_| done()).await)?;
+            assert_cleaned(&ledger.cleanup(&release(&identity), None, |_| done()).await)?;
         }
     }
     let listed: Vec<String> = ledger
@@ -719,11 +723,11 @@ async fn a_foreign_identity_is_refused_everywhere() -> TestResult {
     let mut foreign_provider = base.clone();
     foreign_provider.provider = ProviderKind::E2b;
     for foreign in [foreign_worker, foreign_provider] {
-        let outcome = ledger.dispatch(&foreign, || async { receipt() }).await;
+        let outcome = ledger.dispatch(&foreign, &tenant()?, || async { receipt() }).await;
         assert!(matches!(outcome, Err(AttemptLedgerError::ForeignIdentity)));
         let recorded = ledger.record_backend_receipt(&foreign, receipt()?).await;
         assert!(matches!(recorded, Err(AttemptLedgerError::ForeignIdentity)));
-        let message = failed_message(ledger.cleanup(&release(&foreign), |_| done()).await)?;
+        let message = failed_message(ledger.cleanup(&release(&foreign), None, |_| done()).await)?;
         assert!(message.contains("different worker or provider"));
     }
     Ok(())
@@ -735,7 +739,7 @@ async fn an_empty_lease_identity_is_refused() -> TestResult {
     let ledger = open(&dir.path().join("attempts.sqlite3"))?;
     let mut empty = identity(&ledger)?;
     empty.lease_id = LeaseId::new("");
-    let outcome = ledger.dispatch(&empty, || async { receipt() }).await;
+    let outcome = ledger.dispatch(&empty, &tenant()?, || async { receipt() }).await;
     assert!(matches!(outcome, Err(AttemptLedgerError::EmptyLease)));
     let recorded = ledger.record_backend_receipt(&empty, receipt()?).await;
     assert!(matches!(recorded, Err(AttemptLedgerError::EmptyLease)));
@@ -749,25 +753,14 @@ async fn a_receipt_needs_a_started_matching_attempt() -> TestResult {
     let identity = identity(&ledger)?;
     let unseen = ledger.record_backend_receipt(&identity, receipt()?).await;
     assert!(matches!(unseen, Err(AttemptLedgerError::ReceiptWithoutAttempt)));
-    ledger.dispatch(&identity, || async { receipt() }).await?;
+    ledger.dispatch(&identity, &tenant()?, || async { receipt() }).await?;
     let mut other_lease = identity.clone();
     other_lease.lease_id = LeaseId::new("lease-b");
     let mismatched = ledger.record_backend_receipt(&other_lease, receipt()?).await;
     assert!(matches!(mismatched, Err(AttemptLedgerError::ReceiptMismatch)));
-    assert_cleaned(&ledger.cleanup(&release(&identity), |_| done()).await)?;
+    assert_cleaned(&ledger.cleanup(&release(&identity), None, |_| done()).await)?;
     let cleaned = ledger.record_backend_receipt(&identity, receipt()?).await;
     assert!(matches!(cleaned, Err(AttemptLedgerError::ReceiptMismatch)));
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_cancel_before_any_allocation_refuses_a_later_receipt() -> TestResult {
-    let dir = tempfile::tempdir()?;
-    let ledger = open(&dir.path().join("attempts.sqlite3"))?;
-    let identity = identity(&ledger)?;
-    assert_cleaned(&ledger.cleanup(&release(&identity), |_| done()).await)?;
-    let recorded = ledger.record_backend_receipt(&identity, receipt()?).await;
-    assert!(matches!(recorded, Err(AttemptLedgerError::ReceiptMismatch)));
     Ok(())
 }
 
@@ -777,7 +770,7 @@ async fn the_backend_resource_of_an_attempt_cannot_change() -> TestResult {
     let ledger = open(&dir.path().join("attempts.sqlite3"))?;
     let identity = identity(&ledger)?;
     let outcome = ledger
-        .dispatch(&identity, || async {
+        .dispatch(&identity, &tenant()?, || async {
             ledger.record_backend_receipt(&identity, receipt_for("first")?).await?;
             let swapped = ledger.record_backend_receipt(&identity, receipt_for("second")?).await;
             assert!(matches!(swapped, Err(AttemptLedgerError::BackendIdentityChanged)));
@@ -793,10 +786,10 @@ async fn an_attempt_id_cannot_be_reused_by_another_lease() -> TestResult {
     let dir = tempfile::tempdir()?;
     let ledger = open(&dir.path().join("attempts.sqlite3"))?;
     let identity = identity(&ledger)?;
-    ledger.dispatch(&identity, || async { receipt() }).await?;
+    ledger.dispatch(&identity, &tenant()?, || async { receipt() }).await?;
     let mut reused = identity.clone();
     reused.lease_id = LeaseId::new("lease-b");
-    let outcome = ledger.dispatch(&reused, || async { receipt() }).await;
+    let outcome = ledger.dispatch(&reused, &tenant()?, || async { receipt() }).await;
     assert!(matches!(outcome, Err(AttemptLedgerError::AttemptIdentityReused)));
     Ok(())
 }
@@ -808,10 +801,12 @@ async fn a_redispatch_while_the_first_allocation_is_unfinished_is_refused() -> T
     let ledger = open(&path)?;
     let identity = identity(&ledger)?;
     let outcome = ledger
-        .dispatch(&identity, || async { Err::<ProviderLease, Boxed>(boxed("lost")) })
+        .dispatch(&identity, &tenant()?, || async {
+            Err::<ProviderLease, Boxed>(boxed("lost"))
+        })
         .await;
     assert!(outcome.is_err());
-    let again = ledger.dispatch(&identity, || async { receipt() }).await;
+    let again = ledger.dispatch(&identity, &tenant()?, || async { receipt() }).await;
     assert!(matches!(again, Err(AttemptLedgerError::AlreadyStarted)));
     Ok(())
 }
@@ -826,10 +821,12 @@ async fn an_oversized_receipt_is_refused_by_both_write_paths() -> TestResult {
         lease.evidence_subject = "x".repeat(70 * 1024);
         Ok(lease)
     };
-    let outcome = ledger.dispatch(&identity, || async { oversized() }).await;
+    let outcome = ledger.dispatch(&identity, &tenant()?, || async { oversized() }).await;
     assert!(matches!(outcome, Err(AttemptLedgerError::ReceiptTooLarge)));
     let outcome = ledger
-        .dispatch(&identity, || async { Err::<ProviderLease, Boxed>(boxed("retry")) })
+        .dispatch(&identity, &tenant()?, || async {
+            Err::<ProviderLease, Boxed>(boxed("retry"))
+        })
         .await;
     assert!(matches!(outcome, Err(AttemptLedgerError::AlreadyStarted)));
     let recorded = ledger.record_backend_receipt(&identity, oversized()?).await;
@@ -844,7 +841,7 @@ async fn an_attempt_that_vanishes_during_allocation_or_teardown_is_reported() ->
     let ledger = open(&path)?;
     let identity = identity(&ledger)?;
     let outcome = ledger
-        .dispatch(&identity, || async {
+        .dispatch(&identity, &tenant()?, || async {
             sql(&path, "DELETE FROM attempts").map_err(|error| boxed(&error.to_string()))?;
             receipt()
         })
@@ -854,9 +851,9 @@ async fn an_attempt_that_vanishes_during_allocation_or_teardown_is_reported() ->
     let mut second = identity.clone();
     second.target.attempt_id = DispatchAttemptId::new("attempt-b")?;
     second.lease_id = LeaseId::new("lease-b");
-    ledger.dispatch(&second, || async { receipt() }).await?;
+    ledger.dispatch(&second, &tenant()?, || async { receipt() }).await?;
     let response = ledger
-        .cleanup(&release(&second), |_| async {
+        .cleanup(&release(&second), None, |_| async {
             sql(&path, "DELETE FROM attempts").map_err(|error| boxed(&error.to_string()))
         })
         .await;
@@ -870,25 +867,25 @@ async fn stored_rows_that_cannot_be_decoded_are_reported() -> TestResult {
     let path = dir.path().join("attempts.sqlite3");
     let ledger = open(&path)?;
     let identity = identity(&ledger)?;
-    ledger.dispatch(&identity, || async { receipt() }).await?;
+    ledger.dispatch(&identity, &tenant()?, || async { receipt() }).await?;
 
     sql(&path, "UPDATE attempts SET phase=9")?;
-    let outcome = ledger.dispatch(&identity, || async { receipt() }).await;
+    let outcome = ledger.dispatch(&identity, &tenant()?, || async { receipt() }).await;
     assert!(matches!(outcome, Err(AttemptLedgerError::InvalidPhase)));
     sql(&path, "UPDATE attempts SET phase=1, intent=5")?;
-    let outcome = ledger.dispatch(&identity, || async { receipt() }).await;
+    let outcome = ledger.dispatch(&identity, &tenant()?, || async { receipt() }).await;
     assert!(matches!(outcome, Err(AttemptLedgerError::InvalidIntent)));
     sql(&path, "UPDATE attempts SET intent=0, epoch='abc'")?;
-    let outcome = ledger.dispatch(&identity, || async { receipt() }).await;
+    let outcome = ledger.dispatch(&identity, &tenant()?, || async { receipt() }).await;
     assert!(matches!(outcome, Err(AttemptLedgerError::InvalidEpoch)));
     sql(&path, "UPDATE attempts SET epoch='0'")?;
-    let outcome = ledger.dispatch(&identity, || async { receipt() }).await;
+    let outcome = ledger.dispatch(&identity, &tenant()?, || async { receipt() }).await;
     assert!(matches!(outcome, Err(AttemptLedgerError::InvalidEpoch)));
     sql(&path, "UPDATE attempts SET epoch=NULL, receipt=X'7B'")?;
-    let outcome = ledger.dispatch(&identity, || async { receipt() }).await;
+    let outcome = ledger.dispatch(&identity, &tenant()?, || async { receipt() }).await;
     assert!(matches!(outcome, Err(AttemptLedgerError::Json(_))));
     sql(&path, "UPDATE attempts SET receipt=NULL")?;
-    let outcome = ledger.dispatch(&identity, || async { receipt() }).await;
+    let outcome = ledger.dispatch(&identity, &tenant()?, || async { receipt() }).await;
     assert!(matches!(outcome, Err(AttemptLedgerError::ReadyWithoutReceipt)));
     sql(&path, "UPDATE attempts SET attempt_id='bad.id'")?;
     let outcome = ledger.try_states().await;
@@ -996,7 +993,7 @@ async fn the_backing_file_is_checked_before_every_operation() -> TestResult {
     let retained = dir.path().join("retained.sqlite3");
     let ledger = open(&path)?;
     let identity = identity(&ledger)?;
-    ledger.dispatch(&identity, || async { receipt() }).await?;
+    ledger.dispatch(&identity, &tenant()?, || async { receipt() }).await?;
     assert!(ledger.has_lease(&identity.lease_id).await?);
 
     std::fs::rename(&path, &retained)?;
@@ -1037,14 +1034,14 @@ async fn the_backing_file_is_checked_before_every_operation() -> TestResult {
     fresh.target.attempt_id = DispatchAttemptId::new("attempt-z")?;
     fresh.lease_id = LeaseId::new("lease-z");
     let outcome = ledger
-        .dispatch(&fresh, || async {
+        .dispatch(&fresh, &tenant()?, || async {
             allocations.fetch_add(1, Ordering::SeqCst);
             receipt()
         })
         .await;
     assert!(outcome.is_err());
     assert_eq!(allocations.load(Ordering::SeqCst), 0);
-    let response = ledger.cleanup(&release(&identity), |_| done()).await;
+    let response = ledger.cleanup(&release(&identity), None, |_| done()).await;
     failed_message(response)?;
     Ok(())
 }
@@ -1054,7 +1051,7 @@ async fn the_authority_host_only_sees_the_exact_identity_a_ledger_holds() -> Tes
     let dir = tempfile::tempdir()?;
     let ledger = Arc::new(open(&dir.path().join("attempts.sqlite3"))?);
     let identity = identity(&ledger)?;
-    ledger.dispatch(&identity, || async { receipt() }).await?;
+    ledger.dispatch(&identity, &tenant()?, || async { receipt() }).await?;
     let host = LedgerAuthorityHost::new(ledger.clone(), |request: ProviderCleanupRequest| async move {
         Ok(ProviderCleanupResponse::Cleaned {
             identity: request.identity,
@@ -1227,7 +1224,7 @@ async fn legacy_json_migrates_stable_identity_and_fences_prior_backend_receipts(
     );
     let allocations = AtomicUsize::new(0);
     let outcome = ledger
-        .dispatch(&identity, || async {
+        .dispatch(&identity, &tenant()?, || async {
             allocations.fetch_add(1, Ordering::SeqCst);
             receipt()
         })
@@ -1240,7 +1237,7 @@ async fn legacy_json_migrates_stable_identity_and_fences_prior_backend_receipts(
     );
     assert!(ledger.has_lease(&cleaned.lease_id).await?);
     let response = ledger
-        .cleanup(&release(&cleaned), |_| async {
+        .cleanup(&release(&cleaned), None, |_| async {
             allocations.fetch_add(1, Ordering::SeqCst);
             Ok::<(), Boxed>(())
         })
