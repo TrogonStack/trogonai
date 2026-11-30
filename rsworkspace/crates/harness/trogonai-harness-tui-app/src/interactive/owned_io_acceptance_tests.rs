@@ -5,9 +5,7 @@ fn shutdown_does_not_wait_for_an_admitted_durable_queue_save() {
         let (entered_tx, entered_rx) = mpsc::channel();
         let release = Arc::new((Mutex::new(false), Condvar::new()));
         let runner_release = Arc::clone(&release);
-        let mut owned = Arc::try_unwrap(runtime.owned_turn_runtime())
-            .ok()
-            .expect("fresh owner");
+        let mut owned = Arc::try_unwrap(runtime.owned_turn_runtime()).ok().expect("fresh owner");
         owned.run_queued_prompt = Arc::new(move |_, _, _| {
             entered_tx.send(()).unwrap();
             let (lock, cv) = &*runner_release;
@@ -34,9 +32,7 @@ fn shutdown_does_not_wait_for_an_admitted_durable_queue_save() {
         impl Drop for Cleanup {
             fn drop(&mut self) {
                 let (lock, cv) = &*self.release;
-                *lock
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+                *lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = true;
                 cv.notify_all();
                 self.shutdown.store(true, Ordering::SeqCst);
                 self.cv.notify_all();
@@ -64,10 +60,7 @@ fn shutdown_does_not_wait_for_an_admitted_durable_queue_save() {
         }
         let deadline = Instant::now() + Duration::from_secs(2);
         while !gate.entered() {
-            assert!(
-                Instant::now() < deadline,
-                "actual durable save reached file sync"
-            );
+            assert!(Instant::now() < deadline, "actual durable save reached file sync");
             std::thread::yield_now();
         }
         let started = Instant::now();
@@ -95,13 +88,7 @@ fn completion_clears_only_its_own_cancel_token() {
         *runtime.active_turn_cancel.lock().unwrap() = Some(replacement.clone());
         owned.clear_completed_cancel(&old);
         assert!(Arc::ptr_eq(
-            runtime
-                .active_turn_cancel
-                .lock()
-                .unwrap()
-                .as_ref()
-                .unwrap()
-                .as_flag(),
+            runtime.active_turn_cancel.lock().unwrap().as_ref().unwrap().as_flag(),
             replacement.as_flag()
         ));
         owned.clear_completed_cancel(&replacement);
@@ -128,10 +115,7 @@ fn exercise_cancelled_shutdown_completion(
                 )),
             )));
             finished.terminal_outcome = terminal_outcome;
-            observed_rejected.store(
-                (live.publish_finished_prompt)(finished).is_err(),
-                Ordering::SeqCst,
-            );
+            observed_rejected.store((live.publish_finished_prompt)(finished).is_err(), Ordering::SeqCst);
             Ok(())
         });
         let original = std::thread::spawn(move || owned.worker_loop());
@@ -167,9 +151,7 @@ fn exercise_cancelled_shutdown_completion(
             cv: Arc::clone(&runtime.worker_cv),
             joined: joined_rx,
         };
-        runtime
-            .queue_prompt_text("cancelled during shutdown")
-            .unwrap();
+        runtime.queue_prompt_text("cancelled during shutdown").unwrap();
         entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
         if replace_epoch {
             runtime.revoke_turn_publication();
@@ -207,10 +189,7 @@ fn shutdown_records_the_active_turn_after_revoking_ui_publication() {
 
 #[test]
 fn shutdown_does_not_record_a_completion_from_a_replaced_publication_epoch() {
-    exercise_cancelled_shutdown_completion(
-        true,
-        Some(trogonai_harness_types::TurnPresentationOutcome::Interrupted),
-    );
+    exercise_cancelled_shutdown_completion(true, Some(trogonai_harness_types::TurnPresentationOutcome::Interrupted));
 }
 
 #[test]
@@ -230,9 +209,7 @@ fn a_retained_completion_callback_is_closed_when_the_actual_runner_returns() {
                 .unwrap_or_else(|_| panic!("callback observer stays live"));
             Ok(())
         });
-        runtime
-            .queue_prompt_text("returns without publishing")
-            .unwrap();
+        runtime.queue_prompt_text("returns without publishing").unwrap();
         let prompt = runtime
             .worker
             .lock()
@@ -242,7 +219,9 @@ fn a_retained_completion_callback_is_closed_when_the_actual_runner_returns() {
         owned.process_queued_prompt_sync(prompt).unwrap();
         let callback = callback_rx.recv_timeout(Duration::from_secs(2)).unwrap();
         let finished = FinishedPrompt::new(HistoryTurn::Interrupted(Box::new(
-            trogonai_harness_types::InterruptedHistoryTurn::cancelled(trogonai_harness_types::UserTurn::new("late callback")),
+            trogonai_harness_types::InterruptedHistoryTurn::cancelled(trogonai_harness_types::UserTurn::new(
+                "late callback",
+            )),
         )));
         assert!(
             callback(finished).is_err(),
@@ -269,10 +248,7 @@ fn shutdown_reports_a_failed_durable_completion_acknowledgment() {
                 )),
             )));
             finished.terminal_outcome = Some(trogonai_harness_types::TurnPresentationOutcome::Interrupted);
-            observed_rejected.store(
-                (live.publish_finished_prompt)(finished).is_err(),
-                Ordering::SeqCst,
-            );
+            observed_rejected.store((live.publish_finished_prompt)(finished).is_err(), Ordering::SeqCst);
             Ok(())
         });
         let original = std::thread::spawn(move || owned.worker_loop());
@@ -315,10 +291,7 @@ fn shutdown_reports_a_failed_durable_completion_acknowledgment() {
         faults.fail_writes_on_payload(b"\"records\":[]");
         AppRuntimeComposition::shutdown(runtime, false);
         drop(cleanup);
-        assert!(
-            rejected.load(Ordering::SeqCst),
-            "UI publication remains revoked"
-        );
+        assert!(rejected.load(Ordering::SeqCst), "UI publication remains revoked");
         assert!(
             faults.refused_writes() > 0,
             "the real empty-queue acknowledgment reached storage"

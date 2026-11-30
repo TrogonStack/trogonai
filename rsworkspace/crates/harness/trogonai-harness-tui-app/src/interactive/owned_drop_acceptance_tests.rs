@@ -1,6 +1,5 @@
 #[test]
 fn detached_worker_keeps_real_owners_and_refuses_late_callbacks() {
-
     let clock = Arc::new(FixedClock::new());
     let timer = Arc::new(FixedTimer::on((*clock).clone()));
     let output = trogonai_harness_host::terminal_output::CapturingTerminalOutput::new();
@@ -63,10 +62,7 @@ fn detached_worker_keeps_real_owners_and_refuses_late_callbacks() {
         session_catalog_warmup: Mutex::new(None),
         interrupted_hint: Mutex::new(None),
         writable: Arc::new(Mutex::new(None)),
-        image_repair: SessionImageRepair::new(
-            home.clone(),
-            ImageReader::new(Arc::new(MemoryFileSystem::new())),
-        ),
+        image_repair: SessionImageRepair::new(home.clone(), ImageReader::new(Arc::new(MemoryFileSystem::new()))),
         transcript: Arc::new(Mutex::new(TranscriptRuntime::default())),
         clipboard: &clipboard,
         url_opener: Arc::clone(&url_opener) as Arc<dyn UrlOpener>,
@@ -137,11 +133,11 @@ fn detached_worker_keeps_real_owners_and_refuses_late_callbacks() {
             }
             let output_refused = (live.write_output)("obsolete output").is_err();
             (live.restore_composer_if_empty.as_ref().unwrap())("obsolete prompt");
-            let finish_refused = (live.publish_finished_prompt)(FinishedPrompt::new(
-                HistoryTurn::Interrupted(Box::new(trogonai_harness_types::InterruptedHistoryTurn::cancelled(
+            let finish_refused = (live.publish_finished_prompt)(FinishedPrompt::new(HistoryTurn::Interrupted(
+                Box::new(trogonai_harness_types::InterruptedHistoryTurn::cancelled(
                     trogonai_harness_types::UserTurn::new("obsolete prompt"),
-                ))),
-            ))
+                )),
+            )))
             .is_err();
             let _ = late_tx.send((output_refused, finish_refused));
             observed_exited.store(true, Ordering::SeqCst);
@@ -180,19 +176,12 @@ fn detached_worker_keeps_real_owners_and_refuses_late_callbacks() {
             trogonai_harness_core::app_session_runtime::HistoricalSessionLabels::new("/workspace"),
         ),
         frame: Mutex::new(NativeFrameState::default()),
-        managed_executions: trogonai_harness_cli::ask::run::new_managed_executions(
-            None,
-            clock.clone(),
-            timer.clone(),
-        ),
+        managed_executions: trogonai_harness_cli::ask::run::new_managed_executions(None, clock.clone(), timer.clone()),
         gateway_pool: Arc::new(trogonai_harness_host_native::HttpPool::new()),
         provider_selection: std::sync::Mutex::new(trogonai_harness_core::app_provider_runtime::Runtime::new()),
         render_theme: Arc::new(std::sync::Mutex::new(RenderTheme::default())),
         startup: Arc::new(Mutex::new(Some(Arc::new(
-            trogonai_harness_cli::ask::test_fixtures::test_present_key_startup(
-                DEFAULT_MODEL,
-                MaxAgentSteps::default(),
-            ),
+            trogonai_harness_cli::ask::test_fixtures::test_present_key_startup(DEFAULT_MODEL, MaxAgentSteps::default()),
         )))),
         pending_skills: Mutex::new(None),
         pending_credential: Mutex::new(None),
@@ -204,9 +193,7 @@ fn detached_worker_keeps_real_owners_and_refuses_late_callbacks() {
     let transcript = Arc::clone(&runtime.transcript);
     let worker = Arc::clone(&runtime.worker);
     runtime.start_worker_loop().unwrap();
-    runtime
-        .queue_prompt_text("blocked drop acceptance")
-        .unwrap();
+    runtime.queue_prompt_text("blocked drop acceptance").unwrap();
     let deadline = Instant::now() + Duration::from_secs(2);
     while !turn_entered.load(Ordering::SeqCst) {
         assert!(Instant::now() < deadline);
@@ -224,9 +211,7 @@ fn detached_worker_keeps_real_owners_and_refuses_late_callbacks() {
     impl Drop for Cleanup {
         fn drop(&mut self) {
             let (lock, cv) = &*self.release;
-            *lock
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+            *lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = true;
             cv.notify_all();
             let _ = self.joined.recv();
         }
@@ -240,31 +225,18 @@ fn detached_worker_keeps_real_owners_and_refuses_late_callbacks() {
     let elapsed = started.elapsed();
     let entries = transcript.lock().unwrap().entries().len();
     drop(runtime);
-    assert!(
-        elapsed < Duration::from_secs(2),
-        "bounded shutdown returned"
-    );
+    assert!(elapsed < Duration::from_secs(2), "bounded shutdown returned");
     assert!(!turn_exited.load(Ordering::SeqCst));
     assert!(state.upgrade().is_some(), "actual persistence stays owned");
-    assert!(
-        provider.upgrade().is_some(),
-        "actual runner provider stays owned"
-    );
+    assert!(provider.upgrade().is_some(), "actual runner provider stays owned");
     drop(cleanup);
     assert_eq!(late_rx.recv().unwrap(), (true, true));
     assert!(state.upgrade().is_none());
     assert!(provider.upgrade().is_none());
     assert!(processed.lock().unwrap().is_empty());
     assert_eq!(transcript.lock().unwrap().entries().len(), entries);
-    assert!(
-        !worker
-            .lock()
-            .unwrap()
-            .take_events()
-            .into_iter()
-            .any(|event| matches!(
-                event,
-                WorkerEvent::RestoreFailedPrompt(_) | WorkerEvent::FinishPrompt(_)
-            ))
-    );
+    assert!(!worker.lock().unwrap().take_events().into_iter().any(|event| matches!(
+        event,
+        WorkerEvent::RestoreFailedPrompt(_) | WorkerEvent::FinishPrompt(_)
+    )));
 }

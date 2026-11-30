@@ -1,6 +1,5 @@
 #[test]
 fn bounded_worker_holds_real_session_persistence_until_original_join() {
-
     let clock = Arc::new(FixedClock::new());
     let timer = Arc::new(FixedTimer::on((*clock).clone()));
     let output = trogonai_harness_host::terminal_output::CapturingTerminalOutput::new();
@@ -62,10 +61,7 @@ fn bounded_worker_holds_real_session_persistence_until_original_join() {
         session_catalog_warmup: Mutex::new(None),
         interrupted_hint: Mutex::new(None),
         writable: Arc::new(Mutex::new(None)),
-        image_repair: SessionImageRepair::new(
-            home.clone(),
-            ImageReader::new(Arc::new(MemoryFileSystem::new())),
-        ),
+        image_repair: SessionImageRepair::new(home.clone(), ImageReader::new(Arc::new(MemoryFileSystem::new()))),
         transcript: Arc::new(Mutex::new(TranscriptRuntime::default())),
         clipboard: &clipboard,
         url_opener: Arc::clone(&url_opener) as Arc<dyn UrlOpener>,
@@ -170,19 +166,12 @@ fn bounded_worker_holds_real_session_persistence_until_original_join() {
             trogonai_harness_core::app_session_runtime::HistoricalSessionLabels::new("/workspace"),
         ),
         frame: Mutex::new(NativeFrameState::default()),
-        managed_executions: trogonai_harness_cli::ask::run::new_managed_executions(
-            None,
-            clock.clone(),
-            timer.clone(),
-        ),
+        managed_executions: trogonai_harness_cli::ask::run::new_managed_executions(None, clock.clone(), timer.clone()),
         gateway_pool: Arc::new(trogonai_harness_host_native::HttpPool::new()),
         provider_selection: std::sync::Mutex::new(trogonai_harness_core::app_provider_runtime::Runtime::new()),
         render_theme: Arc::new(std::sync::Mutex::new(RenderTheme::default())),
         startup: Arc::new(Mutex::new(Some(Arc::new(
-            trogonai_harness_cli::ask::test_fixtures::test_present_key_startup(
-                DEFAULT_MODEL,
-                MaxAgentSteps::default(),
-            ),
+            trogonai_harness_cli::ask::test_fixtures::test_present_key_startup(DEFAULT_MODEL, MaxAgentSteps::default()),
         )))),
         pending_skills: Mutex::new(None),
         pending_credential: Mutex::new(None),
@@ -190,9 +179,7 @@ fn bounded_worker_holds_real_session_persistence_until_original_join() {
     };
     let release_worker = || {
         let (lock, cv) = &*release_turn;
-        *lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+        *lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = true;
         cv.notify_all();
     };
     let cleanup = NativeWorkerFixtureGuard {
@@ -201,9 +188,7 @@ fn bounded_worker_holds_real_session_persistence_until_original_join() {
         joined: None,
     };
     runtime.start_worker_loop().expect("worker starts");
-    runtime
-        .queue_prompt_text("blocked ownership probe")
-        .unwrap();
+    runtime.queue_prompt_text("blocked ownership probe").unwrap();
     let deadline = Instant::now() + Duration::from_secs(2);
     while !turn_entered.load(Ordering::SeqCst) {
         assert!(Instant::now() < deadline, "runner entered");
@@ -244,8 +229,5 @@ fn bounded_worker_holds_real_session_persistence_until_original_join() {
     drop(original_cleanup);
     drop(cleanup);
     assert!(turn_exited.load(Ordering::SeqCst));
-    assert!(
-        held,
-        "worker must independently own the actual session persistence"
-    );
+    assert!(held, "worker must independently own the actual session persistence");
 }

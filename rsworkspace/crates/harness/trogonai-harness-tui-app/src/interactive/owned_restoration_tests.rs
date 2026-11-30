@@ -4,16 +4,10 @@ fn active_failed_turn_restores_its_draft_through_native_event_collection() {
         let live = runtime.live_turn_state();
         (live.restore_composer_if_empty.as_ref().unwrap())("retain the failed draft");
         native_worker::collect(runtime, &NoopNotifications).unwrap();
-        assert_eq!(
-            runtime.frame.lock().unwrap().composer,
-            "retain the failed draft"
-        );
+        assert_eq!(runtime.frame.lock().unwrap().composer, "retain the failed draft");
         (live.restore_composer_if_empty.as_ref().unwrap())("do not replace the new draft");
         native_worker::collect(runtime, &NoopNotifications).unwrap();
-        assert_eq!(
-            runtime.frame.lock().unwrap().composer,
-            "retain the failed draft"
-        );
+        assert_eq!(runtime.frame.lock().unwrap().composer, "retain the failed draft");
     });
 }
 

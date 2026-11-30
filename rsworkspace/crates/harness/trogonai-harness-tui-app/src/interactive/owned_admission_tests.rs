@@ -10,9 +10,7 @@ fn a_turn_blocked_in_startup_io_cannot_acquire_the_replacement_publication_epoch
             let _ = (live.write_output)("obsolete startup output");
             Ok(())
         });
-        runtime
-            .queue_prompt_text("queued before transition")
-            .unwrap();
+        runtime.queue_prompt_text("queued before transition").unwrap();
         let gate = faults.hold_file_sync();
         let shutdown = Arc::clone(&runtime.worker_shutdown);
         let cv = Arc::clone(&runtime.worker_cv);
@@ -56,13 +54,7 @@ fn a_turn_blocked_in_startup_io_cannot_acquire_the_replacement_publication_epoch
             "old admitted turn cannot start with the replacement epoch"
         );
         assert!(Arc::ptr_eq(
-            runtime
-                .active_turn_cancel
-                .lock()
-                .unwrap()
-                .as_ref()
-                .unwrap()
-                .as_flag(),
+            runtime.active_turn_cancel.lock().unwrap().as_ref().unwrap().as_flag(),
             replacement.as_flag()
         ));
     });
