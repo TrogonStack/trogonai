@@ -7,6 +7,9 @@
 //! The wire contract targets the public RAP specification at
 //! <https://github.com/hydro-project/infinity/tree/e1a3e4b36e5f6143e03a59a7ad86e1abacfd22e8/docs/docs/rap/spec>.
 //! This is original code, with no upstream implementation copied or linked.
+//! That specification is distributed under Apache-2.0. Its NOTICE credits
+//! Copyright 2026 Hydro Contributors and Copyright 2026 Amazon.com, Inc. or its
+//! affiliates, with Amazon Web Services as initial developer of some parts.
 
 mod constants;
 pub mod http;
