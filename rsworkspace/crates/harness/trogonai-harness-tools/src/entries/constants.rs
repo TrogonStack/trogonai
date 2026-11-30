@@ -1,5 +1,10 @@
 pub(super) const WRITE_CANNOT_FAIL: &str = "writing to a string cannot fail";
 
-pub(super) const FILE_INFO_DESCRIPTION: &str = "Inspect file or directory metadata, including type, size, and modified time. Paths may be workspace-relative or external using an absolute path, ~/..., or a relative workspace escape such as ../...; external access is subject to permission policy. When to use: check existence or distinguish files from directories before acting. When NOT to use: read contents, list child entries, search code, or infer git status.";
+// The external-path sentence is the shared one, kept whole: it is the model's
+// only account of what it may reach outside the workspace.
+pub(super) const FILE_INFO_DESCRIPTION: &str = concat!(
+    "Show whether a path exists, its type, size, and modified time. ",
+    trogonai_harness_tool_text::external_paths!()
+);
 
-pub(super) const FILE_PATH_DESCRIPTION: &str = "File path relative to the workspace root, or an external path using an absolute path, ~/..., or a relative workspace escape such as ../...; external access is subject to permission policy.";
+pub(super) const FILE_PATH_DESCRIPTION: &str = "Path to inspect.";

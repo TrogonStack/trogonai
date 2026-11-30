@@ -64,37 +64,37 @@ fn properties() -> Vec<Property> {
             max_length: Some(MAX_COMMAND_BYTES),
             ..text("command")
         }
-        .described("run: shell command to execute exactly once."),
+        .described("run: the command to execute once."),
         text("cwd").described("run: working directory; defaults to the workspace."),
         Property::new(
             "profile",
             PropertyValue::one_of(JsonType::String, ["clean", "user"]),
         )
-        .described("run: defaults to user; clean skips user startup files. Mutually exclusive with shell."),
+        .described("run: user (default) or clean, which skips startup files. Not with shell."),
         object("shell", shell_executable_schema()).described(
-            "run with tty=true only: the shell for an interactive terminal. Ordinary commands already run in the user's shell, so omit it for them. Mutually exclusive with profile.",
+            "run with tty=true only: the shell for an interactive terminal; omit it otherwise. Not with profile.",
         ),
         boolean("tty").described(
-            "run: use a persistent TTY when interactive input or human attachment is required. Defaults to false.",
+            "run: a persistent TTY, only for interactive programs.",
         ),
         at_most("yield_time_ms", u64::from(MAX_WAIT_CEILING_MS)).described(
-            "run: initial observation window of 0-30000 ms, defaults to 30000; use 0 to return the owned running handle immediately. interact: wait before yielding output, defaults to 5000. Empty observations wait 5000-300000 ms; shorter values are raised to 5000. If the process remains running, interact with the same session_id again; never rerun it.",
+            "run: how long to wait before returning, 0-30000 ms (default 30000). interact: how long to wait for output (default 5000). If the command is still running, interact again; never rerun it.",
         ),
         at_least("timeout_ms", 1).described(
-            "run: set only when the user explicitly requests a finite deadline. Omit for commands intended to remain running, receive input, continue across turns, or be stopped later.",
+            "run: a deadline in ms, only when the user asks for one.",
         ),
         boolean("reload").described(
-            "run: reload the user's startup files before this command, for example after installing a tool or editing a file they source. Edits to the startup files themselves are picked up automatically.",
+            "run: reload the user's startup files first, for example after installing a tool.",
         ),
-        text("session_id").described("interact and stop: owned execution handle returned by run."),
+        text("session_id").described("interact and stop: the handle run returned."),
         Property {
             max_length: Some(MAX_WRITE_BYTES),
             ..text("chars")
         }
         .described(
-            "interact: exact characters to send to tty=true work before observing it. Omit or send an empty string to only observe. Non-empty input caps yield_time_ms at 30000 and keeps shorter waits. Press Enter with a newline character and send control characters such as Ctrl-C (U+0003) as the characters themselves; a backslash followed by n is sent as those two characters.",
+            "interact: exact characters to send to tty=true work; omit to only observe. Send Enter as a newline character and Ctrl-C as U+0003; a backslash and n are sent as two characters.",
         ),
-        boolean("force").described("stop: use immediate force termination when true. Defaults to false."),
+        boolean("force").described("stop: terminate immediately when true."),
     ]
 }
 

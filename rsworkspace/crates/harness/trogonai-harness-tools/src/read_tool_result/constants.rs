@@ -11,7 +11,7 @@ pub const READ_MAX_BYTES: usize = 64 * 1024;
 
 pub(super) const TOOL: &str = "read_tool_result";
 
-pub(super) const DESCRIPTION: &str = "Read a prior large tool result by stable handle from the active session, using a bounded byte range or literal query. When to use: inspect more of a tool result after a preview said the full redacted result was stored. When NOT to use: read arbitrary files, search the workspace, recover secrets, or inspect results from another session.";
+pub(super) const DESCRIPTION: &str = "Read more of a large result from this session that a preview said was stored under a handle, by byte range or literal line query.";
 
 pub(super) const NO_STORE: &str = "No active session tool-result store is available.";
 

@@ -2,27 +2,23 @@
 
 /// `read_file`: what the model is told the tool does.
 pub const READ_FILE_DESCRIPTION: &str = concat!(
-    "Read one file with bounded line-numbered text output and optional start_line/line_count range. Complete PNG, JPEG, GIF, and WebP reads attach the image for vision-capable models. ",
-    external_paths!(),
-    " When to use: inspect an exact known path before editing or explaining code. When NOT to use: list directories, search many files, read unsupported binary data, or bypass dedicated search tools."
+    "Read one file as numbered lines, optionally line_count lines from start_line; use it instead of cat, head or tail in shell. Complete PNG, JPEG, GIF, and WebP reads attach the image for vision-capable models. ",
+    external_paths!()
 );
 
 /// `read_file`: the argument schema.
 pub const READ_FILE_SCHEMA: &str = concat!(
     r#"{"type":"object","properties":{"#,
-    r#""path":{"type":"string","description":""#,
-    external_path_field!(),
-    r#""},"#,
-    r#""start_line":{"type":"integer","minimum":1,"description":"Optional 1-based first line to return. Defaults to 1."},"#,
-    r#""line_count":{"type":"integer","minimum":1,"description":"Optional positive number of lines to return. Defaults to the normal read cap and is bounded."}"#,
+    r#""path":{"type":"string","description":"File path."},"#,
+    r#""start_line":{"type":"integer","minimum":1,"description":"1-based first line; defaults to 1."},"#,
+    r#""line_count":{"type":"integer","minimum":1,"description":"Number of lines; bounded."}"#,
     r#"},"required":["path"]}"#
 );
 
 /// `list_files`: what the model is told the tool does.
 pub const LIST_FILES_DESCRIPTION: &str = concat!(
-    "List directory entries from one directory level without reading file contents. ",
-    external_paths!(),
-    " When to use: inspect a known folder, confirm names, or choose the next path before reading. When NOT to use: recursive discovery, content search, file counts, or shell ls."
+    "List one directory's entries, not recursively and without reading contents; use it instead of ls in shell. ",
+    external_paths!()
 );
 
 /// `list_files`: what its one, optional, argument says.
@@ -30,28 +26,27 @@ pub const LIST_FILES_DESCRIPTION: &str = concat!(
 /// It says the field is optional and what omitting it means. A model told only
 /// that the field takes a path sends one every time, and the default never
 /// gets used.
-pub const LIST_FILES_PATH_DESCRIPTION: &str = "Optional path relative to the workspace root, or an external path using an absolute path, ~/..., or a relative workspace escape such as ../...; external access is subject to permission policy. Defaults to current directory.";
+pub const LIST_FILES_PATH_DESCRIPTION: &str = "Optional directory; defaults to the current directory.";
 
 /// `list_files`: the argument schema.
 pub const LIST_FILES_SCHEMA: &str = concat!(
     r#"{"type":"object","properties":{"#,
-    r#""path":{"type":"string","description":"Optional path relative to the workspace root, or an external path using an absolute path, ~/..., or a relative workspace escape such as ../...; external access is subject to permission policy. Defaults to current directory."}"#,
+    r#""path":{"type":"string","description":"Optional directory; defaults to the current directory."}"#,
     r#"}}"#
 );
 
 /// `glob_files`: what the model is told the tool does.
 pub const GLOB_FILES_DESCRIPTION: &str = concat!(
-    "Find file paths matching a glob pattern, with mode=count for exact path counts without listing entries. ",
-    external_paths!(),
-    " When to use: locate files by name, extension, or directory pattern; narrow path or pattern if candidate caps appear. When NOT to use: search file contents, read files, run find, or count non-file concepts."
+    "Find file paths matching a glob such as src/**/*.rs; mode=count returns only how many match. Use it instead of find in shell, and narrow path or pattern if the result is capped. ",
+    external_paths!()
 );
 
 /// `glob_files`: the argument schema.
 pub const GLOB_FILES_SCHEMA: &str = concat!(
     r#"{"type":"object","properties":{"#,
-    r#""pattern":{"type":"string","description":"Glob pattern to match, such as src/**/*.zig or *.md."},"#,
-    r#""path":{"type":"string","description":"Optional search root relative to the workspace root, or an external path using an absolute path, ~/..., or a relative workspace escape such as ../...; external access is subject to permission policy. Defaults to current directory; narrow it when possible."},"#,
-    r#""mode":{"type":"string","enum":["matches","count"],"description":"Use matches to return sample paths, or count to return an exact matching path count without listing entries."}"#,
+    r#""pattern":{"type":"string","description":"Glob pattern, such as src/**/*.rs or *.md."},"#,
+    r#""path":{"type":"string","description":"Optional search root; defaults to the current directory."},"#,
+    r#""mode":{"type":"string","enum":["matches","count"],"description":"matches for sample paths, or count for an exact count."}"#,
     r#"},"required":["pattern"]}"#
 );
 
