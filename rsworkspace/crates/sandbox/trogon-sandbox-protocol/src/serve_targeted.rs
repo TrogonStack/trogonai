@@ -8,8 +8,8 @@ use tracing::warn;
 use trogon_sandbox_contract::{ProviderCleanupRequest, ProviderDispatchPayload, ProviderDispatchReply, WorkerId};
 
 use crate::{
-    TargetedHost, VerifiedRequest, cleanup_authority, decode_verified, nats_transfer, publish_json, refused_cleanup,
-    subjects, subscribe_verified, subscribe_verified_context, targeted_failure_reply,
+    TargetedHost, VerifiedRequest, answer_signed_cleanup, decode_verified, nats_transfer, publish_json, subjects,
+    subscribe_verified, subscribe_verified_context, targeted_failure_reply,
 };
 
 /// Serves the assignments addressed to this worker alone until `cancel` fires: dispatches on its intake subject and
@@ -85,9 +85,10 @@ async fn answer_cleanup<H: TargetedHost>(client: Client, host: Arc<H>, verified:
     let Ok((bytes, request)) = received.inspect_err(|error| warn!(%error, "failed to read a targeted cleanup")) else {
         return;
     };
-    let response = match cleanup_authority(scope, message.subject.as_str(), &bytes, &request) {
-        Some(scope) => host.cleanup(&request, &scope.tenant).await,
-        None => refused_cleanup(&request),
-    };
+    let (host, request) = (&host, &request);
+    let response = answer_signed_cleanup(scope, message.subject.as_str(), &bytes, request, |tenant| async move {
+        host.cleanup(request, &tenant).await
+    })
+    .await;
     publish_json(&client, reply, &response, "targeted cleanup").await;
 }

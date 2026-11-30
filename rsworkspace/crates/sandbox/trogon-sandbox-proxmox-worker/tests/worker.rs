@@ -13,7 +13,7 @@ use trogon_sandbox_contract::{
     LeaseId, ProviderDispatchPayload, ProviderKind, WorkerAuthorityRequest, WorkerAuthorityResponse,
     WorkerDispatchProtocol, WorkerHeartbeat,
 };
-use trogon_sandbox_protocol::{AuthorityConfig, AuthorityMode, subjects};
+use trogon_sandbox_protocol::{AuthorityConfig, AuthorityMode, INVALID_CLEANUP_SCOPE, subjects};
 
 fn command_json(command: &[&str]) -> Value {
     json!({"command": command, "timeout_seconds": 10})
@@ -201,8 +201,10 @@ async fn an_operation_on_a_lease_the_worker_does_not_hold_gets_no_answer() -> Te
     running.stop().await
 }
 
+/// A targeted cleanup runs only with a signature made for exactly its assignment, so an unsigned one over NATS is
+/// refused and the VM stays. `tests/signed_cleanup.rs` covers what a signed one does.
 #[tokio::test]
-async fn targeted_cleanup_releases_the_vm_over_nats() -> TestResult {
+async fn an_unsigned_targeted_cleanup_over_nats_is_refused_and_keeps_the_vm() -> TestResult {
     let mut running = Running::start().await?;
     grant(&running, "lease-1", "attempt-1").await?;
     let cleanup = json!({
@@ -214,12 +216,11 @@ async fn targeted_cleanup_releases_the_vm_over_nats() -> TestResult {
         "intent": "release",
     });
     let subject = subjects::worker_cleanup(ProviderKind::Proxmox, &running.worker_id);
-    for _ in 0..2 {
-        let reply = running.ask(subject.clone(), &cleanup).await?;
-        assert_eq!(reply["outcome"], "cleaned", "{reply}");
-    }
-    assert!(!running.env.fake.clone_exists());
-    assert_eq!(running.env.provider.current_leases().await, 0);
+    let reply = running.ask(subject, &cleanup).await?;
+    assert_eq!(reply["outcome"], "failed", "{reply}");
+    assert_eq!(reply["message"], INVALID_CLEANUP_SCOPE, "{reply}");
+    assert!(running.env.fake.clone_exists());
+    assert_eq!(running.env.provider.current_leases().await, 1);
     running.stop().await
 }
 

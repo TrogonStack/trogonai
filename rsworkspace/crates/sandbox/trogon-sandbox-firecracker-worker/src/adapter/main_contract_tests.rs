@@ -230,10 +230,13 @@ async fn authority_cleanup_never_stops_a_replacement_process_with_the_same_lease
     let replacement_exit = provider.active.lock().await[identity.lease_id.as_str()].process.exit();
     assert!(replacement_exit.status().is_none());
     let response = provider
-        .cleanup_dispatch(&trogon_sandbox_contract::ProviderCleanupRequest {
-            identity: identity.clone(),
-            intent: trogon_sandbox_contract::CancelIntent::Purge,
-        })
+        .cleanup_dispatch(
+            &trogon_sandbox_contract::ProviderCleanupRequest {
+                identity: identity.clone(),
+                intent: trogon_sandbox_contract::CancelIntent::Purge,
+            },
+            None,
+        )
         .await;
     let replacement_held = provider.holds_lease(&identity.lease_id).await;
     let replacement_running = replacement_exit.status().is_none();
@@ -306,7 +309,7 @@ async fn retained_nonce_cleanup(mode: u8) -> anyhow::Result<()> {
         identity: identity.clone(),
         intent: trogon_sandbox_contract::CancelIntent::Purge,
     };
-    let response = provider.cleanup_dispatch(&request).await;
+    let response = provider.cleanup_dispatch(&request, None).await;
     let replacement_held = provider.holds_lease(&identity.lease_id).await;
     let replacement_running = replacement_exit.status().is_none();
     let snapshot_kept = depot.get(&identity.lease_id)?;
@@ -322,7 +325,7 @@ async fn retained_nonce_cleanup(mode: u8) -> anyhow::Result<()> {
         depot.mark_purged(&identity.lease_id).await?;
         depot.delete_purged(&identity.lease_id)?;
     }
-    let cleanup_original = provider.cleanup_dispatch(&request).await;
+    let cleanup_original = provider.cleanup_dispatch(&request, None).await;
     let cleanup_replacement = provider.cancel(&identity.lease_id).await;
     assert!(
         matches!(

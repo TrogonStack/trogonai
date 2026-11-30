@@ -1,8 +1,8 @@
 mod support;
 
 use serde_json::{Value, json};
-use support::{Plan, Rig, TestResult, cleanup_request, dispatch_json, exit_plan};
-use trogon_sandbox_contract::{ProviderCleanupResponse, ProviderDispatchReply, WorkerDispatchProtocol};
+use support::{Plan, Rig, TestResult, dispatch_json, exit_plan};
+use trogon_sandbox_contract::{ProviderDispatchReply, WorkerDispatchProtocol};
 use trogon_sandbox_protocol::Provider;
 use trogon_sandbox_space_worker::{OperationError, OperationSubject, OperationVerb};
 
@@ -54,17 +54,6 @@ async fn reports_a_launch_that_failed() -> TestResult {
     let body = serde_json::to_vec(&dispatch_json("lease-1", Some((&worker, "attempt-1"))))?;
     let reply = rig.provider.answer_dispatch(&body).await;
     assert!(matches!(reply, ProviderDispatchReply::LaunchFailed { .. }));
-    Ok(())
-}
-
-#[tokio::test]
-async fn answers_a_cleanup_and_refuses_garbage() -> TestResult {
-    let rig = Rig::start().await?;
-    rig.lease_targeted("lease-1", "attempt-1").await?;
-    let body = serde_json::to_vec(&cleanup_request(&rig, "lease-1", "attempt-1", "release")?)?;
-    let response = rig.provider.answer_cleanup(&body).await?;
-    assert!(matches!(response, ProviderCleanupResponse::Cleaned { .. }));
-    assert!(rig.provider.answer_cleanup(b"{").await.is_err());
     Ok(())
 }
 

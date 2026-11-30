@@ -28,7 +28,7 @@ async fn a_new_attempt_for_a_released_lease_is_refused_without_a_machine() -> Te
     env.provider.lease_dispatch(&first).await?;
     let release = cleanup_request(&env, "reused", "attempt-a", "release")?;
     assert!(matches!(
-        env.provider.cleanup_dispatch(&release).await,
+        env.provider.cleanup_dispatch(&release, None).await,
         ProviderCleanupResponse::Cleaned { .. }
     ));
 

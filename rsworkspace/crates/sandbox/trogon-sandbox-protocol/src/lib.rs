@@ -208,7 +208,7 @@ pub use capped_output::CappedOutput;
 pub use capture_mask_error::CaptureMaskError;
 pub use classified::Classified;
 pub use classify_subject::classify_subject;
-pub use cleanup_authority::{cleanup_authority, refused_cleanup};
+pub use cleanup_authority::{answer_signed_cleanup, cleanup_authority, refused_cleanup};
 pub use cleanup_state::CleanupState;
 pub use command_exit::{
     DETACHED_EXIT_POLL_FAILURES, DETACHED_EXIT_POLL_INTERVAL, await_detached_exit, publish_command_exit,

@@ -1,4 +1,6 @@
-use trogon_sandbox_contract::{LeaseAttemptIdentity, LeaseId, ProviderCleanupRequest, ProviderCleanupResponse};
+use trogon_sandbox_contract::{
+    LeaseAttemptIdentity, LeaseId, ProviderCleanupRequest, ProviderCleanupResponse, TenantId,
+};
 use trogon_sandbox_protocol::CleanupState;
 
 use crate::check::ensure;
@@ -156,12 +158,21 @@ impl ProxmoxProvider {
         self.remove_attempt_journal(&path).await
     }
 
-    /// Tears down the attempt a cleanup request names, wherever its VM is.
-    pub async fn cleanup_dispatch(&self, request: &ProviderCleanupRequest) -> ProviderCleanupResponse {
+    /// Tears down the attempt a cleanup request names, wherever its VM is. `tenant` is the tenant a broker cleanup was
+    /// signed for, which the ledger refuses for a lease another tenant holds. An authority purge from the worker's own
+    /// ledger has none.
+    pub async fn cleanup_dispatch(
+        &self,
+        request: &ProviderCleanupRequest,
+        tenant: Option<&TenantId>,
+    ) -> ProviderCleanupResponse {
         let response = self
             .ledger
-            // This worker's cleanups carry no signed scope, so none names a tenant for the ledger to check.
-            .cleanup(request, None, |state| async move { self.cleanup_attempt(&state).await })
+            .cleanup(
+                request,
+                tenant,
+                |state| async move { self.cleanup_attempt(&state).await },
+            )
             .await;
         if matches!(response, ProviderCleanupResponse::Cleaned { .. })
             && let Err(error) = self.forget_cleaned_attempt(&request.identity).await

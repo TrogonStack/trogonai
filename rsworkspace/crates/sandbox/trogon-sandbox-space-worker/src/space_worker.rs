@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 use trogon_sandbox_contract::ProviderKind;
 use trogon_sandbox_protocol::{
     AuthorityConfig, AuthorityGuard, DEFAULT_HEARTBEAT_INTERVAL, LedgerAuthorityHost, NatsAuthorityOracle,
-    nats_transfer, spawn_heartbeat_loop, subjects, subscribe_verified,
+    VerifiedRequest, nats_transfer, spawn_heartbeat_loop, subjects, subscribe_verified, subscribe_verified_context,
 };
 
 use crate::constants::DRAIN;
@@ -56,7 +56,7 @@ impl SpaceWorker {
         let mut leases =
             subscribe_verified(&self.client, subjects::worker_dispatch(ProviderKind::Space, &worker_id)).await?;
         let mut cleanups =
-            subscribe_verified(&self.client, subjects::worker_cleanup(ProviderKind::Space, &worker_id)).await?;
+            subscribe_verified_context(&self.client, subjects::worker_cleanup(ProviderKind::Space, &worker_id)).await?;
         let mut operations = subscribe_verified(&self.client, "sandbox.provider.space.*.*").await?;
         self.client.flush().await?;
 
@@ -76,7 +76,7 @@ impl SpaceWorker {
         let cleanup_provider = Arc::clone(&self.provider);
         let host = LedgerAuthorityHost::new(ledger, move |request| {
             let provider = Arc::clone(&cleanup_provider);
-            async move { Ok(provider.cleanup_dispatch(&request).await) }
+            async move { Ok(provider.cleanup_dispatch(&request, None).await) }
         });
         let guard = AuthorityGuard::new(
             self.authority,
@@ -129,8 +129,11 @@ async fn dispatch(client: Client, provider: Arc<SpaceProvider>, message: Message
     Ok(())
 }
 
-async fn cleanup(client: Client, provider: Arc<SpaceProvider>, message: Message) -> Result<(), BoxError> {
-    let response = provider.answer_cleanup(&message.payload).await?;
+async fn cleanup(client: Client, provider: Arc<SpaceProvider>, verified: VerifiedRequest) -> Result<(), BoxError> {
+    let VerifiedRequest { message, scope } = verified;
+    let response = provider
+        .answer_cleanup(message.subject.as_str(), &message.payload, scope)
+        .await?;
     if let Some(to) = message.reply {
         client.publish(to, serde_json::to_vec(&response)?.into()).await?;
     }

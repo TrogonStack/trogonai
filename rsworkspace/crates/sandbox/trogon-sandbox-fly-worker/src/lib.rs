@@ -41,6 +41,7 @@ mod provider_edge;
 mod provider_exec;
 mod provider_lease;
 mod provider_machines;
+mod provider_signed_cleanup;
 mod provider_trait;
 mod provider_validation;
 mod provider_volumes;

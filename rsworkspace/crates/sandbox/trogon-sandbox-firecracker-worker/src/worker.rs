@@ -241,7 +241,7 @@ async fn serve(
         subjects::worker_dispatch(ProviderKind::Firecracker, ledger.worker_id()),
     )
     .await?;
-    let mut cleanup_sub = subscribe_verified(
+    let mut cleanup_sub = trogon_sandbox_protocol::subscribe_verified_context(
         &client,
         subjects::worker_cleanup(ProviderKind::Firecracker, ledger.worker_id()),
     )
@@ -269,7 +269,7 @@ async fn serve(
         let provider = provider.clone();
         move |request: trogon_sandbox_contract::ProviderCleanupRequest| {
             let provider = provider.clone();
-            async move { Ok::<_, AuthorityHostError>(provider.cleanup_dispatch(&request).await) }
+            async move { Ok::<_, AuthorityHostError>(provider.cleanup_dispatch(&request, None).await) }
         }
     });
     let guard = trogon_sandbox_protocol::AuthorityGuard::new(
@@ -307,13 +307,13 @@ async fn serve(
                     }
                 });
             }
-            Some(msg) = cleanup_sub.next() => {
+            Some(verified) = cleanup_sub.next() => {
                 let provider = Arc::clone(&provider);
                 let client = client.clone();
                 tasks.spawn(async move {
+                    let trogon_sandbox_protocol::VerifiedRequest { message: msg, scope } = verified;
                     let result = async {
-                        let request: trogon_sandbox_contract::ProviderCleanupRequest = serde_json::from_slice(&msg.payload)?;
-                        let response = provider.cleanup_dispatch(&request).await;
+                        let response = provider.answer_cleanup(msg.subject.as_str(), &msg.payload, scope).await?;
                         if let Some(reply) = msg.reply { client.publish(reply, serde_json::to_vec(&response)?.into()).await?; }
                         anyhow::Ok(())
                     }.await;

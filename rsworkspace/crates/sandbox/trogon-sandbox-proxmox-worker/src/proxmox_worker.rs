@@ -12,7 +12,8 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_protocol::{
     AuthorityConfig, AuthorityGuard, AuthorityHostError, DEFAULT_HEARTBEAT_INTERVAL, LedgerAuthorityHost,
-    NatsAuthorityOracle, decode_verified, spawn_heartbeat_loop, subjects, subscribe_verified,
+    NatsAuthorityOracle, VerifiedRequest, decode_verified, spawn_heartbeat_loop, subjects, subscribe_verified,
+    subscribe_verified_context,
 };
 
 use crate::constants::{DEFAULT_DRAIN_TIMEOUT, OPERATIONS_SUBJECT};
@@ -58,7 +59,7 @@ impl ProxmoxWorker {
         let mut leases =
             subscribe_verified(&client, subjects::worker_dispatch(ProviderKind::Proxmox, &worker_id)).await?;
         let mut cleanups =
-            subscribe_verified(&client, subjects::worker_cleanup(ProviderKind::Proxmox, &worker_id)).await?;
+            subscribe_verified_context(&client, subjects::worker_cleanup(ProviderKind::Proxmox, &worker_id)).await?;
         let mut operations = subscribe_verified(&client, OPERATIONS_SUBJECT).await?;
         client.flush().await?;
         let stop = CancellationToken::new();
@@ -77,7 +78,7 @@ impl ProxmoxWorker {
         let cleanup_provider = provider.clone();
         let host = LedgerAuthorityHost::new(ledger, move |request: ProviderCleanupRequest| {
             let provider = cleanup_provider.clone();
-            async move { Ok::<_, AuthorityHostError>(provider.cleanup_dispatch(&request).await) }
+            async move { Ok::<_, AuthorityHostError>(provider.cleanup_dispatch(&request, None).await) }
         });
         let guard = AuthorityGuard::new(
             authority,
@@ -167,13 +168,16 @@ async fn serve_lease(
     Ok(())
 }
 
+/// Answers a targeted cleanup with what its signature authorizes; see [`ProxmoxProvider::answer_cleanup`].
 async fn serve_cleanup(
     client: Client,
     provider: Arc<ProxmoxProvider>,
-    message: async_nats::Message,
+    verified: VerifiedRequest,
 ) -> Result<(), ProxmoxWorkerError> {
-    let request: ProviderCleanupRequest = serde_json::from_slice(&message.payload)?;
-    let response = provider.cleanup_dispatch(&request).await;
+    let VerifiedRequest { message, scope } = verified;
+    let response = provider
+        .answer_cleanup(message.subject.as_str(), &message.payload, scope)
+        .await?;
     if let Some(subject) = message.reply {
         client.publish(subject, serde_json::to_vec(&response)?.into()).await?;
     }
