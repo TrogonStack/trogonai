@@ -175,6 +175,9 @@ trogonai-harness-composition = { path = "crates/harness/trogonai-harness-composi
 trogonai-harness-core = { path = "crates/harness/trogonai-harness-core" }
 trogonai-harness-tui = { path = "crates/harness/trogonai-harness-tui" }
 trogonai-harness-sdk = { path = "crates/harness/trogonai-harness-sdk" }
+trogonai-harness-cli = { path = "crates/harness/trogonai-harness-cli" }
+trogonai-harness-tui-app = { path = "crates/harness/trogonai-harness-tui-app" }
+trogonai-harness-wasmtime-host = { path = "crates/harness/trogonai-harness-wasmtime-host" }
 
 # A2A
 a2a = { package = "a2a-lf", version = "=0.3.0" }
@@ -266,6 +269,7 @@ clap = { version = "=4.6.7", features = ["derive", "env"] }
 opentelemetry = "=0.33.1"
 opentelemetry-appender-tracing = "=0.33.1"
 opentelemetry-otlp = "=0.33.0"
+opentelemetry-proto = { version = "=0.33.1", default-features = false }
 opentelemetry-semantic-conventions = { version = "=0.32.1", features = ["semconv_experimental"] }
 opentelemetry_sdk = "=0.33.1"
 prometheus = { version = "=0.14.0", default-features = false }
@@ -391,6 +395,7 @@ serde_yaml = "=0.9.34"
 wasmtime-wasi = "=49.0.7"
 wasmtime-wasi-http = "=49.0.7"
 wat = "=1.258.3"
+wasmparser = "=0.258.3"
 wit-bindgen = "=0.63.0"
 
 # Auth callout
@@ -422,6 +427,73 @@ subtle = "=2.6.1"
 # The local UTC offset and zone abbreviation for a timestamp, from TZ or the
 # system zone, without unsafe or a libc lookup.
 jiff = { version = "=0.2.38", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+
+# The harness host tests compile wasm components with Cranelift on every run.
+# Unoptimized, that takes long enough under load to outlast the tests'
+# readiness waits and deadlines, so the compiler and its parsers stay optimized
+# in dev and test builds.
+[profile.dev.package.cranelift-assembler-x64]
+opt-level = 3
+
+[profile.dev.package.cranelift-bforest]
+opt-level = 3
+
+[profile.dev.package.cranelift-bitset]
+opt-level = 3
+
+[profile.dev.package.cranelift-codegen]
+opt-level = 3
+
+[profile.dev.package.cranelift-control]
+opt-level = 3
+
+[profile.dev.package.cranelift-entity]
+opt-level = 3
+
+[profile.dev.package.cranelift-frontend]
+opt-level = 3
+
+[profile.dev.package.cranelift-native]
+opt-level = 3
+
+[profile.dev.package.gimli]
+opt-level = 3
+
+[profile.dev.package.object]
+opt-level = 3
+
+[profile.dev.package.regalloc2]
+opt-level = 3
+
+[profile.dev.package.target-lexicon]
+opt-level = 3
+
+[profile.dev.package.wasmparser]
+opt-level = 3
+
+[profile.dev.package.wasmtime]
+opt-level = 3
+
+[profile.dev.package.wasmtime-environ]
+opt-level = 3
+
+[profile.dev.package.wasmtime-internal-cranelift]
+opt-level = 3
+
+[profile.dev.package.wasmtime-internal-core]
+opt-level = 3
+
+[profile.dev.package.wasmtime-internal-unwinder]
+opt-level = 3
+
+[profile.dev.package.wasmtime-internal-fiber]
+opt-level = 3
+
+[profile.dev.package.wasmtime-internal-winch]
+opt-level = 3
+
+[profile.dev.package.winch-codegen]
+opt-level = 3
 
 [profile.release]
 lto = "thin"

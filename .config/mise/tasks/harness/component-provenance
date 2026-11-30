@@ -176,6 +176,18 @@ guests = {
         "crates/harness/trogonai-harness-term",
         "../.config/mise/tasks/harness/component-term",
     ),
+    "trogonai-embed.wasm": (
+        "crates/harness/trogonai-harness-core-component",
+        "../.config/mise/tasks/harness/component-embed",
+    ),
+    "trogonai-durable-embed.wasm": (
+        "crates/harness/trogonai-harness-core-component",
+        "../.config/mise/tasks/harness/component-durable-embed",
+    ),
+    "trogonai-durable-bound-embed.wasm": (
+        "crates/harness/trogonai-harness-core-component",
+        "../.config/mise/tasks/harness/component-durable-bound-embed",
+    ),
     "trogonai-desktop-tool.wasm": (
         "crates/harness/trogonai-harness-desktop-tool",
         "../.config/mise/tasks/harness/component-desktop-tool",
@@ -206,6 +218,24 @@ guests = {
     ),
 }
 
+# The crates outside its own that an artifact compiles in. The core component
+# is a thin export of the guest runtime, so the runtime counts for it too. Keep
+# this in step with `shared_source_directories` in the host crate's tests.
+core_shared = (
+    "crates/harness/trogonai-harness-guest-runtime",
+    "crates/harness/trogonai-harness-acp",
+    "crates/harness/trogonai-harness-composition",
+)
+shared_directories = {
+    "trogonai-core.wasm": core_shared,
+    "trogonai-embed.wasm": core_shared,
+    "trogonai-durable-embed.wasm": core_shared,
+    "trogonai-durable-bound-embed.wasm": core_shared,
+    "trogonai-term.wasm": core_shared + (
+        "crates/harness/trogonai-harness-core", "crates/harness/trogonai-harness-tui",
+    ),
+}
+
 def collect(directory, paths):
     for path in directory.iterdir():
         if path.is_dir():
@@ -219,6 +249,17 @@ for named in record["artifacts"]:
     guest, task = guests[named]
     paths = set()
     collect(Path(guest), paths)
+    for directory in shared_directories.get(named, ()):
+        collect(Path(directory), paths)
+    if named == "trogonai-embed.wasm":
+        paths.add(Path("../.config/mise/tasks/harness/component-core"))
+    if named in {"trogonai-durable-embed.wasm", "trogonai-durable-bound-embed.wasm"}:
+        paths.add(Path("wasm-shared/context_adapter.rs"))
+    if named in {
+        "trogonai-core.wasm", "trogonai-embed.wasm", "trogonai-durable-embed.wasm", "trogonai-durable-bound-embed.wasm",
+        "trogonai-term.wasm",
+    }:
+        paths.add(Path("wasm-shared/wasi_clock.rs"))
     for name in (
         "Cargo.toml", "Cargo.lock", "../.config/mise/tasks/harness/components",
         "../.config/mise/tasks/harness/component-provenance", task,

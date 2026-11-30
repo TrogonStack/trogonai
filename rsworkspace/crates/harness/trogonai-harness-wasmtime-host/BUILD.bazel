@@ -1,0 +1,46 @@
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+cargo_build_script(
+    name = "trogonai-harness-wasmtime-host_bs",
+    srcs = ["build.rs"],
+    # Bazel does not build the wasm components (`mise run harness:components`
+    # does, with cargo), so the tests that run them are marked ignored here,
+    # each naming the component it needs.
+    build_script_env = {"TROGONAI_AGENT_SKIP_COMPONENT_TESTS": "1"},
+    edition = "2024",
+)
+
+workspace_crate(
+    build_script = ":trogonai-harness-wasmtime-host_bs",
+    # The wasmtime bindgen! macros and the contract tests read the shared WIT
+    # tree while compiling, and artifact_contract reads src/storage.rs.
+    compile_data = [
+        "//rsworkspace:wit",
+        "src/storage.rs",
+    ],
+    data = ["tests/fixtures/**"],
+    integration_tests = {
+        # This runs the harness component tasks under .config/mise/tasks, outside
+        # this package. It passes under `cargo test`.
+        "component_provenance": {"tags": ["manual"]},
+        # This starts the host binary from a scratch directory, where its
+        # runfiles-relative path does not resolve. It passes under `cargo test`.
+        "headless_acp_process": {"tags": ["manual"]},
+        # Two of these run trogonai-http-tool.wasm whatever the build, and Bazel
+        # does not build it (`mise run harness:components` does, with cargo).
+        # `mise run github:workflows:ci-cargo:bazel-manual-tests` runs them under
+        # cargo after building the components.
+        "http_tool": {"tags": ["manual"]},
+        # This keeps its fixtures under the checkout's .trogonai directory, which
+        # the Bazel sandbox does not let a test write. It passes under
+        # `cargo test`.
+        "pipeline_stopped_child": {"tags": ["manual"]},
+    },
+    unit_test_args = [
+        # This looks up the identity of a running process by id, which the Bazel
+        # sandbox on macOS refuses. It passes under `cargo test`.
+        "--skip",
+        "native_bootstrap::tests::admitted_turn_deadline_reaps_the_process_after_partial_side_effects",
+    ],
+)
