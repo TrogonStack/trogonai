@@ -27,7 +27,7 @@ use trogonai_harness_types::hash::ContentHash;
 use super::{Inner, JetStreamJournalStore, Needs, Step, Subjects, View, append_step, checkpoint_step};
 use crate::constants::{CHECK_TIMEOUT, MAX_ATTEMPTS, REREAD_BACKOFF};
 use crate::record;
-use trogonai_harness_host::handoff::authority::{Authority, ClaimKind, Transaction};
+use trogonai_harness_host::authority::{Authority, ClaimKind, Transaction};
 
 impl Inner {
     /// Runs `decide` on a fresh transaction per attempt and publishes the

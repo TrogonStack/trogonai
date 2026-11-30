@@ -8,7 +8,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures_util::FutureExt;
 use serde::{Deserialize, Serialize};
-use trogonai_harness_host::handoff::authority::{Authority, ClaimKind, Transaction};
+use trogonai_harness_host::authority::{Authority, ClaimKind, Transaction};
 use trogonai_harness_host::handoff::{
     ClaimAccess, ClaimRequest, HandoffError, HandoffStore, RecoveryTarget, Settlement, WorkerAdmissionId,
     WorkerAdmissionReceipt, WorkerAdmissionRequest, WorkerAdmissionStatus, WorkerClaim,

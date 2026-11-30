@@ -25,7 +25,7 @@ use crate::constants::{
     MAX_CACHED_AUTHORITIES, RECORD_OVERHEAD_BYTES, SEQUENCE_HEADER, SNAPSHOT_TOKEN, TAIL_READ_TIMEOUT,
 };
 use crate::record::{self, Head, Retry};
-use trogonai_harness_host::handoff::authority::Authority;
+use trogonai_harness_host::authority::Authority;
 
 mod handoff;
 

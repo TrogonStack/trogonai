@@ -11,7 +11,6 @@ use crate::journal::{
 };
 use crate::scope_status::ScopeStatus;
 
-pub mod authority;
 mod constants;
 pub use constants::{
     MAX_RECEIPTS, MAX_RECOVERY_CLAIMS, MAX_TERMINAL_REPAIRS, MAX_WORKER_ADMISSION_BYTES, MAX_WORKER_ADMISSIONS,

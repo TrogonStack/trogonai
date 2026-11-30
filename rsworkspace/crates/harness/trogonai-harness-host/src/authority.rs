@@ -1,6 +1,6 @@
 //! A journal's worker authority, decided without I/O.
 //!
-//! Every [`HandoffStore`](super::HandoffStore) keeps the same per-journal
+//! Every [`HandoffStore`](crate::handoff::HandoffStore) keeps the same per-journal
 //! state: its claims, settlements, recovery budget, terminal repairs and
 //! halt, the authority clock's high-water, prepared admissions and scope
 //! policy. A store reads one [`Authority`] with the journal's cursor under
@@ -13,7 +13,7 @@ mod records;
 
 use serde::{Deserialize, Serialize};
 
-use super::{
+use crate::handoff::{
     ClaimAccess, ClaimRequest, HandoffError, MAX_RECEIPTS, MAX_RECOVERY_CLAIMS, MAX_TERMINAL_REPAIRS,
     MAX_WORKER_ADMISSIONS, RecoveryTarget, Settlement, WorkerAdmissionId, WorkerAdmissionReceipt,
     WorkerAdmissionRequest, WorkerAdmissionStatus, WorkerClaim, worker_admission_fingerprint,
