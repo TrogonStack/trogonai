@@ -277,7 +277,7 @@
   "moduleExtensions": {
     "//.config/bazel:cargo_workspace.bzl%cargo_workspace": {
       "general": {
-        "bzlTransitiveDigest": "Xu/f7UXKapKzfPsqOu74Et0qph8GzDmuKTDzoctGXuE=",
+        "bzlTransitiveDigest": "nvdvw60s/IF3pe2ny7u3GkaKkLfbAY+g4spu3Ed5Ci0=",
         "usagesDigest": "KAhGmRw21ytZZZzeq4nm8CiJ5MIXp5VCLYpKXRWmaHc=",
         "recordedInputs": [
           "REPO_MAPPING:,mise_rust mise-bazel++mise+mise_rust"
