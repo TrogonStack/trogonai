@@ -8,6 +8,9 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[path = "support/private_modes.rs"]
+mod private_modes;
+
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 const ORIGINAL: &str = r#"{"mcp":{"good":{"command":"bridge"}}}"#;
 
@@ -30,7 +33,7 @@ impl Home {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        std::fs::create_dir_all(root.join(".trogonai-agent")).unwrap();
+        private_modes::create_private_dir_all(root.join(".trogonai-agent")).unwrap();
         Self(root.canonicalize().unwrap())
     }
 
@@ -153,7 +156,7 @@ fn native_refused_mutations_preserve_readonly_profile_bytes_and_identity() {
 #[test]
 fn native_listing_keeps_valid_siblings_and_explains_invalid_entries_safely() {
     let home = Home::new();
-    std::fs::write(home.0.join(".trogonai-agent/mcp.json"), r#"{"mcp":{"good":{"command":"/nonexistent-profile-fixture"},"bad-shape":42,"remote":{"url":"https://example.test/mcp?token=never-print-this"}}}"#).unwrap();
+    private_modes::write_private(home.0.join(".trogonai-agent/mcp.json"), r#"{"mcp":{"good":{"command":"/nonexistent-profile-fixture"},"bad-shape":42,"remote":{"url":"https://example.test/mcp?token=never-print-this"}}}"#).unwrap();
     let output = home.command(&["mcp", "list"]);
     let stdout = String::from_utf8(output.stdout).unwrap();
     let stderr = String::from_utf8(output.stderr).unwrap();

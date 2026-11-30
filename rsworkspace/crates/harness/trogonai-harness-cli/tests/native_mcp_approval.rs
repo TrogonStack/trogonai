@@ -6,6 +6,8 @@ use serde_json::{Value, json};
 use trogonai_harness_mcp::contract::{ConfigScope, WorkspaceAdmission};
 use trogonai_harness_mcp::project_config::{parse_choices, parse_workspace_json};
 
+use terminal_acceptance_tests::private_modes;
+
 #[path = "support/pty_harness.rs"]
 mod pty_harness_tests;
 #[path = "support/terminal_acceptance.rs"]
@@ -49,7 +51,7 @@ fn approve_all_does_not_trust_servers_added_after_the_command() {
 #[test]
 fn approval_snapshot_preserves_rejections_and_profile_precedence_without_expanding_templates() {
     let profile = terminal_acceptance_tests::Profile::new("mcp-approval-authority", None, false);
-    std::fs::write(
+    private_modes::write_private(
         profile.home().join(".trogonai-agent/mcp.json"),
         json!({"mcp":{"shadow":{"command":"never-start-this-fixture"}}}).to_string(),
     )
@@ -58,7 +60,7 @@ fn approval_snapshot_preserves_rejections_and_profile_precedence_without_expandi
         serde_json::from_slice(&std::fs::read(profile.home().join(".trogonai-agent/settings.json")).unwrap()).unwrap();
     let root = profile.workspace().to_str().unwrap().to_owned();
     settings["workspaces"] = json!({root:{"enableAllProjectMcpServers":true,"disabledMcpjsonServers":["rejected"]}});
-    std::fs::write(
+    private_modes::write_private(
         profile.home().join(".trogonai-agent/settings.json"),
         settings.to_string(),
     )

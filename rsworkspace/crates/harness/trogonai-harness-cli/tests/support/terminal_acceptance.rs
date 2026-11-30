@@ -18,6 +18,9 @@ use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
 use trogonai_harness_host::CurrentProcess;
 use trogonai_harness_host::process::Command;
 
+#[path = "private_modes.rs"]
+pub mod private_modes;
+
 pub const ARGS_ENV: &str = "TROGONAI_AGENT_RELEASE_PTY_ACCEPTANCE_ARGS";
 const WAIT: Duration = Duration::from_secs(8);
 static PROFILE_ORDINAL: AtomicUsize = AtomicUsize::new(0);
@@ -136,7 +139,7 @@ impl Profile {
             .join(".trogonai/analysis/release-pty-profiles")
             .join(format!("{label}-{stamp}-{}-{ordinal}", std::process::id()));
         std::fs::create_dir_all(home.join("workspace")).expect("retained workspace is writable");
-        std::fs::create_dir_all(home.join(".trogonai-agent")).expect("retained profile is writable");
+        private_modes::create_private_dir_all(home.join(".trogonai-agent")).expect("retained profile is writable");
         let mut settings = json!({
             "context": false,
             "session_titles": false,
@@ -155,7 +158,7 @@ impl Profile {
                 "auth":{"type":"none"}, "tool_choice_mode":"send"
             }});
         }
-        std::fs::write(home.join(".trogonai-agent/settings.json"), settings.to_string())
+        private_modes::write_private(home.join(".trogonai-agent/settings.json"), settings.to_string())
             .expect("retained settings are writable");
         Self {
             home: home.canonicalize().expect("retained home exists"),

@@ -2,9 +2,11 @@
 
 #![cfg(unix)]
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+
+#[path = "support/private_modes.rs"]
+mod private_modes;
 
 struct Home(PathBuf);
 
@@ -16,11 +18,10 @@ impl Home {
             .join(format!("trogonai-settings-errors-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&path);
         let profile = path.join(".trogonai-agent");
-        std::fs::create_dir_all(&profile).unwrap();
+        private_modes::create_private_dir_all(&profile).unwrap();
         let file = profile.join("settings.json");
-        std::fs::write(&file, settings).unwrap();
-        // The loader refuses a settings file other accounts can read.
-        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        // The loader refuses a settings file other accounts can write.
+        private_modes::write_private(&file, settings).unwrap();
         Self(path)
     }
 }

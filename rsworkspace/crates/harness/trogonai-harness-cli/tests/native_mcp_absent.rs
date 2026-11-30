@@ -8,6 +8,8 @@ use std::process::{Command, Output};
 
 use serde_json::{Value, json};
 
+use terminal_acceptance_tests::private_modes;
+
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 
@@ -71,7 +73,7 @@ fn mentions_the_mcp_catalog(request: &Value) -> bool {
 
 fn configure_a_server(profile: &Profile) {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp_large_text_server.py");
-    std::fs::write(
+    private_modes::write_private(
         profile.home().join(".trogonai-agent/mcp.json"),
         json!({"mcp":{"bulk":{
             "command":"/usr/bin/python3", "args":["-I","-S",fixture], "required":true

@@ -28,6 +28,8 @@ use trogonai_harness_mcp::stdio_dispatcher::{Dispatcher, DispatcherSeams, Reques
 use trogonai_harness_mcp::streamable_http::{PostSeams, ResponseLimits};
 use trogonai_harness_types::{SessionId, ToolCallId, ToolName};
 
+use selected_profile_provider_tests::private_modes;
+
 const WAIT: Duration = Duration::from_secs(5);
 const FRAME_CAP: usize = 64 * 1024;
 static NEXT_SCRATCH: AtomicU64 = AtomicU64::new(0);
@@ -1281,7 +1283,7 @@ fn controlled_acp_command(scratch: &Scratch) -> Command {
 }
 
 fn controlled_provider_settings(scratch: &Scratch, model: &ProtocolModel) {
-    std::fs::create_dir(scratch.0.join(".trogonai-agent")).unwrap();
+    private_modes::create_private_dir_all(scratch.0.join(".trogonai-agent")).unwrap();
     private_json(
         &scratch.0.join(".trogonai-agent/settings.json"),
         &json!({"provider":"wire","models":{"wire":"wire/model"},"session_titles":false,"context":false,
@@ -2023,7 +2025,7 @@ impl ShellApprovalAcp {
 
     fn new(home: Scratch, calls: Vec<ShellApprovalAcpCall>) -> Self {
         let model = ProtocolModel::shell_approval(calls.clone());
-        std::fs::create_dir_all(home.0.join(".trogonai-agent")).unwrap();
+        private_modes::create_private_dir_all(home.0.join(".trogonai-agent")).unwrap();
         private_json(
             &home.0.join(".trogonai-agent/settings.json"),
             &json!({

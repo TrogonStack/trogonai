@@ -16,6 +16,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use terminal_acceptance_tests::Reply;
 
+use terminal_acceptance_tests::private_modes;
+
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 
@@ -67,7 +69,7 @@ fn configure(profile: &terminal_acceptance_tests::Profile, allow_inner: bool) {
     settings["permission"] = permission;
     std::fs::write(path, settings.to_string()).unwrap();
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp_large_text_server.py");
-    std::fs::write(
+    private_modes::write_private(
         profile.home().join(".trogonai-agent/mcp.json"),
         json!({"mcp":{"bulk":{
             "command":"/usr/bin/python3", "args":["-I","-S",fixture], "required":true

@@ -8,6 +8,9 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[path = "support/private_modes.rs"]
+mod private_modes;
+
 static NEXT: AtomicUsize = AtomicUsize::new(0);
 struct Home(PathBuf);
 impl Home {
@@ -27,7 +30,7 @@ impl Home {
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
-        std::fs::create_dir_all(root.join(".trogonai-agent")).unwrap();
+        private_modes::create_private_dir_all(root.join(".trogonai-agent")).unwrap();
         std::fs::set_permissions(root.join(".trogonai-agent"), std::fs::Permissions::from_mode(0o700)).unwrap();
         Self(root.canonicalize().unwrap())
     }
@@ -80,7 +83,7 @@ fn config_schema_is_offline_and_describes_admitted_profile_keys() {
 fn config_set_and_unset_preserve_unknown_fields_and_publish_private_atomic_json() {
     let home = Home::new();
     let original = json!({"future_setting":{"kept":true},"collapse_tool_calls":false}).to_string();
-    std::fs::write(home.settings(), &original).unwrap();
+    private_modes::write_private(home.settings(), &original).unwrap();
     let mut old = std::fs::File::open(home.settings()).unwrap();
     let inode = std::fs::metadata(home.settings()).unwrap().ino();
     success(home.command(&["config", "set", "collapse_tool_calls", "true"]));
@@ -99,7 +102,7 @@ fn config_set_and_unset_preserve_unknown_fields_and_publish_private_atomic_json(
 #[test]
 fn config_refuses_dedicated_authority_and_invalid_values_without_writing() {
     let home = Home::new();
-    std::fs::write(home.settings(), "{\"future\":42}").unwrap();
+    private_modes::write_private(home.settings(), "{\"future\":42}").unwrap();
     let original = std::fs::read(home.settings()).unwrap();
     for (key, value) in [
         ("permission_mode", "full-access"),
@@ -130,7 +133,7 @@ fn config_refuses_dedicated_authority_and_invalid_values_without_writing() {
 #[test]
 fn canonical_group_values_override_legacy_children_without_losing_siblings() {
     let home = Home::new();
-    std::fs::write(home.settings(),json!({"notifications":{"turn_end":false,"max":true,"future":7},"sound":{"turn_end":true},"statusLine":{"context":false,"future":9}}).to_string()).unwrap();
+    private_modes::write_private(home.settings(),json!({"notifications":{"turn_end":false,"max":true,"future":7},"sound":{"turn_end":true},"statusLine":{"context":false,"future":9}}).to_string()).unwrap();
     success(home.command(&["config", "set", "sound.turn_end", "false"]));
     let value = home.read();
     assert_eq!(value["sound"]["turn_end"], false);
@@ -175,7 +178,7 @@ fn safe_get_and_list_resolve_layers_without_exposing_unknown_values_or_mutating(
         value["provider"] = json!("gateway");
         value
     };
-    std::fs::write(home.settings(), global.to_string()).unwrap();
+    private_modes::write_private(home.settings(), global.to_string()).unwrap();
     std::fs::write(
         home.0.join(".trogonai-agent.json"),
         json!({"context":false}).to_string(),
