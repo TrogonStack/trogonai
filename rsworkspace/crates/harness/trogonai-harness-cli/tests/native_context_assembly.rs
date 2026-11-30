@@ -396,3 +396,6 @@ fn acp_a_different_working_directory_selects_that_targets_instructions() {
         "the previous directory's instructions leaked into the new target: {beta}"
     );
 }
+
+#[path = "native_context_assembly/format_resume_tests.rs"]
+mod format_resume_tests;

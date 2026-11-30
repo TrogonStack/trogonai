@@ -38,6 +38,9 @@ pub(crate) const OTLP_EXPORTER_VARIABLE: &str = "TROGONAI_AGENT_EMBED_OTLP_EXPOR
 )]
 pub(crate) const EMBED_TOOLS_VARIABLE: &str = "TROGONAI_AGENT_EMBED_TOOL_COMPONENTS";
 
+/// The `run_check` component, embedded beside the file tools.
+pub(crate) const CHECK_TOOL_COMPONENT: &str = "trogonai-check-tool.wasm";
+
 /// The components a tool-component directory must hold, and a release embeds.
 ///
 /// `build.rs` embeds them into a release and `tool_component_selection` loads

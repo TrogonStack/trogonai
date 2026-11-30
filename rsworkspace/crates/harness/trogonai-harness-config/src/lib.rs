@@ -8,6 +8,7 @@
 #![forbid(unsafe_code)]
 
 pub mod catalog;
+pub mod checks;
 pub mod configured_provider;
 pub mod context_limits;
 pub mod detailed;
@@ -46,6 +47,7 @@ pub use catalog::{
     Category, Change, Item, SettingId, Snapshot, Spec, cycled, filtered_count, item_at, items, option_at, option_count,
     options, selected_option_index,
 };
+pub use checks::{CHECKS_KEY, Check, Checks};
 pub use configured_provider::{
     Auth, Definition, MAX_ID_BYTES, ModelMetadata, ParseError, PlanUsage, Protocol, Registry, ToolChoiceMode,
     validate_id, validate_model_id,

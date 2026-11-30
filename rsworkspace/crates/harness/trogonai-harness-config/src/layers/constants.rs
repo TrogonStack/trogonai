@@ -4,7 +4,8 @@
 /// out, so it may describe the project and not the person: which model they
 /// prefer, how their status line looks, or how much the runtime is allowed to do
 /// without asking are theirs to set.
-pub(crate) const PROFILE_ONLY_KEYS: [&str; 33] = [
+pub(crate) const PROFILE_ONLY_KEYS: [&str; 34] = [
+    "checks",
     "model",
     "models",
     "provider",

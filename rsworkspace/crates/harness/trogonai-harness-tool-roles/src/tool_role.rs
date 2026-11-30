@@ -2,7 +2,7 @@
 //!
 //! A role component targets one world, which the loader reads off the imports
 //! it declares: `pure-tool`, `workspace-read-tool`, `search-tool`,
-//! `workspace-mutation-tool`, `process-tool`, `pty-tool`, `http-tool`, or `desktop-tool`. Only the imports that world declares are linked.
+//! `workspace-mutation-tool`, `process-tool`, `check-tool`, `pty-tool`, `http-tool`, or `desktop-tool`. Only the imports that world declares are linked.
 
 #![allow(
     refining_impl_trait_reachable,
@@ -20,6 +20,7 @@ use wasmtime_wasi::clocks::{WasiClocksCtx, WasiClocksCtxView, WasiClocksView};
 use wasmtime_wasi::random::{WasiRandomCtx, WasiRandomView};
 use wasmtime_wasi_http::{WasiHttpCtx, WasiHttpCtxView, WasiHttpView};
 
+use crate::check_service::{self, CheckAdmission, CheckService, bindings::CheckTool};
 use crate::desktop_service::{self, DesktopGrant, DesktopRequest, DesktopService, bindings::DesktopTool};
 use crate::http_service::{HostResolver, HttpGrant, HttpLimits, HttpService, bindings::HttpTool};
 
@@ -52,11 +53,11 @@ use crate::invocation_adapter::bindings::trogonstack::trogonai_invocation::invoc
 };
 
 mod constants;
-use constants::{EXECUTION_VALUES_IMPORT, HTTP_SUPPORT_IMPORTS, INVOCATION_IMPORT_PREFIX, TOOL_TYPES_IMPORT};
 pub use constants::{
-    HTTP_IMPORT, PROCESS_IMPORT, PTY_IMPORT, URL_OPENER_IMPORT, WORKSPACE_MUTATE_IMPORT, WORKSPACE_READ_IMPORT,
-    WORKSPACE_SEARCH_IMPORT,
+    CHECK_RECEIPTS_IMPORT, HTTP_IMPORT, PROCESS_IMPORT, PTY_IMPORT, URL_OPENER_IMPORT, WORKSPACE_MUTATE_IMPORT,
+    WORKSPACE_READ_IMPORT, WORKSPACE_SEARCH_IMPORT,
 };
+use constants::{EXECUTION_VALUES_IMPORT, HTTP_SUPPORT_IMPORTS, INVOCATION_IMPORT_PREFIX, TOOL_TYPES_IMPORT};
 
 /// The tool-role world a component targets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,6 +72,8 @@ pub enum ToolRoleWorld {
     WorkspaceMutation,
     /// `process-tool`: runs host-authorized commands in the admitted workspace.
     Process,
+    /// `check-tool`: runs declared checks, reusing a receipt whose inputs are unchanged.
+    Check,
     /// `pty-tool`: runs host-authorized commands on a pseudo-terminal in the admitted workspace.
     Pty,
     /// `http-tool`: fetches over the network the host grants.
@@ -85,7 +88,13 @@ impl ToolRoleWorld {
     pub const fn needs_workspace(self) -> bool {
         matches!(
             self,
-            Self::WorkspaceRead | Self::Search | Self::WorkspaceMutation | Self::Process | Self::Pty | Self::Desktop
+            Self::WorkspaceRead
+                | Self::Search
+                | Self::WorkspaceMutation
+                | Self::Process
+                | Self::Check
+                | Self::Pty
+                | Self::Desktop
         )
     }
 }
@@ -105,6 +114,9 @@ pub enum UnsupportedToolWorldError {
     /// Execution values without the `process` or `pty` import they serve.
     #[error("imports execution-values without process or pty, which no tool-role world declares")]
     ValuesWithoutService,
+    /// Check receipts without the reads and process the `check-tool` world pairs them with.
+    #[error("imports check-receipts without workspace-read and process, which no tool-role world declares")]
+    ReceiptsWithoutCheck,
     /// Clock or random imports without the `wasi:http` client they serve.
     #[error("imports wasi clocks or random without wasi:http, which no tool-role world declares")]
     ClocksWithoutHttp,
@@ -124,6 +136,7 @@ pub fn tool_role_world(engine: &Engine, component: &Component) -> Result<ToolRol
     let mut fetches = false;
     let mut desktops = false;
     let mut clocked = false;
+    let mut checks = false;
     for (name, _) in component.component_type().imports(engine) {
         if name.starts_with(WORKSPACE_READ_IMPORT) {
             reads = true;
@@ -137,6 +150,8 @@ pub fn tool_role_world(engine: &Engine, component: &Component) -> Result<ToolRol
             terminals = true;
         } else if name.starts_with(EXECUTION_VALUES_IMPORT) {
             valued = true;
+        } else if name.starts_with(CHECK_RECEIPTS_IMPORT) {
+            checks = true;
         } else if name.starts_with(URL_OPENER_IMPORT) {
             desktops = true;
         } else if name.starts_with(HTTP_IMPORT) {
@@ -152,6 +167,14 @@ pub fn tool_role_world(engine: &Engine, component: &Component) -> Result<ToolRol
     }
     if valued && !(executes || terminals) {
         return Err(UnsupportedToolWorldError::ValuesWithoutService);
+    }
+    if checks {
+        // The one world that reads and executes: only with declared checks.
+        return if reads && executes && !(mutates || searches || terminals || fetches || desktops) {
+            Ok(ToolRoleWorld::Check)
+        } else {
+            Err(UnsupportedToolWorldError::ReceiptsWithoutCheck)
+        };
     }
     match (reads, mutates, searches, executes, terminals, fetches, desktops) {
         (false, false, false, false, false, false, false) => Ok(ToolRoleWorld::Pure),
@@ -172,6 +195,7 @@ enum RoleGuest {
     Search(SearchTool),
     Mutation(mutation_bindings::WorkspaceMutationTool),
     Process(ProcessTool),
+    Check(CheckTool),
     Pty(PtyTool),
     Http(HttpTool),
     Desktop(DesktopTool),
@@ -192,6 +216,7 @@ impl RoleGuest {
                 Self::Mutation(mutation_bindings::WorkspaceMutationTool::new(store, instance)?)
             }
             ToolRoleWorld::Process => Self::Process(ProcessTool::new(store, instance)?),
+            ToolRoleWorld::Check => Self::Check(CheckTool::new(store, instance)?),
             ToolRoleWorld::Pty => Self::Pty(PtyTool::new(store, instance)?),
             ToolRoleWorld::Http => Self::Http(HttpTool::new(store, instance)?),
             ToolRoleWorld::Desktop => Self::Desktop(DesktopTool::new(store, instance)?),
@@ -209,6 +234,8 @@ pub struct ToolRoleState {
     pub invocation: InvocationAdapter,
     /// Host-owned children the guest may start, refused unless granted.
     pub processes: ProcessService,
+    /// Declared checks and their receipts, none unless granted.
+    pub checks: CheckService,
     /// Host-owned pseudo-terminal sessions the guest may open, refused unless granted.
     pub terminals: PtyService,
     /// Host policy for the guest's `wasi:http` client, refused unless granted.
@@ -254,6 +281,7 @@ impl ToolRoleState {
             files,
             invocation,
             processes: ProcessService::denied(),
+            checks: CheckService::denied(),
             terminals: PtyService::denied(),
             http: HttpService::denied(),
             desktop: DesktopService::denied(),
@@ -305,6 +333,16 @@ impl ToolRoleState {
     #[must_use]
     pub fn with_process_input(mut self, input: Vec<u8>) -> Self {
         self.processes = std::mem::replace(&mut self.processes, ProcessService::denied()).with_approved_input(input);
+        self
+    }
+
+    /// Grants the guest the declared checks in `admission`, and processes under
+    /// `grant` limited to exactly those checks' commands.
+    #[must_use]
+    pub fn with_check_policy(mut self, grant: ProcessGrant, admission: CheckAdmission) -> Self {
+        let policy = check_service::declared_command_policy(std::sync::Arc::clone(&admission.catalog));
+        self = self.with_process_policy(grant, policy);
+        self.checks = CheckService::admitted(admission);
         self
     }
 
@@ -432,6 +470,11 @@ pub fn tool_role_linker(engine: &Engine, world: ToolRoleWorld) -> anyhow::Result
         }
         ToolRoleWorld::Process => {
             process_service::add_to_linker(&mut linker, |state| &mut state.processes)?;
+        }
+        ToolRoleWorld::Check => {
+            add_read_to_linker(&mut linker, |state| &mut state.files)?;
+            process_service::add_to_linker(&mut linker, |state| &mut state.processes)?;
+            check_service::add_to_linker(&mut linker, |state| &mut state.checks)?;
         }
         ToolRoleWorld::Pty => {
             pty_service::add_to_linker(&mut linker, |state| &mut state.terminals)?;
@@ -568,6 +611,9 @@ pub async fn describe_and_call(
                 invocation_cancel.cancel();
                 Ok(Ok(Err(CallError::Cancelled)))
             },
+            // Ahead of the guest, so a guest never hears that this cancellation
+            // stopped its child while the call still reads as running.
+            () = forward_cancellation => unreachable!("cancellation forwarding never completes"),
             outcome = call_guest(
                 &mut store,
                 &guest,
@@ -575,7 +621,6 @@ pub async fn describe_and_call(
                 Resource::new_own(authority.rep()),
                 request,
             ) => outcome,
-            () = forward_cancellation => unreachable!("cancellation forwarding never completes"),
         }
     })
     .await???;
@@ -606,6 +651,7 @@ async fn describe_guest(
             RoleGuest::Search(guest) => guest.trogonstack_trogonai_tool_tool().call_describe(accessor).await,
             RoleGuest::Mutation(guest) => guest.trogonstack_trogonai_tool_tool().call_describe(accessor).await,
             RoleGuest::Process(guest) => guest.trogonstack_trogonai_tool_tool().call_describe(accessor).await,
+            RoleGuest::Check(guest) => guest.trogonstack_trogonai_tool_tool().call_describe(accessor).await,
             RoleGuest::Pty(guest) => guest.trogonstack_trogonai_tool_tool().call_describe(accessor).await,
             RoleGuest::Http(guest) => guest.trogonstack_trogonai_tool_tool().call_describe(accessor).await,
             RoleGuest::Desktop(guest) => guest.trogonstack_trogonai_tool_tool().call_describe(accessor).await,
@@ -641,6 +687,12 @@ async fn call_guest(
                     .await
             }
             RoleGuest::Process(guest) => {
+                guest
+                    .trogonstack_trogonai_tool_tool()
+                    .call_call(accessor, invocation, authority, request)
+                    .await
+            }
+            RoleGuest::Check(guest) => {
                 guest
                     .trogonstack_trogonai_tool_tool()
                     .call_call(accessor, invocation, authority, request)

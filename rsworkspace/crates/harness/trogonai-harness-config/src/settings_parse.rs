@@ -267,6 +267,9 @@ impl SettingsReader {
         if let Some(value) = root.get(crate::language_servers::LANGUAGE_SERVER_DIAGNOSTICS_KEY) {
             settings.language_server_timings = Some(crate::language_servers::LanguageServerTimings::parse(value)?);
         }
+        if let Some(value) = root.get(crate::checks::CHECKS_KEY) {
+            settings.checks = Some(crate::checks::Checks::parse(value)?);
+        }
         Ok(())
     }
 

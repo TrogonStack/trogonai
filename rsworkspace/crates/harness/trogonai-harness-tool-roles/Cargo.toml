@@ -32,6 +32,7 @@ hyper = { workspace = true, features = ["client", "http1"] }
 rustls = { workspace = true, features = ["ring", "tls12"] }
 tokio-rustls = { workspace = true, features = ["ring", "tls12"] }
 webpki-roots = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }

@@ -1218,11 +1218,38 @@ impl EntryDeps {
         ) {
             let _ = write_real_stderr(&format!("trogonai-agent: {error}\n"));
         }
+        // Declared checks are the person's own; a project file cannot add one.
+        if let Err(error) = crate::check_component::register(
+            &mut registry,
+            self.declared_checks().as_ref(),
+            &self.machine.working_directory,
+            trogonai_harness_host::selected_profile(self.machine.environment.as_ref())
+                .ok()
+                .flatten()
+                .as_ref()
+                .map(|profile| profile.root()),
+            self.machine.environment.as_ref(),
+            Arc::clone(&self.machine.clock),
+            Arc::new(self.machine.tracer()),
+        ) {
+            let _ = write_real_stderr(&format!("trogonai-agent: {error}\n"));
+        }
         // A headless `trogonai-agent ask` run has nobody to ask, so it registers the tool the same unconditional way with nobody handed to `.asking(...)`: [`AskUserQuestionTool::call`] already answers [`trogonai_harness_agent::question_tool::NOT_AVAILABLE_SENTINEL`] for that case without touching the arguments.
         registry
             .register(Arc::new(AskUserQuestionTool::new()))
             .expect("ask_user_question has a distinct shipped name");
         registry
+    }
+
+    /// The checks the person's settings declare for `run_check`, if any.
+    fn declared_checks(&self) -> Option<trogonai_harness_config::Checks> {
+        let paths = self.machine.config_paths().ok()?;
+        let mut loader = SettingsLoader::new(&paths, self.machine.files.clone());
+        let store = self.profile.settings_store(&self.machine);
+        if let Some(store) = store.as_ref() {
+            loader = loader.reading_profile(store);
+        }
+        block_on(loader.merged(self.machine.environment.as_ref())).ok()?.checks
     }
 
     /// `fullEntryConfig`, `localEntryConfig` and `emptyEntryConfig` all carry this provider; only the credential differs, and a workload identity token always wins over a personal one when both are set.

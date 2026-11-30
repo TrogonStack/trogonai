@@ -57,6 +57,7 @@ fn a_role_outside_the_read_worlds_requires_approval_whatever_it_claims() {
     for world in [
         ToolRoleWorld::Pure,
         ToolRoleWorld::Process,
+        ToolRoleWorld::Check,
         ToolRoleWorld::Pty,
         ToolRoleWorld::Http,
         ToolRoleWorld::Desktop,
