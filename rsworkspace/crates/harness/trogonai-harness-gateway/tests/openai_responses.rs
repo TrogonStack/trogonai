@@ -765,6 +765,47 @@ fn a_failed_response_settles_the_turn_as_a_classified_provider_failure() {
     }
 }
 
+const OUT_OF_CREDITS: &str = "You have no credits remaining. Add credits to continue using the API.";
+
+fn out_of_credits() -> serde_json::Value {
+    json!({"type": "insufficient_quota", "code": "credit_balance_exhausted", "message": OUT_OF_CREDITS})
+}
+
+fn assert_out_of_credits_is_named(events: Vec<serde_json::Value>) {
+    let mut wire = vec![json!({"type": "response.created", "response": {"id": "resp_1", "status": "in_progress"}})];
+    wire.extend(events);
+    let script = Script::default().answering(200, sse(&wire));
+    let completion = run(&spec(), &script, request(opening()))
+        .outcome
+        .expect("a failed response is the provider's answer");
+
+    assert_eq!(completion.finish_reason, Some(FinishReason::ProviderError));
+    assert_eq!(
+        completion.provider_failure_cause,
+        Some(ProviderFailureCause::NonRetryable)
+    );
+    let detail = completion.provider_failure_detail.expect("a reason");
+    assert!(detail.contains("credit_balance_exhausted"), "{detail}");
+    assert!(detail.contains("no credits remaining"), "{detail}");
+}
+
+#[test]
+fn an_out_of_credits_failed_response_names_the_code_and_message() {
+    assert_out_of_credits_is_named(vec![json!({"type": "response.failed",
+        "response": {"id": "resp_1", "status": "failed", "error": out_of_credits()}})]);
+}
+
+#[test]
+fn an_out_of_credits_failure_beside_the_response_is_still_named() {
+    assert_out_of_credits_is_named(vec![json!({"type": "response.failed",
+        "response": {"id": "resp_1", "status": "failed"}, "error": out_of_credits()})]);
+}
+
+#[test]
+fn an_out_of_credits_error_event_with_a_wrapped_error_is_still_named() {
+    assert_out_of_credits_is_named(vec![json!({"type": "error", "error": out_of_credits()})]);
+}
+
 #[test]
 fn an_error_event_inside_the_stream_has_the_key_masked() {
     let wire = sse(&[
