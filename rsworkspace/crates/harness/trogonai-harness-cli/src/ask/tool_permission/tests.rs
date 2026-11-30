@@ -360,6 +360,7 @@ fn finish_cli_permission_outcome_records_a_rejection_and_errors_under_json_outpu
             PermissionMode::Ask,
             PermissionOutcome::Refused {
                 denial: DenialReason::PermissionRequired,
+                rule: None,
                 requirement: None,
                 tool_failure: None,
                 feedback: None,
@@ -381,6 +382,7 @@ fn finish_cli_permission_outcome_errors_without_recording_outside_json_output() 
             PermissionMode::Ask,
             PermissionOutcome::Refused {
                 denial: DenialReason::PermissionRequired,
+                rule: None,
                 requirement: Some(PermissionRequirement::ConfiguredRule),
                 tool_failure: None,
                 feedback: None,
@@ -482,7 +484,7 @@ fn request_prepared_file_mutation_permission_outcome_for_runtime_passes_a_denied
                 ctx,
                 base,
                 None,
-                FileMutationPreflight::Denied,
+                FileMutationPreflight::Denied(None),
                 &a_call("fs_write"),
                 None,
                 PermissionMode::Auto,
