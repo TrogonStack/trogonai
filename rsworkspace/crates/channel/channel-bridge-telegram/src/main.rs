@@ -22,7 +22,8 @@ mod pipeline_tests;
 use {
     agent_client_protocol::v1::schema::Implementation,
     channel_acp_port::{BridgeRuntime, BridgeSettings},
-    constants::{INBOUND_DURABLE, PLATFORM},
+    channel_telegram::PLATFORM,
+    constants::INBOUND_DURABLE,
     outbound::TelegramOutbound,
     parse::TelegramDecoder,
     teloxide::Bot,

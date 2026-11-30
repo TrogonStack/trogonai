@@ -249,3 +249,18 @@ fn an_event_serializes_its_value_objects_transparently() {
     assert_eq!(round_tripped.message_ref, event.message_ref);
     assert_eq!(round_tripped.attachments[0].mime, event.attachments[0].mime);
 }
+
+/// The prompt names a kind with `as_str` and `_meta` with serde; the two must
+/// never tell an agent different names for the same file.
+#[test]
+fn an_attachment_kind_has_one_name_in_text_and_on_the_wire() {
+    for kind in [
+        AttachmentKind::Image,
+        AttachmentKind::Video,
+        AttachmentKind::Audio,
+        AttachmentKind::Voice,
+        AttachmentKind::Document,
+    ] {
+        assert_eq!(serde_json::to_value(kind).expect("json"), kind.as_str());
+    }
+}

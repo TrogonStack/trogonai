@@ -2,26 +2,46 @@
 mod tests;
 
 use channel_acp_port::DecodeInbound;
+use channel_telegram::media_of;
 use teloxide::types::{Update, UpdateKind};
 use tracing::warn;
 use trogon_channel::{ChannelAccount, CommandTriggers, InboundEvent, MessageRef, PlatformUserId, SafeToken, Sender};
 
 /// Normalize a raw Telegram update into the channel-neutral event, or `None` for
 /// what the bridge does not carry: update kinds other than a new message (edits,
-/// membership, ...) and messages with no words in them. Whatever is dropped here
-/// stays on the raw stream with full fidelity for later.
+/// membership, ...) and messages with neither words nor a file in them.
+/// Whatever is dropped here stays on the raw stream with full fidelity for
+/// later.
 pub fn inbound_event(update: &Update, account: &ChannelAccount, triggers: &CommandTriggers) -> Option<InboundEvent> {
     let UpdateKind::Message(msg) = &update.kind else {
         return None;
     };
     // Telegram files the words under `text` for a text message and under
-    // `caption` for one that carries media, and teloxide keeps the two apart. A
-    // caption is the user talking, and it costs no download to forward, so it
-    // must not go missing while the media beside it waits for a downloader.
-    let text = msg.text().or_else(|| msg.caption())?;
+    // `caption` for one that carries media, and teloxide keeps the two apart.
+    let text = msg.text().or_else(|| msg.caption());
+    // The file is named, never fetched: the downloader redeems the handle out
+    // of band (ADR#0044), and the agent waits for it only if it opens it. One
+    // that cannot be named is dropped and the words kept.
+    let attachments = media_of(msg)
+        .and_then(|named| {
+            named
+                .inspect_err(
+                    |e| warn!(error = %e, "A Telegram file could not be named; forwarding the message without it"),
+                )
+                .ok()
+        })
+        .into_iter()
+        .collect::<Vec<_>>();
+    // Words or a file, as sent. Not `InboundEvent::has_content`, which looks
+    // at the body left once a trigger is removed: a bare `/new` has none, and
+    // still has to reach the pipeline to act on.
+    if text.is_none() && attachments.is_empty() {
+        return None;
+    }
     let from = msg.from.as_ref()?;
-
-    let parsed = triggers.parse(text, account.account());
+    let (body, command) = text
+        .map(|text| triggers.parse(text, account.account()))
+        .map_or((None, None), |parsed| (parsed.body, parsed.command));
 
     // Telegram numbers chats, users, and messages, and every value object below
     // takes an integer without a failure case, so nothing an update carries can
@@ -33,12 +53,9 @@ pub fn inbound_event(update: &Update, account: &ChannelAccount, triggers: &Comma
             platform_user_id: PlatformUserId::from(from.id.0),
             display_name: from.full_name(),
         },
-        text: parsed.body,
-        command: parsed.command,
-        // Empty until a downloader exists to redeem handles out of band, which is
-        // ADR#0044's decision and not something this parser can anticipate: an
-        // event that named an attachment nothing can resolve would promise bytes.
-        attachments: Vec::new(),
+        text: body,
+        command,
+        attachments,
         message_ref: MessageRef::from(i64::from(msg.id.0)),
         occurred_at: msg.date.timestamp(),
     })

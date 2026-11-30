@@ -150,6 +150,19 @@ pub enum AttachmentKind {
     Document,
 }
 
+impl AttachmentKind {
+    /// The kind's wire name, as an agent reads it in a prompt.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Image => "image",
+            Self::Video => "video",
+            Self::Audio => "audio",
+            Self::Voice => "voice",
+            Self::Document => "document",
+        }
+    }
+}
+
 /// Which rule a would-be media type broke. Named reasons rather than a copy of
 /// the input: the rejected text belongs to whatever log records the rejection,
 /// and a caller matching on why can tell a missing subtype from a stray space.
@@ -334,5 +347,11 @@ impl InboundEvent {
     /// thread's.
     pub fn conversation_key(&self) -> ConversationKey {
         ConversationKey::new(self.endpoint.clone(), self.thread.clone())
+    }
+
+    /// Whether there is anything to prompt the agent with: words, or a file
+    /// sent without any. A bare `/new` has neither.
+    pub fn has_content(&self) -> bool {
+        self.text.is_some() || !self.attachments.is_empty()
     }
 }

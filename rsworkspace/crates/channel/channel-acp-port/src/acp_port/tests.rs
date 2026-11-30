@@ -141,3 +141,60 @@ fn an_unusable_session_id_is_not_a_lost_session() {
     let error = trogon_channel::AgentSessionId::new("sess 1").expect_err("an id with a space is not a token");
     assert!(!AcpPortError::SessionId(error).is_session_lost());
 }
+
+fn photo_event(text: Option<&str>) -> InboundEvent {
+    InboundEvent {
+        thread: None,
+        endpoint: trogon_channel::Endpoint::new("telegram", "mybot", "42").expect("endpoint"),
+        sender: trogon_channel::Sender {
+            platform_user_id: trogon_channel::PlatformUserId::new("42").expect("sender"),
+            display_name: "Pat".to_owned(),
+        },
+        text: text.map(str::to_owned),
+        command: None,
+        attachments: vec![trogon_channel::Attachment {
+            kind: trogon_channel::AttachmentKind::Image,
+            mime: trogon_channel::MimeType::new("image/jpeg").expect("mime"),
+            size: Some(3452),
+            platform_ref: trogon_channel::PlatformRef::new("photo-1").expect("handle"),
+        }],
+        message_ref: trogon_channel::MessageRef::from(7_i64),
+        occurred_at: 100,
+    }
+}
+
+/// An attachment is announced after the words, by the key its fetch waits on,
+/// in the text every agent reads and in `_meta` for one that reads that.
+#[test]
+fn attachments_are_announced_by_their_media_key_in_text_and_meta() {
+    assert_eq!(
+        prompt_text(&photo_event(Some("what is this?"))),
+        "[telegram message from Pat]\nwhat is this?\n[attached image (image/jpeg, 3452 bytes): telegram.mybot.photo-1]"
+    );
+    assert_eq!(
+        prompt_text(&photo_event(None)),
+        "[telegram message from Pat]\n\n[attached image (image/jpeg, 3452 bytes): telegram.mybot.photo-1]"
+    );
+    assert_eq!(
+        serde_json::Value::from(prompt_meta(&photo_event(None)))["attachments"],
+        serde_json::json!([{
+            "kind": "image", "mime": "image/jpeg", "size": 3452, "media_key": "telegram.mybot.photo-1"
+        }])
+    );
+}
+
+/// A platform may leave a file's size out; the agent is told none rather than
+/// one made up.
+#[test]
+fn an_attachment_of_unreported_size_is_announced_without_one() {
+    let mut event = photo_event(None);
+    event.attachments[0].size = None;
+    assert_eq!(
+        prompt_text(&event),
+        "[telegram message from Pat]\n\n[attached image (image/jpeg): telegram.mybot.photo-1]"
+    );
+    assert_eq!(
+        serde_json::Value::from(prompt_meta(&event))["attachments"],
+        serde_json::json!([{ "kind": "image", "mime": "image/jpeg", "media_key": "telegram.mybot.photo-1" }])
+    );
+}

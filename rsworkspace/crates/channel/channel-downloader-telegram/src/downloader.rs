@@ -14,7 +14,7 @@ use trogon_channel::{
 use trogon_nats::jetstream::{ClaimResolveError, ClaimResolver, ObjectStoreGet, ObjectStorePut};
 
 use crate::fetch::{FetchError, FetchFile};
-use crate::media::media_of;
+use channel_telegram::media_of;
 
 /// What became of one raw update.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -340,6 +340,27 @@ fn raw_update(update_id: u64, chat_id: i64, user_id: u64, text: &str) -> Vec<u8>
     .expect("serialize update")
 }
 
+/// A photo with no caption: a file and nothing said about it.
+fn raw_photo_update(update_id: u64, chat_id: i64, user_id: u64) -> Vec<u8> {
+    serde_json::to_vec(&serde_json::json!({
+        "update_id": update_id,
+        "message": {
+            "message_id": update_id,
+            "date": 1_700_000_000,
+            "chat": { "id": chat_id, "type": "private", "first_name": "Test" },
+            "from": { "id": user_id, "is_bot": false, "first_name": "Test" },
+            "photo": [{
+                "file_id": "photo-file-id",
+                "file_unique_id": "photo-unique-id",
+                "width": 320,
+                "height": 320,
+                "file_size": 3452,
+            }],
+        }
+    }))
+    .expect("serialize update")
+}
+
 /// A group message, where the chat and the speaker are two different endpoints.
 /// That split is the whole reason `sender_is_authorized` exists: authorizing a
 /// group chat authorizes everyone who can post in it.
@@ -2419,4 +2440,54 @@ async fn a_linked_sender_opens_an_unlinked_group_and_a_stranger_does_not() {
 
     let answered: Vec<i64> = harness.outbound.sent.borrow().iter().map(|(chat, _)| *chat).collect();
     assert_eq!(answered, [-100], "only the adopted group is answered");
+}
+
+/// A photo sent with nothing said about it is still the user talking: it
+/// prompts the agent, announced as an attachment, where it used to be dropped
+/// for having no words. A bare `/new` beside it still prompts nothing.
+#[tokio::test]
+async fn a_photo_without_a_caption_reaches_the_agent() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "PHOTO", std::time::Duration::from_secs(30), &[42]).await;
+    publish_update(&js, "photo.message", raw_photo_update(1, 42, 42)).await;
+    publish_update(&js, "photo.message", raw_update(2, 42, 42, "/new")).await;
+
+    let harness = Harness::new("a cat");
+    let decoder = harness.decoder();
+    let pipeline = harness.pipeline(&store, &decoder);
+    let consumer: async_nats::jetstream::consumer::PullConsumer =
+        stream.get_consumer("bridge-test").await.expect("consumer");
+    let mut messages = consumer.messages().await.expect("messages");
+    pipeline
+        .handle_message(&next_message(&mut messages).await)
+        .await
+        .expect("handled");
+    pipeline
+        .handle_message(&next_message(&mut messages).await)
+        .await
+        .expect("handled");
+
+    let prompted: Vec<String> = harness
+        .port
+        .prompted
+        .borrow()
+        .iter()
+        .map(|(_, text)| text.clone())
+        .collect();
+    assert_eq!(
+        prompted,
+        [""],
+        "the photo prompts once, with no words, and the bare /new not at all"
+    );
+    let sent: Vec<String> = harness
+        .outbound
+        .sent
+        .borrow()
+        .iter()
+        .map(|(_, text)| text.clone())
+        .collect();
+    assert_eq!(sent, ["a cat", channel_acp_port::NEW_SESSION_ACKNOWLEDGEMENT]);
+    let info = settled_consumer_info(&stream, "bridge-test", 0).await;
+    assert_eq!(info.num_ack_pending, 0);
 }

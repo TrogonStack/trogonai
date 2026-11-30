@@ -680,7 +680,7 @@ where
             None => {}
             Some(NewSession::Authorized) => {
                 self.release_current_session(&conversation_id, &mut record).await?;
-                if event.text.is_none() {
+                if !event.has_content() {
                     self.outbound
                         .send_text(reply_to, NEW_SESSION_ACKNOWLEDGEMENT)
                         .await
@@ -700,7 +700,7 @@ where
             }
         }
 
-        if event.text.is_none() {
+        if !event.has_content() {
             return ack(msg).await;
         }
 

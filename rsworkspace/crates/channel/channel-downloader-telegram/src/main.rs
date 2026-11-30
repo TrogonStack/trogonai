@@ -12,13 +12,13 @@ mod constants;
 mod downloader;
 mod fetch;
 mod max_bytes;
-mod media;
 
 use {
     channel_acp_port::{
         BridgeSettings, INBOUND_PROGRESS_INTERVAL, Inbound, non_blank_var, open_inbound, seed_principals,
     },
-    constants::{CONCURRENT_DOWNLOADS, INBOUND_DURABLE, MAX_BYTES_VAR, PLATFORM, REQUEST_TIMEOUT, RETRY_PAUSE},
+    channel_telegram::PLATFORM,
+    constants::{CONCURRENT_DOWNLOADS, INBOUND_DURABLE, MAX_BYTES_VAR, REQUEST_TIMEOUT, RETRY_PAUSE},
     downloader::Downloader,
     fetch::{TelegramFiles, bot},
     futures::StreamExt as _,
