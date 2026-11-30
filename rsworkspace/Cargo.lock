@@ -12214,6 +12214,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogon-sandbox-agent37-worker"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-nats",
+ "async-trait",
+ "base64 0.23.1",
+ "bytes",
+ "clap",
+ "futures",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "trogon-nats",
+ "trogon-sandbox-contract",
+ "trogon-sandbox-protocol",
+ "trogon-std",
+ "url",
+ "uuid",
+ "wiremock",
+]
+
+[[package]]
 name = "trogon-sandbox-auth"
 version = "0.1.0"
 dependencies = [
@@ -12284,6 +12313,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "trogon-sandbox-aca-worker",
+ "trogon-sandbox-agent37-worker",
  "trogon-sandbox-contract",
  "trogon-sandbox-daytona-worker",
  "trogon-sandbox-docker-worker",

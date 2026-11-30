@@ -20,6 +20,7 @@ pub enum ProviderKind {
     E2b,
     Vercel,
     Space,
+    Agent37,
     Mock,
 }
 
@@ -43,7 +44,12 @@ impl IsolationTier {
                 ProviderKind::Daytona,
             ],
             Self::Bwrap => &[ProviderKind::Subprocess],
-            Self::UserSpaceKernel => &[ProviderKind::K8sMicroVm, ProviderKind::Substrate, ProviderKind::Modal],
+            Self::UserSpaceKernel => &[
+                ProviderKind::K8sMicroVm,
+                ProviderKind::Substrate,
+                ProviderKind::Modal,
+                ProviderKind::Agent37,
+            ],
             Self::MicroVm => &[
                 ProviderKind::K8sMicroVm,
                 ProviderKind::AzureContainerApps,
@@ -66,7 +72,7 @@ impl ProviderKind {
         match self {
             Self::Subprocess => &[IsolationTier::Container, IsolationTier::Bwrap],
             Self::LocalDocker | Self::Daytona => &[IsolationTier::Container],
-            Self::Modal => &[IsolationTier::UserSpaceKernel],
+            Self::Modal | Self::Agent37 => &[IsolationTier::UserSpaceKernel],
             Self::K8sMicroVm => &[IsolationTier::UserSpaceKernel, IsolationTier::MicroVm],
             Self::AzureContainerApps => &[IsolationTier::MicroVm],
             Self::Substrate => &[IsolationTier::UserSpaceKernel, IsolationTier::MicroVm],

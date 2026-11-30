@@ -22,6 +22,7 @@ fn every_provider_kind_preserves_its_json_spelling() -> Result<(), Box<dyn std::
         (ProviderKind::E2b, "e2b"),
         (ProviderKind::Vercel, "vercel"),
         (ProviderKind::Space, "space"),
+        (ProviderKind::Agent37, "agent37"),
         (ProviderKind::Mock, "mock"),
     ];
     let mut unique = HashSet::new();
@@ -87,7 +88,12 @@ fn provider_and_tier_mappings_are_bidirectional() {
         (IsolationTier::Bwrap, &[ProviderKind::Subprocess][..]),
         (
             IsolationTier::UserSpaceKernel,
-            &[ProviderKind::K8sMicroVm, ProviderKind::Substrate, ProviderKind::Modal][..],
+            &[
+                ProviderKind::K8sMicroVm,
+                ProviderKind::Substrate,
+                ProviderKind::Modal,
+                ProviderKind::Agent37,
+            ][..],
         ),
         (
             IsolationTier::MicroVm,

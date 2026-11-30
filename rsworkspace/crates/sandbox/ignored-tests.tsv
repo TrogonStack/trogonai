@@ -3,6 +3,7 @@
 # Format: path<TAB>test fn<TAB>reason.
 rsworkspace/crates/sandbox/trogon-sandbox-aca-worker/tests/live_pool.rs	a_lease_creates_a_session_in_a_real_pool_and_cancel_deletes_it	requires an Azure Dynamic Sessions pool and a service principal; set SANDBOX_ACA_LIVE_TEST=1 and use --ignored
 rsworkspace/crates/sandbox/trogon-sandbox-admin/tests/operator_commands.rs	substrate_prebuild_builds_a_template_on_a_live_control_plane	needs a live Agent Substrate control plane: set SANDBOX_ADMIN_LIVE_SUBSTRATE_ENDPOINT
+rsworkspace/crates/sandbox/trogon-sandbox-agent37-worker/tests/live.rs	lease_run_and_release_against_the_real_api	needs a real Agent37 account: set TROGON_SANDBOX_AGENT37_LIVE_TEST=1 and AGENT37_API_KEY
 rsworkspace/crates/sandbox/trogon-sandbox-broker/src/drive_store/tests.rs	create_fails_with_already_exists_on_duplicate_id	requires nats-server with JetStream on PATH
 rsworkspace/crates/sandbox/trogon-sandbox-broker/src/drive_store/tests.rs	create_succeeds_and_returns_record_with_correct_size	requires nats-server with JetStream on PATH
 rsworkspace/crates/sandbox/trogon-sandbox-broker/src/drive_store/tests.rs	delete_fails_on_missing_id	requires nats-server with JetStream on PATH
