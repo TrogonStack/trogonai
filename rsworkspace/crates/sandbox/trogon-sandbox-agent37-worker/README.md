@@ -42,7 +42,8 @@ NATS, and keeps what it created recoverable across restarts. The
 - Memory suspend is offered as instance sleep. Snapshots are unavailable because
   Agent37 backups restore in place over a single slot.
 - On start and on shutdown the worker deletes every instance it owns.
-- When Agent37 refuses a call for an empty or past-due wallet, the worker answers the lease with a launch failure that says to fund the wallet, reports itself full in its heartbeat, and refuses new leases without calling the API until the billing endpoint shows a positive, current balance.
+- When Agent37 refuses a call for an empty or past-due wallet, the worker reports itself full in its heartbeat and refuses new leases without calling the API until the billing endpoint shows a positive, current balance.
+- A lease that is refused for that reason, or whose create call Agent37 refuses, is answered with a launch failure that says to fund the wallet. A refused exec call on a held lease does not produce one.
 
 ## Fit
 

@@ -274,6 +274,12 @@ impl Respond for Fake {
             }
             ("POST", ["", "v1", "instances", id, "sleep"]) => {
                 if let Some((code, error)) = state.sleep_errors.pop() {
+                    if error == "memory_not_saved"
+                        && let Some(instance) = find(&mut state.instances, id)
+                    {
+                        instance["status"] = json!("sleeping");
+                        instance["status_reason"] = json!({"code": "memory_not_saved", "message": "no memory"});
+                    }
                     return failure(code, error);
                 }
                 if let Some(instance) = find(&mut state.instances, id) {

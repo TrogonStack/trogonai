@@ -12,7 +12,8 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_protocol::{
     AuthorityConfig, AuthorityGuard, AuthorityHostError, DEFAULT_HEARTBEAT_INTERVAL, LedgerAuthorityHost,
-    NatsAuthorityOracle, decode_verified, spawn_heartbeat_loop, subjects, subscribe_verified,
+    NatsAuthorityOracle, VerifiedRequest, cleanup_authority, decode_verified, refused_cleanup, spawn_heartbeat_loop,
+    subjects, subscribe_verified, subscribe_verified_context,
 };
 
 use crate::constants::{DEFAULT_DRAIN_TIMEOUT, OPERATIONS_SUBJECT};
@@ -58,7 +59,7 @@ impl Agent37Worker {
         let mut leases =
             subscribe_verified(&client, subjects::worker_dispatch(ProviderKind::Agent37, &worker_id)).await?;
         let mut cleanups =
-            subscribe_verified(&client, subjects::worker_cleanup(ProviderKind::Agent37, &worker_id)).await?;
+            subscribe_verified_context(&client, subjects::worker_cleanup(ProviderKind::Agent37, &worker_id)).await?;
         let mut operations = subscribe_verified(&client, OPERATIONS_SUBJECT).await?;
         client.flush().await?;
         let stop = CancellationToken::new();
@@ -111,15 +112,26 @@ impl Agent37Worker {
         }
         stop.cancel();
         let _ = (&mut guard_task).await;
-        leases.unsubscribe().await?;
-        cleanups.unsubscribe().await?;
-        operations.unsubscribe().await?;
+        // Every subscription is stopped and the provider is shut down even when one unsubscribe fails, so owned
+        // instances are never leaked over a closed connection.
+        let unsubscribed = async {
+            leases.unsubscribe().await?;
+            // The context subscriber has no explicit unsubscribe; dropping it ends its subscription.
+            drop(cleanups);
+            operations.unsubscribe().await?;
+            Ok::<_, async_nats::UnsubscribeError>(())
+        }
+        .await;
+        if let Err(error) = &unsubscribed {
+            tracing::warn!(%error, "could not stop an Agent37 subscription");
+        }
         let drained = tokio::time::timeout(drain_timeout, async { while tasks.join_next().await.is_some() {} }).await;
         if drained.is_err() {
             tasks.abort_all();
             while tasks.join_next().await.is_some() {}
         }
-        Ok(provider.shutdown().await?)
+        provider.shutdown().await?;
+        Ok(unsubscribed?)
     }
 }
 
@@ -171,10 +183,16 @@ async fn serve_lease(
 async fn serve_cleanup(
     client: Client,
     provider: Arc<Agent37Provider>,
-    message: async_nats::Message,
+    verified: VerifiedRequest,
 ) -> Result<(), Agent37WorkerError> {
+    let VerifiedRequest { message, scope } = verified;
     let request: ProviderCleanupRequest = serde_json::from_slice(&message.payload)?;
-    let response = provider.cleanup_dispatch(&request).await;
+    // A cleanup destroys what the assignment names, so it runs only for a request signed for exactly that
+    // lease, worker, attempt and epoch.
+    let response = match cleanup_authority(scope, message.subject.as_str(), &message.payload, &request) {
+        Some(scope) => provider.cleanup_dispatch_as(&request, &scope.tenant).await,
+        None => refused_cleanup(&request),
+    };
     if let Some(subject) = message.reply {
         client.publish(subject, serde_json::to_vec(&response)?.into()).await?;
     }

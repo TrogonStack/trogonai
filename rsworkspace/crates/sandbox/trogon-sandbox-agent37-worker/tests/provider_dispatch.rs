@@ -63,7 +63,7 @@ async fn dispatch_creates_once_for_a_repeated_attempt() -> TestResult {
 async fn cleanup_destroys_the_attempt_instance() -> TestResult {
     let env = Env::start().await?;
     let payload = dispatch_payload(&env, "lease-1", Some("attempt-1"), request_json())?;
-    let _ = env.provider.lease_dispatch(&payload).await;
+    env.provider.lease_dispatch(&payload).await?;
     let cleanup = cleanup_request(&env, "lease-1", "attempt-1", "purge")?;
     env.provider.cleanup_dispatch(&cleanup).await;
     assert!(env.fake.instances().is_empty());

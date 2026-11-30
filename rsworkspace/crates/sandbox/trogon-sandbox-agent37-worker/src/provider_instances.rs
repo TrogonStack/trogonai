@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 
-use trogon_sandbox_contract::{LeaseAttemptIdentity, LeaseId, Port, ProviderCleanupRequest, ProviderCleanupResponse};
+use trogon_sandbox_contract::{
+    LeaseAttemptIdentity, LeaseId, Port, ProviderCleanupRequest, ProviderCleanupResponse, TenantId,
+};
 
 use crate::check::ensure;
 use crate::constants::{META_ATTEMPT, META_LEASE, META_NAME, META_OWNER, POLL, RETRY_ATTEMPTS};
@@ -81,25 +83,43 @@ impl Agent37Provider {
             Ok(instance) => self.accept(instance, exposed_ports, identity).await,
             Err(error @ Agent37ApiError::InsufficientBalance) => {
                 // A refused create made nothing, so there is nothing to reclaim and the attempt is closed.
-                if let Some(identity) = identity {
-                    self.refused
-                        .lock()
-                        .await
-                        .insert(identity.target.attempt_id.as_str().to_owned());
-                }
-                Err(error.into())
+                Err(self.refuse(identity, error).await)
             }
-            Err(error) => {
-                // A timed-out create may have succeeded; reclaim only this attempt's name.
-                for instance in self.api.list().await? {
-                    if self.owned(&instance) && instance.metadata(META_NAME) == Some(name.as_str()) {
-                        self.record_instance(&instance.id, identity).await?;
-                        self.destroy_owned(&instance.id).await?;
-                    }
-                }
-                Err(error.into())
+            Err(error) => match self.reclaim(&name, identity).await {
+                Ok(()) => Err(error.into()),
+                Err(recovery) => Err(Agent37ProviderError::ReclaimFailed {
+                    create: error,
+                    recovery: Box::new(recovery),
+                }),
+            },
+        }
+    }
+
+    /// A timed-out create may have succeeded; reclaims only the instance this attempt named.
+    async fn reclaim(&self, name: &str, identity: Option<&LeaseAttemptIdentity>) -> Result<(), Agent37ProviderError> {
+        for instance in self.api.list().await? {
+            if self.owned(&instance) && instance.metadata(META_NAME) == Some(name) {
+                self.record_instance(&instance.id, identity).await?;
+                self.destroy_owned(&instance.id).await?;
             }
         }
+        Ok(())
+    }
+
+    /// Marks the attempt as one that stopped before anything was allocated, so its cleanup has nothing to search
+    /// for, and returns the reason it stopped.
+    pub(crate) async fn refuse(
+        &self,
+        identity: Option<&LeaseAttemptIdentity>,
+        error: impl Into<Agent37ProviderError>,
+    ) -> Agent37ProviderError {
+        if let Some(identity) = identity {
+            self.refused
+                .lock()
+                .await
+                .insert(identity.target.attempt_id.as_str().to_owned());
+        }
+        error.into()
     }
 
     async fn accept(
@@ -119,10 +139,13 @@ impl Agent37Provider {
             return Err(error);
         }
         let published = exposed_ports.iter().all(|port| {
-            instance
+            let mut entries = instance
                 .public_ports()
                 .iter()
-                .any(|public| public.port == port.get() && public.url.starts_with("https://"))
+                .filter(|public| public.port == port.get());
+            let first = entries.next();
+            first.is_some_and(|public| public.url.starts_with("https://"))
+                && entries.all(|public| public.url.starts_with("https://"))
         });
         if !published {
             self.destroy_owned(&instance.id).await?;
@@ -160,21 +183,25 @@ impl Agent37Provider {
 
     /// Puts the instance to sleep with its memory saved.
     pub(crate) async fn sleep_instance(&self, id: &InstanceId) -> Result<(), Agent37ProviderError> {
-        if self.get_owned(id).await?.status == InstanceStatus::Sleeping {
-            return Ok(());
+        let current = self.get_owned(id).await?;
+        if current.status == InstanceStatus::Sleeping {
+            // A repeated sleep succeeds, so an instance that already slept without its memory must still say so.
+            return if current.memory_not_saved() {
+                Err(Agent37ProviderError::MemoryNotSaved { cause: None })
+            } else {
+                Ok(())
+            };
         }
         let mut attempts = 0;
         loop {
             attempts += 1;
             match self.api.sleep(id).await {
                 Ok(()) => break,
-                Err(error) if error.has_code("try_again") && attempts < RETRY_ATTEMPTS => {
+                Err(error) if error.is_try_again() && attempts < RETRY_ATTEMPTS => {
                     tokio::time::sleep(POLL).await;
                 }
-                Err(error) if error.has_code("memory_not_saved") => {
-                    return Err(Agent37ProviderError::Backend(
-                        "Agent37 could not save the instance memory, so it was not put to sleep",
-                    ));
+                Err(error) if error.is_memory_not_saved() => {
+                    return Err(Agent37ProviderError::MemoryNotSaved { cause: Some(error) });
                 }
                 Err(error) => return Err(error.into()),
             }
@@ -201,7 +228,7 @@ impl Agent37Provider {
             attempts += 1;
             match self.api.start(id).await {
                 Ok(status) => break status,
-                Err(error) if error.has_code("try_again") && attempts < RETRY_ATTEMPTS => {
+                Err(error) if error.is_try_again() && attempts < RETRY_ATTEMPTS => {
                     tokio::time::sleep(POLL).await;
                 }
                 Err(error) => return Err(error.into()),
@@ -213,11 +240,28 @@ impl Agent37Provider {
         self.wait_running(id).await
     }
 
-    /// Tears down the attempt a cleanup request names, wherever its instance is.
+    /// Tears down the attempt a cleanup request names, wherever its instance is, for the worker's own authority
+    /// path, whose cleanups carry no signed scope and so name no tenant for the ledger to check.
     pub async fn cleanup_dispatch(&self, request: &ProviderCleanupRequest) -> ProviderCleanupResponse {
-        // This worker's cleanups carry no signed scope, so none names a tenant for the ledger to check.
+        self.cleanup_for(request, None).await
+    }
+
+    /// Tears down the attempt a cleanup request names for a tenant whose signed scope names that assignment.
+    pub async fn cleanup_dispatch_as(
+        &self,
+        request: &ProviderCleanupRequest,
+        tenant: &TenantId,
+    ) -> ProviderCleanupResponse {
+        self.cleanup_for(request, Some(tenant)).await
+    }
+
+    async fn cleanup_for(
+        &self,
+        request: &ProviderCleanupRequest,
+        tenant: Option<&TenantId>,
+    ) -> ProviderCleanupResponse {
         self.ledger
-            .cleanup(request, None, |state| async move {
+            .cleanup(request, tenant, |state| async move {
                 if state.backend_cleaned {
                     return Ok(());
                 }

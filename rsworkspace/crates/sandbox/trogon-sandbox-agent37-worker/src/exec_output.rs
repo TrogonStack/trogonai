@@ -4,10 +4,7 @@ use serde::Deserialize;
 #[derive(Debug, Clone, Deserialize)]
 pub struct ExecOutput {
     pub exit_code: i32,
-    #[serde(default)]
     pub stdout: String,
-    #[serde(default)]
     pub stderr: String,
-    #[serde(default)]
     pub truncated: bool,
 }

@@ -1,30 +1,38 @@
 use std::num::NonZeroU32;
 
 use trogon_sandbox_agent37_worker::{
-    Agent37ApiKey, Agent37Config, Agent37ConfigParts, Agent37Endpoint, Agent37Template, CaptureTrailer, InstanceId,
-    InstanceShape, capability_profile,
+    Agent37ApiKey, Agent37ApiKeyError, Agent37Config, Agent37ConfigParts, Agent37Endpoint, Agent37EndpointError,
+    Agent37Template, Agent37TemplateError, CaptureTrailer, InstanceId, InstanceIdError, InstanceShape,
+    InstanceShapeError, capability_profile,
 };
+use trogon_sandbox_contract::CapabilitySupport;
 
 #[test]
 fn endpoint_requires_https_unless_loopback() {
     assert!(Agent37Endpoint::parse("https://api.agent37.com").is_ok());
     assert!(Agent37Endpoint::parse("http://127.0.0.1:8080").is_ok());
-    assert!(Agent37Endpoint::parse("http://api.agent37.com").is_err());
-    assert!(Agent37Endpoint::parse("not a url").is_err());
+    assert!(matches!(
+        Agent37Endpoint::parse("http://api.agent37.com"),
+        Err(Agent37EndpointError::InsecureScheme)
+    ));
+    assert!(matches!(
+        Agent37Endpoint::parse("not a url"),
+        Err(Agent37EndpointError::Unparsable(_))
+    ));
 }
 
 #[test]
 fn api_key_rejects_empty_and_hides_itself_in_debug() {
-    assert!(Agent37ApiKey::new("").is_err());
+    assert!(matches!(Agent37ApiKey::new(""), Err(Agent37ApiKeyError::Empty)));
     let key = Agent37ApiKey::new("sk_live_secret").map(|key| format!("{key:?}"));
     assert!(key.is_ok_and(|text| !text.contains("sk_live_secret")));
 }
 
 #[test]
 fn template_and_instance_id_reject_empty() {
-    assert!(Agent37Template::new("").is_err());
+    assert!(matches!(Agent37Template::new(""), Err(Agent37TemplateError)));
     assert!(Agent37Template::new("agent37-base").is_ok());
-    assert!(InstanceId::new("").is_err());
+    assert!(matches!(InstanceId::new(""), Err(InstanceIdError)));
     assert!(InstanceId::new("inst1").is_ok());
 }
 
@@ -32,8 +40,14 @@ fn template_and_instance_id_reject_empty() {
 fn shape_fits_the_smallest_sufficient_size_and_refuses_oversize() {
     let mib = |value| NonZeroU32::new(value).ok_or("zero");
     assert!(InstanceShape::fit(Some(1000), mib(512).unwrap_or(NonZeroU32::MIN)).is_ok());
-    assert!(InstanceShape::fit(Some(8000), NonZeroU32::MIN).is_err());
-    assert!(InstanceShape::fit(None, mib(1_000_000).unwrap_or(NonZeroU32::MIN)).is_err());
+    assert!(matches!(
+        InstanceShape::fit(Some(8000), NonZeroU32::MIN),
+        Err(InstanceShapeError::Cpu(8000))
+    ));
+    assert!(matches!(
+        InstanceShape::fit(None, mib(1_000_000).unwrap_or(NonZeroU32::MIN)),
+        Err(InstanceShapeError::Memory(1_000_000))
+    ));
 }
 
 #[test]
@@ -53,7 +67,16 @@ fn profile_does_not_overclaim() -> Result<(), Box<dyn std::error::Error>> {
         boot_timeout: std::time::Duration::from_secs(5),
         max_leases: 1,
     })?;
-    let text = format!("{:?}", capability_profile(&config));
-    assert!(!text.contains("sk_live"));
+    let profile = capability_profile(&config);
+    let off = CapabilitySupport::Unsupported;
+    assert_eq!(profile.snapshot.can_snapshot, off);
+    assert_eq!(profile.snapshot.supports_native_snapshots, off);
+    assert_eq!(profile.volume.supports_fuse_mounts, off);
+    assert_eq!(profile.isolation.supports_privileged, off);
+    assert_eq!(profile.isolation.supports_interactive_stdin, off);
+    assert_eq!(profile.isolation.supports_file_ops, off);
+    assert_eq!(profile.lifecycle.supports_warm_pool, off);
+    assert_eq!(profile.isolation.supports_port_preview, CapabilitySupport::Supported);
+    assert_eq!(profile.lifecycle.supports_pause_resume, CapabilitySupport::Supported);
     Ok(())
 }

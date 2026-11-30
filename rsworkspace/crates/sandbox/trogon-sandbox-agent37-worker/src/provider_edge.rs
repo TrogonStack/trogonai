@@ -11,6 +11,10 @@ pub(crate) fn denial(lease: &LeaseId, error: &Agent37ProviderError) -> LeaseErro
         Agent37ProviderError::NotHeld => LeaseError::LeaseNotFound {
             lease_id: lease.clone(),
         },
+        // A request the worker declines to run is the caller's to correct; only a failure on the way is a backend fault.
+        Agent37ProviderError::Rejected(reason) => LeaseError::InvalidSpec {
+            reason: (*reason).to_owned(),
+        },
         other => LeaseError::Backend {
             message: other.to_string(),
         },

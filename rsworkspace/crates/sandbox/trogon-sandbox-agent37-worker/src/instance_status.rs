@@ -15,9 +15,9 @@ pub enum InstanceStatus {
 }
 
 impl InstanceStatus {
-    /// A status the instance cannot leave on its own, so waiting for it to run is pointless.
+    /// A status the instance cannot leave on its own while a start is awaited, so waiting for it to run is pointless.
     pub fn is_terminal(&self) -> bool {
-        matches!(self, Self::Failed | Self::Deleting | Self::Deleted)
+        matches!(self, Self::Stopped | Self::Failed | Self::Deleting | Self::Deleted)
     }
 }
 

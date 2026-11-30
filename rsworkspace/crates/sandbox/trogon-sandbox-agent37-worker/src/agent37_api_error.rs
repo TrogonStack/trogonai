@@ -1,13 +1,14 @@
 use reqwest::StatusCode;
 use trogon_sandbox_protocol::FileNotFoundError;
 
-use crate::ApiErrorCode;
+use crate::constants::{CODE_MEMORY_NOT_SAVED, CODE_TRY_AGAIN};
+use crate::{ApiErrorCode, GuestCommandError};
 
 /// A call to the Agent37 API failed.
 #[derive(Debug, thiserror::Error)]
 pub enum Agent37ApiError {
-    #[error("the HTTP client could not be built: {0}")]
-    Client(reqwest::Error),
+    #[error("the HTTP client could not be built")]
+    Client(#[source] reqwest::Error),
     #[error("the Agent37 API request failed: {0}")]
     Transport(#[from] reqwest::Error),
     #[error("the Agent37 API endpoint cannot address {0}")]
@@ -27,6 +28,8 @@ pub enum Agent37ApiError {
     NotFound(&'static str),
     #[error("a guest file read needs a non-empty path without NUL at a chunk boundary")]
     InvalidReadPosition,
+    #[error("the guest command could not be built")]
+    Command(#[from] GuestCommandError),
     #[error("the guest file read failed with exit code {0}")]
     GuestRead(i32),
     #[error("the guest file read was cut short by the exec output cap")]
@@ -42,7 +45,17 @@ fn code_suffix(code: &Option<ApiErrorCode>) -> String {
 }
 
 impl Agent37ApiError {
-    pub fn has_code(&self, wanted: &str) -> bool {
+    fn has_code(&self, wanted: &str) -> bool {
         matches!(self, Self::Status { code: Some(code), .. } if code.as_str() == wanted)
+    }
+
+    /// Agent37 hit a transient state conflict and asks the caller to retry with backoff.
+    pub fn is_try_again(&self) -> bool {
+        self.has_code(CODE_TRY_AGAIN)
+    }
+
+    /// A sleep left the instance asleep without its memory.
+    pub fn is_memory_not_saved(&self) -> bool {
+        self.has_code(CODE_MEMORY_NOT_SAVED)
     }
 }

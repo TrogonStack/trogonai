@@ -93,8 +93,10 @@ The default suite runs against a local HTTP fake of the Agent37 API. The live te
 when `TROGON_SANDBOX_AGENT37_LIVE_TEST=1` is set:
 
 ```sh
-TROGON_SANDBOX_AGENT37_LIVE_TEST=1 TROGON_SANDBOX_AGENT37_TEMPLATE=<template> cargo test -p trogon-sandbox-agent37-worker --test live -- --ignored
+TROGON_SANDBOX_AGENT37_LIVE_TEST=1 TROGON_SANDBOX_AGENT37_TEMPLATE='your-template' cargo test -p trogon-sandbox-agent37-worker --test live -- --ignored
 ```
+
+Replace `your-template` with the name of an Agent37 template in your workspace.
 
 ## Related
 

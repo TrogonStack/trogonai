@@ -115,7 +115,26 @@ async fn pause_fails_when_memory_cannot_be_saved() -> TestResult {
     env.provider.lease(&request()?, &lease).await?;
     env.fake
         .with(|state| state.sleep_errors = vec![(502, "memory_not_saved")]);
+    assert!(matches!(
+        env.provider.pause(&lease).await,
+        Err(trogon_sandbox_contract::LeaseError::Backend { .. })
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_second_pause_still_reports_that_the_memory_was_not_saved() -> TestResult {
+    let env = Env::start().await?;
+    let lease = LeaseId::new("lease-1");
+    env.provider.lease(&request()?, &lease).await?;
+    env.fake
+        .with(|state| state.sleep_errors = vec![(502, "memory_not_saved")]);
     assert!(env.provider.pause(&lease).await.is_err());
+    // The instance now sleeps without its memory, and Agent37 answers a repeated sleep with success.
+    assert!(matches!(
+        env.provider.pause(&lease).await,
+        Err(trogon_sandbox_contract::LeaseError::Backend { .. })
+    ));
     Ok(())
 }
 

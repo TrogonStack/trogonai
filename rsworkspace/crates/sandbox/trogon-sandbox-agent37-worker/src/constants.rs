@@ -2,6 +2,10 @@ use std::time::Duration;
 
 pub(crate) const APPEND: &str = "printf '%s' \"$2\" | base64 -d >> \"$1\"";
 
+pub(crate) const CODE_MEMORY_NOT_SAVED: &str = "memory_not_saved";
+
+pub(crate) const CODE_TRY_AGAIN: &str = "try_again";
+
 pub(crate) const CREATE_TIMEOUT: Duration = Duration::from_secs(300);
 
 pub(crate) const DEFAULT_DRAIN_TIMEOUT: Duration = Duration::from_secs(300);
@@ -96,3 +100,6 @@ pub(crate) const CAPTURE_SCRIPT: &str = concat!(
 
 /// Instance shapes Agent37 offers on its default type, as (vCPUs, memory in GB), smallest first.
 pub(crate) const SHAPES: [(u32, u32); 4] = [(2, 4), (4, 8), (4, 16), (4, 32)];
+
+/// The low bit of the funding state: set while the wallet has refused this worker.
+pub(crate) const UNFUNDED: u64 = 1;

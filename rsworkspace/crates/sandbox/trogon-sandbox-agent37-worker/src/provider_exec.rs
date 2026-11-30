@@ -46,7 +46,7 @@ impl Agent37Provider {
         let output = self.api.exec(&record.instance, &command, timeout).await?;
         ensure(
             output.exit_code == 0,
-            Agent37ProviderError::Backend("guest capture failed"),
+            Agent37ProviderError::GuestCaptureFailed(output.exit_code),
         )?;
         let truncated_by_api = output.truncated;
         let trailer = CaptureTrailer::split(output.stderr.into_bytes(), &token)
@@ -105,11 +105,13 @@ impl Agent37Provider {
                 !file.path.is_empty() && !file.path.contains('\0'),
                 Agent37ProviderError::Rejected("file path is empty or contains NUL"),
             )?;
-            let mode = file.mode.unwrap_or(DEFAULT_FILE_MODE);
             ensure(
-                mode <= MAX_FILE_MODE,
+                file.mode.unwrap_or(DEFAULT_FILE_MODE) <= MAX_FILE_MODE,
                 Agent37ProviderError::Rejected("file mode is out of range"),
             )?;
+        }
+        for file in &request.files {
+            let mode = file.mode.unwrap_or(DEFAULT_FILE_MODE);
             let path = resolve_exec_cwd(&record.cwd, Some(&file.path));
             let made = self.guest_shell(&record.instance, MAKE_TEMP, &[&path]).await?;
             let temp = made.stdout.trim();

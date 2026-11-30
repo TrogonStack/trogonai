@@ -11,7 +11,6 @@ impl Provider for Agent37Provider {
     }
 
     async fn lease(&self, request: &LeaseRequest, lease_id: &LeaseId) -> Result<ProviderLease, ProviderError> {
-        self.ensure_funded().map_err(ProviderError::backend)?;
         self.lease_inner(request, lease_id, None)
             .await
             .map_err(ProviderError::backend)

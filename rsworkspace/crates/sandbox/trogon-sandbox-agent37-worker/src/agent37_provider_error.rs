@@ -28,12 +28,25 @@ pub enum Agent37ProviderError {
     SandboxId(#[from] SandboxIdError),
     #[error("the request is unavailable on this worker: {0}")]
     Rejected(&'static str),
+    #[error("the guest capture wrapper exited with code {0}")]
+    GuestCaptureFailed(i32),
     #[error("lease already active or worker full")]
     Capacity,
     #[error("lease is not held by this worker")]
     NotHeld,
     #[error("{0}")]
     Backend(&'static str),
+    #[error("Agent37 could not save the instance memory; the instance is asleep without it and boots fresh")]
+    MemoryNotSaved {
+        #[source]
+        cause: Option<Agent37ApiError>,
+    },
+    #[error("creating the instance failed ({create}) and reclaiming what it may have made failed too")]
+    ReclaimFailed {
+        create: Agent37ApiError,
+        #[source]
+        recovery: Box<Agent37ProviderError>,
+    },
     #[error("{0} timed out")]
     TimedOut(&'static str),
     #[error("{0} does not belong to this worker")]

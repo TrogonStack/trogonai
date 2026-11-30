@@ -116,10 +116,11 @@ impl Agent37Api {
     }
 
     pub async fn create(&self, body: &Value) -> Result<Instance, Agent37ApiError> {
+        let since = self.funding.generation();
         let instance = self
             .call(Method::POST, &[""], Some(body), CREATE_TIMEOUT, "the new instance")
             .await?;
-        self.funding.mark_funded();
+        self.funding.mark_funded_since(since);
         Ok(instance)
     }
 
@@ -131,6 +132,7 @@ impl Agent37Api {
     /// Reads the wallet and clears the unfunded flag when it can cover instances. A failed read leaves it as it
     /// was.
     pub async fn refresh_funding(&self) -> Result<(), Agent37ApiError> {
+        let since = self.funding.generation();
         let url = self.endpoint.url().join("/v1/billing")?;
         let value = self
             .send(Method::GET, url, None, DEFAULT_TIMEOUT)
@@ -138,7 +140,7 @@ impl Agent37Api {
             .ok_or(Agent37ApiError::NotFound("the billing account"))?;
         let billing: Billing = serde_json::from_value(value)?;
         if billing.can_fund_instances() {
-            self.funding.mark_funded();
+            self.funding.mark_funded_since(since);
         }
         Ok(())
     }
@@ -216,8 +218,7 @@ impl Agent37Api {
             return Err(Agent37ApiError::InvalidReadPosition);
         }
         let skip = (offset / READ_CHUNK_BYTES).to_string();
-        let command =
-            GuestCommand::shell(READ_CHUNK_SCRIPT, &[path, &skip]).map_err(|_| Agent37ApiError::InvalidReadPosition)?;
+        let command = GuestCommand::shell(READ_CHUNK_SCRIPT, &[path, &skip])?;
         let output = self.exec(id, &command, Duration::from_secs(60)).await?;
         if output.exit_code == READ_EXIT_NOT_FOUND {
             return Err(Agent37ApiError::FileNotFound(

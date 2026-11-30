@@ -52,14 +52,46 @@ pub(crate) async fn handle(
     let Some(reply) = message.reply.clone() else {
         return Ok(());
     };
-    let payload = nats_transfer::receive(client, &message).await?;
-    let head: LeaseRef = decode(&payload)?;
-    if head.lease_id != lease {
-        return Err(Agent37WorkerError::LeaseMismatch);
+    let answered = async {
+        let payload = nats_transfer::receive(client, &message).await?;
+        let head: LeaseRef = decode(&payload)?;
+        if head.lease_id != lease {
+            return Err(Agent37WorkerError::LeaseMismatch);
+        }
+        respond_to(client, provider, &lease, verb, &payload).await
     }
-    let response = respond_to(client, provider, &lease, verb, &payload).await?;
-    nats_transfer::respond(client, reply.as_str(), response).await?;
+    .await;
+    match answered {
+        Ok(response) => nats_transfer::respond(client, reply.as_str(), response).await?,
+        Err(error) => {
+            // The requester is waiting on this reply, so a request that cannot be served is refused rather than left
+            // to time out.
+            refuse(
+                client,
+                reply.as_str(),
+                "the request could not be read or served by the Agent37 worker",
+            )
+            .await;
+            return Err(error);
+        }
+    }
     Ok(())
+}
+
+/// Tells the requester its request was refused. Best effort: the request already failed, and that is what is
+/// reported to the caller of `handle`.
+async fn refuse(client: &Client, reply: &str, reason: &'static str) {
+    let body = DeniedBody {
+        outcome: "denied",
+        kind: "invalid_spec",
+        reason: reason.to_owned(),
+    };
+    let Ok(payload) = encode(&body) else {
+        return;
+    };
+    if let Err(error) = nats_transfer::respond(client, reply, payload).await {
+        tracing::warn!(%error, "could not tell the requester its Agent37 request was refused");
+    }
 }
 
 async fn respond_to(

@@ -75,9 +75,38 @@ async fn main() -> anyhow::Result<()> {
         provider,
         AuthorityConfig::new(AuthorityMode::from_env(&SystemEnv)?),
     )
-    .run(async {
-        let _ = tokio::signal::ctrl_c().await;
-    })
+    .run(shutdown_signal())
     .await?;
     Ok(())
+}
+
+/// Resolves when the process is asked to stop with SIGINT or SIGTERM.
+///
+/// A signal handler that cannot be installed is logged and never resolves, so a registration failure cannot be
+/// mistaken for a shutdown request.
+async fn shutdown_signal() {
+    let interrupt = async {
+        if let Err(error) = tokio::signal::ctrl_c().await {
+            tracing::error!(%error, "could not listen for SIGINT");
+            std::future::pending::<()>().await;
+        }
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut stream) => {
+                stream.recv().await;
+            }
+            Err(error) => {
+                tracing::error!(%error, "could not listen for SIGTERM");
+                std::future::pending::<()>().await;
+            }
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        () = interrupt => {}
+        () = terminate => {}
+    }
 }
