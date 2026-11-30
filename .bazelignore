@@ -18,5 +18,6 @@ tsworkspace/packages/sandbox-example-nextjs/node_modules
 tsworkspace/packages/sandbox-examples/node_modules
 tsworkspace/packages/sandbox-example-ai-app-builder/node_modules
 rsworkspace/fuzz/trogonai-harness-fuzz
+rsworkspace/standalone/trogonai-harness-script-sandbox
 rsworkspace/crates/harness/trogonai-harness-host-native/tests/fixtures/fresh-consumer
 rsworkspace/crates/harness/trogonai-harness-sdk/tests/fixtures/consumer

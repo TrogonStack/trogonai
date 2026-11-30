@@ -221,7 +221,7 @@ pub(crate) fn verify_provenance_at(path: &Path, named: &str, root: &Path) {
 /// `shasum` prints, digested once more. Keep the two in step.
 pub(crate) fn wit_tree_sha256_at(root: &Path) -> String {
     let mut files = BTreeMap::new();
-    collect_files(&root.join("wit"), root, &mut files);
+    collect_files(&root.join("wit"), root, None, &mut files);
     let mut lines = String::new();
     for (relative, bytes) in files {
         lines.push_str(&hex(&ContentHash::of(&bytes)));
@@ -306,6 +306,7 @@ fn component_guest(named: &str) -> Option<(&'static str, &'static str)> {
             "component-contract-approver",
         ),
         "trogonai-wasi-p3-proof.wasm" => ("crates/harness/trogonai-harness-wasi-p3-proof", "component-proof"),
+        "trogonai-script-sandbox.wasm" => ("standalone/trogonai-harness-script-sandbox", "component-script-sandbox"),
         _ => return None,
     };
     Some((guest, task))
@@ -318,9 +319,16 @@ pub(crate) fn component_source_inputs(root: &Path, named: &str) -> Option<BTreeM
     let (guest, task) = component_guest(named)?;
     let task = format!("../.config/mise/tasks/harness/{task}");
     let mut inputs = BTreeMap::new();
-    collect_files(&root.join(guest), root, &mut inputs);
+    // A standalone guest keeps its build output in its own target/, which is
+    // not a source input.
+    collect_files(
+        &root.join(guest),
+        root,
+        Some(&root.join(guest).join("target")),
+        &mut inputs,
+    );
     for directory in shared_source_directories(named) {
-        collect_files(&root.join(directory), root, &mut inputs);
+        collect_files(&root.join(directory), root, None, &mut inputs);
     }
     if named == "trogonai-embed.wasm" {
         let core_task = "../.config/mise/tasks/harness/component-core";
@@ -367,7 +375,7 @@ pub(crate) fn component_source_inputs(root: &Path, named: &str) -> Option<BTreeM
         }
     }
     if root.join(".cargo").is_dir() {
-        collect_files(&root.join(".cargo"), root, &mut inputs);
+        collect_files(&root.join(".cargo"), root, None, &mut inputs);
     }
     Some(
         inputs
@@ -404,11 +412,14 @@ pub(crate) fn shared_source_directories(named: &str) -> &'static [&'static str] 
     }
 }
 
-fn collect_files(dir: &Path, root: &Path, into: &mut BTreeMap<String, Vec<u8>>) {
+fn collect_files(dir: &Path, root: &Path, skip: Option<&Path>, into: &mut BTreeMap<String, Vec<u8>>) {
     for entry in std::fs::read_dir(dir).expect("source directory is readable") {
         let path = entry.expect("a directory entry").path();
+        if Some(path.as_path()) == skip {
+            continue;
+        }
         if path.is_dir() {
-            collect_files(&path, root, into);
+            collect_files(&path, root, skip, into);
         } else if path.is_file() {
             let relative = path
                 .strip_prefix(root)

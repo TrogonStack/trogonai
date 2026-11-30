@@ -247,6 +247,38 @@ version = "1.261.0"
 backend = "cargo:wasm-tools"
 specifiers = ["1.261.0"]
 
+[[tools."github:WebAssembly/wasi-sdk"]]
+version = "30"
+backend = "github:WebAssembly/wasi-sdk"
+specifiers = ["30"]
+
+[tools."github:WebAssembly/wasi-sdk".options]
+version_prefix = "wasi-sdk-"
+
+[tools."github:WebAssembly/wasi-sdk"."platforms.linux-arm64"]
+checksum = "sha256:6f2977942308d91b0123978da3c6a0d6fce780994b3b020008c617e26764ea40"
+checksum_source = "mise-versions"
+url = "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-30/wasi-sdk-30.0-arm64-linux.tar.gz"
+url_api = "https://api.github.com/repos/WebAssembly/wasi-sdk/releases/assets/349659789"
+
+[tools."github:WebAssembly/wasi-sdk"."platforms.linux-x64"]
+checksum = "sha256:0507679dff16814b74516cd969a9b16d2ced1347388024bc7966264648c78bfb"
+checksum_source = "mise-versions"
+url = "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-30/wasi-sdk-30.0-x86_64-linux.tar.gz"
+url_api = "https://api.github.com/repos/WebAssembly/wasi-sdk/releases/assets/349659806"
+
+[tools."github:WebAssembly/wasi-sdk"."platforms.macos-arm64"]
+checksum = "sha256:2c2ed99296857e60fd14c3f40fe226231f296409502491094704089c31a16740"
+checksum_source = "mise-versions"
+url = "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-30/wasi-sdk-30.0-arm64-macos.tar.gz"
+url_api = "https://api.github.com/repos/WebAssembly/wasi-sdk/releases/assets/349659781"
+
+[tools."github:WebAssembly/wasi-sdk"."platforms.macos-x64"]
+checksum = "sha256:1594a0791309781bf0d0224431c3556ec4a2326b205687b659f6550d08d8b13e"
+checksum_source = "mise-versions"
+url = "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-30/wasi-sdk-30.0-x86_64-macos.tar.gz"
+url_api = "https://api.github.com/repos/WebAssembly/wasi-sdk/releases/assets/349659810"
+
 [[tools."github:mattzcarey/everystate"]]
 version = "0.4.2"
 backend = "github:mattzcarey/everystate"
@@ -459,6 +491,7 @@ url = "https://nodejs.org/dist/v26.3.0/node-v26.3.0-darwin-x64.tar.gz"
 version = "11.5.1"
 backend = "aqua:pnpm/pnpm"
 specifiers = ["11.5.1"]
+unsupported_platforms = ["macos-x64"]
 
 [tools.pnpm."platforms.linux-arm64"]
 checksum = "sha256:6f1e9d36d12a84aafddbbd024f9e98104aa701c888f05f7df5f4149e2fe87479"
@@ -511,7 +544,7 @@ specifiers = ["1.96.0"]
 [tools.rust.options]
 components = "clippy,llvm-tools-preview,rustfmt"
 profile = "minimal"
-targets = "wasm32-unknown-unknown"
+targets = "wasm32-unknown-unknown,wasm32-wasip2"
 
 [[tools.uv]]
 version = "0.11.18"

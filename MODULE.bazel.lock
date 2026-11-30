@@ -323,11 +323,11 @@
     },
     "@@mise-bazel+//mise:extensions.bzl%mise": {
       "general": {
-        "bzlTransitiveDigest": "DfHdhQBa9fdD0s2AjFpGuydRiNVv64MhXUx+YBxBFOw=",
+        "bzlTransitiveDigest": "3dTwqS2AQbfxsPxmYUGs+dSLAUr/ppSv3POyJgRacb8=",
         "usagesDigest": "dnMvMkyLB/1kjDqZO50ReUEi0SbRl1IoO08MaAMa6NE=",
         "recordedInputs": [
           "REPO_MAPPING:mise-bazel+,toml.bzl toml.bzl+",
-          "FILE:@@//.config/mise/config.toml ac193054064a480c791a82f96e70089fa420ea336319e4d14876f9cda2c01f8c"
+          "FILE:@@//.config/mise/config.toml 6ce8a972512dbf63a9761c82d9e5c6dfcb6a337f0c320b2858d8828823c158b7"
         ],
         "generatedRepoSpecs": {
           "mise_bazel": {
@@ -505,6 +505,14 @@
               "executable": "wasm-tools"
             }
           },
+          "mise_github_WebAssembly_wasi_sdk": {
+            "repoRuleId": "@@mise-bazel+//mise:repositories.bzl%mise_tool",
+            "attributes": {
+              "tool": "github:WebAssembly/wasi-sdk",
+              "version": "30",
+              "executable": "wasm32-wasip2-clang"
+            }
+          },
           "mise_node": {
             "repoRuleId": "@@mise-bazel+//mise:repositories.bzl%mise_node",
             "attributes": {
@@ -542,7 +550,8 @@
               "tool": "rust",
               "version": "1.96.0",
               "targets": [
-                "wasm32-unknown-unknown"
+                "wasm32-unknown-unknown",
+                "wasm32-wasip2"
               ]
             }
           },
@@ -571,6 +580,7 @@
                 "cargo-component": "mise_cargo_cargo_component",
                 "cargo-deny": "mise_cargo_cargo_deny",
                 "wasm-tools": "mise_cargo_wasm_tools",
+                "wasm32-wasip2-clang": "mise_github_WebAssembly_wasi_sdk",
                 "pnpm": "mise_pnpm",
                 "python": "mise_python",
                 "uv": "mise_uv"

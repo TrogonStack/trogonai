@@ -216,6 +216,10 @@ guests = {
         "crates/harness/trogonai-harness-wasi-p3-proof",
         "../.config/mise/tasks/harness/component-proof",
     ),
+    "trogonai-script-sandbox.wasm": (
+        "standalone/trogonai-harness-script-sandbox",
+        "../.config/mise/tasks/harness/component-script-sandbox",
+    ),
 }
 
 # The crates outside its own that an artifact compiles in. The core component
@@ -236,10 +240,14 @@ shared_directories = {
     ),
 }
 
-def collect(directory, paths):
+# A standalone guest keeps its build output in its own target/, which is not
+# a source input.
+def collect(directory, paths, skip=frozenset()):
     for path in directory.iterdir():
+        if path in skip:
+            continue
         if path.is_dir():
-            collect(path, paths)
+            collect(path, paths, skip)
         elif path.is_file():
             paths.add(path)
 
@@ -248,7 +256,7 @@ for named in record["artifacts"]:
         continue
     guest, task = guests[named]
     paths = set()
-    collect(Path(guest), paths)
+    collect(Path(guest), paths, frozenset({Path(guest) / "target"}))
     for directory in shared_directories.get(named, ()):
         collect(Path(directory), paths)
     if named == "trogonai-embed.wasm":
