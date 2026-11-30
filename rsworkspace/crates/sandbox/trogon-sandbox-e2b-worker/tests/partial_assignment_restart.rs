@@ -22,7 +22,7 @@ use trogon_sandbox_protocol::OP_LEASE_DISPATCH;
 use ensure_support::{Boxed, Context};
 use native_command_support::Guest;
 use native_process_support::SANDBOX_ID;
-use restart_support::{Facade, Fixture, Lease, counters, refuses};
+use restart_support::{Facade, Fixture, Lease, counters};
 
 const ASSIGNMENTS: &str = "sandbox-e2b-assignments";
 const SENTINEL_EFFECT: &str = "partial-assignment-sentinel";
@@ -236,9 +236,11 @@ async fn partial_restart(bound: bool) -> Result<(), Boxed> {
         "releasing a dead producer's response must not fabricate durable authority"
     );
 
-    let (mut restarted, mut heartbeats) = fixture.spawn(&gate.url, &fixture.native.url).await?;
-    assert!(restarted.id() != producer, "the restart must use a distinct process");
-    refuses(&mut restarted, &mut heartbeats).await?;
+    let (mut restarted, _) = fixture.boot(&gate.url, &fixture.native.url).await?;
+    assert!(
+        restarted.id() != producer && restarted.is_alive()?,
+        "the restart must use a distinct process and start despite the unfinished allocation"
+    );
     let after = attempt(&fixture.ledger, &lease)?;
     retained(&after, &lease, bound)?;
     let mut expected = unresolved;
@@ -265,6 +267,7 @@ async fn partial_restart(bound: bool) -> Result<(), Boxed> {
     native_controls(&fixture.guest, &sentinel)?;
     let product_removed = fixture.api.control.product_removed.load(Ordering::SeqCst);
 
+    restarted.stop()?;
     gate.shutdown().await;
     let cleanup = sentinel.cleanup();
     fixture.finish().await?;
