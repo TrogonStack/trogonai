@@ -1,7 +1,8 @@
 use std::num::NonZeroU32;
 
 use trogon_sandbox_agent37_worker::{
-    Agent37ApiKey, Agent37Config, Agent37ConfigParts, Agent37Endpoint, Agent37Template, CaptureTrailer, InstanceId, InstanceShape, capability_profile,
+    Agent37ApiKey, Agent37Config, Agent37ConfigParts, Agent37Endpoint, Agent37Template, CaptureTrailer, InstanceId,
+    InstanceShape, capability_profile,
 };
 
 #[test]

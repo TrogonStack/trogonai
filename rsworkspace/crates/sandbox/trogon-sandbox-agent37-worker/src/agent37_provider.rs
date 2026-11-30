@@ -7,7 +7,9 @@ use trogon_sandbox_contract::{LeaseId, ProviderCapabilityProfile, ProviderKind, 
 use trogon_sandbox_protocol::{AttemptLedger, subjects};
 
 use crate::constants::{LEDGER_FILE, OWNER_FILE, STATE_LOCK_FILE};
-use crate::{AdvertisedCapacity, Agent37Api, Agent37ApiError, Agent37Config, Agent37ProviderError, InstanceId, profile};
+use crate::{
+    AdvertisedCapacity, Agent37Api, Agent37ApiError, Agent37Config, Agent37ProviderError, InstanceId, profile,
+};
 
 /// What the worker remembers about one held lease.
 #[derive(Clone)]

@@ -73,3 +73,26 @@ pub(crate) const RETRY_ATTEMPTS: usize = 5;
 pub(crate) const STATE_LOCK_FILE: &str = "worker.lock";
 
 pub(crate) const EXEC_STREAM_LIMIT: usize = 512 * 1024;
+
+/// The inner shell runs the command in the background of a shell that traps the TERM `timeout` sends: the trap
+/// writes the marker, passes TERM on and escalates to KILL after a second. It uses no single quote, so it can sit
+/// inside the outer `'...'`.
+pub(crate) const CAPTURE_SCRIPT: &str = concat!(
+    "d=$(mktemp -d) || exit 125; trap 'rm -rf -- \"$d\"' EXIT; tok=$1; limit=$2; cwd=$3; shift 3; ",
+    "timeout -k 1s \"$limit\" /bin/sh -c '",
+    "t=$1; c=; ",
+    "f() { : >\"$t\"; if [ -n \"$c\" ]; then kill -TERM \"$c\" 2>/dev/null; { sleep 1; kill -KILL \"$c\" 2>/dev/null; } & fi; }; ",
+    "trap f TERM; : >\"$t.armed\"; cd -- \"$2\" || exit 1; shift 2; ",
+    "env -- \"$@\" & c=$!; ",
+    "if [ -e \"$t\" ]; then kill -TERM \"$c\" 2>/dev/null; fi; ",
+    "wait \"$c\"; r=$?; ",
+    "while kill -0 \"$c\" 2>/dev/null; do wait \"$c\"; r=$?; done; ",
+    "exit $r",
+    "' sandbox-exec \"$d/timedout\" \"$cwd\" \"$@\"; rc=$?; flag=0; ",
+    "if [ -e \"$d/timedout\" ]; then flag=1; ",
+    "elif [ ! -e \"$d/timedout.armed\" ] && [ \"$rc\" -lt 125 -o \"$rc\" -gt 127 ]; then flag=1; fi; ",
+    "printf '\\n%s:%s:%s\\n' \"$tok\" \"$rc\" \"$flag\" >&2; exit 0",
+);
+
+/// Instance shapes Agent37 offers on its default type, as (vCPUs, memory in GB), smallest first.
+pub(crate) const SHAPES: [(u32, u32); 4] = [(2, 4), (4, 8), (4, 16), (4, 32)];

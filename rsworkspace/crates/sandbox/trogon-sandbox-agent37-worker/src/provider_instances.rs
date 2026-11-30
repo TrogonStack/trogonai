@@ -5,7 +5,9 @@ use trogon_sandbox_contract::{LeaseAttemptIdentity, LeaseId, Port, ProviderClean
 use crate::check::ensure;
 use crate::constants::{META_ATTEMPT, META_LEASE, META_NAME, META_OWNER, POLL, RETRY_ATTEMPTS};
 use crate::create_requests::{CreateInstanceBody, PublicPortBody, ResourcesBody};
-use crate::{Agent37ApiError, Agent37Provider, Agent37ProviderError, Instance, InstanceId, InstanceShape, InstanceStatus};
+use crate::{
+    Agent37ApiError, Agent37Provider, Agent37ProviderError, Instance, InstanceId, InstanceShape, InstanceStatus,
+};
 
 impl Agent37Provider {
     pub(crate) fn owned(&self, instance: &Instance) -> bool {
@@ -139,7 +141,10 @@ impl Agent37Provider {
                     .get(id)
                     .await?
                     .ok_or(Agent37ProviderError::Backend("Instance disappeared during boot"))?;
-                ensure(self.owned(&instance), Agent37ProviderError::Foreign("the booting instance"))?;
+                ensure(
+                    self.owned(&instance),
+                    Agent37ProviderError::Foreign("the booting instance"),
+                )?;
                 match instance.status {
                     InstanceStatus::Running => return Ok(()),
                     status if status.is_terminal() => {
@@ -218,7 +223,12 @@ impl Agent37Provider {
                 let _guard = self.allocation.lock().await;
                 let id = match state.receipt {
                     Some(receipt) => InstanceId::new(receipt.sandbox_id.as_str())?,
-                    None if self.refused.lock().await.contains(state.identity.target.attempt_id.as_str()) => {
+                    None if self
+                        .refused
+                        .lock()
+                        .await
+                        .contains(state.identity.target.attempt_id.as_str()) =>
+                    {
                         return Ok(());
                     }
                     None => self.find_attempt_instance(&state.identity).await?,

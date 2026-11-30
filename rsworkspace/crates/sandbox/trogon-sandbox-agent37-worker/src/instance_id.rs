@@ -12,8 +12,13 @@ pub struct InstanceId(String);
 impl InstanceId {
     pub fn new(value: impl Into<String>) -> Result<Self, InstanceIdError> {
         let value = value.into();
-        let well_formed = !value.is_empty() && value.len() <= 64 && value.bytes().all(|byte| byte.is_ascii_alphanumeric());
-        if well_formed { Ok(Self(value)) } else { Err(InstanceIdError) }
+        let well_formed =
+            !value.is_empty() && value.len() <= 64 && value.bytes().all(|byte| byte.is_ascii_alphanumeric());
+        if well_formed {
+            Ok(Self(value))
+        } else {
+            Err(InstanceIdError)
+        }
     }
 
     pub fn as_str(&self) -> &str {

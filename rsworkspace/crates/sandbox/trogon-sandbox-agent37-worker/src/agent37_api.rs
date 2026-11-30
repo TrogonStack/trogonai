@@ -8,6 +8,7 @@ use serde_json::Value;
 use url::Url;
 
 use crate::constants::{CREATE_TIMEOUT, DEFAULT_TIMEOUT, READ_CHUNK_BYTES, READ_CHUNK_SCRIPT, READ_EXIT_NOT_FOUND};
+use crate::create_requests::ExecBody;
 use crate::{
     Agent37ApiError, Agent37ApiKey, Agent37Endpoint, ApiErrorCode, Billing, ExecOutput, FundingFlag, GuestCommand,
     Instance, InstanceId, InstanceStatus,
@@ -189,7 +190,10 @@ impl Agent37Api {
         command: &GuestCommand,
         timeout: Duration,
     ) -> Result<ExecOutput, Agent37ApiError> {
-        let body = serde_json::json!({ "command": command.as_str() });
+        let body = serde_json::to_value(ExecBody {
+            command: command.as_str(),
+        })
+        .map_err(Agent37ApiError::Decode)?;
         self.call(
             Method::POST,
             &[id.as_str(), "exec"],
@@ -212,13 +216,13 @@ impl Agent37Api {
             return Err(Agent37ApiError::InvalidReadPosition);
         }
         let skip = (offset / READ_CHUNK_BYTES).to_string();
-        let command = GuestCommand::shell(READ_CHUNK_SCRIPT, &[path, &skip])
-            .map_err(|_| Agent37ApiError::InvalidReadPosition)?;
+        let command =
+            GuestCommand::shell(READ_CHUNK_SCRIPT, &[path, &skip]).map_err(|_| Agent37ApiError::InvalidReadPosition)?;
         let output = self.exec(id, &command, Duration::from_secs(60)).await?;
         if output.exit_code == READ_EXIT_NOT_FOUND {
-            return Err(Agent37ApiError::FileNotFound(trogon_sandbox_protocol::FileNotFoundError {
-                path: path.into(),
-            }));
+            return Err(Agent37ApiError::FileNotFound(
+                trogon_sandbox_protocol::FileNotFoundError { path: path.into() },
+            ));
         }
         if output.exit_code != 0 {
             return Err(Agent37ApiError::GuestRead(output.exit_code));

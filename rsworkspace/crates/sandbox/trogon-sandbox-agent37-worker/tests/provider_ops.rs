@@ -18,7 +18,9 @@ fn run_request(lease: &LeaseId, change: impl FnOnce(&mut Value)) -> Boxed<RunCom
 }
 
 fn read_request(lease: &LeaseId, path: &str) -> Boxed<ReadFileRequest> {
-    Ok(serde_json::from_value(json!({"lease_id": lease.as_str(), "path": path}))?)
+    Ok(serde_json::from_value(
+        json!({"lease_id": lease.as_str(), "path": path}),
+    )?)
 }
 
 fn write_request(lease: &LeaseId, path: &str, content: Vec<u8>) -> WriteFilesRequest {
@@ -155,6 +157,11 @@ async fn read_file_failure_is_reported() -> TestResult {
     let env = Env::start().await?;
     let lease = leased(&env).await?;
     env.fake.with(|state| state.read_exit_code = 1);
-    assert!(env.provider.read_file(&read_request(&lease, "/work/a.bin")?).await.is_err());
+    assert!(
+        env.provider
+            .read_file(&read_request(&lease, "/work/a.bin")?)
+            .await
+            .is_err()
+    );
     Ok(())
 }

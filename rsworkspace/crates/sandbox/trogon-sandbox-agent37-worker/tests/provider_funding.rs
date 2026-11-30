@@ -1,7 +1,7 @@
 mod support;
 
 use support::*;
-use trogon_sandbox_agent37_worker::ApiErrorCode;
+use trogon_sandbox_agent37_worker::{Agent37ApiError, Agent37ProviderError, ApiErrorCode};
 use trogon_sandbox_contract::{LeaseId, ProviderDispatchReply, RunCommandRequest};
 use trogon_sandbox_protocol::{Provider, targeted_failure_reply};
 
@@ -63,7 +63,10 @@ async fn unfunded_worker_advertises_no_free_capacity_and_skips_create() -> TestR
     assert_eq!(capacity.current_leases, capacity.max_concurrent_leases);
     let creates = env.fake.count("POST", "/v1/instances");
     let error = env.provider.lease_dispatch(&dispatch(&env, "attempt-2")?).await.err();
-    assert!(error.is_some_and(|error| error.to_string().contains(REASON)));
+    assert!(matches!(
+        error,
+        Some(Agent37ProviderError::Api(Agent37ApiError::InsufficientBalance))
+    ));
     assert!(env.provider.lease(&request()?, &LeaseId::new("other")).await.is_err());
     assert_eq!(env.fake.count("POST", "/v1/instances"), creates);
     Ok(())
@@ -106,7 +109,10 @@ async fn suspended_instance_exec_is_reported_clearly_and_flags_the_worker() -> T
         serde_json::json!({"lease_id": lease.as_str(), "command": ["echo", "hi"], "timeout_seconds": 5}),
     )?;
     let error = env.provider.run_command(&run).await.err().ok_or("the command ran")?;
-    assert!(error.to_string().contains("suspended for non-payment"), "{error}");
+    assert!(
+        matches!(error, Agent37ProviderError::Api(Agent37ApiError::InstanceSuspended)),
+        "{error}"
+    );
     assert!(env.provider.is_unfunded());
     Ok(())
 }

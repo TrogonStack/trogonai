@@ -44,7 +44,10 @@ impl Agent37Provider {
         let command = GuestCommand::capture(&token, request.timeout_seconds, &cwd, &assignments, &request.command)?;
         let timeout = Duration::from_secs(u64::from(request.timeout_seconds)) + EXEC_GRACE;
         let output = self.api.exec(&record.instance, &command, timeout).await?;
-        ensure(output.exit_code == 0, Agent37ProviderError::Backend("guest capture failed"))?;
+        ensure(
+            output.exit_code == 0,
+            Agent37ProviderError::Backend("guest capture failed"),
+        )?;
         let truncated_by_api = output.truncated;
         let trailer = CaptureTrailer::split(output.stderr.into_bytes(), &token)
             .ok_or(Agent37ProviderError::Backend("guest capture did not finish"))?;
@@ -138,10 +141,7 @@ impl Agent37Provider {
     }
 
     /// Reads a whole file, up to 16 MiB.
-    pub async fn read_file(
-        &self,
-        request: &ReadFileRequest,
-    ) -> Result<Vec<u8>, ReadFileError<Agent37ProviderError>> {
+    pub async fn read_file(&self, request: &ReadFileRequest) -> Result<Vec<u8>, ReadFileError<Agent37ProviderError>> {
         self.read_all(request).await.map_err(|error| match error {
             Agent37ProviderError::Api(Agent37ApiError::FileNotFound(FileNotFoundError { path })) => {
                 ReadFileError::NotFound(FileNotFoundError { path })

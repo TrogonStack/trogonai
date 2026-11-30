@@ -31,3 +31,8 @@ pub(crate) struct DeniedBody {
     pub kind: &'static str,
     pub reason: String,
 }
+
+#[derive(Serialize)]
+pub(crate) struct ExecBody<'a> {
+    pub command: &'a str,
+}

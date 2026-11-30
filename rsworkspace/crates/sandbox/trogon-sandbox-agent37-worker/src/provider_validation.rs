@@ -17,7 +17,9 @@ impl Agent37Provider {
             Agent37ProviderError::Rejected("privileged access is unavailable on Agent37"),
         )?;
         ensure(
-            matches!(spec.workspace(), WorkspaceSource::Empty(_)) && spec.mounts().is_empty() && spec.drives().is_empty(),
+            matches!(spec.workspace(), WorkspaceSource::Empty(_))
+                && spec.mounts().is_empty()
+                && spec.drives().is_empty(),
             Agent37ProviderError::Rejected("workspace sources, remote mounts and drives are unavailable on Agent37"),
         )?;
         let network = match spec.network_policy() {
@@ -59,7 +61,9 @@ impl Agent37Provider {
 
     fn check_image(&self, image: &SandboxImage) -> Result<(), Agent37ProviderError> {
         match image {
-            SandboxImage::Registry { reference, .. } if reference.allowlist_string() == self.config.template.as_str() => {
+            SandboxImage::Registry { reference, .. }
+                if reference.allowlist_string() == self.config.template.as_str() =>
+            {
                 Ok(())
             }
             SandboxImage::NativeSnapshot { .. } => Err(Agent37ProviderError::Rejected(

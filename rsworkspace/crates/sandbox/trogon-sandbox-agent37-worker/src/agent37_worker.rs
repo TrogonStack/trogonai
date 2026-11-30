@@ -55,8 +55,10 @@ impl Agent37Worker {
         } = self;
         let ledger = provider.dispatch_ledger().clone();
         let worker_id = ledger.worker_id().clone();
-        let mut leases = subscribe_verified(&client, subjects::worker_dispatch(ProviderKind::Agent37, &worker_id)).await?;
-        let mut cleanups = subscribe_verified(&client, subjects::worker_cleanup(ProviderKind::Agent37, &worker_id)).await?;
+        let mut leases =
+            subscribe_verified(&client, subjects::worker_dispatch(ProviderKind::Agent37, &worker_id)).await?;
+        let mut cleanups =
+            subscribe_verified(&client, subjects::worker_cleanup(ProviderKind::Agent37, &worker_id)).await?;
         let mut operations = subscribe_verified(&client, OPERATIONS_SUBJECT).await?;
         client.flush().await?;
         let stop = CancellationToken::new();

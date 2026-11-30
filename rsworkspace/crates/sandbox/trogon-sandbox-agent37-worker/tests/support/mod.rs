@@ -133,7 +133,11 @@ fn quoted_after(command: &str, marker: &str) -> Option<String> {
 }
 
 fn exec_reply(state: &State, command: &str) -> ResponseTemplate {
-    if let Some((_, code)) = state.exec_exit.iter().find(|(needle, _)| command.contains(needle.as_str())) {
+    if let Some((_, code)) = state
+        .exec_exit
+        .iter()
+        .find(|(needle, _)| command.contains(needle.as_str()))
+    {
         return reply(json!({"exit_code": code, "stdout": "", "stderr": "", "truncated": false}));
     }
     if command.contains("'sandbox-capture' '") {
@@ -166,7 +170,9 @@ fn exec_reply(state: &State, command: &str) -> ResponseTemplate {
         return reply(json!({"exit_code": 0, "stdout": encoded, "stderr": "", "truncated": false}));
     }
     if command.contains("mktemp --") {
-        return reply(json!({"exit_code": 0, "stdout": "/work/file.trogon.abc123\n", "stderr": "", "truncated": false}));
+        return reply(
+            json!({"exit_code": 0, "stdout": "/work/file.trogon.abc123\n", "stderr": "", "truncated": false}),
+        );
     }
     reply(json!({"exit_code": 0, "stdout": "", "stderr": "", "truncated": false}))
 }
@@ -231,7 +237,14 @@ impl Respond for Fake {
             }
             ("POST", ["", "v1", "instances"]) => {
                 if let Some(code) = state.create_status {
-                    return failure(code, if code == 402 { "insufficient_balance" } else { "quota_exceeded" });
+                    return failure(
+                        code,
+                        if code == 402 {
+                            "insufficient_balance"
+                        } else {
+                            "quota_exceeded"
+                        },
+                    );
                 }
                 state.created += 1;
                 let id = format!("inst{}", state.created);
@@ -378,7 +391,10 @@ impl Env {
     pub async fn start() -> Boxed<Self> {
         let fake = Agent37::start().await;
         let dir = tempfile::tempdir()?;
-        let provider = Arc::new(Agent37Provider::new(fake.api()?, Agent37Config::new(parts(dir.path())?)?)?);
+        let provider = Arc::new(Agent37Provider::new(
+            fake.api()?,
+            Agent37Config::new(parts(dir.path())?)?,
+        )?);
         Ok(Self { fake, dir, provider })
     }
 
@@ -386,7 +402,10 @@ impl Env {
     pub fn restarted(self) -> Boxed<Self> {
         let Self { fake, dir, provider } = self;
         drop(provider);
-        let provider = Arc::new(Agent37Provider::new(fake.api()?, Agent37Config::new(parts(dir.path())?)?)?);
+        let provider = Arc::new(Agent37Provider::new(
+            fake.api()?,
+            Agent37Config::new(parts(dir.path())?)?,
+        )?);
         Ok(Self { fake, dir, provider })
     }
 }

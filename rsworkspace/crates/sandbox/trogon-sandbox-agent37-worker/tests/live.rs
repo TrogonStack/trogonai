@@ -9,15 +9,16 @@ use trogon_sandbox_agent37_worker::{
 };
 use trogon_sandbox_contract::{LeaseId, RunCommandRequest};
 use trogon_sandbox_protocol::Provider;
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 fn variable(name: &str) -> Boxed<String> {
-    Ok(std::env::var(name).map_err(|_| format!("{name} must be set"))?)
+    Ok(SystemEnv.var(name).map_err(|_| format!("{name} must be set"))?)
 }
 
 #[tokio::test]
 #[ignore = "needs a real Agent37 account: set TROGON_SANDBOX_AGENT37_LIVE_TEST=1 and AGENT37_API_KEY"]
 async fn lease_run_and_release_against_the_real_api() -> TestResult {
-    if std::env::var("TROGON_SANDBOX_AGENT37_LIVE_TEST").as_deref() != Ok("1") {
+    if SystemEnv.var("TROGON_SANDBOX_AGENT37_LIVE_TEST").as_deref() != Ok("1") {
         return Ok(());
     }
     let template = variable("TROGON_SANDBOX_AGENT37_TEMPLATE")?;
@@ -37,9 +38,8 @@ async fn lease_run_and_release_against_the_real_api() -> TestResult {
     wire["spec"]["image"]["reference"]["repository"] = json!(template);
     let lease = LeaseId::new("live-1");
     provider.lease(&serde_json::from_value(wire)?, &lease).await?;
-    let run: RunCommandRequest = serde_json::from_value(
-        json!({"lease_id": lease.as_str(), "command": ["echo", "hi"], "timeout_seconds": 30}),
-    )?;
+    let run: RunCommandRequest =
+        serde_json::from_value(json!({"lease_id": lease.as_str(), "command": ["echo", "hi"], "timeout_seconds": 30}))?;
     let output = provider.run_command(&run).await;
     provider.cancel(&lease).await?;
     assert_eq!(output?.stdout, b"hi\n");

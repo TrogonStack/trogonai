@@ -1,9 +1,7 @@
 use std::num::NonZeroU32;
 
 use crate::InstanceShapeError;
-use crate::constants::{MAX_MEMORY_MIB, MAX_VCPU_MILLIS};
-
-const SHAPES: [(u32, u32); 4] = [(2, 4), (4, 8), (4, 16), (4, 32)];
+use crate::constants::{MAX_MEMORY_MIB, MAX_VCPU_MILLIS, SHAPES};
 
 /// An instance shape Agent37 offers on its default type: vCPUs and memory in GB.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
