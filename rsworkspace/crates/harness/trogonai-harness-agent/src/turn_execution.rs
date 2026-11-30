@@ -1150,6 +1150,16 @@ async fn run_step_loop(
                         },
                     )
                     .await?;
+                    // The provider would not serve this request, so resuming it could only
+                    // send the same request again, and a later prompt would carry the refused
+                    // input along as an interrupted turn. A refused credential is different:
+                    // the request may be fine once the person signs in again, so that
+                    // checkpoint stays for --continue-recovery.
+                    if !refused.refusal.rejected_the_credential()
+                        && let Some(store) = seams.checkpoints
+                    {
+                        store.clear().await?;
+                    }
                     break 'step StepFlow::Over;
                 }
                 AttemptLoopEnd::Answered(answered) => *answered,
