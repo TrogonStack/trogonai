@@ -22,10 +22,9 @@ kubeconform = "0.8.0"
 "cargo:cargo-deny" = "0.19.8"
 "cargo:wasm-tools" = "1.261.0"
 # The wasm32-wasip2 C toolchain for the script sandbox guest. Only the
-# target-prefixed clang goes on PATH so host builds keep the system clang, and
-# `exe` names it for the Bazel mise hub, which would otherwise look for a
-# `wasi-sdk` executable.
-"github:WebAssembly/wasi-sdk" = { version = "30", version_prefix = "wasi-sdk-", filter_bins = "wasm32-wasip2-clang", exe = "wasm32-wasip2-clang" }
+# target-prefixed clang goes on PATH so host builds keep the system clang; the
+# Bazel mise hub takes the executable name from `filter_bins` too.
+"github:WebAssembly/wasi-sdk" = { version = "30", version_prefix = "wasi-sdk-", filter_bins = "wasm32-wasip2-clang" }
 node = "26.3.0"
 pnpm = "11.5.1"
 python = "3.14.5"
