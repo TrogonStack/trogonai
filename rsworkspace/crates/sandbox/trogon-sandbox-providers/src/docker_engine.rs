@@ -8,6 +8,7 @@ use crate::{
 pub trait DockerEngine: Send + Sync {
     async fn create_and_start(&self, spec: ContainerRunSpec) -> Result<ContainerStartResult, DockerError>;
     async fn inspect(&self, container_id: &str) -> Result<InspectStatus, DockerError>;
+    /// Kills one container by id. A container that is gone or no longer running is not an error.
     async fn kill(&self, container_id: &str) -> Result<(), DockerError>;
     async fn commit(&self, container_id: &str, repo: &str, tag: &str) -> Result<String, DockerError>;
     async fn export_rootfs(&self, container_id: &str) -> Result<Vec<u8>, DockerError>;
