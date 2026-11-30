@@ -1,8 +1,5 @@
 # Harness benchmarks
 
-This directory is licensed under the [Apache License 2.0](./LICENSE), like the rest of the
-repository, rather than the `experiments/` default.
-
 The [invoice reconciliation pilot](invoice-pilot/README.md) exercises tool scope, loaded skills and task contracts through the native CLI, with recorded Qwen trials.
 
 The [Rust calendar repair pilot](calendar-repair/README.md) compares two kinds of checker feedback and recompiles the saved repairs against a full Gregorian cycle.
