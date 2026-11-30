@@ -28,10 +28,15 @@ impl TargetedHost for DaytonaTargetedHost {
         self.daytona.lease_dispatch(&payload).await
     }
 
-    /// Like a legacy cancel, first ends the lease's terminals and guest session, so no client is left on a hung
-    /// terminal once the sandbox is gone.
+    /// Like a legacy cancel, ends the lease's terminals and guest session before its sandbox goes, so no client is
+    /// left on a hung terminal. They end only once the ledger accepts the cleanup: a refused one keeps the sandbox and
+    /// its sessions.
     async fn cleanup(&self, request: &ProviderCleanupRequest, tenant: &TenantId) -> ProviderCleanupResponse {
-        self.terminals.close_lease(&request.identity.lease_id).await;
-        self.daytona.cleanup_dispatch(request, Some(tenant)).await
+        let terminals = &self.terminals;
+        self.daytona
+            .cleanup_dispatch_retiring(request, Some(tenant), |lease| async move {
+                terminals.close_lease(&lease).await;
+            })
+            .await
     }
 }

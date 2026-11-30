@@ -4,13 +4,14 @@
 mod support;
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::json;
 use support::*;
 use tempfile::TempDir;
 use trogon_sandbox_contract::{
-    DispatchAttemptId, LeaseEpoch, ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload, WorkerId,
+    DispatchAttemptId, LeaseEpoch, LeaseId, ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload,
+    TenantId, WorkerId,
 };
 use trogon_sandbox_daytona_worker::{DaytonaDispatchError, DaytonaWorkerProvider};
 use trogon_sandbox_protocol::AttemptLedger;
@@ -223,5 +224,62 @@ async fn a_second_ledger_is_refused() -> TestResult {
         matches!(second, Err(DaytonaDispatchError::AlreadyConfigured)),
         "{second:?}"
     );
+    Ok(())
+}
+
+/// Cleans up `request` signed for `tenant`, recording the lease each retire hook ran for and how many deletes the
+/// sandbox had seen by then.
+async fn cleanup_retiring(
+    rig: &Rig,
+    request: &ProviderCleanupRequest,
+    tenant: &str,
+) -> Result<(ProviderCleanupResponse, Vec<(LeaseId, usize)>), Boxed> {
+    let retired = Mutex::new(Vec::new());
+    let tenant = TenantId::new(tenant)?;
+    let response = within(
+        rig.provider
+            .cleanup_dispatch_retiring(request, Some(&tenant), |lease| async {
+                let deletes = rig.deletes();
+                retired
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push((lease, deletes));
+            }),
+    )
+    .await?;
+    Ok((response, retired.into_inner().unwrap_or_else(PoisonError::into_inner)))
+}
+
+/// A cleanup signed for another tenant is refused by the ledger, so the lease's terminals are never ended and its
+/// sandbox stays.
+#[tokio::test]
+async fn a_refused_cleanup_never_retires_the_lease() -> TestResult {
+    let rig = Rig::start().await?;
+    within(rig.provider.lease_dispatch(&dispatch("l1", "attempt-a")?)).await??;
+
+    let (response, retired) = cleanup_retiring(&rig, &cleanup("l1", "attempt-a")?, "another-tenant").await?;
+
+    assert!(
+        matches!(response, ProviderCleanupResponse::Failed { .. }),
+        "{response:?}"
+    );
+    assert!(retired.is_empty(), "{retired:?}");
+    assert_eq!(rig.deletes(), 0);
+    assert_eq!(rig.provider.active_lease_count().await, 1);
+    Ok(())
+}
+
+/// An accepted cleanup retires the lease before its sandbox is deleted, so a client gets its terminal's exit before
+/// the sandbox goes.
+#[tokio::test]
+async fn an_accepted_cleanup_retires_the_lease_before_deleting_its_sandbox() -> TestResult {
+    let rig = Rig::start().await?;
+    within(rig.provider.lease_dispatch(&dispatch("l1", "attempt-a")?)).await??;
+
+    let (response, retired) = cleanup_retiring(&rig, &cleanup("l1", "attempt-a")?, "t").await?;
+
+    assert!(cleaned(&response), "{response:?}");
+    assert_eq!(retired, vec![(LeaseId::new("l1"), 0)]);
+    assert_eq!(rig.deletes(), 1);
     Ok(())
 }
