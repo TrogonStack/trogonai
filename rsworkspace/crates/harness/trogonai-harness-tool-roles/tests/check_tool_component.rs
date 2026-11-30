@@ -68,10 +68,8 @@ impl Fixture {
         );
         std::fs::write(&self.program, script).expect("program");
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&self.program, std::fs::Permissions::from_mode(0o755)).expect("executable");
-        }
+        std::fs::set_permissions(&self.program, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .expect("executable");
     }
 
     fn runs(&self) -> usize {
@@ -327,13 +325,13 @@ async fn an_input_edited_and_restored_while_the_check_ran_records_nothing() {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
+#[tokio::test]
 async fn a_cancelled_check_answers_cancelled_not_the_signal_that_stopped_it() {
     if artifact().is_none() {
         return;
     }
     let fixture = Fixture::new();
-    fixture.write_program("exec sleep 20\n");
+    fixture.write_program("while [ ! -e go ]; do sleep 0.01; done\nkill -KILL $$\n");
     let receipts = Arc::new(MemoryCheckReceipts::default());
     let roles = fixture
         .roles(fixture.check(), Arc::clone(&receipts) as Arc<dyn CheckReceiptStore>)
@@ -343,6 +341,10 @@ async fn a_cancelled_check_answers_cancelled_not_the_signal_that_stopped_it() {
         while fixture.runs() == 0 {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
+        // The runtime has this one thread, so blocking it keeps the guest from
+        // hearing that the signal ended the check until the call is cancelled.
+        std::fs::write(fixture.workspace.join("go"), "").expect("go");
+        std::thread::sleep(Duration::from_millis(500));
         cancel.cancel();
     };
     let (outcome, ()) = tokio::join!(run_until(&roles, r#"{"name":"format"}"#, cancel.clone()), stop);
