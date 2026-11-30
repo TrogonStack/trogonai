@@ -46,6 +46,8 @@ pub enum ChannelStoreError {
     Forget(#[source] async_nats::jetstream::kv::PurgeError),
     #[error("failed to link a chat to the principal who spoke in it")]
     Adopt(#[source] async_nats::jetstream::kv::CreateError),
+    #[error("failed to record who opened a chat")]
+    RecordAdoption(#[source] async_nats::jetstream::kv::UpdateError),
     #[error("failed to mark a conversation active")]
     MarkActive(#[source] async_nats::jetstream::kv::UpdateError),
     /// The conversation record was written but binding its endpoint failed. The
@@ -241,6 +243,16 @@ pub struct PrincipalRecord {
     pub adopted_by: Option<PrincipalId>,
 }
 
+impl PrincipalRecord {
+    /// The record of a room `adopter` opened.
+    fn opened_by(adopter: &PrincipalId) -> Self {
+        Self {
+            display_name: None,
+            adopted_by: Some(adopter.clone()),
+        }
+    }
+}
+
 /// The four registries behind conversations, all JetStream KV, all owned by
 /// exactly one worker, the bridge, plus the short-lived record of which
 /// messages it has already answered. Config files never hold this state; the
@@ -375,8 +387,49 @@ impl ChannelStore {
     /// recording `adopter` as who opened it. Claimed rather than written, so of
     /// two adoptions racing for one room the first wins; both continue with the
     /// room's principal, which comes back here with whether this call won.
+    ///
+    /// The record goes before the claim, because a claim is what a retry goes
+    /// by: once the room is linked no message adopts it again, so a record
+    /// written after would never be completed if it failed. It is written at the
+    /// revision read before the room was seen unowned, and written again once
+    /// the claim is won, so an adoption that lost cannot leave its own sender
+    /// named: before the second write it is overwritten, after it is refused.
     pub async fn adopt_room(&self, adopter: &PrincipalId, room: &Endpoint) -> Result<Adopted, ChannelStoreError> {
+        let recorded = self.principals.entry(PrincipalId::room(room).as_str()).await?;
+        if let Some(owner) = self.principal_for(room).await? {
+            return Ok(Adopted::AlreadyOwned(owner));
+        }
+        self.record_adoption(adopter, room, recorded.map_or(0, |entry| entry.revision))
+            .await?;
+        self.claim_room(adopter, room).await
+    }
+
+    /// Names `adopter` on the room's record, unless the record has moved on from
+    /// `revision`: a racing adoption has put its own there, and the claim decides
+    /// whose stays.
+    async fn record_adoption(
+        &self,
+        adopter: &PrincipalId,
+        room: &Endpoint,
+        revision: u64,
+    ) -> Result<(), ChannelStoreError> {
+        let record = serde_json::to_vec(&PrincipalRecord::opened_by(adopter))?;
+        match self
+            .principals
+            .update(PrincipalId::room(room).as_str(), record.into(), revision)
+            .await
+        {
+            Ok(_) => Ok(()),
+            Err(e) if e.kind() == jetstream::kv::UpdateErrorKind::WrongLastRevision => Ok(()),
+            Err(e) => Err(ChannelStoreError::RecordAdoption(e)),
+        }
+    }
+
+    /// Links a room whose adoption is recorded. A room closed by deleting its
+    /// link is claimable again: a create takes over the marker a delete leaves.
+    async fn claim_room(&self, adopter: &PrincipalId, room: &Endpoint) -> Result<Adopted, ChannelStoreError> {
         let principal = PrincipalId::room(room);
+        let record = serde_json::to_vec(&PrincipalRecord::opened_by(adopter))?;
         match self
             .endpoints
             .create(room.kv_key(), serde_json::to_vec(&principal)?.into())
@@ -391,13 +444,11 @@ impl ChannelStore {
             }
             Err(e) => return Err(ChannelStoreError::Adopt(e)),
         }
-        let record = PrincipalRecord {
-            display_name: None,
-            adopted_by: Some(adopter.clone()),
-        };
-        self.principals
-            .put(principal.as_str(), serde_json::to_vec(&record)?.into())
-            .await?;
+        // Logged, not failed: the room is open and a record of it is there, and
+        // only a race could make it name another sender.
+        if let Err(e) = self.principals.put(principal.as_str(), record.into()).await {
+            tracing::warn!(error = %e, room = %room, adopted_by = %adopter, "Failed to settle who a room's record says opened it");
+        }
         Ok(Adopted::Opened(principal))
     }
 

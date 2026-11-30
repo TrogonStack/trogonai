@@ -551,7 +551,9 @@ them change the topology above.
 - **An opened room cannot be closed from the bridge.** Under `linked-sender`,
   any linked member speaking in any room the bot was added to (by whoever added
   it) opens it for everyone there. The room's record says who; nothing yet
-  moves or revokes the link but editing the KV entry.
+  moves or revokes the link but editing the KV entry, and a deleted link lasts
+  only until a linked member speaks there again, which opens the room anew. It
+  stays closed only under `manual`.
 - **A group's principal names a room, not a human**, so it cannot take part in
   cross-channel continuation.
 - **Cross-channel continuation needs a binding written by hand**, and there is no
