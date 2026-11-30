@@ -1176,10 +1176,7 @@ async fn a_failure_is_recorded_only_where_nothing_is() {
         (ready("o-1"), MediaWrite::Written),
         (failed.clone(), MediaWrite::AlreadyRecorded),
     ] {
-        assert_eq!(
-            store.record_media(&stored, &record).await.expect("recorded"),
-            expected
-        );
+        assert_eq!(store.record_media(&stored, &record).await.expect("recorded"), expected);
     }
     assert_eq!(outcome(&stored).await, crate::MediaOutcome::Recorded(ready("o-1")));
 

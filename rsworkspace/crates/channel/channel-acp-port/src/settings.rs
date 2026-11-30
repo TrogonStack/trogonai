@@ -7,11 +7,11 @@
 #[cfg(test)]
 mod tests;
 
-use crate::media_tool::{MediaTool, MediaToolError};
 use std::path::PathBuf;
 use std::time::Duration;
 
 use acp_nats::{AcpPrefix, AcpPrefixError, NatsConfig};
+use trogon_channel::media_tool::{ENV_CHANNEL_PREFIX, ENV_MEDIA_CONFIG};
 use trogon_channel::{
     AgentId, ChannelAccount, CommandTriggerError, CommandTriggers, EndpointError, SafeToken, SafeTokenError,
 };
@@ -19,7 +19,9 @@ use trogon_nats::jetstream::ClaimBucket;
 use trogon_std::env::ReadEnv;
 
 use crate::bot_token::{BlankBotTokenError, BotToken};
+use crate::constants::ENV_MEDIA_COMMAND;
 use crate::group_admission::{GroupAdmission, GroupAdmissionError};
+use crate::media_tool::{MediaTool, MediaToolError};
 use crate::thread_idle_ttl::ThreadIdleTtl;
 use crate::turn_limit::TurnLimit;
 
@@ -181,8 +183,8 @@ pub struct BridgeSettings {
     /// or set none at all to forward everything.
     pub command_triggers: CommandTriggers,
     /// The tool server every session is offered for opening files the user
-    /// sent (`CHANNEL_MEDIA_MCP_COMMAND`). Unset, sessions get no tools and
-    /// attachments are only announced.
+    /// sent (`CHANNEL_MEDIA_MCP_COMMAND`, `CHANNEL_MEDIA_MCP_CONFIG`). Unset,
+    /// sessions get no tools and attachments are only announced.
     pub media_tool: Option<MediaTool>,
 }
 
@@ -192,8 +194,7 @@ impl BridgeSettings {
         let bot_token = BotToken::new(env.var(&token_var).unwrap_or_default())
             .map_err(|source| SettingsError::BotToken { var: token_var, source })?;
 
-        let channel_prefix =
-            non_blank_var(env, trogon_channel::media_tool::ENV_CHANNEL_PREFIX).unwrap_or_else(|| "prod".to_string());
+        let channel_prefix = non_blank_var(env, ENV_CHANNEL_PREFIX).unwrap_or_else(|| "prod".to_string());
         let inbound_stream =
             non_blank_var(env, &platform.var("INBOUND_STREAM")).unwrap_or_else(|| platform.default_stream.to_string());
         let account_var = platform.var("BOT_ACCOUNT");
@@ -252,9 +253,13 @@ impl BridgeSettings {
             Err(_) => CommandTriggers::default(),
         };
 
-        let media_tool = non_blank_var(env, "CHANNEL_MEDIA_MCP_COMMAND")
-            .map(MediaTool::new)
-            .transpose()?;
+        let media_tool = match non_blank_var(env, ENV_MEDIA_COMMAND) {
+            Some(command) => {
+                let config = non_blank_var(env, ENV_MEDIA_CONFIG).ok_or(MediaToolError::MissingConfig)?;
+                Some(MediaTool::new(command, config)?)
+            }
+            None => None,
+        };
 
         let raw_prefix =
             non_blank_var(env, acp_nats::ENV_ACP_PREFIX).unwrap_or_else(|| acp_nats::DEFAULT_ACP_PREFIX.to_string());

@@ -286,11 +286,26 @@ fn the_media_tool_is_offered_only_when_configured_and_only_by_absolute_path() {
     assert!(load(&env).expect("config").media_tool.is_none());
 
     env.set("CHANNEL_MEDIA_MCP_COMMAND", " /opt/trogon/channel-media-mcp ");
+    assert!(
+        matches!(rejection(&env), SettingsError::MediaTool(MediaToolError::MissingConfig)),
+        "a tool with no settings could not reach NATS, and would fail every session"
+    );
+
+    env.set("CHANNEL_MEDIA_MCP_CONFIG", " /etc/trogon/channel-media.toml ");
     assert_eq!(
         load(&env).expect("config").media_tool,
-        Some(MediaTool::new("/opt/trogon/channel-media-mcp").expect("absolute"))
+        Some(MediaTool::new("/opt/trogon/channel-media-mcp", "/etc/trogon/channel-media.toml").expect("absolute"))
     );
 
     env.set("CHANNEL_MEDIA_MCP_COMMAND", "channel-media-mcp");
-    assert!(matches!(rejection(&env), SettingsError::MediaTool(_)));
+    assert!(matches!(
+        rejection(&env),
+        SettingsError::MediaTool(MediaToolError::Command(_))
+    ));
+    env.set("CHANNEL_MEDIA_MCP_COMMAND", "/opt/trogon/channel-media-mcp");
+    env.set("CHANNEL_MEDIA_MCP_CONFIG", "channel-media.toml");
+    assert!(matches!(
+        rejection(&env),
+        SettingsError::MediaTool(MediaToolError::Config(_))
+    ));
 }

@@ -137,7 +137,8 @@ fn conversation() -> ConversationRecord {
 /// What every fixture session is offered: the media tool, as a bridge
 /// configured with one builds it.
 fn media_tools() -> Vec<agent_client_protocol::v1::schema::McpServer> {
-    let tool = crate::MediaTool::new("/opt/trogon/channel-media-mcp").expect("absolute");
+    let tool =
+        crate::MediaTool::new("/opt/trogon/channel-media-mcp", "/etc/trogon/channel-media.toml").expect("absolute");
     vec![tool.server(
         "fixture",
         &trogon_channel::ChannelAccount::new("telegram", "fixturebot").expect("account"),

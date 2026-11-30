@@ -384,8 +384,23 @@ The agent opens a file
 with `open_attachment` on the `channel-media` MCP server (`channel-media-mcp`),
 which the bridge offers every session when `CHANNEL_MEDIA_MCP_COMMAND` names
 it. The tool waits for the record up to a deadline and opens only files sent to
-the session's own bot account. It reads NATS from the agent's environment, so
-the session request carries only the store prefix and the account.
+the session's own bot account. It reads NATS from a TOML settings file on the
+agent's host, named by `CHANNEL_MEDIA_MCP_CONFIG` on the bridge, which must be
+set with the command:
+
+```toml
+wait_secs = 30              # optional
+max_inline_bytes = 5242880  # optional
+
+[nats]
+url = "nats.internal:4222"
+creds = "/etc/trogon/channel-media.creds"
+```
+
+The session request carries only the store prefix, the account and that path, so
+no credential travels in it, and the agent need not pass its own environment to
+the tool. No file turns TLS off: where NATS has none, name a wrapper that sets
+`NATS_TLS_DISABLED=true` as the command.
 
 ## Agent dispatch: the AgentPort trait
 
@@ -518,7 +533,7 @@ them change the topology above.
 
 - **Inbound media is Telegram's alone.** Discord and Slack drop media and
   have no downloader. On Telegram a file opens only where the agent host has
-  `channel-media-mcp` installed and NATS configured for it; otherwise the agent
+  `channel-media-mcp` and its settings file installed; otherwise the agent
   is told a file arrived and cannot open it.
 - **Tool calls show only as a status line.** While a tool runs, the reply being
   written ends with `Working: {title}…` (the latest running tool's title, its

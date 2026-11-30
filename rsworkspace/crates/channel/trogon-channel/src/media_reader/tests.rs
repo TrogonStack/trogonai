@@ -41,7 +41,7 @@ async fn a_broken_watch_is_replaced_until_the_outcome_lands() {
     let media = store.media_reader().media;
     let key = key.to_string();
     let opened = std::cell::Cell::new(0);
-    let value = first_put(async || {
+    let value = first_put(|| async {
         opened.set(opened.get() + 1);
         match opened.get() {
             1 => Ok(futures::stream::empty().boxed()),
@@ -56,8 +56,5 @@ async fn a_broken_watch_is_replaced_until_the_outcome_lands() {
     .await;
 
     assert_eq!(opened.get(), 4);
-    assert_eq!(
-        serde_json::from_slice::<MediaRecord>(&value).expect("record"),
-        ready
-    );
+    assert_eq!(serde_json::from_slice::<MediaRecord>(&value).expect("record"), ready);
 }

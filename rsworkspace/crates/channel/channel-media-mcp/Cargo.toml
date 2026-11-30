@@ -10,11 +10,13 @@ workspace = true
 [dependencies]
 trogon-channel = { workspace = true }
 trogon-nats = { workspace = true }
+trogon-service-config = { workspace = true }
 trogon-std = { workspace = true, features = ["signal"] }
 
 anyhow = { workspace = true }
 async-nats = { workspace = true, features = ["jetstream", "kv", "object-store"] }
 base64 = { workspace = true }
+confique = { workspace = true }
 rmcp = { workspace = true }
 schemars = "=1.2.1"
 serde = { workspace = true }
@@ -26,5 +28,6 @@ tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
 bytes = { workspace = true }
+tempfile = { workspace = true }
 trogon-nats = { workspace = true, features = ["test-support"] }
 trogon-std = { workspace = true, features = ["test-support"] }

@@ -7,29 +7,28 @@
 //! for the file, so a turn never waits for media nobody opens.
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 
+mod constants;
 mod media_tool;
 mod opener;
 mod settings;
 
 use {
+    constants::NATS_CONNECT_TIMEOUT,
     media_tool::MediaTool,
     opener::Opener,
     rmcp::ServiceExt as _,
     settings::Settings,
-    std::time::Duration,
     trogon_channel::{MediaReader, ensure_media_objects},
     trogon_std::env::SystemEnv,
     trogon_std::signal::shutdown_signal,
 };
-
-const NATS_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[tokio::main]
 #[cfg_attr(coverage_nightly, coverage(off))]
 async fn main() -> anyhow::Result<()> {
     // Stdout is the MCP transport; logs go to stderr.
     tracing_subscriber::fmt().with_writer(std::io::stderr).init();
-    let settings = Settings::from_env(&SystemEnv)?;
+    let settings = Settings::load(&SystemEnv)?;
     let nats = trogon_nats::connect(&settings.nats, NATS_CONNECT_TIMEOUT).await?;
     let js = async_nats::jetstream::new(nats);
     let tool = MediaTool {

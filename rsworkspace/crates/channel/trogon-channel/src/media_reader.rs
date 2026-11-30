@@ -84,8 +84,12 @@ impl MediaReader {
 
 /// The first value any watch `open` opens delivers, opening another each time
 /// one ends or fails. It never gives up: its caller's deadline does.
-async fn first_put<W>(open: impl AsyncFn() -> Result<W, jetstream::kv::WatchError>) -> Bytes
+///
+/// Generic over the future rather than taking an `AsyncFn`, so that a caller's
+/// future stays `Send`.
+async fn first_put<F, W>(open: impl Fn() -> F) -> Bytes
 where
+    F: Future<Output = Result<W, jetstream::kv::WatchError>>,
     W: Stream<Item = Result<jetstream::kv::Entry, jetstream::kv::WatcherError>> + Unpin,
 {
     loop {
