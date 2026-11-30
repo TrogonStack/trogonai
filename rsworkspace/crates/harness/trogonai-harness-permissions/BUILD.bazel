@@ -3,4 +3,9 @@ load("//.config/bazel:rust.bzl", "workspace_crate")
 workspace_crate(
     # include_str! reads the parity fixture while compiling the integration test.
     compile_data = ["tests/parity/**"],
+    integration_tests = {
+        # Runs sh, bash and zsh from PATH, and the Bazel runner carries no zsh.
+        # The Cargo job, which installs every shell it needs, runs it instead.
+        "real_shell_argv": {"tags": ["manual"]},
+    },
 )
