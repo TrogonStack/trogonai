@@ -522,8 +522,10 @@ impl Reducer {
             };
             let status = terminal_status(event_type, response)?;
             if status == TerminalStatus::Failed {
-                let failure = response.get("error");
-                let fields = failure.and_then(Value::as_object).cloned().unwrap_or_default();
+                let fields = failure_fields(response.get("error"))
+                    .or_else(|| failure_fields(root.get("error")))
+                    .cloned()
+                    .unwrap_or_default();
                 self.accept_failure(&fields);
             } else if let Some(output) = response.get("output")
                 && !output.is_null()
@@ -566,7 +568,8 @@ impl Reducer {
             }
             return Ok(true);
         } else if event_type == "error" {
-            self.accept_failure(&root);
+            let fields = failure_fields(root.get("error")).unwrap_or(&root).clone();
+            self.accept_failure(&fields);
             self.terminal_seen = true;
             self.finish_reason = Some(FinishReason::ProviderError);
             return Ok(true);
@@ -1220,6 +1223,16 @@ fn assistant_message_phase(fields: &Map<String, Value>) -> Result<Option<Assista
         "final_answer" => Some(AssistantMessagePhase::FinalAnswer),
         _ => None,
     })
+}
+
+/// The object that names a failure, when the provider sent one that does.
+///
+/// A failure with neither a code nor a message says nothing, so the next place
+/// a gateway may have put it is still looked at.
+fn failure_fields(value: Option<&Value>) -> Option<&Map<String, Value>> {
+    value
+        .and_then(Value::as_object)
+        .filter(|fields| string_field(fields, "code").is_some() || string_field(fields, "message").is_some())
 }
 
 fn string_field<'a>(object: &'a Map<String, Value>, key: &str) -> Option<&'a str> {
