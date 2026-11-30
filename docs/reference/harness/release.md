@@ -119,6 +119,38 @@ The loopback-only E2E override retains a local fixture protocol: `latest.txt`,
 `dev.json`, and `<artifact>/trogonai-{platform}.tar.gz` with its checksum. It never
 changes the production repository.
 
+## Publishing
+
+Release Please cuts trogonai-agent versions from changes under
+`rsworkspace/crates/harness`, bumping `trogonai-harness-cli` and
+`trogonai-harness-tui-app` together, and tags them `v<major>.<minor>.<patch>`
+with no component prefix, because the upgrader accepts only a bare version
+tag. The tag starts the `cd / release artifacts` workflow, which:
+
+- refuses a tag that is not a bare version or that disagrees with the
+  `trogonai-harness-cli` version;
+- builds `trogonai-agent` with `mise run harness:release` on a native runner
+  for each platform slug, then packages it as `trogonai` at the root of
+  `trogonai-{platform}.tar.gz`, with a `sha256sum` line in
+  `trogonai-{platform}.tar.gz.sha256`, refusing a binary whose `--version`
+  is not the release version;
+- attests the build provenance of both files, uploads them, and reads the
+  release back through the API to check it the way the upgrader will;
+- marks the highest `v<major>.<minor>.<patch>` release as the repository's
+  latest release, which the `acp-nats-stdio` and sandbox dev release workflows
+  repeat after publishing,
+  because `/releases/latest` names one release for the whole repository.
+
+To reproduce one platform's assets locally:
+
+```sh
+TARGET=aarch64-apple-darwin mise run harness:release
+VERSION=0.0.1 TARGET=aarch64-apple-darwin \
+  mise run github:workflows:release-artifacts:package-agent-archive
+```
+
+The dev channel's `dev` and `dev-<commit>` prereleases are not published yet.
+
 An inaccessible private repository or a repository with no suitable release
 fails safely and leaves the installed binary alone. Private distribution
 requires a separately approved authentication mechanism; this resolver does

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Build the trogonai-agent release binary for TARGET with every component it embeds"
+set -euo pipefail
+
+: "${TARGET:?TARGET is required}"
+
+exec mise run harness:release

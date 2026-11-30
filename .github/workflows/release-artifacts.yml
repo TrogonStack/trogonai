@@ -4,6 +4,9 @@ on:
   push:
     tags:
       - "acp-nats-stdio@v*"
+      # trogonai-agent releases carry no component prefix: the self-upgrade
+      # only accepts a tag that is a bare version.
+      - "v[0-9]+.[0-9]+.[0-9]+"
 
 env:
   CARGO_TERM_COLOR: always
@@ -11,6 +14,7 @@ env:
 jobs:
   build:
     name: Build (${{ matrix.target }})
+    if: startsWith(github.ref_name, 'acp-nats-stdio@v')
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
@@ -88,6 +92,7 @@ jobs:
   upload:
     name: Upload to release
     needs: build
+    if: startsWith(github.ref_name, 'acp-nats-stdio@v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -116,3 +121,119 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: mise run --skip-tools github:workflows:release-artifacts:release-upload
+
+      - name: Keep trogonai-agent the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: mise run --skip-tools github:workflows:release-artifacts:mark-latest-agent-release
+
+  agent-build:
+    name: Build trogonai-agent (${{ matrix.platform }})
+    if: startsWith(github.ref_name, 'v')
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+    env:
+      MISE_TASK_RUN_AUTO_INSTALL: "false"
+    strategy:
+      fail-fast: false
+      matrix:
+        # Every platform the self-upgrade names a build for, each built on a
+        # runner of its own architecture. Linux is pinned to 24.04 so the glibc
+        # the binary needs does not move with the runner image.
+        include:
+          - platform: linux-x86_64
+            target: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+          - platform: linux-aarch64
+            target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+          - platform: macos-x86_64
+            target: x86_64-apple-darwin
+            runner: macos-15-intel
+          - platform: macos-aarch64
+            target: aarch64-apple-darwin
+            runner: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # No caches: a published binary should come only from the tagged tree
+      # and the pinned tools, never from state another run saved.
+      - name: Install mise tools
+        uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
+        with:
+          install_args: rust python cargo:cargo-component cargo:wasm-tools github:WebAssembly/wasi-sdk
+          cache: false
+
+      - name: Check the tag names the agent version
+        id: version
+        run: mise run --skip-tools github:workflows:release-artifacts:resolve-agent-release-version
+
+      - name: Build
+        env:
+          TARGET: ${{ matrix.target }}
+          TROGONAI_AGENT_GIT_COMMIT: ${{ github.sha }}
+        run: mise run --skip-tools github:workflows:release-artifacts:build-agent-release
+
+      - name: Package
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          TARGET: ${{ matrix.target }}
+          OUT_DIR: ${{ runner.temp }}/agent-dist
+        run: mise run --skip-tools github:workflows:release-artifacts:package-agent-archive
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ env.AGENT_ASSETS }}
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: trogonai-agent-${{ matrix.platform }}
+          path: ${{ runner.temp }}/agent-dist/
+          if-no-files-found: error
+
+  agent-upload:
+    name: Upload trogonai-agent to release
+    needs: agent-build
+    if: startsWith(github.ref_name, 'v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install mise
+        uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
+        with:
+          install: false
+          cache: false
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: trogonai-agent-*
+          path: artifacts
+          merge-multiple: true
+
+      - name: Upload to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: mise run --skip-tools github:workflows:release-artifacts:agent-release-upload
+
+      - name: Mark the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: mise run --skip-tools github:workflows:release-artifacts:mark-latest-agent-release
