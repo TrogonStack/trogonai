@@ -92,7 +92,6 @@ jobs:
             runner: macos-latest
             install-args: rust
             with-nats-server: false
-            native-binaries: trogon-sandbox-darwin-worker trogon-sandbox-darwin-vm-host trogon-sandbox-darwin-image
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -107,11 +106,10 @@ jobs:
           install_args: ${{ matrix.install-args }}
           cache: false
 
-      - name: Select native macOS binaries
-        if: matrix.platform == 'macos-arm64'
+      - name: Select platform release binaries
         env:
-          NATIVE_BINARIES: ${{ matrix.native-binaries }}
-        run: echo "SANDBOX_DEV_BINARIES=$SANDBOX_DEV_BINARIES $NATIVE_BINARIES" >> "$GITHUB_ENV"
+          PLATFORM: ${{ matrix.platform }}
+        run: mise run --skip-tools github:workflows:release-sandbox-dev:select-release-binaries
 
       - name: Build
         run: mise run --skip-tools github:workflows:release-sandbox-dev:build-release-binaries
