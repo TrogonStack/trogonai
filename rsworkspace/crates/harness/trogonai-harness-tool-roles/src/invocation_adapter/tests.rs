@@ -77,6 +77,18 @@ fn minted_resources_carry_identity_scope_budget_and_cancellation() {
 }
 
 #[test]
+fn a_cancelled_caller_is_heard_without_cancelling_the_invocation_first() {
+    let caller = CancelToken::new();
+    let mut adapter = granted();
+    adapter.set_cancellation(caller.clone());
+    let call = adapter.begin(input(), Capability::ToolCall).expect("mint");
+    assert!(!adapter.is_cancelled(&call).expect("cancelled"));
+    caller.cancel();
+    assert!(adapter.is_cancelled(&call).expect("cancelled"));
+    assert!(!adapter.cancel_token(&call).expect("live").is_cancelled());
+}
+
+#[test]
 fn tool_authority_is_single_use_and_bound_to_the_invocation() {
     let mut adapter = granted();
     let call = adapter.begin(input(), Capability::ToolCall).expect("mint");
