@@ -10,9 +10,9 @@ pub const NEW_SESSION_ACKNOWLEDGEMENT: &str = "Started a new session.";
 pub(crate) const INBOUND_ACK_WAIT: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// How often a pending inbound message is marked in progress. A tenth of
-/// [`INBOUND_ACK_WAIT`], so several heartbeats can be lost before a live turn
-/// is redelivered.
-pub(crate) const INBOUND_PROGRESS_INTERVAL: std::time::Duration =
+/// `INBOUND_ACK_WAIT`, so several heartbeats can be lost before a live turn is
+/// redelivered.
+pub const INBOUND_PROGRESS_INTERVAL: std::time::Duration =
     std::time::Duration::from_secs(INBOUND_ACK_WAIT.as_secs() / 10);
 
 /// Deliveries before JetStream gives up on a message that keeps failing.

@@ -16,7 +16,20 @@ pub const PLATFORM: Platform = Platform {
 pub const INBOUND_DURABLE: &str = "channel-downloader-telegram";
 
 /// How many updates are settled at once. Each holds at most one file in
-/// memory, so this also bounds what the downloads hold together.
+/// memory, so this also bounds what the downloads hold together. The rest of
+/// what the consumer has handed over waits, marked in progress meanwhile.
 pub const CONCURRENT_DOWNLOADS: usize = 4;
 
+/// How long the first retry of a failed fetch waits. Doubling over the
+/// consumer's deliveries, it gives a platform that is having a bad minute over
+/// a minute, and a reader still hears of the failure while it can matter.
+pub const RETRY_PAUSE: std::time::Duration = std::time::Duration::from_secs(5);
+
 pub const MAX_BYTES_VAR: &str = "CHANNEL_MEDIA_MAX_BYTES";
+
+/// What Telegram gives a file whose own media type it does not report.
+pub const UNTYPED: &str = "application/octet-stream";
+
+/// What teloxide makes of a file whose size Telegram does not report. The Bot
+/// API serves nothing near it, so no real size is taken for it.
+pub const UNREPORTED_SIZE: u32 = u32::MAX;

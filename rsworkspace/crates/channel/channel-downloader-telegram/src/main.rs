@@ -15,13 +15,16 @@ mod max_bytes;
 mod media;
 
 use {
-    channel_acp_port::{BridgeSettings, Inbound, non_blank_var, open_inbound},
-    constants::{CONCURRENT_DOWNLOADS, INBOUND_DURABLE, MAX_BYTES_VAR, PLATFORM},
+    channel_acp_port::{
+        BridgeSettings, INBOUND_PROGRESS_INTERVAL, Inbound, non_blank_var, open_inbound, seed_principals,
+    },
+    constants::{CONCURRENT_DOWNLOADS, INBOUND_DURABLE, MAX_BYTES_VAR, PLATFORM, RETRY_PAUSE},
     downloader::Downloader,
     fetch::TelegramFiles,
     futures::StreamExt as _,
     max_bytes::MaxBytes,
     teloxide::Bot,
+    tokio::sync::Semaphore,
     tracing::{error, info, warn},
     trogon_channel::{ChannelStore, ensure_media_objects},
     trogon_std::env::SystemEnv,
@@ -56,6 +59,9 @@ async fn serve(settings: &BridgeSettings, max_bytes: MaxBytes) -> anyhow::Result
     let nats = acp_nats::nats::connect(settings.acp.nats(), settings.nats_connect_timeout).await?;
     let js = async_nats::jetstream::new(nats);
     let store = ChannelStore::ensure(&js, &settings.channel_prefix).await?;
+    // The bridge seeds them too, but may not have yet, and a file in a chat no
+    // principal owns is dropped for good.
+    seed_principals(&store, settings).await?;
     let objects = ensure_media_objects(&js, &settings.channel_prefix).await?;
     let Inbound {
         claims,
@@ -70,11 +76,16 @@ async fn serve(settings: &BridgeSettings, max_bytes: MaxBytes) -> anyhow::Result
         account: &settings.account,
         max_bytes: max_bytes.get(),
         limit,
+        retry_pause: RETRY_PAUSE,
+        progress_every: INBOUND_PROGRESS_INTERVAL,
+        slots: Semaphore::new(CONCURRENT_DOWNLOADS),
     };
 
     // Each update is settled on its own and records under its own key, so a
-    // slow file need not hold the rest back.
-    let downloads = messages.for_each_concurrent(CONCURRENT_DOWNLOADS, |msg| {
+    // slow file need not hold the rest back. All are taken on as they arrive,
+    // so one waiting for a slot is marked in progress too; the consumer's
+    // `max_ack_pending` bounds them.
+    let downloads = messages.for_each_concurrent(None, |msg| {
         let downloader = &downloader;
         async move {
             match msg {

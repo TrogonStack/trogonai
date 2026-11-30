@@ -1,10 +1,14 @@
 #[cfg(test)]
 mod tests;
 
+use std::time::Duration;
+
 use async_nats::jetstream::{AckKind, Message};
+use channel_acp_port::{DeliveryLimit, interval_after, one_line};
 use teloxide::types::{Update, UpdateKind};
+use tokio::sync::Semaphore;
 use tracing::{info, warn};
-use trogon_channel::{ChannelAccount, ChannelStore, ChannelStoreError, MediaRecord, SafeToken};
+use trogon_channel::{ChannelAccount, ChannelStore, ChannelStoreError, MediaRecord, MediaWrite, SafeToken};
 use trogon_nats::jetstream::{ClaimResolveError, ClaimResolver, ObjectStoreGet, ObjectStorePut};
 
 use crate::fetch::{FetchError, FetchFile};
@@ -18,12 +22,14 @@ pub enum Handled {
     /// A file in a chat no principal owns: dropped before the token is spent
     /// (ADR#0044: authorization precedes credential use).
     Unlinked,
-    /// Its outcome is already recorded; a redelivery has nothing to do.
+    /// Its outcome is already recorded: a redelivery has nothing to do, and a
+    /// failure has nothing to add.
     AlreadyRecorded,
     /// Fetched and stored, or given up on; recorded either way.
     Recorded(MediaRecord),
-    /// Not this time, but deliveries remain: left unacked for another try.
-    Retry,
+    /// Not this time, but deliveries remain: handed back for another try no
+    /// sooner than this.
+    Retry { after: Duration },
 }
 
 /// Why an update could not be settled. It is left unacked, so JetStream
@@ -51,7 +57,14 @@ pub struct Downloader<'a, F, O, S> {
     /// The largest file fetched, in bytes.
     pub max_bytes: u64,
     /// The consumer's delivery limit: the delivery that reaches it is the last.
-    pub limit: channel_acp_port::DeliveryLimit,
+    pub limit: DeliveryLimit,
+    /// How long the first retry waits, doubling with each delivery after it.
+    pub retry_pause: Duration,
+    /// How often an unsettled update is marked in progress, well inside the
+    /// consumer's `ack_wait`.
+    pub progress_every: Duration,
+    /// One permit per update settled at once.
+    pub slots: Semaphore,
 }
 
 impl<F, O, S> Downloader<'_, F, O, S>
@@ -63,20 +76,41 @@ where
     /// Settle one update. Every outcome is recorded before the update is
     /// acked, so giving up is written down rather than left as silence, and a
     /// record that cannot be written leaves the update for redelivery.
+    ///
+    /// The update is marked in progress until then, waiting for a slot
+    /// included, so JetStream never redelivers one that is still being settled
+    /// and no second attempt races the first.
     pub async fn handle(&self, msg: &Message) -> Result<Handled, DownloadError<S::Error, O::Error>> {
+        let mut attempt = std::pin::pin!(self.attempt(msg));
+        let mut progress = interval_after(self.progress_every);
+        let handled = loop {
+            tokio::select! {
+                handled = &mut attempt => break handled?,
+                _ = progress.tick() => {
+                    if let Err(e) = msg.ack_with(AckKind::Progress).await {
+                        warn!(error = %e, "Failed to mark a Telegram update in progress");
+                    }
+                }
+            }
+        };
+        let reply = match handled {
+            Handled::Retry { after } => AckKind::Nak(Some(after)),
+            _ => AckKind::Ack,
+        };
+        msg.ack_with(reply).await.map_err(DownloadError::Ack)?;
+        Ok(handled)
+    }
+
+    async fn attempt(&self, msg: &Message) -> Result<Handled, DownloadError<S::Error, O::Error>> {
+        // Only a closed semaphore refuses a permit, and nothing closes it.
+        let _slot = self.slots.acquire().await;
         let body = self
             .claims
             .resolve(msg.headers.as_ref(), msg.payload.clone())
             .await
             .map_err(DownloadError::Claim)?;
         let delivered = msg.info().map_or(1, |info| info.delivered);
-        let handled = self.settle(&body, delivered).await?;
-        let reply = match handled {
-            Handled::Retry => AckKind::Nak(None),
-            _ => AckKind::Ack,
-        };
-        msg.ack_with(reply).await.map_err(DownloadError::Ack)?;
-        Ok(handled)
+        self.settle(&body, delivered).await
     }
 
     async fn settle(&self, body: &[u8], delivered: i64) -> Result<Handled, DownloadError<S::Error, O::Error>> {
@@ -104,12 +138,13 @@ where
         }
 
         let key = handle.kv_key(&endpoint);
-        let record = if attachment.size > self.max_bytes {
+        let record = if let Some(size) = attachment.size.filter(|size| *size > self.max_bytes) {
             // Telegram already says it is too big: not worth a `getFile`.
-            failed(FetchError::<F::Error>::TooLarge {
-                size: attachment.size,
+            let too_large: FetchError<F::Error> = FetchError::TooLarge {
+                size,
                 max: self.max_bytes,
-            })
+            };
+            failed(one_line(&too_large))
         } else {
             match self.files.fetch(handle, self.max_bytes).await {
                 Ok(bytes) => {
@@ -124,22 +159,33 @@ where
                         size,
                     }
                 }
-                Err(e @ FetchError::Transient(_)) if !self.limit.is_last(delivered) => {
-                    warn!(error = %e, delivered, "Fetching a Telegram file failed; trying again on redelivery");
-                    return Ok(Handled::Retry);
+                Err(ref e @ FetchError::Transient { retry_after, .. }) if !self.limit.is_last(delivered) => {
+                    let after = retry_after.unwrap_or_else(|| backoff(self.retry_pause, delivered));
+                    warn!(error = %one_line(e), delivered, ?after, "Fetching a Telegram file failed; trying again");
+                    return Ok(Handled::Retry { after });
                 }
-                Err(e @ FetchError::Transient(_)) => failed(format!("{e}, on the last of {delivered} tries")),
-                Err(e) => failed(e),
+                Err(e @ FetchError::Transient { .. }) => {
+                    failed(format!("{}, on the last of {delivered} tries", one_line(&e)))
+                }
+                Err(e) => failed(one_line(&e)),
             }
         };
-        self.store.record_media(&endpoint, handle, &record).await?;
-        info!(attachment = %key, outcome = ?record, "Recorded a Telegram file's outcome");
-        Ok(Handled::Recorded(record))
+        match self.store.record_media(&endpoint, handle, &record).await? {
+            MediaWrite::Written => {
+                info!(attachment = %key, outcome = ?record, "Recorded a Telegram file's outcome");
+                Ok(Handled::Recorded(record))
+            }
+            MediaWrite::AlreadyRecorded => Ok(Handled::AlreadyRecorded),
+        }
     }
 }
 
-fn failed(error: impl std::fmt::Display) -> MediaRecord {
-    MediaRecord::Failed {
-        error: error.to_string(),
-    }
+fn failed(error: String) -> MediaRecord {
+    MediaRecord::Failed { error }
+}
+
+/// `pause` before the second delivery, twice that before the third, and so on.
+fn backoff(pause: Duration, delivered: i64) -> Duration {
+    let doublings = u32::try_from(delivered.saturating_sub(1)).unwrap_or(0);
+    pause.saturating_mul(2_u32.saturating_pow(doublings))
 }

@@ -35,7 +35,7 @@ fn a_photo_is_its_largest_size_and_a_jpeg() {
     assert_eq!(media.kind, AttachmentKind::Image);
     assert_eq!(media.platform_ref.as_str(), "large");
     assert_eq!(media.mime.as_str(), "image/jpeg");
-    assert_eq!(media.size, 900);
+    assert_eq!(media.size, Some(900));
 }
 
 #[test]
@@ -47,7 +47,7 @@ fn a_document_keeps_its_own_type_and_falls_back_to_bytes_without_one() {
     assert_eq!(media.kind, AttachmentKind::Document);
     assert_eq!(
         (media.platform_ref.as_str(), media.mime.as_str(), media.size),
-        ("doc", "application/pdf", 5)
+        ("doc", "application/pdf", Some(5))
     );
 
     let untyped = message(serde_json::json!({ "document": file("raw", 7) }));
@@ -72,4 +72,14 @@ fn a_voice_note_and_a_video_note_are_media_but_text_is_not() {
     assert_eq!((note.kind, note.mime.as_str()), (AttachmentKind::Video, "video/mp4"));
 
     assert!(media_of(&message(serde_json::json!({ "text": "hi" }))).is_none());
+}
+
+/// Telegram may leave a file's size out, which is not a size of its own.
+#[test]
+fn a_file_telegram_gives_no_size_for_has_none() {
+    let unsized_file = serde_json::json!({ "file_id": "doc", "file_unique_id": "u-doc" });
+    let media = media_of(&message(serde_json::json!({ "document": unsized_file })))
+        .expect("media")
+        .expect("named");
+    assert_eq!(media.size, None);
 }

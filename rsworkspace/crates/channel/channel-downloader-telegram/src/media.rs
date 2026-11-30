@@ -4,8 +4,7 @@ mod tests;
 use teloxide::types::{FileMeta, Message};
 use trogon_channel::{Attachment, AttachmentKind, EventFieldError, MimeType, PlatformRef};
 
-/// What Telegram gives a file whose own media type it does not report.
-const UNTYPED: &str = "application/octet-stream";
+use crate::constants::{UNREPORTED_SIZE, UNTYPED};
 
 /// Why a message's file cannot be named.
 #[derive(Debug, thiserror::Error)]
@@ -20,24 +19,33 @@ pub enum MediaError {
 /// photo comes in several sizes; the largest is the photo. Kinds without a
 /// media type of their own get the one Telegram always uses for them.
 pub fn media_of(message: &Message) -> Option<Result<Attachment, MediaError>> {
-    use AttachmentKind::{Audio, Document, Image, Video, Voice};
     let (kind, meta, mime, fallback): (_, &FileMeta, _, _) = if let Some(sizes) = message.photo() {
         let largest = sizes
             .iter()
             .max_by_key(|size| u64::from(size.width) * u64::from(size.height))?;
-        (Image, &largest.file, None, "image/jpeg")
+        (AttachmentKind::Image, &largest.file, None, "image/jpeg")
     } else if let Some(document) = message.document() {
-        (Document, &document.file, document.mime_type.as_ref(), UNTYPED)
+        (
+            AttachmentKind::Document,
+            &document.file,
+            document.mime_type.as_ref(),
+            UNTYPED,
+        )
     } else if let Some(voice) = message.voice() {
-        (Voice, &voice.file, voice.mime_type.as_ref(), UNTYPED)
+        (AttachmentKind::Voice, &voice.file, voice.mime_type.as_ref(), UNTYPED)
     } else if let Some(audio) = message.audio() {
-        (Audio, &audio.file, audio.mime_type.as_ref(), UNTYPED)
+        (AttachmentKind::Audio, &audio.file, audio.mime_type.as_ref(), UNTYPED)
     } else if let Some(video) = message.video() {
-        (Video, &video.file, video.mime_type.as_ref(), UNTYPED)
+        (AttachmentKind::Video, &video.file, video.mime_type.as_ref(), UNTYPED)
     } else if let Some(note) = message.video_note() {
-        (Video, &note.file, None, "video/mp4")
+        (AttachmentKind::Video, &note.file, None, "video/mp4")
     } else if let Some(animation) = message.animation() {
-        (Video, &animation.file, animation.mime_type.as_ref(), UNTYPED)
+        (
+            AttachmentKind::Video,
+            &animation.file,
+            animation.mime_type.as_ref(),
+            UNTYPED,
+        )
     } else {
         return None;
     };
@@ -49,7 +57,12 @@ fn attachment(kind: AttachmentKind, meta: &FileMeta, mime: String) -> Result<Att
     Ok(Attachment {
         kind,
         mime: MimeType::new(mime).map_err(MediaError::Mime)?,
-        size: u64::from(meta.size),
+        size: reported_size(meta),
         platform_ref: PlatformRef::new(&meta.id.0).map_err(MediaError::Handle)?,
     })
+}
+
+/// A file's size, where Telegram says.
+pub fn reported_size(meta: &FileMeta) -> Option<u64> {
+    (meta.size != UNREPORTED_SIZE).then(|| u64::from(meta.size))
 }

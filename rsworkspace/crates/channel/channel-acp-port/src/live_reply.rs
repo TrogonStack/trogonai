@@ -25,7 +25,7 @@ use crate::outbound::EditText;
 /// A timer whose first tick is one period from now rather than at once, and
 /// which, when a tick is late, waits the full period again instead of firing
 /// to catch up.
-pub(crate) fn interval_after(period: Duration) -> tokio::time::Interval {
+pub fn interval_after(period: Duration) -> tokio::time::Interval {
     let mut interval = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     interval

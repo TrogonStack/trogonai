@@ -2,6 +2,7 @@ use super::*;
 use crate::agent_port::AgentSessionId;
 use crate::conversation::AgentId;
 use crate::conversation_key::ConversationKey;
+use futures::StreamExt as _;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_std::UuidV7Generator;
 use uuid::Uuid;
@@ -1134,4 +1135,81 @@ async fn an_unrecorded_attachment_is_unavailable_and_accounts_do_not_share_recor
     );
     assert!(!store.media_recorded(&ours, &handle).await.expect("checked"));
     assert!(store.media_recorded(&theirs, &handle).await.expect("checked"));
+}
+
+/// A watch that ends, fails to open or breaks off is replaced: the outcome is
+/// still seen when it lands, and only the deadline says there is none.
+#[tokio::test]
+async fn a_broken_watch_is_replaced_until_the_outcome_lands() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let store = ChannelStore::ensure(&js, "media3").await.expect("store");
+    let chat = endpoint("42");
+    let handle = crate::PlatformRef::new("doc").expect("ref");
+    store
+        .record_media(&chat, &handle, &ready("o-doc"))
+        .await
+        .expect("recorded");
+
+    let key = handle.kv_key(&chat);
+    let opened = std::cell::Cell::new(0);
+    let value = first_put(async || {
+        opened.set(opened.get() + 1);
+        match opened.get() {
+            1 => Ok(futures::stream::empty().boxed()),
+            2 => Err(jetstream::kv::WatchError::new(jetstream::kv::WatchErrorKind::TimedOut)),
+            3 => {
+                let broken = jetstream::kv::WatcherError::new(jetstream::kv::WatcherErrorKind::Other);
+                Ok(futures::stream::iter([Err(broken)]).boxed())
+            }
+            _ => store.media.watch_with_history(&key).await.map(|watch| watch.boxed()),
+        }
+    })
+    .await;
+
+    assert_eq!(opened.get(), 4);
+    assert_eq!(
+        serde_json::from_slice::<crate::MediaRecord>(&value).expect("record"),
+        ready("o-doc")
+    );
+}
+
+/// A failure never replaces an outcome: an attempt that gave up has nothing to
+/// say about a file another attempt stored. A stored file replaces a failure.
+#[tokio::test]
+async fn a_failure_is_recorded_only_where_nothing_is() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let store = ChannelStore::ensure(&js, "media4").await.expect("store");
+    let chat = endpoint("42");
+    let failed = crate::MediaRecord::Failed {
+        error: "gave up".to_string(),
+    };
+    let outcome = async |handle: &crate::PlatformRef| {
+        store
+            .await_media(&chat, handle, std::time::Duration::from_secs(1))
+            .await
+            .expect("waited")
+    };
+
+    let stored = crate::PlatformRef::new("stored").expect("ref");
+    for (record, expected) in [
+        (ready("o-1"), MediaWrite::Written),
+        (failed.clone(), MediaWrite::AlreadyRecorded),
+    ] {
+        assert_eq!(
+            store.record_media(&chat, &stored, &record).await.expect("recorded"),
+            expected
+        );
+    }
+    assert_eq!(outcome(&stored).await, crate::MediaOutcome::Recorded(ready("o-1")));
+
+    let recovered = crate::PlatformRef::new("recovered").expect("ref");
+    for record in [failed, ready("o-2")] {
+        assert_eq!(
+            store.record_media(&chat, &recovered, &record).await.expect("recorded"),
+            MediaWrite::Written
+        );
+    }
+    assert_eq!(outcome(&recovered).await, crate::MediaOutcome::Recorded(ready("o-2")));
 }

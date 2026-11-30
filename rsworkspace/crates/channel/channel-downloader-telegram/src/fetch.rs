@@ -1,21 +1,37 @@
-use teloxide::Bot;
+#[cfg(test)]
+mod tests;
+
+use std::time::Duration;
+
+use futures::{Stream, TryStreamExt as _};
 use teloxide::net::Download as _;
 use teloxide::requests::Requester as _;
 use teloxide::types::FileId;
+use teloxide::{ApiError, Bot, RequestError};
 use trogon_channel::PlatformRef;
+
+use crate::media::reported_size;
 
 /// Why a file could not be fetched, sorted by whether trying again could help.
 #[derive(Debug, thiserror::Error)]
 pub enum FetchError<E: std::error::Error + 'static> {
     #[error("the file is {size} bytes, over the {max}-byte limit")]
     TooLarge { size: u64, max: u64 },
-    /// Telegram refused: the handle is unknown, or the file is beyond what the
-    /// Bot API serves. Asking again gets the same answer.
+    /// The platform said less, or nothing, and sent more.
+    #[error("the file ran past the {max}-byte limit as it arrived")]
+    RanPastLimit { max: u64 },
+    /// Telegram refused for a reason teloxide knows, such as a handle that is
+    /// not one. Asking again gets the same answer.
     #[error("Telegram refused the file")]
     Refused(#[source] E),
-    /// The network, a timeout, a rate limit: worth another delivery.
+    /// The network, a timeout, a rate limit, or an answer teloxide has no name
+    /// for, which is also what a failing server sends: worth another delivery.
     #[error("the file could not be fetched this time")]
-    Transient(#[source] E),
+    Transient {
+        source: E,
+        /// How long Telegram asked to be left alone, if it did.
+        retry_after: Option<Duration>,
+    },
 }
 
 /// Redeem a platform handle for its bytes, up to `max` of them. One
@@ -31,7 +47,7 @@ pub trait FetchFile {
 #[derive(Debug, thiserror::Error)]
 pub enum TelegramFetchError {
     #[error(transparent)]
-    Request(#[from] teloxide::RequestError),
+    Request(#[from] RequestError),
     #[error(transparent)]
     Download(#[from] teloxide::DownloadError),
 }
@@ -53,18 +69,51 @@ impl FetchFile for TelegramFiles {
     async fn fetch(&self, handle: &PlatformRef, max: u64) -> Result<Vec<u8>, FetchError<Self::Error>> {
         let file = match self.bot.get_file(FileId(handle.as_str().to_string())).await {
             Ok(file) => file,
-            Err(e @ teloxide::RequestError::Api(_)) => return Err(FetchError::Refused(e.into())),
-            Err(e) => return Err(FetchError::Transient(e.into())),
+            Err(e @ RequestError::Api(ApiError::Unknown(_))) => return Err(transient(e)),
+            Err(e @ RequestError::Api(_)) => return Err(FetchError::Refused(e.into())),
+            Err(RequestError::RetryAfter(wait)) => {
+                return Err(FetchError::Transient {
+                    source: RequestError::RetryAfter(wait).into(),
+                    retry_after: Some(wait.duration()),
+                });
+            }
+            Err(e) => return Err(transient(e)),
         };
-        let size = u64::from(file.meta.size);
-        if size > max {
+        let size = reported_size(&file.meta);
+        if let Some(size) = size.filter(|size| *size > max) {
             return Err(FetchError::TooLarge { size, max });
         }
-        let mut bytes = Vec::with_capacity(usize::try_from(size).unwrap_or(0));
-        self.bot
-            .download_file(&file.path, &mut bytes)
-            .await
-            .map_err(|e| FetchError::Transient(e.into()))?;
-        Ok(bytes)
+        let body = self
+            .bot
+            .download_file_stream(&file.path)
+            .map_err(teloxide::DownloadError::from);
+        collect(body, size.unwrap_or(0), max).await
     }
+}
+
+fn transient(error: impl Into<TelegramFetchError>) -> FetchError<TelegramFetchError> {
+    FetchError::Transient {
+        source: error.into(),
+        retry_after: None,
+    }
+}
+
+/// Read `body` whole, or stop at the chunk that takes it past `max`. The
+/// `reported` size only sizes the buffer: Telegram may leave it out or
+/// understate it, so what arrives is what is counted.
+async fn collect(
+    body: impl Stream<Item = Result<impl AsRef<[u8]>, teloxide::DownloadError>>,
+    reported: u64,
+    max: u64,
+) -> Result<Vec<u8>, FetchError<TelegramFetchError>> {
+    let mut body = std::pin::pin!(body);
+    let mut bytes = Vec::with_capacity(usize::try_from(reported).unwrap_or(0));
+    while let Some(chunk) = body.try_next().await.map_err(transient)? {
+        let chunk = chunk.as_ref();
+        if u64::try_from(bytes.len() + chunk.len()).unwrap_or(u64::MAX) > max {
+            return Err(FetchError::RanPastLimit { max });
+        }
+        bytes.extend_from_slice(chunk);
+    }
+    Ok(bytes)
 }

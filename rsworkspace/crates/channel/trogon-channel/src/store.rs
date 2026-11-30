@@ -5,10 +5,11 @@ use crate::endpoint::{Endpoint, PrincipalId};
 use crate::event::{MessageRef, PlatformRef};
 use crate::media_record::{MediaOutcome, MediaRecord};
 use async_nats::jetstream;
-use futures::TryStreamExt as _;
+use bytes::Bytes;
+use futures::{Stream, TryStreamExt as _};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
-use tracing::info;
+use tracing::{info, warn};
 use trogon_nats::jetstream::object_store::ProvisionObjectStoreError;
 use trogon_nats::jetstream::{
     NatsObjectStore, is_create_key_already_exists, is_create_key_value_already_exists, is_get_key_value_not_found,
@@ -19,7 +20,7 @@ mod constants;
 #[cfg(test)]
 mod tests;
 
-use constants::{HANDLED_RETENTION, MEDIA_RETENTION};
+use constants::{HANDLED_RETENTION, MEDIA_RETENTION, REWATCH_PAUSE};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ChannelStoreError {
@@ -51,10 +52,8 @@ pub enum ChannelStoreError {
     Adopt(#[source] async_nats::jetstream::kv::CreateError),
     #[error("failed to record who opened a chat")]
     RecordAdoption(#[source] async_nats::jetstream::kv::UpdateError),
-    #[error("failed to watch for an attachment's outcome")]
-    WatchMedia(#[source] async_nats::jetstream::kv::WatchError),
-    #[error("failed to read an attachment's outcome while waiting for it")]
-    ReadMedia(#[source] async_nats::jetstream::kv::WatcherError),
+    #[error("failed to record that an attachment could not be fetched")]
+    RecordFailure(#[source] async_nats::jetstream::kv::CreateError),
     #[error("failed to mark a conversation active")]
     MarkActive(#[source] async_nats::jetstream::kv::UpdateError),
     /// The conversation record was written but binding its endpoint failed. The
@@ -190,6 +189,15 @@ pub enum Activity {
     /// The conversation was forgotten under the turn (an idle sweep won the
     /// race); the turn has to start a new one.
     Gone,
+}
+
+/// What [`ChannelStore::record_media`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MediaWrite {
+    /// The record is the attachment's outcome now.
+    Written,
+    /// An outcome was there already and a failure does not replace it.
+    AlreadyRecorded,
 }
 
 /// Which conversation an endpoint is bound to once
@@ -652,7 +660,7 @@ impl ChannelStore {
             match self.idle_thread(binding.clone(), idle_since).await {
                 Ok(Some(thread)) => idle.push(thread),
                 Ok(None) => {}
-                Err(e) => tracing::warn!(error = %e, binding, "Skipping a thread binding that could not be read"),
+                Err(e) => warn!(error = %e, binding, "Skipping a thread binding that could not be read"),
             }
         }
         Ok(idle)
@@ -708,7 +716,7 @@ impl ChannelStore {
             // more; a lookup reads it as unbound and the next message reclaims
             // it. Logged, not failed: the thread is forgotten either way.
             Err(e) => {
-                tracing::warn!(error = %e, binding = idle.binding, "Failed to purge a forgotten thread's binding")
+                warn!(error = %e, binding = idle.binding, "Failed to purge a forgotten thread's binding")
             }
         }
         Ok(ForgetOutcome::Forgotten)
@@ -743,16 +751,28 @@ impl ChannelStore {
     /// Record how fetching one attachment ended, keyed by the account that
     /// received it and its handle ([`PlatformRef::kv_key`]): a handle means
     /// nothing to any other account.
+    ///
+    /// A failure is recorded only where nothing is yet, so an attempt that gave
+    /// up never takes back a file another attempt stored.
     pub async fn record_media(
         &self,
         endpoint: &Endpoint,
         attachment: &PlatformRef,
         record: &MediaRecord,
-    ) -> Result<(), ChannelStoreError> {
-        self.media
-            .put(attachment.kv_key(endpoint), serde_json::to_vec(record)?.into())
-            .await?;
-        Ok(())
+    ) -> Result<MediaWrite, ChannelStoreError> {
+        let key = attachment.kv_key(endpoint);
+        let value = serde_json::to_vec(record)?.into();
+        match record {
+            MediaRecord::Ready { .. } => {
+                self.media.put(key, value).await?;
+            }
+            MediaRecord::Failed { .. } => match self.media.create(key, value).await {
+                Ok(_) => {}
+                Err(e) if is_create_key_already_exists(&e) => return Ok(MediaWrite::AlreadyRecorded),
+                Err(e) => return Err(ChannelStoreError::RecordFailure(e)),
+            },
+        }
+        Ok(MediaWrite::Written)
     }
 
     /// Whether an attachment's outcome is recorded yet, without waiting.
@@ -769,37 +789,28 @@ impl ChannelStore {
     /// seen at once and one recorded during it as it lands; finding nothing is
     /// where waiting starts, not a failure. Nothing by the deadline is
     /// [`MediaOutcome::Unavailable`], which the deadline alone decides, so a
-    /// downloader that never writes cannot keep a reader waiting.
+    /// downloader that never writes cannot keep a reader waiting, and a watch
+    /// that breaks is replaced rather than taken for an absence.
     pub async fn await_media(
         &self,
         endpoint: &Endpoint,
         attachment: &PlatformRef,
         deadline: Duration,
     ) -> Result<MediaOutcome, ChannelStoreError> {
-        use futures::StreamExt as _;
         let key = attachment.kv_key(endpoint);
         // Most reads come after the download: one get answers them without a
-        // watch. The watch replays history, so a record written in between is
-        // still seen.
-        if let Some(value) = self.media.get(&key).await? {
-            return Ok(MediaOutcome::Recorded(serde_json::from_slice(&value)?));
-        }
-        let mut watch = self
-            .media
-            .watch_with_history(key)
-            .await
-            .map_err(ChannelStoreError::WatchMedia)?;
-        let outcome = tokio::time::timeout(deadline, async {
-            while let Some(entry) = watch.next().await {
-                let entry = entry.map_err(ChannelStoreError::ReadMedia)?;
-                if entry.operation == jetstream::kv::Operation::Put {
-                    return Ok(MediaOutcome::Recorded(serde_json::from_slice(&entry.value)?));
-                }
+        // watch. The watch replays history, so a record written in between, or
+        // between one watch and the next, is still seen.
+        let recorded = tokio::time::timeout(deadline, async {
+            match self.media.get(&key).await? {
+                Some(value) => Ok::<_, ChannelStoreError>(value),
+                None => Ok(first_put(|| self.media.watch_with_history(&key)).await),
             }
-            Ok(MediaOutcome::Unavailable)
-        })
-        .await;
-        outcome.unwrap_or(Ok(MediaOutcome::Unavailable))
+        });
+        match recorded.await {
+            Ok(value) => Ok(MediaOutcome::Recorded(serde_json::from_slice(&value?)?)),
+            Err(_) => Ok(MediaOutcome::Unavailable),
+        }
     }
 
     /// Update a conversation record in place (session replacement, activity).
@@ -812,5 +823,30 @@ impl ChannelStore {
             .put(id.as_str(), serde_json::to_vec(record)?.into())
             .await?;
         Ok(())
+    }
+}
+
+/// The first value any watch `open` opens delivers, opening another each time
+/// one ends or fails. It never gives up: its caller's deadline does.
+async fn first_put<W>(open: impl AsyncFn() -> Result<W, jetstream::kv::WatchError>) -> Bytes
+where
+    W: Stream<Item = Result<jetstream::kv::Entry, jetstream::kv::WatcherError>> + Unpin,
+{
+    loop {
+        match open().await {
+            Ok(mut watch) => loop {
+                match watch.try_next().await {
+                    Ok(Some(entry)) if entry.operation == jetstream::kv::Operation::Put => return entry.value,
+                    Ok(Some(_)) => {}
+                    Ok(None) => break,
+                    Err(e) => {
+                        warn!(error = %e, "A watch for an attachment's outcome failed; watching again");
+                        break;
+                    }
+                }
+            },
+            Err(e) => warn!(error = %e, "Failed to watch for an attachment's outcome; trying again"),
+        }
+        tokio::time::sleep(REWATCH_PAUSE).await;
     }
 }

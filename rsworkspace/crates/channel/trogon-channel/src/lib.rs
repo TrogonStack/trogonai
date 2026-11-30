@@ -55,6 +55,6 @@ pub use render::RenderCommand;
 pub use safe_token::{SafeToken, SafeTokenError};
 pub use store::{
     Activity, Adopted, BoundConversationError, ChannelStore, ChannelStoreError, EndpointBinding, ForgetOutcome,
-    IdleThread, ReserveEndpointError, ensure_media_objects,
+    IdleThread, MediaWrite, ReserveEndpointError, ensure_media_objects,
 };
 pub use thread_ref::ThreadRef;

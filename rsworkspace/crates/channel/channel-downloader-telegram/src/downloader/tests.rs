@@ -6,6 +6,7 @@ use futures::StreamExt;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::time::Duration;
+use tokio::sync::Semaphore;
 use trogon_channel::store::PrincipalRecord;
 use trogon_channel::{
     ChannelAccount, ChannelStore, Endpoint, MediaOutcome, MediaRecord, MimeType, PlatformRef, PrincipalId, SafeToken,
@@ -16,15 +17,29 @@ use trogon_nats::test_support::JetStreamTestServer;
 const LINKED_CHAT: i64 = 42;
 const UNLINKED_CHAT: i64 = 7;
 const MAX_BYTES: u64 = 1_000;
+const RETRY_PAUSE: Duration = Duration::from_millis(50);
 
 #[derive(Debug, thiserror::Error)]
 #[error("scripted failure")]
 struct ScriptedError;
 
+fn transient() -> FetchError<ScriptedError> {
+    FetchError::Transient {
+        source: ScriptedError,
+        retry_after: None,
+    }
+}
+
 enum Answer {
     Bytes(&'static [u8]),
+    /// The file, after a while.
+    Slow(Duration, &'static [u8]),
+    /// Not this time, and meanwhile another attempt recorded the file.
+    OvertakenBy(Box<ChannelStore>, MediaRecord),
     Refused,
     Transient,
+    /// Not before this long.
+    RateLimited(Duration),
 }
 
 /// A platform answering fetches from a script, counting how often it is
@@ -47,12 +62,28 @@ impl Files {
 impl FetchFile for Files {
     type Error = ScriptedError;
 
-    async fn fetch(&self, _handle: &PlatformRef, _max: u64) -> Result<Vec<u8>, FetchError<Self::Error>> {
+    async fn fetch(&self, handle: &PlatformRef, _max: u64) -> Result<Vec<u8>, FetchError<Self::Error>> {
         self.asked.set(self.asked.get() + 1);
-        match self.answers.borrow_mut().pop_front().expect("an unscripted fetch") {
+        let answer = self.answers.borrow_mut().pop_front().expect("an unscripted fetch");
+        match answer {
             Answer::Bytes(bytes) => Ok(bytes.to_vec()),
+            Answer::Slow(wait, bytes) => {
+                tokio::time::sleep(wait).await;
+                Ok(bytes.to_vec())
+            }
+            Answer::OvertakenBy(store, record) => {
+                store
+                    .record_media(&endpoint(LINKED_CHAT), handle, &record)
+                    .await
+                    .expect("recorded");
+                Err(transient())
+            }
             Answer::Refused => Err(FetchError::Refused(ScriptedError)),
-            Answer::Transient => Err(FetchError::Transient(ScriptedError)),
+            Answer::Transient => Err(transient()),
+            Answer::RateLimited(wait) => Err(FetchError::Transient {
+                source: ScriptedError,
+                retry_after: Some(wait),
+            }),
         }
     }
 }
@@ -108,6 +139,10 @@ struct World {
 /// A stream the downloader reads, a durable allowing two deliveries, and a
 /// store where only [`LINKED_CHAT`] belongs to a principal.
 async fn world() -> World {
+    world_with(Duration::from_secs(30)).await
+}
+
+async fn world_with(ack_wait: Duration) -> World {
     let server = JetStreamTestServer::start().await;
     let js = server.jetstream().await;
     let stream = js
@@ -122,7 +157,7 @@ async fn world() -> World {
         .create_consumer(pull::Config {
             durable_name: Some("downloader".to_string()),
             max_deliver: 2,
-            ack_wait: Duration::from_secs(30),
+            ack_wait,
             ..Default::default()
         })
         .await
@@ -198,6 +233,9 @@ impl World {
             account: &self.account,
             max_bytes: MAX_BYTES,
             limit: DeliveryLimit::from_max_deliver(2),
+            retry_pause: RETRY_PAUSE,
+            progress_every: Duration::from_millis(200),
+            slots: Semaphore::new(1),
         }
     }
 }
@@ -310,7 +348,7 @@ async fn a_transient_failure_is_retried_and_recorded_failed_on_the_last_delivery
 
     world.publish(document(1, LINKED_CHAT, "flaky", 8)).await;
     let first = downloader.handle(&world.next().await).await.expect("handled");
-    assert_eq!(first, Handled::Retry);
+    assert_eq!(first, Handled::Retry { after: RETRY_PAUSE });
     assert!(
         !world
             .store
@@ -321,10 +359,10 @@ async fn a_transient_failure_is_retried_and_recorded_failed_on_the_last_delivery
     );
 
     let last = downloader.handle(&world.next().await).await.expect("handled");
-    assert!(
-        matches!(last, Handled::Recorded(MediaRecord::Failed { .. })),
-        "{last:?}"
-    );
+    let given_up = MediaRecord::Failed {
+        error: "the file could not be fetched this time: scripted failure, on the last of 2 tries".to_string(),
+    };
+    assert_eq!(last, Handled::Recorded(given_up), "the cause is kept");
     assert_eq!(files.asked.get(), 2);
     assert!(world.settled().await);
 }
@@ -359,5 +397,92 @@ async fn a_file_that_cannot_be_stored_is_left_for_redelivery() {
         matches!(second, Handled::Recorded(MediaRecord::Ready { .. })),
         "{second:?}"
     );
+    assert!(world.settled().await);
+}
+
+/// Downloads slower than the ack wait, and an update waiting behind one for
+/// the only slot, are marked in progress: neither is delivered a second time.
+#[tokio::test]
+async fn updates_unsettled_past_the_ack_wait_are_not_redelivered() {
+    let world = world_with(Duration::from_secs(1)).await;
+    let slow = Duration::from_millis(1_500);
+    let files = Files::answering([Answer::Slow(slow, b"one"), Answer::Slow(slow, b"two")]);
+    let downloader = world.downloader(&files);
+
+    world.publish(document(1, LINKED_CHAT, "doc-1", 3)).await;
+    world.publish(document(2, LINKED_CHAT, "doc-2", 3)).await;
+    let (first, second) = (world.next().await, world.next().await);
+    // A pull outstanding throughout, which a redelivery would go to.
+    let mut competing = world
+        .consumer
+        .fetch()
+        .max_messages(1)
+        .expires(slow * 2 + Duration::from_secs(1))
+        .messages()
+        .await
+        .expect("fetch");
+    let (first, second, redelivered) =
+        tokio::join!(downloader.handle(&first), downloader.handle(&second), competing.next());
+    assert!(redelivered.is_none(), "{redelivered:?}");
+
+    for handled in [first, second] {
+        let handled = handled.expect("handled");
+        assert!(
+            matches!(handled, Handled::Recorded(MediaRecord::Ready { .. })),
+            "{handled:?}"
+        );
+    }
+    let info = world.consumer.clone().info().await.expect("info").clone();
+    assert_eq!(info.delivered.consumer_sequence, 2, "each was delivered once");
+    assert!(world.settled().await);
+}
+
+/// The last delivery gives up on a file another attempt stored meanwhile: the
+/// file stays the outcome.
+#[tokio::test]
+async fn a_failure_does_not_replace_a_file_stored_meanwhile() {
+    let world = world().await;
+    let ready = MediaRecord::Ready {
+        object_ref: "o-1".to_string(),
+        mime: MimeType::new("application/pdf").expect("mime"),
+        size: 3,
+    };
+    let other = ChannelStore::ensure(&world.js, "test").await.expect("open store");
+    let files = Files::answering([Answer::Transient, Answer::OvertakenBy(Box::new(other), ready.clone())]);
+    let downloader = world.downloader(&files);
+
+    world.publish(document(1, LINKED_CHAT, "doc-1", 3)).await;
+    let first = downloader.handle(&world.next().await).await.expect("handled");
+    assert_eq!(first, Handled::Retry { after: RETRY_PAUSE });
+    let last = downloader.handle(&world.next().await).await.expect("handled");
+
+    assert_eq!(last, Handled::AlreadyRecorded);
+    let read = world
+        .store
+        .await_media(&endpoint(LINKED_CHAT), &handle("doc-1"), Duration::from_secs(1))
+        .await
+        .expect("awaited");
+    assert_eq!(read, MediaOutcome::Recorded(ready));
+    assert!(world.settled().await);
+}
+
+/// A platform that says how long to wait is asked again no sooner, rather than
+/// until the deliveries run out.
+#[tokio::test]
+async fn a_rate_limited_fetch_waits_as_long_as_it_was_told() {
+    let world = world().await;
+    let wait = Duration::from_secs(1);
+    let files = Files::answering([Answer::RateLimited(wait), Answer::Bytes(b"one")]);
+    let downloader = world.downloader(&files);
+
+    world.publish(document(1, LINKED_CHAT, "doc-1", 3)).await;
+    let first = world.next().await;
+    let handed_back = tokio::time::Instant::now();
+    let first = downloader.handle(&first).await.expect("handled");
+    assert_eq!(first, Handled::Retry { after: wait });
+    let again = world.next().await;
+    assert!(handed_back.elapsed() >= wait, "{:?}", handed_back.elapsed());
+    let last = downloader.handle(&again).await.expect("handled");
+    assert!(matches!(last, Handled::Recorded(MediaRecord::Ready { .. })), "{last:?}");
     assert!(world.settled().await);
 }
