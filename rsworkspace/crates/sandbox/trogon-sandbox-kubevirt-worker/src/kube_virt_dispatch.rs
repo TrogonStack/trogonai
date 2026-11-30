@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::Arc;
 
 use trogon_sandbox_contract::{
     LeaseAttemptIdentity, ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload, ProviderKind,
@@ -21,11 +22,11 @@ impl KubeVirtProvider {
     /// Opens the worker's attempt ledger alongside its durable custody directory.
     pub fn with_dispatch_ledger(mut self, path: &Path) -> Result<Self, KubeVirtProviderError> {
         self.journal.check_ledger_path(path)?;
-        self.ledger = Some(AttemptLedger::open_for_adoption(
+        self.ledger = Some(Arc::new(AttemptLedger::open_for_adoption(
             path,
             ProviderKind::KubeVirt,
             Some(self.worker_id().clone()),
-        )?);
+        )?));
         Ok(self)
     }
 }

@@ -26,7 +26,7 @@ pub struct KubeVirtProvider {
     pub(crate) guest_probe: Arc<dyn GuestProbe>,
     pub(crate) profile: ProviderCapabilityProfile,
     pub(crate) max_concurrent_leases: u32,
-    pub(crate) ledger: Option<trogon_sandbox_protocol::AttemptLedger>,
+    pub(crate) ledger: Option<Arc<trogon_sandbox_protocol::AttemptLedger>>,
     pub(crate) active: Mutex<HashMap<LeaseId, ActiveLease>>,
     pub(crate) retained: Mutex<HashMap<LeaseId, LeaseResources>>,
     pub(crate) in_flight: std::sync::Mutex<HashMap<LeaseId, Arc<std::sync::Mutex<LeaseResources>>>>,

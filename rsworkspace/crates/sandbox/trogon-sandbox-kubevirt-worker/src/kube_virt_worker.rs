@@ -93,7 +93,7 @@ impl KubeVirtWorker {
             },
         );
         let grants = Arc::new(RedispatchGuard::new());
-        let guard = AuthorityGuard::new(
+        let mut guard = AuthorityGuard::new(
             authority,
             worker_id.clone(),
             Arc::new(NatsAuthorityOracle::new(client.clone(), worker_id)),
@@ -103,6 +103,9 @@ impl KubeVirtWorker {
                 grants.clone(),
             )),
         );
+        if let Some(ledger) = provider.dispatch_ledger() {
+            guard = guard.with_loss_ledger(ledger);
+        }
         let guard_stop = stop.clone();
         let mut guard_task = tokio::spawn(async move { guard.run(guard_stop).await });
         let mut pool_task = tokio::spawn(run_warm_pool_loop(provider.warm_pool(), stop.clone()));
