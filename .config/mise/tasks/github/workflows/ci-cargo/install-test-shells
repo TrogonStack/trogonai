@@ -19,21 +19,27 @@ shells_bin="$shells_root/bin"
 # from an older version of this script is rebuilt, not reused.
 shells_layout=1
 
-# The programs that do not run, from PATH or from an earlier unprivileged
-# install. Running each one, rather than finding it, also catches an earlier
-# install the runner can no longer load.
-missing() {
-  local package version_flag
-  if [[ -d "$shells_bin" && "$(cat "$shells_root/layout" 2>/dev/null)" != "$shells_layout" ]]; then
-    rm -rf "$shells_bin"
-  fi
+# The programs that do not run with the given directories in front of PATH.
+# Running each one, rather than finding it, also catches an earlier install the
+# runner can no longer load.
+not_running() {
+  local prefix="$1" package version_flag
   for package in tmux zsh fish; do
     version_flag=--version
     [[ "$package" == tmux ]] && version_flag=-V
-    if ! PATH="$shells_bin:$PATH" "$package" "$version_flag" >/dev/null 2>&1; then
+    if ! PATH="$prefix$PATH" "$package" "$version_flag" >/dev/null 2>&1; then
       printf '%s\n' "$package"
     fi
   done
+}
+
+# The programs that do not run, from PATH or from an earlier unprivileged
+# install.
+missing() {
+  if [[ -d "$shells_bin" && "$(cat "$shells_root/layout" 2>/dev/null)" != "$shells_layout" ]]; then
+    rm -rf "$shells_bin"
+  fi
+  not_running "$shells_bin:"
 }
 
 # Unpacks the named packages, and every package they depend on that dpkg does
@@ -120,8 +126,20 @@ case "$(uname -s)" in
       if sudo -n true >/dev/null 2>&1; then
         sudo apt-get update -qq
         sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${missing_packages[@]}"
+        # A broken wrapper from an earlier unprivileged install would still
+        # shadow the system copy on PATH; healthy ones stay.
+        for package in "${missing_packages[@]}"; do
+          rm -f "$shells_bin/$package"
+        done
       else
-        install_unprivileged "${missing_packages[@]}"
+        # The unprivileged install starts from an empty bin directory, so it
+        # rebuilds every program the system lacks, not only the broken ones.
+        mapfile -t system_missing < <(not_running "")
+        if ((${#system_missing[@]})); then
+          install_unprivileged "${system_missing[@]}"
+        else
+          rm -rf "$shells_bin"
+        fi
       fi
     fi
     # The tests look the shells up on PATH, so an unprivileged install has to
