@@ -386,9 +386,10 @@ impl DockerWorkerProvider {
     }
 
     /// Waits for a stopped container to disappear, then drops its custody
-    /// entry and unmounts its FUSE handles, without holding up the cleanup
-    /// reply. A container that never disappears keeps its custody entry, and
-    /// its FUSE handles are unmounted anyway: nothing runs in it to use them.
+    /// entry and checkpoint image and unmounts its FUSE handles, without
+    /// holding up the cleanup reply. A container that never disappears keeps
+    /// its custody entry, and its FUSE handles are unmounted anyway: nothing
+    /// runs in it to use them.
     async fn finish_removal_in_background(&self, lease_id: &LeaseId, container_id: &str) {
         let handles = self
             .fuse_handles
@@ -396,6 +397,14 @@ impl DockerWorkerProvider {
             .await
             .remove(lease_id.as_str())
             .unwrap_or_default();
+        // Docker refuses to delete an image while a stopped container uses it,
+        // and the caller releases the lease's own hold before the container is gone.
+        let checkpoint_image = self
+            .active
+            .lock()
+            .await
+            .get(lease_id.as_str())
+            .and_then(|active| active.checkpoint_image.clone());
         let docker = self.docker.clone();
         let custody = Arc::clone(&self.native_custody);
         let lease_id = lease_id.clone();
@@ -410,6 +419,7 @@ impl DockerWorkerProvider {
                     "stopped container was not removed in time; its custody entry stays"
                 );
             }
+            drop(checkpoint_image);
             for handle in handles {
                 if let Err(e) = handle.unmount().await {
                     warn!(lease_id = %lease_id, error = %e, "fuse unmount failed after deferred removal");

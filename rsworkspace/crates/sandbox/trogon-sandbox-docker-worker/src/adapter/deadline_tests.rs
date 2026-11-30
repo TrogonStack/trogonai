@@ -47,6 +47,8 @@ struct RemoteExecution {
     cleanup_ack_only: AtomicBool,
     resource_present: AtomicBool,
     cleanup_attempts: AtomicUsize,
+    /// Whether the container was still present at each image removal.
+    image_removals: StdMutex<Vec<bool>>,
 }
 
 fn locked<T>(mutex: &StdMutex<T>) -> MutexGuard<'_, T> {
@@ -97,6 +99,7 @@ impl DockerApi {
             cleanup_ack_only: AtomicBool::new(false),
             resource_present: AtomicBool::new(true),
             cleanup_attempts: AtomicUsize::new(0),
+            image_removals: StdMutex::default(),
         });
         let stop = CancellationToken::new();
         let task = tokio::spawn({
@@ -301,6 +304,19 @@ async fn serve(mut stream: TcpStream, remote: Arc<RemoteExecution>) -> Result<()
             )
             .await
         }
+    } else if path.contains("/images/") {
+        let in_use = remote.resource_present.load(Ordering::SeqCst);
+        locked(&remote.image_removals).push(in_use);
+        if in_use {
+            json_reply(
+                &mut stream,
+                "409 Conflict",
+                serde_json::json!({"message":"image is being used by a stopped container"}),
+            )
+            .await
+        } else {
+            json_reply(&mut stream, "200 OK", serde_json::json!([])).await
+        }
     } else {
         Err(format!("unexpected Docker API route: {path}").into())
     }
@@ -406,7 +422,7 @@ async fn provider_with(
             container_id: "command-fixture".into(),
             snapshot_digest: None,
             snapshot_reference: None,
-            _checkpoint_image: None,
+            checkpoint_image: None,
             memory_mib: 128,
             cpu: 1.0,
             policy_file_path: None,
@@ -979,6 +995,50 @@ async fn a_deferred_teardown_returns_once_the_container_has_stopped() -> TestRes
         still_present,
         "the fixture removed the container before the teardown returned"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_deferred_cleanup_keeps_its_checkpoint_image_until_the_container_is_gone() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let api = DockerApi::start(SignalReply::ApiError).await?;
+    let (provider, lease) = stopped_but_present(&api, server.client().await).await?;
+    let digest = Digest::new(format!("sha256:{}", "a".repeat(64)))?;
+    let image = provider.checkpoint_images.acquire(&digest);
+    let tag = provider.checkpoint_images.temporary_tag(provider.docker.clone());
+    image
+        .get_or_init(|| async {
+            crate::checkpoint::images::LoadedImage {
+                image: tag.name.clone(),
+                tag: Some(tag),
+            }
+        })
+        .await;
+    provider
+        .active
+        .lock()
+        .await
+        .get_mut(lease.as_str())
+        .ok_or("the fixture lease is not active")?
+        .checkpoint_image = Some(image);
+
+    provider.cancel_locked_with(&lease, Removal::Defer).await?;
+    let released = !provider.active.lock().await.contains_key(lease.as_str());
+    tokio::time::sleep(DEFERRED_REMOVAL_POLL).await;
+    let early = locked(&api.remote.image_removals).clone();
+    api.remote.resource_present.store(false, Ordering::SeqCst);
+    let removals = until(|| async {
+        let removals = locked(&api.remote.image_removals).clone();
+        (!removals.is_empty()).then_some(removals)
+    })
+    .await;
+    api.shutdown().await?;
+    assert!(released, "the cleanup kept the lease");
+    assert!(
+        early.is_empty(),
+        "the image was removed while its container was present"
+    );
+    assert_eq!(removals?, vec![false]);
     Ok(())
 }
 

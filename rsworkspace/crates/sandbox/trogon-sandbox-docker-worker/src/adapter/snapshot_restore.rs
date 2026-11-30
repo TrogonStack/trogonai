@@ -136,7 +136,7 @@ impl DockerWorkerProvider {
                 container_id: container_id.clone(),
                 snapshot_digest: Some(reference.digest.clone()),
                 snapshot_reference: Some(reference.clone()),
-                _checkpoint_image: checkpoint_image,
+                checkpoint_image,
                 memory_mib: req.spec.memory_mib().get(),
                 cpu,
                 policy_file_path: None,
