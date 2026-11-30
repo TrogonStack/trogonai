@@ -19,7 +19,7 @@ pub(crate) const SCHEMA: &str = concat!(
     r#""include":{"type":"string","description":"Glob on file paths, such as src/**/*.ts."},"#,
     r#""case_insensitive":{"type":"boolean","description":"Match case-insensitively."},"#,
     r#""regex":{"type":"boolean","description":"Treat pattern as a regular expression."},"#,
-    r#""mode":{"type":"string","enum":["matches","files_with_matches","count"],"description":"matches, files_with_matches, or count."},"#,
+    r#""mode":{"type":"string","enum":["matches","files_with_matches","count"],"description":"matching lines, matching file paths, or per-file match counts."},"#,
     r#""head_limit":{"type":"integer","description":"Most results to return."},"#,
     r#""offset":{"type":"integer","description":"Zero-based result offset; not with cursor."},"#,
     r#""context_lines":{"type":"integer","description":"Lines of context around each match."},"#,
