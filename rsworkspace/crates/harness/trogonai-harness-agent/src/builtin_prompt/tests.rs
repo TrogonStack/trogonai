@@ -47,6 +47,15 @@ fn the_policy_carries_the_prompt_and_no_overlay() {
 }
 
 #[test]
+fn the_policy_attaches_test_integrity_guidance_to_each_turn_not_to_the_system_prompt() {
+    let policy = policy();
+    assert_eq!(policy.turn_guidance(), TURN_GUIDANCE);
+    assert!(!policy.system_prompt().contains(TURN_GUIDANCE));
+    assert!(TURN_GUIDANCE.contains("not permission to change them"));
+    assert!(TURN_GUIDANCE.contains("name the test and the contradiction"));
+}
+
+#[test]
 fn assembled_interaction_guidance_keeps_simple_answers_plain_and_formats_useful_content() {
     let prompt = gateway_system_prompt();
     assert!(prompt.contains("Keep simple answers as plain text"));

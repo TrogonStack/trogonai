@@ -36,6 +36,16 @@ fn a_policy_says_whether_it_has_an_overlay_without_running_it() {
 }
 
 #[test]
+fn a_policy_has_no_turn_guidance_unless_given_one() {
+    let plain = PromptPolicy::new("system");
+    let guided = plain.clone().with_turn_guidance("guidance");
+
+    assert_eq!(plain.turn_guidance(), "");
+    assert_eq!(guided.turn_guidance(), "guidance");
+    assert_eq!(guided.system_prompt(), "system");
+}
+
+#[test]
 fn response_language_control_matches_orchestrator() {
     assert_eq!(
         RESPONSE_LANGUAGE_CONTROL,

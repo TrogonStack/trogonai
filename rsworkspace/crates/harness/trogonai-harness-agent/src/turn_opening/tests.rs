@@ -130,3 +130,47 @@ fn a_stopped_turn_is_not_laid_out_at_all() {
         Err(CancelledError)
     );
 }
+
+fn guidance_notes(opening: &TurnOpening) -> Vec<&str> {
+    opening
+        .within_turn_suffix
+        .iter()
+        .filter_map(|message| match message {
+            Message::ContextNote { note } if note.kind == ContextNoteKind::RuntimeGuidance => Some(note.text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn turn_guidance_rides_beside_the_request_not_in_the_system_prefix() {
+    let mut config = a_config();
+    config.preamble.turn_guidance = "leave the tests alone".to_owned();
+    let opening = open(&Catalog::new(), &Surface("the machine"), &config, &a_job()).expect("a turn nobody stopped");
+    assert_eq!(guidance_notes(&opening), ["leave the tests alone"]);
+    assert!(
+        opening
+            .stable_prefix
+            .iter()
+            .all(|message| message.content() != Some("leave the tests alone"))
+    );
+    assert_eq!(
+        opening.current_user_message.content(),
+        Some("rename the file"),
+        "the person's own words are not rewritten"
+    );
+}
+
+#[test]
+fn a_policy_without_turn_guidance_attaches_no_note() {
+    let opening = open(&Catalog::new(), &Surface("the machine"), &a_config(), &a_job()).expect("a turn nobody stopped");
+    assert!(guidance_notes(&opening).is_empty());
+}
+
+#[test]
+fn a_turn_already_carrying_the_guidance_is_not_given_a_second_copy() {
+    let mut suffix = Vec::new();
+    append_turn_guidance("leave the tests alone", &mut suffix);
+    append_turn_guidance("leave the tests alone", &mut suffix);
+    assert_eq!(suffix.len(), 1);
+}

@@ -12,7 +12,7 @@ use trogonai_harness_config::PromptPolicy;
 
 pub use crate::constants::{
     IDENTITY_SECTION, INTERACTION_SECTION, SAFETY_SECTION, SOURCE_ROUTING_SECTION, TOOLS_AND_VERIFICATION_SECTION,
-    WORKSPACE_SECTION,
+    TURN_GUIDANCE, WORKSPACE_SECTION,
 };
 
 /// The prompt every model runs under, unless a build replaces it.
@@ -35,7 +35,7 @@ pub fn gateway_system_prompt() -> String {
 /// The default prompt policy.
 #[must_use]
 pub fn policy() -> PromptPolicy {
-    PromptPolicy::new(gateway_system_prompt())
+    PromptPolicy::new(gateway_system_prompt()).with_turn_guidance(TURN_GUIDANCE)
 }
 
 #[cfg(test)]

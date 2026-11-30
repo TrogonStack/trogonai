@@ -190,6 +190,7 @@ pub fn configure_queued_prompt(
         skills_section: skills_section.into(),
         model_overlay: prompt_policy.model_prompt_overlay(model).map(str::to_owned),
         explicit_skills_section: explicit_skills_section.into(),
+        turn_guidance: prompt_policy.turn_guidance().to_owned(),
     };
     config.advertised_tools_json = advertised_tools_json.into();
     config.settings = queued.agent_settings.clone();

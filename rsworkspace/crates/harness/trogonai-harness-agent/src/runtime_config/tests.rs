@@ -41,6 +41,7 @@ fn a_preamble_says_its_pieces_in_the_order_a_provider_can_cache() {
         skills_section: "skills".to_owned(),
         model_overlay: Some("overlay".to_owned()),
         explicit_skills_section: "named".to_owned(),
+        turn_guidance: "beside the request".to_owned(),
     };
 
     let prefix = preamble.stable_prefix();

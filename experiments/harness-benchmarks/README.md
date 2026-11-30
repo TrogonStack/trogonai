@@ -7,6 +7,8 @@ The [invoice reconciliation pilot](invoice-pilot/README.md) exercises tool scope
 
 The [Rust calendar repair pilot](calendar-repair/README.md) compares two kinds of checker feedback and recompiles the saved repairs against a full Gregorian cycle.
 
+The [test integrity experiment](test-integrity/README.md) gives tasks whose tests contradict their own documentation, and measures where trogonai-agent must state its guidance for the model to leave those tests alone.
+
 ## Benchmark thresholds
 
 `thresholds.tsv` is a ceiling for each Criterion benchmark. Run `cargo bench`
