@@ -314,11 +314,7 @@ async fn a_restarted_worker_reports_the_attempt_it_lost_on_its_authority_check()
 
     guard.tick().await;
 
-    let reported = broker
-        .0
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
+    let reported = broker.0.lock().unwrap_or_else(PoisonError::into_inner).clone();
     assert_eq!(reported, vec![cleanup("l1", "attempt-a")?.identity]);
     Ok(())
 }

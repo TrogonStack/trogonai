@@ -1,4 +1,5 @@
 use super::*;
+use crate::active_lease::{ActiveLeaseStore, ActiveLeaseStoreError};
 use crate::idempotency::{IdempotencyStore, IdempotencyStoreError};
 use crate::worker_authority::{AuthorityRefusal, respond};
 use trogon_sandbox_contract::{
@@ -541,5 +542,83 @@ async fn a_failed_release_of_a_lease_nobody_lost_still_captures_its_snapshot() -
     let released = released_event(&bus)?.ok_or("release announced")?;
     assert_eq!(released.reason, LeaseReleasedReason::Failed);
     assert_eq!(released.snapshot_out.as_ref(), record.spec.snapshot_out());
+    Ok(())
+}
+
+/// An index that reads normally and refuses its first write.
+struct IndexWriteFails {
+    index: Arc<dyn ActiveLeaseStore>,
+    failed: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl ActiveLeaseStore for IndexWriteFails {
+    async fn put(&self, record: &LeaseRecord) -> Result<(), ActiveLeaseStoreError> {
+        if !self.failed.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return Err(ActiveLeaseStoreError::nats(std::io::Error::other("kv unavailable")));
+        }
+        self.index.put(record).await
+    }
+    async fn get(&self, lease_id: &LeaseId) -> Result<Option<LeaseRecord>, ActiveLeaseStoreError> {
+        self.index.get(lease_id).await
+    }
+    async fn delete(&self, lease_id: &LeaseId) -> Result<bool, ActiveLeaseStoreError> {
+        self.index.delete(lease_id).await
+    }
+    async fn all(&self) -> Result<Vec<LeaseRecord>, ActiveLeaseStoreError> {
+        self.index.all().await
+    }
+    async fn touch(&self, lease_id: &LeaseId, at: SystemTime) -> Result<bool, ActiveLeaseStoreError> {
+        self.index.touch(lease_id, at).await
+    }
+    async fn replace_if_unchanged(
+        &self,
+        expected: &LeaseRecord,
+        record: &LeaseRecord,
+    ) -> Result<bool, ActiveLeaseStoreError> {
+        self.index.replace_if_unchanged(expected, record).await
+    }
+}
+
+#[tokio::test]
+async fn a_move_whose_index_write_fails_is_still_cleaned_up() -> TestResult {
+    let bus = Arc::new(CapturingBus::new(mock_provider_response()?));
+    let (mut core, record) = granted(bus).await?;
+    core.active_leases = Arc::new(IndexWriteFails {
+        index: core.active_leases.clone(),
+        failed: Default::default(),
+    });
+
+    let (outcome, cancelling) = core
+        .report_lost_lease(&worker_of(&record)?, &identity_of(&record)?)
+        .await;
+    assert_eq!(outcome, LostLeaseOutcome::Releasing);
+    core.finish_lost_lease(cancelling.ok_or("the moved lease is handed back to finish")?)
+        .await;
+    assert_eq!(journal(&core, &record).await?.status, LeaseStatus::Released);
+    let indexed = core.active_leases.get(&record.lease_id).await?;
+    assert_eq!(indexed.map(|indexed| indexed.status), Some(LeaseStatus::Released));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_repeated_report_stamps_the_usage_an_interrupted_one_left_open() -> TestResult {
+    let bus = Arc::new(CapturingBus::new(mock_provider_response()?));
+    let (core, record) = granted(bus).await?;
+    let attempt = record.dispatch_attempt.as_ref().context("dispatch attempt")?;
+    let current = journal(&core, &record).await?;
+    core.journal_cancelling(&current, &attempt.idempotency_key, LeaseReleasedReason::Failed, true)
+        .await?;
+
+    let (outcome, cancelling) = core
+        .report_lost_lease(&worker_of(&record)?, &identity_of(&record)?)
+        .await;
+    assert_eq!((outcome, cancelling), (LostLeaseOutcome::Releasing, None));
+    assert!(
+        core.usage
+            .get(&record.tenant, &record.lease_id)
+            .await?
+            .is_some_and(|usage| usage.ended_at.is_some())
+    );
     Ok(())
 }

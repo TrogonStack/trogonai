@@ -106,6 +106,7 @@ impl AuthorityGuard {
                 Err(error) => {
                     AuthorityStats::bump(&self.stats.check_failures);
                     tracing::warn!(%error, "worker authority inventory failed; retaining pending ownership");
+                    self.report_lost(&lost, now).await;
                     return;
                 }
             }
@@ -220,6 +221,19 @@ impl AuthorityGuard {
                 AuthorityStats::bump(&self.stats.check_failures);
                 tracing::warn!(worker_id = %self.worker_id, %error, "lost lease inventory failed; reporting later");
                 Vec::new()
+            }
+        }
+    }
+
+    /// Reports `lost` on its own, for a check that cannot ask about what the worker holds.
+    async fn report_lost(&mut self, lost: &[LeaseAttemptIdentity], now: Instant) {
+        if lost.is_empty() {
+            return;
+        }
+        match self.ask(&[], lost).await {
+            Ok(response) => self.apply_lost(lost, &response, now).await,
+            Err(error) => {
+                tracing::warn!(worker_id = %self.worker_id, %error, "lost lease report failed; reporting again");
             }
         }
     }

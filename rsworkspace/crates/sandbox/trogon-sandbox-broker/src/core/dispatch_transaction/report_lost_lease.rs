@@ -54,16 +54,27 @@ impl BrokerCore {
         match record.status {
             LeaseStatus::Released | LeaseStatus::Failed => (LostLeaseOutcome::Ended, None),
             LeaseStatus::Suspending | LeaseStatus::Waking => (LostLeaseOutcome::Retry, None),
-            LeaseStatus::Cancelling => (LostLeaseOutcome::Releasing, None),
+            LeaseStatus::Cancelling => {
+                if record
+                    .dispatch_attempt
+                    .as_ref()
+                    .is_some_and(|attempt| attempt.sandbox_lost)
+                {
+                    // An earlier report may have stopped between its move and the stamp.
+                    self.stamp_lost(&record).await;
+                }
+                (LostLeaseOutcome::Releasing, None)
+            }
             LeaseStatus::Pending | LeaseStatus::Running | LeaseStatus::Paused | LeaseStatus::Suspended => {
                 match self
                     .journal_cancelling(&record, &key, LeaseReleasedReason::Failed, true)
                     .await
                 {
                     Ok(cancelling) => {
-                        if let Err(error) = self.usage.finish(&cancelling, SystemTime::now()).await {
-                            warn!(lease_id = %identity.lease_id, %error, "usage final stamp failed");
+                        if let Err(error) = self.active_leases.put(&cancelling).await {
+                            warn!(lease_id = %identity.lease_id, %error, "lost lease index write failed");
                         }
+                        self.stamp_lost(&cancelling).await;
                         (LostLeaseOutcome::Releasing, Some(cancelling))
                     }
                     Err(error) => {
@@ -72,6 +83,13 @@ impl BrokerCore {
                     }
                 }
             }
+        }
+    }
+
+    /// Stops the usage figures of a lost lease. A lease already stamped keeps its first stamp.
+    async fn stamp_lost(&self, record: &LeaseRecord) {
+        if let Err(error) = self.usage.finish(record, SystemTime::now()).await {
+            warn!(lease_id = %record.lease_id, %error, "usage final stamp failed");
         }
     }
 

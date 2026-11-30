@@ -11,8 +11,8 @@ use trogon_sandbox_contract::{
     WorkerAuthorityResponse,
 };
 use trogon_sandbox_protocol::{
-    AttemptLedger, AuthorityConfig, AuthorityGuard, AuthorityHostError, AuthorityMode, AuthorityOracle, AuthorityStats,
-    LedgerAuthorityHost, LostBackend, OracleError,
+    AttemptLedger, AuthorityConfig, AuthorityGuard, AuthorityHost, AuthorityHostError, AuthorityMode, AuthorityOracle,
+    AuthorityStats, HeldLease, LedgerAuthorityHost, LostBackend, OracleError, PurgeOutcome,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -327,5 +327,45 @@ async fn at_most_the_cap_is_reported_in_one_check() -> TestResult {
     guard.tick().await;
     assert_eq!(broker.reported()[1].len(), 1, "the rest goes on the next check");
     assert!(worker.ledger.lost_leases().await?.is_empty());
+    Ok(())
+}
+
+/// A host that cannot list what it holds.
+struct UnlistableHost;
+
+#[async_trait]
+impl AuthorityHost for UnlistableHost {
+    async fn held_leases(&self) -> Result<Vec<HeldLease>, AuthorityHostError> {
+        Err(AuthorityHostError::ConfirmationMissing)
+    }
+
+    async fn purge(&self, _: &HeldLease) -> Result<PurgeOutcome, AuthorityHostError> {
+        Err(AuthorityHostError::ConfirmationMissing)
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lost_attempt_is_reported_while_the_held_inventory_fails() -> TestResult {
+    let worker = Worker::new()?;
+    let lost = worker.lost("gone", LostBackend::Gone).await?;
+    let broker = ReportingBroker::new(LostLeaseOutcome::Ended);
+    let mut guard = AuthorityGuard::new(
+        AuthorityConfig::new(AuthorityMode::Enforce),
+        worker.ledger.worker_id().clone(),
+        broker.clone(),
+        Arc::new(UnlistableHost),
+    )
+    .with_loss_ledger(worker.ledger.clone());
+
+    guard.tick().await;
+    assert_eq!(broker.reported(), vec![vec![lost]]);
+    assert!(worker.ledger.lost_leases().await?.is_empty());
+
+    guard.tick().await;
+    assert_eq!(
+        broker.requests().len(),
+        1,
+        "with nothing lost, a failed inventory asks nothing"
+    );
     Ok(())
 }

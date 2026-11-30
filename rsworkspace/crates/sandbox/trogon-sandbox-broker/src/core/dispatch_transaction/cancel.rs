@@ -1,10 +1,10 @@
 use super::*;
 
 impl BrokerCore {
-    /// Durably moves `record`, the current journal entry under `key`, to Cancelling for `reason`, and indexes it. A
-    /// `sandbox_lost` move stays marked on the attempt, so its release announces nothing to capture.
-    /// The caller holds the attempt lock. A journal that changed meanwhile fails with `CleanupTransitionLost`.
-    pub(super) async fn journal_cancelling(
+    /// Durably moves `record`, the current journal entry under `key`, to Cancelling for `reason`, leaving the index to
+    /// the caller, which holds the attempt lock. A `sandbox_lost` move stays marked on the attempt, so its release
+    /// announces nothing to capture. A journal that changed meanwhile fails with `CleanupTransitionLost`.
+    pub(in crate::core) async fn journal_cancelling(
         &self,
         record: &LeaseRecord,
         key: &LeaseRequestKey,
@@ -32,7 +32,6 @@ impl BrokerCore {
         if !transitioned {
             return Err(DispatchTransactionError::CleanupTransitionLost);
         }
-        self.active_leases.put(&cancelling).await?;
         Ok(cancelling)
     }
 
@@ -72,6 +71,7 @@ impl BrokerCore {
                     .is_none_or(|current| current.cleanup_started_at.is_none()))
         {
             record = self.journal_cancelling(&record, key, reason, false).await?;
+            self.active_leases.put(&record).await?;
         }
         let identity = trogon_sandbox_contract::LeaseAttemptIdentity {
             lease_id: record.lease_id.clone(),
