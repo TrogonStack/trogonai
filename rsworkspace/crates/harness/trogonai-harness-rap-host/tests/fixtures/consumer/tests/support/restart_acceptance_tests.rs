@@ -18,6 +18,13 @@ const STREAM_CAP: usize = 64 * 1024;
 const EXECUTABLE_CAP: u64 = 128 * 1024 * 1024;
 // Each child also hashes its executable and syncs its proof records to disk.
 const RESTART_CHILD_LIMIT: Duration = Duration::from_secs(30);
+// Every request in this test crosses a process boundary and waits on fsynced
+// journal state on the other side, so a loaded machine can legitimately take
+// longer than a second. A transport timeout shorter than that turns a slow
+// disk into an Indeterminate dispatch before the peer has answered. The whole
+// phase stays bounded by RESTART_CHILD_LIMIT, so these only have to sit under it.
+const RESTART_HTTP_LIMIT: Duration = Duration::from_secs(10);
+const RESTART_CLIENT_LIMIT: Duration = Duration::from_secs(15);
 const CHILD_TEST: &str = "restart_acceptance_tests::native_restart_child_entry";
 const CHILD_MARKER: &str = "TROGONAI_AGENT_RAP_RESTART_CHILD";
 const ARTIFACT_ROOT: &str = "TROGONAI_AGENT_RAP_RESTART_ARTIFACT_ROOT";
@@ -159,7 +166,7 @@ fn store_at(config: &Value) -> io::Result<Arc<DurableJournalStore>> {
 fn native(config: &Value, root_field: &str) -> io::Result<NativeHttpTransport> {
     fixed(
         NativeHttpTransport::with_admitted_roots(
-            Duration::from_secs(1),
+            RESTART_HTTP_LIMIT,
             AdmittedTlsRoots::admitted(vec![bytes(config, root_field)?]),
         ),
         "child native TLS configuration failed",
@@ -262,7 +269,11 @@ async fn initial_dispatch(config: &Value) -> io::Result<()> {
     let transport = outbound(&actual, native(config, "outgoing_root")?)?;
     let inbox = ExternalInbox::new(store, group(), producer());
     let result = fixed(
-        tokio::time::timeout(CLIENT_LIMIT, inbox.dispatch(&owner, &registration.id, &transport)).await,
+        tokio::time::timeout(
+            RESTART_CLIENT_LIMIT,
+            inbox.dispatch(&owner, &registration.id, &transport),
+        )
+        .await,
         "initial claimed dispatch deadline",
     )?;
     ensure(
@@ -1193,9 +1204,9 @@ fn real_process_restart_preserves_lost_callback_receipt_and_applies_exactly_once
                 config["phase"] = json!("b");
                 children.push(OwnedChild::spawn(config.clone())?);
                 let ready = children[1].control("b-ready.internal.trogonai.md").await?;
-                let native = fixed(NativeHttpTransport::with_admitted_roots(Duration::from_secs(1),
+                let native = fixed(NativeHttpTransport::with_admitted_roots(RESTART_HTTP_LIMIT,
                     AdmittedTlsRoots::admitted(vec![bytes(&ready, "root")?])), "lost-ack client TLS failed")?;
-                let reply = fixed(tokio::time::timeout(CLIENT_LIMIT, wire_reply(native, callback_url.clone(),
+                let reply = fixed(tokio::time::timeout(RESTART_CLIENT_LIMIT, wire_reply(native, callback_url.clone(),
                     SecretBytes::new(callback_credential.expose().to_vec()), callback_body.clone())).await,
                     "lost callback reply deadline")??;
                 ensure(reply.is_none(), "intentional lost callback reply unexpectedly reached the client")?;
@@ -1211,9 +1222,9 @@ fn real_process_restart_preserves_lost_callback_receipt_and_applies_exactly_once
                 config["phase"] = json!("c");
                 children.push(OwnedChild::spawn(config.clone())?);
                 let ready = children[2].control("c-ready.internal.trogonai.md").await?;
-                let native = fixed(NativeHttpTransport::with_admitted_roots(Duration::from_secs(1),
+                let native = fixed(NativeHttpTransport::with_admitted_roots(RESTART_HTTP_LIMIT,
                     AdmittedTlsRoots::admitted(vec![bytes(&ready, "root")?])), "retry client TLS failed")?;
-                let reply = fixed(tokio::time::timeout(CLIENT_LIMIT, wire_reply(native, callback_url,
+                let reply = fixed(tokio::time::timeout(RESTART_CLIENT_LIMIT, wire_reply(native, callback_url,
                     SecretBytes::new(callback_credential.expose().to_vec()), callback_body)).await,
                     "exact callback retry deadline")??;
                 ensure(reply == Some((200, 0)), "exact callback retry did not acknowledge the original receipt")?;
