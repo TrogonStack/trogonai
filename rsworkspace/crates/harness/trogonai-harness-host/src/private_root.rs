@@ -29,6 +29,17 @@ pub enum PrivateStateError {
     /// path is refused rather than resolved.
     #[error("{0} moves through the tree with . or ..")]
     Traversal(PathBuf),
+    /// A component of the path is a symlink.
+    ///
+    /// Names the whole path and the component that is the link, so the caller
+    /// can retry with the resolved path.
+    #[error("{}: {} is a symlink; use the resolved path instead", path.display(), link.display())]
+    Symlink {
+        /// The path that was being opened.
+        path: PathBuf,
+        /// The component of it that is a symlink.
+        link: PathBuf,
+    },
     /// The filesystem refused a step of the walk.
     #[error("{0}")]
     Host(HostFailureError),
