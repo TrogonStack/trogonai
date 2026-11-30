@@ -13,19 +13,23 @@ root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/trogonai/tla/${TLA_TOOLS_VERSION}"
 jar="$cache/tla2tools.jar"
 
+# Compares the digest directly: the sha256sum macOS ships rejects --status.
 sha256_ok() {
+  local digest
+  [[ -f $1 ]] || return 1
   if command -v sha256sum >/dev/null; then
-    echo "$TLA_TOOLS_SHA256  $1" | sha256sum -c --status
+    digest=$(sha256sum "$1")
   else
-    echo "$TLA_TOOLS_SHA256  $1" | shasum -a 256 -c --status
+    digest=$(shasum -a 256 "$1")
   fi
+  [[ ${digest%% *} == "$TLA_TOOLS_SHA256" ]]
 }
 
 if ! sha256_ok "$jar" 2>/dev/null; then
   mkdir -p "$cache"
   curl -fsSL -o "$jar.tmp" \
     "https://github.com/tlaplus/tlaplus/releases/download/v${TLA_TOOLS_VERSION}/tla2tools.jar"
-  sha256_ok "$jar.tmp"
+  sha256_ok "$jar.tmp" || { echo "tla2tools.jar does not match its pinned sha256" >&2; exit 1; }
   mv "$jar.tmp" "$jar"
 fi
 
