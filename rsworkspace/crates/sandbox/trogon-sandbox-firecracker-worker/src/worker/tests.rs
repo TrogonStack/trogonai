@@ -196,3 +196,32 @@ async fn an_untargeted_dispatch_is_refused_with_its_lifecycle_published() -> cra
     serving.drain(std::time::Duration::from_secs(10)).await;
     Ok(())
 }
+
+#[tokio::test]
+async fn a_lost_lease_publishes_only_its_failed_lifecycle_event() -> anyhow::Result<()> {
+    let server = trogon_nats::test_support::JetStreamTestServer::start().await;
+    let client = server.client().await;
+    let lease = LeaseId::new("lost-lease");
+    let mut lifecycle = client.subscribe(lifecycle_subject(&lease)).await?;
+    let mut cancels = client.subscribe(subjects::lease_cancel(&lease)).await?;
+    client.flush().await?;
+
+    NatsLeaseLossEvents::new(jetstream::new(client.clone()))
+        .lost(&lease, &LeaseLoss::WorkerStopped)
+        .await;
+
+    let event = tokio::time::timeout(std::time::Duration::from_secs(10), lifecycle.next())
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("the lifecycle subscription ended"))?;
+    assert!(matches!(
+        serde_json::from_slice::<LifecycleEvent>(&event.payload)?,
+        LifecycleEvent::Failed { .. }
+    ));
+    client.flush().await?;
+    let cancel = tokio::time::timeout(std::time::Duration::from_millis(300), cancels.next()).await;
+    assert!(
+        cancel.is_err(),
+        "a lost lease is reported through the authority check, not a cancel"
+    );
+    Ok(())
+}

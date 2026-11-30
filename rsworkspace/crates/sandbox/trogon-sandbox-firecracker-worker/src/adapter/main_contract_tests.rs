@@ -583,3 +583,82 @@ async fn the_exit_of_a_replaced_vm_does_not_release_its_successor() -> TestResul
     eventually(async || sink.losses.lock().await.len() == 1).await;
     Ok(())
 }
+
+/// Dispatches `authority_identity` through the ledger onto a held lease, as a granted targeted dispatch.
+async fn dispatched(
+    provider: &FirecrackerProvider,
+) -> anyhow::Result<(trogon_sandbox_contract::LeaseAttemptIdentity, u32)> {
+    let ledger = provider.dispatch_ledger().await?;
+    let identity = authority_identity(ledger)?;
+    let pid = std::sync::OnceLock::new();
+    ledger
+        .dispatch(&identity, || async {
+            let (_, held) = held_lease(provider, &identity.lease_id).await?;
+            pid.get_or_init(|| held);
+            lease_of(identity.lease_id.as_str(), &identity.lease_id)
+        })
+        .await?;
+    let pid = *pid.get().ok_or_else(|| anyhow::anyhow!("the dispatch held no VM"))?;
+    Ok((identity, pid))
+}
+
+async fn lost_gone(provider: &FirecrackerProvider, identity: &trogon_sandbox_contract::LeaseAttemptIdentity) -> bool {
+    let Ok(ledger) = provider.dispatch_ledger().await else {
+        return false;
+    };
+    ledger.lost_leases().await.is_ok_and(|lost| {
+        lost.iter()
+            .any(|state| state.identity == *identity && state.backend_cleaned)
+    })
+}
+
+#[tokio::test]
+async fn a_dispatched_vm_that_dies_is_recorded_lost_with_its_backend_gone() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let provider = provider(tmp.path(), "false", &tmp.path().join("b"))?;
+    let (identity, pid) = dispatched(&provider).await?;
+
+    kill(pid).await?;
+
+    eventually(async || lost_gone(&provider, &identity).await).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn shutdown_records_every_dispatched_vm_lost_with_its_backend_gone() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let provider = provider(tmp.path(), "false", &tmp.path().join("b"))?;
+    let (identity, _) = dispatched(&provider).await?;
+
+    provider.shutdown().await;
+
+    assert!(lost_gone(&provider, &identity).await);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restart_records_the_reclaimed_dispatch_lost_with_its_backend_gone() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let state = tmp.path().join("state");
+    let identity = {
+        let first = provider(&state, "false", &tmp.path().join("b"))?;
+        let ledger = first.dispatch_ledger().await?;
+        let identity = authority_identity(ledger)?;
+        ledger
+            .dispatch(&identity, || async {
+                lease_of(identity.lease_id.as_str(), &identity.lease_id)
+            })
+            .await?;
+        identity
+    };
+    let leftover = state.join(identity.lease_id.as_str());
+    tokio::fs::create_dir_all(&leftover).await?;
+    tokio::fs::write(leftover.join("rootfs.ext4"), b"x").await?;
+    let second = provider(&state, "false", &tmp.path().join("b"))?;
+
+    assert_eq!(second.recover_stale().await?, 1);
+
+    assert!(!leftover.exists());
+    assert!(lost_gone(&second, &identity).await);
+    Ok(())
+}
