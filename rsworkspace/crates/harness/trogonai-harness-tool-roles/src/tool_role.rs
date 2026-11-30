@@ -611,6 +611,9 @@ pub async fn describe_and_call(
                 invocation_cancel.cancel();
                 Ok(Ok(Err(CallError::Cancelled)))
             },
+            // Ahead of the guest, so a guest never hears that this cancellation
+            // stopped its child while the call still reads as running.
+            () = forward_cancellation => unreachable!("cancellation forwarding never completes"),
             outcome = call_guest(
                 &mut store,
                 &guest,
@@ -618,7 +621,6 @@ pub async fn describe_and_call(
                 Resource::new_own(authority.rep()),
                 request,
             ) => outcome,
-            () = forward_cancellation => unreachable!("cancellation forwarding never completes"),
         }
     })
     .await???;

@@ -19,6 +19,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use wasmtime::component::{Accessor, HasSelf, Linker};
 
@@ -26,33 +27,16 @@ use crate::process_service::ProcessRequest;
 
 /// Generated guest contract for the `check-tool` world.
 #[allow(missing_docs)]
-pub mod bindings {
-    wasmtime::component::bindgen!({
-        path: "../../../wit",
-        world: "trogonstack:trogonai-tool/check-tool@0.2.0",
-        with: {
-            "trogonstack:trogonai-tool/types": crate::tool_types::trogonstack::trogonai_tool::types,
-            "trogonstack:trogonai-tool/workspace-read": crate::workspace_files::bindings::trogonstack::trogonai_tool::workspace_read,
-            "trogonstack:trogonai-tool/execution-values": crate::process_service::bindings::trogonstack::trogonai_tool::execution_values,
-            "trogonstack:trogonai-tool/process": crate::process_service::bindings::trogonstack::trogonai_tool::process,
-            "trogonstack:trogonai-invocation/types": crate::invocation_adapter::bindings::trogonstack::trogonai_invocation::types,
-            "trogonstack:trogonai-invocation/invocation-context": crate::invocation_adapter::bindings::trogonstack::trogonai_invocation::invocation_context,
-        },
-        exports: { default: async | store },
-        require_store_data_send: true,
-    });
-}
+pub mod bindings;
 
 use crate::tool_types::trogonstack::trogonai_tool::types::ContentHash;
 use bindings::trogonstack::trogonai_tool::check_receipts as wit;
 
-type CheckData = HasSelf<CheckService>;
+mod constants;
+use constants::{DIGEST_BYTES, MAX_PROGRAM_BYTES, RECEIPT_VERSION};
+pub use constants::{MAX_CHECK_TIMEOUT, MAX_RECEIPT_OUTPUT_BYTES};
 
-/// Longest a declared check may run, whatever it declares.
-pub const MAX_CHECK_TIMEOUT: Duration = Duration::from_secs(10 * 60);
-/// Most bytes of output a receipt keeps.
-pub const MAX_RECEIPT_OUTPUT_BYTES: usize = 16 * 1024;
-const MAX_PROGRAM_BYTES: u64 = 512 * 1024 * 1024;
+type CheckData = HasSelf<CheckService>;
 
 /// One check as the person declared it, after the host validated it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -240,10 +224,34 @@ impl CheckReceiptStore for DirectoryCheckReceipts {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         let mut file = std::fs::File::create(&temporary)?;
+        let temporary = TemporaryReceipt { path: Some(temporary) };
         file.write_all(receipt)?;
         file.sync_all()?;
         drop(file);
-        std::fs::rename(&temporary, &target)
+        temporary.rename_to(&target)
+    }
+}
+
+/// A receipt not yet in place, removed on drop unless it was renamed.
+struct TemporaryReceipt {
+    path: Option<PathBuf>,
+}
+
+impl TemporaryReceipt {
+    fn rename_to(mut self, target: &Path) -> std::io::Result<()> {
+        if let Some(path) = &self.path {
+            std::fs::rename(path, target)?;
+        }
+        self.path = None;
+        Ok(())
+    }
+}
+
+impl Drop for TemporaryReceipt {
+    fn drop(&mut self) {
+        if let Some(path) = &self.path {
+            let _ = std::fs::remove_file(path);
+        }
     }
 }
 
@@ -378,7 +386,7 @@ impl<T: Send> wit::HostWithStore<T> for CheckData {
         let found = accessor.with(|mut access| access.get().check(&check));
         async move {
             let (check, admission) = found?;
-            if receipt.fingerprint.sha256.len() != 32 {
+            if receipt.fingerprint.sha256.len() != DIGEST_BYTES {
                 return Err(unavailable("a receipt fingerprint is a 32-byte digest"));
             }
             let bytes = encode_receipt(&receipt);
@@ -417,6 +425,15 @@ fn program_digest(program: &Path) -> Result<ContentHash, wit::ReceiptError> {
     })
 }
 
+/// A receipt as a store keeps it.
+#[derive(Serialize, Deserialize)]
+struct StoredReceipt {
+    version: u64,
+    fingerprint: String,
+    exit_code: i32,
+    output: String,
+}
+
 fn encode_receipt(receipt: &wit::Receipt) -> Vec<u8> {
     let mut output = receipt.output.clone();
     if output.len() > MAX_RECEIPT_OUTPUT_BYTES {
@@ -426,28 +443,28 @@ fn encode_receipt(receipt: &wit::Receipt) -> Vec<u8> {
         }
         output.truncate(end);
     }
-    serde_json::to_vec(&serde_json::json!({
-        "version": 1,
-        "fingerprint": hex(&receipt.fingerprint.sha256),
-        "exit_code": receipt.exit_code,
-        "output": output,
-    }))
+    serde_json::to_vec(&StoredReceipt {
+        version: RECEIPT_VERSION,
+        fingerprint: hex(&receipt.fingerprint.sha256),
+        exit_code: receipt.exit_code,
+        output,
+    })
     .expect("a receipt is representable as JSON")
 }
 
 fn decode_receipt(bytes: &[u8]) -> Option<wit::Receipt> {
-    let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
-    if value.get("version")?.as_u64()? != 1 {
+    let stored: StoredReceipt = serde_json::from_slice(bytes).ok()?;
+    if stored.version != RECEIPT_VERSION {
         return None;
     }
-    let fingerprint = unhex(value.get("fingerprint")?.as_str()?)?;
-    if fingerprint.len() != 32 {
+    let fingerprint = unhex(&stored.fingerprint)?;
+    if fingerprint.len() != DIGEST_BYTES {
         return None;
     }
     Some(wit::Receipt {
         fingerprint: ContentHash { sha256: fingerprint },
-        exit_code: i32::try_from(value.get("exit_code")?.as_i64()?).ok()?,
-        output: value.get("output")?.as_str()?.to_owned(),
+        exit_code: stored.exit_code,
+        output: stored.output,
     })
 }
 
@@ -466,109 +483,4 @@ fn unhex(text: &str) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn check(name: &str) -> DeclaredCheck {
-        DeclaredCheck {
-            name: name.to_owned(),
-            description: "format".to_owned(),
-            program: PathBuf::from("/usr/bin/true"),
-            args: vec!["--check".to_owned()],
-            inputs: vec!["src/lib.rs".to_owned()],
-            timeout: Duration::from_secs(5),
-        }
-    }
-
-    #[test]
-    fn a_catalog_refuses_declarations_that_could_reach_outside_the_workspace() {
-        for (input, valid) in [
-            ("src/lib.rs", true),
-            ("../lib.rs", false),
-            ("/etc/passwd", false),
-            ("src/../lib.rs", false),
-            ("./lib.rs", false),
-            ("", false),
-        ] {
-            let mut declared = check("fmt");
-            declared.inputs = vec![input.to_owned()];
-            assert_eq!(CheckCatalog::new(vec![declared]).is_ok(), valid, "{input:?}");
-        }
-        let mut relative = check("fmt");
-        relative.program = PathBuf::from("rustfmt");
-        assert_eq!(
-            CheckCatalog::new(vec![relative]),
-            Err(DeclaredCheckError::RelativeProgram("fmt".to_owned()))
-        );
-        assert_eq!(
-            CheckCatalog::new(vec![check("fmt"), check("fmt")]),
-            Err(DeclaredCheckError::Duplicate("fmt".to_owned()))
-        );
-        assert!(CheckCatalog::new(vec![check("a/b")]).is_err());
-    }
-
-    #[test]
-    fn the_process_policy_admits_only_an_exact_declared_command() {
-        let catalog = Arc::new(CheckCatalog::new(vec![check("fmt")]).unwrap());
-        let policy = declared_command_policy(catalog);
-        let exact = ProcessRequest {
-            program: "/usr/bin/true".to_owned(),
-            args: vec!["--check".to_owned()],
-            cwd: None,
-            env: BTreeMap::new(),
-            has_input: false,
-        };
-        assert!(policy(&exact));
-        let mut other = exact.clone();
-        other.args.push("--emit=files".to_owned());
-        assert!(!policy(&other));
-        let mut other = exact.clone();
-        other.program = "/bin/sh".to_owned();
-        assert!(!policy(&other));
-        let mut other = exact.clone();
-        other.cwd = Some("src".to_owned());
-        assert!(!policy(&other));
-        let mut other = exact.clone();
-        other.env.insert("RUSTFMT".to_owned(), "x".to_owned());
-        assert!(!policy(&other));
-        let mut other = exact;
-        other.has_input = true;
-        assert!(!policy(&other));
-    }
-
-    #[test]
-    fn a_receipt_round_trips_and_a_damaged_one_is_no_receipt() {
-        let receipt = wit::Receipt {
-            fingerprint: ContentHash { sha256: vec![7; 32] },
-            exit_code: 0,
-            output: "ok".to_owned(),
-        };
-        let decoded = decode_receipt(&encode_receipt(&receipt)).expect("round trip");
-        assert_eq!(decoded.fingerprint.sha256, receipt.fingerprint.sha256);
-        assert_eq!(decoded.output, "ok");
-        for damaged in [
-            &b"{"[..],
-            br#"{"version":2,"fingerprint":"00","exit_code":0,"output":""}"#,
-            br#"{"version":1,"fingerprint":"0011","exit_code":0,"output":""}"#,
-        ] {
-            assert!(decode_receipt(damaged).is_none());
-        }
-    }
-
-    #[test]
-    fn a_directory_store_survives_a_new_value_and_replaces_in_place() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("receipts");
-        DirectoryCheckReceipts::new(path.clone()).save("fmt", b"one").unwrap();
-        let reopened = DirectoryCheckReceipts::new(path.clone());
-        assert_eq!(reopened.find("fmt").unwrap().as_deref(), Some(&b"one"[..]));
-        reopened.save("fmt", b"two").unwrap();
-        assert_eq!(reopened.find("fmt").unwrap().as_deref(), Some(&b"two"[..]));
-        assert_eq!(reopened.find("lint").unwrap(), None);
-        let names: Vec<_> = std::fs::read_dir(&path)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name())
-            .collect();
-        assert_eq!(names, ["fmt.json"]);
-    }
-}
+mod tests;

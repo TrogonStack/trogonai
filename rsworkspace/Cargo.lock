@@ -13936,6 +13936,7 @@ version = "0.0.1"
 dependencies = [
  "serde_json",
  "sha2 0.11.1",
+ "thiserror 2.0.21",
  "wit-bindgen 0.62.0",
 ]
 
@@ -14783,6 +14784,7 @@ dependencies = [
  "hyper",
  "rustix 1.1.6",
  "rustls",
+ "serde",
  "serde_json",
  "sha2 0.11.1",
  "tempfile",

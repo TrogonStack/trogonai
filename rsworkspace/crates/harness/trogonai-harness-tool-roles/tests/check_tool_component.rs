@@ -111,6 +111,10 @@ impl Fixture {
 }
 
 async fn run(roles: &NativeToolRoles, input_json: &str) -> Result<Outcome, RoleCallError> {
+    run_until(roles, input_json, CancelToken::new()).await
+}
+
+async fn run_until(roles: &NativeToolRoles, input_json: &str, cancel: CancelToken) -> Result<Outcome, RoleCallError> {
     roles
         .call(
             RoleCallRequest {
@@ -125,7 +129,7 @@ async fn run(roles: &NativeToolRoles, input_json: &str) -> Result<Outcome, RoleC
                 read_judge: None,
             },
             HostToolCallContext {
-                cancel: CancelToken::new(),
+                cancel,
                 deadline: Some(Duration::from_secs(30)),
                 max_result_bytes: 64 * 1024,
             },
@@ -260,6 +264,91 @@ async fn a_missing_input_runs_the_check_but_records_nothing() {
             outcome.content
         );
         assert_eq!(fixture.runs(), expected_runs);
+    }
+    assert_eq!(receipts.find("format").expect("readable"), None);
+}
+
+#[tokio::test]
+async fn an_input_that_is_not_a_readable_file_is_named_with_the_reason() {
+    if artifact().is_none() {
+        return;
+    }
+    let fixture = Fixture::new();
+    std::fs::create_dir(fixture.workspace.join("directory")).expect("directory");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&fixture.workspace, fixture.workspace.join("link")).expect("link");
+    for (input, reason) in [
+        ("directory", "input `directory` is not a file."),
+        #[cfg(unix)]
+        (
+            "link/input.txt",
+            "input `link/input.txt` could not be read: escaped-root.",
+        ),
+    ] {
+        let mut declared = fixture.check();
+        declared.inputs.push(input.to_owned());
+        let receipts = Arc::new(MemoryCheckReceipts::default());
+        let roles = fixture
+            .roles(declared, Arc::clone(&receipts) as Arc<dyn CheckReceiptStore>)
+            .await;
+        let outcome = format(&roles).await;
+        assert!(
+            outcome.content.contains(&format!("Not recorded for reuse: {reason}")),
+            "{}",
+            outcome.content
+        );
+        assert_eq!(receipts.find("format").expect("readable"), None);
+    }
+}
+
+#[tokio::test]
+async fn an_input_edited_and_restored_while_the_check_ran_records_nothing() {
+    if artifact().is_none() {
+        return;
+    }
+    // Restored in place, and by a replacement that keeps the old write time.
+    for edit in [
+        "sleep 0.1\necho edited > input.txt\necho good > input.txt\n",
+        "cp -p input.txt restored\nmv restored input.txt\n",
+    ] {
+        let fixture = Fixture::new();
+        fixture.write_program(edit);
+        let receipts = Arc::new(MemoryCheckReceipts::default());
+        let roles = fixture
+            .roles(fixture.check(), Arc::clone(&receipts) as Arc<dyn CheckReceiptStore>)
+            .await;
+        let outcome = format(&roles).await;
+        assert!(
+            outcome.content.contains("an input changed while the check ran"),
+            "{}",
+            outcome.content
+        );
+        assert_eq!(receipts.find("format").expect("readable"), None);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_cancelled_check_answers_cancelled_not_the_signal_that_stopped_it() {
+    if artifact().is_none() {
+        return;
+    }
+    let fixture = Fixture::new();
+    fixture.write_program("exec sleep 20\n");
+    let receipts = Arc::new(MemoryCheckReceipts::default());
+    let roles = fixture
+        .roles(fixture.check(), Arc::clone(&receipts) as Arc<dyn CheckReceiptStore>)
+        .await;
+    let cancel = CancelToken::new();
+    let stop = async {
+        while fixture.runs() == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        cancel.cancel();
+    };
+    let (outcome, ()) = tokio::join!(run_until(&roles, r#"{"name":"format"}"#, cancel.clone()), stop);
+    match outcome {
+        Err(RoleCallError::Role(error)) => assert!(matches!(*error, CallError::Cancelled), "{error:?}"),
+        other => panic!("{other:?}"),
     }
     assert_eq!(receipts.find("format").expect("readable"), None);
 }
