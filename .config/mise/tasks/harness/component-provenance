@@ -192,6 +192,10 @@ guests = {
         "crates/harness/trogonai-harness-desktop-tool",
         "../.config/mise/tasks/harness/component-desktop-tool",
     ),
+    "trogonai-check-tool.wasm": (
+        "crates/harness/trogonai-harness-check-tool",
+        "../.config/mise/tasks/harness/component-check-tool",
+    ),
     "trogonai-process-tool.wasm": (
         "crates/harness/trogonai-harness-process-tool",
         "../.config/mise/tasks/harness/component-process-tool",

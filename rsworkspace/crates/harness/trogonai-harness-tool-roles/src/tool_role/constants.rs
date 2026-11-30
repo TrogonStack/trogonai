@@ -28,3 +28,6 @@ pub const HTTP_IMPORT: &str = "wasi:http/";
 pub(crate) const HTTP_SUPPORT_IMPORTS: [&str; 2] = ["wasi:clocks/", "wasi:random/"];
 
 pub(crate) const EXECUTION_VALUES_IMPORT: &str = "trogonstack:trogonai-tool/execution-values";
+
+/// Import prefix for `check-tool` declared checks and their receipts.
+pub const CHECK_RECEIPTS_IMPORT: &str = "trogonstack:trogonai-tool/check-receipts";

@@ -87,14 +87,49 @@ pub fn component_tools(
 ) -> Result<HostToolRuntime, ComponentToolError> {
     let definitions = roles
         .described()
-        .map(|(definition, world)| host_definition(definition, world))
-        .collect::<Result<Vec<_>, _>>()?;
+        .map(|(definition, world)| {
+            let mut served = host_definition(definition, world)?;
+            if world == ToolRoleWorld::Check
+                && let Some(checks) = roles.checks()
+            {
+                name_the_declared_checks(&mut served, &checks.catalog);
+            }
+            Ok(served)
+        })
+        .collect::<Result<Vec<_>, ComponentToolError>>()?;
     let served = ServedMutations::of(&roles);
     let executor = ComponentToolExecutor::start(roles, served, clock, tracer)?;
     Ok(HostToolRuntime::from_admitted_definitions(
         definitions,
         Arc::new(executor),
     )?)
+}
+
+/// Tells the model which checks it may run: the names become the schema's
+/// `enum`, and each name and purpose is listed after the role's description.
+///
+/// The role describes itself once, for every admission, so the checks an
+/// admission declares are added here, where that admission is known.
+fn name_the_declared_checks(definition: &mut HostToolDefinition, catalog: &crate::check_service::CheckCatalog) {
+    let names: Vec<serde_json::Value> = catalog
+        .checks()
+        .iter()
+        .map(|check| serde_json::Value::String(check.name.clone()))
+        .collect();
+    if let Some(name) = definition
+        .spec
+        .input_schema
+        .pointer_mut("/properties/name")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        name.insert("enum".to_owned(), serde_json::Value::Array(names));
+    }
+    let listed: Vec<String> = catalog
+        .checks()
+        .iter()
+        .map(|check| format!("`{}`: {}", check.name, check.description))
+        .collect();
+    definition.spec.description = format!("{} Declared checks: {}", definition.spec.description, listed.join("; "));
 }
 
 /// Loads and describes tool components for a caller that runs no async runtime.

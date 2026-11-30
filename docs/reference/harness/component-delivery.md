@@ -30,6 +30,7 @@ supported pairing and has not been tried.
 | `workspace-mutation-tool` | `tool` (`describe`, `call`); stages, authorizes, and commits through host `workspace-mutate` | `rsworkspace/target/components/trogonai-write-tool.wasm` (`write_file`), `rsworkspace/target/components/trogonai-edit-tool.wasm` (`edit_file`), `rsworkspace/target/components/trogonai-create-folder-tool.wasm` (`create_folder`), `rsworkspace/target/components/trogonai-delete-tool.wasm` (`delete_file`), `rsworkspace/target/components/trogonai-rename-tool.wasm` (`rename_file`), `rsworkspace/target/components/trogonai-copy-tool.wasm` (`copy_file`) | `trogonai-harness-mutation-tool`, with feature `edit`, `create-folder`, `delete-file`, `rename-file` or `copy-file` for each artifact after the first |
 | `search-tool` | `tool` (`describe`, `call`); searches through host `workspace-search` | `rsworkspace/target/components/trogonai-grep-tool.wasm` (`grep_files`), `rsworkspace/target/components/trogonai-glob-tool.wasm` (`glob_files`) | `trogonai-harness-search-tool`, with feature `glob` for the second artifact |
 | `process-tool` | `tool` (`describe`, `call`); runs one shell command through host `process` | `rsworkspace/target/components/trogonai-process-tool.wasm` (`workspace_execute`) | `trogonai-harness-process-tool` |
+| `check-tool` | `tool` (`describe`, `call`); runs one declared check through host `process`, reading input revisions through `workspace-read` and receipts through `check-receipts` | `rsworkspace/target/components/trogonai-check-tool.wasm` (`run_check`) | `trogonai-harness-check-tool` |
 | `desktop-tool` | `tool` (`describe`, `call`); opens one approved URL or path through host `url-opener` | `rsworkspace/target/components/trogonai-desktop-tool.wasm` (`open_file`) | `trogonai-harness-desktop-tool` |
 | `pty-tool` | `tool` (`describe`, `call`); runs one shell command on a host-owned pseudo-terminal through host `pty` | `rsworkspace/target/components/trogonai-pty-tool.wasm` (`terminal_run`) | `trogonai-harness-pty-tool` |
 | `http-tool` | `tool` (`describe`, `call`); fetches one URL through the host-gated `wasi:http/client` | `rsworkspace/target/components/trogonai-http-tool.wasm` (`web_fetch`) | `trogonai-harness-http-tool` |
@@ -211,6 +212,29 @@ preparation's words past either. The host contract also means:
   final component.
 - An unchanged write is still committed through the component, which checks
   the target again, before it is answered `No changes to ...`.
+
+The `check-tool` role serves `run_check`, which runs a check the person
+declared under `checks` in their own settings (a project file cannot declare
+one) and reuses an earlier pass while nothing it depends on has changed. A
+declaration names an absolute `program`, its `args`, and the
+workspace-relative `inputs` its result depends on. The component fingerprints
+the declaration, the SHA-256 of the program's bytes (`program-identity`), and
+each input's `workspace-read` content revision. A receipt is reused only for
+an equal fingerprint, so an edited input, a rebuilt program or changed
+arguments run the check again, and the result says whether it was reused. Only
+a pass is recorded, and only when the fingerprint and each input's file
+identity and modification time read the same after the run as before it, so an
+input edited and restored while the check ran yields no receipt. A cancelled
+check is answered as cancelled and records nothing. A missing program is
+reported as unavailable even when a receipt exists, and a missing input runs
+the check but records nothing. The host starts only a command exactly equal to
+a declared check, in the workspace root, with no added environment and no
+input. `trogonai-agent` keeps receipts in the profile's
+`cache/check-receipts`, one directory per workspace, so they outlive the
+process. An input left out of a declaration is an input whose edits are not
+noticed, which is why checks are the person's own to declare. A dispatcher
+such as the `rustup` proxy has the same bytes for every toolchain, so declare
+the toolchain's own binary (`rustup which rustfmt`).
 
 The `process-tool` role mirrors the native `workspace_execute` definition
 (irreversible, standard approval, command-and-cwd permission target) and runs
@@ -528,7 +552,7 @@ durability or recovery from every crash point; see
   does not establish release readiness.
 - The provider world has a loader and a `core` runner path, exercised only
   with the offline reference provider. MCP server worlds remain contract-only. The
-  `workspace-read-tool`, `workspace-mutation-tool`, `search-tool`, `process-tool`, `pty-tool`, `http-tool`, and `desktop-tool` roles are active with shipped
+  `workspace-read-tool`, `workspace-mutation-tool`, `search-tool`, `process-tool`, `check-tool`, `pty-tool`, `http-tool`, and `desktop-tool` roles are active with shipped
   guests and a host call path; other tool worlds still need guests and
   loaders before they ship.
 - The `language-server` role is served by `trogonai-harness-host-native`

@@ -42,8 +42,8 @@ use std::io::{self, Write};
 mod constants;
 
 use constants::{
-    EMBED_APPROVER_VARIABLE, EMBED_CHECKER_VARIABLE, EMBED_TOOLS_VARIABLE, EMBED_VARIABLE, OTLP_EXPORTER_VARIABLE,
-    TOOL_COMPONENTS,
+    CHECK_TOOL_COMPONENT, EMBED_APPROVER_VARIABLE, EMBED_CHECKER_VARIABLE, EMBED_TOOLS_VARIABLE, EMBED_VARIABLE,
+    OTLP_EXPORTER_VARIABLE, TOOL_COMPONENTS,
 };
 
 #[cfg_attr(
@@ -95,6 +95,27 @@ fn main() -> io::Result<()> {
             directory.display()
         )?;
         writeln!(directives, "cargo:rustc-cfg=trogonai_embedded_tool_components")?;
+    }
+
+    // The `run_check` component comes from the same directory. A release
+    // names that directory and so must carry it; any other build carries it
+    // once `mise run harness:components` has built it.
+    writeln!(directives, "cargo:rustc-check-cfg=cfg(trogonai_embedded_check_tool)")?;
+    let check_tool = directory.join(CHECK_TOOL_COMPONENT);
+    writeln!(directives, "cargo:rerun-if-changed={}", check_tool.display())?;
+    if check_tool.is_file() {
+        writeln!(
+            directives,
+            "cargo:rustc-env=TROGONAI_EMBEDDED_CHECK_TOOL={}",
+            check_tool.display()
+        )?;
+        writeln!(directives, "cargo:rustc-cfg=trogonai_embedded_check_tool")?;
+    } else {
+        assert!(
+            !required,
+            "{EMBED_TOOLS_VARIABLE} names {} but it has no {CHECK_TOOL_COMPONENT}; run mise run harness:components",
+            directory.display()
+        );
     }
 
     writeln!(directives, "cargo:rerun-if-env-changed={EMBED_APPROVER_VARIABLE}")?;

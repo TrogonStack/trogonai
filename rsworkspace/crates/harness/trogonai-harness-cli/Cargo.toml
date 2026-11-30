@@ -74,6 +74,8 @@ rcgen = { workspace = true, features = ["crypto", "ring", "pem"] }
 futures-util = { workspace = true, features = ["std"] }
 trogonai-harness-composition = { workspace = true }
 trogonai-harness-host = { workspace = true, features = ["memory"] }
+# Real workspaces and profiles for the run_check registration tests.
+tempfile = { workspace = true }
 
 [lints.rust]
 unsafe_code = "deny"

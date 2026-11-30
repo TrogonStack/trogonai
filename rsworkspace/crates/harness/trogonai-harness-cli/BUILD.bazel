@@ -65,7 +65,12 @@ workspace_crate(
         "native_code_mode": {"tags": ["manual"]},
         "native_config_overrides": {"tags": ["manual"]},
         "native_config_surface": {"tags": ["manual"]},
-        "native_context_assembly": {"tags": ["manual"]},
+        "native_context_assembly": {
+            # The paired format-resume experiment writes this fixture into its
+            # workspace with `include_bytes!`.
+            "compile_data": ["tests/fixtures/format_receipt.py"],
+            "tags": ["manual"],
+        },
         "native_lsp_approval": {"tags": ["manual"]},
         "native_mcp_absent": {"tags": ["manual"]},
         "native_mcp_approval": {"tags": ["manual"]},

@@ -12,6 +12,7 @@
 
 pub mod ask;
 pub mod builtins;
+pub mod check_component;
 pub mod command_shell;
 mod constants;
 mod contract_approver_selection;
