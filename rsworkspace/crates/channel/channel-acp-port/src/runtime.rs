@@ -19,7 +19,7 @@ use async_nats::jetstream::consumer::pull;
 use futures::StreamExt as _;
 use tracing::{info, warn};
 use trogon_channel::store::PrincipalRecord;
-use trogon_channel::{ChannelStore, ChannelStoreError, EndpointError, PrincipalId};
+use trogon_channel::{ChannelStore, ChannelStoreError, EndpointError, PrincipalId, ensure_media_objects};
 use trogon_nats::jetstream::object_store::ProvisionObjectStoreError;
 use trogon_nats::jetstream::{ClaimResolver, NatsObjectStore};
 use trogon_std::UuidV7Generator;
@@ -121,6 +121,8 @@ pub enum ServeError {
     DeadLetters(#[from] EnsureDeadLettersError),
     #[error(transparent)]
     Seed(#[from] SeedError),
+    #[error("failed to provision the store the media tool reads files from")]
+    MediaObjects(#[source] ProvisionObjectStoreError),
     #[error(transparent)]
     Boot(#[from] BootError),
     #[error(transparent)]
@@ -259,6 +261,13 @@ where
         let js = async_nats::jetstream::new(nats.clone());
         let store = ChannelStore::ensure(&js, &settings.channel_prefix).await?;
         seed_principals(&store, settings).await?;
+        if settings.media_tool.is_some() {
+            // The tool only opens it, and may be launched before any downloader
+            // has run to create it.
+            ensure_media_objects(&js, &settings.channel_prefix)
+                .await
+                .map_err(ServeError::MediaObjects)?;
+        }
         let Inbound {
             claims,
             messages,

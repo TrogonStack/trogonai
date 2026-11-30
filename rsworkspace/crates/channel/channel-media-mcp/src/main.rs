@@ -18,7 +18,7 @@ use {
     opener::Opener,
     rmcp::ServiceExt as _,
     settings::Settings,
-    trogon_channel::{MediaReader, ensure_media_objects},
+    trogon_channel::{MediaReader, open_media_objects},
     trogon_std::env::SystemEnv,
     trogon_std::signal::shutdown_signal,
 };
@@ -34,7 +34,7 @@ async fn main() -> anyhow::Result<()> {
     let tool = MediaTool {
         opener: Opener {
             media: MediaReader::open(&js, &settings.prefix).await?,
-            objects: ensure_media_objects(&js, &settings.prefix).await?,
+            objects: open_media_objects(&js, &settings.prefix).await?,
             account: settings.account,
             wait: settings.wait,
             max_inline_bytes: settings.max_inline_bytes,

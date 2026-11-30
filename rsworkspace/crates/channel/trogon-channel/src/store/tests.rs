@@ -1189,3 +1189,18 @@ async fn a_failure_is_recorded_only_where_nothing_is() {
     }
     assert_eq!(outcome(&recovered).await, crate::MediaOutcome::Recorded(ready("o-2")));
 }
+
+/// A media tool's credentials need only read: opening the object store creates
+/// nothing, and opens what a bridge or downloader created.
+#[tokio::test]
+async fn opening_the_media_objects_creates_none() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    assert!(open_media_objects(&js, "media5").await.is_err());
+    assert!(
+        js.get_object_store("channel_media_objects_media5").await.is_err(),
+        "the failed open created nothing"
+    );
+    ensure_media_objects(&js, "media5").await.expect("provisioned");
+    assert!(open_media_objects(&js, "media5").await.is_ok());
+}

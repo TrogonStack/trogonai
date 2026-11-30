@@ -318,12 +318,25 @@ pub async fn ensure_media_objects(
     NatsObjectStore::provision(
         js,
         jetstream::object_store::Config {
-            bucket: format!("channel_media_objects_{prefix}"),
+            bucket: media_objects_bucket(prefix),
             max_age: MEDIA_RETENTION,
             ..Default::default()
         },
     )
     .await
+}
+
+/// Open the object store [`ensure_media_objects`] created, and create none: a
+/// reader of attachments needs no more than read access.
+pub async fn open_media_objects(
+    js: &jetstream::Context,
+    prefix: &str,
+) -> Result<NatsObjectStore, ProvisionObjectStoreError> {
+    NatsObjectStore::open(js, &media_objects_bucket(prefix)).await
+}
+
+fn media_objects_bucket(prefix: &str) -> String {
+    format!("channel_media_objects_{prefix}")
 }
 
 /// Opens a bucket, creating it only when JetStream says it is not there.
