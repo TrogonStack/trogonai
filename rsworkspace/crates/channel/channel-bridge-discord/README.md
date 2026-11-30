@@ -23,13 +23,15 @@ Discord ◀─ HTTP API ── channel-bridge-discord ◀── session/update
   first linked user who mentions the bot there.
 - **Mentions in a thread** of such a channel, keyed as the channel plus the
   thread: the channel's access, so a thread needs no endpoint of its own, and a
-  conversation of its own, with its own agent session and `/new`; the reply
-  goes in the thread. A forum or media channel's posts are threads of it, so
-  they need that channel linked. Discord names a thread's parent only through
-  the API, so each guild channel is looked up once (`GET /channels/{id}`, within
-  3 seconds) and remembered. A lookup that fails leaves the message for
-  redelivery rather than guessing where it belongs, and pauses lookups for 30
-  seconds so an unreachable Discord does not hold up every chat.
+  conversation of its own, with its own agent session and `/new`; the reply goes
+  in the thread. A thread quiet for `CHANNEL_THREAD_IDLE_HOURS` (a week by
+  default) is forgotten, and its session released; a later mention there starts
+  afresh. A forum or media channel's posts are threads of it, so they need that
+  channel linked. Discord names a thread's parent only through the API, so each
+  guild channel is looked up once (`GET /channels/{id}`, within 3 seconds) and
+  remembered. A lookup that fails leaves the message for redelivery rather than
+  guessing where it belongs, and pauses lookups for 30 seconds so an unreachable
+  Discord does not hold up every chat.
 - Never messages from bots, including its own.
 
 The bot's own user id is read from Discord at boot, so mentions and self

@@ -96,12 +96,11 @@ every bridge) decodes messages as they arrive and queues each behind its chat's
 running turn: one chat's messages reach the agent one at a time and in order,
 while other chats' turns run alongside it. The lane is the conversation key: the
 chat endpoint, or one thread of it on a platform that has threads (Slack,
-Discord), so
-each thread is its own conversation, with its own agent session, lane and
-`/new`, while the endpoint alone stays the unit of identity and access. A chat
-with no threads is keyed exactly as its endpoint always was. A conversation
-reached from several endpoints is still several lanes (see
-[Known gaps](#known-gaps)).
+Discord), so each thread is its own conversation, with its own agent session,
+lane and `/new`, while the endpoint alone stays the unit of identity and access.
+A chat with no threads is keyed exactly as its endpoint always was. A
+conversation reached from several endpoints is still several lanes (see [Known
+gaps](#known-gaps)).
 
 A thread's conversation that stays quiet longer than
 `CHANNEL_THREAD_IDLE_HOURS` (a week by default) is forgotten: every bridge

@@ -214,15 +214,15 @@ struct Channels {
 
 #[derive(Debug, thiserror::Error)]
 #[error("lookup refused")]
-struct Refused;
+struct LookupRefusedError;
 
 impl crate::thread_parent::ThreadParent for Channels {
-    type Error = Refused;
+    type Error = LookupRefusedError;
 
     async fn thread_parent(&self, channel: Id<ChannelMarker>) -> Result<Option<Id<ChannelMarker>>, Self::Error> {
         self.lookups.set(self.lookups.get() + 1);
         if self.failing == Some(channel.get()) {
-            return Err(Refused);
+            return Err(LookupRefusedError);
         }
         Ok(self.threads.get(&channel.get()).map(|parent| Id::new(*parent)))
     }
