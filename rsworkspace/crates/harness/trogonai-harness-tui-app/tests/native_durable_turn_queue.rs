@@ -87,11 +87,17 @@ fn accepted_native_queue_survives_a_crash_and_requires_explicit_resume() {
     let request = provider.request(2);
     let messages = request["messages"].as_array().expect("messages");
     assert!(messages.iter().any(|m| m["role"] == "user" && m["content"] == QUEUED));
-    assert!(
-        !messages
+    // The crash cut the running turn off; the queued prompt gives up continuing
+    // it, not the turn itself, so the interrupted request stays in the history
+    // the queued prompt is answered with, ahead of it.
+    let position = |content: &str| {
+        messages
             .iter()
-            .any(|m| m["role"] == "user" && m["content"] == "DURABLE_INTERRUPTED_REQUEST")
-    );
+            .position(|m| m["role"] == "user" && m["content"] == content)
+    };
+    let interrupted =
+        position("DURABLE_INTERRUPTED_REQUEST").expect("the turn the crash interrupted stays in the history");
+    assert!(interrupted < position(QUEUED).expect("the queued prompt is sent"));
     resumed.submit("Finish a fresh request after the recovered queue.");
     resumed.until("DURABLE_NEW_DONE");
     let queue_file = profile
