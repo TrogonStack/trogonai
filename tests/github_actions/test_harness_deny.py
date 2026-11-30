@@ -162,7 +162,7 @@ class HarnessDenyTest(unittest.TestCase):
         completed, records, root = self.invoke(TASK)
         self.assertEqual(completed.returncode, 0, completed.stderr)
         for argv in self.scans(records, root).values():
-            self.assertEqual(argv[-3:], ['advisories', 'bans', 'sources'])
+            self.assertEqual(argv[-4:], ['advisories', 'bans', 'licenses', 'sources'])
 
     def test_a_failing_graph_fails_the_task_after_every_graph_ran(self):
         for failing in GRAPHS.values():
@@ -187,7 +187,7 @@ class HarnessDenyTest(unittest.TestCase):
         self.assertEqual(completed.returncode, 0, completed.stderr)
         for argv in self.scans(records, root).values():
             checks = {'advisories', 'bans', 'licenses', 'sources'} & set(argv)
-            self.assertEqual(checks, {'bans', 'sources'})
+            self.assertEqual(checks, {'bans', 'licenses', 'sources'})
         completed, records, root = self.invoke(CI_ADVISORIES_TASK, failures=('workspace',))
         self.assertEqual(completed.returncode, EXIT_CODES['workspace'])
         for argv in self.scans(records, root).values():
