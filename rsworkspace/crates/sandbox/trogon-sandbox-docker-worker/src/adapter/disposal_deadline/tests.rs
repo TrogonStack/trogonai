@@ -17,11 +17,12 @@ async fn waits_inside_a_targeted_cleanup_share_one_deadline() {
     .await;
     assert_eq!(first, TARGETED_CLEANUP_BUDGET);
     assert_eq!(second, TARGETED_CLEANUP_BUDGET - Duration::from_secs(18));
-    assert_eq!(spent, Duration::ZERO);
+    assert_eq!(spent, MIN_REMOVAL_WAIT);
 }
 
 #[test]
 fn the_budget_leaves_room_inside_the_broker_reply_window() {
-    assert!(TARGETED_CLEANUP_BUDGET < trogon_sandbox_protocol::WORKER_CLEANUP_REPLY_TIMEOUT);
+    let longest = TARGETED_CLEANUP_BUDGET + MIN_REMOVAL_WAIT * 3;
+    assert!(longest < trogon_sandbox_protocol::WORKER_CLEANUP_REPLY_TIMEOUT);
     assert!(TARGETED_CLEANUP_BUDGET > CONTAINER_DISPOSAL_TIMEOUT);
 }

@@ -55,6 +55,11 @@ pub(crate) const CONTAINER_DISPOSAL_TIMEOUT: Duration = Duration::from_secs(15);
 pub(crate) const TARGETED_CLEANUP_BUDGET: Duration =
     Duration::from_secs(trogon_sandbox_protocol::WORKER_CLEANUP_REPLY_TIMEOUT.as_secs() - 5);
 
+/// The least time a removal wait gets once [`TARGETED_CLEANUP_BUDGET`] is
+/// spent, enough for a check to see a container that is already gone. A cleanup
+/// makes at most three waits, so the minimums fit the rest of the reply window.
+pub(crate) const MIN_REMOVAL_WAIT: Duration = Duration::from_secs(1);
+
 pub(crate) const OP_QUEUED: u8 = 0;
 
 pub(crate) const OP_STARTED: u8 = 1;

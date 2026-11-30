@@ -13,10 +13,10 @@ use std::time::Duration;
 
 use tokio::time::Instant;
 
-use super::{CONTAINER_DISPOSAL_TIMEOUT, TARGETED_CLEANUP_BUDGET};
+use super::{CONTAINER_DISPOSAL_TIMEOUT, MIN_REMOVAL_WAIT, TARGETED_CLEANUP_BUDGET};
 
 tokio::task_local! {
-    static DEADLINE: Instant;
+    pub(super) static DEADLINE: Instant;
 }
 
 /// Runs `cleanup` with every removal wait inside it sharing one deadline,
@@ -26,10 +26,12 @@ pub(super) async fn within_cleanup_budget<F: Future>(cleanup: F) -> F::Output {
 }
 
 /// How long the next removal wait may take: what is left of the shared
-/// deadline inside a targeted cleanup, otherwise the per-wait timeout.
+/// deadline inside a targeted cleanup, otherwise the per-wait timeout. Never
+/// less than [`MIN_REMOVAL_WAIT`], so a spent deadline does not fail a cleanup
+/// whose container is already gone.
 pub(super) fn removal_wait_limit() -> Duration {
     DEADLINE
-        .try_with(|deadline| deadline.saturating_duration_since(Instant::now()))
+        .try_with(|deadline| deadline.saturating_duration_since(Instant::now()).max(MIN_REMOVAL_WAIT))
         .unwrap_or(CONTAINER_DISPOSAL_TIMEOUT)
 }
 
