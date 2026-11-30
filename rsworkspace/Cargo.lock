@@ -13931,6 +13931,60 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogonai-harness-cli"
+version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "futures-channel",
+ "futures-executor",
+ "futures-util",
+ "rcgen",
+ "rustix 1.1.6",
+ "self_cell",
+ "serde",
+ "serde_json",
+ "signal-hook",
+ "thiserror 2.0.21",
+ "trogonai-harness-acp",
+ "trogonai-harness-agent",
+ "trogonai-harness-auth",
+ "trogonai-harness-background",
+ "trogonai-harness-commands",
+ "trogonai-harness-composition",
+ "trogonai-harness-config",
+ "trogonai-harness-contracts",
+ "trogonai-harness-egress",
+ "trogonai-harness-exec-docker",
+ "trogonai-harness-gateway",
+ "trogonai-harness-guidance",
+ "trogonai-harness-host",
+ "trogonai-harness-host-native",
+ "trogonai-harness-images",
+ "trogonai-harness-input",
+ "trogonai-harness-interaction",
+ "trogonai-harness-lsp",
+ "trogonai-harness-mcp",
+ "trogonai-harness-output",
+ "trogonai-harness-permissions",
+ "trogonai-harness-script-djs",
+ "trogonai-harness-session",
+ "trogonai-harness-skills",
+ "trogonai-harness-subagent",
+ "trogonai-harness-telemetry",
+ "trogonai-harness-terminal",
+ "trogonai-harness-text",
+ "trogonai-harness-tool-roles",
+ "trogonai-harness-tooling",
+ "trogonai-harness-tools",
+ "trogonai-harness-types",
+ "trogonai-harness-upgrade",
+ "trogonai-harness-usage",
+ "trogonai-harness-usage-ledger",
+ "trogonai-harness-workspace",
+ "zeroize",
+]
+
+[[package]]
 name = "trogonai-harness-commands"
 version = "0.0.1"
 dependencies = [
@@ -14897,6 +14951,61 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogonai-harness-tui-app"
+version = "0.0.1"
+dependencies = [
+ "async-trait",
+ "futures-channel",
+ "futures-executor",
+ "futures-util",
+ "rcgen",
+ "rustix 1.1.6",
+ "self_cell",
+ "serde",
+ "serde_json",
+ "signal-hook",
+ "thiserror 2.0.21",
+ "trogonai-harness-acp",
+ "trogonai-harness-agent",
+ "trogonai-harness-auth",
+ "trogonai-harness-background",
+ "trogonai-harness-cli",
+ "trogonai-harness-commands",
+ "trogonai-harness-composition",
+ "trogonai-harness-config",
+ "trogonai-harness-contracts",
+ "trogonai-harness-core",
+ "trogonai-harness-egress",
+ "trogonai-harness-exec-docker",
+ "trogonai-harness-gateway",
+ "trogonai-harness-host",
+ "trogonai-harness-host-native",
+ "trogonai-harness-images",
+ "trogonai-harness-input",
+ "trogonai-harness-interaction",
+ "trogonai-harness-lsp",
+ "trogonai-harness-mcp",
+ "trogonai-harness-output",
+ "trogonai-harness-permissions",
+ "trogonai-harness-render",
+ "trogonai-harness-session",
+ "trogonai-harness-skills",
+ "trogonai-harness-subagent",
+ "trogonai-harness-terminal",
+ "trogonai-harness-text",
+ "trogonai-harness-tool-roles",
+ "trogonai-harness-tooling",
+ "trogonai-harness-tools",
+ "trogonai-harness-tui",
+ "trogonai-harness-types",
+ "trogonai-harness-upgrade",
+ "trogonai-harness-usage",
+ "trogonai-harness-usage-ledger",
+ "trogonai-harness-workspace",
+ "zeroize",
+]
+
+[[package]]
 name = "trogonai-harness-types"
 version = "0.0.1"
 dependencies = [
@@ -14970,6 +15079,58 @@ dependencies = [
  "async-trait",
  "trogonai-harness-host",
  "wit-bindgen 0.62.0",
+]
+
+[[package]]
+name = "trogonai-harness-wasmtime-host"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "bytes",
+ "futures-executor",
+ "futures-util",
+ "http",
+ "http-body-util",
+ "opentelemetry-proto",
+ "prost",
+ "rustix 1.1.6",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "trogonai-harness-acp",
+ "trogonai-harness-agent",
+ "trogonai-harness-auth",
+ "trogonai-harness-config",
+ "trogonai-harness-contracts",
+ "trogonai-harness-gateway",
+ "trogonai-harness-host",
+ "trogonai-harness-host-native",
+ "trogonai-harness-images",
+ "trogonai-harness-lsp",
+ "trogonai-harness-mcp",
+ "trogonai-harness-output",
+ "trogonai-harness-permissions",
+ "trogonai-harness-script-djs",
+ "trogonai-harness-session",
+ "trogonai-harness-subagent",
+ "trogonai-harness-telemetry",
+ "trogonai-harness-terminal",
+ "trogonai-harness-text",
+ "trogonai-harness-tool-roles",
+ "trogonai-harness-tool-text",
+ "trogonai-harness-tooling",
+ "trogonai-harness-tools",
+ "trogonai-harness-types",
+ "trogonai-harness-usage",
+ "trogonai-harness-workspace",
+ "wasmparser 0.258.3",
+ "wasmtime 49.0.7",
+ "wasmtime-wasi",
+ "wasmtime-wasi-http",
+ "wat",
 ]
 
 [[package]]
@@ -15812,7 +15973,7 @@ dependencies = [
  "wasmtime-internal-slab",
  "wasmtime-internal-unwinder 36.0.23",
  "wasmtime-internal-versioned-export-macros 36.0.23",
- "wasmtime-internal-winch",
+ "wasmtime-internal-winch 36.0.23",
  "windows-sys 0.60.2",
 ]
 
@@ -15864,6 +16025,7 @@ dependencies = [
  "wasmtime-internal-jit-icache-coherence",
  "wasmtime-internal-unwinder 49.0.7",
  "wasmtime-internal-versioned-export-macros 49.0.7",
+ "wasmtime-internal-winch 49.0.7",
  "wat",
  "windows-sys 0.61.2",
  "wit-parser 0.258.3",
@@ -16173,7 +16335,24 @@ dependencies = [
  "wasmparser 0.236.1",
  "wasmtime-environ 36.0.23",
  "wasmtime-internal-cranelift 36.0.23",
- "winch-codegen",
+ "winch-codegen 36.0.23",
+]
+
+[[package]]
+name = "wasmtime-internal-winch"
+version = "49.0.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd54b05de447d29f1ea1e0d0ed53f4fec88b1fa4df36048b88b49f5bb96991ad"
+dependencies = [
+ "cranelift-codegen 0.136.7",
+ "gimli 0.33.0",
+ "log",
+ "object 0.40.0",
+ "target-lexicon",
+ "wasmparser 0.258.3",
+ "wasmtime-environ 49.0.7",
+ "wasmtime-internal-cranelift 49.0.7",
+ "winch-codegen 49.0.7",
 ]
 
 [[package]]
@@ -16480,6 +16659,25 @@ dependencies = [
  "wasmtime-environ 36.0.23",
  "wasmtime-internal-cranelift 36.0.23",
  "wasmtime-internal-math",
+]
+
+[[package]]
+name = "winch-codegen"
+version = "49.0.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4f3418379981e59c35c3340db54210c052ebdb46855e7dc84a4d6f0fe81cfa29"
+dependencies = [
+ "cranelift-assembler-x64 0.136.7",
+ "cranelift-codegen 0.136.7",
+ "gimli 0.33.0",
+ "regalloc2 0.15.3",
+ "smallvec",
+ "target-lexicon",
+ "thiserror 2.0.21",
+ "wasmparser 0.258.3",
+ "wasmtime-environ 49.0.7",
+ "wasmtime-internal-core",
+ "wasmtime-internal-cranelift 49.0.7",
 ]
 
 [[package]]

@@ -1,0 +1,230 @@
+//! Code mode, end to end: a scripted model asks `trogonai-agent ask` to run a
+//! program that calls a real MCP server, and only what the program keeps comes
+//! back to the model.
+//!
+//! Each runs once on djs, which is built into the agent, and once on the
+//! QuickJS component. The QuickJS runs need
+//! `target/components/trogonai-script-sandbox.wasm`, which
+//! `mise run harness:component-script-sandbox` builds with wasi-sdk, so they are
+//! ignored by default; run them with `--ignored` after building it.
+
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use terminal_acceptance_tests::Reply;
+
+#[path = "support/terminal_acceptance.rs"]
+mod terminal_acceptance_tests;
+
+const FINISHED: &str = "CODE_MODE_FINISHED";
+
+/// Keeps two small facts about a result that is more than a megabyte long.
+const PROGRAM: &str = r#"
+const large = await mcp.call("mcp_bulk_large", {});
+return { server: large.server, truncated: large.result.truncated === true };
+"#;
+
+/// Reports whether the call was refused instead of failing the program.
+const CATCHING_PROGRAM: &str = r#"
+try { await mcp.call("mcp_bulk_large", {}); return "ran"; }
+catch (error) { return String(error.message).includes("permission") ? "refused by permission" : String(error.message); }
+"#;
+
+/// Finds the tool, reads its schema and calls it, all inside the program.
+const DISCOVERING_PROGRAM: &str = r#"
+const found = await mcp.search("large", { detail: "name" });
+const tool = await mcp.describe(found[0].name);
+const large = await mcp.call(tool.name, {});
+return { name: tool.name, schema: typeof tool.inputSchema, server: large.server };
+"#;
+
+fn component() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../target/components/trogonai-script-sandbox.wasm")
+}
+
+fn replies(program: &str) -> Vec<terminal_acceptance_tests::Reply> {
+    vec![
+        Reply::Tool {
+            id: "script",
+            name: "mcp_run_script",
+            arguments: json!({ "code": program }),
+        },
+        Reply::Text(FINISHED),
+    ]
+}
+
+/// Allows the program and, when `allow_inner` is set, the MCP tool it calls.
+fn configure(profile: &terminal_acceptance_tests::Profile, allow_inner: bool) {
+    let path = profile.home().join(".trogonai-agent/settings.json");
+    let mut settings: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let mut permission = json!({ "*": "deny", "mcp_run_script": "allow" });
+    if allow_inner {
+        permission["mcp_bulk_large"] = json!("allow");
+    }
+    settings["permission"] = permission;
+    std::fs::write(path, settings.to_string()).unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mcp_large_text_server.py");
+    std::fs::write(
+        profile.home().join(".trogonai-agent/mcp.json"),
+        json!({"mcp":{"bulk":{
+            "command":"/usr/bin/python3", "args":["-I","-S",fixture], "required":true
+        }}})
+        .to_string(),
+    )
+    .unwrap();
+}
+
+/// Runs `ask` with code mode on `engine`: `djs`, or the QuickJS component's path.
+fn run_ask(profile: &terminal_acceptance_tests::Profile, engine: &OsStr) {
+    let stdout = profile.home().join("stdout.internal.trogonai.md");
+    let stderr = profile.home().join("stderr.internal.trogonai.md");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"))
+        .arg("ask")
+        .arg("--no-save")
+        .arg("Run the controlled tool acceptance request.")
+        .env_clear()
+        .env("HOME", profile.home())
+        .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+        .env("SHELL", "/bin/bash")
+        .env("TERM", "xterm-256color")
+        .env("NO_PROXY", "127.0.0.1,localhost")
+        .env("TROGONAI_AGENT_DISABLE_KEYCHAIN", "1")
+        .env("TROGONAI_AGENT_AUTO_UPGRADE", "0")
+        .env("TROGONAI_AGENT_SCRIPT_SANDBOX", engine)
+        .current_dir(profile.workspace())
+        .stdin(Stdio::null())
+        .stdout(std::fs::File::create(stdout).unwrap())
+        .stderr(std::fs::File::create(&stderr).unwrap())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert!(
+                status.success(),
+                "native ask failed: {}",
+                std::fs::read_to_string(stderr).unwrap()
+            );
+            return;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!(
+                "native ask exceeded its bound: {}",
+                std::fs::read_to_string(stderr).unwrap()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn result(request: &Value, id: &str) -> String {
+    request["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["role"] == "tool" && message["tool_call_id"] == id)
+        .unwrap()["content"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn advertised(request: &Value) -> Vec<String> {
+    request["tools"]
+        .as_array()
+        .map(|tools| {
+            tools
+                .iter()
+                .filter_map(|tool| tool["function"]["name"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn only_what_the_program_keeps_reaches_the_model(engine: &OsStr) {
+    let provider = terminal_acceptance_tests::Provider::new(replies(PROGRAM));
+    let profile = terminal_acceptance_tests::Profile::new("code-mode-keeps", Some(provider.url()), false);
+    configure(&profile, true);
+    provider.retain_requests(&profile);
+    run_ask(&profile, engine);
+
+    assert!(
+        advertised(&provider.request(0)).contains(&"mcp_run_script".to_owned()),
+        "mcp_run_script is offered when the host has a sandbox"
+    );
+    let told = result(&provider.request(1), "script");
+    assert_eq!(
+        told,
+        "{\"server\":\"bulk\",\"truncated\":true}\n\n[mcp_run_script made 1 call: mcp_bulk_large ok]"
+    );
+}
+
+fn a_call_the_rules_do_not_allow_is_refused_to_the_program(engine: &OsStr) {
+    let provider = terminal_acceptance_tests::Provider::new(replies(CATCHING_PROGRAM));
+    let profile = terminal_acceptance_tests::Profile::new("code-mode-refused", Some(provider.url()), false);
+    configure(&profile, false);
+    provider.retain_requests(&profile);
+    run_ask(&profile, engine);
+
+    let told = result(&provider.request(1), "script");
+    assert_eq!(
+        told,
+        "\"refused by permission\"\n\n[mcp_run_script made 1 call: mcp_bulk_large refused]"
+    );
+}
+
+fn a_program_finds_a_tool_without_the_model_seeing_its_schema(engine: &OsStr) {
+    let provider = terminal_acceptance_tests::Provider::new(replies(DISCOVERING_PROGRAM));
+    let profile = terminal_acceptance_tests::Profile::new("code-mode-discovers", Some(provider.url()), false);
+    configure(&profile, true);
+    provider.retain_requests(&profile);
+    run_ask(&profile, engine);
+
+    let told = result(&provider.request(1), "script");
+    assert_eq!(
+        told,
+        "{\"name\":\"mcp_bulk_large\",\"schema\":\"object\",\"server\":\"bulk\"}\n\n[mcp_run_script made 1 call: mcp_bulk_large ok; 2 lookups]"
+    );
+    assert!(
+        !advertised(&provider.request(1)).contains(&"mcp_bulk_large".to_owned()),
+        "the program's lookups must not advertise the tool to the model"
+    );
+}
+
+#[test]
+fn only_what_the_program_keeps_reaches_the_model_on_djs() {
+    only_what_the_program_keeps_reaches_the_model(OsStr::new("djs"));
+}
+
+#[test]
+#[ignore = "needs target/components/trogonai-script-sandbox.wasm; run mise run harness:component-script-sandbox"]
+fn only_what_the_program_keeps_reaches_the_model_on_quickjs() {
+    only_what_the_program_keeps_reaches_the_model(component().as_os_str());
+}
+
+#[test]
+fn a_call_the_rules_do_not_allow_is_refused_to_the_program_on_djs() {
+    a_call_the_rules_do_not_allow_is_refused_to_the_program(OsStr::new("djs"));
+}
+
+#[test]
+#[ignore = "needs target/components/trogonai-script-sandbox.wasm; run mise run harness:component-script-sandbox"]
+fn a_call_the_rules_do_not_allow_is_refused_to_the_program_on_quickjs() {
+    a_call_the_rules_do_not_allow_is_refused_to_the_program(component().as_os_str());
+}
+
+#[test]
+fn a_program_finds_a_tool_without_the_model_seeing_its_schema_on_djs() {
+    a_program_finds_a_tool_without_the_model_seeing_its_schema(OsStr::new("djs"));
+}
+
+#[test]
+#[ignore = "needs target/components/trogonai-script-sandbox.wasm; run mise run harness:component-script-sandbox"]
+fn a_program_finds_a_tool_without_the_model_seeing_its_schema_on_quickjs() {
+    a_program_finds_a_tool_without_the_model_seeing_its_schema(component().as_os_str());
+}
