@@ -254,7 +254,7 @@ fn meta(value: serde_json::Value) -> serde_json::Map<String, serde_json::Value> 
     }
 }
 
-/// An fx-style client: host tools offered in the capabilities' `_meta`, and
+/// A trogonai-agent style client: host tools offered in the capabilities' `_meta`, and
 /// `_meta` on the request itself.
 fn discord(version: &str) -> InitializeRequest {
     InitializeRequest::new(ProtocolVersion::V1)

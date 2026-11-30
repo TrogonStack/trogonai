@@ -8,7 +8,7 @@
 //! `docs/research/acp/host-role-and-invocation.md` for the role this fills.
 //!
 //! Which agent runs is configuration only (`ACP_HOST_AGENT`), so swapping
-//! Claude Code for Codex, Gemini, Pi, or fx is a restart with a different
+//! Claude Code for Codex, Gemini, Pi, or trogonai-agent is a restart with a different
 //! command, not a code change.
 
 mod agent_launch;
