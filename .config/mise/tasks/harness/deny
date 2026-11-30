@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-#MISE description="Check the harness dependency graphs against rsworkspace/crates/harness/deny.toml: advisories, bans and sources"
-#USAGE arg "[check]..." help="cargo-deny checks to run (advisories, bans, sources); all three when none is given"
+#MISE description="Check the harness dependency graphs against rsworkspace/crates/harness/deny.toml: advisories, bans, licenses and sources"
+#USAGE arg "[check]..." help="cargo-deny checks to run (advisories, bans, licenses, sources); all four when none is given"
 """Run cargo-deny over every dependency graph the harness ships.
 
 The harness crates share rsworkspace with the rest of the monorepo, so that
@@ -23,7 +23,7 @@ WORKSPACE = ROOT / "rsworkspace"
 HARNESS = WORKSPACE / "crates" / "harness"
 CONFIG = HARNESS / "deny.toml"
 # The checks deny.toml configures.
-DEFAULT_CHECKS = ("advisories", "bans", "sources")
+DEFAULT_CHECKS = ("advisories", "bans", "licenses", "sources")
 STANDALONE = [
     WORKSPACE / "fuzz" / "trogonai-harness-fuzz" / "Cargo.toml",
     WORKSPACE / "standalone" / "trogonai-harness-script-sandbox" / "Cargo.toml",

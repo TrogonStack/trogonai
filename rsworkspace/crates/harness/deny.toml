@@ -16,6 +16,27 @@ unsound = "all"
 yanked = "warn"
 ignore = []
 
+[licenses]
+version = 2
+confidence-threshold = 0.8
+# Every license the harness graphs use. A crate offered under "A OR B" is
+# accepted when one side is listed.
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception", # wasmtime and cranelift
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CDLA-Permissive-2.0", # webpki-roots, the CCADB trust-anchor data
+    "ISC",
+    "MIT",
+    "NCSA", # libfuzzer-sys declares this for its bundled runtime
+    "Unicode-3.0", # icu_* and unicode-ident
+    "Unlicense",
+    "Zlib",
+]
+exceptions = []
+
 [bans]
 # Two versions of one crate is a warning so a duplicate stays visible without
 # failing the build. Wildcards are allowed because the harness crates depend on

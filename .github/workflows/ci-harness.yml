@@ -96,7 +96,7 @@ jobs:
       - name: Keep the terminal UI out of the headless binary
         run: mise run --skip-tools github:workflows:ci-harness:headless-build
 
-      - name: Check bans and sources
+      - name: Check bans, licenses and sources
         run: mise run --skip-tools github:workflows:ci-harness:deny
 
   wasm:
