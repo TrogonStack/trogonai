@@ -20,9 +20,11 @@ use crate::constants::{DEFAULT_TEMP_DIR, TEMP_DIR_VARIABLE};
 
 /// The bytes of one cue, as they ship inside trogonai.
 ///
-/// The chimes are rendered at 48kHz and encoded as AAC. `click` has no recipe
-/// to re-render from, so it stays the original IMA4 CAF, which is why it is
-/// the one cue whose name does not end in `.m4a`.
+/// The chimes are derived from cuelume's MIT-licensed recipes by Daniel Belyi,
+/// rendered at 48kHz and encoded as AAC. `click` has no recipe to re-render
+/// from, so it stays the original IMA4 CAF, which is why it is the one cue
+/// whose name does not end in `.m4a`. The cuelume copyright and license
+/// notice is kept in `assets/LICENSE-cuelume`.
 #[must_use]
 pub const fn chime(cue: Cue) -> &'static [u8] {
     match cue {

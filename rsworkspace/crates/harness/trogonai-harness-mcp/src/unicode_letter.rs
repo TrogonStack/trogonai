@@ -1,4 +1,6 @@
 //! The Unicode Letter property, as a table.
+//!
+//! Unicode data is used under <https://www.unicode.org/license.txt>.
 
 mod constants;
 use constants::RANGES;

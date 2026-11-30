@@ -21,3 +21,6 @@ The packages were resolved from the default WebAssembly package registry with:
 ```sh
 wkg wit fetch --type wit wit
 ```
+
+The adjacent `LICENSE.md` is copied verbatim from
+<https://github.com/WebAssembly/WASI/blob/v0.3.0/LICENSE.md>.
