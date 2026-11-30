@@ -1,4 +1,4 @@
-use super::constants::{FREEZE_SETTLE_BACKOFF_BASE, FREEZE_SETTLE_BACKOFF_MAX};
+use super::constants::{FREEZE_SETTLE_BACKOFF_BASE, FREEZE_SETTLE_BACKOFF_MAX, LAUNCH_KEY_LOST_GRACE};
 use super::region_error::RegionError;
 use super::spec_validation_error::SpecValidationError;
 use super::*;
@@ -61,6 +61,39 @@ pub(super) fn foreground_run_command_timeout(
     let command = Duration::from_secs(u64::from(timeout_seconds.max(1)));
     let lease_left = lease_deadline.duration_since(now).unwrap_or_default();
     command.min(lease_left) + PROVIDER_RUN_COMMAND_GRACE
+}
+
+/// How long the broker waits on the worker for a dispatch of `req` starting at `at`.
+pub(super) fn run_command_dispatch_timeout(
+    lease_deadline: SystemTime,
+    req: &RunCommandRequest,
+    at: SystemTime,
+) -> Duration {
+    if matches!(
+        req.execution,
+        trogon_sandbox_contract::CommandExecution::Detached { .. }
+    ) {
+        detached_start_timeout(lease_deadline, at)
+    } else {
+        foreground_run_command_timeout(req.timeout_seconds, lease_deadline, at)
+    }
+}
+
+/// Whether a pending launch is past any timeout its dispatch could still be
+/// inside. The timeout is the one its dispatch started with, at the claim's
+/// stamp, because a lease deadline caps one computed later by more.
+pub(super) fn launch_lost(
+    lease_deadline: SystemTime,
+    req: &RunCommandRequest,
+    launch: &CommandLaunch,
+    now: SystemTime,
+) -> bool {
+    launch.recorded_at.is_some_and(|at| {
+        launch.older_than(
+            run_command_dispatch_timeout(lease_deadline, req, at) + LAUNCH_KEY_LOST_GRACE,
+            now,
+        )
+    })
 }
 
 pub(super) fn retired_launch_reply() -> RunCommandResponse {

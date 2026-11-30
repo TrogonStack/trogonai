@@ -72,11 +72,9 @@ impl CommandLaunchStore for InMemoryCommandLaunchStore {
         if let Some((existing, _)) = journal.launches.get(&slot) {
             return Ok(Claim::Existing(existing.clone()));
         }
-        journal.launches.insert(
-            slot,
-            (CommandLaunch::new(fingerprint, LaunchState::Pending), Instant::now()),
-        );
-        Ok(Claim::Claimed)
+        let pending = CommandLaunch::new(fingerprint, LaunchState::Pending);
+        journal.launches.insert(slot, (pending.clone(), Instant::now()));
+        Ok(Claim::Claimed(pending))
     }
 
     async fn retain_cancellation_authority(

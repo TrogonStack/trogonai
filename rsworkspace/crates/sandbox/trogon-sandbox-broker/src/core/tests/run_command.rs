@@ -1,4 +1,5 @@
 use super::*;
+use crate::core::helpers::{detached_start_timeout, foreground_run_command_timeout};
 use trogon_sandbox_contract::{CommandDeadline, CommandEnv, CommandExecution, LaunchKey, RedactValues};
 
 #[test]
@@ -288,11 +289,21 @@ async fn run_command_no_worker_listening_frees_its_launch_key() -> TestResult {
     Ok(())
 }
 
+fn journal_limited_to(finish_limit: usize) -> FaultyLaunchStore {
+    FaultyLaunchStore {
+        finish_limit: Some(finish_limit),
+        ..Default::default()
+    }
+}
+
 #[tokio::test]
 async fn an_oversize_reply_is_journaled_trimmed_so_a_retry_gets_a_definite_answer() -> TestResult {
     let stdout = "x".repeat(LAUNCH_JOURNAL_MAX_REPLY_BYTES * 2);
-    let (core, bus, lease_id) =
-        core_with_size_limited_journal(completed_with_stdout(&stdout), LAUNCH_JOURNAL_MAX_REPLY_BYTES + 4096).await?;
+    let (core, bus, lease_id) = core_with_launch_store(
+        completed_with_stdout(&stdout),
+        journal_limited_to(LAUNCH_JOURNAL_MAX_REPLY_BYTES + 4096),
+    )
+    .await?;
 
     let first = core.handle_run_command(keyed_command(&lease_id, "launch-1")?).await;
     let retry = core.handle_run_command(keyed_command(&lease_id, "launch-1")?).await;
@@ -311,7 +322,8 @@ async fn an_oversize_reply_is_journaled_trimmed_so_a_retry_gets_a_definite_answe
 
 #[tokio::test]
 async fn a_reply_the_journal_cannot_keep_at_all_replays_a_marker_not_in_flight() -> TestResult {
-    let (core, bus, lease_id) = core_with_size_limited_journal(completed_with_stdout(&"x".repeat(4096)), 1024).await?;
+    let (core, bus, lease_id) =
+        core_with_launch_store(completed_with_stdout(&"x".repeat(4096)), journal_limited_to(1024)).await?;
 
     let first = core.handle_run_command(keyed_command(&lease_id, "launch-1")?).await;
     let retry = core.handle_run_command(keyed_command(&lease_id, "launch-1")?).await;
@@ -348,6 +360,48 @@ async fn a_recent_pending_launch_key_is_not_taken_as_lost() -> TestResult {
     seed_launch(&core, &lease_id, "in-flight", LaunchState::Pending, Duration::ZERO).await?;
     let response = core.handle_run_command(keyed_command(&lease_id, "in-flight")?).await;
     assert_ne!(response, lost_launch_reply());
+    assert_eq!(bus.dispatches(), 0);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pending_launch_near_the_lease_deadline_is_judged_by_the_timeout_it_was_dispatched_with() -> TestResult {
+    let (core, bus, lease_id) = core_with_counting_worker(completed_with_stdout("late"), Duration::ZERO).await?;
+    let mut record = running_source_record(&TenantId::new("test-tenant")?, &lease_id)?;
+    record.deadline = SystemTime::now() + Duration::from_secs(20);
+    core.active_leases.put(&record).await?;
+    // Dispatched 60s ago with 80s of lease left, so it may wait 85s more for the
+    // worker; 20s of lease left now would cap a fresh timeout below its age.
+    seed_launch(
+        &core,
+        &lease_id,
+        "capped",
+        LaunchState::Pending,
+        Duration::from_secs(60),
+    )
+    .await?;
+
+    let response = core.handle_run_command(keyed_command(&lease_id, "capped")?).await;
+
+    assert_ne!(response, lost_launch_reply());
+    assert_eq!(bus.dispatches(), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_claim_given_up_before_dispatch_does_not_run() -> TestResult {
+    let store = FaultyLaunchStore {
+        forget_on_claim: true,
+        ..Default::default()
+    };
+    let (core, bus, lease_id) = core_with_launch_store(completed_with_stdout("ran"), store).await?;
+
+    let response = core.handle_run_command(keyed_command(&lease_id, "given-up")?).await;
+
+    assert!(
+        matches!(response, RunCommandResponse::Denied(LeaseError::Backend { .. })),
+        "{response:?}"
+    );
     assert_eq!(bus.dispatches(), 0);
     Ok(())
 }
