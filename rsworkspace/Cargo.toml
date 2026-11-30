@@ -206,6 +206,9 @@ agent-client-protocol = { version = "=5.6.1", features = [
 ] }
 # Keep the direct schema pin identical to the SDK's exact requirement so all
 # consumers share one set of protocol types and unified feature flags.
+# trogonai-harness-acp tests turn on `unstable_protocol_v2`, which removes
+# `ProtocolVersion::LATEST` from every crate built alongside them, so name the
+# version (`ProtocolVersion::V1`) instead of relying on `LATEST`.
 agent-client-protocol-schema = { version = "=1.22.0", default-features = false }
 # Server side only: the client feature requires reqwest 0.13, which conflicts
 # with the workspace's exact reqwest pin.

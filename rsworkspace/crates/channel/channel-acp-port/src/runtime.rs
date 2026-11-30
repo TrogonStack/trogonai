@@ -385,7 +385,7 @@ where
         &self,
         bridge: &AcpBridge,
     ) -> Result<agent_client_protocol::v1::schema::InitializeResponse, RunError> {
-        let request = InitializeRequest::new(ProtocolVersion::LATEST).client_info(self.client_info.clone());
+        let request = InitializeRequest::new(ProtocolVersion::V1).client_info(self.client_info.clone());
         let mut backoff = INITIALIZE_BACKOFF_START;
         loop {
             match bridge.initialize(request.clone()).await {

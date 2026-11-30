@@ -78,7 +78,7 @@ impl RuntimeFixture {
             let id = acp_nats::wire::response_id_from_request_headers(&request.headers.unwrap_or_default());
             let response = match answer {
                 Answer::Accept => {
-                    acp_nats::wire::encode_success(id, &InitializeResponse::new(ProtocolVersion::LATEST)).unwrap()
+                    acp_nats::wire::encode_success(id, &InitializeResponse::new(ProtocolVersion::V1)).unwrap()
                 }
                 Answer::Refuse => acp_nats::wire::encode_agent_error(
                     id,
