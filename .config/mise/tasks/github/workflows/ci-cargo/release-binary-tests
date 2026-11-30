@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+#MISE description="Run the auth entry point and terminal scenario tests against release builds and refuse a skipped scenario"
+#MISE depends=["harness:components"]
+set -euo pipefail
+
+# The Cargo-only job runs these tests in the debug profile. Users run the
+# release binary, which embeds the tool components, so raw mode, signals and
+# terminal restore are checked on that build too. The fixtures expect the
+# settings they write to come out owner-only under this umask.
+umask 0022
+root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+cd "$root/rsworkspace"
+log="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/trogonai-release-pty.log"
+
+cargo test --locked --release -p trogonai-harness-cli --test production_auth_entry_point -- --nocapture --test-threads=1
+cargo test --locked --release -p trogonai-harness-tui-app --test release_binary_pty -- --nocapture --test-threads=1 2>&1 | tee "$log"
+
+# A scenario that cannot get a controlling terminal reports itself skipped or
+# ignored instead of failing; on CI that is a lost check, not a pass.
+if grep -qE 'SKIPP?ED|[1-9][0-9]* ignored' "$log"; then
+  echo "release terminal scenarios were skipped" >&2
+  exit 1
+fi
