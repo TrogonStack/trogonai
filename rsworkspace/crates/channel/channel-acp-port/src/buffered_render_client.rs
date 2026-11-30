@@ -4,7 +4,7 @@ mod tests;
 use acp_nats::ClientHandler;
 use agent_client_protocol::v1::schema::{
     ContentBlock, RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse, SessionNotification,
-    SessionUpdate, ToolCallId, ToolCallStatus,
+    SessionUpdate, ToolCall, ToolCallId, ToolCallStatus, ToolCallUpdate,
 };
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -39,22 +39,64 @@ pub struct Progress {
 #[derive(Default)]
 struct SessionTurn {
     text: String,
-    /// Tool calls started and not yet finished, in the order they started,
-    /// each with its title.
-    running: Vec<(ToolCallId, String)>,
-    /// Whether any tool ran, so a turn that acted without writing a word still
-    /// answers.
-    used_tools: bool,
-    /// Whether any tool failed, so that answer does not claim success.
-    tool_failed: bool,
+    /// Every tool call this turn announced, in the order they started. Finished
+    /// ones stay, so the turn knows it acted, and a later update about one is
+    /// not taken for a new call.
+    tools: Vec<Tool>,
+}
+
+/// One tool call as the agent last described it.
+struct Tool {
+    id: ToolCallId,
+    title: String,
+    status: ToolCallStatus,
+}
+
+impl Tool {
+    /// A finished call stays finished: only another finished status replaces
+    /// one, and the agent's last word on whether it failed stands.
+    fn update(&mut self, title: Option<&str>, status: Option<ToolCallStatus>) {
+        if let Some(title) = title {
+            self.title = one_line_title(title);
+        }
+        if let Some(status) = status
+            && (finished(status) || !finished(self.status))
+        {
+            self.status = status;
+        }
+    }
 }
 
 impl SessionTurn {
+    fn tool_mut(&mut self, id: &ToolCallId) -> Option<&mut Tool> {
+        self.tools.iter_mut().find(|tool| tool.id == *id)
+    }
+
+    fn announce_tool(&mut self, call: ToolCall) {
+        match self.tool_mut(&call.tool_call_id) {
+            Some(tool) => tool.update(Some(&call.title), Some(call.status)),
+            None => self.tools.push(Tool {
+                title: one_line_title(&call.title),
+                id: call.tool_call_id,
+                status: call.status,
+            }),
+        }
+    }
+
+    /// Only a call this turn announced: an agent announces a call before it
+    /// updates it, so any other id is an earlier turn's, arriving late.
+    fn update_tool(&mut self, update: &ToolCallUpdate) {
+        if let Some(tool) = self.tool_mut(&update.tool_call_id) {
+            tool.update(update.fields.title.as_deref(), update.fields.status);
+        }
+    }
+
     fn progress(&self) -> Option<Progress> {
         let status = self
-            .running
-            .last()
-            .map(|(_, title)| format!("{TOOL_RUNNING_PREFIX}{title}…"));
+            .tools
+            .iter()
+            .rfind(|tool| !finished(tool.status))
+            .map(|tool| format!("{TOOL_RUNNING_PREFIX}{}…", tool.title));
         (has_text(&self.text) || status.is_some()).then(|| Progress {
             text: self.text.clone(),
             status,
@@ -66,9 +108,9 @@ impl SessionTurn {
     fn reply(self) -> Option<String> {
         if has_text(&self.text) {
             Some(self.text)
-        } else if self.tool_failed {
+        } else if self.tools.iter().any(|tool| tool.status == ToolCallStatus::Failed) {
             Some(TOOLS_FAILED_REPLY.to_string())
-        } else if self.used_tools {
+        } else if !self.tools.is_empty() {
             Some(TOOLS_ONLY_REPLY.to_string())
         } else {
             None
@@ -133,7 +175,7 @@ impl BufferedRenderClient {
 }
 
 /// Whitespace alone is nothing to show or send.
-fn has_text(text: &str) -> bool {
+pub(crate) fn has_text(text: &str) -> bool {
     !text.trim().is_empty()
 }
 
@@ -167,26 +209,8 @@ impl ClientHandler for BufferedRenderClient {
                     self.turn(session, |turn| turn.text.push_str(&text.text));
                 }
             }
-            SessionUpdate::ToolCall(call) => self.turn(session, |turn| {
-                turn.used_tools = true;
-                turn.tool_failed |= call.status == ToolCallStatus::Failed;
-                if !finished(call.status) {
-                    turn.running.push((call.tool_call_id, one_line_title(&call.title)));
-                }
-            }),
-            SessionUpdate::ToolCallUpdate(update) => self.existing_turn(session, |turn| {
-                let id = &update.tool_call_id;
-                turn.tool_failed |= update.fields.status == Some(ToolCallStatus::Failed);
-                if update.fields.status.is_some_and(finished) {
-                    turn.running.retain(|(running, _)| running != id);
-                } else if let Some(title) = update.fields.title {
-                    let title = one_line_title(&title);
-                    match turn.running.iter_mut().find(|(running, _)| running == id) {
-                        Some((_, current)) => *current = title,
-                        None => turn.running.push((id.clone(), title)),
-                    }
-                }
-            }),
+            SessionUpdate::ToolCall(call) => self.turn(session, |turn| turn.announce_tool(call)),
+            SessionUpdate::ToolCallUpdate(update) => self.existing_turn(session, |turn| turn.update_tool(&update)),
             other => {
                 debug!(session_id = %args.session_id, update = ?std::mem::discriminant(&other), "Ignoring a session update the chat does not show");
             }

@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use tracing::warn;
 
-use crate::buffered_render_client::{BufferedRenderClient, Progress};
+use crate::buffered_render_client::{BufferedRenderClient, Progress, has_text};
 use crate::outbound::EditText;
 
 /// A timer whose first tick is one period from now rather than at once, and
@@ -113,9 +113,6 @@ impl<M> LiveReply<M> {
         self.shown.is_empty()
     }
 
-    /// Bring what the user sees up to `text`: chunks already showing it are
-    /// left alone, chunks that changed are edited, and chunks that are new are
-    /// sent. Stops at the first failure, leaving everything before it shown.
     /// Show a turn under way: its text, and below it the status line, but
     /// only where the line fits in the messages already showing. A line that
     /// would spill into a message of its own is left out, since a message can
@@ -148,6 +145,9 @@ impl<M> LiveReply<M> {
         result
     }
 
+    /// Bring what the user sees up to `text`: chunks already showing it are
+    /// left alone, chunks that changed are edited, and chunks that are new are
+    /// sent. Stops at the first failure, leaving everything before it shown.
     pub(crate) async fn show<T, O>(&mut self, outbound: &O, to: T, text: &str) -> Result<(), O::Error>
     where
         T: Copy,
@@ -169,9 +169,4 @@ impl<M> LiveReply<M> {
         }
         Ok(())
     }
-}
-
-/// Whitespace alone is nothing to show.
-fn has_text(text: &str) -> bool {
-    !text.trim().is_empty()
 }
