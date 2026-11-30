@@ -41,7 +41,7 @@ jobs:
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
         with:
-          install-args: rust python buf cargo:cargo-component cargo:wasm-tools
+          install-args: rust python buf cargo:cargo-component cargo:wasm-tools github:WebAssembly/wasi-sdk
 
       - name: Cache dependencies
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2

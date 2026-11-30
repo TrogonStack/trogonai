@@ -62,7 +62,7 @@ in the rust entry's `targets` option, such as
 `rust = { version = "...", targets = "wasm32-unknown-unknown" }`, also gets
 `@mise_rust//:rust_toolchain_<target>`, which compiles for that target on the
 host. Register it next to `@mise_rust//:rust_toolchain`. Only
-`wasm32-unknown-unknown` is supported so far. The Node.js
+`wasm32-unknown-unknown` and `wasm32-wasip2` are supported so far. The Node.js
 toolchain supports macOS and Linux hosts on ARM64 and x86-64.
 
 Bazel does not watch files in repositories that another module extension

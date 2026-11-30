@@ -37,6 +37,13 @@ _RUST_TARGETS = {
         staticlib_ext = ".a",
         stdlib_linkflags = [],
     ),
+    "wasm32-wasip2": struct(
+        constraints = ["@platforms//cpu:wasm32", "@platforms//os:wasi"],
+        binary_ext = ".wasm",
+        dylib_ext = ".wasm",
+        staticlib_ext = ".a",
+        stdlib_linkflags = [],
+    ),
 }
 
 _RUST_TARGET_TEMPLATE = """
