@@ -9,7 +9,8 @@ use teloxide::types::{Message as TelegramMessage, Update, UpdateKind};
 use tokio::sync::Semaphore;
 use tracing::{info, warn};
 use trogon_channel::{
-    ChannelAccount, ChannelStore, ChannelStoreError, Endpoint, MediaRecord, MediaWrite, PlatformUserId, SafeToken,
+    ChannelAccount, ChannelStore, ChannelStoreError, Endpoint, MediaKey, MediaRecord, MediaWrite, PlatformUserId,
+    SafeToken,
 };
 use trogon_nats::jetstream::{ClaimResolveError, ClaimResolver, ObjectStoreGet, ObjectStorePut};
 
@@ -146,11 +147,11 @@ where
             return Ok(Handled::Unlinked);
         }
         let handle = &attachment.platform_ref;
-        if self.store.media_recorded(&endpoint, handle).await? {
+        let key = MediaKey::of(&endpoint, handle);
+        if self.store.media_recorded(&key).await? {
             return Ok(Handled::AlreadyRecorded);
         }
 
-        let key = handle.kv_key(&endpoint);
         let record = if let Some(size) = attachment.size.filter(|size| *size > self.max_bytes) {
             // Telegram already says it is too big: not worth a `getFile`.
             let too_large: FetchError<F::Error> = FetchError::TooLarge {
@@ -161,13 +162,14 @@ where
         } else {
             match self.files.fetch(handle, self.max_bytes).await {
                 Ok(bytes) => {
+                    let object_ref = key.to_string();
                     let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
                     self.objects
-                        .put(&key, &mut bytes.as_slice())
+                        .put(&object_ref, &mut bytes.as_slice())
                         .await
                         .map_err(DownloadError::Object)?;
                     MediaRecord::Ready {
-                        object_ref: key.clone(),
+                        object_ref,
                         mime: attachment.mime.clone(),
                         size,
                     }
@@ -183,7 +185,7 @@ where
                 Err(e) => failed(one_line(&e)),
             }
         };
-        match self.store.record_media(&endpoint, handle, &record).await? {
+        match self.store.record_media(&key, &record).await? {
             MediaWrite::Written => {
                 info!(attachment = %key, outcome = ?record, "Recorded a Telegram file's outcome");
                 Ok(Handled::Recorded(record))

@@ -339,7 +339,13 @@ where
                 "ACP agent initialized; consuming inbound messages"
             );
 
-            let port = AcpPort::new(bridge.clone(), self.settings.agent_cwd.clone(), session_methods);
+            let tools = self
+                .settings
+                .media_tool
+                .iter()
+                .map(|tool| tool.server(&self.settings.channel_prefix, &self.settings.account))
+                .collect();
+            let port = AcpPort::new(bridge.clone(), self.settings.agent_cwd.clone(), session_methods, tools);
             let pipeline = Pipeline {
                 store,
                 port: &port,

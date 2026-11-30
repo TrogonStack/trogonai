@@ -2,11 +2,12 @@ use crate::agent_port::AgentSessionId;
 use crate::conversation::{ConversationId, ConversationRecord};
 use crate::conversation_key::ConversationKey;
 use crate::endpoint::{Endpoint, PrincipalId};
-use crate::event::{MessageRef, PlatformRef};
-use crate::media_record::{MediaOutcome, MediaRecord};
+use crate::event::MessageRef;
+use crate::media_key::MediaKey;
+use crate::media_reader::{MediaReader, media_bucket};
+use crate::media_record::MediaRecord;
 use async_nats::jetstream;
-use bytes::Bytes;
-use futures::{Stream, TryStreamExt as _};
+use futures::TryStreamExt as _;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 use tracing::{info, warn};
@@ -20,7 +21,7 @@ mod constants;
 #[cfg(test)]
 mod tests;
 
-use constants::{HANDLED_RETENTION, MEDIA_RETENTION, REWATCH_PAUSE};
+use constants::{HANDLED_RETENTION, MEDIA_RETENTION};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ChannelStoreError {
@@ -381,7 +382,7 @@ impl ChannelStore {
                 expiring_bucket(format!("channel_handled_{prefix}"), HANDLED_RETENTION),
             )
             .await?,
-            media: ensure_bucket(js, expiring_bucket(format!("channel_media_{prefix}"), MEDIA_RETENTION)).await?,
+            media: ensure_bucket(js, expiring_bucket(media_bucket(prefix), MEDIA_RETENTION)).await?,
         })
     }
 
@@ -748,19 +749,13 @@ impl ChannelStore {
         }
     }
 
-    /// Record how fetching one attachment ended, keyed by the account that
-    /// received it and its handle ([`PlatformRef::kv_key`]): a handle means
-    /// nothing to any other account.
+    /// Record how fetching one attachment ended, under its [`MediaKey`]: a
+    /// handle means nothing to any account but the one that received it.
     ///
     /// A failure is recorded only where nothing is yet, so an attempt that gave
     /// up never takes back a file another attempt stored.
-    pub async fn record_media(
-        &self,
-        endpoint: &Endpoint,
-        attachment: &PlatformRef,
-        record: &MediaRecord,
-    ) -> Result<MediaWrite, ChannelStoreError> {
-        let key = attachment.kv_key(endpoint);
+    pub async fn record_media(&self, key: &MediaKey, record: &MediaRecord) -> Result<MediaWrite, ChannelStoreError> {
+        let key = key.to_string();
         let value = serde_json::to_vec(record)?.into();
         match record {
             MediaRecord::Ready { .. } => {
@@ -776,41 +771,13 @@ impl ChannelStore {
     }
 
     /// Whether an attachment's outcome is recorded yet, without waiting.
-    pub async fn media_recorded(
-        &self,
-        endpoint: &Endpoint,
-        attachment: &PlatformRef,
-    ) -> Result<bool, ChannelStoreError> {
-        Ok(self.media.get(attachment.kv_key(endpoint)).await?.is_some())
+    pub async fn media_recorded(&self, key: &MediaKey) -> Result<bool, ChannelStoreError> {
+        Ok(self.media.get(key.to_string()).await?.is_some())
     }
 
-    /// Wait up to `deadline` for an attachment's outcome. The watch starts from
-    /// the key's current value, so an outcome recorded before the wait began is
-    /// seen at once and one recorded during it as it lands; finding nothing is
-    /// where waiting starts, not a failure. Nothing by the deadline is
-    /// [`MediaOutcome::Unavailable`], which the deadline alone decides, so a
-    /// downloader that never writes cannot keep a reader waiting, and a watch
-    /// that breaks is replaced rather than taken for an absence.
-    pub async fn await_media(
-        &self,
-        endpoint: &Endpoint,
-        attachment: &PlatformRef,
-        deadline: Duration,
-    ) -> Result<MediaOutcome, ChannelStoreError> {
-        let key = attachment.kv_key(endpoint);
-        // Most reads come after the download: one get answers them without a
-        // watch. The watch replays history, so a record written in between, or
-        // between one watch and the next, is still seen.
-        let recorded = tokio::time::timeout(deadline, async {
-            match self.media.get(&key).await? {
-                Some(value) => Ok::<_, ChannelStoreError>(value),
-                None => Ok(first_put(|| self.media.watch_with_history(&key)).await),
-            }
-        });
-        match recorded.await {
-            Ok(value) => Ok(MediaOutcome::Recorded(serde_json::from_slice(&value?)?)),
-            Err(_) => Ok(MediaOutcome::Unavailable),
-        }
+    /// The reader of attachments' outcomes, for the moment a file is opened.
+    pub fn media_reader(&self) -> MediaReader {
+        MediaReader::new(self.media.clone())
     }
 
     /// Update a conversation record in place (session replacement, activity).
@@ -823,30 +790,5 @@ impl ChannelStore {
             .put(id.as_str(), serde_json::to_vec(record)?.into())
             .await?;
         Ok(())
-    }
-}
-
-/// The first value any watch `open` opens delivers, opening another each time
-/// one ends or fails. It never gives up: its caller's deadline does.
-async fn first_put<W>(open: impl AsyncFn() -> Result<W, jetstream::kv::WatchError>) -> Bytes
-where
-    W: Stream<Item = Result<jetstream::kv::Entry, jetstream::kv::WatcherError>> + Unpin,
-{
-    loop {
-        match open().await {
-            Ok(mut watch) => loop {
-                match watch.try_next().await {
-                    Ok(Some(entry)) if entry.operation == jetstream::kv::Operation::Put => return entry.value,
-                    Ok(Some(_)) => {}
-                    Ok(None) => break,
-                    Err(e) => {
-                        warn!(error = %e, "A watch for an attachment's outcome failed; watching again");
-                        break;
-                    }
-                }
-            },
-            Err(e) => warn!(error = %e, "Failed to watch for an attachment's outcome; trying again"),
-        }
-        tokio::time::sleep(REWATCH_PAUSE).await;
     }
 }

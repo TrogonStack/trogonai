@@ -2056,6 +2056,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "channel-media-mcp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-nats",
+ "base64 0.23.1",
+ "bytes",
+ "rmcp",
+ "schemars 1.2.1",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "trogon-channel",
+ "trogon-nats",
+ "trogon-std",
+]
+
+[[package]]
 name = "channel-telegram"
 version = "0.1.0"
 dependencies = [
