@@ -1624,13 +1624,19 @@ fn child_pids(parent: i32) -> Vec<i32> {
 real_host_test! {
     fn a_client_is_served_once_slow_startup_recovery_finishes_and_no_contender_takes_over() {
         let home = Home::create("slow-recovery");
+        let lock_held = home.path().join("lock-held.marker");
+        let lock_held_marker = lock_held.to_string_lossy().into_owned();
         let launcher = HostProcesses::new(&home, &[
             ("TROGONAI_AGENT_TERMINAL_HOST_IDLE_MS", "350"),
             ("TROGONAI_AGENT_TERMINAL_TEST_STARTUP_RECOVERY_DELAY_MS", "2500"),
+            ("TROGONAI_AGENT_TERMINAL_TEST_LOCK_HELD_MARKER", &lock_held_marker),
         ])
         .capturing_stderr();
         launcher.spawn();
-        assert!(wait_until(HOST_WAIT, || home.lock_path().exists()));
+        assert!(
+            wait_until(HOST_WAIT, || lock_held.exists()),
+            "the spawned host never reported holding the host lock"
+        );
         let seams = Seams::new(&home);
         let client = seams.client(&launcher);
         let mut runtime = Runtime::new(&client);

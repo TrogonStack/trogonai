@@ -1005,6 +1005,17 @@ pub(crate) async fn maybe_delay_for_test(name: &str, environment: &dyn Environme
     timer.sleep(Duration::from_millis(delay_ms.min(5_000))).await;
 }
 
+/// Marks that this host now holds the host lock, for a test waiting on the
+/// marker file `TROGONAI_AGENT_TERMINAL_TEST_LOCK_HELD_MARKER` names. Does
+/// nothing when that variable is unset. A marker that cannot be written is
+/// ignored: the test waiting on it times out and says so.
+async fn note_test_lock_held(environment: &dyn Environment, files: &dyn FileSystem) {
+    let Some(path) = environment.var("TROGONAI_AGENT_TERMINAL_TEST_LOCK_HELD_MARKER") else {
+        return;
+    };
+    let _ = files.write(Path::new(&path), b"").await;
+}
+
 /// Marks that `correlation_id`'s ordered mutation has been admitted, for a
 /// test waiting at the barrier `TROGONAI_AGENT_TERMINAL_TEST_ORDER_BARRIER` names.
 /// Does nothing when that variable is unset.
@@ -1440,6 +1451,7 @@ where
         Err(LockError::Busy) => return Ok(()),
         Err(error) => return Err(error.into()),
     };
+    note_test_lock_held(runtime.environment, runtime.files).await;
 
     match identity_evidence(paths.host_dir().as_ref(), runtime.process_provider).await {
         IdentityEvidence::Live => return Err(RunError::HostIdentityConflict),
