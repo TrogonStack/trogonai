@@ -759,6 +759,26 @@ pub(crate) const SCHEMA_HINT_BYTES: usize = 4 * 1024;
 pub(crate) const NO_DISCOVERY: &str =
     "this host cannot answer mcp.servers, mcp.search or mcp.describe yet; call tools by name.";
 
+/// How many reachable tools a call to an unknown name is answered with.
+pub(crate) const NEAREST_TOOLS: usize = 3;
+
+/// Longest unknown name that is searched for, in bytes: past what any tool is
+/// named, a "name" is no guess at one.
+pub(crate) const LONGEST_GUESS_BYTES: usize = 256;
+
+/// What follows a `null` result when the program also printed nothing.
+///
+/// A program that forgets its `return` ends well and says nothing, which a
+/// model reads as an empty answer and tries again. A program that only
+/// changes something ends the same way, which is what
+/// [`CALLS_ALREADY_RAN`] is for.
+pub(crate) const RETURNED_NOTHING: &str = "\n\n[The script returned no value (or null) and printed nothing. \
+    The code is already an async function body: do not wrap it in main(). End it with `return value` and await every call.]";
+
+/// Added to [`RETURNED_NOTHING`] when the program made calls.
+pub(crate) const CALLS_ALREADY_RAN: &str =
+    "\n[Any call listed below as ok already ran: do not repeat one that changed something.]";
+
 /// The built-in a program asks for by name when it uses `lsp.*`.
 pub(crate) const LSP: &str = "lsp";
 
