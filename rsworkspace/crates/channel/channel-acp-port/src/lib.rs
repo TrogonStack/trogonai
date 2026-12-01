@@ -29,6 +29,7 @@ mod chunk;
 mod constants;
 mod dead_letters;
 mod delivery_limit;
+mod group_admission;
 mod idle_threads;
 mod lanes;
 mod live_reply;
@@ -49,6 +50,7 @@ pub use constants::{
 };
 pub use dead_letters::{DeadLetters, EnsureDeadLettersError};
 pub use delivery_limit::DeliveryLimit;
+pub use group_admission::{GroupAdmission, GroupAdmissionError};
 pub use outbound::{EditText, SendText, SendTyping};
 pub use pipeline::{DecodeInbound, Pipeline, PipelineError, sender_endpoint};
 pub use runtime::{BootError, BridgeRuntime, RunError, SeedError, ServeError, seed_principals};

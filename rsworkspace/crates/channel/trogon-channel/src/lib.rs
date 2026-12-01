@@ -52,7 +52,7 @@ pub use event::{
 pub use render::RenderCommand;
 pub use safe_token::{SafeToken, SafeTokenError};
 pub use store::{
-    Activity, BoundConversationError, ChannelStore, ChannelStoreError, EndpointBinding, ForgetOutcome, IdleThread,
-    ReserveEndpointError,
+    Activity, Adopted, BoundConversationError, ChannelStore, ChannelStoreError, EndpointBinding, ForgetOutcome,
+    IdleThread, ReserveEndpointError,
 };
 pub use thread_ref::ThreadRef;
