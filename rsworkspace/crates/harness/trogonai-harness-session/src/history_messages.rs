@@ -137,6 +137,13 @@ pub fn append_execution_memory_messages_with_steering(
     let mut notes = execution.context_notes.iter().peekable();
     let mut external = execution.external_observations.iter().peekable();
     for (step_index, step) in execution.tool_steps.iter().enumerate() {
+        // Notes recorded before any round were sent beside the prompt; placed
+        // after this round's results they would join a tool result instead.
+        while let Some(entry) = notes.next_if(|note| note.after_tool_steps <= step_index) {
+            messages.push(Message::ContextNote {
+                note: entry.note.clone(),
+            });
+        }
         while external
             .peek()
             .is_some_and(|entry| entry.after_tool_steps <= step_index)

@@ -6,6 +6,6 @@ workspace_crate(
         # Starts a NATS server in a container through Docker.
         "targeted_process": {"tags": ["requires-network"]},
         # Calls the real Agent37 API with a funded key, so it runs only through Cargo with --ignored.
-        "live": {"tags": ["manual", "requires-network"]},
+        "live": {"tags": ["manual", "live-stack", "requires-network"]},
     },
 )
