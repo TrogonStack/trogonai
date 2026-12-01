@@ -13,6 +13,8 @@ launching one microVM per lease directly on the worker host.
   terminals, snapshots and restore (`snapshot`, `retained`), and release.
 - `rootfs` builds root filesystems from OCI images (`trogon-sandbox-oci`), verifying signatures with
   `trogon-sandbox-cosign`; `warm_pool` keeps prepared VMs ready.
+- `telemetry` exports optional per-lease resource signals (`--lease-telemetry`): CPU and pressure from each
+  lease's jailer cgroup, and hardware counters on its vCPU threads, all read on the host.
 - `worker` is the NATS loop: it verifies dispatch envelopes, enforces worker authority and the attempt ledger, and
   publishes heartbeats, lifecycle events and command exit markers.
 

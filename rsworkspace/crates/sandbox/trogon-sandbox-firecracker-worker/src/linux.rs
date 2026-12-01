@@ -1,5 +1,5 @@
 use std::num::NonZeroU32;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -16,7 +16,11 @@ use trogon_sandbox_firecracker_worker::config::{
 };
 use trogon_sandbox_firecracker_worker::jailer::{JailerConfig, JailerLauncher};
 use trogon_sandbox_firecracker_worker::process::{DirectLauncher, VmLauncher};
+use trogon_sandbox_firecracker_worker::telemetry::{LeaseTelemetry, LeaseUsageCollector};
 use trogon_sandbox_firecracker_worker::worker;
+
+mod constants;
+use constants::CGROUP_MOUNT;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -225,8 +229,24 @@ struct Args {
     #[arg(long, env = "SANDBOX_COSIGN_VERIFY", default_value = "require")]
     cosign_verify: trogon_sandbox_cosign::VerifyMode,
 
+    /// Per-lease resource signals on the metrics endpoint, read on the host from each
+    /// lease's jailer cgroup: `off`, `cgroup` (CPU usage, throttling and pressure) or
+    /// `hardware` (also cycles, instructions and last-level cache counters on the vCPU
+    /// threads). Needs `--jailer`.
+    #[arg(long, env = "SANDBOX_FIRECRACKER_LEASE_TELEMETRY", default_value = "off")]
+    lease_telemetry: LeaseTelemetry,
+
     #[command(flatten)]
     observability: trogon_sandbox_observability::ObservabilityArgs,
+}
+
+/// Lease telemetry reads the cgroups the jailer creates, so it has nothing to read without one.
+fn require_jailer_for_telemetry(jailer: Option<&PathBuf>, telemetry: LeaseTelemetry) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        jailer.is_some() || !telemetry.reads_cgroups(),
+        "--lease-telemetry {telemetry} reads each lease's jailer cgroup, so it needs --jailer"
+    );
+    Ok(())
 }
 
 /// The jailer is what confines a compromised VMM, so a worker without one only starts
@@ -258,6 +278,7 @@ pub async fn main() -> anyhow::Result<()> {
     )?;
 
     require_jailer(args.jailer.as_ref(), args.insecure_dev)?;
+    require_jailer_for_telemetry(args.jailer.as_ref(), args.lease_telemetry)?;
 
     trogon_sandbox_protocol::register_state_dir(&args.state_dir);
     let mut config = FirecrackerConfig::new(
@@ -373,6 +394,7 @@ pub async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("failed to connect to NATS at {}", args.nats_url))?;
     let js = jetstream::new(nats.clone());
 
+    let lease_cgroups = Path::new(CGROUP_MOUNT).join(&args.jailer_cgroup_parent);
     let launcher: Arc<dyn VmLauncher> = match args.jailer {
         Some(binary) => Arc::new(JailerLauncher::new(
             JailerConfig {
@@ -386,6 +408,11 @@ pub async fn main() -> anyhow::Result<()> {
         )?),
         None => Arc::new(DirectLauncher::new(config.binary.clone())),
     };
+    // After the launcher, which has validated the cgroup parent.
+    LeaseUsageCollector::register(&registry, lease_cgroups, args.lease_telemetry)?;
+    if args.lease_telemetry.reads_cgroups() {
+        info!(lease_telemetry = %args.lease_telemetry, "exporting per-lease resource signals");
+    }
     let committed_fence = if config.injects_credentials() {
         Some(trogon_sandbox_credential_broker::CommittedFence::new(
             Arc::new(trogon_sandbox_credential_broker::NatsKvCommittedPolicies::new(
