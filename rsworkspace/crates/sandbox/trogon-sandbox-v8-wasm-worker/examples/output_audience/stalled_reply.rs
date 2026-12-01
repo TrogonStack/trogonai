@@ -4,6 +4,7 @@
 //! decided before a broker-side fence still reaches subscribers after the client reconnects.
 use std::error::Error;
 use std::io::BufRead;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use super::store::Audience;
@@ -11,8 +12,13 @@ use super::store::Audience;
 #[derive(clap::Args)]
 pub(super) struct Options {
     url: String,
-    user: String,
-    password: String,
+    /// A `.creds` file holding the reader's user JWT and seed, for an operator-mode broker.
+    #[arg(long, conflicts_with_all = ["user", "password"])]
+    credentials: Option<PathBuf>,
+    #[arg(long, requires = "password")]
+    user: Option<String>,
+    #[arg(long, requires = "user")]
+    password: Option<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -48,9 +54,12 @@ fn emit(event: &Event<'_>) -> serde_json::Result<()> {
 pub(super) async fn run(options: Options) -> Result<(), Box<dyn Error>> {
     // The reader decides under the initial Public policy, before the revocation it races.
     let audience = Audience::Public.name();
-    let client = async_nats::ConnectOptions::with_user_and_password(options.user, options.password)
-        .connect(options.url)
-        .await?;
+    let connect = match (options.credentials, options.user, options.password) {
+        (Some(credentials), _, _) => async_nats::ConnectOptions::with_credentials_file(credentials).await?,
+        (None, Some(user), Some(password)) => async_nats::ConnectOptions::with_user_and_password(user, password),
+        _ => async_nats::ConnectOptions::new(),
+    };
+    let client = connect.connect(options.url).await?;
     let info = client.server_info();
     emit(&Event::Decided {
         audience,
