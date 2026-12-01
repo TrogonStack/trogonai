@@ -9,6 +9,8 @@ mod pty_harness_tests;
 use pty_harness_tests as pty_harness;
 #[path = "../../trogonai-harness-cli/tests/support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
+#[path = "../../trogonai-harness-cli/tests/support/turn_guidance.rs"]
+mod turn_guidance;
 use terminal_acceptance::{Profile, Provider, Reply};
 use terminal_acceptance_tests as terminal_acceptance;
 
@@ -86,14 +88,18 @@ fn accepted_native_queue_survives_a_crash_and_requires_explicit_resume() {
     resumed.until("DURABLE_PENDING_DONE");
     let request = provider.request(2);
     let messages = request["messages"].as_array().expect("messages");
-    assert!(messages.iter().any(|m| m["role"] == "user" && m["content"] == QUEUED));
+    assert!(
+        messages
+            .iter()
+            .any(|m| m["role"] == "user" && m["content"] == turn_guidance::guided(QUEUED))
+    );
     // The crash cut the running turn off; the queued prompt gives up continuing
     // it, not the turn itself, so the interrupted request stays in the history
     // the queued prompt is answered with, ahead of it.
     let position = |content: &str| {
         messages
             .iter()
-            .position(|m| m["role"] == "user" && m["content"] == content)
+            .position(|m| m["role"] == "user" && m["content"] == turn_guidance::guided(content))
     };
     let interrupted =
         position("DURABLE_INTERRUPTED_REQUEST").expect("the turn the crash interrupted stays in the history");
@@ -212,7 +218,7 @@ fn a_fresh_session_never_executes_the_previous_sessions_pending_input() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|message| message["content"] == QUEUED)
+            .any(|message| message["content"].as_str().is_some_and(|text| text.contains(QUEUED)))
     );
     let old_queue: Value = serde_json::from_slice(
         &std::fs::read(

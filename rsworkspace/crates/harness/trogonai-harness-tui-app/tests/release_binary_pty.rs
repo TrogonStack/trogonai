@@ -103,6 +103,9 @@ use trogonai_harness_types::process_token::TokenMatch;
 #[path = "../../trogonai-harness-cli/tests/support/stale_tool_scenarios.rs"]
 mod stale_tool_scenarios;
 
+#[path = "../../trogonai-harness-cli/tests/support/turn_guidance.rs"]
+mod turn_guidance;
+
 /// Set to `1` to turn a hang or failure acquiring a controlling terminal
 /// into a printed skip instead of a loud failure.
 const SKIP_ENV: &str = "TROGONAI_AGENT_SKIP_RELEASE_PTY_TESTS";
@@ -1065,7 +1068,7 @@ fn native_prompt_tall_idle_paste_preserves_scrollback() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|message| { message["role"] == "user" && message["content"] == prompt })
+            .any(|message| { message["role"] == "user" && message["content"] == turn_guidance::guided(&prompt) })
     );
     cancel_prompt_and_submit_again(&terminal, &mut vt, &provider);
     vt.retain(profile.home());
@@ -1146,7 +1149,9 @@ fn run_tall_steering_scenario(test: &str, prior_completion: PriorStreamCompletio
             .as_array()
             .unwrap()
             .iter()
-            .any(|message| { message["role"] == "user" && message["content"] == lines.join("\n") })
+            .any(|message| {
+                message["role"] == "user" && message["content"] == turn_guidance::guided(&lines.join("\n"))
+            })
     );
     cancel_prompt_and_submit_again(&terminal, &mut vt, &provider);
     vt.assert_once_in_order(&markers);
@@ -1804,21 +1809,15 @@ fn the_release_tui_resumes_the_saved_conversation_in_a_fresh_native_process() {
     resumed.until("TROGONAI_PTY_RESUMED_ANSWER");
     let request = provider.request(1);
     let messages = request["messages"].as_array().expect("resumed conversation messages");
-    assert!(
-        messages
-            .iter()
-            .any(|message| message["role"] == "user" && message["content"] == "Remember the PTY saved-session prompt.")
-    );
+    assert!(messages.iter().any(|message| message["role"] == "user"
+        && message["content"] == turn_guidance::guided("Remember the PTY saved-session prompt.")));
     assert!(
         messages
             .iter()
             .any(|message| message["role"] == "assistant" && message["content"] == "TROGONAI_PTY_SAVED_ANSWER")
     );
-    assert!(
-        messages.iter().any(
-            |message| message["role"] == "user" && message["content"] == "Continue the PTY resumed-session prompt."
-        )
-    );
+    assert!(messages.iter().any(|message| message["role"] == "user"
+        && message["content"] == turn_guidance::guided("Continue the PTY resumed-session prompt.")));
     resumed.finish();
     assert_eq!(
         profile.only_session_id(),
@@ -8409,7 +8408,7 @@ fn native_info_panels_preserve_a_running_turn_and_composer_at_60_by_12() {
     assert_eq!(provider.request_count(), 2);
     assert_eq!(
         provider.request(1)["messages"].as_array().unwrap().last().unwrap()["content"],
-        "Verify composer continuity."
+        turn_guidance::guided("Verify composer continuity.")
     );
     terminal.finish();
 }

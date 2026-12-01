@@ -326,13 +326,22 @@ jobs:
           ignore-unfixed: true
           exit-code: 0
 
+      # The action downloads Syft without retrying, and GitHub now and then
+      # answers that download with an error, so one failure gets a second try.
       - name: Generate SBOM
         if: steps.tip.outputs.current == 'true'
+        id: sbom
+        continue-on-error: true
         uses: anchore/sbom-action@3ad7283483fc7af8ff2b4ea19663c2d5ca935e26 # v0.24.2
-        with:
+        with: &sbom-inputs
           image: ${{ env.IMAGE }}@${{ steps.image.outputs.digest }}
           artifact-name: sbom-${{ matrix.service }}-spdx
           format: spdx-json
+
+      - name: Generate SBOM (second try)
+        if: steps.sbom.outcome == 'failure'
+        uses: anchore/sbom-action@3ad7283483fc7af8ff2b4ea19663c2d5ca935e26 # v0.24.2
+        with: *sbom-inputs
 
       - name: Document image security audit
         if: steps.tip.outputs.current == 'true'
