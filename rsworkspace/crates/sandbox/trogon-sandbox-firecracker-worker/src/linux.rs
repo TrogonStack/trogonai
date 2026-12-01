@@ -14,6 +14,7 @@ use trogon_sandbox_firecracker_worker::config::{
     BaseRootfs, EgressProxyBinary, FirecrackerBinary, FirecrackerConfig, KernelImage, MemoryMib, NetnsHelper,
     NetnsPrefix, NetworkConfig, RelayBinary, SnapshotConfig, SnapshotDir, StateDir, VcpuCount, VsockPort,
 };
+use trogon_sandbox_firecracker_worker::findings::{FindingMetrics, LeaseEnforcement, ShapeBudget, observe_leases};
 use trogon_sandbox_firecracker_worker::jailer::{JailerConfig, JailerLauncher};
 use trogon_sandbox_firecracker_worker::process::{DirectLauncher, VmLauncher};
 use trogon_sandbox_firecracker_worker::telemetry::{LeaseTelemetry, LeaseUsageCollector};
@@ -236,8 +237,27 @@ struct Args {
     #[arg(long, env = "SANDBOX_FIRECRACKER_LEASE_TELEMETRY", default_value = "off")]
     lease_telemetry: LeaseTelemetry,
 
+    /// What to do with leases whose vCPU counters spend a budget of CPU-seconds in a
+    /// proof-of-work shape: `off`, or `observe` (log and count them, nothing else). Needs
+    /// `--lease-telemetry hardware`.
+    #[arg(long, env = "SANDBOX_FIRECRACKER_LEASE_ENFORCEMENT", default_value = "off")]
+    lease_enforcement: LeaseEnforcement,
+
+    /// CPU-seconds a lease may spend in one proof-of-work shape before it yields a finding.
+    #[arg(long, env = "SANDBOX_FIRECRACKER_LEASE_SHAPE_BUDGET_SECONDS", default_value = "600")]
+    lease_shape_budget_seconds: ShapeBudget,
+
     #[command(flatten)]
     observability: trogon_sandbox_observability::ObservabilityArgs,
+}
+
+/// Findings are computed from hardware counters, so they need hardware telemetry.
+fn require_hardware_for_findings(telemetry: LeaseTelemetry, enforcement: LeaseEnforcement) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        telemetry.reads_hardware_counters() || !enforcement.computes_findings(),
+        "--lease-enforcement {enforcement} reads vCPU hardware counters, so it needs --lease-telemetry hardware"
+    );
+    Ok(())
 }
 
 /// Lease telemetry reads the cgroups the jailer creates, so it has nothing to read without one.
@@ -279,6 +299,7 @@ pub async fn main() -> anyhow::Result<()> {
 
     require_jailer(args.jailer.as_ref(), args.insecure_dev)?;
     require_jailer_for_telemetry(args.jailer.as_ref(), args.lease_telemetry)?;
+    require_hardware_for_findings(args.lease_telemetry, args.lease_enforcement)?;
 
     trogon_sandbox_protocol::register_state_dir(&args.state_dir);
     let mut config = FirecrackerConfig::new(
@@ -409,7 +430,11 @@ pub async fn main() -> anyhow::Result<()> {
         None => Arc::new(DirectLauncher::new(config.binary.clone())),
     };
     // After the launcher, which has validated the cgroup parent.
-    LeaseUsageCollector::register(&registry, lease_cgroups, args.lease_telemetry)?;
+    let lease_signals = LeaseUsageCollector::register(&registry, lease_cgroups, args.lease_telemetry)?;
+    let finding_metrics = match &lease_signals {
+        Some(_) if args.lease_enforcement.computes_findings() => Some(FindingMetrics::register(&registry)?),
+        _ => None,
+    };
     if args.lease_telemetry.reads_cgroups() {
         info!(lease_telemetry = %args.lease_telemetry, "exporting per-lease resource signals");
     }
@@ -450,6 +475,20 @@ pub async fn main() -> anyhow::Result<()> {
             cancel_clone.cancel();
         }
     });
+
+    if let (Some(signals), Some(metrics)) = (lease_signals, finding_metrics) {
+        info!(
+            lease_enforcement = %args.lease_enforcement,
+            budget_seconds = args.lease_shape_budget_seconds.seconds(),
+            "watching leases for proof-of-work counter shapes"
+        );
+        tokio::spawn(observe_leases(
+            signals,
+            args.lease_shape_budget_seconds,
+            metrics,
+            cancel.clone(),
+        ));
+    }
 
     let health = args.observability.health();
     health.started_with_nats(&nats);

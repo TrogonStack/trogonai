@@ -53,6 +53,8 @@ Every option is a flag and an environment variable.
 | `SANDBOX_FIRECRACKER_JAILER_CGROUP_PARENT` | Parent within the unified cgroup hierarchy. Default `sandbox-fc`. |
 | `SANDBOX_FIRECRACKER_JAILER_MEMORY_OVERHEAD_MIB` | Host memory allowed for the VMM beyond guest RAM. Default `128`. |
 | `SANDBOX_FIRECRACKER_LEASE_TELEMETRY` | Per-lease resource metrics, read on the host from each lease's jailer cgroup: `off`, `cgroup` or `hardware`. Default `off`. Needs the jailer. See [Watch what a lease does with its resources](#watch-what-a-lease-does-with-its-resources). |
+| `SANDBOX_FIRECRACKER_LEASE_ENFORCEMENT` | What to do with leases whose vCPU counters spend a budget in a proof-of-work shape: `off` or `observe`. Default `off`. Needs `SANDBOX_FIRECRACKER_LEASE_TELEMETRY=hardware`. |
+| `SANDBOX_FIRECRACKER_LEASE_SHAPE_BUDGET_SECONDS` | CPU-seconds a lease may spend in one proof-of-work shape before it yields a finding. Default `600`. |
 | `SANDBOX_FIRECRACKER_KERNEL` | Guest kernel image. Required. |
 | `SANDBOX_FIRECRACKER_ROOTFS` | Base ext4 image. Each lease gets a sparse copy, so the state directory needs a filesystem with sparse files such as ext4, xfs or btrfs. Required. |
 | `SANDBOX_FIRECRACKER_STATE_DIR` | One subdirectory per lease. Default `/var/lib/sandbox-fc`. Keep the path short, because it holds Unix sockets and the socket path limit is about 100 bytes. |
@@ -166,6 +168,15 @@ rate(sandbox_firecracker_lease_vcpu_instructions_total[1m])
 ```
 
 Hardware counters are a hint, not proof. A guest `memcpy` that uses `rep movsb` retires one instruction per copy, so instruction-based ratios collapse for copy-heavy work. Ordinary database or graph workloads can also miss the last-level cache as often as a memory-hard hash does.
+
+### Find leases that look like proof-of-work
+
+With `SANDBOX_FIRECRACKER_LEASE_ENFORCEMENT=observe`, the worker reads every lease's signals every 5 seconds and adds up the CPU-seconds each lease spends in a proof-of-work counter shape:
+
+- `cache_bound_pow`: fewer than one instruction per cycle with almost no last-level cache misses, as a RandomX-style scratchpad does.
+- `memory_hard_pow`: almost no instructions per cycle with heavy last-level cache misses from dependent reads. Treat it as a hint: copy loops built on `rep movsb` look the same.
+
+A window that uses less than 0.3 CPUs counts toward nothing. Time is added up over the lease's whole life rather than requiring a saturated lease, so running at a low duty cycle or on fewer vCPUs only delays a finding. When a lease's total in a shape reaches `SANDBOX_FIRECRACKER_LEASE_SHAPE_BUDGET_SECONDS`, the worker logs a warning and increments `sandbox_firecracker_lease_findings_total`. Each lease is reported once per shape. Nothing is throttled, paused or released: run in `observe` first to learn what your own workloads look like.
 
 ## Limitations
 
