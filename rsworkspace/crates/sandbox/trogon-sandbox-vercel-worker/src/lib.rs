@@ -10,6 +10,7 @@ mod capture_frame;
 mod check_runtime;
 mod collected;
 mod constants;
+mod dispatch_recovery;
 mod drain;
 mod execution;
 mod heartbeat;

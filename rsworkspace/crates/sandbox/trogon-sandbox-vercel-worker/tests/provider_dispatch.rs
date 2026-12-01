@@ -30,7 +30,7 @@ struct Rig {
 }
 
 fn ledger(directory: &Path) -> Result<Arc<AttemptLedger>, Boxed> {
-    Ok(Arc::new(AttemptLedger::open(
+    Ok(Arc::new(AttemptLedger::open_for_adoption(
         directory.join("ledger.sqlite3"),
         ProviderKind::Vercel,
         Some(WorkerId::new(WORKER)?),
@@ -52,11 +52,12 @@ impl Rig {
         })
     }
 
-    /// The same worker after a restart: a new provider on the ledger the last one kept.
-    fn restarted(self) -> Result<Self, Boxed> {
+    /// The same worker after a restart: a new provider on the ledger the last one kept, which adopts what it can.
+    async fn restarted(self) -> Result<Self, Boxed> {
         let provider = self.fake.provider()?;
         drop(self.provider);
         provider.configure_dispatch_ledger(ledger(self.directory.path())?)?;
+        within(provider.recover_dispatch()).await??;
         Ok(Self { provider, ..self })
     }
 
@@ -185,7 +186,9 @@ async fn a_dispatch_after_its_cleanup_is_refused_without_a_sandbox() -> TestResu
 async fn a_cleanup_after_a_restart_deletes_the_sandbox_the_receipt_names() -> TestResult {
     let rig = Rig::start().await?;
     within(rig.provider.lease_dispatch(&dispatch("l1", "attempt-a")?, None)).await??;
-    let rig = rig.restarted()?;
+    // The restart cannot vouch for the sandbox, so it gives up the lease but still owes the sandbox's deletion.
+    rig.fake.on("GET", SANDBOX, 200, found("failed", false));
+    let rig = rig.restarted().await?;
     // The restart lost the worker's own record of the lease, but its sandbox still takes a capacity slot.
     assert_eq!(rig.provider.active_lease_count().await, 1);
 
@@ -236,7 +239,7 @@ async fn a_create_that_fails_after_reaching_vercel_is_cleaned_up_by_its_recorded
     assert!(launched.is_err(), "{launched:?}");
     assert_eq!(rig.creates(), 1);
 
-    let rig = rig.restarted()?;
+    let rig = rig.restarted().await?;
     rig.fake.script(
         "DELETE",
         SANDBOX,
@@ -363,26 +366,137 @@ impl AuthorityOracle for RecordingBroker {
     }
 }
 
-#[tokio::test]
-async fn a_restarted_worker_reports_the_attempt_it_lost_on_its_authority_check() -> TestResult {
-    let rig = Rig::start().await?;
-    within(rig.provider.lease_dispatch(&dispatch("l1", "attempt-a")?, None)).await??;
-    let rig = rig.restarted()?;
-    let provider = Arc::new(rig.provider);
+/// The attempts `provider` reports lost on one authority check.
+async fn reported_lost(provider: &Arc<VercelWorkerProvider>) -> Result<Vec<LeaseAttemptIdentity>, Boxed> {
     let broker = Arc::new(RecordingBroker::default());
     let mut guard = provider.authority_guard(
         AuthorityConfig::new(AuthorityMode::Off),
         WorkerId::new(WORKER)?,
         broker.clone(),
     );
-
     guard.tick().await;
-
-    let reported = broker
+    Ok(broker
         .0
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone();
-    assert_eq!(reported, vec![cleanup("l1", "attempt-a")?.identity]);
+        .clone())
+}
+
+/// A restarted worker, with the fake it talks to and the directory that keeps its ledger.
+type Restarted = (Fake, Arc<VercelWorkerProvider>, TempDir);
+
+/// The worker after a restart that looked up the sandbox of `l1`'s attempt `ATTEMPT` and got `status` and `body`.
+async fn restarted_finding(status: u16, body: serde_json::Value) -> Result<Restarted, Boxed> {
+    let rig = Rig::start().await?;
+    within(rig.provider.lease_dispatch(&dispatch("l1", ATTEMPT)?, None)).await??;
+    rig.fake.on("GET", SANDBOX, status, body);
+    let rig = rig.restarted().await?;
+    Ok((rig.fake, Arc::new(rig.provider), rig.directory))
+}
+
+/// What Vercel returns for the attempt's sandbox on session `sess_2` in `status`.
+fn found(status: &str, persistent: bool) -> serde_json::Value {
+    json!({
+        "sandbox": {"name": ATTEMPT, "persistent": persistent},
+        "session": {"id": "sess_2", "status": status, "region": "iad1"},
+        "routes": [{"url": "https://two.example.test", "port": 3000}]
+    })
+}
+
+#[tokio::test]
+async fn a_restarted_worker_adopts_the_sandbox_its_receipt_names_and_keeps_serving_the_lease() -> TestResult {
+    let (fake, provider, _ledger) = restarted_finding(200, found("running", false)).await?;
+
+    let reported = reported_lost(&provider).await?;
+    let served = provider.sandbox_for_lease(&lease_id("l1")).await;
+
+    assert!(reported.is_empty(), "{reported:?}");
+    let served = served.ok_or("the adopted lease is not served")?;
+    assert_eq!(served.name, ATTEMPT);
+    assert_eq!(served.session_id, "sess_2");
+    assert_eq!(
+        served.routes.get(&3000).map(String::as_str),
+        Some("https://two.example.test")
+    );
+    let response = within(provider.cleanup_dispatch(&cleanup("l1", ATTEMPT)?, None)).await?;
+    assert!(cleaned(&response), "{response:?}");
+    assert_eq!(fake.count("DELETE", SANDBOX), 1);
+    assert!(provider.sandbox_for_lease(&lease_id("l1")).await.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restarted_worker_adopts_a_stopped_persistent_sandbox_and_resumes_it_on_use() -> TestResult {
+    let (fake, provider, _ledger) = restarted_finding(200, found("stopped", true)).await?;
+
+    let served = provider.sandbox_for_lease(&lease_id("l1")).await;
+
+    assert!(served.is_some());
+    let lookups = fake.calls("GET", SANDBOX);
+    assert_eq!(
+        lookups.len(),
+        2,
+        "{:?}",
+        lookups.iter().map(|seen| &seen.path).collect::<Vec<_>>()
+    );
+    assert!(lookups[1].path.contains("resume=true"), "{}", lookups[1].path);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restarted_worker_reports_the_attempt_whose_sandbox_is_gone() -> TestResult {
+    let (fake, provider, _ledger) = restarted_finding(404, json!({"error": {"message": "not found"}})).await?;
+
+    let reported = reported_lost(&provider).await?;
+    let response = within(provider.cleanup_dispatch(&cleanup("l1", ATTEMPT)?, None)).await?;
+
+    assert_eq!(reported, vec![cleanup("l1", ATTEMPT)?.identity]);
+    assert!(provider.sandbox_for_lease(&lease_id("l1")).await.is_none());
+    assert!(cleaned(&response), "{response:?}");
+    // The sandbox was recorded gone, so its release deletes nothing.
+    assert_eq!(fake.count("DELETE", SANDBOX), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restarted_worker_reports_a_sandbox_it_cannot_serve_and_its_cleanup_deletes_it() -> TestResult {
+    for (status, body) in [
+        (200, found("failed", true)),
+        (200, found("stopped", false)),
+        (200, record_named("someone-else", "sess_2", "https://two.example.test")),
+    ] {
+        let (fake, provider, _ledger) = restarted_finding(status, body.clone()).await?;
+
+        let reported = reported_lost(&provider).await?;
+        let response = within(provider.cleanup_dispatch(&cleanup("l1", ATTEMPT)?, None)).await?;
+
+        assert_eq!(reported, vec![cleanup("l1", ATTEMPT)?.identity], "{body}");
+        assert!(provider.sandbox_for_lease(&lease_id("l1")).await.is_none(), "{body}");
+        assert!(cleaned(&response), "{body}: {response:?}");
+        assert_eq!(fake.count("DELETE", SANDBOX), 1, "{body}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restart_whose_lookup_fails_keeps_the_lease_for_the_next_start() -> TestResult {
+    let rig = Rig::start().await?;
+    within(rig.provider.lease_dispatch(&dispatch("l1", ATTEMPT)?, None)).await??;
+    drop(rig.provider);
+    rig.fake
+        .on("GET", SANDBOX, 500, json!({"error": {"message": "unavailable"}}));
+    let failed = rig.fake.provider()?;
+    failed.configure_dispatch_ledger(ledger(rig.directory.path())?)?;
+
+    let recovered = within(failed.recover_dispatch()).await?;
+
+    assert!(matches!(recovered, Err(VercelDispatchError::Api(_))), "{recovered:?}");
+    drop(failed);
+    rig.fake.on("GET", SANDBOX, 200, found("running", false));
+    let next = rig.fake.provider()?;
+    next.configure_dispatch_ledger(ledger(rig.directory.path())?)?;
+    let adopted = within(next.recover_dispatch()).await??;
+    assert_eq!(adopted.into_iter().collect::<Vec<_>>(), vec![lease_id("l1")]);
+    assert_eq!(rig.fake.count("DELETE", SANDBOX), 0);
     Ok(())
 }

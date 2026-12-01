@@ -232,6 +232,16 @@ pub fn record(state: &str) -> Value {
     json!({"id": SANDBOX, "state": state, "target": "us"})
 }
 
+/// The record of `SANDBOX` in `state`, labelled as the sandbox of `lease`'s attempt `attempt`.
+pub fn labelled_record(state: &str, lease: &str, attempt: &str) -> Value {
+    json!({
+        "id": SANDBOX,
+        "state": state,
+        "target": "us",
+        "labels": {"trogon.lease_id": lease, "trogon.attempt_id": attempt},
+    })
+}
+
 /// The capture script's output for a command that exited with `code` and printed `out` and `err`.
 pub fn frame(code: &str, out: &[u8], err: &[u8]) -> String {
     let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
@@ -253,9 +263,10 @@ pub fn sandbox_route() -> String {
     format!("/sandbox/{SANDBOX}")
 }
 
-/// The dispatch ledger at `path`, kept for the worker `worker`.
+/// The dispatch ledger at `path`, kept for the worker `worker`, opened as the worker opens it: a ready attempt stays
+/// ready for recovery to adopt.
 pub fn open_ledger(path: &std::path::Path, worker: &str) -> Result<Arc<AttemptLedger>, Boxed> {
-    Ok(Arc::new(AttemptLedger::open(
+    Ok(Arc::new(AttemptLedger::open_for_adoption(
         path,
         ProviderKind::Daytona,
         Some(WorkerId::new(worker)?),
