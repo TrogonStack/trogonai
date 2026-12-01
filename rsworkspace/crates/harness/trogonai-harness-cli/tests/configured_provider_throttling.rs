@@ -1,7 +1,8 @@
 //! A configured OpenAI-compatible provider that throttles, driven through the real binary against a loopback server:
 //! a throttle reported inside a 200 stream is waited out, and a rate limit that resets hours away pauses the run
 //! after one request instead of spending the prompt's requests on refusals. An in-stream error with no code the
-//! runtime can classify still ends the run unretried, but says what the provider said.
+//! runtime can classify still ends the run unretried, but says what the provider said. A request whose outcome is
+//! unknown is sent again unless the provider says to stop.
 
 #![cfg(unix)]
 
@@ -24,16 +25,21 @@ const WAIT: Duration = Duration::from_secs(10);
 const MARKER: &str = "TROGONAI_THROTTLE_RECOVERED";
 
 /// One scripted answer: the status line, extra header lines, and the body.
+#[derive(Clone)]
 struct Reply {
     status: &'static str,
     headers: String,
     content_type: &'static str,
     body: String,
+    /// How much of the body is sent before the connection is dropped, when it
+    /// is. Nothing at all, not even the status line, when that is zero.
+    hang_up_after: Option<usize>,
 }
 
 impl Reply {
     fn answer() -> Self {
         Self {
+            hang_up_after: None,
             status: "200 OK",
             headers: String::new(),
             content_type: "text/event-stream",
@@ -51,6 +57,7 @@ impl Reply {
     /// A 200 whose stream reports that the model behind the router was throttled.
     fn throttled_mid_stream() -> Self {
         Self {
+            hang_up_after: None,
             status: "200 OK",
             headers: String::new(),
             content_type: "text/event-stream",
@@ -65,6 +72,7 @@ impl Reply {
     /// A 200 whose stream reports an error carrying `error`, with no other framing.
     fn in_stream_error(error: serde_json::Value) -> Self {
         Self {
+            hang_up_after: None,
             status: "200 OK",
             headers: String::new(),
             content_type: "text/event-stream",
@@ -72,10 +80,28 @@ impl Reply {
         }
     }
 
+    /// An answer cut off by the connection once `sent` bytes of it are out.
+    fn hung_up_after(sent: usize) -> Self {
+        Self {
+            hang_up_after: Some(sent),
+            ..Self::answer()
+        }
+    }
+
+    fn refusal(status: &'static str) -> Self {
+        Self {
+            status,
+            content_type: "application/json",
+            body: r#"{"error":{"message":"something broke"}}"#.to_owned(),
+            ..Self::answer()
+        }
+    }
+
     /// A 429 whose limit lifts `wait` from now.
     fn rate_limited_until(wait: Duration) -> Self {
         let reset = SystemTime::now().duration_since(UNIX_EPOCH).unwrap() + wait;
         Self {
+            hang_up_after: None,
             status: "429 Too Many Requests",
             headers: format!("X-RateLimit-Reset: {}\r\n", reset.as_millis()),
             content_type: "application/json",
@@ -137,21 +163,21 @@ impl Router {
                     if script.len() > 1 {
                         script.pop_front().unwrap()
                     } else {
-                        let last = script.front().unwrap();
-                        Reply {
-                            status: last.status,
-                            headers: last.headers.clone(),
-                            content_type: last.content_type,
-                            body: last.body.clone(),
-                        }
+                        script.front().unwrap().clone()
                     }
                 } else {
                     Reply {
+                        hang_up_after: None,
                         status: "404 Not Found",
                         headers: String::new(),
                         content_type: "application/json",
                         body: "{}".to_owned(),
                     }
+                };
+                let sent = match reply.hang_up_after {
+                    Some(0) => continue,
+                    Some(sent) => &reply.body[..sent],
+                    None => &reply.body,
                 };
                 let _ = write!(
                     socket,
@@ -160,7 +186,7 @@ impl Router {
                     reply.headers,
                     reply.content_type,
                     reply.body.len(),
-                    reply.body
+                    sent
                 );
             }
         });
@@ -191,6 +217,20 @@ struct Profile(PathBuf);
 
 impl Profile {
     fn on(router: &Router) -> Self {
+        Self::declaring(router, &json!({}))
+    }
+
+    /// A profile whose provider also carries `settings`.
+    fn declaring(router: &Router, settings: &serde_json::Value) -> Self {
+        let mut provider = json!({
+            "protocol": "openai-chat-completions",
+            "base_url": format!("{}/v1", router.origin),
+            "auth": {"type": "bearer", "env": "LOOPBACK_ROUTER_KEY"},
+        });
+        provider
+            .as_object_mut()
+            .unwrap()
+            .extend(settings.as_object().unwrap().clone());
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let path = std::env::temp_dir().join(format!(
@@ -205,11 +245,7 @@ impl Profile {
             "models": {"router": "router/free"},
             "context": false,
             "session_titles": false,
-            "providers": {"router": {
-                "protocol": "openai-chat-completions",
-                "base_url": format!("{}/v1", router.origin),
-                "auth": {"type": "bearer", "env": "LOOPBACK_ROUTER_KEY"},
-            }},
+            "providers": {"router": provider},
         });
         private_modes::write_private(path.join(".trogonai-agent/settings.json"), settings.to_string()).unwrap();
         Self(path)
@@ -311,4 +347,90 @@ fn a_native_ask_stops_on_an_uncoded_in_stream_error_and_says_what_the_provider_s
     let message = recovery["message"].as_str().unwrap_or_default();
     assert!(message.contains("something went wrong"), "{}", said(&output));
     assert!(!said(&output).contains("sk-loopback-only"), "{}", said(&output));
+}
+
+/// Every way a request can fail with its fate unknown, and a name for each.
+fn unknown_outcomes() -> Vec<(&'static str, Reply)> {
+    let body = Reply::answer().body;
+    vec![
+        ("no answer", Reply::hung_up_after(0)),
+        ("partial text", Reply::hung_up_after(body.find("\n\n").unwrap() + 2)),
+        (
+            "finished but unterminated",
+            Reply::hung_up_after(body.find("data: [DONE]").unwrap()),
+        ),
+        ("500", Reply::refusal("500 Internal Server Error")),
+        ("502", Reply::refusal("502 Bad Gateway")),
+        ("503", Reply::refusal("503 Service Unavailable")),
+        ("504", Reply::refusal("504 Gateway Timeout")),
+        (
+            "in-stream server error",
+            Reply::in_stream_error(json!({"code": 502, "message": "upstream went away"})),
+        ),
+    ]
+}
+
+/// Asks once per unknown outcome, all at the same time, and hands `check` the
+/// name of each, how many requests it took, and what came of it.
+fn ask_through_each(settings: &serde_json::Value, check: impl Fn(&str, usize, &Output) + Sync) {
+    thread::scope(|scope| {
+        for (name, reply) in unknown_outcomes() {
+            let check = &check;
+            scope.spawn(move || {
+                let router = Router::start(vec![reply, Reply::answer()]);
+                let output = Profile::declaring(&router, settings).ask("Reply with the marker without tools.");
+                check(name, router.posts(), &output);
+            });
+        }
+    });
+}
+
+#[test]
+fn a_native_ask_recovers_from_an_unknown_outcome_by_default() {
+    ask_through_each(&json!({}), |name, posts, output| {
+        assert_eq!(posts, 2, "{name}: {}", said(output));
+        assert!(output.status.success(), "{name}: {}", said(output));
+    });
+}
+
+#[test]
+fn a_native_ask_never_repeats_an_unknown_outcome_when_told_to_stop() {
+    ask_through_each(&json!({"unknown_outcome": "stop"}), |name, posts, output| {
+        assert_eq!(posts, 1, "{name}: {}", said(output));
+        assert!(!output.status.success(), "{name}: {}", said(output));
+        let result: serde_json::Value =
+            serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{name}: {}", said(output)));
+        let message = result["recovery"]["message"].as_str().unwrap_or_default();
+        assert!(
+            message.contains("may already have processed this request"),
+            "{name}: {}",
+            said(output)
+        );
+    });
+}
+
+#[test]
+fn a_native_ask_told_to_stop_does_not_call_a_refusal_an_unknown_outcome() {
+    for status in ["402 Payment Required", "404 Not Found", "422 Unprocessable Content"] {
+        let router = Router::start(vec![Reply::refusal(status)]);
+        let output = Profile::declaring(&router, &json!({"unknown_outcome": "stop"})).ask("Reply without tools.");
+
+        assert_eq!(router.posts(), 1, "{status}: {}", said(&output));
+        assert!(
+            !said(&output).contains("may already have processed"),
+            "{status}: {}",
+            said(&output)
+        );
+    }
+}
+
+#[test]
+fn a_native_ask_told_to_stop_still_waits_out_a_rate_limit() {
+    let router = Router::start(vec![Reply::throttled_mid_stream(), Reply::answer()]);
+    let profile = Profile::declaring(&router, &json!({"unknown_outcome": "stop"}));
+
+    let output = profile.ask("Reply with the marker without tools.");
+
+    assert_eq!(router.posts(), 2, "{}", said(&output));
+    assert!(output.status.success(), "{}", said(&output));
 }

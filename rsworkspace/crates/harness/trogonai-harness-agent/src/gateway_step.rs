@@ -132,7 +132,9 @@ impl Settlement {
             }
             // A malformed answer is still an answer, and a stream dropped
             // partway had already been served. Both were paid for.
-            ProviderError::Malformed(_) | ProviderError::Cancelled => Self::Ambiguous,
+            ProviderError::OutcomeUnknown(_) | ProviderError::Malformed(_) | ProviderError::Cancelled => {
+                Self::Ambiguous
+            }
         }
     }
 
@@ -441,7 +443,7 @@ const fn model_call_failure(error: &ProviderError) -> trogonai_harness_telemetry
         ProviderError::RateLimited { .. } => ModelCallFailure::RateLimited,
         ProviderError::BadRequest(_) => ModelCallFailure::BadRequest,
         ProviderError::Upstream { .. } => ModelCallFailure::Upstream,
-        ProviderError::Transport { .. } => ModelCallFailure::Transport,
+        ProviderError::Transport { .. } | ProviderError::OutcomeUnknown(_) => ModelCallFailure::Transport,
         ProviderError::Malformed(_) => ModelCallFailure::Malformed,
         ProviderError::Cancelled => ModelCallFailure::Cancelled,
     }
@@ -526,6 +528,7 @@ const fn failure_label(error: &ProviderError) -> &'static str {
         ProviderError::BadRequest(_) => "bad_request",
         ProviderError::Upstream { .. } => "upstream",
         ProviderError::Transport { .. } => "transport",
+        ProviderError::OutcomeUnknown(_) => "outcome_unknown",
         ProviderError::Malformed(_) => "malformed",
         ProviderError::Cancelled => "cancelled",
     }

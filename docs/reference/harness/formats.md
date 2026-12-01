@@ -707,6 +707,7 @@ refused, including a key that belongs to another protocol.
 | `model_metadata` | all | Per-model limits and capabilities, keyed by model id |
 | `min_request_interval_ms` | all | The shortest gap between two requests to this provider, in whole milliseconds, from 1 to 600000. See [request pacing](#request-pacing). |
 | `session_header` | all | A lowercase header name, such as `x-opencode-session`, that each turn sends the conversation's session id in. It cannot name a header the agent already sends: `authorization`, `x-api-key`, `content-type`, `content-length`, `accept`, `user-agent`, `host`, or any `anthropic-*`. See [the protocol reference](/reference/harness/protocols#model-providers-trogonai-is-the-client). |
+| `unknown_outcome` | all | `retry` (default) or `stop`: whether a request the provider may already have served is sent again. See [unknown outcomes](#unknown-outcomes). |
 | `tool_choice_mode` | `openai-chat-completions` | `omit` (default) or `send` |
 | `reasoning_effort` | `openai-chat-completions` | A provider's effort word, such as `none`, `low` or `high`, sent as `reasoning_effort` on every request. Letters, digits, `-`, `_` and `.`, at most 64 bytes. Unset sends none. Some OpenAI models take function tools on this endpoint only at `none`. |
 | `system_messages` | `openai-chat-completions` | `separate` (default) sends each instruction as its own system message. `single` joins them, in order and separated by a blank line, into one leading system message, for servers whose chat template refuses a system message anywhere but first. See [system messages](/reference/harness/protocols#system-messages). |
@@ -765,6 +766,23 @@ two runs against one provider each keep their own pace. A wait can be
 cancelled like the request it belongs to. The caller's timeout bounds the
 wait, and the request itself then gets the full timeout again. Listing the
 provider's models is not paced.
+
+#### Unknown outcomes
+
+A request can fail without saying whether the provider served it: the
+connection drops, the stream stalls or ends early, or the provider answers with
+a server error. Sending it again may be billed twice.
+
+- `retry` recovers the turn, which may send the request again.
+- `stop` ends the turn and reports that the provider may already have processed
+  the request. Use it for a provider that meters or budgets every request, such
+  as a model gateway, so a lost answer is never paid for twice.
+
+Under `stop`, a request that provably never left is still sent again, and so is
+one refused with a rate limit before the answer started. A 4xx refusal other than
+408 or 499 ends the turn as a refused request. Continuing the turn yourself sends
+a new request. The setting covers the
+turn, the permission reviewer, session titles and subagents on the provider.
 
 #### Fallback models
 

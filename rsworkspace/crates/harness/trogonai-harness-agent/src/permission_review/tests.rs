@@ -489,6 +489,22 @@ fn a_review_that_never_answers_gives_up_after_two_windows() {
 }
 
 #[test]
+fn a_stalled_send_is_not_made_again_when_its_provider_says_to_stop() {
+    let mut rig = rig([Step::Stall]);
+    rig.reviewer = rig.reviewer.following(UnknownOutcome::Stop);
+    assert_eq!(rig.review(&turn()), None);
+    assert_eq!(rig.sends(), 1);
+}
+
+#[test]
+fn a_rate_limited_send_is_made_again_even_when_its_provider_says_to_stop() {
+    let mut rig = rig([transient(), answer(answered(ANSWER))]);
+    rig.reviewer = rig.reviewer.following(UnknownOutcome::Stop);
+    assert!(rig.review(&turn()).is_some());
+    assert_eq!(rig.sends(), 2);
+}
+
+#[test]
 fn a_malformed_answer_retries_inside_its_window_and_a_stall_there_still_gets_one_fresh_window() {
     let spent = Duration::from_secs(20);
     let rig = rig([
@@ -670,10 +686,15 @@ impl trogonai_harness_host::Timer for PendingTimer {
 }
 
 /// A route's real provider, fed a body that never finishes, settles the
-/// gate: at the end of two windows, or at once when the turn is cancelled.
+/// gate: at the end of two windows, of one when the provider says not to send
+/// again, or at once when the turn is cancelled.
 fn assert_production_gate_settles(provider: impl Into<AutomaticReviewProvider>, stalled: &[u8], cancelled: bool) {
+    let provider = provider.into();
     let reply = || ScriptedReply::new(200).body(stalled).pending_body();
-    let sends = if cancelled { 1 } else { 2 };
+    let sends = match provider.unknown_outcome() {
+        UnknownOutcome::Retry if !cancelled => 2,
+        UnknownOutcome::Retry | UnknownOutcome::Stop => 1,
+    };
     let mut script = ScriptedTransport::new();
     for _ in 0..sends {
         script = script.answering(reply());
@@ -725,7 +746,11 @@ fn assert_production_gate_settles(provider: impl Into<AutomaticReviewProvider>, 
         Some(trogonai_harness_contracts::DenialReason::AutoDenied)
     );
     assert!(refused.auto_review().is_none());
-    let waited = if cancelled { Duration::ZERO } else { REVIEW_TIMEOUT * 2 };
+    let waited = if cancelled {
+        Duration::ZERO
+    } else {
+        REVIEW_TIMEOUT * u32::try_from(sends).expect("a small count")
+    };
     assert_eq!(clock.elapsed(), waited);
     assert_eq!(transport.sent().len(), sends);
     // A provider bounded by the request's own deadline can give up before
@@ -761,7 +786,8 @@ fn the_production_grok_permission_gate_settles_on_a_stalled_body() {
 
 #[test]
 fn the_production_configured_permission_gate_settles_on_a_stalled_body() {
-    let spec = trogonai_harness_gateway::ConfiguredProviderSpec {
+    let spec = |unknown_outcome| trogonai_harness_gateway::ConfiguredProviderSpec {
+        unknown_outcome,
         min_request_interval: None,
         session_header: None,
         id: "fixture".into(),
@@ -778,12 +804,11 @@ fn the_production_configured_permission_gate_settles_on_a_stalled_body() {
         binding_identity: [0; 32],
         model_metadata: vec![],
     };
-    for cancelled in [false, true] {
-        assert_production_gate_settles(
-            AutomaticReviewProvider::Configured(trogonai_harness_gateway::bundle(&spec)),
-            b"",
-            cancelled,
-        );
+    for unknown_outcome in [UnknownOutcome::Retry, UnknownOutcome::Stop] {
+        let bundle = trogonai_harness_gateway::bundle(&spec(unknown_outcome));
+        for cancelled in [false, true] {
+            assert_production_gate_settles(AutomaticReviewProvider::Configured(bundle.clone()), b"", cancelled);
+        }
     }
 }
 

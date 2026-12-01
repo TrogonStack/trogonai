@@ -116,6 +116,7 @@ impl<T: HttpTransport> StreamProvider for ConfiguredStreamProvider<T> {
             options: request.options,
             images,
         };
+        let unknown_outcome = self.bundle.spec.unknown_outcome;
         match self
             .bundle
             .open(
@@ -131,10 +132,15 @@ impl<T: HttpTransport> StreamProvider for ConfiguredStreamProvider<T> {
                 self.capture,
             )
             .await
-            .map_err(provider_error)?
+            .map_err(|error| unknown_outcome.settle(provider_error(error)))?
         {
-            OpenChatStream::Streaming(events) => Ok(Box::pin(events.map(|event| event.map_err(provider_error)))),
-            OpenChatStream::Refused(failure) => Err(refused(failure)),
+            OpenChatStream::Streaming(events) => {
+                Ok(unknown_outcome.guard(Box::pin(events.map(|event| event.map_err(provider_error)))))
+            }
+            OpenChatStream::Refused(failure) => {
+                let status = failure.refused_with;
+                Err(unknown_outcome.settle_refusal(refused(failure), status))
+            }
         }
     }
 

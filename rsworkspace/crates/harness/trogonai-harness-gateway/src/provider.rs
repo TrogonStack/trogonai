@@ -155,6 +155,7 @@ impl GatewayAuthorization {
         let detail = match &mut error {
             ProviderError::Unauthorized(detail)
             | ProviderError::BadRequest(detail)
+            | ProviderError::OutcomeUnknown(detail)
             | ProviderError::Malformed(detail) => Some(detail),
             ProviderError::Upstream { message, .. } | ProviderError::Transport { message, .. } => Some(message),
             ProviderError::QuotaExhausted | ProviderError::RateLimited { .. } | ProviderError::Cancelled => None,

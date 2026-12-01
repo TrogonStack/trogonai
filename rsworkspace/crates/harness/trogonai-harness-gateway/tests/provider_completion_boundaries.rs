@@ -92,6 +92,7 @@ fn read(route: Route, wire: &str, chunk: usize) -> Vec<Result<StreamEvent, Provi
                 let clock = FixedClock::new();
                 let timing = ConfiguredStreamTiming::new(Arc::new(clock.clone()), Arc::new(NoDeadline));
                 let spec = ConfiguredProviderSpec {
+                    unknown_outcome: trogonai_harness_gateway::UnknownOutcome::Retry,
                     min_request_interval: None,
                     session_header: None,
                     id: "fixture".into(),

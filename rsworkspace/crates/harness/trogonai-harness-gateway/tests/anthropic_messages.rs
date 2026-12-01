@@ -88,6 +88,7 @@ impl HttpTransport for Script {
 
 fn spec() -> ConfiguredProviderSpec {
     ConfiguredProviderSpec {
+        unknown_outcome: trogonai_harness_gateway::UnknownOutcome::Retry,
         min_request_interval: None,
         session_header: None,
         id: "claude".to_owned(),
