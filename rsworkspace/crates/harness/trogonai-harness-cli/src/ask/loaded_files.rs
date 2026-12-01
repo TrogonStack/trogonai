@@ -6,6 +6,7 @@
 
 use crate::json_object::{object, to_json};
 use serde_json::Value;
+use std::io::Read;
 use trogonai_harness_config::EMERGENCY_CEILING_BYTES;
 use trogonai_harness_skills::LoadedSkillFile;
 use trogonai_harness_types::context_note::{ContextNoteKind, ContextSourceStamp};
@@ -104,8 +105,6 @@ pub(crate) fn instruction_file_digest(source: &str) -> Option<ContentHash> {
 /// The file is streamed, and a file that grows past the ceiling while it is
 /// read has no digest either.
 fn instruction_file_digest_within(source: &str, ceiling: usize) -> Option<ContentHash> {
-    use std::io::Read;
-
     let path = std::path::Path::new(source);
     if !path.is_absolute() {
         return None;

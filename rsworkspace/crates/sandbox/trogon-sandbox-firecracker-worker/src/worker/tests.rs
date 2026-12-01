@@ -79,7 +79,7 @@ fn the_profile_advertises_interactive_stdin() {
 
 /// The reply to a launch that failed with `error`, as the shared serve loop builds it from the host's error.
 fn launch_failure(error: anyhow::Error) -> trogon_sandbox_contract::ProviderDispatchReply {
-    trogon_sandbox_protocol::targeted_failure_reply(&targeted_host::DispatchFailure(error))
+    trogon_sandbox_protocol::targeted_failure_reply(&targeted_host::TargetedDispatchError(error))
 }
 
 /// A ledger failure raised inside the allocation closure, as `lease_dispatch` returns it.

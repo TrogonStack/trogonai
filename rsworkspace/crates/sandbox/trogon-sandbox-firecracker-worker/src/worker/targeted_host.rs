@@ -23,22 +23,11 @@ pub(super) struct FirecrackerTargetedHost {
 
 /// Why a targeted dispatch was not granted. A ledger failure anywhere in the launch is answered as
 /// [`targeted_failure_reply`](trogon_sandbox_protocol::targeted_failure_reply) says.
-#[derive(Debug)]
-pub(super) struct DispatchFailure(pub(super) anyhow::Error);
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(super) struct TargetedDispatchError(#[source] pub(super) anyhow::Error);
 
-impl std::fmt::Display for DispatchFailure {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Display::fmt(&self.0, f)
-    }
-}
-
-impl std::error::Error for DispatchFailure {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(self.0.as_ref())
-    }
-}
-
-impl LedgerFailure for DispatchFailure {
+impl LedgerFailure for TargetedDispatchError {
     fn ledger_failure(&self) -> Option<&AttemptLedgerError> {
         let erased: &(dyn std::error::Error + Send + Sync) = self.0.as_ref();
         erased.ledger_failure()
@@ -48,7 +37,7 @@ impl LedgerFailure for DispatchFailure {
 #[async_trait]
 impl TargetedHost for FirecrackerTargetedHost {
     const PROVIDER: ProviderKind = ProviderKind::Firecracker;
-    type Error = DispatchFailure;
+    type Error = TargetedDispatchError;
 
     fn dispatch_ledger(&self) -> Option<&Arc<AttemptLedger>> {
         Some(&self.ledger)
@@ -56,7 +45,7 @@ impl TargetedHost for FirecrackerTargetedHost {
 
     /// Launches the lease, publishing that it started and then that it completed or failed. Every phase in between
     /// is emitted by the provider itself, which is the only thing that knows which of them a lease goes through.
-    async fn dispatch(&self, payload: ProviderDispatchPayload) -> Result<ProviderLease, DispatchFailure> {
+    async fn dispatch(&self, payload: ProviderDispatchPayload) -> Result<ProviderLease, TargetedDispatchError> {
         let lease_id = &payload.lease_id;
         let tenant = &payload.request.tenant;
         info!(%lease_id, %tenant, "lease accepted");
@@ -79,7 +68,7 @@ impl TargetedHost for FirecrackerTargetedHost {
                 .await;
             }
         }
-        result.map_err(DispatchFailure)
+        result.map_err(TargetedDispatchError)
     }
 
     async fn cleanup(&self, request: &ProviderCleanupRequest, tenant: &TenantId) -> ProviderCleanupResponse {
