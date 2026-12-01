@@ -150,10 +150,11 @@ impl Controller {
                     !state.failed && !self.closed.is_cancelled(),
                     "native supervisor custody remains unconfirmed"
                 );
-                receiver
-                    .changed()
-                    .await
-                    .context("native supervisor state is unavailable")?;
+                // Closing changes no state, so it must end the wait itself.
+                tokio::select! {
+                    changed = receiver.changed() => changed.context("native supervisor state is unavailable")?,
+                    _ = self.closed.cancelled() => {}
+                }
             }
         })
         .await
@@ -570,8 +571,17 @@ async fn collect_owned(
                     delivered,
                     ..
                 } => {
+                    let pending = controller.state.borrow().pending_signal;
+                    // A signal whose caller stopped waiting can still be answered
+                    // after a newer one was sent. Its id was issued here, so the
+                    // late result is dropped rather than taken as tampering.
+                    if pending.is_none_or(|(pending, _)| pending != request_id)
+                        && request_id < controller.sequence.load(Ordering::Acquire)
+                    {
+                        continue;
+                    }
                     ensure!(
-                        controller.state.borrow().pending_signal == Some((request_id, signal)),
+                        pending == Some((request_id, signal)),
                         "native supervisor signal acknowledgement changed"
                     );
                     controller.state.send_modify(|state| {
