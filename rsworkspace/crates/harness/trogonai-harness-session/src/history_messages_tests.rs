@@ -1,4 +1,6 @@
 use trogonai_harness_types::chat::{Role, ToolCall};
+use trogonai_harness_types::context_note::{ContextNote, ContextNoteKind, PersistedContextNote};
+use trogonai_harness_types::context_projection::project_context_notes;
 use trogonai_harness_types::history::{AssistantHistoryTurn, CompactedSummaryHistoryTurn, InterruptedHistoryTurn};
 use trogonai_harness_types::persisted_result::{PersistedToolResult, PersistedToolStatus};
 use trogonai_harness_types::{ToolCallId, ToolName, ToolOutputFragment, ToolStructuredContent};
@@ -103,6 +105,62 @@ fn a_turns_tool_calls_and_their_answers_are_shown_in_order() {
         panic!("the recovered tool result retained its memory");
     };
     assert_eq!(memory.output_fragments(), expected_fragments);
+}
+
+fn guidance(text: &str, after_tool_steps: usize) -> PersistedContextNote {
+    PersistedContextNote {
+        note: ContextNote {
+            kind: ContextNoteKind::RuntimeGuidance,
+            sources: Vec::new(),
+            text: text.to_owned(),
+        },
+        after_tool_steps,
+    }
+}
+
+#[test]
+fn a_replayed_turn_keeps_each_note_on_the_message_that_carried_it_live() {
+    let mut turn = AssistantHistoryTurn::new(UserTurn::new("run it"), "done");
+    turn.execution.context_notes = vec![guidance("before any round", 0), guidance("after round one", 1)];
+    for id in ["first", "second"] {
+        turn.execution
+            .tool_steps
+            .push(trogonai_harness_types::execution::ToolExecutionStep::new(
+                vec![call(id)],
+                vec![PersistedToolResult::new(
+                    ToolCallId::new(id).expect("the test names a call"),
+                    ToolName::new("bash").expect("the test names a tool"),
+                    PersistedToolStatus::Success,
+                    id,
+                )],
+            ));
+    }
+
+    let mut messages = Vec::new();
+    append_history_messages(&mut messages, &[HistoryTurn::Assistant(Box::new(turn))]);
+    let (projected, _) = project_context_notes(&messages, 0);
+
+    assert_eq!(
+        roles(&projected),
+        vec![
+            Role::User,
+            Role::Assistant,
+            Role::Tool,
+            Role::Assistant,
+            Role::Tool,
+            Role::Assistant
+        ]
+    );
+    let carried = |text: &str, after: usize| format!("\n\n{}", guidance(text, after).note.render());
+    assert_eq!(
+        projected[0].content(),
+        Some(format!("run it{}", carried("before any round", 0)).as_str())
+    );
+    assert_eq!(
+        projected[2].content(),
+        Some(format!("first{}", carried("after round one", 1)).as_str())
+    );
+    assert_eq!(projected[4].content(), Some("second"));
 }
 
 #[test]

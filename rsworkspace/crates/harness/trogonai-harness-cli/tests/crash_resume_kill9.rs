@@ -412,7 +412,11 @@ fn continue_recovery_after_a_kill_during_a_tool_shows_the_model_the_interrupted_
     assert_eq!(resumed["recovery"]["state"], "recovered");
     let conversation = last_conversation(&fixture);
     assert_eq!(conversation[0]["role"], "user", "{conversation:#?}");
-    assert_eq!(conversation[0]["content"], "Do the thing.", "{conversation:#?}");
+    assert_eq!(
+        conversation[0]["content"],
+        turn_guidance::guided("Do the thing."),
+        "{conversation:#?}"
+    );
     // The recovery note still reaches the model, now after the call it is about.
     let note = conversation.last().unwrap()["content"].to_string();
     assert!(note.contains("uncertain outcome"), "{conversation:#?}");
@@ -435,7 +439,11 @@ fn a_new_prompt_after_a_kill_during_a_tool_keeps_the_interrupted_turn_and_its_ca
     assert_eq!(turns.len(), 2, "{turns:?}");
     let conversation = last_conversation(&fixture);
     assert_eq!(conversation[0]["role"], "user", "{conversation:#?}");
-    assert_eq!(conversation[0]["content"], "Do the thing.", "{conversation:#?}");
+    assert_eq!(
+        conversation[0]["content"],
+        turn_guidance::guided("Do the thing."),
+        "{conversation:#?}"
+    );
     assert_interrupted_call_is_shown(&conversation);
     let last = conversation.last().unwrap();
     assert_eq!(last["role"], "user", "{conversation:#?}");
