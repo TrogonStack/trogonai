@@ -100,7 +100,7 @@ async fn a_failed_teardown_clears_its_mark() -> TestResult {
 }
 
 /// A provider whose kills leave the container stopped but not yet removed.
-async fn stopped_but_present(
+pub(super) async fn stopped_but_present(
     api: &DockerApi,
     client: async_nats::Client,
 ) -> Result<(DockerWorkerProvider, LeaseId), Box<dyn Error>> {

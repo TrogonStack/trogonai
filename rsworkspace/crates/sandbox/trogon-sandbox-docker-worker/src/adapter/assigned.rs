@@ -256,7 +256,8 @@ impl DockerWorkerProvider {
                     && receipt.epoch == state.identity.target.epoch,
                 "Docker cleanup receipt changed its exact assignment"
             );
-            // Answer once the container and its sidecar have stopped; removal finishes in the background.
+            // Answer once the container and its sidecar have stopped; removal finishes in the background. The
+            // teardown confirms both before it releases the lease, so its answer stands without another inspection.
             let held = self
                 .teardown_held_locked(&state.identity.lease_id, Removal::Defer, |held| {
                     ensure!(
@@ -278,12 +279,6 @@ impl DockerWorkerProvider {
                 };
                 ensure!(stopped, "unheld Docker cleanup found its container still running");
             }
-            super::deferred_removal::confirm_stopped(
-                &self.docker,
-                receipt.sandbox_id.as_str(),
-                super::disposal_deadline::removal_wait_limit(),
-            )
-            .await?;
             Ok(())
         }))
         .await
