@@ -60,7 +60,8 @@ async fn dispatch_without_a_target_fails_to_launch() -> TestResult {
     let reply = running
         .ask(subject, &json!({"lease_id": "lease-1", "request": request_json()}))
         .await?;
-    assert_eq!(reply["provider_error"], "targeted dispatch identity is required");
+    let error = reply["provider_error"].as_str().unwrap_or_default();
+    assert!(error.ends_with("targeted dispatch identity is required"), "{reply}");
     assert!(!running.env.fake.clone_exists());
     running.stop().await
 }
@@ -203,7 +204,7 @@ async fn an_operation_on_a_lease_the_worker_does_not_hold_gets_no_answer() -> Te
 }
 
 /// A targeted cleanup runs only with a signature made for exactly its assignment, so an unsigned one over NATS is
-/// refused and the VM stays. `tests/signed_cleanup.rs` covers what a signed one does.
+/// refused and the VM stays. `tests/cleanup_tenant.rs` covers the tenant check a signed one meets.
 #[tokio::test]
 async fn an_unsigned_targeted_cleanup_over_nats_is_refused_and_keeps_the_vm() -> TestResult {
     let mut running = Running::start().await?;

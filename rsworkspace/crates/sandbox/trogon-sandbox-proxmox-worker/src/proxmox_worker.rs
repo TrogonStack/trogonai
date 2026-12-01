@@ -7,16 +7,15 @@ use futures::StreamExt;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use trogon_sandbox_contract::{
-    CapabilitySupport, ProviderCleanupRequest, ProviderDispatchPayload, ProviderDispatchReply, ProviderKind,
-    WorkerCapabilities, WorkerCapacity, WorkerHeartbeat,
+    CapabilitySupport, ProviderCleanupRequest, ProviderKind, WorkerCapabilities, WorkerCapacity, WorkerHeartbeat,
 };
 use trogon_sandbox_protocol::{
     AuthorityConfig, AuthorityGuard, AuthorityHostError, DEFAULT_HEARTBEAT_INTERVAL, LedgerAuthorityHost,
-    NatsAuthorityOracle, VerifiedRequest, decode_verified, spawn_heartbeat_loop, subjects, subscribe_verified,
-    subscribe_verified_context,
+    NatsAuthorityOracle, serve_targeted, spawn_heartbeat_loop, subscribe_verified,
 };
 
 use crate::constants::{DEFAULT_DRAIN_TIMEOUT, OPERATIONS_SUBJECT};
+use crate::proxmox_targeted_host::ProxmoxTargetedHost;
 use crate::worker_operations::handle;
 use crate::{ProxmoxProvider, ProxmoxWorkerError};
 
@@ -56,13 +55,13 @@ impl ProxmoxWorker {
         } = self;
         let ledger = provider.dispatch_ledger().clone();
         let worker_id = ledger.worker_id().clone();
-        let mut leases =
-            subscribe_verified(&client, subjects::worker_dispatch(ProviderKind::Proxmox, &worker_id)).await?;
-        let mut cleanups =
-            subscribe_verified_context(&client, subjects::worker_cleanup(ProviderKind::Proxmox, &worker_id)).await?;
+        let stop = CancellationToken::new();
+        let targeted = ProxmoxTargetedHost {
+            provider: provider.clone(),
+        };
+        let targeted = serve_targeted(&client, targeted, &stop).await?;
         let mut operations = subscribe_verified(&client, OPERATIONS_SUBJECT).await?;
         client.flush().await?;
-        let stop = CancellationToken::new();
         let heartbeat_provider = provider.clone();
         spawn_heartbeat_loop(
             client.clone(),
@@ -93,15 +92,9 @@ impl ProxmoxWorker {
         loop {
             tokio::select! {
                 () = &mut shutdown => break,
-                Some(message) = leases.next() => {
-                    tasks.spawn(serve_lease(client.clone(), provider.clone(), worker_id.clone(), message));
-                }
                 Some(message) = operations.next() => {
                     let (client, provider) = (client.clone(), provider.clone());
                     tasks.spawn(async move { handle(&client, &provider, message).await });
-                }
-                Some(message) = cleanups.next() => {
-                    tasks.spawn(serve_cleanup(client.clone(), provider.clone(), message));
                 }
                 Some(result) = tasks.join_next(), if !tasks.is_empty() => {
                     if let Ok(Err(error)) = result {
@@ -112,14 +105,16 @@ impl ProxmoxWorker {
         }
         stop.cancel();
         let _ = (&mut guard_task).await;
-        leases.unsubscribe().await?;
-        cleanups.unsubscribe().await?;
         operations.unsubscribe().await?;
-        let drained = tokio::time::timeout(drain_timeout, async { while tasks.join_next().await.is_some() {} }).await;
-        if drained.is_err() {
-            tasks.abort_all();
-            while tasks.join_next().await.is_some() {}
-        }
+        let operations_drained = async {
+            let drained =
+                tokio::time::timeout(drain_timeout, async { while tasks.join_next().await.is_some() {} }).await;
+            if drained.is_err() {
+                tasks.abort_all();
+                while tasks.join_next().await.is_some() {}
+            }
+        };
+        tokio::join!(targeted.drain(drain_timeout), operations_drained);
         Ok(provider.shutdown().await?)
     }
 }
@@ -142,44 +137,4 @@ async fn heartbeat(provider: &ProxmoxProvider) -> WorkerHeartbeat {
         warm_pool_population: std::collections::HashMap::new(),
         supports_lease_epoch: CapabilitySupport::Supported,
     }
-}
-
-async fn serve_lease(
-    client: Client,
-    provider: Arc<ProxmoxProvider>,
-    worker_id: trogon_sandbox_contract::WorkerId,
-    message: async_nats::Message,
-) -> Result<(), ProxmoxWorkerError> {
-    let reply = match decode_verified::<ProviderDispatchPayload>(&message.payload, Some(&worker_id)) {
-        Err(error) => ProviderDispatchReply::DispatchRejected {
-            decode_error: error.to_string(),
-        },
-        Ok(dispatch) if dispatch.target.is_none() => ProviderDispatchReply::LaunchFailed {
-            provider_error: "targeted dispatch identity is required".to_owned(),
-        },
-        Ok(dispatch) => match provider.lease_dispatch(&dispatch).await {
-            Ok(lease) => ProviderDispatchReply::Granted(lease),
-            Err(error) => trogon_sandbox_protocol::targeted_failure_reply(&error),
-        },
-    };
-    if let Some(subject) = message.reply {
-        client.publish(subject, serde_json::to_vec(&reply)?.into()).await?;
-    }
-    Ok(())
-}
-
-/// Answers a targeted cleanup with what its signature authorizes; see [`ProxmoxProvider::answer_cleanup`].
-async fn serve_cleanup(
-    client: Client,
-    provider: Arc<ProxmoxProvider>,
-    verified: VerifiedRequest,
-) -> Result<(), ProxmoxWorkerError> {
-    let VerifiedRequest { message, scope } = verified;
-    let response = provider
-        .answer_cleanup(message.subject.as_str(), &message.payload, scope)
-        .await?;
-    if let Some(subject) = message.reply {
-        client.publish(subject, serde_json::to_vec(&response)?.into()).await?;
-    }
-    Ok(())
 }
