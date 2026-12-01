@@ -47,6 +47,9 @@ struct RemoteExecution {
     resource_present: AtomicBool,
     cleanup_attempts: AtomicUsize,
     sidecar_running: AtomicBool,
+    /// How many inspections of the killed container are answered before the rest hang.
+    stop_answers: AtomicUsize,
+    end_inspections: CancellationToken,
     /// Whether the container was still present at each image removal.
     image_removals: StdMutex<Vec<bool>>,
 }
@@ -71,6 +74,7 @@ struct DockerApi {
 impl Drop for DockerApi {
     fn drop(&mut self) {
         self.remote.release.cancel();
+        self.remote.end_inspections.cancel();
         self.stop.cancel();
     }
 }
@@ -100,6 +104,8 @@ impl DockerApi {
             resource_present: AtomicBool::new(true),
             cleanup_attempts: AtomicUsize::new(0),
             sidecar_running: AtomicBool::new(false),
+            stop_answers: AtomicUsize::new(usize::MAX),
+            end_inspections: CancellationToken::new(),
             image_removals: StdMutex::default(),
         });
         let stop = CancellationToken::new();
@@ -133,6 +139,7 @@ impl DockerApi {
 
     async fn shutdown(mut self) -> TestResult {
         self.remote.release.cancel();
+        self.remote.end_inspections.cancel();
         self.stop.cancel();
         match self.task.take() {
             Some(task) => task.await?.map_err(|error| -> Box<dyn Error> { error }),
@@ -287,6 +294,15 @@ async fn serve(mut stream: TcpStream, remote: Arc<RemoteExecution>) -> Result<()
         )
         .await
     } else if path.ends_with("/containers/command-fixture/json") {
+        if remote.cleanup_attempts.load(Ordering::SeqCst) > 0
+            && remote
+                .stop_answers
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1))
+                .is_err()
+        {
+            remote.end_inspections.cancelled().await;
+            return Ok(());
+        }
         if remote.resource_present.load(Ordering::SeqCst) {
             json_reply(
                 &mut stream,
@@ -878,4 +894,5 @@ async fn accepted_container_kill_retains_custody_until_exact_resource_absence() 
     Ok(())
 }
 
+mod targeted_cleanup_tests;
 mod teardown_tests;
