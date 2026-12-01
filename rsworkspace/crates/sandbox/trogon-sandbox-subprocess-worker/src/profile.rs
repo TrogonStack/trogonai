@@ -216,6 +216,7 @@ fn machine_resources() -> ResourceCapability {
         },
         disk_mib: None,
         reports_usage_gauges: CapabilitySupport::Unsupported,
+        enforces_cpu_time_limit: CapabilitySupport::Unsupported,
     }
 }
 
