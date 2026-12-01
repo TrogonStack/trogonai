@@ -16,6 +16,9 @@ pub enum SpaceProviderError {
     /// A sandbox identifier is not safe to use.
     #[error(transparent)]
     Id(#[from] SpaceIdError),
+    /// A dispatch named no target, so it could not be leased through the ledger.
+    #[error("targeted dispatch identity is required")]
+    Untargeted,
     /// The lease is not held by this worker.
     #[error("lease is not held by this worker")]
     NotHeld,

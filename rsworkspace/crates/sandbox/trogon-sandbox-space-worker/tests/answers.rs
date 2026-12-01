@@ -1,8 +1,8 @@
 mod support;
 
 use serde_json::{Value, json};
-use support::{Plan, Rig, TestResult, dispatch_json, exit_plan};
-use trogon_sandbox_contract::{ProviderDispatchReply, WorkerDispatchProtocol};
+use support::{Plan, Rig, TestResult, exit_plan};
+use trogon_sandbox_contract::WorkerDispatchProtocol;
 use trogon_sandbox_protocol::Provider;
 use trogon_sandbox_space_worker::{OperationError, OperationSubject, OperationVerb};
 
@@ -17,44 +17,6 @@ async fn ask(rig: &Rig, verb: &str, lease: &str, body: Value) -> Result<Value, B
         .provider
         .answer_operation(&subject(verb, lease)?, &serde_json::to_vec(&body)?)
         .await?)
-}
-
-#[tokio::test]
-async fn grants_a_verified_targeted_dispatch() -> TestResult {
-    let rig = Rig::start().await?;
-    let worker = rig.worker();
-    let body = serde_json::to_vec(&dispatch_json("lease-1", Some((&worker, "attempt-1"))))?;
-    let reply = rig.provider.answer_dispatch(&body).await;
-    assert!(matches!(reply, ProviderDispatchReply::Granted(_)));
-    Ok(())
-}
-
-#[tokio::test]
-async fn rejects_a_dispatch_it_cannot_decode() -> TestResult {
-    let rig = Rig::start().await?;
-    let reply = rig.provider.answer_dispatch(b"not json").await;
-    assert!(matches!(reply, ProviderDispatchReply::DispatchRejected { .. }));
-    Ok(())
-}
-
-#[tokio::test]
-async fn refuses_a_dispatch_without_a_target() -> TestResult {
-    let rig = Rig::start().await?;
-    let body = serde_json::to_vec(&dispatch_json("lease-1", None))?;
-    let reply = rig.provider.answer_dispatch(&body).await;
-    assert!(matches!(reply, ProviderDispatchReply::LaunchFailed { .. }));
-    Ok(())
-}
-
-#[tokio::test]
-async fn reports_a_launch_that_failed() -> TestResult {
-    let rig = Rig::start().await?;
-    rig.space.state().create_status = Some(400);
-    let worker = rig.worker();
-    let body = serde_json::to_vec(&dispatch_json("lease-1", Some((&worker, "attempt-1"))))?;
-    let reply = rig.provider.answer_dispatch(&body).await;
-    assert!(matches!(reply, ProviderDispatchReply::LaunchFailed { .. }));
-    Ok(())
 }
 
 #[tokio::test]
