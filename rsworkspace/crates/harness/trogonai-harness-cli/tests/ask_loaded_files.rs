@@ -140,6 +140,13 @@ fn two_runs_that_differ_by_one_skill_file_disagree_about_exactly_that_file() {
     assert_ne!(before[0]["sha256_at_end"], before[0]["delivered_sha256"]);
 }
 
+// Scoped instructions arrive only when a file tool reaches their directory,
+// and a binary built without the file-tool components has no file tools: the
+// read fails and nothing past the opening instructions is ever delivered.
+#[cfg_attr(
+    not(trogonai_embedded_tool_components),
+    ignore = "needs the file-tool components; run mise run harness:components and rebuild"
+)]
 #[test]
 fn instructions_a_tool_call_reaches_are_listed_after_the_opening_ones() {
     let provider = Provider::new(vec![
@@ -158,7 +165,15 @@ fn instructions_a_tool_call_reaches_are_listed_after_the_opening_ones() {
     std::fs::write(workspace.join("AGENTS.md"), "Indent with tabs.\n").expect("root rules");
     std::fs::write(workspace.join("src/AGENTS.md"), "Indent with spaces.\n").expect("src rules");
 
-    let files = loaded_files(&ask(&profile));
+    let output = ask(&profile);
+    let outcome = result(&output);
+    assert_eq!(
+        outcome["tool_calls"][0]["status"],
+        "success",
+        "the read that reaches src/ must succeed: {outcome}; stderr={}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let files = loaded_files(&output);
 
     let instructions: Vec<&str> = files
         .iter()
