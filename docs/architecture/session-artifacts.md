@@ -228,8 +228,13 @@ They show why the contract above does not ask for that:
   and re-decide barrier holds until a stall outlasts the lease.
 - Closing a stalled reader's connection is not a fence. async-nats delivered the
   reply it had queued after reconnecting. Refusing the reader's credentials at
-  the broker did keep the cutoff. The fence that held was the broker's, which is
-  why the hard cutoff above is placed there.
+  the broker did keep the cutoff, whether by removing its user or by revoking its
+  JWT in operator mode. Fencing the caller instead also held: once a config
+  reload denied the caller's subscription to the reply subject, the reader's
+  replayed reply reached the broker but not the caller. The fence that held was
+  always the broker's, which is why the hard cutoff above is placed there. A
+  real deployment would deny a subject specific to the artifact, so that the
+  caller keeps its other replies.
 
 Whichever contract an artifact uses, a policy change has to be idempotent under
 retry. The writer that crashed after committing but before acknowledging was
