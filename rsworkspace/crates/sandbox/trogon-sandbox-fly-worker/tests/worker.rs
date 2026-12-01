@@ -564,7 +564,10 @@ async fn stopping_lets_a_dispatch_in_flight_finish_before_destroying_its_machine
 
     running.stop().await?;
 
-    assert!(in_flight.is_finished(), "the worker stopped before answering the dispatch");
+    assert!(
+        in_flight.is_finished(),
+        "the worker stopped before answering the dispatch"
+    );
     assert!(
         running.env.fly.machines().is_empty(),
         "{:?}",

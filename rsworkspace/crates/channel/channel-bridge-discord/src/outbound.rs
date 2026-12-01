@@ -24,11 +24,11 @@ static NO_PINGS: AllowedMentions = AllowedMentions {
 };
 
 pub struct DiscordOutbound {
-    http: Client,
+    http: std::sync::Arc<Client>,
 }
 
 impl DiscordOutbound {
-    pub fn new(http: Client) -> Self {
+    pub fn new(http: std::sync::Arc<Client>) -> Self {
         Self { http }
     }
 }
@@ -42,13 +42,13 @@ impl SendTyping<Id<ChannelMarker>> for DiscordOutbound {
     }
 }
 
-/// Why a message could not be sent or edited. Sending reads the created
-/// message back, because its id is what a later edit names.
+/// Why a Discord API call failed: the request itself, or reading back what
+/// Discord answered (a sent message's id, a looked-up channel).
 #[derive(Debug, thiserror::Error)]
-pub enum DiscordSendError {
+pub enum DiscordHttpError {
     #[error(transparent)]
     Http(#[from] twilight_http::Error),
-    #[error("Discord accepted the message but its reply could not be read")]
+    #[error("Discord answered, but its answer could not be read")]
     Body(#[from] DeserializeBodyError),
 }
 
@@ -57,7 +57,7 @@ pub enum DiscordSendError {
 /// names the message by id, and on Discord that id exists only in the response
 /// body, which a caller generic over platforms cannot read.
 impl SendText<Id<ChannelMarker>> for DiscordOutbound {
-    type Error = DiscordSendError;
+    type Error = DiscordHttpError;
     type Message = Message;
 
     async fn send_text(&self, channel: Id<ChannelMarker>, text: &str) -> Result<Self::Message, Self::Error> {

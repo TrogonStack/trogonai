@@ -79,12 +79,13 @@ fn the_profile_advertises_interactive_stdin() {
 
 /// The reply to a launch that failed with `error`, as the shared serve loop builds it from the host's error.
 fn launch_failure(error: anyhow::Error) -> trogon_sandbox_contract::ProviderDispatchReply {
-    trogon_sandbox_protocol::targeted_failure_reply(&targeted_host::DispatchError(error))
+    trogon_sandbox_protocol::targeted_failure_reply(&targeted_host::TargetedDispatchError(error))
 }
 
 #[test]
 fn dispatch_error_preserves_the_wrapped_ledger_source_and_display() {
-    let error = targeted_host::DispatchError(anyhow::Error::from(trogon_sandbox_protocol::AttemptLedgerError::Locked));
+    let error =
+        targeted_host::TargetedDispatchError(anyhow::Error::from(trogon_sandbox_protocol::AttemptLedgerError::Locked));
     assert!(matches!(
         std::error::Error::source(&error)
             .and_then(|source| source.downcast_ref::<trogon_sandbox_protocol::AttemptLedgerError>()),
@@ -97,7 +98,7 @@ fn dispatch_error_preserves_the_wrapped_ledger_source_and_display() {
     let contextual =
         anyhow::Error::from(trogon_sandbox_protocol::AttemptLedgerError::Locked).context("launch allocation");
     let expected = format!("{contextual:#}");
-    let contextual = targeted_host::DispatchError(contextual);
+    let contextual = targeted_host::TargetedDispatchError(contextual);
     assert_eq!(format!("{contextual:#}"), expected);
 }
 

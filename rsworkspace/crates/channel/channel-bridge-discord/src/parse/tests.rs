@@ -65,6 +65,7 @@ fn a_direct_message_is_keyed_on_the_user_and_answered_in_the_dm_channel() {
         bot(),
         &account(),
         &CommandTriggers::default(),
+        None,
     )
     .expect("carried");
 
@@ -82,6 +83,7 @@ fn a_guild_message_that_mentions_the_bot_is_keyed_on_the_channel_without_the_men
         bot(),
         &account(),
         &CommandTriggers::default(),
+        None,
     )
     .expect("carried");
 
@@ -97,6 +99,7 @@ fn the_nickname_mention_form_is_stripped_too() {
         bot(),
         &account(),
         &CommandTriggers::default(),
+        None,
     )
     .expect("carried");
 
@@ -110,6 +113,7 @@ fn a_guild_message_that_does_not_mention_the_bot_is_not_carried() {
         bot(),
         &account(),
         &CommandTriggers::default(),
+        None,
     );
     assert!(carried.is_none());
 }
@@ -121,6 +125,7 @@ fn messages_from_bots_are_never_carried() {
         bot(),
         &account(),
         &CommandTriggers::default(),
+        None,
     );
     assert!(carried.is_none());
 }
@@ -132,6 +137,7 @@ fn a_bare_mention_with_nothing_said_is_not_carried() {
         bot(),
         &account(),
         &CommandTriggers::default(),
+        None,
     );
     assert!(carried.is_none());
 }
@@ -143,6 +149,7 @@ fn a_new_session_trigger_is_read_as_a_command() {
         bot(),
         &account(),
         &CommandTriggers::default(),
+        None,
     )
     .expect("carried");
 
@@ -157,10 +164,180 @@ fn the_sender_endpoint_is_the_user_even_in_a_guild_channel() {
         bot(),
         &account(),
         &CommandTriggers::default(),
+        None,
     )
     .expect("carried");
 
     let sender = sender_endpoint(&account(), &inbound.event.sender);
     assert_eq!(sender.peer(), USER.to_string());
     assert_ne!(sender, inbound.event.endpoint);
+}
+
+const THREAD_CHANNEL: u64 = 8100;
+
+/// A message in a thread of a guild channel is keyed as that channel plus the
+/// thread: the channel's access, a conversation of its own, the reply in the
+/// thread.
+#[test]
+fn a_thread_message_is_keyed_on_its_parent_channel_and_answered_in_the_thread() {
+    let mut in_thread = message(&format!("<@{BOT}> look at this"), true, false, true);
+    in_thread.channel_id = Id::new(THREAD_CHANNEL);
+    let inbound = inbound(
+        &in_thread,
+        bot(),
+        &account(),
+        &CommandTriggers::default(),
+        Some(Id::new(GUILD_CHANNEL)),
+    )
+    .expect("carried");
+
+    assert_eq!(
+        inbound.event.endpoint,
+        account().endpoint_for(&SafeToken::from(GUILD_CHANNEL)),
+        "the parent channel's endpoint, so its access"
+    );
+    assert_eq!(
+        inbound.event.thread.as_ref().map(trogon_channel::ThreadRef::as_str),
+        Some(THREAD_CHANNEL.to_string().as_str())
+    );
+    assert_eq!(inbound.reply_to, Id::new(THREAD_CHANNEL), "answered in the thread");
+}
+
+/// Answers thread lookups from a fixed table, counting them, and failing for a
+/// channel it is told to.
+#[derive(Default)]
+struct Channels {
+    threads: HashMap<u64, u64>,
+    failing: Option<u64>,
+    lookups: std::cell::Cell<u32>,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("lookup refused")]
+struct LookupRefusedError;
+
+impl crate::thread_parent::ThreadParent for Channels {
+    type Error = LookupRefusedError;
+
+    async fn thread_parent(&self, channel: Id<ChannelMarker>) -> Result<Option<Id<ChannelMarker>>, Self::Error> {
+        self.lookups.set(self.lookups.get() + 1);
+        if self.failing == Some(channel.get()) {
+            return Err(LookupRefusedError);
+        }
+        Ok(self.threads.get(&channel.get()).map(|parent| Id::new(*parent)))
+    }
+}
+
+fn body(message: &Message) -> Vec<u8> {
+    serde_json::to_vec(message).expect("serialize")
+}
+
+/// A thread is looked up once, then read from the cache for every later
+/// message in it.
+#[tokio::test]
+async fn a_threads_parent_is_looked_up_once() {
+    let (account, triggers) = (account(), CommandTriggers::default());
+    let channels = Channels {
+        threads: HashMap::from([(THREAD_CHANNEL, GUILD_CHANNEL)]),
+        ..Channels::default()
+    };
+    let decoder = DiscordDecoder::new(bot(), &account, &triggers, channels);
+    let mut in_thread = message(&format!("<@{BOT}> hello"), true, false, true);
+    in_thread.channel_id = Id::new(THREAD_CHANNEL);
+
+    for _ in 0..3 {
+        let (event, reply_to) = decoder
+            .decode(&body(&in_thread))
+            .await
+            .expect("placed")
+            .expect("carried");
+        assert_eq!(event.endpoint, account.endpoint_for(&SafeToken::from(GUILD_CHANNEL)));
+        assert_eq!(reply_to, Id::new(THREAD_CHANNEL));
+    }
+    assert_eq!(decoder.channels.lookups.get(), 1);
+}
+
+/// Nothing is looked up for a message that is not carried anyway, nor for a
+/// direct message, which has no threads.
+#[tokio::test]
+async fn messages_that_need_no_lookup_cost_none() {
+    let (account, triggers) = (account(), CommandTriggers::default());
+    let decoder = DiscordDecoder::new(bot(), &account, &triggers, Channels::default());
+    let dropped = decoder.decode(&body(&message("no mention", true, false, false))).await;
+    assert!(matches!(dropped, Ok(None)));
+    let bare = format!("<@{BOT}>");
+    let bare = decoder.decode(&body(&message(&bare, true, false, true))).await;
+    assert!(matches!(bare, Ok(None)), "a bare mention says nothing");
+    let direct = decoder.decode(&body(&message("hi", false, false, false))).await;
+    assert!(matches!(direct, Ok(Some(_))));
+    assert_eq!(decoder.channels.lookups.get(), 0);
+}
+
+/// Whether a channel is a thread decides where its message belongs, so a
+/// failed lookup is a failure (left for redelivery) rather than a guess. After
+/// one, lookups pause for a while, so an unreachable Discord costs each
+/// message a quick failure instead of a timeout; then they resume.
+#[tokio::test(start_paused = true)]
+async fn a_failed_lookup_fails_the_message_and_pauses_lookups_for_a_while() {
+    let (account, triggers) = (account(), CommandTriggers::default());
+    let channels = Channels {
+        failing: Some(GUILD_CHANNEL),
+        ..Channels::default()
+    };
+    let decoder = DiscordDecoder::new(bot(), &account, &triggers, channels);
+    let mention = body(&message(&format!("<@{BOT}> hi"), true, false, true));
+
+    assert!(matches!(decoder.decode(&mention).await, Err(PlaceError::Lookup(_))));
+    assert!(matches!(decoder.decode(&mention).await, Err(PlaceError::CoolingDown)));
+    assert_eq!(decoder.channels.lookups.get(), 1, "not asked again while cooling down");
+
+    tokio::time::advance(crate::constants::THREAD_LOOKUP_COOLDOWN).await;
+    assert!(matches!(decoder.decode(&mention).await, Err(PlaceError::Lookup(_))));
+    assert_eq!(decoder.channels.lookups.get(), 2, "asked again once it has passed");
+}
+
+/// The first lookup fails only once a second one has been answered, as when
+/// two messages of one channel are admitted together and Discord refuses one.
+#[derive(Default)]
+struct RefusesTheFirst {
+    lookups: std::cell::Cell<u32>,
+    answered: tokio::sync::Notify,
+}
+
+impl crate::thread_parent::ThreadParent for RefusesTheFirst {
+    type Error = LookupRefusedError;
+
+    async fn thread_parent(&self, _: Id<ChannelMarker>) -> Result<Option<Id<ChannelMarker>>, Self::Error> {
+        let earlier = self.lookups.replace(self.lookups.get() + 1);
+        if earlier == 0 {
+            self.answered.notified().await;
+            return Err(LookupRefusedError);
+        }
+        self.answered.notify_one();
+        Ok(Some(Id::new(GUILD_CHANNEL)))
+    }
+}
+
+/// A lookup that fails after another answered the same question takes that
+/// answer: its message is placed, and lookups of other channels go on.
+#[tokio::test(start_paused = true)]
+async fn a_lookup_that_fails_after_another_was_answered_uses_its_answer() {
+    let (account, triggers) = (account(), CommandTriggers::default());
+    let decoder = DiscordDecoder::new(bot(), &account, &triggers, RefusesTheFirst::default());
+    let mut in_thread = message(&format!("<@{BOT}> hello"), true, false, true);
+    in_thread.channel_id = Id::new(THREAD_CHANNEL);
+    let in_thread = body(&in_thread);
+
+    let (refused, answered) = tokio::join!(decoder.decode(&in_thread), decoder.decode(&in_thread));
+    assert_eq!(decoder.channels.lookups.get(), 2, "both asked");
+    for placed in [refused, answered] {
+        let (event, _) = placed.expect("placed").expect("carried");
+        assert_eq!(event.endpoint, account.endpoint_for(&SafeToken::from(GUILD_CHANNEL)));
+    }
+
+    let elsewhere = body(&message(&format!("<@{BOT}> hi"), true, false, true));
+    assert!(
+        matches!(decoder.decode(&elsewhere).await, Ok(Some(_))),
+        "not cooling down"
+    );
 }

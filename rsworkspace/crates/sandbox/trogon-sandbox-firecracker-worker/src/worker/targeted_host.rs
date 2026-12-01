@@ -24,15 +24,15 @@ pub(super) struct FirecrackerTargetedHost {
 /// Why a targeted dispatch was not granted. A ledger failure anywhere in the launch is answered as
 /// [`targeted_failure_reply`](trogon_sandbox_protocol::targeted_failure_reply) says.
 #[derive(Debug, thiserror::Error)]
-pub(super) struct DispatchError(#[source] pub(super) anyhow::Error);
+pub(super) struct TargetedDispatchError(#[source] pub(super) anyhow::Error);
 
-impl std::fmt::Display for DispatchError {
+impl std::fmt::Display for TargetedDispatchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         std::fmt::Display::fmt(&self.0, f)
     }
 }
 
-impl LedgerFailure for DispatchError {
+impl LedgerFailure for TargetedDispatchError {
     fn ledger_failure(&self) -> Option<&AttemptLedgerError> {
         let erased: &(dyn std::error::Error + Send + Sync) = self.0.as_ref();
         erased.ledger_failure()
@@ -42,7 +42,7 @@ impl LedgerFailure for DispatchError {
 #[async_trait]
 impl TargetedHost for FirecrackerTargetedHost {
     const PROVIDER: ProviderKind = ProviderKind::Firecracker;
-    type Error = DispatchError;
+    type Error = TargetedDispatchError;
 
     fn dispatch_ledger(&self) -> Option<&Arc<AttemptLedger>> {
         Some(&self.ledger)
@@ -50,7 +50,7 @@ impl TargetedHost for FirecrackerTargetedHost {
 
     /// Launches the lease, publishing that it started and then that it completed or failed. Every phase in between
     /// is emitted by the provider itself, which is the only thing that knows which of them a lease goes through.
-    async fn dispatch(&self, payload: ProviderDispatchPayload) -> Result<ProviderLease, DispatchError> {
+    async fn dispatch(&self, payload: ProviderDispatchPayload) -> Result<ProviderLease, TargetedDispatchError> {
         let lease_id = &payload.lease_id;
         let tenant = &payload.request.tenant;
         info!(%lease_id, %tenant, "lease accepted");
@@ -73,7 +73,7 @@ impl TargetedHost for FirecrackerTargetedHost {
                 .await;
             }
         }
-        result.map_err(DispatchError)
+        result.map_err(TargetedDispatchError)
     }
 
     async fn cleanup(&self, request: &ProviderCleanupRequest, tenant: &TenantId) -> ProviderCleanupResponse {

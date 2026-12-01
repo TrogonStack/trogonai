@@ -14,6 +14,7 @@ mod config;
 mod constants;
 mod outbound;
 mod parse;
+mod thread_parent;
 
 use {
     agent_client_protocol::v1::schema::Implementation,
@@ -43,7 +44,7 @@ async fn main() -> anyhow::Result<()> {
     // Who this bot is decides what counts as being spoken to (a mention) and
     // which messages are its own. Asking Discord at boot, rather than taking
     // it as configuration, means the two can never disagree with the token.
-    let http = twilight_http::Client::new(settings.bot_token.as_str().to_string());
+    let http = std::sync::Arc::new(twilight_http::Client::new(settings.bot_token.as_str().to_string()));
     let bot = http
         .current_user()
         .await
@@ -61,11 +62,12 @@ async fn main() -> anyhow::Result<()> {
         durable: INBOUND_DURABLE,
         filter_subjects: std::slice::from_ref(&config.inbound_subject),
         acknowledge: None,
-        inbound: parse::DiscordDecoder {
+        inbound: parse::DiscordDecoder::new(
             bot,
-            account: &settings.account,
-            triggers: &settings.command_triggers,
-        },
+            &settings.account,
+            &settings.command_triggers,
+            thread_parent::DiscordChannels::new(http.clone()),
+        ),
         outbound: DiscordOutbound::new(http),
     }
     .serve()
