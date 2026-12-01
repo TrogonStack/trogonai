@@ -111,10 +111,29 @@ impl NatsKvQuotaStore {
         F: FnMut(&mut QuotaRecord),
     {
         let (key, legacy) = nats_kv_keys(tenant);
-        self.mutate_record_at(&key, &legacy, f).await
+        self.mutate_record_at(&key, &legacy, Some(QuotaRecord::on_demand()), f)
+            .await
     }
 
-    async fn mutate_record_at<F>(&self, key: &str, legacy: &str, mut f: F) -> Result<(), QuotaStoreError>
+    /// Changes the tenant's record if it has one. For changes that only give usage back: a record created for one
+    /// would hold no usage, yet fix the tenant's caps for the month at the built-in defaults.
+    async fn mutate_existing_record<F>(&self, tenant: &TenantId, f: F) -> Result<(), QuotaStoreError>
+    where
+        F: FnMut(&mut QuotaRecord),
+    {
+        let (key, legacy) = nats_kv_keys(tenant);
+        self.mutate_record_at(&key, &legacy, None, f).await
+    }
+
+    /// Changes the record at `key`, starting from `absent` when there is none. Without `absent`, a missing record
+    /// stays missing.
+    async fn mutate_record_at<F>(
+        &self,
+        key: &str,
+        legacy: &str,
+        absent: Option<QuotaRecord>,
+        mut f: F,
+    ) -> Result<(), QuotaStoreError>
     where
         F: FnMut(&mut QuotaRecord),
     {
@@ -124,7 +143,9 @@ impl NatsKvQuotaStore {
             match self.entry_seeded(&key, &legacy).await {
                 Err(e) => return Err(e),
                 Ok(None) => {
-                    let mut record = QuotaRecord::on_demand();
+                    let Some(mut record) = absent.clone() else {
+                        return Ok(());
+                    };
                     f(&mut record);
                     let payload = Bytes::from(serde_json::to_vec(&record)?);
                     match self.kv.create(&key, payload).await {
@@ -342,7 +363,7 @@ impl QuotaStore for NatsKvQuotaStore {
         let key = quota_kv_key_for_month(tenant, year, month);
         let legacy = legacy_quota_kv_key_for_month(tenant, year, month);
         let mut applied = false;
-        self.mutate_record_at(&key, &legacy, |record| {
+        self.mutate_record_at(&key, &legacy, Some(QuotaRecord::on_demand()), |record| {
             applied = record.refund_release_once(release_id.as_str(), unix_seconds(), cpu_seconds, wall_seconds);
         })
         .await?;
@@ -410,7 +431,7 @@ impl QuotaStore for NatsKvQuotaStore {
     }
 
     async fn decrement_active_leases(&self, tenant: &TenantId) -> Result<(), QuotaStoreError> {
-        self.mutate_record(tenant, |record| {
+        self.mutate_existing_record(tenant, |record| {
             record.decrement_active_leases();
         })
         .await
@@ -483,7 +504,7 @@ impl QuotaStore for NatsKvQuotaStore {
     }
 
     async fn record_snapshot_deleted(&self, tenant: &TenantId, bytes: u64) -> Result<(), QuotaStoreError> {
-        self.mutate_record(tenant, |record| {
+        self.mutate_existing_record(tenant, |record| {
             record.snapshot.record_delete(bytes);
         })
         .await
@@ -507,7 +528,7 @@ impl QuotaStore for NatsKvQuotaStore {
     }
 
     async fn record_prewarm_release(&self, tenant: &TenantId, cpu_seconds: u32) -> Result<(), QuotaStoreError> {
-        self.mutate_record(tenant, |record| {
+        self.mutate_existing_record(tenant, |record| {
             record.prewarm.record_release(cpu_seconds);
         })
         .await

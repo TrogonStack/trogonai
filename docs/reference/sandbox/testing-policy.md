@@ -50,6 +50,21 @@ cd rsworkspace/crates/sandbox/trogon-sandbox-egress-proxy
 cargo +nightly fuzz run proxied_head -- -max_total_time=60
 ```
 
+## Property tests
+
+Two test binaries of `trogon-sandbox-broker` run random operation sequences:
+
+- `store_parity` runs each sequence against the in-memory and the NATS KV version of a store and requires the same answers. Broker tests mostly use the in-memory stores, so a difference here means those tests can pass on behavior production does not have. It needs a container runtime.
+- `quota_accounting_properties` checks that charges, refunds and retries keep the quota counters equal to what is held.
+
+`PROPTEST_CASES` sets the number of sequences, 256 by default. `store_parity` runs a quarter of it, because every step is a round trip to NATS. The `Sandbox Property Tests` workflow (`sandbox-property-tests.yml`) runs both nightly and on demand with more. To do the same locally:
+
+```sh
+PROPTEST_CASES=8192 mise run github:workflows:sandbox-property-tests:run
+```
+
+A failure prints the shortest failing sequence. Nothing is saved to replay it, so pin that sequence as an ordinary test with the fix.
+
 ## Charts and alert rules
 
 The `mise run github:workflows:ci-sandbox-deploy-checks:check-charts` task runs `helm lint` on the umbrella chart and every subchart, `helm template` with the default values and with the authorization settings the chart requires, `promtool check rules` on the rendered PrometheusRule resources, and `promtool test rules` on the files in `devops/helm/charts/trogon-sandbox/ci/rule-tests/`. It needs `helm`, `yq` and `promtool` on the path. Add a `*.test.yaml` beside the others when you add an alert.

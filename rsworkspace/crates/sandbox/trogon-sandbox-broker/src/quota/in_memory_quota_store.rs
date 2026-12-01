@@ -58,6 +58,23 @@ impl InMemoryQuotaStore {
     }
 }
 
+/// Charges the record at `key`, starting from `absent` when there is none. A refused charge leaves no record, as in
+/// the NATS store.
+fn charge(
+    records: &mut HashMap<String, QuotaRecord>,
+    key: String,
+    absent: QuotaRecord,
+    apply: impl FnOnce(&mut QuotaRecord) -> Result<(), LeaseError>,
+) -> Result<(), LeaseError> {
+    if let Some(record) = records.get_mut(&key) {
+        return apply(record);
+    }
+    let mut record = absent;
+    apply(&mut record)?;
+    records.insert(key, record);
+    Ok(())
+}
+
 impl Default for InMemoryQuotaStore {
     fn default() -> Self {
         Self::new()
@@ -123,8 +140,9 @@ impl QuotaStore for InMemoryQuotaStore {
             };
         }
         validate_unseen_attempt(reservation, AttemptQuotaPhase::Held, limits)?;
-        let record = records.entry(key).or_insert_with(|| new_attempt_record(limits));
-        reserve_attempt_budget(record, reservation)?;
+        charge(&mut records, key, new_attempt_record(limits), |record| {
+            reserve_attempt_budget(record, reservation)
+        })?;
         attempts.insert(
             reservation.attempt_id.clone(),
             AttemptQuotaReceipt {
@@ -150,17 +168,16 @@ impl QuotaStore for InMemoryQuotaStore {
             if receipt.phase == AttemptQuotaPhase::Released {
                 return Ok(false);
             }
-            true
-        } else {
-            validate_unseen_attempt(reservation, AttemptQuotaPhase::Released, limits)?;
-            false
-        };
-        if held {
             release_attempt_budget(
                 records.get_mut(&key).ok_or(QuotaStoreError::HeldRecordMissing)?,
                 reservation,
             )?;
-        }
+            true
+        } else {
+            validate_unseen_attempt(reservation, AttemptQuotaPhase::Released, limits)?;
+            records.entry(key).or_insert_with(|| new_attempt_record(limits));
+            false
+        };
         attempts.insert(
             reservation.attempt_id.clone(),
             AttemptQuotaReceipt {
@@ -180,15 +197,14 @@ impl QuotaStore for InMemoryQuotaStore {
     ) -> Result<(), LeaseError> {
         let key = quota_key(tenant);
         let mut records = self.records.lock().await;
-        let record = records
-            .entry(key)
-            .or_insert_with(|| QuotaRecord::new(default_cpu_cap, default_wall_cap));
-
-        if record.would_exceed(cpu_seconds, ttl_seconds) {
-            return Err(LeaseError::QuotaExceeded { tenant: tenant.clone() });
-        }
-        record.consume(cpu_seconds, ttl_seconds);
-        Ok(())
+        let absent = QuotaRecord::new(default_cpu_cap, default_wall_cap);
+        charge(&mut records, key, absent, |record| {
+            if record.would_exceed(cpu_seconds, ttl_seconds) {
+                return Err(LeaseError::QuotaExceeded { tenant: tenant.clone() });
+            }
+            record.consume(cpu_seconds, ttl_seconds);
+            Ok(())
+        })
     }
 
     async fn release(&self, tenant: &TenantId, cpu_seconds: u32, ttl_seconds: u32) -> Result<(), QuotaStoreError> {
@@ -294,16 +310,17 @@ impl QuotaStore for InMemoryQuotaStore {
     ) -> Result<(), LeaseError> {
         let key = quota_key(tenant);
         let mut records = self.records.lock().await;
-        let record = records.entry(key).or_insert_with(|| {
-            let mut r = QuotaRecord::on_demand();
-            r.snapshot = default_snapshot.clone();
-            r
-        });
-        if record.snapshot.would_exceed_publish(bytes) {
-            return Err(LeaseError::SnapshotQuotaExceeded { tenant: tenant.clone() });
-        }
-        record.snapshot.record_publish(bytes);
-        Ok(())
+        let absent = QuotaRecord {
+            snapshot: default_snapshot,
+            ..QuotaRecord::on_demand()
+        };
+        charge(&mut records, key, absent, |record| {
+            if record.snapshot.would_exceed_publish(bytes) {
+                return Err(LeaseError::SnapshotQuotaExceeded { tenant: tenant.clone() });
+            }
+            record.snapshot.record_publish(bytes);
+            Ok(())
+        })
     }
 
     async fn record_snapshot_deleted(&self, tenant: &TenantId, bytes: u64) -> Result<(), QuotaStoreError> {
