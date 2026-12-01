@@ -4,10 +4,10 @@ use trogonai_harness_contracts::provider::ProviderOptions;
 use trogonai_harness_gateway::Capabilities;
 use trogonai_harness_gateway::replay_projection::project_empty_history_replay;
 use trogonai_harness_session::context_history::{context_history_range, raw_history_turn_count};
-use trogonai_harness_session::history_messages::append_history_messages;
+use trogonai_harness_session::history_messages::{append_history_messages, is_current_compaction_checkpoint};
 use trogonai_harness_types::chat::Message;
 use trogonai_harness_types::history::{
-    AssistantHistoryTurn, CONTEXT_HANDOFF_OPEN, ContextHistoryCut, HistoryTurn, RetainedCompactionWindow,
+    AssistantHistoryTurn, CompactionSourceOpening, ContextHistoryCut, HistoryTurn, RetainedCompactionWindow,
 };
 use trogonai_harness_types::provider::ProviderSelection;
 
@@ -126,13 +126,13 @@ pub fn prepare_retained_compaction_window(
 
     let older = context_history_range(&combined, ContextHistoryCut::default(), Some(cut))?;
     let mut source = Vec::new();
+    let mut source_opening = CompactionSourceOpening::Conversation;
     let mut index = history.len();
     while index > 0 && !older.is_empty() {
         index -= 1;
-        if let HistoryTurn::CompactedSummary(summary) = &history[index]
-            && summary.summary.starts_with(CONTEXT_HANDOFF_OPEN)
-        {
+        if is_current_compaction_checkpoint(&history[index]) {
             append_history_messages(&mut source, &history[index..index + 1]);
+            source_opening = CompactionSourceOpening::PriorHandoff;
             break;
         }
     }
@@ -146,6 +146,7 @@ pub fn prepare_retained_compaction_window(
 
     Ok(RetainedCompactionWindow {
         source,
+        source_opening,
         retained_history,
         retained_messages,
         cut,

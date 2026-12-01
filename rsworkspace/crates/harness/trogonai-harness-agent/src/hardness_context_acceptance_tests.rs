@@ -227,6 +227,7 @@ fn empty_or_invalid_compaction_cannot_publish_over_the_original_context() {
                 retained_from: None,
                 newest_exchange_tokens: 20,
                 source_messages: &mut source,
+                source_opening: trogonai_harness_types::CompactionSourceOpening::Conversation,
                 uncertain_source_message_count: 0,
                 result_storage: ResultStorage::Unavailable,
                 compaction_model: a_model().as_str().to_owned(),

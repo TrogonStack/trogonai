@@ -8,7 +8,7 @@ use trogonai_harness_text::StreamingEstimator;
 use trogonai_harness_tools::result_store::{read_for_replay, store_large_result};
 use trogonai_harness_types::ToolResultMemory;
 use trogonai_harness_types::chat::{Message, ToolStatus};
-use trogonai_harness_types::history::CONTEXT_HANDOFF_OPEN;
+use trogonai_harness_types::history::{CONTEXT_HANDOFF_OPEN, CompactionSourceOpening};
 
 use crate::context_compaction::{ContextCompactionError, ResultStorage};
 use crate::context_compaction_state::{render_handoff, result_handle_for_continuation};
@@ -104,6 +104,7 @@ pub fn user_cut(costs: &[usize], fixed: usize, accepted: usize, reserve: usize) 
 /// [`ContextCompactionError`] when source text is too large or storage is missing.
 pub async fn prepare(
     source: &[Message],
+    source_opening: CompactionSourceOpening,
     storage: &mut ResultStorage<'_>,
     accepted: usize,
     summary_reserve_tokens: Option<usize>,
@@ -118,11 +119,11 @@ pub async fn prepare(
     let mut original = String::new();
     let mut superseded = None;
 
-    for message in source {
+    for (index, message) in source.iter().enumerate() {
         if matches!(message, Message::System { .. }) {
             continue;
         }
-        if is_handoff_message(message) {
+        if index == 0 && source_opening == CompactionSourceOpening::PriorHandoff {
             let content = message.content().unwrap_or("");
             if let Some(state) = load_state(storage, content).await? {
                 archives.extend(state.archives);
@@ -325,12 +326,6 @@ pub async fn finish(
 fn append_user(users: &mut Vec<String>, messages: &mut Vec<Message>, text: String) {
     users.push(text.clone());
     messages.push(Message::user(text));
-}
-
-fn is_handoff_message(message: &Message) -> bool {
-    message
-        .content()
-        .is_some_and(|content| content.contains(CONTEXT_HANDOFF_OPEN))
 }
 
 fn tokens(text: &str) -> usize {

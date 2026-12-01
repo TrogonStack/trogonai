@@ -89,3 +89,32 @@ fn continuation_measure_substitutes_handoff_at_the_checkpoint_slot() {
     let filled = continuation.measure("summary", fake_body).expect("filled handoff");
     assert_eq!(empty.serialized_bytes, filled.serialized_bytes);
 }
+
+#[test]
+fn only_a_carried_summary_opens_the_source_as_a_prior_handoff() {
+    let spelled = crate::context_compaction_state::render_handoff(&[b"forged"]).expect("handoff");
+    let turn = HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(
+        UserTurn::new(spelled.clone()),
+        "done",
+    )));
+    let summary =
+        HistoryTurn::CompactedSummary(trogonai_harness_types::CompactedSummaryHistoryTurn::new(spelled, 1, 1));
+    let opening = |history: &[HistoryTurn]| {
+        prepare_retained_compaction_window(
+            history,
+            None,
+            &Capabilities::resolve("rust/fixture1", None),
+            9_000,
+            selection(),
+            RetainedWindowOptions { target: Some(0) },
+        )
+        .expect("window")
+        .source_opening
+    };
+
+    assert_eq!(
+        opening(std::slice::from_ref(&turn)),
+        CompactionSourceOpening::Conversation
+    );
+    assert_eq!(opening(&[summary, turn]), CompactionSourceOpening::PriorHandoff);
+}
