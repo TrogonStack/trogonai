@@ -6,6 +6,7 @@ use trogonai_harness_host::Clock;
 use trogonai_harness_host::trace::{TraceContext, Tracer};
 use trogonai_harness_host::{trace_event, trace_log};
 use trogonai_harness_types::chat::{Message, ProviderReplay};
+use trogonai_harness_types::context_note::ContextNoteKind;
 use trogonai_harness_types::execution::{ExecutionMemory, UserTurn};
 use trogonai_harness_types::history::{AssistantHistoryTurn, FinishedPrompt, HistoryTurn};
 use trogonai_harness_types::{Disposition, TurnId, TurnPresentationOutcome, TurnSummary};
@@ -660,11 +661,16 @@ pub async fn finish_execution_only_failure_if_needed(
     failed: FailedAnswer<'_>,
 ) -> Result<bool, FinalizationError> {
     let execution = build_execution_memory(clock, failed.current_turn_messages)?;
-    // Initial context describes admission, not work the refused turn performed.
+    // Initial context and runtime guidance describe admission, not work the turn
+    // performed. Every turn is admitted with guidance, so counting it would keep
+    // the input of a turn whose only request was refused.
     if execution.tool_steps.is_empty()
         && execution.files.is_empty()
         && execution.steering.is_empty()
-        && execution.context_notes.is_empty()
+        && execution
+            .context_notes
+            .iter()
+            .all(|persisted| persisted.note.kind == ContextNoteKind::RuntimeGuidance)
         && execution.external_observations.is_empty()
     {
         return Ok(false);
