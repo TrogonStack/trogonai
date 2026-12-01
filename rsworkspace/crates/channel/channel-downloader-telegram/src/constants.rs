@@ -26,6 +26,12 @@ pub const CONCURRENT_DOWNLOADS: usize = 4;
 /// a minute, and a reader still hears of the failure while it can matter.
 pub const RETRY_PAUSE: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// How long one Bot API request may take, a file's download included. A fetch
+/// holds a slot and keeps its update marked in progress, so nothing else would
+/// end one that stalls. Long enough for the largest file the public Bot API
+/// serves over a slow link.
+pub const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
 pub const MAX_BYTES_VAR: &str = "CHANNEL_MEDIA_MAX_BYTES";
 
 /// What Telegram gives a file whose own media type it does not report.

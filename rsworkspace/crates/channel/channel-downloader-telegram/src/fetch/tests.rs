@@ -1,7 +1,8 @@
-use super::{FetchError, FetchFile, TelegramFetchError, TelegramFiles, collect};
+use super::{FetchError, FetchFile, TelegramFetchError, TelegramFiles, bot, collect};
 use futures::stream;
 use std::cell::Cell;
-use std::io;
+use std::io::{self, Read as _, Write as _};
+use std::net::TcpListener;
 use std::sync::Arc;
 use std::time::Duration;
 use teloxide::{ApiError, Bot, DownloadError, RequestError};
@@ -140,5 +141,56 @@ async fn a_rate_limit_carries_its_wait() {
     assert!(
         matches!(limited, Err(FetchError::Transient { retry_after: Some(wait), .. }) if wait == Duration::from_secs(60)),
         "{limited:?}"
+    );
+}
+
+/// A Bot API that answers `getFile` unless it is to stall there, and otherwise
+/// stalls part way through the file. Nothing it accepts is ever closed.
+fn stalling_bot_api(stalls_at_get_file: bool) -> TelegramFiles {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let url = format!("http://{}", listener.local_addr().expect("address"));
+    std::thread::spawn(move || {
+        let mut held = Vec::new();
+        for connection in listener.incoming() {
+            let mut connection = connection.expect("accepted");
+            let mut request = Vec::new();
+            let mut byte = [0];
+            while !request.ends_with(b"\r\n\r\n") && connection.read(&mut byte).expect("read") == 1 {
+                request.push(byte[0]);
+            }
+            if !request.starts_with(b"POST") {
+                let part = "HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\nabcd";
+                connection.write_all(part.as_bytes()).expect("write");
+            } else if !stalls_at_get_file {
+                while byte != *b"}" && connection.read(&mut byte).expect("read") == 1 {}
+                let answer = r#"{"ok":true,"result":{"file_id":"doc","file_unique_id":"u-doc","file_path":"doc","file_size":8}}"#;
+                let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n";
+                write!(connection, "{head}Content-Length: {}\r\n\r\n{answer}", answer.len()).expect("write");
+            }
+            held.push(connection);
+        }
+    });
+    let bot = bot("token", Duration::from_millis(300)).expect("bot");
+    TelegramFiles::new(bot.set_api_url(url.parse().expect("url")))
+}
+
+/// A Telegram that stops answering ends as a try to repeat rather than holding
+/// the fetch, whether it stalls before naming the file or while sending it.
+#[tokio::test]
+async fn a_stalled_request_is_given_up_on_and_transient() {
+    let get_file = tokio::time::timeout(Duration::from_secs(5), stalling_bot_api(true).fetch(&doc(), 10))
+        .await
+        .expect("given up on");
+    assert!(
+        matches!(&get_file, Err(FetchError::Transient { source: TelegramFetchError::Request(RequestError::Network(e)), .. }) if e.is_timeout()),
+        "{get_file:?}"
+    );
+
+    let body = tokio::time::timeout(Duration::from_secs(5), stalling_bot_api(false).fetch(&doc(), 10))
+        .await
+        .expect("given up on");
+    assert!(
+        matches!(&body, Err(FetchError::Transient { source: TelegramFetchError::Download(DownloadError::Network(e)), .. }) if e.is_timeout()),
+        "{body:?}"
     );
 }

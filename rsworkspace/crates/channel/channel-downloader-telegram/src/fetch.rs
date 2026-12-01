@@ -4,7 +4,7 @@ mod tests;
 use std::time::Duration;
 
 use futures::{Stream, TryStreamExt as _};
-use teloxide::net::Download as _;
+use teloxide::net::{Download as _, default_reqwest_settings};
 use teloxide::requests::Requester as _;
 use teloxide::types::FileId;
 use teloxide::{ApiError, Bot, RequestError};
@@ -50,6 +50,14 @@ pub enum TelegramFetchError {
     Request(#[from] RequestError),
     #[error(transparent)]
     Download(#[from] teloxide::DownloadError),
+}
+
+/// A bot whose every request, the body it is answered with included, ends
+/// within `timeout`. Said here rather than left to teloxide's default, which is
+/// meant for API calls and not for files.
+pub fn bot(token: &str, timeout: Duration) -> Result<Bot, RequestError> {
+    let client = default_reqwest_settings().timeout(timeout).build()?;
+    Ok(Bot::with_client(token, client))
 }
 
 /// [`FetchFile`] over the Bot API: `getFile` for the path, then the download.
