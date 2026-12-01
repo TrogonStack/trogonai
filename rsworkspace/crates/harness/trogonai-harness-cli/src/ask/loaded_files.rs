@@ -4,9 +4,10 @@
 //! each file a run loaded, with a digest of what it held, lets a reader put two
 //! result objects side by side and see which file changed between them.
 
+use std::io::Read;
+
 use crate::json_object::{object, to_json};
 use serde_json::Value;
-use std::io::Read;
 use trogonai_harness_config::EMERGENCY_CEILING_BYTES;
 use trogonai_harness_skills::LoadedSkillFile;
 use trogonai_harness_types::context_note::{ContextNoteKind, ContextSourceStamp};

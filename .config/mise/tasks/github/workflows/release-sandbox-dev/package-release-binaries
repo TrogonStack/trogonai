@@ -21,11 +21,34 @@ mkdir -p "$stage"
 for binary in $SANDBOX_DEV_BINARIES; do
     install -m 0755 "$target/release/$binary" "$stage/$binary"
     strip "$stage/$binary"
+    if [[ "$PLATFORM" == macos-* ]]; then
+        signing=(codesign --force --sign -)
+        if [[ "$binary" == trogon-sandbox-darwin-vm-host ]]; then
+            signing+=(--entitlements "$ROOT/rsworkspace/crates/sandbox/trogon-sandbox-darwin-vm-host/virtualization.entitlements")
+        fi
+        "${signing[@]}" "$stage/$binary"
+        codesign --verify --strict "$stage/$binary"
+    fi
 done
 # The pinned nats-server makes the Linux archive run without any other install.
 if [[ "$WITH_NATS_SERVER" == "true" ]]; then
     install -m 0755 "$(mise which nats-server)" "$stage/nats-server"
 fi
+
+if [[ "$PLATFORM" == macos-arm64 ]]; then
+    install -m 0644 "$ROOT/docs/how-to/sandbox/run-a-darwin-worker.md" "$stage/native-darwin.md"
+fi
+(
+    cd "$stage"
+    artifacts=(*)
+    for artifact in "${artifacts[@]}"; do
+        if command -v sha256sum >/dev/null; then
+            sha256sum "$artifact"
+        else
+            shasum -a 256 "$artifact"
+        fi
+    done > SHA256SUMS
+)
 
 mkdir -p "$OUTPUT_DIR"
 tar -C "$work" -czf "$OUTPUT_DIR/$name.tar.gz" "$name"

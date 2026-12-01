@@ -12,6 +12,13 @@ use crate::{LeaseError, PortAccess};
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "outcome")]
 pub enum GetSandboxDomainResponse {
+    /// The gateway can issue a preview URL and deliver HTTP through the owning worker's broker connection.
+    BrokerRouted,
+    /// A gateway-issued URL for a guest with no directly reachable host port.
+    PreviewOnly {
+        url: String,
+        expires_at: u64,
+    },
     Available {
         endpoint: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]

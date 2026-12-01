@@ -16,6 +16,7 @@ pub(crate) const LEASE_VERBS: &[&str] = &[
     "network_policy_update",
     "run_command",
     "get_domain",
+    "preview_http",
     "native_handle",
     "ssh_access",
     "pause",
@@ -302,6 +303,7 @@ pub const WORKER_LEASE_ACTIVITY_FILTER: &str = "sandbox.worker.activity.*";
 pub const WORKER_AUTHORITY_FILTER: &str = "sandbox.worker.authority.*";
 /// Wildcard subscription for `lease_get_domain` requests.
 pub const LEASE_GET_DOMAIN_FILTER: &str = "sandbox.lease.get_domain.*";
+pub const LEASE_PREVIEW_HTTP_FILTER: &str = "sandbox.lease.preview_http.*";
 /// Wildcard subscription for `lease_native_handle` requests.
 pub const LEASE_NATIVE_HANDLE_FILTER: &str = "sandbox.lease.native_handle.*";
 /// Wildcard subscription for `lease_ssh_access` requests.
@@ -458,3 +460,5 @@ pub(crate) const MAX_LEGACY_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Why a targeted cleanup was refused: its signed scope does not name exactly the assignment it asks to clean up.
 pub const INVALID_CLEANUP_SCOPE: &str = "targeted cleanup requires exact verified assignment authority";
+
+pub(crate) const TERMINAL_RECEIPT_PURPOSE: &str = "trogon.sandbox.worker.terminal_receipt.v1";

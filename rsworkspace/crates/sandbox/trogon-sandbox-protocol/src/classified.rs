@@ -34,6 +34,9 @@ impl Classified for LeaseError {
             Self::NoWorkerCanRestoreSnapshot { .. } => {
                 ErrorClass::permanent("no worker can restore this snapshot; choose a provider that supports its format")
             }
+            Self::CommandConcurrencyLimit { .. } => {
+                ErrorClass::transient("wait for an active guest command to finish, then retry")
+            }
             Self::TooManyActiveLeases { .. } => {
                 ErrorClass::permanent("the tenant is at its active lease cap; release a lease before creating another")
             }

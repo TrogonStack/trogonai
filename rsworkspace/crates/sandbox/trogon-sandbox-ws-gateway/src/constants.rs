@@ -162,6 +162,7 @@ pub(crate) const PROVIDER_KINDS: &[ProviderKind] = &[
     ProviderKind::K8sMicroVm,
     ProviderKind::Hyperlight,
     ProviderKind::V8Wasm,
+    ProviderKind::DarwinVm,
     ProviderKind::KubeVirt,
     ProviderKind::AzureContainerApps,
     ProviderKind::Substrate,

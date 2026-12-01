@@ -1,4 +1,10 @@
-import { leaseId, Sandbox, wireSystemTimeToDate, type ProviderKind } from '@trogonai/sandbox-ws-client';
+import {
+  guestTargetSchema,
+  leaseId,
+  Sandbox,
+  wireSystemTimeToDate,
+  type ProviderKind,
+} from '@trogonai/sandbox-ws-client';
 import { Command } from 'commander';
 
 import { connectClient, requireTenant, type GlobalOptions } from '../context.js';
@@ -25,6 +31,7 @@ const PROVIDER_KINDS: ProviderKind[] = [
   'agent37',
   'hyperlight',
   'v8_wasm',
+  'darwin_vm',
   'kube_virt',
   'azure_container_apps',
   'substrate',
@@ -46,8 +53,13 @@ interface CreateOptions extends GlobalOptions {
   timeout?: string;
   networkPolicy?: 'allow-all' | 'deny-all';
   cpuSeconds?: string;
+  requireCpuTimeLimit?: boolean;
   memoryMib?: string;
+  workingDir?: string;
   provider: string[];
+  guest?: string;
+  executionMode?: string;
+  accelerator?: string;
   /** Commander sets these false for `--no-monitoring` / `--no-snapshots`. */
   monitoring: boolean;
   snapshots: boolean;
@@ -65,13 +77,40 @@ export function registerCreateCommand(program: Command): void {
     .option('--timeout <ms>', 'lease TTL in milliseconds')
     .option('--network-policy <policy>', 'allow-all or deny-all')
     .option('--cpu-seconds <n>', 'CPU seconds quota')
+    .option(
+      '--require-cpu-time-limit',
+      'require cumulative CPU time enforcement; native Darwin currently refuses this requirement',
+    )
     .option('--memory-mib <n>', 'memory quota in MiB')
+    .option('--working-dir <path>', 'default working directory inside the guest')
+    .option('--guest <os/arch>', 'guest platform, e.g. darwin/arm64')
+    .option('--execution-mode <mode>', 'guest execution mode (native)')
+    .option('--accelerator <kind>', 'guest accelerator (metal)')
     .option('--provider <kind>', 'preferred provider kind (repeatable)', collectFlag, [])
     .option('--no-monitoring', 'purge the lease command history when it ends')
     .option('--no-snapshots', 'refuse every snapshot, fork or persistence capture of the lease')
     .option('--detach-json', 'print the full LeaseGranted JSON')
     .action(async (opts: CreateOptions, command: Command) => {
       const global = command.optsWithGlobals() as GlobalOptions;
+      if (opts.executionMode !== undefined && opts.guest === undefined) {
+        throw new Error('--execution-mode requires --guest');
+      }
+      if (opts.accelerator !== undefined && opts.guest === undefined) {
+        throw new Error('--accelerator requires --guest');
+      }
+      const guestParts = opts.guest?.split('/');
+      if (guestParts !== undefined && guestParts.length !== 2) {
+        throw new Error('--guest requires os/architecture');
+      }
+      const guest =
+        guestParts === undefined
+          ? undefined
+          : guestTargetSchema.parse({
+              os: guestParts[0],
+              architecture: guestParts[1],
+              execution_mode: opts.executionMode,
+              accelerator: opts.accelerator,
+            });
       const { client, tenant } = await connectClient(global);
       try {
         const tags = parseKeyValueFlags(opts.tag, '--tag');
@@ -84,20 +123,15 @@ export function registerCreateCommand(program: Command): void {
         const reference = parseImageReference(opts.image);
         const resolvedEnv = Object.keys(env).length > 0 ? env : {};
 
-        // Sandbox.create()'s CreateSandboxOptions has no direct cpuSeconds/
-        // memoryMib passthrough, only its `spec` escape hatch. We only build
-        // a full SandboxSpec (falling back to the same 3600s/512MiB defaults
-        // sandbox.ts uses internally) when the caller actually asked for a
-        // non-default quota, so the common case still goes through the plain
-        // `image`/`env` path.
         const spec =
-          opts.cpuSeconds !== undefined || opts.memoryMib !== undefined
+          opts.cpuSeconds !== undefined || opts.memoryMib !== undefined || opts.workingDir !== undefined
             ? {
                 image: { kind: 'registry' as const, reference },
                 workspace: { empty: {} },
                 env: resolvedEnv,
                 cpu_seconds: opts.cpuSeconds !== undefined ? Number(opts.cpuSeconds) : 3600,
                 memory_mib: opts.memoryMib !== undefined ? Number(opts.memoryMib) : 512,
+                working_dir: opts.workingDir,
               }
             : undefined;
 
@@ -110,6 +144,8 @@ export function registerCreateCommand(program: Command): void {
           env: spec ? undefined : Object.keys(env).length > 0 ? env : undefined,
           timeoutMs: opts.timeout !== undefined ? Number(opts.timeout) : undefined,
           networkPolicy: opts.networkPolicy,
+          guest,
+          requiredCapabilities: opts.requireCpuTimeLimit ? { needs_cpu_time_limit: true } : undefined,
           providerPref: opts.provider.length > 0 ? (opts.provider as ProviderKind[]) : undefined,
           monitoring: opts.monitoring,
           snapshots: opts.snapshots,
@@ -255,18 +291,18 @@ export function registerExtendCommand(program: Command): void {
 export function registerDomainCommand(program: Command): void {
   program
     .command('domain <lease-id> <port>')
-    .description('Resolve a reachable host:port endpoint for a port exposed by a sandbox lease')
+    .description('Resolve an exposed sandbox port to a direct endpoint or an authenticated preview URL')
     .action(async (leaseIdArg: string, portArg: string, _opts: unknown, command: Command) => {
       const global = command.optsWithGlobals() as GlobalOptions;
       const { client } = await connectClient(global);
       try {
         const port = Number(portArg);
         const response = await client.getSandboxDomain(leaseId(leaseIdArg), port);
-        if (response.outcome === 'available') {
+        if (response.outcome === 'available' || response.outcome === 'preview_only') {
           if (global.json) {
             printJson(response);
           } else {
-            process.stdout.write(`${response.endpoint}\n`);
+            process.stdout.write(`${response.outcome === 'preview_only' ? response.url : response.endpoint}\n`);
           }
           return;
         }

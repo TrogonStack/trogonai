@@ -68,6 +68,7 @@ impl ProviderCapabilityProfile {
                 SdkFeature::PersistentRuntime => isolation.supports_persistent_runtime.is_supported(),
                 SdkFeature::Browser => isolation.supports_browser.is_supported(),
                 SdkFeature::OutputStreaming => isolation.supports_output_streaming.is_supported(),
+                SdkFeature::CpuTimeLimit => self.resources.enforces_cpu_time_limit.is_supported(),
                 SdkFeature::UsageGauges => self.resources.reports_usage_gauges.is_supported(),
                 SdkFeature::NativeAutoStop => lifecycle.supports_native_auto_stop.is_supported(),
                 SdkFeature::NativePassthrough => self.placement.supports_native_passthrough.is_supported(),

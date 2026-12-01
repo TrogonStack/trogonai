@@ -27,6 +27,8 @@ pub enum LeaseError {
     NoWorkerCanRestoreSnapshot { digest: Digest },
     #[error("too many active leases for tenant {tenant} (cap {cap})")]
     TooManyActiveLeases { tenant: TenantId, cap: u32 },
+    #[error("the guest already has {limit} active commands")]
+    CommandConcurrencyLimit { limit: usize },
     /// The tenant already holds its per-tag cap of live leases for this tag
     /// value (for example one user's share of the tenant).
     #[error("too many active leases for {tag_key}={tag_value} in tenant {tenant} (cap {cap})")]

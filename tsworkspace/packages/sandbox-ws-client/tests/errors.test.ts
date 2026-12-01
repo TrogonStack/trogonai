@@ -38,6 +38,7 @@ describe('error classification tables', () => {
       [
         'backend',
         'checkpoint_running_failed',
+        'command_concurrency_limit',
         'entity_unavailable',
         'image_not_ready',
         'lease_waking',

@@ -41,6 +41,7 @@ mod preparation;
 mod reconciliation;
 mod redrive;
 mod reply;
+mod terminal;
 
 impl BrokerCore {
     pub(super) fn attempt_lock(&self, lease: &LeaseId) -> Arc<tokio::sync::Mutex<()>> {

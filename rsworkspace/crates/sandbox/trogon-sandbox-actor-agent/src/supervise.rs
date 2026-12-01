@@ -133,7 +133,7 @@ pub(crate) async fn supervise(job: Supervised) {
                 }
             },
             status = child.wait(), if exit_code.is_none() => {
-                exit_code = Some(status.ok().and_then(|status| status.code()).unwrap_or(-1));
+                exit_code = Some(status.ok().and_then(trogon_sandbox_contract::CommandOutput::process_exit_code).unwrap_or(-1));
             }
             Some(signal) = kill.recv() => deliver_signal(group, signal),
             () = &mut deadline, if !timed_out => {

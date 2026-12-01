@@ -10,7 +10,7 @@ use trogon_sandbox_protocol::StdinAdmit;
 use uuid::Uuid;
 
 use crate::command_builder::{build_command, stdin_mode};
-use crate::constants::{EXEC_FRAME_BUFFER, KILL_QUEUE_DEPTH};
+use crate::constants::{COMMAND_LIMIT, EXEC_FRAME_BUFFER, KILL_QUEUE_DEPTH};
 use crate::execution::{Execution, ExecutionState};
 use crate::launch::Launch;
 use crate::stdin_apply_error::StdinApplyError;
@@ -23,14 +23,34 @@ use crate::{ExecFrame, LeaseBinding};
 ///
 /// The registry is per-process and therefore per-actor: an actor that crashes and is rebuilt legitimately forgets its
 /// executions, which the poll contract already models as `NotFound`.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct ExecRegistry {
     executions: Mutex<HashMap<ExecutionId, Arc<Execution>>>,
+    slots: Arc<tokio::sync::Semaphore>,
+}
+
+impl Default for ExecRegistry {
+    fn default() -> Self {
+        Self {
+            executions: Mutex::default(),
+            slots: Arc::new(tokio::sync::Semaphore::new(COMMAND_LIMIT)),
+        }
+    }
 }
 
 impl ExecRegistry {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub(crate) async fn has_running_commands(&self) -> bool {
+        let executions: Vec<_> = self.executions.lock().await.values().cloned().collect();
+        for execution in executions {
+            if matches!(&*execution.state.lock().await, ExecutionState::Running) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Runs a command, returning the frames of the newline-delimited response body.
@@ -40,6 +60,13 @@ impl ExecRegistry {
     /// response.
     pub async fn run(&self, request: RunCommandRequest, binding: LeaseBinding) -> mpsc::Receiver<ExecFrame> {
         let (frames, receiver) = mpsc::channel(EXEC_FRAME_BUFFER);
+        let Ok(slot) = self.slots.clone().try_acquire_owned() else {
+            let error = LeaseError::CommandConcurrencyLimit { limit: COMMAND_LIMIT };
+            let _ = frames
+                .send(ExecFrame::Response(RunCommandResponse::Denied(error)))
+                .await;
+            return receiver;
+        };
 
         // Resolved before the spawn so a user that does not exist, or an agent that cannot become it, is a verdict
         // rather than an opaque "failed to start command".
@@ -72,7 +99,7 @@ impl ExecRegistry {
             .await
             .insert(execution_id.clone(), Arc::clone(&execution));
 
-        tokio::spawn(supervise(Supervised {
+        let work = Supervised {
             execution_id,
             execution,
             command,
@@ -80,7 +107,11 @@ impl ExecRegistry {
             frames,
             kill,
             stdin_ops,
-        }));
+        };
+        tokio::spawn(async move {
+            let _slot = slot;
+            supervise(work).await;
+        });
         receiver
     }
 

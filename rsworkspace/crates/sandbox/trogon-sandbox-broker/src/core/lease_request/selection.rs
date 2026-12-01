@@ -136,7 +136,8 @@ impl BrokerCore {
         // against worker profiles even when the registry is not enforced: an
         // unenforced registry only relaxes "a worker must be heartbeating", not
         // "the worker must be able to honour the egress policy".
-        let egress_gate = if self.config.enforce_worker_registry {
+        let verify_capabilities = self.config.enforce_worker_registry || req.spec.platform().guest.is_some();
+        let egress_gate = if verify_capabilities {
             None
         } else {
             required.and_then(egress_requirements_only)
@@ -177,7 +178,7 @@ impl BrokerCore {
                     worker.supports_lease_epoch.is_supported()
                         && worker.dispatch_protocol == trogon_sandbox_contract::WorkerDispatchProtocol::TargetedV1
                 });
-        let selection = if self.config.enforce_worker_registry
+        let selection = if verify_capabilities
             || egress_gate.is_some()
             || !region_order.is_empty()
             || !native_bindings.is_empty()
@@ -190,13 +191,16 @@ impl BrokerCore {
             match select_provider_in_regions(
                 self.worker_registry.as_ref(),
                 &provider_pref,
-                if self.config.enforce_worker_registry {
+                if verify_capabilities {
                     required
                 } else {
                     egress_gate.as_ref()
                 },
                 snapshot_digest,
                 WorkerSelectionConstraints {
+                    guest_spec: Some((&req.tenant, &dispatch_req.spec)),
+                    guest: req.spec.platform().guest,
+                    isolation_tier: req.isolation_tier,
                     native_volume_bindings: &native_bindings,
                     snapshot_input,
                     snapshot_output,

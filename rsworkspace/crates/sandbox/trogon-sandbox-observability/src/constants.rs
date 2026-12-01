@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+pub const DOCTOR_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Upper bound on flushing spans when the guard is dropped.
 pub(crate) const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
 

@@ -13,6 +13,7 @@ fn every_provider_kind_preserves_its_json_spelling() -> Result<(), Box<dyn std::
         (ProviderKind::Modal, "modal"),
         (ProviderKind::Hyperlight, "hyperlight"),
         (ProviderKind::V8Wasm, "v8_wasm"),
+        (ProviderKind::DarwinVm, "darwin_vm"),
         (ProviderKind::KubeVirt, "kube_virt"),
         (ProviderKind::AzureContainerApps, "azure_container_apps"),
         (ProviderKind::Substrate, "substrate"),
@@ -107,6 +108,7 @@ fn provider_and_tier_mappings_are_bidirectional() {
                 ProviderKind::E2b,
                 ProviderKind::Vercel,
                 ProviderKind::Space,
+                ProviderKind::DarwinVm,
             ][..],
         ),
         (

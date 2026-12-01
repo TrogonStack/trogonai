@@ -111,6 +111,17 @@ async fn non_zero_exit_code_is_reported_verbatim() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_handled_signal_preserves_the_commands_exit_code() -> TestResult {
+    let registry = ExecRegistry::new();
+    let command = ["/bin/sh", "-c", "trap 'exit 23' TERM; kill -TERM $$; exit 99"];
+    let frames = run(&registry, &command, json!({})).await?;
+    let output = completed(&frames)?;
+    assert_eq!(output.exit_code, 23);
+    assert!(!output.timed_out.is_timed_out());
+    Ok(())
+}
+
+#[tokio::test]
 async fn stderr_is_captured_separately() -> TestResult {
     let registry = ExecRegistry::new();
     let frames = run(&registry, &["/bin/sh", "-c", "printf oops >&2"], json!({})).await?;
@@ -434,9 +445,36 @@ async fn kill_terminates_a_detached_command() -> TestResult {
         registry.kill(&id, UnixSignal::Kill).await,
         KillCommandResponse::Signaled
     );
-    completed_output(&registry, &id).await?;
+    let output = completed_output(&registry, &id).await?;
+    assert_eq!(output.exit_code, 137);
+    assert!(!output.timed_out.is_timed_out());
     assert_eq!(
         registry.kill(&id, UnixSignal::Kill).await,
+        KillCommandResponse::AlreadyCompleted
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn terminating_a_detached_command_reports_signal_exit_code() -> TestResult {
+    let registry = ExecRegistry::new();
+    let id = started(
+        &run(
+            &registry,
+            &["/bin/sleep", "60"],
+            json!({"detached": true, "timeout_seconds": 120}),
+        )
+        .await?,
+    )?;
+    assert_eq!(
+        registry.kill(&id, UnixSignal::Term).await,
+        KillCommandResponse::Signaled
+    );
+    let output = completed_output(&registry, &id).await?;
+    assert_eq!(output.exit_code, 143);
+    assert!(!output.timed_out.is_timed_out());
+    assert_eq!(
+        registry.kill(&id, UnixSignal::Term).await,
         KillCommandResponse::AlreadyCompleted
     );
     Ok(())

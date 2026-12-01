@@ -24,8 +24,13 @@ pub(super) struct FirecrackerTargetedHost {
 /// Why a targeted dispatch was not granted. A ledger failure anywhere in the launch is answered as
 /// [`targeted_failure_reply`](trogon_sandbox_protocol::targeted_failure_reply) says.
 #[derive(Debug, thiserror::Error)]
-#[error("{0}")]
 pub(super) struct TargetedDispatchError(#[source] pub(super) anyhow::Error);
+
+impl std::fmt::Display for TargetedDispatchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.0, f)
+    }
+}
 
 impl LedgerFailure for TargetedDispatchError {
     fn ledger_failure(&self) -> Option<&AttemptLedgerError> {

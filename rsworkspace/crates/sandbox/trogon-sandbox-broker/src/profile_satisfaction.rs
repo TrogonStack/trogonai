@@ -58,6 +58,7 @@ impl ProfileSatisfies for ProviderCapabilityProfile {
             met(req.needs_file_archive, iso.supports_file_archive),
             met(req.needs_output_redaction, iso.supports_output_redaction),
             met(req.needs_usage_gauges, self.resources.reports_usage_gauges),
+            met(req.needs_cpu_time_limit, self.resources.enforces_cpu_time_limit),
             met(req.needs_terminal, iso.supports_terminal),
             met(req.needs_network_policy_update, iso.supports_network_policy_update),
             met(req.needs_sandbox_groups, iso.supports_sandbox_groups),

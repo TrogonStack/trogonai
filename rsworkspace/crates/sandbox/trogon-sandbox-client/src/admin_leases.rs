@@ -5,12 +5,18 @@ use trogon_sandbox_contract::{
     NativeHandleResponse, ProviderKind, ReapLeasesRequest, ReapLeasesResponse, SshAccessRequest, SshAccessResponse,
     TenantId,
 };
+use trogon_sandbox_contract::{GuestPreviewRequest, PreviewHttpResult};
 use trogon_sandbox_protocol::subjects;
 
 use crate::constants::{FORK_TIMEOUT, LISTING_TIMEOUT, REAP_TIMEOUT};
 use crate::{ClientError, SandboxClient};
 
 impl SandboxClient {
+    pub async fn preview_http(&self, request: &GuestPreviewRequest) -> Result<PreviewHttpResult, ClientError> {
+        self.send_default(&subjects::lease_preview_http(&request.lease_id), request)
+            .await
+    }
+
     /// Forks a currently running lease into a brand-new, independent lease seeded from its live state. The source
     /// lease keeps running untouched.
     pub async fn fork(

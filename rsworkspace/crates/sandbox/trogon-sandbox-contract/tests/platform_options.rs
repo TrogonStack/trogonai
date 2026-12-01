@@ -1,12 +1,14 @@
 use serde::de::DeserializeOwned;
 use serde_json::error::Category::Data;
 use serde_json::json;
+use std::{num::NonZeroU32, path::Path};
 use trogon_sandbox_contract::{
     AllUnixSocketsAccess, AppleEventsAccess, ContainerOverrides, ExtraCapability, ExtraCapabilityError,
-    FilesystemEnforcement, FilesystemOptions, GitConfigAccess, LinuxOptions, LiteralPath, LocalBindingAccess,
-    MachServiceName, MachServiceNameError, MacosOptions, MandatoryDenySearchDepth, MandatoryDenySearchDepthError,
-    NestedSandboxMode, NestedUserNamespaceAccess, PidsLimit, PidsLimitError, PlatformOptions, ProtectedNamesAnchor,
-    PtyAccess, RootfsOverride, ShmSizeMib, ShmSizeMibError, TrustServiceAccess,
+    FilesystemEnforcement, FilesystemOptions, GitConfigAccess, GuestBootProfile, GuestWorkspaceGrant, LinuxOptions,
+    LiteralPath, LocalBindingAccess, MachServiceName, MachServiceNameError, MacosOptions, MandatoryDenySearchDepth,
+    MandatoryDenySearchDepthError, NestedSandboxMode, NestedUserNamespaceAccess, OciImageRef, PidsLimit,
+    PidsLimitError, PlatformOptions, ProtectedNamesAnchor, PtyAccess, RootfsOverride, SandboxSpec, ShmSizeMib,
+    ShmSizeMibError, TenantId, TrustServiceAccess,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -327,6 +329,7 @@ fn a_group_alone_shows_only_its_own_fields() -> TestResult {
 #[test]
 fn full_options_have_an_exact_wire_shape_and_round_trip() -> TestResult {
     let options = PlatformOptions {
+        guest: None,
         macos: MacosOptions {
             allow_pty: PtyAccess::Allowed,
             allow_local_binding: LocalBindingAccess::Allowed,
@@ -417,5 +420,75 @@ fn bad_nested_values_are_rejected_on_read() -> TestResult {
     ] {
         rejects::<PlatformOptions>(bad)?;
     }
+    Ok(())
+}
+
+#[test]
+fn guest_platform_round_trips_and_requires_a_known_target() -> TestResult {
+    let fixture = serde_json::json!({"guest": {"os":"darwin", "architecture":"arm64", "execution_mode":"native"}});
+    let options: PlatformOptions = serde_json::from_value(fixture.clone())?;
+    assert_eq!(serde_json::to_value(options)?, fixture);
+    for invalid in [
+        serde_json::json!({"os": "darwin"}),
+        serde_json::json!({"os": "unknown", "architecture": "arm64"}),
+        serde_json::json!({"os": "darwin", "architecture": "amd64", "execution_mode": "unknown"}),
+        serde_json::json!({"os": "darwin", "architecture": "arm64", "execution_mode": "wasm"}),
+        serde_json::json!({"os": "darwin", "architecture": "arm64", "execution_mode": "emulated"}),
+    ] {
+        assert!(serde_json::from_value::<PlatformOptions>(serde_json::json!({"guest": invalid})).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn pinned_guest_placement_checks_image_resources_and_tenant_workspace() -> TestResult {
+    let tenant = TenantId::new("tenant-a")?;
+    let image: OciImageRef = serde_json::from_value(serde_json::json!({
+        "registry": "fixtures.invalid", "repository": "guest", "digest": format!("sha256:{}", "ab".repeat(32))
+    }))?;
+    let share = GuestWorkspaceGrant::for_path(&tenant, Path::new("/fixture"), false).ok_or("invalid path")?;
+    let serialized = serde_json::to_string(&share)?;
+    assert!(!serialized.contains("/fixture") && !serialized.contains("tenant-a"));
+    let boot = GuestBootProfile {
+        image: image.clone(),
+        max_cpus: NonZeroU32::MIN,
+        max_memory_mib: NonZeroU32::new(512).ok_or("zero")?,
+        disk_mib: NonZeroU32::new(256),
+        shares: vec![share],
+    };
+    let spec = serde_json::json!({
+        "image": {"kind":"registry", "reference":image}, "workspace": {"host_mount":{"path":"/fixture","readonly":true}},
+        "env":{}, "cpu_seconds":10, "memory_mib":256
+    });
+    let parse = |value| serde_json::from_value::<SandboxSpec>(value);
+    assert!(boot.accepts(&tenant, &parse(spec.clone())?));
+    assert!(!boot.accepts(&TenantId::new("tenant-b")?, &parse(spec.clone())?));
+    for (pointer, replacement) in [
+        ("/workspace/host_mount/readonly", serde_json::json!(false)),
+        ("/workspace/host_mount/path", serde_json::json!("/elsewhere")),
+        ("/image/reference/repository", serde_json::json!("other")),
+        ("/memory_mib", serde_json::json!(513)),
+    ] {
+        let mut changed = spec.clone();
+        *changed.pointer_mut(pointer).ok_or("unknown fixture pointer")? = replacement;
+        assert!(!boot.accepts(&tenant, &parse(changed)?));
+    }
+    for (field, value) in [("vcpu_millis", 500), ("vcpu_millis", 2000), ("disk_mib", 128)] {
+        let mut changed = spec.clone();
+        changed[field] = serde_json::json!(value);
+        assert!(!boot.accepts(&tenant, &parse(changed)?));
+    }
+    let mut exact = spec.clone();
+    exact["disk_mib"] = serde_json::json!(256);
+    let exact = parse(exact)?;
+    assert!(boot.accepts(&tenant, &exact));
+    let mut legacy_wire = serde_json::to_value(&boot)?;
+    legacy_wire
+        .as_object_mut()
+        .ok_or("invalid boot fixture")?
+        .remove("disk_mib");
+    let legacy: GuestBootProfile = serde_json::from_value(legacy_wire)?;
+    assert!(!legacy.accepts(&tenant, &exact));
+    assert!(legacy.accepts(&tenant, &parse(spec)?));
     Ok(())
 }

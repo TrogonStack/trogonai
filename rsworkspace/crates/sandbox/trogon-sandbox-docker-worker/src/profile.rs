@@ -20,6 +20,7 @@ pub fn resources(max_vcpus: u32, max_disk_mib: Option<u32>) -> ResourceCapabilit
         vcpu_millis: ResourceRange::new(MIN_VCPU_MILLIS, max_vcpus.saturating_mul(1000).max(MIN_VCPU_MILLIS)).ok(),
         disk_mib: max_disk_mib.and_then(|max| ResourceRange::new(MIN_DISK_MIB, max.max(MIN_DISK_MIB)).ok()),
         reports_usage_gauges: CapabilitySupport::Supported,
+        enforces_cpu_time_limit: CapabilitySupport::Unsupported,
     }
 }
 

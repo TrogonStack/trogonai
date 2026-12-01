@@ -82,6 +82,26 @@ fn launch_failure(error: anyhow::Error) -> trogon_sandbox_contract::ProviderDisp
     trogon_sandbox_protocol::targeted_failure_reply(&targeted_host::TargetedDispatchError(error))
 }
 
+#[test]
+fn dispatch_error_preserves_the_wrapped_ledger_source_and_display() {
+    let error =
+        targeted_host::TargetedDispatchError(anyhow::Error::from(trogon_sandbox_protocol::AttemptLedgerError::Locked));
+    assert!(matches!(
+        std::error::Error::source(&error)
+            .and_then(|source| source.downcast_ref::<trogon_sandbox_protocol::AttemptLedgerError>()),
+        Some(trogon_sandbox_protocol::AttemptLedgerError::Locked)
+    ));
+    assert_eq!(
+        error.to_string(),
+        trogon_sandbox_protocol::AttemptLedgerError::Locked.to_string()
+    );
+    let contextual =
+        anyhow::Error::from(trogon_sandbox_protocol::AttemptLedgerError::Locked).context("launch allocation");
+    let expected = format!("{contextual:#}");
+    let contextual = targeted_host::TargetedDispatchError(contextual);
+    assert_eq!(format!("{contextual:#}"), expected);
+}
+
 /// A ledger failure raised inside the allocation closure, as `lease_dispatch` returns it.
 fn allocation_failure(ledger: trogon_sandbox_protocol::AttemptLedgerError) -> anyhow::Error {
     anyhow::Error::from(ledger)

@@ -8,7 +8,7 @@ impl BrokerCore {
         &self,
         mut req: trogon_sandbox_contract::NativeSnapshotDeleteRequest,
     ) -> trogon_sandbox_contract::NativeSnapshotDeleteResponse {
-        if req.reference.provider != ProviderKind::E2b {
+        if !matches!(req.reference.provider, ProviderKind::E2b | ProviderKind::DarwinVm) {
             return Response::Unsupported;
         }
         let backend = |error: &dyn std::fmt::Display| {
@@ -323,6 +323,16 @@ impl BrokerCore {
         &self,
         record: &LeaseRecord,
     ) -> Result<CheckpointedSource, LeaseError> {
+        if record
+            .spec
+            .platform()
+            .guest
+            .is_some_and(|guest| guest.accelerator.is_some())
+        {
+            return Err(LeaseError::CheckpointRunningUnsupported {
+                provider: record.provider,
+            });
+        }
         let requirements = CapabilityRequirements {
             needs_checkpoint_running: CapabilityNeed::Required,
             ..Default::default()

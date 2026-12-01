@@ -104,8 +104,11 @@ fn profile() -> Result<ProviderCapabilityProfile, Box<dyn std::error::Error>> {
             vcpu_millis: Some(ResourceRange::new(100, 64_000)?),
             disk_mib: None,
             reports_usage_gauges: CapabilitySupport::Unsupported,
+            enforces_cpu_time_limit: CapabilitySupport::Unsupported,
         },
         placement: PlacementCapability {
+            guest: None,
+            guest_boot: None,
             regions: vec!["region-a".to_owned()],
             supports_native_passthrough: CapabilitySupport::Unsupported,
             env_digest: Some(EnvDigest::new(ENV_DIGEST)?),

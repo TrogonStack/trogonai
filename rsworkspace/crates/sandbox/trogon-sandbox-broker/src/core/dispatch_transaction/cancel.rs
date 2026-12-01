@@ -18,14 +18,7 @@ impl BrokerCore {
             .get_attempt(&original.tenant, key)
             .await?
             .unwrap_or_else(|| original.clone());
-        let same_attempt = record.lease_id == original.lease_id
-            && record.worker_id == original.worker_id
-            && record.dispatch_attempt.as_ref().is_some_and(|current| {
-                current.id == attempt.id
-                    && current.idempotency_key == attempt.idempotency_key
-                    && current.accounting == attempt.accounting
-            });
-        if !same_attempt {
+        if !super::terminal::same_assignment(original, &record) {
             return Err(DispatchTransactionError::CleanupIdentityChanged);
         }
         let was_running = !record.sandbox_id.is_empty();
@@ -101,6 +94,7 @@ impl BrokerCore {
         if !confirmed {
             return Err(DispatchTransactionError::TeardownUnconfirmed);
         }
+        self.finish_targeted_usage(&record).await?;
         for mount in record.spec.drives() {
             self.drive_store
                 .release_claim(&mount.drive_id, &record.lease_id)
@@ -168,6 +162,16 @@ impl BrokerCore {
         if refunded && was_running {
             self.metrics.dec_active_leases(record.tenant.as_str());
         }
+        Ok(())
+    }
+
+    pub(super) async fn finish_targeted_usage(&self, record: &LeaseRecord) -> Result<(), DispatchTransactionError> {
+        let ended_at = record
+            .dispatch_attempt
+            .as_ref()
+            .and_then(|attempt| attempt.cleanup_started_at)
+            .unwrap_or_else(SystemTime::now);
+        self.usage.finish(record, ended_at).await?;
         Ok(())
     }
 }

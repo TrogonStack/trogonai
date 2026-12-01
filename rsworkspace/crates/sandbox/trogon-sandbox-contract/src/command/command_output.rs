@@ -1,4 +1,6 @@
 use serde::{Deserialize, Serialize};
+#[cfg(unix)]
+use std::os::unix::process::ExitStatusExt;
 
 use crate::{CommandTimeoutStatus, OutputTruncation};
 
@@ -19,7 +21,27 @@ pub struct CommandOutput {
 }
 
 impl CommandOutput {
+    /// A provider that reports the terminating signal separately uses the shell's 128 + signal convention.
+    pub fn from_exit(code: Option<i32>, signal: Option<i32>) -> Option<i32> {
+        match signal {
+            Some(signal @ 1..=127) => Some(128 + signal),
+            _ => code,
+        }
+    }
+
+    pub fn process_exit_code(status: std::process::ExitStatus) -> Option<i32> {
+        #[cfg(unix)]
+        {
+            Self::from_exit(status.code(), status.signal())
+        }
+        #[cfg(not(unix))]
+        status.code()
+    }
+
     /// The `exit_code` every worker reports alongside a timeout, so a caller can tell a deadline kill from a command
     /// that exited on its own without knowing which provider ran it.
     pub const TIMED_OUT_EXIT_CODE: i32 = -1;
 }
+
+#[cfg(test)]
+mod tests;

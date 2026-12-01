@@ -112,6 +112,28 @@ async fn a_lease_is_requested_for_the_server_tenant() -> TestResult {
 }
 
 #[tokio::test]
+async fn only_a_darwin_guest_target_gets_the_cold_boot_budget() -> TestResult {
+    for (platform, seconds) in [
+        (json!({}), 30),
+        (json!({"guest":{"os":"linux","architecture":"arm64"}}), 30),
+        (
+            json!({"guest":{"os":"darwin","architecture":"arm64","execution_mode":"native"}}),
+            600,
+        ),
+    ] {
+        let mut args = serde_json::to_value(lease_request()?)?;
+        args["spec"]["platform"] = platform;
+        let outcome = call("sandbox_lease", args, &LeaseResponse::Granted(granted())).await?;
+        assert!(!outcome.is_error());
+        assert_eq!(
+            outcome.sent.first().ok_or("missing request")?.timeout,
+            Duration::from_secs(seconds)
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_malformed_lease_request_never_reaches_the_bus() -> TestResult {
     let outcome = call(
         "sandbox_lease",

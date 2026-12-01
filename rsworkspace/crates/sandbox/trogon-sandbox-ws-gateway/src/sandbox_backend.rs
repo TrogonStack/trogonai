@@ -28,6 +28,14 @@ use crate::{BackendError, CapabilitiesResponse, EventSender, RunCommandOutcome};
 
 #[async_trait]
 pub trait SandboxBackend: Send + Sync {
+    async fn preview_http(
+        &self,
+        _api_key: &str,
+        _request: &trogon_sandbox_contract::GuestPreviewRequest,
+    ) -> Result<trogon_sandbox_contract::PreviewHttpResult, ClientError> {
+        Ok(trogon_sandbox_contract::PreviewHttpResult::Unsupported)
+    }
+
     async fn operation_capabilities(
         &self,
         api_key: &str,

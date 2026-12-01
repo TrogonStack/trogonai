@@ -56,6 +56,47 @@ fn scratch() -> Result<(TempDir, LeaseBinding), Box<dyn Error>> {
 }
 
 #[tokio::test]
+async fn large_regular_file_returns_its_size_without_loading_the_body() -> Result<(), Box<dyn Error>> {
+    let (dir, bound) = scratch()?;
+    let length = MAX_TRANSFER_BYTES as u64 + 1;
+    std::fs::File::create(dir.path().join("large"))?.set_len(length)?;
+    assert!(matches!(read_file(&read("large",None), &bound).await,
+        ReadFileResponse::Denied(LeaseError::FileTooLargeForTransport {bytes, ..}) if bytes == length));
+    Ok(())
+}
+
+#[tokio::test]
+async fn named_user_receives_the_opened_regular_file_size_before_transfer() -> Result<(), Box<dyn Error>> {
+    let (dir, bound) = scratch()?;
+    let path = dir.path().join("large binary");
+    let length = MAX_TRANSFER_BYTES as u64 + 4096;
+    std::fs::File::create(&path)?.set_len(length)?;
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?;
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755))?;
+    let user = if nix::unistd::Uid::effective().is_root() {
+        SandboxUserName::new("nobody")?
+    } else {
+        current_user()?
+    };
+    let request = read(path.to_string_lossy(), Some(user));
+    let response = read_file(&request, &bound).await;
+    assert_eq!(
+        response,
+        ReadFileResponse::Denied(LeaseError::FileTooLargeForTransport {
+            path: path.to_string_lossy().into_owned(),
+            bytes: length,
+            max_payload_bytes: MAX_TRANSFER_BYTES as u64,
+        })
+    );
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000))?;
+    assert!(matches!(
+        read_file(&request, &bound).await,
+        ReadFileResponse::Denied(LeaseError::Backend { .. })
+    ));
+    Ok(())
+}
+
+#[tokio::test]
 async fn write_then_read_round_trips() -> Result<(), Box<dyn Error>> {
     let (_dir, bound) = scratch()?;
     assert_eq!(
@@ -66,6 +107,23 @@ async fn write_then_read_round_trips() -> Result<(), Box<dyn Error>> {
         read_file(&read("nested/hello.txt", None), &bound).await,
         ReadFileResponse::Content { data: b"hi".to_vec() }
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn direct_file_operations_require_a_regular_path_without_aliases() -> Result<(), Box<dyn Error>> {
+    let (directory, bound) = scratch()?;
+    std::fs::create_dir(directory.path().join("project"))?;
+    std::os::unix::fs::symlink("project", directory.path().join("shortcut"))?;
+    std::fs::write(directory.path().join("project/notes"), b"notes")?;
+    std::os::unix::fs::symlink("project/notes", directory.path().join("notes"))?;
+    for name in ["shortcut/notes", "notes"] {
+        assert!(matches!(
+            write_files(&write(name, b"draft", None, None), &bound).await,
+            WriteFilesResponse::Denied(_)
+        ));
+    }
+    assert_eq!(std::fs::read(directory.path().join("project/notes"))?, b"notes");
     Ok(())
 }
 

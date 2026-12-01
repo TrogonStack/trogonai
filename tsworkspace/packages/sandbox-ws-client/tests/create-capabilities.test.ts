@@ -126,4 +126,36 @@ describe('Sandbox.create capability requirements', () => {
     const sandbox = await Sandbox.create(new MemorySandboxClient(), options);
     expect((await sandbox.snapshot()).reference.registry).toBe('memory');
   });
+  it('sends an explicit guest to the Darwin provider and preserves other platform options', async () => {
+    const guest = { os: 'darwin', architecture: 'arm64', execution_mode: 'native' } as const;
+    const spec = {
+      image: browserImage,
+      workspace: { empty: {} },
+      env: {},
+      cpu_seconds: 60,
+      memory_mib: 256,
+      platform: { git_safe_directories: ['/work'] },
+    };
+    const request = await requestFor({ guest, spec });
+    expect(request.provider_pref).toEqual(['darwin_vm']);
+    expect(request.spec.platform).toEqual({ ...spec.platform, guest });
+    const metal = { ...guest, execution_mode: 'native', accelerator: 'metal' } as const;
+    expect((await requestFor({ guest: metal, spec })).spec.platform?.guest).toEqual(metal);
+    await expect(
+      Sandbox.create(new MemorySandboxClient(), {
+        tenant,
+        spec,
+        guest: { ...guest, architecture: 'amd64', accelerator: 'metal' },
+      }),
+    ).rejects.toMatchObject({ code: 'invalid_request' });
+    const direct = await requestFor({ spec: { ...spec, platform: { guest } }, providerPref: ['mock'] });
+    expect(direct.provider_pref).toEqual(['mock']);
+    await expect(Sandbox.create(new MemorySandboxClient(), { tenant, spec, guest })).rejects.toMatchObject({
+      code: 'lease_denied',
+      variant: 'no_provider_available',
+    });
+    await expect(Sandbox.create(new MemorySandboxClient(), { tenant, guest })).rejects.toMatchObject({
+      code: 'invalid_request',
+    });
+  });
 });

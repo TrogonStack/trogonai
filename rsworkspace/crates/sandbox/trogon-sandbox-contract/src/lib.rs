@@ -1,6 +1,13 @@
 //! Validated sandbox identifiers, artifact and image references, drives, provider capability
 //! profiles, lease policies, and operation lifecycle contracts.
 
+mod darwin_snapshot_id;
+mod guest_boot_profile;
+mod guest_preview_request;
+mod guest_preview_response;
+mod guest_target;
+mod preview_http_result;
+
 mod account_limits;
 mod address_denial_class;
 mod all_unix_sockets_access;
@@ -997,3 +1004,10 @@ pub use write_files_response::WriteFilesResponse;
 pub use write_stdin_request::WriteStdinRequest;
 pub use write_stdin_request_error::WriteStdinRequestError;
 pub use write_stdin_response::WriteStdinResponse;
+
+pub use darwin_snapshot_id::DarwinSnapshotId;
+pub use guest_boot_profile::{GuestBootProfile, GuestWorkspaceGrant};
+pub use guest_preview_request::GuestPreviewRequest;
+pub use guest_preview_response::GuestPreviewResponse;
+pub use guest_target::{GuestAccelerator, GuestArchitecture, GuestExecutionMode, GuestOs, GuestRuntime, GuestTarget};
+pub use preview_http_result::PreviewHttpResult;

@@ -224,10 +224,11 @@ impl BrokerCore {
         );
         let tenant = req.tenant.clone();
         let prewarm = req.prewarm;
-        let potentially_targeted = req.provider_pref.iter().copied().any(|provider| {
-            crate::worker_registry::requires_targeted_dispatch(provider)
-                || crate::worker_registry::prefers_targeted_dispatch(provider)
-        });
+        let potentially_targeted = req.spec.platform().guest.is_some()
+            || req.provider_pref.iter().copied().any(|provider| {
+                crate::worker_registry::requires_targeted_dispatch(provider)
+                    || crate::worker_registry::prefers_targeted_dispatch(provider)
+            });
         let mut initial_quota_reserved = false;
 
         let native_snapshot_provider = match self.check_lease_policy(&req, ctx).await {

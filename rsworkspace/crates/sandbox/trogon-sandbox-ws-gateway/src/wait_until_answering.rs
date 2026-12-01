@@ -21,14 +21,17 @@ async fn port_answers(client: &reqwest::Client, endpoint: &str, access: Option<&
 /// Holds an `Available` reply until the port answers, re-resolving it through `resolve` on every attempt so a
 /// restarted server on a new endpoint is found. Returns `NotReady` once `wait_ms`, clamped to
 /// [`GetSandboxDomainRequest::MAX_WAIT_MS`], has passed. Other outcomes pass through at once.
-pub(crate) async fn wait_until_answering<F, Fut>(
+pub(crate) async fn wait_until_answering<F, Fut, P, Probe>(
     first: GetSandboxDomainResponse,
     wait_ms: u64,
+    mut probe: P,
     mut resolve: F,
 ) -> Result<GetSandboxDomainResponse, DispatchError>
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<GetSandboxDomainResponse, ClientError>>,
+    P: FnMut() -> Probe,
+    Probe: Future<Output = Result<bool, ClientError>>,
 {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -40,10 +43,17 @@ where
     let mut current = first;
     let mut pause = PROBE_FIRST_PAUSE;
     loop {
-        let GetSandboxDomainResponse::Available { endpoint, access, .. } = &current else {
-            return Ok(current);
+        let answers = match &current {
+            GetSandboxDomainResponse::Available { endpoint, access, .. } => {
+                port_answers(&client, endpoint, access.as_ref()).await
+            }
+            GetSandboxDomainResponse::BrokerRouted => match tokio::time::timeout(PROBE_TIMEOUT, probe()).await {
+                Ok(result) => result?,
+                Err(_) => false,
+            },
+            _ => return Ok(current),
         };
-        if port_answers(&client, endpoint, access.as_ref()).await {
+        if answers {
             return Ok(current);
         }
         let elapsed = started.elapsed();

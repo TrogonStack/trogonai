@@ -15,6 +15,10 @@ pub enum TransportError {
     Decode(#[source] serde_json::Error),
     #[error("unexpected reply to {operation}: {reply}")]
     UnexpectedReply { operation: &'static str, reply: String },
+    #[error(
+        "lease {lease_id} lacks a required capability and its cancellation was not confirmed; check the lease before retrying"
+    )]
+    UnconfirmedCapabilityCleanup { lease_id: trogon_sandbox_contract::LeaseId },
     #[error("invalid request: {0}")]
     InvalidRequest(String),
     #[error("{} failed: {source}", path.display())]

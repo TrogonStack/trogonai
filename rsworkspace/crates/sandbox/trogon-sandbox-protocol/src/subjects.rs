@@ -13,19 +13,20 @@ pub use crate::constants::{
     LEASE_GET_DOMAIN_FILTER, LEASE_KILL_COMMAND_FILTER, LEASE_LIST_PROCESSES_FILTER, LEASE_LIST_REQUEST,
     LEASE_MODIFY_GROUP_MEMBERSHIP_FILTER, LEASE_NAME_INDEX_KV_BUCKET, LEASE_NATIVE_HANDLE_FILTER,
     LEASE_NETWORK_POLICY_UPDATE_FILTER, LEASE_PAUSE_FILTER, LEASE_PENDING_PURGE_KV_BUCKET,
-    LEASE_PENDING_RELEASE_KV_BUCKET, LEASE_POLL_COMMAND_FILTER, LEASE_READ_FILE_FILTER, LEASE_READ_LOGS_FILTER,
-    LEASE_REAP_REQUEST, LEASE_RELEASED_FILTER, LEASE_REQUEST, LEASE_RESET_REQUEST, LEASE_RESOLVED_DIGEST_KV_BUCKET,
-    LEASE_RESTART_COMMAND_FILTER, LEASE_RESUME_FILTER, LEASE_ROLLBACK_FILTER, LEASE_RUN_COMMAND_FILTER,
-    LEASE_SNAPSHOT_FILTER, LEASE_SSH_ACCESS_FILTER, LEASE_STOP_COMMAND_FILTER, LEASE_STOP_FILTER, LEASE_SUSPEND_FILTER,
-    LEASE_TAGS_UPDATE_FILTER, LEASE_TERMINAL_FILTER, LEASE_USAGE_FILTER, LEASE_USAGE_KV_BUCKET,
-    LEASE_WAIT_READY_FILTER, LEASE_WAIT_SANDBOX_READY_FILTER, LEASE_WAKE_FILTER, LEASE_WRITE_FILES_FILTER,
-    LEASE_WRITE_STDIN_FILTER, NATIVE_SNAPSHOT_DELETE_REQUEST, NATIVE_SNAPSHOT_KV_BUCKET, OPERATION_CANCEL_REQUEST,
-    OPERATION_CAPABILITIES_REQUEST, OPERATION_GET_REQUEST, PREWARM_KV_BUCKET, SNAPSHOT_ACCOUNTING_REQUEST,
-    SNAPSHOT_ARTIFACT_KV_BUCKET, SNAPSHOT_CAPTURE_STATUS_KV_BUCKET, SNAPSHOT_DELETE_REQUEST, SNAPSHOT_DELETED,
-    SNAPSHOT_GET_REQUEST, SNAPSHOT_KV_BUCKET, SNAPSHOT_LAST_USED_KV_BUCKET, SNAPSHOT_LIVE_KV_BUCKET,
-    SNAPSHOT_PUBLICATION_RECEIPT_KV_BUCKET, SNAPSHOT_PUBLISHED, SNAPSHOT_TAG_AUDIT_STREAM, SNAPSHOT_TAG_DELETE_REQUEST,
-    SNAPSHOT_TAG_HISTORY_REQUEST, SNAPSHOT_TAG_KV_BUCKET, SNAPSHOT_TAG_SET_REQUEST, SNAPSHOT_TREE_REQUEST,
-    TENANT_LIMITS_REQUEST, TENANT_USAGE_REQUEST, WORKER_AUTHORITY_FILTER, WORKER_LEASE_ACTIVITY_FILTER,
+    LEASE_PENDING_RELEASE_KV_BUCKET, LEASE_POLL_COMMAND_FILTER, LEASE_PREVIEW_HTTP_FILTER, LEASE_READ_FILE_FILTER,
+    LEASE_READ_LOGS_FILTER, LEASE_REAP_REQUEST, LEASE_RELEASED_FILTER, LEASE_REQUEST, LEASE_RESET_REQUEST,
+    LEASE_RESOLVED_DIGEST_KV_BUCKET, LEASE_RESTART_COMMAND_FILTER, LEASE_RESUME_FILTER, LEASE_ROLLBACK_FILTER,
+    LEASE_RUN_COMMAND_FILTER, LEASE_SNAPSHOT_FILTER, LEASE_SSH_ACCESS_FILTER, LEASE_STOP_COMMAND_FILTER,
+    LEASE_STOP_FILTER, LEASE_SUSPEND_FILTER, LEASE_TAGS_UPDATE_FILTER, LEASE_TERMINAL_FILTER, LEASE_USAGE_FILTER,
+    LEASE_USAGE_KV_BUCKET, LEASE_WAIT_READY_FILTER, LEASE_WAIT_SANDBOX_READY_FILTER, LEASE_WAKE_FILTER,
+    LEASE_WRITE_FILES_FILTER, LEASE_WRITE_STDIN_FILTER, NATIVE_SNAPSHOT_DELETE_REQUEST, NATIVE_SNAPSHOT_KV_BUCKET,
+    OPERATION_CANCEL_REQUEST, OPERATION_CAPABILITIES_REQUEST, OPERATION_GET_REQUEST, PREWARM_KV_BUCKET,
+    SNAPSHOT_ACCOUNTING_REQUEST, SNAPSHOT_ARTIFACT_KV_BUCKET, SNAPSHOT_CAPTURE_STATUS_KV_BUCKET,
+    SNAPSHOT_DELETE_REQUEST, SNAPSHOT_DELETED, SNAPSHOT_GET_REQUEST, SNAPSHOT_KV_BUCKET, SNAPSHOT_LAST_USED_KV_BUCKET,
+    SNAPSHOT_LIVE_KV_BUCKET, SNAPSHOT_PUBLICATION_RECEIPT_KV_BUCKET, SNAPSHOT_PUBLISHED, SNAPSHOT_TAG_AUDIT_STREAM,
+    SNAPSHOT_TAG_DELETE_REQUEST, SNAPSHOT_TAG_HISTORY_REQUEST, SNAPSHOT_TAG_KV_BUCKET, SNAPSHOT_TAG_SET_REQUEST,
+    SNAPSHOT_TREE_REQUEST, TENANT_LIMITS_REQUEST, TENANT_USAGE_REQUEST, WORKER_AUTHORITY_FILTER,
+    WORKER_LEASE_ACTIVITY_FILTER,
 };
 use crate::kv_key::{legacy_tenant_scoped_kv_key, tenant_scoped_kv_key};
 use crate::unknown_provider_kind_error::UnknownProviderKindError;
@@ -50,6 +51,14 @@ pub fn worker_dispatch(provider: ProviderKind, worker: &WorkerId) -> String {
     format!(
         "sandbox.provider.{}.worker.{}.lease",
         provider_token(provider),
+        worker.as_str()
+    )
+}
+
+pub fn worker_terminal_status(worker: &WorkerId) -> String {
+    format!(
+        "sandbox.provider.{}.worker.{}.terminal_status",
+        provider_token(ProviderKind::DarwinVm),
         worker.as_str()
     )
 }
@@ -113,6 +122,7 @@ pub fn provider_token(kind: ProviderKind) -> &'static str {
         ProviderKind::Daytona => "daytona",
         ProviderKind::Modal => "modal",
         ProviderKind::Hyperlight => "hyperlight",
+        ProviderKind::DarwinVm => "darwin_vm",
         ProviderKind::V8Wasm => "v8_wasm",
         ProviderKind::KubeVirt => "kubevirt",
         ProviderKind::AzureContainerApps => "azure_container_apps",
@@ -315,6 +325,10 @@ pub fn lease_get_domain(lease: &LeaseId) -> String {
     format!("sandbox.lease.get_domain.{}", lease.as_str())
 }
 
+pub fn lease_preview_http(lease: &LeaseId) -> String {
+    format!("sandbox.lease.preview_http.{}", lease.as_str())
+}
+
 /// Client-facing request for the vendor's own handle on a lease (see
 /// [`trogon_sandbox_contract::NativeHandleRequest`]).
 pub fn lease_native_handle(lease: &LeaseId) -> String {
@@ -488,6 +502,14 @@ pub fn provider_run_command(kind: ProviderKind, lease: &LeaseId) -> String {
 pub fn provider_get_domain(kind: ProviderKind, lease: &LeaseId) -> String {
     format!(
         "sandbox.provider.{}.get_domain.{}",
+        provider_token(kind),
+        lease.as_str()
+    )
+}
+
+pub fn provider_preview_http(kind: ProviderKind, lease: &LeaseId) -> String {
+    format!(
+        "sandbox.provider.{}.preview_http.{}",
         provider_token(kind),
         lease.as_str()
     )
@@ -777,6 +799,7 @@ pub fn parse_provider_kind(s: &str) -> Result<ProviderKind, UnknownProviderKindE
         "daytona" | "daytona-io" => Ok(ProviderKind::Daytona),
         "modal" | "modal-com" | "modal-labs" => Ok(ProviderKind::Modal),
         "hyperlight" => Ok(ProviderKind::Hyperlight),
+        "darwin_vm" | "darwin-vm" => Ok(ProviderKind::DarwinVm),
         "v8_wasm" | "v8-wasm" | "v8wasm" => Ok(ProviderKind::V8Wasm),
         "kubevirt" => Ok(ProviderKind::KubeVirt),
         "azure_container_apps" | "azure-container-apps" | "aca" => Ok(ProviderKind::AzureContainerApps),

@@ -1,7 +1,36 @@
 use super::*;
 use trogon_sandbox_contract::CapabilityNeed;
+use trogon_sandbox_contract::{GuestPreviewRequest, PreviewHttpResult};
 
 impl BrokerCore {
+    pub async fn handle_preview_http(&self, req: GuestPreviewRequest) -> PreviewHttpResult {
+        if !req.fits() {
+            return PreviewHttpResult::TooLarge;
+        }
+        let record = match self.active_leases.get(&req.lease_id).await {
+            Ok(Some(record)) => record,
+            Ok(None) => return PreviewHttpResult::Denied(LeaseError::LeaseNotFound { lease_id: req.lease_id }),
+            Err(_) => return PreviewHttpResult::Unavailable,
+        };
+        if record.status != LeaseStatus::Running || record.deadline <= std::time::SystemTime::now() {
+            return PreviewHttpResult::Denied(self.not_running_error(&record).await);
+        }
+        if !record.spec.exposed_ports().contains(&req.port) {
+            return PreviewHttpResult::PortNotExposed;
+        }
+        if record.provider != ProviderKind::DarwinVm {
+            return PreviewHttpResult::Unsupported;
+        }
+        let subject = subjects::provider_preview_http(record.provider, &req.lease_id);
+        let Ok(body) = serde_json::to_vec(&req) else {
+            return PreviewHttpResult::Unavailable;
+        };
+        match self.bus.request(&subject, body.into()).await {
+            Ok(reply) => serde_json::from_slice(&reply).unwrap_or(PreviewHttpResult::Unavailable),
+            Err(_) => PreviewHttpResult::Unavailable,
+        }
+    }
+
     /// Writes to the stdin of a previously started interactive command (see
     /// `RunCommandRequest::stdin`) via the owning worker. Routed like
     /// [`Self::handle_run_command`]; no worker answering the provider subject
@@ -334,6 +363,9 @@ impl BrokerCore {
         };
 
         match serde_json::from_slice::<GetSandboxDomainResponse>(&reply) {
+            Ok(GetSandboxDomainResponse::PreviewOnly { .. }) => GetSandboxDomainResponse::Denied(LeaseError::Backend {
+                message: "only a preview gateway may issue an application URL".into(),
+            }),
             Ok(resp) => resp,
             Err(e) => GetSandboxDomainResponse::Denied(LeaseError::Backend {
                 message: format!("get_sandbox_domain reply decode failed: {e}"),

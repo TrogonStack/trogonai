@@ -75,6 +75,7 @@ import type {
   CapabilityRequirementsInput,
   CommandOutputChunk,
   DriveRecord,
+  GuestTarget,
   ProviderVolumeRef,
   LeaseByNameRow,
   LeaseGranted,
@@ -104,6 +105,7 @@ import type {
 } from './wire.ts';
 import {
   capabilityRequirementsSchema,
+  guestTargetSchema,
   MAX_READY_PORTS,
   MAX_STDIN_CHUNK_BYTES,
   MAX_TERMINAL_INPUT_BYTES,
@@ -1045,6 +1047,8 @@ export const MACHINE_SIZE_PRESETS = {
 export type MachineSizePreset = keyof typeof MACHINE_SIZE_PRESETS;
 
 export interface CreateSandboxOptions {
+  /** Required native guest platform. */
+  guest?: GuestTarget;
   /** Machine size preset. Explicit `vcpus`, `memoryMib` and `diskMib` override it. */
   size?: MachineSizePreset;
   /** vCPU count; fractional values are allowed (0.5 is half a vCPU). Sent as `vcpu_millis`. */
@@ -1191,6 +1195,7 @@ const createOptionsSchema = z.object({
     .optional(),
   secrets: z.array(secretBindingSchema).max(MAX_SECRET_BINDINGS).optional(),
   requiredCapabilities: capabilityRequirementsSchema.optional(),
+  guest: guestTargetSchema.optional(),
   browser: z.boolean().optional(),
 });
 
@@ -1225,14 +1230,21 @@ function attachmentMetadata(value: unknown) {
 }
 
 function parseCreateOptions(
-  opts: Pick<CreateSandboxOptions, 'ports' | 'secrets' | 'requiredCapabilities' | 'browser'>,
+  opts: Pick<CreateSandboxOptions, 'ports' | 'secrets' | 'requiredCapabilities' | 'browser' | 'guest'>,
   env: Record<string, string>,
-): { ports?: number[]; secrets?: SecretBinding[]; requiredCapabilities?: CapabilityRequirements; browser?: boolean } {
+): {
+  ports?: number[];
+  secrets?: SecretBinding[];
+  requiredCapabilities?: CapabilityRequirements;
+  browser?: boolean;
+  guest?: GuestTarget;
+} {
   const parsed = createOptionsSchema.safeParse({
     ports: opts.ports,
     secrets: opts.secrets,
     requiredCapabilities: opts.requiredCapabilities,
     browser: opts.browser,
+    guest: opts.guest,
   });
   if (!parsed.success) {
     const detail = parsed.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; ');
@@ -1467,7 +1479,25 @@ export class Sandbox {
       spec.image = snapshotImage(opts.fromSnapshot);
     }
     const clientState = snapshotClientState(opts.fromSnapshot);
-    const typed = parseCreateOptions(opts, spec.env);
+    if (opts.guest !== undefined && spec.platform?.guest !== undefined) {
+      throw new SandboxWsError('invalid_request', 'set guest or spec.platform.guest once');
+    }
+    const snapshotGuest: GuestTarget | undefined =
+      spec.image.kind === 'native_snapshot' && spec.image.reference.provider === 'darwin_vm'
+        ? { os: 'darwin', architecture: 'arm64', execution_mode: 'native' }
+        : undefined;
+    const typed = parseCreateOptions({ ...opts, guest: opts.guest ?? spec.platform?.guest ?? snapshotGuest }, spec.env);
+    if (typed.guest !== undefined) {
+      if (
+        typed.guest.os === 'darwin' &&
+        opts.image === undefined &&
+        opts.spec === undefined &&
+        opts.fromSnapshot === undefined
+      ) {
+        throw new SandboxWsError('invalid_request', 'a Darwin guest requires an explicit image or snapshot');
+      }
+      spec.platform = { ...spec.platform, guest: typed.guest };
+    }
     if (typed.browser === true && opts.image === undefined && opts.spec?.image === undefined) {
       throw new SandboxWsError('invalid_request', 'browser requires an explicit operator-supported browser image');
     }
@@ -1538,7 +1568,7 @@ export class Sandbox {
     const request: LeaseRequest = {
       ...(operationId === undefined ? {} : { operation_id: operationId }),
       tenant: opts.tenant,
-      provider_pref: opts.providerPref ?? [],
+      provider_pref: opts.providerPref ?? (typed.guest?.os === 'darwin' ? ['darwin_vm'] : []),
       spec,
       ttl_seconds: opts.timeoutMs !== undefined ? Math.ceil(opts.timeoutMs / 1000) : 300,
       idempotency_key: opts.idempotencyKey ?? crypto.randomUUID(),
@@ -1834,6 +1864,9 @@ export class Sandbox {
    */
   async domain(port: number): Promise<string> {
     const response = await this.client.getSandboxDomain(this.sandboxId, port);
+    if (response.outcome === 'preview_only') {
+      throw new Error(`port ${port} is available through sandbox.preview() only`);
+    }
     if (response.outcome === 'available') {
       return response.endpoint;
     }
@@ -1868,6 +1901,9 @@ export class Sandbox {
       throw new RangeError('waitMs must be a non-negative number of milliseconds');
     }
     const response = await this.client.getSandboxDomain(this.sandboxId, port, waitMs);
+    if (response.outcome === 'preview_only') {
+      return { url: response.url, expiresAt: new Date(response.expires_at * 1000) };
+    }
     if (response.outcome === 'not_ready') {
       throw new PreviewNotReadyError(port, response.waited_ms, { leaseId: this.sandboxId, provider: this.provider });
     }

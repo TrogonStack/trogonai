@@ -32,6 +32,11 @@ fn text(value: &str) -> String {
 fn cases() -> Result<Vec<Case>, Box<dyn std::error::Error>> {
     Ok(vec![
         (
+            LeaseError::CommandConcurrencyLimit { limit: 32 },
+            json!({ "kind": "command_concurrency_limit", "limit": 32 }),
+            "the guest already has 32 active commands",
+        ),
+        (
             LeaseError::QuotaExceeded { tenant: tenant()? },
             json!({ "kind": "quota_exceeded", "tenant": "acme" }),
             "quota exceeded for tenant acme",
@@ -327,7 +332,7 @@ fn cases() -> Result<Vec<Case>, Box<dyn std::error::Error>> {
 #[test]
 fn every_lease_error_is_tagged_by_kind_and_keeps_its_message() -> TestResult {
     let cases = cases()?;
-    assert_eq!(cases.len(), 42);
+    assert_eq!(cases.len(), 43);
     for (error, wire, message) in cases {
         assert_eq!(error.to_string(), message);
         assert_eq!(serde_json::to_value(&error)?, wire, "{message}");

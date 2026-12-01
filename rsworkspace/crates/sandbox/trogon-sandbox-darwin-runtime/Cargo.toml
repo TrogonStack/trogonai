@@ -1,0 +1,32 @@
+[package]
+name = "trogon-sandbox-darwin-runtime"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Supervised Darwin sandbox guests and authenticated lease control"
+
+[lints]
+workspace = true
+
+[dependencies]
+hex.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+fs2.workspace = true
+libc.workspace = true
+rcgen.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+aws-lc-rs = "=1.18.1"
+tempfile.workspace = true
+tokio = { workspace = true, features = ["fs","io-util","process","time"] }
+tokio-util = { workspace = true, features = ["io"] }
+futures.workspace = true
+trogon-sandbox-actor-agent = { path = "../trogon-sandbox-actor-agent", default-features = false }
+trogon-sandbox-contract.workspace = true
+trogon-std.workspace = true
+
+[dev-dependencies]
+trogon-sandbox-actor-agent = { path = "../trogon-sandbox-actor-agent", features = ["server"] }
+tokio = { workspace = true, features = ["macros","rt-multi-thread"] }

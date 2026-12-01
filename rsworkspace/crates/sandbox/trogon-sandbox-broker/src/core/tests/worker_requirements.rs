@@ -1,13 +1,15 @@
+use trogon_sandbox_contract::{
+    CapabilityNeed, CapabilityRequirements, EgressEnforcementLevel, ExtraCapability, FsPathEntry, FsPolicy,
+    GuestAccelerator, GuestArchitecture, GuestExecutionMode, GuestOs, GuestRuntime, GuestTarget, InjectHosts,
+    IsolationTier, LeaseTtl, LiteralPath, NetworkPolicy, Port, PrivilegedAccess, SecretBinding, SecretBindingParts,
+    SecretBindings, SecretMode, WorkerId,
+};
+
 use super::*;
 
 use crate::core::capability_inference::infer_capability_requirements;
 use crate::placement_gate::egress_requirements_only;
 use crate::profile_satisfaction::ProfileSatisfies;
-use trogon_sandbox_contract::{
-    CapabilityNeed, CapabilityRequirements, EgressEnforcementLevel, ExtraCapability, FsPathEntry, FsPolicy,
-    InjectHosts, IsolationTier, LeaseTtl, LiteralPath, NetworkPolicy, Port, PrivilegedAccess, SecretBinding,
-    SecretBindingParts, SecretBindings, SecretMode,
-};
 
 #[tokio::test]
 async fn no_legacy_worker_refunds_the_initial_quota_reservation() -> TestResult {
@@ -777,5 +779,84 @@ async fn provider_fallback_picks_subprocess_when_k8s_has_no_workers() -> TestRes
         matches!(response, LeaseResponse::Granted(ref g) if g.provider == ProviderKind::Subprocess),
         "expected grant on Subprocess, got {response:?}"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn explicit_guest_never_uses_unverified_provider_fallback() -> TestResult {
+    let registry = InMemoryWorkerRegistry::with_always_available(Duration::from_secs(30));
+    let core = make_core_with_registry(mock_provider_response()?, registry, false)?;
+    let req = edit_request_spec(make_request(vec![ProviderKind::K8sMicroVm])?, |parts| {
+        parts.platform.guest = Some(GuestTarget {
+            os: GuestOs::Darwin,
+            architecture: GuestArchitecture::Arm64,
+            execution_mode: Some(GuestExecutionMode::Native),
+            accelerator: None,
+        });
+    })?;
+    let result = core.handle_lease_request(req).await;
+    assert!(
+        matches!(
+            result,
+            LeaseResponse::Denied(LeaseError::NoProviderAvailable | LeaseError::NoWorkerSatisfiesCapabilities { .. })
+        ),
+        "{result:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn guest_metal_requires_an_attached_device_on_named_and_idempotent_reuse() -> TestResult {
+    let cpu = GuestTarget {
+        os: GuestOs::Darwin,
+        architecture: GuestArchitecture::Arm64,
+        execution_mode: Some(GuestExecutionMode::Native),
+        accelerator: None,
+    };
+    let metal = GuestTarget {
+        accelerator: Some(GuestAccelerator::Metal),
+        ..cpu
+    };
+    let mut profile = default_capability_profile();
+    profile.provider = ProviderKind::DarwinVm;
+    profile.placement.guest = Some(GuestRuntime {
+        os: cpu.os,
+        architecture: cpu.architecture,
+        execution_mode: GuestExecutionMode::Native,
+        accelerator: metal.accelerator,
+    });
+    let registry = thirty_second_registry();
+    inject_worker(&registry, "gpu-host", ProviderKind::DarwinVm, profile).await?;
+    let core = make_core_with_registry(mock_provider_response()?, registry, true)?;
+    let mut request = edit_request_spec(make_request(vec![ProviderKind::DarwinVm])?, |parts| {
+        parts.platform.guest = Some(metal);
+    })?;
+    let mut record = running_source_record(&request.tenant, &LeaseId::new("cpu-lease"))?;
+    record.spec = with_spec_parts(record.spec, |parts| parts.platform.guest = Some(cpu))?;
+    record.worker_id = Some(WorkerId::new("gpu-host")?);
+    record.provider = ProviderKind::DarwinVm;
+    record.dispatch_attempt = Some(serde_json::from_value(serde_json::json!({
+        "id":"cpu-attempt", "epoch":1, "idempotency_key":request.idempotency_key, "accounting":"tenant"
+    }))?);
+    core.active_leases.put(&record).await?;
+    let mut pending = record.clone();
+    pending.status = LeaseStatus::Pending;
+    core.idempotency
+        .begin_attempt(&request.tenant, &request.idempotency_key, &pending)
+        .await?;
+    core.idempotency
+        .replace_attempt(&request.tenant, &request.idempotency_key, &pending, &record)
+        .await?;
+    core.named_leases
+        .set(&request.tenant, "cpu-workspace", &record.lease_id)
+        .await?;
+    request.name = Some(LeaseName::new("cpu-workspace")?);
+    for key in [request.idempotency_key.clone(), LeaseRequestKey::new("reopen")?] {
+        request.idempotency_key = key;
+        let result = core.handle_lease_request(request.clone()).await;
+        assert!(
+            matches!(result, LeaseResponse::Denied(LeaseError::InvalidSpec { reason }) if reason.contains("requested guest platform"))
+        );
+    }
     Ok(())
 }
