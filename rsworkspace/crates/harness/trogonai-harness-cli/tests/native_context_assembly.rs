@@ -308,7 +308,10 @@ fn acp_conflicting_instruction_sources_reach_the_model_in_the_documented_order()
         .iter()
         .find(|message| message.role == "user")
         .expect("user message");
-    assert_eq!(user.text, "CONFLICT_USER: indent with two spaces.");
+    assert_eq!(
+        user.text,
+        turn_guidance::guided("CONFLICT_USER: indent with two spaces.")
+    );
 }
 
 #[test]
