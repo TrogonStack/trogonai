@@ -87,15 +87,15 @@ fn a_session_without_a_readable_settings_file_is_refused() {
 #[test]
 fn a_session_without_an_account_or_with_a_malformed_one_is_refused() {
     let dir = dir();
-    for (account, missing) in [("", true), ("telegram", false), ("telegram.my bot", false)] {
-        let refused = Settings::load(&env(&dir, account, "")).expect_err("refused");
+    for (raw, missing) in [("", true), ("telegram", false), ("telegram.my bot", false)] {
+        let refused = Settings::load(&env(&dir, raw, "")).expect_err("refused");
         assert!(
             match refused {
                 SettingsError::MissingAccount => missing,
                 SettingsError::Account(_) => !missing,
                 _ => false,
             },
-            "{account}: {refused:?}"
+            "{raw}: {refused:?}"
         );
     }
 }
