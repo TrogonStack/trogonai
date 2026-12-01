@@ -13,8 +13,8 @@ pub enum DaytonaDispatchError {
     Untargeted,
     #[error("the dispatch is addressed to another worker or provider")]
     TargetMismatch,
-    #[error("the attempt has no receipt, so the sandbox to delete is unknown")]
-    CleanupWithoutReceipt,
+    #[error("a sandbox labelled with the attempt is still there after its deletion")]
+    SandboxesRemain,
     #[error("this worker holds another sandbox for the lease")]
     ForeignSandbox,
     #[error(transparent)]

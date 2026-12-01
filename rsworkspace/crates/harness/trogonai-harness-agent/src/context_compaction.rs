@@ -13,7 +13,7 @@ use trogonai_harness_host::{CancelToken, Clock};
 use trogonai_harness_session::child_store::{ManagedChildKind, Mode, SessionChildCapability};
 use trogonai_harness_tools::result_store::{PREVIEW_BYTES, store_large_result};
 use trogonai_harness_types::chat::Message;
-use trogonai_harness_types::{ModelId, ToolUsage};
+use trogonai_harness_types::{CompactionSourceOpening, ModelId, ToolUsage};
 
 use crate::compaction_policy;
 use crate::compaction_trace::{
@@ -41,7 +41,10 @@ pub enum CompactionPolicy {
     #[default]
     Legacy,
     /// Assistant-first memory with verbatim retained users.
-    AssistantFirst,
+    AssistantFirst {
+        /// What the first source message is.
+        source_opening: CompactionSourceOpening,
+    },
 }
 
 /// What a compaction run needs from its caller.
@@ -257,10 +260,11 @@ pub async fn compact(
         let tracer = request.tracer;
         let failure_model = request.model.clone();
         let compact_result = async {
-            let policy = if request.policy == CompactionPolicy::AssistantFirst {
+            let policy = if let CompactionPolicy::AssistantFirst { source_opening } = request.policy {
                 Some(
                     compaction_policy::prepare(
                         source_messages,
+                        source_opening,
                         storage,
                         request.accepted_tokens,
                         summary_reserve_tokens,
@@ -850,7 +854,7 @@ fn summary_provider_request(
     attempt: usize,
 ) -> ProviderRequest {
     let summary_input = format!("{source_text}{SUMMARY_TASK_REMINDER}");
-    let system = if request.policy == CompactionPolicy::AssistantFirst {
+    let system = if matches!(request.policy, CompactionPolicy::AssistantFirst { .. }) {
         compaction_policy::INSTRUCTIONS
     } else {
         summary_system_prompt()

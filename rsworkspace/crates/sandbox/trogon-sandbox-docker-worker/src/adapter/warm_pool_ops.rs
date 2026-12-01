@@ -1,3 +1,5 @@
+use super::deferred_removal::{self, Removal};
+use super::disposal_deadline;
 use super::*;
 
 impl DockerWorkerProvider {
@@ -56,7 +58,7 @@ impl DockerWorkerProvider {
             exposed_ports: vec![],
             hardening: self.inner.hardening().clone(),
             disk_mib: None,
-            labels: self.inner.owner_labels("warm", None),
+            labels: self.inner.owner_labels("warm", None, None),
         };
         let container_id = self
             .inner
@@ -71,7 +73,7 @@ impl DockerWorkerProvider {
             &warm_lease,
             &registration,
             &container_id,
-            self.inner.owner_labels("warm", None),
+            self.inner.owner_labels("warm", None, None),
             memory_mib,
             cpu,
             Some(digest.clone()),
@@ -194,8 +196,7 @@ impl DockerWorkerProvider {
                 self.kill_evicted(evicted).await;
                 // The returned container covers one slot; a cold first lease
                 // leaves the rest of the digest's pool empty.
-                self.refill_warm_pool(digest, reference, active.memory_mib, active.cpu)
-                    .await;
+                self.request_warm_pool_refill(digest, reference, active.memory_mib, active.cpu);
                 Ok(())
             }
             Err(e) => {
@@ -205,9 +206,41 @@ impl DockerWorkerProvider {
                     "warm pool reset failed, falling back to destroy-and-recreate"
                 );
                 self.teardown_container(lease_id, container_id, None).await?;
-                self.refill_warm_pool(digest, reference, active.memory_mib, active.cpu)
-                    .await;
+                self.request_warm_pool_refill(digest, reference, active.memory_mib, active.cpu);
                 Ok(())
+            }
+        }
+    }
+
+    /// Asks the warm-pool refiller to top `digest`'s pool up, without waiting
+    /// for the containers to start. See [`warm_pool_refills`].
+    pub(super) fn request_warm_pool_refill(
+        &self,
+        digest: Digest,
+        reference: OciArtifactRef,
+        memory_mib: u32,
+        cpu: f32,
+    ) {
+        self.warm_pool_refills.request(
+            digest,
+            warm_pool_refills::RefillRequest {
+                reference,
+                memory_mib,
+                cpu,
+            },
+        );
+    }
+
+    /// Runs requested refills until `cancel` fires.
+    pub async fn run_warm_pool_refills(&self, cancel: &tokio_util::sync::CancellationToken) {
+        loop {
+            let batch = tokio::select! {
+                _ = cancel.cancelled() => return,
+                batch = self.warm_pool_refills.next_batch() => batch,
+            };
+            for (digest, request) in batch {
+                self.refill_warm_pool(digest, request.reference, request.memory_mib, request.cpu)
+                    .await;
             }
         }
     }
@@ -288,11 +321,31 @@ impl DockerWorkerProvider {
         container_id: &str,
         sidecar_id: Option<&str>,
     ) -> anyhow::Result<()> {
+        self.teardown_container_with(lease_id, container_id, sidecar_id, Removal::Confirm)
+            .await
+    }
+
+    /// Kills `container_id` and its sidecar and, by `removal`, waits for the
+    /// container to disappear or only for both to stop. See [`Removal`]. A deferred teardown that succeeds leaves
+    /// the container marked as tearing down; the caller clears the mark once it
+    /// has released the lease.
+    pub(super) async fn teardown_container_with(
+        &self,
+        lease_id: &LeaseId,
+        container_id: &str,
+        sidecar_id: Option<&str>,
+        removal: Removal,
+    ) -> anyhow::Result<()> {
         self.tearing_down.lock().await.insert(container_id.to_owned());
-        let result = self.teardown_container_marked(lease_id, container_id, sidecar_id).await;
-        // The watcher has stopped by now if it polled during the teardown, so
-        // the mark is only needed while the kill and removal run.
-        self.tearing_down.lock().await.remove(container_id);
+        let result = self
+            .teardown_container_marked(lease_id, container_id, sidecar_id, removal)
+            .await;
+        // Waiting for removal gives the watcher time to poll and stop. A
+        // deferred teardown can finish between two polls, so its mark stays
+        // until the lease is released; the watcher would report a crash otherwise.
+        if removal == Removal::Confirm || result.is_err() {
+            self.tearing_down.lock().await.remove(container_id);
+        }
         result
     }
 
@@ -301,6 +354,7 @@ impl DockerWorkerProvider {
         lease_id: &LeaseId,
         container_id: &str,
         sidecar_id: Option<&str>,
+        removal: Removal,
     ) -> anyhow::Result<()> {
         let lifecycle = Arc::new(NatsLifecycleEmitter::new(self.js.clone(), lifecycle_subject(lease_id)));
         self.tracking.forget(lease_id.as_str());
@@ -312,6 +366,16 @@ impl DockerWorkerProvider {
             warn!(lease_id = %lease_id, error = %e, "egress sidecar teardown failed");
         }
         self.inner.tear_down(container_id, Some(lifecycle.as_ref())).await?;
+        if removal == Removal::Defer {
+            // Docker is already removing the sidecar too, so it is only waited
+            // for, not removed again. Until both have stopped the lease stays
+            // held, and a retried cleanup kills them again.
+            for id in std::iter::once(container_id).chain(sidecar_id) {
+                deferred_removal::confirm_stopped(&self.docker, id, disposal_deadline::removal_wait_limit()).await?;
+            }
+            self.finish_removal_in_background(lease_id, container_id).await;
+            return Ok(());
+        }
         self.confirm_container_absence(container_id).await?;
         self.native_custody.lock().await.remove(container_id);
 
@@ -328,6 +392,49 @@ impl DockerWorkerProvider {
         }
 
         Ok(())
+    }
+
+    /// Waits for a stopped container to disappear, then drops its custody
+    /// entry and checkpoint image and unmounts its FUSE handles, without
+    /// holding up the cleanup reply. A container that never disappears keeps
+    /// its custody entry, and its FUSE handles are unmounted anyway: nothing
+    /// runs in it to use them.
+    async fn finish_removal_in_background(&self, lease_id: &LeaseId, container_id: &str) {
+        let handles = self
+            .fuse_handles
+            .lock()
+            .await
+            .remove(lease_id.as_str())
+            .unwrap_or_default();
+        // Docker refuses to delete an image while a stopped container uses it,
+        // and the caller releases the lease's own hold before the container is gone.
+        let checkpoint_image = self
+            .active
+            .lock()
+            .await
+            .get(lease_id.as_str())
+            .and_then(|active| active.checkpoint_image.clone());
+        let docker = self.docker.clone();
+        let custody = Arc::clone(&self.native_custody);
+        let lease_id = lease_id.clone();
+        let container_id = container_id.to_owned();
+        tokio::spawn(async move {
+            if deferred_removal::wait_until_absent(&docker, &container_id, DEFERRED_REMOVAL_TIMEOUT).await {
+                custody.lock().await.remove(&container_id);
+            } else {
+                warn!(
+                    lease_id = %lease_id,
+                    container_id = %container_id,
+                    "stopped container was not removed in time; its custody entry stays"
+                );
+            }
+            drop(checkpoint_image);
+            for handle in handles {
+                if let Err(e) = handle.unmount().await {
+                    warn!(lease_id = %lease_id, error = %e, "fuse unmount failed after deferred removal");
+                }
+            }
+        });
     }
 
     pub(super) async fn confirm_container_absence(&self, container_id: &str) -> anyhow::Result<()> {
@@ -348,7 +455,7 @@ impl DockerWorkerProvider {
                 tokio::time::sleep(Duration::from_millis(50)).await;
             }
         };
-        tokio::time::timeout(CONTAINER_DISPOSAL_TIMEOUT, confirmation)
+        tokio::time::timeout(disposal_deadline::removal_wait_limit(), confirmation)
             .await
             .map_err(|_| {
                 anyhow::anyhow!(

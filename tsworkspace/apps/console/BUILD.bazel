@@ -134,6 +134,9 @@ copy_file(
     name = "discovery_undeclared",
     src = "discovery/undeclared.fixture.tsx",
     out = "src/discovery/declared1.test.tsx",
+    # The check reads this file from the output tree without declaring it, and a
+    # cache hit under --remote_download_outputs=minimal never writes it there.
+    tags = ["no-cache"],
 )
 
 # Builds the undeclared sibling before the check without making it a check input.

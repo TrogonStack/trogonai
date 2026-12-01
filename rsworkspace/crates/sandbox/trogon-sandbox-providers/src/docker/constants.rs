@@ -2,6 +2,8 @@
 pub const DOCKER_LABEL_OWNER: &str = "sandbox.trogon.live/owner";
 /// Label naming the lease a container serves. Absent on warm-pool containers.
 pub const DOCKER_LABEL_LEASE_ID: &str = "sandbox.trogon.live/lease-id";
+/// Label naming the targeted dispatch attempt that launched a container. Absent on untargeted and warm-pool containers.
+pub const DOCKER_LABEL_ATTEMPT_ID: &str = "sandbox.trogon.live/attempt-id";
 /// Label naming what a container is for: `workload`, `egress-sidecar`, `warm` or `restored`.
 pub const DOCKER_LABEL_ROLE: &str = "sandbox.trogon.live/role";
 

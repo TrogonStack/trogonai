@@ -69,6 +69,7 @@ jobs:
       - name: Install mise
         uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
         with:
+          version: '2026.11.14'
           install: false
           cache: false
 

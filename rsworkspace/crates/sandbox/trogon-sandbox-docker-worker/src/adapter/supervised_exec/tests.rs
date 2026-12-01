@@ -12,6 +12,8 @@ enum Tail {
     RepeatedAbsence,
     NonAbsentStatus,
     UnsolicitedSignal,
+    /// The first signal's result arrives only after a second signal was sent.
+    StaleSignalResult,
 }
 
 struct Api {
@@ -119,6 +121,17 @@ fn absence(id: &ExecutionId) -> EventWire {
     }
 }
 
+async fn signal_request(stream: &mut TcpStream, id: &ExecutionId) -> anyhow::Result<(u64, i32)> {
+    match control(stream).await? {
+        CommandWire::Signal {
+            execution_id,
+            request_id,
+            signal,
+        } if execution_id == *id => Ok((request_id, signal)),
+        _ => anyhow::bail!("fixture expected Signal"),
+    }
+}
+
 async fn supervisor(stream: &mut TcpStream, id: ExecutionId, tail: Tail) -> anyhow::Result<()> {
     stream
         .write_all(b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
@@ -172,14 +185,17 @@ async fn supervisor(stream: &mut TcpStream, id: ExecutionId, tail: Tail) -> anyh
         ],
     )
     .await?;
-    let (request_id, signal) = match control(stream).await? {
-        CommandWire::Signal {
-            execution_id,
+    let (mut request_id, mut signal) = signal_request(stream, &id).await?;
+    if matches!(tail, Tail::StaleSignalResult) {
+        let stale = EventWire::SignalResult {
+            execution_id: id.clone(),
             request_id,
             signal,
-        } if execution_id == id => (request_id, signal),
-        _ => anyhow::bail!("fixture expected in-flight Signal before absence"),
-    };
+            delivered: Delivery::Delivered,
+        };
+        (request_id, signal) = signal_request(stream, &id).await?;
+        events(stream, &[stale]).await?;
+    }
     events(
         stream,
         &[
@@ -272,7 +288,9 @@ impl Api {
     }
 }
 
-async fn case(tail: Tail) -> anyhow::Result<(anyhow::Result<CommandOutput>, anyhow::Result<bool>, Controller)> {
+async fn released(
+    tail: Tail,
+) -> anyhow::Result<(Api, Controller, tokio::task::JoinHandle<anyhow::Result<CommandOutput>>)> {
     let id = ExecutionId::new("controlled-exit-race")?;
     let api = Api::start(id.clone(), tail).await?;
     let docker = Docker::connect_with_http(&api.endpoint, 10, bollard::API_DEFAULT_VERSION)?;
@@ -300,6 +318,11 @@ async fn case(tail: Tail) -> anyhow::Result<(anyhow::Result<CommandOutput>, anyh
     });
     controller.ready().await?;
     controller.release().await?;
+    Ok((api, controller, collector))
+}
+
+async fn case(tail: Tail) -> anyhow::Result<(anyhow::Result<CommandOutput>, anyhow::Result<bool>, Controller)> {
+    let (_api, controller, collector) = released(tail).await?;
     let (signal, output) = tokio::time::timeout(Duration::from_secs(5), async {
         tokio::join!(controller.signal(15), collector)
     })
@@ -510,6 +533,45 @@ async fn a_fully_written_release_remains_uncertain_until_native_acknowledgement(
     ensure!(
         controller.absent().await.is_err(),
         "fully written but unacknowledged release invented cleanup"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_late_result_for_a_timed_out_signal_does_not_fail_the_command() -> anyhow::Result<()> {
+    let (_api, controller, collector) = released(Tail::StaleSignalResult).await?;
+    // The supervisor holds the first result back until a second signal is
+    // sent; its caller gives up waiting first, as a 10s wait would.
+    ensure!(
+        tokio::time::timeout(Duration::from_millis(200), controller.signal(15))
+            .await
+            .is_err(),
+        "fixture answered the first signal before the second"
+    );
+    let second = controller.signal(9).await;
+    let output = tokio::time::timeout(Duration::from_secs(5), collector).await??;
+    let output = output.context("a stale signal result failed a command that completed")?;
+    ensure!(!second?, "the second signal reported delivery to an absent family");
+    ensure!(
+        output.exit_code == 0 && output.stdout == b"owned-output",
+        "completed output changed"
+    );
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn closing_the_controller_wakes_a_waiter_at_once() -> anyhow::Result<()> {
+    let (controller, _launch) = held_release()?;
+    let waiting = tokio::spawn({
+        let controller = controller.clone();
+        async move { controller.ready().await }
+    });
+    tokio::task::yield_now().await;
+    controller.close();
+    let woke = tokio::time::timeout(Duration::from_secs(1), waiting).await;
+    ensure!(
+        matches!(woke, Ok(Ok(Err(_)))),
+        "a closed controller left its waiter asleep until the wait deadline"
     );
     Ok(())
 }

@@ -169,6 +169,84 @@ needs to tell them apart. The one pair worth reading twice:
 under that id, so nothing was ever promised; `ARTIFACT_AVAILABILITY_MISSING`
 means the log made a promise the store did not keep.
 
+## Withdrawing access has to order against replies in flight
+
+`HIDDEN` is decided per request, but access can change between the decision and
+the reply. A reader authorized under the old policy can still be holding the
+bytes when the change commits. "Revoked" is only a guarantee if the range reader
+states which replies the change can still let through, and the answer cannot be
+inferred from the availability value alone.
+
+The range reader keeps a two-part contract:
+
+1. **New checks see the change.** Once a change that hides an artifact from a
+   caller is acknowledged, every access check that starts afterwards denies it.
+   The reader reads the policy at a revision no older than the acknowledged
+   change, such as a NATS KV revision or a Postgres read after commit. This is
+   the [Zanzibar](https://research.google/pubs/zanzibar-googles-consistent-global-authorization-system/)
+   "new enemy" rule. It is cheap in every store tested.
+2. **Replies already authorized drain within a stated window.** A reply whose
+   check passed before the acknowledgement can still be delivered, but only
+   within a bound the deployment states, as
+   [ADR#0049](../adr/0049-revocation-latency-target.md) does for credentials.
+   The bound is a deadline carried with the request and enforced where the
+   reply is delivered. A responder cannot enforce it on itself, because a
+   process can pause between its check and its publication for any length of
+   time.
+
+An artifact that needs a hard cutoff, where no old-policy reply reaches the
+caller after the acknowledgement, gets it by fencing the recipient, not the
+responders. The broker revokes the caller's permission on its reply subject or
+refuses its credentials, or a delivery gateway drops replies stamped with a
+policy revision older than the caller's latest change. This is the fencing-token
+pattern: only the receiving side can reject a stale write. Making every
+responder serialize its publication with the policy write was tested and costs
+more for a weaker result, as below.
+
+The [output-audience experiments](https://github.com/TrogonStack/trogonai/blob/main/experiments/output-audience/README.md)
+tried to hold a hard cutoff at the responders, using SQLite, Postgres and NATS
+KV policy stores, with responders on one host and a reader on another over NATS.
+They show why the contract above does not ask for that:
+
+- It needs the decision and the publication serialized with the policy write.
+  A responder that reads the policy, releases its transaction and then publishes
+  can publish after the change commits. Holding a write reservation from the
+  audience check through the broker flush closed that window in every ordering,
+  crash and retry case tested.
+- It costs throughput. A write reservation per read let one reply out at a time
+  across the responder pool. Shared read transactions in SQLite's
+  rollback-journal mode queued less but made each policy commit wait for every
+  open reader. The numbers come from a loaded test host and size nothing.
+- Snapshot isolation does not provide it. Under SQLite WAL, a Postgres plain
+  `SELECT` or a NATS KV get, a reader holding an older snapshot still sees the
+  old audience and publishes after the change is acknowledged.
+- A stalled reader forces a choice between blocking the change and releasing the
+  reader. Postgres `SELECT ... FOR SHARE` held through the publication keeps the
+  cutoff while the reader's session lives. If the server ends that session, the
+  lock is released without the reader knowing, so the only safe bound is the
+  writer's `lock_timeout`, which refuses the change instead. A KV lease, watch
+  and re-decide barrier holds until a stall outlasts the lease.
+- Closing a stalled reader's connection is not a fence. async-nats delivered the
+  reply it had queued after reconnecting. Refusing the reader's credentials at
+  the broker did keep the cutoff, whether by removing its user or by revoking its
+  JWT in operator mode. Fencing the caller instead also held: once a config
+  reload denied the caller's subscription to the reply subject, the reader's
+  replayed reply reached the broker but not the caller. The fence that held was
+  always the broker's, which is why the hard cutoff above is placed there. A
+  real deployment would deny a subject specific to the artifact, so that the
+  caller keeps its other replies.
+
+Whichever contract an artifact uses, a policy change has to be idempotent under
+retry. The writer that crashed after committing but before acknowledging was
+retried with the same operation id. It had to return the original result, not
+apply the change a second time.
+
+None of this is built. The range reader, the availability resolver and the
+transport binding are still listed under Status as not shipped. Whichever store
+backs the availability resolver has to show how it keeps part 1 and states the
+window for part 2 before `HIDDEN` can be relied on for an artifact whose access
+changes.
+
 ## Successive ranges are the streaming primitive
 
 There are no `service` definitions anywhere in `proto/`. Transport is JSON-RPC

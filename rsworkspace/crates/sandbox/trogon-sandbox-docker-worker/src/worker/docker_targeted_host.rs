@@ -9,7 +9,6 @@ pub(super) struct DockerTargetedHost {
     pub(super) docker: Arc<DockerWorkerProvider>,
     pub(super) active: ActiveLeases,
     pub(super) grants: Arc<RedispatchGuard>,
-    pub(super) current: Arc<AtomicU32>,
 }
 
 /// A failed Docker dispatch, told apart by the ledger failure behind it.
@@ -33,9 +32,7 @@ impl TargetedHost for DockerTargetedHost {
     }
 
     async fn dispatch(&self, payload: ProviderDispatchPayload) -> Result<ProviderLease, DockerDispatchError> {
-        self.current.fetch_add(1, Ordering::Relaxed);
         let granted = self.docker.dispatch_targeted(&payload).await;
-        self.current.fetch_sub(1, Ordering::Relaxed);
         let receipt = granted.map_err(DockerDispatchError)?;
         self.active
             .lock()

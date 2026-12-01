@@ -113,7 +113,8 @@ impl ProxmoxProvider {
         sync_dir(&self.config.state_dir).await
     }
 
-    /// Removes an attempt's journal once its VM is proven destroyed.
+    /// Removes an attempt's journal once its VM is proven destroyed, or once the attempt is proven never to have asked
+    /// for one.
     pub(crate) async fn remove_attempt_journal(&self, path: &Path) -> Result<(), ProxmoxProviderError> {
         match tokio::fs::remove_file(path).await {
             Ok(()) => {

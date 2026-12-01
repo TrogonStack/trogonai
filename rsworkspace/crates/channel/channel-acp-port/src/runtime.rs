@@ -140,7 +140,7 @@ pub async fn seed_principals(store: &ChannelStore, settings: &BridgeSettings) ->
         })?;
         let endpoint = settings.account.endpoint_for(user);
         store
-            .link_endpoint(&principal, &PrincipalRecord { display_name: None }, &endpoint)
+            .link_endpoint(&principal, &PrincipalRecord::default(), &endpoint)
             .await?;
         info!(principal = %principal, endpoint = %endpoint, "Seeded principal");
     }
@@ -350,6 +350,7 @@ where
                 account: &self.settings.account,
                 agent_id: &self.settings.agent_id,
                 ids: &UuidV7Generator,
+                group_admission: self.settings.group_admission,
             };
             let consume = pipeline.consume(
                 messages,

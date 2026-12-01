@@ -265,7 +265,7 @@ impl ToolRoleState {
         )
     )]
     pub fn new(limits: WorkspaceFileLimits) -> Self {
-        let invocation = InvocationAdapter::new(ComponentProfile::Tool);
+        let mut invocation = InvocationAdapter::new(ComponentProfile::Tool);
         invocation
             .authority()
             .grant(Capability::ToolCall)
@@ -275,6 +275,7 @@ impl ToolRoleState {
             .set_available(Capability::ToolCall, true)
             .expect("tool-call is granted");
         let cancellation = CancelToken::new();
+        invocation.set_cancellation(cancellation.clone());
         let mut files = WorkspaceFiles::new(limits, |_| false);
         files.set_mutation_cancellation(cancellation.clone());
         Self {
@@ -413,6 +414,7 @@ impl ToolRoleState {
     /// so a host-minted invocation and the guest observe the same request.
     #[must_use]
     pub fn with_cancellation(mut self, cancellation: CancelToken) -> Self {
+        self.invocation.set_cancellation(cancellation.clone());
         self.files.set_mutation_cancellation(cancellation.clone());
         self.processes.set_cancellation(cancellation.clone());
         self.terminals.set_cancellation(cancellation.clone());
@@ -611,8 +613,8 @@ pub async fn describe_and_call(
                 invocation_cancel.cancel();
                 Ok(Ok(Err(CallError::Cancelled)))
             },
-            // Ahead of the guest, so a guest never hears that this cancellation
-            // stopped its child while the call still reads as running.
+            // The guest reads `cancellation` itself; this wakes the work that
+            // waits on the invocation's own token.
             () = forward_cancellation => unreachable!("cancellation forwarding never completes"),
             outcome = call_guest(
                 &mut store,

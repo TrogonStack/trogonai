@@ -287,11 +287,26 @@ pub fn latest_compaction_count(history: &[HistoryTurn]) -> usize {
         .unwrap_or(0)
 }
 
+/// What the first message of a compaction source is.
+///
+/// A prior handoff is projected as an ordinary user message, and anything a
+/// person or a tool wrote can spell the same text, so only the code that placed
+/// the handoff there can say that it did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompactionSourceOpening {
+    /// Every message is conversation.
+    Conversation,
+    /// The first message is the handoff an earlier compaction committed.
+    PriorHandoff,
+}
+
 /// Messages and history kept when compaction trims what a provider sees.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RetainedCompactionWindow {
     /// Semantic source text the compactor reads.
     pub source: Vec<Message>,
+    /// What the first message of `source` is.
+    pub source_opening: CompactionSourceOpening,
     /// History turns still visible after the cut.
     pub retained_history: Vec<HistoryTurn>,
     /// Chat messages derived from the retained history.

@@ -21,6 +21,7 @@ mod fly_region_error;
 mod fly_snapshot;
 mod fly_snapshot_ref;
 mod fly_snapshot_ref_error;
+mod fly_targeted_host;
 mod fly_volume;
 mod fly_volume_binding;
 mod fly_volume_binding_error;

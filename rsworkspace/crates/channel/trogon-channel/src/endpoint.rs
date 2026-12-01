@@ -144,6 +144,15 @@ impl PrincipalId {
         Ok(Self(SafeToken::new(id)?))
     }
 
+    /// The principal of a room: a group chat linked in its own name, so that
+    /// what is said there belongs to the room and never to one of its members.
+    pub fn room(endpoint: &Endpoint) -> Self {
+        Self(SafeToken::joined(
+            "room",
+            &[&endpoint.channel, &endpoint.account, &endpoint.peer],
+        ))
+    }
+
     pub fn as_str(&self) -> &str {
         self.0.as_str()
     }

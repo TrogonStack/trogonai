@@ -170,7 +170,7 @@ impl BrokerCore {
         // Committed before the record and the worker see the new policy, so a
         // proxy refreshed by the dispatch finds the revision it is stamped with.
         if let Err(e) = self
-            .commit_credential_policy(&updated.tenant, &updated.lease_id, &updated.spec)
+            .amend_credential_policy(&updated.tenant, &updated.lease_id, &updated.spec)
             .await
         {
             warn!(error = ?e, "network policy update denied: credential policy commit failed");

@@ -27,7 +27,7 @@ impl DockerWorkerProvider {
             .await
             .iter()
             .map(|(lease, record)| {
-                if let Some(target) = record.dispatch_target.as_ref().filter(|_| record.dispatch_target_bound) {
+                if let Some(target) = record.bound_target() {
                     return Ok(HeldLease::Targeted(trogon_sandbox_contract::LeaseAttemptIdentity {
                         lease_id: LeaseId::new(lease.clone()),
                         provider: ProviderKind::LocalDocker,
@@ -46,15 +46,13 @@ impl DockerWorkerProvider {
     pub(super) fn authority_matches(record: &ActiveDockerLease, expected: &trogon_sandbox_protocol::HeldLease) -> bool {
         match expected {
             trogon_sandbox_protocol::HeldLease::Targeted(identity) => {
-                identity.provider == ProviderKind::LocalDocker
-                    && record.dispatch_target_bound
-                    && record.dispatch_target.as_ref() == Some(&identity.target)
+                identity.provider == ProviderKind::LocalDocker && record.bound_target() == Some(&identity.target)
             }
             trogon_sandbox_protocol::HeldLease::Provider {
                 provider: ProviderKind::LocalDocker,
                 resource_id,
                 ..
-            } => record.dispatch_target.is_none() && record.container_id == resource_id.as_str(),
+            } => record.bound_target().is_none() && record.container_id == resource_id.as_str(),
             _ => false,
         }
     }

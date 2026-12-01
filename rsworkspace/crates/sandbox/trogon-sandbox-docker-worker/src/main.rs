@@ -4,7 +4,6 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU32;
 use std::time::Duration;
 
 use anyhow::Context as _;
@@ -15,7 +14,9 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 use trogon_sandbox_contract::{ProviderKind, WorkerId};
 use trogon_sandbox_cosign::CosignVerifier;
-use trogon_sandbox_docker_worker::heartbeat::{spawn_heartbeat_task, spawn_warm_pool_sweeper};
+use trogon_sandbox_docker_worker::heartbeat::{
+    spawn_heartbeat_task, spawn_warm_pool_refiller, spawn_warm_pool_sweeper,
+};
 use trogon_sandbox_docker_worker::{
     CheckpointKey, CheckpointKeys, CheckpointPolicy, adapter, browser, digest_cache, resources, warm_pool, worker,
 };
@@ -333,7 +334,6 @@ async fn main() -> anyhow::Result<()> {
         Some(ledger) => ledger.worker_id().clone(),
         None => WorkerId::new(uuid::Uuid::new_v4().simple().to_string())?,
     };
-    let current_leases = Arc::new(AtomicU32::new(0));
 
     let warm_pool_config = warm_pool::WarmPoolConfig {
         enabled: args.warm_pool_enabled,
@@ -407,7 +407,7 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("open rollback state in {}", args.state_dir.display()))?;
         provider = provider.with_rollback_state(store);
     }
-    let provider = Arc::new(provider);
+    let provider = Arc::new(provider.with_lease_limit(args.max_concurrent_leases));
 
     let provider_trait: Arc<dyn trogon_sandbox_protocol::Provider> =
         Arc::clone(&provider) as Arc<dyn trogon_sandbox_protocol::Provider>;
@@ -434,25 +434,16 @@ async fn main() -> anyhow::Result<()> {
         worker_id.clone(),
         machine_resources,
         args.max_concurrent_leases,
-        Arc::clone(&current_leases),
         Arc::clone(&provider),
         cancel.clone(),
     );
 
     spawn_warm_pool_sweeper(Arc::clone(&provider), cancel.clone());
+    spawn_warm_pool_refiller(Arc::clone(&provider), cancel.clone());
 
     info!("trogon-sandbox-docker-worker starting");
     let cleanup_provider = Arc::clone(&provider);
-    let result = worker::run(
-        nats,
-        js,
-        provider_trait,
-        provider,
-        worker_id.to_string(),
-        cancel,
-        current_leases,
-    )
-    .await;
+    let result = worker::run(nats, js, provider_trait, provider, worker_id.to_string(), cancel).await;
     if let Err(error) = cleanup_provider.shutdown_command_runtime().await {
         warn!(error = %error, "command runtime cleanup requires the next owned-container sweep");
     }

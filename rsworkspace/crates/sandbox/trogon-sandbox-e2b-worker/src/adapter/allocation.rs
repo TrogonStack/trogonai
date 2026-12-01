@@ -7,6 +7,7 @@ use trogon_sandbox_protocol::{
     optional_bool, options_for, reject_unknown_keys, reject_unsupported_privileged, subjects,
 };
 
+use super::attempt_metadata::create_metadata;
 use super::constants::{AUTO_PAUSE_OPTION, NATIVE_OPTION_KEYS};
 use super::{ActiveLease, E2bProviderError, E2bWorkerProvider, LeaseAccess, LeaseLifetime, PauseOwnership};
 use crate::api::{ApiError, AutoPause, MAX_TIMEOUT_SECS, NewSandbox, TrafficPrivacy};
@@ -77,11 +78,7 @@ impl E2bWorkerProvider {
             auto_pause: auto_pause.map(AutoPause::from),
             allow_internet_access: network.allow_internet_access,
             network: network.network,
-            metadata: req
-                .tags
-                .iter()
-                .map(|(key, value)| (key.to_owned(), value.to_owned()))
-                .collect(),
+            metadata: create_metadata(&req.tags, lease_id, assignment)?,
             env_vars: req.spec.env().clone(),
         };
         let info = self.api.create_sandbox(&new).await?;
@@ -89,7 +86,7 @@ impl E2bWorkerProvider {
             Ok(id) => id,
             Err(error) => {
                 // Do not leak a sandbox the protocol cannot name.
-                let _ = self.api.delete_sandbox(&info.sandbox_id).await;
+                self.discard_created(&info.sandbox_id).await;
                 return Err(error.into());
             }
         };
@@ -99,18 +96,11 @@ impl E2bWorkerProvider {
             TrafficPrivacy::Public
         };
         if let Some(identity) = assignment {
-            validate_sandbox_id(&info.sandbox_id)?;
-            let receipt = ProviderLease {
-                sandbox_id: created_id.clone(),
-                evidence_subject: subjects::evidence_subject(lease_id),
-                worker_id: Some(identity.target.worker_id.clone()),
-                attempt_id: Some(identity.target.attempt_id.clone()),
-                epoch: identity.target.epoch,
-            };
-            self.dispatch_ledger()
-                .ok_or(E2bProviderError::LedgerMissing)?
-                .record_backend_receipt(identity, receipt)
-                .await?;
+            if let Err(error) = self.record_receipt(identity, lease_id, &created_id).await {
+                // Do not leak a sandbox no receipt names; a cleanup can still find it by its metadata.
+                self.discard_created(&info.sandbox_id).await;
+                return Err(error);
+            }
             self.assignments.bind_native(identity, &info.sandbox_id).await?;
         }
         let config = self.api.config();
@@ -120,7 +110,7 @@ impl E2bWorkerProvider {
                 Ok(target) => target,
                 Err(error) => {
                     // Do not leak a sandbox the worker cannot address.
-                    let _ = self.api.delete_sandbox(&info.sandbox_id).await;
+                    self.discard_created(&info.sandbox_id).await;
                     return Err(error.into());
                 }
             };
@@ -171,6 +161,36 @@ impl E2bWorkerProvider {
             worker_id: self.worker_id.get().cloned(),
             attempt_id: assignment.map(|identity| identity.target.attempt_id.clone()),
         })
+    }
+
+    /// Durably records the receipt that names the sandbox one dispatch attempt created.
+    async fn record_receipt(
+        &self,
+        identity: &LeaseAttemptIdentity,
+        lease_id: &LeaseId,
+        created_id: &SandboxId,
+    ) -> Result<(), E2bProviderError> {
+        validate_sandbox_id(created_id.as_str())?;
+        let receipt = ProviderLease {
+            sandbox_id: created_id.clone(),
+            evidence_subject: subjects::evidence_subject(lease_id),
+            worker_id: Some(identity.target.worker_id.clone()),
+            attempt_id: Some(identity.target.attempt_id.clone()),
+            epoch: identity.target.epoch,
+        };
+        self.dispatch_ledger()
+            .ok_or(E2bProviderError::LedgerMissing)?
+            .record_backend_receipt(identity, receipt)
+            .await?;
+        Ok(())
+    }
+
+    /// Deletes a sandbox this allocation created and is about to give up on. Best effort: a cleanup that finds the
+    /// sandbox by its metadata is the backstop.
+    async fn discard_created(&self, sandbox_id: &str) {
+        if let Err(error) = self.api.delete_sandbox(sandbox_id).await {
+            tracing::warn!(%error, "abandoned sandbox could not be deleted; cleanup will look it up");
+        }
     }
 
     pub(super) async fn cancel_lease(&self, lease_id: &LeaseId) -> Result<(), E2bProviderError> {

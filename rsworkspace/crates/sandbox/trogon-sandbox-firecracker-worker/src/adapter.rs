@@ -4,7 +4,9 @@ mod checkpoint_error;
 mod constants;
 mod guest_lifecycle;
 mod lease_loss;
+mod resource_cleanup;
 mod retained_snapshots;
+mod targeted_cleanup;
 pub use checkpoint_error::CheckpointError;
 use checkpoint_error::failed;
 use constants::NO_TTL_RESERVATION_SPAN;
@@ -26,7 +28,7 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_contract::{ProviderLease, SandboxPhase};
 use trogon_sandbox_protocol::ProviderError as ProviderFailure;
-use trogon_sandbox_protocol::{AttemptLedger, LifecycleEmitter, Provider, run_phase};
+use trogon_sandbox_protocol::{LifecycleEmitter, Provider, run_phase};
 
 use crate::agent::{DiscardChunks, GuestAgent};
 use crate::api::FirecrackerApi;
@@ -327,128 +329,6 @@ impl FirecrackerProvider {
                 lease.epoch = identity.target.epoch;
                 lease
             })
-    }
-
-    pub async fn cleanup_dispatch(
-        &self,
-        request: &trogon_sandbox_contract::ProviderCleanupRequest,
-    ) -> trogon_sandbox_contract::ProviderCleanupResponse {
-        let ledger = match self.dispatch_ledger().await {
-            Ok(ledger) => ledger,
-            Err(error) => {
-                return trogon_sandbox_contract::ProviderCleanupResponse::Failed {
-                    identity: request.identity.clone(),
-                    message: error.to_string(),
-                };
-            }
-        };
-        let response = AttemptLedger::cleanup(ledger, request, None, |s| self.cleanup_resource(s)).await;
-        if matches!(
-            response,
-            trogon_sandbox_contract::ProviderCleanupResponse::Cleaned { .. }
-        ) {
-            let keep = if request.intent == trogon_sandbox_contract::CancelIntent::Release {
-                self.has_retained_record(&request.identity.lease_id)
-                    .await
-                    .unwrap_or(true)
-            } else {
-                false
-            };
-            if !keep && let Err(error) = self.resources.forget(&request.identity).await {
-                warn!(%error, "completed VM resource proof remains pending removal");
-            }
-        }
-        response
-    }
-
-    async fn cleanup_resource(&self, state: trogon_sandbox_protocol::CleanupState) -> anyhow::Result<()> {
-        let lease = &state.identity.lease_id;
-        let _gate = self.lease_gates.lock(lease).await;
-        if state.backend_cleaned {
-            let resource = self.resources.read_optional(&state.identity).await?;
-            if state.intent == trogon_sandbox_contract::CancelIntent::Purge
-                && resource.as_ref().is_none_or(|resource| resource.effects_started)
-            {
-                self.purge_retained_locked(lease, resource.as_ref()).await?;
-            }
-            return Ok(());
-        }
-        let resource = self.resources.read(&state.identity).await?;
-        if let Some(receipt) = &state.receipt {
-            anyhow::ensure!(
-                receipt.sandbox_id.as_str() == lease.as_str(),
-                "attempt backend identity mismatch"
-            );
-        }
-        if !resource.effects_started {
-            anyhow::ensure!(
-                !self
-                    .active
-                    .lock()
-                    .await
-                    .get(lease.as_str())
-                    .is_some_and(|vm| vm.resource.as_ref().is_some_and(|held| held.same_resource(&resource))),
-                "no-effect receipt contradicts a live allocation"
-            );
-            self.resources.complete(&resource).await?;
-            return Ok(());
-        }
-        if resource.settled {
-            let mut active = self.active.lock().await;
-            if active
-                .get(lease.as_str())
-                .is_some_and(|vm| vm.resource.as_ref().is_some_and(|held| held.same_resource(&resource)))
-            {
-                anyhow::ensure!(
-                    active[lease.as_str()].process.exit().status().is_some(),
-                    "completed VM still has an unresolved process handle"
-                );
-                active.remove(lease.as_str());
-            }
-            drop(active);
-        } else {
-            let held = self.active.lock().await.get(lease.as_str()).map(|vm| {
-                (
-                    vm.resource.clone(),
-                    vm.dir.clone(),
-                    vm.process.exit().status().is_some(),
-                )
-            });
-            if let Some((current, dir, exited)) = held {
-                anyhow::ensure!(
-                    current.as_ref().is_some_and(|current| current.same_resource(&resource)),
-                    "lease is held by another VM resource incarnation"
-                );
-                if dir.as_path().exists() {
-                    self.resources.confirm_directory(&dir, &resource).await?;
-                } else {
-                    anyhow::ensure!(exited, "VM directory absence does not prove process completion");
-                }
-                match state.intent {
-                    trogon_sandbox_contract::CancelIntent::Release => self.cancel_locked(lease).await?,
-                    trogon_sandbox_contract::CancelIntent::Purge => {
-                        self.purge_retained_locked(lease, Some(&resource)).await?;
-                        self.purge_locked(lease).await?;
-                    }
-                }
-            } else {
-                let dir = self.launcher.vm_dir(&self.config.state_dir, lease)?;
-                self.resources.confirm_directory(&dir, &resource).await?;
-                reap_orphan(&dir).await?;
-                self.recover_network(&dir).await?;
-                self.launcher.cleanup(&dir).await?;
-                dir.remove().await?;
-                self.resources.complete(&resource).await?;
-            }
-        }
-        if state.intent == trogon_sandbox_contract::CancelIntent::Purge {
-            self.purge_retained_locked(lease, Some(&resource)).await?;
-        }
-        anyhow::ensure!(
-            self.resources.read(&state.identity).await?.settled,
-            "VM resource cleanup is not positively settled"
-        );
-        Ok(())
     }
 
     async fn has_retained_record(&self, lease: &LeaseId) -> anyhow::Result<bool> {

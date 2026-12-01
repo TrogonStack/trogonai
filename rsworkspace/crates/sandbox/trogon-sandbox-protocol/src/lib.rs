@@ -209,7 +209,7 @@ pub use capped_output::CappedOutput;
 pub use capture_mask_error::CaptureMaskError;
 pub use classified::Classified;
 pub use classify_subject::classify_subject;
-pub use cleanup_authority::{cleanup_authority, refused_cleanup};
+pub use cleanup_authority::{answer_signed_cleanup, cleanup_authority, refused_cleanup};
 pub use cleanup_state::CleanupState;
 pub use command_exit::{
     DETACHED_EXIT_POLL_FAILURES, DETACHED_EXIT_POLL_INTERVAL, await_detached_exit, publish_command_exit,
@@ -224,7 +224,7 @@ pub use constants::{
 };
 pub use constants::{
     COMMAND_REPLY_MARKER_ROOM, CONFIRMATIONS, DEFAULT_CHECK_INTERVAL, DEFAULT_GRACE, DEFAULT_PARTITION_AFTER,
-    ENV_WORKER_AUTHORITY, INVALID_CLEANUP_SCOPE, MAX_LEASES_PER_REQUEST, MIN_LEASE_AGE,
+    ENV_WORKER_AUTHORITY, INVALID_CLEANUP_SCOPE, MAX_LEASES_PER_REQUEST, MIN_LEASE_AGE, WORKER_CLEANUP_REPLY_TIMEOUT,
 };
 pub use context_verified_subscriber::ContextVerifiedSubscriber;
 pub use conventional_aws_pair::ConventionalAwsPair;
@@ -366,7 +366,7 @@ pub use sandbox_phase_label::sandbox_phase_label;
 pub use sandbox_users::{home_dir_for_user, shared_dir_for_group};
 pub use sentinel::{SENTINEL_PREFIX, Sentinel};
 pub use sentinel_registry::SentinelRegistry;
-pub use serve_targeted::serve_targeted;
+pub use serve_targeted::{TargetedServing, serve_targeted};
 pub use signed_subject::SignedSubject;
 pub use snapshot_error::SnapshotError;
 pub use snapshot_repository::{legacy_snapshot_repository_for_tenant, snapshot_repository_for_tenant};

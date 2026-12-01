@@ -1,5 +1,6 @@
 //! A Wasm producer hands artifact IDs to a restartable delivery process.
 mod receiver;
+mod stalled_reply;
 mod store;
 mod summarize;
 
@@ -41,6 +42,8 @@ enum Worker {
     },
     /// Resume queued deliveries using the host's local store.
     Deliver { database: PathBuf },
+    /// Publish one reply after a stalled runtime, for the policy-store cutoff experiment.
+    StalledReply(stalled_reply::Options),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -152,6 +155,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             &mut Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_WRITE)?,
             &ids,
         )?,
+        Some(Worker::StalledReply(options)) => stalled_reply::run(options).await?,
         Some(Worker::Deliver { database }) => store::deliver_pending(&mut Connection::open_with_flags(
             database,
             OpenFlags::SQLITE_OPEN_READ_WRITE,

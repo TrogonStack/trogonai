@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use tracing::warn;
 
-use crate::BufferedRenderClient;
+use crate::buffered_render_client::{BufferedRenderClient, Progress, has_text};
 use crate::outbound::EditText;
 
 /// A timer whose first tick is one period from now rather than at once, and
@@ -81,8 +81,8 @@ impl<M> LiveReply<M> {
             tokio::select! {
                 output = &mut prompt => return output,
                 _ = ticks.tick() => {
-                    if let Some(text) = renderer.snapshot(session)
-                        && let Err(e) = self.show(outbound, to, &text).await
+                    if let Some(progress) = renderer.snapshot(session)
+                        && let Err(e) = self.show_progress(outbound, to, &progress).await
                     {
                         warn!(error = %e, session, "Failed to show the reply so far; the next update corrects it");
                     }
@@ -108,9 +108,60 @@ impl<M> LiveReply<M> {
         }
     }
 
+    /// Take the status line out from under the text showing, before a retry
+    /// whose answer may be too short to reach the chunk the line is in. A line
+    /// showing alone stays: it is in the first chunk, which anything shown next
+    /// replaces. Best effort, like [`mark`](Self::mark).
+    pub(crate) async fn drop_status<T, O>(&mut self, outbound: &O, to: T)
+    where
+        T: Copy,
+        O: EditText<T, Message = M>,
+    {
+        if self.is_empty() || !has_text(&self.text) {
+            return;
+        }
+        let text = self.text.clone();
+        if let Err(e) = self.show(outbound, to, &text).await {
+            warn!(error = %e, "Failed to take the status line off a partial reply");
+        }
+    }
+
     /// Whether anything of the reply has reached the user yet.
     pub(crate) fn is_empty(&self) -> bool {
         self.shown.is_empty()
+    }
+
+    /// Show a turn under way: its text, and below it the status line, but
+    /// only where the line fits in the messages the text itself fills. A line
+    /// that would spill past them is left out, since a message can be edited
+    /// but not taken back, and would be left saying the agent is working long
+    /// after it stopped. That goes for a message an earlier attempt left there
+    /// too: the finished text may never reach it. What is remembered, for a
+    /// closing note, is the text alone.
+    pub(crate) async fn show_progress<T, O>(&mut self, outbound: &O, to: T, progress: &Progress) -> Result<(), O::Error>
+    where
+        T: Copy,
+        O: EditText<T, Message = M>,
+    {
+        let shown = match &progress.status {
+            Some(status) => {
+                let with_status = if has_text(&progress.text) {
+                    format!("{}\n\n{status}", progress.text.trim_end())
+                } else {
+                    status.clone()
+                };
+                let room = outbound.chunks(&progress.text).len().max(1);
+                if outbound.chunks(&with_status).len() <= room {
+                    with_status
+                } else {
+                    progress.text.clone()
+                }
+            }
+            None => progress.text.clone(),
+        };
+        let result = self.show(outbound, to, &shown).await;
+        progress.text.clone_into(&mut self.text);
+        result
     }
 
     /// Bring what the user sees up to `text`: chunks already showing it are

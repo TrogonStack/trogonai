@@ -38,6 +38,7 @@ mod space;
 pub mod spec;
 pub mod spoof_metrics;
 mod state;
+pub mod telemetry;
 pub mod terminal;
 pub mod vm_dir;
 pub mod vsock;

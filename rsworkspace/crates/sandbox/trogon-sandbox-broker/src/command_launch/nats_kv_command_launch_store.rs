@@ -165,7 +165,7 @@ impl CommandLaunchStore for NatsKvCommandLaunchStore {
         let storage = Self::key(lease, key);
         for _ in 0..8 {
             match self.kv.create(&storage, serde_json::to_vec(&pending)?.into()).await {
-                Ok(_) => return Ok(Claim::Claimed),
+                Ok(_) => return Ok(Claim::Claimed(pending)),
                 Err(error) if error.kind() == kv::CreateErrorKind::AlreadyExists => {}
                 Err(error) => return Err(CommandLaunchError::backend(error)),
             }

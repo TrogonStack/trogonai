@@ -11,6 +11,10 @@ impl Provider for DockerWorkerProvider {
         if self.active.lock().await.contains_key(lease_id.as_str()) {
             return Err(ProviderError::backend("lease assignment is still held or cleaning up"));
         }
+        let _slot = self
+            .reserve_lease_slot(lease_id)
+            .await
+            .map_err(ProviderError::backend)?;
         self.lease_locked(req, lease_id).await.map_err(into_provider_error)
     }
 
@@ -82,8 +86,7 @@ impl DockerWorkerProvider {
             digest: receipt.digest.clone(),
             artifact_type: receipt.artifact_type,
         };
-        self.refill_warm_pool(receipt.digest.clone(), fresh_reference, active.memory_mib, active.cpu)
-            .await;
+        self.request_warm_pool_refill(receipt.digest.clone(), fresh_reference, active.memory_mib, active.cpu);
 
         Ok(receipt)
     }

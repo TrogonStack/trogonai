@@ -11,6 +11,8 @@ use serde_json::{Value, json};
 
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
+#[path = "support/turn_guidance.rs"]
+mod turn_guidance;
 
 use terminal_acceptance_tests::{Profile, Provider, Reply};
 
@@ -227,7 +229,10 @@ fn acp_request_carries_workspace_instruction_text_and_the_user_correction() {
     let last = messages(&turns[1]);
     let correction = last.last().expect("messages");
     assert_eq!(correction.role, "user");
-    assert_eq!(correction.text, "CORRECTION_91bd: use tabs, not spaces.");
+    assert_eq!(
+        correction.text,
+        turn_guidance::guided("CORRECTION_91bd: use tabs, not spaces.")
+    );
     assert!(
         last.iter()
             .filter(|message| message.role == "system")
@@ -303,7 +308,10 @@ fn acp_conflicting_instruction_sources_reach_the_model_in_the_documented_order()
         .iter()
         .find(|message| message.role == "user")
         .expect("user message");
-    assert_eq!(user.text, "CONFLICT_USER: indent with two spaces.");
+    assert_eq!(
+        user.text,
+        turn_guidance::guided("CONFLICT_USER: indent with two spaces.")
+    );
 }
 
 #[test]

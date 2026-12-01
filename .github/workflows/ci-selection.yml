@@ -90,8 +90,9 @@ jobs:
       - name: Install selector runtime
         uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
         with:
+          version: '2026.11.14'
           install_args: node@26.3.0
-          cache_save: ${{ github.ref == 'refs/heads/main' }}
+          cache: false
 
       - name: Install selector dependencies
         run: mise run --skip-tools github:workflows:ci-selection:install

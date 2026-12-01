@@ -46,6 +46,9 @@ struct RemoteExecution {
     cleanup_ack_only: AtomicBool,
     resource_present: AtomicBool,
     cleanup_attempts: AtomicUsize,
+    sidecar_running: AtomicBool,
+    /// Whether the container was still present at each image removal.
+    image_removals: StdMutex<Vec<bool>>,
 }
 
 fn locked<T>(mutex: &StdMutex<T>) -> MutexGuard<'_, T> {
@@ -96,6 +99,8 @@ impl DockerApi {
             cleanup_ack_only: AtomicBool::new(false),
             resource_present: AtomicBool::new(true),
             cleanup_attempts: AtomicUsize::new(0),
+            sidecar_running: AtomicBool::new(false),
+            image_removals: StdMutex::default(),
         });
         let stop = CancellationToken::new();
         let task = tokio::spawn({
@@ -300,12 +305,36 @@ async fn serve(mut stream: TcpStream, remote: Arc<RemoteExecution>) -> Result<()
             )
             .await
         }
+    } else if path.ends_with("/containers/sidecar-fixture/json") {
+        json_reply(
+            &mut stream,
+            "200 OK",
+            serde_json::json!({
+                "Id":"sidecar-fixture",
+                "State":{"Running":remote.sidecar_running.load(Ordering::SeqCst)},
+            }),
+        )
+        .await
+    } else if path.contains("/images/") {
+        let in_use = remote.resource_present.load(Ordering::SeqCst);
+        locked(&remote.image_removals).push(in_use);
+        if in_use {
+            json_reply(
+                &mut stream,
+                "409 Conflict",
+                serde_json::json!({"message":"image is being used by a stopped container"}),
+            )
+            .await
+        } else {
+            json_reply(&mut stream, "200 OK", serde_json::json!([])).await
+        }
     } else {
         Err(format!("unexpected Docker API route: {path}").into())
     }
 }
 
-fn refused(operation: &'static str) -> DockerError {
+/// The error a fixture engine answers an operation it does not serve with.
+pub(super) fn refused(operation: &'static str) -> DockerError {
     DockerError::Api {
         operation,
         source: bollard::errors::Error::DockerResponseServerError {
@@ -358,7 +387,7 @@ impl DockerEngine for CommandEngine {
     async fn create_container_stopped(&self, _: ContainerRunSpec) -> Result<String, DockerError> {
         Err(refused("create"))
     }
-    async fn list_by_label(&self, _: &str, _: &str) -> Result<Vec<String>, DockerError> {
+    async fn list_by_labels(&self, _: &[(&str, &str)]) -> Result<Vec<String>, DockerError> {
         Err(refused("list"))
     }
     async fn remove(&self, _: &str) -> Result<(), DockerError> {
@@ -404,7 +433,7 @@ async fn provider_with(
             container_id: "command-fixture".into(),
             snapshot_digest: None,
             snapshot_reference: None,
-            _checkpoint_image: None,
+            checkpoint_image: None,
             memory_mib: 128,
             cpu: 1.0,
             policy_file_path: None,
@@ -849,92 +878,4 @@ async fn accepted_container_kill_retains_custody_until_exact_resource_absence() 
     Ok(())
 }
 
-/// Records, at each kill, whether the container was marked as tearing down.
-struct MarkProbe {
-    inner: CommandEngine,
-    tearing_down: Arc<tokio::sync::Mutex<HashSet<String>>>,
-    marked_at_kill: Arc<std::sync::Mutex<Vec<bool>>>,
-}
-
-#[async_trait::async_trait]
-impl DockerEngine for MarkProbe {
-    async fn create_and_start(&self, spec: ContainerRunSpec) -> Result<ContainerStartResult, DockerError> {
-        self.inner.create_and_start(spec).await
-    }
-    async fn inspect(&self, id: &str) -> Result<InspectStatus, DockerError> {
-        self.inner.inspect(id).await
-    }
-    async fn kill(&self, id: &str) -> Result<(), DockerError> {
-        let marked = self.tearing_down.lock().await.contains(id);
-        self.marked_at_kill
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(marked);
-        self.inner.kill(id).await
-    }
-    async fn commit(&self, id: &str, repo: &str, tag: &str) -> Result<String, DockerError> {
-        self.inner.commit(id, repo, tag).await
-    }
-    async fn export_rootfs(&self, id: &str) -> Result<Vec<u8>, DockerError> {
-        self.inner.export_rootfs(id).await
-    }
-    async fn import_rootfs(&self, tar: &[u8], repo: &str, tag: &str) -> Result<String, DockerError> {
-        self.inner.import_rootfs(tar, repo, tag).await
-    }
-    async fn create_checkpoint_leave_running(&self, id: &str, spec: &CheckpointCreateSpec) -> Result<(), DockerError> {
-        self.inner.create_checkpoint_leave_running(id, spec).await
-    }
-    async fn start_from_checkpoint(&self, id: &str, spec: &CheckpointRestoreSpec) -> Result<(), DockerError> {
-        self.inner.start_from_checkpoint(id, spec).await
-    }
-    async fn create_container_stopped(&self, spec: ContainerRunSpec) -> Result<String, DockerError> {
-        self.inner.create_container_stopped(spec).await
-    }
-    async fn list_by_label(&self, key: &str, value: &str) -> Result<Vec<String>, DockerError> {
-        self.inner.list_by_label(key, value).await
-    }
-    async fn remove(&self, id: &str) -> Result<(), DockerError> {
-        self.inner.remove(id).await
-    }
-}
-
-async fn teardown_marks(cleanup_fails: bool) -> Result<(Vec<bool>, bool, bool), Box<dyn Error>> {
-    let server = JetStreamTestServer::start().await;
-    let api = DockerApi::start(SignalReply::ApiError).await?;
-    api.remote.cleanup_fails.store(cleanup_fails, Ordering::SeqCst);
-    let tearing_down = Arc::new(tokio::sync::Mutex::new(HashSet::new()));
-    let marked_at_kill = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let engine = MarkProbe {
-        inner: CommandEngine(api.remote.clone()),
-        tearing_down: Arc::clone(&tearing_down),
-        marked_at_kill: Arc::clone(&marked_at_kill),
-    };
-    let (mut provider, lease) = provider_with(&api, server.client().await, Arc::new(engine)).await?;
-    provider.tearing_down = Arc::clone(&tearing_down);
-    let result = provider.teardown_container(&lease, "command-fixture", None).await;
-    let still_marked = tearing_down.lock().await.contains("command-fixture");
-    api.shutdown().await?;
-    let marks = marked_at_kill
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone();
-    Ok((marks, result.is_ok(), still_marked))
-}
-
-#[tokio::test]
-async fn a_container_is_marked_tearing_down_while_its_kill_runs() -> TestResult {
-    let (marks, torn_down, still_marked) = teardown_marks(false).await?;
-    assert_eq!(marks, vec![true]);
-    assert!(torn_down);
-    assert!(!still_marked, "the mark outlived the teardown");
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_failed_teardown_clears_its_mark() -> TestResult {
-    let (marks, torn_down, still_marked) = teardown_marks(true).await?;
-    assert_eq!(marks, vec![true]);
-    assert!(!torn_down);
-    assert!(!still_marked, "a failed teardown left its container marked");
-    Ok(())
-}
+mod teardown_tests;

@@ -30,7 +30,7 @@ impl DockerWorkerProvider {
         let live = {
             let active = self.active.lock().await;
             match active.get(lease_id.as_str()) {
-                Some(lease) if lease.dispatch_target.is_some() => {
+                Some(lease) if lease.bound_target().is_some() => {
                     return SandboxRollbackResponse::Unsupported;
                 }
                 Some(lease) => Some((*lease.request).clone()),
@@ -49,6 +49,11 @@ impl DockerWorkerProvider {
                     });
                 }
             },
+        };
+        // Keep this lease's slot across the old-container teardown and replacement.
+        let _slot = match self.reserve_lease_slot(lease_id).await {
+            Ok(slot) => slot,
+            Err(error) => return backend(error.to_string()),
         };
         if let Err(e) = self.restore_snapshot_image(snapshot).await {
             return backend(format!(

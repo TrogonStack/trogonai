@@ -1900,6 +1900,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             loaded_files: super::loaded_files::loaded_files(
                 &self.delivered_instruction_stamps(),
                 &self.cfg.skill_load_log.loaded(),
+                super::loaded_files::instruction_file_digest,
             ),
         }
     }

@@ -3,8 +3,9 @@ use std::sync::Arc;
 use async_nats::jetstream;
 use trogon_sandbox_contract::{
     LeaseAttemptIdentity, LeaseId, ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload,
-    ProviderKind, ProviderLease, TenantId,
+    ProviderKind, ProviderLease, SandboxId, TenantId,
 };
+use trogon_sandbox_protocol::subjects::evidence_subject;
 use trogon_sandbox_protocol::{AttemptLedger, with_lifecycle};
 
 use crate::{VercelDispatchError, VercelProviderError, VercelWorkerProvider};
@@ -21,6 +22,10 @@ impl VercelWorkerProvider {
 
     /// Leases the sandbox a targeted dispatch names, once per attempt. A repeat gets the first receipt, and an
     /// attempt that was cleaned up is refused. `lifecycle` is where the lease's lifecycle events go, if anywhere.
+    ///
+    /// The sandbox is named after the attempt, and that name is recorded as the receipt once the request passes its
+    /// checks and before Vercel is asked for the sandbox. A cleanup can then always name the sandbox to delete: after a
+    /// failed create, and after a crash in the middle of one.
     pub async fn lease_dispatch(
         &self,
         dispatch: &ProviderDispatchPayload,
@@ -36,18 +41,35 @@ impl VercelWorkerProvider {
             provider: ProviderKind::Vercel,
             target,
         };
+        // An attempt id and a Vercel sandbox name share one alphabet and length limit: 1 to 128 ASCII letters,
+        // digits, `-` and `_`.
+        let name = identity.target.attempt_id.as_str();
         let allocate = || async {
-            let mut lease = self.launch(&dispatch.request, &dispatch.lease_id).await?;
+            let planned = ProviderLease {
+                epoch: identity.target.epoch,
+                sandbox_id: SandboxId::new(name).map_err(VercelProviderError::from)?,
+                evidence_subject: evidence_subject(&dispatch.lease_id),
+                worker_id: None,
+                attempt_id: None,
+            };
+            let record = || async {
+                ledger
+                    .record_backend_receipt(&identity, planned)
+                    .await
+                    .map_err(VercelDispatchError::from)
+            };
+            let mut lease = self
+                .launch_named(&dispatch.request, &dispatch.lease_id, Some(name), record)
+                .await?;
             lease.epoch = identity.target.epoch;
-            Ok::<_, VercelProviderError>(lease)
+            Ok::<_, VercelDispatchError>(lease)
         };
         ledger
             .dispatch(&identity, &dispatch.request.tenant, || async {
-                let launched = match lifecycle {
+                match lifecycle {
                     Some(js) => with_lifecycle(&dispatch.lease_id, js, allocate()).await,
                     None => allocate().await,
-                };
-                Ok::<_, VercelDispatchError>(launched?)
+                }
             })
             .await
     }
@@ -76,7 +98,10 @@ impl VercelWorkerProvider {
                 if state.backend_cleaned {
                     return Ok(());
                 }
-                let receipt = state.receipt.ok_or(VercelDispatchError::CleanupWithoutReceipt)?;
+                // The receipt is recorded before Vercel is called, so an attempt without one never reached Vercel.
+                let Some(receipt) = state.receipt else {
+                    return Ok(());
+                };
                 self.release_exact(&state.identity.lease_id, receipt.sandbox_id.as_str())
                     .await
             })

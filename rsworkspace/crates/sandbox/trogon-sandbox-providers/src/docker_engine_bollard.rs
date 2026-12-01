@@ -270,13 +270,17 @@ impl DockerEngine for BollardEngine {
             .await
         {
             Ok(()) => Ok(()),
-            Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => Ok(()),
+            // 409: the container exists but is not running, so there is nothing left to kill.
+            Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 404 | 409, ..
+            }) => Ok(()),
             Err(error) => Err(DockerError::api("kill_container")(error)),
         }
     }
 
-    async fn list_by_label(&self, key: &str, value: &str) -> Result<Vec<String>, DockerError> {
-        let filters = HashMap::from([("label".to_string(), vec![format!("{key}={value}")])]);
+    async fn list_by_labels(&self, labels: &[(&str, &str)]) -> Result<Vec<String>, DockerError> {
+        let wanted = labels.iter().map(|(key, value)| format!("{key}={value}")).collect();
+        let filters = HashMap::from([("label".to_string(), wanted)]);
         let options = ListContainersOptionsBuilder::default()
             .all(true)
             .filters(&filters)
@@ -289,10 +293,11 @@ impl DockerEngine for BollardEngine {
         Ok(listed
             .into_iter()
             .filter(|c| {
-                c.labels
-                    .as_ref()
-                    .and_then(|labels| labels.get(key))
-                    .is_some_and(|v| v == value)
+                c.labels.as_ref().is_some_and(|carried| {
+                    labels
+                        .iter()
+                        .all(|(key, value)| carried.get(*key).is_some_and(|v| v == value))
+                })
             })
             .filter_map(|c| c.id)
             .collect())

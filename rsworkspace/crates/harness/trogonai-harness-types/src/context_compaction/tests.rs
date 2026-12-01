@@ -1,11 +1,12 @@
 use super::*;
 use crate::chat::Message;
-use crate::history::{ContextHistoryCut, RetainedCompactionWindow};
+use crate::history::{CompactionSourceOpening, ContextHistoryCut, RetainedCompactionWindow};
 
 #[test]
 fn refine_budget_halves_the_target_when_the_plan_still_rejects_the_window() {
     let window = RetainedCompactionWindow {
         source: vec![Message::user("source")],
+        source_opening: CompactionSourceOpening::Conversation,
         retained_history: Vec::new(),
         retained_messages: vec![Message::user("kept")],
         cut: ContextHistoryCut {
@@ -25,6 +26,7 @@ fn refine_budget_halves_the_target_when_the_plan_still_rejects_the_window() {
 fn refine_budget_zeros_the_target_when_only_the_newest_exchange_remains() {
     let window = RetainedCompactionWindow {
         source: Vec::new(),
+        source_opening: CompactionSourceOpening::Conversation,
         retained_history: Vec::new(),
         retained_messages: Vec::new(),
         cut: ContextHistoryCut::default(),
@@ -41,6 +43,7 @@ fn refine_budget_zeros_the_target_when_only_the_newest_exchange_remains() {
 fn refine_budget_leaves_a_zero_target_alone() {
     let window = RetainedCompactionWindow {
         source: Vec::new(),
+        source_opening: CompactionSourceOpening::Conversation,
         retained_history: Vec::new(),
         retained_messages: Vec::new(),
         cut: ContextHistoryCut::default(),
@@ -57,6 +60,7 @@ fn refine_budget_leaves_a_zero_target_alone() {
 fn refine_budget_stops_when_the_plan_already_accepts_a_handoff() {
     let window = RetainedCompactionWindow {
         source: Vec::new(),
+        source_opening: CompactionSourceOpening::Conversation,
         retained_history: Vec::new(),
         retained_messages: Vec::new(),
         cut: ContextHistoryCut::default(),

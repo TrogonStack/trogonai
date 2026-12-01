@@ -419,7 +419,7 @@ the file that changed between them:
 
 ```json
 "loaded_files": [
-  {"kind": "instruction", "path": "/work/repo/AGENTS.md", "delivered_sha256": "4a46…"},
+  {"kind": "instruction", "path": "/work/repo/AGENTS.md", "delivered_sha256": "4a46…", "sha256_at_end": "9b0e…"},
   {"kind": "skill", "skill": "review", "path": "/work/repo/.agents/skills/review/SKILL.md", "sha256": "17cc…"}
 ]
 ```
@@ -430,6 +430,11 @@ the file that changed between them:
   `sha256sum` prints for it. An edit past the size limit still changes it.
 - An instruction entry's `delivered_sha256` covers the section the model was
   shown, after the size limit. That is why it has a different key.
+- An instruction entry's `sha256_at_end` covers every byte of the file as it
+  was when the run ended, so `sha256sum` can check it. If the run edited the
+  file, it is the edited file's digest, while `delivered_sha256` still names
+  what the model was shown. An entry whose file could not be read then has no
+  `sha256_at_end`.
 - A file read more than once with the same content is listed once. A file that
   changed between reads is listed at each version.
 - The opening instructions come first. Instructions for a directory that a

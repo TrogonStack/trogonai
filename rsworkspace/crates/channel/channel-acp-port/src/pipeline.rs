@@ -12,8 +12,9 @@ use async_nats::jetstream::consumer::{DeliverPolicy, pull};
 use futures::stream::{FuturesOrdered, FuturesUnordered, StreamExt as _};
 use tracing::{error, info, warn};
 use trogon_channel::{
-    Activity, AgentId, AgentPort, AgentPortError as _, AgentSessionId, ChannelAccount, ChannelStore, ChannelStoreError,
-    Command, ConversationId, ConversationKey, ConversationRecord, Endpoint, InboundEvent, ReleaseReason, Sender,
+    Activity, Adopted, AgentId, AgentPort, AgentPortError as _, AgentSessionId, ChannelAccount, ChannelStore,
+    ChannelStoreError, Command, ConversationId, ConversationKey, ConversationRecord, Endpoint, InboundEvent,
+    PrincipalId, ReleaseReason, Sender,
 };
 use trogon_nats::jetstream::{ClaimResolveError, ClaimResolver, ObjectStoreGet};
 use trogon_std::NowV7;
@@ -21,8 +22,10 @@ use trogon_std::NowV7;
 use crate::BufferedRenderClient;
 use crate::constants::{
     INBOUND_ACK_WAIT, INBOUND_MAX_DELIVER, NEW_SESSION_ACKNOWLEDGEMENT, REPLY_INTERRUPTED, REPLY_STOPPED,
+    REPLY_UNANSWERED,
 };
 use crate::dead_letters::{DeadLetters, Settled};
+use crate::group_admission::GroupAdmission;
 use crate::lanes::Lanes;
 use crate::live_reply::{LiveReply, interval_after};
 use crate::outbound::{EditText, SendText, SendTyping};
@@ -58,6 +61,8 @@ pub struct Pipeline<'a, P, D, O, G, S> {
     pub account: &'a ChannelAccount,
     pub agent_id: &'a AgentId,
     pub ids: &'a G,
+    /// Who may open a group chat no principal owns yet.
+    pub group_admission: GroupAdmission,
 }
 
 /// Failures while processing one inbound message. Source errors stay typed so
@@ -242,12 +247,39 @@ where
     G: NowV7,
     S: ObjectStoreGet,
 {
+    /// A room no principal owns, opened by a sender who is linked themselves,
+    /// as [`GroupAdmission::LinkedSender`] allows: linked in its own name, with
+    /// the sender recorded as who opened it. `None` when the policy is manual,
+    /// the chat is the sender's own (a direct message), or the sender is
+    /// unknown too.
+    async fn adopt(&self, event: &InboundEvent) -> Result<Option<PrincipalId>, ChannelStoreError> {
+        if self.group_admission == GroupAdmission::Manual
+            || sender_endpoint(self.account, &event.sender) == event.endpoint
+        {
+            return Ok(None);
+        }
+        let Some(adopter) = self.sender_principal(event).await? else {
+            return Ok(None);
+        };
+        let adopted = self.store.adopt_room(&adopter, &event.endpoint).await?;
+        if let Adopted::Opened(room) = &adopted {
+            warn!(room = %event.endpoint, principal = %room, adopted_by = %adopter, "A linked sender opened a room; everyone in it is now answered");
+        }
+        Ok(Some(adopted.principal()))
+    }
+
+    /// The principal of whoever sent `event`, if they are linked.
+    async fn sender_principal(&self, event: &InboundEvent) -> Result<Option<PrincipalId>, ChannelStoreError> {
+        self.store
+            .principal_for(&sender_endpoint(self.account, &event.sender))
+            .await
+    }
+
     /// Whether the individual who sent this message is a known principal. The
     /// conversation gate authorizes the chat, which in a group is everyone in
     /// it; destructive commands ask the narrower question.
     async fn sender_is_authorized(&self, event: &InboundEvent) -> Result<bool, ChannelStoreError> {
-        let endpoint = sender_endpoint(self.account, &event.sender);
-        Ok(self.store.principal_for(&endpoint).await?.is_some())
+        Ok(self.sender_principal(event).await?.is_some())
     }
 
     /// Drop the conversation's pointer to its session, then tell the agent it
@@ -473,6 +505,7 @@ where
         live: &mut LiveReply<<O as SendText<D::ReplyTo>>::Message>,
         reply_to: D::ReplyTo,
     ) -> Option<Result<trogon_channel::PromptOutcome, P::Error>> {
+        self.renderer.begin_turn(session.as_str());
         let prompt = async {
             tokio::select! {
                 result = self.port.prompt(session, event) => Some(result),
@@ -586,9 +619,15 @@ where
             return ack(msg).await;
         }
 
-        let Some(principal) = self.store.principal_for(&event.endpoint).await? else {
-            info!(endpoint = %event.endpoint, "Unknown endpoint; ignoring (no principal linked)");
-            return ack(msg).await;
+        let principal = match self.store.principal_for(&event.endpoint).await? {
+            Some(principal) => principal,
+            None => match self.adopt(event).await? {
+                Some(principal) => principal,
+                None => {
+                    info!(endpoint = %event.endpoint, "Unknown endpoint; ignoring (no principal linked)");
+                    return ack(msg).await;
+                }
+            },
         };
 
         let now = now_unix();
@@ -715,6 +754,10 @@ where
                     }
                 };
 
+                // What the first attempt showed stays up until the retry writes
+                // something, and whatever it was doing has stopped.
+                live.drop_status(self.outbound, reply_to).await;
+
                 let Some(retried) = self.prompt_or_stop(&fresh, event, &turn.stop, live, reply_to).await else {
                     // Nothing points at the fresh session yet, so the reset
                     // that stopped this turn cannot release it; this has to.
@@ -824,10 +867,12 @@ where
                 .show(self.outbound, reply_to, &text)
                 .await
                 .map_err(PipelineError::SendText)?,
-            None if live.is_empty() => {
+            // A repaired session can write nothing after the lost one showed
+            // something. Nothing follows, so that is closed as it stands.
+            None => {
                 warn!(outcome = ?outcome, session = %active_session, "Agent turn produced no text");
+                live.mark(self.outbound, reply_to, REPLY_UNANSWERED).await;
             }
-            None => {}
         }
 
         self.finish(msg, event).await

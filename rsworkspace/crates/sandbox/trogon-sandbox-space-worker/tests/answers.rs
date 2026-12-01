@@ -1,8 +1,8 @@
 mod support;
 
 use serde_json::{Value, json};
-use support::{Plan, Rig, TestResult, cleanup_request, dispatch_json, exit_plan};
-use trogon_sandbox_contract::{ProviderCleanupResponse, ProviderDispatchReply, WorkerDispatchProtocol};
+use support::{Plan, Rig, TestResult, exit_plan};
+use trogon_sandbox_contract::WorkerDispatchProtocol;
 use trogon_sandbox_protocol::Provider;
 use trogon_sandbox_space_worker::{OperationError, OperationSubject, OperationVerb};
 
@@ -20,55 +20,6 @@ async fn ask(rig: &Rig, verb: &str, lease: &str, body: Value) -> Result<Value, B
 }
 
 #[tokio::test]
-async fn grants_a_verified_targeted_dispatch() -> TestResult {
-    let rig = Rig::start().await?;
-    let worker = rig.worker();
-    let body = serde_json::to_vec(&dispatch_json("lease-1", Some((&worker, "attempt-1"))))?;
-    let reply = rig.provider.answer_dispatch(&body).await;
-    assert!(matches!(reply, ProviderDispatchReply::Granted(_)));
-    Ok(())
-}
-
-#[tokio::test]
-async fn rejects_a_dispatch_it_cannot_decode() -> TestResult {
-    let rig = Rig::start().await?;
-    let reply = rig.provider.answer_dispatch(b"not json").await;
-    assert!(matches!(reply, ProviderDispatchReply::DispatchRejected { .. }));
-    Ok(())
-}
-
-#[tokio::test]
-async fn refuses_a_dispatch_without_a_target() -> TestResult {
-    let rig = Rig::start().await?;
-    let body = serde_json::to_vec(&dispatch_json("lease-1", None))?;
-    let reply = rig.provider.answer_dispatch(&body).await;
-    assert!(matches!(reply, ProviderDispatchReply::LaunchFailed { .. }));
-    Ok(())
-}
-
-#[tokio::test]
-async fn reports_a_launch_that_failed() -> TestResult {
-    let rig = Rig::start().await?;
-    rig.space.state().create_status = Some(400);
-    let worker = rig.worker();
-    let body = serde_json::to_vec(&dispatch_json("lease-1", Some((&worker, "attempt-1"))))?;
-    let reply = rig.provider.answer_dispatch(&body).await;
-    assert!(matches!(reply, ProviderDispatchReply::LaunchFailed { .. }));
-    Ok(())
-}
-
-#[tokio::test]
-async fn answers_a_cleanup_and_refuses_garbage() -> TestResult {
-    let rig = Rig::start().await?;
-    rig.lease_targeted("lease-1", "attempt-1").await?;
-    let body = serde_json::to_vec(&cleanup_request(&rig, "lease-1", "attempt-1", "release")?)?;
-    let response = rig.provider.answer_cleanup(&body).await?;
-    assert!(matches!(response, ProviderCleanupResponse::Cleaned { .. }));
-    assert!(rig.provider.answer_cleanup(b"{").await.is_err());
-    Ok(())
-}
-
-#[tokio::test]
 async fn the_heartbeat_counts_the_leases_it_holds() -> TestResult {
     let rig = Rig::start().await?;
     rig.lease("lease-1").await?;
@@ -76,10 +27,8 @@ async fn the_heartbeat_counts_the_leases_it_holds() -> TestResult {
     assert_eq!(heartbeat.capacity.current_leases, 1);
     assert_eq!(heartbeat.capacity.max_concurrent_leases, 4);
     assert_eq!(heartbeat.worker_id.as_str(), rig.worker());
-    assert!(matches!(
-        heartbeat.dispatch_protocol,
-        WorkerDispatchProtocol::TargetedV1
-    ));
+    // A targeted cleanup needs a signature, so without required signatures the worker stays on legacy dispatch.
+    assert!(matches!(heartbeat.dispatch_protocol, WorkerDispatchProtocol::Legacy));
     Ok(())
 }
 

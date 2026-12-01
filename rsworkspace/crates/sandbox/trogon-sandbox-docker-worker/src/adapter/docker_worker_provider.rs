@@ -26,12 +26,16 @@ pub struct DockerWorkerProvider {
     pub volume_region: Option<VolumeRegion>,
     pub volume_endpoint: Option<VolumeEndpoint>,
     pub(super) warm_pool: Arc<Mutex<WarmPool>>,
+    /// Refills a release asked for, run by the warm-pool refiller task.
+    pub(super) warm_pool_refills: warm_pool_refills::RefillQueue,
+    /// Leases this worker holds or is allocating, against its lease limit.
+    pub(super) lease_slots: lease_slots::LeaseSlots,
     pub(super) active: Arc<Mutex<HashMap<String, ActiveDockerLease>>>,
     /// Containers whose deliberate teardown is in progress. The exit watcher
     /// stops at the first poll that finds its container here, so a kill the
     /// worker asked for is not reported as a crash.
     pub(super) tearing_down: Arc<Mutex<HashSet<String>>>,
-    pub(super) native_custody: Mutex<native_birth::Registry>,
+    pub(super) native_custody: Arc<Mutex<native_birth::Registry>>,
     pub(super) fuse_manager: Arc<FuseMountManager>,
     pub(super) fuse_handles: Arc<Mutex<HashMap<String, Vec<FuseMountHandle>>>>,
     pub(crate) warm_grab_count: Arc<AtomicU32>,
@@ -98,7 +102,7 @@ impl DockerWorkerProvider {
             command_runtime: None,
             command_custody: command_custody::Custody::new(js.clone()),
             controlled_executions: Mutex::new(HashMap::new()),
-            native_custody: Mutex::new(HashMap::new()),
+            native_custody: Arc::new(Mutex::new(HashMap::new())),
             authority_gates: std::sync::Mutex::new(HashMap::new()),
             authority_paused: Mutex::new(HashSet::new()),
             terminals: Arc::new(crate::terminal::DockerTerminals::from_env(&trogon_std::env::SystemEnv)?),
@@ -118,6 +122,8 @@ impl DockerWorkerProvider {
             volume_region,
             volume_endpoint,
             warm_pool: Arc::new(Mutex::new(WarmPool::new(warm_pool_config))),
+            warm_pool_refills: warm_pool_refills::RefillQueue::default(),
+            lease_slots: lease_slots::LeaseSlots::default(),
             active: Arc::new(Mutex::new(HashMap::new())),
             tearing_down: Arc::new(Mutex::new(HashSet::new())),
             fuse_manager,

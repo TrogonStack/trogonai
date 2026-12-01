@@ -664,6 +664,16 @@ pub async fn run_prompt(mut seams: TurnRunSeams<'_, '_>, turn: TurnRun<'_>) -> R
     )
     .await?;
     close_unrecorded_turn(&mut open.finalization, UnrecordedTurn::Failed).await?;
+    // A failure the runtime could retry never gets here: what is left is a reply the
+    // provider filtered or said would fail again, so its checkpoint goes the way a
+    // refused request's does.
+    if matches!(
+        failed,
+        TurnExecutionError::Attempting(AttemptLoopError::ProviderFailed(_))
+    ) && let Some(store) = seams.checkpoints
+    {
+        store.clear().await?;
+    }
     Err(failed)
 }
 

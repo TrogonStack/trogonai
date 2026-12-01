@@ -66,6 +66,7 @@ async fn ensure_creates_its_buckets_then_reopens_them() {
             &principal,
             &PrincipalRecord {
                 display_name: Some("Ada".to_string()),
+                ..PrincipalRecord::default()
             },
             &endpoint,
         )
@@ -892,4 +893,167 @@ async fn a_turn_that_reaches_a_thread_after_it_was_forgotten_finds_it_gone() {
         store.conversation_for(&thread).await.expect("lookup").is_none(),
         "nothing written back"
     );
+}
+
+/// A room is linked in its own name, with who opened it on its record, and of
+/// two adoptions racing for it the first wins: the second is told who owns it.
+#[tokio::test]
+async fn a_room_is_adopted_in_its_own_name_and_racing_adoptions_settle_on_the_first() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let store = ChannelStore::ensure(&js, "adopt").await.expect("store");
+    let room = endpoint("-100");
+    let own = PrincipalId::room(&room);
+
+    assert_eq!(
+        store.adopt_room(&principal("alice"), &room).await.expect("adopted"),
+        Adopted::Opened(own.clone())
+    );
+    assert_eq!(
+        store.adopt_room(&principal("bob"), &room).await.expect("settled"),
+        Adopted::AlreadyOwned(own.clone())
+    );
+    assert_eq!(store.principal_for(&room).await.expect("lookup"), Some(own.clone()));
+
+    assert_eq!(
+        adopted_by(&js, "adopt", &room).await,
+        Some(principal("alice")),
+        "who opened the room is kept"
+    );
+    let principals = js.get_key_value("channel_principals_adopt").await.expect("bucket");
+    assert!(
+        principals.get("alice").await.expect("get").is_none(),
+        "the adopter's own record is untouched"
+    );
+}
+
+/// Who the room's principal record says opened it.
+async fn adopted_by(js: &jetstream::Context, prefix: &str, room: &Endpoint) -> Option<PrincipalId> {
+    let principals = js
+        .get_key_value(format!("channel_principals_{prefix}"))
+        .await
+        .expect("bucket");
+    let record = principals
+        .get(PrincipalId::room(room).as_str())
+        .await
+        .expect("get")
+        .expect("recorded");
+    serde_json::from_slice::<PrincipalRecord>(&record)
+        .expect("decode")
+        .adopted_by
+}
+
+/// An adoption whose record could not be written leaves the room unlinked, so
+/// the message's retry adopts it afresh, record and all.
+#[tokio::test]
+async fn an_adoption_that_could_not_be_recorded_is_completed_by_a_retry() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let store = ChannelStore::ensure(&js, "unrecorded").await.expect("store");
+    let room = endpoint("-100");
+
+    js.delete_key_value("channel_principals_unrecorded")
+        .await
+        .expect("drop the principals bucket so only the record fails");
+    store
+        .adopt_room(&principal("alice"), &room)
+        .await
+        .expect_err("no record");
+    assert_eq!(
+        store.principal_for(&room).await.expect("lookup"),
+        None,
+        "the room is not open without a record of who opened it"
+    );
+
+    let store = ChannelStore::ensure(&js, "unrecorded").await.expect("store");
+    assert_eq!(
+        store.adopt_room(&principal("alice"), &room).await.expect("adopted"),
+        Adopted::Opened(PrincipalId::room(&room))
+    );
+    assert_eq!(adopted_by(&js, "unrecorded", &room).await, Some(principal("alice")));
+}
+
+/// Deleting a room's link closes it, and the next linked sender to speak opens
+/// it again, under their own name rather than whoever opened it before.
+#[tokio::test]
+async fn a_room_whose_link_was_deleted_is_adopted_again() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let store = ChannelStore::ensure(&js, "reopen").await.expect("store");
+    let endpoints = js.get_key_value("channel_endpoints_reopen").await.expect("bucket");
+    let room = endpoint("-100");
+    let opened = Adopted::Opened(PrincipalId::room(&room));
+
+    assert_eq!(
+        store.adopt_room(&principal("alice"), &room).await.expect("adopted"),
+        opened
+    );
+    endpoints.delete(room.kv_key()).await.expect("deleted");
+    assert_eq!(store.principal_for(&room).await.expect("lookup"), None);
+    assert_eq!(
+        store.adopt_room(&principal("bob"), &room).await.expect("reopened"),
+        opened
+    );
+    assert_eq!(adopted_by(&js, "reopen", &room).await, Some(principal("bob")));
+
+    endpoints.purge(room.kv_key()).await.expect("purged");
+    assert_eq!(
+        store.adopt_room(&principal("carol"), &room).await.expect("reopened"),
+        opened
+    );
+    assert_eq!(adopted_by(&js, "reopen", &room).await, Some(principal("carol")));
+}
+
+/// An adoption that loses the room cannot leave its own sender named, whichever
+/// side of the winning claim its record lands on.
+#[tokio::test]
+async fn an_adoption_that_lost_does_not_rename_the_winners_room() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let store = ChannelStore::ensure(&js, "lost").await.expect("store");
+    let (alice, bob) = (principal("alice"), principal("bob"));
+    let before = endpoint("-100");
+    let own = PrincipalId::room(&before);
+
+    store.record_adoption(&bob, &before, 0).await.expect("recorded first");
+    assert_eq!(
+        store.claim_room(&alice, &before).await.expect("claimed"),
+        Adopted::Opened(own.clone())
+    );
+    assert_eq!(
+        store.claim_room(&bob, &before).await.expect("settled"),
+        Adopted::AlreadyOwned(own)
+    );
+    assert_eq!(adopted_by(&js, "lost", &before).await.as_ref(), Some(&alice));
+
+    let after = endpoint("-200");
+    store.adopt_room(&alice, &after).await.expect("adopted");
+    store.record_adoption(&bob, &after, 0).await.expect("yielded");
+    assert_eq!(adopted_by(&js, "lost", &after).await.as_ref(), Some(&alice));
+}
+
+/// Of many adoptions racing for a room exactly one opens it, and the record
+/// names that one's sender however the writes interleaved, whether the room is
+/// new or was closed before.
+#[tokio::test]
+async fn racing_adoptions_leave_the_winners_name_on_the_room() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let store = ChannelStore::ensure(&js, "race").await.expect("store");
+    let endpoints = js.get_key_value("channel_endpoints_race").await.expect("bucket");
+    let room = endpoint("-100");
+    let adopters: Vec<PrincipalId> = (0..8).map(|n| principal(&format!("member-{n}"))).collect();
+
+    for _ in 0..20 {
+        let adopted = futures::future::join_all(adopters.iter().map(|adopter| store.adopt_room(adopter, &room))).await;
+        let openers: Vec<&PrincipalId> = adopters
+            .iter()
+            .zip(adopted)
+            .filter(|(_, adopted)| matches!(adopted.as_ref().expect("settled"), Adopted::Opened(_)))
+            .map(|(adopter, _)| adopter)
+            .collect();
+        assert_eq!(openers.len(), 1, "one adoption wins, got {openers:?}");
+        assert_eq!(adopted_by(&js, "race", &room).await.as_ref(), Some(openers[0]));
+        endpoints.delete(room.kv_key()).await.expect("closed");
+    }
 }

@@ -87,6 +87,9 @@ struct FakePort {
     /// scenarios about a reply shown while it is being written. A failing turn
     /// pauses there before failing.
     preamble: Cell<Option<(usize, std::time::Duration)>>,
+    /// A tool the next turn runs before it writes anything, and how long it runs, for
+    /// scenarios about showing what the agent is doing.
+    tool: RefCell<Option<(String, std::time::Duration)>>,
 }
 
 /// Take away the bucket a scheduled failure needs, if one is scheduled. Dropping
@@ -123,6 +126,7 @@ impl FakePort {
             holds: RefCell::new(Vec::new()),
             turn_time: Cell::new(std::time::Duration::ZERO),
             preamble: Cell::new(None),
+            tool: RefCell::new(None),
         }
     }
 
@@ -158,14 +162,18 @@ impl FakePort {
     }
 
     async fn stream(&self, session: &AgentSessionId, text: &str) {
-        let notification = SessionNotification::new(
-            session.as_str().to_string(),
+        self.notify(
+            session,
             SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(TextContent::new(
                 text.to_string(),
             )))),
-        );
+        )
+        .await;
+    }
+
+    async fn notify(&self, session: &AgentSessionId, update: SessionUpdate) {
         self.renderer
-            .session_notification(notification)
+            .session_notification(SessionNotification::new(session.as_str().to_string(), update))
             .await
             .expect("renderer accepts notification");
     }
@@ -202,6 +210,24 @@ impl trogon_channel::AgentPort for FakePort {
             release.notified().await;
         }
         tokio::time::sleep(self.turn_time.get()).await;
+        let tool = self.tool.borrow_mut().take();
+        if let Some((title, runs_for)) = tool {
+            self.notify(
+                session,
+                SessionUpdate::ToolCall(agent_client_protocol::v1::schema::ToolCall::new("tool-1", title)),
+            )
+            .await;
+            tokio::time::sleep(runs_for).await;
+            self.notify(
+                session,
+                SessionUpdate::ToolCallUpdate(agent_client_protocol::v1::schema::ToolCallUpdate::new(
+                    "tool-1",
+                    agent_client_protocol::v1::schema::ToolCallUpdateFields::new()
+                        .status(agent_client_protocol::v1::schema::ToolCallStatus::Completed),
+                )),
+            )
+            .await;
+        }
         let mut rest = self.reply.as_str();
         if let Some((split, pause)) = self.preamble.get() {
             self.stream(session, &self.reply[..split]).await;
@@ -423,7 +449,7 @@ async fn pipeline_routes_gateway_updates_to_the_agent_and_back() {
     let principal = PrincipalId::new("telegram-42").expect("principal");
     let endpoint = Endpoint::new("telegram", "mybot", "42").expect("endpoint");
     store
-        .link_endpoint(&principal, &PrincipalRecord { display_name: None }, &endpoint)
+        .link_endpoint(&principal, &PrincipalRecord::default(), &endpoint)
         .await
         .expect("seed principal");
 
@@ -475,6 +501,7 @@ async fn pipeline_routes_gateway_updates_to_the_agent_and_back() {
         account: &account,
         agent_id: &agent_id,
         ids: &UuidV7Generator,
+        group_admission: channel_acp_port::GroupAdmission::default(),
     };
 
     for _ in 0..6 {
@@ -565,7 +592,7 @@ async fn pipeline_redeems_a_claim_checked_update() {
     let principal = PrincipalId::new("telegram-42").expect("principal");
     let endpoint = Endpoint::new("telegram", "mybot", "42").expect("endpoint");
     store
-        .link_endpoint(&principal, &PrincipalRecord { display_name: None }, &endpoint)
+        .link_endpoint(&principal, &PrincipalRecord::default(), &endpoint)
         .await
         .expect("seed principal");
 
@@ -619,6 +646,7 @@ async fn pipeline_redeems_a_claim_checked_update() {
         account: &account,
         agent_id: &agent_id,
         ids: &UuidV7Generator,
+        group_admission: channel_acp_port::GroupAdmission::default(),
     };
 
     let msg = next_message(&mut messages).await;
@@ -716,6 +744,7 @@ async fn pipeline_leaves_an_unredeemable_claim_unacked() {
         account: &account,
         agent_id: &agent_id,
         ids: &UuidV7Generator,
+        group_admission: channel_acp_port::GroupAdmission::default(),
     };
 
     let msg = next_message(&mut messages).await;
@@ -754,7 +783,7 @@ async fn pipeline_keeps_the_session_when_a_fresh_one_fails_the_same_way() {
     let principal = PrincipalId::new("telegram-42").expect("principal");
     let endpoint = Endpoint::new("telegram", "mybot", "42").expect("endpoint");
     store
-        .link_endpoint(&principal, &PrincipalRecord { display_name: None }, &endpoint)
+        .link_endpoint(&principal, &PrincipalRecord::default(), &endpoint)
         .await
         .expect("seed principal");
 
@@ -799,6 +828,7 @@ async fn pipeline_keeps_the_session_when_a_fresh_one_fails_the_same_way() {
         account: &account,
         agent_id: &agent_id,
         ids: &UuidV7Generator,
+        group_admission: channel_acp_port::GroupAdmission::default(),
     };
 
     pipeline
@@ -926,7 +956,7 @@ async fn pipeline_hands_back_a_fresh_session_it_could_not_record() {
     let principal = PrincipalId::new("telegram-42").expect("principal");
     let endpoint = Endpoint::new("telegram", "mybot", "42").expect("endpoint");
     store
-        .link_endpoint(&principal, &PrincipalRecord { display_name: None }, &endpoint)
+        .link_endpoint(&principal, &PrincipalRecord::default(), &endpoint)
         .await
         .expect("seed principal");
 
@@ -971,6 +1001,7 @@ async fn pipeline_hands_back_a_fresh_session_it_could_not_record() {
         account: &account,
         agent_id: &agent_id,
         ids: &UuidV7Generator,
+        group_admission: channel_acp_port::GroupAdmission::default(),
     };
 
     pipeline
@@ -1035,7 +1066,7 @@ async fn pipeline_hands_back_a_first_session_it_could_not_record() {
     let principal = PrincipalId::new("telegram-42").expect("principal");
     let endpoint = Endpoint::new("telegram", "mybot", "42").expect("endpoint");
     store
-        .link_endpoint(&principal, &PrincipalRecord { display_name: None }, &endpoint)
+        .link_endpoint(&principal, &PrincipalRecord::default(), &endpoint)
         .await
         .expect("seed principal");
 
@@ -1078,6 +1109,7 @@ async fn pipeline_hands_back_a_first_session_it_could_not_record() {
         account: &account,
         agent_id: &agent_id,
         ids: &UuidV7Generator,
+        group_admission: channel_acp_port::GroupAdmission::default(),
     };
 
     // The conversation is created, the session is minted, and the bucket the
@@ -1130,7 +1162,7 @@ async fn pipeline_acks_and_drops_what_no_redelivery_would_fix() {
     let group = Endpoint::new("telegram", "mybot", "-1001").expect("group endpoint");
     for linked in [&endpoint, &group] {
         store
-            .link_endpoint(&principal, &PrincipalRecord { display_name: None }, linked)
+            .link_endpoint(&principal, &PrincipalRecord::default(), linked)
             .await
             .expect("seed principal");
     }
@@ -1192,6 +1224,7 @@ async fn pipeline_acks_and_drops_what_no_redelivery_would_fix() {
         account: &account,
         agent_id: &agent_id,
         ids: &UuidV7Generator,
+        group_admission: channel_acp_port::GroupAdmission::default(),
     };
 
     for _ in 0..4 {
@@ -1258,7 +1291,7 @@ async fn pipeline_leaves_no_partial_reply_behind_when_a_turn_fails() {
     let principal = PrincipalId::new("telegram-42").expect("principal");
     let endpoint = Endpoint::new("telegram", "mybot", "42").expect("endpoint");
     store
-        .link_endpoint(&principal, &PrincipalRecord { display_name: None }, &endpoint)
+        .link_endpoint(&principal, &PrincipalRecord::default(), &endpoint)
         .await
         .expect("seed principal");
 
@@ -1303,6 +1336,7 @@ async fn pipeline_leaves_no_partial_reply_behind_when_a_turn_fails() {
         account: &account,
         agent_id: &agent_id,
         ids: &UuidV7Generator,
+        group_admission: channel_acp_port::GroupAdmission::default(),
     };
 
     pipeline
@@ -1394,7 +1428,7 @@ async fn consume_fixture(
         store
             .link_endpoint(
                 &PrincipalId::new(format!("telegram-{user}")).expect("principal"),
-                &PrincipalRecord { display_name: None },
+                &PrincipalRecord::default(),
                 &endpoint,
             )
             .await
@@ -1476,6 +1510,7 @@ impl Harness {
             account: &self.account,
             agent_id: &self.agent_id,
             ids: &UuidV7Generator,
+            group_admission: channel_acp_port::GroupAdmission::default(),
         }
     }
 }
@@ -2180,4 +2215,197 @@ async fn a_message_in_a_forgotten_thread_starts_afresh() {
         .map(|(_, text)| text.clone())
         .collect();
     assert_eq!(sent, ["hi there", "hi there"], "both answered");
+}
+
+/// An agent at work in a tool is shown working while the turn runs, and its
+/// answer replaces that line in the same message once it writes one.
+#[tokio::test]
+async fn a_running_tool_is_shown_while_the_turn_runs_and_replaced_by_the_answer() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "TOOLS", std::time::Duration::from_secs(30), &[42]).await;
+    publish_update(&js, "tools.message", raw_update(1, 42, 42, "check the build")).await;
+
+    let harness = Harness::new("All green.");
+    harness
+        .outbound
+        .edit_interval
+        .set(std::time::Duration::from_millis(100));
+    *harness.port.tool.borrow_mut() = Some(("Run cargo test".to_string(), std::time::Duration::from_millis(450)));
+    let decoder = harness.decoder();
+    let pipeline = harness.pipeline(&store, &decoder);
+    let consumer: async_nats::jetstream::consumer::PullConsumer =
+        stream.get_consumer("bridge-test").await.expect("consumer");
+    let mut messages = consumer.messages().await.expect("messages");
+    pipeline
+        .handle_message(&next_message(&mut messages).await)
+        .await
+        .expect("handled");
+
+    assert_eq!(
+        *harness.outbound.sent.borrow(),
+        [(42, "Working: Run cargo test…".to_string())]
+    );
+    assert_eq!(
+        harness.outbound.edits.borrow().last(),
+        Some(&(0, "All green.".to_string()))
+    );
+}
+
+/// A turn that acted only through tools, writing nothing, is answered rather
+/// than left silent.
+#[tokio::test]
+async fn a_turn_that_only_used_tools_is_answered_done() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "QUIET", std::time::Duration::from_secs(30), &[42]).await;
+    publish_update(&js, "quiet.message", raw_update(1, 42, 42, "tidy up")).await;
+
+    let harness = Harness::new("unused");
+    *harness.port.tool.borrow_mut() = Some(("Delete temp files".to_string(), std::time::Duration::ZERO));
+    harness.port.stay_silent_for_next_turns(1);
+    let decoder = harness.decoder();
+    let pipeline = harness.pipeline(&store, &decoder);
+    let consumer: async_nats::jetstream::consumer::PullConsumer =
+        stream.get_consumer("bridge-test").await.expect("consumer");
+    let mut messages = consumer.messages().await.expect("messages");
+    pipeline
+        .handle_message(&next_message(&mut messages).await)
+        .await
+        .expect("handled");
+
+    assert_eq!(
+        *harness.outbound.sent.borrow(),
+        [(42, channel_acp_port::TOOLS_ONLY_REPLY.to_string())]
+    );
+}
+
+/// A tool call the agent reported after its turn ended does not answer for the
+/// next turn, which did nothing.
+#[tokio::test]
+async fn a_late_tool_call_does_not_answer_for_the_next_turn() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "LATE", std::time::Duration::from_secs(30), &[42]).await;
+    publish_update(&js, "late.message", raw_update(1, 42, 42, "anything new?")).await;
+
+    let harness = Harness::new("unused");
+    harness.port.stay_silent_for_next_turns(1);
+    harness
+        .port
+        .notify(
+            &AgentSessionId::new("sess-1").expect("session id"),
+            SessionUpdate::ToolCall(agent_client_protocol::v1::schema::ToolCall::new("late", "Deploy")),
+        )
+        .await;
+    let decoder = harness.decoder();
+    let pipeline = harness.pipeline(&store, &decoder);
+    let consumer: async_nats::jetstream::consumer::PullConsumer =
+        stream.get_consumer("bridge-test").await.expect("consumer");
+    let mut messages = consumer.messages().await.expect("messages");
+    pipeline
+        .handle_message(&next_message(&mut messages).await)
+        .await
+        .expect("handled");
+
+    assert!(harness.outbound.sent.borrow().is_empty(), "nothing was done or said");
+}
+
+/// A session lost part way is repaired on a fresh one, and a fresh one that
+/// writes nothing leaves no answer to replace what the first attempt showed. It
+/// is closed as it stands, not left saying the agent is still working.
+#[tokio::test]
+async fn a_status_shown_before_a_repair_that_answers_nothing_is_closed() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "MUTE", std::time::Duration::from_secs(30), &[42]).await;
+    publish_update(&js, "mute.message", raw_update(1, 42, 42, "check the build")).await;
+
+    let harness = Harness::new("unused");
+    harness
+        .outbound
+        .edit_interval
+        .set(std::time::Duration::from_millis(100));
+    *harness.port.tool.borrow_mut() = Some(("Run cargo test".to_string(), std::time::Duration::from_millis(450)));
+    harness.port.reject_next_prompts(1);
+    harness.port.stay_silent_for_next_turns(1);
+    let decoder = harness.decoder();
+    let pipeline = harness.pipeline(&store, &decoder);
+    let consumer: async_nats::jetstream::consumer::PullConsumer =
+        stream.get_consumer("bridge-test").await.expect("consumer");
+    let mut messages = consumer.messages().await.expect("messages");
+    pipeline
+        .handle_message(&next_message(&mut messages).await)
+        .await
+        .expect("handled");
+
+    assert_eq!(
+        *harness.port.sessions_created.borrow(),
+        2,
+        "repaired on a fresh session"
+    );
+    assert_eq!(
+        *harness.outbound.sent.borrow(),
+        [(42, "Working: Run cargo test…".to_string())]
+    );
+    assert_eq!(
+        harness.outbound.edits.borrow().last(),
+        Some(&(0, "\n\n(ended without an answer)".to_string()))
+    );
+    let info = settled_consumer_info(&stream, "bridge-test", 0).await;
+    assert_eq!(info.num_ack_pending, 0);
+}
+
+/// A group no principal owns is opened by a linked sender speaking in it: the
+/// group is linked in its own name and answered, while a stranger
+/// in an unlinked group is still ignored, and with the manual policy only an
+/// out-of-band link opens a group.
+#[tokio::test]
+async fn a_linked_sender_opens_an_unlinked_group_and_a_stranger_does_not() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "ADOPT", std::time::Duration::from_secs(30), &[42]).await;
+    let harness = Harness::new("hi there");
+    let decoder = harness.decoder();
+    let mut pipeline = harness.pipeline(&store, &decoder);
+    pipeline.group_admission = channel_acp_port::GroupAdmission::LinkedSender;
+    let consumer: async_nats::jetstream::consumer::PullConsumer =
+        stream.get_consumer("bridge-test").await.expect("consumer");
+    let mut messages = consumer.messages().await.expect("messages");
+    let group = |chat: i64| Endpoint::new("telegram", "mybot", chat.to_string()).expect("endpoint");
+
+    publish_update(&js, "adopt.message", raw_group_update(1, -100, 7, "hello")).await;
+    pipeline
+        .handle_message(&next_message(&mut messages).await)
+        .await
+        .expect("handled");
+    assert!(
+        store.principal_for(&group(-100)).await.expect("lookup").is_none(),
+        "a stranger links nothing"
+    );
+
+    publish_update(&js, "adopt.message", raw_group_update(2, -100, 42, "hello")).await;
+    pipeline
+        .handle_message(&next_message(&mut messages).await)
+        .await
+        .expect("handled");
+    assert_eq!(
+        store.principal_for(&group(-100)).await.expect("lookup"),
+        Some(PrincipalId::room(&group(-100))),
+        "the group is linked in its own name, not its opener's"
+    );
+
+    pipeline.group_admission = channel_acp_port::GroupAdmission::Manual;
+    publish_update(&js, "adopt.message", raw_group_update(3, -200, 42, "hello")).await;
+    pipeline
+        .handle_message(&next_message(&mut messages).await)
+        .await
+        .expect("handled");
+    assert!(
+        store.principal_for(&group(-200)).await.expect("lookup").is_none(),
+        "manual links nothing"
+    );
+
+    let answered: Vec<i64> = harness.outbound.sent.borrow().iter().map(|(chat, _)| *chat).collect();
+    assert_eq!(answered, [-100], "only the adopted group is answered");
 }

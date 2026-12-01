@@ -725,7 +725,7 @@ async fn a_second_provider_cannot_create_dispatch_state_while_an_ordinary_lease_
         intent: CancelIntent::Purge,
     };
     assert!(matches!(
-        second.cleanup_dispatch(&cleanup).await,
+        second.cleanup_dispatch(&cleanup, None).await,
         trogon_sandbox_contract::ProviderCleanupResponse::Failed { .. }
     ));
     assert!(

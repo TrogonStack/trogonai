@@ -25,7 +25,7 @@ fn spec(provider: &LocalDockerProvider, role: &str) -> ContainerRunSpec {
         cap_drop: vec![],
         exposed_ports: vec![],
         hardening: Default::default(),
-        labels: provider.owner_labels(role, Some("lease-live")),
+        labels: provider.owner_labels(role, Some("lease-live"), None),
     }
 }
 

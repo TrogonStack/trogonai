@@ -49,6 +49,26 @@ pub(crate) const OUTPUT_SETTLE_GRACE: Duration = Duration::from_secs(5);
 // Docker auto-removal can continue for several seconds after a batch of desktop tasks exits.
 pub(crate) const CONTAINER_DISPOSAL_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// How much of the broker's reply window a targeted cleanup may spend on
+/// removal waits. The rest covers the reply itself and the ledger write after
+/// the teardown.
+pub(crate) const TARGETED_CLEANUP_BUDGET: Duration =
+    Duration::from_secs(trogon_sandbox_protocol::WORKER_CLEANUP_REPLY_TIMEOUT.as_secs() - 5);
+
+/// The least time a removal wait gets once [`TARGETED_CLEANUP_BUDGET`] is
+/// spent, enough for a check to see a container that is already gone. A cleanup
+/// makes at most three waits, so the minimums fit the rest of the reply window.
+pub(crate) const MIN_REMOVAL_WAIT: Duration = Duration::from_secs(1);
+
+/// How long a deferred removal waits, after a targeted cleanup has answered,
+/// for the stopped container to disappear.
+pub(crate) const DEFERRED_REMOVAL_TIMEOUT: Duration = Duration::from_secs(300);
+
+pub(crate) const DEFERRED_REMOVAL_POLL: Duration = Duration::from_millis(250);
+
+/// How often a targeted cleanup checks whether its killed container has stopped.
+pub(crate) const STOP_POLL: Duration = Duration::from_millis(50);
+
 pub(crate) const OP_QUEUED: u8 = 0;
 
 pub(crate) const OP_STARTED: u8 = 1;

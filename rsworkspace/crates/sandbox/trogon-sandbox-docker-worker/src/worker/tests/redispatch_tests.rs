@@ -29,7 +29,6 @@ fn lease_handler(
             Arc::clone(&grants),
             LeaseWorkerContext {
                 worker_id: worker_id.clone(),
-                current_leases: Arc::new(AtomicU32::new(0)),
                 docker_provider: None,
             },
         )

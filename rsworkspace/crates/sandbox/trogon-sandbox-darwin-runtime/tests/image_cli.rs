@@ -6,6 +6,7 @@ use std::process::Command;
 
 use anyhow::Result;
 use serde_json::{Value, json};
+#[cfg(all(target_arch = "aarch64", target_os = "macos"))]
 use trogon_sandbox_darwin_runtime::DarwinRuntime;
 
 fn image_command(dir: &Path) -> Result<Command> {

@@ -13,8 +13,6 @@ pub enum VercelDispatchError {
     Untargeted,
     #[error("the dispatch is addressed to another worker or provider")]
     TargetMismatch,
-    #[error("the attempt has no receipt, so the sandbox to delete is unknown")]
-    CleanupWithoutReceipt,
     #[error("this worker holds another sandbox for the lease")]
     ForeignSandbox,
     #[error(transparent)]

@@ -260,8 +260,13 @@ first message creates the conversation bound to that same endpoint.
 
 In a group the two come apart. A group's chat id is a distinct negative number
 that equals no user id, so seeding members does nothing for the room: the bridge
-finds no principal, logs, acks, and drops. A group works only once an operator
-links the group's own chat endpoint to a principal, and then:
+finds no principal, logs, acks, and drops. A group works only once its own chat
+endpoint is linked to a principal: by an operator, or, with
+`CHANNEL_GROUP_ADMISSION=linked-sender` (opt in; `manual` is the default), by a
+linked member speaking there, which links the room in its own name
+(`room-{n}-{channel}-{n}-{account}-{n}-{peer}`, each `{n}` the length of the
+part after it, so that two rooms never share a name) with that member recorded
+as `adopted_by` on the room's principal, never under the member's own. Then:
 
 - **The room is the unit of conversation.** One endpoint means one binding, one
   conversation, one session. Members share the agent's context, which is the
@@ -504,15 +509,19 @@ them change the topology above.
   [ADR#0044](../adr/0044-inbound-media-fetch-out-of-band.md) settles where the
   fetch belongs; the downloader and the `channel_media_{prefix}` bucket do not
   exist.
-- **Only message text is shown.** Only `AgentMessageChunk` text is kept; tool
-  calls, plans, thoughts, and non-text content blocks are logged and dropped,
-  which is why an agent that answers only through tool output produces "Agent
-  turn produced no text" and an empty chat.
+- **Tool calls show only as a status line.** While a tool runs, the reply being
+  written ends with `Working: {title}…` (the latest running tool's title, its
+  first line cut at 80 characters), shown only where it fits the messages
+  its text already fills, so it never leaves a message behind once the tool finishes.
+  A turn that acted only through tools answers `Done.`, or `Finished, but a step
+  failed.` if one failed. A tool's own output, plans, thoughts and non-text
+  content blocks are still dropped.
 - **A turn that fails or is stopped mid-stream leaves its partial reply.** A
   message can be edited but not taken back, so the text shown so far stays in
   the chat, closed with "(interrupted; answering again)" or "(stopped)"; a
   redelivered turn answers in new messages below it. A repaired session that
-  answers afresh can likewise leave earlier chunks it no longer fills.
+  answers afresh can likewise leave earlier chunks it no longer fills, and one
+  that answers nothing is closed with "(ended without an answer)".
 - **Permission requests are always refused.** A chat has no permission surface, so
   `request_permission` returns `Cancelled`. That is the right default over
   silently granting, but it means the bridge only works against an agent
@@ -540,10 +549,12 @@ them change the topology above.
 - **Lanes are per conversation key, not per conversation.** A conversation
   reached from two endpoints (cross-channel continuation, today only by a
   hand-written binding) can take two prompts at once.
-- **Groups need a hand-written KV entry.** Only `CHANNEL_SEED_TELEGRAM_USERS`
-  exists, and it seeds user-id endpoints, which are DM endpoints. A bot added to a
-  room stays silent until someone links the room's own endpoint, and there is no
-  admin surface for that.
+- **An opened room cannot be closed from the bridge.** Under `linked-sender`,
+  any linked member speaking in any room the bot was added to (by whoever added
+  it) opens it for everyone there. The room's record says who; nothing yet
+  moves or revokes the link but editing the KV entry, and a deleted link lasts
+  only until a linked member speaks there again, which opens the room anew. It
+  stays closed only under `manual`.
 - **A group's principal names a room, not a human**, so it cannot take part in
   cross-channel continuation.
 - **Cross-channel continuation needs a binding written by hand**, and there is no

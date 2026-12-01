@@ -4,11 +4,14 @@
 //! each file a run loaded, with a digest of what it held, lets a reader put two
 //! result objects side by side and see which file changed between them.
 
+use std::io::Read;
+
 use crate::json_object::{object, to_json};
 use serde_json::Value;
+use trogonai_harness_config::EMERGENCY_CEILING_BYTES;
 use trogonai_harness_skills::LoadedSkillFile;
-use trogonai_harness_types::HistoryTurn;
 use trogonai_harness_types::context_note::{ContextNoteKind, ContextSourceStamp};
+use trogonai_harness_types::{ContentHash, ContentHasher, HistoryTurn};
 
 /// What a loaded file was to the run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +47,18 @@ pub(crate) struct LoadedFile {
     /// revision the context provider stamped, which covers the section as the
     /// model was shown it, so it is written under a different key.
     pub(crate) sha256: String,
+    /// For instructions, the SHA-256 of the whole file as it was when the run
+    /// ended, so an outside tool can check it against the file with
+    /// `sha256sum`. `None` for skills, whose `sha256` already covers the file,
+    /// and for an instruction source that is not an absolute path or could not
+    /// be read.
+    ///
+    /// It is read at the end rather than at load time because the loader's
+    /// digest would have to cross the context service interface and the
+    /// persisted note format. A run that edits its own instructions therefore
+    /// reports the edited file here, while `delivered_sha256` still names what
+    /// the model was shown.
+    pub(crate) sha256_at_end: Option<String>,
 }
 
 /// The opening instructions, then each scoped section delivered in the turns
@@ -74,19 +89,79 @@ pub(crate) fn delivered_instructions(
     delivered
 }
 
+/// The SHA-256 of the file an instruction source names, read now.
+///
+/// Only an absolute path is read: a source the context provider names some
+/// other way is not a file this process can find on its own.
+pub(crate) fn instruction_file_digest(source: &str) -> Option<ContentHash> {
+    instruction_file_digest_within(source, EMERGENCY_CEILING_BYTES)
+}
+
+/// [`instruction_file_digest`] against a stated ceiling, so a test can reach
+/// the oversized case without writing 64 MiB.
+///
+/// The run may have replaced the file since it was loaded, so the loader's
+/// guards are repeated here: anything but a regular file is not read, and a
+/// file over the ceiling is not hashed.
+/// The file is streamed, and a file that grows past the ceiling while it is
+/// read has no digest either.
+fn instruction_file_digest_within(source: &str, ceiling: usize) -> Option<ContentHash> {
+    let path = std::path::Path::new(source);
+    if !path.is_absolute() {
+        return None;
+    }
+    let ceiling = u64::try_from(ceiling).ok()?;
+    // Opening a FIFO for reading blocks until a writer appears, so the type is
+    // checked before the open, and again on the opened file in case the path
+    // was swapped in between.
+    let regular = |metadata: std::fs::Metadata| metadata.is_file() && metadata.len() <= ceiling;
+    if !regular(std::fs::metadata(path).ok()?) {
+        return None;
+    }
+    let file = std::fs::File::open(path).ok()?;
+    if !regular(file.metadata().ok()?) {
+        return None;
+    }
+    let mut reader = file.take(ceiling.saturating_add(1));
+    let mut hasher = ContentHasher::new();
+    let mut buffer = vec![0; 64 * 1024];
+    let mut read: u64 = 0;
+    loop {
+        let count = reader.read(&mut buffer).ok()?;
+        if count == 0 {
+            break;
+        }
+        read = read.saturating_add(count as u64);
+        if read > ceiling {
+            return None;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    Some(hasher.finish())
+}
+
 /// Instructions first, in delivery order, then skill files in the order first read.
-pub(crate) fn loaded_files(instructions: &[ContextSourceStamp], skills: &[LoadedSkillFile]) -> Vec<LoadedFile> {
+///
+/// `file_digest` hashes an instruction source's whole file now, or returns
+/// `None` when it cannot.
+pub(crate) fn loaded_files(
+    instructions: &[ContextSourceStamp],
+    skills: &[LoadedSkillFile],
+    file_digest: impl Fn(&str) -> Option<ContentHash>,
+) -> Vec<LoadedFile> {
     let instructions = instructions.iter().map(|stamp| LoadedFile {
         kind: LoadedFileKind::Instruction,
         skill: None,
         path: stamp.source.clone(),
         sha256: stamp.revision.to_string(),
+        sha256_at_end: file_digest(&stamp.source).map(|digest| digest.to_string()),
     });
     let skills = skills.iter().map(|file| LoadedFile {
         kind: LoadedFileKind::Skill,
         skill: Some(file.skill.clone()),
         path: file.path.to_string_lossy().into_owned(),
         sha256: file.content_hash.to_string(),
+        sha256_at_end: None,
     });
     instructions.chain(skills).collect()
 }
@@ -103,6 +178,9 @@ pub(crate) fn loaded_files_json(files: &[LoadedFile]) -> Value {
                 };
                 let mut entry = object([("kind", to_json(&file.kind.name())), ("path", to_json(&file.path))]);
                 entry[digest_key] = to_json(&file.sha256);
+                if let Some(digest) = &file.sha256_at_end {
+                    entry["sha256_at_end"] = to_json(digest);
+                }
                 if let Some(skill) = &file.skill {
                     entry["skill"] = to_json(&skill);
                 }

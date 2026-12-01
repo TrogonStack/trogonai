@@ -52,6 +52,7 @@ Every option is a flag and an environment variable.
 | `SANDBOX_FIRECRACKER_JAILER_UID_BASE` and `SANDBOX_FIRECRACKER_JAILER_GID_BASE` | Start of the reserved host UID and GID ranges. Default `200000`. Reserve one identity per concurrent lease. |
 | `SANDBOX_FIRECRACKER_JAILER_CGROUP_PARENT` | Parent within the unified cgroup hierarchy. Default `sandbox-fc`. |
 | `SANDBOX_FIRECRACKER_JAILER_MEMORY_OVERHEAD_MIB` | Host memory allowed for the VMM beyond guest RAM. Default `128`. |
+| `SANDBOX_FIRECRACKER_LEASE_TELEMETRY` | Per-lease resource metrics, read on the host from each lease's jailer cgroup: `off`, `cgroup` or `hardware`. Default `off`. Needs the jailer. See [Watch what a lease does with its resources](#watch-what-a-lease-does-with-its-resources). |
 | `SANDBOX_FIRECRACKER_KERNEL` | Guest kernel image. Required. |
 | `SANDBOX_FIRECRACKER_ROOTFS` | Base ext4 image. Each lease gets a sparse copy, so the state directory needs a filesystem with sparse files such as ext4, xfs or btrfs. Required. |
 | `SANDBOX_FIRECRACKER_STATE_DIR` | One subdirectory per lease. Default `/var/lib/sandbox-fc`. Keep the path short, because it holds Unix sockets and the socket path limit is about 100 bytes. |
@@ -149,6 +150,22 @@ Set `--oci-guest-agent` and `--oci-guest-init` to statically linked Linux execut
 The files under `rsworkspace/crates/sandbox/trogon-sandbox-firecracker-worker/deploy` target a root-owned host with systemd and cgroup v2. Copy `worker.env.example` to `/etc/sandbox-fc/worker.env`, owned by root with mode `0600`, then configure NATS and the image paths. Install `sandbox-firecracker-worker.service` in `/etc/systemd/system`. Review its `CPUQuota`, `MemoryMax`, `TasksMax` and lease concurrency against the host's capacity before enabling it. Keep the configured cgroup parent aligned if you change the unit name or slice.
 
 After installation, check the service journal, the worker heartbeat, a lease with a command, and cgroup removal on the host before you treat the deployment as accepted.
+
+## Watch what a lease does with its resources
+
+The jailer caps each lease's CPU, memory and processes, but a lease can use everything it is allowed for its whole lifetime. Set `SANDBOX_FIRECRACKER_LEASE_TELEMETRY` to export what each lease does with that budget. Every value is read on the host, from the lease's cgroup and the VMM's vCPU threads, so nothing in the guest can switch it off or change it. The worker only exports the values and takes no action on them.
+
+- `cgroup` exports CPU time, time held back by the CPU limit, and CPU and memory pressure (PSI) per lease. A kernel without PSI exports no pressure series rather than zeros.
+- `hardware` adds cycles, instructions, and last-level cache references and misses, counted on the lease's `fc_vcpu` threads in guest user mode only: the guest kernel and the host's handling of VM exits are excluded. It is only verified on x86_64 Intel, where the kernel's generic cache events count the last-level cache; on AMD Zen they count L2 and on ARM64 L1D, so the worker refuses to start in `hardware` mode on other hosts. It also opens one counter group when it starts and refuses to start when the host cannot count, for example in a VM without a virtual PMU.
+
+Each series carries a `lease` label and disappears when the lease's cgroup is removed. Compute ratios at query time, for example instructions per cycle:
+
+```promql
+rate(sandbox_firecracker_lease_vcpu_instructions_total[1m])
+  / rate(sandbox_firecracker_lease_vcpu_cycles_total[1m])
+```
+
+Hardware counters are a hint, not proof. A guest `memcpy` that uses `rep movsb` retires one instruction per copy, so instruction-based ratios collapse for copy-heavy work. Ordinary database or graph workloads can also miss the last-level cache as often as a memory-hard hash does.
 
 ## Limitations
 

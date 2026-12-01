@@ -786,7 +786,8 @@ fn a_no_content_bad_request_keeps_the_http_refusal_ending() {
 #[test]
 fn a_request_the_provider_refused_leaves_no_checkpoint_for_the_next_prompt_to_keep() {
     let rig = Rig::new();
-    let config = a_config();
+    let mut config = a_config();
+    config.preamble.turn_guidance = "leave the tests alone".to_owned();
     let storage = StoredTurn::new(&rig, &config);
     let provider = ScriptedRecovery::with(vec![terminal(SENTINEL)]);
     *provider.initial_failure.lock().unwrap() = Some(ProviderError::BadRequest("the input was rejected".into()));
@@ -801,16 +802,49 @@ fn a_request_the_provider_refused_leaves_no_checkpoint_for_the_next_prompt_to_ke
     );
     // A checkpoint left behind would be kept as an interrupted turn when the next
     // prompt arrives, and every later request would carry the refused input.
-    assert_eq!(
-        futures_executor::block_on(storage.persisted()).recovery_checkpoint,
-        None
-    );
+    let state = futures_executor::block_on(storage.persisted());
+    assert_eq!(state.recovery_checkpoint, None);
+    // Nor may the guidance every turn is admitted with keep the input in history.
+    assert_eq!(state.history.turns(), []);
+}
+
+#[test]
+fn a_request_refused_inside_its_reply_leaves_no_checkpoint_for_the_next_prompt_to_keep() {
+    let filtered = answering(None, FinishReason::ContentFilter);
+    let rejected = ProviderCompletion {
+        provider_failure_cause: Some(trogonai_harness_types::ProviderFailureCause::NonRetryable),
+        ..answering(None, FinishReason::ProviderError)
+    };
+    for refusal in [filtered, rejected] {
+        let rig = Rig::new();
+        let mut config = a_config();
+        config.preamble.turn_guidance = "leave the tests alone".to_owned();
+        let storage = StoredTurn::new(&rig, &config);
+        let reason = refusal.finish_reason;
+        let provider = ScriptedRecovery::with(vec![
+            vec![Ok(StreamEvent::Finished(Box::new(refusal)))],
+            terminal(SENTINEL),
+        ]);
+
+        run_recording(&rig, &config, &a_named_job(), &provider, &storage).expect_err("a refused reply ends the turn");
+
+        assert_eq!(provider.request_count(), 1, "{reason:?}");
+        assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed], "{reason:?}");
+        assert!(
+            !storage.checkpoints.borrow().is_empty(),
+            "the turn kept a checkpoint before the request was refused: {reason:?}"
+        );
+        let state = futures_executor::block_on(storage.persisted());
+        assert_eq!(state.recovery_checkpoint, None, "{reason:?}");
+        assert_eq!(state.history.turns(), [], "{reason:?}");
+    }
 }
 
 #[test]
 fn a_refused_credential_keeps_its_checkpoint_for_after_the_person_signs_in() {
     let rig = Rig::new();
-    let config = a_config();
+    let mut config = a_config();
+    config.preamble.turn_guidance = "leave the tests alone".to_owned();
     let storage = StoredTurn::new(&rig, &config);
     let provider = ScriptedRecovery::with(vec![terminal(SENTINEL)]);
     *provider.initial_failure.lock().unwrap() = Some(ProviderError::Unauthorized("the key was revoked".into()));

@@ -16,6 +16,7 @@ pub fn resources(max_vcpus: u32) -> ResourceCapability {
         vcpu_millis: ResourceRange::new(MILLIS_PER_VCPU, max_vcpus.max(1).saturating_mul(MILLIS_PER_VCPU)).ok(),
         disk_mib: None,
         reports_usage_gauges: CapabilitySupport::Unsupported,
+        enforces_cpu_time_limit: CapabilitySupport::Unsupported,
     }
 }
 
