@@ -27,11 +27,14 @@ impl ConfiguredFixtureStartupError {
         else {
             return None;
         };
+        // Other credential characters may be escaped by startup log formatting.
         if secrets.is_empty()
             || secrets.len() > 32
-            || secrets
-                .iter()
-                .any(|secret| secret.as_str().is_empty() || secret.as_str().len() > 256)
+            || secrets.iter().any(|secret| {
+                secret.as_str().is_empty()
+                    || secret.as_str().len() > 256
+                    || !secret.as_str().bytes().all(|byte| byte.is_ascii_alphanumeric())
+            })
         {
             return None;
         }

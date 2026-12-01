@@ -74,6 +74,7 @@ fn spec() -> ConfiguredProviderSpec {
         model_metadata: Vec::new(),
         min_request_interval: None,
         session_header: None,
+        unknown_outcome: Default::default(),
     }
 }
 

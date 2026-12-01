@@ -242,6 +242,7 @@ pub(crate) async fn open<T: HttpTransport>(
         let refusal = read_refusal(timing, cancel, caller_deadline, response).await?;
         return Ok(OpenChatStream::Refused(ChatStreamFailure {
             kind: failure_kind(refusal.status),
+            refused_with: Some(refusal.status),
             detail: refusal.redacted(credential),
             retry_after_seconds: refusal.retry_after_seconds,
         }));

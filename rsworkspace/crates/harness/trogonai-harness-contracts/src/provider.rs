@@ -531,6 +531,10 @@ pub enum ProviderError {
         /// What the attempt proved about how far it got.
         failure: NetworkFailure,
     },
+    /// The request may already have been served and billed, and must not be
+    /// sent again without being asked for again.
+    #[error("the provider may already have processed this request, so it was not sent again: {0}")]
+    OutcomeUnknown(String),
     /// The response did not parse.
     #[error("malformed provider response: {0}")]
     Malformed(String),
@@ -566,6 +570,7 @@ impl ProviderError {
             Self::QuotaExhausted
             | Self::Unauthorized(_)
             | Self::BadRequest(_)
+            | Self::OutcomeUnknown(_)
             | Self::Malformed(_)
             | Self::Cancelled => false,
         }

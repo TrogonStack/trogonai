@@ -341,12 +341,13 @@ pub async fn settle_failed_attempt(
             let stalled = recovery.decision().required_action == crate::recovery::RequiredAction::SurfaceStall;
             let diagnostic = match facts.failure {
                 AttemptFailureError::Provider { error, .. } => {
-                    let detail = match error {
+                    let detail: &str = match error {
                         ProviderError::Unauthorized(detail)
                         | ProviderError::BadRequest(detail)
                         | ProviderError::Malformed(detail)
                         | ProviderError::Upstream { message: detail, .. }
                         | ProviderError::Transport { message: detail, .. } => detail.as_str(),
+                        ProviderError::OutcomeUnknown(_) => &error.to_string(),
                         ProviderError::QuotaExhausted => {
                             "provider quota exhausted; check account billing and quota before retrying"
                         }

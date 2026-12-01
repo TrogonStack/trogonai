@@ -130,9 +130,9 @@ fn original_typed_error_is_retained_privately() {
 
 #[test]
 fn optional_startup_diagnostic_redacts_split_log_credentials_before_truncation() {
-    let secret = trogon_std::secret_string::SecretString::new("synthetic-startup-private-value").unwrap();
+    let secret = trogon_std::secret_string::SecretString::new("SyntheticStartupPrivateValue").unwrap();
     let raw = format!("Server setup failed: {} but diagnostic remains useful", secret.as_str());
-    let split = raw.find("private").unwrap();
+    let split = raw.find("Private").unwrap();
     let error = ConfiguredFixtureStartupError::from(TestcontainersError::WaitContainer(WaitContainerError::WaitLog(
         WaitLogError::EndOfStream(vec![
             Bytes::copy_from_slice(&raw.as_bytes()[..split]),
@@ -144,13 +144,13 @@ fn optional_startup_diagnostic_redacts_split_log_credentials_before_truncation()
         .expect("bounded sanitized startup logs are missing");
     assert!(logs.contains("Server setup failed:"));
     assert!(logs.contains("diagnostic remains useful"));
-    assert!(!logs.contains("synthetic-startup-private-value"));
+    assert!(!logs.contains("SyntheticStartupPrivateValue"));
     assert!(logs.contains("[REDACTED]"));
 }
 
 #[test]
 fn optional_startup_diagnostic_bounds_text_after_redacting_all_roles() {
-    let secrets = ["first-role-private-value", "second-role-private-value"]
+    let secrets = ["FirstRolePrivateValue", "SecondRolePrivateValue"]
         .map(|value| trogon_std::secret_string::SecretString::new(value).unwrap());
     let raw = format!("{} {} {}", secrets[0].as_str(), secrets[1].as_str(), "n".repeat(70_000));
     let error = ConfiguredFixtureStartupError::from(TestcontainersError::WaitContainer(WaitContainerError::WaitLog(
@@ -165,9 +165,9 @@ fn optional_startup_diagnostic_bounds_text_after_redacting_all_roles() {
 
 #[test]
 fn optional_startup_diagnostic_redacts_an_incomplete_final_value() {
-    let secret = trogon_std::secret_string::SecretString::new("third-role-private-value").unwrap();
+    let secret = trogon_std::secret_string::SecretString::new("ThirdRolePrivateValue").unwrap();
     let error = ConfiguredFixtureStartupError::from(TestcontainersError::WaitContainer(WaitContainerError::WaitLog(
-        WaitLogError::EndOfStream(vec![Bytes::from_static(b"failed third-role-pri")]),
+        WaitLogError::EndOfStream(vec![Bytes::from_static(b"failed ThirdRolePri")]),
     )));
     let logs = error.redacted_startup_logs(&[secret]).unwrap();
     assert_eq!(logs, "failed [REDACTED]");
@@ -189,10 +189,47 @@ fn optional_startup_diagnostic_rejects_missing_secrets_and_other_causes() {
 
 #[test]
 fn optional_startup_diagnostic_redacts_the_longest_role_prefix_at_the_tail() {
-    let secrets = ["tail-first-role-private-value", "second-private-value"]
+    let secrets = ["tailFirstRolePrivateValue", "secondPrivateValue"]
         .map(|value| trogon_std::secret_string::SecretString::new(value).unwrap());
     let error = ConfiguredFixtureStartupError::from(TestcontainersError::WaitContainer(WaitContainerError::WaitLog(
-        WaitLogError::EndOfStream(vec![Bytes::from_static(b"failed second-privat")]),
+        WaitLogError::EndOfStream(vec![Bytes::from_static(b"failed secondPrivat")]),
     )));
     assert_eq!(error.redacted_startup_logs(&secrets).unwrap(), "failed [REDACTED]");
+}
+
+#[test]
+fn optional_startup_diagnostic_refuses_credentials_that_log_formats_can_escape() {
+    for value in [
+        "Synthetic\"Quote",
+        "Synthetic\\Slash",
+        "Synthetic\nLine",
+        "Synthetic\rReturn",
+        "Synthetic\tTab",
+        "Synthetic\u{7f}Control",
+        "SyntheticéUnicode",
+        "Synthetic-Punctuation",
+    ] {
+        let secret = trogon_std::secret_string::SecretString::new(value).unwrap();
+        let encoded = format!("{:?}", secret.as_str());
+        let raw = format!("subject {encoded} is not a valid subject");
+        let error = ConfiguredFixtureStartupError::from(TestcontainersError::WaitContainer(
+            WaitContainerError::WaitLog(WaitLogError::EndOfStream(vec![Bytes::from(raw)])),
+        ));
+        let safe = trogon_std::secret_string::SecretString::new("p0123456789abcdef").unwrap();
+        assert!(error.redacted_startup_logs(&[safe, secret]).is_none());
+    }
+}
+
+#[test]
+fn optional_startup_diagnostic_keeps_the_prefixed_hex_role_password_path() {
+    let value = format!("p{}", "a1".repeat(32));
+    let secret = trogon_std::secret_string::SecretString::new(value.clone()).unwrap();
+    let raw = format!("role credential {value} rejected");
+    let error = ConfiguredFixtureStartupError::from(TestcontainersError::WaitContainer(WaitContainerError::WaitLog(
+        WaitLogError::EndOfStream(vec![Bytes::from(raw)]),
+    )));
+    assert_eq!(
+        error.redacted_startup_logs(&[secret]).unwrap(),
+        "role credential [REDACTED] rejected"
+    );
 }

@@ -165,6 +165,7 @@ pub(crate) async fn open<T: HttpTransport>(
         }
         return Ok(OpenChatStream::Refused(ChatStreamFailure {
             kind: anthropic_failure_kind(refusal.status, &refusal.raw),
+            refused_with: Some(refusal.status),
             detail: refusal.redacted(credential),
             retry_after_seconds: refusal.retry_after_seconds,
         }));

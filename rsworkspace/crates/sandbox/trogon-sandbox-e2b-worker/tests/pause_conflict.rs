@@ -197,7 +197,9 @@ async fn a_delayed_native_pause_fences_replacement_resume_and_allows_exact_clean
             SandboxFreezeResponse::Denied(LeaseError::Backend { .. })
         ));
     }
-    held.release.send(()).expect("provider still holds request");
+    held.release
+        .send(())
+        .map_err(|()| "provider no longer holds the pause request")?;
     tokio::time::timeout(Duration::from_secs(5), held.applied).await??;
     assert_eq!(observer.get_sandbox(grant.sandbox_id.as_str()).await?.state, "paused");
     assert_eq!(control.pauses.load(Ordering::SeqCst), 1);

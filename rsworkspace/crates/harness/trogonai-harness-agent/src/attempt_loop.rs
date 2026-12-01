@@ -194,7 +194,10 @@ impl HttpRefusal {
             ProviderError::BadRequest(detail) => (400, Some(detail.clone()), None),
             ProviderError::RateLimited { retry_after } => (429, None, *retry_after),
             ProviderError::Upstream { status, message } => (*status, Some(message.clone()), None),
-            ProviderError::Transport { .. } | ProviderError::Malformed(_) | ProviderError::Cancelled => return None,
+            ProviderError::Transport { .. }
+            | ProviderError::OutcomeUnknown(_)
+            | ProviderError::Malformed(_)
+            | ProviderError::Cancelled => return None,
         };
         Some(Self {
             status: HttpStatus::new(status),
