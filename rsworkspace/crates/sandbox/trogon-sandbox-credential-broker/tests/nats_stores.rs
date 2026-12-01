@@ -300,7 +300,13 @@ async fn committed_policies_are_versioned_per_tenant_and_lease() -> Result<(), B
     assert_eq!(committed.references, set(&["a", "b"]));
     assert_eq!(policies.committed(&TenantId::new("other")?, &lease).await?, None);
 
+    assert_eq!(policies.amend(&tenant()?, &lease, set(&["c"])).await?, 3);
     policies.revoke(&tenant()?, &lease).await?;
+    assert_eq!(policies.committed(&tenant()?, &lease).await?, None);
+    assert!(matches!(
+        policies.amend(&tenant()?, &lease, set(&["a"])).await,
+        Err(PolicyStoreError::NotCommitted)
+    ));
     assert_eq!(policies.committed(&tenant()?, &lease).await?, None);
     assert_eq!(policies.commit(&tenant()?, &lease, set(&["a"])).await?, 1);
 

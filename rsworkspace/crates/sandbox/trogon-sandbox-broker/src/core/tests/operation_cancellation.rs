@@ -4,6 +4,7 @@ use std::sync::atomic::AtomicBool;
 use trogon_sandbox_contract::{
     CancelOperationRequest, CancelOperationResponse, CreatedLeaseCompensation, OperationCapabilitiesRequest,
 };
+use trogon_sandbox_credential_broker::CommittedPolicyStore;
 
 struct CancelableLaunchBus {
     inner: Arc<LaunchBus>,
@@ -901,3 +902,29 @@ async fn operation_cancel_compensates_when_success_wins_between_lookup_and_cance
     expect(test_module_naming, reason = "the test module is named for the behavior it covers")
 )]
 mod nats_recovery;
+
+#[tokio::test]
+async fn operation_cancel_compensation_retries_a_failed_policy_revoke() -> TestResult {
+    let bus = CancelableLaunchBus::new();
+    bus.release.notify_one();
+    let policies = Arc::new(trogon_sandbox_credential_broker::InMemoryCommittedPolicies::new());
+    let core = durable_core(bus.clone(), op_store(), "broker-a/1")?
+        .with_committed_policy_writer(super::credential_policy_flow::FlakyRevoke::new(policies.clone()));
+    let request = create_with(ProviderKind::E2b, "compensation-revoke")?;
+    let tenant = request.tenant.clone();
+    let LeaseResponse::Granted(grant) = core.handle_lease_request(request).await else {
+        return Err("owned create completed".into());
+    };
+    assert!(policies.committed(&tenant, &grant.lease_id).await?.is_some());
+
+    core.handle_cancel_operation(compensate(&tenant, "compensation-revoke")?)
+        .await;
+    assert_eq!(
+        core.handle_cancel_operation(compensate(&tenant, "compensation-revoke")?)
+            .await,
+        CancelOperationResponse::Canceled
+    );
+
+    assert_eq!(policies.committed(&tenant, &grant.lease_id).await?, None);
+    Ok(())
+}

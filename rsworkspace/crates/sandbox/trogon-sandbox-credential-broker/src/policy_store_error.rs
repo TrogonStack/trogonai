@@ -9,6 +9,8 @@ pub enum PolicyStoreError {
     Backend(#[from] BackendError),
     #[error("the committed policy for the lease kept changing; giving up")]
     Contended,
+    #[error("the lease has no committed policy to change")]
+    NotCommitted,
     #[error(transparent)]
     Stale(#[from] StaleCommitError),
 }
