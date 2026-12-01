@@ -37,7 +37,9 @@ use trogonai_harness_host::{
     Deferred, Host, ScriptConsole, ScriptInputs, ScriptLimits, ScriptRequest, ScriptStep, SearchDetail, ToolAnswer,
     ToolRequest,
 };
-use trogonai_harness_mcp::runtime::{Access, DirectorySearch, DirectoryTool, DynamicToolAdmission};
+use trogonai_harness_mcp::runtime::{
+    Access, DirectorySearch, DirectoryTool, DynamicToolAdmission, DynamicToolDirectory,
+};
 use trogonai_harness_text::prefix_by_bytes;
 use trogonai_harness_tooling::command_admission::{HumanApprovalProvenance, PermissionOutcome, ToolExecutionAuthority};
 use trogonai_harness_tooling::mcp_registry::DynamicMcpTool;
@@ -549,7 +551,10 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
     /// meant, so the program's next try is not another guess.
     async fn unknown_tool(&self, name: &str) -> String {
         let reason = format!("{name} is not an MCP tool this session can reach.");
-        let nearest = self.nearest_tools(name).await;
+        let Some(directory) = self.machine.directory else {
+            return format!("{reason} Use an exact name: this host has no search to find one with.");
+        };
+        let nearest = self.nearest_tools(directory, name).await;
         if nearest.is_empty() {
             return format!("{reason} Find tools with mcp.search(words).");
         }
@@ -564,10 +569,7 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
     /// A guess is usually the right words joined the wrong way, so it is
     /// searched for as words. The directory answers within the turn's access,
     /// so this names nothing a search from the program would not.
-    async fn nearest_tools(&self, name: &str) -> Vec<String> {
-        let Some(directory) = self.machine.directory else {
-            return Vec::new();
-        };
+    async fn nearest_tools(&self, directory: &dyn DynamicToolDirectory, name: &str) -> Vec<String> {
         // Every tool's name starts with `mcp`, so that word tells none apart.
         // A query with no words, or too long to prepare, matches everything.
         let words = name

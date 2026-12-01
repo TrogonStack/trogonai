@@ -672,6 +672,22 @@ fn an_unknown_name_nothing_resembles_points_at_the_search() {
 }
 
 #[test]
+fn an_unknown_name_without_a_catalogue_is_not_pointed_at_a_search_that_would_refuse() {
+    for name in ["mcp_docs_missing", "#list"] {
+        let mut fixtures = scripting(vec![call_mcp(name), ScriptedAction::ReturnAnswers]);
+        fixtures.admission = Some(Admitting(Ok(ValidationResult::NotAvailable)));
+        let found = answers(&run_script(&fixtures));
+        let refused = found[0]["refused"].as_str().expect("the call was refused");
+        assert!(refused.starts_with(&format!("{name} is not an MCP tool")), "{refused}");
+        assert!(
+            refused.ends_with("this host has no search to find one with."),
+            "{refused}"
+        );
+        assert!(!refused.contains("mcp.search"), "{refused}");
+    }
+}
+
+#[test]
 fn a_script_that_returns_and_prints_nothing_is_told_so_without_inviting_a_repeat() {
     let result = run_script(&scripting(vec![
         call_mcp("mcp__docs__list"),
