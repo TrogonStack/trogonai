@@ -240,6 +240,11 @@ already send it.
 | `_libtrogonai/new` | `libtrogonai/new` |
 | `_libtrogonai/wake` | none; see [Prompt hooks](#prompt-hooks) |
 
+A session saved to disk saves a steer before answering it `queued`, so one that
+arrives while a tool runs outlives the agent process: whoever loads the session
+next continues with it, or shows it to the model as part of the interrupted
+turn. A steer that cannot be saved is refused with `-32021` and is not queued.
+
 trogonai sends two extension methods of its own, the `_libtrogonai/hook`
 notification and the `_libtrogonai/tool_call` request, on every protocol
 version, so that a client built on an ACP SDK receives them at all. Earlier

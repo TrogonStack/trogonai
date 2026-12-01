@@ -258,3 +258,63 @@ fn an_unsaved_session_has_no_writer_to_lose() {
 
     block_on(context.confirm_session_writer()).expect("nothing to lose");
 }
+
+fn steered_context(harness: &Harness, texts: &[&str]) -> AcpContext<OfflineTransport> {
+    let context = context_over(crate::active_session::SessionLog::writable(writable_session(harness)));
+    let session = &context.handles().session;
+    session.steering.begin(trogonai_harness_types::TurnId::new(1));
+    for text in texts {
+        let id = trogonai_harness_contracts::OperationId::new(text.replace(' ', "-")).expect("an id");
+        session.steering.admit(id.clone(), id, (*text).to_owned());
+    }
+    context
+}
+
+fn kept_steers(context: &AcpContext<OfflineTransport>) -> Vec<String> {
+    block_on(context.handles().session.log.lock())
+        .as_ref()
+        .and_then(|writable| writable.state().recovery_checkpoint.clone())
+        .map(|checkpoint| {
+            checkpoint
+                .execution
+                .steering
+                .into_iter()
+                .map(|steer| steer.text)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn a_checkpoint_the_turn_writes_keeps_the_steers_it_has_not_placed() {
+    let harness = Harness::new();
+    let context = steered_context(&harness, &["use tabs", "be brief"]);
+
+    block_on(context.set(checkpoint("hello"))).expect("the checkpoint is kept");
+
+    assert_eq!(kept_steers(&context), ["use tabs", "be brief"]);
+}
+
+#[test]
+fn a_steer_is_kept_in_the_checkpoint_already_saved() {
+    let harness = Harness::new();
+    let context = steered_context(&harness, &[]);
+    block_on(context.set(checkpoint("hello"))).expect("the checkpoint is kept");
+    let handles = context.handles();
+
+    block_on(keep_steer(&handles.session, &handles.host, "use tabs")).expect("the steer is kept");
+
+    assert_eq!(kept_steers(&context), ["use tabs"]);
+}
+
+#[test]
+fn a_steer_during_a_commit_is_refused_rather_than_waited_for() {
+    let harness = Harness::new();
+    let context = steered_context(&harness, &[]);
+    let handles = context.handles();
+    let _held = block_on(handles.session.log.lock());
+
+    let refused = block_on(keep_steer(&handles.session, &handles.host, "use tabs"));
+
+    assert!(matches!(refused, Err(SteerNotKeptError::Busy)));
+}

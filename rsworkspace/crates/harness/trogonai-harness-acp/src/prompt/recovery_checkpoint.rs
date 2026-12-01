@@ -13,9 +13,12 @@ use trogonai_harness_session::writable::SessionHost;
 use trogonai_harness_session::writable::commit::CommitError;
 use trogonai_harness_session::{DurableHistory, DurableSessionState, ReplacementReason};
 use trogonai_harness_types::UnixMillis;
+use trogonai_harness_types::execution::{ExecutionMemory, PersistedSteering};
 
 use crate::active_session::ActiveSessionState;
+use crate::history_turn_committer::HistoryTurnCommitError;
 use crate::prompt::context::AcpContext;
+use crate::server::ServerHost;
 
 /// Why a session's recovery checkpoint could not be kept.
 #[derive(Debug, Error)]
@@ -117,6 +120,94 @@ pub(crate) async fn set_recovery_checkpoint(
     }
 }
 
+/// Adds guidance a turn accepted but had not placed to what the turn did,
+/// after everything it had done by then.
+pub(crate) fn append_steers(execution: &mut ExecutionMemory, texts: Vec<String>) {
+    let after_tool_steps = execution.tool_steps.len();
+    execution.steering.extend(
+        texts
+            .into_iter()
+            .map(|text| PersistedSteering::new(text, after_tool_steps)),
+    );
+}
+
+/// Why an accepted steer could not be saved with the turn it joins.
+#[derive(Debug, Error)]
+pub(crate) enum SteerNotKeptError {
+    /// A commit holds the session's log. The turn that commit belongs to is
+    /// not driven while a request is answered, so waiting could never end.
+    #[error("the session is being written; send the steer again")]
+    Busy,
+    /// The checkpoint carrying it was not written.
+    #[error(transparent)]
+    Write(#[from] CheckpointWriteError),
+}
+
+/// Why a checkpoint did not reach where its session is stored.
+#[derive(Debug, Error)]
+pub(crate) enum CheckpointWriteError {
+    /// The session's log refused or lost the write.
+    #[error(transparent)]
+    Log(#[from] RecoveryCheckpointError),
+    /// The portable session's store refused or lost the write.
+    #[error(transparent)]
+    Portable(#[from] HistoryTurnCommitError),
+}
+
+/// Saves a steer in the running turn's checkpoint, so one answered as queued
+/// outlives this process.
+///
+/// A turn that has not kept a checkpoint yet has not saved its own prompt
+/// either; the first one it keeps carries the steer.
+pub(crate) async fn keep_steer(
+    session: &ActiveSessionState,
+    host: &ServerHost,
+    text: &str,
+) -> Result<(), SteerNotKeptError> {
+    let mut log = session.log.try_lock().ok_or(SteerNotKeptError::Busy)?;
+    let Some(mut checkpoint) = kept_checkpoint(session, log.as_ref()) else {
+        return Ok(());
+    };
+    append_steers(&mut checkpoint.execution, vec![text.to_owned()]);
+    write_checkpoint(session, host, log.as_mut(), checkpoint).await?;
+    Ok(())
+}
+
+/// The checkpoint the session keeps now, read under its write lock.
+pub(crate) fn kept_checkpoint(
+    session: &ActiveSessionState,
+    log: Option<&NativeWritableSession>,
+) -> Option<RecoveryCheckpoint> {
+    log.and_then(|writable| writable.state().recovery_checkpoint.clone())
+        .or_else(|| {
+            session
+                .wasm
+                .borrow()
+                .as_ref()
+                .and_then(|wasm| wasm.state.recovery_checkpoint.clone())
+        })
+}
+
+/// Keeps `checkpoint` wherever the session is stored, under its write lock.
+async fn write_checkpoint(
+    session: &ActiveSessionState,
+    host: &ServerHost,
+    log: Option<&mut NativeWritableSession>,
+    checkpoint: RecoveryCheckpoint,
+) -> Result<(), CheckpointWriteError> {
+    if session.wasm.borrow().is_some() {
+        session
+            .history_turn_committer
+            .commit_recovery_checkpoint(session, host, Some(checkpoint))
+            .await?;
+        return Ok(());
+    }
+    let writable = log.ok_or(RecoveryCheckpointError::Unavailable)?;
+    session.persist_noted_tool_identities(writable).await;
+    set_recovery_checkpoint(session, writable, checkpoint, &host.log_options, &host.session_host()).await?;
+    Ok(())
+}
+
 /// Clears the durable checkpoint when a turn can never recover.
 pub(crate) async fn clear_recovery_checkpoint(
     writable: &mut NativeWritableSession,
@@ -144,7 +235,7 @@ pub(crate) async fn clear_recovery_checkpoint(
 impl<Transport> RecoveryCheckpointStore for AcpContext<Transport> {
     /// Portable sessions use their canonical CAS store, while native sessions retain the
     /// writable-log path.
-    async fn set(&self, checkpoint: RecoveryCheckpoint) -> Result<(), CheckpointNotKept> {
+    async fn set(&self, mut checkpoint: RecoveryCheckpoint) -> Result<(), CheckpointNotKept> {
         let session = &self.handles().session;
         if session.journal.is_attached() {
             let steers = session.steering.snapshot();
@@ -161,26 +252,11 @@ impl<Transport> RecoveryCheckpointStore for AcpContext<Transport> {
             session.publish_kernel_snapshot(Some(checkpoint.clone()));
         }
         let mut log = session.log.lock().await;
-        if session.wasm.borrow().is_some() {
-            return session
-                .history_turn_committer
-                .commit_recovery_checkpoint(session, &self.handles().host, Some(checkpoint))
-                .await
-                .map_err(|error| CheckpointNotKept::new(error.to_string()));
-        }
-        let Some(writable) = log.as_mut() else {
-            return Err(CheckpointNotKept::new(RecoveryCheckpointError::Unavailable.to_string()));
-        };
-        session.persist_noted_tool_identities(writable).await;
-        set_recovery_checkpoint(
-            session,
-            writable,
-            checkpoint,
-            &self.handles().host.log_options,
-            &self.handles().host.session_host(),
-        )
-        .await
-        .map_err(|error| CheckpointNotKept::new(error.to_string()))
+        // Read under the lock a steer is saved under, so neither write drops the other's.
+        append_steers(&mut checkpoint.execution, session.steering.unplaced());
+        write_checkpoint(session, &self.handles().host, log.as_mut(), checkpoint)
+            .await
+            .map_err(|error| CheckpointNotKept::new(error.to_string()))
     }
 
     async fn clear(&self) -> Result<(), CheckpointNotKept> {

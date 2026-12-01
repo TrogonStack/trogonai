@@ -4,6 +4,7 @@ use crate::active_session::ActiveSessionState;
 use crate::jsonrpc::{RpcError, error_code};
 use crate::prompt::context::AcpContext;
 use crate::prompt::handle_prompt::SharedTurn;
+use crate::prompt::recovery_checkpoint::kept_checkpoint;
 use crate::prompt_seam::TerminalOutcome;
 use crate::server::ServerHost;
 use async_trait::async_trait;
@@ -122,16 +123,7 @@ pub(crate) async fn commit_compaction(
             "this session does not support durable compaction",
         ));
     }
-    let checkpoint = log
-        .as_ref()
-        .and_then(|writable| writable.state().recovery_checkpoint.clone())
-        .or_else(|| {
-            session
-                .wasm
-                .borrow()
-                .as_ref()
-                .and_then(|wasm| wasm.state.recovery_checkpoint.clone())
-        });
+    let checkpoint = kept_checkpoint(session, log.as_ref());
     session.publish_kernel_snapshot(checkpoint);
     Ok(summary)
 }
