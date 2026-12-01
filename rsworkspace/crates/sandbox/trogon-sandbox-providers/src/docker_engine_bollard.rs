@@ -270,7 +270,10 @@ impl DockerEngine for BollardEngine {
             .await
         {
             Ok(()) => Ok(()),
-            Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => Ok(()),
+            // 409: the container exists but is not running, so there is nothing left to kill.
+            Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 404 | 409, ..
+            }) => Ok(()),
             Err(error) => Err(DockerError::api("kill_container")(error)),
         }
     }

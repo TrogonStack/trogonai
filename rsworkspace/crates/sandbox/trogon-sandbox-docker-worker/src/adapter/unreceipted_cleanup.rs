@@ -17,7 +17,8 @@ impl DockerWorkerProvider {
         tenant: &TenantId,
     ) -> anyhow::Result<()> {
         let lease = &identity.lease_id;
-        self.teardown_held_locked(lease, |held| {
+        // The listing below must find the containers gone, so removal is waited for.
+        self.teardown_held_locked(lease, super::deferred_removal::Removal::Confirm, |held| {
             if held.dispatch_target.as_ref() != Some(&identity.target) {
                 return Ok(false);
             }

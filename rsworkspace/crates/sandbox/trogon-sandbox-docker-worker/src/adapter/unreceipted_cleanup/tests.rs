@@ -250,7 +250,7 @@ impl Rig {
                 sidecar_id: None,
                 exposed_port_endpoints: HashMap::new(),
                 warm_pool_eligible: false,
-                _checkpoint_image: None,
+                checkpoint_image: None,
                 request: Box::new(lease_request(container)?),
             },
         );

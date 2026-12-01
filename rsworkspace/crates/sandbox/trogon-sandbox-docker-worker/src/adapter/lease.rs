@@ -5,6 +5,16 @@ impl DockerWorkerProvider {
         &'a self,
         lease_id: &'a LeaseId,
     ) -> futures::future::BoxFuture<'a, anyhow::Result<()>> {
+        self.cancel_locked_with(lease_id, super::deferred_removal::Removal::Confirm)
+    }
+
+    /// Releases `lease_id`, tearing its container down by `removal`. A warm-pool
+    /// recycle resets the container in place and never removes it.
+    pub(super) fn cancel_locked_with<'a>(
+        &'a self,
+        lease_id: &'a LeaseId,
+        removal: super::deferred_removal::Removal,
+    ) -> futures::future::BoxFuture<'a, anyhow::Result<()>> {
         Box::pin(async move {
             let Some(active) = self.active.lock().await.get(lease_id.as_str()).cloned() else {
                 return Ok(());
@@ -37,17 +47,19 @@ impl DockerWorkerProvider {
                     )
                     .await
                 } else {
-                    self.teardown_container(lease_id, &active.container_id, active.sidecar_id.as_deref())
+                    self.teardown_container_with(lease_id, &active.container_id, active.sidecar_id.as_deref(), removal)
                         .await
                 }
             } else {
-                self.teardown_container(lease_id, &active.container_id, active.sidecar_id.as_deref())
+                self.teardown_container_with(lease_id, &active.container_id, active.sidecar_id.as_deref(), removal)
                     .await
             };
             if result.is_ok() {
                 self.forget_executions(lease_id).await;
                 self.rollback_state.forget(lease_id).await;
                 self.active.lock().await.remove(lease_id.as_str());
+                // After the lease is gone: the exit watcher reads the mark first.
+                self.tearing_down.lock().await.remove(&active.container_id);
                 self.authority_paused
                     .lock()
                     .await
@@ -126,7 +138,7 @@ impl DockerWorkerProvider {
                     container_id: warm.container_id.clone(),
                     snapshot_digest: Some(reference.digest.clone()),
                     snapshot_reference: Some(reference.clone()),
-                    _checkpoint_image: None,
+                    checkpoint_image: None,
                     memory_mib: req.spec.memory_mib().get(),
                     cpu,
                     policy_file_path: None,
@@ -278,7 +290,7 @@ impl DockerWorkerProvider {
                 container_id: sandbox_id.clone(),
                 snapshot_digest: snapshot_digest.clone(),
                 snapshot_reference: snapshot_meta.map(|(_, reference)| reference),
-                _checkpoint_image: None,
+                checkpoint_image: None,
                 memory_mib: req.spec.memory_mib().get(),
                 cpu,
                 policy_file_path,

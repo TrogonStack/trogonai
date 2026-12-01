@@ -26,6 +26,26 @@ pub(super) fn gauges_from_stats(
     }
 }
 
+/// Whether an exit of `container_id` would be a crash of `lease_id` rather than a
+/// teardown the worker asked for. A release drops the lease before it clears the
+/// teardown mark, so the mark is read first: a mark already cleared by a release
+/// then implies a lease that is already gone.
+pub(super) async fn exit_is_reportable(
+    active: &Mutex<HashMap<String, ActiveDockerLease>>,
+    tearing_down: &Mutex<HashSet<String>>,
+    lease_id: &str,
+    container_id: &str,
+) -> bool {
+    if tearing_down.lock().await.contains(container_id) {
+        return false;
+    }
+    active
+        .lock()
+        .await
+        .get(lease_id)
+        .is_some_and(|lease| lease.container_id == container_id)
+}
+
 impl DockerWorkerProvider {
     pub async fn export_for_lease(
         &self,
@@ -159,14 +179,7 @@ impl DockerWorkerProvider {
                 let tearing_down = Arc::clone(&tearing_down);
                 let lease_id = lease_id.clone();
                 let container_id = container_id.clone();
-                async move {
-                    let held = active
-                        .lock()
-                        .await
-                        .get(&lease_id)
-                        .is_some_and(|lease| lease.container_id == container_id);
-                    held && !tearing_down.lock().await.contains(&container_id)
-                }
+                async move { exit_is_reportable(&active, &tearing_down, &lease_id, &container_id).await }
             };
             crate::launch_guard::report_exit(
                 handle.as_ref(),
