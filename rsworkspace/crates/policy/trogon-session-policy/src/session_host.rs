@@ -161,10 +161,8 @@ impl<M, W, S, R, A: AuditSink> SessionHost<M, W, S, R, A> {
     {
         let reason = self
             .basic_denial(command)
-            .or_else(|| {
-                (command.is_empty() || command.len() > 8192 || command.contains('\0'))
-                    .then_some(DenialReason::PayloadLimit)
-            })
+            .or_else(|| (command.is_empty() || command.contains('\0')).then_some(DenialReason::CommandShape))
+            .or_else(|| (command.len() > 8192).then_some(DenialReason::PayloadLimit))
             .or_else(|| (self.policy.shell().is_none()).then_some(DenialReason::ShellDisabled))
             .or_else(|| {
                 (self.tool_calls >= self.policy.limits().tool_calls()).then_some(DenialReason::BudgetExhausted)

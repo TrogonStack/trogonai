@@ -48,6 +48,7 @@ impl SessionPolicy {
         {
             return Err(PolicyError::CollectionLimit);
         }
+        let limits = Limits::try_from(input.execution.limits)?;
         let mut destinations = BTreeMap::new();
         for value in input.destinations {
             let id = DestinationId::new(value.id)?;
@@ -104,7 +105,10 @@ impl SessionPolicy {
             }
             for path in &capabilities.preopens {
                 if !path.host_dir().starts_with('/')
-                    || path.host_dir() == "/"
+                    || path
+                        .host_dir()
+                        .split('/')
+                        .all(|component| component.is_empty() || component == ".")
                     || path.host_dir().contains('\0')
                     || path.host_dir().split('/').any(|s| s == "..")
                 {
@@ -127,7 +131,7 @@ impl SessionPolicy {
                 component: value.component,
                 capabilities,
                 review: value.review,
-                limits: input.execution.limits,
+                limits,
             };
             if tools.insert(id, tool).is_some() {
                 return Err(PolicyError::Duplicate);
@@ -146,7 +150,7 @@ impl SessionPolicy {
                 Ok(ShellGrant {
                     isolation: value.isolation,
                     network: network_policy(&effective_destinations),
-                    limits: input.execution.limits,
+                    limits,
                     review: value.review,
                 })
             })
@@ -161,7 +165,7 @@ impl SessionPolicy {
             routes,
             tools,
             shell,
-            limits: input.execution.limits,
+            limits,
             effective_destinations,
         })
     }

@@ -170,7 +170,9 @@ fn deterministic_denial_precedes_a_compromised_reviewer() {
 
 #[test]
 fn invalid_command_shape_is_denied_before_review() {
-    let (mut host, observed) = host(&document());
+    let mut config = document();
+    config["execution"]["limits"]["payload_bytes"] = json!(16384);
+    let (mut host, observed) = host(&config);
     for command in [String::new(), "a\0b".into(), "x".repeat(8193)] {
         assert!(host.shell(&command).is_err());
     }
@@ -178,6 +180,9 @@ fn invalid_command_shape_is_denied_before_review() {
     assert!(state.reviews.is_empty());
     assert!(state.shell.is_empty());
     assert_eq!(state.denials.len(), 3);
+    assert_eq!(state.denials[0].reason, DenialReason::CommandShape);
+    assert_eq!(state.denials[1].reason, DenialReason::CommandShape);
+    assert_eq!(state.denials[2].reason, DenialReason::PayloadLimit);
 }
 
 #[test]
@@ -251,13 +256,25 @@ fn tool_network_grants_cannot_exceed_the_privacy_execution_intersection() {
 
 #[test]
 fn a_tool_cannot_receive_all_host_files_or_parent_traversal() {
-    for directory in ["/", "relative/path", "/safe/../private", "/safe\0private"] {
-        let mut config = document();
-        config["execution"]["wasm_tools"][0]["capabilities"]["preopens"][0]["host_dir"] = json!(directory);
-        assert!(matches!(
-            SessionPolicy::parse(&config.to_string()),
-            Err(PolicyError::ToolCapability)
-        ));
+    for directory in [
+        "/",
+        "/.",
+        "//",
+        "///././",
+        "relative/path",
+        "/safe/../private",
+        "/safe\0private",
+    ] {
+        for readonly in [true, false] {
+            let mut config = document();
+            let preopen = &mut config["execution"]["wasm_tools"][0]["capabilities"]["preopens"][0];
+            preopen["host_dir"] = json!(directory);
+            preopen["readonly"] = json!(readonly);
+            assert!(matches!(
+                SessionPolicy::parse(&config.to_string()),
+                Err(PolicyError::ToolCapability)
+            ));
+        }
     }
 }
 
@@ -393,7 +410,40 @@ fn unknown_model_purposes_and_zero_limits_do_not_silently_use_defaults() {
     assert!(SessionPolicy::parse(&config.to_string()).is_err());
     let mut config = document();
     config["execution"]["limits"]["processes"] = json!(0);
-    assert!(SessionPolicy::parse(&config.to_string()).is_err());
+    assert!(matches!(
+        SessionPolicy::parse(&config.to_string()),
+        Err(PolicyError::Limits)
+    ));
+}
+
+#[test]
+fn resource_limit_bounds_keep_typed_errors_and_the_existing_wire_format() {
+    for (name, maximum) in [
+        ("command_seconds", 3600_u32),
+        ("memory_mib", 131072),
+        ("processes", 4096),
+        ("payload_bytes", 33554432),
+        ("model_calls", 1024),
+        ("tool_calls", 1024),
+    ] {
+        for invalid in [0, maximum + 1] {
+            let mut config = document();
+            config["execution"]["limits"][name] = json!(invalid);
+            assert!(matches!(
+                SessionPolicy::parse(&config.to_string()),
+                Err(PolicyError::Limits)
+            ));
+        }
+        for boundary in [1, maximum] {
+            let mut config = document();
+            config["execution"]["limits"][name] = json!(boundary);
+            let limits = policy(&config).limits();
+            let encoded = serde_json::to_value(limits).unwrap();
+            assert_eq!(encoded[name], json!(boundary));
+            assert_eq!(serde_json::from_value::<Limits>(encoded).unwrap(), limits);
+        }
+    }
+    assert!(matches!(SessionPolicy::parse("{"), Err(PolicyError::Json(_))));
 }
 
 #[test]

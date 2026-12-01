@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use trogon_sandbox_contract::{Digest, IsolationTier};
 
-use crate::{CapabilityInput, DestinationLocation, Limits, ModelPurpose, PrivacyMode, ReviewPolicy};
+use crate::{CapabilityInput, DestinationLocation, LimitsInput, ModelPurpose, PrivacyMode, ReviewPolicy};
 
 /// Administrative input. Never accept this document from the agent's workspace.
 #[derive(Debug, Serialize, Deserialize)]
@@ -42,7 +42,7 @@ pub struct ModelRouteInput {
 #[serde(deny_unknown_fields)]
 pub struct ExecutionInput {
     pub network_allowlist: Vec<String>,
-    pub limits: Limits,
+    pub limits: LimitsInput,
     pub wasm_tools: Vec<WasmToolInput>,
     pub shell: Option<ShellInput>,
 }

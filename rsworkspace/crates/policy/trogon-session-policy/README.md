@@ -27,6 +27,7 @@ Unsupported delegation is refused because child policy and context transfer need
 Each structured tool names a digest-pinned WASM component and its own file and network capabilities.
 File grants require an explicit access mode, and network grants must fit the privacy and execution intersection.
 Unknown tools and unknown capability fields are refused.
+File grants also refuse every lexical spelling of the host root, including `/.` and `//`.
 
 Raw shell grants require `MicroVm` or `FullVm` isolation and mandatory egress enforcement.
 `ShellGrant::constrain_lease` projects the grant onto the existing broker request and refuses host mounts, credentials, mutable images, and native escape options.
@@ -35,6 +36,7 @@ It caps CPU, memory, and lease lifetime, disables snapshots, and requests output
 Deterministic admission runs before any model review.
 The reviewer returns `NoVeto` or `Veto`, with no permission-granting result.
 An unavailable reviewer refuses the action and records a denial.
+Empty commands and commands containing NUL receive `CommandShape`; oversized commands receive `PayloadLimit`.
 
 ## Ownership and audit
 
@@ -64,6 +66,9 @@ The existing managed-model Session plan profile remains unchanged and continues 
 
 Version 1 JSON is an administrative input for this library.
 It is not a new AgentConfiguration or SessionExecutionPlan wire contract.
+`LimitsInput` keeps numeric wire fields and converts them into separately validated resource types during policy compilation.
+The distinct types prevent swapping durations, memory sizes, payload sizes, process limits, and call budgets in `Limits::new`.
+Out-of-range limits return `PolicyError::Limits`; malformed JSON retains its deserialization error.
 `tests/support/mod.rs` contains a complete synthetic document that the dispatcher tests parse through the public API.
 `examples/private-session.json` is a parser-tested configuration with all seven model purposes and a network-denied shell.
 Its address and component digest are placeholders that require administrative replacement before use.

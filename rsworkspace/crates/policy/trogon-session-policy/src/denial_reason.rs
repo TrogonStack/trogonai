@@ -6,6 +6,7 @@ pub enum DenialReason {
     ToolUndeclared,
     ShellDisabled,
     PayloadLimit,
+    CommandShape,
     BudgetExhausted,
     ReviewVeto,
     ReviewUnavailable,
