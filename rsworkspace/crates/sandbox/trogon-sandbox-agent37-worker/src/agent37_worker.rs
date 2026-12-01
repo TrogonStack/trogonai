@@ -8,12 +8,12 @@ use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
 use trogon_sandbox_contract::{
     CapabilitySupport, ProviderCleanupRequest, ProviderDispatchPayload, ProviderDispatchReply, ProviderKind,
-    WorkerCapabilities, WorkerCapacity, WorkerDispatchProtocol, WorkerHeartbeat,
+    WorkerCapabilities, WorkerCapacity, WorkerHeartbeat,
 };
 use trogon_sandbox_protocol::{
     AuthorityConfig, AuthorityGuard, AuthorityHostError, DEFAULT_HEARTBEAT_INTERVAL, LedgerAuthorityHost,
-    NatsAuthorityOracle, VerifiedRequest, cleanup_authority, decode_verified, refused_cleanup, spawn_heartbeat_loop,
-    subjects, subscribe_verified, subscribe_verified_context,
+    NatsAuthorityOracle, VerifiedRequest, announced_dispatch_protocol, answer_signed_cleanup, decode_verified,
+    spawn_heartbeat_loop, subjects, subscribe_verified, subscribe_verified_context,
 };
 
 use crate::constants::{DEFAULT_DRAIN_TIMEOUT, OPERATIONS_SUBJECT};
@@ -140,7 +140,7 @@ async fn heartbeat(provider: &Agent37Provider) -> WorkerHeartbeat {
     let profile = provider.profile();
     WorkerHeartbeat {
         worker_id: provider.dispatch_ledger().worker_id().clone(),
-        dispatch_protocol: WorkerDispatchProtocol::TargetedV1,
+        dispatch_protocol: announced_dispatch_protocol(true),
         native_volume_bindings: Vec::new(),
         provider: ProviderKind::Agent37,
         capacity: WorkerCapacity {
@@ -189,10 +189,12 @@ async fn serve_cleanup(
     let request: ProviderCleanupRequest = serde_json::from_slice(&message.payload)?;
     // A cleanup destroys what the assignment names, so it runs only for a request signed for exactly that
     // lease, worker, attempt and epoch.
-    let response = match cleanup_authority(scope, message.subject.as_str(), &message.payload, &request) {
-        Some(scope) => provider.cleanup_dispatch_as(&request, &scope.tenant).await,
-        None => refused_cleanup(&request),
-    };
+    let (provider, request) = (&provider, &request);
+    let subject = message.subject.as_str();
+    let response = answer_signed_cleanup(scope, subject, &message.payload, request, |tenant| async move {
+        provider.cleanup_dispatch_as(request, &tenant).await
+    })
+    .await;
     if let Some(subject) = message.reply {
         client.publish(subject, serde_json::to_vec(&response)?.into()).await?;
     }
