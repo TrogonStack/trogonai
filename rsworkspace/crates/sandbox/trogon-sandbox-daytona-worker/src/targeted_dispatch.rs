@@ -62,6 +62,23 @@ impl DaytonaWorkerProvider {
         request: &ProviderCleanupRequest,
         tenant: Option<&trogon_sandbox_contract::TenantId>,
     ) -> ProviderCleanupResponse {
+        self.cleanup_dispatch_retiring(request, tenant, |_| async {}).await
+    }
+
+    /// [`cleanup_dispatch`](Self::cleanup_dispatch), running `retire` once the ledger has accepted the cleanup and
+    /// the sandbox it names is the one the lease holds, or the lease holds none, just before that sandbox is
+    /// deleted. A refused cleanup, or one naming a sandbox the lease no longer holds, never runs it, so a hook that
+    /// ends the lease's terminals leaves a live sandbox's sessions alone.
+    pub async fn cleanup_dispatch_retiring<R, Fut>(
+        &self,
+        request: &ProviderCleanupRequest,
+        tenant: Option<&trogon_sandbox_contract::TenantId>,
+        retire: R,
+    ) -> ProviderCleanupResponse
+    where
+        R: FnOnce(LeaseId) -> Fut + Send,
+        Fut: Future<Output = ()> + Send,
+    {
         let failed = |error: DaytonaDispatchError| ProviderCleanupResponse::Failed {
             identity: request.identity.clone(),
             message: error.to_string(),
@@ -81,10 +98,10 @@ impl DaytonaWorkerProvider {
                 }
                 match state.receipt {
                     Some(receipt) => {
-                        self.release_exact(&state.identity.lease_id, receipt.sandbox_id.as_str())
+                        self.release_exact(&state.identity.lease_id, receipt.sandbox_id.as_str(), retire)
                             .await
                     }
-                    None => self.release_labelled(&state.identity).await,
+                    None => self.release_labelled(&state.identity, retire).await,
                 }
             })
             .await
@@ -93,15 +110,25 @@ impl DaytonaWorkerProvider {
     /// Deletes every sandbox labelled with the attempt, for an attempt whose receipt was never recorded: its
     /// allocation failed, maybe after Daytona made the sandbox, or the worker stopped during it. Confirmed only once
     /// the list comes back empty, so a sandbox that survives keeps the cleanup failing and the broker retrying.
-    async fn release_labelled(&self, identity: &LeaseAttemptIdentity) -> Result<(), DaytonaDispatchError> {
+    /// `retire` runs before the first deleted sandbox that is the one the lease holds, or when the lease holds none.
+    async fn release_labelled<R, Fut>(
+        &self,
+        identity: &LeaseAttemptIdentity,
+        retire: R,
+    ) -> Result<(), DaytonaDispatchError>
+    where
+        R: FnOnce(LeaseId) -> Fut + Send,
+        Fut: Future<Output = ()> + Send,
+    {
         let labels = owner_labels(&identity.lease_id, Some(&identity.target.attempt_id));
         let found = self.api.list_labelled_sandboxes(&labels).await?;
         if found.is_empty() {
             return Ok(());
         }
+        let mut retire = Some(retire);
         // The labels say each one is this attempt's, so it goes even while the lease holds another sandbox.
         for sandbox in &found {
-            self.release_attempt_sandbox(&identity.lease_id, &sandbox.id, Held::MayDiffer)
+            self.release_attempt_sandbox(&identity.lease_id, &sandbox.id, Held::MayDiffer, &mut retire)
                 .await?;
         }
         if self.api.list_labelled_sandboxes(&labels).await?.is_empty() {
@@ -111,19 +138,35 @@ impl DaytonaWorkerProvider {
         }
     }
 
-    /// Deletes the receipt's `sandbox`, which must be the one the lease holds, if it holds one.
-    async fn release_exact(&self, lease_id: &LeaseId, sandbox: &str) -> Result<(), DaytonaDispatchError> {
-        self.release_attempt_sandbox(lease_id, sandbox, Held::MustMatch).await
+    /// Deletes the receipt's `sandbox`, which must be the one the lease holds, if it holds one. `retire` runs first.
+    async fn release_exact<R, Fut>(
+        &self,
+        lease_id: &LeaseId,
+        sandbox: &str,
+        retire: R,
+    ) -> Result<(), DaytonaDispatchError>
+    where
+        R: FnOnce(LeaseId) -> Fut + Send,
+        Fut: Future<Output = ()> + Send,
+    {
+        self.release_attempt_sandbox(lease_id, sandbox, Held::MustMatch, &mut Some(retire))
+            .await
     }
 
     /// Deletes the native snapshots `sandbox` still owns, then `sandbox` itself, and drops the lease if it holds
-    /// `sandbox`. A sandbox that is already gone counts as deleted.
-    async fn release_attempt_sandbox(
+    /// `sandbox`. A sandbox that is already gone counts as deleted. When the lease holds `sandbox` or none at all,
+    /// `retire` is taken and run first; a sandbox beside the one the lease holds leaves it for the lease's own.
+    async fn release_attempt_sandbox<R, Fut>(
         &self,
         lease_id: &LeaseId,
         sandbox: &str,
         rule: Held,
-    ) -> Result<(), DaytonaDispatchError> {
+        retire: &mut Option<R>,
+    ) -> Result<(), DaytonaDispatchError>
+    where
+        R: FnOnce(LeaseId) -> Fut + Send,
+        Fut: Future<Output = ()> + Send,
+    {
         let gate = self.lease_gate(lease_id);
         let _held = gate.lock().await;
         let held = self
@@ -135,6 +178,11 @@ impl DaytonaWorkerProvider {
         let holds_it = held.as_deref() == Some(sandbox);
         if held.is_some() && !holds_it && rule == Held::MustMatch {
             return Err(DaytonaDispatchError::ForeignSandbox);
+        }
+        if (held.is_none() || holds_it)
+            && let Some(retire) = retire.take()
+        {
+            retire(lease_id.clone()).await;
         }
         let api = self.clean_native_snapshots(sandbox).await?;
         let emitter = self.emitter(lease_id);

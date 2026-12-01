@@ -4,6 +4,8 @@
 mod support;
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde_json::{Value, json};
 use support::*;
@@ -271,11 +273,61 @@ async fn a_labelled_leftover_goes_while_the_lease_holds_another_sandbox() -> Tes
     );
     fake.json("DELETE", "/sandbox/sbx-old", 200, json!({}));
 
-    let response = within(provider.cleanup_dispatch(&targeted_cleanup(LEASE, WORKER, ATTEMPT)?, None)).await?;
+    let retired = Arc::new(AtomicUsize::new(0));
+    let counted = retired.clone();
+    let response =
+        within(
+            provider.cleanup_dispatch_retiring(&targeted_cleanup(LEASE, WORKER, ATTEMPT)?, None, |_| async move {
+                counted.fetch_add(1, Ordering::SeqCst);
+            }),
+        )
+        .await?;
 
     assert!(cleaned(&response), "{response:?}");
     assert_eq!(fake.count("DELETE", "/sandbox/sbx-old"), 1);
     assert_eq!(fake.count("DELETE", &sandbox_route()), 0, "the held sandbox stays");
     assert_eq!(provider.active_lease_count().await, 1);
+    assert_eq!(
+        retired.load(Ordering::SeqCst),
+        0,
+        "the held sandbox's terminals stay open"
+    );
+    Ok(())
+}
+
+/// A lease that holds no sandbox has its terminals retired once, before its labelled leftovers are deleted.
+#[tokio::test]
+async fn a_labelled_cleanup_of_a_lease_holding_nothing_retires_it_once() -> TestResult {
+    let rig = Rig::failing_prepare().await?;
+    rig.fake.json("DELETE", &sandbox_route(), 200, json!({}));
+    rig.dispatch_fails().await?;
+    let deletes_before = rig.deletes();
+    let twice = json!({
+        "items": [
+            {"id": SANDBOX, "state": "error", "desiredState": "started", "labels": owner_labels()},
+            {"id": "sbx-second", "state": "error", "desiredState": "started", "labels": owner_labels()},
+        ],
+        "nextCursor": null,
+    });
+    rig.fake.json("DELETE", "/sandbox/sbx-second", 200, json!({}));
+    rig.lists(vec![twice, empty_page()]);
+    let retired = Arc::new(AtomicUsize::new(0));
+    let counted = retired.clone();
+    let fake = &rig.fake;
+    let response = within(rig.provider.cleanup_dispatch_retiring(
+        &targeted_cleanup(LEASE, WORKER, ATTEMPT)?,
+        None,
+        |_| async move {
+            let deleted = fake.count("DELETE", &sandbox_route()) + fake.count("DELETE", "/sandbox/sbx-second");
+            assert_eq!(deleted, deletes_before, "retired before any delete");
+            counted.fetch_add(1, Ordering::SeqCst);
+        },
+    ))
+    .await?;
+
+    assert!(cleaned(&response), "{response:?}");
+    assert_eq!(rig.deletes(), deletes_before + 1);
+    assert_eq!(rig.fake.count("DELETE", "/sandbox/sbx-second"), 1);
+    assert_eq!(retired.load(Ordering::SeqCst), 1);
     Ok(())
 }
