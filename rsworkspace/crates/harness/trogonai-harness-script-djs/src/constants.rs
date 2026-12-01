@@ -33,7 +33,7 @@ const callTool = g.__callTool, writeConsole = g.__writeConsole, listServers = g.
       searchTools = g.__searchTools, describeTool = g.__describeTool;
 for (const k of ["__callTool", "__writeConsole", "__listServers", "__searchTools", "__describeTool"]) delete g[k];
 const parse = JSON.parse, stringify = JSON.stringify, run = eval, now = Date.now;
-const isInteger = Number.isInteger, freeze = Object.freeze;
+const isInteger = Number.isInteger, freeze = Object.freeze, keys = Object.keys;
 
 // sfc32 over the seed's two halves, warmed up so nearby seeds diverge: the
 // QuickJS component's generator, so one seed draws the same numbers in both.
@@ -74,16 +74,25 @@ const at = (operation) => async (path, lineNumber, symbol, options) => {
   if (o.occurrence !== undefined) args.occurrence = o.occurrence;
   return call("lsp", args);
 };
-const lsp = freeze({
+// A wrong method names the ones there are; a bare "not a function" would be
+// answered with another guess. `then` and `toJSON` are asked for by the
+// language itself, when a program awaits or returns the object.
+const teaching = (name, methods, hint) => new Proxy(freeze(methods), {
+  get: (target, key) => {
+    if (key in target || typeof key === "symbol" || key === "then" || key === "toJSON") return target[key];
+    throw new TypeError(name + "." + key + " does not exist; " + name + " has " + keys(target).join(", ") + "." + hint);
+  },
+});
+const lsp = teaching("lsp", {
   diagnostics: async (path) => call("lsp", { operation: "diagnostics", path: text(path, "lsp path"), format: "json" }),
   definition: at("definition"),
   references: at("references"),
   hover: at("hover"),
   documentSymbols: async (path) => call("lsp", { operation: "document_symbols", path: text(path, "lsp path"), format: "json" }),
   workspaceSymbols: async (query) => call("lsp", { operation: "workspace_symbols", query: text(query, "lsp query"), format: "json" }),
-});
+}, "");
 const details = ["name", "description", "schema"];
-const mcp = freeze({
+const mcp = teaching("mcp", {
   call: async (name, args) => {
     if (typeof name !== "string") throw new TypeError("mcp.call needs a tool name");
     return call(name, args === undefined ? {} : args);
@@ -111,7 +120,7 @@ const mcp = freeze({
     if (typeof name !== "string") throw new TypeError("mcp.describe needs a tool name");
     return parse(describeTool(name));
   },
-});
+}, " Call a tool with mcp.call(name, args).");
 
 // One printed value as a person reading the line expects it: strings as
 // they are, errors with their stack, everything else as JSON when it has one.

@@ -649,6 +649,71 @@ fn a_call_with_bad_arguments_is_refused_with_the_tools_schema() {
     assert!(refused.contains("Its input schema: {\"type\":\"object\""), "{refused}");
 }
 
+#[test]
+fn a_call_to_an_unknown_tool_is_refused_with_the_closest_reachable_ones() {
+    // The fixture directory matches its whole query against the name.
+    for name in ["mcp.list", "#list"] {
+        let mut fixtures = scripting(vec![call_mcp(name), ScriptedAction::ReturnAnswers]).listing();
+        fixtures.admission = Some(Admitting(Ok(ValidationResult::NotAvailable)));
+        let found = answers(&run_script(&fixtures));
+        let refused = found[0]["refused"].as_str().expect("the call was refused");
+        assert!(refused.starts_with(&format!("{name} is not an MCP tool")), "{refused}");
+        assert!(refused.contains("Closest tools: mcp__docs__list."), "{refused}");
+    }
+}
+
+#[test]
+fn an_unknown_name_nothing_resembles_points_at_the_search() {
+    let mut fixtures = scripting(vec![call_mcp("mcp_zebra_gallop"), ScriptedAction::ReturnAnswers]).listing();
+    fixtures.admission = Some(Admitting(Ok(ValidationResult::NotAvailable)));
+    let found = answers(&run_script(&fixtures));
+    let refused = found[0]["refused"].as_str().expect("the call was refused");
+    assert!(refused.ends_with("Find tools with mcp.search(words)."), "{refused}");
+}
+
+#[test]
+fn a_script_that_returns_and_prints_nothing_is_told_so_without_inviting_a_repeat() {
+    let result = run_script(&scripting(vec![
+        call_mcp("mcp__docs__list"),
+        ScriptedAction::Return("null".to_owned()),
+    ]));
+    assert_eq!(result.status, ToolExecutionStatus::Success);
+    let told = &result.model_output;
+    assert!(told.starts_with("null\n\n[The script returned no value"), "{told}");
+    assert!(told.contains("do not repeat one that changed something"), "{told}");
+    assert!(
+        told.ends_with("[mcp_run_script made 1 call: mcp__docs__list ok]"),
+        "{told}"
+    );
+}
+
+#[test]
+fn a_script_that_did_nothing_at_all_is_not_told_about_calls() {
+    let told = run_script(&scripting(vec![ScriptedAction::Return("null".to_owned())])).model_output;
+    assert!(told.contains("The script returned no value"), "{told}");
+    assert!(!told.contains("listed below"), "{told}");
+}
+
+#[test]
+fn a_name_with_no_words_or_too_long_to_be_a_guess_is_not_searched_for() {
+    for name in ["mcp".to_owned(), "mcp__".to_owned(), "list".repeat(100)] {
+        let mut fixtures = scripting(vec![call_mcp(&name), ScriptedAction::ReturnAnswers]).listing();
+        fixtures.admission = Some(Admitting(Ok(ValidationResult::NotAvailable)));
+        let found = answers(&run_script(&fixtures));
+        let refused = found[0]["refused"].as_str().expect("the call was refused");
+        assert!(refused.ends_with("Find tools with mcp.search(words)."), "{refused}");
+    }
+}
+
+#[test]
+fn a_script_that_printed_is_not_told_it_returned_nothing() {
+    let result = run_script(&scripting(vec![
+        ScriptedAction::Print("seen".to_owned()),
+        ScriptedAction::Return("null".to_owned()),
+    ]));
+    assert_eq!(result.model_output, "null\n\n[console]\nseen");
+}
+
 /// The turn's approver, answering every call the same way and keeping
 /// the names it was asked about, and the generation of the live
 /// authority each was asked under.

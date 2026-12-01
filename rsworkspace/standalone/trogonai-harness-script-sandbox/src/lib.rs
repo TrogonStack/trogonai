@@ -91,6 +91,7 @@ const PRELUDE: &str = r#"
   for (let i = 0; i < 16; i++) next();
   Math.random = () => next() / 4294967296;
 }
+const keys = Object.keys;
 const open = new Map();
 const call = (name, args) => new Promise((resolve, reject) => {
   open.set(startCall(name, JSON.stringify(args)), { resolve, reject });
@@ -128,15 +129,24 @@ const at = (operation) => async (path, lineNumber, symbol, options) => {
   if (o.occurrence !== undefined) args.occurrence = o.occurrence;
   return call("lsp", args);
 };
-const lsp = Object.freeze({
+// A wrong method names the ones there are; a bare "not a function" would be
+// answered with another guess. `then` and `toJSON` are asked for by the
+// language itself, when a program awaits or returns the object.
+const teaching = (name, methods, hint) => new Proxy(Object.freeze(methods), {
+  get: (target, key) => {
+    if (key in target || typeof key === "symbol" || key === "then" || key === "toJSON") return target[key];
+    throw new TypeError(name + "." + key + " does not exist; " + name + " has " + keys(target).join(", ") + "." + hint);
+  },
+});
+const lsp = teaching("lsp", {
   diagnostics: async (path) => call("lsp", { operation: "diagnostics", path: text(path, "lsp path"), format: "json" }),
   definition: at("definition"),
   references: at("references"),
   hover: at("hover"),
   documentSymbols: async (path) => call("lsp", { operation: "document_symbols", path: text(path, "lsp path"), format: "json" }),
   workspaceSymbols: async (query) => call("lsp", { operation: "workspace_symbols", query: text(query, "lsp query"), format: "json" }),
-});
-const mcp = Object.freeze({
+}, "");
+const mcp = teaching("mcp", {
   call: async (name, args) => {
     if (typeof name !== "string") throw new TypeError("mcp.call needs a tool name");
     return call(name, args === undefined ? {} : args);
@@ -156,7 +166,7 @@ const mcp = Object.freeze({
     if (typeof name !== "string") throw new TypeError("mcp.describe needs a tool name");
     return JSON.parse(describeTool(name));
   },
-});
+}, " Call a tool with mcp.call(name, args).");
 // One printed value as a person reading the line expects it: strings as
 // they are, errors with their stack, everything else as JSON when it has one.
 const show = (value) => {

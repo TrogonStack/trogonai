@@ -51,8 +51,11 @@ use crate::runtime_deps::ToolCallValidation;
 use crate::step_run::CallChange;
 use crate::tool_runtime::{ToolMachine, dispatch_dynamic, validate_tool_call_with_access};
 
+use crate::constants::{
+    CALLS_ALREADY_RAN, LONGEST_GUESS_BYTES, LSP, NEAREST_TOOLS, NO_DISCOVERY, NO_MCP_RUNTIME, RETURNED_NOTHING,
+    SCHEMA_HINT_BYTES,
+};
 pub use crate::constants::{DEFAULT_CALL_BUDGET, DEFAULT_LOOKUP_BUDGET};
-use crate::constants::{LSP, NO_DISCOVERY, NO_MCP_RUNTIME, SCHEMA_HINT_BYTES};
 
 /// A call the program is not waiting on alone: started here, answered when
 /// the program can only wait.
@@ -514,9 +517,7 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
                 .map(|tools| Value::Array(tools.into_iter().map(|tool| tool_json(tool, search.detail)).collect())),
             ScriptRequest::DescribeTool(name) => match directory.describe(name, self.access).await {
                 Ok(Some(tool)) => Ok(tool_json(tool, SearchDetail::Schema)),
-                Ok(None) => {
-                    return ToolAnswer::Refused(format!("{name} is not an MCP tool this session can reach."));
-                }
+                Ok(None) => return ToolAnswer::Refused(self.unknown_tool(name).await),
                 Err(error) => Err(error),
             },
         };
@@ -544,11 +545,53 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
         }
     }
 
+    /// Why `name` cannot be called, with the reachable tools it most likely
+    /// meant, so the program's next try is not another guess.
+    async fn unknown_tool(&self, name: &str) -> String {
+        let reason = format!("{name} is not an MCP tool this session can reach.");
+        let nearest = self.nearest_tools(name).await;
+        if nearest.is_empty() {
+            return format!("{reason} Find tools with mcp.search(words).");
+        }
+        format!(
+            "{reason} Closest tools: {}. Use an exact name, or find others with mcp.search(words).",
+            nearest.join(", ")
+        )
+    }
+
+    /// The reachable tools `name` most resembles, best first.
+    ///
+    /// A guess is usually the right words joined the wrong way, so it is
+    /// searched for as words. The directory answers within the turn's access,
+    /// so this names nothing a search from the program would not.
+    async fn nearest_tools(&self, name: &str) -> Vec<String> {
+        let Some(directory) = self.machine.directory else {
+            return Vec::new();
+        };
+        // Every tool's name starts with `mcp`, so that word tells none apart.
+        // A query with no words, or too long to prepare, matches everything.
+        let words = name
+            .strip_prefix("mcp")
+            .unwrap_or(name)
+            .trim_start_matches(|c: char| !c.is_ascii_alphanumeric());
+        if words.is_empty() || words.len() > LONGEST_GUESS_BYTES {
+            return Vec::new();
+        }
+        let search = DirectorySearch {
+            text: words,
+            server: None,
+            limit: NEAREST_TOOLS,
+            detail: SearchDetail::Name,
+        };
+        let found = directory.search(search, self.access).await.unwrap_or_default();
+        found.into_iter().map(|tool| tool.name).collect()
+    }
+
     /// Admits and runs one call the program asked for.
     async fn inner_call(&self, request: &ToolRequest, context: &ToolContext, ordinal: usize) -> ToolAnswer {
         let name = request.name();
         let Ok(tool_name) = ToolName::new(name.to_owned()) else {
-            return ToolAnswer::Refused(format!("{name:?} is not a tool name."));
+            return ToolAnswer::Refused(self.unknown_tool(name).await);
         };
         if let Some(tool) = self.machine.dispatcher.registry().get(&tool_name) {
             if !script_callable(tool.as_ref()) {
@@ -576,7 +619,7 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
                 return ToolAnswer::Refused(self.with_schema_hint(name, reason).await);
             }
             Ok(ToolCallValidation::NotRegistered) => {
-                return ToolAnswer::Refused(format!("{name} is not an MCP tool this session can reach."));
+                return ToolAnswer::Refused(self.unknown_tool(name).await);
             }
             Err(error) => return ToolAnswer::Refused(error.reason),
         }
@@ -856,6 +899,12 @@ impl Ledger {
     /// program without repeating those.
     fn around(&self, body: &str, console: &ScriptConsole, ceiling: usize) -> String {
         let mut tail = String::new();
+        if console.is_empty() && body == "null" {
+            tail.push_str(RETURNED_NOTHING);
+            if !self.calls.is_empty() {
+                tail.push_str(CALLS_ALREADY_RAN);
+            }
+        }
         if !console.is_empty() {
             tail.push_str("\n\n[console]\n");
             tail.push_str(console.as_str().trim_end_matches('\n'));

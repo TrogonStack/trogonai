@@ -345,6 +345,36 @@ macro_rules! script_sandbox_claims {
 
         #[test]
         $(#[$attr])*
+        fn a_method_that_does_not_exist_is_answered_with_the_ones_that_do() {
+            for (program, teaches) in [
+                ("return await mcp.tools()", "mcp.tools does not exist; mcp has call, servers, search, describe."),
+                ("return await mcp.github.list_issues({})", "mcp.github does not exist"),
+                (
+                    "return await lsp.symbols('a')",
+                    "lsp.symbols does not exist; lsp has diagnostics, definition, references, hover, documentSymbols, workspaceSymbols",
+                ),
+            ] {
+                let ScriptStopError::Threw(message) = stopped(run_without_calls(program, ScriptLimits::default()))
+                else {
+                    panic!("{program} threw");
+                };
+                assert!(message.contains(teaches), "{program}: {message}");
+            }
+        }
+
+        #[test]
+        $(#[$attr])*
+        fn mcp_and_lsp_can_still_be_awaited_printed_and_listed() {
+            let (value, console) = finished_with_console(run_without_calls(
+                "console.log(mcp); console.log(String(lsp)); await mcp; return [Object.keys(await lsp).length, mcp]",
+                ScriptLimits::default(),
+            ));
+            assert_eq!(value, serde_json::json!([6, {}]));
+            assert_eq!(console, "{}\n[object Object]\n");
+        }
+
+        #[test]
+        $(#[$attr])*
         fn lsp_methods_are_calls_to_the_lsp_tool_asking_for_json() {
             let program = r#"
                 const refs = await lsp.references("src/a.rs", 3, "parse", { occurrence: 2 });
