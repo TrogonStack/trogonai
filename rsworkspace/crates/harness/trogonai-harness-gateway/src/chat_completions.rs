@@ -638,6 +638,7 @@ async fn post<T: HttpTransport>(
         let refusal = read_refusal(timing, cancel, caller_deadline, response).await?;
         return Ok(OpenChatStream::Refused(ChatStreamFailure {
             kind: failure_kind(refusal.status),
+            refused_with: Some(refusal.status),
             detail: with_setting_hint(spec, &refusal, refusal.redacted(token)),
             retry_after_seconds: refusal.retry_after_seconds,
         }));

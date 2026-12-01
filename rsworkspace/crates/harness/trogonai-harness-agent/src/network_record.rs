@@ -133,8 +133,10 @@ pub fn failure_kind_from_provider_error(error: &ProviderError) -> ProviderStream
             504 => ProviderStreamFailureKind::GatewayTimeout,
             _ => ProviderStreamFailureKind::ProviderError,
         },
-        ProviderError::Transport { .. } => ProviderStreamFailureKind::ProviderError,
-        ProviderError::Malformed(_) | ProviderError::Cancelled => ProviderStreamFailureKind::ProviderError,
+        ProviderError::Transport { .. }
+        | ProviderError::OutcomeUnknown(_)
+        | ProviderError::Malformed(_)
+        | ProviderError::Cancelled => ProviderStreamFailureKind::ProviderError,
     }
 }
 

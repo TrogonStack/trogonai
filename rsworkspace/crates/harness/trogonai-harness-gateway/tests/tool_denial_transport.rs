@@ -107,6 +107,7 @@ fn sent(route: Route, status: ToolStatus, content: &str, images: bool) -> Value 
         ),
         Route::Chat => {
             let spec = ConfiguredProviderSpec {
+                unknown_outcome: trogonai_harness_gateway::UnknownOutcome::Retry,
                 min_request_interval: None,
                 session_header: None,
                 id: "fixture".to_owned(),

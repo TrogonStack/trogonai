@@ -251,6 +251,7 @@ fn provider_error(error: ProviderError, cancel: &CancelToken) -> Outcome {
         ProviderError::BadRequest(_) => unavailable(FailureReason::ProviderFailure, "bad_request"),
         ProviderError::Upstream { .. } => unavailable(FailureReason::ProviderFailure, "upstream"),
         ProviderError::Transport { .. } => unavailable(FailureReason::TransportError, "transport"),
+        ProviderError::OutcomeUnknown(_) => unavailable(FailureReason::TransportError, "outcome_unknown"),
         ProviderError::Malformed(_) => unavailable(FailureReason::TransportError, "malformed"),
         ProviderError::Cancelled => unavailable(FailureReason::Cancelled, ""),
     }

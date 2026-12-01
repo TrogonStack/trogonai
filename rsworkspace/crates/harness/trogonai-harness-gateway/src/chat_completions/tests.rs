@@ -14,6 +14,7 @@ fn local_spec(base_url: &str) -> ConfiguredProviderSpec {
 
 fn local_spec_with_binding(base_url: &str, binding_identity: [u8; 32]) -> ConfiguredProviderSpec {
     ConfiguredProviderSpec {
+        unknown_outcome: crate::UnknownOutcome::Retry,
         min_request_interval: None,
         session_header: None,
         id: "local".to_owned(),
@@ -175,6 +176,7 @@ fn a_provider_without_fallback_models_sends_no_models_field() {
 #[test]
 fn configured_capability_lookup_matches_catalog_projection() {
     let spec = ConfiguredProviderSpec {
+        unknown_outcome: crate::UnknownOutcome::Retry,
         min_request_interval: None,
         session_header: None,
         id: "local".to_owned(),

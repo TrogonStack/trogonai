@@ -87,6 +87,7 @@ fn provider_error_name(error: &ParseError) -> &'static str {
         ParseError::InvalidFallbackModels => "InvalidFallbackModels",
         ParseError::InvalidRequestInterval => "InvalidRequestInterval",
         ParseError::InvalidListModels => "InvalidListModels",
+        ParseError::InvalidUnknownOutcome => "InvalidUnknownOutcome",
         ParseError::InvalidPlanUsage => "InvalidPlanUsage",
         ParseError::InvalidSessionHeader => "InvalidSessionHeader",
         ParseError::OwnedSessionHeader => "OwnedSessionHeader",

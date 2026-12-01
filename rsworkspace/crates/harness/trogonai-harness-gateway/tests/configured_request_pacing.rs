@@ -104,6 +104,7 @@ impl HttpTransport for Recording {
 /// the whole process, so tests that shared one would pace each other.
 fn spec(identity: u8, interval: Option<Duration>) -> ConfiguredProviderSpec {
     ConfiguredProviderSpec {
+        unknown_outcome: trogonai_harness_gateway::UnknownOutcome::Retry,
         min_request_interval: interval,
         session_header: None,
         id: "router".to_owned(),

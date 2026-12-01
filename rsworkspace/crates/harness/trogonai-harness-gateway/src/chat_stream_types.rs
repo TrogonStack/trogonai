@@ -7,6 +7,7 @@ use futures_util::Stream;
 use trogonai_harness_contracts::provider::{RequestData, StreamEvent};
 use trogonai_harness_host::clock::{Clock, Timer};
 use trogonai_harness_host::http::{HttpError, HttpRequest};
+use trogonai_harness_types::HttpStatus;
 use trogonai_harness_types::completion::ProviderCompletion;
 use trogonai_harness_types::provider::ProviderId;
 
@@ -131,6 +132,8 @@ pub struct ConfiguredProviderSpec {
     /// The header each turn carries the conversation id in, when the
     /// provider asks for one.
     pub session_header: Option<crate::SessionHeader>,
+    /// Whether a request the provider may already have served is sent again.
+    pub unknown_outcome: crate::UnknownOutcome,
 }
 
 impl ConfiguredProviderSpec {
@@ -182,6 +185,9 @@ pub enum ChatStreamOutcome {
 pub struct ChatStreamFailure {
     /// How the failure should be classified.
     pub kind: StreamFailureKind,
+    /// The status the request was refused with, when it was refused outright
+    /// rather than after the stream opened.
+    pub refused_with: Option<HttpStatus>,
     /// Provider detail safe to show locally.
     pub detail: String,
     /// Retry-after hint, when the provider sent one.
@@ -232,6 +238,7 @@ impl From<crate::anthropic_messages_reducer::AnthropicReducerError> for ChatStre
             AnthropicReducerError::Cancelled => Self::Cancelled,
             AnthropicReducerError::Provider { kind, detail } => Self::Failed(ChatStreamFailure {
                 kind,
+                refused_with: None,
                 detail,
                 retry_after_seconds: None,
             }),
@@ -247,6 +254,7 @@ impl From<crate::chat_completions_reducer::ReducerError> for ChatStreamError {
             crate::chat_completions_reducer::ReducerError::Provider { kind, detail } => {
                 Self::Failed(ChatStreamFailure {
                     kind,
+                    refused_with: None,
                     detail,
                     retry_after_seconds: None,
                 })

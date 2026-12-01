@@ -69,6 +69,7 @@ impl HttpTransport for Recording {
 
 fn chat_spec(session_header: Option<&str>) -> ConfiguredProviderSpec {
     ConfiguredProviderSpec {
+        unknown_outcome: trogonai_harness_gateway::UnknownOutcome::Retry,
         id: "router".to_owned(),
         base_url: "https://router.example.com/v1".to_owned(),
         auth: ConfiguredAuth::Bearer,

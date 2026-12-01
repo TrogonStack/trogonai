@@ -26,6 +26,7 @@ use trogonai_harness_gateway::history::{UnreviewableTurn, pending_tool_review_hi
 use trogonai_harness_gateway::request_body::{MalformedRequest, request_body};
 use trogonai_harness_gateway::{
     CodexStreamProvider, ConfiguredStreamProvider, ConfiguredStreamTiming, GatewayProvider, GrokStreamProvider,
+    UnknownOutcome,
 };
 use trogonai_harness_host::HttpTransport;
 use trogonai_harness_host::trace::Tracer;
@@ -183,6 +184,7 @@ pub struct ProviderReviewer {
     tracer: Arc<Tracer>,
     timing: ReviewTiming,
     model: ReviewerModel,
+    unknown_outcome: UnknownOutcome,
 }
 
 impl ProviderReviewer {
@@ -199,6 +201,25 @@ impl ProviderReviewer {
             tracer,
             timing,
             model,
+            unknown_outcome: UnknownOutcome::Retry,
+        }
+    }
+
+    /// Follows what the provider's definition says about a request it may
+    /// already have served.
+    #[must_use]
+    pub fn following(mut self, unknown_outcome: UnknownOutcome) -> Self {
+        self.unknown_outcome = unknown_outcome;
+        self
+    }
+
+    /// Whether a send that ended in `failure` may be made again.
+    fn may_resend(&self, failure: ReviewFailure) -> bool {
+        match failure {
+            ReviewFailure::Transient => true,
+            // A send nobody waited for may have been served all the same.
+            ReviewFailure::TimedOut => self.unknown_outcome == UnknownOutcome::Retry,
+            ReviewFailure::Permanent => false,
         }
     }
 
@@ -406,7 +427,7 @@ impl AutomaticReviewer for ProviderReviewer {
             };
             let completion = match self.send_within(window, &asked, sent).await {
                 Ok(completion) => completion,
-                Err(failure @ (ReviewFailure::Transient | ReviewFailure::TimedOut)) if transport_retry_available => {
+                Err(failure) if transport_retry_available && self.may_resend(failure) => {
                     transport_retry_available = false;
                     attempt += 1;
                     window = AttemptWindow::open(&*self.timing.clock);
@@ -505,8 +526,9 @@ pub fn reviewer_through(
     tracer: Arc<Tracer>,
     timing: ReviewTiming,
 ) -> Option<ProviderReviewer> {
-    let model = reviewer_model(&provider.into(), backend)?;
-    Some(ProviderReviewer::new(serving, model, tracer, timing))
+    let provider = provider.into();
+    let model = reviewer_model(&provider, backend)?;
+    Some(ProviderReviewer::new(serving, model, tracer, timing).following(provider.unknown_outcome()))
 }
 
 /// The provider a route serves its turns with, under `credential`.
@@ -581,6 +603,13 @@ impl AutomaticReviewProvider {
     pub fn bound(provider: ProviderId, registry: &trogonai_harness_config::Registry) -> Self {
         crate::configured_route::bundle(provider, registry).map_or(Self::Builtin(provider), Self::Configured)
     }
+
+    fn unknown_outcome(&self) -> UnknownOutcome {
+        match self {
+            Self::Builtin(_) => UnknownOutcome::Retry,
+            Self::Configured(bundle) => bundle.spec().unknown_outcome,
+        }
+    }
 }
 
 fn review_provider_failure(error: ProviderError) -> ReviewFailure {
@@ -592,6 +621,7 @@ fn review_provider_failure(error: ProviderError) -> ReviewFailure {
         | ProviderError::Cancelled
         | ProviderError::Unauthorized(_)
         | ProviderError::BadRequest(_)
+        | ProviderError::OutcomeUnknown(_)
         | ProviderError::Malformed(_) => ReviewFailure::Permanent,
     }
 }

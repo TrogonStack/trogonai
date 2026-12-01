@@ -76,6 +76,7 @@ impl HttpTransport for Scripted {
 fn spec() -> ConfiguredProviderSpec {
     static NEXT_IDENTITY: AtomicU8 = AtomicU8::new(1);
     ConfiguredProviderSpec {
+        unknown_outcome: trogonai_harness_gateway::UnknownOutcome::Retry,
         min_request_interval: None,
         session_header: None,
         id: "router".to_owned(),

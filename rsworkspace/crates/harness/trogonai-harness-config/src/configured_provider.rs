@@ -11,7 +11,7 @@ use trogonai_harness_auth::configured_credentials::{ConfiguredCredentialSlot, Co
 use trogonai_harness_gateway::chat_completions_protocol::{
     SystemMessages as WireSystemMessages, ToolChoiceMode as Wire,
 };
-use trogonai_harness_gateway::{AnthropicVersion, SessionHeader, ThinkingBinding, ThinkingMode};
+use trogonai_harness_gateway::{AnthropicVersion, SessionHeader, ThinkingBinding, ThinkingMode, UnknownOutcome};
 use trogonai_harness_types::provider::ConfiguredProviderRegistry;
 use trogonai_harness_types::{EffortName, ModelId};
 
@@ -98,6 +98,9 @@ pub enum ParseError {
     /// `min_request_interval_ms` was not a positive whole number.
     #[error("invalid request interval")]
     InvalidRequestInterval,
+    /// `unknown_outcome` is not `retry` or `stop`.
+    #[error("invalid unknown outcome")]
+    InvalidUnknownOutcome,
     /// `plan_usage` names no plan-usage format the runtime reads.
     #[error("invalid plan usage")]
     InvalidPlanUsage,
@@ -244,6 +247,8 @@ pub struct Definition {
     /// The header each turn carries the conversation id in, when the
     /// provider asks for one.
     pub session_header: Option<SessionHeader>,
+    /// Whether a request the provider may already have served is sent again.
+    pub unknown_outcome: UnknownOutcome,
     /// How the provider reports plan limits, when it has a plan to report.
     pub plan_usage: Option<PlanUsage>,
 }
@@ -310,6 +315,7 @@ fn builtins() -> &'static [Definition] {
                 default_model: Some("claude-opus-5-5".to_owned()),
                 min_request_interval: None,
                 session_header: None,
+                unknown_outcome: UnknownOutcome::Retry,
                 plan_usage: None,
             },
             Definition {
@@ -344,6 +350,7 @@ fn builtins() -> &'static [Definition] {
                 // Adaptive pacing learns the free tier's limit from its refusals.
                 min_request_interval: None,
                 session_header: None,
+                unknown_outcome: UnknownOutcome::Retry,
                 plan_usage: None,
             },
             opencode(OPENCODE_PROVIDER_ID, "https://opencode.ai/inference/openai/v1"),
@@ -374,6 +381,7 @@ fn opencode(id: &str, base_url: &str) -> Definition {
         reviewer_model: None,
         model_metadata: Vec::new(),
         default_model: None,
+        unknown_outcome: UnknownOutcome::Retry,
         min_request_interval: None,
         session_header: Some(SessionHeader::new(OPENCODE_SESSION_HEADER).expect("a well-formed session header")),
         // Only the Go subscription has allowance windows to report.
@@ -448,6 +456,7 @@ impl Definition {
             reviewer_model: self.reviewer_model.clone(),
             binding_identity: self.binding_identity(),
             session_header: self.session_header.clone(),
+            unknown_outcome: self.unknown_outcome,
             model_metadata: self
                 .model_metadata
                 .iter()
@@ -718,6 +727,7 @@ fn parse_definition(id: &str, value: &Value) -> Result<Definition, ParseError> {
             "model_metadata",
             "min_request_interval_ms",
             "session_header",
+            "unknown_outcome",
             "list_models",
             "plan_usage",
         ],
@@ -832,6 +842,11 @@ fn parse_definition(id: &str, value: &Value) -> Result<Definition, ParseError> {
         session_header: match object.get("session_header") {
             None => None,
             Some(value) => Some(parse_session_header(value)?),
+        },
+        unknown_outcome: match object.get("unknown_outcome").map(Value::as_str) {
+            None | Some(Some("retry")) => UnknownOutcome::Retry,
+            Some(Some("stop")) => UnknownOutcome::Stop,
+            Some(_) => return Err(ParseError::InvalidUnknownOutcome),
         },
         plan_usage: match object.get("plan_usage").map(Value::as_str) {
             None => None,

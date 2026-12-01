@@ -282,6 +282,35 @@ fn a_provider_without_a_request_interval_is_not_paced() {
 }
 
 #[test]
+fn an_unknown_outcome_policy_reaches_the_provider_spec_on_every_protocol() {
+    for protocol in ["openai-chat-completions", "anthropic-messages", "openai-responses"] {
+        for (setting, expected) in [
+            ("", UnknownOutcome::Retry),
+            (r#","unknown_outcome":"retry""#, UnknownOutcome::Retry),
+            (r#","unknown_outcome":"stop""#, UnknownOutcome::Stop),
+        ] {
+            let json = format!(
+                r#"{{"metered":{{"protocol":"{protocol}","base_url":"http://127.0.0.1:4010/v1","auth":{{"type":"none"}}{setting}}}}}"#
+            );
+            let registry = Registry::parse_json(&json).expect("valid provider");
+            let definition = registry.get("metered").expect("declared provider");
+            assert_eq!(definition.provider_spec().unknown_outcome, expected, "{json}");
+        }
+    }
+}
+
+#[test]
+fn an_unknown_outcome_policy_outside_its_two_words_is_refused() {
+    for value in [r#""ask""#, r#""Stop""#, "true", "null"] {
+        assert_eq!(
+            Registry::parse_json(&local_provider_json(&format!(r#""unknown_outcome":{value}"#))),
+            Err(ParseError::InvalidUnknownOutcome),
+            "{value}"
+        );
+    }
+}
+
+#[test]
 fn a_request_interval_that_is_not_a_positive_whole_number_of_milliseconds_is_refused() {
     for (value, expected) in [
         ("0", ParseError::InvalidRequestInterval),
