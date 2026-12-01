@@ -56,12 +56,16 @@ pub struct Scenario {
 }
 
 /// Kills the broker process when the test ends, however it ends.
-struct Broker(Child);
+struct Broker {
+    child: Child,
+    /// The empty home the broker runs with, removed once the broker is gone.
+    _home: tempfile::TempDir,
+}
 
 impl Broker {
     /// How the broker ended, when it has.
     fn exit(&mut self) -> Option<String> {
-        match self.0.try_wait() {
+        match self.child.try_wait() {
             Ok(Some(status)) => Some(status.to_string()),
             Ok(None) => None,
             Err(error) => Some(error.to_string()),
@@ -71,8 +75,8 @@ impl Broker {
 
 impl Drop for Broker {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
@@ -373,8 +377,10 @@ fn lease_request(scenario: &Scenario, tenant: &TenantId) -> Result<LeaseRequest,
 }
 
 fn spawn_broker(scenario: &Scenario, nats_url: &str, signing_seed: &str) -> Result<Broker, Fault> {
+    let home = tempfile::tempdir()?;
     let child = Command::new(env!("CARGO_BIN_EXE_trogon-sandbox-broker"))
         .env_clear()
+        .env("HOME", home.path())
         .env("NATS_URL", nats_url)
         .env("SANDBOX_AUTHZ_ENFORCE", "false")
         .env("SANDBOX_ENFORCE_IMAGE_ALLOWLIST", "true")
@@ -394,7 +400,7 @@ fn spawn_broker(scenario: &Scenario, nats_url: &str, signing_seed: &str) -> Resu
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()?;
-    Ok(Broker(child))
+    Ok(Broker { child, _home: home })
 }
 
 /// Waits until the broker lists the worker's provider with the worker's isolation tier.

@@ -135,7 +135,7 @@ async fn failed_allocations_keep_what_could_not_be_released_until_cancelled() ->
     let request = lease_request_with(json!({"image": snapshot_image(&artifact)?}))?;
     {
         let mut state = world.cluster.state();
-        state.fail_creates.push("jobs".into());
+        state.fail_creates.push("secrets".into());
         state.fail_deletes = 100;
     }
     assert!(world.provider.lease(&request, &lease).await.is_err());

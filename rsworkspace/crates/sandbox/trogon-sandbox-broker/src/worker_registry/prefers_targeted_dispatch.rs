@@ -9,9 +9,11 @@ pub fn prefers_targeted_dispatch(provider: ProviderKind) -> bool {
         ProviderKind::AzureContainerApps
             | ProviderKind::Daytona
             | ProviderKind::E2b
+            | ProviderKind::K8sMicroVm
             | ProviderKind::KubeVirt
             | ProviderKind::LocalDocker
             | ProviderKind::Modal
+            | ProviderKind::Substrate
             | ProviderKind::Vercel
     )
 }

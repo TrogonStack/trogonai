@@ -15,7 +15,10 @@ use std::time::Duration;
 use ensure_support::Boxed;
 use native_recovery_response_support::{Facade, Fault};
 use restart_support::{Fixture, Lease};
-use trogon_sandbox_contract::{LeaseError, ProviderKind, SandboxFreezeRequest, SandboxFreezeResponse};
+use trogon_sandbox_contract::{
+    ExactSandboxFreezeRequest, LeaseError, ProviderCleanupResponse, ProviderKind, SandboxFreezeRequest,
+    SandboxFreezeResponse, SandboxId, SandboxPauseObservation,
+};
 use trogon_sandbox_e2b_worker::{ApiError, E2bApi, E2bConfig};
 use trogon_sandbox_protocol::subjects;
 
@@ -85,7 +88,45 @@ async fn observe_pause_conflict(inspection: ConflictInspection) -> Result<(), Bo
             ));
         }
     }
+    let request = ExactSandboxFreezeRequest {
+        lease_id: lease.id.clone(),
+        sandbox_id: grant.sandbox_id.clone(),
+    };
+    let subject = subjects::provider_inspect_pause(ProviderKind::E2b, &lease.id);
+    let observation: SandboxPauseObservation = lease.request(&fixture, subject.clone(), &request).await?;
+    assert_eq!(
+        observation,
+        match inspection {
+            ConflictInspection::Paused => SandboxPauseObservation::FullSnapshot,
+            ConflictInspection::Running => SandboxPauseObservation::Running,
+            ConflictInspection::Unavailable => SandboxPauseObservation::Unconfirmed,
+        }
+    );
+    let inspections = facade.counts().exact_gets;
+    let mismatched = ExactSandboxFreezeRequest {
+        sandbox_id: SandboxId::new("another-sandbox")?,
+        ..request
+    };
+    let observation: SandboxPauseObservation = lease.request(&fixture, subject, &mismatched).await?;
+    assert_eq!(observation, SandboxPauseObservation::Unconfirmed);
+    assert_eq!(facade.counts().exact_gets, inspections);
+    assert_eq!(control.pauses.load(Ordering::SeqCst), before + 1);
+    assert_eq!(control.connects.load(Ordering::SeqCst), 0);
+
+    // Recovery may restore a completed manual pause. A running sandbox needs
+    // no connect, and an unavailable inspection cannot authorize one.
+    let settle_subject = subjects::provider_settle_pause(ProviderKind::E2b, &lease.id);
+    let exact = ExactSandboxFreezeRequest {
+        lease_id: lease.id.clone(),
+        sandbox_id: grant.sandbox_id.clone(),
+    };
     if !matches!(inspection, ConflictInspection::Paused) {
+        let settled: SandboxFreezeResponse = lease.request(&fixture, settle_subject, &exact).await?;
+        assert_eq!(
+            matches!(settled, SandboxFreezeResponse::Done),
+            matches!(inspection, ConflictInspection::Running)
+        );
+        assert_eq!(control.connects.load(Ordering::SeqCst), 0);
         facade.set_fault(None);
         control.allow_lifecycle.store(true, Ordering::SeqCst);
         let inspections = facade.counts().exact_gets;
@@ -115,4 +156,64 @@ async fn pause_conflict_on_running_sandbox_is_denied_and_can_retry() -> Result<(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pause_conflict_with_unavailable_inspection_is_denied_and_can_retry() -> Result<(), Boxed> {
     observe_pause_conflict(ConflictInspection::Unavailable).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_delayed_native_pause_fences_replacement_resume_and_allows_exact_cleanup() -> Result<(), Boxed> {
+    let fixture = Fixture::start("delayed-pause", 65).await?;
+    let control = &fixture.api.control;
+    control.allow_lifecycle.store(true, Ordering::SeqCst);
+    let (mut worker, heartbeat) = fixture.boot(&fixture.api.url, &fixture.native.url).await?;
+    let lease = Lease::new(&heartbeat, "delayed-pause", &[])?;
+    let grant = lease.grant(&fixture).await?;
+    let observer = E2bApi::new(
+        E2bConfig::new(fixture.api.url.clone(), "e2b.test", "fixture-key")?,
+        Duration::from_secs(5),
+    )?;
+    let held = {
+        let accepted = control.hold_next_pause();
+        let original = pause(&fixture, &lease);
+        tokio::pin!(original);
+        let held = tokio::select! {
+            reached = tokio::time::timeout(Duration::from_secs(5), accepted) => reached??,
+            reply = &mut original => panic!("original worker replied before its pause landed: {reply:?}"),
+        };
+        worker.kill()?;
+        held
+    };
+    let (mut replacement, recovered) = fixture.boot(&fixture.api.url, &fixture.native.url).await?;
+    assert_eq!(recovered.capacity.current_leases, 1);
+    assert_eq!(observer.get_sandbox(grant.sandbox_id.as_str()).await?.state, "running");
+    let request = SandboxFreezeRequest {
+        lease_id: lease.id.clone(),
+    };
+    for subject in [
+        subjects::provider_pause(ProviderKind::E2b, &lease.id),
+        subjects::provider_resume(ProviderKind::E2b, &lease.id),
+    ] {
+        let response: SandboxFreezeResponse = lease.request(&fixture, subject, &request).await?;
+        assert!(matches!(
+            response,
+            SandboxFreezeResponse::Denied(LeaseError::Backend { .. })
+        ));
+    }
+    held.release.send(()).expect("provider still holds request");
+    tokio::time::timeout(Duration::from_secs(5), held.applied).await??;
+    assert_eq!(observer.get_sandbox(grant.sandbox_id.as_str()).await?.state, "paused");
+    assert_eq!(control.pauses.load(Ordering::SeqCst), 1);
+    assert_eq!(control.connects.load(Ordering::SeqCst), 0);
+    // A second restart sees a paused native sandbox and retains the same cleanup authority.
+    replacement.kill()?;
+    let (mut final_worker, _) = fixture.boot(&fixture.api.url, &fixture.native.url).await?;
+    assert!(matches!(
+        lease.release(&fixture).await?,
+        ProviderCleanupResponse::Cleaned { .. }
+    ));
+    assert_eq!(control.deletes.load(Ordering::SeqCst), 1);
+    assert!(matches!(
+        observer.get_sandbox(grant.sandbox_id.as_str()).await,
+        Err(ApiError::NotFound(_))
+    ));
+    final_worker.stop()?;
+    fixture.finish().await
 }

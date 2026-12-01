@@ -107,6 +107,7 @@ async fn search_preserves_recursive_globs_regex_case_and_result_limits_without_f
         exec.handle_file_op(&fixture.sandbox, &request(small_files)).await,
         FileOpResponse::SearchResults {
             matches: vec![],
+            skipped: vec![],
             files_scanned: 0,
             truncated: false.into()
         }

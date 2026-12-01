@@ -76,7 +76,7 @@ fn what_cannot_be_cloned_is_refused() -> TestResult {
 
 #[test]
 fn a_host_path_and_an_s3_volume_are_refused() -> TestResult {
-    let host: WorkspaceSource = serde_json::from_value(json!({"host_mount": {"path": "/srv"}}))?;
+    let host: WorkspaceSource = serde_json::from_value(json!({"host_mount": {"path": "/srv", "readonly": false}}))?;
     assert!(refused(&host));
     let s3: WorkspaceSource =
         serde_json::from_value(json!({"s3_volume": {"bucket": "b", "prefix": "p", "mode": "read_write"}}))?;

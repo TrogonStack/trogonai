@@ -1,0 +1,391 @@
+//! The OTLP exporter component against a loopback collector, so nothing here
+//! reaches the internet.
+//!
+//! These need `target/components/trogonai-otlp-exporter.wasm` (`mise run
+//! component-otlp-exporter`). They are ignored by default for that reason;
+//! run them with `--ignored` after building it.
+
+use std::collections::VecDeque;
+use std::num::NonZeroU64;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
+
+use opentelemetry_proto::tonic::collector::metrics::v1::ExportMetricsServiceRequest;
+use opentelemetry_proto::tonic::collector::trace::v1::ExportTraceServiceRequest;
+use prost::Message;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use trogonai_harness_host::Entropy;
+use trogonai_harness_host_native::otlp_export::types::ExportError;
+use trogonai_harness_host_native::otlp_export::{ExporterConfig, OtlpExport, OtlpExporterComponent, exporter_engine};
+use trogonai_harness_telemetry::TelemetrySink;
+use trogonai_harness_telemetry::{
+    ModelCallRecord, ModelPurpose, SpanMint, SpanPosition, TelemetryRecord, TelemetryScope, ToolCallRecord, ToolKind,
+    ToolOutcome, TurnFinishedRecord, TurnOutcome, TurnStartedRecord,
+};
+use trogonai_harness_types::{ProviderUsage, SessionId, ToolCallId, ToolName};
+
+/// One request the collector received.
+#[derive(Debug, Clone)]
+struct Received {
+    method: String,
+    path: String,
+    content_type: String,
+    body: Vec<u8>,
+}
+
+/// A loopback collector that answers each request with the next scripted
+/// status, then with `200` once the script runs out.
+struct Collector {
+    port: u16,
+    received: Arc<Mutex<Vec<Received>>>,
+}
+
+impl Collector {
+    async fn start(script: Vec<(u16, &'static str)>) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let port = listener.local_addr().expect("address").port();
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&received);
+        let script = Arc::new(Mutex::new(VecDeque::from(script)));
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    return;
+                };
+                let seen = Arc::clone(&seen);
+                let script = Arc::clone(&script);
+                tokio::spawn(async move {
+                    let mut request = Vec::new();
+                    let mut chunk = [0_u8; 4096];
+                    let head_end = loop {
+                        if let Some(at) = request.windows(4).position(|w| w == b"\r\n\r\n") {
+                            break at + 4;
+                        }
+                        match stream.read(&mut chunk).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(read) => request.extend_from_slice(&chunk[..read]),
+                        }
+                    };
+                    let head = String::from_utf8_lossy(&request[..head_end]).into_owned();
+                    let header = |name: &str| {
+                        head.lines()
+                            .find_map(|line| {
+                                let (key, value) = line.split_once(':')?;
+                                key.trim().eq_ignore_ascii_case(name).then(|| value.trim().to_owned())
+                            })
+                            .unwrap_or_default()
+                    };
+                    let length: usize = header("content-length").parse().unwrap_or(0);
+                    while request.len() < head_end + length {
+                        match stream.read(&mut chunk).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(read) => request.extend_from_slice(&chunk[..read]),
+                        }
+                    }
+                    let mut words = head.split_whitespace();
+                    seen.lock().expect("received").push(Received {
+                        method: words.next().unwrap_or_default().to_owned(),
+                        path: words.next().unwrap_or_default().to_owned(),
+                        content_type: header("content-type"),
+                        body: request[head_end..head_end + length].to_vec(),
+                    });
+                    let (status, extra) = script.lock().expect("script").pop_front().unwrap_or((200, ""));
+                    let response = format!(
+                        "HTTP/1.1 {status} Scripted\r\nContent-Type: application/x-protobuf\r\n{extra}Content-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                    let _ = stream.write_all(response.as_bytes()).await;
+                    let _ = stream.shutdown().await;
+                });
+            }
+        });
+        Self { port, received }
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("http://127.0.0.1:{}{path}", self.port)
+    }
+
+    fn received(&self) -> Vec<Received> {
+        self.received.lock().expect("received").clone()
+    }
+}
+
+struct Counting(AtomicU8);
+
+impl Entropy for Counting {
+    fn fill(&self, bytes: &mut [u8]) {
+        for byte in bytes {
+            *byte = self.0.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+        }
+    }
+}
+
+fn config(collector: &Collector) -> ExporterConfig {
+    ExporterConfig {
+        traces_endpoint: Some(collector.url("/v1/traces")),
+        metrics_endpoint: Some(collector.url("/v1/metrics")),
+        headers: Vec::new(),
+        timeout: Duration::from_secs(10),
+        resource: vec![("service.name".to_owned(), "exporter-under-test".to_owned())],
+        agent_name: "trogonai".to_owned(),
+    }
+}
+
+fn artifact() -> Vec<u8> {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../target/components/trogonai-otlp-exporter.wasm");
+    std::fs::read(&path).expect("needs target/components/trogonai-otlp-exporter.wasm")
+}
+
+/// Keeps the engine's epoch moving while a test drives an instance directly,
+/// as the export thread does for [`OtlpExport`].
+struct Ticker(Arc<std::sync::atomic::AtomicBool>);
+
+impl Ticker {
+    fn start(engine: &wasmtime::Engine) -> Self {
+        let running = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let engine = engine.clone();
+        let ticking = Arc::clone(&running);
+        std::thread::spawn(move || {
+            while ticking.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(10));
+                engine.increment_epoch();
+            }
+        });
+        Self(running)
+    }
+}
+
+impl Drop for Ticker {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Relaxed);
+    }
+}
+
+async fn loaded(config: &ExporterConfig) -> (OtlpExporterComponent, Ticker) {
+    let engine = exporter_engine().expect("an engine");
+    let ticker = Ticker::start(&engine);
+    let exporter = OtlpExporterComponent::load(&engine, &artifact(), config)
+        .await
+        .expect("the exporter loads");
+    (exporter, ticker)
+}
+
+fn scope() -> TelemetryScope {
+    TelemetryScope {
+        session: Some(SessionId::new("exporter-session").unwrap()),
+        turn: Some(NonZeroU64::MIN),
+        step: Some(NonZeroU64::MIN),
+        subagent: None,
+    }
+}
+
+/// A whole turn: its opening, one request, one tool call and its ending.
+fn turn() -> (TurnStartedRecord, Vec<TelemetryRecord>) {
+    let entropy = Counting(AtomicU8::new(0));
+    let mint = SpanMint::new(&entropy);
+    let root = SpanPosition {
+        context: mint.root(),
+        parent: None,
+    };
+    let child = || SpanPosition {
+        context: mint.child_of(&root.context),
+        parent: Some(root.context.span_id),
+    };
+    let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+    let started = TurnStartedRecord {
+        span: root,
+        scope: scope(),
+        started_at: at,
+        trace_state: None,
+        previous_turn: None,
+    };
+    let records = vec![
+        TelemetryRecord::TurnStarted(started.clone()),
+        TelemetryRecord::ModelCall(Box::new(ModelCallRecord {
+            span: child(),
+            scope: scope(),
+            started_at: at,
+            duration: Duration::from_millis(800),
+            first_output_at: Some(at + Duration::from_millis(200)),
+            purpose: ModelPurpose::Agent,
+            attempt: 1,
+            provider: Some("anthropic".to_owned()),
+            requested_model: "a-model".to_owned(),
+            response_model: None,
+            response_id: None,
+            usage: Some(ProviderUsage {
+                input_tokens: Some(1_000),
+                output_tokens: Some(50),
+                ..ProviderUsage::default()
+            }),
+            finish_reason: Some("tool_calls".to_owned()),
+            failure: None,
+        })),
+        TelemetryRecord::ToolCall(ToolCallRecord {
+            span: child(),
+            scope: scope(),
+            started_at: at + Duration::from_secs(1),
+            duration: Duration::from_millis(30),
+            tool: ToolName::new("read_file").unwrap(),
+            call_id: ToolCallId::new("call-1").unwrap(),
+            kind: ToolKind::Builtin,
+            outcome: ToolOutcome::Succeeded,
+        }),
+        TelemetryRecord::TurnFinished(TurnFinishedRecord {
+            span: root,
+            scope: scope(),
+            started_at: at,
+            duration: Duration::from_secs(3),
+            outcome: TurnOutcome::Completed,
+        }),
+    ];
+    (started, records)
+}
+
+fn span_names(body: &[u8]) -> Vec<String> {
+    ExportTraceServiceRequest::decode(body)
+        .expect("a trace request")
+        .resource_spans
+        .into_iter()
+        .flat_map(|resource| resource.scope_spans)
+        .flat_map(|scope| scope.spans)
+        .map(|span| span.name)
+        .collect()
+}
+
+#[tokio::test]
+#[ignore = "needs target/components/trogonai-otlp-exporter.wasm"]
+async fn a_turn_reaches_the_collector_as_two_protobuf_posts() -> Result<(), Box<dyn std::error::Error>> {
+    let collector = Collector::start(Vec::new()).await;
+    let (mut exporter, _ticker) = loaded(&config(&collector)).await;
+
+    let report = exporter.send(&turn().1).await?.expect("the export is accepted");
+
+    assert_eq!(report.spans_sent, 3);
+    assert_eq!(report.retries, 0);
+    assert!(report.data_points_sent > 0);
+    let received = collector.received();
+    assert_eq!(received.len(), 2);
+    assert!(
+        received
+            .iter()
+            .all(|request| request.method == "POST" && request.content_type == "application/x-protobuf")
+    );
+    assert_eq!(received[0].path, "/v1/traces");
+    assert_eq!(
+        span_names(&received[0].body),
+        ["chat a-model", "execute_tool read_file", "invoke_agent trogonai"]
+    );
+    assert_eq!(received[1].path, "/v1/metrics");
+    let metrics = ExportMetricsServiceRequest::decode(received[1].body.as_slice())?;
+    let names: Vec<String> = metrics
+        .resource_metrics
+        .into_iter()
+        .flat_map(|resource| resource.scope_metrics)
+        .flat_map(|scope| scope.metrics)
+        .map(|metric| metric.name)
+        .collect();
+    assert!(names.contains(&"gen_ai.client.operation.duration".to_owned()));
+    assert!(names.contains(&"gen_ai.client.inference.usage.input_tokens".to_owned()));
+    assert!(names.contains(&"gen_ai.execute_tool.duration".to_owned()));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs target/components/trogonai-otlp-exporter.wasm"]
+async fn an_overloaded_collector_is_asked_again_after_the_wait_it_names() -> Result<(), Box<dyn std::error::Error>> {
+    let collector = Collector::start(vec![(503, "Retry-After: 0\r\n")]).await;
+    let (mut exporter, _ticker) = loaded(&config(&collector)).await;
+
+    let report = exporter.send(&turn().1).await?.expect("accepted on the retry");
+
+    assert_eq!(report.retries, 1);
+    let paths: Vec<String> = collector.received().into_iter().map(|r| r.path).collect();
+    assert_eq!(paths, ["/v1/traces", "/v1/traces", "/v1/metrics"]);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs target/components/trogonai-otlp-exporter.wasm"]
+async fn a_refusal_the_specification_calls_final_is_not_sent_again() -> Result<(), Box<dyn std::error::Error>> {
+    let collector = Collector::start(vec![(400, ""), (400, "")]).await;
+    let (mut exporter, _ticker) = loaded(&config(&collector)).await;
+
+    let answer = exporter.send(&turn().1).await?;
+
+    assert!(matches!(answer, Err(ExportError::Rejected(400))), "{answer:?}");
+    let paths: Vec<String> = collector.received().into_iter().map(|r| r.path).collect();
+    assert_eq!(paths, ["/v1/traces", "/v1/metrics"]);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs target/components/trogonai-otlp-exporter.wasm"]
+async fn a_turn_still_open_at_shutdown_is_sent_as_abandoned() -> Result<(), Box<dyn std::error::Error>> {
+    let collector = Collector::start(Vec::new()).await;
+    let (mut exporter, _ticker) = loaded(&config(&collector)).await;
+    let (started, _) = turn();
+    exporter
+        .send(&[TelemetryRecord::TurnStarted(started)])
+        .await?
+        .expect("accepted");
+
+    let report = exporter.shutdown().await?.expect("accepted");
+
+    assert_eq!(report.spans_sent, 1);
+    let traces: Vec<Received> = collector
+        .received()
+        .into_iter()
+        .filter(|request| request.path == "/v1/traces")
+        .collect();
+    assert_eq!(traces.len(), 1);
+    assert_eq!(span_names(&traces[0].body), ["invoke_agent trogonai"]);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs target/components/trogonai-otlp-exporter.wasm"]
+async fn an_endpoint_that_is_not_a_url_is_refused_before_anything_loads() -> Result<(), Box<dyn std::error::Error>> {
+    let collector = Collector::start(Vec::new()).await;
+    let mut broken = config(&collector);
+    broken.metrics_endpoint = Some("collector.example/v1/metrics".to_owned());
+
+    let engine = exporter_engine()?;
+    let refused = OtlpExporterComponent::load(&engine, &artifact(), &broken).await;
+
+    assert!(refused.is_err());
+    assert!(collector.received().is_empty());
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs target/components/trogonai-otlp-exporter.wasm"]
+async fn the_sink_sends_what_it_buffered_when_it_shuts_down() -> Result<(), Box<dyn std::error::Error>> {
+    let collector = Collector::start(Vec::new()).await;
+    let export = OtlpExport::start(
+        artifact(),
+        config(&collector),
+        Arc::new(trogonai_harness_host::Tracer::disabled()),
+    )?;
+    for record in turn().1 {
+        export.record(record);
+    }
+
+    let shut = Arc::clone(&export);
+    tokio::task::spawn_blocking(move || shut.shutdown(Duration::from_secs(10))).await?;
+
+    let traces: Vec<Received> = collector
+        .received()
+        .into_iter()
+        .filter(|request| request.path == "/v1/traces")
+        .collect();
+    assert_eq!(traces.len(), 1);
+    assert_eq!(span_names(&traces[0].body).len(), 3);
+    assert_eq!(export.counts().spans_sent.load(Ordering::Relaxed), 3);
+    export.record(turn().1.remove(0));
+    assert_eq!(export.counts().records_dropped.load(Ordering::Relaxed), 1);
+    Ok(())
+}

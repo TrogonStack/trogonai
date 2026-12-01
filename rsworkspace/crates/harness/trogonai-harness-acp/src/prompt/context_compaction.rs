@@ -1,0 +1,354 @@
+//! Durable model-context compaction shared by ACP and typed guest prompts.
+
+use crate::active_session::ActiveSessionState;
+use crate::jsonrpc::{RpcError, error_code};
+use crate::prompt::context::AcpContext;
+use crate::prompt::handle_prompt::SharedTurn;
+use crate::prompt_seam::TerminalOutcome;
+use crate::server::ServerHost;
+use async_trait::async_trait;
+use futures_util::StreamExt;
+use trogonai_harness_agent::context_compaction::{CompactionPolicy, ContextCompactionRequest, ResultStorage, compact};
+use trogonai_harness_agent::runtime_deps::{CompactionCommitError, ContextCompactionCommitEffect};
+use trogonai_harness_contracts::provider::ProviderOptions;
+use trogonai_harness_host::trace::TraceContext;
+use trogonai_harness_types::history::{
+    AssistantHistoryTurn, CompactedSummaryHistoryTurn, ContextHistoryCut, HistoryTurn,
+};
+
+pub(crate) async fn commit_compaction(
+    session: &ActiveSessionState,
+    host: &ServerHost,
+    summary: CompactedSummaryHistoryTurn,
+    prefix: Option<AssistantHistoryTurn>,
+    cut: Option<ContextHistoryCut>,
+) -> Result<CompactedSummaryHistoryTurn, CompactionCommitError> {
+    if summary.summary.trim().is_empty() || prefix.as_ref().is_some_and(|prefix| !prefix.assistant.is_empty()) {
+        return Err(CompactionCommitError::new("invalid context compaction"));
+    }
+    let error = |error: &dyn std::fmt::Display| CompactionCommitError::new(error.to_string());
+    let mut log = session.log.lock().await;
+    if session.journal.is_attached() {
+        let state = session
+            .journal
+            .replace_history(summary.clone(), prefix.clone(), cut)
+            .await
+            .map_err(|e| error(&e))?;
+        let HistoryTurn::CompactedSummary(summary) = &state.history()[state.context_history_start()] else {
+            return Err(CompactionCommitError::new("missing committed compaction"));
+        };
+        let summary = summary.clone();
+        session
+            .runtime
+            .borrow_mut()
+            .restore_shared_history(
+                std::sync::Arc::new(state.history().to_vec()),
+                state.context_history_start(),
+            )
+            .map_err(|e| error(&e))?;
+        if let Some(writable) = log.as_mut() {
+            if let Err(failure) = writable
+                .commit_context_compaction(summary.clone(), prefix, cut, &host.session_host())
+                .await
+            {
+                session.journal.fence().await;
+                return Err(error(&failure));
+            }
+        } else {
+            let has_wasm = session.wasm.borrow().is_some();
+            if has_wasm
+                && let Err(failure) = session
+                    .history_turn_committer
+                    .commit_context_history(session, host)
+                    .await
+            {
+                session.journal.fence().await;
+                return Err(error(&failure));
+            }
+        }
+        session.publish_kernel_snapshot(state.open_turn().map(|open| open.resume_checkpoint()));
+        return Ok(summary);
+    }
+    let mut history = session.runtime.borrow().snapshot_history();
+    let context_start = session.runtime.borrow().context_history_start();
+    if let Some(prefix) = &prefix {
+        history.push(HistoryTurn::Assistant(Box::new(prefix.clone())));
+    }
+    let raw = trogonai_harness_session::context_history::raw_history_turn_count(&history);
+    let summary = CompactedSummaryHistoryTurn::new(summary.summary, raw, history.len() - raw + 1);
+    let retained = match cut {
+        Some(cut) => trogonai_harness_session::context_history::prepare_compacted_history(
+            &history[context_start..],
+            summary.clone(),
+            cut,
+        )
+        .map_err(|e| error(&e))?,
+        None => vec![HistoryTurn::CompactedSummary(summary.clone())],
+    };
+    let start = history.len();
+    history.extend(retained);
+    if let Some(writable) = log.as_mut() {
+        writable
+            .commit_context_compaction(summary.clone(), prefix, cut, &host.session_host())
+            .await
+            .map_err(|e| error(&e))?;
+        session
+            .runtime
+            .borrow_mut()
+            .restore_shared_history(std::sync::Arc::new(history), start)
+            .map_err(|e| error(&e))?;
+    } else if session.wasm.borrow().is_some() {
+        let previous = session.runtime.borrow().snapshot_history();
+        session
+            .runtime
+            .borrow_mut()
+            .restore_shared_history(std::sync::Arc::new(history), start)
+            .map_err(|e| error(&e))?;
+        if let Err(failure) = session
+            .history_turn_committer
+            .commit_context_history(session, host)
+            .await
+        {
+            session
+                .runtime
+                .borrow_mut()
+                .restore_shared_history(std::sync::Arc::new(previous), context_start)
+                .map_err(|e| error(&e))?;
+            session.journal.fence().await;
+            return Err(error(&failure));
+        }
+    } else {
+        return Err(CompactionCommitError::new(
+            "this session does not support durable compaction",
+        ));
+    }
+    let checkpoint = log
+        .as_ref()
+        .and_then(|writable| writable.state().recovery_checkpoint.clone())
+        .or_else(|| {
+            session
+                .wasm
+                .borrow()
+                .as_ref()
+                .and_then(|wasm| wasm.state.recovery_checkpoint.clone())
+        });
+    session.publish_kernel_snapshot(checkpoint);
+    Ok(summary)
+}
+
+impl<Transport> AcpContext<Transport> {
+    /// Commits a summary before replacing the runtime's model context.
+    pub async fn commit_context_compaction(
+        &self,
+        summary: CompactedSummaryHistoryTurn,
+        active_prefix: Option<AssistantHistoryTurn>,
+        retained_from: Option<ContextHistoryCut>,
+    ) -> Result<(), CompactionCommitError> {
+        let handles = self.handles();
+        let summary = commit_compaction(
+            &handles.session,
+            &handles.host,
+            summary.clone(),
+            active_prefix,
+            retained_from,
+        )
+        .await?;
+        self.observe(trogonai_harness_output::session_event::SessionEvent::Compaction {
+            summary: summary.summary,
+            removed_turn_count: summary.removed_turn_count as u64,
+            compaction_count: summary.compaction_count as u64,
+        });
+        Ok(())
+    }
+}
+
+#[async_trait(?Send)]
+impl<Transport> ContextCompactionCommitEffect for SharedTurn<Transport> {
+    #[allow(clippy::await_holding_refcell_ref)]
+    async fn commit(
+        &self,
+        summary: CompactedSummaryHistoryTurn,
+        active_prefix: Option<AssistantHistoryTurn>,
+        retained_from: Option<ContextHistoryCut>,
+    ) -> Result<(), CompactionCommitError> {
+        self.shared()
+            .borrow()
+            .commit_context_compaction(summary, active_prefix, retained_from)
+            .await
+    }
+}
+
+pub(crate) fn is_compaction_prompt(params: Option<&serde_json::Value>) -> bool {
+    params
+        .and_then(|params| params["prompt"].as_array())
+        .is_some_and(|blocks| blocks.len() == 1 && blocks[0]["type"] == "text" && blocks[0]["text"] == "/compact")
+}
+
+pub(crate) async fn compact_prompt<T: trogonai_harness_host::http::HttpTransport + Clone + 'static>(
+    handles: crate::prompt_seam::PromptHandles<T>,
+) -> crate::prompt_seam::TerminalOutcome {
+    let result = run_compaction(&handles).await;
+    match result {
+        Ok(summary) => {
+            if let Some(observer) = &handles.observation {
+                let turn = trogonai_harness_types::TurnId::new(handles.host.tracer.next_turn().get());
+                observer.observe(
+                    &handles.session.session_id,
+                    turn,
+                    trogonai_harness_output::session_event::SessionEvent::Compaction {
+                        summary: summary.summary,
+                        removed_turn_count: summary.removed_turn_count as u64,
+                        compaction_count: summary.compaction_count as u64,
+                    },
+                );
+            }
+            TerminalOutcome::StopReason(crate::wire::StopReason::EndTurn)
+        }
+        Err(error) => TerminalOutcome::RpcError(RpcError::new(error_code::INTERNAL_ERROR, error.to_string())),
+    }
+}
+
+async fn run_compaction<T: trogonai_harness_host::http::HttpTransport + Clone + 'static>(
+    handles: &crate::prompt_seam::PromptHandles<T>,
+) -> Result<CompactedSummaryHistoryTurn, CompactionCommitError> {
+    let history = {
+        let runtime = handles.session.runtime.borrow();
+        runtime.history()[runtime.context_history_start()..].to_vec()
+    };
+    let raw = trogonai_harness_session::context_history::raw_history_turn_count(&history);
+    if raw < 2 {
+        return Err(CompactionCommitError::new("there is no older context to compact"));
+    }
+    if handles
+        .session
+        .journal
+        .state()
+        .await
+        .is_some_and(|state| state.open_turn().is_some())
+    {
+        return Err(CompactionCommitError::new(
+            "an interrupted turn must be resolved before compaction",
+        ));
+    }
+    let retain = history
+        .iter()
+        .rposition(|turn| !matches!(turn, HistoryTurn::CompactedSummary(_)))
+        .expect("raw turns checked");
+    let mut messages = Vec::new();
+    trogonai_harness_session::history_messages::append_history_messages(&mut messages, &history[..retain]);
+    let settings = handles.session.settings().clone();
+    let provider = crate::server::stream_provider_for(
+        &handles.cfg,
+        settings.provider,
+        &handles.connection.borrow(),
+        &handles.host,
+        handles.session.cancel_token.clone(),
+        Some(&handles.session.session_id),
+    );
+    let provider = CompactionProvider {
+        inner: handles.session.journal.guard_provider(provider),
+        usage: Default::default(),
+    };
+    // A `/compact` is no turn, so its summary request is reported on its
+    // own, as the root of a trace, when this host reports anything.
+    let telemetry = handles
+        .host
+        .telemetry
+        .as_ref()
+        .map(|sink| crate::prompt::trace_context::session_telemetry(handles, sink).detached());
+    let compacted = compact(
+        &provider,
+        &messages,
+        &mut ResultStorage::Unavailable,
+        ContextCompactionRequest {
+            cooperative_pulse: None,
+            model: settings.model,
+            retry_count: 0,
+            cancel: &handles.session.cancel_token,
+            accepted_tokens: 2048,
+            max_output_tokens: Some(2048),
+            deadline: None,
+            compactor_input_tokens: Some(24_000),
+            provider_options: ProviderOptions::default(),
+            policy: CompactionPolicy::Legacy,
+            usage: None,
+            trace: TraceContext::default(),
+            tracer: &handles.host.tracer,
+            clock: handles.host.clock.as_ref(),
+            journal: Some(handles.session.diagnostics.as_ref()),
+            retained_context: &[],
+            observation: None,
+            telemetry: telemetry.as_ref(),
+            network: Some(handles.session.diagnostics.as_ref()),
+        },
+    )
+    .await
+    .map_err(|error| CompactionCommitError::new(error.to_string()))?;
+    let replies = std::mem::take(&mut *provider.usage.lock().expect("compaction usage lock"));
+    for usage in replies {
+        handles
+            .session
+            .persist_reply_usage(
+                &handles.host,
+                trogonai_harness_session::reply_usage::ReplyUsage {
+                    id: trogonai_harness_session::event_log::EventIdentifier::generate(handles.host.entropy.as_ref()),
+                    usage,
+                },
+            )
+            .await
+            .map_err(|error| CompactionCommitError::new(error.to_string()))?;
+    }
+    commit_compaction(
+        &handles.session,
+        &handles.host,
+        CompactedSummaryHistoryTurn::new(compacted.handoff, 0, 0),
+        None,
+        Some(ContextHistoryCut {
+            turns: raw - 1,
+            tool_steps: 0,
+            steering: 0,
+            external_observations: 0,
+        }),
+    )
+    .await
+}
+
+struct CompactionProvider {
+    inner: std::sync::Arc<dyn trogonai_harness_contracts::provider::StreamProvider>,
+    usage: std::sync::Arc<std::sync::Mutex<Vec<trogonai_harness_types::ProviderUsage>>>,
+}
+
+#[async_trait]
+impl trogonai_harness_contracts::provider::StreamProvider for CompactionProvider {
+    async fn models(
+        &self,
+    ) -> Result<Vec<trogonai_harness_types::ModelId>, trogonai_harness_contracts::provider::ProviderError> {
+        self.inner.models().await
+    }
+
+    async fn premium_latency_capability(
+        &self,
+        model: &trogonai_harness_types::ModelId,
+        routing: &trogonai_harness_types::ProviderRouting,
+    ) -> Result<
+        trogonai_harness_types::service_tier::PremiumLatencyCapability,
+        trogonai_harness_contracts::provider::ProviderError,
+    > {
+        self.inner.premium_latency_capability(model, routing).await
+    }
+
+    async fn stream(
+        &self,
+        request: trogonai_harness_contracts::provider::ProviderRequest,
+    ) -> Result<trogonai_harness_contracts::provider::EventStream, trogonai_harness_contracts::provider::ProviderError>
+    {
+        let usage = self.usage.clone();
+        let stream = self.inner.stream(request).await?;
+        Ok(Box::pin(stream.map(move |event| {
+            if let Ok(trogonai_harness_contracts::provider::StreamEvent::Finished(completion)) = &event {
+                usage.lock().expect("compaction usage lock").push(completion.usage);
+            }
+            event
+        })))
+    }
+}

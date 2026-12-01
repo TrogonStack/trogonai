@@ -77,6 +77,9 @@ fn granted(reply: ProviderDispatchReply) -> anyhow::Result<ProviderLease> {
         ProviderDispatchReply::NativeRejected { .. } => {
             anyhow::bail!("actual worker rejected native options")
         }
+        ProviderDispatchReply::Unavailable { .. } => {
+            anyhow::bail!("actual worker could not act on the dispatch")
+        }
     }
 }
 
@@ -304,7 +307,7 @@ async fn production_worker_adopts_exact_signed_targeted_assignment_once() -> any
     nats.client.flush().await?;
     let mut worker = targeted_process_support::worker(&nats, &directory.path().join("state"), &owner, &signer)?;
     let observation = async {
-        let message = tokio::time::timeout(Duration::from_secs(15), heartbeats.next()).await?
+        let message = tokio::time::timeout(targeted_process_support::WORKER_READY_TIMEOUT, heartbeats.next()).await?
             .context("the actual owned Docker worker did not publish a heartbeat")?;
         let heartbeat: WorkerHeartbeat = serde_json::from_slice(&message.payload)?;
         ensure!(heartbeat.provider == ProviderKind::LocalDocker && worker.is_alive()?, "heartbeat did not come from the live owned Docker worker");
@@ -435,7 +438,7 @@ async fn assigned_rollback_refuses_before_restoring_or_replacing_exact_native_cu
         let mut heartbeats = nats.client.subscribe(trogon_sandbox_protocol::subjects::worker_heartbeat_filter(ProviderKind::LocalDocker)).await?;
         nats.client.flush().await?;
         worker = Some(targeted_process_support::worker_with_registry(&nats, &state, &owner, &signer, &snapshot.reference.registry)?);
-        let message = tokio::time::timeout(Duration::from_secs(15), heartbeats.next()).await?
+        let message = tokio::time::timeout(targeted_process_support::WORKER_READY_TIMEOUT, heartbeats.next()).await?
             .context("actual assigned-rollback worker heartbeat absent")?;
         let heartbeat: WorkerHeartbeat = serde_json::from_slice(&message.payload)?;
         ensure!(worker.as_mut().context("fixture state not prepared")?.is_alive()? && heartbeat.provider == ProviderKind::LocalDocker
@@ -656,7 +659,7 @@ async fn assigned_lease_cleanup_survives_canonical_fence_loss_without_restoring_
     let mut grants: Vec<(ProviderDispatchPayload, ProviderLease)> = Vec::new();
     let mut fault: Option<CanonicalFenceFault> = None;
     let observed = std::panic::AssertUnwindSafe(async {
-        let message = tokio::time::timeout(Duration::from_secs(15), heartbeats.next()).await?
+        let message = tokio::time::timeout(targeted_process_support::WORKER_READY_TIMEOUT, heartbeats.next()).await?
             .context("actual cleanup-fixture worker heartbeat absent")?;
         let heartbeat: WorkerHeartbeat = serde_json::from_slice(&message.payload)?;
         ensure!(worker.is_alive()? && heartbeat.provider == ProviderKind::LocalDocker

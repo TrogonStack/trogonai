@@ -409,7 +409,8 @@ impl<C: ContainerAccess> ContainerSource<'_, C> {
         if out.truncated.is_truncated() {
             return Err(too_big());
         }
-        let manifest = Manifest::from_stat_output(&String::from_utf8_lossy(&out.stdout));
+        let manifest = Manifest::from_stat_output(&String::from_utf8_lossy(&out.stdout))
+            .map_err(|error| FileOpResponse::from(FileOpError::from(error)))?;
         if manifest.len() > FileOp::TRACKING_MAX_ENTRIES {
             return Err(too_big());
         }

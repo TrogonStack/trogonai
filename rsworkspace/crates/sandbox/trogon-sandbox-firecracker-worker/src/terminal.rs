@@ -73,9 +73,15 @@ pub struct FirecrackerTerminals {
 
 impl FirecrackerTerminals {
     /// Terminals whose replay ring is sized by
-    /// [`trogon_sandbox_protocol::TERMINAL_REPLAY_BYTES_ENV`] in `env`.
-    pub fn new(sink: Arc<dyn FrameSink>, env: &impl ReadEnv) -> Arc<Self> {
-        Self::with_replay_bytes(sink, trogon_sandbox_protocol::terminal_replay_bytes_from_env(env))
+    /// [`trogon_sandbox_protocol::TERMINAL_REPLAY_BYTES_ENV`] in `env`. A set but unusable value is an error.
+    pub fn new(
+        sink: Arc<dyn FrameSink>,
+        env: &impl ReadEnv,
+    ) -> Result<Arc<Self>, trogon_sandbox_protocol::TerminalReplayBytesError> {
+        Ok(Self::with_replay_bytes(
+            sink,
+            trogon_sandbox_protocol::terminal_replay_bytes_from_env(env)?,
+        ))
     }
 
     /// Terminals with a replay ring of `replay_bytes` each (zero: no replay).

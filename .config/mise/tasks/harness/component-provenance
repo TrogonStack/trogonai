@@ -1,0 +1,292 @@
+#!/usr/bin/env sh
+#MISE description="Record where target/components/*.wasm came from"
+# The component tests link against bindings generated from wit/ at compile
+# time but load artifacts built by `mise run components` at some earlier
+# time. Nothing else ties the two together, so tests/support/mod.rs reads the
+# record this script writes and refuses an artifact whose bytes or wit/ tree
+# are not the ones recorded. A test that passed against a stale guest is not
+# evidence of anything.
+#
+# Usage: mise run harness:component-provenance -- [artifact...]
+# Writes target/components/provenance.json. Run from the repository root.
+set -eu
+
+ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
+cd "$ROOT/rsworkspace"
+
+out_dir="target/components"
+if [ "${1:-}" = "--output-directory" ]; then
+  out_dir="$2"
+  shift 2
+fi
+out="$out_dir/provenance.json"
+mkdir -p "$out_dir"
+
+# The SHA-256 of the named file, or of stdin when none is named. Linux has
+# coreutils' sha256sum, macOS ships shasum, and a Linux host without perl has
+# no shasum. Both print `<sha256>  <name>`, so either gives the same digest.
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$@"
+  else
+    shasum -a 256 "$@"
+  fi | cut -d' ' -f1
+}
+
+# Every file under wit/, in byte order of its path, digested as the lines
+# `<sha256>  <path>` that sha256sum and shasum print. tests/support/mod.rs
+# computes the same value in Rust; keep the two in step.
+wit_sha256=$(
+  find wit -type f | LC_ALL=C sort | while IFS= read -r file; do
+    printf '%s  %s\n' "$(sha256_of "$file")" "$file"
+  done | sha256_of
+)
+
+commit=$(git rev-parse HEAD 2>/dev/null || echo unknown)
+if git diff --quiet HEAD -- . 2>/dev/null && [ -z "$(git ls-files --others --exclude-standard 2>/dev/null)" ]; then
+  dirty=false
+else
+  dirty=true
+fi
+
+wasm_tools_bin="$(mise which wasm-tools --tool "wasm-tools@$(mise current wasm-tools)")"
+
+artifacts=""
+for artifact in "$@"; do
+  name=$(basename "$artifact")
+  [ -z "$artifacts" ] || artifacts="$artifacts,"
+  artifacts="$artifacts
+    \"$name\": \"$(sha256_of "$artifact")\""
+done
+
+cat >"$out" <<EOF
+{
+  "built_at": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+  "commit": "$commit",
+  "dirty": $dirty,
+  "rustc": "$(rustc --version)",
+  "wasm_tools": "$("$wasm_tools_bin" --version)",
+  "wasm_tools_sha256": "$(sha256_of "$wasm_tools_bin")",
+  "target": "wasm32-unknown-unknown",
+  "profile": "release",
+  "wit_sha256": "$wit_sha256",
+  "artifacts": {$artifacts
+  }
+}
+EOF
+
+python3 - "$out" <<'PY'
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+record_path = Path(sys.argv[1])
+record = json.loads(record_path.read_text())
+guests = {
+    "trogonai-reference-hook-second.wasm": (
+        "crates/harness/trogonai-harness-reference-hook",
+        "../.config/mise/tasks/harness/component-test-fixtures",
+    ),
+    "trogonai-reference-hook-invalid.wasm": (
+        "crates/harness/trogonai-harness-reference-hook",
+        "../.config/mise/tasks/harness/component-test-fixtures",
+    ),
+    "trogonai-reference-hook-observer-only.wasm": (
+        "crates/harness/trogonai-harness-reference-hook",
+        "../.config/mise/tasks/harness/component-test-fixtures",
+    ),
+    "trogonai-reference-hook-status.wasm": (
+        "crates/harness/trogonai-harness-reference-hook",
+        "../.config/mise/tasks/harness/component-test-fixtures",
+    ),
+    "trogonai-reference-provider.wasm": (
+        "crates/harness/trogonai-harness-reference-provider",
+        "../.config/mise/tasks/harness/component-reference-roles",
+    ),
+    "trogonai-reference-hook.wasm": (
+        "crates/harness/trogonai-harness-reference-hook",
+        "../.config/mise/tasks/harness/component-reference-roles",
+    ),
+    "trogonai-reference-mcp-server.wasm": (
+        "crates/harness/trogonai-harness-reference-mcp-server",
+        "../.config/mise/tasks/harness/component-reference-roles",
+    ),
+    "trogonai-tool-trap-fixture.wasm": (
+        "crates/harness/trogonai-harness-tool-trap-fixture",
+        "../.config/mise/tasks/harness/component-test-fixtures",
+    ),
+    "trogonai-workspace-read-tool.wasm": (
+        "crates/harness/trogonai-harness-workspace-read-tool",
+        "../.config/mise/tasks/harness/component-workspace-read-tool",
+    ),
+    "trogonai-list-files-tool.wasm": (
+        "crates/harness/trogonai-harness-workspace-read-tool",
+        "../.config/mise/tasks/harness/component-workspace-read-tool",
+    ),
+    "trogonai-grep-tool.wasm": (
+        "crates/harness/trogonai-harness-search-tool",
+        "../.config/mise/tasks/harness/component-search-tool",
+    ),
+    "trogonai-glob-tool.wasm": (
+        "crates/harness/trogonai-harness-search-tool",
+        "../.config/mise/tasks/harness/component-search-tool",
+    ),
+    "trogonai-write-tool.wasm": (
+        "crates/harness/trogonai-harness-mutation-tool",
+        "../.config/mise/tasks/harness/component-mutation-tool",
+    ),
+    "trogonai-edit-tool.wasm": (
+        "crates/harness/trogonai-harness-mutation-tool",
+        "../.config/mise/tasks/harness/component-mutation-tool",
+    ),
+    "trogonai-create-folder-tool.wasm": (
+        "crates/harness/trogonai-harness-mutation-tool",
+        "../.config/mise/tasks/harness/component-mutation-tool",
+    ),
+    "trogonai-delete-tool.wasm": (
+        "crates/harness/trogonai-harness-mutation-tool",
+        "../.config/mise/tasks/harness/component-mutation-tool",
+    ),
+    "trogonai-rename-tool.wasm": (
+        "crates/harness/trogonai-harness-mutation-tool",
+        "../.config/mise/tasks/harness/component-mutation-tool",
+    ),
+    "trogonai-copy-tool.wasm": (
+        "crates/harness/trogonai-harness-mutation-tool",
+        "../.config/mise/tasks/harness/component-mutation-tool",
+    ),
+    "trogonai-herdr-hook.wasm": (
+        "crates/harness/trogonai-harness-herdr-hook",
+        "../.config/mise/tasks/harness/component-herdr-hook",
+    ),
+    "trogonai-http-tool.wasm": (
+        "crates/harness/trogonai-harness-http-tool",
+        "../.config/mise/tasks/harness/component-http-tool",
+    ),
+    "trogonai-otlp-exporter.wasm": (
+        "crates/harness/trogonai-harness-otlp-exporter",
+        "../.config/mise/tasks/harness/component-otlp-exporter",
+    ),
+    "trogonai-core.wasm": (
+        "crates/harness/trogonai-harness-core-component",
+        "../.config/mise/tasks/harness/component-core",
+    ),
+    "trogonai-term.wasm": (
+        "crates/harness/trogonai-harness-term",
+        "../.config/mise/tasks/harness/component-term",
+    ),
+    "trogonai-embed.wasm": (
+        "crates/harness/trogonai-harness-core-component",
+        "../.config/mise/tasks/harness/component-embed",
+    ),
+    "trogonai-durable-embed.wasm": (
+        "crates/harness/trogonai-harness-core-component",
+        "../.config/mise/tasks/harness/component-durable-embed",
+    ),
+    "trogonai-durable-bound-embed.wasm": (
+        "crates/harness/trogonai-harness-core-component",
+        "../.config/mise/tasks/harness/component-durable-bound-embed",
+    ),
+    "trogonai-desktop-tool.wasm": (
+        "crates/harness/trogonai-harness-desktop-tool",
+        "../.config/mise/tasks/harness/component-desktop-tool",
+    ),
+    "trogonai-check-tool.wasm": (
+        "crates/harness/trogonai-harness-check-tool",
+        "../.config/mise/tasks/harness/component-check-tool",
+    ),
+    "trogonai-process-tool.wasm": (
+        "crates/harness/trogonai-harness-process-tool",
+        "../.config/mise/tasks/harness/component-process-tool",
+    ),
+    "trogonai-pty-tool.wasm": (
+        "crates/harness/trogonai-harness-pty-tool",
+        "../.config/mise/tasks/harness/component-pty-tool",
+    ),
+    "trogonai-lsp.wasm": (
+        "crates/harness/trogonai-harness-lsp-component",
+        "../.config/mise/tasks/harness/component-lsp",
+    ),
+    "trogonai-contract-checker.wasm": (
+        "crates/harness/trogonai-harness-contract-checker",
+        "../.config/mise/tasks/harness/component-contract-checker",
+    ),
+    "trogonai-contract-approver.wasm": (
+        "crates/harness/trogonai-harness-reference-contract-approver",
+        "../.config/mise/tasks/harness/component-contract-approver",
+    ),
+    "trogonai-wasi-p3-proof.wasm": (
+        "crates/harness/trogonai-harness-wasi-p3-proof",
+        "../.config/mise/tasks/harness/component-proof",
+    ),
+    "trogonai-script-sandbox.wasm": (
+        "standalone/trogonai-harness-script-sandbox",
+        "../.config/mise/tasks/harness/component-script-sandbox",
+    ),
+}
+
+# The crates outside its own that an artifact compiles in. The core component
+# is a thin export of the guest runtime, so the runtime counts for it too. Keep
+# this in step with `shared_source_directories` in the host crate's tests.
+core_shared = (
+    "crates/harness/trogonai-harness-guest-runtime",
+    "crates/harness/trogonai-harness-acp",
+    "crates/harness/trogonai-harness-composition",
+)
+shared_directories = {
+    "trogonai-core.wasm": core_shared,
+    "trogonai-embed.wasm": core_shared,
+    "trogonai-durable-embed.wasm": core_shared,
+    "trogonai-durable-bound-embed.wasm": core_shared,
+    "trogonai-term.wasm": core_shared + (
+        "crates/harness/trogonai-harness-core", "crates/harness/trogonai-harness-tui",
+    ),
+}
+
+# A standalone guest keeps its build output in its own target/, which is not
+# a source input.
+def collect(directory, paths, skip=frozenset()):
+    for path in directory.iterdir():
+        if path in skip:
+            continue
+        if path.is_dir():
+            collect(path, paths, skip)
+        elif path.is_file():
+            paths.add(path)
+
+for named in record["artifacts"]:
+    if named not in guests:
+        continue
+    guest, task = guests[named]
+    paths = set()
+    collect(Path(guest), paths, frozenset({Path(guest) / "target"}))
+    for directory in shared_directories.get(named, ()):
+        collect(Path(directory), paths)
+    if named == "trogonai-embed.wasm":
+        paths.add(Path("../.config/mise/tasks/harness/component-core"))
+    if named in {"trogonai-durable-embed.wasm", "trogonai-durable-bound-embed.wasm"}:
+        paths.add(Path("wasm-shared/context_adapter.rs"))
+    if named in {
+        "trogonai-core.wasm", "trogonai-embed.wasm", "trogonai-durable-embed.wasm", "trogonai-durable-bound-embed.wasm",
+        "trogonai-term.wasm",
+    }:
+        paths.add(Path("wasm-shared/wasi_clock.rs"))
+    for name in (
+        "Cargo.toml", "Cargo.lock", "../.config/mise/tasks/harness/components",
+        "../.config/mise/tasks/harness/component-provenance", task,
+    ):
+        path = Path(name)
+        if path.is_file():
+            paths.add(path)
+    if Path(".cargo").is_dir():
+        collect(Path(".cargo"), paths)
+    record.setdefault("source_inputs", {})[named] = {
+        path.as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(paths)
+    }
+
+record_path.write_text(json.dumps(record, indent=2) + "\n")
+PY
+
+echo "Provenance: $out"

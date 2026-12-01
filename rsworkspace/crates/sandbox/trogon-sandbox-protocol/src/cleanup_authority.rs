@@ -1,4 +1,4 @@
-use trogon_sandbox_contract::{ProviderCleanupRequest, ProviderCleanupResponse};
+use trogon_sandbox_contract::{ProviderCleanupRequest, ProviderCleanupResponse, TenantId};
 
 use crate::constants::INVALID_CLEANUP_SCOPE;
 use crate::{VerbScope, VerifiedVerbScope};
@@ -25,5 +25,25 @@ pub fn refused_cleanup(request: &ProviderCleanupRequest) -> ProviderCleanupRespo
     ProviderCleanupResponse::Failed {
         identity: request.identity.clone(),
         message: INVALID_CLEANUP_SCOPE.to_owned(),
+    }
+}
+
+/// Answers the targeted cleanup `request`, which arrived on `subject` carrying exactly `body` with the verified
+/// `scope`: runs `cleanup` for the signed tenant when [`cleanup_authority`] grants it, and answers any other with
+/// [`refused_cleanup`]. The tenant lets the ledger refuse a cleanup signed for a lease another tenant holds.
+pub async fn answer_signed_cleanup<F, Fut>(
+    scope: Option<VerifiedVerbScope>,
+    subject: &str,
+    body: &[u8],
+    request: &ProviderCleanupRequest,
+    cleanup: F,
+) -> ProviderCleanupResponse
+where
+    F: FnOnce(TenantId) -> Fut,
+    Fut: Future<Output = ProviderCleanupResponse>,
+{
+    match cleanup_authority(scope, subject, body, request) {
+        Some(scope) => cleanup(scope.tenant).await,
+        None => refused_cleanup(request),
     }
 }

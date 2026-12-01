@@ -16,6 +16,9 @@ pub enum LaunchError {
     /// An insecure registry is not a valid host.
     #[error("invalid insecure registry: {0}")]
     Registry(#[from] RegistryHostError),
+    /// The OCI client could not be built.
+    #[error("failed to open the OCI client: {0}")]
+    Oci(#[from] trogon_sandbox_oci::OciError),
     /// The runtime could not be built.
     #[error("failed to initialise the Hyperlight runtime: {0}")]
     Runtime(#[from] RuntimeError),

@@ -1,0 +1,33 @@
+[package]
+name = "trogonai-harness-otlp-exporter"
+description = "otlp-exporter role guest: ships the agent's span and metric records to an OTLP/HTTP collector behind the trogonstack:trogonai-telemetry interface."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+publish = false
+
+[lib]
+name = "trogonai_harness_otlp_exporter"
+crate-type = ["cdylib", "rlib"]
+
+# The bindings and the HTTP client exist only in the component. Everything
+# else is plain Rust, so the encoder and the aggregation are tested natively.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+futures-util = { workspace = true, features = ["std"] }
+wit-bindgen = { version = "=0.62.0", default-features = true, features = ["async-spawn", "inter-task-wakeup"] }
+
+[dev-dependencies]
+# The upstream generated OTLP messages, used only to decode what this crate
+# encodes: an independent check of every field number and wire type.
+opentelemetry-proto = { version = "=0.33.1", default-features = false, features = ["gen-tonic-messages", "trace", "metrics"] }
+prost = { workspace = true }
+
+[lints.rust]
+unsafe_code = "deny"
+unexpected_cfgs = { level = "deny", check-cfg = ['cfg(coverage)', 'cfg(coverage_nightly)', 'cfg(dylint_lib, values(any()))'] }
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

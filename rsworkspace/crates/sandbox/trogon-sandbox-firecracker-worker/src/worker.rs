@@ -198,7 +198,7 @@ pub async fn run(
 ) -> anyhow::Result<()> {
     let authority =
         trogon_sandbox_protocol::AuthorityConfig::new(trogon_sandbox_protocol::AuthorityMode::from_env(env)?);
-    let replay_bytes = trogon_sandbox_protocol::terminal_replay_bytes_from_env(env);
+    let replay_bytes = trogon_sandbox_protocol::terminal_replay_bytes_from_env(env)?;
     serve(client, js, provider, worker_id, cancel, authority, replay_bytes).await
 }
 
@@ -241,7 +241,7 @@ async fn serve(
         subjects::worker_dispatch(ProviderKind::Firecracker, ledger.worker_id()),
     )
     .await?;
-    let mut cleanup_sub = subscribe_verified(
+    let mut cleanup_sub = trogon_sandbox_protocol::subscribe_verified_context(
         &client,
         subjects::worker_cleanup(ProviderKind::Firecracker, ledger.worker_id()),
     )
@@ -269,7 +269,7 @@ async fn serve(
         let provider = provider.clone();
         move |request: trogon_sandbox_contract::ProviderCleanupRequest| {
             let provider = provider.clone();
-            async move { Ok::<_, AuthorityHostError>(provider.cleanup_dispatch(&request).await) }
+            async move { Ok::<_, AuthorityHostError>(provider.cleanup_dispatch(&request, None).await) }
         }
     });
     let guard = trogon_sandbox_protocol::AuthorityGuard::new(
@@ -307,13 +307,13 @@ async fn serve(
                     }
                 });
             }
-            Some(msg) = cleanup_sub.next() => {
+            Some(verified) = cleanup_sub.next() => {
                 let provider = Arc::clone(&provider);
                 let client = client.clone();
                 tasks.spawn(async move {
+                    let trogon_sandbox_protocol::VerifiedRequest { message: msg, scope } = verified;
                     let result = async {
-                        let request: trogon_sandbox_contract::ProviderCleanupRequest = serde_json::from_slice(&msg.payload)?;
-                        let response = provider.cleanup_dispatch(&request).await;
+                        let response = provider.answer_cleanup(msg.subject.as_str(), &msg.payload, scope).await?;
                         if let Some(reply) = msg.reply { client.publish(reply, serde_json::to_vec(&response)?.into()).await?; }
                         anyhow::Ok(())
                     }.await;
@@ -533,7 +533,7 @@ pub(crate) fn build_heartbeat(
         cached_digests,
         profile,
         warm_pool_population: std::collections::HashMap::new(),
-        dispatch_protocol: trogon_sandbox_contract::WorkerDispatchProtocol::TargetedV1,
+        dispatch_protocol: trogon_sandbox_protocol::announced_dispatch_protocol(true),
         native_volume_bindings: Default::default(),
     }
 }
@@ -611,9 +611,7 @@ async fn handle_lease_msg(
     if let Some(subject) = reply {
         let body = match &result {
             Ok(lease) => serde_json::to_vec(lease)?,
-            Err(e) => serde_json::to_vec(&replies::ProviderErrorReply {
-                provider_error: &e.to_string(),
-            })?,
+            Err(e) => serde_json::to_vec(&replies::launch_failure(e))?,
         };
         client.publish(subject, body.into()).await?;
     }

@@ -17,7 +17,7 @@ pub enum WorkspaceSource {
     /// A directory on the worker's host.
     HostMount {
         path: String,
-        #[serde(default, rename = "readonly")]
+        #[serde(rename = "readonly")]
         access: HostMountAccess,
     },
     /// An S3 prefix mounted in `mode`, optionally seeded from a snapshot.

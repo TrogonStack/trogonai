@@ -37,7 +37,7 @@ impl SessionKeyMint {
                     lease_id: lease_id.clone(),
                 },
                 ttl_seconds,
-                requester: Some(requester),
+                requester,
             })
             .await?;
         Ok(SessionCredential {

@@ -13,8 +13,6 @@ pub enum VercelDispatchError {
     Untargeted,
     #[error("the dispatch is addressed to another worker or provider")]
     TargetMismatch,
-    #[error("the attempt has no receipt, so the sandbox to delete is unknown")]
-    CleanupWithoutReceipt,
     #[error("this worker holds another sandbox for the lease")]
     ForeignSandbox,
     #[error(transparent)]
@@ -23,4 +21,13 @@ pub enum VercelDispatchError {
     Provider(#[from] VercelProviderError),
     #[error(transparent)]
     Api(#[from] VercelApiError),
+}
+
+impl trogon_sandbox_protocol::LedgerFailure for VercelDispatchError {
+    fn ledger_failure(&self) -> Option<&trogon_sandbox_protocol::AttemptLedgerError> {
+        match self {
+            Self::Ledger(error) => Some(error),
+            _ => None,
+        }
+    }
 }

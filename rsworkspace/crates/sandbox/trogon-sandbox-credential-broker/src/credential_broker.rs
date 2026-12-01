@@ -5,8 +5,7 @@ use async_nats::jetstream;
 use tracing::{info, warn};
 use trogon_sandbox_contract::{
     CredentialAck, CredentialAuditEvent, CredentialError, CredentialId, CredentialIssueRequest,
-    CredentialIssueResponse, CredentialProvider, CredentialRevokeRequest, CredentialRotateRequest, ServiceAccountId,
-    TenantId, TokenId,
+    CredentialIssueResponse, CredentialProvider, CredentialRevokeRequest, CredentialRotateRequest, TenantId, TokenId,
 };
 
 use crate::{
@@ -122,14 +121,13 @@ impl CredentialBroker {
             .issue(&credential_id, &request.scope, token_value, request.ttl_seconds)
             .await
             .map_err(backend)?;
-        let requester = request.requester.unwrap_or_else(|| ServiceAccountId::new("unknown"));
         self.audit(CredentialAuditEvent::Issued {
             tenant: tenant.clone(),
             credential_id: credential_id.clone(),
             token_id: response.token_id.clone(),
             scope: request.scope,
             ttl_seconds: request.ttl_seconds,
-            requester,
+            requester: request.requester,
             at: SystemTime::now(),
         })
         .await;

@@ -30,6 +30,7 @@ mod host_mount;
 mod image_label;
 mod image_ref;
 mod k8s_error;
+mod k8s_label_value;
 mod k8s_microvm_config;
 mod k8s_microvm_handle;
 mod k8s_microvm_provider;
@@ -51,6 +52,8 @@ mod k8s_ownership_error;
 mod k8s_ownership_lease;
 mod k8s_ownership_provider;
 mod k8s_ownership_receipt;
+mod k8s_receipt_recorder;
+pub use k8s_receipt_recorder::K8sReceiptRecorder;
 mod k8s_ownership_resource_kind;
 mod k8s_provider_error;
 mod k8s_secrets;
@@ -100,7 +103,8 @@ pub use clone_credentials::CloneCredentials;
 pub use commit_sha::CommitSha;
 pub use commit_sha_error::CommitShaError;
 pub use docker::constants::{
-    DEFAULT_DOCKER_SOCKET, DOCKER_LABEL_LEASE_ID, DOCKER_LABEL_OWNER, DOCKER_LABEL_ROLE, WORKSPACE_MOUNT_PATH,
+    DEFAULT_DOCKER_SOCKET, DOCKER_LABEL_ATTEMPT_ID, DOCKER_LABEL_LEASE_ID, DOCKER_LABEL_OWNER, DOCKER_LABEL_ROLE,
+    WORKSPACE_MOUNT_PATH,
 };
 pub use docker_engine::DockerEngine;
 pub use docker_engine_bollard::BollardEngine;

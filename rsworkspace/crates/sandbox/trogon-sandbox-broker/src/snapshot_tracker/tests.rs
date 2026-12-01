@@ -195,7 +195,7 @@ async fn removing_another_tenants_snapshot_reads_as_not_found_and_keeps_it() -> 
         live_store,
         Arc::new(trogon_sandbox_oci::OciClient::new(
             trogon_sandbox_oci::OciClientConfig::default(),
-        )),
+        )?),
         "registry.example.com".to_string(),
     );
 

@@ -2,6 +2,12 @@
 resolver = "2"
 members = ["crates/*/*", "wasm-components/*", "cli/*"]
 default-members = ["crates/*/*", "cli/*"]
+# A standalone consumer package with its own workspace root; CI builds it outside this workspace.
+exclude = [
+  "crates/harness/trogonai-harness-host-native/tests/fixtures/fresh-consumer",
+  "crates/harness/trogonai-harness-rap-host/tests/fixtures/consumer",
+  "crates/harness/trogonai-harness-sdk/tests/fixtures/consumer",
+]
 
 # Both entries load into one rustc lint store, so a lint name may be declared by
 # only one of them. `trogonai_dylint` holds rules not yet moved to the shared
@@ -67,6 +73,7 @@ trogon-service-config = { path = "crates/platform/trogon-service-config" }
 trogon-sandbox-aca-worker = { path = "crates/sandbox/trogon-sandbox-aca-worker" }
 trogon-sandbox-actor-agent = { path = "crates/sandbox/trogon-sandbox-actor-agent", default-features = false }
 trogon-sandbox-admin = { path = "crates/sandbox/trogon-sandbox-admin" }
+trogon-sandbox-agent37-worker = { path = "crates/sandbox/trogon-sandbox-agent37-worker" }
 trogon-sandbox-auth = { path = "crates/sandbox/trogon-sandbox-auth" }
 trogon-sandbox-broker = { path = "crates/sandbox/trogon-sandbox-broker" }
 trogon-sandbox-capability-matrix = { path = "crates/sandbox/trogon-sandbox-capability-matrix" }
@@ -137,6 +144,41 @@ trogonai-harness-workspace = { path = "crates/harness/trogonai-harness-workspace
 trogonai-harness-text = { path = "crates/harness/trogonai-harness-text" }
 trogonai-harness-types = { path = "crates/harness/trogonai-harness-types" }
 trogonai-harness-tool-text = { path = "crates/harness/trogonai-harness-tool-text" }
+trogonai-harness-images = { path = "crates/harness/trogonai-harness-images" }
+trogonai-harness-lsp = { path = "crates/harness/trogonai-harness-lsp" }
+trogonai-harness-mcp = { path = "crates/harness/trogonai-harness-mcp" }
+trogonai-harness-contracts = { path = "crates/harness/trogonai-harness-contracts" }
+trogonai-harness-host-native = { path = "crates/harness/trogonai-harness-host-native" }
+trogonai-harness-permissions = { path = "crates/harness/trogonai-harness-permissions" }
+trogonai-harness-exec-docker = { path = "crates/harness/trogonai-harness-exec-docker" }
+trogonai-harness-gateway = { path = "crates/harness/trogonai-harness-gateway" }
+trogonai-harness-tooling = { path = "crates/harness/trogonai-harness-tooling" }
+trogonai-harness-usage = { path = "crates/harness/trogonai-harness-usage" }
+trogonai-harness-config = { path = "crates/harness/trogonai-harness-config" }
+trogonai-harness-output = { path = "crates/harness/trogonai-harness-output" }
+trogonai-harness-session = { path = "crates/harness/trogonai-harness-session" }
+trogonai-harness-background = { path = "crates/harness/trogonai-harness-background" }
+trogonai-harness-commands = { path = "crates/harness/trogonai-harness-commands" }
+trogonai-harness-skills = { path = "crates/harness/trogonai-harness-skills" }
+trogonai-harness-guidance = { path = "crates/harness/trogonai-harness-guidance" }
+trogonai-harness-terminal = { path = "crates/harness/trogonai-harness-terminal" }
+trogonai-harness-usage-ledger = { path = "crates/harness/trogonai-harness-usage-ledger" }
+trogonai-harness-input = { path = "crates/harness/trogonai-harness-input" }
+trogonai-harness-subagent = { path = "crates/harness/trogonai-harness-subagent" }
+trogonai-harness-interaction = { path = "crates/harness/trogonai-harness-interaction" }
+trogonai-harness-tools = { path = "crates/harness/trogonai-harness-tools" }
+trogonai-harness-agent = { path = "crates/harness/trogonai-harness-agent" }
+trogonai-harness-egress = { path = "crates/harness/trogonai-harness-egress" }
+trogonai-harness-render = { path = "crates/harness/trogonai-harness-render" }
+trogonai-harness-tool-roles = { path = "crates/harness/trogonai-harness-tool-roles" }
+trogonai-harness-acp = { path = "crates/harness/trogonai-harness-acp" }
+trogonai-harness-composition = { path = "crates/harness/trogonai-harness-composition" }
+trogonai-harness-core = { path = "crates/harness/trogonai-harness-core" }
+trogonai-harness-tui = { path = "crates/harness/trogonai-harness-tui" }
+trogonai-harness-sdk = { path = "crates/harness/trogonai-harness-sdk" }
+trogonai-harness-cli = { path = "crates/harness/trogonai-harness-cli" }
+trogonai-harness-tui-app = { path = "crates/harness/trogonai-harness-tui-app" }
+trogonai-harness-wasmtime-host = { path = "crates/harness/trogonai-harness-wasmtime-host" }
 
 # A2A
 a2a = { package = "a2a-lf", version = "=0.3.0" }
@@ -165,6 +207,9 @@ agent-client-protocol = { version = "=5.6.1", features = [
 ] }
 # Keep the direct schema pin identical to the SDK's exact requirement so all
 # consumers share one set of protocol types and unified feature flags.
+# trogonai-harness-acp tests turn on `unstable_protocol_v2`, which removes
+# `ProtocolVersion::LATEST` from every crate built alongside them, so name the
+# version (`ProtocolVersion::V1`) instead of relying on `LATEST`.
 agent-client-protocol-schema = { version = "=1.22.0", default-features = false }
 # Server side only: the client feature requires reqwest 0.13, which conflicts
 # with the workspace's exact reqwest pin.
@@ -188,6 +233,7 @@ buffa = { version = "=0.9.2", features = ["json"] }
 buffa-types = { version = "=0.9.2", features = ["json"] }
 buffa-descriptor = { version = "=0.9.2" }
 futures = "=0.3.34"
+futures-channel = { version = "=0.3.34", default-features = false, features = ["std"] }
 futures-core = { version = "=0.3.34", default-features = false, features = ["alloc"] }
 futures-executor = "=0.3.34"
 futures-util = "=0.3.34"
@@ -209,10 +255,11 @@ rusqlite = { version = "=0.43.0", features = ["bundled"] }
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-aws-lc-rs", "macros", "migrate", "postgres", "chrono", "json"] }
 
 # Telegram
-teloxide = { version = "=0.17.0", default-features = false, features = ["macros", "webhooks-axum", "rustls"] }
+teloxide = { version = "=0.17.0", default-features = false, features = ["macros", "webhooks-axum", "rustls", "throttle"] }
 
 # Serialization
 confique = { version = "=0.4.0", features = ["toml"] }
+self_cell = "=1.3.0"
 serde = { version = "=1.0.229", features = ["derive"] }
 semver = "=1.0.28"
 serde_json = "=1.0.154"
@@ -226,6 +273,7 @@ clap = { version = "=4.6.7", features = ["derive", "env"] }
 opentelemetry = "=0.33.1"
 opentelemetry-appender-tracing = "=0.33.1"
 opentelemetry-otlp = "=0.33.0"
+opentelemetry-proto = { version = "=0.33.1", default-features = false }
 opentelemetry-semantic-conventions = { version = "=0.32.1", features = ["semconv_experimental"] }
 opentelemetry_sdk = "=0.33.1"
 prometheus = { version = "=0.14.0", default-features = false }
@@ -267,6 +315,7 @@ signal-hook-registry = "=1.4.8"
 nix = { version = "=0.31.2", default-features = false, features = ["fs", "signal", "term", "user"] }
 chrono = "=0.4.45"
 ipnet = "=2.12.1"
+image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 k8s-openapi = { version = "=0.28.0", features = ["latest"] }
 kube = { version = "=4.2.0", default-features = false, features = ["aws-lc-rs", "client", "runtime", "rustls-tls", "ws"] }
 chrono-tz = "=0.10.4"
@@ -279,7 +328,7 @@ hyperlight-wasm = { git = "https://github.com/yordis/hyperlight-wasm.git", rev =
 # The djs embedding API moves with the engine and djs publishes no crates, so it is pinned to a commit.
 djs-embed = { version = "=0.0.0", git = "https://github.com/earendil-works/djs", rev = "dd9480ebcf7193afdf6569bab7826fd187599f3d" }
 toml = "=1.1.8"
-wasmtime = "=47.0.3"
+wasmtime = "=49.0.7"
 http = "=1.5.0"
 regex = "=1.12.3"
 http-auth = { version = "=0.1.10", default-features = false }
@@ -288,7 +337,7 @@ olpc-cjson = "=0.1.4"
 regress = { version = "=0.12.0", features = ["utf16"] }
 reqwest = { version = "=0.12.28", default-features = false, features = ["json", "rustls-tls", "stream"] }
 rrule = "=0.14.0"
-rustix = { version = "=1.1.4", default-features = false, features = ["fs", "std"] }
+rustix = { version = "=1.1.6", default-features = false, features = ["fs", "std"] }
 russh = { version = "=0.61.2", default-features = false, features = ["aws-lc-rs", "flate2"] }
 sha2 = "=0.11.1"
 which = "=8.0.6"
@@ -332,6 +381,13 @@ filetime = "=0.2.29"
 time = "=0.3.55"
 unicode-ident = "=1.0.24"
 url = "=2.5.9"
+ureq = { version = "=3.4.2", default-features = false, features = ["rustls", "gzip"] }
+httparse = "=1.10.1"
+http-body = "=1.1.0"
+webpki-roots = "=1.0.12"
+ruzstd = "=0.9.1"
+signal-hook = { version = "=0.4.4", default-features = false }
+webpki-root-certs = "=1.0.12"
 deno_core = "=0.410.0"
 walkdir = "=2.5.0"
 uuid = { version = "=1.24.0", features = ["v4", "v7"] }
@@ -340,8 +396,10 @@ prost-reflect = "=0.14.7"
 prost-types = "=0.14.3"
 serde_urlencoded = "=0.7.1"
 serde_yaml = "=0.9.34"
-wasmtime-wasi = "=47.0.3"
-wat = "=1.252.0"
+wasmtime-wasi = "=49.0.7"
+wasmtime-wasi-http = "=49.0.7"
+wat = "=1.258.3"
+wasmparser = "=0.258.3"
 wit-bindgen = "=0.63.0"
 
 # Auth callout
@@ -351,6 +409,7 @@ secrecy = "=0.10.3"
 sigstore = { version = "=0.14.0", default-features = false, features = ["cosign", "registry", "rustls-tls", "verify"] }
 zeroize = "=1.8.2"
 hmac = "=0.13.0"
+hkdf = "=0.13.0"
 jsonwebtoken = { version = "=11.1.0", features = ["rust_crypto"] }
 nats-jwt-rs = "=0.1.1"
 nkeys = { version = "=0.4.5", features = ["xkeys"] }
@@ -372,6 +431,73 @@ subtle = "=2.6.1"
 # The local UTC offset and zone abbreviation for a timestamp, from TZ or the
 # system zone, without unsafe or a libc lookup.
 jiff = { version = "=0.2.38", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+
+# The harness host tests compile wasm components with Cranelift on every run.
+# Unoptimized, that takes long enough under load to outlast the tests'
+# readiness waits and deadlines, so the compiler and its parsers stay optimized
+# in dev and test builds.
+[profile.dev.package.cranelift-assembler-x64]
+opt-level = 3
+
+[profile.dev.package.cranelift-bforest]
+opt-level = 3
+
+[profile.dev.package.cranelift-bitset]
+opt-level = 3
+
+[profile.dev.package.cranelift-codegen]
+opt-level = 3
+
+[profile.dev.package.cranelift-control]
+opt-level = 3
+
+[profile.dev.package.cranelift-entity]
+opt-level = 3
+
+[profile.dev.package.cranelift-frontend]
+opt-level = 3
+
+[profile.dev.package.cranelift-native]
+opt-level = 3
+
+[profile.dev.package.gimli]
+opt-level = 3
+
+[profile.dev.package.object]
+opt-level = 3
+
+[profile.dev.package.regalloc2]
+opt-level = 3
+
+[profile.dev.package.target-lexicon]
+opt-level = 3
+
+[profile.dev.package.wasmparser]
+opt-level = 3
+
+[profile.dev.package.wasmtime]
+opt-level = 3
+
+[profile.dev.package.wasmtime-environ]
+opt-level = 3
+
+[profile.dev.package.wasmtime-internal-cranelift]
+opt-level = 3
+
+[profile.dev.package.wasmtime-internal-core]
+opt-level = 3
+
+[profile.dev.package.wasmtime-internal-unwinder]
+opt-level = 3
+
+[profile.dev.package.wasmtime-internal-fiber]
+opt-level = 3
+
+[profile.dev.package.wasmtime-internal-winch]
+opt-level = 3
+
+[profile.dev.package.winch-codegen]
+opt-level = 3
 
 [profile.release]
 lto = "thin"

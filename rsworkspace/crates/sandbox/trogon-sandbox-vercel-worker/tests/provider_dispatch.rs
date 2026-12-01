@@ -14,11 +14,13 @@ use trogon_sandbox_contract::{
     CancelIntent, DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, ProviderCleanupRequest,
     ProviderCleanupResponse, ProviderDispatchPayload, ProviderKind, WorkerId,
 };
-use trogon_sandbox_protocol::AttemptLedger;
+use trogon_sandbox_protocol::{AttemptLedger, Provider};
 use trogon_sandbox_vercel_worker::{VercelDispatchError, VercelWorkerProvider};
 
 const WORKER: &str = "vercel-worker-1";
-const SANDBOX: &str = "/v2/sandboxes/sbx-a";
+/// A targeted sandbox is named after its attempt.
+const ATTEMPT: &str = "attempt-a";
+const SANDBOX: &str = "/v2/sandboxes/attempt-a";
 
 struct Rig {
     fake: Fake,
@@ -37,7 +39,7 @@ fn ledger(directory: &Path) -> Result<Arc<AttemptLedger>, Boxed> {
 impl Rig {
     async fn start() -> Result<Self, Boxed> {
         let fake = Fake::start().await?;
-        fake.created();
+        fake.created_as(ATTEMPT);
         fake.on("DELETE", SANDBOX, 200, json!({}));
         let directory = tempfile::tempdir()?;
         let provider = fake.provider()?;
@@ -105,7 +107,7 @@ async fn a_targeted_dispatch_receipt_names_the_worker_attempt_and_epoch() -> Tes
 
     let receipt = within(rig.provider.lease_dispatch(&dispatch("l1", "attempt-a")?, None)).await??;
 
-    assert_eq!(receipt.sandbox_id.as_str(), "sbx-a");
+    assert_eq!(receipt.sandbox_id.as_str(), ATTEMPT);
     assert_eq!(receipt.worker_id, Some(WorkerId::new(WORKER)?));
     assert_eq!(receipt.attempt_id, Some(DispatchAttemptId::new("attempt-a")?));
     assert_eq!(receipt.epoch, Some(LeaseEpoch::new(1)?));
@@ -131,8 +133,8 @@ async fn a_cleanup_deletes_the_sandbox_once_and_a_repeat_is_confirmed_without_de
     let rig = Rig::start().await?;
     within(rig.provider.lease_dispatch(&dispatch("l1", "attempt-a")?, None)).await??;
 
-    let first = within(rig.provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?)).await?;
-    let again = within(rig.provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?)).await?;
+    let first = within(rig.provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?, None)).await?;
+    let again = within(rig.provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?, None)).await?;
 
     assert!(cleaned(&first), "{first:?}");
     assert!(cleaned(&again), "{again:?}");
@@ -153,11 +155,11 @@ async fn a_failed_cleanup_is_reported_and_a_retry_deletes_the_sandbox() -> TestR
         vec![(500, json!({"error": {"message": "boom"}})), (200, json!({}))],
     );
 
-    let failed = within(rig.provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?)).await?;
+    let failed = within(rig.provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?, None)).await?;
     assert!(matches!(failed, ProviderCleanupResponse::Failed { .. }), "{failed:?}");
     assert_eq!(rig.provider.active_lease_count().await, 1, "the sandbox is still held");
 
-    let retried = within(rig.provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?)).await?;
+    let retried = within(rig.provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?, None)).await?;
     assert!(cleaned(&retried), "{retried:?}");
     assert_eq!(rig.deletes(), 2);
     assert_eq!(rig.provider.active_lease_count().await, 0);
@@ -169,7 +171,7 @@ async fn a_dispatch_after_its_cleanup_is_refused_without_a_sandbox() -> TestResu
     let rig = Rig::start().await?;
     let payload = dispatch("l1", "attempt-a")?;
     within(rig.provider.lease_dispatch(&payload, None)).await??;
-    within(rig.provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?)).await?;
+    within(rig.provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?, None)).await?;
 
     let again = within(rig.provider.lease_dispatch(&payload, None)).await?;
 
@@ -186,11 +188,103 @@ async fn a_cleanup_after_a_restart_deletes_the_sandbox_the_receipt_names() -> Te
     // The restart lost the worker's own record of the lease, but its sandbox still takes a capacity slot.
     assert_eq!(rig.provider.active_lease_count().await, 1);
 
-    let response = within(rig.provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?)).await?;
+    let response = within(rig.provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?, None)).await?;
 
     assert!(cleaned(&response), "{response:?}");
     assert_eq!(rig.deletes(), 1);
     assert_eq!(rig.provider.active_lease_count().await, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_targeted_create_asks_vercel_for_the_name_the_receipt_records() -> TestResult {
+    let rig = Rig::start().await?;
+
+    let receipt = within(rig.provider.lease_dispatch(&dispatch("l1", ATTEMPT)?, None)).await??;
+
+    let creates = rig.fake.calls("POST", "/v2/sandboxes");
+    assert_eq!(creates.len(), 1);
+    assert_eq!(creates[0].body["name"], ATTEMPT, "{}", creates[0].body);
+    assert_eq!(receipt.sandbox_id.as_str(), ATTEMPT);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_legacy_lease_leaves_the_sandbox_name_to_vercel() -> TestResult {
+    let fake = Fake::start().await?;
+    fake.created();
+    let provider = fake.provider()?;
+
+    let lease = within(provider.lease(&request()?, &lease_id("l1"))).await??;
+
+    let creates = fake.calls("POST", "/v2/sandboxes");
+    assert_eq!(creates.len(), 1);
+    assert!(creates[0].body.get("name").is_none(), "{}", creates[0].body);
+    assert_eq!(lease.sandbox_id.as_str(), "sbx-a");
+    Ok(())
+}
+
+/// A create whose answer is lost may still have made the sandbox. The receipt names it before the create is sent, so
+/// a cleanup deletes it by that name, even after a restart and when the first delete fails.
+#[tokio::test]
+async fn a_create_that_fails_after_reaching_vercel_is_cleaned_up_by_its_recorded_name() -> TestResult {
+    let rig = Rig::start().await?;
+    rig.fake.on("POST", "/v2/sandboxes", 200, json!({"unexpected": true}));
+
+    let launched = within(rig.provider.lease_dispatch(&dispatch("l1", ATTEMPT)?, None)).await?;
+    assert!(launched.is_err(), "{launched:?}");
+    assert_eq!(rig.creates(), 1);
+
+    let rig = rig.restarted()?;
+    rig.fake.script(
+        "DELETE",
+        SANDBOX,
+        vec![(500, json!({"error": {"message": "boom"}})), (200, json!({}))],
+    );
+    let failed = within(rig.provider.cleanup_dispatch(&cleanup("l1", ATTEMPT)?, None)).await?;
+    assert!(matches!(failed, ProviderCleanupResponse::Failed { .. }), "{failed:?}");
+
+    let retried = within(rig.provider.cleanup_dispatch(&cleanup("l1", ATTEMPT)?, None)).await?;
+    assert!(cleaned(&retried), "{retried:?}");
+    assert_eq!(rig.deletes(), 2);
+    assert_eq!(rig.provider.active_lease_count().await, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_create_vercel_refused_is_cleaned_up_once_its_name_is_not_found() -> TestResult {
+    let rig = Rig::start().await?;
+    rig.fake
+        .on("POST", "/v2/sandboxes", 400, json!({"error": {"message": "refused"}}));
+    rig.fake
+        .on("DELETE", SANDBOX, 404, json!({"error": {"message": "not found"}}));
+
+    let launched = within(rig.provider.lease_dispatch(&dispatch("l1", ATTEMPT)?, None)).await?;
+    let response = within(rig.provider.cleanup_dispatch(&cleanup("l1", ATTEMPT)?, None)).await?;
+
+    assert!(launched.is_err(), "{launched:?}");
+    assert!(cleaned(&response), "{response:?}");
+    assert_eq!(rig.deletes(), 1);
+    Ok(())
+}
+
+/// A request that fails the worker's own checks never reaches Vercel and records no receipt, so its cleanup has
+/// nothing to delete.
+#[tokio::test]
+async fn a_dispatch_refused_before_create_is_cleaned_up_without_a_delete() -> TestResult {
+    let rig = Rig::start().await?;
+    let mut payload = dispatch("l1", ATTEMPT)?;
+    payload.request = request_with(|wire| wire["ttl_seconds"] = json!(10_000_000))?;
+
+    let launched = within(rig.provider.lease_dispatch(&payload, None)).await?;
+    let response = within(rig.provider.cleanup_dispatch(&cleanup("l1", ATTEMPT)?, None)).await?;
+
+    assert!(
+        matches!(launched, Err(VercelDispatchError::Provider(_))),
+        "{launched:?}"
+    );
+    assert!(cleaned(&response), "{response:?}");
+    assert_eq!(rig.fake.total(), 0, "nothing reached Vercel");
     Ok(())
 }
 
@@ -225,7 +319,7 @@ async fn a_worker_without_a_ledger_takes_no_targeted_dispatch_or_cleanup() -> Te
     let provider = fake.provider()?;
 
     let dispatched = within(provider.lease_dispatch(&dispatch("l1", "attempt-a")?, None)).await?;
-    let cleaned_up = within(provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?)).await?;
+    let cleaned_up = within(provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?, None)).await?;
 
     assert!(
         matches!(dispatched, Err(VercelDispatchError::NotConfigured)),

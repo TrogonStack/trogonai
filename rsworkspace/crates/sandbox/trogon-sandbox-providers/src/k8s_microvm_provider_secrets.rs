@@ -10,19 +10,17 @@ use crate::{
 };
 
 impl K8sMicroVmProvider {
+    pub fn workspace_tar_secret(&self, name: &str, job: &str, tar: &[u8]) -> Secret {
+        build_workspace_tar_secret_with_naming(name, &self.config.namespace, job, tar, self.config.resource_naming)
+    }
+
     pub async fn create_workspace_tar_secret(
         &self,
         secret_name: &str,
         job_name: &str,
         tar_bytes: &[u8],
     ) -> Result<(), K8sProviderError> {
-        let secret = build_workspace_tar_secret_with_naming(
-            secret_name,
-            &self.config.namespace,
-            job_name,
-            tar_bytes,
-            self.config.resource_naming,
-        );
+        let secret = self.workspace_tar_secret(secret_name, job_name, tar_bytes);
         let created = self.ops.create_secret(&self.config.namespace, secret).await?;
         self.record_created_resource(K8sResourceKind::Secret, &created.metadata)?;
         Ok(())

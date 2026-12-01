@@ -1,0 +1,132 @@
+groups:
+  - id: registry.trogonai
+    type: attribute_group
+    display_name: trogonai harness attributes
+    brief: Attributes the harness defines for its own turns, requests and tool calls.
+    attributes:
+      - id: trogonai.turn.number
+        type: int
+        stability: development
+        brief: The turn's number within its session.
+        examples: [1, 7]
+      - id: trogonai.turn.outcome
+        type:
+          members:
+            - id: completed
+              value: completed
+              stability: development
+              brief: The model finished its answer, or the work moved to the background or to a steering turn.
+            - id: interrupted
+              value: interrupted
+              stability: development
+              brief: A person or the caller stopped the turn.
+            - id: failed
+              value: failed
+              stability: development
+              brief: The turn could not continue.
+            - id: paused
+              value: paused
+              stability: development
+              brief: The turn is waiting on a person and will resume.
+        stability: development
+        brief: How a turn ended.
+      - id: trogonai.turn.abandoned
+        type: boolean
+        stability: development
+        brief: Set on a turn the process ended before the turn did.
+      - id: trogonai.step
+        type: int
+        stability: development
+        brief: The step of the turn a model request or tool call belongs to.
+        examples: [3]
+      - id: trogonai.subagent
+        type: int
+        stability: development
+        brief: The subagent a turn, request or tool call belongs to, numbered within the process.
+        examples: [2]
+      - id: trogonai.model.purpose
+        type:
+          members:
+            - id: agent
+              value: agent
+              stability: development
+              brief: The conversation itself.
+            - id: compaction
+              value: compaction
+              stability: development
+              brief: Summarising older turns.
+            - id: vision
+              value: vision
+              stability: development
+              brief: Describing an image for a text-only model.
+            - id: title
+              value: title
+              stability: development
+              brief: Naming the session.
+            - id: permission_review
+              value: permission_review
+              stability: development
+              brief: Reviewing a permission request.
+            - id: auxiliary
+              value: auxiliary
+              stability: development
+              brief: Any other request.
+        stability: development
+        brief: Why a model request was made.
+      - id: trogonai.attempt
+        type: int
+        stability: development
+        brief: Which request of its step a model request was, counting from one, so a retry is the second.
+        examples: [1, 2]
+      - id: trogonai.network.kind
+        type:
+          members:
+            - id: web_search
+              value: web_search
+              stability: development
+              brief: A search sent on the model's behalf.
+            - id: web_fetch
+              value: web_fetch
+              stability: development
+              brief: A page fetched for the model to read.
+        stability: development
+        brief: What a tool's HTTP request was for.
+      - id: trogonai.billed_usd_micros
+        type: int
+        stability: development
+        brief: What the provider reported billing for a request, in millionths of a US dollar.
+        examples: [1500]
+
+  - id: event.trogonai.first_output
+    type: event
+    name: trogonai.first_output
+    stability: development
+    brief: Marks when a model request's first output arrived, the latency a person feels.
+
+  - id: metric.trogonai.inference.billed
+    type: metric
+    metric_name: trogonai.inference.billed
+    stability: development
+    brief: What providers reported billing, in millionths of a US dollar.
+    instrument: counter
+    unit: "{usd_micro}"
+    attributes:
+      - ref: gen_ai.request.model
+        requirement_level: required
+      - ref: gen_ai.provider.name
+        requirement_level:
+          conditionally_required: when the provider is known
+
+  - id: metric.trogonai.inference.unreported_usage
+    type: metric
+    metric_name: trogonai.inference.unreported_usage
+    stability: development
+    brief: Model requests whose usage the provider did not report.
+    instrument: counter
+    unit: "{request}"
+    attributes:
+      - ref: gen_ai.request.model
+        requirement_level: required
+      - ref: gen_ai.provider.name
+        requirement_level:
+          conditionally_required: when the provider is known

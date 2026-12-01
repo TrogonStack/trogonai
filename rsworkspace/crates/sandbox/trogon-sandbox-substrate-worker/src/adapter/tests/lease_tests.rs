@@ -13,7 +13,7 @@ use crate::agent::tests::{agent_router, serve};
 use crate::ate_client::AteError;
 
 /// An agent that is ready and accepts every bind.
-fn healthy_agent() -> Router {
+pub(super) fn healthy_agent() -> Router {
     Router::new()
         .route(READYZ_PATH, get(|| async { StatusCode::OK }))
         .route(BIND_PATH, post(|| async { StatusCode::OK }))
@@ -27,7 +27,7 @@ fn refusing_agent() -> Router {
 }
 
 /// A provider whose router fronts `agent` for the actor `lease` names.
-async fn provider_serving(
+pub(super) async fn provider_serving(
     control: Arc<FakeControl>,
     index: Arc<dyn crate::actor_index::ActorIndex>,
     lease: &ActiveLease,
@@ -159,6 +159,7 @@ async fn a_lease_publishes_its_lifecycle_to_the_evidence_stream() -> TestResult 
 
     Provider::lease(&provider, &lease_request(None, false)?, &lease_id).await?;
 
+    // Each lifecycle event is stored before the lease moves on, so the stream holds them once the lease returns.
     assert!(stream.info().await?.state.messages > 0);
     Ok(())
 }

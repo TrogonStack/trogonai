@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use trogon_sandbox_contract::{
     LeaseAttemptIdentity, LeaseId, ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload,
-    ProviderKind, ProviderLease, SandboxId,
+    ProviderKind, ProviderLease, SandboxId, TenantId,
 };
 use trogon_sandbox_protocol::{AttemptLedger, LifecycleEmitter};
 
@@ -45,18 +45,23 @@ impl ModalProvider {
             provider: ProviderKind::Modal,
             target,
         };
-        Ok(ledger
-            .dispatch(&identity, || async {
+        ledger
+            .dispatch(&identity, &dispatch.request.tenant, || async {
                 let mut lease = self.launch(emitter, dispatch, Some(&label)).await?;
                 lease.epoch = identity.target.epoch;
                 Ok::<_, ModalDispatchError>(lease)
             })
-            .await?)
+            .await
     }
 
     /// Ends the sandbox a targeted cleanup names and records the result. The receipt names the sandbox, and an attempt
     /// that has none is found by its tag, so a cleanup still works after a failed allocation or a restart.
-    pub async fn cleanup_dispatch(&self, request: &ProviderCleanupRequest) -> ProviderCleanupResponse {
+    /// `tenant` is the tenant the cleanup was signed for; the ledger refuses one signed for another tenant.
+    pub async fn cleanup_dispatch(
+        &self,
+        request: &ProviderCleanupRequest,
+        tenant: Option<&TenantId>,
+    ) -> ProviderCleanupResponse {
         let failed = |error: ModalDispatchError| ProviderCleanupResponse::Failed {
             identity: request.identity.clone(),
             message: error.to_string(),
@@ -69,7 +74,7 @@ impl ModalProvider {
             return failed(ModalDispatchError::TargetMismatch);
         }
         ledger
-            .cleanup(request, |state| async move {
+            .cleanup(request, tenant, |state| async move {
                 if state.backend_cleaned {
                     return Ok(());
                 }

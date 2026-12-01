@@ -1,0 +1,259 @@
+# Mirrored from the OpenTelemetry semantic conventions for generative AI
+# (open-telemetry/semantic-conventions-genai, Development), with only the
+# attributes and metrics the harness writes. The upstream definitions win:
+# when they change, change these to match. Groups here have ids starting
+# `upstream.` and are the only place a name outside `trogonai.` may be
+# defined (see policies/naming.rego).
+groups:
+  - id: upstream.registry.gen_ai
+    type: attribute_group
+    display_name: Generative AI attributes (mirrored)
+    brief: The upstream generative-AI attributes the harness writes.
+    attributes:
+      - id: gen_ai.operation.name
+        type:
+          members:
+            - id: invoke_agent
+              value: invoke_agent
+              stability: development
+              brief: An agent turn.
+            - id: chat
+              value: chat
+              stability: development
+              brief: A model request.
+            - id: execute_tool
+              value: execute_tool
+              stability: development
+              brief: A tool call.
+        stability: development
+        brief: The kind of operation a span or data point describes.
+      - id: gen_ai.agent.name
+        type: string
+        stability: development
+        brief: The agent's name.
+        examples: ["trogonai"]
+      - id: gen_ai.conversation.id
+        type: string
+        stability: development
+        brief: The session. Written on spans only; on a metric it would be a series per session.
+        examples: ["session-1"]
+      - id: gen_ai.provider.name
+        type: string
+        stability: development
+        brief: The provider that served a request.
+        examples: ["anthropic", "openai"]
+      - id: gen_ai.request.model
+        type: string
+        stability: development
+        brief: The model a request asked for.
+        examples: ["gpt-6.2-astra"]
+      - id: gen_ai.response.model
+        type: string
+        stability: development
+        brief: The model that answered.
+        examples: ["gpt-6.2-astra-2026-11-01"]
+      - id: gen_ai.response.id
+        type: string
+        stability: development
+        brief: The provider's identity for a response.
+        examples: ["gen_01jx3m2p0000000000000000000"]
+      - id: gen_ai.response.finish_reasons
+        type: string[]
+        stability: development
+        brief: Why the model stopped.
+        examples: [["stop"]]
+      - id: gen_ai.usage.input_tokens
+        type: int
+        stability: development
+        brief: Prompt tokens on a request span, cached ones included.
+        examples: [1000]
+      - id: gen_ai.usage.output_tokens
+        type: int
+        stability: development
+        brief: Generated tokens on a request span, reasoning included.
+        examples: [50]
+      - id: gen_ai.usage.cache_read.input_tokens
+        type: int
+        stability: development
+        brief: Prompt tokens served from the provider's cache, on a request span.
+        examples: [800]
+      - id: gen_ai.usage.cache_creation.input_tokens
+        type: int
+        stability: development
+        brief: Prompt tokens written to the provider's cache, on a request span.
+        examples: [200]
+      - id: gen_ai.usage.reasoning.output_tokens
+        type: int
+        stability: development
+        brief: Generated tokens spent reasoning, on a request span.
+        examples: [20]
+      - id: gen_ai.tool.name
+        type: string
+        stability: development
+        brief: The tool a call named.
+        examples: ["read_file"]
+      - id: gen_ai.tool.call.id
+        type: string
+        stability: development
+        brief: The model's identity for a tool call.
+        examples: ["call_1"]
+      - id: gen_ai.tool.type
+        type:
+          members:
+            - id: function
+              value: function
+              stability: development
+              brief: A tool the client runs.
+            - id: extension
+              value: extension
+              stability: development
+              brief: A tool that reaches an outside service, such as an MCP server.
+            - id: datastore
+              value: datastore
+              stability: development
+              brief: A retrieval or knowledge tool.
+        stability: development
+        brief: Where a tool comes from.
+      - id: gen_ai.token.modality
+        type:
+          members:
+            - id: text
+              value: text
+              stability: development
+              brief: Text tokens; the one modality the harness writes, since it does not see modalities.
+            - id: image
+              value: image
+              stability: development
+              brief: Image tokens.
+            - id: audio
+              value: audio
+              stability: development
+              brief: Audio tokens.
+        stability: development
+        brief: The modality a token count covers.
+
+  - id: upstream.registry.error
+    type: attribute_group
+    display_name: Error attributes (mirrored)
+    brief: The upstream error attribute.
+    attributes:
+      - id: error.type
+        type: string
+        stability: stable
+        brief: Why an operation failed, as a short closed value.
+        examples: ["rate_limited", "rejected"]
+
+  - id: upstream.metric.gen_ai.client.operation.duration
+    type: metric
+    metric_name: gen_ai.client.operation.duration
+    stability: development
+    brief: Duration of model requests.
+    instrument: histogram
+    unit: s
+    annotations:
+      code_generation:
+        histogram_boundaries: [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0]
+    attributes:
+      - ref: gen_ai.operation.name
+        requirement_level: required
+      - ref: gen_ai.request.model
+        requirement_level: required
+      - ref: gen_ai.provider.name
+        requirement_level:
+          conditionally_required: when the provider is known
+      - ref: trogonai.model.purpose
+        requirement_level: recommended
+      - ref: error.type
+        requirement_level:
+          conditionally_required: when the request failed
+
+  - id: upstream.metric.gen_ai.client.inference.usage.input_tokens
+    type: metric
+    metric_name: gen_ai.client.inference.usage.input_tokens
+    stability: development
+    brief: Prompt tokens the provider reported, cached ones included.
+    instrument: counter
+    unit: "{token}"
+    attributes: &token_attributes
+      - ref: gen_ai.operation.name
+        requirement_level: required
+      - ref: gen_ai.request.model
+        requirement_level: required
+      - ref: gen_ai.token.modality
+        requirement_level: required
+      - ref: gen_ai.provider.name
+        requirement_level:
+          conditionally_required: when the provider is known
+      - ref: trogonai.model.purpose
+        requirement_level: recommended
+
+  - id: upstream.metric.gen_ai.client.inference.usage.output_tokens
+    type: metric
+    metric_name: gen_ai.client.inference.usage.output_tokens
+    stability: development
+    brief: Generated tokens the provider reported, reasoning included.
+    instrument: counter
+    unit: "{token}"
+    attributes: *token_attributes
+
+  - id: upstream.metric.gen_ai.client.inference.usage.cache_read.input_tokens
+    type: metric
+    metric_name: gen_ai.client.inference.usage.cache_read.input_tokens
+    stability: development
+    brief: Prompt tokens the provider served from its cache.
+    instrument: counter
+    unit: "{token}"
+    attributes: *token_attributes
+
+  - id: upstream.metric.gen_ai.client.inference.usage.cache_write.input_tokens
+    type: metric
+    metric_name: gen_ai.client.inference.usage.cache_write.input_tokens
+    stability: development
+    brief: Prompt tokens the provider wrote to its cache.
+    instrument: counter
+    unit: "{token}"
+    attributes: *token_attributes
+
+  - id: upstream.metric.gen_ai.client.inference.usage.reasoning.output_tokens
+    type: metric
+    metric_name: gen_ai.client.inference.usage.reasoning.output_tokens
+    stability: development
+    brief: Generated tokens the provider reported as reasoning.
+    instrument: counter
+    unit: "{token}"
+    attributes: *token_attributes
+
+  - id: upstream.metric.gen_ai.execute_tool.duration
+    type: metric
+    metric_name: gen_ai.execute_tool.duration
+    stability: development
+    brief: Duration of tool calls.
+    instrument: histogram
+    unit: s
+    annotations:
+      code_generation:
+        histogram_boundaries: [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0]
+    attributes:
+      - ref: gen_ai.tool.name
+        requirement_level: required
+      - ref: gen_ai.tool.type
+        requirement_level: recommended
+      - ref: error.type
+        requirement_level:
+          conditionally_required: when the call failed or was refused
+
+  - id: upstream.metric.gen_ai.invoke_agent.duration
+    type: metric
+    metric_name: gen_ai.invoke_agent.duration
+    stability: development
+    brief: Duration of agent turns. Turns run far longer than requests, so the boundaries reach an hour.
+    instrument: histogram
+    unit: s
+    annotations:
+      code_generation:
+        histogram_boundaries: [0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1800.0, 3600.0]
+    attributes:
+      - ref: gen_ai.agent.name
+        requirement_level: required
+      - ref: trogonai.turn.outcome
+        requirement_level: required

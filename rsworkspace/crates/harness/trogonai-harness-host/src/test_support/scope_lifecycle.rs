@@ -3,7 +3,6 @@
 //! A store's own test file implements [`Fixture`] and invokes
 //! [`scope_cases!`](crate::scope_cases) to declare one test per case.
 
-use std::future::Future;
 use std::sync::Arc;
 
 use crate::handoff::{
@@ -95,12 +94,8 @@ pub fn stop_retains_input_and_fences_effects(fixture: impl Fixture) {
                 generation: ScopeGeneration::new(2).unwrap()
             }
         );
-        assert!(
-            revoked
-                .as_mut()
-                .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
-                .is_ready()
-        );
+        // The stop revokes the claim; the waiter wakes for it.
+        revoked.as_mut().await;
         assert_eq!(store.check(&current), Err(HandoffError::Fenced));
         assert_eq!(store.check_journal(&current), Err(HandoffError::Fenced));
         assert!(store.start(&current).await.is_err());

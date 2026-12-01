@@ -1,0 +1,502 @@
+use std::path::PathBuf;
+
+use trogonai_harness_contracts::{PermissionAction, PermissionTarget, ToolRisk};
+use trogonai_harness_host::memory::{MemoryFileSystem, memory_host};
+use trogonai_harness_types::{SessionId, ToolCallId, ToolName};
+use trogonai_harness_workspace::PathResolver;
+
+use super::*;
+use crate::grant::SessionGrant;
+use crate::rule::PermissionRule;
+use crate::target::WorkspaceTargets;
+
+fn spec(name: &str, risk: ToolRisk) -> ToolSpec {
+    // A tool declares what its rules are matched against; these are the
+    // declarations the cases below need, and everything else is judged by
+    // its own name.
+    let permission_target = match name {
+        "run_command" => PermissionTarget::CommandCwd,
+        "read_file" | "file_info" | "open_file" | "delete_file" => PermissionTarget::PathExisting,
+        "list_files" | "glob_files" | "grep_files" | "semantic_search" => PermissionTarget::PathOptionalExisting,
+        "create_folder" => PermissionTarget::PathCreateParent,
+        _ => PermissionTarget::ToolName,
+    };
+    ToolSpec {
+        name: ToolName::new(name).expect("static tool name"),
+        description: String::new(),
+        input_schema: serde_json::json!({}),
+        permission_target,
+        risk,
+    }
+}
+
+fn context(mode: PermissionMode) -> ToolContext {
+    ToolContext {
+        cancel: trogonai_harness_host::cancel::CancelToken::new(),
+        trace_parent: None,
+        host: memory_host(MemoryFileSystem::new()),
+        session_id: SessionId::new("s1").expect("static session id"),
+        call_id: ToolCallId::new("c1").expect("static call id"),
+        mode,
+        workspace_roots: vec![PathBuf::from("/w")],
+        home: None,
+        tool_result_store: None,
+    }
+}
+
+fn gate(entries: &[(&str, &str, PermissionAction)]) -> RuleGate {
+    RuleGate::new(PermissionRuleSet::new(
+        entries
+            .iter()
+            .map(|(permission, pattern, action)| PermissionRule::new(*permission, *pattern, *action))
+            .collect(),
+    ))
+}
+
+/// `requires_approval` mirrors what a real tool's own
+/// [`trogonai_harness_contracts::Tool::requires_approval`] would answer; these tests
+/// exercise the rule-and-grant machinery, which is agnostic to a tool's
+/// identity, so callers pass whichever posture their case needs to prove.
+fn decide(
+    gate: &RuleGate,
+    name: &str,
+    risk: ToolRisk,
+    requires_approval: bool,
+    arguments: serde_json::Value,
+) -> PermissionDecision {
+    futures_executor::block_on(gate.evaluate(
+        &spec(name, risk),
+        requires_approval,
+        &arguments,
+        &context(PermissionMode::Auto),
+    ))
+}
+
+#[test]
+fn a_rule_admits_the_command_it_names() {
+    let gate = gate(&[("bash", "/w::git *", PermissionAction::Allow)]);
+    let decision = decide(
+        &gate,
+        "run_command",
+        ToolRisk::Irreversible,
+        true,
+        serde_json::json!({"command": "git status"}),
+    );
+    assert!(decision.is_allowed(), "{decision:?}");
+}
+
+#[test]
+fn a_rule_refuses_the_command_it_denies() {
+    let gate = gate(&[("bash", "*", PermissionAction::Deny)]);
+    let decision = decide(
+        &gate,
+        "run_command",
+        ToolRisk::Irreversible,
+        true,
+        serde_json::json!({"command": "git status"}),
+    );
+    assert!(matches!(
+        decision,
+        PermissionDecision::Deny {
+            denial: DenialReason::PolicyDenied,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_session_grant_cannot_reopen_what_a_rule_closed() {
+    let gate = gate(&[("bash", "*", PermissionAction::Deny)]).with_grants(grants_allowing("bash", "git status"));
+    let decision = decide(
+        &gate,
+        "run_command",
+        ToolRisk::Irreversible,
+        true,
+        serde_json::json!({"command": "git status"}),
+    );
+    assert!(!decision.is_allowed(), "{decision:?}");
+}
+
+fn grants_allowing(permission: &str, pattern: &str) -> SessionGrants {
+    let mut grants = SessionGrants::new();
+    grants.allow(SessionGrant::new(permission, pattern));
+    grants
+}
+
+#[test]
+fn a_session_grant_silences_a_rule_that_only_asks() {
+    let gate = gate(&[("bash", "*", PermissionAction::Ask)]).with_grants(grants_allowing("bash", "git status"));
+    let decision = decide(
+        &gate,
+        "run_command",
+        ToolRisk::Irreversible,
+        true,
+        serde_json::json!({"command": "git status"}),
+    );
+    assert!(decision.is_allowed(), "{decision:?}");
+}
+
+#[test]
+fn an_ask_rule_without_a_grant_asks() {
+    let gate = gate(&[("bash", "*", PermissionAction::Ask)]);
+    let decision = decide(
+        &gate,
+        "run_command",
+        ToolRisk::Irreversible,
+        true,
+        serde_json::json!({"command": "git status"}),
+    );
+    assert!(matches!(decision, PermissionDecision::Ask { .. }));
+}
+
+#[test]
+fn silence_lets_a_read_only_call_through_and_stops_the_rest() {
+    let gate = gate(&[]);
+    assert!(decide(&gate, "web_search", ToolRisk::ReadOnly, false, serde_json::json!({})).is_allowed());
+    let decision = decide(
+        &gate,
+        "run_command",
+        ToolRisk::Irreversible,
+        true,
+        serde_json::json!({"command": "git status"}),
+    );
+    assert!(matches!(
+        decision,
+        PermissionDecision::Deny {
+            denial: DenialReason::PermissionRequired,
+            ..
+        }
+    ));
+}
+
+/// `vision` is the opposite pull in the other direction: `ToolRisk::ReadOnly` yet
+/// `requires_approval: true` (trogonai_harness_contracts/src/tool.rs's `Tool::requires_approval` doc
+/// comment), so a risk-keyed fallback would have wrongly let it through where this one must
+/// still ask.
+#[test]
+fn the_fallback_is_keyed_on_requires_approval_not_risk() {
+    let gate = gate(&[]);
+    assert!(
+        decide(
+            &gate,
+            "skill",
+            ToolRisk::Reversible,
+            false,
+            serde_json::json!({"name": "reviewer"})
+        )
+        .is_allowed(),
+        "reversible risk must not deny a tool whose own contract says it needs no approval"
+    );
+    assert!(
+        decide(&gate, "subagent", ToolRisk::Reversible, false, serde_json::json!({})).is_allowed(),
+        "reversible risk must not deny a tool whose own contract says it needs no approval"
+    );
+    let decision = decide(&gate, "vision", ToolRisk::ReadOnly, true, serde_json::json!({}));
+    assert!(
+        !decision.is_allowed(),
+        "read-only risk must not admit a tool whose own contract says it needs approval: {decision:?}"
+    );
+}
+
+/// A gate wired the way a real dispatch gate must be to ever reach a
+/// `Plan::Path` target: `ArgumentTargets` (this file's default `gate()`)
+/// refuses every such target outright (`target.rs`'s
+/// `a_resolver_without_a_filesystem_refuses_a_path_rather_than_guessing`),
+/// so `read_file`, `file_info`, `open_file`, `create_folder` and
+/// `delete_file` could never reach the fallback under a bare gate no
+/// matter what it answers. `WorkspaceTargets` is the resolver that can
+/// actually walk those paths.
+fn full_gate(entries: &[(&str, &str, PermissionAction)], files: MemoryFileSystem) -> RuleGate {
+    gate(entries)
+        .with_resolver(Arc::new(WorkspaceTargets::new(PathResolver::new(Arc::new(
+            files.clone(),
+        )))))
+        .with_mutations(FileTargetPreparer::new(Arc::new(files)))
+}
+
+/// Every tool the production registry ships
+/// (the built-in tool registry plus the
+/// `terminal` and `subagent` tools the composition layer adds), judged by a `full_gate` with no rule and no grant, so
+/// only each tool's own `requires_approval` answer decides it: a row is admitted exactly
+/// when it declares `requires_approval: false`. `write_file` and `edit_file` are covered
+/// too, even though they bypass the fallback entirely (`is_mutation_tool` routes them to
+/// `decide_mutation` instead, per `evaluate`'s own doc comment).
+#[test]
+fn the_shipped_registry_moves_exactly_skill_and_subagent() {
+    fn files() -> MemoryFileSystem {
+        MemoryFileSystem::new()
+            .with_file("/w/note.txt", "hello")
+            .with_directory("/w/generated")
+    }
+
+    let cases: &[(&str, ToolRisk, bool, serde_json::Value)] = &[
+        ("list_files", ToolRisk::ReadOnly, false, serde_json::json!({})),
+        ("glob_files", ToolRisk::ReadOnly, false, serde_json::json!({})),
+        ("grep_files", ToolRisk::ReadOnly, false, serde_json::json!({})),
+        (
+            "read_file",
+            ToolRisk::ReadOnly,
+            false,
+            serde_json::json!({"path": "note.txt"}),
+        ),
+        (
+            "write_file",
+            ToolRisk::Irreversible,
+            true,
+            serde_json::json!({"path": "note.txt", "content": "hi"}),
+        ),
+        (
+            "edit_file",
+            ToolRisk::Irreversible,
+            true,
+            serde_json::json!({"path": "note.txt", "content": "hi"}),
+        ),
+        (
+            "delete_file",
+            ToolRisk::Irreversible,
+            true,
+            serde_json::json!({"path": "note.txt"}),
+        ),
+        ("rename_file", ToolRisk::Irreversible, true, serde_json::json!({})),
+        ("copy_file", ToolRisk::Irreversible, true, serde_json::json!({})),
+        (
+            "create_folder",
+            ToolRisk::Reversible,
+            true,
+            serde_json::json!({"path": "generated/out"}),
+        ),
+        (
+            "file_info",
+            ToolRisk::ReadOnly,
+            false,
+            serde_json::json!({"path": "note.txt"}),
+        ),
+        ("memory", ToolRisk::Irreversible, true, serde_json::json!({})),
+        ("semantic_search", ToolRisk::ReadOnly, false, serde_json::json!({})),
+        (
+            "open_file",
+            ToolRisk::Reversible,
+            true,
+            serde_json::json!({"path": "note.txt"}),
+        ),
+        (
+            "skill",
+            ToolRisk::Reversible,
+            false,
+            serde_json::json!({"name": "reviewer"}),
+        ),
+        ("read_tool_result", ToolRisk::ReadOnly, false, serde_json::json!({})),
+        ("terminal", ToolRisk::Reversible, true, serde_json::json!({})),
+        ("subagent", ToolRisk::Reversible, false, serde_json::json!({})),
+    ];
+    assert_eq!(cases.len(), 18, "covers the whole shipped registry, not a sample of it");
+
+    let mut admitted_despite_non_read_only_risk = Vec::new();
+    for (name, risk, requires_approval, arguments) in cases {
+        let gate = full_gate(&[], files());
+        let decision = futures_executor::block_on(gate.evaluate(
+            &spec(name, *risk),
+            *requires_approval,
+            arguments,
+            &context(PermissionMode::Auto),
+        ));
+        // The fallback answers to `requires_approval` alone; every row's
+        // expectation is exactly its own declared answer, not a
+        // hand-picked subset.
+        let expect_admitted = !*requires_approval;
+        assert_eq!(
+            decision.is_allowed(),
+            expect_admitted,
+            "{name}: expected admitted={expect_admitted}, got {decision:?}"
+        );
+        if decision.is_allowed() && *risk != ToolRisk::ReadOnly {
+            admitted_despite_non_read_only_risk.push(*name);
+        }
+    }
+
+    // A risk-keyed fallback would have refused every reversible or
+    // irreversible tool outright; the requires_approval-keyed fallback
+    // still admits precisely `skill` and `subagent`, because those two
+    // are the only ones whose own contract asks for no approval despite
+    // that risk. This is the row set team-lead's acceptance criterion
+    // names explicitly.
+    assert_eq!(
+        admitted_despite_non_read_only_risk,
+        vec!["skill", "subagent"],
+        "skill and subagent must be the only reversible-or-worse rows this fallback admits"
+    );
+}
+
+#[test]
+fn yolo_asks_nothing_and_reads_no_rule() {
+    let gate = gate(&[("*", "*", PermissionAction::Deny)]);
+    let decision = futures_executor::block_on(gate.evaluate(
+        &spec("run_command", ToolRisk::Irreversible),
+        true,
+        &serde_json::json!({"command": "rm -rf /"}),
+        &context(PermissionMode::Yolo),
+    ));
+    assert!(decision.is_allowed(), "{decision:?}");
+}
+
+#[test]
+fn a_call_whose_target_cannot_be_derived_is_refused_not_admitted() {
+    let gate = gate(&[("read", "*", PermissionAction::Allow)]);
+    let decision = decide(
+        &gate,
+        "read_file",
+        ToolRisk::ReadOnly,
+        false,
+        serde_json::json!({"path": "src/main.rs"}),
+    );
+    assert!(
+        !decision.is_allowed(),
+        "an allow rule must not apply to a target nobody resolved: {decision:?}"
+    );
+}
+
+/// A gate that can judge writes, over a workspace containing `files`.
+fn mutation_gate(entries: &[(&str, &str, PermissionAction)], files: MemoryFileSystem) -> RuleGate {
+    gate(entries).with_mutations(FileTargetPreparer::new(Arc::new(files)))
+}
+
+fn write(gate: &RuleGate, mode: PermissionMode, path: &str) -> PermissionDecision {
+    futures_executor::block_on(gate.evaluate(
+        &spec("write_file", ToolRisk::Irreversible),
+        true,
+        &serde_json::json!({"path": path, "content": "hello"}),
+        &context(mode),
+    ))
+}
+
+#[test]
+fn a_rule_admits_the_write_it_names() {
+    let gate = mutation_gate(
+        &[("edit", "src/**", PermissionAction::Allow)],
+        MemoryFileSystem::new().with_file("/w/src/lib.rs", ""),
+    );
+    let decision = write(&gate, PermissionMode::Auto, "src/lib.rs");
+    assert!(decision.is_allowed(), "{decision:?}");
+}
+
+#[test]
+fn a_rule_denying_a_directory_the_write_would_create_refuses_the_write() {
+    let gate = mutation_gate(
+        &[
+            ("edit", "generated/**", PermissionAction::Allow),
+            ("edit", "generated/out", PermissionAction::Deny),
+        ],
+        MemoryFileSystem::new().with_directory("/w/generated"),
+    );
+    let decision = write(&gate, PermissionMode::Auto, "generated/out/file.txt");
+
+    assert!(
+        matches!(&decision, PermissionDecision::Deny { reason, .. } if reason.contains("/w/generated/out")),
+        "the denial should name the directory that earned it: {decision:?}"
+    );
+}
+
+#[test]
+fn a_write_no_rule_speaks_for_asks_rather_than_running() {
+    let gate = mutation_gate(&[], MemoryFileSystem::new().with_file("/w/src/lib.rs", ""));
+    let decision = write(&gate, PermissionMode::Auto, "src/lib.rs");
+    assert!(
+        matches!(&decision, PermissionDecision::Ask { reason, .. } if reason.contains("/w/src/lib.rs")),
+        "{decision:?}"
+    );
+}
+
+#[test]
+fn a_grant_covering_the_whole_reach_silences_the_prompt() {
+    let gate = mutation_gate(&[], MemoryFileSystem::new().with_file("/w/src/lib.rs", ""))
+        .with_grants(grants_allowing("edit", "/w/**"));
+    let decision = write(&gate, PermissionMode::Auto, "src/lib.rs");
+    assert!(decision.is_allowed(), "{decision:?}");
+}
+
+#[test]
+fn a_grant_stored_for_the_workspace_answers_as_one_stored_for_the_session() {
+    let gate = mutation_gate(&[], MemoryFileSystem::new().with_file("/w/src/lib.rs", ""))
+        .with_local_grants(grants_allowing("edit", "/w/**"));
+    let decision = write(&gate, PermissionMode::Auto, "src/lib.rs");
+    assert!(decision.is_allowed(), "{decision:?}");
+}
+
+#[test]
+fn a_write_outside_the_workspace_is_judged_by_the_absolute_path_it_names() {
+    let gate = mutation_gate(
+        &[("edit", "/etc/**", PermissionAction::Deny)],
+        MemoryFileSystem::new().with_file("/etc/hosts", ""),
+    );
+    let decision = write(&gate, PermissionMode::Auto, "/etc/hosts");
+    assert!(
+        matches!(&decision, PermissionDecision::Deny { reason, .. } if reason.contains("/etc/hosts")),
+        "a path the workspace does not contain is matched as written: {decision:?}"
+    );
+}
+
+#[test]
+fn a_path_the_walk_cannot_reach_is_refused_even_when_nothing_would_be_asked() {
+    let gate = mutation_gate(
+        &[("*", "*", PermissionAction::Allow)],
+        MemoryFileSystem::new().with_file("/w/src/lib.rs", ""),
+    );
+    let decision = write(&gate, PermissionMode::Yolo, "src/lib.rs/child.txt");
+    assert!(
+        !decision.is_allowed(),
+        "yolo asks nothing, which is not the same as reaching anything: {decision:?}"
+    );
+}
+
+#[test]
+fn a_write_inside_the_workspace_runs_unasked_in_yolo() {
+    let gate = mutation_gate(
+        &[("*", "*", PermissionAction::Deny)],
+        MemoryFileSystem::new().with_file("/w/src/lib.rs", ""),
+    );
+    let decision = write(&gate, PermissionMode::Yolo, "src/lib.rs");
+    assert!(decision.is_allowed(), "{decision:?}");
+}
+
+#[test]
+fn a_gate_that_cannot_reach_a_filesystem_refuses_the_write_rather_than_naming_its_path() {
+    let gate = gate(&[("edit", "**", PermissionAction::Allow)]);
+    let decision = write(&gate, PermissionMode::Auto, "src/lib.rs");
+    assert!(
+        matches!(&decision, PermissionDecision::Deny { reason, .. } if reason.contains("file mutation contract")),
+        "{decision:?}"
+    );
+}
+
+#[test]
+fn a_write_missing_what_it_would_write_is_refused() {
+    let gate = mutation_gate(
+        &[("edit", "**", PermissionAction::Allow)],
+        MemoryFileSystem::new().with_file("/w/src/lib.rs", ""),
+    );
+    let decision = futures_executor::block_on(gate.evaluate(
+        &spec("write_file", ToolRisk::Irreversible),
+        true,
+        &serde_json::json!({"path": "src/lib.rs"}),
+        &context(PermissionMode::Auto),
+    ));
+    assert!(
+        matches!(&decision, PermissionDecision::Deny { reason, .. } if reason.contains("`content`")),
+        "{decision:?}"
+    );
+}
+
+#[test]
+fn an_edit_is_judged_by_the_file_it_replaces_a_span_of() {
+    let gate = mutation_gate(
+        &[("edit", "src/**", PermissionAction::Allow)],
+        MemoryFileSystem::new().with_file("/w/src/lib.rs", "hello"),
+    );
+    let decision = futures_executor::block_on(gate.evaluate(
+        &spec("edit_file", ToolRisk::Irreversible),
+        true,
+        &serde_json::json!({"path": "src/lib.rs", "old_string": "hello", "new_string": "world"}),
+        &context(PermissionMode::Auto),
+    ));
+    assert!(decision.is_allowed(), "{decision:?}");
+}

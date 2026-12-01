@@ -92,7 +92,10 @@ impl BrokerCore {
         }
 
         match req.launch_key.clone() {
-            None => self.dispatch_run_command(&record, &req, None).await.response(),
+            None => self
+                .dispatch_run_command(&record, &req, None, SystemTime::now())
+                .await
+                .response(),
             Some(key) => self.launch_run_command_once(&record, &req, &key).await,
         }
     }
@@ -176,9 +179,9 @@ impl BrokerCore {
         } else {
             None
         };
-        let dispatch_timeout = self.run_command_dispatch_timeout(record, req);
-        let wait_limit = tokio::time::Instant::now() + dispatch_timeout;
-        loop {
+        let wait_limit =
+            tokio::time::Instant::now() + run_command_dispatch_timeout(record.deadline, req, SystemTime::now());
+        let claimed = loop {
             let claim = match self.command_launches.claim(&req.lease_id, key, &fingerprint).await {
                 Ok(claim) => claim,
                 Err(e) => {
@@ -189,7 +192,7 @@ impl BrokerCore {
                 }
             };
             let existing = match claim {
-                Claim::Claimed => break,
+                Claim::Claimed(claimed) => break claimed,
                 Claim::Existing(existing) => existing,
             };
             if existing.fingerprint != fingerprint {
@@ -228,7 +231,7 @@ impl BrokerCore {
                 // Nothing finishes a launch whose broker crashed mid-dispatch.
                 // Past any timeout the first dispatch could still be inside,
                 // its outcome is unknown, and that is what every retry replays.
-                LaunchState::Pending if existing.older_than(dispatch_timeout + LAUNCH_KEY_LOST_GRACE, now) => {
+                LaunchState::Pending if launch_lost(record.deadline, req, &existing, now) => {
                     let lost = CommandLaunch::new(
                         fingerprint.clone(),
                         LaunchState::Done {
@@ -256,7 +259,7 @@ impl BrokerCore {
                 }
                 LaunchState::Pending => tokio::time::sleep(LAUNCH_KEY_POLL_INTERVAL).await,
             }
-        }
+        };
 
         let readiness_profile = if authority.is_some() {
             match self.command_launches.cancellation_authority(&req.lease_id, key).await {
@@ -380,7 +383,35 @@ impl BrokerCore {
             None => true,
         };
         let dispatched = if profile_held {
-            self.dispatch_run_command(record, req, authority.as_ref()).await
+            // The checks above can outlast the grace a retry allows, so the claim
+            // is restamped as the dispatch starts. A retry that already called it
+            // lost has answered for this key, and then it must not run.
+            let started = SystemTime::now();
+            let dispatching = CommandLaunch {
+                recorded_at: Some(started),
+                ..claimed.clone()
+            };
+            match self
+                .command_launches
+                .replace(&req.lease_id, key, &claimed, &dispatching)
+                .await
+            {
+                Ok(true) => {
+                    self.dispatch_run_command(record, req, authority.as_ref(), started)
+                        .await
+                }
+                // The key is no longer this call's claim, so nothing here may
+                // forget it or store a reply for it.
+                Ok(false) => {
+                    warn!(lease_id = %req.lease_id, "run_command not dispatched: its launch key stopped waiting first");
+                    return RunCommandResponse::Denied(LeaseError::Backend {
+                        message: "the launch key's claim was given up before dispatch".into(),
+                    });
+                }
+                Err(e) => Dispatched::NotDelivered(RunCommandResponse::Denied(LeaseError::Backend {
+                    message: format!("launch key journal unavailable: {e}"),
+                })),
+            }
         } else {
             Dispatched::NotDelivered(RunCommandResponse::Denied(LeaseError::InvalidSpec {
                 reason: "the verified command readiness profile changed before dispatch".into(),
@@ -440,8 +471,11 @@ impl BrokerCore {
         response: RunCommandResponse,
     ) -> Result<(), CommandLaunchError> {
         let launch = CommandLaunch::new(fingerprint, LaunchState::Done { response });
-        self.command_launches.finish(lease, key, &launch).await?;
-        self.retire_launch_after_replay_window(lease, key, launch);
+        if self.command_launches.finish(lease, key, &launch).await? {
+            self.retire_launch_after_replay_window(lease, key, launch);
+        } else {
+            debug!(lease_id = %lease, "launch key was forgotten or already settled; the late reply is not recorded");
+        }
         Ok(())
     }
 
@@ -461,19 +495,12 @@ impl BrokerCore {
         });
     }
 
-    fn run_command_dispatch_timeout(&self, record: &LeaseRecord, req: &RunCommandRequest) -> Duration {
-        if matches!(req.execution, CommandExecution::Detached { .. }) {
-            detached_start_timeout(record.deadline, SystemTime::now())
-        } else {
-            foreground_run_command_timeout(req.timeout_seconds, record.deadline, SystemTime::now())
-        }
-    }
-
     async fn dispatch_run_command(
         &self,
         record: &LeaseRecord,
         req: &RunCommandRequest,
         authority: Option<&CommandCancellationAuthority>,
+        started: SystemTime,
     ) -> Dispatched {
         let lease_id = &req.lease_id;
         let body = match serde_json::to_vec(req) {
@@ -506,7 +533,7 @@ impl BrokerCore {
         }
         self.touch_activity(record, false).await;
         let subject = trogon_sandbox_protocol::subjects::provider_run_command(record.provider, lease_id);
-        let timeout = self.run_command_dispatch_timeout(record, req);
+        let timeout = run_command_dispatch_timeout(record.deadline, req, started);
         let sent = match (authority, self.dispatch_signer.as_ref()) {
             (Some(authority), Some(signer)) => {
                 let auth = match signer.sign_verb(&subject, &body, &authority.scope()) {

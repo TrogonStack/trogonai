@@ -174,10 +174,9 @@ impl FlyProvider {
             target,
         };
         self.ledger
-            .dispatch(&identity, || {
+            .dispatch(&identity, &request.tenant, || {
                 self.lease_inner(request, &dispatch.lease_id, Some(&identity))
             })
             .await
-            .map_err(FlyProviderError::from)
     }
 }

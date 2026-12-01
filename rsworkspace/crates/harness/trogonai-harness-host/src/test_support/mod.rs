@@ -5,6 +5,8 @@
 //! documentation.
 #![allow(missing_docs)]
 
+pub mod claims;
+pub mod journal_store;
 pub mod scope_lifecycle;
 pub mod worker_admission;
 

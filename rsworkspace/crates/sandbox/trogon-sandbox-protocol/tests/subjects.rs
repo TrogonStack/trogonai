@@ -303,6 +303,7 @@ fn provider_tokens_are_distinct_and_cover_every_kind() {
         (ProviderKind::E2b, "e2b"),
         (ProviderKind::Vercel, "vercel"),
         (ProviderKind::Space, "space"),
+        (ProviderKind::Agent37, "agent37"),
         (ProviderKind::Mock, "mock"),
     ];
     for (kind, token) in kinds {
@@ -335,6 +336,7 @@ fn provider_kind_aliases_parse() {
         ("e2b-dev", ProviderKind::E2b),
         ("vercel-sandbox", ProviderKind::Vercel),
         ("perplexity-space", ProviderKind::Space),
+        ("agent-37", ProviderKind::Agent37),
     ];
     for (alias, kind) in aliases {
         assert_eq!(parse_provider_kind(alias).ok(), Some(kind), "{alias}");

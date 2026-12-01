@@ -5,8 +5,8 @@ between them knows nothing about Telegram. "Multi-channel" names the contract of
 that middle layer, not a count of channels: Telegram is described here, and
 everything between the platform edge and the agent is channel-neutral so a
 second channel is a new edge, never a new brain. Discord is that second edge
-(`channel-bridge-discord`); the ACP side both bridges use lives in
-`channel-acp-port`. An agent CLI reaches the same subjects through `acp-host`.
+(`channel-bridge-discord`) and Slack the third (`channel-bridge-slack`); the ACP
+side every bridge uses lives in `channel-acp-port`. An agent CLI reaches the same subjects through `acp-host`.
 
 ## The shape in one paragraph
 
@@ -28,7 +28,7 @@ exactly one process.
 Telegram ─HTTP─▶ webhook validated, published verbatim   trogon-gateway
                  telegram.{update_type}, stream TELEGRAM (Telegram source, inbound only)
                       │
-                      ▼ durable consumer, ack_wait 600s
+                      ▼ durable consumer, ack_wait 600s, heartbeat 60s
                  normalize the Update into InboundEvent  channel-bridge-telegram
                  resolve principal + conversation in KV
                  dispatch the prompt through AgentPort
@@ -36,9 +36,10 @@ Telegram ─HTTP─▶ webhook validated, published verbatim   trogon-gateway
                       ▼ ACP over acp-nats
                  ═══ agent works, streams notifications ═══
                       │
-                      ▼ buffer text, flush when the turn ends
+                      ▼ buffer text; show it as it grows, finish in place
                  Telegram Bot API ─HTTPS─▶               channel-bridge-telegram
-                 send_message, chunked at 4096           (same process)
+                 send_message + edit_message_text,       (same process)
+                 chunked at 4096
 ```
 
 Two processes, and that is the whole topology while the channel is text only.
@@ -59,9 +60,28 @@ lives in both processes.
 `channel-bridge-telegram-{prefix}` on stream `TELEGRAM`
 (`TELEGRAM_INBOUND_STREAM`). `DeliverPolicy::New` means a first run answers what
 arrives from then on rather than replaying whatever the stream still retains;
-restarts resume from the durable's own ack floor. `ack_wait` is 600 seconds
-because a prompt turn legitimately runs for minutes, and a turn that fails is
-left unacked so JetStream redelivers, bounded by `max_deliver` 5. The bridge
+restarts resume from the durable's own ack floor. A prompt turn legitimately
+runs for minutes, so every message the bridge holds, running or queued behind
+its chat's running turn, is marked in progress every 60 seconds; `ack_wait` (600
+seconds) only expires for a bridge that stopped heartbeating, and a live turn is
+never redelivered from under itself. A turn that fails is left unacked so
+JetStream redelivers, bounded by `max_deliver` 5. A delivery that fails and was
+the fifth is not left to vanish: the bridge copies it, original headers and body
+included, into the environment's dead-letter stream
+`CHANNEL_DEAD_LETTERS_{prefix}` (subject
+`channel.dead_letters.{prefix}.{source stream}`, kept 30 days), stamps where it
+came from, how many deliveries it took and the error, and only then terminates
+it. The last delivery is the consumer's own `max_deliver`, read back from the
+consumer at boot, since an existing durable keeps the settings it was created
+with. The bridge decides this in the failure path, where it still holds the
+message and its error, rather than reacting to JetStream's max-deliveries
+advisory, which carries neither. A claim-checked message is dead-lettered as
+its claim headers, so its body is only recoverable while the claim object
+outlives it. Delivery is still at least
+once (an ack can be lost, a bridge can die between replying and acking), so a
+message whose reply went out is recorded in `channel_handled_{prefix}`, keyed
+by endpoint and `message_ref`, and a redelivery of it is acked without prompting
+the agent again. The bridge
 creates neither of the two resources it reads. The gateway provisions the stream
 and the claim bucket, sizing the bucket's retention against the longest-retained
 stream it serves; the bridge refuses to start if either resource is missing,
@@ -71,15 +91,62 @@ operator knob on either side: a claim only resolves in the bucket it was written
 to, so any value the two could disagree on is a value one of them is wrong
 about.
 
-**The bridge handles one update at a time.** The inbound loop awaits each turn to
-completion before pulling the next message. What the design requires is
-per-conversation serialization; what runs is global serialization, which is
-stricter than needed and a real limitation (see [Known gaps](#known-gaps)).
+**Each chat is a lane.** `Pipeline::consume` (in `channel-acp-port`, shared by
+every bridge) decodes messages as they arrive and queues each behind its chat's
+running turn: one chat's messages reach the agent one at a time and in order,
+while other chats' turns run alongside it. The lane is the conversation key: the
+chat endpoint, or one thread of it on a platform that has threads (Slack), so
+each thread is its own conversation, with its own agent session, lane and
+`/new`, while the endpoint alone stays the unit of identity and access. A chat
+with no threads is keyed exactly as its endpoint always was. A conversation
+reached from several endpoints is still several lanes (see
+[Known gaps](#known-gaps)).
+
+A thread's conversation that stays quiet longer than
+`CHANNEL_THREAD_IDLE_HOURS` (a week by default) is forgotten: every bridge
+sweeps for them (a twenty-fourth of that, between a minute and an hour apart),
+drops the thread's binding and record, and releases its agent session, so a
+later message there starts afresh. On Slack every top-level mention opens a
+thread, and without this each would hold an agent session for good. A turn in
+a thread marks its record active before it prompts, at the revision it read,
+and the sweep purges a record only at the revision it found idle: whichever
+reaches the record first wins, so a thread a turn is using is kept, and a turn
+that arrives just after its thread was forgotten starts a fresh conversation
+rather than writing the old one back. The session is released only once the
+record is gone. A chat's own conversation is never swept: one per chat, it is
+bounded by the chats there are. Every bridge replica sweeps the whole bucket,
+reading each thread's binding and record in turn; at very many threads, one
+sweeper under a lease and a single scan of the buckets would be cheaper.
+
+At most `CHANNEL_MAX_CONCURRENT_TURNS` turns (16 by default) run at once
+across every chat. A chat whose turn is due while the bridge is at the limit
+waits, in the order its turn became due and a `/new` ahead of the rest, and
+starts as the next turn anywhere ends; it stays heartbeated meanwhile, so a
+burst across many chats is answered in turn rather than handed to the agent
+all at once. A turn a `/new` stops while it is still waiting ends without doing
+any of its work. The limit is per bridge process: two bridges, or two replicas
+sharing a durable, against one agent each run up to their own.
+
+A `/new` from a linked sender does not queue. It stops the chat's running turn
+and goes ahead of what is waiting (behind any earlier `/new`, so resets keep
+their order), since it is usually sent to escape that turn. The turn stops at
+its prompt, the one place it waits on the agent: the prompt is cancelled at the
+agent, its streamed output discarded, and its message acked rather than
+redelivered, because a redelivery would replay it into the session the reset
+opens. A turn caught anywhere else finishes first. Messages already waiting in
+the lane still run, in the new session. An unlinked sender's `/new` queues like
+any message and is refused when it runs, and a redelivered `/new` that was
+already answered stops nothing.
 
 The guard that keeps this from being a monolith: everything channel-neutral (the
 KV schemas and binding logic, the `AgentPort` trait, the inbound event and
 render-command types) lives in the shared `trogon-channel` crate, not in the
 Telegram binary. A second channel imports the same brain; it never copies it.
+The ACP half and the process around it live in `channel-acp-port`: the pipeline,
+and `open_inbound` plus `BridgeRuntime`, which bind the gateway's stream and
+claim bucket, start the ACP client and serve until shutdown. A bridge binary is
+its config, its decoder and its outbound sender, so a new platform starts from
+those three rather than from another bridge's `main`.
 
 ## Domain model
 
@@ -193,8 +260,13 @@ first message creates the conversation bound to that same endpoint.
 
 In a group the two come apart. A group's chat id is a distinct negative number
 that equals no user id, so seeding members does nothing for the room: the bridge
-finds no principal, logs, acks, and drops. A group works only once an operator
-links the group's own chat endpoint to a principal, and then:
+finds no principal, logs, acks, and drops. A group works only once its own chat
+endpoint is linked to a principal: by an operator, or, with
+`CHANNEL_GROUP_ADMISSION=linked-sender` (opt in; `manual` is the default), by a
+linked member speaking there, which links the room in its own name
+(`room-{n}-{channel}-{n}-{account}-{n}-{peer}`, each `{n}` the length of the
+part after it, so that two rooms never share a name) with that member recorded
+as `adopted_by` on the room's principal, never under the member's own. Then:
 
 - **The room is the unit of conversation.** One endpoint means one binding, one
   conversation, one session. Members share the agent's context, which is the
@@ -216,13 +288,13 @@ slightly dishonest about them.
 
 ## State: JetStream KV buckets
 
-The four conversational registries live in JetStream KV, owned exclusively by
-the bridge. Config files carry only wiring (NATS connection, agent registry).
+The four conversational registries, and the short-lived record of answered
+messages, live in JetStream KV, owned exclusively by the bridge. Config files carry only wiring (NATS connection, agent registry).
 The admin surface for these buckets (CLI, config seeding, later GUI or MCP) is
 deliberately out of scope; KV is the source of truth and whatever tool mutates
 it is pluggable.
 
-"Owned exclusively" is a claim about these four, not about every bucket a
+"Owned exclusively" is a claim about these five, not about every bucket a
 channel deployment has. `channel_media_{prefix}` is a cross-component record:
 the downloader of [ADR#0044](../adr/0044-inbound-media-fetch-out-of-band.md)
 writes readiness there and the bridge's download tool reads it, which is what
@@ -234,6 +306,7 @@ makes it a handoff rather than a registry.
 | `channel_endpoints_{prefix}` | endpoint address | principal id |
 | `channel_bindings_{prefix}` | endpoint address | conversation id |
 | `channel_conversations_{prefix}` | conversation id | principal id, agent_id, current_session, activity timestamps |
+| `channel_handled_{prefix}` | endpoint address + hex `message_ref` | marker; entries expire after 24 hours |
 
 Access control is identity: an endpoint that resolves to no principal is rejected
 at the bridge, which logs, acks, and drops. This replaces the per-channel
@@ -410,10 +483,17 @@ that skips it does not see an error: it sees an empty body.
 8. **Platform structure over ACP via `_meta`**, dual-carried (text for any agent,
    `_meta` for participating agents); interactivity degrades gracefully with
    non-participating agents.
-9. **Text rendering should stream via edit-in-place** (`edit_text`), the pattern
-   both OpenClaw and Hermes converged on. Decided, not implemented: the Telegram
-   `Outbound` trait has only `typing` and `send_text`, so today the bridge buffers
-   and sends once at the end of the turn.
+9. **Text rendering streams via edit-in-place** (`edit_text`), the pattern both
+   OpenClaw and Hermes converged on. While a turn runs, the text so far is shown
+   every platform-chosen interval (3 seconds on Telegram, 1.5 on Discord, inside
+   each platform's edit limits): the first chunk is sent, then edited as it
+   grows, and a full chunk overflows into a new message. The finished reply is
+   settled through the same messages. Showing is convergent rather than
+   incremental, so a failed or skipped edit is corrected by the next one, and a
+   turn quicker than one interval is sent whole, exactly as before. The
+   interval paces one chat; the bot's limits across every chat it is answering
+   at once belong to the platform client, which queues inside them (teloxide's
+   `Throttle` on Telegram, twilight's ratelimiter on Discord).
 10. **Recorded here, not in ADRs**, except where a decision constrains a component
     outside this design. Media placement did, because it decides what the gateway
     is allowed to become, so it is
@@ -429,36 +509,52 @@ them change the topology above.
   [ADR#0044](../adr/0044-inbound-media-fetch-out-of-band.md) settles where the
   fetch belongs; the downloader and the `channel_media_{prefix}` bucket do not
   exist.
-- **No streaming output.** The renderer buffers agent text for the whole turn and
-  sends it at the end, so the chat shows a typing indicator and then silence. Only
-  `AgentMessageChunk` text is kept; tool calls, plans, thoughts, and non-text
-  content blocks are logged and dropped, which is why an agent that answers only
-  through tool output produces "Agent turn produced no text" and an empty chat.
+- **Tool calls show only as a status line.** While a tool runs, the reply being
+  written ends with `Working: {title}…` (the latest running tool's title, its
+  first line cut at 80 characters), shown only where it fits the messages
+  its text already fills, so it never leaves a message behind once the tool finishes.
+  A turn that acted only through tools answers `Done.`, or `Finished, but a step
+  failed.` if one failed. A tool's own output, plans, thoughts and non-text
+  content blocks are still dropped.
+- **A turn that fails or is stopped mid-stream leaves its partial reply.** A
+  message can be edited but not taken back, so the text shown so far stays in
+  the chat, closed with "(interrupted; answering again)" or "(stopped)"; a
+  redelivered turn answers in new messages below it. A repaired session that
+  answers afresh can likewise leave earlier chunks it no longer fills, and one
+  that answers nothing is closed with "(ended without an answer)".
 - **Permission requests are always refused.** A chat has no permission surface, so
   `request_permission` returns `Cancelled`. That is the right default over
   silently granting, but it means the bridge only works against an agent
   configured not to ask.
-- **A turn longer than `ack_wait` is prompted twice.** At 600 seconds the message
-  becomes redeliverable while the turn is still running, and nothing dedups on
-  `message_ref` even though the field exists for it. `max_deliver` 5 bounds the
-  duplicates. The same path makes any redelivery after a partial turn re-prompt
-  the agent.
-- **Exhausted redeliveries go nowhere.** A message the bridge keeps failing on is
-  dropped by JetStream after `max_deliver` 5 with no dead-letter subject, so a
-  claim whose object genuinely expired, or a bucket misconfiguration, costs five
-  loud failures and then silence. The failure is at least legible in the log,
-  which is the difference from acking on the first attempt, but nothing holds the
-  message for inspection.
-- **The bridge exits if the agent is down at boot.** ACP `initialize` runs before
-  the consumer opens and propagates its error, so an agent that is not yet
-  reachable turns into a restart loop rather than a bridge that waits.
-- **No per-conversation concurrency.** The inbound loop awaits each turn to
-  completion, so one slow agent blocks every conversation, including the `/new`
-  meant to rescue it. This is the largest operational gap.
-- **Groups need a hand-written KV entry.** Only `CHANNEL_SEED_TELEGRAM_USERS`
-  exists, and it seeds user-id endpoints, which are DM endpoints. A bot added to a
-  room stays silent until someone links the room's own endpoint, and there is no
-  admin surface for that.
+- **A redelivery after a partial turn re-prompts the agent.** Only a message whose
+  reply went out is recorded as handled, so a bridge that dies mid-turn, or
+  between sending the reply and writing the marker, answers that message again
+  once it is redelivered.
+- **A last delivery that does not fail in the bridge is not dead-lettered.** A
+  bridge that dies mid-turn on every delivery (a crash, an OOM), one whose last
+  delivery outlives `ack_wait` without a heartbeat, or one that cannot store the
+  copy, never settles it, so JetStream drops the message with only its
+  max-deliveries advisory. A stream capturing that advisory, with the original
+  fetched by sequence from the inbound stream, would close the gap. Nothing
+  replays dead letters yet either; they are for inspection, and replay is
+  publishing one back to its source subject by hand.
+- **Discord threads are endpoints of their own.** A Discord thread has its own
+  channel id, so today it needs its own linked endpoint, where Slack threads
+  share their channel's access. Keying a Discord thread as its parent channel
+  plus a `ThreadRef` would make the two agree.
+- **A Slack slash command addresses the channel, not a thread.** Slack sends no
+  thread with it, so `/new` as a slash command in a channel resets the
+  channel's own conversation, which mentions (each in its own thread) never
+  use; a thread is reset with `@bot /new` inside it.
+- **Lanes are per conversation key, not per conversation.** A conversation
+  reached from two endpoints (cross-channel continuation, today only by a
+  hand-written binding) can take two prompts at once.
+- **An opened room cannot be closed from the bridge.** Under `linked-sender`,
+  any linked member speaking in any room the bot was added to (by whoever added
+  it) opens it for everyone there. The room's record says who; nothing yet
+  moves or revokes the link but editing the KV entry, and a deleted link lasts
+  only until a linked member speaks there again, which opens the room anew. It
+  stays closed only under `manual`.
 - **A group's principal names a room, not a human**, so it cannot take part in
   cross-channel continuation.
 - **Cross-channel continuation needs a binding written by hand**, and there is no
@@ -491,7 +587,7 @@ them change the topology above.
 - **The host's child is initialized with the client's `initialize`.** The
   child receives the claiming client's own request params, exactly as sent:
   protocol version, capabilities, `clientInfo` and `_meta`, including members
-  the ACP schema does not name. That is how fx learns which host tools a
+  the ACP schema does not name. That is how trogonai-agent learns which host tools a
   client offers (`clientCapabilities.libtrogonai`). The host keeps the request
   and re-sends it to every relaunched child. A client that initializes again
   with different parameters gets a fresh child initialized with them, because
@@ -507,6 +603,12 @@ them change the topology above.
   the client bridges listen only per session.
 
 ## End-to-end walkthrough
+
+At boot, before any of this, the bridge sends ACP `initialize`. An agent that
+is not there yet (no responder, or a timeout) is asked again with a backoff
+from one second up to thirty, until it answers or the bridge is told to shut
+down; a bridge and its agent start in no particular order. Only an agent that
+answers and refuses fails the boot.
 
 1. A user sends "hello" to the bot on Telegram. Telegram POSTs the webhook;
    `trogon-gateway` validates it and publishes the raw Update to
@@ -524,8 +626,10 @@ them change the topology above.
    one `typing` action before prompting, then accumulates the text of every
    `AgentMessageChunk` into a per-session buffer. Every other kind of session
    update is logged and dropped.
-6. When the turn ends, the bridge takes the buffer and sends it with
-   `send_message`, split at 4096 characters. Nothing reaches the chat before the
-   turn is over, so a long turn shows a typing indicator and then silence.
+6. While the turn runs, every few seconds the bridge reads the buffer without
+   taking it and shows the text so far: `send_message` the first time, then
+   `edit_message_text` as it grows, split at 4096 characters. When the turn
+   ends, it takes the buffer and settles the finished reply through the same
+   messages; a turn too quick to show anything is sent whole.
 7. The bridge acks the inbound message, which is when it becomes free to pull the
    next update.

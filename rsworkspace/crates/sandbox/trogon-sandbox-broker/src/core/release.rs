@@ -39,8 +39,8 @@ impl BrokerCore {
             .map_err(LeaseReleaseError::bus)?;
 
         // The marker is written before the record goes, so a broker that
-        // stops after the removal leaves the refund, the claims and the
-        // announcement to the reconciler.
+        // stops after the removal leaves the refund, the claims, the
+        // credential policy and the announcement to the reconciler.
         let (refund, month_of, release_marker) = self.release_marker(&record, intent, reason).await?;
 
         // Idempotent: only refund if we actually removed the active-lease record
@@ -67,7 +67,7 @@ impl BrokerCore {
         // when another release removed the record: a release that stopped
         // after the removal but before this point left the claim behind.
         self.release_drive_claims(&record).await;
-        self.revoke_credential_policy(&record.tenant, &lease_id).await;
+        self.try_revoke_credential_policy(&record.tenant, &lease_id).await?;
 
         if let Some(name) = &record.name
             && let Err(e) = self
@@ -157,9 +157,9 @@ impl BrokerCore {
     }
 
     /// Finishes releases that removed the active record but stopped before
-    /// their refund, drive claims or `lease_released` event, and drops the
-    /// marker of a release that stopped before removing the record. Markers
-    /// younger than [`PENDING_PURGE_RECONCILE_AFTER`] are left to the release
+    /// their refund, drive claims, credential policy or `lease_released`
+    /// event, and drops the marker of a release that stopped before removing
+    /// the record. Markers younger than [`PENDING_PURGE_RECONCILE_AFTER`] are left to the release
     /// that wrote them.
     pub async fn reconcile_pending_releases(&self) {
         let markers = match self.pending_releases.all().await {
@@ -328,6 +328,8 @@ impl BrokerCore {
         if refunded {
             info!(lease_id = %marker.lease_id, "refunded a release that stopped before its quota refund");
         }
+        self.try_revoke_credential_policy(&marker.tenant, &marker.lease_id)
+            .await?;
         if let Some(name) = &marker.name
             && let Err(e) = self
                 .named_leases

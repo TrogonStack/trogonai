@@ -5,11 +5,11 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 use tokio::sync::{mpsc, oneshot};
 use trogon_sandbox_contract::{
-    CommandExecution, CommandOutputChunk, ExecutionId, OutputStream, RunCommandRequest, RunCommandResponse,
-    RunCommandStartedResponse, UnixSignal,
+    CommandExecution, CommandOutput, CommandOutputChunk, ExecutionId, OutputStream, RunCommandRequest,
+    RunCommandResponse, RunCommandStartedResponse, UnixSignal,
 };
 
-use crate::constants::OUTPUT_READ_CHUNK;
+use crate::constants::{OUTPUT_READ_CHUNK, OUTPUT_READ_FAILED_EXIT_CODE};
 use crate::execution::{Execution, ExecutionState};
 use crate::output_collector::OutputCollector;
 use crate::spawn_failure::spawn_failure;
@@ -17,6 +17,12 @@ use crate::stdin_op::StdinOp;
 use crate::stdin_writer::run_stdin_writer;
 use crate::unix_signals::{deliver_signal, group_of};
 use crate::{ExecBegin, ExecFrame};
+
+/// What an output reader hands the supervisor: bytes, or the error that ended the read.
+enum ReaderEvent {
+    Data(OutputStream, Vec<u8>),
+    Failed(OutputStream, std::io::Error),
+}
 
 /// Everything the task that owns one child needs.
 pub(crate) struct Supervised {
@@ -85,7 +91,7 @@ pub(crate) async fn supervise(job: Supervised) {
         emit(&sink, ExecFrame::Response(RunCommandResponse::Started(started))).await;
     }
 
-    let (out_tx, mut out_rx) = mpsc::channel::<(OutputStream, Vec<u8>)>(64);
+    let (out_tx, mut out_rx) = mpsc::channel::<ReaderEvent>(64);
     if let Some(stdout) = child.stdout.take() {
         spawn_reader(stdout, OutputStream::Stdout, out_tx.clone());
     }
@@ -99,6 +105,7 @@ pub(crate) async fn supervise(job: Supervised) {
     let mut exit_code = None;
     let mut readers_done = false;
     let mut timed_out = false;
+    let mut read_failures: Vec<String> = Vec::new();
     let deadline = tokio::time::sleep(Duration::from_secs(u64::from(request.timeout_seconds)));
     tokio::pin!(deadline);
 
@@ -106,7 +113,13 @@ pub(crate) async fn supervise(job: Supervised) {
         tokio::select! {
             received = out_rx.recv(), if !readers_done => match received {
                 None => readers_done = true,
-                Some((stream, data)) => {
+                Some(ReaderEvent::Failed(stream, error)) => {
+                    // A pipe that cannot be read to the end leaves the capture incomplete, and the child could block
+                    // forever on the unread pipe, so the command is stopped and the failure is reported.
+                    read_failures.push(format!("failed to read command {}: {error}", stream_name(stream)));
+                    deliver_signal(group, UnixSignal::Kill);
+                }
+                Some(ReaderEvent::Data(stream, data)) => {
                     collector.push(stream, &data);
                     if streams && let Some(sink) = frames.as_ref() {
                         let chunk = CommandOutputChunk {
@@ -129,12 +142,39 @@ pub(crate) async fn supervise(job: Supervised) {
             }
         }
     }
+    // Nothing reads kills from here on, so a late kill reports the command as already completed.
+    drop(kill);
 
     let output = collector.finish(exit_code.unwrap_or(-1), timed_out.then_some(request.timeout_seconds));
+    let output = report_read_failures(output, &read_failures);
     *execution.state.lock().await = ExecutionState::Completed(output.clone());
     if let Some(sink) = frames {
         emit(&sink, ExecFrame::Response(RunCommandResponse::Completed(output))).await;
     }
+}
+
+fn stream_name(stream: OutputStream) -> &'static str {
+    match stream {
+        OutputStream::Stdout => "stdout",
+        OutputStream::Stderr => "stderr",
+    }
+}
+
+/// Marks a command whose output could not be read to the end as failed, naming each stream that broke.
+fn report_read_failures(mut output: CommandOutput, failures: &[String]) -> CommandOutput {
+    if failures.is_empty() {
+        return output;
+    }
+    if !output.timed_out.is_timed_out() {
+        output.exit_code = OUTPUT_READ_FAILED_EXIT_CODE;
+    }
+    for failure in failures {
+        if !output.stderr.is_empty() && !output.stderr.ends_with(b"\n") {
+            output.stderr.push(b'\n');
+        }
+        output.stderr.extend_from_slice(failure.as_bytes());
+    }
+    output
 }
 
 #[derive(Default)]
@@ -155,19 +195,33 @@ impl SeqCounters {
     }
 }
 
-fn spawn_reader<R>(pipe: R, stream: OutputStream, tx: mpsc::Sender<(OutputStream, Vec<u8>)>)
+fn spawn_reader<R>(pipe: R, stream: OutputStream, tx: mpsc::Sender<ReaderEvent>)
 where
     R: AsyncRead + Unpin + Send + 'static,
 {
     tokio::spawn(forward(pipe, stream, tx));
 }
 
-async fn forward<R: AsyncRead + Unpin>(mut pipe: R, stream: OutputStream, tx: mpsc::Sender<(OutputStream, Vec<u8>)>) {
+async fn forward<R: AsyncRead + Unpin>(mut pipe: R, stream: OutputStream, tx: mpsc::Sender<ReaderEvent>) {
     let mut buffer = vec![0u8; OUTPUT_READ_CHUNK];
     loop {
-        let read = pipe.read(&mut buffer).await.unwrap_or(0);
-        if read == 0 || tx.send((stream, buffer[..read].to_vec())).await.is_err() {
+        let read = match pipe.read(&mut buffer).await {
+            Ok(read) => read,
+            Err(error) => {
+                let _ = tx.send(ReaderEvent::Failed(stream, error)).await;
+                return;
+            }
+        };
+        if read == 0
+            || tx
+                .send(ReaderEvent::Data(stream, buffer[..read].to_vec()))
+                .await
+                .is_err()
+        {
             return;
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

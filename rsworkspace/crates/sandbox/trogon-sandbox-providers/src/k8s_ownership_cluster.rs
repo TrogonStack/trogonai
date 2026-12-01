@@ -29,6 +29,13 @@ fn resource_api(client: &Client, kind: K8sResourceKind, namespace: &str) -> Api<
     Api::namespaced_with(client.clone(), namespace, &kind.api_resource())
 }
 
+pub(crate) fn without_receipt_finalizer(metadata: &ObjectMeta) -> Option<Vec<String>> {
+    let mut remaining = metadata.finalizers.clone()?;
+    let count = remaining.len();
+    remaining.retain(|f| f != crate::k8s_receipt_recorder::constants::RECEIPT_FINALIZER);
+    (remaining.len() != count).then_some(remaining)
+}
+
 async fn exact_resource_is_gone(client: &Client, receipt: &K8sResourceReceipt) -> Result<bool, K8sOwnershipError> {
     let Some(metadata) = inspect_resource_metadata(client, receipt.kind(), receipt.namespace(), receipt.name()).await?
     else {
@@ -79,10 +86,40 @@ pub(crate) async fn delete_exact_resource(
             }
         }
     }
-    if !exact_resource_is_gone(client, receipt).await? {
-        return Err(K8sOwnershipError::CleanupNotConfirmed);
+    let Some(metadata) = inspect_resource_metadata(client, receipt.kind(), receipt.namespace(), receipt.name()).await?
+    else {
+        return Ok(());
+    };
+    let current = K8sResourceReceipt::from_metadata(receipt.kind(), receipt.namespace(), &metadata)?;
+    if current.name() != receipt.name() {
+        return Err(K8sOwnershipError::InspectionNameMismatch);
     }
-    Ok(())
+    if current != *receipt {
+        return Ok(());
+    }
+    if receipt.kind() == K8sResourceKind::Job
+        && metadata.deletion_timestamp.is_some()
+        && let Some(remaining) = without_receipt_finalizer(&metadata)
+    {
+        let revision = metadata
+            .resource_version
+            .ok_or(K8sOwnershipError::OwnershipRevisionMissing)?;
+        let patch = std::collections::BTreeMap::from([(
+            "metadata",
+            ObjectMeta {
+                uid: Some(receipt.uid().to_owned()),
+                resource_version: Some(revision),
+                finalizers: Some(remaining),
+                ..Default::default()
+            },
+        )]);
+        api.patch(receipt.name(), &PatchParams::default(), &Patch::Merge(patch))
+            .await?;
+        if exact_resource_is_gone(client, receipt).await? {
+            return Ok(());
+        }
+    }
+    Err(K8sOwnershipError::CleanupNotConfirmed)
 }
 
 /// Makes `owner` the owner of the object `receipt` names, fenced on the object's UID and revision.

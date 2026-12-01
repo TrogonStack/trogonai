@@ -1,0 +1,360 @@
+//! Closing one step, and deciding whether the turn goes round again.
+
+use trogonai_harness_contracts::hook::{StopAction, continuation_message, join_visible_segments};
+use trogonai_harness_host::CancelToken;
+use trogonai_harness_types::{Disposition, Message, ProviderReplay, StepId, TurnId};
+
+use crate::assistant_stream::{history_text_for_completed_stream, normalize_assistant_text_for_display};
+use crate::contract_gate::{ActiveContract, ClaimJudgement, ClaimSeams, judge_claim};
+use crate::failure_diagnostic::REPEATED_TERMINAL_VALIDATION_NOTICE;
+use crate::finalization::PromptOutcome;
+use crate::lifecycle::{LifecycleContext, StopCheckpoint, dispatch_stop_checkpoint};
+use crate::loop_state::{AnswerHandover, CommonStopState};
+use crate::runtime_deps::{NoticeSink, TextEmission, TextEmitter};
+use crate::telemetry::trace_cancel_observed;
+use crate::tool_admission::TerminalValidationRetryState;
+use crate::tool_batch::{BatchRecording, ReviewContinuation, StepBatch, TurnSuffix};
+use crate::vision::VisionRoute;
+use crate::vision::pending::{VisionAttempt, transition_pending_images};
+use trogonai_harness_images::ImageIdError;
+
+/// The turn ending a step settled on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssistantEnding {
+    /// What the history keeps as the model's answer.
+    pub assistant_text: String,
+    /// How the trace names where the ending came from.
+    pub outcome: PromptOutcome,
+}
+
+/// What a step decided the turn should do next.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StepEnding {
+    /// The turn takes another step.
+    NextStep,
+    /// The turn ends on what the model said.
+    Finish(Box<AssistantEnding>),
+    /// The turn was stopped while a `Stop` handler was deciding.
+    Stopped,
+}
+
+/// The images a step may have settled, when the route carries none of its own.
+pub struct SettledImages<'a> {
+    /// Which images the turn is still owed a look at.
+    pub pending_ids: &'a mut Vec<usize>,
+    /// Which images this step settled.
+    pub settled_ids: Vec<usize>,
+}
+
+/// What the model wrote, once the provider had nothing more to send.
+pub struct TerminalCompletion<'a> {
+    /// What the model wrote, as it wrote it.
+    pub raw_text: &'a str,
+    /// What the provider called the whole of it.
+    pub content: &'a str,
+    /// Provider-owned parts whose text spans refer to the unmodified source.
+    pub provider_replay: Option<&'a ProviderReplay>,
+    /// How the provider settled the attempt.
+    pub disposition: Disposition,
+    /// Whether the turn is allowed a step after this one.
+    pub can_continue: bool,
+    /// Whether a person who was shown nothing is told the turn is done.
+    ///
+    /// A step that ended without asking for anything is the last thing a person sees of the
+    /// turn, so a model that wrote nothing still leaves a line behind.
+    pub stands_in_for_silence: bool,
+    /// Which step this was.
+    pub step: StepId,
+}
+
+use crate::constants::NOTHING_WRITTEN;
+
+/// What settling a step the provider had finished with goes through.
+pub struct CompletionSeams<'a, 'turn> {
+    /// The handler set a `Stop` question dispatches through.
+    pub lifecycle: &'a LifecycleContext<'a>,
+    /// What says the turn was stopped.
+    pub cancel: &'a CancelToken,
+    /// Where the step's account of itself goes.
+    pub recording: &'a BatchRecording<'turn>,
+    /// Where a person is handed the text of the turn.
+    pub text: &'a dyn TextEmitter,
+    /// The task contract a completion claim is judged against, when the run has one.
+    pub contract: Option<&'a ActiveContract>,
+}
+
+/// Leaves the step's own reading matter for the model.
+///
+/// # Errors
+///
+/// Returns [`ImageIdError`] when either set of image ids is not a list of
+/// distinct catalog ids.
+pub fn close_step_suffix(
+    suffix: &mut TurnSuffix<'_>,
+    batch: &mut StepBatch,
+    review: ReviewContinuation,
+    images: Option<SettledImages<'_>>,
+) -> Result<(), ImageIdError> {
+    suffix.drain_pending_feedback(batch);
+    suffix.drain_step_diagnostics(batch);
+    if let Some(images) = images
+        && !images.settled_ids.is_empty()
+    {
+        let transition = transition_pending_images(
+            VisionRoute::TextOnly,
+            images.pending_ids,
+            &VisionAttempt::Valid(images.settled_ids),
+        )?;
+        *images.pending_ids = transition.pending_ids;
+    }
+    suffix.append_review_continuation(review, batch);
+    Ok(())
+}
+
+/// Ends the turn when the same terminal call was rejected twice.
+///
+/// Answers nothing when the step may go on.
+pub async fn stop_for_repeated_validation(
+    retry: &mut TerminalValidationRetryState,
+    notices: &dyn NoticeSink,
+    stop_state: &mut CommonStopState,
+) -> Option<AssistantEnding> {
+    if !retry.finish_batch() {
+        return None;
+    }
+    notices.push_system(REPEATED_TERMINAL_VALIDATION_NOTICE).await;
+    let assistant_text = stop_state.ended_on_retained();
+    stop_state.terminal_materializing = true;
+    Some(AssistantEnding {
+        assistant_text,
+        outcome: PromptOutcome::TerminalValidationRetry,
+    })
+}
+
+/// Settles a step the provider had nothing more to send after.
+///
+/// The answer is normalized for a person to read and kept raw for the history when it holds a
+/// fenced block; then either the turn ends on it, or a `Stop` handler that has not seen it is
+/// asked, and what the handler says decides between ending here and taking one more step with
+/// the handler's own words appended.
+///
+/// Both hand over the history form. The handler is still shown the flattened form, which is
+/// what the checkpoint carries.
+pub async fn settle_terminal_completion(
+    seams: CompletionSeams<'_, '_>,
+    stop_state: &mut CommonStopState,
+    suffix: &mut TurnSuffix<'_>,
+    turn: TurnId,
+    completion: TerminalCompletion<'_>,
+) -> StepEnding {
+    let CompletionSeams {
+        lifecycle,
+        cancel,
+        recording,
+        text,
+        contract,
+    } = seams;
+    let normalized = normalize_assistant_text_for_display(completion.content);
+    let normalized_was_empty = normalized.is_empty();
+    let rendered = if normalized_was_empty {
+        if completion.disposition == Disposition::LengthLimited {
+            "The reply ran out of output tokens before any text.".to_owned()
+        } else {
+            NOTHING_WRITTEN.to_owned()
+        }
+    } else {
+        normalized
+    };
+    let history = if normalized_was_empty && completion.disposition == Disposition::LengthLimited {
+        rendered.as_str()
+    } else if completion.provider_replay.is_some() {
+        completion.raw_text
+    } else {
+        history_text_for_completed_stream(completion.raw_text, &rendered)
+    }
+    .to_owned();
+
+    let retained_as_step = stop_state.retained_candidate.as_deref().is_some_and(|candidate| {
+        suffix.messages().iter().any(|message| {
+            matches!(message, Message::Assistant {
+                    content: Some(content), tool_calls, standalone_response: true, ..
+                } if content == candidate && tool_calls.is_empty())
+        })
+    });
+    let stop_may_still_be_asked = lifecycle.view().has_stop() && !stop_state.dispatched;
+    let handover = stop_state.hand_over(stop_may_still_be_asked, &history);
+    let ends_here = matches!(handover, AnswerHandover::Ends(_));
+    if ends_here && completion.stands_in_for_silence && normalized_was_empty {
+        text.push_text(TextEmission::Operational(rendered.clone())).await;
+    }
+    text.push_text(TextEmission::AssistantRendered("\n".to_owned())).await;
+
+    if let AnswerHandover::Ends(assistant_text) = handover {
+        let assistant_text = if retained_as_step {
+            history.clone()
+        } else {
+            assistant_text
+        };
+        return hold_to_contract(
+            ContractClaim {
+                contract,
+                cancel,
+                recording,
+                can_continue: completion.can_continue,
+            },
+            stop_state,
+            suffix,
+            ClaimedAnswer {
+                assistant_text,
+                history,
+                rendered,
+                provider_replay: completion.provider_replay,
+            },
+        )
+        .await;
+    }
+
+    let asked = dispatch_stop_checkpoint(
+        lifecycle,
+        cancel,
+        StopCheckpoint {
+            turn,
+            step: completion.step,
+            assistant_text: rendered.clone(),
+            provider_disposition: completion.disposition,
+            can_continue: completion.can_continue,
+        },
+    )
+    .await;
+    let Ok(action) = asked else {
+        trace_cancel_observed(recording.tracer, recording.trace_context, false);
+        return StepEnding::Stopped;
+    };
+    stop_state.stop_answered(&action);
+
+    match action {
+        StopAction::Allow => {
+            let assistant_text = if completion.provider_replay.is_some() {
+                history.clone()
+            } else {
+                rendered.clone()
+            };
+            hold_to_contract(
+                ContractClaim {
+                    contract,
+                    cancel,
+                    recording,
+                    can_continue: completion.can_continue,
+                },
+                stop_state,
+                suffix,
+                ClaimedAnswer {
+                    assistant_text,
+                    history,
+                    rendered,
+                    provider_replay: completion.provider_replay,
+                },
+            )
+            .await
+        }
+        StopAction::ContinueOnce { context } => {
+            keep_answer_as_step(suffix, completion.provider_replay, history, rendered);
+            suffix.append_user_continuation(&continuation_message(&context));
+            StepEnding::NextStep
+        }
+    }
+}
+
+/// Leaves the answer in the turn's own history so the step after it reads it.
+fn keep_answer_as_step(
+    suffix: &mut TurnSuffix<'_>,
+    provider_replay: Option<&ProviderReplay>,
+    history: String,
+    rendered: String,
+) {
+    if let Some(replay) = provider_replay {
+        suffix.messages_mut().push(Message::Assistant {
+            content: Some(history),
+            tool_calls: Vec::new(),
+            provider_replay: Some(replay.clone()),
+            standalone_response: true,
+        });
+    } else {
+        suffix.append_assistant_step(Some(rendered), Vec::new());
+    }
+}
+
+/// What judging a completion claim reaches.
+struct ContractClaim<'a, 'turn> {
+    contract: Option<&'a ActiveContract>,
+    cancel: &'a CancelToken,
+    recording: &'a BatchRecording<'turn>,
+    can_continue: bool,
+}
+
+/// The answer a step would end the turn on, in each form a continuation needs.
+struct ClaimedAnswer<'a> {
+    assistant_text: String,
+    history: String,
+    rendered: String,
+    provider_replay: Option<&'a ProviderReplay>,
+}
+
+/// Ends the turn on `answer` unless the run's task contract says otherwise.
+///
+/// A run without a contract finishes as it always did. With one, the answer is
+/// a claim: met, it finishes; unmet with room to try again, the answer stays in
+/// history and the report follows it as the next message; unmet without room,
+/// or tampered, the turn finishes unmet with the report after the answer.
+async fn hold_to_contract(
+    claim: ContractClaim<'_, '_>,
+    stop_state: &mut CommonStopState,
+    suffix: &mut TurnSuffix<'_>,
+    answer: ClaimedAnswer<'_>,
+) -> StepEnding {
+    let finished = |assistant_text, outcome| {
+        StepEnding::Finish(Box::new(AssistantEnding {
+            assistant_text,
+            outcome,
+        }))
+    };
+    let Some(contract) = claim.contract else {
+        return finished(answer.assistant_text, PromptOutcome::Assistant);
+    };
+    let judgement = judge_claim(
+        contract,
+        ClaimSeams {
+            cancel: claim.cancel,
+            tracer: claim.recording.tracer,
+            context: claim.recording.trace_context,
+            can_continue: claim.can_continue,
+        },
+    )
+    .await;
+    match judgement {
+        ClaimJudgement::Accepted => finished(answer.assistant_text, PromptOutcome::Assistant),
+        ClaimJudgement::Retry { continuation } => {
+            keep_answer_as_step(suffix, answer.provider_replay, answer.history, answer.rendered);
+            suffix.append_user_continuation(&continuation);
+            // The retried answer is already in history; carrying it as a
+            // candidate too would print it twice when the turn finally ends.
+            stop_state.retained_candidate = None;
+            stop_state.latest_partial = None;
+            StepEnding::NextStep
+        }
+        ClaimJudgement::Unmet { report } => {
+            claim.recording.notices.push_system(&report).await;
+            finished(
+                join_visible_segments(Some(&answer.assistant_text), Some(&report)),
+                PromptOutcome::ContractUnmet,
+            )
+        }
+        ClaimJudgement::Stopped => {
+            trace_cancel_observed(claim.recording.tracer, claim.recording.trace_context, false);
+            StepEnding::Stopped
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -61,7 +61,7 @@ async fn connect(warm_pool: Option<WarmPoolConfig>) -> Result<Live, Box<dyn Erro
     }
     let client = kube::Client::try_default().await?;
     let snapshots = Arc::new(SnapshotService::new(
-        Arc::new(OciClient::new(config.oci.clone())),
+        Arc::new(OciClient::new(config.oci.clone())?),
         Arc::new(S3RestoreStores::new(SystemEnv)),
     ));
     let state = tempfile::TempDir::new()?;

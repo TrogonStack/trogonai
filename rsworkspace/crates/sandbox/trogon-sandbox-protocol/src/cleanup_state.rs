@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use trogon_sandbox_contract::{CancelIntent, LeaseAttemptIdentity, ProviderLease};
+use trogon_sandbox_contract::{CancelIntent, LeaseAttemptIdentity, ProviderLease, TenantId};
 
 use crate::AttemptPhase;
 
@@ -20,4 +20,8 @@ pub struct CleanupState {
     /// Whether the backend teardown finished.
     #[serde(default)]
     pub backend_cleaned: bool,
+    /// The tenant the attempt was dispatched for, or the one a cleanup that preceded its dispatch was signed for.
+    /// A cleanup signed for another tenant is refused before it can change the attempt.
+    #[serde(default)]
+    pub tenant: Option<TenantId>,
 }

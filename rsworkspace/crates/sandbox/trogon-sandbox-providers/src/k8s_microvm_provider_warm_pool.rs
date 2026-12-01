@@ -262,9 +262,18 @@ impl K8sMicroVmProvider {
             return Err(K8sProviderError::WarmPodPolicyNeedsEgressProxy);
         }
         let selector = BTreeMap::from([(LABEL_LEASE_ID.to_string(), lease_id.to_string())]);
-        let Some(manifest) = build_network_policy_manifest(&selector, policy, &self.config.namespace, pod_name) else {
+        let Some(mut manifest) = build_network_policy_manifest(&selector, policy, &self.config.namespace, pod_name)
+        else {
             return Ok(None);
         };
+        if self.receipts.is_some() {
+            let owner = self
+                .resource_receipts()
+                .into_iter()
+                .find(|receipt| receipt.kind() == K8sResourceKind::Pod && receipt.name() == pod_name)
+                .ok_or(K8sProviderError::WarmPolicyWithoutOwner)?;
+            manifest.metadata.owner_references = Some(vec![owner.owner_reference()]);
+        }
         let name = manifest.metadata.name.clone();
         let created = self
             .ops
@@ -272,16 +281,6 @@ impl K8sMicroVmProvider {
             .await
             .map_err(K8sProviderError::CreateWarmPodNetworkPolicy)?;
         self.record_created_resource(K8sResourceKind::NetworkPolicy, &created.metadata)?;
-        if self.receipts.is_some() {
-            let owner = self
-                .resource_receipts()
-                .into_iter()
-                .find(|receipt| receipt.kind() == K8sResourceKind::Pod && receipt.name() == pod_name)
-                .ok_or(K8sProviderError::WarmPolicyWithoutOwner)?;
-            let kind = K8sResourceKind::NetworkPolicy;
-            let receipt = K8sResourceReceipt::from_metadata(kind, &self.config.namespace, &created.metadata)?;
-            self.ops.set_resource_owner(&receipt, &owner).await?;
-        }
         Ok(name)
     }
 
@@ -356,6 +355,12 @@ impl K8sMicroVmProvider {
             if let Some(identity) = &self.config.worker_identity {
                 labels.insert(LABEL_WORKER_IDENTITY.to_string(), identity.clone());
             }
+            if let Some(recorder) = &self.recorder {
+                let candidate =
+                    K8sResourceReceipt::from_metadata(K8sResourceKind::Pod, &self.config.namespace, &pod.metadata)?;
+                recorder.claiming(&candidate).map_err(K8sProviderError::RecordReceipt)?;
+            }
+            self.stamp_allocation(&mut labels);
             match deadline {
                 Some(deadline) => {
                     labels.insert(LABEL_LEASE_DEADLINE.to_string(), deadline.to_string());
@@ -379,6 +384,7 @@ impl K8sMicroVmProvider {
                 Ok(FencedPatchOutcome::PreconditionFailed) => {
                     tracing::debug!(pod = %name, "warm pod claimed by another worker, trying next");
                 }
+                Err(e) if self.recorder.is_some() => return Err(e.into()),
                 Err(e) => {
                     tracing::debug!(pod = %name, error = %e, "warm pod claim failed, trying next");
                 }

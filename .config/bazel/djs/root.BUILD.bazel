@@ -1,0 +1,12 @@
+# The djs repository root. The crates that need files beside their own
+# directory are packages of their own (crates/djs-core, crates/djs-libm); this
+# package holds what is left, the generated prelude.
+package(default_visibility = ["//visibility:public"])
+
+filegroup(
+    name = "prelude",
+    srcs = [
+        "builtins/gen/prelude.js",
+        "builtins/gen/prelude-noembed.js",
+    ],
+)

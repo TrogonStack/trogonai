@@ -29,7 +29,7 @@ impl TargetedHost for VercelTargetedHost {
         self.vercel.lease_dispatch(&payload, Some(&self.js)).await
     }
 
-    async fn cleanup(&self, request: &ProviderCleanupRequest, _tenant: &TenantId) -> ProviderCleanupResponse {
-        self.vercel.cleanup_dispatch(request).await
+    async fn cleanup(&self, request: &ProviderCleanupRequest, tenant: &TenantId) -> ProviderCleanupResponse {
+        self.vercel.cleanup_dispatch(request, Some(tenant)).await
     }
 }

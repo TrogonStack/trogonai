@@ -13,10 +13,12 @@ pub(super) fn with_truncation(reply: FileOpResponse, collection_truncated: bool)
         FileOpResponse::SearchResults {
             matches,
             truncated,
+            skipped,
             files_scanned,
         } => FileOpResponse::SearchResults {
             matches,
             truncated: FileResultTruncation::from(truncated.is_truncated() || collection_truncated),
+            skipped,
             files_scanned,
         },
         other => other,

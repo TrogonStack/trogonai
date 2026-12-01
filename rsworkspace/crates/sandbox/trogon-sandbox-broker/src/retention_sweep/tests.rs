@@ -269,7 +269,7 @@ async fn eviction_candidates_never_include_current_tag_digest() -> Result<(), Bo
             },
             &Arc::new(trogon_sandbox_oci::OciClient::new(
                 trogon_sandbox_oci::OciClientConfig::default(),
-            )),
+            )?),
             &bus,
         )
         .await;
@@ -305,7 +305,7 @@ async fn retained_registry_artifact_does_not_publish_a_deletion_or_refund() -> R
     let bus: Arc<dyn BrokerBus> = Arc::new(bus);
     let oci_client = Arc::new(trogon_sandbox_oci::OciClient::new(
         trogon_sandbox_oci::OciClientConfig::default(),
-    ));
+    )?);
     let quota = crate::quota::InMemoryQuotaStore::new();
     let accounting = quota.snapshot_store().ok_or("snapshot store")?;
     let live = crate::snapshot_tracker::InMemoryLiveSnapshotStore::new();
@@ -420,7 +420,7 @@ async fn sweep_never_evicts_a_digest_currently_pinned_by_another_named_tag() -> 
         Arc::new(crate::snapshot_last_used::InMemorySnapshotLastUsedStore::new());
     let oci_client = Arc::new(trogon_sandbox_oci::OciClient::new(
         trogon_sandbox_oci::OciClientConfig::default(),
-    ));
+    )?);
     let (bus, published) = CaptureBus::new();
     let bus: Arc<dyn BrokerBus> = Arc::new(bus);
     let config = RetentionSweepConfig {

@@ -31,6 +31,11 @@ pub fn spawn_warm_pool_sweeper(provider: Arc<DockerWorkerProvider>, cancel: Canc
     });
 }
 
+/// Runs the warm-pool refills releases ask for until `cancel` fires.
+pub fn spawn_warm_pool_refiller(provider: Arc<DockerWorkerProvider>, cancel: CancellationToken) {
+    tokio::spawn(async move { provider.run_warm_pool_refills(&cancel).await });
+}
+
 /// Publishes this worker's heartbeat on its subject until `cancel` fires, starting once intake is open.
 pub fn spawn_heartbeat_task(
     client: async_nats::Client,

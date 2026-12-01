@@ -26,7 +26,7 @@ impl DockerBrowserProbeRuntime {
         Ok(Self {
             docker: Docker::connect_with_defaults().context("connect to Docker for browser probe")?,
             engine: provider.engine(),
-            labels: provider.owner_labels("browser-probe", None),
+            labels: provider.owner_labels("browser-probe", None, None),
         })
     }
 }

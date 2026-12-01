@@ -18,6 +18,7 @@ name = "trogon-sandbox-docker-worker"
 path = "src/main.rs"
 
 [dependencies]
+aes-gcm = { workspace = true }
 anyhow = { workspace = true }
 async-nats = { workspace = true }
 async-trait = { workspace = true }
@@ -27,6 +28,9 @@ bytes = { workspace = true }
 clap = { workspace = true, features = ["derive", "env"] }
 flate2 = { workspace = true }
 futures = { workspace = true }
+hex = { workspace = true }
+hkdf = { workspace = true }
+rand_core = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
@@ -34,7 +38,7 @@ tar = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "fs", "time"] }
-tokio-util = { workspace = true, features = ["rt"] }
+tokio-util = { workspace = true, features = ["io", "rt"] }
 tracing = { workspace = true }
 trogon-nats = { workspace = true }
 trogon-sandbox-contract = { workspace = true }
@@ -50,6 +54,7 @@ trogon-sandbox-volumes = { workspace = true }
 sandbox-command-supervisor = { path = "../../platform/sandbox-command-supervisor" }
 trogon-std = { workspace = true }
 uuid = { workspace = true }
+zeroize = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

@@ -134,9 +134,10 @@ impl BrokerCore {
     }
 
     /// Redoes the parts of a release that run after the active record is
-    /// removed: the drive claims, then the quota refund. Both are safe to
-    /// repeat. A claim that cannot be cleared fails the redo, so the marker
-    /// stays and the next retry or reconciler pass tries again.
+    /// removed: the drive claims, the credential policy, then the quota
+    /// refund. All are safe to repeat. A claim or policy that cannot be
+    /// cleared fails the redo, so the marker stays and the next retry or
+    /// reconciler pass tries again.
     async fn redo_released_cleanup(&self, marker: PendingPurge) -> Result<PendingPurge, LeaseReleaseError> {
         match &marker.drive_claims {
             Some(drives) => {
@@ -148,6 +149,8 @@ impl BrokerCore {
                 warn!(lease_id = %marker.lease_id, "delete: marker predates the drive list, drive claims not re-released");
             }
         }
+        self.try_revoke_credential_policy(&marker.tenant, &marker.lease_id)
+            .await?;
         self.redo_pending_refund(marker).await
     }
 

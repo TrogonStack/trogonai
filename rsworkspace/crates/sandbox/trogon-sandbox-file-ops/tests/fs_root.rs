@@ -875,23 +875,6 @@ fn search_rejects_bad_patterns_and_missing_paths() -> TestResult {
     Ok(())
 }
 
-#[cfg(unix)]
-#[test]
-fn search_skips_unreadable_files_and_symlinks() -> TestResult {
-    let (dir, fs_root) = root()?;
-    fs::write(dir.path().join("ok.txt"), "x\n")?;
-    fs::write(dir.path().join("locked.txt"), "x\n")?;
-    fs::set_permissions(dir.path().join("locked.txt"), fs::Permissions::from_mode(0o000))?;
-    std::os::unix::fs::symlink("ok.txt", dir.path().join("link.txt"))?;
-    let reply = fs_root.execute(&search_op("", None, Some("x")));
-    fs::set_permissions(dir.path().join("locked.txt"), fs::Permissions::from_mode(0o644))?;
-    let FileOpResponse::SearchResults { matches, .. } = reply else {
-        return Err("expected results".into());
-    };
-    assert!(matches.iter().all(|m| m.path != "link.txt"));
-    Ok(())
-}
-
 #[test]
 fn archives_round_trip_a_tree() -> TestResult {
     let (dir, fs_root) = root()?;

@@ -9,10 +9,16 @@ impl DockerWorkerProvider {
             let Some(active) = self.active.lock().await.get(lease_id.as_str()).cloned() else {
                 return Ok(());
             };
-            if self.container_is_paused(&active.container_id).await.unwrap_or(false) {
-                self.docker.unpause_container(&active.container_id).await?;
+            // A container that will not unpause is still torn down, never recycled,
+            // so a stuck pause cannot keep the lease registered.
+            let mut recyclable = active.warm_pool_eligible;
+            if self.container_is_paused(&active.container_id).await.unwrap_or(false)
+                && let Err(error) = self.docker.unpause_container(&active.container_id).await
+            {
+                warn!(lease_id = %lease_id, %error, "could not unpause container before teardown");
+                recyclable = false;
             }
-            let result = if active.warm_pool_eligible {
+            let result = if recyclable {
                 if let (Some(digest), Some(reference)) =
                     (active.snapshot_digest.clone(), active.snapshot_reference.clone())
                 {
@@ -115,11 +121,12 @@ impl DockerWorkerProvider {
                 ActiveDockerLease {
                     runtime_mount: None,
                     registration_id,
-                    dispatch_target: None,
+                    dispatch_target: assignment.map(|identity| identity.target.clone()),
                     dispatch_target_bound: false,
                     container_id: warm.container_id.clone(),
                     snapshot_digest: Some(reference.digest.clone()),
                     snapshot_reference: Some(reference.clone()),
+                    _checkpoint_image: None,
                     memory_mib: req.spec.memory_mib().get(),
                     cpu,
                     policy_file_path: None,
@@ -217,7 +224,8 @@ impl DockerWorkerProvider {
         let inner = self
             .inner
             .with_lifecycle_emitter(Some(Arc::clone(&lifecycle) as _))
-            .with_hardening(hardening);
+            .with_hardening(hardening)
+            .with_attempt(assignment.map(|identity| identity.target.attempt_id.clone()));
         let requested_boot_mode = spec.boot_mode;
         let launched = crate::launch_guard::launch_alive(requested_boot_mode, |boot_mode| {
             let mut spec = spec.clone();
@@ -265,11 +273,12 @@ impl DockerWorkerProvider {
             ActiveDockerLease {
                 runtime_mount: runtime_mount.clone(),
                 registration_id: registration_id.clone(),
-                dispatch_target: None,
+                dispatch_target: assignment.map(|identity| identity.target.clone()),
                 dispatch_target_bound: false,
                 container_id: sandbox_id.clone(),
                 snapshot_digest: snapshot_digest.clone(),
                 snapshot_reference: snapshot_meta.map(|(_, reference)| reference),
+                _checkpoint_image: None,
                 memory_mib: req.spec.memory_mib().get(),
                 cpu,
                 policy_file_path,
@@ -283,7 +292,11 @@ impl DockerWorkerProvider {
             lease_id,
             &registration_id,
             &sandbox_id,
-            self.inner.owner_labels("workload", Some(lease_id.as_str())),
+            self.inner.owner_labels(
+                "workload",
+                Some(lease_id.as_str()),
+                assignment.map(|identity| identity.target.attempt_id.as_str()),
+            ),
             req.spec.memory_mib().get(),
             cpu,
             snapshot_digest,

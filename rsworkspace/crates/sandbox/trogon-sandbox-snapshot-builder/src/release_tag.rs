@@ -1,10 +1,10 @@
-use trogon_sandbox_contract::{LeaseReleased, RetentionPolicy, SnapshotReceipt};
+use trogon_sandbox_contract::{LeaseReleased, RetentionPolicy, SnapshotReceipt, SnapshotTagName};
 
 /// The tag a release asks to move and the snapshot it moves to.
 pub(crate) struct ReleaseTag<'a> {
     pub(crate) event: &'a LeaseReleased,
     pub(crate) receipt: &'a SnapshotReceipt,
-    pub(crate) tag_name: &'a str,
+    pub(crate) tag_name: &'a SnapshotTagName,
     pub(crate) retention: Option<RetentionPolicy>,
 }
 

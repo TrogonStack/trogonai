@@ -51,3 +51,12 @@ pub enum FlyProviderError {
     #[error("snapshot {0} failed")]
     SnapshotFailed(String),
 }
+
+impl trogon_sandbox_protocol::LedgerFailure for FlyProviderError {
+    fn ledger_failure(&self) -> Option<&AttemptLedgerError> {
+        match self {
+            Self::Ledger(error) => Some(error),
+            _ => None,
+        }
+    }
+}

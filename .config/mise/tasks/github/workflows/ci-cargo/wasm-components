@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
-#MISE description="Build the decider components the trogon-decider-publish gate test loads"
-#MISE depends=["artifacts:wasm-components"]
+#MISE description="Build the Wasm components the Cargo-only tests load: the decider components and the harness tool components"
+#MISE depends=["artifacts:wasm-components", "harness:components"]
 set -euo pipefail

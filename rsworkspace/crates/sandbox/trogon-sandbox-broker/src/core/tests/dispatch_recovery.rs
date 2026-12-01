@@ -321,12 +321,12 @@ async fn a_targeted_lease_reaped_at_its_deadline_forgets_its_launch_keys() -> Te
         .get(&granted.lease_id)
         .await?
         .ok_or("record missing")?;
-    assert_eq!(
+    assert!(matches!(
         core.command_launches
             .claim(&granted.lease_id, &LaunchKey::new("k")?, "f")
             .await?,
-        Claim::Claimed
-    );
+        Claim::Claimed(_)
+    ));
     let mut expired = record.clone();
     expired.deadline = SystemTime::UNIX_EPOCH;
     let attempt = record.dispatch_attempt.as_ref().ok_or("missing value")?;
@@ -336,12 +336,12 @@ async fn a_targeted_lease_reaped_at_its_deadline_forgets_its_launch_keys() -> Te
     core.active_leases.put(&expired).await?;
     core.reconcile_expired_leases().await;
 
-    assert_eq!(
+    assert!(matches!(
         core.command_launches
             .claim(&granted.lease_id, &LaunchKey::new("k")?, "f")
             .await?,
-        Claim::Claimed
-    );
+        Claim::Claimed(_)
+    ));
     Ok(())
 }
 

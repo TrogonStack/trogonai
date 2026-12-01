@@ -300,7 +300,13 @@ async fn committed_policies_are_versioned_per_tenant_and_lease() -> Result<(), B
     assert_eq!(committed.references, set(&["a", "b"]));
     assert_eq!(policies.committed(&TenantId::new("other")?, &lease).await?, None);
 
+    assert_eq!(policies.amend(&tenant()?, &lease, set(&["c"])).await?, 3);
     policies.revoke(&tenant()?, &lease).await?;
+    assert_eq!(policies.committed(&tenant()?, &lease).await?, None);
+    assert!(matches!(
+        policies.amend(&tenant()?, &lease, set(&["a"])).await,
+        Err(PolicyStoreError::NotCommitted)
+    ));
     assert_eq!(policies.committed(&tenant()?, &lease).await?, None);
     assert_eq!(policies.commit(&tenant()?, &lease, set(&["a"])).await?, 1);
 
@@ -369,7 +375,7 @@ async fn a_jetstream_broker_serves_a_full_issue_cycle() -> Result<(), Box<dyn Er
                 pull_secret_id: PullSecretId::new("c"),
                 scope: scope(),
                 ttl_seconds: NonZeroU32::new(60).ok_or("ttl")?,
-                requester: None,
+                requester: trogon_sandbox_contract::ServiceAccountId::new("client"),
                 fence: None,
             },
         )

@@ -114,6 +114,19 @@ const KNOWN_GAPS: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "trogon-sandbox-agent37-worker",
+        &[
+            "cpu_seconds",
+            "snapshot_out",
+            "boot_mode",
+            "wasi_capabilities",
+            "idle_timeout_seconds",
+            "no_ttl",
+            "idle_policy",
+            "retention",
+        ],
+    ),
+    (
         "trogon-sandbox-daytona-worker",
         &[
             "cpu_seconds",

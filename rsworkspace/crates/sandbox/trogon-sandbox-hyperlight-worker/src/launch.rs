@@ -79,7 +79,7 @@ pub async fn launch_until<H: Hypervisor>(
     let oci_client = Arc::new(OciClient::new(OciClientConfig {
         insecure_registries,
         ..Default::default()
-    }));
+    })?);
     let runtime = HyperlightRuntime::new(
         hypervisor,
         args.component_root,

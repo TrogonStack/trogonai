@@ -46,7 +46,8 @@ pub(crate) const SIGNAL_EXEC_USER: &str = "0";
 
 pub(crate) const OUTPUT_SETTLE_GRACE: Duration = Duration::from_secs(5);
 
-pub(crate) const CONTAINER_DISPOSAL_TIMEOUT: Duration = Duration::from_secs(5);
+// Docker auto-removal can continue for several seconds after a batch of desktop tasks exits.
+pub(crate) const CONTAINER_DISPOSAL_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub(crate) const OP_QUEUED: u8 = 0;
 
@@ -70,3 +71,6 @@ pub(crate) const RUNTIME_FILE_NAME: &str = "supervisor";
 
 /// Region an S3 volume uses when the worker is not configured with one.
 pub(crate) const DEFAULT_VOLUME_REGION: &str = "us-east-1";
+
+/// How many times a checkpoint tries to unpause its source before retiring the lease.
+pub(crate) const THAW_ATTEMPTS: u32 = 3;

@@ -1,8 +1,10 @@
 name: CI Cargo
 
 # Runs the rsworkspace tests that Bazel tags manual or skips: trybuild, nested
-# cargo builds, and tests that read files outside their Bazel package. Bazel
-# runs everything else.
+# cargo builds, tests that read files outside their Bazel package, the Wasm
+# host tests that load the built components, the release binary tests, and
+# the Docker execution tests.
+# Bazel runs everything else.
 on:
   push:
     branches: [main]
@@ -41,7 +43,7 @@ jobs:
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
         with:
-          install-args: rust python buf cargo:cargo-component cargo:wasm-tools
+          install-args: rust python buf cargo:cargo-component cargo:wasm-tools github:WebAssembly/wasi-sdk
 
       - name: Cache dependencies
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
@@ -50,8 +52,89 @@ jobs:
           workspaces: rsworkspace -> target
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      - name: Build decider components
+      - name: Build the Wasm components
         run: mise run github:workflows:ci-cargo:wasm-components
+
+      # Before any test can write into the tree: the components must be the
+      # exact product set built from this clean revision.
+      - name: Verify the component provenance
+        run: mise run --skip-tools github:workflows:ci-cargo:verify-component-provenance
+
+      # Bazel skips the Wasm host tests that load the built components.
+      - name: Run the component tests
+        run: mise run --skip-tools github:workflows:ci-cargo:component-tests
+
+      # The harness tests run completion scripts in real zsh and fish and
+      # drive tmux, none of which the hosted image ships.
+      - name: Install the test shells
+        run: mise run --skip-tools github:workflows:ci-cargo:install-test-shells
 
       - name: Run the tests Bazel does not
         run: mise run --skip-tools github:workflows:ci-cargo:bazel-manual-tests
+        env:
+          # The stack Bazel gives the harness CLI tests in their BUILD.bazel env;
+          # the ones it skips drive the whole agent on one thread here too.
+          RUST_MIN_STACK: '67108864'
+
+  release-binary:
+    name: Release binary tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      # Keep the tests off the network upgrade check and the OS keychain the
+      # hosted runner does not have.
+      TROGONAI_AGENT_AUTO_UPGRADE: '0'
+      TROGONAI_AGENT_DISABLE_KEYCHAIN: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          install-args: rust python buf cargo:cargo-component cargo:wasm-tools github:WebAssembly/wasi-sdk
+
+      - name: Cache dependencies
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: v1-cargo-release
+          workspaces: rsworkspace -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Run the release binary tests
+        run: mise run github:workflows:ci-cargo:release-binary-tests
+        env:
+          RUST_MIN_STACK: '67108864'
+
+  docker-execution:
+    name: Docker execution tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Require Docker
+        run: mise run --skip-tools github:workflows:ci-cargo:docker-require
+
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust
+
+      - name: Cache dependencies
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: v1-cargo-docker
+          workspaces: rsworkspace -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build the test image
+        run: mise run --skip-tools github:workflows:ci-cargo:docker-build-image
+
+      - name: Run the Docker execution tests
+        run: mise run --skip-tools github:workflows:ci-cargo:docker-tests
+        env:
+          # Keep scratch space under the runner's temp directory so the bind
+          # mounts the tests hand the daemon resolve.
+          TMPDIR: ${{ runner.temp }}

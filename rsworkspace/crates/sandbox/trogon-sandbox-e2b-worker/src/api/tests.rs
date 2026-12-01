@@ -1,8 +1,9 @@
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 use url::Url;
-use wiremock::matchers::{body_json, header, method, path};
+use wiremock::matchers::{body_json, header, method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
@@ -487,6 +488,80 @@ async fn delete_is_idempotent() -> TestResult {
     Ok(())
 }
 
+/// Go's `url.QueryUnescape`, which E2B applies to the metadata filter as a whole and then to each key and value.
+fn query_unescape(value: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let mut bytes = Vec::new();
+    let mut input = value.bytes();
+    while let Some(byte) = input.next() {
+        match byte {
+            b'+' => bytes.push(b' '),
+            b'%' => {
+                let hex = [input.next().ok_or("short escape")?, input.next().ok_or("short escape")?];
+                bytes.push(u8::from_str_radix(std::str::from_utf8(&hex)?, 16)?);
+            }
+            other => bytes.push(other),
+        }
+    }
+    Ok(String::from_utf8(bytes)?)
+}
+
+/// The metadata filter E2B reads from a list request, decoded the way its API does.
+fn server_side_filter(url: &Url) -> Result<BTreeMap<String, String>, Box<dyn std::error::Error>> {
+    let (_, metadata) = url
+        .query_pairs()
+        .find(|(key, _)| key == "metadata")
+        .ok_or("no metadata filter")?;
+    let mut filter = BTreeMap::new();
+    for pair in query_unescape(&metadata)?.split('&') {
+        let (key, value) = pair.split_once('=').ok_or("no key value pair")?;
+        filter.insert(query_unescape(key)?, query_unescape(value)?);
+    }
+    Ok(filter)
+}
+
+#[tokio::test]
+async fn a_metadata_lookup_filters_running_and_paused_sandboxes_and_follows_every_page() -> TestResult {
+    let server = MockServer::start().await;
+    let filter = BTreeMap::from([
+        ("trogon.lease_id".to_owned(), "a&b=c d%e+f".to_owned()),
+        ("trogon.attempt_id".to_owned(), "attempt-1".to_owned()),
+    ]);
+    let metadata = json!({"trogon.lease_id": "a&b=c d%e+f", "trogon.attempt_id": "attempt-1"});
+    Mock::given(method("GET"))
+        .and(path("/v2/sandboxes"))
+        .and(query_param("state", "running,paused"))
+        .and(query_param("nextToken", "cursor=="))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
+            {"sandboxID": "second", "metadata": metadata},
+        ])))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/v2/sandboxes"))
+        .and(query_param("state", "running,paused"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("X-Next-Token", "cursor==")
+                .set_body_json(json!([
+                    {"sandboxID": "first", "metadata": metadata},
+                    {"sandboxID": "unrelated", "metadata": {"trogon.lease_id": "other"}},
+                    {"sandboxID": "untagged"},
+                ])),
+        )
+        .with_priority(2)
+        .mount(&server)
+        .await;
+    let found = api(&server)?.list_sandboxes_by_metadata(&filter).await?;
+    assert_eq!(found, ["first", "second"]);
+    let requests = server.received_requests().await.ok_or("requests are not recorded")?;
+    assert_eq!(requests.len(), 2);
+    for request in &requests {
+        assert_eq!(server_side_filter(&request.url)?, filter);
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn pause_keeps_memory_and_connect_resumes_with_a_timeout() -> TestResult {
     let server = MockServer::start().await;
@@ -558,4 +633,59 @@ fn auto_pause_converts_to_and_from_a_bool() {
     assert_eq!(AutoPause::from(false), AutoPause::Disabled);
     assert!(bool::from(AutoPause::Enabled));
     assert!(!bool::from(AutoPause::Disabled));
+}
+
+#[tokio::test]
+async fn conflicting_pause_waits_for_commit_or_rollback_without_reposting() -> TestResult {
+    for terminal in [
+        json!({"sandboxID": "source", "state": "paused", "pauseMode": "full"}),
+        json!({"sandboxID": "source", "state": "running"}),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/sandboxes/source/pause"))
+            .respond_with(ResponseTemplate::new(409))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/sandboxes/source"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"sandboxID": "source", "state": "paused"})))
+            .up_to_n_times(1)
+            .expect(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/sandboxes/source"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(&terminal))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let api = api(&server)?;
+        assert!(matches!(api.pause_sandbox("source").await, Err(ApiError::Conflict(_))));
+        let outcome = api.confirm_conflicting_pause("source").await?;
+        assert_eq!(matches!(outcome, PauseOutcome::Paused), terminal["state"] == "paused");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn accepted_lifecycle_requests_are_not_completed_transitions() -> TestResult {
+    let server = MockServer::start().await;
+    for route in ["/sandboxes/source/pause", "/v2/sandboxes/source/connect"] {
+        Mock::given(method("POST"))
+            .and(path(route))
+            .respond_with(ResponseTemplate::new(202).set_body_json(json!({"sandboxID":"source"})))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    let api = api(&server)?;
+    assert!(matches!(api.pause_sandbox("source").await, Err(ApiError::Transport(_))));
+    assert!(matches!(
+        api.connect_sandbox("source", 60).await,
+        Err(ApiError::Transport(_))
+    ));
+    Ok(())
 }

@@ -22,6 +22,7 @@ fn as_str_returns_expected_values() {
     );
     assert_eq!(ServiceName::AcpHost.as_str(), "acp-host");
     assert_eq!(ServiceName::ChannelBridgeDiscord.as_str(), "channel-bridge-discord");
+    assert_eq!(ServiceName::ChannelBridgeSlack.as_str(), "channel-bridge-slack");
     assert_eq!(ServiceName::TrogonEgressProxy.as_str(), "trogon-egress-proxy");
 }
 

@@ -1,0 +1,34 @@
+[package]
+name = "trogonai-harness-search-tool"
+description = "search-tool role guest: grep_files by default, glob_files with the `glob` feature."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+publish = false
+
+[lib]
+name = "trogonai_harness_search_tool"
+crate-type = ["cdylib"]
+
+[features]
+default = []
+# glob_files renders its output with trogonai-harness-workspace's glob code.
+glob = ["dep:trogonai-harness-workspace"]
+
+[dependencies]
+serde_json = { workspace = true }
+trogonai-harness-contracts = { workspace = true }
+trogonai-harness-types = { workspace = true }
+trogonai-harness-tool-text = { workspace = true }
+trogonai-harness-workspace = { workspace = true, optional = true }
+wit-bindgen = { version = "=0.62.0", default-features = true, features = ["async-spawn", "inter-task-wakeup"] }
+
+[lints.rust]
+unsafe_code = "deny"
+unexpected_cfgs = { level = "deny", check-cfg = ['cfg(coverage)', 'cfg(coverage_nightly)', 'cfg(dylint_lib, values(any()))'] }
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

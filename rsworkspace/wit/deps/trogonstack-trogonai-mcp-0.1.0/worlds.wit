@@ -1,0 +1,25 @@
+package trogonstack:trogonai-mcp@0.1.0;
+
+/// Contract-only world. No stdio/HTTP/SSE, OAuth, sockets, or process control.
+
+world mcp-server {
+  import host-callbacks;
+  export mcp;
+}
+
+/// Contract-only configured-client broker. No active trogonai world imports it yet.
+world mcp-client {
+  import client;
+}
+
+/// Management is a separate grant from discovery and invocation.
+world mcp-client-management {
+  import client;
+  import management;
+}
+
+/// Optional server component with continuations and subscriptions.
+world mcp-server-next {
+  import server-callbacks;
+  export server-next;
+}

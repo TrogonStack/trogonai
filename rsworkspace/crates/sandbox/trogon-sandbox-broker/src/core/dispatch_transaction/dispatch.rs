@@ -7,7 +7,6 @@ impl BrokerCore {
             lease_id,
             provider,
             mut target,
-            epoch_capable,
             request,
             mut dispatch,
             drive_records,
@@ -17,7 +16,9 @@ impl BrokerCore {
         } = admission;
         let key = request.idempotency_key.clone();
         let epoch = epoch_for_assignment(None, &target.worker_id, &target.attempt_id);
-        target.epoch = epoch_capable.then_some(epoch);
+        // The record and the worker's authority guard both hold the lease to this epoch, so the dispatch always
+        // carries it.
+        target.epoch = Some(epoch);
         let record = LeaseRecord {
             entity_id: entity_id.clone(),
             lease_id: lease_id.clone(),
@@ -51,6 +52,7 @@ impl BrokerCore {
             epoch: Some(epoch),
             last_activity_at: None,
             paused_remaining_seconds: None,
+            pause_confirmed_at: None,
             freeze_in_flight: None,
             auto_paused_at: None,
             idle_pause_retry: None,

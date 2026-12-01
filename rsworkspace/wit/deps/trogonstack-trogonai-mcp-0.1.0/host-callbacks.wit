@@ -1,0 +1,18 @@
+package trogonstack:trogonai-mcp@0.1.0;
+
+/// Host callbacks the server may invoke. These are the progress, elicitation,
+/// and client-notification paths `trogonai-mcp` already supports. The guest does not
+/// speak JSON-RPC; the host frames whatever the transport requires.
+interface host-callbacks {
+  use types.{
+    progress-event,
+    elicitation-request,
+    elicitation-response,
+    client-notification,
+    mcp-error,
+  };
+
+  report-progress: async func(event: progress-event) -> result<_, mcp-error>;
+  elicit: async func(request: elicitation-request) -> result<elicitation-response, mcp-error>;
+  notify-client: async func(notification: client-notification) -> result<_, mcp-error>;
+}

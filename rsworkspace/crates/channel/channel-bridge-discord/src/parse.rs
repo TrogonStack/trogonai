@@ -60,6 +60,7 @@ pub fn inbound(
 
     Some(DiscordInbound {
         event: InboundEvent {
+            thread: None,
             endpoint: account.endpoint_for(&peer),
             sender: Sender {
                 platform_user_id: PlatformUserId::from(message.author.id.get()),

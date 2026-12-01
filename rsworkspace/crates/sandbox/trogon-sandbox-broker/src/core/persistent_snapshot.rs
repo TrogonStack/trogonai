@@ -43,7 +43,7 @@ pub(crate) fn with_persistence(
         target_repository: options.target_repository,
         retention: options.retention,
         prewarm: options.prewarm,
-        tag_name: Some(options.tag_name.as_str().to_owned()),
+        tag_name: Some(options.tag_name),
     });
     Ok(SandboxSpec::new(parts)?)
 }

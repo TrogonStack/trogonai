@@ -130,11 +130,16 @@ impl Fake {
 
     /// The fake answers a create with sandbox `sbx-a` on session `sess_1`.
     pub fn created(&self) {
+        self.created_as("sbx-a");
+    }
+
+    /// The fake answers a create with sandbox `name` on session `sess_1`.
+    pub fn created_as(&self, name: &str) {
         self.on(
             "POST",
             "/v2/sandboxes",
             200,
-            record("sess_1", "https://one.example.test"),
+            record_named(name, "sess_1", "https://one.example.test"),
         );
     }
 }
@@ -149,8 +154,13 @@ pub async fn within<T>(future: impl std::future::Future<Output = T>) -> Result<T
 
 /// What Vercel returns for sandbox `sbx-a` on `session`, exposing port 3000 at `url`.
 pub fn record(session: &str, url: &str) -> Value {
+    record_named("sbx-a", session, url)
+}
+
+/// What Vercel returns for sandbox `name` on `session`, exposing port 3000 at `url`.
+pub fn record_named(name: &str, session: &str, url: &str) -> Value {
     json!({
-        "sandbox": {"name": "sbx-a", "persistent": true},
+        "sandbox": {"name": name, "persistent": true},
         "session": {"id": session, "status": "running", "region": "iad1"},
         "routes": [{"url": url, "port": 3000}]
     })

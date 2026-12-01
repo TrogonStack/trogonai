@@ -110,6 +110,12 @@ impl ChannelAccount {
         })
     }
 
+    /// The channel token, which names the platform: the first part of every
+    /// endpoint on this account, and of every principal a bridge seeds for it.
+    pub fn channel(&self) -> &str {
+        self.channel.as_str()
+    }
+
     /// The account token, for the platform-facing uses that are not endpoints:
     /// a Telegram command may be addressed as `/new@account`.
     pub fn account(&self) -> &str {
@@ -136,6 +142,15 @@ pub struct PrincipalId(SafeToken);
 impl PrincipalId {
     pub fn new(id: impl Into<String>) -> Result<Self, EndpointError> {
         Ok(Self(SafeToken::new(id)?))
+    }
+
+    /// The principal of a room: a group chat linked in its own name, so that
+    /// what is said there belongs to the room and never to one of its members.
+    pub fn room(endpoint: &Endpoint) -> Self {
+        Self(SafeToken::joined(
+            "room",
+            &[&endpoint.channel, &endpoint.account, &endpoint.peer],
+        ))
     }
 
     pub fn as_str(&self) -> &str {

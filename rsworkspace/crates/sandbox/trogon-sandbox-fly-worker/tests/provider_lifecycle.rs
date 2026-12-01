@@ -539,14 +539,14 @@ async fn a_targeted_dispatch_receipt_names_the_worker_and_attempt() -> TestResul
     assert_eq!(receipt.attempt_id.as_ref().map(|id| id.as_str()), Some("attempt-a"));
     let release = cleanup_request(&env, "targeted", "attempt-a", "release")?;
     assert!(matches!(
-        env.provider.cleanup_dispatch(&release).await,
+        env.provider.cleanup_dispatch(&release, None).await,
         ProviderCleanupResponse::Cleaned { .. }
     ));
     assert!(env.fly.machines().is_empty());
     assert!(!env.provider.holds_lease(&lease_id("targeted")).await);
     let purge = cleanup_request(&env, "targeted", "attempt-a", "purge")?;
     assert!(matches!(
-        env.provider.cleanup_dispatch(&purge).await,
+        env.provider.cleanup_dispatch(&purge, None).await,
         ProviderCleanupResponse::Cleaned { .. }
     ));
     Ok(())
@@ -567,7 +567,7 @@ async fn cleanup_waits_for_an_inflight_create_then_fences_a_late_dispatch() -> T
     let release = cleanup_request(&env, "racing", "attempt-a", "release")?;
     let cleanup = {
         let provider = env.provider.clone();
-        tokio::spawn(async move { provider.cleanup_dispatch(&release).await })
+        tokio::spawn(async move { provider.cleanup_dispatch(&release, None).await })
     };
     within(async {
         loop {
@@ -600,7 +600,7 @@ async fn an_ambiguous_create_needs_proof_before_cleanup_succeeds() -> TestResult
     env.provider.recover().await?;
     let release = cleanup_request(&env, "ambiguous", "attempt-a", "release")?;
     assert!(matches!(
-        env.provider.cleanup_dispatch(&release).await,
+        env.provider.cleanup_dispatch(&release, None).await,
         ProviderCleanupResponse::Failed { .. }
     ));
     let config = env
@@ -619,13 +619,13 @@ async fn an_ambiguous_create_needs_proof_before_cleanup_succeeds() -> TestResult
             .push(json!({"id": "twin", "state": "started", "config": config}));
     });
     assert!(matches!(
-        env.provider.cleanup_dispatch(&release).await,
+        env.provider.cleanup_dispatch(&release, None).await,
         ProviderCleanupResponse::Failed { .. }
     ));
     env.fly
         .with(|state| state.machines.retain(|machine| machine["id"] != "twin"));
     assert!(matches!(
-        env.provider.cleanup_dispatch(&release).await,
+        env.provider.cleanup_dispatch(&release, None).await,
         ProviderCleanupResponse::Cleaned { .. }
     ));
     assert!(env.fly.machines().is_empty());
@@ -646,7 +646,7 @@ async fn cleanup_refuses_an_attempt_whose_machine_is_not_the_held_lease() -> Tes
     });
     let release = cleanup_request(&env, "shared", "attempt-b", "release")?;
     assert!(matches!(
-        env.provider.cleanup_dispatch(&release).await,
+        env.provider.cleanup_dispatch(&release, None).await,
         ProviderCleanupResponse::Failed { .. }
     ));
     assert!(env.provider.holds_lease(&lease_id("shared")).await);
@@ -814,10 +814,9 @@ async fn every_lease_the_worker_cannot_honor_is_refused_before_cloud_allocation(
         let request = request_with(|wire| match case {
             0 => wire["spec"]["network_policy"] = json!("deny_all"),
             1 => wire["spec"]["privileged"] = json!(true),
-            2 => wire["spec"]["workspace"] = json!({"host_mount": {"path": "/srv"}}),
+            2 => wire["spec"]["workspace"] = json!({"host_mount": {"path": "/srv", "readonly": false}}),
             3 => {
-                wire["spec"]["mounts"] =
-                    json!([{"source": {"backend": "s3", "bucket": "my-bucket", "prefix": ""}, "mount_path": "/m"}]);
+                wire["spec"]["mounts"] = json!([{"source": {"backend": "s3", "bucket": "my-bucket", "prefix": ""}, "mount_path": "/m", "readonly": false}]);
             }
             4 => wire["spec"]["user"] = json!("root"),
             5 => wire["ttl_seconds"] = json!(0),

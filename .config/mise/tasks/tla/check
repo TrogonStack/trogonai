@@ -13,19 +13,23 @@ root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/trogonai/tla/${TLA_TOOLS_VERSION}"
 jar="$cache/tla2tools.jar"
 
+# Compares the digest directly: the sha256sum macOS ships rejects --status.
 sha256_ok() {
+  local digest
+  [[ -f $1 ]] || return 1
   if command -v sha256sum >/dev/null; then
-    echo "$TLA_TOOLS_SHA256  $1" | sha256sum -c --status
+    digest=$(sha256sum "$1")
   else
-    echo "$TLA_TOOLS_SHA256  $1" | shasum -a 256 -c --status
+    digest=$(shasum -a 256 "$1")
   fi
+  [[ ${digest%% *} == "$TLA_TOOLS_SHA256" ]]
 }
 
 if ! sha256_ok "$jar" 2>/dev/null; then
   mkdir -p "$cache"
   curl -fsSL -o "$jar.tmp" \
     "https://github.com/tlaplus/tlaplus/releases/download/v${TLA_TOOLS_VERSION}/tla2tools.jar"
-  sha256_ok "$jar.tmp"
+  sha256_ok "$jar.tmp" || { echo "tla2tools.jar does not match its pinned sha256" >&2; exit 1; }
   mv "$jar.tmp" "$jar"
 fi
 
@@ -40,14 +44,20 @@ fi
 
 # Each config states what TLC must find on its first line:
 #   \* expect: pass
-#   \* expect: violation <Invariant>
+#   \* expect: violation <Invariant or action property>
+#   \* expect: violation liveness
+# and may name its root module on the second, for a directory holding several:
+#   \* spec: <Module>.tla
 # A known gap is kept as an expected violation, so fixing it shows up here too.
 failed=0
 for config in "${configs[@]}"; do
   config="${config#"$root"/}"
   dir="$(dirname "$config")"
   name="$(basename "$config" .cfg)"
-  spec="$(cd "$root/$dir" && ls ./*.tla | head -n1)"
+  spec="$(sed -n '2s/^\\\* spec: *//p' "$root/$config")"
+  if [[ -z "$spec" ]]; then
+    spec="$(cd "$root/$dir" && ls ./*.tla | head -n1)"
+  fi
   expect="$(sed -n '1s/^\\\* expect: *//p' "$root/$config")"
 
   output="$(docker run --rm --tmpfs /tmp \
@@ -60,8 +70,10 @@ for config in "${configs[@]}"; do
 
   if grep -q "Model checking completed. No error has been found." <<<"$output"; then
     found="pass"
-  elif violated="$(grep -oE 'Invariant [A-Za-z0-9_]+ is violated' <<<"$output" | head -n1)"; then
-    found="violation $(awk '{print $2}' <<<"$violated")"
+  elif violated="$(grep -oE '(Invariant|Action property) [A-Za-z0-9_]+ is violated' <<<"$output" | head -n1)"; then
+    found="violation $(awk '{print $(NF-2)}' <<<"$violated")"
+  elif grep -q "Temporal properties were violated" <<<"$output"; then
+    found="violation liveness"
   else
     found="error"
   fi

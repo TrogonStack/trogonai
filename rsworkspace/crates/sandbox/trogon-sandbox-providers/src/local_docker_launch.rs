@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use trogon_sandbox_contract::{BootMode, LeaseId, NetworkPolicy, SandboxPhase};
+use trogon_sandbox_contract::{BootMode, DispatchAttemptId, LeaseId, NetworkPolicy, SandboxPhase};
 use trogon_sandbox_protocol::{ca_trust_env, run_phase};
 
 use crate::docker::constants::{SANDBOX_CA_PATH, WORKSPACE_MOUNT_PATH};
@@ -141,7 +141,11 @@ impl LocalDockerProvider {
             cap_drop,
             exposed_ports: spec.exposed_ports.clone(),
             hardening: self.hardening.clone(),
-            labels: self.owner_labels("workload", spec.lease_id.as_ref().map(LeaseId::as_str)),
+            labels: self.owner_labels(
+                "workload",
+                spec.lease_id.as_ref().map(LeaseId::as_str),
+                self.attempt.as_ref().map(DispatchAttemptId::as_str),
+            ),
         };
 
         let image_detail = spec.image.as_str().to_string();

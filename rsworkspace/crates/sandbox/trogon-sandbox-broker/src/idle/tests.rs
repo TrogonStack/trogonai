@@ -96,6 +96,7 @@ pub(crate) fn record(stages: &[(u32, IdleAction)]) -> Result<LeaseRecord, Box<dy
         quota_reservation: None,
         last_activity_at: None,
         paused_remaining_seconds: None,
+        pause_confirmed_at: None,
         freeze_in_flight: None,
         auto_paused_at: None,
         idle_pause_retry: None,

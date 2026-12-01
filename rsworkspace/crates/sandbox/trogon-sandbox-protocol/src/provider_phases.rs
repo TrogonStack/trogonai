@@ -19,6 +19,7 @@ pub fn phases_supported_by(provider: ProviderKind) -> &'static [SandboxPhase] {
         | ProviderKind::E2b
         | ProviderKind::Vercel
         | ProviderKind::Space
+        | ProviderKind::Agent37
         | ProviderKind::KubeVirt
         | ProviderKind::Proxmox
         | ProviderKind::Fly => &[

@@ -12,11 +12,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use docker_support::{TestResult, fresh_id};
-use trogon_sandbox_contract::{ArtifactType, OciImageRef};
+use docker_support::{ALPINE_IMAGE, TestResult, fresh_id, fresh_lease_id, lease_request_on_image};
+use trogon_sandbox_contract::{ArtifactType, BootMode, OciArtifactRef, OciImageRef, SnapshotPushTarget};
 use trogon_sandbox_docker_worker::snapshot::{layer_is_checkpoint, pull_snapshot_layer, push_checkpoint_artifact};
 use trogon_sandbox_docker_worker::{checkpoint_name_from_annotations, gzip_checkpoint, tar_checkpoint_dir};
-use trogon_sandbox_protocol::Provider;
+use trogon_sandbox_protocol::{FreezeOutcome, HeldLease, Provider, ThawOutcome};
 use trogon_sandbox_providers::{BollardEngine, ContainerRunSpec, DockerEngine, InspectStatus, LocalDockerProvider};
 use zot_support::{Zot, build_registry_provider, sleeper_spec, snapshot_lease_with_parent};
 
@@ -178,5 +178,120 @@ async fn live_checkpoint_keeps_container_running() -> TestResult {
         })
         .await?;
     }
+    result
+}
+
+async fn docker(args: &[&str]) -> TestResult<String> {
+    let output = tokio::process::Command::new("docker").args(args).output().await?;
+    if !output.status.success() {
+        return Err(format!("docker {args:?}: {}", String::from_utf8_lossy(&output.stderr)).into());
+    }
+    Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+}
+
+/// A lease an authority freeze already paused is checkpointed as it is, stays
+/// paused for that freeze to thaw, and its checkpoint still restores.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires Docker experimental mode, CRIU, and zot; run with --ignored"]
+async fn frozen_lease_checkpoints_and_stays_frozen() -> TestResult {
+    let zot = Zot::start().await?;
+    let mut worker = build_registry_provider(&zot, Default::default()).await?;
+    Arc::get_mut(&mut worker.provider)
+        .ok_or("shared test provider before probe")?
+        .probe_live_checkpoint()
+        .await?;
+    let source = fresh_lease_id();
+    let child = fresh_lease_id();
+    let result = async {
+        let request = lease_request_on_image("checkpoint-test", BootMode::Bare, ALPINE_IMAGE)?;
+        let container = worker.lease(&request, &source).await?.sandbox_id.to_string();
+        let marker = fresh_id();
+        docker(&[
+            "exec",
+            &container,
+            "sh",
+            "-c",
+            &format!("echo {marker} > /var/tmp/marker"),
+        ])
+        .await?;
+        let held = worker
+            .authority_held_leases()
+            .await?
+            .into_iter()
+            .find(|held| matches!(held, HeldLease::Provider { lease_id, .. } if *lease_id == source))
+            .ok_or("source lease is not held")?;
+        assert_eq!(worker.authority_freeze(&held).await?, FreezeOutcome::Frozen);
+
+        let target = SnapshotPushTarget {
+            registry: zot.registry.clone(),
+            repository: "snapshots/test/frozen-checkpoint".into(),
+            artifact_type: ArtifactType::SandboxRootfsV1,
+        };
+        let receipt = worker.checkpoint_for_lease(&source, &target).await?;
+        assert_eq!(
+            docker(&["inspect", "--format", "{{.State.Paused}}", &container]).await?,
+            "true",
+            "checkpoint must leave an authority freeze in place"
+        );
+        assert_eq!(worker.authority_thaw(&held).await?, ThawOutcome::Thawed);
+        docker(&["exec", &container, "true"]).await?;
+
+        let artifact = OciArtifactRef {
+            registry: target.registry,
+            repository: target.repository,
+            digest: receipt.digest,
+            artifact_type: receipt.artifact_type,
+        };
+        let pushed = pull_snapshot_layer(&zot.oci_client()?, &artifact).await?;
+        assert!(
+            pushed.annotations.contains_key("trogon.docker.checkpoint.encryption"),
+            "the pushed checkpoint must be encrypted"
+        );
+        let request = snapshot_lease_with_parent(
+            &artifact,
+            "checkpoint-test",
+            Some(OciImageRef::parse_unqualified(ALPINE_IMAGE)),
+        )?;
+        let restored = worker.lease(&request, &child).await?.sandbox_id.to_string();
+        assert_eq!(docker(&["exec", &restored, "cat", "/var/tmp/marker"]).await?, marker);
+        TestResult::Ok(())
+    }
+    .await;
+    let cleanup = [worker.cancel(&child).await, worker.cancel(&source).await];
+    result?;
+    for cancelled in cleanup {
+        cancelled?;
+    }
+    Ok(())
+}
+
+/// The startup sweep removes this worker's leftover checkpoint tags and leaves
+/// tags in other scopes alone.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires Docker and zot; run with --ignored"]
+async fn startup_sweep_removes_only_this_scope() -> TestResult {
+    let zot = Zot::start().await?;
+    let mut worker = build_registry_provider(&zot, Default::default()).await?;
+    let scope = fresh_id();
+    Arc::get_mut(&mut worker.provider)
+        .ok_or("shared test provider before scoping")?
+        .scope_checkpoint_images(scope.clone());
+    let mine = format!("trogon-sandbox-live:{scope}-{}", fresh_id());
+    let other = format!("trogon-sandbox-live:{}-{}", fresh_id(), fresh_id());
+    for tag in [&mine, &other] {
+        docker(&["tag", ALPINE_IMAGE, tag]).await?;
+    }
+    let result = async {
+        assert_eq!(worker.sweep_checkpoint_images().await?, 1);
+        assert!(
+            docker(&["image", "inspect", &mine]).await.is_err(),
+            "own leftover tag survived"
+        );
+        docker(&["image", "inspect", &other]).await?;
+        TestResult::Ok(())
+    }
+    .await;
+    let _ = docker(&["rmi", &mine]).await;
+    docker(&["rmi", &other]).await?;
     result
 }

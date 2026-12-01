@@ -10,6 +10,7 @@ and which capabilities they advertise. [Sandbox product overview](../product/san
 
 | Provider | What runs for a lease | What to check before choosing it |
 | --- | --- | --- |
+| <span id="agent37">Agent37</span> | A gVisor instance created from an Agent37 template. | The worker creates one instance per lease and runs commands and file transfers through the exec endpoint. It publishes an exposed port at a public URL that carries no authentication. Native snapshots are unsupported, and the worker refuses size requests Agent37 cannot meet instead of rounding them down. [Worker guide](../how-to/sandbox/agent37-worker.md) · [Worker source][agent37] |
 | <span id="azure_container_apps">Azure Container Apps</span> | A Dynamic Sessions instance in an operator-configured pool. | The worker allocates the session and stages an empty, Git or object-store workspace. A request with environment variables or a snapshot image is refused. [Worker documentation][aca] |
 | <span id="daytona">Daytona</span> | A Daytona sandbox started from a named snapshot. | Stopping the guest preserves files and ends processes. The worker can expose preview ports and run detached commands. Checkpoint and snapshot export are unsupported. [Daytona worker guide](../how-to/sandbox/daytona-worker.md) |
 | <span id="e2b">E2B</span> | An E2B sandbox created from a template. | The worker handles commands, files and terminals. Its native snapshots restore through E2B templates. [Worker documentation][e2b] · [Capability profile][e2b-profile] |
@@ -51,6 +52,7 @@ exercises the protocol. Isolation and cleanup for a native workload require
 running the checks against the intended backend. [Provider conformance suite][conformance]
 
 [aca]: https://github.com/TrogonStack/trogonai/tree/main/rsworkspace/crates/sandbox/trogon-sandbox-aca-worker
+[agent37]: https://github.com/TrogonStack/trogonai/tree/main/rsworkspace/crates/sandbox/trogon-sandbox-agent37-worker
 [conformance]: https://github.com/TrogonStack/trogonai/tree/main/rsworkspace/crates/sandbox/trogon-sandbox-conformance
 [e2b]: https://github.com/TrogonStack/trogonai/tree/main/rsworkspace/crates/sandbox/trogon-sandbox-e2b-worker
 [e2b-profile]: https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/sandbox/trogon-sandbox-e2b-worker/src/profile.rs

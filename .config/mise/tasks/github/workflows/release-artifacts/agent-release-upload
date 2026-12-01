@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+#MISE description="Upload the trogonai-agent archives to the release for the current tag, then check the release reads the way the upgrader requires"
+set -euo pipefail
+
+: "${GITHUB_REF_NAME:?GITHUB_REF_NAME is required}"
+: "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
+: "${GH_TOKEN:?GH_TOKEN is required}"
+
+ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
+cd "$ROOT"
+
+tag="$GITHUB_REF_NAME"
+platforms=(linux-x86_64 linux-aarch64 macos-x86_64 macos-aarch64)
+
+assets=()
+for platform in "${platforms[@]}"; do
+    for name in "trogonai-${platform}.tar.gz" "trogonai-${platform}.tar.gz.sha256"; do
+        if [[ ! -f "artifacts/$name" ]]; then
+            echo "::error::artifacts/$name is missing" >&2
+            exit 1
+        fi
+        assets+=("artifacts/$name")
+    done
+done
+
+# Release Please normally creates the release before the tag reaches here.
+gh release view "$tag" >/dev/null ||
+    gh release create "$tag" --title "$tag" --generate-notes
+gh release upload "$tag" "${assets[@]}" --clobber
+
+# The upgrader refuses a draft, a prerelease, a missing or duplicated asset,
+# an asset still uploading, and a download URL outside this repository, so
+# check the published release the same way before calling it done.
+release="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${tag}")"
+problems="$(
+    jq -r --arg tag "$tag" --arg base "https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}" \
+        --args '
+        . as $release
+        | [
+            (if $release.tag_name != $tag then "tag_name is \($release.tag_name)" else empty end),
+            (if $release.draft != false then "the release is a draft" else empty end),
+            (if $release.prerelease != false then "the release is a prerelease" else empty end),
+            ($ARGS.positional[] as $name
+                | [$release.assets[] | select(.name == $name)] as $matching
+                | if ($matching | length) != 1 then "\($name) appears \($matching | length) times"
+                  elif $matching[0].state != "uploaded" then "\($name) is \($matching[0].state)"
+                  elif $matching[0].browser_download_url != "\($base)/\($name)" then "\($name) downloads from \($matching[0].browser_download_url)"
+                  else empty end)
+          ]
+        | .[]' "${assets[@]#artifacts/}" <<<"$release"
+)"
+if [[ -n "$problems" ]]; then
+    while IFS= read -r problem; do
+        echo "::error::$problem" >&2
+    done <<<"$problems"
+    exit 1
+fi
+echo "$tag carries every trogonai archive the upgrader looks for"

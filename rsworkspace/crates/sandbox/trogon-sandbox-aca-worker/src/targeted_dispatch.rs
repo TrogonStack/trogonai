@@ -40,8 +40,8 @@ impl AcaWorkerProvider {
             provider: ProviderKind::AzureContainerApps,
             target,
         };
-        let receipt = ledger
-            .dispatch(&identity, || async {
+        ledger
+            .dispatch(&identity, &dispatch.request.tenant, || async {
                 let session = SessionIdentifier::generate();
                 let planned = ProviderLease {
                     epoch: identity.target.epoch,
@@ -55,8 +55,7 @@ impl AcaWorkerProvider {
                 lease.epoch = identity.target.epoch;
                 Ok::<_, AcaDispatchError>(lease)
             })
-            .await?;
-        Ok(receipt)
+            .await
     }
 
     /// Deletes the session a targeted cleanup names, with a credential for `tenant`, and records the result. The
@@ -80,11 +79,15 @@ impl AcaWorkerProvider {
             return failed(AcaDispatchError::TargetMismatch);
         }
         ledger
-            .cleanup(request, |state| async move {
+            .cleanup(request, Some(tenant), |state| async move {
                 if state.backend_cleaned {
                     return Ok(());
                 }
-                let receipt = state.receipt.ok_or(AcaDispatchError::CleanupWithoutReceipt)?;
+                // The session is recorded before any call names it, so an attempt without one never reached the
+                // data plane and has nothing to delete.
+                let Some(receipt) = state.receipt else {
+                    return Ok(());
+                };
                 let session = SessionIdentifier::new(receipt.sandbox_id.as_str());
                 self.release_exact(&state.identity.lease_id, &session, tenant).await
             })

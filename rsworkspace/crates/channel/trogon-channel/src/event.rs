@@ -2,8 +2,10 @@
 mod tests;
 
 use crate::command::Command;
+use crate::conversation_key::ConversationKey;
 use crate::endpoint::{Endpoint, EndpointError};
 use crate::safe_token::SafeToken;
+use crate::thread_ref::ThreadRef;
 use serde::{Deserialize, Deserializer, Serialize};
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -95,6 +97,15 @@ impl MessageRef {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// KV key for this message's record in `channel_handled_{prefix}`. Scoped
+    /// by endpoint because platforms number messages per chat (a Telegram
+    /// `message_id` repeats across chats), and hex-encoded because the reference
+    /// is opaque and may hold bytes no KV key accepts (an email `Message-ID`
+    /// carries `@` and `<`).
+    pub fn kv_key(&self, endpoint: &Endpoint) -> String {
+        format!("{}.{}", endpoint.kv_key(), hex::encode(&self.0))
     }
 }
 
@@ -294,6 +305,10 @@ pub struct Attachment {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InboundEvent {
     pub endpoint: Endpoint,
+    /// The thread within the endpoint's chat this message belongs to, on a
+    /// platform that has them; each is a conversation of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<ThreadRef>,
     pub sender: Sender,
     /// Message text with any command trigger already removed, so what reaches
     /// the agent is only what the user meant for it.
@@ -311,4 +326,12 @@ pub struct InboundEvent {
     /// reason `ConversationRecord::created_at` is: this crate takes no clock,
     /// and the whole crate spells timestamps one way.
     pub occurred_at: i64,
+}
+
+impl InboundEvent {
+    /// The conversation this message belongs to: its endpoint's, or its
+    /// thread's.
+    pub fn conversation_key(&self) -> ConversationKey {
+        ConversationKey::new(self.endpoint.clone(), self.thread.clone())
+    }
 }

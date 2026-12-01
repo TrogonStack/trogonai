@@ -396,7 +396,7 @@ pub async fn main() -> anyhow::Result<()> {
     } else {
         None
     };
-    let mut provider = FirecrackerProvider::new(config, launcher);
+    let mut provider = FirecrackerProvider::new(config, launcher)?;
     if let Some(fence) = committed_fence {
         provider = provider.with_committed_fence(fence);
     }
@@ -407,7 +407,7 @@ pub async fn main() -> anyhow::Result<()> {
                     insecure_registries: args.insecure_registries,
                     ..Default::default()
                 },
-            )))
+            )?))
             .with_lifecycle_stream(js.clone())
             .with_loss_sink(Arc::new(worker::NatsLeaseLoss::new(nats.clone(), js.clone()))),
     );

@@ -1,6 +1,6 @@
 use trogon_sandbox_contract::{
     LeaseAttemptIdentity, LeaseId, ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload,
-    ProviderKind, ProviderLease,
+    ProviderKind, ProviderLease, TenantId,
 };
 use trogon_sandbox_protocol::{AttemptPhase, CleanupState};
 
@@ -26,17 +26,22 @@ impl SpaceProvider {
             provider: ProviderKind::Space,
             target,
         };
-        Ok(self
-            .ledger
-            .dispatch(&identity, || {
+        self.ledger
+            .dispatch(&identity, &request.tenant, || {
                 self.lease_inner(request, &dispatch.lease_id, Some(&identity))
             })
-            .await?)
+            .await
     }
 
     /// Deletes the sandbox of a dispatch attempt and records the result.
-    pub async fn cleanup_dispatch(&self, request: &ProviderCleanupRequest) -> ProviderCleanupResponse {
-        self.ledger.cleanup(request, |state| self.teardown(state)).await
+    /// `tenant` is the tenant a broker cleanup was signed for, which the ledger refuses for a lease another tenant
+    /// holds. An authority purge from the worker's own ledger has none.
+    pub async fn cleanup_dispatch(
+        &self,
+        request: &ProviderCleanupRequest,
+        tenant: Option<&TenantId>,
+    ) -> ProviderCleanupResponse {
+        self.ledger.cleanup(request, tenant, |state| self.teardown(state)).await
     }
 
     async fn teardown(&self, state: CleanupState) -> Result<(), SpaceProviderError> {

@@ -1,0 +1,157 @@
+use super::*;
+
+const CALL: &str = "call/1";
+const TOOL: &str = "run_command";
+
+fn large() -> String {
+    "x".repeat(LARGE_RESULT_THRESHOLD_BYTES + 128)
+}
+
+#[test]
+fn a_result_small_enough_to_keep_is_kept_whole() {
+    let prepared = prepare(false, CALL, TOOL, 5, "short", 64 * 1024);
+    let PreparedResult::Inline { model_output, memory } = prepared else {
+        panic!("a short result was stored out of line");
+    };
+    assert_eq!(model_output, "short");
+    assert!(!memory.was_truncated());
+    assert_eq!(memory.output().handle(), None);
+}
+
+#[test]
+fn a_result_too_large_to_keep_is_named_and_stood_in_for() {
+    let text = large();
+    let prepared = prepare(true, CALL, TOOL, text.len(), &text, 64 * 1024);
+    let PreparedResult::Stored {
+        handle,
+        model_output,
+        memory,
+    } = prepared
+    else {
+        panic!("a large result was kept in the transcript");
+    };
+    assert!(handle.as_str().starts_with("result-run_command-"));
+    assert!(handle.as_str().ends_with(".txt"));
+    assert!(model_output.contains(handle.as_str()));
+    assert!(model_output.contains("read_tool_result"));
+    assert!(memory.was_truncated());
+    assert_eq!(memory.output().handle(), Some(handle.as_str()));
+    assert_eq!(memory.output().preview().map(str::len), Some(PREVIEW_BYTES));
+}
+
+#[test]
+fn a_large_result_with_nowhere_to_go_is_kept_rather_than_lost() {
+    let text = large();
+    let prepared = prepare(false, CALL, TOOL, text.len(), &text, 1024);
+    let PreparedResult::Inline { model_output, .. } = prepared else {
+        panic!("a result was stored with no store to put it in");
+    };
+    assert!(model_output.len() <= 1024);
+    assert!(model_output.contains("tool result truncated for run_command"));
+}
+
+#[test]
+fn the_same_bytes_from_the_same_call_are_stored_under_the_same_name() {
+    let text = large();
+    assert_eq!(
+        ResultHandle::for_call(CALL, TOOL, &text),
+        ResultHandle::for_call(CALL, TOOL, &text)
+    );
+    assert_ne!(
+        ResultHandle::for_call(CALL, TOOL, &text),
+        ResultHandle::for_call("call/2", TOOL, &text)
+    );
+    assert_ne!(
+        ResultHandle::for_call(CALL, TOOL, &text),
+        ResultHandle::for_call(CALL, TOOL, &format!("{text}y"))
+    );
+}
+
+#[test]
+fn a_tool_whose_name_could_name_another_file_does_not() {
+    let handle = ResultHandle::for_call(CALL, "../../etc/passwd", "text");
+    assert!(!handle.as_str().contains('/'));
+    assert!(!handle.as_str().contains(".."));
+    assert_eq!(ResultHandle::parse(handle.as_str()), Ok(handle));
+}
+
+#[test]
+fn a_tool_that_names_itself_nothing_usable_is_still_named() {
+    let handle = ResultHandle::for_call(CALL, "", "text");
+    assert!(handle.as_str().starts_with("result-call-"));
+}
+
+#[test]
+fn a_handle_carries_only_so_much_of_a_tools_name() {
+    let handle = ResultHandle::for_call(CALL, &"t".repeat(200), "text");
+    assert!(handle.as_str().starts_with(&format!("result-{}-", "t".repeat(48))));
+    assert!(ResultHandle::parse(handle.as_str()).is_ok());
+}
+
+#[test]
+fn a_handle_that_could_leave_the_store_is_not_a_handle() {
+    for raw in ["", "../escape.txt", "dir/result.txt", "result .txt", "result\n.txt"] {
+        assert_eq!(
+            ResultHandle::parse(raw),
+            Err(InvalidResultHandleError),
+            "read {raw:?} as a handle"
+        );
+    }
+    assert!(ResultHandle::parse(&"a".repeat(ResultHandle::MAX_BYTES)).is_ok());
+    assert_eq!(
+        ResultHandle::parse(&"a".repeat(ResultHandle::MAX_BYTES + 1)),
+        Err(InvalidResultHandleError)
+    );
+}
+
+#[test]
+fn what_was_cut_is_said_within_the_room_that_was_left() {
+    let text = "y".repeat(4096);
+    let capped = capped_inline_output(TOOL, &text, 512);
+    assert!(capped.len() <= 512);
+    assert!(capped.ends_with(" bytes]\n"));
+    assert!(capped.contains("original 4096 bytes; cap is 512 bytes"));
+}
+
+#[test]
+fn a_cap_with_no_room_for_the_result_still_has_room_for_saying_so() {
+    let capped = capped_inline_output(TOOL, &"y".repeat(4096), 1);
+    assert!(capped.starts_with("\n... [tool result truncated"));
+    assert!(!capped.starts_with('y'));
+}
+
+#[test]
+fn a_result_that_fits_exactly_is_not_cut() {
+    let text = "y".repeat(512);
+    assert_eq!(capped_inline_output(TOOL, &text, 512), text);
+}
+
+#[test]
+fn nothing_is_ever_cut_through_the_middle_of_a_character() {
+    let text = "é".repeat(4096);
+    let capped = capped_inline_output(TOOL, &text, 512);
+    assert!(capped.is_char_boundary(0));
+    let preview = preview_text(&text, 501);
+    assert_eq!(preview.len(), 500);
+}
+
+#[test]
+fn a_small_result_with_a_store_is_shown_whole_and_named_for_replay() {
+    let prepared = prepare(true, "call-small", "read_file", 4, "done", 64 * 1024);
+    let PreparedResult::Inline { model_output, memory } = prepared else {
+        panic!("a small result with a store was stored out of line");
+    };
+    assert_eq!(model_output, "done");
+    assert!(!memory.was_truncated());
+    let handle = memory.output().handle().expect("a handle");
+    assert!(handle.starts_with("result-read_file-"));
+    assert!(handle.ends_with(".txt"));
+    assert_eq!(memory.output().preview(), Some("done"));
+}
+
+#[test]
+fn a_result_over_the_inline_cap_is_stored_even_when_under_the_large_threshold() {
+    let text = "x".repeat(2048);
+    let prepared = prepare(true, CALL, TOOL, text.len(), &text, 1024);
+    assert!(matches!(prepared, PreparedResult::Stored { .. }));
+}

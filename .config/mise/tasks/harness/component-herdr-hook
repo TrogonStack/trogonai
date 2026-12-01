@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+#MISE description="Build and validate target/components/trogonai-herdr-hook.wasm"
+set -euo pipefail
+
+ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
+cd "$ROOT/rsworkspace"
+
+wasm_tools_bin="$(mise which wasm-tools --tool "wasm-tools@$(mise current wasm-tools)")"
+
+cargo build --release --target wasm32-unknown-unknown -p trogonai-harness-herdr-hook
+mkdir -p target/components
+artifact=target/components/trogonai-herdr-hook.wasm
+"$wasm_tools_bin" component new \
+  target/wasm32-unknown-unknown/release/trogonai_harness_herdr_hook.wasm -o "$artifact"
+# The Herdr hook reaches the multiplexer only through the pane-bound channel:
+# any other import is authority it must not have.
+unexpected_imports="$("$wasm_tools_bin" component wit "$artifact" | awk -v allowed='^[[:space:]]*import trogonstack:trogonai-hook/(types|multiplexer)@0[.]2[.]0;$' '/^[[:space:]]*import / && $0 !~ allowed')"
+if [ -n "$unexpected_imports" ]; then
+  printf '%s\n' "$unexpected_imports" >&2
+  echo "the Herdr hook imports authority beyond its multiplexer channel" >&2
+  exit 1
+fi
+"$wasm_tools_bin" validate --features cm-async "$artifact"

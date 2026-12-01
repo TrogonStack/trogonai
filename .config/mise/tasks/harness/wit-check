@@ -1,0 +1,223 @@
+#!/usr/bin/env bash
+#MISE description="Validate the complete trogonai WASI 0.3 WIT graph"
+set -euo pipefail
+
+ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
+cd "$ROOT/rsworkspace"
+
+wasm_tools_bin="$(mise which wasm-tools --tool "wasm-tools@$(mise current wasm-tools)")"
+
+encode_and_validate() {
+  local dir="$1"
+  local label="$2"
+  local artifact
+  artifact="$(mktemp "${TROGONAI_AGENT_WIT_TMPDIR:-/tmp}/trogonstack-trogonai-wit.XXXXXX")"
+  "$wasm_tools_bin" component wit "$dir" --wasm -o "$artifact"
+  "$wasm_tools_bin" validate --features cm-async "$artifact"
+  rm -f "$artifact"
+  echo "validated $label"
+}
+
+deny_guest_filesystem() {
+  local dir="$1"
+  local label="$2"
+  if grep -n -E '^[[:space:]]*import[[:space:]]+wasi:filesystem' "$dir"/*.wit; then
+    echo "$label imports wasi:filesystem" >&2
+    exit 1
+  fi
+}
+
+require_worlds() {
+  local dir="$1"
+  shift
+  local printed
+  printed="$("$wasm_tools_bin" component wit "$dir")"
+  local world
+  for world in "$@"; do
+    if ! printf '%s\n' "$printed" | grep -F "world ${world}"; then
+      echo "$dir is missing world $world" >&2
+      exit 1
+    fi
+  done
+}
+
+require_world_import() {
+  local printed="$1"
+  local world="$2"
+  local interface="$3"
+  local block
+  block="$(printf '%s\n' "$printed" | sed -n "/^world ${world} {$/,/^}$/p")"
+  if ! printf '%s\n' "$block" | grep -F "  import ${interface};" >/dev/null; then
+    echo "world $world must import $interface" >&2
+    exit 1
+  fi
+}
+
+forbid_world_import() {
+  local printed="$1"
+  local world="$2"
+  local interface="$3"
+  local block
+  block="$(printf '%s\n' "$printed" | sed -n "/^world ${world} {$/,/^}$/p")"
+  if printf '%s\n' "$block" | grep -F "  import ${interface};" >/dev/null; then
+    echo "world $world must not import $interface" >&2
+    exit 1
+  fi
+}
+
+require_workspace_profiles() {
+  local dir="$1"
+  local printed
+  printed="$("$wasm_tools_bin" component wit "$dir")"
+
+  require_world_import "$printed" workspace-read-tool workspace-read
+  forbid_world_import "$printed" workspace-read-tool workspace-mutate
+  forbid_world_import "$printed" workspace-read-tool workspace-search
+
+  require_world_import "$printed" workspace-mutation-tool workspace-read
+  require_world_import "$printed" workspace-mutation-tool workspace-mutate
+  forbid_world_import "$printed" workspace-mutation-tool workspace-search
+
+  require_world_import "$printed" search-tool workspace-search
+  forbid_world_import "$printed" search-tool workspace-read
+  forbid_world_import "$printed" search-tool workspace-mutate
+}
+
+require_language_server_profile() {
+  local dir="$1"
+  local printed
+  printed="$("$wasm_tools_bin" component wit "$dir")"
+
+  # The client may start processes and read files, nothing else: no staged
+  # writes, no search, no network.
+  require_world_import "$printed" language-server trogonstack:trogonai-tool/process@0.2.0
+  require_world_import "$printed" language-server trogonstack:trogonai-tool/workspace-read@0.2.0
+  forbid_world_import "$printed" language-server trogonstack:trogonai-tool/workspace-mutate@0.2.0
+  forbid_world_import "$printed" language-server trogonstack:trogonai-tool/workspace-search@0.2.0
+  forbid_world_import "$printed" language-server wasi:http/client@0.3.0
+  forbid_world_import "$printed" language-server wasi:sockets/types@0.3.0
+}
+
+require_contract_checker_profile() {
+  local dir="$1"
+  local printed
+  printed="$("$wasm_tools_bin" component wit "$dir")"
+
+  # The checker may start the contract's own checks and read protected
+  # files, nothing else: no staged writes, no search, no network.
+  require_world_import "$printed" contract-checker trogonstack:trogonai-tool/process@0.2.0
+  require_world_import "$printed" contract-checker trogonstack:trogonai-tool/workspace-read@0.2.0
+  forbid_world_import "$printed" contract-checker trogonstack:trogonai-tool/workspace-mutate@0.2.0
+  forbid_world_import "$printed" contract-checker trogonstack:trogonai-tool/workspace-search@0.2.0
+  forbid_world_import "$printed" contract-checker wasi:http/client@0.3.0
+  forbid_world_import "$printed" contract-checker wasi:sockets/types@0.3.0
+}
+
+require_contract_approver_profile() {
+  local dir="$1"
+  local printed
+  printed="$("$wasm_tools_bin" component wit "$dir")"
+
+  # A pure policy over a draft: no workspace, process, search or network.
+  forbid_world_import "$printed" contract-approver trogonstack:trogonai-tool/process@0.2.0
+  forbid_world_import "$printed" contract-approver trogonstack:trogonai-tool/workspace-read@0.2.0
+  forbid_world_import "$printed" contract-approver trogonstack:trogonai-tool/workspace-mutate@0.2.0
+  forbid_world_import "$printed" contract-approver trogonstack:trogonai-tool/workspace-search@0.2.0
+  forbid_world_import "$printed" contract-approver wasi:http/client@0.3.0
+  forbid_world_import "$printed" contract-approver wasi:sockets/types@0.3.0
+}
+
+require_otlp_exporter_profile() {
+  local dir="$1"
+  local printed
+  printed="$("$wasm_tools_bin" component wit "$dir")"
+
+  # The exporter ships records over HTTP and does nothing else: no
+  # filesystem, no sockets, and no first-party import that could reach the
+  # agent's state.
+  require_world_import "$printed" otlp-exporter wasi:http/client@0.3.0
+  forbid_world_import "$printed" otlp-exporter wasi:sockets/types@0.3.0
+  forbid_world_import "$printed" otlp-exporter trogonstack:trogonai-tool/workspace-read@0.2.0
+  forbid_world_import "$printed" otlp-exporter trogonstack:trogonai-tool/process@0.2.0
+}
+
+encode_first_party() {
+  local src="$1"
+  local label="$2"
+  shift 2
+  local profile=""
+  if [ "${1:-}" = --profile ]; then
+    profile="$2"
+    shift 2
+  fi
+  local tmpdir
+  tmpdir="$(mktemp -d "${TROGONAI_AGENT_WIT_TMPDIR:-/tmp}/trogonstack-trogonai-deps.XXXXXX")"
+  cp "$src"/*.wit "$tmpdir/"
+  mkdir "$tmpdir/deps"
+  local dep
+  for dep in wit/deps/*; do
+    [ -d "$dep" ] || continue
+    [ "$(basename "$dep")" = "$(basename "$src")" ] && continue
+    ln -s "$(pwd)/$dep" "$tmpdir/deps/$(basename "$dep")"
+  done
+  encode_and_validate "$tmpdir" "$label"
+  require_worlds "$tmpdir" "$@"
+  if [ -n "$profile" ]; then
+    "$profile" "$tmpdir"
+  fi
+  deny_guest_filesystem "$src" "$label"
+  rm -rf "$tmpdir"
+}
+
+encode_and_validate wit "trogonstack:trogonai@0.1.0"
+require_worlds wit core terminal embed durable-embed durable-bound-embed artifact-services
+printed="$("$wasm_tools_bin" component wit wit)"
+printed_authority="$printed"
+require_world_import "$printed" durable-bound-embed trogonstack:trogonai-provider/host-provider-binding@0.1.0
+for world in core terminal embed durable-embed; do
+  forbid_world_import "$printed" "$world" trogonstack:trogonai-provider/host-provider-binding@0.1.0
+done
+for authority_world in core terminal embed; do
+  require_world_import "$printed_authority" "$authority_world" authority-reads
+  require_world_import "$printed_authority" "$authority_world" scheduler-transactions
+  require_world_import "$printed_authority" "$authority_world" session-writers
+  require_world_import "$printed_authority" "$authority_world" manager-services
+  require_world_import "$printed_authority" "$authority_world" relationship-records
+done
+deny_guest_filesystem wit "trogonstack:trogonai worlds"
+
+encode_first_party wit/deps/trogonstack-trogonai-tool-0.2.0 "trogonstack:trogonai-tool@0.2.0" \
+  --profile require_workspace_profiles \
+  pure-tool workspace-read-tool workspace-mutation-tool search-tool \
+  process-tool pty-tool http-tool desktop-tool
+
+encode_first_party wit/deps/trogonstack-trogonai-provider-0.1.0 "trogonstack:trogonai-provider@0.1.0" \
+  stream-provider http-provider
+
+encode_first_party wit/deps/trogonstack-trogonai-hook-0.2.0 "trogonstack:trogonai-hook@0.2.0" \
+  pure-hook status-hook http-hook
+
+encode_first_party wit/deps/trogonstack-trogonai-mcp-0.1.0 "trogonstack:trogonai-mcp@0.1.0" \
+  mcp-server mcp-client mcp-client-management mcp-server-next
+
+encode_first_party wit/deps/trogonstack-trogonai-context-0.2.0 "trogonstack:trogonai-context@0.2.0" \
+  context-client
+
+encode_first_party wit/deps/trogonstack-trogonai-invocation-0.1.0 "trogonstack:trogonai-invocation@0.1.0" \
+  agent-invocation-client
+
+encode_first_party wit/deps/trogonstack-trogonai-lsp-0.1.0 "trogonstack:trogonai-lsp@0.1.0" \
+  --profile require_language_server_profile \
+  language-server
+
+encode_first_party wit/deps/trogonstack-trogonai-contract-0.1.0 "trogonstack:trogonai-contract@0.1.0" \
+  --profile require_contract_checker_profile \
+  contract-checker
+
+encode_first_party wit/deps/trogonstack-trogonai-contract-0.1.0 "trogonstack:trogonai-contract@0.1.0" \
+  --profile require_contract_approver_profile \
+  contract-approver
+
+encode_first_party wit/deps/trogonstack-trogonai-telemetry-0.1.0 "trogonstack:trogonai-telemetry@0.1.0" \
+  --profile require_otlp_exporter_profile \
+  otlp-exporter

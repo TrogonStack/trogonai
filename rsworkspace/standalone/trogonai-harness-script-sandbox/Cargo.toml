@@ -1,0 +1,45 @@
+# The code-mode sandbox guest: QuickJS-NG through rquickjs, as a component.
+#
+# Not a workspace member. It compiles QuickJS's C sources for wasm32-wasip2,
+# which needs wasi-sdk; keeping it out of the workspace keeps that toolchain
+# out of every `cargo test --workspace`. It sits outside every member glob of
+# rsworkspace/Cargo.toml so Bazel's crate_universe splice never meets this
+# second workspace root. Build it with
+# `mise run harness:component-script-sandbox`.
+[package]
+name = "trogonai-harness-script-sandbox"
+description = "The JavaScript engine code mode runs model-written programs in."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+publish = false
+
+[lib]
+name = "trogonai_harness_script_sandbox"
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = "=0.62.0"
+# `bindgen` because the wasm32-wasip2 bindings rquickjs-sys ships describe
+# a 64-bit `JSValue`; wasm32 needs the NaN-boxed one, so they must be
+# generated, which needs libclang.
+rquickjs = { version = "=0.10.0", default-features = false, features = ["futures", "bindgen"] }
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+
+[lints.rust]
+unsafe_code = "deny"
+unexpected_cfgs = { level = "deny", check-cfg = ['cfg(coverage)', 'cfg(coverage_nightly)', 'cfg(dylint_lib, values(any()))'] }
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+codegen-units = 1
+
+[workspace]

@@ -16,6 +16,7 @@ mod port_forward;
 mod profile;
 #[cfg(test)]
 mod support_tests;
+mod telemetry;
 
 pub mod adapter;
 pub mod browser;
@@ -30,6 +31,10 @@ pub mod terminal;
 pub mod warm_pool;
 pub mod worker;
 
+pub use checkpoint::checkpoint_key::CheckpointKey;
+pub use checkpoint::checkpoint_key_error::CheckpointKeyError;
+pub use checkpoint::checkpoint_policy::CheckpointPolicy;
+pub use checkpoint::encryption::CheckpointKeys;
 pub use checkpoint::{
     CHECKPOINT_LAYER_ANNOTATION, CHECKPOINT_NAME_ANNOTATION, checkpoint_layer, checkpoint_name_from_annotations,
     checkpoint_storage_dir, gzip_checkpoint, is_checkpoint_layer, tar_checkpoint_dir, untar_checkpoint,

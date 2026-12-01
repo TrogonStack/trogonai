@@ -104,7 +104,9 @@ mod kv_key;
 mod lease_epoch_assignment;
 mod lease_error_subject;
 mod ledger_authority_host;
+mod ledger_failure;
 mod lifecycle_emitter;
+mod lifecycle_publish_error;
 mod lifecycle_subject;
 mod literal_path_ext;
 mod loopback;
@@ -163,6 +165,7 @@ mod standard_deny_reason;
 mod stdin_admit;
 mod stdin_sequencer;
 mod stdin_write;
+mod store_lifecycle;
 mod stream_redactor;
 mod strip_rule;
 pub mod subjects;
@@ -171,6 +174,7 @@ mod substrate_size_class_selection;
 mod targeted_host;
 mod terminal_frames;
 mod terminal_limits;
+mod terminal_replay_bytes_error;
 mod terminal_replay_ring;
 mod thaw_outcome;
 mod tls_trust;
@@ -204,7 +208,7 @@ pub use capped_output::CappedOutput;
 pub use capture_mask_error::CaptureMaskError;
 pub use classified::Classified;
 pub use classify_subject::classify_subject;
-pub use cleanup_authority::{cleanup_authority, refused_cleanup};
+pub use cleanup_authority::{answer_signed_cleanup, cleanup_authority, refused_cleanup};
 pub use cleanup_state::CleanupState;
 pub use command_exit::{
     DETACHED_EXIT_POLL_FAILURES, DETACHED_EXIT_POLL_INTERVAL, await_detached_exit, publish_command_exit,
@@ -303,7 +307,9 @@ pub use kv_key::{
 pub use lease_epoch_assignment::lease_epoch_for_assignment;
 pub use lease_error_subject::LeaseErrorSubject;
 pub use ledger_authority_host::LedgerAuthorityHost;
+pub use ledger_failure::LedgerFailure;
 pub use lifecycle_emitter::LifecycleEmitter;
+pub use lifecycle_publish_error::LifecyclePublishError;
 pub use lifecycle_subject::lifecycle_subject;
 pub use literal_path_ext::LiteralPathExt;
 pub use loopback::{canonical_ip, is_loopback_host, is_loopback_name};
@@ -313,6 +319,7 @@ pub use masked_claim::MaskedClaim;
 pub use masked_jwt::MaskedJwt;
 pub use native::{
     dispatch_failure_reply, optional_bool, optional_choice, optional_u64, options_for, reject_unknown_keys,
+    targeted_failure_reply,
 };
 pub use native_options_error::NativeOptionsError;
 pub use nats_authority_oracle::NatsAuthorityOracle;
@@ -358,7 +365,7 @@ pub use sandbox_phase_label::sandbox_phase_label;
 pub use sandbox_users::{home_dir_for_user, shared_dir_for_group};
 pub use sentinel::{SENTINEL_PREFIX, Sentinel};
 pub use sentinel_registry::SentinelRegistry;
-pub use serve_targeted::serve_targeted;
+pub use serve_targeted::{TargetedServing, serve_targeted};
 pub use signed_subject::SignedSubject;
 pub use snapshot_error::SnapshotError;
 pub use snapshot_repository::{legacy_snapshot_repository_for_tenant, snapshot_repository_for_tenant};
@@ -366,6 +373,7 @@ pub use standard_deny_reason::StandardDenyReason;
 pub use stdin_admit::StdinAdmit;
 pub use stdin_sequencer::StdinSequencer;
 pub use stdin_write::StdinWrite;
+pub use store_lifecycle::store_lifecycle;
 pub use stream_redactor::StreamRedactor;
 pub use strip_rule::StripRule;
 pub use subscribe_verified::{
@@ -381,6 +389,7 @@ pub use terminal_limits::{
     MAX_TERMINAL_OUTPUT_CHUNK_BYTES, MAX_TERMINALS_PER_LEASE, TERMINAL_REPLAY_BYTES_ENV,
     terminal_replay_bytes_from_env, terminal_replay_bytes_from_value,
 };
+pub use terminal_replay_bytes_error::TerminalReplayBytesError;
 pub use terminal_replay_ring::TerminalReplayRing;
 pub use thaw_outcome::ThawOutcome;
 pub use tls_trust::{CA_TRUST_ENV_VARS, ca_trust_env};

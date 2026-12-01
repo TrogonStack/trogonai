@@ -22,6 +22,7 @@ const PROVIDER_KINDS: ProviderKind[] = [
   'e2b',
   'vercel',
   'space',
+  'agent37',
   'hyperlight',
   'v8_wasm',
   'kube_virt',

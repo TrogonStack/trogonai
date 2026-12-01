@@ -2,6 +2,7 @@
 
 mod active_lease;
 mod allocation;
+mod attempt_metadata;
 mod authority;
 mod cleanup;
 #[cfg(test)]
@@ -16,7 +17,10 @@ mod lease_access;
 mod lease_lifetime;
 mod lease_lifetime_error;
 mod lease_views;
+mod native_transition;
 mod pause_ownership;
+#[cfg(test)]
+mod pause_tests;
 mod provider_impl;
 #[cfg(test)]
 mod recovery_tests;
@@ -29,6 +33,9 @@ mod targeted_dispatch;
 mod targeted_tests;
 #[cfg(test)]
 mod tests;
+mod unreceipted_cleanup;
+#[cfg(test)]
+mod unreceipted_cleanup_tests;
 
 pub(crate) use active_lease::ActiveLease;
 pub use constants::NATIVE_OPTION_KEYS;

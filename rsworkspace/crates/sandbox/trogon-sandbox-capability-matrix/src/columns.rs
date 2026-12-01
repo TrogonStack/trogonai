@@ -2,6 +2,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use trogon_sandbox_contract::{ProviderCapabilityProfile, PullSecretId};
+use trogon_sandbox_agent37_worker::{Agent37Config, Agent37ConfigParts, Agent37Template};
 use trogon_sandbox_fly_worker::{FlyConfig, FlyConfigParts, FlyPreviewNetwork, FlyRegion};
 use trogon_sandbox_modal_worker::{
     DEFAULT_MAX_VCPUS, ModalAppName, ModalConfig, ModalProvider, PythonBridgeModalClient, VolumeSettings,
@@ -11,6 +12,7 @@ use trogon_sandbox_space_worker::MaxLeases;
 use trogon_sandbox_volumes::VolumeRegion;
 
 use crate::constants::{
+    AGENT37_BOOT_TIMEOUT, AGENT37_MAX_LEASES, AGENT37_STATE_DIR, AGENT37_TEMPLATE,
     FLY_BOOT_TIMEOUT, FLY_CPUS, FLY_IMAGE, FLY_MAX_LEASES, FLY_MEMORY_MIB, FLY_REGION, FLY_STATE_DIR,
     FLY_WARM_POOL_SIZE, HYPERLIGHT_MAX_CONCURRENT_LEASES, HYPERLIGHT_MAX_WARM_SANDBOXES, MODAL_APP_NAME,
     MODAL_MAX_CONCURRENT_LEASES, MODAL_PYTHON, MODAL_VOLUME_CREDENTIAL_ID, MODAL_VOLUME_REGION, PROXMOX_BOOT_TIMEOUT,
@@ -50,6 +52,7 @@ pub fn columns() -> Result<Vec<Column>, MatrixError> {
         Column::new("e2b", trogon_sandbox_e2b_worker::PROFILE.clone()),
         Column::new("vercel", trogon_sandbox_vercel_worker::PROFILE.clone()),
         Column::new("fly", fly_profile()?),
+        Column::new("agent37", agent37_profile()?),
         Column::new("proxmox", proxmox_profile()?),
         Column::new(
             "space",
@@ -106,6 +109,17 @@ fn fly_profile() -> Result<ProviderCapabilityProfile, MatrixError> {
         preview_network: FlyPreviewNetwork::default(),
     })?;
     Ok(trogon_sandbox_fly_worker::capability_profile(&config))
+}
+
+/// The agent37 profile at the binary defaults, rendered with [`AGENT37_TEMPLATE`] because `--template` has none.
+fn agent37_profile() -> Result<ProviderCapabilityProfile, MatrixError> {
+    let config = Agent37Config::new(Agent37ConfigParts {
+        template: Agent37Template::new(AGENT37_TEMPLATE)?,
+        state_dir: PathBuf::from(AGENT37_STATE_DIR),
+        boot_timeout: AGENT37_BOOT_TIMEOUT,
+        max_leases: AGENT37_MAX_LEASES,
+    })?;
+    Ok(trogon_sandbox_agent37_worker::capability_profile(&config))
 }
 
 /// The proxmox profile at the binary defaults, which leave the guest proxy network off.

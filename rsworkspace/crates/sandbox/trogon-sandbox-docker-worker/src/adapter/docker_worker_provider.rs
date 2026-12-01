@@ -13,6 +13,8 @@ pub struct DockerWorkerProvider {
     pub inner: LocalDockerProvider,
     pub default_image: String,
     pub(super) live_checkpoint: CapabilitySupport,
+    pub(super) checkpoint_images: crate::checkpoint::images::ImageLoads,
+    pub(super) checkpoint_keys: Arc<crate::checkpoint::encryption::CheckpointKeys>,
     pub(super) browser_support: Option<crate::browser::BrowserSupport>,
     pub js: jetstream::Context,
     pub nats_url: String,
@@ -24,7 +26,13 @@ pub struct DockerWorkerProvider {
     pub volume_region: Option<VolumeRegion>,
     pub volume_endpoint: Option<VolumeEndpoint>,
     pub(super) warm_pool: Arc<Mutex<WarmPool>>,
+    /// Refills a release asked for, run by the warm-pool refiller task.
+    pub(super) warm_pool_refills: warm_pool_refills::RefillQueue,
     pub(super) active: Arc<Mutex<HashMap<String, ActiveDockerLease>>>,
+    /// Containers whose deliberate teardown is in progress. The exit watcher
+    /// stops at the first poll that finds its container here, so a kill the
+    /// worker asked for is not reported as a crash.
+    pub(super) tearing_down: Arc<Mutex<HashSet<String>>>,
     pub(super) native_custody: Mutex<native_birth::Registry>,
     pub(super) fuse_manager: Arc<FuseMountManager>,
     pub(super) fuse_handles: Arc<Mutex<HashMap<String, Vec<FuseMountHandle>>>>,
@@ -95,11 +103,13 @@ impl DockerWorkerProvider {
             native_custody: Mutex::new(HashMap::new()),
             authority_gates: std::sync::Mutex::new(HashMap::new()),
             authority_paused: Mutex::new(HashSet::new()),
-            terminals: Arc::default(),
+            terminals: Arc::new(crate::terminal::DockerTerminals::from_env(&trogon_std::env::SystemEnv)?),
             inner,
             default_image,
             browser_support: None,
             live_checkpoint: CapabilitySupport::Unsupported,
+            checkpoint_images: Default::default(),
+            checkpoint_keys: Default::default(),
             js,
             nats_url,
             worker_id,
@@ -110,7 +120,9 @@ impl DockerWorkerProvider {
             volume_region,
             volume_endpoint,
             warm_pool: Arc::new(Mutex::new(WarmPool::new(warm_pool_config))),
+            warm_pool_refills: warm_pool_refills::RefillQueue::default(),
             active: Arc::new(Mutex::new(HashMap::new())),
+            tearing_down: Arc::new(Mutex::new(HashSet::new())),
             fuse_manager,
             fuse_handles: Arc::new(Mutex::new(HashMap::new())),
             warm_grab_count: Arc::new(AtomicU32::new(0)),
@@ -126,6 +138,23 @@ impl DockerWorkerProvider {
             watch_feeds: Arc::default(),
             rollback_state: RollbackStateStore::disabled(),
         })
+    }
+
+    /// Scopes temporary checkpoint image tags to this worker's owner, so a later
+    /// run can sweep the ones a crash left behind.
+    /// Keys that seal checkpoints before they are pushed and open them on restore.
+    pub fn set_checkpoint_keys(&mut self, keys: crate::checkpoint::encryption::CheckpointKeys) {
+        self.checkpoint_keys = Arc::new(keys);
+    }
+
+    pub fn scope_checkpoint_images(&mut self, scope: String) {
+        self.checkpoint_images = crate::checkpoint::images::ImageLoads::scoped(scope);
+    }
+
+    /// Removes temporary checkpoint image tags a previous run of this owner left
+    /// behind. Call it after that run's containers have been removed.
+    pub async fn sweep_checkpoint_images(&self) -> anyhow::Result<usize> {
+        self.checkpoint_images.sweep(&self.docker).await
     }
 
     pub fn with_browser_support(mut self, support: Option<crate::browser::BrowserSupport>) -> Self {

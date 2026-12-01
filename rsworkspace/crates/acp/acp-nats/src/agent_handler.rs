@@ -45,7 +45,7 @@ pub trait AgentHandler {
 
     /// `initialize` with the client's params exactly as sent. The typed
     /// request keeps only the members the schema names, so a member a vendor
-    /// adds (such as `clientCapabilities.libtrogonai`, where fx looks for the
+    /// adds (such as `clientCapabilities.libtrogonai`, where trogonai-agent looks for the
     /// host tools a client offers) is lost in it. A handler that relays the
     /// handshake to another agent overrides this to pass the params on whole;
     /// the default reads them as an [`InitializeRequest`].

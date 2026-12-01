@@ -70,12 +70,21 @@ pub enum E2bDispatchError {
     ReadyDispatchLacksAssignment,
     #[error("ready dispatch changed tenant or native identity")]
     ReadyDispatchChanged,
-    #[error("allocation began without a retained native receipt")]
-    CleanupWithoutReceipt,
+    #[error("a sandbox created for an attempt without a receipt is still listed after its deletion")]
+    CleanupMatchesRemain,
     #[error("native cleanup lacks durable assignment ownership")]
     CleanupLacksOwnership,
     #[error("native cleanup tenant or resource authority changed")]
     CleanupAuthorityChanged,
     #[error("native cleanup does not match the held lease")]
     CleanupDoesNotMatchHeld,
+}
+
+impl trogon_sandbox_protocol::LedgerFailure for E2bDispatchError {
+    fn ledger_failure(&self) -> Option<&trogon_sandbox_protocol::AttemptLedgerError> {
+        match self {
+            Self::Ledger(error) => Some(error),
+            _ => None,
+        }
+    }
 }

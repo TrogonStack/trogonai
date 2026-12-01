@@ -304,6 +304,7 @@ impl BrokerCore {
                 | trogon_sandbox_contract::ProviderKind::E2b
                 | trogon_sandbox_contract::ProviderKind::Vercel
                 | trogon_sandbox_contract::ProviderKind::Space
+                | trogon_sandbox_contract::ProviderKind::Agent37
         ) && let WorkspaceSource::HostMount { .. } = &req.spec.workspace()
         {
             self.refund_initial_quota(initial_quota_reserved, &tenant, cpu_seconds, ttl_seconds, ctx)
@@ -421,12 +422,6 @@ impl BrokerCore {
         }
 
         if let Some(worker_id) = selection.worker_id {
-            let epoch_capable = self
-                .worker_registry
-                .eligible_for(kind, None)
-                .await
-                .iter()
-                .any(|worker| worker.supports_lease_epoch.is_supported() && worker.worker_id == worker_id);
             let target = trogon_sandbox_contract::DispatchTarget {
                 worker_id,
                 attempt_id: match &ctx.preassigned {
@@ -445,7 +440,6 @@ impl BrokerCore {
                     provider: kind,
                     target,
                     request: req,
-                    epoch_capable,
                     dispatch: dispatch_req,
                     drive_records,
                     correlation_id,

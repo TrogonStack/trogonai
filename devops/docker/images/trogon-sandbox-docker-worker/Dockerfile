@@ -39,13 +39,11 @@ RUN --mount=type=bind,source=rsworkspace,target=/src,rw \
 # prebuilt binaries, so those binaries load here.
 FROM debian:trixie-20261104-slim AS base
 
-ARG OCI_REVISION
 LABEL org.opencontainers.image.source="https://github.com/TrogonStack/trogonai" \
-    org.opencontainers.image.revision="${OCI_REVISION}" \
     org.opencontainers.image.licenses="Apache-2.0"
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates git \
+    && apt-get install -y --no-install-recommends ca-certificates git iproute2 util-linux \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 65532 trogon \
     && useradd --uid 65532 --gid 65532 --no-create-home --shell /usr/sbin/nologin trogon

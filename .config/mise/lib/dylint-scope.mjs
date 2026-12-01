@@ -1,6 +1,7 @@
-// Decides which Rust packages a Dylint run covers. Lints are crate-local and
-// run with --no-deps, so a pull request only needs the packages it changes
-// linted, unless it changes something every package is linted with.
+// Decides which Rust packages a Dylint run covers. Lints are crate-local, so a
+// pull request only needs the packages it changes linted (their workspace
+// dependencies are linted too, as they are built), unless it changes something
+// every package is linted with.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';

@@ -11,8 +11,15 @@ use trogon_sandbox_oci::Layer;
 
 use crate::snapshot::ROOTFS_LAYER_MEDIA_TYPE;
 
+pub mod checkpoint_key;
+pub mod checkpoint_key_error;
+pub mod checkpoint_policy;
 mod constants;
-
+pub mod encryption;
+pub(crate) mod filesystem;
+pub(crate) mod format;
+pub(crate) mod images;
+pub(crate) use constants::PROCESS_DIR;
 pub use constants::{CHECKPOINT_LAYER_ANNOTATION, CHECKPOINT_NAME_ANNOTATION};
 
 pub fn is_checkpoint_layer(annotations: &BTreeMap<String, String>) -> bool {

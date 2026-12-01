@@ -17,8 +17,10 @@ Discord ◀─ HTTP API ── channel-bridge-discord ◀── session/update
 - **Direct messages** from a linked user. A DM is keyed on the user's id (not
   the DM channel's), so a user seeded with `CHANNEL_SEED_DISCORD_USERS` is
   recognized there; the reply goes to the DM channel.
-- **Guild messages that mention the bot**, keyed on the channel. As with
-  Telegram groups, a channel needs its own linked endpoint in the KV store.
+- **Guild messages that mention the bot**, keyed on the channel. A channel
+  needs its own linked endpoint in the KV store, or, with
+  `CHANNEL_GROUP_ADMISSION=linked-sender`, is opened in its own name by the
+  first linked user who mentions the bot there.
 - Never messages from bots, including its own.
 
 The bot's own user id is read from Discord at boot, so mentions and self
@@ -42,7 +44,7 @@ cleanly.
 | `DISCORD_INBOUND_STREAM` | `DISCORD` | Stream the gateway's Discord source provisions. |
 | `DISCORD_INBOUND_SUBJECT` | `discord.message_create` | Filter on that stream. |
 | `CHANNEL_SEED_DISCORD_USERS` | none | Comma-separated Discord user ids to link at boot. |
-| `CHANNEL_PREFIX`, `CHANNEL_AGENT_ID`, `CHANNEL_AGENT_CWD`, `CHANNEL_NEW_SESSION_TRIGGERS`, `ACP_PREFIX`, `NATS_*` | | As for `channel-bridge-telegram`. |
+| `CHANNEL_PREFIX`, `CHANNEL_AGENT_ID`, `CHANNEL_AGENT_CWD`, `CHANNEL_NEW_SESSION_TRIGGERS`, `CHANNEL_MAX_CONCURRENT_TURNS`, `CHANNEL_THREAD_IDLE_HOURS`, `CHANNEL_GROUP_ADMISSION`, `ACP_PREFIX`, `NATS_*` | | As for every bridge (see `docs/architecture/multi-channel-agent-routing.md`). |
 
 The gateway's default intents exclude privileged ones. Discord still sends
 message content for DMs and for messages that mention the bot, which is all
@@ -51,7 +53,8 @@ this bridge reads; enable `MESSAGE_CONTENT` only if that changes.
 ## Known gaps
 
 The same as the Telegram bridge's (no streaming of tool calls or plans,
-permission requests refused, one message at a time), plus: the processing
-pipeline is a copy of Telegram's with the platform calls swapped. Making it
-generic over the platform would let both bridges share it, the way they now
-share the ACP port.
+permission requests refused, `/new` queued behind the turn it is meant to
+rescue); see the architecture doc's Known gaps. The inbound loop, the pipeline
+and the ACP port are shared with the Telegram bridge through
+`channel-acp-port`, so this crate holds only Discord parsing, rendering and
+configuration.

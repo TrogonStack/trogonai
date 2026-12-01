@@ -68,7 +68,7 @@ async fn refuses_what_a_sealed_guest_cannot_take() -> TestResult {
     let clone =
         json!({"clone": {"url": "https://example.test/r.git", "sha": "abc", "base_sha": null, "auth": {"none": {}}}});
     assert_spec_refused(&rig, image(), clone, json!({}), "clone workspaces").await?;
-    let mount = json!({"host_mount": {"path": "/tmp"}});
+    let mount = json!({"host_mount": {"path": "/tmp", "readonly": false}});
     assert_spec_refused(&rig, image(), mount, json!({}), "host_mount").await?;
     let volume = json!({"s3_volume": {"bucket": "b", "prefix": "p", "mode": "read_only"}});
     assert_spec_refused(&rig, image(), volume, json!({}), "s3_volume").await?;

@@ -14,6 +14,13 @@ type Provider = {
 
 const providers: Provider[] = [
   {
+    kind: "agent37",
+    name: "Agent37",
+    environment: "Provider APIs",
+    summary: "Boot an Agent37 gVisor instance from a template.",
+    icon: "cloud",
+  },
+  {
     kind: "azure_container_apps",
     name: "Azure Container Apps",
     environment: "Provider APIs",

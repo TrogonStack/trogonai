@@ -299,6 +299,14 @@ fn observe(request: &Request, bytes: &[u8], control: &mut Control) -> anyhow::Re
         {
             return Ok(());
         }
+        if body
+            .pointer("/Labels/sandbox.trogon.live~1role")
+            .and_then(Value::as_str)
+            == Some("checkpoint-probe")
+        {
+            // The worker's startup capability probe is owned but is not a lease allocation.
+            return Ok(());
+        }
         let lease = body
             .pointer("/Labels/sandbox.trogon.live~1lease-id")
             .and_then(Value::as_str)

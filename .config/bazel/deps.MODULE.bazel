@@ -154,6 +154,36 @@ crate.annotation_select(
     version = "150.4.0",
 )
 
+# crate_universe fetches each djs crate as its own repository, cut at the crate
+# directory. djs-core reaches outside it: its build script hashes the sources of
+# djs-libm and the generated prelude beside the crates, and its library embeds
+# that prelude with include_str!. Cargo checks out the whole repository, so only
+# Bazel failed. The whole repository, at the commit rsworkspace/Cargo.toml pins,
+# is fetched once instead, and djs-core and djs-libm are built from it with the
+# BUILD files in //.config/bazel/djs. Keep the commit, the archive and the
+# crate_features there in step with the djs-embed dependency in
+# rsworkspace/Cargo.toml. Drop this once crate_universe can fetch a git
+# dependency's whole repository, or djs-core stops reading outside its directory.
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+http_archive(
+    name = "djs",
+    files = {
+        "BUILD.bazel": "//.config/bazel/djs:root.BUILD.bazel",
+        "crates/djs-core/BUILD.bazel": "//.config/bazel/djs:djs_core.BUILD.bazel",
+        "crates/djs-libm/BUILD.bazel": "//.config/bazel/djs:djs_libm.BUILD.bazel",
+    },
+    sha256 = "56751d083741abac802cc0b52c3314120978f045c5c8e80c0c99756711560cd4",
+    strip_prefix = "djs-dd9480ebcf7193afdf6569bab7826fd187599f3d",
+    urls = ["https://github.com/earendil-works/djs/archive/dd9480ebcf7193afdf6569bab7826fd187599f3d.tar.gz"],
+)
+
+crate.annotation(
+    crate = "djs-core",
+    override_target_lib = "@djs//crates/djs-core:djs_core",
+    repositories = ["crates"],
+)
+
 # Resolve Rust dependencies from the Cargo workspace lockfile. crate_universe
 # discovers workspace members from the root manifest.
 crate.from_cargo(

@@ -6,14 +6,14 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::Value;
 use trogon_sandbox_contract::{
-    CloneAuth, EmptyObject, HostMountAccess, LeaseId, LifecycleEvent, NetworkPolicy, PrivilegedAccess, ProxyUid,
-    SandboxPhase,
+    CloneAuth, DispatchAttemptId, EmptyObject, HostMountAccess, LeaseId, LifecycleEvent, NetworkPolicy,
+    PrivilegedAccess, ProxyUid, SandboxPhase,
 };
 use trogon_sandbox_protocol::LifecycleEmitter;
 use trogon_sandbox_providers::{
-    BollardEngine, CloneCredentials, ContainerHardening, ContainerRunSpec, DOCKER_LABEL_LEASE_ID, DOCKER_LABEL_OWNER,
-    DOCKER_LABEL_ROLE, DockerError, EgressPolicy, HostMount, LocalDockerProvider, SandboxError, SandboxProvider,
-    SandboxStatus, WORKSPACE_MOUNT_PATH,
+    BollardEngine, CloneCredentials, ContainerHardening, ContainerRunSpec, DOCKER_LABEL_ATTEMPT_ID,
+    DOCKER_LABEL_LEASE_ID, DOCKER_LABEL_OWNER, DOCKER_LABEL_ROLE, DockerError, EgressPolicy, HostMount,
+    LocalDockerProvider, SandboxError, SandboxProvider, SandboxStatus, WORKSPACE_MOUNT_PATH,
 };
 
 use super::support::fake_docker::{self, FakeDocker};
@@ -128,6 +128,7 @@ async fn bare_launch_sets_flags_labels_and_status() -> TestResult {
         assert_eq!(body["Labels"][DOCKER_LABEL_OWNER], "worker-1");
         assert_eq!(body["Labels"][DOCKER_LABEL_ROLE], "workload");
         assert_eq!(body["Labels"][DOCKER_LABEL_LEASE_ID], "lease-1");
+        assert_eq!(body["Labels"].get(DOCKER_LABEL_ATTEMPT_ID), None);
         Ok(())
     })
     .await?
@@ -249,7 +250,8 @@ async fn user_defined_policy_launches_a_sidecar_and_cancel_kills_both() -> TestR
         let (daemon, provider) = provider().await?;
         let provider = provider
             .with_owner("worker-1")
-            .with_violation_nats_url("nats://127.0.0.1:4222");
+            .with_violation_nats_url("nats://127.0.0.1:4222")
+            .with_attempt(Some(DispatchAttemptId::new("attempt-9")?));
         let mut spec = sample::spec();
         spec.network_policy = Some(sample::intercepting_policy()?);
         spec.lease_id = Some(LeaseId::new("lease-9"));
@@ -277,6 +279,8 @@ async fn user_defined_policy_launches_a_sidecar_and_cancel_kills_both() -> TestR
         assert_eq!(sidecar["Image"], SIDECAR_IMAGE);
         assert_eq!(sidecar["User"], "0");
         assert_eq!(sidecar["Labels"][DOCKER_LABEL_ROLE], "egress-sidecar");
+        assert_eq!(workload["Labels"][DOCKER_LABEL_ATTEMPT_ID], "attempt-9");
+        assert_eq!(sidecar["Labels"][DOCKER_LABEL_ATTEMPT_ID], "attempt-9");
         let sidecar_env = env_of(sidecar).join("\n");
         assert!(sidecar_env.contains(&ProxyUid::EGRESS_PROXY.to_string()));
         assert!(sidecar_env.contains("lease-9"));
@@ -547,14 +551,19 @@ async fn sweep_removes_only_owned_containers() -> TestResult {
 }
 
 #[tokio::test]
-async fn owner_labels_depend_on_the_owner_and_lease() -> TestResult {
+async fn owner_labels_depend_on_the_owner_lease_and_attempt() -> TestResult {
     let (_daemon, provider) = provider().await?;
-    assert!(provider.owner_labels("workload", Some("l")).is_empty());
+    assert!(provider.owner_labels("workload", Some("l"), Some("a")).is_empty());
+    assert_eq!(provider.owner(), None);
     let provider = provider.with_owner("me");
-    let without_lease = provider.owner_labels("workload", None);
+    assert_eq!(provider.owner(), Some("me"));
+    let without_lease = provider.owner_labels("workload", None, None);
     assert_eq!(without_lease.len(), 2);
-    let with_lease = provider.owner_labels("workload", Some("l"));
+    let with_lease = provider.owner_labels("workload", Some("l"), None);
     assert_eq!(with_lease.get(DOCKER_LABEL_LEASE_ID).map(String::as_str), Some("l"));
+    assert_eq!(with_lease.get(DOCKER_LABEL_ATTEMPT_ID), None);
+    let with_attempt = provider.owner_labels("workload", Some("l"), Some("a"));
+    assert_eq!(with_attempt.get(DOCKER_LABEL_ATTEMPT_ID).map(String::as_str), Some("a"));
     Ok(())
 }
 

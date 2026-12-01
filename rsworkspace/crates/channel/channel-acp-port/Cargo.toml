@@ -12,17 +12,18 @@ acp-nats = { workspace = true }
 agent-client-protocol = { workspace = true }
 async-nats = { workspace = true }
 async-trait = { workspace = true }
+futures = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 tracing = { workspace = true }
 trogon-channel = { workspace = true }
 trogon-nats = { workspace = true }
-trogon-std = { workspace = true }
+trogon-std = { workspace = true, features = ["signal", "uuid"] }
+trogon-telemetry = { workspace = true }
 
 [dev-dependencies]
-futures = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time"] }
 trogon-nats = { workspace = true, features = ["test-support"] }
 trogon-std = { workspace = true, features = ["test-support"] }
-trogon-telemetry = { workspace = true }

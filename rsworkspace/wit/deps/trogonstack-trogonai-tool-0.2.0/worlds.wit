@@ -1,0 +1,86 @@
+package trogonstack:trogonai-tool@0.2.0;
+
+/// Tool role worlds. `workspace-read-tool`, `workspace-mutation-tool`,
+/// `search-tool`, `process-tool`, `check-tool`, `pty-tool`, `http-tool`, and `desktop-tool` have production guests and a host loader; the other worlds remain contract-only until they
+/// receive the same.
+
+/// No extra imports: compute, parse, format, or other pure work.
+world pure-tool {
+  import trogonstack:trogonai-invocation/invocation-context@0.1.0;
+  export tool;
+}
+
+/// Read admitted workspace files and list directories. No mutation, search,
+/// process, HTTP, or desktop.
+world workspace-read-tool {
+  import trogonstack:trogonai-invocation/invocation-context@0.1.0;
+  import workspace-read;
+  export tool;
+}
+
+/// Read plus staged create/replace/remove/rename/copy. Host commits.
+world workspace-mutation-tool {
+  import trogonstack:trogonai-invocation/invocation-context@0.1.0;
+  import workspace-read;
+  import workspace-mutate;
+  export tool;
+}
+
+/// Glob/grep over host-admitted workspace paths. The host serves `glob` and
+/// `grep`; `semantic` and `candidates` are refused as `unsupported`.
+world search-tool {
+  import trogonstack:trogonai-invocation/invocation-context@0.1.0;
+  import workspace-search;
+  export tool;
+}
+
+/// Host-owned subprocess with bounded streamed stdio and completion.
+world process-tool {
+  import trogonstack:trogonai-invocation/invocation-context@0.1.0;
+  import execution-values;
+  import process;
+  export tool;
+}
+
+/// A declared check that may reuse an earlier successful run. It reads the
+/// declared inputs' content revisions, starts only the exact declared command,
+/// and keeps one receipt per check. Active as `run_check`.
+world check-tool {
+  import trogonstack:trogonai-invocation/invocation-context@0.1.0;
+  import workspace-read;
+  import execution-values;
+  import process;
+  import check-receipts;
+  export tool;
+}
+
+/// Host-owned PTY. No `wasi:sockets` and no guest-side process control.
+/// Active as `terminal_run`.
+world pty-tool {
+  import trogonstack:trogonai-invocation/invocation-context@0.1.0;
+  import execution-values;
+  import pty;
+  export tool;
+}
+
+// Agent and subagent tasks stay inside the guest runtime. This package does
+// not export process identities or a second task authority across WIT.
+
+/// Outbound HTTP via WASI Preview 3. Host policy still default-denies
+/// (`DeniedHttp`, allowlists); this import is the wire, not the permit.
+/// Active as `web_fetch`.
+world http-tool {
+  import trogonstack:trogonai-invocation/invocation-context@0.1.0;
+  import wasi:clocks/monotonic-clock@0.3.0;
+  import wasi:clocks/system-clock@0.3.0;
+  import wasi:random/random@0.3.0;
+  import wasi:http/client@0.3.0;
+  export tool;
+}
+
+/// Desktop open of a URL or local path the host has already admitted.
+world desktop-tool {
+  import trogonstack:trogonai-invocation/invocation-context@0.1.0;
+  import url-opener;
+  export tool;
+}

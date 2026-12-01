@@ -220,6 +220,7 @@ fn an_attachment_kind_is_a_closed_set() {
 #[test]
 fn an_event_serializes_its_value_objects_transparently() {
     let event = InboundEvent {
+        thread: None,
         endpoint: Endpoint::new("telegram", "mybot", "42").expect("endpoint"),
         sender: Sender {
             platform_user_id: PlatformUserId::new("42").expect("id"),

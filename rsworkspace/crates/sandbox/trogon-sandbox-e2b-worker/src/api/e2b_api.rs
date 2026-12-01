@@ -1,20 +1,26 @@
+use std::collections::BTreeMap;
 use std::time::Duration;
 
-use reqwest::Method;
-use reqwest::header::HeaderValue;
+use reqwest::header::{HeaderMap, HeaderValue};
+use reqwest::{Method, StatusCode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+
+use trogon_sandbox_contract::SandboxPauseObservation;
 
 use super::PauseOutcome;
 use super::build_wire::BuildWire;
 use super::connect_request::ConnectRequest;
 use super::constants::{
-    API_KEY_HEADER, CONNECT_TIMEOUT, INVALID_ID_STATUS, MAX_CREATE_SNAPSHOT_REPLY_BYTES, MAX_ID_BYTES,
-    MAX_RESOLVE_SNAPSHOT_REPLY_BYTES, READY_BUILD_STATUS, UNNAMED_SNAPSHOT_SUFFIX,
+    API_KEY_HEADER, CONNECT_TIMEOUT, INVALID_ID_STATUS, MAX_CREATE_SNAPSHOT_REPLY_BYTES, MAX_ID_BYTES, MAX_LIST_PAGES,
+    MAX_RESOLVE_SNAPSHOT_REPLY_BYTES, NEXT_TOKEN_HEADER, READY_BUILD_STATUS, UNNAMED_SNAPSHOT_SUFFIX,
 };
 use super::created_snapshot_wire::CreatedSnapshotWire;
+use super::listed_sandbox_wire::ListedSandboxWire;
 use super::memory_request::MemoryRequest;
+use super::metadata_query::{list_sandboxes_path, metadata_query};
 use super::pause_inspection_wire::PauseInspectionWire;
+use super::pause_mode_wire::PauseModeWire;
 use super::template_wire::TemplateWire;
 use super::{ApiError, CreatedSnapshot, E2bConfig, NativeSandboxAccess, NewSandbox, SandboxDetail, SandboxInfo};
 use crate::snapshots::{SnapshotBinding, SnapshotTemplateId};
@@ -65,6 +71,17 @@ impl E2bApi {
     }
 
     async fn send<B: Serialize>(&self, method: Method, path: &str, body: Option<&B>) -> Result<bytes::Bytes, ApiError> {
+        self.send_with_status(method, path, body)
+            .await
+            .map(|(_, _, bytes)| bytes)
+    }
+
+    async fn send_with_status<B: Serialize>(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<&B>,
+    ) -> Result<(StatusCode, HeaderMap, bytes::Bytes), ApiError> {
         let url = format!("{}{path}", self.config.api_url.as_str().trim_end_matches('/'));
         let mut request = self
             .http
@@ -74,16 +91,16 @@ impl E2bApi {
         if let Some(body) = body {
             request = request.json(body);
         }
-        let response = request.send().await.map_err(ApiError::transport)?;
+        let mut response = request.send().await.map_err(ApiError::transport)?;
         let status = response.status();
-        let retry_after = response
-            .headers()
+        let headers = std::mem::take(response.headers_mut());
+        let retry_after = headers
             .get(reqwest::header::RETRY_AFTER)
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.trim().parse().ok());
         let bytes = response.bytes().await.map_err(ApiError::transport)?;
         if status.is_success() {
-            Ok(bytes)
+            Ok((status, headers, bytes))
         } else {
             Err(ApiError::from_status(status, retry_after, &bytes))
         }
@@ -102,6 +119,26 @@ impl E2bApi {
             });
         }
         Ok(format!("/sandboxes/{id}{suffix}"))
+    }
+
+    /// The path of a listed sandbox whatever its id holds: every byte but an ASCII letter, digit, `-` or `_` is
+    /// percent-encoded, so the id stays one path segment.
+    fn escaped_id_path(id: &str) -> Result<String, ApiError> {
+        if id.is_empty() {
+            return Err(ApiError::Rejected {
+                status: INVALID_ID_STATUS,
+                message: "empty sandbox id".to_owned(),
+            });
+        }
+        let mut path = String::from("/sandboxes/");
+        for byte in id.bytes() {
+            if byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_' {
+                path.push(char::from(byte));
+            } else {
+                path.push_str(&format!("%{byte:02X}"));
+            }
+        }
+        Ok(path)
     }
 
     fn parse<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, ApiError> {
@@ -197,6 +234,37 @@ impl E2bApi {
         self.inspect(id).await
     }
 
+    /// Ids of the running or paused sandboxes whose metadata holds every entry of `filter`, across every page.
+    pub(crate) async fn list_sandboxes_by_metadata(
+        &self,
+        filter: &BTreeMap<String, String>,
+    ) -> Result<Vec<String>, ApiError> {
+        let metadata = metadata_query(filter);
+        let mut found = Vec::new();
+        let mut next_token = None;
+        for _ in 0..MAX_LIST_PAGES {
+            let path = list_sandboxes_path(&metadata, next_token.as_deref());
+            let (_, headers, bytes) = self.send_with_status::<()>(Method::GET, &path, None).await?;
+            let page = Self::parse::<Vec<ListedSandboxWire>>(&bytes)?;
+            found.extend(
+                page.into_iter()
+                    .filter(|sandbox| sandbox.matches(filter))
+                    .map(|sandbox| sandbox.sandbox_id),
+            );
+            next_token = headers
+                .get(NEXT_TOKEN_HEADER)
+                .and_then(|value| value.to_str().ok())
+                .filter(|token| !token.is_empty())
+                .map(str::to_owned);
+            if next_token.is_none() {
+                return Ok(found);
+            }
+        }
+        Err(ApiError::Transport(
+            "sandbox lookup did not finish within the page limit".to_owned(),
+        ))
+    }
+
     /// `Ok(false)` when the sandbox is already gone.
     pub async fn delete_sandbox(&self, id: &str) -> Result<bool, ApiError> {
         match self.send::<()>(Method::DELETE, &Self::id_path(id, "")?, None).await {
@@ -206,39 +274,83 @@ impl E2bApi {
         }
     }
 
-    /// Pauses the sandbox keeping its memory, so processes survive the pause.
-    pub async fn pause_sandbox(&self, id: &str) -> Result<(), ApiError> {
-        self.send(
-            Method::POST,
-            &Self::id_path(id, "/pause")?,
-            Some(&MemoryRequest::keep_memory()),
-        )
-        .await
-        .map(|_| ())
-    }
-
-    /// A conflict can also mean a concurrent resume won. Only the provider's state confirms a repeated pause.
-    pub(crate) async fn pause_or_confirm(&self, id: &str) -> Result<PauseOutcome, ApiError> {
-        match self.pause_sandbox(id).await {
-            Ok(()) => Ok(PauseOutcome::Paused),
-            Err(ApiError::Conflict(_)) => match self.inspect(id).await? {
-                PauseInspectionWire::Paused { sandbox_id } if sandbox_id == id => Ok(PauseOutcome::Paused),
-                PauseInspectionWire::Running { sandbox_id } if sandbox_id == id => Ok(PauseOutcome::StillRunning),
-                _ => Err(ApiError::Conflict(
-                    "inspection did not confirm the requested sandbox is paused".into(),
-                )),
-            },
+    /// Deletes a sandbox by the id E2B listed or created it under, even one the protocol cannot name, and reports
+    /// whether a fresh lookup then misses it.
+    pub(crate) async fn delete_listed_sandbox(&self, id: &str) -> Result<bool, ApiError> {
+        let path = Self::escaped_id_path(id)?;
+        match self.send::<()>(Method::DELETE, &path, None).await {
+            Ok(_) | Err(ApiError::NotFound(_)) => {}
+            Err(error) => return Err(error),
+        }
+        match self.send::<()>(Method::GET, &path, None).await {
+            Err(ApiError::NotFound(_)) => Ok(true),
+            Ok(_) => Ok(false),
             Err(error) => Err(error),
         }
+    }
+
+    /// Pauses the sandbox keeping its memory, so processes survive the pause.
+    pub async fn pause_sandbox(&self, id: &str) -> Result<(), ApiError> {
+        let (status, _, _) = self
+            .send_with_status(
+                Method::POST,
+                &Self::id_path(id, "/pause")?,
+                Some(&MemoryRequest::keep_memory()),
+            )
+            .await?;
+        if status != StatusCode::NO_CONTENT {
+            return Err(ApiError::Transport(format!(
+                "E2B pause returned an unconfirmed HTTP status {status}"
+            )));
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn inspect_pause(&self, id: &str) -> Result<SandboxPauseObservation, ApiError> {
+        Ok(match self.inspect(id).await? {
+            PauseInspectionWire::Paused { sandbox_id, pause_mode } if sandbox_id == id => match pause_mode {
+                Some(PauseModeWire::Full) => SandboxPauseObservation::FullSnapshot,
+                None => SandboxPauseObservation::Transitioning,
+                Some(PauseModeWire::Other) => SandboxPauseObservation::Unconfirmed,
+            },
+            PauseInspectionWire::Running { sandbox_id } if sandbox_id == id => SandboxPauseObservation::Running,
+            _ => SandboxPauseObservation::Unconfirmed,
+        })
+    }
+
+    /// E2B reports a live pausing execution as paused before its snapshot is committed.
+    /// Only re-read the detail on a conflict; re-posting could pause a newer execution.
+    pub(crate) async fn confirm_conflicting_pause(&self, id: &str) -> Result<PauseOutcome, ApiError> {
+        tokio::time::timeout(self.timeout, async {
+            loop {
+                match self.inspect_pause(id).await? {
+                    SandboxPauseObservation::FullSnapshot => return Ok(PauseOutcome::Paused),
+                    SandboxPauseObservation::Running => return Ok(PauseOutcome::StillRunning),
+                    SandboxPauseObservation::Transitioning => tokio::time::sleep(Duration::from_millis(250)).await,
+                    SandboxPauseObservation::Unconfirmed => {
+                        return Err(ApiError::Conflict(
+                            "inspection did not confirm a full pause of the requested sandbox".into(),
+                        ));
+                    }
+                }
+            }
+        })
+        .await
+        .map_err(|_| ApiError::Conflict("pause snapshot is still unconfirmed".into()))?
     }
 
     /// Resumes a paused sandbox, or returns the running one. `timeout` is the new lifetime
     /// in seconds counted from now.
     pub async fn connect_sandbox(&self, id: &str, timeout: u32) -> Result<SandboxInfo, ApiError> {
         let path = Self::id_path(id, "/connect")?.replacen("/sandboxes/", "/v2/sandboxes/", 1);
-        let bytes = self
-            .send(Method::POST, &path, Some(&ConnectRequest { timeout }))
+        let (status, _, bytes) = self
+            .send_with_status(Method::POST, &path, Some(&ConnectRequest { timeout }))
             .await?;
+        if !matches!(status, StatusCode::OK | StatusCode::CREATED) {
+            return Err(ApiError::Transport(format!(
+                "E2B connect returned an unconfirmed HTTP status {status}"
+            )));
+        }
         Self::parse(&bytes)
     }
 }

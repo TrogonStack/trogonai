@@ -5,8 +5,8 @@ use std::sync::atomic::AtomicBool;
 use async_trait::async_trait;
 use k8s_openapi::api::batch::v1::{Job, JobSpec};
 use k8s_openapi::api::core::v1::{
-    ConfigMap, Container, EnvVar, PodSpec, PodTemplateSpec, ResourceRequirements, SecretVolumeSource, SecurityContext,
-    Volume, VolumeMount,
+    ConfigMap, Container, EnvVar, PodSpec, PodTemplateSpec, ResourceRequirements, Secret, SecretVolumeSource,
+    SecurityContext, Volume, VolumeMount,
 };
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{ObjectMeta, OwnerReference};
 use tokio::sync::watch;
@@ -47,6 +47,26 @@ impl K8sMicroVmProvider {
         &self,
         spec: SandboxSpec,
         opts: K8sLaunchOptions,
+    ) -> Result<Box<dyn SandboxHandle>, K8sProviderError> {
+        self.launch_job(spec, opts, None).await
+    }
+
+    /// Creates the lease Job suspended and gives every input its confirmed owner UID at creation.
+    /// The Job controller can start a pod only after the last input and network policy are installed.
+    pub async fn launch_owned_lease(
+        &self,
+        spec: SandboxSpec,
+        opts: K8sLaunchOptions,
+        workspace_secrets: Vec<Secret>,
+    ) -> Result<Box<dyn SandboxHandle>, K8sProviderError> {
+        self.launch_job(spec, opts, Some(workspace_secrets)).await
+    }
+
+    async fn launch_job(
+        &self,
+        spec: SandboxSpec,
+        opts: K8sLaunchOptions,
+        workspace_secrets: Option<Vec<Secret>>,
     ) -> Result<Box<dyn SandboxHandle>, K8sProviderError> {
         if spec.host_mount.is_some() {
             return Err(K8sProviderError::HostMountUnsupported);
@@ -97,6 +117,8 @@ impl K8sMicroVmProvider {
         if let Some(digest) = &opts.digest_label {
             labels.insert(LABEL_DIGEST.to_string(), digest_label_value(digest));
         }
+
+        self.stamp_allocation(&mut labels);
 
         let resource_map = container_resources(spec.cpu, spec.memory_mib);
 
@@ -162,40 +184,7 @@ impl K8sMicroVmProvider {
             });
         }
 
-        let clone_secret_name_opt: Option<String> = if let Some(creds) = &spec.clone {
-            let secret_name = clone_secret_name(&job_name);
-            run_phase(
-                emitter,
-                SandboxPhase::PrepareWorkspace,
-                Some("git-clone".to_string()),
-                || async {
-                    let token_bytes = match &creds.auth {
-                        CloneAuth::None(_) => vec![],
-                        CloneAuth::BearerToken { token_ref } => {
-                            resolve_secret_bytes(token_ref, self.jetstream.as_ref()).await?
-                        }
-                        CloneAuth::Basic { password_ref, .. } => {
-                            resolve_secret_bytes(password_ref, self.jetstream.as_ref()).await?
-                        }
-                    };
-                    let secret = build_clone_secret(
-                        &secret_name,
-                        &self.config.namespace,
-                        &job_name,
-                        &token_bytes,
-                        self.config.resource_naming,
-                    );
-                    let created = self.ops.create_secret(&self.config.namespace, secret).await?;
-                    self.record_created_resource(K8sResourceKind::Secret, &created.metadata)?;
-                    Ok::<_, K8sProviderError>(())
-                },
-            )
-            .await?;
-            Some(secret_name)
-        } else {
-            None
-        };
-
+        let clone_secret_name_opt = spec.clone.as_ref().map(|_| clone_secret_name(&job_name));
         let mut init_containers: Vec<Container> = Vec::new();
         if let (Some(creds), Some(secret_name)) = (&spec.clone, &clone_secret_name_opt) {
             init_containers.push(build_git_init_container(
@@ -446,7 +435,7 @@ impl K8sMicroVmProvider {
             ..Default::default()
         };
 
-        let job = Job {
+        let mut job = Job {
             metadata: ObjectMeta {
                 name: Some(job_name.clone()),
                 namespace: Some(self.config.namespace.clone()),
@@ -474,7 +463,68 @@ impl K8sMicroVmProvider {
             None
         };
 
-        for config_map in config_maps {
+        let owner = if workspace_secrets.is_some() {
+            job.metadata.annotations.get_or_insert_with(BTreeMap::new).insert(
+                crate::k8s_ops::constants::PREPARING_JOB_ANNOTATION.to_owned(),
+                "true".to_owned(),
+            );
+            if let Some(spec) = job.spec.as_mut() {
+                spec.suspend = Some(true);
+            }
+            if let Some(recorder) = &self.recorder {
+                recorder
+                    .creating_job(&job_name)
+                    .map_err(K8sProviderError::RecordReceipt)?;
+                job.metadata
+                    .finalizers
+                    .get_or_insert_default()
+                    .push(crate::k8s_receipt_recorder::constants::RECEIPT_FINALIZER.into());
+            }
+            let created = self
+                .ops
+                .create_job(&self.config.namespace, job.clone())
+                .await
+                .map_err(K8sProviderError::CreateJob)?;
+            self.record_created_resource(K8sResourceKind::Job, &created.metadata)?;
+            Some(K8sResourceReceipt::from_metadata(
+                K8sResourceKind::Job,
+                &self.config.namespace,
+                &created.metadata,
+            )?)
+        } else {
+            None
+        };
+        let owners = owner.as_ref().map(|receipt| vec![receipt.owner_reference()]);
+        let mut secrets = workspace_secrets.unwrap_or_default();
+        if let (Some(creds), Some(name)) = (&spec.clone, &clone_secret_name_opt) {
+            let token = match &creds.auth {
+                CloneAuth::None(_) => vec![],
+                CloneAuth::BearerToken { token_ref } => {
+                    resolve_secret_bytes(token_ref, self.jetstream.as_ref()).await?
+                }
+                CloneAuth::Basic { password_ref, .. } => {
+                    resolve_secret_bytes(password_ref, self.jetstream.as_ref()).await?
+                }
+            };
+            secrets.push(build_clone_secret(
+                name,
+                &self.config.namespace,
+                &job_name,
+                &token,
+                self.config.resource_naming,
+            ));
+        }
+        for mut secret in secrets {
+            secret.metadata.owner_references = owners.clone();
+            let detail = secret.metadata.name.clone();
+            run_phase(emitter, SandboxPhase::PrepareWorkspace, detail, || async {
+                let created = self.ops.create_secret(&self.config.namespace, secret).await?;
+                self.record_created_resource(K8sResourceKind::Secret, &created.metadata)
+            })
+            .await?;
+        }
+        for mut config_map in config_maps {
+            config_map.metadata.owner_references = owners.clone();
             let namespace = self.config.namespace.clone();
             run_phase(
                 emitter,
@@ -493,7 +543,8 @@ impl K8sMicroVmProvider {
             .await?;
         }
 
-        let network_policy_name_opt = if let Some(netpol) = network_policy_manifest {
+        let network_policy_name_opt = if let Some(mut netpol) = network_policy_manifest {
+            netpol.metadata.owner_references = owners;
             let namespace = self.config.namespace.clone();
             run_phase(
                 emitter,
@@ -517,24 +568,34 @@ impl K8sMicroVmProvider {
 
         let runtime_detail = format!("{} (runtimeClass={})", spec.image.0, runtime_class);
         let created_job = run_phase(emitter, SandboxPhase::BootRuntime, Some(runtime_detail), || async {
-            self.ops
-                .create_job(&self.config.namespace, job)
-                .await
-                .map_err(K8sProviderError::CreateJob)
+            if let Some(owner) = &owner {
+                self.ops
+                    .resume_owned_job(owner)
+                    .await
+                    .map_err(K8sProviderError::CreateJob)
+            } else {
+                self.ops
+                    .create_job(&self.config.namespace, job)
+                    .await
+                    .map_err(K8sProviderError::CreateJob)
+            }
         })
         .await?;
 
-        self.record_created_resource(K8sResourceKind::Job, &created_job.metadata)?;
-        if self.receipts.is_some() {
-            let owner =
-                K8sResourceReceipt::from_metadata(K8sResourceKind::Job, &self.config.namespace, &created_job.metadata)?;
-            self.attach_recorded_resources(&owner).await?;
+        if owner.is_none() {
+            self.record_created_resource(K8sResourceKind::Job, &created_job.metadata)?;
+            if self.receipts.is_some() {
+                let owner = K8sResourceReceipt::from_metadata(
+                    K8sResourceKind::Job,
+                    &self.config.namespace,
+                    &created_job.metadata,
+                )?;
+                self.attach_recorded_resources(&owner).await?;
+            }
         }
 
-        // The Secrets are created before the Job they belong to, so ownership
-        // is set afterwards. With it, deleting the Job by any path, including
-        // a worker that restarted and no longer holds their names, also
-        // deletes the Secrets.
+        // Callers that launch an unsuspended Job without tracking receipts
+        // still need to attach the Job's UID to their pre-created Secrets.
         let owned_secrets: Vec<&str> = [
             clone_secret_name_opt.as_deref(),
             opts.restore_secret_name.as_deref(),
@@ -543,7 +604,12 @@ impl K8sMicroVmProvider {
         .into_iter()
         .flatten()
         .collect();
-        match created_job.metadata.uid.clone().filter(|_| self.receipts.is_none()) {
+        match created_job
+            .metadata
+            .uid
+            .clone()
+            .filter(|_| owner.is_none() && self.receipts.is_none())
+        {
             Some(uid) => {
                 let owner = OwnerReference {
                     api_version: "batch/v1".to_string(),
@@ -562,7 +628,7 @@ impl K8sMicroVmProvider {
                     }
                 }
             }
-            None if !owned_secrets.is_empty() && self.receipts.is_none() => {
+            None if owner.is_none() && self.receipts.is_none() && !owned_secrets.is_empty() => {
                 tracing::warn!(job = %job_name, "job created without a uid, its secrets have no owner");
             }
             None => {}

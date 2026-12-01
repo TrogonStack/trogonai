@@ -45,7 +45,7 @@ impl DockerWorkerProvider {
             cap_drop,
             exposed_ports: vec![],
             hardening,
-            labels: self.inner.owner_labels("checkpoint-probe", None),
+            labels: self.inner.owner_labels("checkpoint-probe", None, None),
         };
         let engine = self.inner.engine();
         let source = engine.create_and_start(spec.clone()).await?.container_id;

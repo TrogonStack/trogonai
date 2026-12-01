@@ -13,17 +13,47 @@
 //!   streamed text until the turn ends and the bridge sends it.
 //! - [`chunk_utf16`] splits a reply to fit a platform's message limit.
 //! - [`Pipeline`] carries one inbound message to the agent and its reply back;
-//!   a bridge plugs in only its decoder and its outbound API.
+//!   a bridge plugs in only its decoder and its outbound API, and
+//!   [`Pipeline::consume`] runs it over the inbound stream, one lane per chat.
+//! - [`BridgeSettings`] is what every bridge reads from its environment, and
+//!   [`BridgeRuntime`] is the process around the pipeline: connecting, seeding,
+//!   binding the gateway's stream and claim bucket, starting the ACP client and
+//!   serving until shutdown. A bridge binary is its [`Platform`], its decoder
+//!   and its outbound sender.
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 
 mod acp_port;
+mod bot_token;
 mod buffered_render_client;
 mod chunk;
 mod constants;
+mod dead_letters;
+mod delivery_limit;
+mod group_admission;
+mod idle_threads;
+mod lanes;
+mod live_reply;
+mod outbound;
 mod pipeline;
+mod runtime;
+mod settings;
+mod thread_idle_ttl;
+mod turn_limit;
 
-pub use acp_port::{AcpBridge, AcpPort, AcpPortError, SessionMethod, SessionMethods};
-pub use buffered_render_client::BufferedRenderClient;
+pub(crate) use acp_port::{AcpBridge, AcpPort, SessionMethods};
+pub use bot_token::{BlankBotTokenError, BotToken};
+pub use buffered_render_client::{BufferedRenderClient, Progress};
 pub use chunk::chunk_utf16;
-pub use constants::NEW_SESSION_ACKNOWLEDGEMENT;
-pub use pipeline::{DecodeInbound, Pipeline, PipelineError, SendText, SendTyping, sender_endpoint};
+pub use constants::{
+    HEADER_DELIVERIES, HEADER_ERROR, HEADER_SOURCE_SEQUENCE, HEADER_SOURCE_STREAM, HEADER_SOURCE_SUBJECT,
+    NEW_SESSION_ACKNOWLEDGEMENT, TOOLS_FAILED_REPLY, TOOLS_ONLY_REPLY,
+};
+pub use dead_letters::{DeadLetters, EnsureDeadLettersError};
+pub use delivery_limit::DeliveryLimit;
+pub use group_admission::{GroupAdmission, GroupAdmissionError};
+pub use outbound::{EditText, SendText, SendTyping};
+pub use pipeline::{DecodeInbound, Pipeline, PipelineError, sender_endpoint};
+pub use runtime::{BootError, BridgeRuntime, RunError, SeedError, ServeError, seed_principals};
+pub use settings::{BridgeSettings, Platform, SeedUserError, SettingsError, UserIdFormat, non_blank_var};
+pub use thread_idle_ttl::ThreadIdleTtl;
+pub use turn_limit::TurnLimit;

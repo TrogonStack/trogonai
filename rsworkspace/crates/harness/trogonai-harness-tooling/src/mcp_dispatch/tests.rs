@@ -1,0 +1,255 @@
+use futures_executor::block_on;
+
+use super::{MCP_SEARCH_TOOLS, run_search, run_select};
+use crate::mcp_dispatch_args::{
+    McpSearchToolsInput, McpSelectToolInput, NO_MCP_RUNTIME, selected_tool_message, unselectable_tool_message,
+};
+use trogonai_harness_contracts::{ExecutionFailure, ToolError};
+use trogonai_harness_mcp::runtime::{
+    Access, DynamicToolCatalog, RuntimeError, SchemaPayload, SearchResult, ToolSchemaResult,
+};
+use trogonai_harness_types::{ContentHash, McpToolBinding, ToolName};
+
+fn binding() -> McpToolBinding {
+    McpToolBinding {
+        runtime_generation: 3,
+        connection_generation: 1,
+        catalog_generation: 2,
+        auth_generation: 1,
+        authority_id: 7,
+        definition_digest: ContentHash::of(b"query(sql)"),
+    }
+}
+
+#[derive(Default)]
+struct Catalog {
+    search: Option<Result<SearchResult, RuntimeError>>,
+    schema: Option<Result<Option<ToolSchemaResult>, RuntimeError>>,
+}
+
+#[async_trait::async_trait(?Send)]
+impl DynamicToolCatalog for Catalog {
+    async fn search(
+        &self,
+        _query: &str,
+        _limit: usize,
+        _access: Access<'_>,
+        _cancel: Option<&trogonai_harness_host::CancelToken>,
+    ) -> Result<SearchResult, RuntimeError> {
+        self.search.clone().expect("a search the test set up")
+    }
+
+    async fn schema_for(
+        &self,
+        _name: &str,
+        _access: Access<'_>,
+        _cancel: Option<&trogonai_harness_host::CancelToken>,
+    ) -> Result<Option<ToolSchemaResult>, RuntimeError> {
+        self.schema.clone().expect("a schema answer the test set up")
+    }
+}
+
+fn searching(query: &str) -> McpSearchToolsInput {
+    McpSearchToolsInput {
+        query: query.to_owned(),
+        limit: 0,
+    }
+}
+
+fn selecting(name: &str) -> McpSelectToolInput {
+    McpSelectToolInput { name: name.to_owned() }
+}
+
+fn failed(error: ToolError) -> String {
+    match error {
+        ToolError::Failed(message) => message,
+        other => panic!("expected a plain failure, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_turn_with_no_mcp_runtime_says_so_rather_than_breaking() {
+    assert_eq!(
+        failed(block_on(run_search(None, &searching("deploy"), Access::Unrestricted)).expect_err("no catalogue"),),
+        NO_MCP_RUNTIME,
+    );
+    assert_eq!(
+        failed(
+            block_on(run_select(None, &selecting("mcp__db__query"), Access::Unrestricted)).expect_err("no catalogue"),
+        ),
+        NO_MCP_RUNTIME,
+    );
+}
+
+#[test]
+fn a_search_hands_back_what_it_found_and_reports_what_it_had_to_say() {
+    let catalog = Catalog {
+        search: Some(Ok(SearchResult {
+            model_output: "2 tools".to_owned(),
+            notice: Some("the catalogue was truncated".to_owned()),
+            selected_tools: Vec::new(),
+        })),
+        ..Catalog::default()
+    };
+
+    let outcome = block_on(run_search(Some(&catalog), &searching("deploy"), Access::Unrestricted)).expect("a search");
+
+    assert_eq!(outcome.content, "2 tools");
+    assert_eq!(
+        outcome.observations.expect("a notice was reported").context_notices,
+        vec!["the catalogue was truncated".to_owned()],
+    );
+}
+
+#[test]
+fn a_search_with_nothing_to_add_reports_nothing() {
+    let catalog = Catalog {
+        search: Some(Ok(SearchResult {
+            model_output: "no tools".to_owned(),
+            notice: None,
+            selected_tools: Vec::new(),
+        })),
+        ..Catalog::default()
+    };
+
+    let outcome = block_on(run_search(Some(&catalog), &searching("deploy"), Access::Unrestricted)).expect("a search");
+
+    assert!(outcome.observations.is_none());
+}
+
+#[test]
+fn a_catalogue_that_failed_comes_back_as_an_execution_failure() {
+    let catalog = Catalog {
+        search: Some(Err(RuntimeError::failed("McpInputTimedOut"))),
+        ..Catalog::default()
+    };
+
+    let body = failed(
+        block_on(run_search(Some(&catalog), &searching("deploy"), Access::Unrestricted))
+            .expect_err("a failing catalogue"),
+    );
+
+    assert_eq!(
+        body,
+        ExecutionFailure::from_error_name(
+            ToolName::new(MCP_SEARCH_TOOLS).expect("a static tool name"),
+            "McpInputTimedOut",
+        )
+        .to_json(),
+    );
+}
+
+#[test]
+fn a_selection_the_caller_may_not_have_is_not_found() {
+    let catalog = Catalog {
+        schema: Some(Ok(None)),
+        ..Catalog::default()
+    };
+
+    assert_eq!(
+        failed(
+            block_on(run_select(
+                Some(&catalog),
+                &selecting("mcp__db__query"),
+                Access::Unrestricted
+            ))
+            .expect_err("no such tool"),
+        ),
+        unselectable_tool_message("mcp__db__query"),
+    );
+}
+
+#[test]
+fn a_name_no_tool_could_carry_is_refused_without_asking_the_catalogue() {
+    let catalog = Catalog::default();
+
+    assert_eq!(
+        failed(block_on(run_select(Some(&catalog), &selecting(""), Access::Unrestricted)).expect_err("an empty name"),),
+        unselectable_tool_message(""),
+    );
+}
+
+#[test]
+fn a_refused_selection_still_says_what_it_had_to_say() {
+    let catalog = Catalog {
+        schema: Some(Ok(Some(ToolSchemaResult::Rejected(SchemaPayload {
+            model_output: "that tool is disabled".to_owned(),
+            notice: Some("one server is unreachable".to_owned()),
+            binding: None,
+        })))),
+        ..Catalog::default()
+    };
+
+    let error = block_on(run_select(
+        Some(&catalog),
+        &selecting("mcp__db__query"),
+        Access::Unrestricted,
+    ))
+    .expect_err("a refusal");
+
+    match error {
+        ToolError::Reported { message, observations } => {
+            assert_eq!(message, "that tool is disabled");
+            assert_eq!(
+                observations.context_notices,
+                vec!["one server is unreachable".to_owned()],
+            );
+        }
+        other => panic!("expected a reported failure, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_refusal_with_nothing_to_add_is_a_plain_failure() {
+    let catalog = Catalog {
+        schema: Some(Ok(Some(ToolSchemaResult::Rejected(SchemaPayload {
+            model_output: "that tool is disabled".to_owned(),
+            notice: None,
+            binding: None,
+        })))),
+        ..Catalog::default()
+    };
+
+    assert_eq!(
+        failed(
+            block_on(run_select(
+                Some(&catalog),
+                &selecting("mcp__db__query"),
+                Access::Unrestricted,
+            ))
+            .expect_err("a refusal"),
+        ),
+        "that tool is disabled",
+    );
+}
+
+#[test]
+fn a_selection_advertises_the_schema_for_the_next_step() {
+    let catalog = Catalog {
+        schema: Some(Ok(Some(ToolSchemaResult::Selected(SchemaPayload {
+            model_output: r#"{"type":"object"}"#.to_owned(),
+            notice: Some("one server is unreachable".to_owned()),
+            binding: Some(binding()),
+        })))),
+        ..Catalog::default()
+    };
+
+    let outcome = block_on(run_select(
+        Some(&catalog),
+        &selecting("mcp__db__query"),
+        Access::Unrestricted,
+    ))
+    .expect("a selection");
+
+    assert_eq!(outcome.content, selected_tool_message("mcp__db__query"));
+
+    let observations = outcome.observations.expect("a selection is reported");
+    let selected = observations.selected_dynamic_tool.expect("the tool that was selected");
+    assert_eq!(selected.name.as_str(), "mcp__db__query");
+    assert_eq!(selected.schema_json, r#"{"type":"object"}"#);
+    assert_eq!(selected.binding, Some(binding()));
+    assert_eq!(
+        observations.context_notices,
+        vec!["one server is unreachable".to_owned()],
+    );
+}

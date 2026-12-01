@@ -1,77 +1,26 @@
-use trogon_channel::{ChannelStore, ChannelStoreError, PrincipalId, SafeToken};
+use trogon_channel::ChannelStore;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_std::env::InMemoryEnv;
 use trogon_std::log_capture::{CapturedEvents, CapturedLogs, LevelFilter, LogLevel};
 
-use super::{config::BridgeConfig, seed_principals};
+use super::{constants::PLATFORM, runtime};
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::InitializeResponse;
+use channel_acp_port::{BridgeSettings, DeadLetters, DeliveryLimit, RunError};
 use futures::{StreamExt, stream};
 use std::time::Duration;
 use teloxide::Bot;
 use trogon_nats::jetstream::{ClaimBucket, ClaimResolver, ClaimRetention, NatsObjectStore};
 
-fn config(users: &str) -> BridgeConfig {
+fn settings() -> BridgeSettings {
     let env = InMemoryEnv::new();
     env.set("TELEGRAM_BOT_TOKEN", "fixture-token");
     env.set("TELEGRAM_BOT_ACCOUNT", "fixturebot");
-    env.set("CHANNEL_PREFIX", "seedtest");
-    env.set("CHANNEL_SEED_TELEGRAM_USERS", users);
-    BridgeConfig::from_env(&env).expect("bridge config")
-}
-
-#[tokio::test]
-async fn configured_principals_resolve_to_the_same_endpoints_after_restart() {
-    let server = JetStreamTestServer::start().await;
-    let js = server.jetstream().await;
-    let config = config("42,7,42");
-    let store = ChannelStore::ensure(&js, &config.channel_prefix)
-        .await
-        .expect("channel store");
-    seed_principals(&store, &config).await.expect("initial seeding");
-    seed_principals(&store, &config).await.expect("restart seeding");
-    for user in [42_i64, 7] {
-        let endpoint = config.account.endpoint_for(&SafeToken::from(user));
-        assert_eq!(
-            store.principal_for(&endpoint).await.expect("principal lookup"),
-            Some(PrincipalId::new(format!("telegram-{user}")).expect("principal id"))
-        );
-        assert!(
-            store
-                .conversation_for(&endpoint)
-                .await
-                .expect("conversation lookup")
-                .is_none()
-        );
-    }
-    let unknown = config.account.endpoint_for(&SafeToken::from(8_i64));
-    assert!(
-        store
-            .principal_for(&unknown)
-            .await
-            .expect("unknown principal")
-            .is_none()
-    );
-}
-
-#[tokio::test]
-async fn empty_seed_configuration_does_not_touch_storage_and_write_failure_propagates() {
-    let server = JetStreamTestServer::start().await;
-    let js = server.jetstream().await;
-    let empty = config("");
-    let store = ChannelStore::ensure(&js, &empty.channel_prefix)
-        .await
-        .expect("channel store");
-    js.delete_key_value("channel_principals_seedtest")
-        .await
-        .expect("remove principal bucket");
-    seed_principals(&store, &empty)
-        .await
-        .expect("empty seed does not access missing bucket");
-    let error = seed_principals(&store, &config("42"))
-        .await
-        .expect_err("seed write must fail");
-    assert!(error.downcast_ref::<ChannelStoreError>().is_some());
+    env.set("CHANNEL_PREFIX", "runtimetest");
+    let Ok(settings) = BridgeSettings::from_env(&env, &PLATFORM) else {
+        panic!("bridge settings");
+    };
+    settings
 }
 
 struct RuntimeFixture {
@@ -80,7 +29,8 @@ struct RuntimeFixture {
     js: async_nats::jetstream::Context,
     store: ChannelStore,
     claims: ClaimResolver<NatsObjectStore>,
-    config: BridgeConfig,
+    dead_letters: DeadLetters,
+    settings: BridgeSettings,
 }
 
 impl RuntimeFixture {
@@ -88,25 +38,33 @@ impl RuntimeFixture {
         let server = JetStreamTestServer::start().await;
         let nats = server.client().await;
         let js = async_nats::jetstream::new(nats.clone());
-        let config = config("");
-        let store = ChannelStore::ensure(&js, &config.channel_prefix).await.unwrap();
+        let settings = settings();
+        let store = ChannelStore::ensure(&js, &settings.channel_prefix).await.unwrap();
         let claims = ClaimResolver::new(
             NatsObjectStore::provision_claim_bucket(&js, ClaimBucket::default(), ClaimRetention::EventSourced)
                 .await
                 .unwrap(),
         );
+        let dead_letters = DeadLetters::ensure(&js, &settings.channel_prefix, DeliveryLimit::Unlimited)
+            .await
+            .unwrap();
         Self {
             _server: server,
             nats,
             js,
             store,
             claims,
-            config,
+            dead_letters,
+            settings,
         }
     }
 
     async fn accept_initialization(&self) -> tokio::task::JoinHandle<()> {
-        let subject = acp_nats::nats::global::InitializeSubject::new(self.config.acp.acp_prefix_ref());
+        self.answer_initialization(Answer::Accept).await
+    }
+
+    async fn answer_initialization(&self, answer: Answer) -> tokio::task::JoinHandle<()> {
+        let subject = acp_nats::nats::global::InitializeSubject::new(self.settings.acp.acp_prefix_ref());
         let mut requests = self.nats.subscribe(subject.to_string()).await.unwrap();
         self.nats.flush().await.unwrap();
         let nats = self.nats.clone();
@@ -117,11 +75,16 @@ impl RuntimeFixture {
                 .unwrap();
             let payload: serde_json::Value = serde_json::from_slice(&request.payload).unwrap();
             assert_eq!(payload["method"], "initialize");
-            let response = acp_nats::wire::encode_success(
-                acp_nats::wire::response_id_from_request_headers(&request.headers.unwrap_or_default()),
-                &InitializeResponse::new(ProtocolVersion::LATEST),
-            )
-            .unwrap();
+            let id = acp_nats::wire::response_id_from_request_headers(&request.headers.unwrap_or_default());
+            let response = match answer {
+                Answer::Accept => {
+                    acp_nats::wire::encode_success(id, &InitializeResponse::new(ProtocolVersion::V1)).unwrap()
+                }
+                Answer::Refuse => acp_nats::wire::encode_agent_error(
+                    id,
+                    &agent_client_protocol::Error::invalid_params().data("unsupported client"),
+                ),
+            };
             nats.publish_with_headers(request.reply.unwrap(), response.headers, response.body)
                 .await
                 .unwrap();
@@ -138,20 +101,19 @@ async fn runtime_fails_after_initializing_when_inbound_stream_ends() {
         .run_until(async move {
             let error = tokio::time::timeout(
                 Duration::from_secs(5),
-                super::run(
+                runtime(&fixture.settings, Bot::new("fixture-token")).run(
                     fixture.nats,
-                    fixture.store,
-                    fixture.claims,
+                    &fixture.store,
+                    &fixture.claims,
+                    &fixture.dead_letters,
                     stream::empty(),
-                    Bot::new("fixture-token"),
-                    fixture.config,
                     std::future::pending(),
                 ),
             )
             .await
             .unwrap()
             .expect_err("a bridge that can no longer receive updates must fail");
-            assert_eq!(error.to_string(), "inbound consumer stream ended");
+            assert!(matches!(error, RunError::InboundEnded), "{error:?}");
             initialized.await.unwrap();
         })
         .await;
@@ -165,20 +127,20 @@ async fn runtime_honors_shutdown_while_inbound_stream_remains_open() {
         .run_until(async move {
             tokio::time::timeout(
                 Duration::from_secs(5),
-                super::run(
+                runtime(&fixture.settings, Bot::new("fixture-token")).run(
                     fixture.nats,
-                    fixture.store,
-                    fixture.claims,
+                    &fixture.store,
+                    &fixture.claims,
+                    &fixture.dead_letters,
                     stream::pending(),
-                    Bot::new("fixture-token"),
-                    fixture.config,
-                    std::future::ready(()),
+                    // Once the agent has answered, so the bridge is serving
+                    // when it is told to stop.
+                    async { initialized.await.unwrap() },
                 ),
             )
             .await
             .unwrap()
             .unwrap();
-            initialized.await.unwrap();
         })
         .await;
 }
@@ -242,13 +204,12 @@ async fn runtime_continues_after_receive_and_message_processing_errors() {
         .run_until(async move {
             tokio::time::timeout(
                 Duration::from_secs(5),
-                super::run(
+                runtime(&fixture.settings, Bot::new("fixture-token")).run(
                     fixture.nats,
-                    fixture.store,
-                    fixture.claims,
+                    &fixture.store,
+                    &fixture.claims,
+                    &fixture.dead_letters,
                     messages,
-                    Bot::new("fixture-token"),
-                    fixture.config,
                     std::future::pending(),
                 ),
             )
@@ -275,7 +236,7 @@ async fn runtime_continues_after_receive_and_message_processing_errors() {
             record.level == LogLevel::Error
                 && record
                     .message
-                    .contains("Failed to process update; leaving unacked for redelivery")
+                    .contains("Failed to process inbound message; leaving unacked for redelivery")
                 && record.message.contains("MissingKey")
         }));
         assert!(records.iter().any(|record| {
@@ -285,7 +246,7 @@ async fn runtime_continues_after_receive_and_message_processing_errors() {
     }
     let events = events.events();
     assert!(events.iter().any(|event| {
-        event.message() == Some("Failed to process update; leaving unacked for redelivery")
+        event.message() == Some("Failed to process inbound message; leaving unacked for redelivery")
             && event.field("error").is_some_and(|error| error.contains("MissingKey"))
     }));
     assert!(
@@ -295,29 +256,94 @@ async fn runtime_continues_after_receive_and_message_processing_errors() {
     );
 }
 
+/// How the fixture agent answers `initialize`.
+#[derive(Clone, Copy)]
+enum Answer {
+    Accept,
+    Refuse,
+}
+
+/// A bridge and its agent start in no particular order. With no agent yet the
+/// bridge waits rather than exiting into a restart loop, and once the agent
+/// answers it goes on to serve: here, as far as its inbound stream ending.
 #[tokio::test]
-async fn runtime_reports_unavailable_agent_before_consuming_updates() {
+async fn runtime_waits_for_an_agent_that_is_not_there_yet() {
     let fixture = RuntimeFixture::new().await;
+    tokio::task::LocalSet::new()
+        .run_until(async move {
+            let late_agent = async {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                fixture.accept_initialization().await.await.unwrap();
+            };
+            let bridge = runtime(&fixture.settings, Bot::new("fixture-token")).run(
+                fixture.nats.clone(),
+                &fixture.store,
+                &fixture.claims,
+                &fixture.dead_letters,
+                stream::empty(),
+                std::future::pending(),
+            );
+            let (result, ()) =
+                tokio::time::timeout(Duration::from_secs(10), async { tokio::join!(bridge, late_agent) })
+                    .await
+                    .expect("the bridge serves once the agent answers");
+            let error = result.expect_err("the empty inbound stream ends the bridge");
+            assert_eq!(error.to_string(), "inbound consumer stream ended");
+        })
+        .await;
+}
+
+/// Waiting for the agent is not a hang: a shutdown signal still ends the
+/// bridge cleanly.
+#[tokio::test]
+async fn runtime_honors_shutdown_while_waiting_for_the_agent() {
+    let fixture = RuntimeFixture::new().await;
+    tokio::task::LocalSet::new()
+        .run_until(async move {
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                runtime(&fixture.settings, Bot::new("fixture-token")).run(
+                    fixture.nats,
+                    &fixture.store,
+                    &fixture.claims,
+                    &fixture.dead_letters,
+                    stream::pending(),
+                    tokio::time::sleep(Duration::from_millis(300)),
+                ),
+            )
+            .await
+            .expect("shutdown ends the wait")
+            .expect("a shutdown is a clean exit");
+        })
+        .await;
+}
+
+/// An agent that answers and refuses is not going to change its mind, so that
+/// still fails the boot.
+#[tokio::test]
+async fn runtime_fails_when_the_agent_refuses_to_initialize() {
+    let fixture = RuntimeFixture::new().await;
+    let refused = fixture.answer_initialization(Answer::Refuse).await;
     let error = tokio::task::LocalSet::new()
         .run_until(async move {
             tokio::time::timeout(
                 Duration::from_secs(5),
-                super::run(
+                runtime(&fixture.settings, Bot::new("fixture-token")).run(
                     fixture.nats,
-                    fixture.store,
-                    fixture.claims,
-                    stream::empty(),
-                    Bot::new("fixture-token"),
-                    fixture.config,
+                    &fixture.store,
+                    &fixture.claims,
+                    &fixture.dead_letters,
+                    stream::pending(),
                     std::future::pending(),
                 ),
             )
             .await
-            .unwrap()
+            .expect("a refusal is not waited out")
             .unwrap_err()
         })
         .await;
-    assert!(error.to_string().starts_with("ACP initialize failed:"));
+    refused.await.unwrap();
+    assert!(matches!(error, RunError::Initialize(_)), "{error:?}");
 }
 
 #[tokio::test]
@@ -340,20 +366,19 @@ async fn runtime_fails_when_the_client_subscription_is_drained() {
                 ready.await.unwrap();
                 client.drain().await.unwrap();
             };
-            let runtime = super::run(
+            let runtime = runtime(&fixture.settings, Bot::new("fixture-token")).run(
                 fixture.nats,
-                fixture.store,
-                fixture.claims,
+                &fixture.store,
+                &fixture.claims,
+                &fixture.dead_letters,
                 messages,
-                Bot::new("fixture-token"),
-                fixture.config,
                 std::future::pending(),
             );
             let (result, ()) = tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(runtime, drain) })
                 .await
                 .unwrap();
             let error = result.expect_err("a bridge that can no longer render replies must fail");
-            assert!(error.to_string().starts_with("ACP client task ended"), "{error}");
+            assert!(matches!(error, RunError::ClientTaskEnded(_)), "{error:?}");
         })
         .await;
 }

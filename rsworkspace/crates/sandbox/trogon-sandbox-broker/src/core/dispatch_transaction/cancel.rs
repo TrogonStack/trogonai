@@ -122,6 +122,10 @@ impl BrokerCore {
         // reconciler's deadline and idle expiry, so its launch keys and
         // unmonitored history go with it.
         self.purge_lease_command_state(&record).await;
+        // Before the early return, so a cancel retried after a failed revoke
+        // or a crash still deletes the released lease's policy.
+        self.try_revoke_credential_policy(&record.tenant, &record.lease_id)
+            .await?;
         if already_released {
             return Ok(());
         }
@@ -161,7 +165,6 @@ impl BrokerCore {
             return Err(DispatchTransactionError::CleanupCompletionLost);
         }
         self.active_leases.put(&released).await?;
-        self.revoke_credential_policy(&record.tenant, &record.lease_id).await;
         if refunded && was_running {
             self.metrics.dec_active_leases(record.tenant.as_str());
         }

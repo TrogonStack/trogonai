@@ -6,7 +6,7 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_file_ops::{
     ArchiveSummary, ChangeHint, EditOutcome, EditSpec, EditSpecError, FileOpError, GlobPattern, Manifest, ManifestDiff,
-    ManifestEntry, SandboxPrefix, SandboxPrefixError, StreamHasher, WatchOverflow, content_hash,
+    ManifestEntry, ManifestParseError, SandboxPrefix, SandboxPrefixError, StreamHasher, WatchOverflow, content_hash,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -296,14 +296,37 @@ fn manifest_entries_expose_their_fingerprint() -> TestResult {
 }
 
 #[test]
-fn stat_output_is_parsed_line_by_line() {
+fn stat_output_is_parsed_line_by_line() -> TestResult {
     let manifest = Manifest::from_stat_output(
-        "regular file|12|1700000000.5|/w/a.txt\ndirectory|4096|1700000000|/w/d\nbroken line\nregular file|x|9|/w/b\n",
-    );
+        "regular file|12|1700000000.5|/w/a.txt\ndirectory|4096|1700000000|/w/d\n\nregular file|3|9|/w/b|c\n",
+    )?;
     assert_eq!(manifest.len(), 3);
     assert_eq!(manifest.get("/w/a.txt").map(ManifestEntry::size), Some(12));
     assert!(manifest.get("/w/d").is_some_and(ManifestEntry::is_directory));
-    assert_eq!(manifest.get("/w/b").map(ManifestEntry::size), Some(0));
+    assert_eq!(manifest.get("/w/b|c").map(ManifestEntry::size), Some(3));
+    Ok(())
+}
+
+#[test]
+fn unreadable_stat_output_is_an_error_not_a_smaller_tree() {
+    assert_eq!(
+        Manifest::from_stat_output("regular file|1|1.0|/w/a\nbroken line\n"),
+        Err(ManifestParseError::MissingFields { line: 2 })
+    );
+    assert_eq!(
+        Manifest::from_stat_output("regular file|x|9|/w/b\n"),
+        Err(ManifestParseError::BadSize {
+            line: 1,
+            size: "x".into()
+        })
+    );
+    assert!(matches!(
+        FileOpError::from(ManifestParseError::MissingFields { line: 1 }),
+        FileOpError::Failed {
+            kind: FileOpErrorKind::Io,
+            ..
+        }
+    ));
 }
 
 #[test]

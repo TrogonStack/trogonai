@@ -5,3 +5,19 @@ exports_files([
     "deny.toml",
     "rustfmt.toml",
 ])
+
+# The WIT packages the harness guests generate their bindings from. Every guest
+# reads them at `../../../wit` from its own directory.
+filegroup(
+    name = "wit",
+    srcs = glob(["wit/**"]),
+    visibility = ["//rsworkspace/crates/harness:__subpackages__"],
+)
+
+# Code the harness guests include with `#[path]`, because it runs against each
+# guest's own generated bindings and so cannot be a crate.
+filegroup(
+    name = "wasm_shared",
+    srcs = glob(["wasm-shared/**"]),
+    visibility = ["//rsworkspace/crates/harness:__subpackages__"],
+)

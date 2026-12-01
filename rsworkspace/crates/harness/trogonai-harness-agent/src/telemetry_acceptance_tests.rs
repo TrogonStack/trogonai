@@ -1,0 +1,206 @@
+//! What a turn reports as spans, run through the real loop and dispatcher.
+
+use super::*;
+
+use std::sync::atomic::{AtomicU8, Ordering};
+
+use trogonai_harness_contracts::provider::NetworkFailureCause;
+use trogonai_harness_host::{Clock, Entropy};
+use trogonai_harness_telemetry::{
+    CapturingTelemetrySink, ModelCallFailure, ModelCallRecord, SpanContext, TelemetryRecord, ToolOutcome, TurnOutcome,
+};
+use trogonai_harness_types::{ToolCall, ToolCallId, ToolName};
+
+use super::loop_recovery_acceptance_tests::{
+    RunControls, ScriptedRecovery, StoredTurn, fault, run_recording_with_controls, terminal,
+};
+use crate::turn_telemetry::{RemoteParent, SessionTelemetry, TurnTelemetry};
+
+struct Counting(AtomicU8);
+
+impl Entropy for Counting {
+    fn fill(&self, bytes: &mut [u8]) {
+        for byte in bytes {
+            *byte = self.0.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+        }
+    }
+}
+
+fn session(rig: &Rig, sink: &Arc<CapturingTelemetrySink>) -> SessionTelemetry {
+    let clock: Arc<dyn Clock> = Arc::new(rig.clock.clone());
+    SessionTelemetry::new(sink.clone(), Arc::new(Counting(AtomicU8::new(0))), clock)
+        .for_session(trogonai_harness_types::SessionId::new("telemetry").unwrap())
+}
+
+fn run(rig: &Rig, attempts: Vec<Vec<Result<StreamEvent, ProviderError>>>, telemetry: &TurnTelemetry) {
+    let config = a_config();
+    let storage = StoredTurn::new(rig, &config);
+    let provider = ScriptedRecovery::with(attempts);
+    run_recording_with_controls(
+        rig,
+        &config,
+        &a_named_job(),
+        &provider,
+        &storage,
+        None,
+        RunControls {
+            surface: &rig.surface,
+            parent: None,
+            usage: None,
+            telemetry: Some(telemetry),
+        },
+    )
+    .unwrap();
+}
+
+fn tool_round(id: &str) -> Vec<Result<StreamEvent, ProviderError>> {
+    let call = ToolCall::local(
+        ToolCallId::new(id).unwrap(),
+        ToolName::new("peek_file").unwrap(),
+        "{}".into(),
+    );
+    vec![Ok(StreamEvent::Finished(Box::new(ProviderCompletion {
+        tool_calls: vec![call],
+        ..answering(None, FinishReason::ToolCalls)
+    })))]
+}
+
+fn model_calls(records: &[TelemetryRecord]) -> Vec<&ModelCallRecord> {
+    records
+        .iter()
+        .filter_map(|record| match record {
+            TelemetryRecord::ModelCall(call) => Some(&**call),
+            _ => None,
+        })
+        .collect()
+}
+
+fn kinds(records: &[TelemetryRecord]) -> Vec<&'static str> {
+    records
+        .iter()
+        .map(|record| match record {
+            TelemetryRecord::TurnStarted(_) => "turn_started",
+            TelemetryRecord::TurnFinished(_) => "turn_finished",
+            TelemetryRecord::ModelCall(_) => "model_call",
+            TelemetryRecord::ToolCall(_) => "tool_call",
+            TelemetryRecord::NetworkCall(_) => "network_call",
+        })
+        .collect()
+}
+
+#[test]
+fn a_turn_reports_its_requests_and_its_tool_call_as_children_of_one_span() {
+    let rig = Rig::new();
+    let sink = Arc::new(CapturingTelemetrySink::new());
+    let turn = session(&rig, &sink).turn(NonZeroU64::MIN, None);
+
+    run(&rig, vec![tool_round("call-1"), terminal("Read it.")], &turn);
+
+    let records = sink.records();
+    assert_eq!(
+        kinds(&records),
+        ["turn_started", "model_call", "tool_call", "model_call", "turn_finished"]
+    );
+    let root = turn.span();
+    for record in &records[1..4] {
+        let span = record.span();
+        assert_eq!(span.context.trace_id, root.trace_id);
+        assert_eq!(span.parent, Some(root.span_id));
+        assert_ne!(span.context.span_id, root.span_id);
+    }
+    let TelemetryRecord::ToolCall(tool) = &records[2] else {
+        unreachable!("the third record is the tool call");
+    };
+    assert_eq!(tool.call_id.as_str(), "call-1");
+    assert_eq!(tool.tool.as_str(), "peek_file");
+    let TelemetryRecord::TurnFinished(finished) = &records[4] else {
+        unreachable!("the last record closes the turn");
+    };
+    assert_eq!(finished.outcome, TurnOutcome::Completed);
+    assert_eq!(finished.span.context, root);
+    assert!(records.iter().all(|record| {
+        let scope = match record {
+            TelemetryRecord::TurnStarted(r) => &r.scope,
+            TelemetryRecord::TurnFinished(r) => &r.scope,
+            TelemetryRecord::ModelCall(r) => &r.scope,
+            TelemetryRecord::ToolCall(r) => &r.scope,
+            TelemetryRecord::NetworkCall(r) => &r.scope,
+        };
+        scope.session.as_ref().map(|s| s.as_str()) == Some("telemetry")
+    }));
+    assert!(model_calls(&records).iter().all(|call| call.failure.is_none()));
+    assert_eq!(tool.outcome, ToolOutcome::Succeeded);
+}
+
+#[test]
+fn a_retried_request_is_reported_once_for_each_attempt_it_spent() {
+    let rig = Rig::new();
+    let sink = Arc::new(CapturingTelemetrySink::new());
+    let turn = session(&rig, &sink).turn(NonZeroU64::MIN, None);
+
+    run(
+        &rig,
+        vec![
+            fault(NetworkFailureCause::ConnectivityLost, None),
+            terminal("Answer after the outage."),
+        ],
+        &turn,
+    );
+
+    let records = sink.records();
+    let calls = model_calls(&records);
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].attempt, 1);
+    assert_eq!(calls[0].failure, Some(ModelCallFailure::Transport));
+    assert_eq!(calls[0].finish_reason, None);
+    assert_eq!(calls[1].attempt, 2);
+    assert_eq!(calls[1].failure, None);
+    assert_eq!(calls[1].finish_reason.as_deref(), Some("stop"));
+    assert!(calls[1].first_output_at.is_some());
+}
+
+#[test]
+fn a_turn_continues_the_trace_its_caller_started() {
+    let rig = Rig::new();
+    let sink = Arc::new(CapturingTelemetrySink::new());
+    let caller = SpanContext::from_traceparent("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01").unwrap();
+    let turn = session(&rig, &sink).turn(
+        NonZeroU64::MIN,
+        Some(RemoteParent {
+            context: caller,
+            trace_state: None,
+        }),
+    );
+
+    run(&rig, vec![terminal("Joined.")], &turn);
+
+    let records = sink.records();
+    let TelemetryRecord::TurnStarted(started) = &records[0] else {
+        unreachable!("the first record opens the turn");
+    };
+    assert_eq!(started.span.context.trace_id, caller.trace_id);
+    assert_eq!(started.span.parent, Some(caller.span_id));
+    assert_eq!(started.previous_turn, None);
+    let calls = model_calls(&records);
+    assert_eq!(calls[0].span.context.trace_id, caller.trace_id);
+}
+
+#[test]
+fn the_next_turn_of_a_session_starts_its_own_trace_linked_to_the_last() {
+    let rig = Rig::new();
+    let sink = Arc::new(CapturingTelemetrySink::new());
+    let session = session(&rig, &sink);
+    let first = session.turn(NonZeroU64::MIN, None);
+    run(&rig, vec![terminal("One.")], &first);
+    let _ = sink.drain();
+
+    let second = session.turn(NonZeroU64::new(2).unwrap(), None);
+    run(&rig, vec![terminal("Two.")], &second);
+
+    let records = sink.records();
+    let TelemetryRecord::TurnStarted(started) = &records[0] else {
+        unreachable!("the first record opens the turn");
+    };
+    assert_ne!(started.span.context.trace_id, first.span().trace_id);
+    assert_eq!(started.previous_turn, Some(first.span()));
+}

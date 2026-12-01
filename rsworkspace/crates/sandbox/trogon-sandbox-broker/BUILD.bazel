@@ -18,6 +18,7 @@ workspace_crate(
         "e2b_targeted_quota": {"tags": ["requires-network"]},
         "kubevirt_targeted_quota": {"tags": ["requires-network"]},
         "modal_targeted_quota": {"tags": ["requires-network"]},
+        "substrate_targeted_quota": {"tags": ["requires-network"]},
         "vercel_targeted_quota": {"tags": ["requires-network"]},
     },
 )

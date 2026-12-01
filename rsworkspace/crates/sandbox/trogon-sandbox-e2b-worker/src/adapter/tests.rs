@@ -4,9 +4,9 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use trogon_sandbox_contract::{
     ArtifactType, DomainRule, GetSandboxDomainResponse, LeaseError, LeaseId, LeasePersistence, LeasePrewarm,
-    LeaseRequest, LeaseRequestKey, MountPath, NativeHandleResponse, NativeSnapshotId, NativeSnapshotRef, NetworkPolicy,
-    OciImageRef, OpaqueTunnelPolicy, Port, PrivilegedAccess, ProviderKind, RemoteMount, RemoteMountSource,
-    S3BucketName, SandboxFreezeResponse, SandboxImage, SandboxSpec, SandboxSpecParts, SandboxTags,
+    LeaseRequest, LeaseRequestKey, MountAccess, MountPath, NativeHandleResponse, NativeSnapshotId, NativeSnapshotRef,
+    NetworkPolicy, OciImageRef, OpaqueTunnelPolicy, Port, PrivilegedAccess, ProviderKind, RemoteMount,
+    RemoteMountSource, S3BucketName, SandboxFreezeResponse, SandboxImage, SandboxSpec, SandboxSpecParts, SandboxTags,
     SnapshotExportOutcome, SnapshotTag, SnapshotTagName, TenantId, WorkerId, WorkspaceSource,
 };
 use trogon_sandbox_protocol::{
@@ -38,11 +38,11 @@ pub(super) fn build_provider(
     Ok(E2bWorkerProvider::new(api, "base", exec))
 }
 
-fn provider(server: &MockServer) -> Result<E2bWorkerProvider, Box<dyn std::error::Error>> {
+pub(super) fn provider(server: &MockServer) -> Result<E2bWorkerProvider, Box<dyn std::error::Error>> {
     build_provider(server, false)
 }
 
-fn authority_provider(server: &MockServer) -> Result<E2bWorkerProvider, Box<dyn std::error::Error>> {
+pub(super) fn authority_provider(server: &MockServer) -> Result<E2bWorkerProvider, Box<dyn std::error::Error>> {
     build_provider(server, true)
 }
 
@@ -239,7 +239,7 @@ async fn refusals_happen_before_any_create_call() -> TestResult {
             prefix: "p".into(),
         },
         mount_path: MountPath::new("/mnt")?,
-        access: Default::default(),
+        access: MountAccess::ReadWrite,
     };
     let mounts = request_with(|parts| parts.mounts = vec![mount_spec])?;
     assert!(p.lease(&mounts, &LeaseId::new("m")).await.is_err());
@@ -507,220 +507,6 @@ async fn authority_does_not_claim_or_thaw_an_externally_paused_vm() -> TestResul
     assert_eq!(p.thaw(&held).await?, ThawOutcome::NoLongerOwned);
     assert_eq!(calls(&pause).await, 0);
     assert_eq!(calls(&resume).await, 0);
-    Ok(())
-}
-
-#[tokio::test]
-async fn freeze_refuses_unconfirmed_states_and_settles_pause_conflicts() -> TestResult {
-    let server = MockServer::start().await;
-    let _create = created(&server).await;
-    let p = authority_provider(&server)?;
-    let id = LeaseId::new("freeze-edges");
-    p.lease(&request()?, &id).await?;
-    let held = p.held_leases().await?.remove(0);
-
-    let missing = mount(&server, "GET", "/sandboxes/sbx1", ResponseTemplate::new(404)).await;
-    assert_eq!(p.freeze(&held).await?, FreezeOutcome::Stale);
-    drop(missing);
-
-    let odd = mount(
-        &server,
-        "GET",
-        "/sandboxes/sbx1",
-        status(200, json!({"state": "snapshotting"})),
-    )
-    .await;
-    assert!(p.freeze(&held).await.is_err());
-    drop(odd);
-
-    let _running = mount(
-        &server,
-        "GET",
-        "/sandboxes/sbx1",
-        status(200, json!({"state": "running"})),
-    )
-    .await;
-    let conflict = mount(
-        &server,
-        "POST",
-        "/sandboxes/sbx1/pause",
-        status(409, json!({"code": 409, "message": "already paused"})),
-    )
-    .await;
-    assert!(p.freeze(&held).await.is_err());
-    drop(conflict);
-
-    let rejected = mount(
-        &server,
-        "POST",
-        "/sandboxes/sbx1/pause",
-        status(400, json!({"code": 400, "message": "no"})),
-    )
-    .await;
-    assert!(p.freeze(&held).await.is_err());
-    drop(rejected);
-    Ok(())
-}
-
-#[tokio::test]
-async fn freeze_after_conflict_confirms_an_already_paused_sandbox() -> TestResult {
-    let server = MockServer::start().await;
-    let _create = created(&server).await;
-    let p = authority_provider(&server)?;
-    let id = LeaseId::new("freeze-conflict");
-    p.lease(&request()?, &id).await?;
-    let held = p.held_leases().await?.remove(0);
-    let running = mount(
-        &server,
-        "GET",
-        "/sandboxes/sbx1",
-        status(200, json!({"state": "running"})),
-    )
-    .await;
-    let _conflict = mount(
-        &server,
-        "POST",
-        "/sandboxes/sbx1/pause",
-        status(409, json!({"code": 409, "message": "already paused"})),
-    )
-    .await;
-    assert!(p.freeze(&held).await.is_err());
-    drop(running);
-    // A manual pause is respected: the first read is running, the confirmation read is paused.
-    let first = server
-        .register_as_scoped(
-            Mock::given(method("GET"))
-                .and(path("/sandboxes/sbx1"))
-                .respond_with(status(200, json!({"state": "running"})))
-                .up_to_n_times(1),
-        )
-        .await;
-    let _then_paused = mount(
-        &server,
-        "GET",
-        "/sandboxes/sbx1",
-        status(200, json!({"state": "paused"})),
-    )
-    .await;
-    assert_eq!(p.freeze(&held).await?, FreezeOutcome::AlreadyPaused);
-    drop(first);
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_cleanup_only_lease_refuses_freeze_and_thaw_reports_stale() -> TestResult {
-    let server = MockServer::start().await;
-    let _create = created(&server).await;
-    let _unavailable = mount(&server, "DELETE", "/sandboxes/sbx1", ResponseTemplate::new(503)).await;
-    let p = authority_provider(&server)?;
-    let id = LeaseId::new("cleanup-only");
-    p.lease(&request()?, &id).await?;
-    let held = p.held_leases().await?.remove(0);
-    assert!(p.cancel(&id).await.is_err());
-    assert!(p.freeze(&held).await.is_err());
-    let _present = mount(
-        &server,
-        "GET",
-        "/sandboxes/sbx1",
-        status(200, json!({"state": "running"})),
-    )
-    .await;
-    assert_eq!(p.thaw(&held).await?, ThawOutcome::Stale);
-    assert!(p.sandbox_for_lease(&id).await.is_none());
-    assert!(matches!(
-        p.native_handle_for_lease(&id).await,
-        NativeHandleResponse::Denied(_)
-    ));
-    assert!(matches!(
-        p.set_paused_for_lease(&id, true).await,
-        SandboxFreezeResponse::Denied(LeaseError::LeaseNotFound { .. })
-    ));
-    Ok(())
-}
-
-#[tokio::test]
-async fn pause_and_resume_map_to_the_native_verbs() -> TestResult {
-    let server = MockServer::start().await;
-    let _create = created(&server).await;
-    let pause = mount(&server, "POST", "/sandboxes/sbx1/pause", ResponseTemplate::new(204)).await;
-    let connect = mount(
-        &server,
-        "POST",
-        "/v2/sandboxes/sbx1/connect",
-        status(200, json!({"sandboxID": "sbx1", "envdAccessToken": "new-tok"})),
-    )
-    .await;
-    let p = provider(&server)?;
-    let id = LeaseId::new("l1");
-    p.lease(&request()?, &id).await?;
-    assert!(matches!(
-        p.set_paused_for_lease(&id, true).await,
-        SandboxFreezeResponse::Done
-    ));
-    assert_eq!(calls(&pause).await, 1);
-    assert!(matches!(
-        p.set_paused_for_lease(&id, false).await,
-        SandboxFreezeResponse::Done
-    ));
-    assert_eq!(calls(&connect).await, 1);
-    assert!(matches!(
-        p.set_paused_for_lease(&LeaseId::new("nope"), true).await,
-        SandboxFreezeResponse::Denied(LeaseError::LeaseNotFound { .. })
-    ));
-    Ok(())
-}
-
-#[tokio::test]
-async fn pause_conflict_requires_confirmation_of_the_exact_sandbox() -> TestResult {
-    let server = MockServer::start().await;
-    let _create = created(&server).await;
-    let conflict = mount(
-        &server,
-        "POST",
-        "/sandboxes/sbx1/pause",
-        status(409, json!({"code": 409, "message": "already paused"})),
-    )
-    .await;
-    let p = provider(&server)?;
-    let id = LeaseId::new("l1");
-    p.lease(&request()?, &id).await?;
-    for unconfirmed in [
-        json!({"state": "paused", "sandboxID": "another-sandbox"}),
-        json!({"state": "paused"}),
-        json!({"sandboxID": "sbx1"}),
-        json!({"state": "starting", "sandboxID": "sbx1"}),
-    ] {
-        let lookup = mount(&server, "GET", "/sandboxes/sbx1", status(200, unconfirmed)).await;
-        assert!(matches!(
-            p.set_paused_for_lease(&id, true).await,
-            SandboxFreezeResponse::Denied(LeaseError::Backend { .. })
-        ));
-        assert_eq!(calls(&lookup).await, 1);
-    }
-    let paused = mount(
-        &server,
-        "GET",
-        "/sandboxes/sbx1",
-        status(200, json!({"sandboxID": "sbx1", "state": "paused"})),
-    )
-    .await;
-    assert!(matches!(
-        p.set_paused_for_lease(&id, true).await,
-        SandboxFreezeResponse::Done
-    ));
-    drop(conflict);
-    let _boom = mount(
-        &server,
-        "POST",
-        "/sandboxes/sbx1/pause",
-        status(500, json!({"code": 500, "message": "boom"})),
-    )
-    .await;
-    assert!(matches!(
-        p.set_paused_for_lease(&id, true).await,
-        SandboxFreezeResponse::Denied(LeaseError::Backend { .. })
-    ));
-    assert_eq!(calls(&paused).await, 1, "only a conflict needs confirmation");
     Ok(())
 }
 

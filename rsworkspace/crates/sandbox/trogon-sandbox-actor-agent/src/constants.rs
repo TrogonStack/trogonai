@@ -146,5 +146,10 @@ pub(crate) const NO_IDLE_LIMIT: Duration = Duration::from_secs(60 * 60 * 24 * 36
 pub(crate) const OUTPUT_READ_CHUNK: usize = 8 * 1024;
 
 #[cfg(feature = "server")]
+/// The exit code a command reports when its output could not be read to the end (the shell's EX_IOERR), so a caller
+/// never mistakes a truncated capture for a clean run.
+pub(crate) const OUTPUT_READ_FAILED_EXIT_CODE: i32 = 74;
+
+#[cfg(feature = "server")]
 /// The shell every provisioning command runs through, probed like any other tool rather than assumed.
 pub(crate) const PROVISIONING_SHELL: &str = "/bin/bash";

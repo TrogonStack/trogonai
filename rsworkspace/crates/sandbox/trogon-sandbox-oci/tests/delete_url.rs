@@ -26,7 +26,7 @@ async fn deleting_from_a_registry_that_is_not_insecure_uses_https() -> TestResul
     let secure = OciClient::new(OciClientConfig {
         docker_config: DockerConfigSource::Disabled,
         ..Default::default()
-    });
+    })?;
 
     let result = tokio::time::timeout(Duration::from_secs(30), secure.delete_artifact(&artifact)).await?;
 
