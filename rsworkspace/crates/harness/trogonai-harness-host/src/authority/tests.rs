@@ -2,6 +2,7 @@ use std::num::NonZeroU64;
 
 use crate::handoff::{RecoveryLimit, WorkerAdmissionMetadata, WorkerId};
 use crate::journal::JournalSequence;
+use crate::scope_lifecycle::ScopeChangeId;
 
 use super::*;
 
@@ -279,26 +280,71 @@ fn an_exhausted_and_halted_authority_validates_at_every_step() {
     assert_eq!(authority.validate(&id, at(epoch)), Ok(()));
 }
 
+/// An admission from `source` over an empty prefix.
+fn admission(source: WorkerClaim) -> (JournalLoad, WorkerAdmissionRequest) {
+    let load = JournalLoad {
+        cursor: at(source.epoch()),
+        snapshot: None,
+        events: Vec::new(),
+    };
+    let admission = WorkerAdmissionRequest {
+        id: WorkerAdmissionId::new("admission").unwrap(),
+        destination: request("destination", Some(source.epoch())),
+        source,
+        expected: load.cursor,
+        prefix_fingerprint: worker_admission_fingerprint(&load),
+        metadata: WorkerAdmissionMetadata::new(b"profile".to_vec()).unwrap(),
+    };
+    (load, admission)
+}
+
+#[test]
+fn an_admission_from_a_source_that_could_not_execute_is_refused() {
+    let id = id();
+    let (authority, _, source) = claimed(&id, "first");
+    let (load, admission) = admission(source);
+    let mut admitting = Transaction::new(&id, authority, load.cursor, Some(&load), Some(UnixMillis::new(0)));
+    let prepared = admitting.prepare(&admission).unwrap();
+    admitting.admit(&prepared).unwrap();
+    for (name, disposition) in [
+        ("stop", ScopeDisposition::Stopped),
+        ("resume", ScopeDisposition::Active),
+    ] {
+        let expected = admitting.authority().scope_status().generation;
+        admitting
+            .change_scope(ScopeChange {
+                id: ScopeChangeId::new(name).unwrap(),
+                expected,
+                disposition,
+            })
+            .unwrap();
+    }
+    let (authority, epoch, _) = admitting.into_parts();
+    assert_eq!(authority.validate(&id, at(epoch)), Ok(()));
+
+    let resumed = serde_json::to_value(authority.scope_status().generation).unwrap();
+    forged_is_refused(&authority, epoch, "a destination in another generation", |forged| {
+        forged["claims"][1]["scope_generation"] = resumed;
+    });
+    forged_is_refused(&authority, epoch, "a settled source", |forged| {
+        forged["claims"][0]["outcome"] = "cutoff".into();
+    });
+    let (targeted, _, _, _) = targeted(&id);
+    let target = serde_json::to_value(&targeted.claims[0].target).unwrap();
+    forged_is_refused(&authority, epoch, "a targeted source", |forged| {
+        forged["claims"][0]["target"] = target.clone();
+        forged["claims"][1]["target"] = target;
+    });
+}
+
 #[test]
 fn an_admission_its_budget_cannot_grant_is_never_reserved() {
     let id = id();
     let limit = RecoveryLimit::default().get();
     for (claims, expected) in [(limit, Ok(())), (limit + 1, Err(HandoffError::RecoveryExhausted))] {
         let initial = (Authority::default(), JournalCursor::INITIAL.epoch);
-        let (authority, epoch, source) = succeeded(&id, initial, ClaimKind::Execution, claims);
-        let load = JournalLoad {
-            cursor: at(epoch),
-            snapshot: None,
-            events: Vec::new(),
-        };
-        let admission = WorkerAdmissionRequest {
-            id: WorkerAdmissionId::new("admission").unwrap(),
-            source,
-            destination: request("destination", Some(epoch)),
-            expected: load.cursor,
-            prefix_fingerprint: worker_admission_fingerprint(&load),
-            metadata: WorkerAdmissionMetadata::new(b"profile".to_vec()).unwrap(),
-        };
+        let (authority, _, source) = succeeded(&id, initial, ClaimKind::Execution, claims);
+        let (load, admission) = admission(source);
         let mut late = Transaction::new(
             &id,
             authority.clone(),

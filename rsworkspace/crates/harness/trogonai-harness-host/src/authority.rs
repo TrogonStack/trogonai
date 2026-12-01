@@ -201,13 +201,13 @@ impl Authority {
         for record in &self.admissions {
             let admission = record.receipt(id).map_err(|_| invalid())?;
             let request = admission.request();
+            let source = self.receipt(id, &request.source).map_err(|_| invalid())?;
             if !identities.insert(record.id.as_str())
                 || !destinations.insert(record.destination.worker.as_str())
                 || request.expected.epoch != request.source.epoch()
                 || request.expected.sequence > cursor.sequence
                 || request.destination.predecessor != Some(request.source.epoch())
                 || request.destination.worker == *request.source.worker()
-                || self.receipt(id, &request.source).is_err()
                 || (record.admitted.is_none()
                     && self
                         .claims
@@ -216,11 +216,18 @@ impl Authority {
             {
                 return Err(invalid());
             }
-            if let Some(epoch) = record.admitted
-                && (epoch != request.source.epoch().successor()?
-                    || self
-                        .receipt(id, &WorkerClaim::confirmed(request.destination.clone(), epoch))
-                        .is_err())
+            let Some(epoch) = record.admitted else {
+                continue;
+            };
+            let destination = self
+                .receipt(id, &WorkerClaim::confirmed(request.destination.clone(), epoch))
+                .map_err(|_| invalid())?;
+            // Admission takes over a source that could still execute, in its
+            // own scope generation.
+            if epoch != request.source.epoch().successor()?
+                || destination.scope_generation != source.scope_generation
+                || source.outcome.is_some()
+                || source.target.is_some()
             {
                 return Err(invalid());
             }
