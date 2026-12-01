@@ -319,7 +319,10 @@ async fn a_connection_that_was_not_redirected_is_closed_when_its_destination_can
     let _guard = tracing::subscriber::set_default(captured.subscriber());
     let transparent = plain_tcp().await?;
     let addr = transparent.local_addr()?;
-    let server = builder(NetworkPolicy::DenyAll)?.transparent(transparent).start()?;
+    let server = builder(NetworkPolicy::DenyAll)?
+        .transparent(transparent)
+        .marking(UpstreamMarking::NotNeeded)
+        .start()?;
 
     let mut client = TcpStream::connect(addr).await?;
     let mut buf = [0u8; 8];
@@ -333,7 +336,10 @@ async fn a_connection_that_was_not_redirected_is_closed_when_its_destination_can
 #[tokio::test]
 async fn waiting_returns_once_the_primary_listener_stops() -> TestResult {
     let transparent = plain_tcp().await?;
-    let server = builder(NetworkPolicy::DenyAll)?.transparent(transparent).start()?;
+    let server = builder(NetworkPolicy::DenyAll)?
+        .transparent(transparent)
+        .marking(UpstreamMarking::NotNeeded)
+        .start()?;
     server.shutdown.send(Some(Duration::ZERO))?;
 
     server.wait().await?;

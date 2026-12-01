@@ -174,7 +174,7 @@ fn test_oidc_identity_context() -> Result<OidcIdentityContext, Box<dyn std::erro
     })
 }
 
-fn test_tls_intercept_context() -> Result<TlsInterceptContext, Box<dyn std::error::Error>> {
+fn marked_tls_intercept_context() -> Result<TlsInterceptContext, Box<dyn std::error::Error>> {
     install_default_crypto_provider();
     let ca = SandboxCa::generate(PermittedDomains::for_tests(&["*.example.com"]))?;
     let upstream_tls_config = Arc::new(
@@ -191,9 +191,14 @@ fn test_tls_intercept_context() -> Result<TlsInterceptContext, Box<dyn std::erro
     .with_deadlines(crate::tls_intercept::tests::patient_deadlines()))
 }
 
+/// Marking needs `CAP_NET_ADMIN`, which an ordinary test run does not have.
+fn test_tls_intercept_context() -> Result<TlsInterceptContext, Box<dyn std::error::Error>> {
+    Ok(marked_tls_intercept_context()?.with_marking(UpstreamMarking::NotNeeded))
+}
+
 #[test]
 fn intercept_context_marks_upstream_sockets_unless_told_otherwise() -> TestResult {
-    let context = test_tls_intercept_context()?;
+    let context = marked_tls_intercept_context()?;
     assert_eq!(context.marking, UpstreamMarking::Required);
     assert_eq!(
         context.with_marking(UpstreamMarking::NotNeeded).marking,
@@ -1294,6 +1299,7 @@ async fn transform_matched_sni_connection_injects_credential_into_upstream_reque
         credential_source,
         test_oidc_identity_context()?,
     )
+    .with_marking(UpstreamMarking::NotNeeded)
     .with_deadlines(crate::tls_intercept::tests::patient_deadlines());
 
     let proxy_listener = TcpListener::bind("127.0.0.1:0").await?;

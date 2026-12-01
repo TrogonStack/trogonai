@@ -17,6 +17,7 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_contract::{NetworkOptions, TunnelCap};
 use trogon_sandbox_egress_proxy::credential_source::UnconfiguredCredentialSource;
+use trogon_sandbox_egress_proxy::dial::UpstreamMarking;
 use trogon_sandbox_egress_proxy::ingress::{Ingress, IngressLimits, IngressOutcome, ProxyToken};
 use trogon_sandbox_egress_proxy::oidc_signer::OidcSigner;
 use trogon_sandbox_egress_proxy::proxy::{OidcIdentityContext, ProxyOutcome, TlsInterceptContext};
@@ -100,7 +101,8 @@ fn tls_context() -> TestResult<TlsInterceptContext> {
             tenant_id: TenantId::new("t")?,
             lease_id: LeaseId::new("l"),
         },
-    ))
+    )
+    .with_marking(UpstreamMarking::NotNeeded))
 }
 
 struct Harness {
