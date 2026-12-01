@@ -391,8 +391,11 @@ host and are not a clean measurement.
 from the [session artifacts contract](https://github.com/TrogonStack/trogonai/blob/main/docs/architecture/session-artifacts.md).
 Once a change that hides an artifact is acknowledged, no reply authorized under the earlier
 policy may reach the transport afterwards. Each scenario starts one reader that decides under
-the Public policy and then waits. The controller revokes, and then releases the reader. An
-observer on the broker flags any Public reply that arrives after the acknowledgement.
+the Public policy and then waits. The controller revokes, and then releases the reader. The
+caller, a separate broker user subscribed to the replies, flags any Public reply that arrives
+after the acknowledgement. An audit subscriber in the controller's account counts the late
+Public replies that reached the broker, so a fence on the caller's side can be told apart from
+a reader that never published.
 
 A stall freezes the reader's event loop with a blocking read, as a paused process would. Its
 heartbeats, watches and broker pings stop while server-side timeouts keep running. The
@@ -402,10 +405,14 @@ the platform's services use that client.
 From `rsworkspace/`, with Docker for Postgres and the example built as above:
 
 ```sh
-uv pip install --python target/output-audience-venv/bin/python 'psycopg[binary]==3.2.13'
+uv pip install --python target/output-audience-venv/bin/python 'psycopg[binary]==3.2.13' nkeys==0.2.1
 target/output-audience-venv/bin/python ../experiments/output-audience/store_cutoff.py \
   --nats-server "$(command -v nats-server)" --output target/store-cutoff.json
 ```
+
+The operator-mode scenarios start a second broker that authenticates users with JWTs the
+script signs with `nkeys`. Revoking a user pushes a new account JWT through
+`$SYS.REQ.CLAIMS.UPDATE`.
 
 Two runs, on nats-server 2.14.10 and Postgres 17.2, gave the same verdict for every scenario:
 
@@ -418,6 +425,9 @@ Two runs, on nats-server 2.14.10 and Postgres 17.2, gave the same verdict for ev
 | `kv-barrier-stall-kick-reconnect-nats-py`: the nats-py reader reconnects | kept | nats-py drops a publish buffered across the reconnect |
 | `kv-stall-kick-reconnect-async-nats`: the async-nats reader reconnects | violated | async-nats delivers its queued reply after reconnecting |
 | `kv-stall-revoke-credentials-async-nats`: remove the reader's user, then fence | kept | the broker refuses the reconnect |
+| `kv-stall-kick-reconnect-async-nats-operator`: kick in operator mode, no revocation | violated | the reader reconnects with its JWT and delivers |
+| `kv-stall-revoke-jwt-async-nats`: revoke the reader's user JWT, then fence | kept | the broker refuses the reconnect |
+| `kv-stall-fence-recipient-async-nats`: deny the caller's subscription to the reply subject, then kick the reader | kept | the reader's reply reaches the broker, but not the caller |
 | `pg-snapshot`: a plain `SELECT`, then publish | violated | acknowledged at once |
 | `pg-share`: `SELECT ... FOR SHARE` held through the publication | kept | the `UPDATE` waits for the reader |
 | `pg-share-stall-session-timeout`: the server ends the idle reader's session | violated | acknowledged once the lock was released |
@@ -426,9 +436,16 @@ Two runs, on nats-server 2.14.10 and Postgres 17.2, gave the same verdict for ev
 Every store either blocks revocation behind a stalled reader or eventually releases the
 reader's claim. Releasing it is safe only if the broker also stops that reader from
 publishing. A NATS kick does not do this on its own, because async-nats replays a reply queued
-across the reconnect. The broker has to refuse the reader's credentials. This experiment removes
-the user with a config reload. Revoking the user's JWT should be the operator-mode equivalent,
-but that is untested here. Postgres row locks keep the cutoff while the reader's session lives.
+across the reconnect. The broker has to refuse the reader's credentials. Removing the user with a
+config reload and revoking its JWT in operator mode both did.
+
+Fencing the caller works without touching the reader. A config reload that denies the caller's
+subscription to the reply subject removed its live subscription. The server reported a
+permissions violation to the caller, and the stalled reader's replayed reply reached the broker
+but not the caller. Here the caller lost the whole reply subject. A real deployment would deny a
+subject specific to the artifact, so that the caller keeps its other replies.
+
+Postgres row locks keep the cutoff while the reader's session lives.
 A session timeout releases the lock without telling the reader, so a bounded wait has to be the
 revoker's `lock_timeout`. The cost is that revocation fails while a reader is stalled.
 
