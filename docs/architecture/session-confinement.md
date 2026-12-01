@@ -2,7 +2,7 @@
 
 Session confinement has two independent policies: where session data can go and which effects its agent can request.
 `trogon-session-policy` implements a host-owned snapshot, deterministic admission, optional reviewer vetoes, and asynchronous effect dispatch.
-Its [package reference](../../rsworkspace/crates/policy/trogon-session-policy/README.md) states the adapter and acceptance requirements.
+Its [package reference](https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/policy/trogon-session-policy/README.md) states the adapter and acceptance requirements.
 
 ## Privacy bounds execution
 

@@ -42,7 +42,8 @@ fn context() -> Result<TlsInterceptContext, Box<dyn std::error::Error>> {
         ),
         Arc::new(crate::credential_source::tests::FakeCredentialSource::new()),
         crate::proxy::OidcIdentityContext::unconfigured(crate::oidc_signer::OidcSigner::generate()?, "test")?,
-    ))
+    )
+    .with_marking(crate::dial::UpstreamMarking::NotNeeded))
 }
 
 fn ingress(lookup: Arc<dyn NameLookup>) -> Result<Ingress, Box<dyn std::error::Error>> {
