@@ -20,7 +20,7 @@ pub(super) fn authority_guard(
     active: &ActiveLeases,
     grants: &Arc<RedispatchGuard>,
 ) -> anyhow::Result<AuthorityGuard> {
-    let guard = AuthorityGuard::new(
+    Ok(AuthorityGuard::new(
         AuthorityConfig::new(AuthorityMode::from_env(&SystemEnv)?),
         worker.clone(),
         Arc::new(NatsAuthorityOracle::new(client.clone(), worker.clone())),
@@ -29,11 +29,7 @@ pub(super) fn authority_guard(
             active: Arc::clone(active),
             grants: Arc::clone(grants),
         }),
-    );
-    Ok(match docker_provider.dispatch_ledger() {
-        Some(ledger) => guard.with_loss_ledger(Arc::clone(ledger)),
-        None => guard,
-    })
+    ))
 }
 
 /// What the authority guard needs from this worker.
@@ -45,6 +41,10 @@ pub(super) struct DockerAuthorityHost {
 
 #[async_trait::async_trait]
 impl AuthorityHost for DockerAuthorityHost {
+    fn loss_ledger(&self) -> Option<std::sync::Arc<trogon_sandbox_protocol::AttemptLedger>> {
+        self.docker_provider.dispatch_ledger().cloned()
+    }
+
     async fn held_leases(&self) -> Result<Vec<HeldLease>, AuthorityHostError> {
         self.docker_provider.authority_held_leases().await
     }

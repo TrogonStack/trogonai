@@ -28,11 +28,7 @@ impl VercelWorkerProvider {
         worker_id: WorkerId,
         oracle: Arc<dyn AuthorityOracle>,
     ) -> AuthorityGuard {
-        let guard = AuthorityGuard::new(config, worker_id, oracle, self.clone());
-        match self.dispatch_ledger() {
-            Some(ledger) => guard.with_loss_ledger(Arc::clone(ledger)),
-            None => guard,
-        }
+        AuthorityGuard::new(config, worker_id, oracle, self.clone())
     }
 
     /// Leases the sandbox a targeted dispatch names, once per attempt. A repeat gets the first receipt, and an

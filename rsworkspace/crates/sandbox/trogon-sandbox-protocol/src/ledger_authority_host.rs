@@ -37,6 +37,10 @@ where
             .collect())
     }
 
+    fn loss_ledger(&self) -> Option<Arc<AttemptLedger>> {
+        Some(Arc::clone(&self.ledger))
+    }
+
     async fn purge(&self, lease: &HeldLease) -> Result<PurgeOutcome, AuthorityHostError> {
         let HeldLease::Targeted(identity) = lease else {
             return Ok(PurgeOutcome::Stale);

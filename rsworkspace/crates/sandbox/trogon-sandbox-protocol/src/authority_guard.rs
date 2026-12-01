@@ -10,8 +10,8 @@ use trogon_sandbox_contract::{
 use crate::constants::MAX_LEASES_PER_REQUEST;
 use crate::lost_lease_reports::LostLeaseReports;
 use crate::{
-    AttemptLedger, AuthorityConfig, AuthorityHost, AuthorityMode, AuthorityOracle, AuthorityStats, FreezeOutcome,
-    HeldLease, OracleError, PurgeOutcome, ThawOutcome,
+    AuthorityConfig, AuthorityHost, AuthorityMode, AuthorityOracle, AuthorityStats, FreezeOutcome, HeldLease,
+    OracleError, PurgeOutcome, ThawOutcome,
 };
 
 #[derive(Debug)]
@@ -44,13 +44,15 @@ pub struct AuthorityGuard {
 }
 
 impl AuthorityGuard {
-    /// A guard for `worker_id` that asks `oracle` and acts on `host`.
+    /// A guard for `worker_id` that asks `oracle` and acts on `host`, reporting the lost attempts of the host's
+    /// [loss ledger](AuthorityHost::loss_ledger).
     pub fn new(
         config: AuthorityConfig,
         worker_id: WorkerId,
         oracle: Arc<dyn AuthorityOracle>,
         host: Arc<dyn AuthorityHost>,
     ) -> Self {
+        let lost = host.loss_ledger().map(LostLeaseReports::new);
         Self {
             config,
             oracle,
@@ -62,15 +64,8 @@ impl AuthorityGuard {
             strikes: HashMap::new(),
             warned_no_responders: false,
             last_success: Instant::now(),
-            lost: None,
+            lost,
         }
-    }
-
-    /// Also reports the lost attempts in `ledger` on every check, in every mode, and settles them as the broker
-    /// answers. See [`AttemptLedger::record_lease_lost`].
-    pub fn with_loss_ledger(mut self, ledger: Arc<AttemptLedger>) -> Self {
-        self.lost = Some(LostLeaseReports::new(ledger));
-        self
     }
 
     /// The counters this guard updates.
