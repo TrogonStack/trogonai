@@ -18,28 +18,25 @@ impl E2bWorkerProvider {
             .configure_worker_command_launches(context.clone(), global_verifier())?;
         self.assignments.configure(context).await?;
         for state in ledger.try_states().await? {
-            let mut assignment = None;
-            if state.allocation_started {
-                let retained = self
-                    .assignments
-                    .load(&state.identity)
-                    .await?
-                    .ok_or(E2bDispatchError::LedgerLacksAssignment)?;
-                Self::verify_recovered_tenant(&state.identity, &retained)?;
-                assignment = Some(retained);
-            }
-            if let Some(receipt) = &state.receipt {
-                Self::verify_receipt_identity(&state.identity, receipt)?;
-                self.assignments
-                    .bind_native(&state.identity, receipt.sandbox_id.as_str())
-                    .await?;
-                assignment = self.assignments.load(&state.identity).await?;
-            }
             if !Self::adoptable(&state) {
                 continue;
             }
             let receipt = state.receipt.as_ref().ok_or(E2bDispatchError::ReadyLacksReceipt)?;
-            let assignment = assignment.ok_or(E2bDispatchError::ReadyLacksOwnership)?;
+            Self::verify_receipt_identity(&state.identity, receipt)?;
+            let retained = self
+                .assignments
+                .load(&state.identity)
+                .await?
+                .ok_or(E2bDispatchError::LedgerLacksAssignment)?;
+            Self::verify_recovered_tenant(&state.identity, &retained)?;
+            self.assignments
+                .bind_native(&state.identity, receipt.sandbox_id.as_str())
+                .await?;
+            let assignment = self
+                .assignments
+                .load(&state.identity)
+                .await?
+                .ok_or(E2bDispatchError::ReadyLacksOwnership)?;
             let adopted = self.adopt_native_assignment(&state.identity, receipt, assignment).await;
             Self::record_unadopted(ledger, &state.identity.lease_id, adopted).await?;
         }
@@ -47,7 +44,8 @@ impl E2bWorkerProvider {
     }
 
     /// Whether recovery adopts the native sandbox of `state`: a started allocation that is ready and not torn down.
-    /// Any other started allocation is left to the cleanup its ledger row already queues.
+    /// Any other started allocation is left to the signed cleanup its ledger row already queues, which checks and binds
+    /// its own assignment and receipt, so a row recovery cannot vouch for never stops the worker's other leases.
     pub(super) fn adoptable(state: &CleanupState) -> bool {
         state.allocation_started && state.phase == AttemptPhase::Ready && !state.backend_cleaned
     }

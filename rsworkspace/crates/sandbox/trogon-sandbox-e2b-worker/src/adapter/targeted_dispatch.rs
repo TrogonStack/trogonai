@@ -159,6 +159,7 @@ impl E2bWorkerProvider {
                 let Some(receipt) = state.receipt else {
                     return self.cleanup_unreceipted(tenant, &state.identity).await;
                 };
+                Self::verify_receipt_identity(&state.identity, &receipt)?;
                 self.assignments
                     .bind_native(&state.identity, receipt.sandbox_id.as_str())
                     .await?;

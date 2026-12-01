@@ -250,15 +250,10 @@ async fn partial_restart(bound: bool) -> Result<(), Boxed> {
         "the restart may quarantine but must not replace or erase the exact receipt"
     );
     let assignment = store.entry(&key).await?.context("the quarantine lost the assignment")?;
-    let mut expected_value = original_value;
-    if bound {
-        expected_value["sandbox_id"] = json!(SANDBOX_ID);
-    }
-    let expected_revision = original.revision + u64::from(bound);
     assert!(
-        serde_json::from_slice::<Value>(&assignment.value)? == expected_value
-            && assignment.revision == expected_revision,
-        "the quarantine may bind only the exact retained receipt, without synthesizing recovery or ownership"
+        serde_json::from_slice::<Value>(&assignment.value)? == original_value
+            && assignment.revision == original.revision,
+        "the quarantine must leave the assignment to the signed cleanup, without binding it or synthesizing recovery"
     );
     assert!(
         std::fs::read(&fence)? == original_fence && counters(&fixture.api.control) == [1, 0, 0, 0, 0, 0, 0, 0],

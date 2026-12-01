@@ -4,7 +4,7 @@ use serde_json::json;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_sandbox_contract::{
     CancelIntent, DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, LeaseId, ProviderCleanupRequest,
-    ProviderKind, ProviderLease, SandboxId, TenantId, WorkerId,
+    ProviderCleanupResponse, ProviderKind, ProviderLease, SandboxId, TenantId, WorkerId,
 };
 use trogon_sandbox_protocol::{AttemptLedger, AttemptLedgerError, AttemptPhase};
 use wiremock::{MockServer, ResponseTemplate};
@@ -155,6 +155,73 @@ async fn ready_ledger(
         })
         .await?;
     Ok(ledger)
+}
+
+/// A ledger whose started attempt a restart queued for cleanup, holding `receipt`.
+async fn queued_ledger(
+    directory: &std::path::Path,
+    identity: &LeaseAttemptIdentity,
+    receipt: &ProviderLease,
+) -> Result<Arc<AttemptLedger>, Box<dyn std::error::Error>> {
+    let ledger = ready_ledger(directory, identity).await?;
+    rusqlite::Connection::open(directory.join("ledger.sqlite"))?.execute(
+        "UPDATE attempts SET phase=2, receipt=?1",
+        [serde_json::to_vec(receipt)?],
+    )?;
+    Ok(ledger)
+}
+
+#[tokio::test]
+async fn a_queued_attempt_recovery_cannot_vouch_for_is_left_for_cleanup() -> TestResult {
+    let nats = JetStreamTestServer::start().await;
+    let identity = identity(Some(LeaseEpoch::new(1)?))?;
+    let mut changed = receipt(&identity)?;
+    changed.attempt_id = Some(DispatchAttemptId::new("attempt-2")?);
+    // Neither has a retained assignment, and the second one's receipt names another attempt.
+    for retained in [receipt(&identity)?, changed] {
+        let server = MockServer::start().await;
+        let provider = build_provider(&server, false)?;
+        let directory = tempfile::tempdir()?;
+        let ledger = queued_ledger(directory.path(), &identity, &retained).await?;
+        provider.configure_dispatch_ledger(ledger.clone())?;
+
+        provider.initialize_dispatch(nats.jetstream().await).await?;
+
+        assert!(provider.active.lock().await.is_empty());
+        let lost = ledger.lost_leases().await?;
+        assert_eq!(lost.len(), 1);
+        assert_eq!(lost[0].identity, identity);
+        assert_eq!(lost[0].phase, AttemptPhase::CleanupRequested);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cleanup_whose_receipt_names_another_attempt_deletes_nothing() -> TestResult {
+    let nats = JetStreamTestServer::start().await;
+    let server = MockServer::start().await;
+    let provider = build_provider(&server, false)?;
+    let directory = tempfile::tempdir()?;
+    let identity = identity(Some(LeaseEpoch::new(1)?))?;
+    let mut changed = receipt(&identity)?;
+    changed.attempt_id = Some(DispatchAttemptId::new("attempt-2")?);
+    let ledger = queued_ledger(directory.path(), &identity, &changed).await?;
+    provider.configure_dispatch_ledger(ledger.clone())?;
+    provider.initialize_dispatch(nats.jetstream().await).await?;
+    let request = ProviderCleanupRequest {
+        identity,
+        intent: CancelIntent::Release,
+    };
+
+    let response = provider.cleanup_targeted(&request, &TenantId::new("t")?).await;
+
+    assert!(
+        matches!(response, ProviderCleanupResponse::Failed { .. }),
+        "{response:?}"
+    );
+    assert_eq!(ledger.lost_leases().await?.len(), 1);
+    assert!(server.received_requests().await.is_some_and(|calls| calls.is_empty()));
+    Ok(())
 }
 
 fn native(sandbox: &str, state: &str) -> ResponseTemplate {
