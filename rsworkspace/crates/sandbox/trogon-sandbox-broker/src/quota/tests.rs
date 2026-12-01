@@ -367,6 +367,56 @@ async fn local_attempt_store() -> Result<(crate::test_support::LocalNats, NatsKv
     Ok((server, store))
 }
 
+async fn giving_back_leaves_no_record(store: &dyn QuotaStore) -> Result<(), Box<dyn std::error::Error>> {
+    let tenant = tenant("gives-back-first")?;
+    store.release(&tenant, 1, 1).await?;
+    store.decrement_active_leases(&tenant).await?;
+    store.record_prewarm_release(&tenant, 1).await?;
+    store.record_snapshot_deleted(&tenant, 1).await?;
+    assert!(store.quota_record(&tenant).await?.is_none());
+
+    store.check_and_reserve(&tenant, 1, 1, 10, 20).await?;
+    let record = store.quota_record(&tenant).await?.ok_or("not found")?;
+    assert_eq!(
+        (record.cap_cpu_seconds, record.cap_wall_seconds),
+        (10, 20),
+        "the first charge sets the caps it was given"
+    );
+    Ok(())
+}
+
+async fn a_refusal_leaves_no_record(store: &dyn QuotaStore) -> Result<(), Box<dyn std::error::Error>> {
+    let attempt = reservation("refused")?;
+    let tenant = attempt.tenant.clone();
+    let limits = AttemptQuotaLimits {
+        cpu: attempt.cpu_seconds - 1,
+        ..attempt_limits()
+    };
+    assert!(store.reserve_attempt(&attempt, &limits).await.is_err());
+    assert!(store.check_and_reserve(&tenant, 11, 1, 10, 20).await.is_err());
+    let full = SnapshotQuota {
+        count_cap: 0,
+        ..SnapshotQuota::default()
+    };
+    assert!(store.record_snapshot_published(&tenant, 1, full).await.is_err());
+    assert!(store.quota_record(&tenant).await?.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn in_memory_records_start_with_the_first_usage() -> Result<(), Box<dyn std::error::Error>> {
+    let store = InMemoryQuotaStore::new();
+    giving_back_leaves_no_record(&store).await?;
+    a_refusal_leaves_no_record(&store).await
+}
+
+#[tokio::test]
+async fn nats_records_start_with_the_first_usage() -> Result<(), Box<dyn std::error::Error>> {
+    let (_server, store) = local_attempt_store().await?;
+    giving_back_leaves_no_record(&store).await?;
+    a_refusal_leaves_no_record(&store).await
+}
+
 #[tokio::test]
 async fn nats_attempts_recover_interrupted_budget_and_receipt_writes() -> Result<(), Box<dyn std::error::Error>> {
     let (_server, store) = local_attempt_store().await?;

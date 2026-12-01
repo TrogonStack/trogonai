@@ -12360,6 +12360,7 @@ dependencies = [
  "ipnet",
  "object_store",
  "prometheus",
+ "proptest",
  "regex",
  "serde",
  "serde_json",
