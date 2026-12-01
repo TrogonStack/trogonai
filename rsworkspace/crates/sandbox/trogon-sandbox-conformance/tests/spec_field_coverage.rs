@@ -127,6 +127,16 @@ const KNOWN_GAPS: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "trogon-sandbox-darwin-worker",
+        &[
+            "cpu_seconds",
+            "boot_mode",
+            "idle_timeout_seconds",
+            "idle_policy",
+            "retention",
+        ],
+    ),
+    (
         "trogon-sandbox-daytona-worker",
         &[
             "cpu_seconds",
@@ -420,6 +430,9 @@ const PROVIDER_BACKED_WORKERS: [&str; 3] = [
     "trogon-sandbox-daytona-worker",
 ];
 
+/// The worker whose runtime crate reads the wire spec for it.
+const DARWIN_WORKER: &str = "trogon-sandbox-darwin-worker";
+
 fn sandbox_dir() -> Fallible<PathBuf> {
     Ok(Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -519,6 +532,9 @@ fn worker_files(worker: &str) -> Fallible<Vec<PathBuf>> {
     rust_files(&sandbox_dir()?.join(worker).join("src"), &mut files);
     if PROVIDER_BACKED_WORKERS.contains(&worker) {
         files.push(providers_dir()?.join("lease_spec.rs"));
+    }
+    if worker == DARWIN_WORKER {
+        rust_files(&sandbox_dir()?.join("trogon-sandbox-darwin-runtime/src"), &mut files);
     }
     Ok(files)
 }
