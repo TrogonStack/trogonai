@@ -319,8 +319,10 @@ impl Inner {
                 Err(_) => return Err(JournalStoreError::Unavailable),
             },
         };
+        // A stored record never changes, so one that does not decode never
+        // will: refuse it, rather than answer an error callers retry.
         let authority: Arc<Authority> =
-            Arc::new(serde_json::from_slice(&payload).map_err(|_| JournalStoreError::Unavailable)?);
+            Arc::new(serde_json::from_slice(&payload).map_err(|_| JournalStoreError::Invalid)?);
         let mut cache = self.cache();
         if cache.len() >= MAX_CACHED_AUTHORITIES {
             cache.clear();
