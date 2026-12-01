@@ -7,27 +7,28 @@ use async_trait::async_trait;
 use trogonai_harness_types::UnixMillis;
 use trogonai_harness_types::hash::ContentHash;
 
+use crate::authority::{Authority, ClaimKind, Transaction};
 use crate::handoff::{
-    ClaimAccess, ClaimRequest, HandoffError, HandoffStore, MAX_WORKER_ADMISSIONS, RecoveryTarget, Settlement,
-    WorkerAdmissionId, WorkerAdmissionReceipt, WorkerAdmissionRequest, WorkerAdmissionStatus, WorkerClaim, WorkerId,
-    worker_admission_fingerprint,
+    ClaimAccess, ClaimRequest, HandoffError, HandoffStore, RecoveryTarget, Settlement, WorkerAdmissionId,
+    WorkerAdmissionReceipt, WorkerAdmissionRequest, WorkerAdmissionStatus, WorkerClaim,
 };
 use crate::journal::{
     JournalCursor, JournalEpoch, JournalId, JournalLoad, JournalStore, JournalStoreError, LoadBounds,
 };
 use crate::{CancelToken, Clock};
 
-use crate::scope_lifecycle::{
-    ScopeAdminError, ScopeAdminStore, ScopeChange, ScopeChangeReceipt, ScopeDisposition, ScopeGeneration, ScopeLedger,
-    ScopeStatus,
-};
+use crate::scope_lifecycle::{ScopeAdminError, ScopeAdminStore, ScopeChange, ScopeChangeReceipt, ScopeStatus};
 
+/// A journal's records and the worker authority decided over them.
 #[derive(Debug)]
 struct StoredJournal {
     cursor: JournalCursor,
     snapshot: Option<Vec<u8>>,
     events: Vec<Vec<u8>>,
     last_append: Option<(JournalCursor, Vec<u8>)>,
+    authority: Authority,
+    /// Cancelled, and replaced, whenever the authority or epoch changes.
+    changed: CancelToken,
 }
 
 impl Default for StoredJournal {
@@ -37,39 +38,87 @@ impl Default for StoredJournal {
             snapshot: None,
             events: Vec::new(),
             last_append: None,
+            authority: Authority::default(),
+            changed: CancelToken::new(),
         }
     }
 }
 
-#[derive(Debug)]
-struct StoredClaim {
-    claim: WorkerClaim,
-    revoked: CancelToken,
-    recoveries: usize,
-    recovery_limit: usize,
-    settlement: Option<Settlement>,
-    terminal_repairs: usize,
-    halted: bool,
-    started: bool,
+impl StoredJournal {
+    /// The snapshot and tail, refused past `bounds`.
+    fn load(&self, bounds: LoadBounds) -> Result<JournalLoad, JournalStoreError> {
+        let bytes = self
+            .events
+            .iter()
+            .try_fold(self.snapshot.as_ref().map_or(0, Vec::len), |sum, event| {
+                sum.checked_add(event.len())
+            })
+            .ok_or(JournalStoreError::TooLarge)?;
+        if bytes > bounds.bytes() || self.events.len() > bounds.events() {
+            return Err(JournalStoreError::TooLarge);
+        }
+        Ok(self.prefix())
+    }
+
+    fn prefix(&self) -> JournalLoad {
+        JournalLoad {
+            cursor: self.cursor,
+            snapshot: self.snapshot.clone(),
+            events: self.events.clone(),
+        }
+    }
+
+    /// Keeps a decision's authority, moving to the writer epoch it left.
+    fn commit(&mut self, authority: Authority, epoch: JournalEpoch) {
+        if epoch != self.cursor.epoch {
+            // A new writer epoch fences every older append retry.
+            self.cursor.epoch = epoch;
+            self.last_append = None;
+        }
+        self.authority = authority;
+        self.notify();
+    }
+
+    /// Starts a decision on this journal's authority at `now`.
+    fn transaction<'a>(
+        &self,
+        id: &'a JournalId,
+        prefix: Option<&'a JournalLoad>,
+        now: Option<UnixMillis>,
+    ) -> Transaction<'a> {
+        Transaction::new(id, self.authority.clone(), self.cursor, prefix, now)
+    }
+
+    /// Wakes every revocation waiter to look again.
+    fn notify(&mut self) {
+        std::mem::take(&mut self.changed).cancel();
+    }
+}
+
+/// An operation whose next durable change a fixture can make fail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Fault {
+    Append,
+    Claim,
+    Settlement,
+    Start,
+    RecoveryTarget,
+}
+
+/// Where an injected failure loses the operation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Failure {
+    /// Nothing is written.
+    BeforeWrite,
+    /// The change is durable, but its acknowledgement is lost.
+    AfterWrite,
 }
 
 #[derive(Debug, Default)]
 struct MemoryState {
     journals: BTreeMap<JournalId, StoredJournal>,
     blobs: HashMap<(JournalId, ContentHash), Vec<u8>>,
-    claims: BTreeMap<JournalId, StoredClaim>,
-    settlements: BTreeMap<(JournalId, JournalEpoch), (WorkerClaim, Settlement)>,
-    receipts: BTreeMap<(JournalId, WorkerId), (ClaimRequest, WorkerClaim)>,
-    recovery_targets: BTreeMap<(JournalId, JournalEpoch), (WorkerClaim, RecoveryTarget)>,
-    admissions: BTreeMap<(JournalId, String), WorkerAdmissionStatus>,
-    scopes: BTreeMap<JournalId, ScopeLedger>,
-    claim_generations: BTreeMap<(JournalId, JournalEpoch), ScopeGeneration>,
-    last_clock: Option<UnixMillis>,
-    append_failure: Option<bool>,
-    claim_failure: Option<bool>,
-    settlement_failure: Option<bool>,
-    start_failure: Option<bool>,
-    recovery_target_failure: Option<bool>,
+    faults: HashMap<Fault, Failure>,
 }
 
 /// A shared opaque journal store for embedding and adversarial restart fixtures.
@@ -103,353 +152,181 @@ impl MemoryJournalStore {
 
     /// Forgets every stored blob, as a store that lost them would.
     pub fn discard_blobs(&self) {
-        self.state.lock().expect("journal store poisoned").blobs.clear();
+        self.lock().blobs.clear();
     }
 
     /// Fences existing writers without losing their durable prefix.
     pub fn takeover(&self, id: &JournalId) -> Result<JournalCursor, JournalStoreError> {
-        let mut state = self.state.lock().expect("journal store poisoned");
+        let mut state = self.lock();
         let journal = state.journals.entry(id.clone()).or_default();
         journal.cursor.epoch = journal.cursor.epoch.successor()?;
-        let cursor = journal.cursor;
-        if let Some(claim) = state.claims.get(id) {
-            claim.revoked.cancel();
-        }
-        Ok(cursor)
+        journal.notify();
+        Ok(journal.cursor)
     }
 
     /// Makes the next append fail before writing anything.
     pub fn fail_next_append(&self) {
-        self.state.lock().expect("journal store poisoned").append_failure = Some(false);
+        self.inject(Fault::Append, Failure::BeforeWrite);
     }
 
     /// Makes the next append durable, then loses its acknowledgement.
     pub fn fail_next_append_after_write(&self) {
-        self.state.lock().expect("journal store poisoned").append_failure = Some(true);
+        self.inject(Fault::Append, Failure::AfterWrite);
     }
 
     /// Makes the next claim fail before durable acknowledgement.
     pub fn fail_next_claim(&self) {
-        self.state.lock().expect("journal store poisoned").claim_failure = Some(false);
+        self.inject(Fault::Claim, Failure::BeforeWrite);
     }
 
     /// Persists the next claim, then loses its acknowledgement.
     pub fn fail_next_claim_after_write(&self) {
-        self.state.lock().expect("journal store poisoned").claim_failure = Some(true);
+        self.inject(Fault::Claim, Failure::AfterWrite);
     }
 
     /// Persists the next settlement, then loses its acknowledgement.
     pub fn fail_next_settlement_after_write(&self) {
-        self.state.lock().expect("journal store poisoned").settlement_failure = Some(true);
+        self.inject(Fault::Settlement, Failure::AfterWrite);
     }
 
     /// Makes the next invocation start fail before persisting execution admission.
     pub fn fail_next_start(&self) {
-        self.state.lock().expect("journal store poisoned").start_failure = Some(false);
+        self.inject(Fault::Start, Failure::BeforeWrite);
     }
 
     /// Persists execution admission, then loses its acknowledgement.
     pub fn fail_next_start_after_write(&self) {
-        self.state.lock().expect("journal store poisoned").start_failure = Some(true);
+        self.inject(Fault::Start, Failure::AfterWrite);
     }
 
     /// Persists a repair target, then loses its acknowledgement.
     pub fn fail_next_recovery_target_after_write(&self) {
-        self.state
-            .lock()
-            .expect("journal store poisoned")
-            .recovery_target_failure = Some(true);
+        self.inject(Fault::RecoveryTarget, Failure::AfterWrite);
     }
 
-    fn claim_locked(&self, request: ClaimRequest, terminal: bool) -> Result<WorkerClaim, HandoffError> {
-        let mut state = self.state.lock().expect("journal store poisoned");
-        self.claim_state(&mut state, request, terminal, false)
+    fn inject(&self, fault: Fault, failure: Failure) {
+        self.lock().faults.insert(fault, failure);
     }
 
-    fn claim_state(
+    /// The authority clock as one decision samples it.
+    fn sample(&self) -> Option<UnixMillis> {
+        UnixMillis::from_system_time(self.clock.now())
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, MemoryState> {
+        self.state.lock().expect("journal store poisoned")
+    }
+
+    /// Runs one authority decision on `id`, keeping what it changed. An
+    /// armed `fault` fires on the first decision that succeeds by changing
+    /// state, and stays armed through refusals and exact retries.
+    fn decide_in<T, E>(
         &self,
         state: &mut MemoryState,
-        request: ClaimRequest,
-        terminal: bool,
-        admission: bool,
-    ) -> Result<WorkerClaim, HandoffError> {
-        let scope = state
-            .scopes
-            .get(&request.journal_id)
-            .map_or_else(|| ScopeLedger::default().status(), ScopeLedger::status);
-        if scope.disposition != ScopeDisposition::Active {
-            return Err(HandoffError::Fenced);
+        id: &JournalId,
+        prefix: bool,
+        fault: Option<Fault>,
+        decide: impl FnOnce(&mut Transaction<'_>) -> Result<T, E>,
+    ) -> Result<T, E>
+    where
+        E: From<JournalStoreError>,
+    {
+        let journal = state.journals.entry(id.clone()).or_default();
+        let prefix = prefix.then(|| journal.prefix());
+        let mut transaction = journal.transaction(id, prefix.as_ref(), self.sample());
+        let result = decide(&mut transaction);
+        let (authority, epoch, changed) = transaction.into_parts();
+        if !changed {
+            return result;
         }
-        let receipt_key = (request.journal_id.clone(), request.worker.clone());
-        if let Some((previous, receipt)) = state.receipts.get(&receipt_key) {
-            if previous != &request {
-                return Err(HandoffError::Invalid);
-            }
-            if receipt.can_execute() == terminal {
-                return Err(if terminal {
-                    HandoffError::Invalid
-                } else {
-                    HandoffError::RecoveryExhausted
-                });
-            }
-            if state
-                .claim_generations
-                .get(&(request.journal_id.clone(), receipt.epoch()))
-                != Some(&scope.generation)
-            {
-                return Err(HandoffError::Fenced);
-            }
-            return Ok(receipt.clone());
+        let failure = fault
+            .filter(|_| result.is_ok())
+            .and_then(|fault| state.faults.remove(&fault));
+        if failure == Some(Failure::BeforeWrite) {
+            return Err(JournalStoreError::Unavailable.into());
         }
-        if !admission
-            && state.admissions.values().any(|record| {
-                matches!(
-                    record,
-                    WorkerAdmissionStatus::Prepared(receipt)
-                        if receipt.request().destination.journal_id == request.journal_id
-                            && receipt.request().destination.worker == request.worker
-                )
-            })
-        {
-            return Err(HandoffError::AdmissionRequired);
-        }
-        let now = self.now(state)?;
-        if request.deadline <= now {
-            return Err(HandoffError::Invalid);
-        }
-        let previous = state.claims.get(&request.journal_id);
-        if previous.is_some_and(|previous| previous.halted) {
-            return Err(HandoffError::RecoveryExhausted);
-        }
-        if previous.map(|previous| previous.claim.epoch()) != request.predecessor {
-            return Err(HandoffError::Fenced);
-        }
-        if let Some(previous) = previous
-            && state
-                .journals
-                .get(&request.journal_id)
-                .is_none_or(|journal| journal.cursor.epoch != previous.claim.epoch())
-        {
-            return Err(HandoffError::Fenced);
-        }
-        let (recoveries, recovery_limit) = match previous {
-            Some(previous) if !matches!(previous.settlement, Some(Settlement::Completed | Settlement::Failed)) => (
-                previous
-                    .recoveries
-                    .checked_add(1)
-                    .ok_or(HandoffError::RecoveryExhausted)?,
-                previous.recovery_limit.min(request.recovery_limit.get()),
-            ),
-            _ => (0, request.recovery_limit.get()),
-        };
-        if terminal {
-            if recoveries <= recovery_limit {
-                return Err(HandoffError::Invalid);
-            }
-        } else if recoveries > recovery_limit {
-            return Err(HandoffError::RecoveryExhausted);
-        }
-        let inherited_target = previous
-            .filter(|previous| !matches!(previous.settlement, Some(Settlement::Completed | Settlement::Failed)))
-            .and_then(|previous| {
-                state
-                    .recovery_targets
-                    .get(&(request.journal_id.clone(), previous.claim.epoch()))
-            })
-            .map(|(_, target)| target.clone());
-        let terminal_repairs = if terminal {
-            let attempts = previous.map_or(0, |previous| previous.terminal_repairs);
-            if attempts >= crate::handoff::MAX_TERMINAL_REPAIRS {
-                let epoch = state
-                    .journals
-                    .get(&request.journal_id)
-                    .ok_or(HandoffError::Fenced)?
-                    .cursor
-                    .epoch
-                    .successor()?;
-                state
-                    .journals
-                    .get_mut(&request.journal_id)
-                    .ok_or(HandoffError::Fenced)?
-                    .cursor
-                    .epoch = epoch;
-                let previous = state.claims.get_mut(&request.journal_id).ok_or(HandoffError::Fenced)?;
-                previous.halted = true;
-                previous.revoked.cancel();
-                return Err(HandoffError::RecoveryExhausted);
-            }
-            attempts + 1
-        } else {
-            0
-        };
-        let failure = state.claim_failure.take();
-        if failure == Some(false) {
-            return Err(HandoffError::Storage(JournalStoreError::Unavailable));
-        }
-        let journal = state.journals.entry(request.journal_id.clone()).or_default();
-        let epoch = journal.cursor.epoch.successor()?;
-        journal.cursor.epoch = epoch;
-        let claim = if terminal {
-            WorkerClaim::confirmed_terminal(request.clone(), epoch)
-        } else {
-            WorkerClaim::confirmed(request.clone(), epoch)
-        };
         state
-            .claim_generations
-            .insert((request.journal_id.clone(), epoch), scope.generation);
-        state.receipts.insert(receipt_key, (request.clone(), claim.clone()));
-        if let Some(previous) = state.claims.insert(
-            request.journal_id.clone(),
-            StoredClaim {
-                claim: claim.clone(),
-                revoked: CancelToken::new(),
-                recoveries: recoveries.min(recovery_limit),
-                recovery_limit,
-                settlement: None,
-                terminal_repairs,
-                halted: false,
-                started: false,
-            },
-        ) {
-            previous.revoked.cancel();
-        }
-        if let Some(target) = inherited_target {
-            state
-                .recovery_targets
-                .insert((request.journal_id.clone(), epoch), (claim.clone(), target));
-        }
-        if failure == Some(true) {
-            return Err(HandoffError::Storage(JournalStoreError::Unavailable));
-        }
-        Ok(claim)
-    }
-
-    fn check_admission(
-        &self,
-        state: &mut MemoryState,
-        request: &WorkerAdmissionRequest,
-        prefix_error: HandoffError,
-    ) -> Result<(), HandoffError> {
-        self.check_locked(state, &request.source)?;
-        if !request.source.can_execute() {
-            return Err(HandoffError::RecoveryExhausted);
-        }
-        if state
-            .recovery_targets
-            .contains_key(&(request.source.journal_id().clone(), request.source.epoch()))
-        {
-            return Err(HandoffError::RecoveryRequired);
-        }
-        if request.destination.journal_id != *request.source.journal_id()
-            || request.destination.predecessor != Some(request.source.epoch())
-            || request.destination.worker == *request.source.worker()
-        {
-            return Err(HandoffError::AdmissionConflict);
-        }
-        let journal = state
             .journals
-            .get(request.source.journal_id())
-            .ok_or(HandoffError::Fenced)?;
-        if request.expected != journal.cursor || request.expected.epoch != request.source.epoch() {
-            return Err(prefix_error);
+            .get_mut(id)
+            .expect("the decision's journal exists")
+            .commit(authority, epoch);
+        if failure == Some(Failure::AfterWrite) {
+            return Err(JournalStoreError::Unavailable.into());
         }
-        let bytes = journal
-            .events
-            .iter()
-            .try_fold(journal.snapshot.as_ref().map_or(0, Vec::len), |total, event| {
-                total.checked_add(event.len())
-            })
-            .ok_or(JournalStoreError::TooLarge)?;
-        if bytes > crate::journal::MAX_LOAD_BYTES || journal.events.len() > crate::journal::MAX_LOAD_EVENTS {
-            return Err(JournalStoreError::TooLarge.into());
-        }
-        let prefix = JournalLoad {
-            cursor: journal.cursor,
-            snapshot: journal.snapshot.clone(),
-            events: journal.events.clone(),
-        };
-        if worker_admission_fingerprint(&prefix) != request.prefix_fingerprint {
-            return Err(HandoffError::AdmissionConflict);
-        }
-        let now = self.now(state)?;
-        if now >= request.source.deadline() || now >= request.destination.deadline {
-            return Err(HandoffError::Deadline);
-        }
-        if state.receipts.contains_key(&(
-            request.destination.journal_id.clone(),
-            request.destination.worker.clone(),
-        )) {
-            return Err(HandoffError::AdmissionConflict);
-        }
-        if state.claims.get(request.source.journal_id()).is_some_and(|source| {
-            source.recoveries >= source.recovery_limit.min(request.destination.recovery_limit.get())
-        }) {
-            return Err(HandoffError::RecoveryExhausted);
-        }
-        Ok(())
+        result
     }
 
-    fn now(&self, state: &mut MemoryState) -> Result<UnixMillis, HandoffError> {
-        let now = UnixMillis::from_system_time(self.clock.now()).ok_or(HandoffError::Deadline)?;
-        if state.last_clock.is_some_and(|previous| now < previous) {
-            return Err(HandoffError::Deadline);
-        }
-        state.last_clock = Some(now);
-        Ok(now)
-    }
-
-    fn check_access_locked(
+    /// Locks the store and runs one authority decision on `id`.
+    fn decide<T, E>(
         &self,
-        state: &mut MemoryState,
+        id: &JournalId,
+        prefix: bool,
+        fault: Option<Fault>,
+        decide: impl FnOnce(&mut Transaction<'_>) -> Result<T, E>,
+    ) -> Result<T, E>
+    where
+        E: From<JournalStoreError>,
+    {
+        self.decide_in(&mut self.lock(), id, prefix, fault, decide)
+    }
+
+    /// Reads `id`'s authority, which is empty for a journal never written.
+    fn inspect<T>(&self, id: &JournalId, read: impl FnOnce(&Authority) -> T) -> T {
+        let state = self.lock();
+        match state.journals.get(id) {
+            Some(journal) => read(&journal.authority),
+            None => read(&Authority::default()),
+        }
+    }
+
+    /// Confirms `claim` without waiting on a store another caller holds.
+    fn confirm_in(
+        &self,
         claim: &WorkerClaim,
         access: ClaimAccess,
-    ) -> Result<(), HandoffError> {
-        self.check_locked(state, claim)?;
-        if access == ClaimAccess::Execution {
-            if !claim.can_execute() {
-                return Err(HandoffError::RecoveryExhausted);
-            }
-            if state
-                .recovery_targets
-                .contains_key(&(claim.journal_id().clone(), claim.epoch()))
-            {
-                return Err(HandoffError::RecoveryRequired);
-            }
-        }
-        Ok(())
+    ) -> Result<std::sync::MutexGuard<'_, MemoryState>, HandoffError> {
+        let mut state = self
+            .state
+            .try_lock()
+            .map_err(|_| HandoffError::Storage(JournalStoreError::Unavailable))?;
+        self.decide_in(&mut state, claim.journal_id(), false, None, |transaction| {
+            transaction.confirm(claim, access)
+        })?;
+        Ok(state)
     }
 
-    fn check_locked(&self, state: &mut MemoryState, claim: &WorkerClaim) -> Result<(), HandoffError> {
-        let scope = state
-            .scopes
-            .get(claim.journal_id())
-            .map_or_else(|| ScopeLedger::default().status(), ScopeLedger::status);
-        if scope.disposition != ScopeDisposition::Active
-            || state
-                .claim_generations
-                .get(&(claim.journal_id().clone(), claim.epoch()))
-                != Some(&scope.generation)
-        {
-            return Err(HandoffError::Fenced);
+    /// The effect-boundary check, which keeps the clock it saw. A check
+    /// revokes nothing, so it wakes no revocation waiter.
+    fn check_in(&self, state: &mut MemoryState, claim: &WorkerClaim, access: ClaimAccess) -> Result<(), HandoffError> {
+        let journal = state.journals.entry(claim.journal_id().clone()).or_default();
+        let mut transaction = journal.transaction(claim.journal_id(), None, self.sample());
+        let current = transaction.current(claim, access);
+        journal.authority = transaction.into_parts().0;
+        current
+    }
+
+    /// A claimed write: `write` runs only while `claim` is current, under the
+    /// same lock its authority was checked with.
+    fn claimed<T>(
+        &self,
+        claim: &WorkerClaim,
+        expected: JournalCursor,
+        write: impl FnOnce(&mut MemoryState) -> Result<T, JournalStoreError>,
+    ) -> Result<T, JournalStoreError> {
+        let mut state = self.lock();
+        self.check_in(&mut state, claim, ClaimAccess::Journal)
+            .map_err(|_| JournalStoreError::Fenced)?;
+        if expected.epoch != claim.epoch() {
+            return Err(JournalStoreError::Fenced);
         }
-        let current = state.claims.get(claim.journal_id()).ok_or(HandoffError::Fenced)?;
-        if current.halted {
-            return Err(HandoffError::RecoveryExhausted);
-        }
-        if current.claim != *claim
-            || current.settlement.is_some()
-            || state
-                .journals
-                .get(claim.journal_id())
-                .is_none_or(|journal| journal.cursor.epoch != claim.epoch())
-        {
-            return Err(HandoffError::Fenced);
-        }
-        let now = self.now(state)?;
-        if now >= claim.deadline() {
-            return Err(HandoffError::Deadline);
-        }
-        Ok(())
+        write(&mut state)
+    }
+
+    fn claim_as(&self, request: ClaimRequest, kind: ClaimKind) -> Result<WorkerClaim, HandoffError> {
+        let id = request.journal_id.clone();
+        self.decide(&id, false, Some(Fault::Claim), |transaction| {
+            transaction.claim(request, kind)
+        })
     }
 }
 
@@ -459,7 +336,7 @@ fn append_locked(
     expected: JournalCursor,
     event: &[u8],
 ) -> Result<JournalCursor, JournalStoreError> {
-    let failure = state.append_failure.take();
+    let failure = state.faults.remove(&Fault::Append);
     let journal = state.journals.entry(id.clone()).or_default();
     if expected.epoch != journal.cursor.epoch {
         return Err(JournalStoreError::Fenced);
@@ -476,14 +353,14 @@ fn append_locked(
     if expected != journal.cursor {
         return Err(JournalStoreError::Fenced);
     }
-    if failure == Some(false) {
+    if failure == Some(Failure::BeforeWrite) {
         return Err(JournalStoreError::Unavailable);
     }
     let receipt = expected.successor()?;
     journal.events.push(event.to_vec());
     journal.last_append = Some((expected, event.to_vec()));
     journal.cursor = receipt;
-    if failure == Some(true) {
+    if failure == Some(Failure::AfterWrite) {
         return Err(JournalStoreError::Unavailable);
     }
     Ok(receipt)
@@ -507,23 +384,7 @@ fn checkpoint_locked(
 #[async_trait]
 impl JournalStore for MemoryJournalStore {
     async fn load(&self, id: &JournalId, bounds: LoadBounds) -> Result<JournalLoad, JournalStoreError> {
-        let mut state = self.state.lock().expect("journal store poisoned");
-        let journal = state.journals.entry(id.clone()).or_default();
-        let bytes = journal
-            .events
-            .iter()
-            .try_fold(journal.snapshot.as_ref().map_or(0, Vec::len), |sum, event| {
-                sum.checked_add(event.len())
-            })
-            .ok_or(JournalStoreError::TooLarge)?;
-        if bytes > bounds.bytes() || journal.events.len() > bounds.events() {
-            return Err(JournalStoreError::TooLarge);
-        }
-        Ok(JournalLoad {
-            cursor: journal.cursor,
-            snapshot: journal.snapshot.clone(),
-            events: journal.events.clone(),
-        })
+        self.lock().journals.entry(id.clone()).or_default().load(bounds)
     }
 
     async fn append(
@@ -532,7 +393,7 @@ impl JournalStore for MemoryJournalStore {
         expected: JournalCursor,
         event: &[u8],
     ) -> Result<JournalCursor, JournalStoreError> {
-        let mut state = self.state.lock().expect("journal store poisoned");
+        let mut state = self.lock();
         append_locked(&mut state, id, expected, event)
     }
 
@@ -542,18 +403,18 @@ impl JournalStore for MemoryJournalStore {
         expected: JournalCursor,
         snapshot: &[u8],
     ) -> Result<(), JournalStoreError> {
-        let mut state = self.state.lock().expect("journal store poisoned");
+        let mut state = self.lock();
         checkpoint_locked(&mut state, id, expected, snapshot)
     }
 
     async fn put_blob(&self, id: &JournalId, digest: &ContentHash, bytes: &[u8]) -> Result<(), JournalStoreError> {
-        let mut state = self.state.lock().expect("journal store poisoned");
+        let mut state = self.lock();
         state.blobs.insert((id.clone(), *digest), bytes.to_vec());
         Ok(())
     }
 
     async fn get_blob(&self, id: &JournalId, digest: &ContentHash) -> Result<Option<Vec<u8>>, JournalStoreError> {
-        let state = self.state.lock().expect("journal store poisoned");
+        let state = self.lock();
         Ok(state.blobs.get(&(id.clone(), *digest)).cloned())
     }
 
@@ -564,7 +425,7 @@ impl JournalStore for MemoryJournalStore {
         digest: &ContentHash,
         bytes: &[u8],
     ) -> Result<(), JournalStoreError> {
-        let mut state = self.state.lock().expect("journal store poisoned");
+        let mut state = self.lock();
         if state.journals.entry(id.clone()).or_default().cursor.epoch != epoch {
             return Err(JournalStoreError::Fenced);
         }
@@ -581,7 +442,7 @@ impl JournalStore for MemoryJournalStore {
         epoch: JournalEpoch,
         digest: &ContentHash,
     ) -> Result<Option<Vec<u8>>, JournalStoreError> {
-        let mut state = self.state.lock().expect("journal store poisoned");
+        let mut state = self.lock();
         if state.journals.entry(id.clone()).or_default().cursor.epoch != epoch {
             return Err(JournalStoreError::Fenced);
         }
@@ -592,86 +453,25 @@ impl JournalStore for MemoryJournalStore {
 #[async_trait]
 impl HandoffStore for MemoryJournalStore {
     async fn scope_status(&self, journal: &JournalId) -> Result<ScopeStatus, HandoffError> {
-        let state = self.state.lock().expect("journal store poisoned");
-        Ok(state
-            .scopes
-            .get(journal)
-            .map_or_else(|| ScopeLedger::default().status(), ScopeLedger::status))
+        Ok(self.inspect(journal, Authority::scope_status))
     }
 
     async fn prepare_worker_admission(
         &self,
         request: WorkerAdmissionRequest,
     ) -> Result<WorkerAdmissionReceipt, HandoffError> {
-        let mut state = self.state.lock().expect("journal store poisoned");
-        let key = (request.source.journal_id().clone(), request.id.as_str().to_owned());
-        if let Some(record) = state.admissions.get(&key) {
-            let receipt = match record {
-                WorkerAdmissionStatus::Prepared(receipt)
-                | WorkerAdmissionStatus::Admitted { admission: receipt, .. } => receipt,
-            };
-            return if receipt.request() == &request {
-                Ok(receipt.clone())
-            } else {
-                Err(HandoffError::AdmissionConflict)
-            };
-        }
-        self.check_admission(&mut state, &request, HandoffError::Fenced)?;
-        if state.admissions.values().any(|record| {
-            let receipt = match record {
-                WorkerAdmissionStatus::Prepared(receipt)
-                | WorkerAdmissionStatus::Admitted { admission: receipt, .. } => receipt,
-            };
-            receipt.request().destination.journal_id == request.destination.journal_id
-                && receipt.request().destination.worker == request.destination.worker
-        }) {
-            return Err(HandoffError::AdmissionConflict);
-        }
-        if state
-            .admissions
-            .keys()
-            .filter(|(id, _)| id == request.source.journal_id())
-            .count()
-            >= MAX_WORKER_ADMISSIONS
-        {
-            return Err(JournalStoreError::TooLarge.into());
-        }
-        let receipt = WorkerAdmissionReceipt::confirmed(request);
-        state
-            .admissions
-            .insert(key, WorkerAdmissionStatus::Prepared(receipt.clone()));
-        Ok(receipt)
+        self.decide(request.source.journal_id(), true, None, |transaction| {
+            transaction.prepare(&request)
+        })
     }
 
     async fn admit_worker_admission(&self, admission: &WorkerAdmissionReceipt) -> Result<WorkerClaim, HandoffError> {
-        let request = admission.request();
-        let key = (request.source.journal_id().clone(), request.id.as_str().to_owned());
-        let mut state = self.state.lock().expect("journal store poisoned");
-        match state.admissions.get(&key) {
-            Some(WorkerAdmissionStatus::Admitted {
-                admission: previous,
-                claim,
-            }) if previous == admission => return Ok(claim.clone()),
-            Some(WorkerAdmissionStatus::Prepared(previous)) if previous == admission => (),
-            _ => return Err(HandoffError::AdmissionConflict),
-        }
-        self.check_admission(&mut state, request, HandoffError::AdmissionConflict)?;
-        let failure = state.claim_failure.take();
-        if failure == Some(false) {
-            return Err(JournalStoreError::Unavailable.into());
-        }
-        let claim = self.claim_state(&mut state, request.destination.clone(), false, true)?;
-        state.admissions.insert(
-            key,
-            WorkerAdmissionStatus::Admitted {
-                admission: admission.clone(),
-                claim: claim.clone(),
-            },
-        );
-        if failure == Some(true) {
-            return Err(JournalStoreError::Unavailable.into());
-        }
-        Ok(claim)
+        self.decide(
+            admission.request().source.journal_id(),
+            true,
+            Some(Fault::Claim),
+            |transaction| transaction.admit(admission),
+        )
     }
 
     async fn worker_admission(
@@ -679,84 +479,33 @@ impl HandoffStore for MemoryJournalStore {
         journal: &JournalId,
         id: &WorkerAdmissionId,
     ) -> Result<Option<WorkerAdmissionStatus>, HandoffError> {
-        Ok(self
-            .state
-            .lock()
-            .expect("journal store poisoned")
-            .admissions
-            .get(&(journal.clone(), id.as_str().to_owned()))
-            .cloned())
+        self.inspect(journal, |authority| authority.worker_admission(journal, id))
     }
 
     async fn claim(&self, request: ClaimRequest) -> Result<WorkerClaim, HandoffError> {
-        self.claim_locked(request, false)
+        self.claim_as(request, ClaimKind::Execution)
     }
 
     async fn claim_terminal(&self, request: ClaimRequest) -> Result<WorkerClaim, HandoffError> {
-        self.claim_locked(request, true)
+        self.claim_as(request, ClaimKind::Terminal)
     }
 
     async fn start(&self, claim: &WorkerClaim) -> Result<(), HandoffError> {
-        let mut state = self.state.lock().expect("journal store poisoned");
-        self.check_locked(&mut state, claim)?;
-        if !claim.can_execute() {
-            return Err(HandoffError::RecoveryExhausted);
-        }
-        if state
-            .recovery_targets
-            .contains_key(&(claim.journal_id().clone(), claim.epoch()))
-        {
-            return Err(HandoffError::RecoveryRequired);
-        }
-        let started = state
-            .claims
-            .get(claim.journal_id())
-            .ok_or(HandoffError::Fenced)?
-            .started;
-        if started {
-            return Err(HandoffError::AlreadyRunning);
-        }
-        let failure = state.start_failure.take();
-        if failure == Some(false) {
-            return Err(HandoffError::Storage(JournalStoreError::Unavailable));
-        }
-        state
-            .claims
-            .get_mut(claim.journal_id())
-            .ok_or(HandoffError::Fenced)?
-            .started = true;
-        if failure == Some(true) {
-            return Err(HandoffError::Storage(JournalStoreError::Unavailable));
-        }
-        Ok(())
+        self.decide(claim.journal_id(), false, Some(Fault::Start), |transaction| {
+            transaction.start(claim)
+        })
     }
 
     fn check(&self, claim: &WorkerClaim) -> Result<(), HandoffError> {
-        let mut state = self.state.lock().expect("journal store poisoned");
-        self.check_locked(&mut state, claim)?;
-        if !claim.can_execute() {
-            return Err(HandoffError::RecoveryExhausted);
-        }
-        if state
-            .recovery_targets
-            .contains_key(&(claim.journal_id().clone(), claim.epoch()))
-        {
-            return Err(HandoffError::RecoveryRequired);
-        }
-        Ok(())
+        self.check_in(&mut self.lock(), claim, ClaimAccess::Execution)
     }
 
     fn check_journal(&self, claim: &WorkerClaim) -> Result<(), HandoffError> {
-        let mut state = self.state.lock().expect("journal store poisoned");
-        self.check_locked(&mut state, claim)
+        self.check_in(&mut self.lock(), claim, ClaimAccess::Journal)
     }
 
     async fn confirm_claim(&self, claim: &WorkerClaim, access: ClaimAccess) -> Result<(), HandoffError> {
-        let mut state = self
-            .state
-            .try_lock()
-            .map_err(|_| HandoffError::Storage(JournalStoreError::Unavailable))?;
-        self.check_access_locked(&mut state, claim, access)
+        self.confirm_in(claim, access).map(drop)
     }
 
     async fn load_claimed(
@@ -765,40 +514,25 @@ impl HandoffStore for MemoryJournalStore {
         access: ClaimAccess,
         bounds: LoadBounds,
     ) -> Result<JournalLoad, HandoffError> {
-        let mut state = self
-            .state
-            .try_lock()
-            .map_err(|_| HandoffError::Storage(JournalStoreError::Unavailable))?;
-        self.check_access_locked(&mut state, claim, access)?;
+        let state = self.confirm_in(claim, access)?;
         let journal = state.journals.get(claim.journal_id()).ok_or(HandoffError::Fenced)?;
-        let bytes = journal
-            .events
-            .iter()
-            .try_fold(journal.snapshot.as_ref().map_or(0, Vec::len), |total, event| {
-                total.checked_add(event.len())
-            })
-            .ok_or(JournalStoreError::TooLarge)?;
-        if bytes > bounds.bytes() || journal.events.len() > bounds.events() {
-            return Err(JournalStoreError::TooLarge.into());
-        }
-        Ok(JournalLoad {
-            cursor: journal.cursor,
-            snapshot: journal.snapshot.clone(),
-            events: journal.events.clone(),
-        })
+        Ok(journal.load(bounds)?)
     }
 
     async fn revoked(&self, claim: &WorkerClaim) {
-        let token = {
-            let state = self.state.lock().expect("journal store poisoned");
-            state
-                .claims
-                .get(claim.journal_id())
-                .filter(|current| current.claim == *claim)
-                .map(|current| current.revoked.clone())
-        };
-        if let Some(token) = token {
-            token.cancelled().await;
+        loop {
+            let changed = {
+                let mut state = self.lock();
+                let journal = state.journals.entry(claim.journal_id().clone()).or_default();
+                if journal
+                    .authority
+                    .revokes(claim.journal_id(), journal.cursor.epoch, claim)
+                {
+                    return;
+                }
+                journal.changed.clone()
+            };
+            changed.cancelled().await;
         }
     }
 
@@ -807,90 +541,27 @@ impl HandoffStore for MemoryJournalStore {
         claim: &WorkerClaim,
         proposed: RecoveryTarget,
     ) -> Result<RecoveryTarget, HandoffError> {
-        let mut state = self.state.lock().expect("journal store poisoned");
-        let key = (claim.journal_id().clone(), claim.epoch());
-        if let Some((receipt, target)) = state.recovery_targets.get(&key) {
-            return if receipt == claim {
-                Ok(target.clone())
-            } else {
-                Err(HandoffError::Fenced)
-            };
-        }
-        self.check_locked(&mut state, claim)?;
-        let failure = state.recovery_target_failure.take();
-        state.recovery_targets.insert(key, (claim.clone(), proposed.clone()));
-        if failure == Some(true) {
-            return Err(HandoffError::Storage(JournalStoreError::Unavailable));
-        }
-        Ok(proposed)
+        self.decide(claim.journal_id(), false, Some(Fault::RecoveryTarget), |transaction| {
+            transaction.recovery_target(claim, proposed)
+        })
     }
 
     async fn bound_recovery_target(&self, claim: &WorkerClaim) -> Result<Option<RecoveryTarget>, HandoffError> {
-        let state = self.state.lock().expect("journal store poisoned");
-        let key = (claim.journal_id().clone(), claim.epoch());
-        if let Some((receipt, target)) = state.recovery_targets.get(&key) {
-            return if receipt == claim {
-                Ok(Some(target.clone()))
-            } else {
-                Err(HandoffError::Fenced)
-            };
-        }
-        let receipt_key = (claim.journal_id().clone(), claim.worker().clone());
-        if state
-            .receipts
-            .get(&receipt_key)
-            .is_some_and(|(_, receipt)| receipt == claim)
-        {
-            Ok(None)
-        } else {
-            Err(HandoffError::Fenced)
-        }
+        self.inspect(claim.journal_id(), |authority| {
+            authority.bound_recovery_target(claim.journal_id(), claim)
+        })
     }
 
     async fn settle(&self, claim: &WorkerClaim, outcome: Settlement) -> Result<(), HandoffError> {
-        if !claim.can_execute() && outcome != Settlement::Failed {
-            return Err(HandoffError::Invalid);
-        }
-        let mut state = self.state.lock().expect("journal store poisoned");
-        let key = (claim.journal_id().clone(), claim.epoch());
-        if let Some((receipt, previous)) = state.settlements.get(&key) {
-            return if receipt == claim && *previous == outcome {
-                Ok(())
-            } else {
-                Err(HandoffError::Invalid)
-            };
-        }
-        if state.recovery_targets.contains_key(&key) && outcome != Settlement::Failed {
-            return Err(HandoffError::Invalid);
-        }
-        let authority = self.check_locked(&mut state, claim);
-        if authority != Ok(())
-            && !(authority == Err(HandoffError::Deadline)
-                && matches!(outcome, Settlement::Cutoff | Settlement::EngineStopped))
-        {
-            return authority;
-        }
-        if authority == Err(HandoffError::Deadline) && self.now(&mut state)? < claim.deadline() {
-            return Err(HandoffError::Deadline);
-        }
-        let failure = state.settlement_failure.take();
-        let current = state.claims.get_mut(claim.journal_id()).ok_or(HandoffError::Fenced)?;
-        current.settlement = Some(outcome);
-        current.revoked.cancel();
-        state.settlements.insert(key, (claim.clone(), outcome));
-        if failure == Some(true) {
-            return Err(HandoffError::Storage(JournalStoreError::Unavailable));
-        }
-        Ok(())
+        self.decide(claim.journal_id(), false, Some(Fault::Settlement), |transaction| {
+            transaction.settle(claim, outcome)
+        })
     }
 
     async fn settlement(&self, claim: &WorkerClaim) -> Result<Option<Settlement>, HandoffError> {
-        let state = self.state.lock().expect("journal store poisoned");
-        Ok(state
-            .settlements
-            .get(&(claim.journal_id().clone(), claim.epoch()))
-            .filter(|(receipt, _)| receipt == claim)
-            .map(|(_, outcome)| *outcome))
+        Ok(self.inspect(claim.journal_id(), |authority| {
+            authority.settlement(claim.journal_id(), claim)
+        }))
     }
 
     async fn append_claimed(
@@ -899,13 +570,9 @@ impl HandoffStore for MemoryJournalStore {
         expected: JournalCursor,
         event: &[u8],
     ) -> Result<JournalCursor, JournalStoreError> {
-        let mut state = self.state.lock().expect("journal store poisoned");
-        self.check_locked(&mut state, claim)
-            .map_err(|_| JournalStoreError::Fenced)?;
-        if expected.epoch != claim.epoch() {
-            return Err(JournalStoreError::Fenced);
-        }
-        append_locked(&mut state, claim.journal_id(), expected, event)
+        self.claimed(claim, expected, |state| {
+            append_locked(state, claim.journal_id(), expected, event)
+        })
     }
 
     async fn checkpoint_claimed(
@@ -914,13 +581,9 @@ impl HandoffStore for MemoryJournalStore {
         expected: JournalCursor,
         snapshot: &[u8],
     ) -> Result<(), JournalStoreError> {
-        let mut state = self.state.lock().expect("journal store poisoned");
-        self.check_locked(&mut state, claim)
-            .map_err(|_| JournalStoreError::Fenced)?;
-        if expected.epoch != claim.epoch() {
-            return Err(JournalStoreError::Fenced);
-        }
-        checkpoint_locked(&mut state, claim.journal_id(), expected, snapshot)
+        self.claimed(claim, expected, |state| {
+            checkpoint_locked(state, claim.journal_id(), expected, snapshot)
+        })
     }
 }
 
@@ -931,16 +594,7 @@ impl ScopeAdminStore for MemoryJournalStore {
         journal: &JournalId,
         change: ScopeChange,
     ) -> Result<ScopeChangeReceipt, ScopeAdminError> {
-        let mut state = self.state.lock().expect("journal store poisoned");
-        let ledger = state.scopes.entry(journal.clone()).or_default();
-        let prior = ledger.status();
-        let receipt = ledger.change(journal, change)?;
-        if ledger.status() != prior
-            && let Some(current) = state.claims.get(journal)
-        {
-            current.revoked.cancel();
-        }
-        Ok(receipt)
+        self.decide(journal, false, None, |transaction| transaction.change_scope(change))
     }
 }
 

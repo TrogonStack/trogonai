@@ -7,7 +7,7 @@ use futures_util::task::noop_waker;
 use std::num::NonZeroU64;
 
 use super::*;
-use crate::handoff::{RecoveryLimit, WorkerAdmissionMetadata, WorkerId};
+use crate::handoff::{RecoveryLimit, WorkerAdmissionMetadata, WorkerId, worker_admission_fingerprint};
 use crate::memory::FixedClock;
 
 fn request(worker: &str, predecessor: Option<JournalEpoch>) -> ClaimRequest {
@@ -524,8 +524,8 @@ fn an_expiry_during_an_exhausted_preparation_cannot_be_rolled_back() {
         }
     }
     block_on(async {
-        // Two claims, the preparation's two samples, and a rolled-back check.
-        let samples = vec![0, 0, 900, 1_000, 950];
+        // Two claims, the preparation's one sample, and a rolled-back check.
+        let samples = vec![0, 0, 1_000, 950];
         let store = MemoryJournalStore::with_clock(Arc::new(ScriptedClock(Mutex::new(samples.into_iter()))));
         let first = store.claim(request("first", None)).await.unwrap();
         let source = store.claim(request("second", Some(first.epoch()))).await.unwrap();
