@@ -1,7 +1,6 @@
 use super::{SlackDecoder, SlackTarget, strip_mentions_of};
 use crate::slack_channel_id::SlackChannelId;
 use crate::slack_ts::SlackTs;
-use channel_acp_port::DecodeInbound;
 use trogon_channel::{ChannelAccount, Command, CommandTriggers, PlatformUserId, SafeToken};
 use trogon_std::time::FixedEpochClock;
 
@@ -33,13 +32,13 @@ fn direct(user: &str, text: &str) -> serde_json::Value {
 fn decode(body: &[u8]) -> Option<(trogon_channel::InboundEvent, SlackTarget)> {
     let account = account();
     let triggers = CommandTriggers::default();
-    SlackDecoder {
+    let decoder = SlackDecoder {
         bot: PlatformUserId::new(BOT).expect("bot"),
         account: &account,
         triggers: &triggers,
         clock: FixedEpochClock::from_secs(1_700_000_123),
-    }
-    .decode(body)
+    };
+    decoder.place(body)
 }
 
 #[test]

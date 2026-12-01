@@ -23,4 +23,5 @@ twilight-http = { workspace = true }
 twilight-model = { workspace = true }
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util", "time"] }
 trogon-std = { workspace = true, features = ["test-support"] }
