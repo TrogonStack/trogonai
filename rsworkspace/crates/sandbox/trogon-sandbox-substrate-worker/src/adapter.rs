@@ -15,9 +15,8 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_protocol::subjects::evidence_subject;
 use trogon_sandbox_protocol::{
-    AuthorityHost, AuthorityHostError, AuthorityResourceId, AuthorityTaskCompletion, AuthorityTaskScope, HeldLease,
-    LifecycleEmitter, Provider, ProviderError, PurgeOutcome as AuthorityPurgeOutcome, held_lease_count,
-    lifecycle_subject, run_phase,
+    AuthorityResourceId, AuthorityTaskCompletion, AuthorityTaskScope, LifecycleEmitter, Provider, ProviderError,
+    held_lease_count, lifecycle_subject, run_phase,
 };
 
 use crate::actor_index::{ActorClaimId, ActorEntry, ActorIndex, ActorOwner, ActorUid, claim};
@@ -30,6 +29,7 @@ use crate::template::{TemplateKey, TemplateRegistry};
 use crate::workspace::{self, WORKSPACE_DIR};
 
 mod active_lease;
+mod authority_host;
 mod constants;
 mod image_reference;
 mod purge_outcome;
@@ -1078,50 +1078,6 @@ impl SubstrateProvider {
             }
         });
         Ok(outcome)
-    }
-}
-
-#[async_trait]
-impl AuthorityHost for SubstrateProvider {
-    fn loss_ledger(&self) -> Option<std::sync::Arc<trogon_sandbox_protocol::AttemptLedger>> {
-        self.dispatch_ledger().cloned()
-    }
-
-    async fn held_leases(&self) -> Result<Vec<HeldLease>, AuthorityHostError> {
-        Ok(self
-            .custody
-            .lock()
-            .await
-            .values()
-            .filter(|held| held.phase.get() != ActorPhase::Preparing)
-            .map(|held| HeldLease::Provider {
-                lease_id: held.entry.lease_id.clone(),
-                provider: ProviderKind::Substrate,
-                resource_id: held.resource.clone(),
-            })
-            .collect())
-    }
-
-    async fn purge(&self, lease: &HeldLease) -> Result<AuthorityPurgeOutcome, AuthorityHostError> {
-        let HeldLease::Provider {
-            lease_id,
-            provider: ProviderKind::Substrate,
-            resource_id,
-        } = lease
-        else {
-            return Ok(AuthorityPurgeOutcome::Stale);
-        };
-        if self.completion.is_completed(lease_id, resource_id) {
-            return Ok(AuthorityPurgeOutcome::Settled);
-        }
-        match self
-            .cancel_expected(lease_id, CancelIntent::Purge, Some(resource_id))
-            .await
-        {
-            Ok(true) => Ok(AuthorityPurgeOutcome::Purged),
-            Ok(false) => Ok(AuthorityPurgeOutcome::Stale),
-            Err(error) => Err(AuthorityHostError::Failed(Box::new(error))),
-        }
     }
 }
 

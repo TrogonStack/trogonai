@@ -27,7 +27,7 @@
     "rsworkspace/crates/sandbox/trogon-sandbox-fence-helper/src/state_db.rs": 2042,
     "rsworkspace/crates/sandbox/trogon-sandbox-file-ops/tests/fs_root.rs": 1203,
     "rsworkspace/crates/sandbox/trogon-sandbox-firecracker-worker/src/adapter.rs": 1202,
-    "rsworkspace/crates/sandbox/trogon-sandbox-firecracker-worker/src/worker.rs": 1033,
+    "rsworkspace/crates/sandbox/trogon-sandbox-firecracker-worker/src/worker.rs": 1032,
     "rsworkspace/crates/sandbox/trogon-sandbox-fly-worker/tests/provider_lifecycle.rs": 1179,
     "rsworkspace/crates/sandbox/trogon-sandbox-k8s-worker/tests/support/mod.rs": 1141,
     "rsworkspace/crates/sandbox/trogon-sandbox-kubevirt-worker/tests/fake_cluster/mod.rs": 1593,
@@ -40,7 +40,7 @@
     "rsworkspace/crates/sandbox/trogon-sandbox-providers/src/k8s_ownership_provider/tests.rs": 1122,
     "rsworkspace/crates/sandbox/trogon-sandbox-subprocess-worker/src/isolation/mount_plan.rs": 2013,
     "rsworkspace/crates/sandbox/trogon-sandbox-subprocess-worker/tests/seatbelt_read_bypass.rs": 1250,
-    "rsworkspace/crates/sandbox/trogon-sandbox-substrate-worker/src/adapter.rs": 1231,
+    "rsworkspace/crates/sandbox/trogon-sandbox-substrate-worker/src/adapter.rs": 1191,
     "rsworkspace/crates/sandbox/trogon-sandbox-substrate-worker/src/proto/substrate.ateapi.v1.rs": 1228,
     "rsworkspace/crates/sandbox/trogon-sandbox-substrate-worker/src/proto/substrate.ateapi.v1.tonic.rs": 1094
   }

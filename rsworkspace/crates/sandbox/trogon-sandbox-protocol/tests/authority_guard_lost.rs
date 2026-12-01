@@ -290,9 +290,9 @@ async fn off_mode_still_reports_lost_attempts_but_never_asks_about_held_leases()
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_guard_without_a_loss_ledger_reports_nothing() -> TestResult {
+async fn a_guard_over_a_ledger_host_reports_its_losses_without_being_told() -> TestResult {
     let worker = Worker::new()?;
-    worker.lost("gone", LostBackend::Gone).await?;
+    let lost = worker.lost("gone", LostBackend::Gone).await?;
     let broker = ReportingBroker::new(LostLeaseOutcome::Ended);
     let mut guard = AuthorityGuard::new(
         AuthorityConfig::new(AuthorityMode::Enforce),
@@ -305,7 +305,7 @@ async fn a_guard_without_a_loss_ledger_reports_nothing() -> TestResult {
     );
 
     guard.tick().await;
-    assert!(broker.requests().is_empty());
+    assert_eq!(broker.reported(), vec![vec![lost]]);
     Ok(())
 }
 
