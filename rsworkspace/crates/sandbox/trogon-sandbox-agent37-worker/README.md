@@ -25,7 +25,9 @@ NATS, and keeps what it created recoverable across restarts. The
   marker in their metadata, so the worker only ever deletes what it created.
 - `Agent37Worker` serves a provider on NATS: targeted lease dispatch through the
   durable attempt ledger, cleanup requests, lease operations, heartbeats and the
-  authority check.
+  authority check. It announces targeted dispatch only with `SANDBOX_DISPATCH_VERIFY=require`
+  and the broker's public keys, because it runs a cleanup only when the broker signed it
+  for that assignment.
 
 ## Behavior
 

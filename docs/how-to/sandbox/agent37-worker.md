@@ -15,6 +15,10 @@ Broker clients request this provider with `agent37` in `provider_pref`.
 1. Choose the Agent37 template every lease boots from. The template must provide
    `sh`, `timeout`, `mktemp`, `base64`, `dd`, `env`, `mv`, `chmod` and `rm`.
 1. Set `TROGON_SANDBOX_NATS_URL` to the broker's NATS account.
+1. Set `SANDBOX_DISPATCH_VERIFY=require` and the broker's public keys, as
+   [Sign worker dispatches](./sign-worker-dispatches.md) describes. The worker runs
+   a cleanup only when the broker signed it, so without required signatures it
+   announces legacy dispatch, which it does not serve, and gets no leases.
 1. Start the worker binary with the settings below.
 1. Request an `agent37` lease through the broker whose image names the template.
    Verify create, command, file, port and pause flows against the account before
@@ -89,7 +93,7 @@ only suspend is unsupported.
 cargo test -p trogon-sandbox-agent37-worker
 ```
 
-The default suite runs against a local HTTP fake of the Agent37 API. The live test needs a real `AGENT37_API_KEY` and runs only
+The default suite runs against a local HTTP fake of the Agent37 API, and starts NATS in a container through Docker. The live test needs a real `AGENT37_API_KEY` and runs only
 when `TROGON_SANDBOX_AGENT37_LIVE_TEST=1` is set:
 
 ```sh
