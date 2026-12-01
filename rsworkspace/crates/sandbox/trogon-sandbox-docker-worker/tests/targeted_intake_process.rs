@@ -545,7 +545,7 @@ async fn assigned_rollback_refuses_before_restoring_or_replacing_exact_native_cu
         let native_mutations_unchanged = effects.checkpoint()? == before_effects;
         let cleanup_response: ProviderCleanupResponse = serde_json::from_value(cleanup(&nats, &signer, old, &worker_id).await?)?;
         let cleanup_accepted = exact_cleanup(&cleanup_response, old);
-        let cleanup_native_absent = native.absent(old_grant.sandbox_id.as_str()).await?;
+        let cleanup_native_absent = native.wait_absent(old_grant.sandbox_id.as_str()).await.is_ok();
         let cleanup_replay: ProviderCleanupResponse = serde_json::from_value(cleanup(&nats, &signer, old, &worker_id).await?)?;
         let cleanup_replayed = cleanup_replay == cleanup_response && exact_cleanup(&cleanup_replay, old);
         let sentinel_after_cleanup = sentinel_pin.verify(&native, &docker, &sentinel.lease_id).await.is_ok();
@@ -733,7 +733,7 @@ async fn assigned_lease_cleanup_survives_canonical_fence_loss_without_restoring_
         let foreign_authority_unchanged = before_foreign == before_cleanup;
         let response: ProviderCleanupResponse = serde_json::from_value(cleanup(&nats, &signer, &old, &worker_id).await?)?;
         let cleanup_accepted = exact_cleanup(&response, &old);
-        let old_absent_under_fault = native.absent(old_grant.sandbox_id.as_str()).await?;
+        let old_absent_under_fault = native.wait_absent(old_grant.sandbox_id.as_str()).await.is_ok();
         let replay: ProviderCleanupResponse = serde_json::from_value(cleanup(&nats, &signer, &old, &worker_id).await?)?;
         let exact_cleanup_replayed = exact_cleanup(&replay, &old) && replay == response;
         let sentinel_preserved = sentinel_pin.verify(&native, &docker, &sentinel.lease_id).await.is_ok();
@@ -764,7 +764,7 @@ async fn assigned_lease_cleanup_survives_canonical_fence_loss_without_restoring_
                 .is_ok_and(|response| exact_cleanup(&response, assigned)),
             Err(_) => false,
         };
-        let absent = native.absent(grant.sandbox_id.as_str()).await.unwrap_or(false);
+        let absent = native.wait_absent(grant.sandbox_id.as_str()).await.is_ok();
         physical_cleanup_ok &= cleaned && absent;
     }
     let stopped = worker.stop_gracefully().await;
