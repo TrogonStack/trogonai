@@ -29,6 +29,8 @@ use serde_json::{Value, json};
 
 #[path = "support/private_modes.rs"]
 mod private_modes;
+#[path = "support/turn_guidance.rs"]
+mod turn_guidance;
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
@@ -380,11 +382,11 @@ fn a_new_prompt_after_a_kill_during_the_stream_keeps_the_interrupted_prompt_in_h
     let conversation = last_conversation(&fixture);
     let first = conversation
         .iter()
-        .position(|m| m["role"] == "user" && m["content"] == "Do the thing.")
+        .position(|m| m["role"] == "user" && m["content"] == turn_guidance::guided("Do the thing."))
         .unwrap_or_else(|| panic!("the interrupted prompt is missing: {conversation:#?}"));
     let next = conversation
         .iter()
-        .position(|m| m["role"] == "user" && m["content"] == "Are you done?")
+        .position(|m| m["role"] == "user" && m["content"] == turn_guidance::guided("Are you done?"))
         .unwrap_or_else(|| panic!("the new prompt is missing: {conversation:#?}"));
     assert!(first < next, "{conversation:#?}");
     // Streamed words never reached a durable record, so nothing replays them.
@@ -437,7 +439,11 @@ fn a_new_prompt_after_a_kill_during_a_tool_keeps_the_interrupted_turn_and_its_ca
     assert_interrupted_call_is_shown(&conversation);
     let last = conversation.last().unwrap();
     assert_eq!(last["role"], "user", "{conversation:#?}");
-    assert_eq!(last["content"], "Are you done?", "{conversation:#?}");
+    assert_eq!(
+        last["content"],
+        turn_guidance::guided("Are you done?"),
+        "{conversation:#?}"
+    );
     assert_eq!(
         effects(&fixture).iter().filter(|line| *line == "EFFECT").count(),
         1,
