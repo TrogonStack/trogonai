@@ -7,7 +7,7 @@ use trogon_sandbox_contract::{GuestAccelerator, ProviderDispatchPayload, RunComm
 use trogon_sandbox_darwin_runtime::DarwinRuntime;
 
 #[tokio::test]
-#[ignore = "requires a Metal-enabled TROGON_DARWIN_MANIFEST and operator-supplied matrix workload and library"]
+#[ignore = "needs Apple silicon, a Metal-enabled guest and a matrix workload and library: set TROGON_DARWIN_MANIFEST, TROGON_DARWIN_METAL_PROGRAM and TROGON_DARWIN_METAL_LIBRARY and use --ignored"]
 async fn operator_guest_metal_known_answer() -> Result<()> {
     let env_path = |name: &str| {
         SystemEnv

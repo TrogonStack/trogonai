@@ -7,7 +7,7 @@ use trogon_sandbox_contract::{ProviderDispatchPayload, RunCommandRequest, RunCom
 use trogon_sandbox_darwin_runtime::{DarwinLease, DarwinRuntime};
 
 #[tokio::test]
-#[ignore = "requires TROGON_DARWIN_MANIFEST with an entitled Apple host, a flush-capable guest and cold_disk_snapshots"]
+#[ignore = "needs Apple silicon, an entitled VM host and a flush-capable guest with cold_disk_snapshots: set TROGON_DARWIN_MANIFEST and use --ignored"]
 async fn operator_guest_cold_fork() -> Result<()> {
     let path = PathBuf::from(
         SystemEnv
