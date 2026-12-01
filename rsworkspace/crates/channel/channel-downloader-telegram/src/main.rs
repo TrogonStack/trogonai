@@ -74,6 +74,7 @@ async fn serve(settings: &BridgeSettings, max_bytes: MaxBytes) -> anyhow::Result
         objects: &objects,
         files: &TelegramFiles::new(Bot::new(settings.bot_token.as_str())),
         account: &settings.account,
+        group_admission: settings.group_admission,
         max_bytes: max_bytes.get(),
         limit,
         retry_pause: RETRY_PAUSE,

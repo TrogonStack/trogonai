@@ -263,9 +263,8 @@ where
     /// the chat is the sender's own (a direct message), or the sender is
     /// unknown too.
     async fn adopt(&self, event: &InboundEvent) -> Result<Option<PrincipalId>, ChannelStoreError> {
-        if self.group_admission == GroupAdmission::Manual
-            || sender_endpoint(self.account, &event.sender) == event.endpoint
-        {
+        let sender = sender_endpoint(self.account, &event.sender);
+        if !self.group_admission.may_open(&event.endpoint, &sender) {
             return Ok(None);
         }
         let Some(adopter) = self.sender_principal(event).await? else {

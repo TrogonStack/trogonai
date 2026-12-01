@@ -20,7 +20,8 @@ pub const INBOUND_DURABLE: &str = "channel-downloader-telegram";
 /// what the consumer has handed over waits, marked in progress meanwhile.
 pub const CONCURRENT_DOWNLOADS: usize = 4;
 
-/// How long the first retry of a failed fetch waits. Doubling over the
+/// How long the first retry of a failed fetch, or of a file in a chat the
+/// bridge may yet open, waits. Doubling over the
 /// consumer's deliveries, it gives a platform that is having a bad minute over
 /// a minute, and a reader still hears of the failure while it can matter.
 pub const RETRY_PAUSE: std::time::Duration = std::time::Duration::from_secs(5);

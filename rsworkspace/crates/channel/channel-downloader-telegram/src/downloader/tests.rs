@@ -1,7 +1,7 @@
 use super::{DownloadError, Downloader, Handled};
 use crate::fetch::{FetchError, FetchFile};
 use async_nats::jetstream::consumer::{PullConsumer, pull};
-use channel_acp_port::DeliveryLimit;
+use channel_acp_port::{DeliveryLimit, GroupAdmission};
 use futures::StreamExt;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
@@ -16,6 +16,7 @@ use trogon_nats::test_support::JetStreamTestServer;
 
 const LINKED_CHAT: i64 = 42;
 const UNLINKED_CHAT: i64 = 7;
+const GROUP: i64 = -100;
 const MAX_BYTES: u64 = 1_000;
 const RETRY_PAUSE: Duration = Duration::from_millis(50);
 
@@ -100,30 +101,43 @@ fn handle(id: &str) -> PlatformRef {
     PlatformRef::new(id).expect("valid handle")
 }
 
-/// A direct message in `chat` carrying `content`, its text or its file.
-fn update(update_id: u64, chat: i64, field: &str, content: serde_json::Value) -> Vec<u8> {
+/// A message from `from` in `chat` carrying `content`, its text or its file.
+fn update(update_id: u64, chat: serde_json::Value, from: i64, field: &str, content: serde_json::Value) -> Vec<u8> {
     let mut message = serde_json::json!({
         "message_id": update_id,
         "date": 1_700_000_000,
-        "chat": { "id": chat, "type": "private", "first_name": "Test" },
-        "from": { "id": chat, "is_bot": false, "first_name": "Test" },
+        "chat": chat,
+        "from": { "id": from, "is_bot": false, "first_name": "Test" },
     });
     message[field] = content;
     serde_json::to_vec(&serde_json::json!({ "update_id": update_id, "message": message })).expect("serialize update")
 }
 
-fn document(update_id: u64, chat: i64, file_id: &str, size: u32) -> Vec<u8> {
-    let file = serde_json::json!({
+fn direct(chat: i64) -> serde_json::Value {
+    serde_json::json!({ "id": chat, "type": "private", "first_name": "Test" })
+}
+
+fn file(file_id: &str, size: u32) -> serde_json::Value {
+    serde_json::json!({
         "file_id": file_id,
         "file_unique_id": format!("u-{file_id}"),
         "file_size": size,
         "mime_type": "application/pdf",
-    });
-    update(update_id, chat, "document", file)
+    })
+}
+
+fn document(update_id: u64, chat: i64, file_id: &str, size: u32) -> Vec<u8> {
+    update(update_id, direct(chat), chat, "document", file(file_id, size))
+}
+
+/// A file `from` sent in [`GROUP`], which no principal owns.
+fn group_document(update_id: u64, from: i64, file_id: &str) -> Vec<u8> {
+    let group = serde_json::json!({ "id": GROUP, "type": "group", "title": "Test" });
+    update(update_id, group, from, "document", file(file_id, 3))
 }
 
 fn text(update_id: u64, chat: i64) -> Vec<u8> {
-    update(update_id, chat, "text", serde_json::json!("no file here"))
+    update(update_id, direct(chat), chat, "text", serde_json::json!("no file here"))
 }
 
 struct World {
@@ -231,6 +245,7 @@ impl World {
             objects: &self.objects,
             files,
             account: &self.account,
+            group_admission: GroupAdmission::Manual,
             max_bytes: MAX_BYTES,
             limit: DeliveryLimit::from_max_deliver(2),
             retry_pause: RETRY_PAUSE,
@@ -302,6 +317,71 @@ async fn an_unlinked_chats_file_and_a_plain_message_are_acked_without_a_fetch() 
             .await
             .expect("read")
     );
+    assert!(world.settled().await);
+}
+
+/// The message that opens a room reaches the downloader before the bridge has
+/// linked it: the file waits for the link and is fetched once it is there.
+#[tokio::test]
+async fn a_file_in_a_room_the_bridge_is_about_to_open_waits_for_the_link() {
+    let world = world().await;
+    let files = Files::answering([Answer::Bytes(b"one")]);
+    let mut downloader = world.downloader(&files);
+    downloader.group_admission = GroupAdmission::LinkedSender;
+
+    world.publish(group_document(1, LINKED_CHAT, "doc-1")).await;
+    let first = downloader.handle(&world.next().await).await.expect("handled");
+    assert_eq!(first, Handled::Retry { after: RETRY_PAUSE });
+    assert_eq!(files.asked.get(), 0, "nothing is fetched before the room is linked");
+
+    let adopter = PrincipalId::new("telegram-42").expect("valid principal");
+    world
+        .store
+        .adopt_room(&adopter, &endpoint(GROUP))
+        .await
+        .expect("adopted");
+    let second = downloader.handle(&world.next().await).await.expect("handled");
+    assert!(
+        matches!(second, Handled::Recorded(MediaRecord::Ready { .. })),
+        "{second:?}"
+    );
+    assert!(world.settled().await);
+}
+
+/// A room nobody opens is waited for only as long as deliveries remain.
+#[tokio::test]
+async fn a_file_in_a_room_that_is_never_opened_is_dropped_on_the_last_delivery() {
+    let world = world().await;
+    let files = Files::default();
+    let mut downloader = world.downloader(&files);
+    downloader.group_admission = GroupAdmission::LinkedSender;
+
+    world.publish(group_document(1, LINKED_CHAT, "doc-1")).await;
+    let first = downloader.handle(&world.next().await).await.expect("handled");
+    let last = downloader.handle(&world.next().await).await.expect("handled");
+    assert_eq!(first, Handled::Retry { after: RETRY_PAUSE });
+    assert_eq!(last, Handled::Unlinked);
+    assert_eq!(files.asked.get(), 0);
+    assert!(world.settled().await);
+}
+
+/// Where the bridge opens nothing, an unlinked file is dropped at once: a
+/// stranger's direct message, and any room under manual admission.
+#[tokio::test]
+async fn a_file_in_a_chat_the_bridge_will_not_open_is_dropped_at_once() {
+    let world = world().await;
+    let files = Files::default();
+    let mut downloader = world.downloader(&files);
+
+    world.publish(group_document(1, LINKED_CHAT, "doc-1")).await;
+    let room = downloader.handle(&world.next().await).await.expect("handled");
+    downloader.group_admission = GroupAdmission::LinkedSender;
+    world.publish(document(2, UNLINKED_CHAT, "doc-2", 8)).await;
+    let direct = downloader.handle(&world.next().await).await.expect("handled");
+
+    assert_eq!(room, Handled::Unlinked);
+    assert_eq!(direct, Handled::Unlinked);
+    assert_eq!(files.asked.get(), 0);
     assert!(world.settled().await);
 }
 

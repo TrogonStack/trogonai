@@ -4,11 +4,13 @@ mod tests;
 use std::time::Duration;
 
 use async_nats::jetstream::{AckKind, Message};
-use channel_acp_port::{DeliveryLimit, interval_after, one_line};
-use teloxide::types::{Update, UpdateKind};
+use channel_acp_port::{DeliveryLimit, GroupAdmission, interval_after, one_line};
+use teloxide::types::{Message as TelegramMessage, Update, UpdateKind};
 use tokio::sync::Semaphore;
 use tracing::{info, warn};
-use trogon_channel::{ChannelAccount, ChannelStore, ChannelStoreError, MediaRecord, MediaWrite, SafeToken};
+use trogon_channel::{
+    ChannelAccount, ChannelStore, ChannelStoreError, Endpoint, MediaRecord, MediaWrite, PlatformUserId, SafeToken,
+};
 use trogon_nats::jetstream::{ClaimResolveError, ClaimResolver, ObjectStoreGet, ObjectStorePut};
 
 use crate::fetch::{FetchError, FetchFile};
@@ -20,7 +22,8 @@ pub enum Handled {
     /// Not a message with a file in it.
     NoMedia,
     /// A file in a chat no principal owns: dropped before the token is spent
-    /// (ADR#0044: authorization precedes credential use).
+    /// (ADR#0044: authorization precedes credential use). A chat the bridge may
+    /// yet open is retried first, and only dropped once deliveries run out.
     Unlinked,
     /// Its outcome is already recorded: a redelivery has nothing to do, and a
     /// failure has nothing to add.
@@ -54,6 +57,9 @@ pub struct Downloader<'a, F, O, S> {
     pub objects: &'a O,
     pub files: &'a F,
     pub account: &'a ChannelAccount,
+    /// Who the bridge lets open a chat no principal owns: the downloader opens
+    /// none, but waits for the bridge where it might.
+    pub group_admission: GroupAdmission,
     /// The largest file fetched, in bytes.
     pub max_bytes: u64,
     /// The consumer's delivery limit: the delivery that reaches it is the last.
@@ -130,6 +136,13 @@ where
         };
         let endpoint = self.account.endpoint_for(&SafeToken::from(message.chat.id.0));
         if self.store.principal_for(&endpoint).await?.is_none() {
+            // The bridge reads the same stream at its own pace, and the message
+            // carrying this file may be the one that opens the chat.
+            if self.may_be_opened(message, &endpoint) && !self.limit.is_last(delivered) {
+                return Ok(Handled::Retry {
+                    after: backoff(self.retry_pause, delivered),
+                });
+            }
             return Ok(Handled::Unlinked);
         }
         let handle = &attachment.platform_ref;
@@ -177,6 +190,16 @@ where
             }
             MediaWrite::AlreadyRecorded => Ok(Handled::AlreadyRecorded),
         }
+    }
+
+    /// Whether the bridge might still link an unlinked `chat`. Whether this
+    /// sender is linked is not asked: someone else's message, ahead of this one
+    /// in the bridge's lane for the chat, may open it too.
+    fn may_be_opened(&self, message: &TelegramMessage, chat: &Endpoint) -> bool {
+        message.from.as_ref().is_some_and(|from| {
+            let sender = self.account.endpoint_for(PlatformUserId::from(from.id.0).token());
+            self.group_admission.may_open(chat, &sender)
+        })
     }
 }
 
