@@ -12,6 +12,8 @@ use crate::resolved_digest::ResolvedDigestError;
 pub enum DispatchTransactionError {
     #[error("lease has no dispatch attempt")]
     MissingAttempt,
+    #[error("credential policy revoke: {0}")]
+    CredentialPolicyRevoke(#[from] trogon_sandbox_credential_broker::PolicyStoreError),
     #[error("target worker missing")]
     MissingTargetWorker,
     #[error("lease changed during update")]

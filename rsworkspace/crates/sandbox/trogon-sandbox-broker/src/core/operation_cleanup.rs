@@ -247,6 +247,10 @@ impl BrokerCore {
                 }
             }
         }
+        // Before the refund, whose receipt makes a retry skip the gauge, so a
+        // failed revoke leaves the cleanup unsettled and a retry deletes it.
+        self.try_revoke_credential_policy(&record.tenant, &allocation.lease_id)
+            .await?;
         let refunded = self
             .quota
             .release_attempt(&allocation.reservation, &self.quota_limits())
@@ -270,8 +274,6 @@ impl BrokerCore {
                 .clear_if_matches(&record.tenant, name, &allocation.lease_id)
                 .await?;
         }
-        self.revoke_credential_policy(&record.tenant, &allocation.lease_id)
-            .await;
         if refunded {
             self.metrics.dec_active_leases(record.tenant.as_str());
         }

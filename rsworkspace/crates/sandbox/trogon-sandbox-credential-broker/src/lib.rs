@@ -50,6 +50,7 @@ mod stored_policy;
 mod token_record;
 mod token_store;
 mod token_store_error;
+mod when_missing;
 
 pub use audit_error::AuditError;
 pub use audit_logger::AuditLogger;

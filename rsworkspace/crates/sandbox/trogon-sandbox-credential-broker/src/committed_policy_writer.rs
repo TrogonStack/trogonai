@@ -20,6 +20,17 @@ pub trait CommittedPolicyWriter: Send + Sync {
         references: HashSet<PullSecretId>,
     ) -> Result<u64, PolicyStoreError>;
 
+    /// Commits `references` for a lease whose policy is already committed and returns the revision, as
+    /// [`Self::commit`] does. A lease with no committed policy, never committed or revoked since, is refused with
+    /// [`PolicyStoreError::NotCommitted`], so a change that lands after the lease's release cannot bring its policy
+    /// back.
+    async fn amend(
+        &self,
+        tenant: &TenantId,
+        lease: &LeaseId,
+        references: HashSet<PullSecretId>,
+    ) -> Result<u64, PolicyStoreError>;
+
     /// Deletes the lease's record. Deleting a record that is not there is fine.
     async fn revoke(&self, tenant: &TenantId, lease: &LeaseId) -> Result<(), PolicyStoreError>;
 }
