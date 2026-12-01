@@ -6,7 +6,7 @@ mod guest_lifecycle;
 mod lease_loss;
 mod resource_cleanup;
 mod retained_snapshots;
-mod signed_cleanup;
+mod targeted_cleanup;
 pub use checkpoint_error::CheckpointError;
 use checkpoint_error::failed;
 use constants::NO_TTL_RESERVATION_SPAN;
