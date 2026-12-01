@@ -51,6 +51,7 @@ pub struct InvocationAdapter {
     table: ResourceTable,
     registry: InvocationRegistry,
     authority: CapabilityAuthority,
+    cancellation: CancelToken,
 }
 
 impl InvocationAdapter {
@@ -61,7 +62,14 @@ impl InvocationAdapter {
             table: ResourceTable::new(),
             registry: InvocationRegistry::default(),
             authority: CapabilityAuthority::new(profile),
+            cancellation: CancelToken::new(),
         }
+    }
+
+    /// Makes `cancellation` a request every invocation reads as its own, so a
+    /// guest hears of it as soon as it is made.
+    pub(crate) fn set_cancellation(&mut self, cancellation: CancelToken) {
+        self.cancellation = cancellation;
     }
 
     /// The authority this adapter revalidates before an effect.
@@ -182,7 +190,8 @@ impl InvocationAdapter {
 
     /// Whether this invocation has been cancelled.
     pub fn is_cancelled(&self, invocation: &Resource<CallResource>) -> Result<bool, InvocationError> {
-        Ok(self.minted(invocation)?.invocation.cancel_token().is_cancelled())
+        let minted = self.minted(invocation)?;
+        Ok(self.cancellation.is_cancelled() || minted.invocation.cancel_token().is_cancelled())
     }
 
     /// The cancellation token shared with this invocation's async work.

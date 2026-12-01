@@ -355,6 +355,56 @@ async fn a_cancelled_check_answers_cancelled_not_the_signal_that_stopped_it() {
     assert_eq!(receipts.find("format").expect("readable"), None);
 }
 
+/// Cancels the call while it looks for a receipt, the last step before a check
+/// is reused or started.
+struct CancellingReceipts {
+    receipts: Arc<dyn CheckReceiptStore>,
+    cancel: CancelToken,
+}
+
+impl CheckReceiptStore for CancellingReceipts {
+    fn find(&self, check: &str) -> std::io::Result<Option<Vec<u8>>> {
+        let found = self.receipts.find(check);
+        self.cancel.cancel();
+        found
+    }
+
+    fn save(&self, check: &str, receipt: &[u8]) -> std::io::Result<()> {
+        self.receipts.save(check, receipt)
+    }
+}
+
+#[tokio::test]
+async fn a_call_cancelled_before_the_check_starts_neither_runs_nor_reuses_it() {
+    if artifact().is_none() {
+        return;
+    }
+    let fixture = Fixture::new();
+    let receipts: Arc<dyn CheckReceiptStore> = Arc::new(MemoryCheckReceipts::default());
+    // The first pass finds no receipt to reuse, the second finds a matching one.
+    for recorded_runs in [0, 1] {
+        let cancel = CancelToken::new();
+        let roles = fixture
+            .roles(
+                fixture.check(),
+                Arc::new(CancellingReceipts {
+                    receipts: Arc::clone(&receipts),
+                    cancel: cancel.clone(),
+                }),
+            )
+            .await;
+        match run_until(&roles, r#"{"name":"format"}"#, cancel).await {
+            Err(RoleCallError::Role(error)) => assert!(matches!(*error, CallError::Cancelled), "{error:?}"),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(fixture.runs(), recorded_runs, "a cancelled call must not run the check");
+
+        let roles = fixture.roles(fixture.check(), Arc::clone(&receipts)).await;
+        format(&roles).await;
+        assert_eq!(fixture.runs(), 1);
+    }
+}
+
 #[tokio::test]
 async fn a_receipt_on_disk_is_reused_by_a_new_host_and_a_damaged_one_is_not() {
     if artifact().is_none() {

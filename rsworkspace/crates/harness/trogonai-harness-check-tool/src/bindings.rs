@@ -59,9 +59,7 @@ impl Guest for Component {
                 "this component only implements `{NAME}`"
             )));
         }
-        if context.cancelled() {
-            return Err(CallError::Cancelled);
-        }
+        ensure_not_cancelled(&context)?;
         let declared = check_receipts::declared();
         let check = select(&request.input_json, &declared)?;
         let workspace = context
@@ -71,16 +69,24 @@ impl Guest for Component {
             .map(|workspace| workspace.value.clone())
             .ok_or_else(|| CallError::Failed("no workspace was admitted".to_owned()))?;
 
-        let program = match check_receipts::program_identity(check.name.clone()).await {
+        // Each step below may hash large files, so a call cancelled meanwhile
+        // stops here: it neither reuses a pass nor starts the check.
+        let identity = check_receipts::program_identity(check.name.clone()).await;
+        ensure_not_cancelled(&context)?;
+        let program = match identity {
             Ok(identity) => identity,
             Err(error) => return Ok(unavailable(&check, &receipt_reason(error))),
         };
         let before = snapshot(&check, &program, &workspace).await;
-        if let Ok(known) = &before
-            && let Ok(Some(receipt)) = check_receipts::find(check.name.clone()).await
-            && receipt.fingerprint.sha256 == known.fingerprint.sha256
-        {
-            return Ok(answer(&check, receipt.exit_code, &receipt.output, Reuse::Reused));
+        ensure_not_cancelled(&context)?;
+        if let Ok(known) = &before {
+            let found = check_receipts::find(check.name.clone()).await;
+            ensure_not_cancelled(&context)?;
+            if let Ok(Some(receipt)) = found
+                && receipt.fingerprint.sha256 == known.fingerprint.sha256
+            {
+                return Ok(answer(&check, receipt.exit_code, &receipt.output, Reuse::Reused));
+            }
         }
 
         let (code, output) = run(&context, &check).await?;
@@ -105,6 +111,14 @@ impl Guest for Component {
             },
         };
         Ok(answer(&check, code, &output, reuse))
+    }
+}
+
+fn ensure_not_cancelled(context: &Invocation) -> Result<(), CallError> {
+    if context.cancelled() {
+        Err(CallError::Cancelled)
+    } else {
+        Ok(())
     }
 }
 
