@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 use async_nats::Client;
 use async_nats::jetstream;
@@ -49,7 +48,6 @@ type ActiveLeases = Arc<Mutex<HashMap<LeaseId, CancellationToken>>>;
 
 struct LeaseWorkerContext {
     worker_id: trogon_sandbox_contract::WorkerId,
-    current_leases: Arc<AtomicU32>,
     docker_provider: Option<Arc<DockerWorkerProvider>>,
 }
 
@@ -60,7 +58,6 @@ pub async fn run(
     docker_provider: Arc<DockerWorkerProvider>,
     worker_id: String,
     cancel: CancellationToken,
-    current_leases: Arc<AtomicU32>,
 ) -> anyhow::Result<()> {
     let mut lease_sub = queue_subscribe_verified(&client, LEASE_SUBJECT, LEASE_QUEUE).await?;
     let mut cancel_sub = client.subscribe(CANCEL_SUBJECT).await?;
@@ -128,7 +125,6 @@ pub async fn run(
         docker: Arc::clone(&docker_provider),
         active: Arc::clone(&active),
         grants: Arc::clone(&grants),
-        current: Arc::clone(&current_leases),
     };
     trogon_sandbox_protocol::serve_targeted(&client, targeted, &cancel).await?;
     client.flush().await?;
@@ -153,13 +149,12 @@ pub async fn run(
                 let provider_clone = Arc::clone(&provider);
                 let active_clone = Arc::clone(&active);
                 let grants_clone = Arc::clone(&grants);
-                let current_leases_clone = Arc::clone(&current_leases);
                 let lease_worker = authority_worker.clone();
                 let docker_provider = Arc::clone(&docker_provider);
 
                 tokio::spawn(async move {
                     if let Err(e) = handle_lease_msg(msg, client_clone, js_clone, provider_clone, active_clone, grants_clone,
-                        LeaseWorkerContext { worker_id: lease_worker, current_leases: current_leases_clone, docker_provider: Some(docker_provider) }).await {
+                        LeaseWorkerContext { worker_id: lease_worker, docker_provider: Some(docker_provider) }).await {
                         warn!(error = %e, "failed to handle lease request");
                     }
                 });
@@ -695,7 +690,6 @@ async fn handle_lease_msg(
 ) -> anyhow::Result<()> {
     let LeaseWorkerContext {
         worker_id,
-        current_leases,
         docker_provider,
     } = context;
     let reply = msg.reply.clone();
@@ -759,7 +753,6 @@ async fn handle_lease_msg(
     );
 
     // A redelivered dispatch gets the first grant instead of a second container.
-    current_leases.fetch_add(1, Ordering::Relaxed);
     let result = grants
         .get_or_launch(&payload.lease_id, || async {
             let mut grant = handle_lease_inner(&payload.request, &payload.lease_id, &js, &provider, &active).await?;
@@ -775,7 +768,6 @@ async fn handle_lease_msg(
             .map_err(ProviderError::backend),
         (result, _) => result,
     };
-    current_leases.fetch_sub(1, Ordering::Relaxed);
 
     if let Some(subj) = reply {
         let body = match &result {

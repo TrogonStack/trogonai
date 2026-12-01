@@ -1,6 +1,6 @@
 //! Authority reclaim must never resume a container the user paused.
 
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;

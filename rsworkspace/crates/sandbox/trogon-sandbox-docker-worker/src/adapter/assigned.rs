@@ -165,6 +165,7 @@ impl DockerWorkerProvider {
                     !self.active.lock().await.contains_key(payload.lease_id.as_str()),
                     "Docker lease is already held"
                 );
+                let _slot = self.reserve_lease_slot(&payload.lease_id).await?;
                 let lifecycle = crate::nats_lifecycle::NatsLifecycleEmitter::new(
                     self.js.clone(),
                     trogon_sandbox_protocol::lifecycle_subject(&payload.lease_id),
