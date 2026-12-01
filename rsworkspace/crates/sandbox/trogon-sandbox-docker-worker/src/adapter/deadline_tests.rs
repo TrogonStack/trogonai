@@ -939,3 +939,30 @@ async fn a_failed_teardown_clears_its_mark() -> TestResult {
     assert!(!still_marked, "a failed teardown left its container marked");
     Ok(())
 }
+
+async fn absence_after_the_budget_is_spent(container_present: bool) -> Result<anyhow::Result<()>, Box<dyn Error>> {
+    let server = JetStreamTestServer::start().await;
+    let api = DockerApi::start(SignalReply::ApiError).await?;
+    api.remote.resource_present.store(container_present, Ordering::SeqCst);
+    let (provider, _) = provider(&api, server.client().await).await?;
+    let confirmed = disposal_deadline::DEADLINE
+        .scope(
+            tokio::time::Instant::now(),
+            provider.confirm_container_absence("command-fixture"),
+        )
+        .await;
+    api.shutdown().await?;
+    Ok(confirmed)
+}
+
+#[tokio::test]
+async fn a_spent_budget_still_confirms_a_container_that_is_gone() -> TestResult {
+    absence_after_the_budget_is_spent(false).await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_spent_budget_still_fails_a_container_that_is_present() -> TestResult {
+    assert!(absence_after_the_budget_is_spent(true).await?.is_err());
+    Ok(())
+}

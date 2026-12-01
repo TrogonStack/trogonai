@@ -244,42 +244,41 @@ impl DockerWorkerProvider {
         let Some(ledger) = self.dispatch_ledger() else {
             return failed(anyhow::anyhow!("Docker targeted cleanup is unavailable"));
         };
-        ledger
-            .cleanup(request, Some(tenant), |state| async move {
-                let _gate = self.authority_gate(&state.identity.lease_id).lock_owned().await;
-                let Some(receipt) = state.receipt else {
-                    return self.cleanup_unreceipted(&state.identity, tenant).await;
-                };
-                ensure!(
-                    receipt.worker_id.as_ref() == Some(&state.identity.target.worker_id)
-                        && receipt.attempt_id.as_ref() == Some(&state.identity.target.attempt_id)
-                        && receipt.epoch == state.identity.target.epoch,
-                    "Docker cleanup receipt changed its exact assignment"
-                );
-                let held = self
-                    .teardown_held_locked(&state.identity.lease_id, |held| {
-                        ensure!(
-                            held.request.tenant == *tenant
-                                && held.container_id == receipt.sandbox_id.as_str()
-                                && held.bound_target() == Some(&state.identity.target),
-                            "Docker cleanup differs from its held tenant, assignment or native receipt"
-                        );
-                        Ok(true)
-                    })
-                    .await?;
-                if !held {
+        super::disposal_deadline::within_cleanup_budget(ledger.cleanup(request, Some(tenant), |state| async move {
+            let _gate = self.authority_gate(&state.identity.lease_id).lock_owned().await;
+            let Some(receipt) = state.receipt else {
+                return self.cleanup_unreceipted(&state.identity, tenant).await;
+            };
+            ensure!(
+                receipt.worker_id.as_ref() == Some(&state.identity.target.worker_id)
+                    && receipt.attempt_id.as_ref() == Some(&state.identity.target.attempt_id)
+                    && receipt.epoch == state.identity.target.epoch,
+                "Docker cleanup receipt changed its exact assignment"
+            );
+            let held = self
+                .teardown_held_locked(&state.identity.lease_id, |held| {
                     ensure!(
-                        matches!(
-                            self.docker.inspect_container(receipt.sandbox_id.as_str(), None).await,
-                            Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. })
-                        ),
-                        "unheld Docker cleanup has no exact native absence receipt"
+                        held.request.tenant == *tenant
+                            && held.container_id == receipt.sandbox_id.as_str()
+                            && held.bound_target() == Some(&state.identity.target),
+                        "Docker cleanup differs from its held tenant, assignment or native receipt"
                     );
-                    self.confirm_container_absence(receipt.sandbox_id.as_str()).await?;
-                }
-                Ok(())
-            })
-            .await
+                    Ok(true)
+                })
+                .await?;
+            if !held {
+                ensure!(
+                    matches!(
+                        self.docker.inspect_container(receipt.sandbox_id.as_str(), None).await,
+                        Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. })
+                    ),
+                    "unheld Docker cleanup has no exact native absence receipt"
+                );
+                self.confirm_container_absence(receipt.sandbox_id.as_str()).await?;
+            }
+            Ok(())
+        }))
+        .await
     }
 
     /// Tears down the lease's held registration for a cleanup, with the lease's authority gate held, when `claim`

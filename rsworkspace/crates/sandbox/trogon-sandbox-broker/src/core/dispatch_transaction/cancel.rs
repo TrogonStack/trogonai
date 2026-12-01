@@ -88,7 +88,7 @@ impl BrokerCore {
             .request_with_timeout(
                 &subjects::worker_cleanup(record.provider, &identity.target.worker_id),
                 payload,
-                Duration::from_secs(30),
+                trogon_sandbox_protocol::WORKER_CLEANUP_REPLY_TIMEOUT,
             )
             .await
             .map_err(DispatchTransactionError::bus)?;
