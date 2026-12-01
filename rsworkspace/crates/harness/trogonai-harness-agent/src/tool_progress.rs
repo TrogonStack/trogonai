@@ -7,7 +7,8 @@ use std::time::Duration;
 use sha2::{Digest, Sha256};
 use trogonai_harness_host::Clock;
 use trogonai_harness_tools::shell::{ShellEvidence, ShellSessionId};
-use trogonai_harness_types::{ArtifactHandle, CommittedFileContent, ContentHash, ToolCall, ToolResultMemory};
+use trogonai_harness_types::context_note::{ContextNote, ContextNoteKind};
+use trogonai_harness_types::{ArtifactHandle, CommittedFileContent, ContentHash, ToolCall, ToolName, ToolResultMemory};
 
 use crate::constants::SHELL_TOOL;
 
@@ -26,6 +27,12 @@ impl StalledRoundLimit {
     #[must_use]
     pub const fn get(self) -> usize {
         self.0.get()
+    }
+
+    /// How many stalled rounds the model is warned after: half the allowance,
+    /// which leaves it as many rounds to change course.
+    const fn warning_round(self) -> usize {
+        self.get().div_ceil(2)
     }
 }
 
@@ -185,16 +192,71 @@ impl ProgressEnding {
     }
 }
 
+/// The model's one warning that its steps keep repeating, before they end the turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct StallWarning {
+    stalled: usize,
+    remaining: usize,
+}
+
+impl StallWarning {
+    /// The note the model reads in the user turn, naming what it last called.
+    pub(crate) fn note(self, called: &[&ToolName]) -> ContextNote {
+        let Self { stalled, remaining } = self;
+        let names = called.iter().map(|name| name.as_str()).collect::<Vec<_>>().join(", ");
+        let latest = if names.is_empty() {
+            String::new()
+        } else {
+            format!(" (most recently {names})")
+        };
+        ContextNote {
+            kind: ContextNoteKind::RuntimeGuidance,
+            sources: Vec::new(),
+            text: format!(
+                "Your last {stalled} tool steps only repeated calls{latest} whose results you already have. If the next {remaining} repeat them too, this turn ends without an answer. Do not repeat those calls: work from the results above, make a call you have not made yet, or finish with your answer."
+            ),
+        }
+    }
+}
+
+impl std::fmt::Display for StallWarning {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "stalled_rounds={} remaining_rounds={}",
+            self.stalled, self.remaining
+        )
+    }
+}
+
+/// One stretch of rounds without new evidence, and whether the model was told.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct StalledRounds(usize);
+struct StalledRounds {
+    rounds: usize,
+    warned: bool,
+}
 
 impl StalledRounds {
     const fn advanced(self) -> Self {
-        Self(self.0.saturating_add(1))
+        Self {
+            rounds: self.rounds.saturating_add(1),
+            ..self
+        }
     }
 
     const fn has_reached(self, limit: StalledRoundLimit) -> bool {
-        self.0 >= limit.get()
+        self.rounds >= limit.get()
+    }
+
+    const fn warn(&mut self, limit: StalledRoundLimit) -> Option<StallWarning> {
+        if self.warned || self.rounds < limit.warning_round() || self.has_reached(limit) {
+            return None;
+        }
+        self.warned = true;
+        Some(StallWarning {
+            stalled: self.rounds,
+            remaining: limit.get() - self.rounds,
+        })
     }
 }
 
@@ -443,7 +505,10 @@ impl ToolProgress {
                 new_evidence: false,
                 pending: None,
             },
-            stalled_rounds: StalledRounds(0),
+            stalled_rounds: StalledRounds {
+                rounds: 0,
+                warned: false,
+            },
             wait: None,
         }
     }
@@ -498,6 +563,11 @@ impl ToolProgress {
             started,
             waited: now.saturating_sub(started),
         });
+    }
+
+    /// The warning this stretch of stalled rounds owes the model, given once.
+    pub(crate) const fn take_warning(&mut self) -> Option<StallWarning> {
+        self.stalled_rounds.warn(self.policy.stall_limit())
     }
 
     pub(crate) fn ending(&self) -> Option<ProgressEnding> {

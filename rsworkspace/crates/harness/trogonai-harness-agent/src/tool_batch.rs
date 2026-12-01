@@ -36,7 +36,7 @@ use crate::tool_presentation::{
     StatusRowContext, VisibleRow, finish_committed_file_status, finish_executed_tool_status,
     start_tool_visible_lifecycle,
 };
-use crate::tool_progress::{ProgressEnding, ToolObservation, ToolProgress, ToolProgressPolicy};
+use crate::tool_progress::{ProgressEnding, StallWarning, ToolObservation, ToolProgress, ToolProgressPolicy};
 use crate::turn_telemetry::{TurnTelemetry, ran_outcome};
 
 use crate::constants::{DEGRADED_REPORTING_NOTICE, REVIEW_PROMPT, SUBAGENT_TRACE_SCOPE, TOOL_TRACE_SCOPE};
@@ -318,6 +318,26 @@ impl<'clock> TurnSuffix<'clock> {
 
     pub(crate) fn tool_progress_ending(&self) -> Option<ProgressEnding> {
         self.progress.ending()
+    }
+
+    /// Tells the model once that its steps keep repeating, while it can still
+    /// change course.
+    ///
+    /// It rides in a user message, because a model that ignores the same text
+    /// among its standing instructions acts on it beside the request.
+    pub(crate) fn warn_of_stalled_progress(&mut self) -> Option<StallWarning> {
+        let warning = self.progress.take_warning()?;
+        let mut called = Vec::new();
+        for message in self.messages.iter().rev() {
+            match message {
+                Message::ToolResult { tool_name, .. } if !called.contains(&tool_name) => called.push(tool_name),
+                Message::Assistant { .. } => break,
+                _ => {}
+            }
+        }
+        let note = warning.note(&called).render();
+        self.append_user_continuation(&note);
+        Some(warning)
     }
 
     pub(crate) fn accept_progress_steering(&mut self) {
