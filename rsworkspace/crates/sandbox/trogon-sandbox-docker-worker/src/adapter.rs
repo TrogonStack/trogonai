@@ -22,6 +22,7 @@ mod fuse_binds;
 mod launch_fingerprint;
 mod lease;
 mod lease_operations;
+mod lease_slots;
 pub(crate) mod native_birth;
 mod native_hardening;
 mod output_sink;

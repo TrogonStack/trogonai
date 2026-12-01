@@ -129,13 +129,11 @@ async fn authority_grant_uses_the_same_worker_identity_as_its_published_heartbea
         .await?;
     client.flush().await?;
     let cancel = CancellationToken::new();
-    let current = Arc::new(AtomicU32::new(0));
     spawn_heartbeat_task(
         client.clone(),
         worker_id.clone(),
         Default::default(),
         4,
-        current.clone(),
         docker.clone(),
         cancel.clone(),
     );
@@ -146,7 +144,6 @@ async fn authority_grant_uses_the_same_worker_identity_as_its_published_heartbea
         docker.clone(),
         owner.clone(),
         cancel.clone(),
-        current,
     ));
     let mut allocated = None;
     let observation = async {
@@ -178,6 +175,28 @@ async fn authority_grant_uses_the_same_worker_identity_as_its_published_heartbea
                 && owned_by(&inspected, &owner, &lease_id),
             "the identity fixture did not hold its exact running owned native lease"
         );
+        // A fresh heartbeat after the grant must still count the held sandbox.
+        let after_grant = std::time::SystemTime::now();
+        let held = tokio::time::timeout(
+            trogon_sandbox_protocol::DEFAULT_HEARTBEAT_INTERVAL + OBSERVATION_BOUND,
+            async {
+                loop {
+                    let update = heartbeats
+                        .next()
+                        .await
+                        .context("heartbeat feed closed while lease held")?;
+                    let update: WorkerHeartbeat = serde_json::from_slice(&update.payload)?;
+                    if update.emitted_at >= after_grant {
+                        return anyhow::Ok(update);
+                    }
+                }
+            },
+        )
+        .await??;
+        anyhow::ensure!(
+            held.capacity.current_leases == 1,
+            "granted sandbox missing from heartbeat capacity"
+        );
         anyhow::Ok((heartbeat, grant))
     }
     .await;
@@ -191,6 +210,7 @@ async fn authority_grant_uses_the_same_worker_identity_as_its_published_heartbea
     cleanup.context("identity fixture cleanup exceeded its bound")??;
     stopped.context("worker shutdown exceeded its bound")???;
     let (heartbeat, grant) = observation?;
+    assert_eq!(docker.occupied_lease_slots().await, 0);
     assert_eq!(
         grant.worker_id,
         Some(heartbeat.worker_id),

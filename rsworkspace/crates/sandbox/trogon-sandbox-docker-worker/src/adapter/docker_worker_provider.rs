@@ -28,6 +28,8 @@ pub struct DockerWorkerProvider {
     pub(super) warm_pool: Arc<Mutex<WarmPool>>,
     /// Refills a release asked for, run by the warm-pool refiller task.
     pub(super) warm_pool_refills: warm_pool_refills::RefillQueue,
+    /// Leases this worker holds or is allocating, against its lease limit.
+    pub(super) lease_slots: lease_slots::LeaseSlots,
     pub(super) active: Arc<Mutex<HashMap<String, ActiveDockerLease>>>,
     /// Containers whose deliberate teardown is in progress. The exit watcher
     /// stops at the first poll that finds its container here, so a kill the
@@ -121,6 +123,7 @@ impl DockerWorkerProvider {
             volume_endpoint,
             warm_pool: Arc::new(Mutex::new(WarmPool::new(warm_pool_config))),
             warm_pool_refills: warm_pool_refills::RefillQueue::default(),
+            lease_slots: lease_slots::LeaseSlots::default(),
             active: Arc::new(Mutex::new(HashMap::new())),
             tearing_down: Arc::new(Mutex::new(HashSet::new())),
             fuse_manager,
