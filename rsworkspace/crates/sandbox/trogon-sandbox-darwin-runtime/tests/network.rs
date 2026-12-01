@@ -1,6 +1,8 @@
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::path::PathBuf;
 use std::time::Duration;
+use trogon_sandbox_contract::{GuestPreviewRequest, LeaseId, Port, PreviewHttpResult};
+use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -19,7 +21,7 @@ struct NetworkFixture {
 
 impl NetworkFixture {
     async fn launch(var: &str, name: &'static str, ports: &[u16]) -> Result<Self> {
-        let path = PathBuf::from(std::env::var_os(var).with_context(|| format!("set {var}"))?);
+        let path = PathBuf::from(SystemEnv.var_os(var).with_context(|| format!("set {var}"))?);
         let manifest: Value = serde_json::from_reader(std::fs::File::open(&path)?)?;
         let state = tempfile::tempdir()?;
         let runtime = DarwinRuntime::from_manifest(&path, state.path()).await?;
@@ -182,10 +184,10 @@ async fn check(native: &NetworkFixture, peer: &NetworkFixture, executable: &[u8]
 #[tokio::test]
 #[ignore = "requires two pinned native Darwin guests with curl and the signed test listener"]
 async fn deny_all_isolates_host_and_native_peers() -> Result<()> {
-    let executable = std::fs::read(
-        std::env::var_os("TROGON_DARWIN_NETWORK_LISTENER")
-            .context("set TROGON_DARWIN_NETWORK_LISTENER to the signed arm64 fixtures/network_listener.c executable")?,
-    )?;
+    let executable =
+        std::fs::read(SystemEnv.var_os("TROGON_DARWIN_NETWORK_LISTENER").context(
+            "set TROGON_DARWIN_NETWORK_LISTENER to the signed arm64 fixtures/network_listener.c executable",
+        )?)?;
     let mut native = NetworkFixture::launch("TROGON_DARWIN_NATIVE_MANIFEST", "native", &[]).await?;
     let mut peer = match NetworkFixture::launch("TROGON_DARWIN_NATIVE_MANIFEST", "peer", &[]).await {
         Ok(fixture) => fixture,
@@ -204,9 +206,10 @@ async fn deny_all_isolates_host_and_native_peers() -> Result<()> {
 }
 
 async fn operator_preview(var: &str) -> Result<()> {
-    use trogon_sandbox_contract::{GuestPreviewRequest, LeaseId, Port, PreviewHttpResult};
     let listener = std::fs::read(
-        std::env::var_os("TROGON_DARWIN_NETWORK_LISTENER").context("set TROGON_DARWIN_NETWORK_LISTENER")?,
+        SystemEnv
+            .var_os("TROGON_DARWIN_NETWORK_LISTENER")
+            .context("set TROGON_DARWIN_NETWORK_LISTENER")?,
     )?;
     let mut fixture = NetworkFixture::launch(var, "native", &[18080]).await?;
     let control = fixture.lease.control().clone();

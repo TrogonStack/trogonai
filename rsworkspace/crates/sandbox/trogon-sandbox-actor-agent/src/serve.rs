@@ -9,10 +9,7 @@ use tokio::task::JoinSet;
 use tokio_rustls::TlsAcceptor;
 use tokio_util::sync::CancellationToken;
 
-pub(crate) const PRE_AUTH: Duration = Duration::from_secs(2);
-pub(crate) const AUTHENTICATED_HEADER_TIMEOUT: Duration = Duration::from_secs(15);
-const MAX_CONNECTIONS: usize = 64;
-const SHUTDOWN: Duration = Duration::from_secs(5);
+use crate::constants::{AUTHENTICATED_HEADER_TIMEOUT, MAX_CONNECTIONS, PRE_AUTH, SHUTDOWN};
 
 /// Serves `app` on `listener` until `cancel` fires, then lets in-flight requests finish.
 pub async fn serve<L>(listener: L, app: Router, cancel: CancellationToken) -> std::io::Result<()>

@@ -56,12 +56,12 @@ mod execution;
 mod files;
 #[cfg(feature = "server")]
 mod guest_file_op;
-pub use application_ports::{ApplicationPorts, MAX_APPLICATION_PORTS, reserved_application_port};
-pub const APPLICATION_PORTS_PATH: &str = "/_sandbox/v1/application/ports";
-pub const APPLICATION_HTTP_PATH: &str = "/_sandbox/v1/application/http";
+pub use application_ports::{ApplicationPorts, reserved_application_port};
+pub use constants::{
+    APPLICATION_HTTP_PATH, APPLICATION_PORTS_PATH, COLD_DISK_FLUSH_PATH, FILE_OP_PATH, MAX_APPLICATION_PORTS,
+};
 #[cfg(feature = "server")]
 mod application_http;
-pub const FILE_OP_PATH: &str = "/_sandbox/v1/files/op";
 #[cfg(feature = "server")]
 mod handlers;
 #[cfg(feature = "server")]
@@ -159,8 +159,6 @@ pub use binding_error::BindingError;
 pub use binding_state::BindingState;
 #[cfg(feature = "server")]
 pub use control_tls::{ControlTlsError, control_disk_tls, control_tls_config, serve_control_tls};
-/// Authenticated worker request to flush an idle guest filesystem before a cold disk capture.
-pub const COLD_DISK_FLUSH_PATH: &str = "/_sandbox/cold-disk/flush";
 #[cfg(feature = "server")]
 pub use entropy_reseed_error::EntropyReseedError;
 #[cfg(feature = "server")]

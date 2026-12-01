@@ -1,4 +1,8 @@
 use std::{future::Future, sync::Arc, time::Duration};
+use trogon_sandbox_contract::{
+    DarwinSnapshotId, LeaseError, NativeSnapshotDeleteRequest, NativeSnapshotDeleteResponse,
+};
+use trogon_sandbox_protocol::terminal_receipt::TerminalQuery;
 
 use anyhow::{Context, Result, ensure};
 use async_nats::{Client, Message};
@@ -44,9 +48,6 @@ async fn dispatch(client: Client, state: Arc<Assignments>, message: Message) -> 
 }
 
 async fn delete_snapshot(client: Client, state: Arc<Assignments>, verified: VerifiedRequest) -> Result<()> {
-    use trogon_sandbox_contract::{
-        DarwinSnapshotId, LeaseError, NativeSnapshotDeleteRequest, NativeSnapshotDeleteResponse,
-    };
     let request: NativeSnapshotDeleteRequest = serde_json::from_slice(&verified.message.payload)?;
     let scope = verified.scope.context("unsigned snapshot deletion")?;
     ensure!(
@@ -83,7 +84,6 @@ async fn cleanup(client: Client, state: Arc<Assignments>, verified: VerifiedRequ
 }
 
 async fn terminal_receipt(client: Client, state: Arc<Assignments>, verified: VerifiedRequest) -> Result<()> {
-    use trogon_sandbox_protocol::terminal_receipt::TerminalQuery;
     let query: TerminalQuery = serde_json::from_slice(&verified.message.payload)?;
     let scope = verified.scope.context("unsigned terminal status query")?;
     ensure!(

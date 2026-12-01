@@ -1,3 +1,4 @@
+use trogon_std::env::{ReadEnv as _, SystemEnv};
 #[path = "host_mount_fixture.rs"]
 mod host_mount_fixture;
 #[path = "worker_fixture.rs"]
@@ -34,7 +35,8 @@ pub async fn run(
     let worker_bin_dir = Path::new(env!("CARGO_BIN_EXE_trogon-sandbox-darwin-worker"))
         .parent()
         .context("missing binary directory")?;
-    let bin_dir = std::env::var_os("TROGON_SANDBOX_TEST_BIN_DIR")
+    let bin_dir = SystemEnv
+        .var_os("TROGON_SANDBOX_TEST_BIN_DIR")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| worker_bin_dir.to_owned());
     let nats = format!("nats://{}", server.address());
@@ -43,8 +45,8 @@ pub async fn run(
     register_api_key(&nats, tenant, &api_key).await?;
     let mut broker = Command::new(bin_dir.join("trogon-sandbox-broker"));
     match (
-        std::env::var_os("TROGON_SANDBOX_TEST_SPICEDB_ENDPOINT"),
-        std::env::var_os("TROGON_SANDBOX_TEST_SPICEDB_TOKEN"),
+        SystemEnv.var_os("TROGON_SANDBOX_TEST_SPICEDB_ENDPOINT"),
+        SystemEnv.var_os("TROGON_SANDBOX_TEST_SPICEDB_TOKEN"),
     ) {
         (Some(endpoint), Some(token)) => {
             broker
@@ -76,7 +78,7 @@ pub async fn run(
         .spawn()
         .context("build trogon-sandbox-broker before the public SDK acceptance test")?;
     wait_for_authenticated_broker(&nats, tenant, Duration::from_secs(60), &api_key).await?;
-    if std::env::var_os("TROGON_SANDBOX_TEST_SPICEDB_ENDPOINT").is_some() {
+    if SystemEnv.var_os("TROGON_SANDBOX_TEST_SPICEDB_ENDPOINT").is_some() {
         ensure!(
             matches!(
                 wait_for_broker(&nats, tenant, Duration::from_secs(5)).await,
@@ -133,7 +135,7 @@ pub async fn run(
     )
     .await?;
     let mount_fixture =
-        std::env::var_os("TROGON_SANDBOX_TEST_HOST_MOUNTS").as_deref() == Some(std::ffi::OsStr::new("1"));
+        SystemEnv.var_os("TROGON_SANDBOX_TEST_HOST_MOUNTS").as_deref() == Some(std::ffi::OsStr::new("1"));
     let heartbeat_subject = if mount_fixture {
         trogon_sandbox_protocol::subjects::worker_heartbeat(ProviderKind::DarwinVm, worker)
     } else {
@@ -166,7 +168,8 @@ pub async fn run(
         .env("SANDBOX_NATS_URL", &nats)
         .env(
             "SANDBOX_MCP_BINARY",
-            std::env::var_os("SANDBOX_MCP_BINARY")
+            SystemEnv
+                .var_os("SANDBOX_MCP_BINARY")
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(|| bin_dir.join("trogon-sandbox-mcp")),
         )

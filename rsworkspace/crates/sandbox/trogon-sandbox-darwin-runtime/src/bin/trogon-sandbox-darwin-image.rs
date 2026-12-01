@@ -4,7 +4,12 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
-use serde_json::{Value, json};
+#[path = "trogon-sandbox-darwin-image/image_artifact.rs"]
+mod image_artifact;
+#[path = "trogon-sandbox-darwin-image/image_manifest.rs"]
+mod image_manifest;
+use image_artifact::ImageArtifact;
+use image_manifest::ImageManifest;
 use trogon_sandbox_contract::OciImageRef;
 use trogon_sandbox_darwin_runtime::{ColdDiskSnapshots, MAX_MANIFEST_BYTES, WorkspaceShare, digest_boot_file};
 
@@ -57,9 +62,12 @@ struct Args {
     output: PathBuf,
 }
 
-fn artifact(path: &Path) -> Result<Value> {
+fn artifact(path: &Path) -> Result<ImageArtifact> {
     let path = path.canonicalize()?;
-    Ok(json!({"path":path, "digest":digest_boot_file(&path)?}))
+    Ok(ImageArtifact {
+        digest: digest_boot_file(&path)?,
+        path,
+    })
 }
 
 fn main() -> Result<()> {
@@ -69,31 +77,33 @@ fn main() -> Result<()> {
         !reference.registry.is_empty() && !reference.repository.is_empty() && reference.digest.is_some(),
         "supply a fully qualified digest-pinned registry image"
     );
-    let mut manifest = json!({"image":reference, "host":artifact(&args.host)?, "disk":artifact(&args.disk)?,
-        "kernel":artifact(&args.kernel)?, "initrd":artifact(&args.initrd)?, "boot_args":args.boot_args,
-        "max_cpus":args.max_cpus, "max_memory_mib":args.max_memory_mib, "startup_seconds":args.startup_seconds});
-    if let Some(path) = &args.workspace_shares {
-        manifest["shares"] = serde_json::to_value(WorkspaceShare::load_grants(path)?)?;
-    }
-    if args.structured_file_ops {
-        manifest["structured_file_ops"] = json!(true);
-    }
-    if args.application_preview {
-        manifest["application_preview"] = json!(true);
-    }
-    if args.metal {
-        manifest["metal"] = json!(true);
-    }
-    if args.cold_snapshot_retention_seconds.is_some()
+    let cold_snapshots = args.cold_snapshot_retention_seconds.is_some()
         || args.snapshot_max_count_per_tenant.is_some()
-        || args.snapshot_max_bytes_per_tenant.is_some()
-    {
-        manifest["cold_disk_snapshots"] = serde_json::to_value(ColdDiskSnapshots {
+        || args.snapshot_max_bytes_per_tenant.is_some();
+    let manifest = ImageManifest {
+        image: reference,
+        host: artifact(&args.host)?,
+        disk: artifact(&args.disk)?,
+        kernel: artifact(&args.kernel)?,
+        initrd: artifact(&args.initrd)?,
+        boot_args: args.boot_args,
+        max_cpus: args.max_cpus,
+        max_memory_mib: args.max_memory_mib,
+        startup_seconds: args.startup_seconds,
+        shares: args
+            .workspace_shares
+            .as_deref()
+            .map(WorkspaceShare::load_grants)
+            .transpose()?,
+        structured_file_ops: args.structured_file_ops.then_some(true),
+        application_preview: args.application_preview.then_some(true),
+        metal: args.metal.then_some(true),
+        cold_disk_snapshots: cold_snapshots.then_some(ColdDiskSnapshots {
             retention_seconds: args.cold_snapshot_retention_seconds,
             max_snapshots_per_tenant: args.snapshot_max_count_per_tenant,
             max_bytes_per_tenant: args.snapshot_max_bytes_per_tenant,
-        })?;
-    }
+        }),
+    };
     let parent = args
         .output
         .parent()

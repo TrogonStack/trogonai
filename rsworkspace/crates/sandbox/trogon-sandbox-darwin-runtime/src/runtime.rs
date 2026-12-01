@@ -24,7 +24,7 @@ use crate::credentials::LeaseCredentials;
 use crate::manifest::Manifest;
 use crate::snapshot_custody::{Capture, ColdDiskSnapshots, Store, private_dir};
 
-const LEASE_PREFIX: &str = "guest-";
+use crate::constants::LEASE_PREFIX;
 
 pub struct DarwinRuntime {
     manifest: Manifest,
@@ -478,7 +478,8 @@ impl DarwinLease {
         }
         let _gate = self.control.quiesce().await?;
         let id = capture.disk_id();
-        let mut request = serde_json::to_vec(&serde_json::json!({"op":"snapshot","id":id,"guest_synced":true}))?;
+        let mut request =
+            serde_json::to_vec(&crate::snapshot_request::SnapshotRequest::Snapshot { id, guest_synced: true })?;
         request.push(b'\n');
         let mut child = self.process.child.as_ref().context("host exited")?.lock().await;
         let stdin = child.stdin.as_mut().context("host command pipe closed")?;

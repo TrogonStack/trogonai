@@ -1,6 +1,6 @@
 #[path = "main/constants.rs"]
 mod constants;
-#[path = "main/find_control_disk.rs"]
+#[path = "main/find_control_disk/mod.rs"]
 mod find_control_disk;
 
 use std::net::{IpAddr, SocketAddr};

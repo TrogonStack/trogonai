@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use std::path::PathBuf;
 use trogon_sandbox_contract::{CommandOutput, ReadFileResponse, RunCommandResponse, WriteFilesResponse};
 use trogon_sandbox_darwin_runtime::{DarwinRuntime, GuestControl};
+use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 async fn command(control: &GuestControl, argv: &[&str], timeout: u32) -> Result<CommandOutput> {
     let request = serde_json::from_value(json!({"lease_id":"runtime-proof","command":argv,"timeout_seconds":timeout}))?;
@@ -15,7 +16,11 @@ async fn command(control: &GuestControl, argv: &[&str], timeout: u32) -> Result<
 #[tokio::test]
 #[ignore = "requires a pinned host and a provisioned ARM64 Darwin guest"]
 async fn operator_guest_round_trip() -> Result<()> {
-    let path = PathBuf::from(std::env::var_os("TROGON_DARWIN_MANIFEST").context("set TROGON_DARWIN_MANIFEST")?);
+    let path = PathBuf::from(
+        SystemEnv
+            .var_os("TROGON_DARWIN_MANIFEST")
+            .context("set TROGON_DARWIN_MANIFEST")?,
+    );
     let manifest: Value = serde_json::from_reader(std::fs::File::open(&path)?)?;
     let state = tempfile::tempdir()?;
     let runtime = DarwinRuntime::from_manifest(&path, state.path()).await?;

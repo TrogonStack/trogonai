@@ -456,3 +456,5 @@ pub(crate) const MAX_LEGACY_BYTES: u64 = 64 * 1024 * 1024;
 
 /// Why a targeted cleanup was refused: its signed scope does not name exactly the assignment it asks to clean up.
 pub const INVALID_CLEANUP_SCOPE: &str = "targeted cleanup requires exact verified assignment authority";
+
+pub(crate) const TERMINAL_RECEIPT_PURPOSE: &str = "trogon.sandbox.worker.terminal_receipt.v1";

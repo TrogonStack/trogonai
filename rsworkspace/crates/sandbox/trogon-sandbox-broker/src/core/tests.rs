@@ -842,4 +842,4 @@ mod worker_replies_and_delete;
 )]
 mod worker_requirements;
 
-mod terminal_receipts;
+mod terminal_receipts_tests;

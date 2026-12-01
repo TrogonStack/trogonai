@@ -1,5 +1,7 @@
 use std::num::NonZeroU16;
 use std::sync::Arc;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use trogon_sandbox_contract::{GuestPreviewRequest, Port, PreviewHttpResult};
 
 use anyhow::{Context, Result, ensure};
 use serde_json::json;
@@ -120,8 +122,6 @@ async fn lease_bound_https_exec_and_binary_files() -> Result<()> {
 }
 
 async fn check_application_preview(control: &GuestControl, lease: &LeaseId, control_port: NonZeroU16) -> Result<()> {
-    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-    use trogon_sandbox_contract::{GuestPreviewRequest, Port, PreviewHttpResult};
     let app = TcpListener::bind("127.0.0.1:0").await?;
     let port = Port::new(app.local_addr()?.port())?;
     for reserved in [8110, 8111, control_port.get()] {

@@ -1,7 +1,6 @@
 use std::io::{self, Read, Write};
 
-const MAGIC: &[u8; 8] = b"TRGCTL01";
-const DISK_SIZE: usize = 64 * 1024;
+use crate::constants::{CONTROL_DISK_MAGIC as MAGIC, CONTROL_DISK_SIZE as DISK_SIZE};
 
 /// Boot-only material. The lease worker keeps its own private key off this disk.
 pub struct ControlDisk {

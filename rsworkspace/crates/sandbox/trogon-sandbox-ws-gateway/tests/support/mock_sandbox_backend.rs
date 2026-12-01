@@ -2,6 +2,24 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
+use trogon_sandbox_contract::{
+    AccountLimits, CancelOperationRequest, CancelOperationResponse, CommandExecution, CommandOutput,
+    CreateCancellationSupport, CreateSandboxGroupResponse, CreateSandboxUserResponse, DeleteEntityResponse,
+    DeleteNamedSandboxResponse, DeleteSnapshotTagResponse, Digest, DriveId, DriveRecord, DriveStorage, EntityRef,
+    ExecutionId, FileOpRequest, FileOpResponse, GetEntityResponse, GetLeaseByNameResponse, GetSandboxDomainResponse,
+    GroupMembershipAction, GuestPreviewResponse, KillCommandResponse, LeaseCreation, LeaseError, LeaseGranted, LeaseId,
+    LeaseName, LeaseReleasedReason, LeaseRequest, LeaseStatus, LeaseUsage, ListEntitiesRequest, ListEntitiesResponse,
+    ListProcessesResponse, LogChunk, NativeHandleResponse, NativeSnapshotAcceptance, NetworkPolicy,
+    OperationCapabilities, OperationId, OperationRecord, PauseLeaseResponse, PollCommandResponse, PreviewHttpResult,
+    ProcessInfo, ProcessName, ProcessState, ProviderKind, ReadLogsRequest, ReadLogsResponse, ReadyPorts,
+    ReapLeasesRequest, ReapLeasesResponse, RestartCommandRequest, RestartCommandResponse, ResumeLeaseResponse,
+    RunCommandRequest, SandboxFileWrite, SandboxGroupName, SandboxTags, SandboxUserName, SnapshotDeleteResponse,
+    SnapshotGetResponse, SnapshotLeaseResponse, SnapshotTagHistoryResponse, SnapshotTagName, SnapshotTreeResponse,
+    SshAccessResponse, StdinChunk, StdinEof, StdinSeq, StopCommandRequest, StopCommandResponse, StopSignal,
+    SuspendLeaseResponse, SuspendLevel, SuspendRequestLevel, TenantId, TenantUsage, TerminalError, TerminalId,
+    TerminalOp, TerminalResponse, UnixSignal, WaitReadyResponse, WaitSandboxReadyResponse, WakeLeaseResponse,
+    WriteStdinResponse,
+};
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -9,23 +27,7 @@ use tempfile::TempDir;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 use trogon_sandbox_client::{ClientError, LogFollowEvent, TransportError};
-use trogon_sandbox_contract::{
-    AccountLimits, CancelOperationRequest, CancelOperationResponse, CommandExecution, CommandOutput,
-    CreateCancellationSupport, CreateSandboxGroupResponse, CreateSandboxUserResponse, DeleteEntityResponse,
-    DeleteNamedSandboxResponse, DeleteSnapshotTagResponse, Digest, DriveId, DriveRecord, DriveStorage, EntityRef,
-    ExecutionId, FileOpRequest, FileOpResponse, GetEntityResponse, GetLeaseByNameResponse, GetSandboxDomainResponse,
-    GroupMembershipAction, KillCommandResponse, LeaseCreation, LeaseError, LeaseGranted, LeaseId, LeaseName,
-    LeaseReleasedReason, LeaseRequest, LeaseStatus, LeaseUsage, ListEntitiesRequest, ListEntitiesResponse,
-    ListProcessesResponse, LogChunk, NativeHandleResponse, NativeSnapshotAcceptance, NetworkPolicy,
-    OperationCapabilities, OperationId, OperationRecord, PauseLeaseResponse, PollCommandResponse, ProcessInfo,
-    ProcessName, ProcessState, ProviderKind, ReadLogsRequest, ReadLogsResponse, ReadyPorts, ReapLeasesRequest,
-    ReapLeasesResponse, RestartCommandRequest, RestartCommandResponse, ResumeLeaseResponse, RunCommandRequest,
-    SandboxFileWrite, SandboxGroupName, SandboxTags, SandboxUserName, SnapshotDeleteResponse, SnapshotGetResponse,
-    SnapshotLeaseResponse, SnapshotTagHistoryResponse, SnapshotTagName, SnapshotTreeResponse, SshAccessResponse,
-    StdinChunk, StdinEof, StdinSeq, StopCommandRequest, StopCommandResponse, StopSignal, SuspendLeaseResponse,
-    SuspendLevel, SuspendRequestLevel, TenantId, TenantUsage, TerminalError, TerminalId, TerminalOp, TerminalResponse,
-    UnixSignal, WaitReadyResponse, WaitSandboxReadyResponse, WakeLeaseResponse, WriteStdinResponse,
-};
+
 use trogon_sandbox_file_ops::FsRoot;
 use trogon_sandbox_ws_gateway::{
     BackendError, CapabilitiesResponse, CapabilityRegistry, EventSender, RunCommandOutcome, SandboxBackend,
@@ -782,7 +784,6 @@ impl SandboxBackend for MockSandboxBackend {
         _api_key: &str,
         req: &trogon_sandbox_contract::GuestPreviewRequest,
     ) -> Result<trogon_sandbox_contract::PreviewHttpResult, ClientError> {
-        use trogon_sandbox_contract::{GuestPreviewResponse, PreviewHttpResult};
         let mut headers = req.headers.clone();
         headers.push(("x-path".into(), req.path_and_query.clone()));
         Ok(PreviewHttpResult::Completed(GuestPreviewResponse {

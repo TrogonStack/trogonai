@@ -9,19 +9,13 @@ use trogon_sandbox_contract::{
 };
 
 use crate::LeaseBinding;
-use crate::constants::FILES_SHELL;
+use crate::constants::{DESCRIPTOR_SIZE, FILES_SHELL, READ_TOO_LARGE};
 use crate::lease_fault::backend;
 use crate::shell_quote::shell_quote;
 use crate::target_user::TargetUser;
 use trogon_sandbox_protocol::nats_transfer::MAX_TRANSFER_BYTES;
 
 mod direct;
-
-const READ_TOO_LARGE: i32 = 75;
-#[cfg(target_os = "macos")]
-const DESCRIPTOR_SIZE: &str = "stat -L -f %z /dev/fd/0";
-#[cfg(not(target_os = "macos"))]
-const DESCRIPTOR_SIZE: &str = "stat -L -c %s /proc/self/fd/0";
 
 /// Writes files into the actor's own filesystem.
 ///

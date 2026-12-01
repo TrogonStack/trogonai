@@ -153,3 +153,28 @@ pub(crate) const OUTPUT_READ_FAILED_EXIT_CODE: i32 = 74;
 #[cfg(feature = "server")]
 /// The shell every provisioning command runs through, probed like any other tool rather than assumed.
 pub(crate) const PROVISIONING_SHELL: &str = "/bin/bash";
+
+pub const MAX_APPLICATION_PORTS: u16 = 16;
+pub const APPLICATION_PORTS_PATH: &str = "/_sandbox/v1/application/ports";
+pub const APPLICATION_HTTP_PATH: &str = "/_sandbox/v1/application/http";
+pub const FILE_OP_PATH: &str = "/_sandbox/v1/files/op";
+/// Authenticated worker request to flush an idle guest filesystem before a cold disk capture.
+pub const COLD_DISK_FLUSH_PATH: &str = "/_sandbox/cold-disk/flush";
+pub(crate) const CONTROL_DISK_MAGIC: &[u8; 8] = b"TRGCTL01";
+pub(crate) const CONTROL_DISK_SIZE: usize = 64 * 1024;
+#[cfg(feature = "server")]
+pub(crate) const COMMAND_LIMIT: usize = 32;
+#[cfg(feature = "server")]
+pub(crate) const READ_TOO_LARGE: i32 = 75;
+#[cfg(all(feature = "server", target_os = "macos"))]
+pub(crate) const DESCRIPTOR_SIZE: &str = "stat -L -f %z /dev/fd/0";
+#[cfg(all(feature = "server", not(target_os = "macos")))]
+pub(crate) const DESCRIPTOR_SIZE: &str = "stat -L -c %s /proc/self/fd/0";
+#[cfg(feature = "server")]
+pub(crate) const PRE_AUTH: Duration = Duration::from_secs(2);
+#[cfg(feature = "server")]
+pub(crate) const AUTHENTICATED_HEADER_TIMEOUT: Duration = Duration::from_secs(15);
+#[cfg(feature = "server")]
+pub(crate) const MAX_CONNECTIONS: usize = 64;
+#[cfg(feature = "server")]
+pub(crate) const SHUTDOWN: Duration = Duration::from_secs(5);

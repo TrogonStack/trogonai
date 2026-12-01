@@ -1,0 +1,6 @@
+use std::time::Duration;
+
+pub const MAX_MANIFEST_BYTES: u64 = 65_536;
+pub(crate) const CONTROL_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const MAX_FRAME: usize = 16 * 1024 * 1024;
+pub(crate) const LEASE_PREFIX: &str = "guest-";

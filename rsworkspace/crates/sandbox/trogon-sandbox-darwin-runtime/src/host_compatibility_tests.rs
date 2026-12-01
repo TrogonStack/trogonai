@@ -2,13 +2,16 @@ use super::*;
 use serde_json::{Value, json};
 use std::io::Write;
 use trogon_sandbox_contract::{NativeSnapshotReceipt, WorkerId};
+use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 const OWNER: &str = "sandbox-conformance";
 const WORKER: &str = "native-host-compatibility-proof";
 const MARKER: &[u8] = b"native-host-compatibility-v1\n";
 
 fn record(value: Value) -> Result<()> {
-    let path = std::env::var_os("TROGON_DARWIN_COMPATIBILITY_JOURNAL").context("missing compatibility journal")?;
+    let path = SystemEnv
+        .var_os("TROGON_DARWIN_COMPATIBILITY_JOURNAL")
+        .context("missing compatibility journal")?;
     let mut output = OpenOptions::new().create(true).append(true).mode(0o600).open(path)?;
     serde_json::to_writer(&mut output, &value)?;
     output.write_all(b"\n")?;
@@ -165,9 +168,16 @@ async fn changed_host_refusal(
 #[tokio::test]
 #[ignore = "requires two distinct pinned entitled VM host executables, retained current guest image and root-owned bounded custody"]
 async fn operator_guest_changed_host_binary_compatibility() -> Result<()> {
-    let original = PathBuf::from(std::env::var_os("TROGON_DARWIN_MANIFEST").context("missing original manifest")?);
-    let changed =
-        PathBuf::from(std::env::var_os("TROGON_DARWIN_CHANGED_HOST_MANIFEST").context("missing changed manifest")?);
+    let original = PathBuf::from(
+        SystemEnv
+            .var_os("TROGON_DARWIN_MANIFEST")
+            .context("missing original manifest")?,
+    );
+    let changed = PathBuf::from(
+        SystemEnv
+            .var_os("TROGON_DARWIN_CHANGED_HOST_MANIFEST")
+            .context("missing changed manifest")?,
+    );
     let a: Value = serde_json::from_reader(File::open(&original)?)?;
     let b: Value = serde_json::from_reader(File::open(&changed)?)?;
     let mut expected = a.clone();

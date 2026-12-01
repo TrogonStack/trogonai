@@ -39,7 +39,7 @@ pub(crate) fn copy_private(source: &Path, destination: &Path) -> io::Result<()> 
     let mut buf = vec![0; 1024 * 1024];
     let mut sparse_seek = true;
     while at < end {
-        if crate::lease::stopping() {
+        if crate::stop::stopping() {
             return Err(io::Error::new(ErrorKind::Interrupted, "lease ended during disk copy"));
         }
         let mut limit = end;
@@ -58,7 +58,7 @@ pub(crate) fn copy_private(source: &Path, destination: &Path) -> io::Result<()> 
             }
         }
         while at < limit {
-            if crate::lease::stopping() {
+            if crate::stop::stopping() {
                 return Err(io::Error::new(ErrorKind::Interrupted, "lease ended during disk copy"));
             }
             let n = (limit - at).min(buf.len() as u64) as usize;

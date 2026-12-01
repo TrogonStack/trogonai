@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -8,7 +9,11 @@ use trogon_sandbox_darwin_runtime::{DarwinLease, DarwinRuntime};
 #[tokio::test]
 #[ignore = "requires TROGON_DARWIN_MANIFEST with an entitled Apple host, a flush-capable guest and cold_disk_snapshots"]
 async fn operator_guest_cold_fork() -> Result<()> {
-    let path = PathBuf::from(std::env::var_os("TROGON_DARWIN_MANIFEST").context("missing TROGON_DARWIN_MANIFEST")?);
+    let path = PathBuf::from(
+        SystemEnv
+            .var_os("TROGON_DARWIN_MANIFEST")
+            .context("missing TROGON_DARWIN_MANIFEST")?,
+    );
     let manifest: Value = serde_json::from_reader(std::fs::File::open(&path)?)?;
     let state = tempfile::tempdir()?;
     let runtime = DarwinRuntime::from_manifest(&path, state.path()).await?;

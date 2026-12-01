@@ -11,6 +11,9 @@ use trogon_sandbox_contract::{
     FileOpRequest, KillCommandRequest, LeaseError, LeaseId, PollCommandRequest, ReadFileRequest, RunCommandRequest,
     TerminalRequest, WriteFilesRequest, WriteStdinRequest,
 };
+use trogon_sandbox_contract::{GetSandboxDomainRequest, GetSandboxDomainResponse, Port};
+use trogon_sandbox_contract::{GuestPreviewRequest, PreviewHttpResult};
+use trogon_sandbox_contract::{SnapshotExportError, SnapshotExportOutcome};
 use trogon_sandbox_protocol::{VerifiedRequest, nats_transfer, unsupported_file_op_response};
 
 #[derive(Deserialize)]
@@ -79,7 +82,6 @@ async fn capture(
     terminals: &Terminals,
     request: &trogon_sandbox_contract::CheckpointRunningRequest,
 ) -> Result<Bytes> {
-    use trogon_sandbox_contract::{SnapshotExportError, SnapshotExportOutcome};
     let unsupported = |message: &str| {
         SnapshotExportOutcome::Err(SnapshotExportError::Unsupported {
             message: message.to_owned(),
@@ -118,7 +120,6 @@ async fn respond(
     let guest = held.control().await.context("guest is unavailable")?;
     match verb {
         "get_domain" => {
-            use trogon_sandbox_contract::{GetSandboxDomainRequest, GetSandboxDomainResponse, Port};
             let request: GetSandboxDomainRequest = serde_json::from_slice(payload)?;
             let result = match &held.application_ports {
                 None => GetSandboxDomainResponse::Unsupported,
@@ -134,7 +135,6 @@ async fn respond(
             encode(&result)
         }
         "preview_http" => {
-            use trogon_sandbox_contract::{GuestPreviewRequest, PreviewHttpResult};
             let request: GuestPreviewRequest = serde_json::from_slice(payload)?;
             let result = match &held.application_ports {
                 None => PreviewHttpResult::Unsupported,

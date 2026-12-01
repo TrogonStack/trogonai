@@ -10,7 +10,7 @@ use trogon_sandbox_protocol::StdinAdmit;
 use uuid::Uuid;
 
 use crate::command_builder::{build_command, stdin_mode};
-use crate::constants::{EXEC_FRAME_BUFFER, KILL_QUEUE_DEPTH};
+use crate::constants::{COMMAND_LIMIT, EXEC_FRAME_BUFFER, KILL_QUEUE_DEPTH};
 use crate::execution::{Execution, ExecutionState};
 use crate::launch::Launch;
 use crate::stdin_apply_error::StdinApplyError;
@@ -28,8 +28,6 @@ pub struct ExecRegistry {
     executions: Mutex<HashMap<ExecutionId, Arc<Execution>>>,
     slots: Arc<tokio::sync::Semaphore>,
 }
-
-const COMMAND_LIMIT: usize = 32;
 
 impl Default for ExecRegistry {
     fn default() -> Self {

@@ -1,4 +1,5 @@
 use std::{ffi::OsStr, os::unix::fs::OpenOptionsExt, path::PathBuf};
+use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 use anyhow::{Context, Result, ensure};
 use async_nats::Client;
@@ -22,13 +23,15 @@ struct HostMountPolicyFixture {
 }
 
 pub async fn seed(client: &Client, tenant: &TenantId, manifest: &Value) -> Result<()> {
-    match std::env::var_os("TROGON_SANDBOX_TEST_HOST_MOUNTS") {
+    match SystemEnv.var_os("TROGON_SANDBOX_TEST_HOST_MOUNTS") {
         None => return Ok(()),
         Some(value) if value == OsStr::new("1") => {}
         Some(_) => anyhow::bail!("host mount fixture requires explicit opt-in value 1"),
     }
     let supplied_root = PathBuf::from(
-        std::env::var_os("TROGON_SANDBOX_TEST_HOST_MOUNT_ROOT").context("missing private host mount fixture root")?,
+        SystemEnv
+            .var_os("TROGON_SANDBOX_TEST_HOST_MOUNT_ROOT")
+            .context("missing private host mount fixture root")?,
     );
     let root = supplied_root.canonicalize()?;
     ensure!(
@@ -77,7 +80,9 @@ pub async fn seed(client: &Client, tenant: &TenantId, manifest: &Value) -> Resul
 
 fn publish_custody(name: &str, value: &Value) -> Result<()> {
     let supplied = PathBuf::from(
-        std::env::var_os("TROGON_SANDBOX_TEST_CUSTODY_ROOT").context("missing private test custody directory")?,
+        SystemEnv
+            .var_os("TROGON_SANDBOX_TEST_CUSTODY_ROOT")
+            .context("missing private test custody directory")?,
     );
     let root = supplied.canonicalize()?;
     ensure!(
@@ -85,7 +90,9 @@ fn publish_custody(name: &str, value: &Value) -> Result<()> {
         "test custody directory must be canonical"
     );
     let mounts = PathBuf::from(
-        std::env::var_os("TROGON_SANDBOX_TEST_HOST_MOUNT_ROOT").context("missing private host mount fixture root")?,
+        SystemEnv
+            .var_os("TROGON_SANDBOX_TEST_HOST_MOUNT_ROOT")
+            .context("missing private host mount fixture root")?,
     )
     .canonicalize()?;
     ensure!(
@@ -107,7 +114,7 @@ fn publish_custody(name: &str, value: &Value) -> Result<()> {
 }
 
 pub async fn capture_custody(server: &trogon_nats::test_support::JetStreamTestServer) -> Result<()> {
-    if std::env::var_os("TROGON_SANDBOX_TEST_HOST_MOUNTS").as_deref() != Some(OsStr::new("1")) {
+    if SystemEnv.var_os("TROGON_SANDBOX_TEST_HOST_MOUNTS").as_deref() != Some(OsStr::new("1")) {
         return Ok(());
     }
     let report = server.failure_diagnostics().await;

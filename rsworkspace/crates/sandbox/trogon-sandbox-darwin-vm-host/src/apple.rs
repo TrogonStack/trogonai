@@ -1,8 +1,14 @@
+use crate::host_event::HostEvent;
+use core_foundation_sys::base::{CFEqual, CFRelease};
+use core_foundation_sys::number::kCFBooleanTrue;
+use core_foundation_sys::string::{CFStringCreateWithCString, kCFStringEncodingUTF8};
 use std::cell::RefCell;
 use std::io;
 use std::os::fd::IntoRawFd;
+use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
 use std::os::unix::net::UnixDatagram;
 use std::path::Path;
+use std::ptr;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -106,7 +112,6 @@ fn machine(
             config.setDirectorySharingDevices(&NSArray::from_retained_slice(&[Retained::into_super(fs)]));
         }
         if let Some(path) = &args.serial_log {
-            use std::os::unix::fs::OpenOptionsExt as _;
             let log = std::fs::OpenOptions::new()
                 .create_new(true)
                 .write(true)
@@ -199,7 +204,6 @@ pub(crate) fn run(args: Args) -> io::Result<()> {
     let lease = lease::private_directory(&args.state_dir)?;
     let disk = lease.path().join("root.img");
     crate::disk::copy_private(&args.disk, &disk)?;
-    use std::os::unix::fs::PermissionsExt as _;
     std::fs::set_permissions(&disk, std::fs::Permissions::from_mode(0o600))?;
     if lease::stopping() {
         return Ok(());
@@ -209,7 +213,9 @@ pub(crate) fn run(args: Args) -> io::Result<()> {
     let mut compute_device = None;
     let vm = machine(&args, &disk, guest, &mut compute_device)?;
     transition(&vm, Transition::Start)?;
-    crate::emit(serde_json::json!({"state":"running","control_port":endpoint.port()?}))?;
+    crate::emit(HostEvent::Running {
+        control_port: endpoint.port()?,
+    })?;
     let result = loop {
         if lease::stopping() {
             break Ok(());
@@ -238,7 +244,7 @@ pub(crate) fn run(args: Args) -> io::Result<()> {
         transition(&vm, Transition::Stop)?;
     }
     result?;
-    crate::emit(serde_json::json!({"state":"stopped"}))
+    crate::emit(HostEvent::Stopped)
 }
 
 fn capture(
@@ -286,10 +292,6 @@ unsafe extern "C" {
 }
 
 pub(crate) fn available() -> bool {
-    use core_foundation_sys::base::{CFEqual, CFRelease};
-    use core_foundation_sys::number::kCFBooleanTrue;
-    use core_foundation_sys::string::{CFStringCreateWithCString, kCFStringEncodingUTF8};
-    use std::ptr;
     // Every non-null Create/Copy result is released once. The constant CFBoolean is borrowed.
     unsafe {
         if !VZVirtualMachine::isSupported() {

@@ -1,12 +1,14 @@
 use serde::de::DeserializeOwned;
 use serde_json::error::Category::Data;
 use serde_json::json;
+use std::{num::NonZeroU32, path::Path};
 use trogon_sandbox_contract::{
     AllUnixSocketsAccess, AppleEventsAccess, ContainerOverrides, ExtraCapability, ExtraCapabilityError,
-    FilesystemEnforcement, FilesystemOptions, GitConfigAccess, LinuxOptions, LiteralPath, LocalBindingAccess,
-    MachServiceName, MachServiceNameError, MacosOptions, MandatoryDenySearchDepth, MandatoryDenySearchDepthError,
-    NestedSandboxMode, NestedUserNamespaceAccess, PidsLimit, PidsLimitError, PlatformOptions, ProtectedNamesAnchor,
-    PtyAccess, RootfsOverride, ShmSizeMib, ShmSizeMibError, TrustServiceAccess,
+    FilesystemEnforcement, FilesystemOptions, GitConfigAccess, GuestBootProfile, GuestWorkspaceGrant, LinuxOptions,
+    LiteralPath, LocalBindingAccess, MachServiceName, MachServiceNameError, MacosOptions, MandatoryDenySearchDepth,
+    MandatoryDenySearchDepthError, NestedSandboxMode, NestedUserNamespaceAccess, OciImageRef, PidsLimit,
+    PidsLimitError, PlatformOptions, ProtectedNamesAnchor, PtyAccess, RootfsOverride, SandboxSpec, ShmSizeMib,
+    ShmSizeMibError, TenantId, TrustServiceAccess,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -440,9 +442,6 @@ fn guest_platform_round_trips_and_requires_a_known_target() -> TestResult {
 
 #[test]
 fn pinned_guest_placement_checks_image_resources_and_tenant_workspace() -> TestResult {
-    use std::{num::NonZeroU32, path::Path};
-    use trogon_sandbox_contract::{GuestBootProfile, GuestWorkspaceGrant, OciImageRef, SandboxSpec, TenantId};
-
     let tenant = TenantId::new("tenant-a")?;
     let image: OciImageRef = serde_json::from_value(serde_json::json!({
         "registry": "fixtures.invalid", "repository": "guest", "digest": format!("sha256:{}", "ab".repeat(32))

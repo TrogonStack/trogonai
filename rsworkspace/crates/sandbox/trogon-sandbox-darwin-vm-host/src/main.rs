@@ -2,20 +2,28 @@
 mod apple;
 mod args;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod constants;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod disk;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod endpoint;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod ethernet;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod host_event;
+mod host_report;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod lease;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod snapshot;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod stop;
 
 use clap::Parser as _;
 use std::io::{self, Write};
 
-fn emit(record: serde_json::Value) -> io::Result<()> {
+fn emit(record: impl serde::Serialize) -> io::Result<()> {
+    let record = serde_json::to_string(&record).map_err(io::Error::other)?;
     match writeln!(io::stdout().lock(), "{record}") {
         Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -39,6 +47,13 @@ fn run(args: args::Args) -> std::io::Result<()> {
     }
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        debug_remnants,
+        reason = "The host CLI reports a failed invocation to its caller on stderr."
+    )
+)]
 fn main() -> std::process::ExitCode {
     if std::env::args_os().skip(1).any(|arg| arg == "--doctor") {
         let _ = args::Doctor::parse();
@@ -57,14 +72,28 @@ fn main() -> std::process::ExitCode {
     }
 }
 
-fn probe() -> serde_json::Value {
+fn probe() -> host_report::HostReport {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     {
         let available = apple::available();
-        serde_json::json!({"backend":"apple_virtualization","guest_arch":"arm64","available":available,"cold_disk_snapshot":available,
-            "live_mount":available,"metal":available && apple::metal_available(),"memory_restore":false})
+        host_report::HostReport {
+            backend: "apple_virtualization",
+            guest_arch: "arm64",
+            available,
+            cold_disk_snapshot: available,
+            live_mount: available,
+            metal: available && apple::metal_available(),
+            memory_restore: false,
+        }
     }
     #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
-    serde_json::json!({"backend":"unsupported","guest_arch":"arm64","available":false,"cold_disk_snapshot":false,
-        "live_mount":false,"metal":false,"memory_restore":false})
+    host_report::HostReport {
+        backend: "unsupported",
+        guest_arch: "arm64",
+        available: false,
+        cold_disk_snapshot: false,
+        live_mount: false,
+        metal: false,
+        memory_restore: false,
+    }
 }

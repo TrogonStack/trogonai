@@ -1,25 +1,17 @@
 use crate::snapshot::Request;
 use std::fs::File;
 use std::io::{self, BufRead, Read};
+use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::net::UnixDatagram;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, sync_channel};
 
 use socket2::SockRef;
 
-static STOP: AtomicBool = AtomicBool::new(false);
+pub(crate) use crate::stop::{request_stop, stopping};
 
 extern "C" fn stop(_: libc::c_int) {
     request_stop();
-}
-
-pub(crate) fn request_stop() {
-    STOP.store(true, Ordering::Relaxed);
-}
-
-pub(crate) fn stopping() -> bool {
-    STOP.load(Ordering::Relaxed)
 }
 
 pub(crate) struct Owner {
@@ -62,7 +54,7 @@ pub(crate) fn watch_owner(directory: &Path) -> io::Result<Owner> {
                 break;
             }
         }
-        STOP.store(true, Ordering::Relaxed);
+        request_stop();
     });
     Ok(Owner { _lock: lock, commands })
 }
@@ -78,7 +70,6 @@ pub(crate) fn network_pair() -> io::Result<(UnixDatagram, UnixDatagram)> {
 }
 
 pub(crate) fn private_directory(parent: &Path) -> io::Result<tempfile::TempDir> {
-    use std::os::unix::fs::PermissionsExt as _;
     tempfile::Builder::new()
         .prefix("vm-")
         .permissions(std::fs::Permissions::from_mode(0o700))

@@ -1,13 +1,15 @@
+use trogon_sandbox_contract::{
+    CapabilityNeed, CapabilityRequirements, EgressEnforcementLevel, ExtraCapability, FsPathEntry, FsPolicy,
+    GuestAccelerator, GuestArchitecture, GuestExecutionMode, GuestOs, GuestRuntime, GuestTarget, InjectHosts,
+    IsolationTier, LeaseTtl, LiteralPath, NetworkPolicy, Port, PrivilegedAccess, SecretBinding, SecretBindingParts,
+    SecretBindings, SecretMode, WorkerId,
+};
+
 use super::*;
 
 use crate::core::capability_inference::infer_capability_requirements;
 use crate::placement_gate::egress_requirements_only;
 use crate::profile_satisfaction::ProfileSatisfies;
-use trogon_sandbox_contract::{
-    CapabilityNeed, CapabilityRequirements, EgressEnforcementLevel, ExtraCapability, FsPathEntry, FsPolicy,
-    InjectHosts, IsolationTier, LeaseTtl, LiteralPath, NetworkPolicy, Port, PrivilegedAccess, SecretBinding,
-    SecretBindingParts, SecretBindings, SecretMode,
-};
 
 #[tokio::test]
 async fn no_legacy_worker_refunds_the_initial_quota_reservation() -> TestResult {
@@ -782,7 +784,6 @@ async fn provider_fallback_picks_subprocess_when_k8s_has_no_workers() -> TestRes
 
 #[tokio::test]
 async fn explicit_guest_never_uses_unverified_provider_fallback() -> TestResult {
-    use trogon_sandbox_contract::{GuestArchitecture, GuestExecutionMode, GuestOs, GuestTarget};
     let registry = InMemoryWorkerRegistry::with_always_available(Duration::from_secs(30));
     let core = make_core_with_registry(mock_provider_response()?, registry, false)?;
     let req = edit_request_spec(make_request(vec![ProviderKind::K8sMicroVm])?, |parts| {
@@ -806,9 +807,6 @@ async fn explicit_guest_never_uses_unverified_provider_fallback() -> TestResult 
 
 #[tokio::test]
 async fn guest_metal_requires_an_attached_device_on_named_and_idempotent_reuse() -> TestResult {
-    use trogon_sandbox_contract::{
-        GuestAccelerator, GuestArchitecture, GuestExecutionMode, GuestOs, GuestRuntime, GuestTarget, WorkerId,
-    };
     let cpu = GuestTarget {
         os: GuestOs::Darwin,
         architecture: GuestArchitecture::Arm64,

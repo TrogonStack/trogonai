@@ -1,3 +1,5 @@
+use trogon_sandbox_protocol::terminal_receipt::{TerminalQuery, TerminalReason, TerminalReceipt, TerminalTrust};
+use trogon_std::env::{ReadEnv as _, SystemEnv};
 #[path = "support/public_stack.rs"]
 mod public_stack;
 
@@ -52,7 +54,7 @@ async fn guest_peer() -> Result<()> {
     let state = PathBuf::from(state.context("missing state directory")?);
     let tls = control_disk_tls(File::open(disk.context("missing control disk")?)?)?;
     let identity = state.join("actor.id");
-    if let Some(path) = std::env::var_os("TROGON_SANDBOX_TEST_BOOT_GATE") {
+    if let Some(path) = SystemEnv.var_os("TROGON_SANDBOX_TEST_BOOT_GATE") {
         let gate = PathBuf::from(path);
         if gate.is_file() {
             std::fs::write(gate.with_extension("started"), b"starting")?;
@@ -208,8 +210,8 @@ async fn check_command_scope(client: &Client, signer: &DispatchSigner, exec: &st
 async fn signed_worker() -> Result<()> {
     let scratch = tempfile::tempdir()?;
     let dir = scratch.path();
-    let first_party = std::env::var_os("SANDBOX_FIRST_PARTY_COLD").as_deref() == Some(std::ffi::OsStr::new("1"));
-    let manifest = match std::env::var_os("TROGON_SANDBOX_TEST_DARWIN_MANIFEST") {
+    let first_party = SystemEnv.var_os("SANDBOX_FIRST_PARTY_COLD").as_deref() == Some(std::ffi::OsStr::new("1"));
+    let manifest = match SystemEnv.var_os("TROGON_SANDBOX_TEST_DARWIN_MANIFEST") {
         Some(path) => PathBuf::from(path),
         None if first_party => anyhow::bail!("first-party conformance requires TROGON_SANDBOX_TEST_DARWIN_MANIFEST"),
         None => fixture_manifest(dir)?,
@@ -252,9 +254,10 @@ async fn signed_worker() -> Result<()> {
     let mut heartbeats = client.subscribe(heartbeat).await?;
     client.flush().await?;
     let worker_program =
-        if std::env::var_os("TROGON_SANDBOX_TEST_HOST_MOUNTS").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        if SystemEnv.var_os("TROGON_SANDBOX_TEST_HOST_MOUNTS").as_deref() == Some(std::ffi::OsStr::new("1")) {
             PathBuf::from(
-                std::env::var_os("TROGON_SANDBOX_TEST_BIN_DIR")
+                SystemEnv
+                    .var_os("TROGON_SANDBOX_TEST_BIN_DIR")
                     .context("mount fixture requires a pinned worker binary directory")?,
             )
             .join("trogon-sandbox-darwin-worker")
@@ -369,7 +372,7 @@ async fn signed_worker() -> Result<()> {
             "cleanup not confirmed: {response}"
         );
     }
-    if std::env::var_os("TROGON_SANDBOX_TEST_DARWIN_MANIFEST").is_none() {
+    if SystemEnv.var_os("TROGON_SANDBOX_TEST_DARWIN_MANIFEST").is_none() {
         cancel_during_boot(&client, &signer, &payload, &scope, &worker, &dir.join("boot-delay")).await?;
     }
     let state = dir.join("darwin-guests");
@@ -381,7 +384,7 @@ async fn signed_worker() -> Result<()> {
             && std::fs::read_dir(state.join("cold-snapshots"))?.next().is_none(),
         "guest state survived cleanup"
     );
-    if first_party || std::env::var_os("TROGON_SANDBOX_TEST_DARWIN_CONFORMANCE").is_some() {
+    if first_party || SystemEnv.var_os("TROGON_SANDBOX_TEST_DARWIN_CONFORMANCE").is_some() {
         let mut target = trogon_sandbox_conformance::Target::new(client.clone(), provider)
             .for_worker(&serde_json::from_value(advertised.clone())?)?;
         target.timeout = timeout;
@@ -394,7 +397,7 @@ async fn signed_worker() -> Result<()> {
         target.checkpoint_running_unsupported = !manifest_json["cold_disk_snapshots"].is_object();
         let failures = trogon_sandbox_conformance::run_suite(&target).await;
         for failure in &failures {
-            eprintln!("Darwin provider conformance failed: {failure}");
+            report_conformance_failure(failure);
         }
         ensure!(
             failures.is_empty(),
@@ -402,7 +405,7 @@ async fn signed_worker() -> Result<()> {
             failures.len()
         );
     }
-    if let Some(probe) = std::env::var_os("TROGON_SANDBOX_TEST_SDK_PROBE") {
+    if let Some(probe) = SystemEnv.var_os("TROGON_SANDBOX_TEST_SDK_PROBE") {
         public_stack::run(
             Path::new(&probe),
             &server,
@@ -461,7 +464,6 @@ async fn restart_cleanup_scope(
     owner: &VerbScope,
     foreign: &VerbScope,
 ) -> Result<()> {
-    use trogon_sandbox_protocol::terminal_receipt::{TerminalQuery, TerminalReason, TerminalReceipt, TerminalTrust};
     let RestartFixture {
         program,
         manifest,
@@ -546,4 +548,15 @@ async fn restart_cleanup_scope(
     .await;
     process.kill().await?;
     exercise
+}
+
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        debug_remnants,
+        reason = "The conformance harness reports each failed check before returning its aggregate failure."
+    )
+)]
+fn report_conformance_failure(failure: &impl std::fmt::Display) {
+    eprintln!("Darwin provider conformance failed: {failure}");
 }

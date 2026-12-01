@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
+use tower::ServiceExt;
 use trogon_sandbox_actor_agent::{
     AGENT_MIN_PROTOCOL_VERSION_HEADER, AGENT_PROTOCOL_VERSION_HEADER, ActorIdentity, ActorIdentitySource, AgentState,
     BIND_PATH, BindLeaseResponse, EXEC_PATH, EntropyReseeder, ExecFrame, FILES_READ_PATH, FILES_WRITE_PATH,
@@ -392,7 +393,6 @@ async fn unmatched_paths_reverse_proxy_to_the_exposed_port() -> TestResult {
 
 #[tokio::test]
 async fn an_upload_declared_over_the_control_limit_is_refused_before_reading() -> TestResult {
-    use tower::ServiceExt;
     let directory = tempfile::tempdir()?;
     let agent = AgentState::new(ActorIdentitySource::new(directory.path().join("actor-id")));
     let request = axum::http::Request::post(FILES_WRITE_PATH)

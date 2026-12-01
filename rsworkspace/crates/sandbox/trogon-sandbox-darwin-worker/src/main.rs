@@ -68,6 +68,13 @@ async fn main() -> Result<()> {
     service::serve(client, state, shutdown_signal()).await
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        debug_remnants,
+        reason = "The doctor CLI reports actionable preflight failures to its caller on stderr."
+    )
+)]
 async fn doctor(options: &clap::ArgMatches) -> Result<()> {
     let mut report = trogon_sandbox_observability::CheckReport::default();
     let name = "Darwin manifest and host";

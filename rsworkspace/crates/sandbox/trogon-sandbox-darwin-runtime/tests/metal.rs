@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -9,7 +10,8 @@ use trogon_sandbox_darwin_runtime::DarwinRuntime;
 #[ignore = "requires a Metal-enabled TROGON_DARWIN_MANIFEST and operator-supplied matrix workload and library"]
 async fn operator_guest_metal_known_answer() -> Result<()> {
     let env_path = |name: &str| {
-        std::env::var_os(name)
+        SystemEnv
+            .var_os(name)
             .map(PathBuf::from)
             .with_context(|| format!("missing {name}"))
     };
@@ -69,6 +71,17 @@ async fn operator_guest_metal_known_answer() -> Result<()> {
     stopped?;
     recovered?;
     let matrix = computation?;
-    println!("{matrix}");
+    report_known_answer(&matrix);
     Ok(())
+}
+
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        debug_remnants,
+        reason = "This operator test emits its verified known-answer result as acceptance output."
+    )
+)]
+fn report_known_answer(matrix: &str) {
+    println!("{matrix}");
 }

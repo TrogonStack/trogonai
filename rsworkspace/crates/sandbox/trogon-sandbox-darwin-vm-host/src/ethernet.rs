@@ -4,7 +4,7 @@ use std::os::unix::net::UnixDatagram;
 use smoltcp::phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken};
 use smoltcp::time::Instant;
 
-const MAX_FRAME: usize = 1514;
+use crate::constants::MAX_FRAME;
 
 pub(crate) struct Ethernet {
     socket: UnixDatagram,

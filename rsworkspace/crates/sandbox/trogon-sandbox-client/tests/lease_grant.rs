@@ -1,3 +1,8 @@
+use trogon_sandbox_contract::{
+    CancelLeaseResponse, CapabilityNeed, CapabilityRequirements, ExtendLeaseTimeoutResponse, LeaseCreation, LeaseError,
+    LeaseResponse, NetworkPolicy, NetworkPolicyUpdateResponse, OperationId, SandboxTags, UpdateLeaseTagsResponse,
+};
+
 mod common;
 mod lease_support;
 
@@ -6,10 +11,6 @@ use std::time::Duration;
 use common::{MockBus, Reply, TestResult, client_replying, lease_id, tenant};
 use lease_support::{sample_granted, sample_request, unix};
 use trogon_sandbox_client::{ClientError, SandboxClient};
-use trogon_sandbox_contract::{
-    ExtendLeaseTimeoutResponse, LeaseError, LeaseResponse, NetworkPolicy, NetworkPolicyUpdateResponse, OperationId,
-    SandboxTags, UpdateLeaseTagsResponse,
-};
 
 #[tokio::test]
 async fn lease_returns_granted_when_broker_grants() -> TestResult {
@@ -26,7 +27,6 @@ async fn lease_returns_granted_when_broker_grants() -> TestResult {
 
 #[tokio::test]
 async fn strict_lease_refuses_unproven_grants_and_cancels_only_created_leases() -> TestResult {
-    use trogon_sandbox_contract::{CancelLeaseResponse, CapabilityNeed, CapabilityRequirements, LeaseCreation};
     let mut request = sample_request()?;
     request.required_capabilities = Some(CapabilityRequirements {
         needs_cpu_time_limit: CapabilityNeed::Required,
@@ -255,7 +255,6 @@ async fn cancel_refusal_does_not_confirm_strict_cpu_cleanup() -> TestResult {
 }
 
 async fn strict_cpu_cleanup_remains_unconfirmed(cancel: trogon_sandbox_contract::CancelLeaseResponse) -> TestResult {
-    use trogon_sandbox_contract::{CapabilityNeed, CapabilityRequirements, LeaseCreation};
     let mut request = sample_request()?;
     request.required_capabilities = Some(CapabilityRequirements {
         needs_cpu_time_limit: CapabilityNeed::Required,

@@ -15,8 +15,7 @@ use trogon_sandbox_contract::*;
 
 use crate::credentials::LeaseCredentials;
 
-const CONTROL_TIMEOUT: Duration = Duration::from_secs(30);
-const MAX_FRAME: usize = 16 * 1024 * 1024;
+use crate::constants::{CONTROL_TIMEOUT, MAX_FRAME};
 
 #[derive(Clone)]
 pub struct GuestControl {
@@ -117,11 +116,23 @@ impl GuestControl {
     }
 
     pub(crate) async fn mount_workspace(&self, lease: &LeaseId) -> Result<()> {
-        let command: RunCommandRequest = serde_json::from_value(serde_json::json!({
-            "lease_id": lease, "cwd": "/", "command": ["/bin/sh", "-ec",
-            "test ! -L /workspace && mkdir -p /workspace && /sbin/mount -t virtiofs workspace /workspace && exec /bin/sysctl -w vfs.generic.virtiofs.entry_cache=0"],
-            "timeout_seconds": 20
-        }))?;
+        let command = RunCommandRequest {
+            lease_id: lease.clone(),
+            command: ["/bin/sh", "-ec",
+                "test ! -L /workspace && mkdir -p /workspace && /sbin/mount -t virtiofs workspace /workspace && exec /bin/sysctl -w vfs.generic.virtiofs.entry_cache=0"]
+                .into_iter().map(str::to_owned).collect(),
+            cwd: Some("/".to_owned()),
+            env: CommandEnv::default(),
+            timeout_seconds: 20,
+            stream_output: StreamedOutput::Disabled,
+            run_as_user: None,
+            output_retention: OutputRetention::default(),
+            max_output_bytes: None,
+            redact_values: RedactValues::default(),
+            launch_key: None,
+            require_launch_cancellation: LaunchCancellation::NotRequired,
+            execution: CommandExecution::Attached,
+        };
         ensure!(
             matches!(self.exec(&command).await?, RunCommandResponse::Completed(result) if result.exit_code == 0),
             "guest failed to configure its live workspace"

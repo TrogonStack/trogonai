@@ -1,4 +1,6 @@
 use std::fs;
+#[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 
@@ -36,8 +38,6 @@ fn image_command(dir: &Path) -> Result<Command> {
 #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
 #[tokio::test]
 async fn native_workspace_grants_require_positive_host_preflight() -> Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-
     for (backend, live_mount, eligible) in [
         ("apple_virtualization", Some(true), true),
         ("apple_virtualization", Some(false), false),
@@ -179,9 +179,32 @@ fn defaults_keep_snapshot_limits_absent_and_preserve_explicit_zero() -> Result<(
         let output = image_command(dir.path())?.args(&options).output()?;
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         let spec: Value = serde_json::from_slice(&fs::read(dir.path().join("worker.json"))?)?;
-        assert_eq!(spec["cold_disk_snapshots"], expected);
+        if expected.is_null() {
+            assert!(spec.get("cold_disk_snapshots").is_none());
+        } else {
+            assert_eq!(spec.get("cold_disk_snapshots"), Some(&expected));
+        }
+        for field in ["shares", "structured_file_ops", "application_preview", "metal"] {
+            assert!(spec.get(field).is_none(), "default manifest included {field}");
+        }
         assert!(spec.get("qemu_accelerator").is_none());
         assert_eq!(spec.get("module").is_some(), options.contains(&"--module"));
     }
+    Ok(())
+}
+
+#[test]
+fn enabled_optional_services_stay_true_in_the_operator_manifest() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let output = image_command(dir.path())?
+        .args(["--structured-file-ops", "--application-preview", "--metal"])
+        .output()?;
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let spec: Value = serde_json::from_slice(&fs::read(dir.path().join("worker.json"))?)?;
+    for field in ["structured_file_ops", "application_preview", "metal"] {
+        assert_eq!(spec.get(field), Some(&Value::Bool(true)));
+    }
+    assert!(spec.get("shares").is_none());
+    assert!(spec.get("cold_disk_snapshots").is_none());
     Ok(())
 }
