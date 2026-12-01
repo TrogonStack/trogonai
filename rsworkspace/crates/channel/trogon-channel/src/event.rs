@@ -288,9 +288,10 @@ impl<'de> Deserialize<'de> for PlatformRef {
 pub struct Attachment {
     pub kind: AttachmentKind,
     pub mime: MimeType,
-    /// Bytes, as the platform reports them before the fetch. Advisory: the
-    /// downloader reports the size it actually stored.
-    pub size: u64,
+    /// Bytes, as the platform reports them before the fetch, or nothing when it
+    /// does not. Advisory: the downloader reports the size it actually stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
     pub platform_ref: PlatformRef,
 }
 

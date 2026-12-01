@@ -30,6 +30,7 @@ pub mod conversation;
 pub mod conversation_key;
 pub mod endpoint;
 pub mod event;
+pub mod media_record;
 pub mod render;
 pub mod safe_token;
 pub mod store;
@@ -49,10 +50,11 @@ pub use event::{
     Attachment, AttachmentKind, EventFieldError, InboundEvent, MediaTypeError, MessageRef, MimeType, PlatformRef,
     PlatformUserId, Sender,
 };
+pub use media_record::{MediaOutcome, MediaRecord};
 pub use render::RenderCommand;
 pub use safe_token::{SafeToken, SafeTokenError};
 pub use store::{
     Activity, Adopted, BoundConversationError, ChannelStore, ChannelStoreError, EndpointBinding, ForgetOutcome,
-    IdleThread, ReserveEndpointError,
+    IdleThread, MediaWrite, ReserveEndpointError, ensure_media_objects,
 };
 pub use thread_ref::ThreadRef;

@@ -177,7 +177,7 @@ impl DeadLetters {
 
 /// An error and its causes as one header-safe line: a header value cannot
 /// carry a line break, and the cause is usually the part worth reading.
-fn one_line(error: &dyn std::error::Error) -> String {
+pub fn one_line(error: &dyn std::error::Error) -> String {
     let mut line = error.to_string();
     let mut source = error.source();
     while let Some(cause) = source {

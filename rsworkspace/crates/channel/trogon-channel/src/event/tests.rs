@@ -231,7 +231,7 @@ fn an_event_serializes_its_value_objects_transparently() {
         attachments: vec![Attachment {
             kind: AttachmentKind::Image,
             mime: MimeType::new("image/png").expect("mime"),
-            size: 1024,
+            size: Some(1024),
             platform_ref: PlatformRef::new("file-abc").expect("handle"),
         }],
         message_ref: MessageRef::new("7").expect("ref"),

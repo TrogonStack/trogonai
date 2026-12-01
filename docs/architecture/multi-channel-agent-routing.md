@@ -372,8 +372,10 @@ moment the agent opens the file. The downloader authorizes the endpoint against
 cannot reach the bot token by sending a file. Outbound is not symmetric:
 `send_attachment` keeps its `object_ref`, because the agent produced that file
 and there is nothing to redeem.
-See [ADR#0044](../adr/0044-inbound-media-fetch-out-of-band.md). The
-downloader is designed and not built; today media is dropped.
+See [ADR#0044](../adr/0044-inbound-media-fetch-out-of-band.md).
+`channel-downloader-telegram` is that downloader for Telegram: it stores the
+bytes in `channel_media_objects_{prefix}` and records `ready` or `failed` in
+`channel_media_{prefix}`. Nothing reads them yet; the bridge still drops media.
 
 ## Agent dispatch: the AgentPort trait
 
@@ -504,11 +506,12 @@ that skips it does not see an error: it sees an empty body.
 Things this design commits to that the running system does not do yet. None of
 them change the topology above.
 
-- **Inbound media is dropped.** Parsing keeps only the message text, so a photo,
-  voice note, or document arrives as nothing at all.
-  [ADR#0044](../adr/0044-inbound-media-fetch-out-of-band.md) settles where the
-  fetch belongs; the downloader and the `channel_media_{prefix}` bucket do not
-  exist.
+- **Inbound media does not reach the agent.** Parsing keeps only the message
+  text, so a photo, voice note, or document arrives as nothing at all. The
+  Telegram downloader of
+  [ADR#0044](../adr/0044-inbound-media-fetch-out-of-band.md) already fetches
+  and records such files, but the event carries no attachments and no agent
+  tool awaits them; Discord and Slack have no downloader.
 - **Tool calls show only as a status line.** While a tool runs, the reply being
   written ends with `Working: {title}…` (the latest running tool's title, its
   first line cut at 80 characters), shown only where it fits the messages

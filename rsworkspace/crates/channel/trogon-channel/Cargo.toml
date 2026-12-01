@@ -11,12 +11,14 @@ workspace = true
 trogon-nats = { workspace = true }
 trogon-std = { workspace = true, features = ["uuid"] }
 
-async-nats = { workspace = true, features = ["jetstream", "kv"] }
+async-nats = { workspace = true, features = ["jetstream", "kv", "object-store"] }
+bytes = { workspace = true }
 futures = { workspace = true }
 hex = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+tokio = { workspace = true, features = ["time"] }
 tracing = { workspace = true }
 
 [dev-dependencies]
