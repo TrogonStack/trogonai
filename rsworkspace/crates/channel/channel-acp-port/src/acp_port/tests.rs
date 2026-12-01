@@ -158,6 +158,7 @@ fn photo_event(text: Option<&str>) -> InboundEvent {
             size: Some(3452),
             platform_ref: trogon_channel::PlatformRef::new("photo-1").expect("handle"),
         }],
+        album: None,
         message_ref: trogon_channel::MessageRef::from(7_i64),
         occurred_at: 100,
     }

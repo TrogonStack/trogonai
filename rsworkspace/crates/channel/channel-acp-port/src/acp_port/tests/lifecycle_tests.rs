@@ -145,6 +145,7 @@ fn event(text: Option<&str>) -> InboundEvent {
         text: text.map(str::to_owned),
         command: None,
         attachments: Vec::new(),
+        album: None,
         message_ref: MessageRef::from(7_i64),
         occurred_at: 100,
     }

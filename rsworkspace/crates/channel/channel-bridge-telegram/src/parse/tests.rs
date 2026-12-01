@@ -136,3 +136,28 @@ fn sender_endpoint_peer_is_the_sender_not_the_chat() {
     assert_eq!(endpoint.peer(), "42");
     assert_ne!(endpoint.peer(), event.endpoint.peer());
 }
+
+/// A file sent as part of an album says which, and one sent alone says none.
+#[test]
+fn a_photo_in_an_album_names_the_album() {
+    let alone = photo_update(42, 42, None);
+    let grouped = update_from(serde_json::json!({
+        "update_id": 1,
+        "message": {
+            "message_id": 1,
+            "date": 1_700_000_000,
+            "chat": { "id": 42, "type": "private", "first_name": "Test" },
+            "from": { "id": 42, "is_bot": false, "first_name": "Test" },
+            "media_group_id": "album-1",
+            "photo": [{ "file_id": "p", "file_unique_id": "u-p", "width": 1, "height": 1, "file_size": 1 }],
+        }
+    }));
+    let album_of = |update| {
+        inbound_event(update, &account(), &CommandTriggers::default())
+            .expect("event")
+            .album
+    };
+
+    assert_eq!(album_of(&alone), None);
+    assert_eq!(album_of(&grouped), Some(AlbumRef::new("album-1").expect("album")));
+}

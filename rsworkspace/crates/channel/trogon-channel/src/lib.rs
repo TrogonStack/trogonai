@@ -47,8 +47,8 @@ pub use conversation::{AgentId, ConversationId, ConversationRecord};
 pub use conversation_key::ConversationKey;
 pub use endpoint::{ChannelAccount, Endpoint, EndpointError, PrincipalId};
 pub use event::{
-    Attachment, AttachmentKind, EventFieldError, InboundEvent, MediaTypeError, MessageRef, MimeType, PlatformRef,
-    PlatformUserId, Sender,
+    AlbumRef, Attachment, AttachmentKind, EventFieldError, InboundEvent, MediaTypeError, MessageRef, MimeType,
+    PlatformRef, PlatformUserId, Sender,
 };
 pub use media_record::{MediaOutcome, MediaRecord};
 pub use render::RenderCommand;

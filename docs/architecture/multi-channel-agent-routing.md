@@ -377,7 +377,9 @@ See [ADR#0044](../adr/0044-inbound-media-fetch-out-of-band.md).
 bytes in `channel_media_objects_{prefix}` and records `ready` or `failed` in
 `channel_media_{prefix}`. The Telegram bridge announces each file as an
 attachment, in the prompt text and in `_meta.attachments`, by its media key;
-media without a caption now prompts the agent too.
+media without a caption now prompts the agent too. Telegram sends an album as
+a message per file; those sharing a `media_group_id` are answered as one turn,
+with every file and caption in it, once no more of them have come for a moment.
 
 ## Agent dispatch: the AgentPort trait
 

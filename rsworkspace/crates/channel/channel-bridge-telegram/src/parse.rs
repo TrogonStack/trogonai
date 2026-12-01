@@ -5,7 +5,9 @@ use channel_acp_port::DecodeInbound;
 use channel_telegram::media_of;
 use teloxide::types::{Update, UpdateKind};
 use tracing::warn;
-use trogon_channel::{ChannelAccount, CommandTriggers, InboundEvent, MessageRef, PlatformUserId, SafeToken, Sender};
+use trogon_channel::{
+    AlbumRef, ChannelAccount, CommandTriggers, InboundEvent, MessageRef, PlatformUserId, SafeToken, Sender,
+};
 
 /// Normalize a raw Telegram update into the channel-neutral event, or `None` for
 /// what the bridge does not carry: update kinds other than a new message (edits,
@@ -56,6 +58,9 @@ pub fn inbound_event(update: &Update, account: &ChannelAccount, triggers: &Comma
         text: body,
         command,
         attachments,
+        album: msg
+            .media_group_id()
+            .and_then(|group| AlbumRef::new(group.0.as_str()).ok()),
         message_ref: MessageRef::from(i64::from(msg.id.0)),
         occurred_at: msg.date.timestamp(),
     })
