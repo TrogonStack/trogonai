@@ -119,11 +119,13 @@ async fn a_running_worker_heartbeats_and_stops_when_told_to() -> TestResult {
     Ok(())
 }
 
+/// A targeted cleanup needs a broker signature, so a ledger alone does not take targeted assignments; the process tests
+/// cover a worker that requires signatures and has the keys.
 #[tokio::test]
-async fn a_worker_with_a_ledger_takes_targeted_assignments() -> TestResult {
+async fn a_worker_with_a_ledger_but_no_dispatch_keys_stays_on_legacy_dispatch() -> TestResult {
     let dir = tempfile::tempdir()?;
     let ledger = dir.path().join("dispatch").join("ledger.json");
     let beat = first_heartbeat(&["--dispatch-ledger-file", ledger.to_str().ok_or("path")?]).await?;
-    assert_eq!(beat["dispatch_protocol"], "targeted_v1");
+    assert_eq!(beat["dispatch_protocol"], "legacy");
     Ok(())
 }

@@ -114,17 +114,18 @@ impl Fixture {
         self.ledger.with_extension("fence")
     }
 
-    pub async fn readiness(&mut self) -> Result<WorkerHeartbeat, Boxed> {
+    /// The worker's first heartbeat, whatever it announces.
+    pub async fn heartbeat(&mut self) -> Result<WorkerHeartbeat, Boxed> {
         tokio::time::timeout(Duration::from_secs(15), async {
             loop {
-                check(self.worker.is_alive()?, "the worker exited before establishing readiness")?;
+                check(
+                    self.worker.is_alive()?,
+                    "the worker exited before establishing readiness",
+                )?;
                 tokio::select! {
                     message = self.heartbeats.next() => {
                         let message = message.context("owned heartbeat subscription closed")?;
-                        let heartbeat: WorkerHeartbeat = serde_json::from_slice(&message.payload)?;
-                        assert!(heartbeat.supports_lease_epoch.is_supported() && heartbeat.dispatch_protocol == WorkerDispatchProtocol::TargetedV1,
-                            "the durability test must observe the actual assigned epoch transport");
-                        return Ok::<_, Boxed>(heartbeat);
+                        return Ok::<_, Boxed>(serde_json::from_slice(&message.payload)?);
                     }
                     _ = tokio::time::sleep(Duration::from_millis(10)) => {}
                 }
@@ -134,7 +135,18 @@ impl Fixture {
         .context("actual worker neither established readiness nor refused startup")?
     }
 
-    pub async fn admit(&self, heartbeat: &WorkerHeartbeat) -> Result<Assigned, Boxed> {
+    pub async fn readiness(&mut self) -> Result<WorkerHeartbeat, Boxed> {
+        let heartbeat = self.heartbeat().await?;
+        assert!(
+            heartbeat.supports_lease_epoch.is_supported()
+                && heartbeat.dispatch_protocol == WorkerDispatchProtocol::TargetedV1,
+            "the durability test must observe the actual assigned epoch transport"
+        );
+        Ok(heartbeat)
+    }
+
+    /// Sends the worker `heartbeat` names a signed targeted dispatch and returns its raw reply.
+    pub async fn dispatch(&self, heartbeat: &WorkerHeartbeat) -> Result<(Assigned, Value), Boxed> {
         let target = DispatchTarget {
             worker_id: heartbeat.worker_id.clone(),
             attempt_id: DispatchAttemptId::new("native-fence-attempt")?,
@@ -159,19 +171,27 @@ impl Fixture {
         };
         let value: Value =
             worker_process_support::dispatch(&self.nats, &self.signer, &dispatch, &target.worker_id).await?;
+        Ok((
+            Assigned {
+                lease_id,
+                target,
+                scope,
+            },
+            value,
+        ))
+    }
+
+    pub async fn admit(&self, heartbeat: &WorkerHeartbeat) -> Result<Assigned, Boxed> {
+        let (assigned, value) = self.dispatch(heartbeat).await?;
         let grant: ProviderLease = serde_json::from_value(value)?;
         check(
             grant.sandbox_id.as_str() == SANDBOX_ID
-                && grant.worker_id.as_ref() == Some(&target.worker_id)
-                && grant.attempt_id.as_ref() == Some(&target.attempt_id)
-                && grant.epoch == target.epoch,
+                && grant.worker_id.as_ref() == Some(&assigned.target.worker_id)
+                && grant.attempt_id.as_ref() == Some(&assigned.target.attempt_id)
+                && grant.epoch == assigned.target.epoch,
             "durability test requires an exact signed native grant",
         )?;
-        Ok(Assigned {
-            lease_id,
-            target,
-            scope,
-        })
+        Ok(assigned)
     }
 
     async fn run(&self, assigned: &Assigned, request: &RunCommandRequest) -> Result<Value, Boxed> {
