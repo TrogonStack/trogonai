@@ -161,36 +161,29 @@ pub fn inbound_consumer_config(durable_name: String) -> pull::Config {
 
 /// Turns due to start but held back by the turn limit, in the order they
 /// became due, except that a `/new` goes ahead of the rest (behind any earlier
-/// `/new`), the same rule a chat's own lane keeps.
+/// `/new`), the same rule a chat's own lane keeps. Read off the turns as each
+/// starts, since a `/new` can join an album already waiting here.
 struct Ready<T> {
     turns: VecDeque<Rc<Turn<T>>>,
-    ahead: usize,
 }
 
 impl<T> Default for Ready<T> {
     fn default() -> Self {
-        Self {
-            turns: VecDeque::new(),
-            ahead: 0,
-        }
+        Self { turns: VecDeque::new() }
     }
 }
 
 impl<T> Ready<T> {
     fn push(&mut self, turn: Rc<Turn<T>>) {
-        match turn.admission {
-            Admission::Preempt => {
-                self.turns.insert(self.ahead, turn);
-                self.ahead += 1;
-            }
-            Admission::Queue => self.turns.push_back(turn),
-        }
+        self.turns.push_back(turn);
     }
 
     fn pop(&mut self) -> Option<Rc<Turn<T>>> {
-        let turn = self.turns.pop_front()?;
-        self.ahead = self.ahead.saturating_sub(1);
-        Some(turn)
+        let preempting = self
+            .turns
+            .iter()
+            .position(|turn| turn.admission() == Admission::Preempt);
+        self.turns.remove(preempting.unwrap_or(0))
     }
 
     fn is_empty(&self) -> bool {
@@ -198,29 +191,33 @@ impl<T> Ready<T> {
     }
 }
 
-/// Admit a turn to its chat's lane, and return it if it should start now. More
-/// of an album joins the turn taking it instead, wherever that is. A
-/// preempting turn stops the running one, unless that is itself preempting:
-/// it is already doing what this one asks.
+/// Admit a turn to its chat's lane, and return it if it should start now. A
+/// preempting turn stops the running one, unless that is itself preempting: it
+/// is already doing what this one asks. More of an album joins the turn taking
+/// it instead, which a preempting message moves ahead in the lane, and which it
+/// does not stop if that turn is the running one.
 fn enqueue<R>(lanes: &mut Lanes<ConversationKey, Rc<Turn<R>>>, turn: Turn<R>) -> Option<Rc<Turn<R>>> {
-    if let Some(gathering) = lanes.iter().find(|pending| pending.takes(&turn)) {
-        gathering.join(turn);
+    let lane = turn.lane().clone();
+    let admission = turn.admission();
+    let gathering = lanes.iter().find(|pending| pending.takes(&turn)).cloned();
+    let joins = |pending: &Rc<Turn<R>>| gathering.as_ref().is_some_and(|taking| Rc::ptr_eq(taking, pending));
+    if admission == Admission::Preempt {
+        if let Some(current) = lanes
+            .running(&lane)
+            .filter(|current| current.admission() == Admission::Queue && !joins(current))
+        {
+            current.stop.notify_one();
+            current.stopped.set(true);
+        }
+        lanes.move_ahead(&lane, joins);
+    }
+    if let Some(taking) = gathering {
+        taking.join(turn);
         return None;
     }
-    let turn = Rc::new(turn);
-    let lane = turn.lane().clone();
-    match turn.admission {
-        Admission::Queue => lanes.push(lane, turn),
-        Admission::Preempt => {
-            if let Some(current) = lanes
-                .running(&lane)
-                .filter(|current| current.admission == Admission::Queue)
-            {
-                current.stop.notify_one();
-                current.stopped.set(true);
-            }
-            lanes.push_ahead(lane, turn)
-        }
+    match admission {
+        Admission::Queue => lanes.push(lane, Rc::new(turn)),
+        Admission::Preempt => lanes.push_ahead(lane, Rc::new(turn)),
     }
 }
 

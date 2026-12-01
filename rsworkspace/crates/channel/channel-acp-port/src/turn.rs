@@ -68,7 +68,7 @@ pub(crate) fn new_session(batch: &[Inbound]) -> Option<NewSession> {
 pub(crate) struct Turn<R> {
     messages: RefCell<Vec<Inbound>>,
     pub(crate) reply_to: R,
-    pub(crate) admission: Admission,
+    admission: Cell<Admission>,
     /// Raised when a `/new` preempts this turn. The turn stops where it waits,
     /// at its prompt or for the rest of its album, so the writes around those
     /// are never cut short; raised anywhere else, the turn simply finishes
@@ -92,7 +92,7 @@ impl<R> Turn<R> {
             key: inbound.event.conversation_key(),
             messages: RefCell::new(vec![inbound]),
             reply_to,
-            admission,
+            admission: Cell::new(admission),
             stop: Notify::new(),
             stopped: Cell::new(false),
             joined_at: Cell::new(Instant::now()),
@@ -107,9 +107,20 @@ impl<R> Turn<R> {
         &self.key
     }
 
-    /// Whether `other` is more of the album this turn is still taking.
+    /// Where the turn goes in its lane: where the most urgent of its messages
+    /// does.
+    pub(crate) fn admission(&self) -> Admission {
+        self.admission.get()
+    }
+
+    /// Whether `other` is more of the album this turn is still taking. A
+    /// preempting message never is more of a turn already stopped, which would
+    /// drop it.
     pub(crate) fn takes(&self, other: &Self) -> bool {
         if self.sealed.get() || self.key != other.key {
+            return false;
+        }
+        if self.stopped.get() && other.admission() == Admission::Preempt {
             return false;
         }
         let (ours, theirs) = (self.messages.borrow(), other.messages.borrow());
@@ -121,8 +132,12 @@ impl<R> Turn<R> {
         })
     }
 
-    /// Take `other`'s messages into this turn, where this turn already waits.
+    /// Take `other`'s messages into this turn, which preempts from now on if
+    /// `other` does.
     pub(crate) fn join(&self, other: Self) {
+        if other.admission() == Admission::Preempt {
+            self.admission.set(Admission::Preempt);
+        }
         self.messages.borrow_mut().extend(other.messages.into_inner());
         self.joined_at.set(Instant::now());
     }

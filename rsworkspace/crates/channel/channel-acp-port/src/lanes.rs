@@ -69,6 +69,23 @@ impl<K: Eq + Hash, T: Clone> Lanes<K, T> {
         }
     }
 
+    /// Move the first matching item waiting on its key to where [`push_ahead`]
+    /// would put it. One that is running, or ahead already, stays where it is.
+    ///
+    /// [`push_ahead`]: Lanes::push_ahead
+    pub(crate) fn move_ahead(&mut self, key: &K, matches: impl FnMut(&T) -> bool) {
+        let Some(lane) = self.lanes.get_mut(key) else {
+            return;
+        };
+        if let Some(from) = lane.queued.iter().position(matches)
+            && from >= lane.ahead
+            && let Some(item) = lane.queued.remove(from)
+        {
+            lane.queued.insert(lane.ahead, item);
+            lane.ahead += 1;
+        }
+    }
+
     /// The item the key is working on, if it is busy.
     pub(crate) fn running(&self, key: &K) -> Option<&T> {
         self.lanes.get(key).map(|lane| &lane.running)
