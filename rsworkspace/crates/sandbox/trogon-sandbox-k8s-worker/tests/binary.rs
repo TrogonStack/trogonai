@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use support::*;
 use tokio::process::{Child, Command};
 use trogon_nats::test_support::JetStreamTestServer;
-use trogon_sandbox_contract::{DispatchAttemptId, LeaseEpoch, LeaseId, ProviderKind, TenantId};
+use trogon_sandbox_contract::{DispatchAttemptId, LeaseEpoch, LeaseId, ProviderKind, TenantId, WorkerAuthorityRequest};
 use trogon_sandbox_k8s_worker::{K8sVerb, WarmPool, WarmPoolConfig};
 use trogon_sandbox_protocol::Provider;
 use trogon_sandbox_protocol::{AUTH_HEADER, VerbScope, nats_transfer, subjects};
@@ -747,6 +747,37 @@ async fn an_attempt_interrupted_while_starting_is_refused_and_its_job_reclaimed(
     for kind in ["jobs", "pods", "secrets"] {
         assert!(cluster.names(kind).is_empty(), "{kind}");
     }
+    assert!(stop(child).await?.success());
+    Ok(())
+}
+
+/// A restart queues an attempt it cannot adopt for cleanup, and its first authority check tells the broker so.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restart_reports_the_attempt_it_lost_on_its_authority_check() -> TestResult {
+    let nats = JetStreamTestServer::start().await;
+    let cluster = Cluster::start().await?;
+    let directory = tempfile::tempdir()?;
+    let config = kubeconfig(directory.path(), cluster.endpoint())?;
+    let (mut command, api) = signed_command(&nats, &config, directory.path()).await?;
+    let (mut child, _) = serve(&mut command, &nats).await?;
+    cluster.state().lose_job_create_reply = true;
+    let failed = api.dispatch("lease-lost", "attempt-lost", &lease_request()?).await?;
+    assert!(failed["provider_error"].is_string(), "{failed}");
+    child.kill().await?;
+    let mut checks = api
+        .client
+        .subscribe(subjects::worker_authority_check(&api.worker))
+        .await?;
+    api.client.flush().await?;
+
+    let (child, _) = serve(&mut command, &nats).await?;
+
+    let check = tokio::time::timeout(PROCESS_LIMIT, checks.next())
+        .await?
+        .ok_or("no authority check")?;
+    let check: WorkerAuthorityRequest = serde_json::from_slice(&check.payload)?;
+    let identity = json!({"lease_id":"lease-lost","provider":"k8s_micro_vm","target":api.target("attempt-lost")});
+    assert_eq!(serde_json::to_value(&check.lost)?, json!([identity]));
     assert!(stop(child).await?.success());
     Ok(())
 }
