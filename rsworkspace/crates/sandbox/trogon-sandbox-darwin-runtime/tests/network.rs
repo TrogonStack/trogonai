@@ -182,7 +182,7 @@ async fn check(native: &NetworkFixture, peer: &NetworkFixture, executable: &[u8]
 }
 
 #[tokio::test]
-#[ignore = "requires two pinned native Darwin guests with curl and the signed test listener"]
+#[ignore = "needs Apple silicon, a native Darwin guest image with curl and the signed test listener: set TROGON_DARWIN_NATIVE_MANIFEST and TROGON_DARWIN_NETWORK_LISTENER and use --ignored"]
 async fn deny_all_isolates_host_and_native_peers() -> Result<()> {
     let executable =
         std::fs::read(SystemEnv.var_os("TROGON_DARWIN_NETWORK_LISTENER").context(
@@ -245,7 +245,7 @@ async fn operator_preview(var: &str) -> Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "requires an operator-provisioned native guest with application previews"]
+#[ignore = "needs Apple silicon, a native Darwin guest with application previews and the signed test listener: set TROGON_DARWIN_NATIVE_MANIFEST and TROGON_DARWIN_NETWORK_LISTENER and use --ignored"]
 async fn native_application_preview() -> Result<()> {
     operator_preview("TROGON_DARWIN_NATIVE_MANIFEST").await
 }

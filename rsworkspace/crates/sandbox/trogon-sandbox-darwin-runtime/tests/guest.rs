@@ -14,7 +14,7 @@ async fn command(control: &GuestControl, argv: &[&str], timeout: u32) -> Result<
 }
 
 #[tokio::test]
-#[ignore = "requires a pinned host and a provisioned ARM64 Darwin guest"]
+#[ignore = "needs Apple silicon, a pinned entitled VM host and a provisioned ARM64 Darwin guest: set TROGON_DARWIN_MANIFEST and use --ignored"]
 async fn operator_guest_round_trip() -> Result<()> {
     let path = PathBuf::from(
         SystemEnv

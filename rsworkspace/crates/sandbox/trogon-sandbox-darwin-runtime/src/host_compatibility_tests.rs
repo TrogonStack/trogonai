@@ -166,7 +166,7 @@ async fn changed_host_refusal(
 }
 
 #[tokio::test]
-#[ignore = "requires two distinct pinned entitled VM host executables, retained current guest image and root-owned bounded custody"]
+#[ignore = "needs Apple silicon, two distinct pinned entitled VM hosts, a provisioned guest image and root-owned bounded custody: set TROGON_DARWIN_MANIFEST, TROGON_DARWIN_CHANGED_HOST_MANIFEST and TROGON_DARWIN_COMPATIBILITY_JOURNAL and use --ignored"]
 async fn operator_guest_changed_host_binary_compatibility() -> Result<()> {
     let original = PathBuf::from(
         SystemEnv
