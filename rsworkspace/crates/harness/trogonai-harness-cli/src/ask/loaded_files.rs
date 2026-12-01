@@ -6,9 +6,10 @@
 
 use crate::json_object::{object, to_json};
 use serde_json::Value;
+use trogonai_harness_config::EMERGENCY_CEILING_BYTES;
 use trogonai_harness_skills::LoadedSkillFile;
 use trogonai_harness_types::context_note::{ContextNoteKind, ContextSourceStamp};
-use trogonai_harness_types::{ContentHash, HistoryTurn};
+use trogonai_harness_types::{ContentHash, ContentHasher, HistoryTurn};
 
 /// What a loaded file was to the run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,11 +92,52 @@ pub(crate) fn delivered_instructions(
 /// Only an absolute path is read: a source the context provider names some
 /// other way is not a file this process can find on its own.
 pub(crate) fn instruction_file_digest(source: &str) -> Option<ContentHash> {
+    instruction_file_digest_within(source, EMERGENCY_CEILING_BYTES)
+}
+
+/// [`instruction_file_digest`] against a stated ceiling, so a test can reach
+/// the oversized case without writing 64 MiB.
+///
+/// The run may have replaced the file since it was loaded, so the loader's
+/// guards are repeated here: anything but a regular file is not read, and a
+/// file over the ceiling is not hashed.
+/// The file is streamed, and a file that grows past the ceiling while it is
+/// read has no digest either.
+fn instruction_file_digest_within(source: &str, ceiling: usize) -> Option<ContentHash> {
+    use std::io::Read;
+
     let path = std::path::Path::new(source);
     if !path.is_absolute() {
         return None;
     }
-    std::fs::read(path).ok().map(|bytes| ContentHash::of(&bytes))
+    let ceiling = u64::try_from(ceiling).ok()?;
+    // Opening a FIFO for reading blocks until a writer appears, so the type is
+    // checked before the open, and again on the opened file in case the path
+    // was swapped in between.
+    let regular = |metadata: std::fs::Metadata| metadata.is_file() && metadata.len() <= ceiling;
+    if !regular(std::fs::metadata(path).ok()?) {
+        return None;
+    }
+    let file = std::fs::File::open(path).ok()?;
+    if !regular(file.metadata().ok()?) {
+        return None;
+    }
+    let mut reader = file.take(ceiling.saturating_add(1));
+    let mut hasher = ContentHasher::new();
+    let mut buffer = vec![0; 64 * 1024];
+    let mut read: u64 = 0;
+    loop {
+        let count = reader.read(&mut buffer).ok()?;
+        if count == 0 {
+            break;
+        }
+        read = read.saturating_add(count as u64);
+        if read > ceiling {
+            return None;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    Some(hasher.finish())
 }
 
 /// Instructions first, in delivery order, then skill files in the order first read.
