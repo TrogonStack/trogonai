@@ -103,7 +103,8 @@ pub use clone_credentials::CloneCredentials;
 pub use commit_sha::CommitSha;
 pub use commit_sha_error::CommitShaError;
 pub use docker::constants::{
-    DEFAULT_DOCKER_SOCKET, DOCKER_LABEL_LEASE_ID, DOCKER_LABEL_OWNER, DOCKER_LABEL_ROLE, WORKSPACE_MOUNT_PATH,
+    DEFAULT_DOCKER_SOCKET, DOCKER_LABEL_ATTEMPT_ID, DOCKER_LABEL_LEASE_ID, DOCKER_LABEL_OWNER, DOCKER_LABEL_ROLE,
+    WORKSPACE_MOUNT_PATH,
 };
 pub use docker_engine::DockerEngine;
 pub use docker_engine_bollard::BollardEngine;

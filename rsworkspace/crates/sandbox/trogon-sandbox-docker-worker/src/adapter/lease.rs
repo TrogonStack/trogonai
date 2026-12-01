@@ -121,7 +121,7 @@ impl DockerWorkerProvider {
                 ActiveDockerLease {
                     runtime_mount: None,
                     registration_id,
-                    dispatch_target: None,
+                    dispatch_target: assignment.map(|identity| identity.target.clone()),
                     dispatch_target_bound: false,
                     container_id: warm.container_id.clone(),
                     snapshot_digest: Some(reference.digest.clone()),
@@ -224,7 +224,8 @@ impl DockerWorkerProvider {
         let inner = self
             .inner
             .with_lifecycle_emitter(Some(Arc::clone(&lifecycle) as _))
-            .with_hardening(hardening);
+            .with_hardening(hardening)
+            .with_attempt(assignment.map(|identity| identity.target.attempt_id.clone()));
         let requested_boot_mode = spec.boot_mode;
         let launched = crate::launch_guard::launch_alive(requested_boot_mode, |boot_mode| {
             let mut spec = spec.clone();
@@ -272,7 +273,7 @@ impl DockerWorkerProvider {
             ActiveDockerLease {
                 runtime_mount: runtime_mount.clone(),
                 registration_id: registration_id.clone(),
-                dispatch_target: None,
+                dispatch_target: assignment.map(|identity| identity.target.clone()),
                 dispatch_target_bound: false,
                 container_id: sandbox_id.clone(),
                 snapshot_digest: snapshot_digest.clone(),
@@ -291,7 +292,11 @@ impl DockerWorkerProvider {
             lease_id,
             &registration_id,
             &sandbox_id,
-            self.inner.owner_labels("workload", Some(lease_id.as_str())),
+            self.inner.owner_labels(
+                "workload",
+                Some(lease_id.as_str()),
+                assignment.map(|identity| identity.target.attempt_id.as_str()),
+            ),
             req.spec.memory_mib().get(),
             cpu,
             snapshot_digest,

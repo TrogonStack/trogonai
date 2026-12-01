@@ -83,7 +83,11 @@ impl AcaWorkerProvider {
                 if state.backend_cleaned {
                     return Ok(());
                 }
-                let receipt = state.receipt.ok_or(AcaDispatchError::CleanupWithoutReceipt)?;
+                // The session is recorded before any call names it, so an attempt without one never reached the
+                // data plane and has nothing to delete.
+                let Some(receipt) = state.receipt else {
+                    return Ok(());
+                };
                 let session = SessionIdentifier::new(receipt.sandbox_id.as_str());
                 self.release_exact(&state.identity.lease_id, &session, tenant).await
             })

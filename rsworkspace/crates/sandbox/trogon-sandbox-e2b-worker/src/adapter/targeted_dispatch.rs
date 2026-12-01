@@ -156,7 +156,9 @@ impl E2bWorkerProvider {
         }
         ledger
             .cleanup(request, Some(tenant), |state| async move {
-                let receipt = state.receipt.ok_or(E2bDispatchError::CleanupWithoutReceipt)?;
+                let Some(receipt) = state.receipt else {
+                    return self.cleanup_unreceipted(tenant, &state.identity).await;
+                };
                 self.assignments
                     .bind_native(&state.identity, receipt.sandbox_id.as_str())
                     .await?;
@@ -181,11 +183,7 @@ impl E2bWorkerProvider {
                     lease_id: state.identity.lease_id.clone(),
                     sandbox_id: receipt.sandbox_id,
                 };
-                let stored = self.cleanup_receipts.begin(&owned).await?;
-                if !stored.absent() {
-                    self.cancel_journaled_resource(&owned, stored).await?;
-                }
-                self.forget_exact(&owned.lease_id, owned.sandbox_id.as_str()).await;
+                self.teardown_owned(&owned).await?;
                 Ok::<(), E2bDispatchError>(())
             })
             .await

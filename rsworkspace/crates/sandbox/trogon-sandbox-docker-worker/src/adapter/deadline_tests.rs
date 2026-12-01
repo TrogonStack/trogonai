@@ -305,7 +305,8 @@ async fn serve(mut stream: TcpStream, remote: Arc<RemoteExecution>) -> Result<()
     }
 }
 
-fn refused(operation: &'static str) -> DockerError {
+/// The error a fixture engine answers an operation it does not serve with.
+pub(super) fn refused(operation: &'static str) -> DockerError {
     DockerError::Api {
         operation,
         source: bollard::errors::Error::DockerResponseServerError {
@@ -358,7 +359,7 @@ impl DockerEngine for CommandEngine {
     async fn create_container_stopped(&self, _: ContainerRunSpec) -> Result<String, DockerError> {
         Err(refused("create"))
     }
-    async fn list_by_label(&self, _: &str, _: &str) -> Result<Vec<String>, DockerError> {
+    async fn list_by_labels(&self, _: &[(&str, &str)]) -> Result<Vec<String>, DockerError> {
         Err(refused("list"))
     }
     async fn remove(&self, _: &str) -> Result<(), DockerError> {
@@ -890,8 +891,8 @@ impl DockerEngine for MarkProbe {
     async fn create_container_stopped(&self, spec: ContainerRunSpec) -> Result<String, DockerError> {
         self.inner.create_container_stopped(spec).await
     }
-    async fn list_by_label(&self, key: &str, value: &str) -> Result<Vec<String>, DockerError> {
-        self.inner.list_by_label(key, value).await
+    async fn list_by_labels(&self, labels: &[(&str, &str)]) -> Result<Vec<String>, DockerError> {
+        self.inner.list_by_labels(labels).await
     }
     async fn remove(&self, id: &str) -> Result<(), DockerError> {
         self.inner.remove(id).await

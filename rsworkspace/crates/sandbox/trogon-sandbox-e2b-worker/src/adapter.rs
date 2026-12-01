@@ -2,6 +2,7 @@
 
 mod active_lease;
 mod allocation;
+mod attempt_metadata;
 mod authority;
 mod cleanup;
 #[cfg(test)]
@@ -32,6 +33,9 @@ mod targeted_dispatch;
 mod targeted_tests;
 #[cfg(test)]
 mod tests;
+mod unreceipted_cleanup;
+#[cfg(test)]
+mod unreceipted_cleanup_tests;
 
 pub(crate) use active_lease::ActiveLease;
 pub use constants::NATIVE_OPTION_KEYS;

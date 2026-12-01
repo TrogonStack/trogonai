@@ -30,7 +30,7 @@ impl DockerWorkerProvider {
         let live = {
             let active = self.active.lock().await;
             match active.get(lease_id.as_str()) {
-                Some(lease) if lease.dispatch_target.is_some() => {
+                Some(lease) if lease.bound_target().is_some() => {
                     return SandboxRollbackResponse::Unsupported;
                 }
                 Some(lease) => Some((*lease.request).clone()),

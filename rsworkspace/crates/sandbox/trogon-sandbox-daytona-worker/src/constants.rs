@@ -30,6 +30,16 @@ pub const TAG_LABEL_PREFIX: &str = "trogon.tag.";
 /// The label that names the lease a sandbox belongs to.
 pub const LEASE_LABEL: &str = "trogon.lease_id";
 
+/// The label that names the dispatch attempt a sandbox was made for.
+pub const ATTEMPT_LABEL: &str = "trogon.attempt_id";
+
+/// How many sandboxes one page of a labelled list asks for: the most Daytona hands out per page.
+pub const LIST_PAGE_LIMIT: u32 = 200;
+
+/// How many pages a labelled list follows before it gives up. One attempt matches only a few sandboxes, so the cap
+/// exists only so a cursor that never ends cannot loop forever.
+pub const MAX_LIST_PAGES: usize = 10;
+
 pub const UNSUPPORTED: &str = "Daytona owns its snapshots; exporting one as an OCI artifact is not supported";
 
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);

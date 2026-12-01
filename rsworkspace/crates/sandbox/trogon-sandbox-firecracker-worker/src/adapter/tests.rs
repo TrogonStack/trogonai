@@ -120,28 +120,38 @@ async fn a_failed_targeted_boot_can_acknowledge_exact_cleanup() -> TestResult {
     Ok(())
 }
 
+fn unrecorded_attempt(
+    worker_id: &trogon_sandbox_contract::WorkerId,
+    lease: &str,
+    epoch: Option<trogon_sandbox_contract::LeaseEpoch>,
+) -> Result<trogon_sandbox_contract::LeaseAttemptIdentity, Box<dyn std::error::Error>> {
+    Ok(trogon_sandbox_contract::LeaseAttemptIdentity {
+        lease_id: LeaseId::new(lease),
+        provider: ProviderKind::Firecracker,
+        target: trogon_sandbox_contract::DispatchTarget {
+            worker_id: worker_id.clone(),
+            attempt_id: trogon_sandbox_contract::DispatchAttemptId::new(format!("{lease}-attempt"))?,
+            epoch,
+        },
+    })
+}
+
+/// The resource record is written before an attempt touches the host, so an attempt that stopped before writing it
+/// made nothing, and its cleanup is confirmed rather than refused on every retry, also after a restart.
 #[tokio::test]
-async fn a_restarted_legacy_attempt_without_resource_proof_stays_unconfirmed() -> TestResult {
+async fn a_restarted_attempt_that_stopped_before_its_resource_record_is_cleaned() -> TestResult {
     let tmp = tempfile::tempdir()?;
     let state = tmp.path().join("state");
     let identity = {
         let first = provider(&state, "false", &tmp.path().join("base"))?;
         let ledger = first.dispatch_ledger().await?;
-        let identity = trogon_sandbox_contract::LeaseAttemptIdentity {
-            lease_id: LeaseId::new("legacy-unknown"),
-            provider: ProviderKind::Firecracker,
-            target: trogon_sandbox_contract::DispatchTarget {
-                worker_id: ledger.worker_id().clone(),
-                attempt_id: trogon_sandbox_contract::DispatchAttemptId::new("legacy-unknown-attempt")?,
-                epoch: None,
-            },
-        };
+        let identity = unrecorded_attempt(ledger.worker_id(), "unrecorded", None)?;
         let result = ledger
             .dispatch(&identity, &trogon_sandbox_contract::TenantId::new("t")?, || async {
                 ledger
                     .record_backend_receipt(&identity, lease_of(identity.lease_id.as_str(), &identity.lease_id)?)
                     .await?;
-                anyhow::bail!("legacy allocation outcome is unknown")
+                anyhow::bail!("stopped before the resource record")
             })
             .await;
         assert!(result.is_err());
@@ -155,15 +165,111 @@ async fn a_restarted_legacy_attempt_without_resource_proof_stays_unconfirmed() -
         })
         .await;
     assert!(
-        matches!(&response, trogon_sandbox_contract::ProviderCleanupResponse::Failed { identity: actual, .. } if actual == &identity),
-        "map and directory absence must not fabricate exact completion: {response:?}"
+        matches!(&response, trogon_sandbox_contract::ProviderCleanupResponse::Cleaned { identity: actual, .. } if actual == &identity),
+        "{response:?}"
     );
     assert!(!second.holds_lease(&identity.lease_id).await);
     assert!(!state.join(identity.lease_id.as_str()).exists());
-    let states = second.dispatch_ledger().await?.try_states().await?;
-    assert_eq!(states.len(), 1);
-    assert_eq!(states[0].identity, identity);
-    assert_eq!(states[0].phase, trogon_sandbox_protocol::AttemptPhase::CleanupRequested);
+    assert!(second.dispatch_ledger().await?.try_states().await?.is_empty());
+    Ok(())
+}
+
+/// Without a restart and without a backend receipt, a released attempt that failed before its resource record is
+/// confirmed from the live provider's state.
+#[tokio::test]
+async fn an_attempt_that_failed_before_its_resource_record_is_cleaned_without_teardown() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let provider = provider(tmp.path(), "false", &tmp.path().join("base"))?;
+    let ledger = provider.dispatch_ledger().await?;
+    let identity = unrecorded_attempt(
+        ledger.worker_id(),
+        "unbegun",
+        Some(trogon_sandbox_contract::LeaseEpoch::new(3)?),
+    )?;
+    let failed = ledger
+        .dispatch(&identity, &trogon_sandbox_contract::TenantId::new("t")?, || async {
+            Err::<ProviderLease, _>(trogon_sandbox_protocol::AttemptLedgerError::Locked)
+        })
+        .await;
+    assert!(failed.is_err(), "{failed:?}");
+
+    let response = provider
+        .cleanup_dispatch(&trogon_sandbox_contract::ProviderCleanupRequest {
+            identity: identity.clone(),
+            intent: trogon_sandbox_contract::CancelIntent::Release,
+        })
+        .await;
+
+    assert!(
+        matches!(&response, trogon_sandbox_contract::ProviderCleanupResponse::Cleaned { identity: actual, .. } if actual == &identity),
+        "{response:?}"
+    );
+    assert!(provider.resources.read_optional(&identity).await?.is_none());
+    assert!(!tmp.path().join(identity.lease_id.as_str()).exists());
+    assert_eq!(provider.current_lease_count().await, 0);
+    Ok(())
+}
+
+/// A Purge of an attempt that made nothing is not confirmed while the lease still has a retained snapshot, which
+/// another allocation owns, and is confirmed once that snapshot is gone.
+#[tokio::test]
+async fn a_purge_of_an_attempt_without_a_resource_record_waits_for_the_retained_snapshot() -> TestResult {
+    let tmp = tempfile::tempdir()?;
+    let provider = provider(tmp.path(), "false", &tmp.path().join("base"))?;
+    let ledger = provider.dispatch_ledger().await?;
+    let identity = unrecorded_attempt(ledger.worker_id(), "retained", None)?;
+    let mut earlier = identity.clone();
+    earlier.target.attempt_id = trogon_sandbox_contract::DispatchAttemptId::new("retained-earlier-attempt")?;
+    let earlier = provider.resources.begin(&earlier).await?;
+    let earlier = provider.resources.start_effects(&earlier).await?;
+    let depot = provider.depot().await?;
+    let policy = trogon_sandbox_contract::SnapshotPolicy {
+        artifact_type: trogon_sandbox_contract::ArtifactType::FirecrackerSnapshotV1,
+        target_repository: "snapshots/unrecorded-purge".into(),
+        retention: None,
+        prewarm: None,
+        tag_name: None,
+    };
+    let deadline = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    depot.arm_owned(&identity.lease_id, &policy, 2 * 1024 * 1024, deadline, Some(&earlier))?;
+    depot
+        .retain(
+            &identity.lease_id,
+            crate::snapshot::LocalSnapshot::fixture(tmp.path(), 1)?,
+        )
+        .await?;
+    let snapshot_dir = depot.directory(&identity.lease_id);
+    let failed = ledger
+        .dispatch(&identity, &trogon_sandbox_contract::TenantId::new("t")?, || async {
+            Err::<ProviderLease, _>(trogon_sandbox_protocol::AttemptLedgerError::Locked)
+        })
+        .await;
+    assert!(failed.is_err(), "{failed:?}");
+    let purge = trogon_sandbox_contract::ProviderCleanupRequest {
+        identity: identity.clone(),
+        intent: trogon_sandbox_contract::CancelIntent::Purge,
+    };
+
+    let refused = provider.cleanup_dispatch(&purge).await;
+    let kept = depot.get(&identity.lease_id)?.is_some() && snapshot_dir.exists();
+    provider
+        .sweep_retained_at(std::time::SystemTime::now() + std::time::Duration::from_secs(86_400))
+        .await?;
+    let confirmed = provider.cleanup_dispatch(&purge).await;
+
+    assert!(
+        matches!(&refused, trogon_sandbox_contract::ProviderCleanupResponse::Failed { identity: actual, .. } if actual == &identity),
+        "{refused:?}"
+    );
+    assert!(
+        kept,
+        "a Purge of an attempt that made nothing deleted another allocation's snapshot"
+    );
+    assert!(
+        matches!(&confirmed, trogon_sandbox_contract::ProviderCleanupResponse::Cleaned { identity: actual, intent: trogon_sandbox_contract::CancelIntent::Purge } if actual == &identity),
+        "{confirmed:?}"
+    );
+    assert!(depot.get(&identity.lease_id)?.is_none() && !snapshot_dir.exists());
     Ok(())
 }
 
