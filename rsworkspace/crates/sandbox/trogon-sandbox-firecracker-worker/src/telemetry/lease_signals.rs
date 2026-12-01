@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 #[cfg(target_os = "linux")]
 use std::sync::Mutex;
 
+use super::cgroup_id::CgroupId;
 use super::cgroup_usage::CgroupUsage;
 use super::lease_telemetry::LeaseTelemetry;
 use super::lease_usage_error::LeaseUsageError;
@@ -25,6 +26,8 @@ pub struct LeaseSignals {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LeaseReading {
     pub(crate) lease: String,
+    /// Tells a lease apart from an earlier one of the same name.
+    pub(crate) cgroup: CgroupId,
     /// Absent when the cgroup was removed while it was being read.
     pub(crate) usage: Option<CgroupUsage>,
     /// Absent unless hardware counters are on.
@@ -72,17 +75,25 @@ impl LeaseSignals {
         let leases = self.lease_cgroups()?;
         #[cfg(target_os = "linux")]
         let mut counts = counters.as_mut().map(|counters| counters.sample(&leases));
-        Ok(leases
-            .into_iter()
-            .map(|(lease, cgroup)| LeaseReading {
-                usage: CgroupUsage::read(&cgroup).ok(),
+        let mut readings = Vec::with_capacity(leases.len());
+        for (lease, path) in leases {
+            let cgroup = match CgroupId::read(&path) {
+                Ok(cgroup) => cgroup,
+                // Removed since it was listed.
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
+            };
+            readings.push(LeaseReading {
+                cgroup,
+                usage: CgroupUsage::read(&path).ok(),
                 #[cfg(target_os = "linux")]
                 vcpu: counts.as_mut().and_then(|counts| counts.remove(&lease)),
                 #[cfg(not(target_os = "linux"))]
                 vcpu: None,
                 lease,
-            })
-            .collect())
+            });
+        }
+        Ok(readings)
     }
 
     /// Every `(lease, cgroup)` under the root that holds a VMM cgroup, in lease order.

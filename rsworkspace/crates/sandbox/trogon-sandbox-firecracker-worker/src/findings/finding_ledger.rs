@@ -27,7 +27,7 @@ pub(crate) struct Observation {
     /// CPU-seconds added to a lease's total in a shape this round.
     pub(crate) spent: Vec<(String, Shape, f64)>,
     pub(crate) findings: Vec<Finding>,
-    /// Leases seen before that have no cgroup any more.
+    /// Leases seen before whose cgroup is gone, even if another now has the same name.
     pub(crate) released: Vec<String>,
 }
 
@@ -42,9 +42,15 @@ impl FindingLedger {
     /// Takes one reading of every current lease, taken at `at`.
     pub(crate) fn observe(&mut self, readings: Vec<LeaseReading>, at: Instant) -> Observation {
         let mut observation = Observation::default();
-        let current: BTreeSet<_> = readings.iter().map(|reading| reading.lease.clone()).collect();
-        self.leases.retain(|lease, _| {
-            let keep = current.contains(lease);
+        let current: HashMap<_, _> = readings
+            .iter()
+            .map(|reading| (reading.lease.as_str(), reading.cgroup))
+            .collect();
+        self.leases.retain(|lease, ledger| {
+            let keep = ledger
+                .last
+                .as_ref()
+                .is_some_and(|(last, _)| current.get(lease.as_str()) == Some(&last.cgroup));
             if !keep {
                 observation.released.push(lease.clone());
             }

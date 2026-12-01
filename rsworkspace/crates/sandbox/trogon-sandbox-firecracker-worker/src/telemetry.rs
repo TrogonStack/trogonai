@@ -3,6 +3,7 @@
 //! Per-lease resource signals are read on the host, from the lease's jailer cgroup and the
 //! VMM's vCPU threads, so a guest can neither disable nor forge them.
 
+pub(crate) mod cgroup_id;
 pub(crate) mod cgroup_usage;
 pub mod lease_signals;
 pub mod lease_telemetry;

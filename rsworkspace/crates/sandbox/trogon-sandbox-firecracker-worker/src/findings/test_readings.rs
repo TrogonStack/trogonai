@@ -1,5 +1,6 @@
 //! Builds cumulative lease readings whose windows have a chosen CPU rate, IPC and LLC MPKI.
 
+use crate::telemetry::cgroup_id::CgroupId;
 use crate::telemetry::cgroup_usage::CgroupUsage;
 use crate::telemetry::lease_signals::LeaseReading;
 use crate::telemetry::vcpu_counts::VcpuCounts;
@@ -8,6 +9,7 @@ use crate::telemetry::vcpu_counts::VcpuCounts;
 pub(crate) fn start(lease: &str) -> LeaseReading {
     LeaseReading {
         lease: lease.to_owned(),
+        cgroup: CgroupId(1),
         usage: Some(CgroupUsage::default()),
         vcpu: Some(VcpuCounts::default()),
     }
@@ -25,6 +27,7 @@ pub(crate) fn after(before: &LeaseReading, seconds: f64, cpu_rate: f64, ipc: f64
     let instructions = cycles * ipc;
     LeaseReading {
         lease: before.lease.clone(),
+        cgroup: before.cgroup,
         usage: Some(CgroupUsage {
             cpu_usage_usec: usage.cpu_usage_usec + (cpu_seconds * 1e6) as u64,
             ..usage

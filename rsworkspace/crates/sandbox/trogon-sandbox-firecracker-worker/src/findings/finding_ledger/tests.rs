@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::findings::test_readings::{after, start};
+use crate::telemetry::cgroup_id::CgroupId;
 
 const WINDOW: Duration = Duration::from_secs(5);
 
@@ -85,6 +86,40 @@ fn a_released_lease_is_reported_and_forgotten() {
     // A lease that comes back under the same name starts over.
     let observation = ledger.observe(vec![after(&spent, 5.0, 2.0, 0.82, 0.01)], at + WINDOW * 3);
     assert!(observation.spent.is_empty(), "{observation:?}");
+}
+
+#[test]
+fn a_lease_recreated_under_the_same_name_between_readings_starts_over() {
+    let mut ledger = FindingLedger::new(budget(10));
+    let at = Instant::now();
+    let first = start("lease-a");
+    ledger.observe(vec![first.clone()], at);
+    let spent = after(&first, 5.0, 2.0, 0.82, 0.01);
+    assert_eq!(ledger.observe(vec![spent.clone()], at + WINDOW).findings.len(), 1);
+
+    // Every total is higher than before, so only the cgroup tells the new lease apart.
+    let recreated = LeaseReading {
+        cgroup: CgroupId(2),
+        ..after(&spent, 5.0, 2.0, 0.82, 0.01)
+    };
+    let observation = ledger.observe(vec![recreated.clone()], at + WINDOW * 2);
+    assert_eq!(
+        observation,
+        Observation {
+            released: vec!["lease-a".to_owned()],
+            ..Observation::default()
+        }
+    );
+
+    // The new lease has a whole budget of its own, and its own finding.
+    let halfway = after(&recreated, 5.0, 1.0, 0.82, 0.01);
+    let observation = ledger.observe(vec![halfway.clone()], at + WINDOW * 3);
+    assert!(
+        observation.findings.is_empty() && observation.released.is_empty(),
+        "{observation:?}"
+    );
+    let observation = ledger.observe(vec![after(&halfway, 5.0, 1.0, 0.82, 0.01)], at + WINDOW * 4);
+    assert_eq!(observation.findings.len(), 1, "{observation:?}");
 }
 
 #[test]
