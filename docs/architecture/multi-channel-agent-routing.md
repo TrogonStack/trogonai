@@ -504,15 +504,19 @@ them change the topology above.
   [ADR#0044](../adr/0044-inbound-media-fetch-out-of-band.md) settles where the
   fetch belongs; the downloader and the `channel_media_{prefix}` bucket do not
   exist.
-- **Only message text is shown.** Only `AgentMessageChunk` text is kept; tool
-  calls, plans, thoughts, and non-text content blocks are logged and dropped,
-  which is why an agent that answers only through tool output produces "Agent
-  turn produced no text" and an empty chat.
+- **Tool calls show only as a status line.** While a tool runs, the reply being
+  written ends with `Working: {title}…` (the latest running tool's title, its
+  first line cut at 80 characters), shown only where it fits the messages
+  its text already fills, so it never leaves a message behind once the tool finishes.
+  A turn that acted only through tools answers `Done.`, or `Finished, but a step
+  failed.` if one failed. A tool's own output, plans, thoughts and non-text
+  content blocks are still dropped.
 - **A turn that fails or is stopped mid-stream leaves its partial reply.** A
   message can be edited but not taken back, so the text shown so far stays in
   the chat, closed with "(interrupted; answering again)" or "(stopped)"; a
   redelivered turn answers in new messages below it. A repaired session that
-  answers afresh can likewise leave earlier chunks it no longer fills.
+  answers afresh can likewise leave earlier chunks it no longer fills, and one
+  that answers nothing is closed with "(ended without an answer)".
 - **Permission requests are always refused.** A chat has no permission surface, so
   `request_permission` returns `Cancelled`. That is the right default over
   silently granting, but it means the bridge only works against an agent

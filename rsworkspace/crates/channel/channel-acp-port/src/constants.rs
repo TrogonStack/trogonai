@@ -25,6 +25,10 @@ pub(crate) const REPLY_INTERRUPTED: &str = "\n\n(interrupted; answering again)";
 /// Closes a partial reply whose turn a `/new` stopped.
 pub(crate) const REPLY_STOPPED: &str = "\n\n(stopped)";
 
+/// Closes a partial reply whose turn ended without writing the rest: a session
+/// was lost part way and the fresh one answered nothing.
+pub(crate) const REPLY_UNANSWERED: &str = "\n\n(ended without an answer)";
+
 /// How long a dead letter is kept. Long enough for someone to notice, look and
 /// replay after a weekend or a holiday; it is not an archive.
 pub(crate) const DEAD_LETTER_RETENTION: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
@@ -62,3 +66,18 @@ pub(crate) const DEFAULT_MAX_CONCURRENT_TURNS: std::num::NonZeroUsize = std::num
 /// configured: a week, long enough to pick an exchange back up after a
 /// weekend.
 pub(crate) const DEFAULT_THREAD_IDLE_HOURS: std::num::NonZeroU64 = std::num::NonZeroU64::MIN.saturating_add(7 * 24 - 1);
+
+/// Starts the line that tells a user what the agent is doing while it works
+/// through a tool, before the tool's own title.
+pub(crate) const TOOL_RUNNING_PREFIX: &str = "Working: ";
+
+/// The reply to a turn that acted through tools without writing anything, so
+/// the chat shows it finished rather than nothing at all.
+pub const TOOLS_ONLY_REPLY: &str = "Done.";
+
+/// The reply to a turn that acted only through tools and had one fail, which
+/// must not read as success.
+pub const TOOLS_FAILED_REPLY: &str = "Finished, but a step failed.";
+
+/// The longest a tool title is shown, in characters, before it is cut.
+pub(crate) const TOOL_TITLE_MAX_CHARS: usize = 80;

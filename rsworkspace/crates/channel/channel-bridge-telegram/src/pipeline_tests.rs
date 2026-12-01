@@ -87,6 +87,9 @@ struct FakePort {
     /// scenarios about a reply shown while it is being written. A failing turn
     /// pauses there before failing.
     preamble: Cell<Option<(usize, std::time::Duration)>>,
+    /// A tool the next turn runs before it writes anything, and how long it runs, for
+    /// scenarios about showing what the agent is doing.
+    tool: RefCell<Option<(String, std::time::Duration)>>,
 }
 
 /// Take away the bucket a scheduled failure needs, if one is scheduled. Dropping
@@ -123,6 +126,7 @@ impl FakePort {
             holds: RefCell::new(Vec::new()),
             turn_time: Cell::new(std::time::Duration::ZERO),
             preamble: Cell::new(None),
+            tool: RefCell::new(None),
         }
     }
 
@@ -158,14 +162,18 @@ impl FakePort {
     }
 
     async fn stream(&self, session: &AgentSessionId, text: &str) {
-        let notification = SessionNotification::new(
-            session.as_str().to_string(),
+        self.notify(
+            session,
             SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(TextContent::new(
                 text.to_string(),
             )))),
-        );
+        )
+        .await;
+    }
+
+    async fn notify(&self, session: &AgentSessionId, update: SessionUpdate) {
         self.renderer
-            .session_notification(notification)
+            .session_notification(SessionNotification::new(session.as_str().to_string(), update))
             .await
             .expect("renderer accepts notification");
     }
@@ -202,6 +210,24 @@ impl trogon_channel::AgentPort for FakePort {
             release.notified().await;
         }
         tokio::time::sleep(self.turn_time.get()).await;
+        let tool = self.tool.borrow_mut().take();
+        if let Some((title, runs_for)) = tool {
+            self.notify(
+                session,
+                SessionUpdate::ToolCall(agent_client_protocol::v1::schema::ToolCall::new("tool-1", title)),
+            )
+            .await;
+            tokio::time::sleep(runs_for).await;
+            self.notify(
+                session,
+                SessionUpdate::ToolCallUpdate(agent_client_protocol::v1::schema::ToolCallUpdate::new(
+                    "tool-1",
+                    agent_client_protocol::v1::schema::ToolCallUpdateFields::new()
+                        .status(agent_client_protocol::v1::schema::ToolCallStatus::Completed),
+                )),
+            )
+            .await;
+        }
         let mut rest = self.reply.as_str();
         if let Some((split, pause)) = self.preamble.get() {
             self.stream(session, &self.reply[..split]).await;
@@ -2180,4 +2206,143 @@ async fn a_message_in_a_forgotten_thread_starts_afresh() {
         .map(|(_, text)| text.clone())
         .collect();
     assert_eq!(sent, ["hi there", "hi there"], "both answered");
+}
+
+/// An agent at work in a tool is shown working while the turn runs, and its
+/// answer replaces that line in the same message once it writes one.
+#[tokio::test]
+async fn a_running_tool_is_shown_while_the_turn_runs_and_replaced_by_the_answer() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "TOOLS", std::time::Duration::from_secs(30), &[42]).await;
+    publish_update(&js, "tools.message", raw_update(1, 42, 42, "check the build")).await;
+
+    let harness = Harness::new("All green.");
+    harness
+        .outbound
+        .edit_interval
+        .set(std::time::Duration::from_millis(100));
+    *harness.port.tool.borrow_mut() = Some(("Run cargo test".to_string(), std::time::Duration::from_millis(450)));
+    let decoder = harness.decoder();
+    let pipeline = harness.pipeline(&store, &decoder);
+    let consumer: async_nats::jetstream::consumer::PullConsumer =
+        stream.get_consumer("bridge-test").await.expect("consumer");
+    let mut messages = consumer.messages().await.expect("messages");
+    pipeline
+        .handle_message(&next_message(&mut messages).await)
+        .await
+        .expect("handled");
+
+    assert_eq!(
+        *harness.outbound.sent.borrow(),
+        [(42, "Working: Run cargo test…".to_string())]
+    );
+    assert_eq!(
+        harness.outbound.edits.borrow().last(),
+        Some(&(0, "All green.".to_string()))
+    );
+}
+
+/// A turn that acted only through tools, writing nothing, is answered rather
+/// than left silent.
+#[tokio::test]
+async fn a_turn_that_only_used_tools_is_answered_done() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "QUIET", std::time::Duration::from_secs(30), &[42]).await;
+    publish_update(&js, "quiet.message", raw_update(1, 42, 42, "tidy up")).await;
+
+    let harness = Harness::new("unused");
+    *harness.port.tool.borrow_mut() = Some(("Delete temp files".to_string(), std::time::Duration::ZERO));
+    harness.port.stay_silent_for_next_turns(1);
+    let decoder = harness.decoder();
+    let pipeline = harness.pipeline(&store, &decoder);
+    let consumer: async_nats::jetstream::consumer::PullConsumer =
+        stream.get_consumer("bridge-test").await.expect("consumer");
+    let mut messages = consumer.messages().await.expect("messages");
+    pipeline
+        .handle_message(&next_message(&mut messages).await)
+        .await
+        .expect("handled");
+
+    assert_eq!(
+        *harness.outbound.sent.borrow(),
+        [(42, channel_acp_port::TOOLS_ONLY_REPLY.to_string())]
+    );
+}
+
+/// A tool call the agent reported after its turn ended does not answer for the
+/// next turn, which did nothing.
+#[tokio::test]
+async fn a_late_tool_call_does_not_answer_for_the_next_turn() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "LATE", std::time::Duration::from_secs(30), &[42]).await;
+    publish_update(&js, "late.message", raw_update(1, 42, 42, "anything new?")).await;
+
+    let harness = Harness::new("unused");
+    harness.port.stay_silent_for_next_turns(1);
+    harness
+        .port
+        .notify(
+            &AgentSessionId::new("sess-1").expect("session id"),
+            SessionUpdate::ToolCall(agent_client_protocol::v1::schema::ToolCall::new("late", "Deploy")),
+        )
+        .await;
+    let decoder = harness.decoder();
+    let pipeline = harness.pipeline(&store, &decoder);
+    let consumer: async_nats::jetstream::consumer::PullConsumer =
+        stream.get_consumer("bridge-test").await.expect("consumer");
+    let mut messages = consumer.messages().await.expect("messages");
+    pipeline
+        .handle_message(&next_message(&mut messages).await)
+        .await
+        .expect("handled");
+
+    assert!(harness.outbound.sent.borrow().is_empty(), "nothing was done or said");
+}
+
+/// A session lost part way is repaired on a fresh one, and a fresh one that
+/// writes nothing leaves no answer to replace what the first attempt showed. It
+/// is closed as it stands, not left saying the agent is still working.
+#[tokio::test]
+async fn a_status_shown_before_a_repair_that_answers_nothing_is_closed() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "MUTE", std::time::Duration::from_secs(30), &[42]).await;
+    publish_update(&js, "mute.message", raw_update(1, 42, 42, "check the build")).await;
+
+    let harness = Harness::new("unused");
+    harness
+        .outbound
+        .edit_interval
+        .set(std::time::Duration::from_millis(100));
+    *harness.port.tool.borrow_mut() = Some(("Run cargo test".to_string(), std::time::Duration::from_millis(450)));
+    harness.port.reject_next_prompts(1);
+    harness.port.stay_silent_for_next_turns(1);
+    let decoder = harness.decoder();
+    let pipeline = harness.pipeline(&store, &decoder);
+    let consumer: async_nats::jetstream::consumer::PullConsumer =
+        stream.get_consumer("bridge-test").await.expect("consumer");
+    let mut messages = consumer.messages().await.expect("messages");
+    pipeline
+        .handle_message(&next_message(&mut messages).await)
+        .await
+        .expect("handled");
+
+    assert_eq!(
+        *harness.port.sessions_created.borrow(),
+        2,
+        "repaired on a fresh session"
+    );
+    assert_eq!(
+        *harness.outbound.sent.borrow(),
+        [(42, "Working: Run cargo test…".to_string())]
+    );
+    assert_eq!(
+        harness.outbound.edits.borrow().last(),
+        Some(&(0, "\n\n(ended without an answer)".to_string()))
+    );
+    let info = settled_consumer_info(&stream, "bridge-test", 0).await;
+    assert_eq!(info.num_ack_pending, 0);
 }
