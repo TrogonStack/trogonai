@@ -360,18 +360,30 @@ async fn a_restarted_worker_adopts_a_stopped_sandbox_so_a_paused_lease_survives(
     Ok(())
 }
 
+/// The record of `l1`'s sandbox in `state`, whose deletion Daytona accepted but has not finished.
+fn deleting_record(state: &str) -> serde_json::Value {
+    let mut record = labelled_record(state, "l1", "attempt-a");
+    record["desiredState"] = json!("destroyed");
+    record
+}
+
 #[tokio::test]
 async fn a_restarted_worker_reports_the_attempt_whose_sandbox_is_gone() -> TestResult {
-    let (fake, provider, _ledger) = restarted_finding(404, json!({"message": "not found"})).await?;
+    for (status, body) in [
+        (404, json!({"message": "not found"})),
+        (200, labelled_record("destroyed", "l1", "attempt-a")),
+    ] {
+        let (fake, provider, _ledger) = restarted_finding(status, body.clone()).await?;
 
-    let reported = reported_lost(&provider).await?;
-    let response = within(provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?, None)).await?;
+        let reported = reported_lost(&provider).await?;
+        let response = within(provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?, None)).await?;
 
-    assert_eq!(reported, vec![cleanup("l1", "attempt-a")?.identity]);
-    assert!(provider.sandbox_for_lease(&lease()).await.is_none());
-    assert!(cleaned(&response), "{response:?}");
-    // The sandbox was recorded gone, so its release deletes nothing.
-    assert_eq!(fake.count("DELETE", &sandbox_route()), 0);
+        assert_eq!(reported, vec![cleanup("l1", "attempt-a")?.identity], "{body}");
+        assert!(provider.sandbox_for_lease(&lease()).await.is_none(), "{body}");
+        assert!(cleaned(&response), "{body}: {response:?}");
+        // The sandbox was recorded gone, so its release deletes nothing.
+        assert_eq!(fake.count("DELETE", &sandbox_route()), 0, "{body}");
+    }
     Ok(())
 }
 
@@ -379,6 +391,9 @@ async fn a_restarted_worker_reports_the_attempt_whose_sandbox_is_gone() -> TestR
 async fn a_restarted_worker_reports_a_sandbox_it_cannot_vouch_for_and_its_cleanup_deletes_it() -> TestResult {
     for (status, body) in [
         (200, labelled_record("error", "l1", "attempt-a")),
+        (200, labelled_record("destroying", "l1", "attempt-a")),
+        (200, deleting_record("started")),
+        (200, deleting_record("destroying")),
         (200, labelled_record("started", "l1", "another-attempt")),
         (200, labelled_record("started", "another-lease", "attempt-a")),
         (200, record("started")),
@@ -393,6 +408,29 @@ async fn a_restarted_worker_reports_a_sandbox_it_cannot_vouch_for_and_its_cleanu
         assert!(cleaned(&response), "{body}: {response:?}");
         assert_eq!(fake.count("DELETE", &sandbox_route()), 1, "{body}");
     }
+    Ok(())
+}
+
+/// Daytona refuses a delete while it is still changing the sandbox, so the cleanup stays unconfirmed and the broker
+/// retries it until the sandbox is gone.
+#[tokio::test]
+async fn a_sandbox_still_being_deleted_keeps_its_cleanup_until_daytona_finishes() -> TestResult {
+    let (fake, provider, _ledger) = restarted_finding(200, deleting_record("destroying")).await?;
+    fake.script(
+        "DELETE",
+        &sandbox_route(),
+        vec![
+            Reply::json(400, json!({"message": "Sandbox state change in progress"})),
+            Reply::json(404, json!({"message": "not found"})),
+        ],
+    );
+
+    let pending = within(provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?, None)).await?;
+    let finished = within(provider.cleanup_dispatch(&cleanup("l1", "attempt-a")?, None)).await?;
+
+    assert!(matches!(pending, ProviderCleanupResponse::Failed { .. }), "{pending:?}");
+    assert!(cleaned(&finished), "{finished:?}");
+    assert_eq!(fake.count("DELETE", &sandbox_route()), 2);
     Ok(())
 }
 

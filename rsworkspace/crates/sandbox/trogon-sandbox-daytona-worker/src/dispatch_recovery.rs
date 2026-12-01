@@ -5,14 +5,14 @@ use trogon_sandbox_protocol::{Adoption, CleanupState, LostBackend};
 
 use crate::active_lease::ActiveLease;
 use crate::owner_labels::owner_labels;
-use crate::{DaytonaApiError, DaytonaDispatchError, DaytonaWorkerProvider};
+use crate::{DaytonaApiError, DaytonaDispatchError, DaytonaWorkerProvider, SandboxState};
 
 impl DaytonaWorkerProvider {
     /// Takes back, after a restart, the sandboxes the dispatch ledger says this worker still serves, so their leases
-    /// keep running. A sandbox Daytona no longer has, one that failed, or one that does not carry the attempt's
-    /// labels is recorded lost, so the broker ends its lease and the cleanup deletes whatever is left. A lookup that
-    /// fails stops the recovery with every row still ready for the next start, so an outage does not end leases.
-    /// Returns the adopted leases.
+    /// keep running. A sandbox Daytona no longer has, one that failed or is still being deleted, or one that does
+    /// not carry the attempt's labels is recorded lost, so the broker ends its lease and the cleanup deletes whatever
+    /// is left. A lookup that fails stops the recovery with every row still ready for the next start, so an outage
+    /// does not end leases. Returns the adopted leases.
     ///
     /// Run it once, before the worker serves anything: it installs leases without taking their gates.
     pub async fn recover_dispatch(&self) -> Result<BTreeSet<LeaseId>, DaytonaDispatchError> {
@@ -29,12 +29,13 @@ impl DaytonaWorkerProvider {
             Err(DaytonaApiError::NotFound(_)) => return Ok(Adoption::Lost(LostBackend::Gone)),
             Err(error) => return Err(error.into()),
         };
-        if !record.is_live() {
+        if record.state == Some(SandboxState::Destroyed) {
             return Ok(Adoption::Lost(LostBackend::Gone));
         }
         let labels = owner_labels(&state.identity.lease_id, Some(&state.identity.target.attempt_id));
         if record.id != receipt.sandbox_id.as_str()
             || !record.carries(&labels)
+            || !record.is_live()
             || record.state.is_some_and(|state| state.is_failed())
         {
             return Ok(Adoption::Lost(LostBackend::Unknown));
