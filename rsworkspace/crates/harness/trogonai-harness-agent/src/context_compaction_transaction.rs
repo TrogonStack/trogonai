@@ -9,7 +9,9 @@ use trogonai_harness_host::trace::TraceContext;
 use trogonai_harness_host::{CancelToken, Clock, Tracer};
 use trogonai_harness_output::compaction_activity::{self, Feedback, OperationId, Origin, Outcome, Publication, Stage};
 use trogonai_harness_types::chat::Message;
-use trogonai_harness_types::history::{AssistantHistoryTurn, CompactedSummaryHistoryTurn, ContextHistoryCut};
+use trogonai_harness_types::history::{
+    AssistantHistoryTurn, CompactedSummaryHistoryTurn, CompactionSourceOpening, ContextHistoryCut,
+};
 use trogonai_harness_types::provider::ProviderId;
 
 use crate::compaction_trace::{CompactionJournal, trace_compaction_event, trace_compaction_failure};
@@ -66,6 +68,8 @@ pub struct ContextCompactionTransactionRequest<'a> {
     pub newest_exchange_tokens: usize,
     /// Semantic messages compaction reads.
     pub source_messages: &'a mut [Message],
+    /// What the first source message is.
+    pub source_opening: CompactionSourceOpening,
     /// How many source messages may still be uncertain.
     pub uncertain_source_message_count: usize,
     /// Where uncertain tool results may be promoted.
@@ -270,7 +274,9 @@ pub async fn compact_context_transaction(
     let policy = if matches!(request.result_storage, ResultStorage::Unavailable) {
         CompactionPolicy::Legacy
     } else {
-        CompactionPolicy::AssistantFirst
+        CompactionPolicy::AssistantFirst {
+            source_opening: request.source_opening,
+        }
     };
 
     let compacted = compact(

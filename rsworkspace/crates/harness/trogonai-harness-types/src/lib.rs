@@ -96,9 +96,9 @@ pub use generation::{GenerationCost, GenerationCostError, GenerationRecord, Gene
 pub use hash::{ContentHash, ContentHasher};
 pub use history::{
     AssistantHistoryTurn, CONTEXT_HANDOFF_CLOSE, CONTEXT_HANDOFF_OPEN, CancellationOrigin, CompactedSummaryHistoryTurn,
-    ContextHistoryCut, FinishedPrompt, FinishedPromptProjection, HistoryTurn, InterruptedChatProjection,
-    InterruptedHistoryTurn, InterruptedTerminalReason, LegacyCompactedContext, RetainedCompactionWindow,
-    RetainedHistoryTail, SnapshotFileHold, latest_compaction_count,
+    CompactionSourceOpening, ContextHistoryCut, FinishedPrompt, FinishedPromptProjection, HistoryTurn,
+    InterruptedChatProjection, InterruptedHistoryTurn, InterruptedTerminalReason, LegacyCompactedContext,
+    RetainedCompactionWindow, RetainedHistoryTail, SnapshotFileHold, latest_compaction_count,
 };
 pub use history_replay::{
     LegacyTerminalCall, SubagentHistoryCall, SubagentHistoryDisposition, find_legacy_terminal_call,
