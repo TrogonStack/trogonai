@@ -354,25 +354,32 @@ pub(super) async fn seed_launch(
     // Seed the way the broker does: claim the key, then swap the claim for the seeded entry.
     let key = LaunchKey::new(key)?;
     let launches = &core.command_launches;
-    anyhow::ensure!(launches.claim(lease_id, &key, &launch.fingerprint).await? == Claim::Claimed);
-    let Claim::Existing(claimed) = launches.claim(lease_id, &key, &launch.fingerprint).await? else {
-        anyhow::bail!("the claimed key must read back");
+    let Claim::Claimed(claimed) = launches.claim(lease_id, &key, &launch.fingerprint).await? else {
+        anyhow::bail!("the key must be unclaimed");
     };
     anyhow::ensure!(launches.replace(lease_id, &key, &claimed, &launch).await?);
     Ok(())
 }
 
-/// Launch journal whose finish fails for entries larger than `limit`,
-/// like a JetStream bucket refusing a payload over its maximum.
-pub(super) struct SizeLimitedLaunchStore {
+/// Launch journal with injected faults. `finish` fails for entries larger
+/// than `finish_limit`, like a JetStream bucket refusing a payload over its
+/// maximum. `forget_on_claim` drops each key as soon as it is claimed, like a
+/// retry calling the launch lost, or its lease ending, before the dispatch.
+#[derive(Default)]
+pub(super) struct FaultyLaunchStore {
     pub(super) inner: InMemoryCommandLaunchStore,
-    pub(super) limit: usize,
+    pub(super) finish_limit: Option<usize>,
+    pub(super) forget_on_claim: bool,
 }
 
 #[async_trait::async_trait]
-impl CommandLaunchStore for SizeLimitedLaunchStore {
+impl CommandLaunchStore for FaultyLaunchStore {
     async fn claim(&self, lease: &LeaseId, key: &LaunchKey, fingerprint: &str) -> Result<Claim, CommandLaunchError> {
-        self.inner.claim(lease, key, fingerprint).await
+        let claim = self.inner.claim(lease, key, fingerprint).await?;
+        if self.forget_on_claim {
+            self.inner.forget(lease, key).await?;
+        }
+        Ok(claim)
     }
 
     async fn finish(
@@ -381,7 +388,10 @@ impl CommandLaunchStore for SizeLimitedLaunchStore {
         key: &LaunchKey,
         launch: &CommandLaunch,
     ) -> Result<bool, CommandLaunchError> {
-        if serde_json::to_vec(launch)?.len() > self.limit {
+        if self
+            .finish_limit
+            .is_some_and(|limit| serde_json::to_vec(launch).is_ok_and(|bytes| bytes.len() > limit))
+        {
             return Err(CommandLaunchError::backend(std::io::Error::other(
                 "maximum payload exceeded",
             )));
@@ -408,15 +418,14 @@ impl CommandLaunchStore for SizeLimitedLaunchStore {
     }
 }
 
-pub(super) async fn core_with_size_limited_journal(
+/// A core holding a running lease whose worker answers every command with
+/// `reply`, journaling launches in `store`.
+pub(super) async fn core_with_launch_store(
     reply: RunCommandResponse,
-    limit: usize,
+    store: FaultyLaunchStore,
 ) -> anyhow::Result<(Arc<BrokerCore>, Arc<CountingWorkerBus>, LeaseId)> {
     let bus = Arc::new(CountingWorkerBus::new(reply, Duration::ZERO));
-    let core = make_core_with_bus(bus.clone())?.with_command_launch_store(Arc::new(SizeLimitedLaunchStore {
-        inner: InMemoryCommandLaunchStore::new(),
-        limit,
-    }));
+    let core = make_core_with_bus(bus.clone())?.with_command_launch_store(Arc::new(store));
     let tenant = test_tenant()?;
     let lease_id = test_lease();
     core.active_leases
