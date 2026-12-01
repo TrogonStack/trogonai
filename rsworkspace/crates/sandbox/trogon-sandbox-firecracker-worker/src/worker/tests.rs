@@ -1,4 +1,6 @@
 use super::*;
+use crate::adapter::test_support::{lease_request, spec_parts};
+use crate::config::{BaseRootfs, FirecrackerBinary, KernelImage, StateDir};
 
 fn worker() -> anyhow::Result<WorkerId> {
     Ok(WorkerId::new("w1")?)
@@ -115,9 +117,6 @@ fn a_ledger_outcome_inside_the_launch_is_a_launch_failure() {
 /// untargeted one is refused by the provider with the reason, and its lease is reported started and then failed.
 #[tokio::test]
 async fn an_untargeted_dispatch_is_refused_with_its_lifecycle_published() -> crate::adapter::test_support::TestResult {
-    use crate::adapter::test_support::{lease_request, spec_parts};
-    use crate::config::{BaseRootfs, FirecrackerBinary, KernelImage, StateDir};
-
     let nats = trogon_nats::test_support::CoreTestServer::start().await;
     let client = async_nats::connect(format!("nats://{}", nats.address())).await?;
     let state = tempfile::tempdir()?;
