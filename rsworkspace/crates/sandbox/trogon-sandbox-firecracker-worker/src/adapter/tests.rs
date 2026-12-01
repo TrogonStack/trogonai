@@ -46,7 +46,7 @@ async fn targeted_cleanup_fences_late_dispatch_and_survives_restart() -> TestRes
         intent: trogon_sandbox_contract::CancelIntent::Release,
     };
     assert!(matches!(
-        first.cleanup_dispatch(&cleanup).await,
+        first.cleanup_dispatch(&cleanup, None).await,
         trogon_sandbox_contract::ProviderCleanupResponse::Cleaned { .. }
     ));
     drop(first);
@@ -101,7 +101,7 @@ async fn a_failed_targeted_boot_can_acknowledge_exact_cleanup() -> TestResult {
         intent: trogon_sandbox_contract::CancelIntent::Release,
     };
     assert!(matches!(
-        provider.cleanup_dispatch(&cleanup).await,
+        provider.cleanup_dispatch(&cleanup, None).await,
         trogon_sandbox_contract::ProviderCleanupResponse::Cleaned { .. }
     ));
     let purge = trogon_sandbox_contract::ProviderCleanupRequest {
@@ -109,7 +109,7 @@ async fn a_failed_targeted_boot_can_acknowledge_exact_cleanup() -> TestResult {
         ..cleanup
     };
     assert!(matches!(
-        provider.cleanup_dispatch(&purge).await,
+        provider.cleanup_dispatch(&purge, None).await,
         trogon_sandbox_contract::ProviderCleanupResponse::Cleaned {
             intent: trogon_sandbox_contract::CancelIntent::Purge,
             ..
@@ -159,10 +159,13 @@ async fn a_restarted_attempt_that_stopped_before_its_resource_record_is_cleaned(
     };
     let second = provider(&state, "false", &tmp.path().join("base"))?;
     let response = second
-        .cleanup_dispatch(&trogon_sandbox_contract::ProviderCleanupRequest {
-            identity: identity.clone(),
-            intent: trogon_sandbox_contract::CancelIntent::Purge,
-        })
+        .cleanup_dispatch(
+            &trogon_sandbox_contract::ProviderCleanupRequest {
+                identity: identity.clone(),
+                intent: trogon_sandbox_contract::CancelIntent::Purge,
+            },
+            None,
+        )
         .await;
     assert!(
         matches!(&response, trogon_sandbox_contract::ProviderCleanupResponse::Cleaned { identity: actual, .. } if actual == &identity),
@@ -194,10 +197,13 @@ async fn an_attempt_that_failed_before_its_resource_record_is_cleaned_without_te
     assert!(failed.is_err(), "{failed:?}");
 
     let response = provider
-        .cleanup_dispatch(&trogon_sandbox_contract::ProviderCleanupRequest {
-            identity: identity.clone(),
-            intent: trogon_sandbox_contract::CancelIntent::Release,
-        })
+        .cleanup_dispatch(
+            &trogon_sandbox_contract::ProviderCleanupRequest {
+                identity: identity.clone(),
+                intent: trogon_sandbox_contract::CancelIntent::Release,
+            },
+            None,
+        )
         .await;
 
     assert!(
@@ -250,12 +256,12 @@ async fn a_purge_of_an_attempt_without_a_resource_record_waits_for_the_retained_
         intent: trogon_sandbox_contract::CancelIntent::Purge,
     };
 
-    let refused = provider.cleanup_dispatch(&purge).await;
+    let refused = provider.cleanup_dispatch(&purge, None).await;
     let kept = depot.get(&identity.lease_id)?.is_some() && snapshot_dir.exists();
     provider
         .sweep_retained_at(std::time::SystemTime::now() + std::time::Duration::from_secs(86_400))
         .await?;
-    let confirmed = provider.cleanup_dispatch(&purge).await;
+    let confirmed = provider.cleanup_dispatch(&purge, None).await;
 
     assert!(
         matches!(&refused, trogon_sandbox_contract::ProviderCleanupResponse::Failed { identity: actual, .. } if actual == &identity),
@@ -306,10 +312,13 @@ async fn targeted_spec_refusal_keeps_positive_no_allocation_cleanup() -> TestRes
         "original refusal is preserved: {error:#}"
     );
     let response = provider
-        .cleanup_dispatch(&trogon_sandbox_contract::ProviderCleanupRequest {
-            identity: identity.clone(),
-            intent: trogon_sandbox_contract::CancelIntent::Purge,
-        })
+        .cleanup_dispatch(
+            &trogon_sandbox_contract::ProviderCleanupRequest {
+                identity: identity.clone(),
+                intent: trogon_sandbox_contract::CancelIntent::Purge,
+            },
+            None,
+        )
         .await;
     assert!(
         matches!(response, trogon_sandbox_contract::ProviderCleanupResponse::Cleaned { identity: actual, intent: trogon_sandbox_contract::CancelIntent::Purge } if actual == identity)
@@ -362,10 +371,13 @@ async fn targeted_capacity_refusal_retains_an_explicit_no_effect_receipt_until_c
         "refusal carries durable positive pre-effect evidence"
     );
     let response = provider
-        .cleanup_dispatch(&trogon_sandbox_contract::ProviderCleanupRequest {
-            identity: identity.clone(),
-            intent: trogon_sandbox_contract::CancelIntent::Purge,
-        })
+        .cleanup_dispatch(
+            &trogon_sandbox_contract::ProviderCleanupRequest {
+                identity: identity.clone(),
+                intent: trogon_sandbox_contract::CancelIntent::Purge,
+            },
+            None,
+        )
         .await;
     assert!(
         matches!(response, trogon_sandbox_contract::ProviderCleanupResponse::Cleaned { identity: actual, intent: trogon_sandbox_contract::CancelIntent::Purge } if actual == identity)

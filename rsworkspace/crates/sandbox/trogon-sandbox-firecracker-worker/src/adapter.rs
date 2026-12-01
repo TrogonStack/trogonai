@@ -6,6 +6,7 @@ mod guest_lifecycle;
 mod lease_loss;
 mod resource_cleanup;
 mod retained_snapshots;
+mod signed_cleanup;
 pub use checkpoint_error::CheckpointError;
 use checkpoint_error::failed;
 use constants::NO_TTL_RESERVATION_SPAN;
@@ -27,7 +28,7 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_contract::{ProviderLease, SandboxPhase};
 use trogon_sandbox_protocol::ProviderError as ProviderFailure;
-use trogon_sandbox_protocol::{AttemptLedger, LifecycleEmitter, Provider, run_phase};
+use trogon_sandbox_protocol::{LifecycleEmitter, Provider, run_phase};
 
 use crate::agent::{DiscardChunks, GuestAgent};
 use crate::api::FirecrackerApi;
@@ -328,38 +329,6 @@ impl FirecrackerProvider {
                 lease.epoch = identity.target.epoch;
                 lease
             })
-    }
-
-    pub async fn cleanup_dispatch(
-        &self,
-        request: &trogon_sandbox_contract::ProviderCleanupRequest,
-    ) -> trogon_sandbox_contract::ProviderCleanupResponse {
-        let ledger = match self.dispatch_ledger().await {
-            Ok(ledger) => ledger,
-            Err(error) => {
-                return trogon_sandbox_contract::ProviderCleanupResponse::Failed {
-                    identity: request.identity.clone(),
-                    message: error.to_string(),
-                };
-            }
-        };
-        let response = AttemptLedger::cleanup(ledger, request, None, |s| self.cleanup_resource(s)).await;
-        if matches!(
-            response,
-            trogon_sandbox_contract::ProviderCleanupResponse::Cleaned { .. }
-        ) {
-            let keep = if request.intent == trogon_sandbox_contract::CancelIntent::Release {
-                self.has_retained_record(&request.identity.lease_id)
-                    .await
-                    .unwrap_or(true)
-            } else {
-                false
-            };
-            if !keep && let Err(error) = self.resources.forget(&request.identity).await {
-                warn!(%error, "completed VM resource proof remains pending removal");
-            }
-        }
-        response
     }
 
     async fn has_retained_record(&self, lease: &LeaseId) -> anyhow::Result<bool> {

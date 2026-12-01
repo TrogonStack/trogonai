@@ -10,7 +10,9 @@ use serde_json::{Value, json};
 use support::*;
 use trogon_sandbox_contract::{LeaseId, ProviderKind};
 use trogon_sandbox_fly_worker::{FlyProviderError, FlyWorker, FlyWorkerError, FlyWorkspaceVolume};
-use trogon_sandbox_protocol::{AuthorityConfig, AuthorityMode, DispatchDecodeError, NatsTransferError, subjects};
+use trogon_sandbox_protocol::{
+    AuthorityConfig, AuthorityMode, DispatchDecodeError, INVALID_CLEANUP_SCOPE, NatsTransferError, subjects,
+};
 
 const SILENCE: Duration = Duration::from_millis(700);
 
@@ -124,21 +126,24 @@ async fn a_dispatch_without_a_reply_subject_still_launches() -> TestResult {
     running.stop().await
 }
 
+/// A targeted cleanup runs only with a signature made for exactly its assignment, so an unsigned one over NATS is
+/// refused and the Machine stays. `tests/signed_cleanup.rs` covers what a signed one does.
 #[tokio::test]
-async fn cleanup_destroys_the_machine_of_an_attempt() -> TestResult {
+async fn an_unsigned_cleanup_over_nats_is_refused_and_keeps_the_machine() -> TestResult {
     let mut running = Running::start().await?;
     grant(&running, "lease-1", "attempt-1").await?;
     let subject = subjects::worker_cleanup(ProviderKind::Fly, &running.worker_id);
     let reply = running
         .ask(subject, &cleanup_json(&running, "lease-1", "attempt-1", "release"))
         .await?;
-    assert_eq!(reply["outcome"], "cleaned", "{reply}");
-    assert!(running.env.fly.machines().is_empty());
+    assert_eq!(reply["outcome"], "failed", "{reply}");
+    assert_eq!(reply["message"], INVALID_CLEANUP_SCOPE, "{reply}");
+    assert_eq!(running.env.fly.machines().len(), 1);
     running.stop().await
 }
 
 #[tokio::test]
-async fn cleanup_without_a_reply_subject_still_cleans() -> TestResult {
+async fn an_unsigned_cleanup_without_a_reply_subject_keeps_the_machine() -> TestResult {
     let mut running = Running::start().await?;
     grant(&running, "lease-1", "attempt-1").await?;
     let subject = subjects::worker_cleanup(ProviderKind::Fly, &running.worker_id);
@@ -148,8 +153,8 @@ async fn cleanup_without_a_reply_subject_still_cleans() -> TestResult {
         &cleanup_json(&running, "lease-1", "attempt-1", "purge"),
     )
     .await?;
-    let fly = &running.env.fly;
-    until(|| fly.machines().is_empty()).await?;
+    tokio::time::sleep(SILENCE).await;
+    assert_eq!(running.env.fly.machines().len(), 1);
     running.stop().await
 }
 

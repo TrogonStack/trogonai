@@ -2,9 +2,9 @@ use std::time::SystemTime;
 
 use trogon_sandbox_contract::{
     ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload, ProviderDispatchReply, ProviderKind,
-    WorkerCapabilities, WorkerCapacity, WorkerDispatchProtocol, WorkerHeartbeat,
+    WorkerCapabilities, WorkerCapacity, WorkerHeartbeat,
 };
-use trogon_sandbox_protocol::decode_verified;
+use trogon_sandbox_protocol::{VerifiedVerbScope, answer_signed_cleanup, decode_verified};
 
 use crate::SpaceProvider;
 
@@ -33,10 +33,23 @@ impl SpaceProvider {
         }
     }
 
-    /// Answers a cleanup request for a dispatch attempt.
-    pub async fn answer_cleanup(&self, payload: &[u8]) -> Result<ProviderCleanupResponse, serde_json::Error> {
+    /// Answers a targeted cleanup that arrived on `subject` carrying `payload`, with the scope its signature was
+    /// verified for. It runs only when that scope names exactly the lease, worker, attempt and epoch the cleanup
+    /// does, and the ledger then refuses one signed for another tenant; any other is refused and changes nothing.
+    pub async fn answer_cleanup(
+        &self,
+        subject: &str,
+        payload: &[u8],
+        scope: Option<VerifiedVerbScope>,
+    ) -> Result<ProviderCleanupResponse, serde_json::Error> {
         let request: ProviderCleanupRequest = serde_json::from_slice(payload)?;
-        Ok(self.cleanup_dispatch(&request).await)
+        let request = &request;
+        Ok(
+            answer_signed_cleanup(scope, subject, payload, request, |tenant| async move {
+                self.cleanup_dispatch(request, Some(&tenant)).await
+            })
+            .await,
+        )
     }
 
     /// The heartbeat the worker publishes.
@@ -44,7 +57,7 @@ impl SpaceProvider {
         let profile = self.profile();
         WorkerHeartbeat {
             worker_id: self.dispatch_ledger().worker_id().clone(),
-            dispatch_protocol: WorkerDispatchProtocol::TargetedV1,
+            dispatch_protocol: trogon_sandbox_protocol::announced_dispatch_protocol(true),
             native_volume_bindings: Vec::new(),
             provider: ProviderKind::Space,
             capacity: WorkerCapacity {

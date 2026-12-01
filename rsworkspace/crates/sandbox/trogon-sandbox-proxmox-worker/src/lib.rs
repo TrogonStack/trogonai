@@ -19,6 +19,7 @@ mod provider_exec;
 mod provider_journal;
 mod provider_lease;
 mod provider_recovery;
+mod provider_signed_cleanup;
 mod provider_spike;
 mod provider_template;
 mod provider_trait;
