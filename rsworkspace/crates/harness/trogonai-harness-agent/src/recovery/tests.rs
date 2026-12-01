@@ -398,6 +398,33 @@ fn stalled_progress_stops_instead_of_restarting_forever() {
 }
 
 #[test]
+fn a_malformed_answer_is_asked_again_only_a_few_times_in_a_row() {
+    let mut pacing = RetryPacing::Idle;
+    for _ in 0..MAX_MALFORMED_RETRIES {
+        let decision = decide(
+            Evidence::new(
+                FailureCause::ResponseMalformed,
+                Delivery::PossiblySent,
+                AttemptState::new(1),
+            )
+            .with_pacing(pacing),
+        );
+        assert_eq!(decision.strategy, Strategy::RetryRequest);
+        assert!(decision.reserve_provider_attempt, "each one spends the turn's requests");
+        pacing = decision.next_pacing;
+    }
+    let stopped = decide(
+        Evidence::new(
+            FailureCause::ResponseMalformed,
+            Delivery::PossiblySent,
+            AttemptState::new(1),
+        )
+        .with_pacing(pacing),
+    );
+    assert_eq!(stopped, Decision::stopping());
+}
+
+#[test]
 fn billable_retries_throttle_past_the_recovery_window_without_dying() {
     let base = Evidence::new(
         FailureCause::ProviderUnavailable,

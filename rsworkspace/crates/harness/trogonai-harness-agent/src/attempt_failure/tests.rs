@@ -251,6 +251,7 @@ fn run_failure(
         },
         FailedAttemptFacts {
             failure: &failure,
+            exhausted: None,
             progress: StreamProgress::default(),
             assistant_source: &carried.source,
             turn_id: NonZeroU64::new(7).expect("seven"),

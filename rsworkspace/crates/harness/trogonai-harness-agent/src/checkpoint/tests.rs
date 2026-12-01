@@ -184,6 +184,7 @@ fn a_recorded_cause_reads_back_as_the_same_cause() {
     for cause in [
         FailureCause::TransportInterrupted,
         FailureCause::ResponseInterrupted,
+        FailureCause::ResponseMalformed,
         FailureCause::ProviderUnavailable,
         FailureCause::RateLimited,
         FailureCause::SystemResumed,

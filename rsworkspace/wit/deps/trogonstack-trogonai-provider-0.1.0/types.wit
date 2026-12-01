@@ -301,6 +301,7 @@ interface types {
     gateway-stream-timeout,
     non-retryable,
     rate-limited,
+    malformed-answer,
   }
 
   record tool-call-started {

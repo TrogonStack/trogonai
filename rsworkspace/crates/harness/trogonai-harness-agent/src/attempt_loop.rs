@@ -261,14 +261,12 @@ fn answer_failure(answer: &ProviderCompletion) -> Option<(FailureCause, ModelFai
     let cause = match answer.disposition() {
         Disposition::Interrupted => FailureCause::ResponseInterrupted,
         Disposition::ProviderFailure => {
-            if answer.finish_reason == Some(FinishReason::ContentFilter) {
-                FailureCause::ContentFilter
-            } else if answer.provider_failure_cause == Some(trogonai_harness_types::ProviderFailureCause::NonRetryable)
+            if answer.provider_failure_cause == Some(trogonai_harness_types::ProviderFailureCause::NonRetryable)
+                && answer.finish_reason != Some(FinishReason::ContentFilter)
             {
                 return None;
-            } else {
-                FailureCause::ProviderUnavailable
             }
+            FailureCause::of_provider_failure(answer)
         }
         _ => return None,
     };
@@ -860,45 +858,7 @@ pub async fn run_attempt_loop(
                         .stream
                         .publish_token_progress(update, seams.summary.token_progress())
                         .await;
-                    let progress = seams.stream.progress();
-                    let streamed = seams.stream.raw_text().to_owned();
-                    let next = settle_failed_attempt(
-                        FailedAttemptSeams {
-                            checkpoints: seams.checkpoints,
-                            failed_prompt_restorer: seams.failed_prompt_restorer,
-                            job: turn.job,
-                            origin: turn.config.authority.origin,
-                            clock: seams.clock,
-                            timer: seams.timer,
-                            tracer: seams.tracer,
-                            context: seams.context,
-                            pause: seams.pause,
-                            cancel: seams.cancel,
-                            answer: &mut *seams.stream,
-                            recovery_line: &mut *seams.recovery_line,
-                            statuses: seams.statuses,
-                            lifecycle: seams.row_context.sink,
-                            registry: seams.row_context.registry,
-                            finalization: &mut *seams.finalization,
-                            finish_trace: &mut *seams.finish_trace,
-                            record: &mut *seams.record,
-                            stop_state: &mut *seams.stop_state,
-                            summary: &*seams.summary,
-                            plan: &mut seams.state.recovery,
-                            abandoned: &mut *seams.abandoned,
-                        },
-                        FailedAttemptFacts {
-                            failure: &failure,
-                            progress,
-                            assistant_source: &streamed,
-                            turn_id: turn.turn_id,
-                            user: turn.user,
-                            current_turn_messages: seams.suffix.messages(),
-                            completed_tool_names: seams.suffix.completed_tool_names(),
-                            route: &route,
-                        },
-                    )
-                    .await?;
+                    let next = settle_unanswered(&mut seams, &turn, &route, &failure, None).await?;
                     match next {
                         AfterFailedAttempt::Retry => {
                             reopen_stream = true;
@@ -1242,6 +1202,21 @@ pub async fn run_attempt_loop(
                     continue;
                 }
                 AfterRecoveredAttempt::Over => return Ok(AttemptLoopEnd::Over),
+                // There is no answer to carry on with, so the turn ends as it
+                // does for any response that could not be used.
+                AfterRecoveredAttempt::CarryOn
+                    if cause == FailureCause::ResponseMalformed
+                        && let Some(settled) = &settled =>
+                {
+                    let failure = AttemptFailureError::Provider {
+                        error: ProviderError::Malformed(
+                            settled.completion.provider_failure_detail.clone().unwrap_or_default(),
+                        ),
+                        metric: Box::new(settled.metric.clone()),
+                    };
+                    settle_unanswered(&mut seams, &turn, &route, &failure, Some(cause)).await?;
+                    return Ok(AttemptLoopEnd::Over);
+                }
                 AfterRecoveredAttempt::CarryOn => {}
             }
         }
@@ -1286,6 +1261,56 @@ pub async fn run_attempt_loop(
             (None, None) => unreachable!("an attempt that neither answered nor refused retries"),
         });
     }
+}
+
+/// Settles an attempt that left the turn with no answer to use.
+async fn settle_unanswered(
+    seams: &mut AttemptLoopSeams<'_, '_, '_, '_, '_, '_, '_>,
+    turn: &AttemptLoopTurn<'_>,
+    route: &RecoveryRoute,
+    failure: &AttemptFailureError,
+    exhausted: Option<FailureCause>,
+) -> Result<AfterFailedAttempt, FailedAttemptError> {
+    let progress = seams.stream.progress();
+    let streamed = seams.stream.raw_text().to_owned();
+    settle_failed_attempt(
+        FailedAttemptSeams {
+            checkpoints: seams.checkpoints,
+            failed_prompt_restorer: seams.failed_prompt_restorer,
+            job: turn.job,
+            origin: turn.config.authority.origin,
+            clock: seams.clock,
+            timer: seams.timer,
+            tracer: seams.tracer,
+            context: seams.context,
+            pause: seams.pause,
+            cancel: seams.cancel,
+            answer: &mut *seams.stream,
+            recovery_line: &mut *seams.recovery_line,
+            statuses: seams.statuses,
+            lifecycle: seams.row_context.sink,
+            registry: seams.row_context.registry,
+            finalization: &mut *seams.finalization,
+            finish_trace: &mut *seams.finish_trace,
+            record: &mut *seams.record,
+            stop_state: &mut *seams.stop_state,
+            summary: &*seams.summary,
+            plan: &mut seams.state.recovery,
+            abandoned: &mut *seams.abandoned,
+        },
+        FailedAttemptFacts {
+            failure,
+            exhausted,
+            progress,
+            assistant_source: &streamed,
+            turn_id: turn.turn_id,
+            user: turn.user,
+            current_turn_messages: seams.suffix.messages(),
+            completed_tool_names: seams.suffix.completed_tool_names(),
+            route,
+        },
+    )
+    .await
 }
 
 /// Measures what a request would cost before it is ever sent.

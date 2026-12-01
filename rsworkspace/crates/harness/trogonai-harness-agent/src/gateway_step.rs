@@ -1415,13 +1415,7 @@ impl UnfinishedAnswer {
     pub fn of(answer: &ProviderCompletion, input: UnfinishedAnswerInput) -> Option<Self> {
         let cause = match answer.disposition() {
             Disposition::Interrupted => FailureCause::ResponseInterrupted,
-            Disposition::ProviderFailure => {
-                if answer.finish_reason == Some(FinishReason::ContentFilter) {
-                    FailureCause::ContentFilter
-                } else {
-                    FailureCause::ProviderUnavailable
-                }
-            }
+            Disposition::ProviderFailure => FailureCause::of_provider_failure(answer),
             Disposition::Completed | Disposition::LengthLimited | Disposition::InvalidCompletion => return None,
         };
         let showed_text = input.progress.text_bytes > 0 || answer.content.as_ref().is_some_and(|text| !text.is_empty());

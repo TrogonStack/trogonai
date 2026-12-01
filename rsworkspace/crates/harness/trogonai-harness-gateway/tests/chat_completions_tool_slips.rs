@@ -15,6 +15,7 @@ use trogonai_harness_gateway::{
 use trogonai_harness_host::Timer;
 use trogonai_harness_host::http::{HttpError, HttpRequest, HttpResponse, HttpTransport};
 use trogonai_harness_host::memory::FixedClock;
+use trogonai_harness_types::completion::{Disposition, ProviderCompletion, ProviderFailureCause};
 use trogonai_harness_types::{Message, ModelId, ToolName};
 
 struct PendingTimer;
@@ -87,20 +88,25 @@ fn wire(name: &str, arguments: &str) -> String {
     )
 }
 
-fn finished_call(name: &str, arguments: &str) -> (String, String) {
-    let transport = ScriptedTransport(Bytes::from(wire(name, arguments)));
+fn settled(wire: String) -> ProviderCompletion {
+    let transport = ScriptedTransport(Bytes::from(wire));
     let timing = ConfiguredStreamTiming::new(Arc::new(FixedClock::new()), Arc::new(PendingTimer));
     let provider = ConfiguredStreamProvider::new(bundle(&spec()), transport, None, timing);
-    let mut events = futures_executor::block_on(provider.stream(request())).expect("accepted");
-    futures_executor::block_on(async move {
-        while let Some(event) = events.next().await {
-            if let StreamEvent::Finished(completion) = event.expect("the turn must not fail") {
-                let call = completion.tool_calls.into_iter().next().expect("call");
-                return (call.name.as_str().to_owned(), call.arguments_json);
-            }
-        }
-        panic!("stream ended without a completion");
-    })
+    let events = futures_executor::block_on(provider.stream(request())).expect("accepted");
+    let events = futures_executor::block_on(events.collect::<Vec<_>>());
+    match events.into_iter().last() {
+        Some(Ok(StreamEvent::Finished(completion))) => *completion,
+        other => panic!("the answer must settle, got {other:?}"),
+    }
+}
+
+fn finished_call(name: &str, arguments: &str) -> (String, String) {
+    let call = settled(wire(name, arguments))
+        .tool_calls
+        .into_iter()
+        .next()
+        .expect("call");
+    (call.name.as_str().to_owned(), call.arguments_json)
 }
 
 #[test]
@@ -117,4 +123,44 @@ fn non_object_arguments_reach_the_tool_loop_as_sent() {
         assert_eq!(name, "read_file", "{arguments:?}");
         assert_eq!(sent, arguments);
     }
+}
+
+const USAGE: &str = r#"data: {"choices":[],"usage":{"prompt_tokens":20,"completion_tokens":3,"total_tokens":23}}
+
+"#;
+
+#[test]
+fn an_answer_the_model_wrote_wrong_settles_as_malformed_with_the_usage_it_was_billed() {
+    let no_calls = r#"data: {"choices":[{"index":0,"delta":{"content":"Let me look."},"finish_reason":"tool_calls"}]}
+
+"#;
+    for (wire, detail) in [
+        (
+            wire("read_file ", "{}").replace("data: [DONE]", &format!("{USAGE}data: [DONE]")),
+            "invalid chat completions tool name",
+        ),
+        (
+            format!("{no_calls}{USAGE}data: [DONE]\n\n"),
+            "inconsistent chat completions finish reason",
+        ),
+    ] {
+        let turn = settled(wire);
+        assert_eq!(turn.disposition(), Disposition::ProviderFailure, "{detail}");
+        assert_eq!(
+            turn.provider_failure_cause,
+            Some(ProviderFailureCause::MalformedAnswer),
+            "{detail}"
+        );
+        assert_eq!(turn.provider_failure_detail.as_deref(), Some(detail));
+        assert_eq!(turn.usage.input_tokens, Some(20), "{detail}");
+        assert_eq!(turn.usage.output_tokens, Some(3), "{detail}");
+        assert!(turn.tool_calls.is_empty(), "nothing from a malformed answer may run");
+    }
+}
+
+#[test]
+fn a_malformed_answer_settles_even_when_the_provider_reported_no_usage() {
+    let turn = settled(wire("read_file ", "{}"));
+    assert_eq!(turn.provider_failure_cause, Some(ProviderFailureCause::MalformedAnswer));
+    assert!(!turn.usage.is_reported());
 }

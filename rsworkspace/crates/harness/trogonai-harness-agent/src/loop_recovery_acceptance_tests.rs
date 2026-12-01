@@ -886,6 +886,158 @@ fn a_no_content_malformed_provider_failure_keeps_its_safe_actionable_diagnostic(
     assert!(!rig.said.text().contains(SENTINEL));
 }
 
+fn malformed(text: Option<&str>, input_tokens: u64) -> Vec<Result<StreamEvent, ProviderError>> {
+    let mut events = Vec::new();
+    if let Some(text) = text {
+        events.push(Ok(StreamEvent::Content(text.into())));
+    }
+    events.push(Ok(StreamEvent::Finished(Box::new(ProviderCompletion {
+        usage: trogonai_harness_types::ProviderUsage {
+            input_tokens: Some(input_tokens),
+            output_tokens: Some(1),
+            ..Default::default()
+        },
+        provider_failure_cause: Some(trogonai_harness_types::ProviderFailureCause::MalformedAnswer),
+        provider_failure_detail: Some("invalid chat completions tool name".to_owned()),
+        ..answering(None, FinishReason::ProviderError)
+    }))));
+    events
+}
+
+/// A malformed answer whose tool call had already been announced.
+fn malformed_call() -> Vec<Result<StreamEvent, ProviderError>> {
+    let mut events = malformed(None, 5);
+    events.insert(
+        0,
+        Ok(StreamEvent::ToolCallStarted {
+            id: trogonai_harness_types::ToolCallId::new("malformed-call").unwrap(),
+            name: trogonai_harness_types::ToolName::new("peek_file").unwrap(),
+        }),
+    );
+    events
+}
+
+fn run_counting_replies(
+    rig: &Rig,
+    config: &RuntimeConfig,
+    provider: &Arc<ScriptedRecovery>,
+    storage: &StoredTurn<'_>,
+) -> Vec<Option<u64>> {
+    let reports = ReplyUsageRecorder::default();
+    run_recording_with_controls(
+        rig,
+        config,
+        &a_named_job(),
+        provider,
+        storage,
+        None,
+        RunControls {
+            surface: &rig.surface,
+            parent: None,
+            usage: Some(&reports),
+            telemetry: None,
+        },
+    )
+    .unwrap();
+    let reports = reports.0.lock().unwrap();
+    reports.iter().map(|usage| usage.input_tokens).collect()
+}
+
+#[test]
+fn a_malformed_answer_is_asked_again_with_the_reason_and_both_replies_are_counted() {
+    let rig = Rig::new();
+    let config = a_config();
+    let storage = StoredTurn::new(&rig, &config);
+    let provider = ScriptedRecovery::with(vec![malformed(None, 5), terminal("The real answer.")]);
+    let replies = run_counting_replies(&rig, &config, &provider, &storage);
+
+    assert_eq!(provider.request_count(), 2);
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
+    assert_eq!(replies, [Some(5), None], "the malformed reply was billed too");
+    assert_eq!(rig.network_calls().len(), 2);
+    let requests = provider.requests();
+    let retried = format!("{:?}", requests[1].messages);
+    assert!(retried.contains("<malformed_response>"), "{retried}");
+    assert!(retried.contains("invalid chat completions tool name"), "{retried}");
+    assert!(!retried.contains("network"), "the connection did not drop: {retried}");
+    assert!(
+        futures_executor::block_on(storage.persisted())
+            .recovery_checkpoint
+            .is_none()
+    );
+}
+
+#[test]
+fn a_call_announced_by_a_malformed_answer_never_runs() {
+    let rig = Rig::new();
+    let config = a_config();
+    let storage = StoredTurn::new(&rig, &config);
+    let provider = ScriptedRecovery::with(vec![malformed_call(), terminal("The real answer.")]);
+    run_recording(&rig, &config, &a_named_job(), &provider, &storage).unwrap();
+
+    assert_eq!(provider.request_count(), 2);
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
+    assert!(
+        !crate::step_dispatch::tests::endings(&rig.rows)
+            .contains(&trogonai_harness_types::result::ToolOutcomeKind::Completed)
+    );
+    let state = futures_executor::block_on(storage.persisted());
+    assert!(
+        state
+            .history
+            .turns()
+            .iter()
+            .filter_map(HistoryTurn::execution)
+            .all(|execution| execution.tool_steps.is_empty())
+    );
+}
+
+#[test]
+fn answers_that_stay_malformed_end_the_turn_with_the_reason_after_two_retries() {
+    for text in [None, Some(PARTIAL)] {
+        let rig = Rig::new();
+        let config = a_config();
+        let storage = StoredTurn::new(&rig, &config);
+        let mut attempts = (0..3).map(|_| malformed(text, 5)).collect::<Vec<_>>();
+        attempts.push(terminal(SENTINEL));
+        let provider = ScriptedRecovery::with(attempts);
+        let replies = run_counting_replies(&rig, &config, &provider, &storage);
+
+        assert_eq!(provider.request_count(), 3, "{text:?}");
+        assert_eq!(replies, [Some(5); 3], "{text:?}");
+        assert_eq!(rig.network_calls().len(), 3, "{text:?}");
+        assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed], "{text:?}");
+        let label = rig.screen.latest.lock().unwrap().clone().expect("a status").label();
+        assert!(label.contains("Malformed response"), "{label}");
+        assert!(label.contains("invalid chat completions tool name"), "{label}");
+        assert!(label.contains("stopped after 3 attempts"), "{label}");
+        let state = futures_executor::block_on(storage.persisted());
+        assert_eq!(state.history.turns().len(), 1, "{text:?}: the turn is kept");
+        assert!(state.recovery_checkpoint.is_none(), "{text:?}");
+        assert!(rig.traced().contains("outcome_kind=provider_error"));
+        assert!(!rig.said.text().contains(SENTINEL));
+    }
+}
+
+#[test]
+fn an_answered_step_gives_the_next_one_its_own_malformed_retries() {
+    let rig = Rig::new();
+    let config = a_config();
+    let storage = StoredTurn::new(&rig, &config);
+    let provider = ScriptedRecovery::with(vec![
+        malformed(None, 5),
+        malformed(None, 5),
+        repeated_provider_read(0),
+        malformed(None, 5),
+        malformed(None, 5),
+        terminal("The real answer."),
+    ]);
+    run_recording(&rig, &config, &a_named_job(), &provider, &storage).unwrap();
+
+    assert_eq!(provider.request_count(), 6);
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
+}
+
 #[test]
 fn a_terminal_stop_cannot_execute_or_complete_a_dangling_local_call() {
     let rig = Rig::new();

@@ -604,6 +604,8 @@ fn ask_unknown_tool_names_are_answered_without_effect() {
         "mcp_ghost_write",
         "write_file ",
     ] {
+        // A name the wire cannot carry is a malformed answer: none of it runs,
+        // and the model is asked for another one.
         let malformed_on_the_wire = name.contains(' ');
         let provider = Provider::new(vec![
             Reply::Tool {
@@ -622,12 +624,9 @@ fn ask_unknown_tool_names_are_answered_without_effect() {
         let run = ask(profile, provider, "Use some tools.");
 
         if malformed_on_the_wire {
-            assert!(!run.success, "{name:?} must not complete: {}", run.stdout);
-            assert_eq!(run.provider.request_count(), 1, "{name:?}");
-            assert!(
-                session_log(&run).contains("invalid chat completions tool name"),
-                "{name:?}"
-            );
+            assert!(run.success, "{name:?} must recover: {}", run.stdout);
+            assert_eq!(run.provider.request_count(), 2, "{name:?}");
+            assert!(run.tool_results("u1").is_empty(), "{name:?}: no call was made of it");
             assert_no_effect(&run.workspace());
             continue;
         }
@@ -641,6 +640,34 @@ fn ask_unknown_tool_names_are_answered_without_effect() {
         assert!(!result.contains("EFFECT"), "{name:?}: {result}");
         assert_no_effect(&run.workspace());
     }
+}
+
+#[test]
+fn ask_answers_that_stay_malformed_end_the_turn_after_a_bounded_retry_without_effect() {
+    let malformed = || Reply::Tool {
+        id: "u1",
+        name: "write_file ",
+        arguments: json!({"path":"out.txt","content":"EFFECT"}),
+    };
+    let provider = Provider::new(vec![
+        malformed(),
+        malformed(),
+        malformed(),
+        Reply::Text("never asked for"),
+    ]);
+    let profile = profile_with("pol-malformed", &provider, Some(json!({"*": "allow"})));
+    seed(&profile.workspace());
+    let run = ask(profile, provider, "Use some tools.");
+
+    assert!(!run.success, "stdout={} stderr={}", run.stdout, run.stderr);
+    assert_eq!(run.provider.request_count(), 3, "one attempt and two retries");
+    assert!(
+        run.stderr.contains("Malformed response") && run.stderr.contains("invalid chat completions tool name"),
+        "{}",
+        run.stderr
+    );
+    assert!(session_log(&run).contains("invalid chat completions tool name"));
+    assert_no_effect(&run.workspace());
 }
 
 #[test]

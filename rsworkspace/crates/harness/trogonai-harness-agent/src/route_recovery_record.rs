@@ -64,6 +64,7 @@ fn model_recovery_cause_tag(cause: ModelRecoveryCause) -> &'static str {
         ModelRecoveryCause::NetworkInterrupted => "network_interrupted",
         ModelRecoveryCause::ConnectivityLost => "connectivity_lost",
         ModelRecoveryCause::ResponseInterrupted => "response_interrupted",
+        ModelRecoveryCause::ResponseMalformed => "response_malformed",
         ModelRecoveryCause::ProviderStreamTimeout => "provider_stream_timeout",
         ModelRecoveryCause::ProviderUnavailable => "provider_unavailable",
         ModelRecoveryCause::RateLimited => "rate_limited",

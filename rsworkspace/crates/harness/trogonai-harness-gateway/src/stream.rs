@@ -826,7 +826,8 @@ impl StreamDecoder {
             Some(ProviderFailureCause::NonRetryable) => 3,
             Some(ProviderFailureCause::RateLimited) => 2,
             Some(ProviderFailureCause::GatewayStreamTimeout) => 1,
-            None => 0,
+            // Settled by the reducers, never named by a provider.
+            Some(ProviderFailureCause::MalformedAnswer) | None => 0,
         };
         if rank(candidate) > rank(self.provider_failure_cause) {
             self.provider_failure_cause = candidate;
