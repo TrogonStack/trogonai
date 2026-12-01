@@ -131,3 +131,43 @@ fn a_relative_or_missing_instruction_source_has_no_file_digest() {
     let missing = std::env::temp_dir().join("trogonai-no-such-dir/AGENTS.md");
     assert_eq!(instruction_file_digest(&missing.to_string_lossy()), None);
 }
+
+#[test]
+fn an_instruction_file_is_hashed_whole_and_only_up_to_the_ceiling() {
+    let directory = tempfile::tempdir().expect("a scratch directory");
+    let file = directory.path().join("AGENTS.md");
+    std::fs::write(&file, b"Indent with tabs.\n").expect("the instructions are writable");
+    let source = file.to_string_lossy();
+
+    assert_eq!(
+        instruction_file_digest(&source),
+        Some(ContentHash::of(b"Indent with tabs.\n"))
+    );
+    assert_eq!(
+        instruction_file_digest_within(&source, 18),
+        Some(ContentHash::of(b"Indent with tabs.\n"))
+    );
+    assert_eq!(instruction_file_digest_within(&source, 17), None);
+}
+
+#[test]
+fn a_directory_in_place_of_an_instruction_file_has_no_digest() {
+    let directory = tempfile::tempdir().expect("a scratch directory");
+
+    assert_eq!(instruction_file_digest(&directory.path().to_string_lossy()), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fifo_in_place_of_an_instruction_file_is_not_opened() {
+    let directory = tempfile::tempdir().expect("a scratch directory");
+    let fifo = directory.path().join("AGENTS.md");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("mkfifo runs");
+    assert!(made.success());
+
+    // Opening it would block this test forever, since nothing writes to it.
+    assert_eq!(instruction_file_digest(&fifo.to_string_lossy()), None);
+}
