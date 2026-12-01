@@ -33,6 +33,7 @@ pub enum Case {
     ExpiredSource,
     SourceExpiresAfterPrepare,
     DestinationExpires,
+    ExhaustedBudget,
     ExistingWorker,
     HistoricalWorker,
     LostPrepareReply,
@@ -346,6 +347,33 @@ pub async fn run(case: Case, fixture: &impl Fixture) {
             );
             assert_eq!(fixture.store().check(&bound.source), Ok(()));
         }
+        Case::ExhaustedBudget => {
+            let source = store
+                .claim(request("recovered", Some(bound.source.epoch())))
+                .await
+                .expect("one recovery spent");
+            bound = admission(&store, source, "transfer", "destination").await;
+            bound.destination.recovery_limit = RecoveryLimit::new(1).expect("one recovery");
+            assert_eq!(
+                store.prepare_worker_admission(bound.clone()).await,
+                Err(HandoffError::RecoveryExhausted)
+            );
+            bound.destination.deadline = UnixMillis::new(5);
+            fixture.clock().advance(Duration::from_millis(10));
+            assert_eq!(
+                store.prepare_worker_admission(bound.clone()).await,
+                Err(HandoffError::Deadline)
+            );
+            assert_eq!(
+                fixture
+                    .store()
+                    .worker_admission(&journal(), &bound.id)
+                    .await
+                    .expect("nothing reserved"),
+                None
+            );
+            assert_eq!(fixture.store().check(&bound.source), Ok(()));
+        }
         Case::ExistingWorker => {
             bound.destination.worker = bound.source.worker().clone();
             assert_eq!(
@@ -640,6 +668,13 @@ macro_rules! admission_cases {
         fn destination_expiry_cannot_fence_a_current_source() {
             $crate::test_support::block_on($crate::test_support::worker_admission::run(
                 $crate::test_support::worker_admission::Case::DestinationExpires,
+                &$fixture,
+            ));
+        }
+        #[test]
+        fn an_expiry_is_refused_before_an_exhausted_budget() {
+            $crate::test_support::block_on($crate::test_support::worker_admission::run(
+                $crate::test_support::worker_admission::Case::ExhaustedBudget,
                 &$fixture,
             ));
         }

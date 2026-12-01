@@ -38,6 +38,19 @@ fn claimed(id: &JournalId, worker: &str) -> (Authority, JournalEpoch, WorkerClai
     (authority, epoch, claim)
 }
 
+/// The authority and epoch after one claim bound a repair target.
+fn targeted(id: &JournalId) -> (Authority, JournalEpoch, WorkerClaim, RecoveryTarget) {
+    let (authority, epoch, claim) = claimed(id, "first");
+    let mut targeting = transaction(id, authority, epoch, 0);
+    let target = RecoveryTarget {
+        turn_id: NonZeroU64::MIN,
+        input: None,
+    };
+    targeting.recovery_target(&claim, target.clone()).unwrap();
+    let (authority, epoch, _) = targeting.into_parts();
+    (authority, epoch, claim, target)
+}
+
 #[test]
 fn a_claim_advances_the_epoch_and_is_persisted() {
     let id = id();
@@ -101,14 +114,7 @@ fn an_observed_expiry_is_persisted_before_it_is_refused() {
 #[test]
 fn the_authority_round_trips_and_validates() {
     let id = id();
-    let (authority, epoch, claim) = claimed(&id, "first");
-    let mut targeting = transaction(&id, authority, epoch, 0);
-    let target = RecoveryTarget {
-        turn_id: NonZeroU64::MIN,
-        input: None,
-    };
-    targeting.recovery_target(&claim, target.clone()).unwrap();
-    let (authority, epoch, _) = targeting.into_parts();
+    let (authority, epoch, claim, target) = targeted(&id);
 
     let bytes = serde_json::to_vec(&authority).unwrap();
     let decoded: Authority = serde_json::from_slice(&bytes).unwrap();
@@ -141,6 +147,75 @@ fn an_authority_that_disagrees_with_its_journal_is_refused() {
     forged_is_refused(&authority, skipped, "a first claim past the second epoch", |forged| {
         forged["claims"][0]["epoch"] = skipped.get().into();
     });
+}
+
+#[test]
+fn a_halt_without_exhausted_terminal_repairs_is_refused() {
+    let id = id();
+    let (authority, epoch, _) = claimed(&id, "first");
+    forged_is_refused(
+        &authority,
+        epoch.successor().unwrap(),
+        "a halt no claim caused",
+        |forged| {
+            forged["halt"] = "halted".into();
+        },
+    );
+    forged_is_refused(
+        &Authority::default(),
+        JournalCursor::INITIAL.epoch.successor().unwrap(),
+        "a halt without a claim",
+        |forged| forged["halt"] = "halted".into(),
+    );
+}
+
+#[test]
+fn an_inherited_repair_target_cannot_be_dropped_or_replaced() {
+    let id = id();
+    let (authority, epoch, _, _) = targeted(&id);
+    let (authority, epoch, claim) = succeeded(&id, (authority, epoch), ClaimKind::Execution, 1);
+    assert_eq!(authority.validate(&id, at(epoch)), Ok(()));
+    forged_is_refused(&authority, epoch, "a dropped target", |forged| {
+        forged["claims"][1]["target"] = serde_json::Value::Null;
+    });
+    forged_is_refused(&authority, epoch, "a replaced target", |forged| {
+        forged["claims"][1]["target"]["turn"] = 2.into();
+    });
+    forged_is_refused(&authority, epoch, "a targeted claim settled as completed", |forged| {
+        forged["claims"][1]["outcome"] = "completed".into();
+    });
+
+    let mut settling = transaction(&id, authority, epoch, 0);
+    settling.settle(&claim, Settlement::Failed).unwrap();
+    let (authority, epoch, _) = settling.into_parts();
+    let (authority, epoch, _) = succeeded(&id, (authority, epoch), ClaimKind::Execution, 1);
+    assert_eq!(
+        authority.validate(&id, at(epoch)),
+        Ok(()),
+        "a settled target is not inherited"
+    );
+}
+
+#[test]
+fn a_claim_for_another_journal_is_refused() {
+    let id = id();
+    let foreign = |worker| ClaimRequest {
+        journal_id: JournalId::new("another").unwrap(),
+        ..request(worker, None)
+    };
+    let (authority, epoch, _) = claimed(&id, "first");
+    for (authority, epoch, worker) in [
+        (Authority::default(), JournalCursor::INITIAL.epoch, "fresh"),
+        (authority, epoch, "first"),
+    ] {
+        let mut claiming = transaction(&id, authority, epoch, 0);
+        assert_eq!(
+            claiming.claim(foreign(worker), ClaimKind::Execution),
+            Err(HandoffError::Invalid)
+        );
+        assert!(!claiming.changed());
+        assert_eq!(claiming.epoch(), epoch);
+    }
 }
 
 fn forged_is_refused(
@@ -193,7 +268,7 @@ fn an_exhausted_and_halted_authority_validates_at_every_step() {
         Err(HandoffError::RecoveryExhausted)
     );
     let (halted, halted_epoch, changed) = halting.into_parts();
-    assert!(changed && halted.halted);
+    assert!(changed && halted.halt == HaltState::Halted);
     assert_eq!(halted.validate(&id, at(halted_epoch)), Ok(()));
 
     let mut settling = transaction(&id, authority, epoch, 0);
@@ -224,6 +299,15 @@ fn an_admission_its_budget_cannot_grant_is_never_reserved() {
             prefix_fingerprint: worker_admission_fingerprint(&load),
             metadata: WorkerAdmissionMetadata::new(b"profile".to_vec()).unwrap(),
         };
+        let mut late = Transaction::new(
+            &id,
+            authority.clone(),
+            load.cursor,
+            Some(&load),
+            Some(UnixMillis::new(1_000)),
+        );
+        assert_eq!(late.prepare(&admission), Err(HandoffError::Deadline));
+        assert!(late.changed(), "an expiry is retained before the budget is considered");
         let mut preparing = Transaction::new(&id, authority, load.cursor, Some(&load), Some(UnixMillis::new(0)));
         assert_eq!(preparing.prepare(&admission).map(|_| ()), expected);
         assert_eq!(preparing.changed(), expected.is_ok());

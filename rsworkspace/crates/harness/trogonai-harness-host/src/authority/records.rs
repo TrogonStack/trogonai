@@ -65,6 +65,11 @@ impl ClaimReceipt {
         !matches!(self.outcome, Some(Outcome::Completed | Outcome::Failed))
     }
 
+    /// The repair target a successor inherits with what this claim left.
+    pub(crate) fn inherited_target(&self) -> Option<&Target> {
+        self.target.as_ref().filter(|_| self.unresolved())
+    }
+
     pub(crate) fn claim(&self, id: &JournalId) -> Result<WorkerClaim, HandoffError> {
         let request = self.request.request(id)?;
         Ok(if self.execution {
@@ -76,7 +81,7 @@ impl ClaimReceipt {
 }
 
 /// The journal work a terminal repair is bound to.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Target {
     turn: NonZeroU64,

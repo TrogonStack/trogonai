@@ -30,10 +30,20 @@ use trogonai_harness_types::UnixMillis;
 pub struct Authority {
     claims: Vec<ClaimReceipt>,
     budget: Budget,
-    halted: bool,
+    halt: HaltState,
     last_clock: Option<i64>,
     admissions: Vec<StoredAdmission>,
     scope: ScopeLedger,
+}
+
+/// Whether the journal may still be claimed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum HaltState {
+    #[default]
+    Running,
+    /// Terminal repairs ran out, so no worker may hold the journal again.
+    Halted,
 }
 
 /// What unresolved work has spent of its recovery and terminal repair allowance.
@@ -140,6 +150,7 @@ impl Authority {
         let mut previous_generation = ScopeGeneration::initial();
         for receipt in &self.claims {
             let generation = receipt.scope_generation;
+            let inherited = previous.and_then(ClaimReceipt::inherited_target);
             receipt.claim(id).map_err(|_| invalid())?;
             if !self.scope.was_active(generation)
                 || generation > scope.generation
@@ -150,7 +161,9 @@ impl Authority {
                     != previous
                         .map_or(JournalCursor::INITIAL.epoch, |previous| previous.epoch)
                         .successor()?
-                || (!receipt.execution && receipt.outcome.is_some_and(|outcome| outcome != Outcome::Failed))
+                || ((!receipt.execution || receipt.target.is_some())
+                    && receipt.outcome.is_some_and(|outcome| outcome != Outcome::Failed))
+                || inherited.is_some_and(|target| receipt.target.as_ref() != Some(target))
             {
                 return Err(invalid());
             }
@@ -168,16 +181,20 @@ impl Authority {
         if self.budget != budget {
             return Err(invalid());
         }
-        match previous {
-            Some(receipt) => {
-                let epoch = receipt.epoch;
-                let expected = if self.halted { epoch.successor()? } else { epoch };
-                if cursor.epoch != expected || self.last_clock.is_none() {
-                    return Err(invalid());
-                }
+        let epoch = previous.map_or(JournalCursor::INITIAL.epoch, |receipt| receipt.epoch);
+        let expected = match self.halt {
+            HaltState::Running => epoch,
+            // Only a terminal claim refused for want of repairs halts a journal.
+            HaltState::Halted
+                if budget.spend(previous, budget.recovery_limit, ClaimKind::Terminal)
+                    == Err(HandoffError::RecoveryExhausted) =>
+            {
+                epoch.successor()?
             }
-            None if cursor.epoch != JournalCursor::INITIAL.epoch || self.halted => return Err(invalid()),
-            None => {}
+            HaltState::Halted => return Err(invalid()),
+        };
+        if cursor.epoch != expected || (previous.is_some() && self.last_clock.is_none()) {
+            return Err(invalid());
         }
         let mut identities = std::collections::BTreeSet::new();
         let mut destinations = std::collections::BTreeSet::new();
@@ -226,7 +243,7 @@ impl Authority {
         if scope.disposition != ScopeDisposition::Active {
             return Err(HandoffError::Fenced);
         }
-        if self.halted {
+        if self.halt == HaltState::Halted {
             return Err(HandoffError::RecoveryExhausted);
         }
         let current = self.claims.last().ok_or(HandoffError::Fenced)?;
@@ -535,6 +552,9 @@ impl<'a> Transaction<'a> {
         kind: ClaimKind,
         admission: Admission,
     ) -> Result<WorkerClaim, HandoffError> {
+        if request.journal_id != *self.id {
+            return Err(HandoffError::Invalid);
+        }
         let terminal = kind == ClaimKind::Terminal;
         let scope = self.authority.scope_status();
         if scope.disposition != ScopeDisposition::Active {
@@ -574,7 +594,7 @@ impl<'a> Transaction<'a> {
             self.persist();
             return Err(HandoffError::Invalid);
         }
-        if self.authority.halted {
+        if self.authority.halt == HaltState::Halted {
             return Err(HandoffError::RecoveryExhausted);
         }
         let previous = self.authority.claims.last();
@@ -590,7 +610,7 @@ impl<'a> Transaction<'a> {
         {
             Err(HandoffError::RecoveryExhausted) if terminal => {
                 self.epoch = self.epoch.successor()?;
-                self.authority.halted = true;
+                self.authority.halt = HaltState::Halted;
                 self.persist();
                 return Err(HandoffError::RecoveryExhausted);
             }
@@ -599,9 +619,7 @@ impl<'a> Transaction<'a> {
         if self.authority.claims.len() >= MAX_RECEIPTS {
             return Err(JournalStoreError::TooLarge.into());
         }
-        let target = previous
-            .filter(|previous| previous.unresolved())
-            .and_then(|receipt| receipt.target.clone());
+        let target = previous.and_then(ClaimReceipt::inherited_target).cloned();
         let epoch = self.epoch.successor()?;
         let receipt = ClaimReceipt {
             scope_generation: scope.generation,
@@ -650,6 +668,11 @@ impl<'a> Transaction<'a> {
         {
             return Err(HandoffError::AdmissionConflict);
         }
+        let now = self.now()?;
+        if now >= request.source.deadline() || now >= request.destination.deadline {
+            self.persist();
+            return Err(HandoffError::Deadline);
+        }
         // A reservation its own destination claim could not be granted would
         // only block that worker.
         self.authority.budget.spend(
@@ -659,11 +682,6 @@ impl<'a> Transaction<'a> {
         )?;
         if self.authority.claims.len() >= MAX_RECEIPTS {
             return Err(JournalStoreError::TooLarge.into());
-        }
-        let now = self.now()?;
-        if now >= request.source.deadline() || now >= request.destination.deadline {
-            self.persist();
-            return Err(HandoffError::Deadline);
         }
         Ok(())
     }
