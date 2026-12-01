@@ -733,6 +733,10 @@ pub(crate) async fn handle_kernel_steer<Transport>(
             active.cancel_token.cancel();
             return write_error(state, msg, -32021, format!("portable journal: {error}"));
         }
+    } else if active.steering.would_queue(&message_id)
+        && let Err(error) = crate::prompt::recovery_checkpoint::keep_steer(active, &state.host, text).await
+    {
+        return write_error(state, msg, -32021, format!("steer not saved: {error}"));
     }
     match active.steering.admit(operation_id, message_id, text.to_owned()) {
         SteerAdmission::Queued { index } => write_response(state, msg, &responses::queued(index)),

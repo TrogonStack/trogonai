@@ -66,6 +66,7 @@ use crate::prompt::input::{ConversationImages, PromptImagesStopped, parse_prompt
 use crate::prompt::mcp_bridge::AcpLiveMcpCaller;
 use crate::prompt::project_context::refresh_project_context;
 use crate::prompt::prompt_failure::{PromptInputFailure, prompt_input_failure};
+use crate::prompt::recovery_checkpoint::kept_checkpoint;
 use crate::prompt::subagent_host::try_install_subagent_host;
 use crate::prompt::subagent_status_renderer::AcpSubagentStatusRenderer;
 use crate::prompt::title_task::{complete_acp_title_task, maybe_start_acp_title_task};
@@ -721,21 +722,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         }
 
         if parsed.continue_recovery && recovered.is_none() {
-            let checkpoint = handles
-                .session
-                .log
-                .lock()
-                .await
-                .as_ref()
-                .and_then(|writable| writable.state().recovery_checkpoint.clone())
-                .or_else(|| {
-                    handles
-                        .session
-                        .wasm
-                        .borrow()
-                        .as_ref()
-                        .and_then(|wasm| wasm.state.recovery_checkpoint.clone())
-                });
+            let checkpoint = kept_checkpoint(&handles.session, handles.session.log.lock().await.as_ref());
             let Some(checkpoint) = checkpoint else {
                 return Ok(internal_error("there is no saved turn to continue"));
             };
@@ -746,22 +733,8 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         // history this prompt is answered with and in the log. A journaled
         // session keeps its open turn in the journal instead.
         if recovered.is_none() && !handles.session.journal.is_attached() {
-            let superseded = handles
-                .session
-                .log
-                .lock()
-                .await
-                .as_ref()
-                .and_then(|writable| writable.state().recovery_checkpoint.clone())
-                .or_else(|| {
-                    handles
-                        .session
-                        .wasm
-                        .borrow()
-                        .as_ref()
-                        .and_then(|wasm| wasm.state.recovery_checkpoint.clone())
-                })
-                .filter(|checkpoint| {
+            let superseded =
+                kept_checkpoint(&handles.session, handles.session.log.lock().await.as_ref()).filter(|checkpoint| {
                     checkpoint.cause != trogonai_harness_types::ModelRecoveryCause::CompactionPrepared
                 });
             if let Some(checkpoint) = superseded

@@ -49,8 +49,12 @@ impl State {
         }
     }
 
+    fn unplaced(&self) -> impl Iterator<Item = &Steer> {
+        self.steers.iter().filter(|steer| !steer.consumed)
+    }
+
     fn has_unplaced_steers(&self) -> bool {
-        self.steers.iter().any(|steer| !steer.consumed)
+        self.unplaced().next().is_some()
     }
 
     fn bind_unplaced(&mut self, model_call_index: u32) -> Vec<String> {
@@ -128,6 +132,26 @@ impl SessionSteering {
                 }
                 None => state.steers.len() < MAX_STEERS,
             }
+    }
+
+    /// Whether [`Self::admit`] would newly queue a steer named `message_id`.
+    pub(crate) fn would_queue(&self, message_id: &OperationId) -> bool {
+        let state = self.0.borrow();
+        state.active_turn.is_some()
+            && state.steers.len() < MAX_STEERS
+            && state.steers.iter().all(|steer| steer.message_id != *message_id)
+    }
+
+    /// Guidance accepted and not placed yet, in order.
+    pub(crate) fn unplaced(&self) -> Vec<String> {
+        self.0.borrow().unplaced().map(|steer| steer.text.clone()).collect()
+    }
+
+    /// Binds and returns what a stopped turn accepted and never placed.
+    pub(crate) fn take_unplaced(&self) -> Vec<String> {
+        let mut state = self.0.borrow_mut();
+        let model_call_index = state.model_call_index.saturating_add(1);
+        state.bind_unplaced(model_call_index)
     }
 
     /// Retains or replays one identified steer.

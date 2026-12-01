@@ -96,15 +96,35 @@ impl AcpClient {
                 return frame;
             }
             if frame.get("id").is_some() && frame["method"] == "session/request_permission" {
-                let option = frame["params"]["options"]
-                    .as_array()
-                    .and_then(|options| options.iter().find(|option| option["kind"] == "allow_once"))
-                    .and_then(|option| option["optionId"].as_str())
-                    .expect("an allow_once option is offered")
-                    .to_owned();
-                self.send(&json!({"jsonrpc":"2.0","id":frame["id"],"result":{"outcome":{"outcome":"selected","optionId":option}}}));
+                self.allow_once(&frame);
             } else if frame.get("id").is_some() && frame.get("method").is_some() {
                 self.send(&json!({"jsonrpc":"2.0","id":frame["id"],"error":{"code":-32601,"message":"unsupported"}}));
+            }
+        }
+    }
+
+    fn allow_once(&mut self, frame: &Value) {
+        let option = frame["params"]["options"]
+            .as_array()
+            .and_then(|options| options.iter().find(|option| option["kind"] == "allow_once"))
+            .and_then(|option| option["optionId"].as_str())
+            .expect("an allow_once option is offered")
+            .to_owned();
+        self.send(
+            &json!({"jsonrpc":"2.0","id":frame["id"],"result":{"outcome":{"outcome":"selected","optionId":option}}}),
+        );
+    }
+
+    /// Allows whatever the running turn asks until `path` exists.
+    fn allow_until_written(&mut self, path: &Path) {
+        let deadline = Instant::now() + FRAME_WAIT;
+        while !path.exists() {
+            assert!(Instant::now() < deadline, "the tool never started");
+            let Ok(frame) = self.frames.recv_timeout(Duration::from_millis(50)) else {
+                continue;
+            };
+            if frame["method"] == "session/request_permission" {
+                self.allow_once(&frame);
             }
         }
     }
@@ -223,4 +243,77 @@ fn acp_a_later_turn_replays_an_earlier_steer_in_the_envelope_it_first_arrived_in
         vec![&enveloped],
         "{replayed:?}"
     );
+}
+
+/// Runs a turn up to a shell call, steers it there, ends the agent with
+/// `end`, and returns the user messages a fresh agent's next prompt sends.
+fn user_texts_after_ending_a_steered_tool(label: &str, end: fn(&mut AcpClient)) -> Vec<String> {
+    let provider = Provider::with_titles_apart(vec![
+        // `Reply::Shell` yields after a second, which two saved steers can
+        // outlast on a slow disk: the turn would reach the model before `end`.
+        Reply::Tool {
+            id: "call_held",
+            name: "shell",
+            arguments: json!({
+                "action": "run", "command": "echo started > started.log; sleep 30",
+                "profile": "clean", "yield_time_ms": 30_000,
+            }),
+        },
+        Reply::Text("SECOND_REPLY"),
+    ]);
+    let profile = Profile::new(label, Some(provider.url()), false);
+    provider.retain_requests(&profile);
+    let mut client = AcpClient::spawn(&profile, &profile.workspace());
+    let session = client.new_session(&profile.workspace());
+    client.begin_prompt(&session, "first request");
+    client.allow_until_written(&profile.workspace().join("started.log"));
+    for (id, text) in [("steer-1", "use tabs"), ("steer-2", "and no semicolons")] {
+        let steered = client.call(
+            "_libtrogonai/steer",
+            json!({"sessionId": session, "operationId": "r-turn", "messageId": id, "prompt": text}),
+        );
+        assert_eq!(steered["result"]["delivery"], "queued", "{steered}");
+    }
+    end(&mut client);
+    drop(client);
+
+    let mut restarted = AcpClient::spawn(&profile, &profile.workspace());
+    let loaded = restarted.call(
+        "session/load",
+        json!({"sessionId": session, "cwd": profile.workspace(), "mcpServers": []}),
+    );
+    assert!(loaded.get("error").is_none(), "{loaded}");
+    restarted.prompt(&session, "second request");
+    user_texts(
+        model_turns(&provider)
+            .last()
+            .expect("the second request reached the model"),
+    )
+}
+
+fn assert_each_steer_is_shown_once_in_order(texts: &[String]) {
+    let at = |text: &str| {
+        let found: Vec<_> = (0..texts.len()).filter(|index| texts[*index].contains(text)).collect();
+        assert_eq!(found.len(), 1, "{text}: {texts:#?}");
+        found[0]
+    };
+    assert!(at("first request") < at("use tabs"), "{texts:#?}");
+    assert!(at("use tabs") < at("and no semicolons"), "{texts:#?}");
+    assert!(at("and no semicolons") < at("second request"), "{texts:#?}");
+}
+
+#[test]
+fn acp_a_steer_answered_queued_while_a_tool_runs_survives_a_kill() {
+    let texts = user_texts_after_ending_a_steered_tool("steer-kill", |client| {
+        client.child.kill().expect("the agent is killed");
+    });
+    assert_each_steer_is_shown_once_in_order(&texts);
+}
+
+#[test]
+fn acp_a_steer_answered_queued_while_a_tool_runs_survives_the_client_disconnecting() {
+    let texts = user_texts_after_ending_a_steered_tool("steer-eof", |client| {
+        client.input = None;
+    });
+    assert_each_steer_is_shown_once_in_order(&texts);
 }

@@ -18,7 +18,9 @@ use crate::server::ServerHost;
 use crate::wire::StopReason;
 
 use super::context::AcpContext;
-use super::recovery_checkpoint::{RecoveryCheckpointError, commit_acp_state_replacement, current_acp_state};
+use super::recovery_checkpoint::{
+    RecoveryCheckpointError, append_steers, commit_acp_state_replacement, current_acp_state,
+};
 
 /// Why a turn's history could not be written down.
 #[derive(Debug, Error)]
@@ -106,6 +108,15 @@ impl<Transport> AcpContext<Transport> {
                 .and_then(|id| trogonai_harness_types::MessageId::new(id).ok())
         {
             user.message_id = Some(message_id);
+        }
+        // A turn stopped before placing guidance it accepted keeps it: the
+        // user said it, and the next turn's model is shown what they said. The
+        // journal accounts for its own inputs.
+        if self.delegating_call().is_none()
+            && !handles.session.journal.is_attached()
+            && let HistoryTurn::Interrupted(interrupted) = &mut turn
+        {
+            append_steers(&mut interrupted.execution, handles.session.steering.take_unplaced());
         }
         let hooks = handles
             .hooks

@@ -125,3 +125,17 @@ fn a_finished_turn_takes_no_interrupt() {
     assert_eq!(admit(&steering, "first", "focus"), SteerAdmission::NoActiveTurn);
     assert!(!interrupt.is_claimed());
 }
+
+#[test]
+fn unplaced_steers_are_those_the_running_turn_has_not_bound() {
+    let steering = SessionSteering::default();
+    steering.begin(TurnId::new(7));
+    admit(&steering, "one", "go on");
+    let mut boundary = steering.boundary_source();
+    boundary.take_steering_boundary(7, SteeringBoundaryKind::Model);
+    admit(&steering, "two", "go on");
+    admit(&steering, "three", "use tabs");
+    assert_eq!(steering.unplaced(), ["go on", "use tabs"]);
+    assert_eq!(steering.take_unplaced(), ["go on", "use tabs"]);
+    assert!(steering.unplaced().is_empty(), "taken once");
+}
