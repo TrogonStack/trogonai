@@ -85,6 +85,7 @@ pub(crate) async fn set_recovery_checkpoint(
     active: &ActiveSessionState,
     writable: &mut NativeWritableSession,
     checkpoint: RecoveryCheckpoint,
+    failed_tail: FailedTailDisposition,
     options: &Options,
     host: &SessionHost<'_>,
 ) -> Result<(), RecoveryCheckpointError> {
@@ -95,7 +96,7 @@ pub(crate) async fn set_recovery_checkpoint(
                 checkpoint: checkpoint.clone(),
             })),
             now,
-            FailedTailDisposition::RetryExpectedTail,
+            failed_tail,
             options,
             host,
         )
@@ -106,13 +107,7 @@ pub(crate) async fn set_recovery_checkpoint(
             let mut state = current_acp_state(active, writable, now)?;
             state.recovery_checkpoint = Some(checkpoint);
             writable
-                .commit_state_replacement(
-                    state,
-                    ReplacementReason::Compaction,
-                    FailedTailDisposition::RetryExpectedTail,
-                    options,
-                    host,
-                )
+                .commit_state_replacement(state, ReplacementReason::Compaction, failed_tail, options, host)
                 .await?;
             Ok(())
         }
@@ -159,18 +154,29 @@ pub(crate) enum CheckpointWriteError {
 ///
 /// A turn that has not kept a checkpoint yet has not saved its own prompt
 /// either; the first one it keeps carries the steer.
+///
+/// A steer answered with an error is kept out of every later write, so sending
+/// it again cannot show it twice.
 pub(crate) async fn keep_steer(
     session: &ActiveSessionState,
     host: &ServerHost,
     text: &str,
 ) -> Result<(), SteerNotKeptError> {
     let mut log = session.log.try_lock().ok_or(SteerNotKeptError::Busy)?;
-    let Some(mut checkpoint) = kept_checkpoint(session, log.as_ref()) else {
+    let Some(kept) = kept_checkpoint(session, log.as_ref()) else {
         return Ok(());
     };
-    append_steers(&mut checkpoint.execution, vec![text.to_owned()]);
-    write_checkpoint(session, host, log.as_mut(), checkpoint).await?;
-    Ok(())
+    let mut steered = kept.clone();
+    append_steers(&mut steered.execution, vec![text.to_owned()]);
+    let rollback = FailedTailDisposition::RollbackBeforeAdapterContinue;
+    let Err(error) = write_checkpoint(session, host, log.as_mut(), steered, rollback).await else {
+        return Ok(());
+    };
+    // A failed write can still have reached storage, and a refused steer must
+    // not: what was kept before is written over it. The steer is refused
+    // whether or not this lands.
+    let _ = write_checkpoint(session, host, log.as_mut(), kept, rollback).await;
+    Err(error.into())
 }
 
 /// The checkpoint the session keeps now, read under its write lock.
@@ -194,6 +200,7 @@ async fn write_checkpoint(
     host: &ServerHost,
     log: Option<&mut NativeWritableSession>,
     checkpoint: RecoveryCheckpoint,
+    failed_tail: FailedTailDisposition,
 ) -> Result<(), CheckpointWriteError> {
     if session.wasm.borrow().is_some() {
         session
@@ -204,7 +211,15 @@ async fn write_checkpoint(
     }
     let writable = log.ok_or(RecoveryCheckpointError::Unavailable)?;
     session.persist_noted_tool_identities(writable).await;
-    set_recovery_checkpoint(session, writable, checkpoint, &host.log_options, &host.session_host()).await?;
+    set_recovery_checkpoint(
+        session,
+        writable,
+        checkpoint,
+        failed_tail,
+        &host.log_options,
+        &host.session_host(),
+    )
+    .await?;
     Ok(())
 }
 
@@ -254,9 +269,15 @@ impl<Transport> RecoveryCheckpointStore for AcpContext<Transport> {
         let mut log = session.log.lock().await;
         // Read under the lock a steer is saved under, so neither write drops the other's.
         append_steers(&mut checkpoint.execution, session.steering.unplaced());
-        write_checkpoint(session, &self.handles().host, log.as_mut(), checkpoint)
-            .await
-            .map_err(|error| CheckpointNotKept::new(error.to_string()))
+        write_checkpoint(
+            session,
+            &self.handles().host,
+            log.as_mut(),
+            checkpoint,
+            FailedTailDisposition::RetryExpectedTail,
+        )
+        .await
+        .map_err(|error| CheckpointNotKept::new(error.to_string()))
     }
 
     async fn clear(&self) -> Result<(), CheckpointNotKept> {

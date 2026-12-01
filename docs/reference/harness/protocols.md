@@ -243,7 +243,13 @@ already send it.
 A session saved to disk saves a steer before answering it `queued`, so one that
 arrives while a tool runs outlives the agent process: whoever loads the session
 next continues with it, or shows it to the model as part of the interrupted
-turn. A steer that cannot be saved is refused with `-32021` and is not queued.
+turn. A steer whose save fails is refused with `-32021` and is not queued, and
+what the failed save left behind is undone, so it can be sent again.
+
+Steers are saved with the running turn, which is first saved just before its
+first model call. A steer that arrives earlier, or joins a turn too large to
+save, is answered `queued` from memory, and is lost if the agent process ends
+before the turn is next saved.
 
 trogonai sends two extension methods of its own, the `_libtrogonai/hook`
 notification and the `_libtrogonai/tool_call` request, on every protocol

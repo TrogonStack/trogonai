@@ -112,6 +112,7 @@ fn a_checkpoint_small_enough_to_fit_is_kept_as_its_own_frame() {
         &active,
         &mut writable,
         checkpoint("hello"),
+        FailedTailDisposition::RetryExpectedTail,
         &options,
         &harness.host(),
     ))
@@ -130,6 +131,7 @@ fn a_checkpoint_too_large_for_one_frame_is_folded_into_a_state_replacement() {
         &active,
         &mut writable,
         checkpoint(&oversized),
+        FailedTailDisposition::RetryExpectedTail,
         &options,
         &harness.host(),
     ))
@@ -152,6 +154,7 @@ fn clearing_a_replacement_drops_whatever_checkpoint_the_session_carried() {
         &active,
         &mut writable,
         checkpoint("hello"),
+        FailedTailDisposition::RetryExpectedTail,
         &options,
         &harness.host(),
     ))
@@ -184,6 +187,7 @@ fn a_replacement_that_keeps_the_checkpoint_leaves_it_in_place() {
         &active,
         &mut writable,
         checkpoint("hello"),
+        FailedTailDisposition::RetryExpectedTail,
         &options,
         &harness.host(),
     ))

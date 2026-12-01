@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use futures_executor::block_on;
@@ -13,6 +14,7 @@ use trogonai_harness_mcp::credential_store::CredentialStore;
 use trogonai_harness_mcp::features::tools::Limits;
 use trogonai_harness_mcp::server_runtime::connect::BareProtocolDiagnostic;
 use trogonai_harness_mcp::server_runtime::published_tools::NoReservedToolNames;
+use trogonai_harness_session::log::{Boundary, CrashPoints, InterruptedError};
 use trogonai_harness_session::migration::MigrationSettings;
 use trogonai_harness_types::ImageAttachment;
 use trogonai_harness_types::Profile;
@@ -101,9 +103,17 @@ pub(crate) fn backend() -> NativeSessionBackend {
 }
 
 pub(crate) fn home() -> ProfileHome {
+    home_over(empty_home_dir())
+}
+
+fn empty_home_dir() -> Arc<MemoryPrivateDir> {
     let dir = MemoryPrivateDir::with_mode(trogonai_harness_host::Mode::PRIVATE_DIR);
     dir.put_dir(Profile::DIR_NAME, trogonai_harness_host::Mode::PRIVATE_DIR)
         .put_dir(Profile::SESSIONS_DIR, trogonai_harness_host::Mode::PRIVATE_DIR);
+    dir
+}
+
+fn home_over(dir: Arc<MemoryPrivateDir>) -> ProfileHome {
     ProfileHome {
         store: PrivateStore::new(dir),
         path: PathBuf::from("/home/ada"),
@@ -714,6 +724,169 @@ fn a_session_whose_first_turn_crashed_is_titled_from_that_prompt_after_load() {
         last_session_title(&sink).as_deref(),
         Some("The original durable prompt")
     );
+}
+
+/// Fails at `point` while armed, and watches otherwise.
+struct StopWhileArmed {
+    point: Boundary,
+    armed: Arc<AtomicBool>,
+    once: bool,
+}
+
+impl CrashPoints for StopWhileArmed {
+    fn at(&self, point: Boundary) -> Result<(), InterruptedError> {
+        if point != self.point || !self.armed.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        if self.once {
+            self.armed.store(false, Ordering::SeqCst);
+        }
+        Err(InterruptedError(point))
+    }
+}
+
+/// How the store takes the write that carries a steer.
+#[derive(Clone, Copy, Debug)]
+enum SteerFault {
+    /// Interrupted at this boundary, once or every time.
+    Stop { point: Boundary, once: bool },
+    /// The nth file sync fails.
+    FileSync(u32),
+    /// The nth directory sync fails.
+    DirSync(u32),
+    /// Every file sync fails.
+    EveryFileSync,
+}
+
+/// Steers a session whose checkpoint is kept while `fault` is in place, ends
+/// the process without closing it, and returns whether the steer was accepted
+/// and the steers a fresh process loads.
+fn steer_under(fault: SteerFault, loaded: bool) -> (bool, Vec<String>) {
+    let dir = empty_home_dir();
+    let armed = Arc::new(AtomicBool::new(false));
+    let open = |sink: &Collected| {
+        let mut state = initialized_state(sink.clone(), Some(home_over(dir.clone())));
+        let host = Rc::get_mut(&mut state.host).expect("a unique host for this test");
+        host.entropy = fixture::distinct_entropy();
+        if let SteerFault::Stop { point, once } = fault {
+            host.log_options.crash_points = Arc::new(StopWhileArmed {
+                point,
+                armed: Arc::clone(&armed),
+                once,
+            });
+        }
+        state
+    };
+    let load = |id: &str| {
+        let sink = Collected::default();
+        let mut state = open(&sink);
+        block_on(backend().load_session(&mut state, &request(3, "session/load", json!({ "sessionId": id }))))
+            .expect("the answer reaches the client");
+        assert!(response_with_id(&sink, 3)["result"].is_object(), "{fault:?}");
+        state
+    };
+
+    let sink = Collected::default();
+    let mut state = open(&sink);
+    block_on(backend().new_session(&mut state, &request(1, "session/new", json!({}))))
+        .expect("the answer reaches the client");
+    let id = response_with_id(&sink, 1)["result"]["sessionId"]
+        .as_str()
+        .expect("a session id")
+        .to_owned();
+    commit_on_active_log(&state, crashed_turn("hello"));
+    if loaded {
+        drop(state);
+        state = load(&id);
+    }
+
+    match fault {
+        SteerFault::Stop { .. } => armed.store(true, Ordering::SeqCst),
+        SteerFault::FileSync(call) => dir.faults().fail_file_sync_at(call),
+        SteerFault::DirSync(call) => dir.faults().fail_dir_sync_at(call),
+        SteerFault::EveryFileSync => dir.faults().fail_file_sync(),
+    }
+    let active = state.active_session.as_ref().expect("an active session");
+    let accepted = block_on(crate::prompt::recovery_checkpoint::keep_steer(
+        active,
+        &state.host,
+        "use tabs",
+    ))
+    .is_ok();
+    armed.store(false, Ordering::SeqCst);
+    dir.faults().heal();
+    drop(state);
+
+    let state = load(&id);
+    let active = state.active_session.as_ref().expect("an active session");
+    let log = block_on(active.log.lock());
+    let checkpoint = log
+        .as_ref()
+        .expect("a writable session log")
+        .state()
+        .recovery_checkpoint
+        .as_ref()
+        .expect("the turn is still saved");
+    let steers = checkpoint
+        .execution
+        .steering
+        .iter()
+        .map(|steer| steer.text.clone())
+        .collect();
+    (accepted, steers)
+}
+
+#[test]
+fn a_steer_is_saved_exactly_when_it_is_accepted() {
+    let mut refused = [0, 0];
+    for loaded in [false, true] {
+        let stops = [
+            Boundary::AfterEventAppend,
+            Boundary::AfterEventSync,
+            Boundary::AfterCommitIntentSync,
+            Boundary::AfterWatermarkRename,
+            Boundary::AfterTargetNamespaceSync,
+            Boundary::AfterCommitIntentRemove,
+        ]
+        .into_iter()
+        .flat_map(|point| [true, false].map(|once| SteerFault::Stop { point, once }));
+        let syncs = (1..=12).flat_map(|call| [SteerFault::FileSync(call), SteerFault::DirSync(call)]);
+        for fault in stops.chain(syncs).chain([SteerFault::EveryFileSync]) {
+            let (accepted, steers) = steer_under(fault, loaded);
+            let expected: &[&str] = if accepted { &["use tabs"] } else { &[] };
+            assert_eq!(steers, expected, "{fault:?} loaded={loaded} accepted={accepted}");
+            refused[usize::from(loaded)] += u32::from(!accepted);
+        }
+    }
+    assert!(refused.iter().all(|count| *count > 0), "a fault was met: {refused:?}");
+}
+
+#[test]
+fn a_refused_steer_leaves_the_turn_able_to_save() {
+    let armed = Arc::new(AtomicBool::new(false));
+    let sink = Collected::default();
+    let mut state = initialized_state(sink.clone(), Some(home()));
+    let host = Rc::get_mut(&mut state.host).expect("a unique host for this test");
+    host.entropy = fixture::distinct_entropy();
+    host.log_options.crash_points = Arc::new(StopWhileArmed {
+        point: Boundary::AfterEventSync,
+        armed: Arc::clone(&armed),
+        once: true,
+    });
+    block_on(backend().new_session(&mut state, &request(1, "session/new", json!({}))))
+        .expect("the answer reaches the client");
+    commit_on_active_log(&state, crashed_turn("hello"));
+    armed.store(true, Ordering::SeqCst);
+
+    let active = state.active_session.as_ref().expect("an active session");
+    let refused = block_on(crate::prompt::recovery_checkpoint::keep_steer(
+        active,
+        &state.host,
+        "use tabs",
+    ));
+
+    assert!(refused.is_err());
+    commit_on_active_log(&state, crashed_turn("hello again"));
 }
 
 /// Builds a committed-file edit turn whose after-content is large enough
