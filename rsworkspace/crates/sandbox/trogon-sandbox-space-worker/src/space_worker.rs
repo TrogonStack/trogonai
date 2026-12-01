@@ -9,16 +9,17 @@ use tokio_util::sync::CancellationToken;
 use trogon_sandbox_contract::ProviderKind;
 use trogon_sandbox_protocol::{
     AuthorityConfig, AuthorityGuard, DEFAULT_HEARTBEAT_INTERVAL, LedgerAuthorityHost, NatsAuthorityOracle,
-    VerifiedRequest, nats_transfer, spawn_heartbeat_loop, subjects, subscribe_verified, subscribe_verified_context,
+    nats_transfer, serve_targeted, spawn_heartbeat_loop, subscribe_verified,
 };
 
 use crate::constants::DRAIN;
+use crate::space_targeted_host::SpaceTargetedHost;
 use crate::{OperationSubject, SpaceProvider, SpaceWorkerError};
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
-/// Serves one SPACE provider on NATS: lease dispatches, cleanups, lease operations, the
-/// heartbeat and the authority guard.
+/// Serves one SPACE provider on NATS: the dispatches and cleanups addressed to it (through
+/// [`serve_targeted`]), lease operations, the heartbeat and the authority guard.
 pub struct SpaceWorker {
     client: Client,
     provider: Arc<SpaceProvider>,
@@ -53,10 +54,10 @@ impl SpaceWorker {
     async fn serve(&self, stop: &CancellationToken) -> Result<(), BoxError> {
         let ledger = Arc::clone(self.provider.dispatch_ledger());
         let worker_id = ledger.worker_id().clone();
-        let mut leases =
-            subscribe_verified(&self.client, subjects::worker_dispatch(ProviderKind::Space, &worker_id)).await?;
-        let mut cleanups =
-            subscribe_verified_context(&self.client, subjects::worker_cleanup(ProviderKind::Space, &worker_id)).await?;
+        let targeted = SpaceTargetedHost {
+            provider: Arc::clone(&self.provider),
+        };
+        let targeted = serve_targeted(&self.client, targeted, stop).await?;
         let mut operations = subscribe_verified(&self.client, "sandbox.provider.space.*.*").await?;
         self.client.flush().await?;
 
@@ -90,26 +91,22 @@ impl SpaceWorker {
         loop {
             tokio::select! {
                 _ = stop.cancelled() => break,
-                Some(message) = leases.next() => {
-                    requests.spawn(report(dispatch(self.client.clone(), Arc::clone(&self.provider), message)));
-                }
                 Some(message) = operations.next() => {
                     requests.spawn(report(operation(self.client.clone(), Arc::clone(&self.provider), message)));
-                }
-                Some(message) = cleanups.next() => {
-                    requests.spawn(report(cleanup(self.client.clone(), Arc::clone(&self.provider), message)));
                 }
                 Some(_) = requests.join_next() => {}
             }
         }
-        leases.unsubscribe().await?;
-        cleanups.unsubscribe().await?;
         operations.unsubscribe().await?;
-        let drained = tokio::time::timeout(self.drain, async { while requests.join_next().await.is_some() {} }).await;
-        if drained.is_err() {
-            requests.abort_all();
-            while requests.join_next().await.is_some() {}
-        }
+        let operations_drained = async {
+            let drained =
+                tokio::time::timeout(self.drain, async { while requests.join_next().await.is_some() {} }).await;
+            if drained.is_err() {
+                requests.abort_all();
+                while requests.join_next().await.is_some() {}
+            }
+        };
+        tokio::join!(targeted.drain(self.drain), operations_drained);
         while tasks.join_next().await.is_some() {}
         Ok(())
     }
@@ -119,25 +116,6 @@ async fn report(result: impl Future<Output = Result<(), BoxError>>) {
     if let Err(error) = result.await {
         tracing::warn!(%error, "SPACE request failed");
     }
-}
-
-async fn dispatch(client: Client, provider: Arc<SpaceProvider>, message: Message) -> Result<(), BoxError> {
-    let reply = provider.answer_dispatch(&message.payload).await;
-    if let Some(to) = message.reply {
-        client.publish(to, serde_json::to_vec(&reply)?.into()).await?;
-    }
-    Ok(())
-}
-
-async fn cleanup(client: Client, provider: Arc<SpaceProvider>, verified: VerifiedRequest) -> Result<(), BoxError> {
-    let VerifiedRequest { message, scope } = verified;
-    let response = provider
-        .answer_cleanup(message.subject.as_str(), &message.payload, scope)
-        .await?;
-    if let Some(to) = message.reply {
-        client.publish(to, serde_json::to_vec(&response)?.into()).await?;
-    }
-    Ok(())
 }
 
 async fn operation(client: Client, provider: Arc<SpaceProvider>, message: Message) -> Result<(), BoxError> {
