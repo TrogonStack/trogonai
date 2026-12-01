@@ -32,6 +32,12 @@ impl std::fmt::Display for DispatchFailure {
     }
 }
 
+impl std::error::Error for DispatchFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.0.as_ref())
+    }
+}
+
 impl LedgerFailure for DispatchFailure {
     fn ledger_failure(&self) -> Option<&AttemptLedgerError> {
         let erased: &(dyn std::error::Error + Send + Sync) = self.0.as_ref();

@@ -155,9 +155,14 @@ async fn an_untargeted_dispatch_is_refused_with_its_lifecycle_published() -> cra
     )
     .await??;
 
-    let reply: serde_json::Value = serde_json::from_slice(&reply.payload)?;
-    let error = reply["provider_error"].as_str().unwrap_or_default();
-    assert!(error.contains("targeted dispatch identity is required"), "{reply}");
+    let reply: trogon_sandbox_contract::ProviderDispatchReply = serde_json::from_slice(&reply.payload)?;
+    let trogon_sandbox_contract::ProviderDispatchReply::LaunchFailed { provider_error } = &reply else {
+        return Err(format!("expected a launch failure, got {reply:?}").into());
+    };
+    assert!(
+        provider_error.contains("targeted dispatch identity is required"),
+        "{provider_error}"
+    );
     let mut events = Vec::new();
     for _ in 0..2 {
         let message = tokio::time::timeout(std::time::Duration::from_secs(10), lifecycle.next())
