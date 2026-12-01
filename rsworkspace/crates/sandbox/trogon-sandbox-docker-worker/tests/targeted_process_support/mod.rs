@@ -373,7 +373,14 @@ impl Native {
     }
 
     pub async fn owned(&self) -> anyhow::Result<Vec<String>> {
-        let filters = HashMap::from([("label".to_owned(), vec![format!("{OWNER_LABEL}={}", self.owner)])]);
+        self.owned_in(&[]).await
+    }
+
+    async fn owned_in(&self, states: &[&str]) -> anyhow::Result<Vec<String>> {
+        let mut filters = HashMap::from([("label".to_owned(), vec![format!("{OWNER_LABEL}={}", self.owner)])]);
+        if !states.is_empty() {
+            filters.insert("status".to_owned(), states.iter().map(ToString::to_string).collect());
+        }
         let containers = tokio::time::timeout(
             Duration::from_secs(5),
             self.docker.list_containers(Some(
@@ -429,7 +436,19 @@ impl Native {
         Ok(())
     }
 
+    /// Waits for the containers of an answered cleanup to disappear: it answers once they have stopped, with Docker
+    /// still removing them.
+    async fn wait_stopped_removed(&self) -> anyhow::Result<()> {
+        for id in self.owned_in(&["exited", "removing", "dead"]).await? {
+            self.wait_absent(&id).await?;
+        }
+        Ok(())
+    }
+
     pub async fn finish(&mut self) -> anyhow::Result<bool> {
+        if self.wait_stopped_removed().await.is_err() {
+            eprintln!("targeted intake reconciliation: stopped containers remain");
+        }
         let remaining = self.owned().await?;
         let fallback = !remaining.is_empty();
         for id in remaining {
