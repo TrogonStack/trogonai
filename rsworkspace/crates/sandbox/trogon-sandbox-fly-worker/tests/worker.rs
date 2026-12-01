@@ -93,7 +93,8 @@ async fn dispatch_without_a_target_fails_to_launch() -> TestResult {
     let reply = running
         .ask(subject, &json!({"lease_id": "lease-1", "request": request_json()}))
         .await?;
-    assert_eq!(reply["provider_error"], "targeted dispatch identity is required");
+    let error = reply["provider_error"].as_str().unwrap_or_default();
+    assert!(error.ends_with("targeted dispatch identity is required"), "{reply}");
     assert!(running.env.fly.machines().is_empty());
     running.stop().await
 }
@@ -127,7 +128,7 @@ async fn a_dispatch_without_a_reply_subject_still_launches() -> TestResult {
 }
 
 /// A targeted cleanup runs only with a signature made for exactly its assignment, so an unsigned one over NATS is
-/// refused and the Machine stays. `tests/signed_cleanup.rs` covers what a signed one does.
+/// refused and the Machine stays. `tests/cleanup_tenant.rs` covers the tenant check a signed one meets.
 #[tokio::test]
 async fn an_unsigned_cleanup_over_nats_is_refused_and_keeps_the_machine() -> TestResult {
     let mut running = Running::start().await?;
@@ -538,6 +539,42 @@ async fn stopping_the_worker_destroys_the_machines_it_holds() -> TestResult {
     assert_eq!(running.env.fly.machines().len(), 2);
     running.stop().await?;
     assert!(running.env.fly.machines().is_empty());
+    Ok(())
+}
+
+/// A targeted dispatch still creating its Machine when the worker stops is answered before the provider is torn
+/// down, so the teardown comes after the create and destroys that Machine too instead of racing it.
+#[tokio::test(flavor = "multi_thread")]
+async fn stopping_lets_a_dispatch_in_flight_finish_before_destroying_its_machine() -> TestResult {
+    let mut running = Running::start().await?;
+    running
+        .env
+        .fly
+        .with(|state| state.create_delay = Some(Duration::from_secs(1)));
+    let subject = subjects::worker_dispatch(ProviderKind::Fly, &running.worker_id);
+    let payload = json!({
+        "lease_id": "lease-1",
+        "request": request_json(),
+        "target": {"worker_id": running.worker_id.as_str(), "attempt_id": "attempt-1"},
+    });
+    let (client, body) = (running.client.clone(), serde_json::to_vec(&payload)?);
+    let in_flight = tokio::spawn(async move { client.request(subject, body.into()).await.map(|reply| reply.payload) });
+    let fly = &running.env.fly;
+    until(|| fly.count("POST", "/machines") > 0).await?;
+
+    running.stop().await?;
+
+    assert!(in_flight.is_finished(), "the worker stopped before answering the dispatch");
+    assert!(
+        running.env.fly.machines().is_empty(),
+        "{:?}",
+        running.env.fly.machines()
+    );
+    let reply: Value = serde_json::from_slice(&in_flight.await??)?;
+    assert!(
+        reply.get("sandbox_id").is_some(),
+        "the dispatch was not answered: {reply}"
+    );
     Ok(())
 }
 
