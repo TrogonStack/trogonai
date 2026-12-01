@@ -20,14 +20,14 @@ Discord ◀─ HTTP API ── channel-bridge-discord ◀── session/update
 - **Guild messages that mention the bot**, keyed on the channel. A channel
   needs its own linked endpoint in the KV store, or, with
   `CHANNEL_GROUP_ADMISSION=linked-sender`, is opened in its own name by the
-  first linked user who mentions the bot there.
+  first linked user who mentions the bot there or in one of its threads.
 - **Mentions in a thread** of such a channel, keyed as the channel plus the
   thread: the channel's access, so a thread needs no endpoint of its own, and a
   conversation of its own, with its own agent session and `/new`; the reply goes
   in the thread. A thread quiet for `CHANNEL_THREAD_IDLE_HOURS` (a week by
   default) is forgotten, and its session released; a later mention there starts
-  afresh. A forum or media channel's posts are threads of it, so they need that
-  channel linked. Discord names a thread's parent only through the API, so each
+  afresh. A forum or media channel's posts are threads of it, so it is that
+  channel that must be linked or opened. Discord names a thread's parent only through the API, so each
   guild channel is looked up once (`GET /channels/{id}`, within 3 seconds) and
   remembered. A lookup that fails leaves the message for redelivery rather than
   guessing where it belongs, and pauses lookups for 30 seconds so an unreachable
