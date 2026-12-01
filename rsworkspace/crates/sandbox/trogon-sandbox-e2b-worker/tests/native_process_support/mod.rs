@@ -44,7 +44,13 @@ pub struct Control {
 impl Control {
     pub fn hold_next_pause(&self) -> tokio::sync::oneshot::Receiver<HeldPause> {
         let (send, receive) = tokio::sync::oneshot::channel();
-        assert!(self.next_pause.lock().expect("pause gate").replace(send).is_none());
+        assert!(
+            self.next_pause
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .replace(send)
+                .is_none()
+        );
         receive
     }
 
@@ -185,7 +191,11 @@ async fn pause(State(control): State<Arc<Control>>, Path(id): Path<String>, head
     if !authenticated(&headers) || !control.allow_lifecycle.load(Ordering::SeqCst) || id != SANDBOX_ID {
         return StatusCode::CONFLICT;
     }
-    let next = control.next_pause.lock().expect("pause gate").take();
+    let next = control
+        .next_pause
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
     if let Some(next) = next {
         let (release, wait) = tokio::sync::oneshot::channel();
         let (applied, observed) = tokio::sync::oneshot::channel();
