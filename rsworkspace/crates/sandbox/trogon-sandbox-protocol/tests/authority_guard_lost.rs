@@ -310,6 +310,28 @@ async fn a_guard_over_a_ledger_host_reports_its_losses_without_being_told() -> T
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_ledger_host_without_loss_reports_reports_none() -> TestResult {
+    let worker = Worker::new()?;
+    worker.lost("expiring", LostBackend::Gone).await?;
+    let broker = ReportingBroker::new(LostLeaseOutcome::Ended);
+    let host = LedgerAuthorityHost::new(worker.ledger.clone(), |_: ProviderCleanupRequest| async {
+        Err(AuthorityHostError::ConfirmationMissing)
+    })
+    .without_loss_reports();
+    let mut guard = AuthorityGuard::new(
+        AuthorityConfig::new(AuthorityMode::Enforce),
+        worker.ledger.worker_id().clone(),
+        broker.clone(),
+        Arc::new(host),
+    );
+
+    guard.tick().await;
+    assert!(broker.reported().iter().all(Vec::is_empty));
+    assert_eq!(worker.ledger.lost_leases().await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
 async fn at_most_the_cap_is_reported_in_one_check() -> TestResult {
     let worker = Worker::new()?;
     for n in 0..=trogon_sandbox_protocol::MAX_LOST_PER_REQUEST {

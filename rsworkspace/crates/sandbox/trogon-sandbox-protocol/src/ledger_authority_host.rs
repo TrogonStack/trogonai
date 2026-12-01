@@ -11,12 +11,24 @@ use crate::{AttemptLedger, AttemptPhase, AuthorityHost, AuthorityHostError, Held
 pub struct LedgerAuthorityHost<F> {
     ledger: Arc<AttemptLedger>,
     cleanup: F,
+    reports_losses: bool,
 }
 
 impl<F> LedgerAuthorityHost<F> {
     /// A host that reads holdings from `ledger` and purges through `cleanup`.
     pub fn new(ledger: Arc<AttemptLedger>, cleanup: F) -> Self {
-        Self { ledger, cleanup }
+        Self {
+            ledger,
+            cleanup,
+            reports_losses: true,
+        }
+    }
+
+    /// Keeps the ledger's queued attempts out of the guard's lost reports, for a worker that settles them itself and
+    /// tells the broker why each lease ended another way.
+    pub fn without_loss_reports(mut self) -> Self {
+        self.reports_losses = false;
+        self
     }
 }
 
@@ -38,7 +50,7 @@ where
     }
 
     fn loss_ledger(&self) -> Option<Arc<AttemptLedger>> {
-        Some(Arc::clone(&self.ledger))
+        self.reports_losses.then(|| Arc::clone(&self.ledger))
     }
 
     async fn purge(&self, lease: &HeldLease) -> Result<PurgeOutcome, AuthorityHostError> {

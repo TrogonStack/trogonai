@@ -27,7 +27,7 @@ pub trait AuthorityHost: Send + Sync {
 
     /// The dispatch ledger whose lost attempts the guard reports to the broker on every check, in every mode, and
     /// settles as the broker answers, so the broker ends the leases a restart or a loss took from this worker. A host
-    /// that keeps a ledger must return it. See [`AttemptLedger::record_lease_lost`].
+    /// that keeps a ledger must return it, unless its worker ends those leases another way. See [`AttemptLedger::record_lease_lost`].
     fn loss_ledger(&self) -> Option<Arc<AttemptLedger>> {
         None
     }
