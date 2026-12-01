@@ -24,7 +24,7 @@ use trogon_sandbox_contract::{
 };
 
 use crate::empty_listing::empty_listing;
-use crate::{BackendError, CapabilitiesResponse, EventSender, RunCommandOutcome};
+use crate::{BackendError, CapabilitiesResponse, EventSender, RunCommandOutcome, TerminalSubscription};
 
 #[async_trait]
 pub trait SandboxBackend: Send + Sync {
@@ -312,7 +312,7 @@ pub trait SandboxBackend: Send + Sync {
         terminal_id: TerminalId,
         tx: EventSender,
         stop: CancellationToken,
-    ) -> Result<(), BackendError>;
+    ) -> Result<TerminalSubscription, BackendError>;
 
     async fn write_files(
         &self,

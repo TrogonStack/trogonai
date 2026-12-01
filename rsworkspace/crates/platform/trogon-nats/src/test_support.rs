@@ -1,6 +1,13 @@
 //! Shared NATS infrastructure for integration tests.
 
+mod configured_fixture;
+mod configured_fixture_startup_error;
+mod configured_fixture_startup_stage_error;
 mod tls_cluster;
+
+pub use configured_fixture::{ConfiguredFixtureError, ConfiguredFixtureOwnership};
+pub use configured_fixture_startup_error::ConfiguredFixtureStartupError;
+pub use configured_fixture_startup_stage_error::ConfiguredFixtureStartupStageError;
 
 pub use tls_cluster::TlsJetStreamCluster;
 
@@ -20,7 +27,7 @@ use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 use trogon_std::env::SystemEnv;
 
-use crate::auth::NatsConfig;
+use crate::auth::{NatsAuth, NatsConfig};
 use crate::connect::build_options;
 use crate::telemetry::fixture_diagnostics::FixtureDiagnostics;
 use crate::tls::NatsTls;
@@ -51,6 +58,8 @@ struct TestServer {
     container: ContainerAsync<Nats>,
     address: String,
     diagnostics: Option<FixtureDiagnostics>,
+    admin_auth: NatsAuth,
+    configured: Option<configured_fixture::ConfiguredFixture>,
 }
 
 impl TestServer {
@@ -72,11 +81,13 @@ impl TestServer {
             container,
             address,
             diagnostics,
+            admin_auth: NatsAuth::None,
+            configured: None,
         }
     }
 
     async fn client(&self) -> async_nats::Client {
-        let config = NatsConfig::from_url(&self.address).with_tls(NatsTls::Disabled);
+        let config = NatsConfig::new(vec![self.address.clone()], self.admin_auth.clone()).with_tls(NatsTls::Disabled);
         build_options(&config, &SystemEnv)
             .await
             .expect("build NATS testcontainer client options")
@@ -115,6 +126,27 @@ async fn greets(address: &str) -> bool {
 pub struct JetStreamTestServer(TestServer);
 
 impl JetStreamTestServer {
+    /// Requires a fresh process, its first testcontainers use, and an explicit local Unix Docker socket.
+    pub async fn start_configured(
+        configuration: &str,
+        environment: Vec<(String, trogon_std::secret_string::SecretString)>,
+        admin_auth: NatsAuth,
+        fixture_name: &str,
+    ) -> Result<Self, ConfiguredFixtureError> {
+        configured_fixture::start(configuration, environment, admin_auth, fixture_name)
+            .await
+            .map(Self)
+    }
+
+    pub async fn configured_ownership(&self) -> Result<Option<ConfiguredFixtureOwnership>, ConfiguredFixtureError> {
+        match &self.0.configured {
+            Some(configured) => configured_fixture::ownership(&self.0.container, configured)
+                .await
+                .map(Some),
+            None => Ok(None),
+        }
+    }
+
     /// The mapped host and port for clients that manage their own connections.
     /// The server does not speak TLS, so a configuration that connects here
     /// has to disable it.

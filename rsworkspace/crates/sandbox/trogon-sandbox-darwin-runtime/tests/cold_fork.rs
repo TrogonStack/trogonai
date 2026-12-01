@@ -1,9 +1,13 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use trogon_sandbox_actor_agent::ControlDisk;
 use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use trogon_sandbox_contract::{ProviderDispatchPayload, RunCommandRequest, RunCommandResponse, TenantId, WorkerId};
+use trogon_sandbox_contract::{
+    ProviderDispatchPayload, ReadFileResponse, RunCommandRequest, RunCommandResponse, TenantId, WorkerId,
+    WriteFilesResponse,
+};
 use trogon_sandbox_darwin_runtime::{DarwinLease, DarwinRuntime};
 
 #[tokio::test]
@@ -36,7 +40,26 @@ async fn operator_guest_cold_fork() -> Result<()> {
         owner,
         json!({"kind":"registry","reference":manifest["image"]}),
     )?;
+    println!("Cold proof phase: parent_launch");
     let mut parent = runtime.launch(&original).await?;
+    println!("Cold proof phase: parent_started");
+    install_boot_probe(&parent, "parent")
+        .await
+        .context("parent boot probe installation failed")?;
+    println!("Cold proof phase: boot_probe_installed");
+    let parent_boot = private_probe(&parent, "parent", BOOT_PROBE_PATH)
+        .await
+        .context("parent native boot identity probe failed")?;
+    println!("Cold proof phase: parent_boot_identity_read");
+    let parent_random = private_probe(&parent, "parent", "/bin/dd if=/dev/urandom bs=64 count=1 2>/dev/null")
+        .await
+        .context("parent random sample read failed")?;
+    println!("Cold proof phase: parent_random_sample_read");
+    ensure!(parent_random.len() == 64, "parent random sample length mismatch");
+    ensure!(
+        control_records(state.path())?.len() == 1,
+        "expected one owned control record"
+    );
     command(&parent, "parent", "echo captured > /var/tmp/cold-fork-marker").await?;
 
     let sleeper: RunCommandRequest = serde_json::from_value(json!({"lease_id":"parent","cwd":"/",
@@ -51,7 +74,9 @@ async fn operator_guest_cold_fork() -> Result<()> {
     );
     tokio::time::sleep(std::time::Duration::from_secs(6)).await;
 
+    println!("Cold proof phase: capture_started");
     let receipt = parent.snapshot("checkpoint").await?;
+    println!("Cold proof phase: capture_complete");
     ensure!(
         parent.snapshot("checkpoint").await? == receipt,
         "capture retry changed receipt"
@@ -70,7 +95,41 @@ async fn operator_guest_cold_fork() -> Result<()> {
     );
     command(&parent, "parent", "echo parent > /var/tmp/cold-fork-marker").await?;
 
+    println!("Cold proof phase: child_launch");
     let mut child = runtime.launch(&dispatch("child", owner, image.clone())?).await?;
+    println!("Cold proof phase: child_started");
+    let child_boot = private_probe(&child, "child", BOOT_PROBE_PATH)
+        .await
+        .context("child native boot identity probe failed")?;
+    println!("Cold proof phase: child_boot_identity_read");
+    let child_random = private_probe(&child, "child", "/bin/dd if=/dev/urandom bs=64 count=1 2>/dev/null")
+        .await
+        .context("child random sample read failed")?;
+    println!("Cold proof phase: child_random_sample_read");
+    ensure!(
+        !parent_boot.is_empty() && !child_boot.is_empty() && parent_boot != child_boot,
+        "cold restore did not report a fresh kernel boot identity"
+    );
+    ensure!(
+        child_random.len() == 64 && parent_random != child_random,
+        "cold boot entropy sample was reused"
+    );
+    println!("Cold proof phase: credential_comparison");
+    let controls = control_records(state.path())?;
+    ensure!(controls.len() == 2, "expected exact parent/child owned control records");
+    ensure!(
+        controls[0].worker_ca != controls[1].worker_ca,
+        "parent/child worker trust reused"
+    );
+    ensure!(
+        controls[0].guest_cert != controls[1].guest_cert,
+        "parent/child guest certificate reused"
+    );
+    ensure!(
+        controls[0].guest_pkcs8 != controls[1].guest_pkcs8,
+        "parent/child guest private key reused"
+    );
+    println!("Cold freshness proof passed independent kernel boots, random samples and per-lease mTLS credentials.");
     ensure!(command(&child, "child", "cat /var/tmp/cold-fork-marker").await? == b"captured\n");
     command(&child, "child", "echo child > /var/tmp/cold-fork-marker").await?;
     ensure!(command(&parent, "parent", "cat /var/tmp/cold-fork-marker").await? == b"parent\n");
@@ -108,6 +167,97 @@ async fn operator_guest_cold_fork() -> Result<()> {
     child.stop().await?;
     parent.stop().await?;
     runtime.recover().await?;
+    println!("Cold proof phase: cleanup_complete");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs Apple silicon macOS, an entitled VM host and a count-one cold snapshot manifest with retention at most 30s: set TROGON_DARWIN_RETENTION_MANIFEST; run cargo test -p trogon-sandbox-darwin-runtime --test cold_fork operator_guest_cold_snapshot_retention -- --ignored --exact"]
+async fn operator_guest_cold_snapshot_retention() -> Result<()> {
+    tokio::time::timeout(std::time::Duration::from_secs(240), retention_round_trip())
+        .await
+        .context("cold retention acceptance exceeded its own deadline")?
+}
+
+async fn retention_round_trip() -> Result<()> {
+    let path = PathBuf::from(
+        SystemEnv
+            .var_os("TROGON_DARWIN_RETENTION_MANIFEST")
+            .context("missing TROGON_DARWIN_RETENTION_MANIFEST")?,
+    );
+    let manifest: Value = serde_json::from_reader(std::fs::File::open(&path)?)?;
+    let retention = manifest["cold_disk_snapshots"]["retention_seconds"]
+        .as_u64()
+        .context("retention fixture requires an expiry policy")?;
+    ensure!(
+        (1..=30).contains(&retention),
+        "retention fixture must expire within thirty seconds"
+    );
+    ensure!(
+        manifest["cold_disk_snapshots"]["max_snapshots_per_tenant"] == 1,
+        "retention fixture requires count-one snapshot quota"
+    );
+    let state = tempfile::tempdir()?;
+    let runtime = DarwinRuntime::from_manifest(&path, state.path()).await?;
+    let dispatch = |lease: &str, image: Value| -> Result<ProviderDispatchPayload> {
+        Ok(serde_json::from_value(json!({
+            "lease_id":lease,"target":{"worker_id":"retention-proof","attempt_id":lease,"epoch":1},
+            "request":{"tenant":"retention-owner","provider_pref":["darwin_vm"],"ttl_seconds":600,
+                "idempotency_key":lease,"persistent":false,
+                "spec":{"image":image,"workspace":{"empty":{}},"platform":{"guest":runtime.guest()},
+                    "cpu_seconds":120,"memory_mib":manifest["max_memory_mib"],"network_policy":"deny_all","working_dir":"/tmp"}}
+        }))?)
+    };
+    let mut parent = runtime
+        .launch(&dispatch(
+            "retention-parent",
+            json!({"kind":"registry","reference":manifest["image"]}),
+        )?)
+        .await?;
+    command(&parent, "retention-parent", "echo retained > /var/tmp/retention-marker").await?;
+    let receipt = parent.snapshot("expiry").await?;
+    ensure!(
+        receipt.reference.expires_at.is_some(),
+        "capture did not report retention expiry"
+    );
+    ensure!(
+        parent.snapshot("over-quota").await.is_err(),
+        "count-one quota admitted a second capture before expiry"
+    );
+    let image = json!({"kind":"native_snapshot","reference":receipt.reference});
+    let mut child = runtime.launch(&dispatch("retention-child", image.clone())?).await?;
+    ensure!(command(&child, "retention-child", "cat /var/tmp/retention-marker").await? == b"retained\n");
+    tokio::time::sleep(std::time::Duration::from_secs(retention + 1)).await;
+    runtime.expire_snapshots().await?;
+    ensure!(
+        runtime.launch(&dispatch("expired-restore", image)?).await.is_err(),
+        "expired reference restored a guest"
+    );
+    let tenant = TenantId::new("retention-owner")?;
+    let worker = WorkerId::new("retention-proof")?;
+    ensure!(
+        !runtime.delete_snapshot(&tenant, &receipt.reference, &worker).await?,
+        "expired capture remained deletable"
+    );
+    let replacement = parent.snapshot("expiry").await?;
+    ensure!(
+        replacement.reference.id != receipt.reference.id,
+        "expiry reused the old snapshot generation"
+    );
+    ensure!(
+        runtime
+            .delete_snapshot(&tenant, &replacement.reference, &worker)
+            .await?,
+        "replacement capture was not retained"
+    );
+    ensure!(
+        command(&child, "retention-child", "cat /var/tmp/retention-marker").await? == b"retained\n",
+        "expiry removed an independently restored child's bytes"
+    );
+    child.stop().await?;
+    parent.stop().await?;
+    runtime.recover().await?;
+    println!("Cold retention proof passed expiry, restore refusal, quota reclamation and surviving child bytes.");
     Ok(())
 }
 
@@ -119,4 +269,57 @@ async fn command(lease: &DarwinLease, id: &str, script: &str) -> Result<Vec<u8>>
         RunCommandResponse::Completed(output) if output.exit_code == 0 => Ok(output.stdout),
         other => anyhow::bail!("guest command failed: {other:?}"),
     }
+}
+
+fn control_records(state: &Path) -> Result<Vec<ControlDisk>> {
+    let mut records = Vec::new();
+    for entry in std::fs::read_dir(state.join("darwin-guests"))? {
+        let entry = entry?;
+        if !entry.file_name().to_string_lossy().starts_with("guest-") {
+            continue;
+        }
+        ensure!(entry.file_type()?.is_dir(), "owned guest state is not a directory");
+        let path = entry.path().join("boot-control.img");
+        ensure!(
+            path.symlink_metadata()?.file_type().is_file(),
+            "owned control record is not a regular file"
+        );
+        records.push(ControlDisk::read_from(std::fs::File::open(path)?)?);
+    }
+    Ok(records)
+}
+
+async fn private_probe(lease: &DarwinLease, id: &str, script: &str) -> Result<Vec<u8>> {
+    let request = serde_json::from_value(
+        json!({"lease_id":id,"cwd":"/","command":["/bin/sh","-ec",script],"timeout_seconds":20}),
+    )?;
+    match lease.control().exec(&request).await? {
+        RunCommandResponse::Completed(output) if output.exit_code == 0 => Ok(output.stdout),
+        _ => anyhow::bail!("private cold freshness probe failed"),
+    }
+}
+
+const BOOT_PROBE_PATH: &str = "/tmp/cold-boot-identity-probe";
+
+async fn install_boot_probe(lease: &DarwinLease, id: &str) -> Result<()> {
+    let path = SystemEnv
+        .var_os("TROGON_DARWIN_BOOT_IDENTITY_PROBE")
+        .context("missing TROGON_DARWIN_BOOT_IDENTITY_PROBE")?;
+    let bytes = std::fs::read(path)?;
+    ensure!(!bytes.is_empty(), "cold boot identity probe is empty");
+    let request =
+        serde_json::from_value(json!({"lease_id":id,"files":[{"path":BOOT_PROBE_PATH,"content":bytes,"mode":448}]}))?;
+    ensure!(
+        matches!(
+            lease.control().write_files(&request).await?,
+            WriteFilesResponse::Written
+        ),
+        "cold boot identity probe upload refused"
+    );
+    let request = serde_json::from_value(json!({"lease_id":id,"path":BOOT_PROBE_PATH}))?;
+    ensure!(
+        matches!(lease.control().read_file(&request).await?, ReadFileResponse::Content { data } if data == bytes),
+        "cold boot identity probe readback differs"
+    );
+    Ok(())
 }

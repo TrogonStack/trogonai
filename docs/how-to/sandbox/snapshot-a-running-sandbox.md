@@ -40,9 +40,11 @@ if ('provider' in receipt.reference) {
 }
 ```
 
-The native reference belongs to the authenticated tenant. Retire it with `client.nativeSnapshotDelete(reference)`, the gateway tool `sandbox_native_snapshot_delete`, or Rust's `SandboxClient::native_snapshot_delete`. The broker request subject is `sandbox.native_snapshot.delete`. Native deletion is implemented for E2B. Other providers return `unsupported`. OCI deletion continues to use a digest.
+The native reference belongs to the authenticated tenant. Retire it with `client.nativeSnapshotDelete(reference)`, the gateway tool `sandbox_native_snapshot_delete`, or Rust's `SandboxClient::native_snapshot_delete`. The broker request subject is `sandbox.native_snapshot.delete`. Native deletion is implemented for E2B and Darwin VM. Other providers return `unsupported`. OCI deletion continues to use a digest.
 
 Deletion intent prevents new restores, including when a provider failure requires a retry. A restore already admitted may finish in its own sandbox. Deleting the capture does not delete that sandbox or its source. An expired reference can still be retired. A completed repeat returns `not_found`, which the `Sandbox` convenience method maps to `false`.
+
+Darwin VM captures a CPU-only disk into a provider-native reference. Enable cold snapshots in the worker manifest, wait for commands to finish and close terminals before capture, and use a lease without Metal or a live workspace mount. The reference remains tied to its tenant, worker, host identity and verified boot inputs. A restore boots fresh processes; RAM and open transactions are not captured. Metal capture reports `unsupported`; a live-mounted lease refuses capture as `lease_denied` / `checkpoint_running_failed` with `outcomeUnknown: false`. If the source remains active, the worker needs a free lease slot for the child. The child also needs a CPU-budget reservation within the tenant quota; pass bounded `spec.cpu_seconds` and `spec.memory_mib` when restoring alongside an active source. See [Darwin worker capacity and capture configuration](./run-a-darwin-worker.md#capture-and-upgrade-safely).
 
 E2B refuses template retirement while a running fork uses it. The delete call reports a backend refusal and the cleanup intent remains durable. Release that fork when its work is finished, then retry deletion. Bounded recovery can also settle the pending retirement after the dependency has gone.
 
@@ -74,6 +76,7 @@ Taken from each worker's `ProviderCapabilityProfile`.
 | memory | no | no | yes |
 | e2b | native memory | native memory | yes |
 | modal | native filesystem | native filesystem | no |
+| darwin_vm | native cold disk, when enabled for a CPU-only lease without live mounts | matching native cold disk, when enabled | no |
 | daytona | no | no | yes |
 
 For other workers and configuration-dependent support, use the [provider option matrix](../../reference/sandbox/provider-option-matrix.md) and the worker's guide. Native capture support does not imply native deletion support.

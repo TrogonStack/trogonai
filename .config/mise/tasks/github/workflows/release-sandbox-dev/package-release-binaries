@@ -51,7 +51,12 @@ fi
 )
 
 mkdir -p "$OUTPUT_DIR"
-tar -C "$work" -czf "$OUTPUT_DIR/$name.tar.gz" "$name"
+if tar --version | grep -q 'bsdtar'; then
+    archive_metadata=(--uid 0 --gid 0 --uname root --gname root --no-mac-metadata)
+else
+    archive_metadata=(--owner=0 --group=0 --numeric-owner)
+fi
+COPYFILE_DISABLE=1 tar "${archive_metadata[@]}" -C "$work" -czf "$OUTPUT_DIR/$name.tar.gz" "$name"
 cd "$OUTPUT_DIR"
 if command -v sha256sum >/dev/null; then
     sha256sum "$name.tar.gz" >"$name.tar.gz.sha256"

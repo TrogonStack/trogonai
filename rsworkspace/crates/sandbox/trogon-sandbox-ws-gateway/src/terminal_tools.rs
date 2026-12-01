@@ -16,11 +16,13 @@ use trogon_sandbox_contract::{
     TerminalResponse,
 };
 
+use crate::TerminalDrainError;
 use crate::constants::{MAX_TERMINALS_PER_SOCKET, TERMINAL_CLEANUP_TIMEOUT, TERMINAL_ID_BYTES};
 use crate::encode::encode;
 use crate::from_payload::from_payload;
 use crate::random_hex::random_hex;
 use crate::response_bodies::OutcomeBody;
+use crate::terminal_close_state::TerminalCloseState;
 use crate::terminal_sessions::OpenTerminal;
 use crate::{DispatchError, TerminalSessions, ToolContext};
 
@@ -122,7 +124,8 @@ async fn open(ctx: &ToolContext, terminals: &mut TerminalSessions, open: OpenPay
         resume_from: None,
     };
     let stop = CancellationToken::new();
-    ctx.backend
+    let output = ctx
+        .backend
         .subscribe_terminal(terminal_id.clone(), ctx.events.clone(), stop.clone())
         .await?;
     let result = ctx
@@ -135,6 +138,8 @@ async fn open(ctx: &ToolContext, terminals: &mut TerminalSessions, open: OpenPay
             OpenTerminal {
                 lease_id: open.lease_id,
                 stop,
+                output,
+                close_state: TerminalCloseState::Open,
             },
         );
         return encode(OpenedBody {
@@ -174,14 +179,37 @@ async fn close(
     terminals: &mut TerminalSessions,
     close: ClosePayload,
 ) -> Result<Value, DispatchError> {
-    let Some(open) = terminals.remove(&close.terminal_id) else {
-        // Closing an id this socket does not hold is a no-op, so a retried close is safe.
+    let Some(open) = terminals.get_mut(&close.terminal_id) else {
         return encode(OutcomeBody { outcome: "done" });
     };
-    open.stop.cancel();
-    reply(
-        ctx.backend
-            .terminal(ctx.api_key(), &open.lease_id, close.terminal_id, TerminalOp::Close)
-            .await,
-    )
+    if open.close_state != TerminalCloseState::BackendClosed {
+        open.close_state = TerminalCloseState::Closing;
+        let result = reply(
+            ctx.backend
+                .terminal(
+                    ctx.api_key(),
+                    &open.lease_id,
+                    close.terminal_id.clone(),
+                    TerminalOp::Close,
+                )
+                .await,
+        );
+        if let Err(error) = result {
+            open.stop.cancel();
+            return Err(error);
+        }
+        open.close_state = TerminalCloseState::BackendClosed;
+    }
+    match tokio::time::timeout(TERMINAL_CLEANUP_TIMEOUT, open.output.wait_for_exit()).await {
+        Ok(Ok(())) => {
+            open.stop.cancel();
+            terminals.remove(&close.terminal_id);
+            encode(OutcomeBody { outcome: "done" })
+        }
+        Ok(Err(error)) => {
+            open.stop.cancel();
+            Err(error.into())
+        }
+        Err(_) => Err(TerminalDrainError::TimedOut.into()),
+    }
 }

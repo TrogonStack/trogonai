@@ -3,8 +3,10 @@ mod support;
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::StreamExt;
 use serde_json::{Value, json};
 use support::{MockSandboxBackend, Socket, TerminalFault, TestResult, api_key, call, call_ok, open_socket, read_event};
+use tokio_tungstenite::tungstenite::Message;
 use trogon_sandbox_contract::{TerminalDimension, TerminalOp};
 
 async fn open_terminal(socket: &mut Socket, lease: &str) -> TestResult<String> {
@@ -66,6 +68,157 @@ async fn open_streams_output_and_forwards_input_resize_and_close() -> TestResult
     assert_eq!(late["error"]["code"], "terminal_failed", "{late}");
     assert_eq!(late["error"]["kind"], "not_found", "{late}");
     assert_eq!(mock.terminal_ops().len(), 4);
+    Ok(())
+}
+
+#[tokio::test]
+async fn successful_close_preserves_the_terminal_exit_event() -> TestResult {
+    let mock = Arc::new(MockSandboxBackend::new());
+    let mut ws = open_socket(mock.clone(), &api_key("terminal-close-exit"), "tenant-test").await?;
+    let terminal = open_terminal(&mut ws, "lease-close-exit").await?;
+    read_event(&mut ws).await?;
+    support::send(
+        &mut ws,
+        "close",
+        "sandbox_terminal_close",
+        json!({"terminal_id":terminal}),
+    )
+    .await?;
+    let result = tokio::time::timeout(Duration::from_secs(1), async {
+        let mut replied = false;
+        let mut exited = false;
+        while !replied || !exited {
+            let message = ws.next().await.ok_or("socket closed")??;
+            if let Message::Text(text) = message {
+                let frame: Value = serde_json::from_str(&text)?;
+                match frame["kind"].as_str() {
+                    Some("response") if frame["id"] == "close" => {
+                        assert!(frame["error"].is_null());
+                        assert_eq!(frame["result"]["outcome"], "done");
+                        replied = true;
+                    }
+                    Some("event") if frame["stream_id"] == terminal => {
+                        assert_eq!(frame["event"]["type"], "exit");
+                        assert_eq!(frame["event"]["exit_code"], 0);
+                        exited = true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok::<(), Box<dyn std::error::Error>>(())
+    })
+    .await;
+    assert!(result.is_ok(), "successful close discarded the terminal exit event");
+    result??;
+    let repeat = call_ok(&mut ws, "sandbox_terminal_close", json!({"terminal_id":terminal})).await?;
+    assert_eq!(repeat["outcome"], "done");
+    assert_eq!(
+        mock.terminal_ops()
+            .iter()
+            .filter(|(_, _, op)| *op == TerminalOp::Close)
+            .count(),
+        1
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn closing_drains_a_full_outbound_queue_before_timing_out() -> TestResult {
+    let mock = Arc::new(MockSandboxBackend::new());
+    mock.burst_terminal_output_on_close();
+    let mut ws = open_socket(mock.clone(), &api_key("terminal-close-burst"), "tenant-test").await?;
+    let terminal = open_terminal(&mut ws, "lease-close-burst").await?;
+    let greeting = read_event(&mut ws).await?;
+    assert_eq!(greeting["event"]["seq"], 0);
+    let capacity = mock.terminal_queue_capacity(&terminal).ok_or("terminal queue")?;
+    support::send(
+        &mut ws,
+        "burst-close",
+        "sandbox_terminal_close",
+        json!({"terminal_id":terminal}),
+    )
+    .await?;
+    let result = tokio::time::timeout(Duration::from_secs(2), async {
+        let mut response_seen = false;
+        let mut exit_seen = false;
+        let mut next_sequence = 1;
+        while !response_seen || !exit_seen {
+            let message = ws.next().await.ok_or("socket closed")??;
+            if let Message::Text(text) = message {
+                let frame: Value = serde_json::from_str(&text)?;
+                match frame["kind"].as_str() {
+                    Some("response") if frame["id"] == "burst-close" => {
+                        assert!(
+                            frame["error"].is_null(),
+                            "close rejected while its own output queue was readable"
+                        );
+                        assert_eq!(frame["result"]["outcome"], "done");
+                        response_seen = true;
+                    }
+                    Some("event") if frame["stream_id"] == terminal => {
+                        assert_eq!(frame["event"]["seq"], next_sequence);
+                        next_sequence += 1;
+                        match frame["event"]["type"].as_str() {
+                            Some("data") => assert_eq!(frame["event"]["data"], "eA=="),
+                            Some("exit") => {
+                                assert_eq!(frame["event"]["exit_code"], 0);
+                                exit_seen = true;
+                            }
+                            _ => return Err("unexpected terminal event".into()),
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!(next_sequence, capacity + 2);
+        Ok::<(), Box<dyn std::error::Error>>(())
+    })
+    .await;
+    assert!(result.is_ok(), "terminal close starved its own full outbound queue");
+    result??;
+    assert_eq!(
+        mock.terminal_ops()
+            .iter()
+            .filter(|(_, _, op)| *op == TerminalOp::Close)
+            .count(),
+        1
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_close_timeout_preserves_completion_for_retry_without_closing_twice() -> TestResult {
+    let mock = Arc::new(MockSandboxBackend::new());
+    mock.hold_terminal_exit();
+    let mut ws = open_socket(mock.clone(), &api_key("terminal-close-timeout"), "tenant-test").await?;
+    let terminal = open_terminal(&mut ws, "lease-close-timeout").await?;
+    read_event(&mut ws).await?;
+    let timeout = call(&mut ws, "sandbox_terminal_close", json!({"terminal_id":terminal})).await?;
+    assert_eq!(timeout["error"]["code"], "terminal_output_incomplete");
+    assert_eq!(timeout["error"]["kind"], "timeout");
+    assert_eq!(timeout["error"]["retryable"], true);
+    assert_eq!(timeout["error"]["outcome_unknown"], true);
+    let input = call(
+        &mut ws,
+        "sandbox_terminal_input",
+        json!({"terminal_id":terminal,"data":"eA=="}),
+    )
+    .await?;
+    assert_eq!(input["error"]["kind"], "not_found");
+    assert!(mock.release_terminal_exit(&terminal));
+    let exit = read_event(&mut ws).await?;
+    assert_eq!(exit["event"]["type"], "exit");
+    let retry = call_ok(&mut ws, "sandbox_terminal_close", json!({"terminal_id":terminal})).await?;
+    assert_eq!(retry["outcome"], "done");
+    assert_eq!(
+        mock.terminal_ops()
+            .iter()
+            .filter(|(_, _, op)| *op == TerminalOp::Close)
+            .count(),
+        1
+    );
     Ok(())
 }
 

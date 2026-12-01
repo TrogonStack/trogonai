@@ -8,8 +8,11 @@ use async_nats::{Client, HeaderMap};
 use futures::StreamExt;
 use serde_json::{Value, json};
 use std::{
+    ffi::OsStr,
     fs::File,
     io::Write,
+    num::NonZeroU16,
+    os::unix::ffi::OsStrExt as _,
     path::{Path, PathBuf},
     process::Stdio,
     sync::Arc,
@@ -17,7 +20,6 @@ use std::{
 };
 use tokio::io::AsyncReadExt;
 use tokio_util::sync::CancellationToken;
-use trogon_nats::test_support::JetStreamTestServer;
 use trogon_sandbox_actor_agent::{
     ActorIdentitySource, AgentState, control_disk_tls, control_router, serve_control_tls,
 };
@@ -26,6 +28,25 @@ use trogon_sandbox_protocol::{AUTH_HEADER, DispatchSigner, OP_LEASE_DISPATCH, Ve
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    if std::env::args_os().nth(1).as_deref() == Some(OsStr::new("--auth-fixture-preflight-only")) {
+        let scratch = tempfile::tempdir()?;
+        public_stack::auth_preflight_only(scratch.path()).await?;
+        writeln!(std::io::stdout().lock(), "AUTH_FIXTURE_PREFLIGHT_ONLY_COMPLETED")?;
+        return Ok(());
+    }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--nats-role-preflight-only")) {
+        let scratch = tempfile::tempdir()?;
+        public_stack::nats_role_fixture::preflight_only(scratch.path()).await?;
+        writeln!(std::io::stdout().lock(), "NATS_ROLE_PREFLIGHT_ONLY_COMPLETED")?;
+        return Ok(());
+    }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--validate-nats-role-source")) {
+        let scratch = tempfile::tempdir()?;
+        validate_test_max_leases(scratch.path())?;
+        let report = public_stack::nats_role_fixture::validate_source(scratch.path())?;
+        writeln!(std::io::stdout().lock(), "{report}")?;
+        return Ok(());
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--doctor")) {
         let report = json!({"backend":"apple_virtualization","guest_arch":"arm64","available":true,
             "live_mount":false,"cold_disk_snapshot":false,"metal":false,"memory_restore":false});
@@ -207,7 +228,114 @@ async fn check_command_scope(client: &Client, signer: &DispatchSigner, exec: &st
     Ok(())
 }
 
+fn parse_test_max_leases(value: Option<&OsStr>) -> Result<Option<NonZeroU16>> {
+    let Some(value) = value else { return Ok(None) };
+    let value = value.to_str().context("test capacity must be UTF-8")?;
+    let capacity: NonZeroU16 = value.parse().context("test capacity must be a nonzero u16")?;
+    ensure!(capacity.get() <= 3, "test capacity exceeds three leases");
+    Ok(Some(capacity))
+}
+
+fn test_max_leases(
+    value: Option<&OsStr>,
+    manifest: Option<&OsStr>,
+    probe: Option<&OsStr>,
+    custody: Option<&OsStr>,
+) -> Result<Option<NonZeroU16>> {
+    let capacity = parse_test_max_leases(value)?;
+    if capacity.is_some() {
+        ensure!(
+            manifest.is_some_and(|path| Path::new(path).is_file()),
+            "test capacity requires a real manifest file"
+        );
+        ensure!(
+            probe.is_some_and(|path| Path::new(path).is_file()),
+            "test capacity requires a real SDK probe file"
+        );
+        ensure!(
+            custody.is_some_and(|path| Path::new(path).is_dir()),
+            "test capacity requires a custody directory"
+        );
+    }
+    Ok(capacity)
+}
+
+fn apply_test_max_leases(command: &mut tokio::process::Command, capacity: Option<NonZeroU16>) {
+    if let Some(capacity) = capacity {
+        command.arg("--max-leases").arg(capacity.to_string());
+    }
+}
+
+fn validate_test_max_leases(dir: &Path) -> Result<()> {
+    ensure!(parse_test_max_leases(None)?.is_none(), "default test capacity changed");
+    for value in ["1", "2", "3"] {
+        ensure!(
+            parse_test_max_leases(Some(OsStr::new(value)))?.is_some(),
+            "valid test capacity rejected"
+        );
+    }
+    for value in ["0", "4", "65535", "65536", "", "-1", "not-a-number"] {
+        ensure!(
+            parse_test_max_leases(Some(OsStr::new(value))).is_err(),
+            "invalid test capacity accepted"
+        );
+    }
+    let invalid = parse_test_max_leases(Some(OsStr::new("65536"))).unwrap_err();
+    ensure!(
+        invalid.downcast_ref::<std::num::ParseIntError>().is_some(),
+        "test capacity lost typed parse error"
+    );
+    ensure!(
+        parse_test_max_leases(Some(OsStr::from_bytes(&[0xff]))).is_err(),
+        "non-UTF8 test capacity accepted"
+    );
+    ensure!(
+        test_max_leases(None, None, None, None)?.is_none(),
+        "default capacity requires fixtures"
+    );
+    let file = dir.join("capacity-fixture");
+    std::fs::write(&file, b"fixture")?;
+    let value = Some(OsStr::new("3"));
+    let file = Some(file.as_os_str());
+    let custody = Some(dir.as_os_str());
+    for inputs in [
+        (None, file, custody),
+        (file, None, custody),
+        (file, file, None),
+        (custody, file, custody),
+        (file, custody, custody),
+        (file, file, file),
+    ] {
+        ensure!(
+            test_max_leases(value, inputs.0, inputs.1, inputs.2).is_err(),
+            "incomplete capacity fixtures accepted"
+        );
+    }
+    let capacity = test_max_leases(value, file, file, custody)?;
+    let mut command = tokio::process::Command::new("unused");
+    apply_test_max_leases(&mut command, None);
+    ensure!(
+        command.as_std().get_args().next().is_none(),
+        "default capacity adds CLI override"
+    );
+    apply_test_max_leases(&mut command, capacity);
+    ensure!(
+        command
+            .as_std()
+            .get_args()
+            .eq([OsStr::new("--max-leases"), OsStr::new("3")]),
+        "capacity CLI override differs"
+    );
+    Ok(())
+}
+
 async fn signed_worker() -> Result<()> {
+    let max_leases = test_max_leases(
+        SystemEnv.var_os("TROGON_SANDBOX_TEST_MAX_LEASES").as_deref(),
+        SystemEnv.var_os("TROGON_SANDBOX_TEST_DARWIN_MANIFEST").as_deref(),
+        SystemEnv.var_os("TROGON_SANDBOX_TEST_SDK_PROBE").as_deref(),
+        SystemEnv.var_os("TROGON_SANDBOX_TEST_CUSTODY_ROOT").as_deref(),
+    )?;
     let scratch = tempfile::tempdir()?;
     let dir = scratch.path();
     let first_party = SystemEnv.var_os("SANDBOX_FIRST_PARTY_COLD").as_deref() == Some(std::ffi::OsStr::new("1"));
@@ -223,8 +351,9 @@ async fn signed_worker() -> Result<()> {
             .context("missing startup timeout")?
             + 10,
     );
-    let server = JetStreamTestServer::start().await;
+    let server = public_stack::nats_role_fixture::start(dir).await?;
     public_stack::capture_fixture_custody(&server).await?;
+    public_stack::qualify_fixture(&server).await?;
     let client = server.client().await;
     let mut seed = [0; 32];
     getrandom::fill(&mut seed)?;
@@ -253,19 +382,16 @@ async fn signed_worker() -> Result<()> {
     let heartbeat = subjects::worker_heartbeat(provider, &worker);
     let mut heartbeats = client.subscribe(heartbeat).await?;
     client.flush().await?;
-    let worker_program =
-        if SystemEnv.var_os("TROGON_SANDBOX_TEST_HOST_MOUNTS").as_deref() == Some(std::ffi::OsStr::new("1")) {
-            PathBuf::from(
-                SystemEnv
-                    .var_os("TROGON_SANDBOX_TEST_BIN_DIR")
-                    .context("mount fixture requires a pinned worker binary directory")?,
-            )
-            .join("trogon-sandbox-darwin-worker")
-        } else {
-            PathBuf::from(env!("CARGO_BIN_EXE_trogon-sandbox-darwin-worker"))
-        };
-    let mut process = tokio::process::Command::new(&worker_program);
-    process
+    let worker_program = match SystemEnv.var_os("TROGON_SANDBOX_TEST_BIN_DIR") {
+        Some(directory) => PathBuf::from(directory).join("trogon-sandbox-darwin-worker"),
+        None if SystemEnv.var_os("TROGON_SANDBOX_TEST_HOST_MOUNTS").as_deref() == Some(std::ffi::OsStr::new("1")) => {
+            anyhow::bail!("mount fixture requires a pinned worker binary directory")
+        }
+        None => PathBuf::from(env!("CARGO_BIN_EXE_trogon-sandbox-darwin-worker")),
+    };
+    let mut worker_command = tokio::process::Command::new(&worker_program);
+    public_stack::nats_role_fixture::worker_connection(&mut worker_command, server.address())?;
+    worker_command
         .kill_on_drop(true)
         .arg("--manifest")
         .arg(&manifest)
@@ -275,8 +401,6 @@ async fn signed_worker() -> Result<()> {
         .arg(worker.as_str())
         .arg("--terminal-signer-file")
         .arg(key_config.path())
-        .arg("--nats-url")
-        .arg(format!("nats://{}", server.address()))
         .env("SANDBOX_WORKER_AUTHORITY", "off")
         .env("TROGON_SANDBOX_TEST_BOOT_GATE", dir.join("boot-delay"))
         .env("SANDBOX_DISPATCH_VERIFY", "require")
@@ -287,7 +411,8 @@ async fn signed_worker() -> Result<()> {
             format!("{}:{}", signer.key_id(), signer.public_key_b64()),
         )
         .stdin(Stdio::null());
-    let mut process = process.spawn()?;
+    apply_test_max_leases(&mut worker_command, max_leases);
+    let mut process = worker_command.spawn()?;
     let advertised = tokio::time::timeout(timeout, heartbeats.next())
         .await?
         .context("heartbeat subscription ended")?;
@@ -297,7 +422,9 @@ async fn signed_worker() -> Result<()> {
         guest["os"] == "darwin" && guest["architecture"] == "arm64",
         "missing guest advertisement"
     );
-    let contender = tokio::process::Command::new(&worker_program)
+    let mut contender_command = tokio::process::Command::new(&worker_program);
+    public_stack::nats_role_fixture::worker_connection(&mut contender_command, server.address())?;
+    let contender = contender_command
         .arg("--manifest")
         .arg(&manifest)
         .arg("--state-dir")
@@ -416,6 +543,17 @@ async fn signed_worker() -> Result<()> {
             public_stack::WorkerFixture {
                 worker: &worker,
                 terminal_trust_file: trust_config.path(),
+                lifecycle: if SystemEnv.var_os("TROGON_SANDBOX_TEST_WORKER_LIFECYCLE").as_deref()
+                    == Some(std::ffi::OsStr::new("1"))
+                {
+                    Some(public_stack::Lifecycle {
+                        process: &mut process,
+                        command: &mut worker_command,
+                        state_root: dir,
+                    })
+                } else {
+                    None
+                },
             },
         )
         .await?;
@@ -435,9 +573,10 @@ async fn signed_worker() -> Result<()> {
             program: &worker_program,
             manifest: &manifest,
             state: dir,
-            nats_url: &format!("nats://{}", server.address()),
+            nats_address: server.address(),
             terminal_signer: key_config.path(),
             terminal_trust: trust_config.path(),
+            max_leases,
         },
         &identity,
         &scope,
@@ -451,9 +590,10 @@ struct RestartFixture<'a> {
     program: &'a Path,
     manifest: &'a Path,
     state: &'a Path,
-    nats_url: &'a str,
+    nats_address: &'a str,
     terminal_signer: &'a Path,
     terminal_trust: &'a Path,
+    max_leases: Option<NonZeroU16>,
 }
 
 async fn restart_cleanup_scope(
@@ -468,9 +608,10 @@ async fn restart_cleanup_scope(
         program,
         manifest,
         state,
-        nats_url,
+        nats_address,
         terminal_signer,
         terminal_trust,
+        max_leases,
     } = fixture;
     let assignment: trogon_sandbox_contract::LeaseAttemptIdentity = serde_json::from_value(identity.clone())?;
     let worker = &assignment.target.worker_id;
@@ -478,7 +619,10 @@ async fn restart_cleanup_scope(
         .subscribe(subjects::worker_heartbeat(ProviderKind::DarwinVm, worker))
         .await?;
     client.flush().await?;
-    let mut process = tokio::process::Command::new(program)
+    let mut command = tokio::process::Command::new(program);
+    public_stack::nats_role_fixture::worker_connection(&mut command, nats_address)?;
+    apply_test_max_leases(&mut command, max_leases);
+    let mut process = command
         .kill_on_drop(true)
         .arg("--manifest")
         .arg(manifest)
@@ -488,8 +632,6 @@ async fn restart_cleanup_scope(
         .arg(worker.as_str())
         .arg("--terminal-signer-file")
         .arg(terminal_signer)
-        .arg("--nats-url")
-        .arg(nats_url)
         .env("SANDBOX_WORKER_AUTHORITY", "off")
         .env("SANDBOX_DISPATCH_VERIFY", "require")
         .env("SANDBOX_FENCE_EPOCH", "require")

@@ -32,6 +32,8 @@ path = "tests/signed_worker.rs"
 harness = false
 
 [dev-dependencies]
+trogon-sandbox-auth = { workspace = true }
+thiserror = { workspace = true }
 trogon-sandbox-conformance = { path = "../trogon-sandbox-conformance" }
 base64 = { workspace = true }
 trogon-sandbox-dev = { workspace = true }

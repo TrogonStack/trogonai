@@ -78,7 +78,7 @@ pub async fn seed(client: &Client, tenant: &TenantId, manifest: &Value) -> Resul
     Ok(())
 }
 
-fn publish_custody(name: &str, value: &Value) -> Result<()> {
+pub(super) fn publish_custody(name: &str, value: &Value) -> Result<()> {
     let supplied = PathBuf::from(
         SystemEnv
             .var_os("TROGON_SANDBOX_TEST_CUSTODY_ROOT")
@@ -89,16 +89,19 @@ fn publish_custody(name: &str, value: &Value) -> Result<()> {
         root == supplied && root.is_dir(),
         "test custody directory must be canonical"
     );
-    let mounts = PathBuf::from(
-        SystemEnv
-            .var_os("TROGON_SANDBOX_TEST_HOST_MOUNT_ROOT")
-            .context("missing private host mount fixture root")?,
-    )
-    .canonicalize()?;
-    ensure!(
-        !root.starts_with(mounts),
-        "custody records must not be inside a guest-granted mount root"
-    );
+    match SystemEnv.var_os("TROGON_SANDBOX_TEST_HOST_MOUNT_ROOT") {
+        Some(mounts) => {
+            let mounts = PathBuf::from(mounts).canonicalize()?;
+            ensure!(
+                !root.starts_with(mounts),
+                "custody records must not be inside a guest-granted mount root"
+            );
+        }
+        None if SystemEnv.var_os("TROGON_SANDBOX_TEST_HOST_MOUNTS").as_deref() == Some(OsStr::new("1")) => {
+            anyhow::bail!("missing private host mount fixture root")
+        }
+        None => {}
+    }
     let temporary = root.join(format!(".{name}.pending"));
     let file = std::fs::OpenOptions::new()
         .write(true)
@@ -114,7 +117,9 @@ fn publish_custody(name: &str, value: &Value) -> Result<()> {
 }
 
 pub async fn capture_custody(server: &trogon_nats::test_support::JetStreamTestServer) -> Result<()> {
-    if SystemEnv.var_os("TROGON_SANDBOX_TEST_HOST_MOUNTS").as_deref() != Some(OsStr::new("1")) {
+    if SystemEnv.var_os("TROGON_SANDBOX_TEST_HOST_MOUNTS").as_deref() != Some(OsStr::new("1"))
+        && SystemEnv.var_os("TROGON_SANDBOX_TEST_CUSTODY_ROOT").is_none()
+    {
         return Ok(());
     }
     let report = server.failure_diagnostics().await;

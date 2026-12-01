@@ -4,47 +4,59 @@ This reference covers ARM64 Darwin guests running through Virtualization.framewo
 
 ## Evidence boundary
 
-Historical local acceptance used real Darwin guests and operator-approved assets. Those results establish the workflows listed below for the tested inputs. They do not establish real-guest acceptance of the current integration branch, a released archive, a different guest image or a production deployment. Current branch source and fixture checks are recorded below. Fresh real-guest acceptance of the integrated binaries and final installed-release qualification remain pending.
+Local qualification on 2026-12-01 used host executables extracted from the candidate archive and a guest image updated with the matching guest agent. The requested direct runtime and public broker/SDK workflows below passed for those exact inputs. These results cover the advertised native capabilities exercised by these cases.
+
+These local results do not qualify a different image, a published download, a physical second Mac or a production deployment.
+
+## Current installed-candidate runtime validation
+
+| Direct runtime case | Observed result |
+|---|---|
+| Guest round trip | Darwin/ARM64 boot, separate stdout/stderr, exits 7 and 125, binary file round trip, command timeout and release cleanup passed |
+| Deny-all networking | Guest isolation from host and native peer listeners passed |
+| Application preview | Guest loopback HTTP preview and undeclared-port refusal passed through the runtime control interface |
+| Metal compute | The known-answer matrix computation passed on eligible hardware |
+| Cold disk capture and fork | Captured bytes, parent/child independence, distinct kernel boots, entropy samples and per-lease mTLS credentials passed, together with busy-command refusal, tenant/quota, deletion and replacement-generation controls |
+| Cold snapshot retention | Expiry refused new restores, reclaimed capture quota and preserved an already-running child's bytes |
+
+Each case completed with owned host processes absent, guest temporary state empty and pinned inputs unchanged. Public broker/SDK results are listed separately below.
+
+## Current public workflow validation
+
+| Public workflow | Result |
+|---|---|
+| Signed SDK and CLI | Passed commands, separate streams, exits including SIGTERM 143/SIGKILL 137, binary files, advertised file operations, symlink/readlink behavior, concurrent PTYs, observed resize, close completion and released inventory |
+| Live workspace grants | Passed read-only write/escalation refusal, writable binary data, ownership, live host atomic replacements and outside-prefix refusal |
+| Cold capture, restore, fork and deletion | Passed native capture, restore/fork independence, fork idempotence, reference deletion/refusal, surviving children and quota reclamation |
+| Preview authorization, expiry and release | Passed exact guest HTTP bytes, endpoint/port/path controls, expiry and release; accepted by the evidence review described below |
+| Disconnect and expiry settlement | Passed automatic cleanup after disconnect/expiry and active/live usage settlement from zero to one and back to zero, before manual cleanup |
+| Worker restart and settlement | Passed old-lease refusal, automatic quota/usage settlement, a fresh mounted lease preserving bytes and final disposal |
+| Snapshot device guards | Passed CPU-only capture/delete controls and capture refusal while Metal and live-mounted files remained usable |
+
+Completed public runs also passed exact NATS role denials and broker authorization controls, with owned cleanup and pinned inputs verified. Deployment permissions and TLS require separate acceptance.
+
+Preview acceptance was reviewed from the completed probe, its inner receipt and cleanup records. Its original outer receipt remains failed because the controller expected unrelated SDK markers; a separate offline review accepted the preview evidence.
+
+Metal capture reports `unsupported`. Live-mounted capture currently returns `lease_denied` / `checkpoint_running_failed` with `outcomeUnknown: false`.
 
 ## Current branch validation
 
 | Check | Result and boundary |
 |---|---|
-| Native runtime, VM-host and worker Cargo suites | Passed, including the signed worker regression; operator-supplied guest cases remained ignored |
-| Native all-target Clippy and Rust formatting | Passed with warnings denied |
-| Shared Rust suites | Passed with one test thread; the original parallel PTY allocation failures remain open, so serial success does not establish parallel fixture reliability |
+| Native runtime, VM-host and worker Cargo suites | Passed; the direct real-guest cases above ran separately against final installed inputs |
+| Native all-target Clippy, affected-package Dylint and Rust formatting | Passed with warnings denied |
+| Shared Rust suites | Serial suites and the current default-parallel terminal suite (22 tests) passed; the historical `UnknownErrno` PTY allocation failures remain unexplained |
 | TypeScript SDK tests and build | Passed |
 | CLI tests and type checks | Passed |
 | Native Bazel configuration and VM-host smoke tests | Passed without booting a guest |
-| Release shell checks and signing/archive fixture | Passed using fixture binaries; actual released native binaries remain unqualified |
+| Local candidate packaging | Archive/extracted checksums, signatures, VM-host entitlement and doctor checks passed; published download and upgrade qualification remain pending |
+| Local NATS role and broker authorization fixture | Exact role controls and authenticated, anonymous-denial and ungranted-tenant checks passed without a guest; deployed permissions and TLS remain unqualified |
 
-These checks establish source, type and fixture behavior. They do not replace real-guest validation of the final image or installed release.
+These source and fixture checks complement the real-guest cases above. Deployment acceptance requires its own checks.
 
-## Implemented with real-guest acceptance
+## Host compatibility boundary
 
-| Capability | Observed acceptance | Limit |
-|---|---|---|
-| Native execution | Darwin/ARM64 boot, separate stdout/stderr, exits 7 and 125, command timeout and release | Exact image and installed guest agent require qualification |
-| Signed public workflow | SDK and CLI creation, commands, binary files, terminal input and cleanup | Does not cover every advertised operation on a final image |
-| Signal results | SIGTERM 143 and SIGKILL 137 | No advertised strong command-cancellation guarantee |
-| Metal compute | A 64 by 64 matrix calculation matched the expected result | Requires eligible hardware and compatible guest compute support |
-| Live workspace | Read-only refusal, writable binary data, ownership and immediate host atomic replacements | Tenant grants required; incompatible with cold capture |
-| Restart and settlement | Old VM retirement, old-lease refusal, usage settlement and a fresh mounted lease | Requires retained state and enrolled terminal receipt trust; fresh integrated real-guest validation remains pending |
-| Cold disk capture and fork | A direct real-guest runtime fixture restored a captured file marker, preserved independent parent/child writes, and passed busy-command refusal, capture retry, tenant/quota, deletion and replacement-generation controls | Disk-only proof on one Mac; public SDK fork and explicit credential/entropy verification were not covered |
-| Host compatibility fence | Original-host restore worked; a different entitled host binary was refused, then original-host restore worked again | Same physical Mac; physical second-host portability remains unverified |
-| HTTP preview | Local signed stack served real guest HTTP with authorization and anonymous denial | Production permissions and authorization remain unverified |
-
-Observed process and private-state cleanup applies to the tested workflows. It does not establish exhaustive custody of every possible rapidly detached descendant.
-
-## Implemented with remaining qualification
-
-| Capability | Implementation | Remaining acceptance |
-|---|---|---|
-| Guest/image placement | Typed Darwin/ARM64 native placement and digest-pinned manifest preflight | Final image and incompatible image refusal through the integrated public workflow |
-| Structured files and PTY | Conditional filesystem API, terminal open/input/resize/close | Every advertised file operation and terminal resize on final guest through public interfaces |
-| Cold disk snapshots | Capture/restore, tenant custody, quotas, retention and host/input compatibility | Repeat the proved disk behaviors on the final image; explicitly verify fresh identity/entropy, retention expiry and device refusals |
-| Deny-all networking | Mandatory isolated control path and deny-only tenant egress | Exact final configuration's guest, host and peer reachability checks |
-| Operator delivery | Native worker, VM host and image-tool packaging with macOS entitlement signing | Published download, checksums, extracted installed binaries, signature/entitlement, doctor and real guest workflow |
+An earlier same-Mac check restored on the original host, refused a different entitled host executable, then restored on the original host again. This proves a compatibility fence for those inputs. Physical second-Mac snapshot portability remains unverified.
 
 ## Unsupported or deliberately unavailable
 
@@ -63,16 +75,16 @@ Observed process and private-state cleanup applies to the tested workflows. It d
 | Expose-after-create and evidence streaming | Not advertised |
 | Native volume modes | Not advertised; operator-granted live workspace shares are a separate facility |
 
+Direct file reads and writes require regular-file paths and refuse user-created symlink traversal, including symlinked parent directories. Symlink and readlink operations work with link metadata when those operations are advertised.
+
 The worker heartbeat is authoritative for optional files, previews, snapshots and device availability. An implementation existing in source does not enable an unsupported capability.
 
 ## Remaining qualification
 
-Before claiming native macOS delivery complete, qualify the integrated branch and exact final guest image, installed host bytes, worker and client together. Preserve failures and distinguish source checks from real guest acceptance.
+The requested local qualification is complete for the tested candidate. Separate acceptance remains for:
 
-- Exercise signed SDK/CLI commands, streams, exits, binary files, the complete advertised file matrix and PTY open/input/resize/close.
-- Check timeout, lease expiry, disconnect, restart recovery, release, exact owned-state cleanup and public usage settlement.
-- Check cold disk capture/fork custody, independence, fresh identity/entropy, compatibility refusal, quotas, retry and deletion; verify Metal/live-mount capture refusal.
-- Check deny-all guest/host/peer reachability, preview authorization/expiry/release, mount replacements and Metal computation for the enabled configuration.
-- Verify the downloaded archive and extracted checksums, installed signature/entitlement, doctor, operator logs and upgrade workflow.
+- Published downloads and upgrades, including downloaded/extracted checksums and installed signatures/entitlements.
+- Deployed gateway/broker/worker NATS permissions, authorization relations and TLS.
+- Snapshot portability to a physical second Mac.
 
-Physical second-Mac snapshot compatibility is a separate hardware acceptance item. A changed signed executable on one Mac tests a compatibility fence, not migration between physical hosts. Deployed gateway/broker/worker NATS permissions and authorization relations are a separate deployment acceptance item. Neither is established by local stack success.
+A different image, host executable or device/mount configuration needs its own qualified inputs. Trusted services used shared request/reply inboxes; per-service inbox isolation was not established.

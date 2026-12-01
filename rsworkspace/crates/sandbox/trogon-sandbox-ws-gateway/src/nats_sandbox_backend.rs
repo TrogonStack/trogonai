@@ -35,7 +35,7 @@ use crate::log_follow_body::LogFollowBody;
 use crate::shared_bus::SharedBus;
 use crate::{
     BackendError, CapabilitiesResponse, CapabilityRegistry, EventSender, NatsObservability, RunCommandOutcome,
-    SandboxBackend, follow_logs_stream_id,
+    SandboxBackend, TerminalSubscription, follow_logs_stream_id,
 };
 
 /// A [`SandboxBackend`] that forwards every call to the broker over a message bus.
@@ -465,15 +465,17 @@ impl SandboxBackend for NatsSandboxBackend {
         terminal_id: TerminalId,
         tx: EventSender,
         stop: CancellationToken,
-    ) -> Result<(), BackendError> {
+    ) -> Result<TerminalSubscription, BackendError> {
         let stream = self.client().terminal_output(&terminal_id).await?;
+        let (completed, completion) = tokio::sync::oneshot::channel();
         tokio::spawn(forward_terminal_output(
             stream,
             terminal_id.as_str().to_string(),
             tx,
             stop,
+            completed,
         ));
-        Ok(())
+        Ok(TerminalSubscription::new(completion))
     }
 
     async fn write_files(
@@ -717,6 +719,7 @@ async fn forward_terminal_output(
     stream_id: String,
     tx: EventSender,
     stop: CancellationToken,
+    completed: tokio::sync::oneshot::Sender<()>,
 ) {
     loop {
         let frame = tokio::select! {
@@ -734,8 +737,12 @@ async fn forward_terminal_output(
         let ended = matches!(frame, TerminalOutput::Exit { .. });
         let event = serde_json::to_value(&frame);
         let Ok(event) = event else { continue };
-        if tx.send((stream_id.clone(), event)).await.is_err() || ended {
+        if tx.send((stream_id.clone(), event)).await.is_err() {
             break;
+        }
+        if ended {
+            let _ = completed.send(());
+            return;
         }
     }
 }

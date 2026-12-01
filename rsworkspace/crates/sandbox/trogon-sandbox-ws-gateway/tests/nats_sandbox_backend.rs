@@ -337,7 +337,7 @@ async fn terminal_output_is_forwarded_until_the_exit_frame() -> TestResult {
     ]);
     let (backend, _server) = backend_over(bus).await?;
     let (tx, mut rx) = mpsc::channel(8);
-    backend
+    let mut output = backend
         .subscribe_terminal(TerminalId::new("term-1")?, tx, CancellationToken::new())
         .await?;
     let first = tokio::time::timeout(WAIT, rx.recv()).await?.ok_or("no first frame")?;
@@ -345,6 +345,8 @@ async fn terminal_output_is_forwarded_until_the_exit_frame() -> TestResult {
     assert_eq!(first.1["type"], "data");
     let second = tokio::time::timeout(WAIT, rx.recv()).await?.ok_or("no exit frame")?;
     assert_eq!(second.1["type"], "exit");
+    assert_eq!(output.wait_for_exit().await, Ok(()));
+    assert_eq!(output.wait_for_exit().await, Ok(()));
     assert!(
         tokio::time::timeout(WAIT, rx.recv()).await?.is_none(),
         "forwarding stops at exit"
