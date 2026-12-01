@@ -27,11 +27,14 @@ Discord ◀─ HTTP API ── channel-bridge-discord ◀── session/update
   in the thread. A thread quiet for `CHANNEL_THREAD_IDLE_HOURS` (a week by
   default) is forgotten, and its session released; a later mention there starts
   afresh. A forum or media channel's posts are threads of it, so it is that
-  channel that must be linked or opened. Discord names a thread's parent only through the API, so each
-  guild channel is looked up once (`GET /channels/{id}`, within 3 seconds) and
-  remembered. A lookup that fails leaves the message for redelivery rather than
-  guessing where it belongs, and pauses lookups for 30 seconds so an unreachable
-  Discord does not hold up every chat.
+  channel that must be linked or opened. Discord names a thread's parent only
+  through the API, so each guild channel is looked up once (`GET /channels/{id}`,
+  within 3 seconds) and remembered. A lookup that fails leaves the message for
+  redelivery rather than guessing where it belongs, and pauses lookups for 30
+  seconds so an unreachable Discord does not hold up every chat. Meanwhile
+  direct messages and channels already looked up are answered; messages in any
+  other guild channel wait for redelivery too, and, like any failure, one that
+  exhausts its deliveries becomes a dead letter.
 - Never messages from bots, including its own.
 
 The bot's own user id is read from Discord at boot, so mentions and self
