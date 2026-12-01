@@ -197,10 +197,13 @@ async fn an_attempt_that_failed_before_its_resource_record_is_cleaned_without_te
     assert!(failed.is_err(), "{failed:?}");
 
     let response = provider
-        .cleanup_dispatch(&trogon_sandbox_contract::ProviderCleanupRequest {
-            identity: identity.clone(),
-            intent: trogon_sandbox_contract::CancelIntent::Release,
-        })
+        .cleanup_dispatch(
+            &trogon_sandbox_contract::ProviderCleanupRequest {
+                identity: identity.clone(),
+                intent: trogon_sandbox_contract::CancelIntent::Release,
+            },
+            None,
+        )
         .await;
 
     assert!(
@@ -253,12 +256,12 @@ async fn a_purge_of_an_attempt_without_a_resource_record_waits_for_the_retained_
         intent: trogon_sandbox_contract::CancelIntent::Purge,
     };
 
-    let refused = provider.cleanup_dispatch(&purge).await;
+    let refused = provider.cleanup_dispatch(&purge, None).await;
     let kept = depot.get(&identity.lease_id)?.is_some() && snapshot_dir.exists();
     provider
         .sweep_retained_at(std::time::SystemTime::now() + std::time::Duration::from_secs(86_400))
         .await?;
-    let confirmed = provider.cleanup_dispatch(&purge).await;
+    let confirmed = provider.cleanup_dispatch(&purge, None).await;
 
     assert!(
         matches!(&refused, trogon_sandbox_contract::ProviderCleanupResponse::Failed { identity: actual, .. } if actual == &identity),

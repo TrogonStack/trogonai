@@ -60,7 +60,7 @@ async fn a_cleanup_of_an_attempt_refused_before_its_journal_is_confirmed_without
 
     let response = env
         .provider
-        .cleanup_dispatch(&release_request(&env, "three", "attempt-a")?)
+        .cleanup_dispatch(&release_request(&env, "three", "attempt-a")?, None)
         .await;
 
     assert!(
@@ -91,7 +91,7 @@ async fn a_cleanup_of_an_attempt_that_failed_writing_the_lease_journal_is_confir
 
     let response = env
         .provider
-        .cleanup_dispatch(&release_request(&env, "unjournaled", "attempt-b")?)
+        .cleanup_dispatch(&release_request(&env, "unjournaled", "attempt-b")?, None)
         .await;
 
     assert!(
