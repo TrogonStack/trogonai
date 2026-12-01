@@ -464,10 +464,14 @@ async def scenario(name, args, broker, dsn):
         def late(observed):
             return sum(r["audience"] == "Public" and acked_ns is not None and t > acked_ns for t, r in observed)
 
-        late_public = late(replies)
-        return dict(scenario=name, store=s.store, broker=s.broker, verdict="violated" if late_public else "kept",
+        late_public, late_at_broker = late(replies), late(audited)
+        verdict = "violated" if late_public else "kept"
+        if s.fence == "recipient" and not late_at_broker:
+            # The caller's fence is only shown to work if the late reply reached the broker.
+            verdict = "inconclusive: the late reply never reached the broker"
+        return dict(scenario=name, store=s.store, broker=s.broker, verdict=verdict,
                     expected=s.expected, revocation=outcome, revoke_ms=round(revoke_ns / 1e6, 1), reader=finished,
-                    late_public_replies=late_public, late_public_at_broker=late(audited), caller_errors=errors)
+                    late_public_replies=late_public, late_public_at_broker=late_at_broker, caller_errors=errors)
     finally:
         for sub in subs:
             await sub.unsubscribe()
