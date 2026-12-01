@@ -130,6 +130,14 @@ fn two_runs_that_differ_by_one_skill_file_disagree_about_exactly_that_file() {
             .is_some_and(|digest| digest.len() == 64),
         "{before:?}"
     );
+    // An instruction also names its whole file's digest, which `sha256sum`
+    // can check, beside the digest of the section the model was shown.
+    let instructions = std::fs::read(workspace.join("AGENTS.md")).expect("the instructions are readable");
+    assert_eq!(
+        before[0]["sha256_at_end"],
+        json!(trogonai_harness_types::ContentHash::of(&instructions).to_string())
+    );
+    assert_ne!(before[0]["sha256_at_end"], before[0]["delivered_sha256"]);
 }
 
 #[test]
