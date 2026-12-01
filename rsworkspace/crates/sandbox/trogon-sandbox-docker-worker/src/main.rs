@@ -15,7 +15,9 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 use trogon_sandbox_contract::{ProviderKind, WorkerId};
 use trogon_sandbox_cosign::CosignVerifier;
-use trogon_sandbox_docker_worker::heartbeat::{spawn_heartbeat_task, spawn_warm_pool_sweeper};
+use trogon_sandbox_docker_worker::heartbeat::{
+    spawn_heartbeat_task, spawn_warm_pool_refiller, spawn_warm_pool_sweeper,
+};
 use trogon_sandbox_docker_worker::{
     CheckpointKey, CheckpointKeys, CheckpointPolicy, adapter, browser, digest_cache, resources, warm_pool, worker,
 };
@@ -440,6 +442,7 @@ async fn main() -> anyhow::Result<()> {
     );
 
     spawn_warm_pool_sweeper(Arc::clone(&provider), cancel.clone());
+    spawn_warm_pool_refiller(Arc::clone(&provider), cancel.clone());
 
     info!("trogon-sandbox-docker-worker starting");
     let cleanup_provider = Arc::clone(&provider);

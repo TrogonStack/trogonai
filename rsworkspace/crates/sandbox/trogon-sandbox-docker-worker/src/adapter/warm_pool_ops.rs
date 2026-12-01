@@ -194,8 +194,7 @@ impl DockerWorkerProvider {
                 self.kill_evicted(evicted).await;
                 // The returned container covers one slot; a cold first lease
                 // leaves the rest of the digest's pool empty.
-                self.refill_warm_pool(digest, reference, active.memory_mib, active.cpu)
-                    .await;
+                self.request_warm_pool_refill(digest, reference, active.memory_mib, active.cpu);
                 Ok(())
             }
             Err(e) => {
@@ -205,9 +204,41 @@ impl DockerWorkerProvider {
                     "warm pool reset failed, falling back to destroy-and-recreate"
                 );
                 self.teardown_container(lease_id, container_id, None).await?;
-                self.refill_warm_pool(digest, reference, active.memory_mib, active.cpu)
-                    .await;
+                self.request_warm_pool_refill(digest, reference, active.memory_mib, active.cpu);
                 Ok(())
+            }
+        }
+    }
+
+    /// Asks the warm-pool refiller to top `digest`'s pool up, without waiting
+    /// for the containers to start. See [`warm_pool_refills`].
+    pub(super) fn request_warm_pool_refill(
+        &self,
+        digest: Digest,
+        reference: OciArtifactRef,
+        memory_mib: u32,
+        cpu: f32,
+    ) {
+        self.warm_pool_refills.request(
+            digest,
+            warm_pool_refills::RefillRequest {
+                reference,
+                memory_mib,
+                cpu,
+            },
+        );
+    }
+
+    /// Runs requested refills until `cancel` fires.
+    pub async fn run_warm_pool_refills(&self, cancel: &tokio_util::sync::CancellationToken) {
+        loop {
+            let batch = tokio::select! {
+                _ = cancel.cancelled() => return,
+                batch = self.warm_pool_refills.next_batch() => batch,
+            };
+            for (digest, request) in batch {
+                self.refill_warm_pool(digest, request.reference, request.memory_mib, request.cpu)
+                    .await;
             }
         }
     }
