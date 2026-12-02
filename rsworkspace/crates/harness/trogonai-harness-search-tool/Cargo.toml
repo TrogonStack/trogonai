@@ -23,7 +23,7 @@ trogonai-harness-contracts = { workspace = true }
 trogonai-harness-types = { workspace = true }
 trogonai-harness-tool-text = { workspace = true }
 trogonai-harness-workspace = { workspace = true, optional = true }
-wit-bindgen = { version = "=0.62.0", default-features = true, features = ["async-spawn", "inter-task-wakeup"] }
+wit-bindgen = { workspace = true, features = ["async-spawn", "inter-task-wakeup"] }
 
 [lints.rust]
 unsafe_code = "deny"

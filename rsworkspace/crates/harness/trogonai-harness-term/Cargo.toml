@@ -43,7 +43,7 @@ trogonai-harness-types = { workspace = true }
 trogonai-harness-usage = { workspace = true }
 trogonai-harness-workspace = { workspace = true }
 serde_json = { workspace = true }
-wit-bindgen = { version = "=0.62.0", default-features = true, features = ["async-spawn", "inter-task-wakeup"] }
+wit-bindgen = { workspace = true, features = ["async-spawn", "inter-task-wakeup"] }
 
 [lints.rust]
 unsafe_code = "deny"
