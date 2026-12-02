@@ -220,16 +220,16 @@ agent-client-protocol-http = { version = "=5.6.1", default-features = false, fea
 
 # MCP
 rmcp = { version = "3.0.0", default-features = false, features = ["client", "server", "transport-io", "transport-async-rw", "transport-streamable-http-server"] }
-schemars = "=1.2.1"
+schemars = "=1.2.3"
 
 # Async runtime & networking
-async-compat = "=0.2.6"
-async-nats = { version = "=0.51.0", default-features = false, features = ["aws-lc-rs"] }
+async-compat = "=0.2.7"
+async-nats = { version = "=0.53.0", default-features = false, features = ["aws-lc-rs"] }
 async-trait = "=0.1.92"
 axum = { version = "=0.8.9", features = ["ws"] }
-axum-server = { version = "=0.8.0", default-features = false, features = ["tls-rustls"] }
+axum-server = { version = "=0.9.2", default-features = false, features = ["tls-rustls"] }
 bollard = { version = "=0.20.2", default-features = false, features = ["pipe"] }
-bytes = "=1.12.1"
+bytes = "=1.12.2"
 base64 = "=0.23.1"
 bs58 = "=0.5.1"
 buffa = { version = "=0.9.2", features = ["json"] }
@@ -240,9 +240,9 @@ futures-channel = { version = "=0.3.34", default-features = false, features = ["
 futures-core = { version = "=0.3.34", default-features = false, features = ["alloc"] }
 futures-executor = "=0.3.34"
 futures-util = "=0.3.34"
-http-body-util = "=0.1.4"
+http-body-util = "=0.1.5"
 hyper = { version = "=1.12.0", default-features = false }
-hyper-util = { version = "=0.1.20", default-features = false, features = ["client", "client-legacy", "http1", "tokio"] }
+hyper-util = { version = "=0.1.21", default-features = false, features = ["client", "client-legacy", "http1", "tokio"] }
 hyperlocal = { version = "=0.9.1", default-features = false, features = ["client"] }
 tokio = "=1.54.1"
 tokio-rustls = { version = "=0.26.6", default-features = false, features = ["aws_lc_rs"] }
@@ -261,7 +261,7 @@ sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio",
 teloxide = { version = "=0.17.0", default-features = false, features = ["macros", "webhooks-axum", "rustls", "throttle"] }
 
 # Serialization
-confique = { version = "=0.4.0", features = ["toml"] }
+confique = { version = "=0.4.1", features = ["toml"] }
 self_cell = "=1.3.0"
 serde = { version = "=1.0.229", features = ["derive"] }
 semver = "=1.0.28"
@@ -275,7 +275,7 @@ clap = { version = "=4.6.7", features = ["derive", "env"] }
 # Observability
 opentelemetry = "=0.33.1"
 opentelemetry-appender-tracing = "=0.33.1"
-opentelemetry-otlp = "=0.33.0"
+opentelemetry-otlp = "=0.33.1"
 opentelemetry-proto = { version = "=0.33.1", default-features = false }
 opentelemetry-semantic-conventions = { version = "=0.32.1", features = ["semconv_experimental"] }
 opentelemetry_sdk = "=0.33.1"
@@ -294,7 +294,7 @@ twilight-http = { version = "=0.17.1", default-features = false, features = ["ru
 twilight-model = "=0.17.1"
 
 # Error handling
-anyhow = "=1.0.104"
+anyhow = "=1.0.105"
 thiserror = "=2.0.21"
 
 # SpiceDB / authzed gRPC (feature-gated SpiceDB-backed import gate)
@@ -308,34 +308,34 @@ object_store = { version = "=0.14.2", default-features = false, features = ["aws
 
 # Misc
 criterion = { version = "=0.8.2", default-features = false, features = ["async_tokio", "cargo_bench_support"] }
-aes-gcm = "=0.11.0"
+aes-gcm = "=0.11.1"
 fs2 = "=0.4.3"
 getrandom = "=0.4.3"
-goblin = { version = "=0.10.5", default-features = false, features = ["elf32", "elf64", "endian_fd", "std"] }
-httpmock = "=0.8.3"
+goblin = { version = "=0.10.7", default-features = false, features = ["elf32", "elf64", "endian_fd", "std"] }
+httpmock = "=0.9.0"
 libc = "=0.2.186"
 signal-hook-registry = "=1.4.8"
-nix = { version = "=0.31.2", default-features = false, features = ["fs", "signal", "term", "user"] }
+nix = { version = "=0.32.0", default-features = false, features = ["fs", "signal", "term", "user"] }
 chrono = "=0.4.45"
-ipnet = "=2.12.1"
+ipnet = "=2.12.2"
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 k8s-openapi = { version = "=0.28.0", features = ["latest"] }
-kube = { version = "=4.2.0", default-features = false, features = ["aws-lc-rs", "client", "runtime", "rustls-tls", "ws"] }
+kube = { version = "=4.2.1", default-features = false, features = ["aws-lc-rs", "client", "runtime", "rustls-tls", "ws"] }
 chrono-tz = "=0.10.4"
 ed25519-dalek = { version = "=2.2.0", features = ["std", "rand_core"] }
 ext4-view = { version = "=1.0.0", features = ["std"] }
-flate2 = "=1.1.10"
+flate2 = "=1.1.11"
 # Runs Wasm components in Hyperlight guests. The fork tracks a host release whose
 # snapshots save to and load from an OCI image layout, which cross-host restore needs.
 hyperlight-wasm = { git = "https://github.com/yordis/hyperlight-wasm.git", rev = "28b6c052eaf2c0eade8c73de48c530e29eccc422" }
 # The djs embedding API moves with the engine and djs publishes no crates, so it is pinned to a commit.
 djs-embed = { version = "=0.0.0", git = "https://github.com/earendil-works/djs", rev = "dd9480ebcf7193afdf6569bab7826fd187599f3d" }
-toml = "=1.1.8"
+toml = "=1.2.0"
 wasmtime = "=49.0.7"
 http = "=1.5.0"
 regex = "=1.12.3"
 http-auth = { version = "=0.1.10", default-features = false }
-oci-client = { version = "=0.17.0", default-features = false, features = ["rustls-tls"] }
+oci-client = { version = "=0.18.0", default-features = false, features = ["rustls-tls"] }
 olpc-cjson = "=0.1.4"
 regress = { version = "=0.12.0", features = ["utf16"] }
 reqwest = { version = "=0.12.28", default-features = false, features = ["json", "rustls-tls", "stream"] }
@@ -344,7 +344,7 @@ rustix = { version = "=1.1.6", default-features = false, features = ["fs", "std"
 russh = { version = "=0.61.2", default-features = false, features = ["aws-lc-rs", "flate2"] }
 sha2 = "=0.11.1"
 which = "=8.0.6"
-landlock = "=0.4.7"
+landlock = "=0.4.8"
 seccompiler = "=0.5.0"
 wiremock = "=0.6.5"
 windows = { version = "=0.62.2", features = [
@@ -380,19 +380,19 @@ windows = { version = "=0.62.2", features = [
 testcontainers-modules = { version = "=0.15.0", features = ["nats"] }
 tar = { version = "=0.4.46", default-features = false }
 tempfile = "=3.27.0"
-filetime = "=0.2.29"
+filetime = "=0.2.30"
 time = "=0.3.55"
-unicode-ident = "=1.0.24"
+unicode-ident = "=1.0.27"
 url = "=2.5.9"
-ureq = { version = "=3.4.2", default-features = false, features = ["rustls", "gzip"] }
+ureq = { version = "=3.5.2", default-features = false, features = ["rustls", "gzip"] }
 httparse = "=1.10.1"
 http-body = "=1.1.0"
 webpki-roots = "=1.0.12"
 ruzstd = "=0.9.1"
-signal-hook = { version = "=0.4.4", default-features = false }
+signal-hook = { version = "=0.4.6", default-features = false }
 webpki-root-certs = "=1.0.12"
-deno_core = "=0.410.0"
-walkdir = "=2.5.0"
+deno_core = "=0.413.0"
+walkdir = "=2.5.1"
 uuid = { version = "=1.24.0", features = ["v4", "v7"] }
 prost = "=0.14.3"
 prost-reflect = "=0.14.7"
@@ -401,15 +401,15 @@ serde_urlencoded = "=0.7.1"
 serde_yaml = "=0.9.34"
 wasmtime-wasi = "=49.0.7"
 wasmtime-wasi-http = "=49.0.7"
-wat = "=1.258.3"
-wasmparser = "=0.258.3"
+wat = "=1.263.0"
+wasmparser = "=0.263.0"
 wit-bindgen = "=0.63.0"
 
 # Auth callout
 hex = "=0.4.3"
 rand_core = { version = "=0.6.4", features = ["getrandom", "std"] }
 secrecy = "=0.10.3"
-sigstore = { version = "=0.14.0", default-features = false, features = ["cosign", "registry", "rustls-tls", "verify"] }
+sigstore = { version = "=0.15.0", default-features = false, features = ["cosign", "registry", "rustls-tls", "verify"] }
 zeroize = "=1.8.2"
 hmac = "=0.13.0"
 hkdf = "=0.13.0"
@@ -418,22 +418,22 @@ nats-jwt-rs = "=0.1.1"
 nkeys = { version = "=0.4.5", features = ["xkeys"] }
 rustls = { version = "=0.23.46", default-features = false, features = ["aws-lc-rs", "std"] }
 rustls-pemfile = "=2.2.0"
-rustls-pki-types = { version = "=1.15.1", default-features = false, features = ["std"] }
-rustls-webpki = { version = "=0.103.16", default-features = false, features = ["std", "alloc", "ring"] }
+rustls-pki-types = { version = "=1.16.0", default-features = false, features = ["std"] }
+rustls-webpki = { version = "=0.103.17", default-features = false, features = ["std", "alloc", "ring"] }
 x509-parser = "=0.18.1"
 spiffe = { version = "=0.19.0", default-features = false }
 
 # Sandbox egress proxy
-aho-corasick = "=1.1.4"
+aho-corasick = "=1.1.5"
 rcgen = { version = "=0.14.8", default-features = false, features = ["aws_lc_rs", "pem", "x509-parser"] }
 rsa = { version = "=0.9.10", features = ["pem"] }
 rustls-native-certs = "=0.8.3"
-sha1 = "=0.10.7"
+sha1 = "=0.11.0"
 socket2 = { version = "=0.6.5", features = ["all"] }
 subtle = "=2.6.1"
 # The local UTC offset and zone abbreviation for a timestamp, from TZ or the
 # system zone, without unsafe or a libc lookup.
-jiff = { version = "=0.2.38", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+jiff = { version = "=1.0.3", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 
 # The harness host tests compile wasm components with Cranelift on every run.
 # Unoptimized, that takes long enough under load to outlast the tests'

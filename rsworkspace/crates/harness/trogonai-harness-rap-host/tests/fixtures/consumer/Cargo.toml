@@ -9,12 +9,12 @@ publish = false
 
 [dev-dependencies]
 async-trait = "0.1"
-bytes = "=1.12.1"
+bytes = "=1.12.2"
 futures-util = { version = "0.3", features = ["std"] }
 getrandom = "=0.4.3"
 http = "=1.5.0"
 http-body = "=1.1.0"
-http-body-util = "=0.1.4"
+http-body-util = "=0.1.5"
 httparse = "=1.10.1"
 hyper = { version = "=1.11.1", default-features = false, features = ["http1", "server"] }
 hyper-util = { version = "=0.1.21", default-features = false, features = ["tokio"] }
