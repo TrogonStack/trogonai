@@ -1,6 +1,7 @@
-# Pullfrog runs its agent here. The Pullfrog GitHub App starts every run with a
-# workflow_dispatch on main, and the agent reaches models through agentgateway
-# on the tailnet.
+# Runs Pullfrog's open-source agent entirely on our side: a workflow_dispatch on
+# main starts it, the model is the Sparks behind agentgateway on the tailnet, and
+# GitHub is reached with this job's own GITHUB_TOKEN. Pullfrog's hosted service
+# and its GitHub App are not involved.
 #
 # The tailnet identity and the Secret Manager grant behind this job admit only a
 # workflow_dispatch run of this file as it is on refs/heads/main, on a
@@ -72,12 +73,29 @@ jobs:
         run: mise run --skip-tools github:workflows:pullfrog:drop-google-credentials
 
       - name: Run agent
-        uses: pullfrog/pullfrog@03ad51f7989b8c777788833405cb3b351de312d4 # v0.1.137
+        uses: pullfrog/pullfrog@19ed08a1c60d607423b3096ae625ddb70bc161ca # v0.1.142
         with:
           prompt: ${{ inputs.prompt }}
+          push: disabled
+          progress_comments: disabled
         env:
-          ANTHROPIC_BASE_URL: ${{ steps.gateway.outputs.url }}/ai/sparks
-          ANTHROPIC_API_KEY: ${{ steps.gateway.outputs.api_key }}
+          # With GH_TOKEN set the action uses it for git and its GitHub tools
+          # instead of minting a Pullfrog App token through Pullfrog's API.
+          GH_TOKEN: ${{ github.token }}
+          # Every other call the action makes to Pullfrog's API (run context,
+          # run telemetry, learnings) goes to API_URL, which defaults to
+          # pullfrog.com and would carry the GH_TOKEN and an OIDC token with it.
+          # A .invalid name never resolves, so those calls fail before leaving
+          # the runner and the action falls back to its defaults.
+          API_URL: https://pullfrog.invalid
+          # The model is picked here because no Pullfrog console is used.
+          PULLFROG_MODEL: openai-compatible/byok
+          OPENAI_COMPATIBLE_BASE_URL: ${{ steps.gateway.outputs.url }}/ai/sparks/v1
+          OPENAI_COMPATIBLE_API_KEY: ${{ steps.gateway.outputs.api_key }}
+          OPENAI_COMPATIBLE_MODEL: qwen3.6-35b-a3b
+          # vLLM's --max-model-len for this model in the homelab Sparks profile.
+          OPENAI_COMPATIBLE_CONTEXT: "262144"
+          OPENAI_COMPATIBLE_MAX_OUTPUT: "32768"
           GOOGLE_APPLICATION_CREDENTIALS: ""
           CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE: ""
           GOOGLE_GHA_CREDS_PATH: ""
