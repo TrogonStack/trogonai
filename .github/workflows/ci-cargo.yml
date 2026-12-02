@@ -46,7 +46,7 @@ jobs:
           install-args: rust python buf cargo:cargo-component cargo:wasm-tools github:WebAssembly/wasi-sdk
 
       - name: Cache dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: v1-cargo
           workspaces: rsworkspace -> target
@@ -96,7 +96,7 @@ jobs:
           install-args: rust python buf cargo:cargo-component cargo:wasm-tools github:WebAssembly/wasi-sdk
 
       - name: Cache dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: v1-cargo-release
           workspaces: rsworkspace -> target
@@ -124,7 +124,7 @@ jobs:
         run: mise run --skip-tools github:workflows:ci-cargo:docker-require
 
       - name: Cache dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: v1-cargo-docker
           workspaces: rsworkspace -> target

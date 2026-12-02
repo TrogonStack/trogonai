@@ -113,7 +113,7 @@ jobs:
         uses: ./.github/actions/setup-rust
 
       - name: Cache dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: v1-harness-wasm
           workspaces: rsworkspace -> target
@@ -141,7 +141,7 @@ jobs:
           install-args: rust cargo:cargo-fuzz
 
       - name: Cache dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: v1-harness
           workspaces: rsworkspace/fuzz/trogonai-harness-fuzz -> target
@@ -152,7 +152,7 @@ jobs:
 
       - name: Upload crashing inputs
         if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: harness-fuzz-artifacts
           path: rsworkspace/fuzz/trogonai-harness-fuzz/artifacts
@@ -175,7 +175,7 @@ jobs:
           install-args: rust python
 
       - name: Cache dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: v1-harness
           workspaces: rsworkspace -> target
@@ -191,7 +191,7 @@ jobs:
       # medians to tighten them from.
       - name: Upload Criterion estimates
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: harness-criterion-${{ github.run_attempt }}
           path: rsworkspace/target/criterion/**/new/estimates.json
@@ -214,7 +214,7 @@ jobs:
           install-args: rust github:mattzcarey/everystate
 
       - name: Cache dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: v1-harness
           workspaces: rsworkspace -> target
@@ -275,7 +275,7 @@ jobs:
           install-args: rust cargo:cargo-fuzz
 
       - name: Cache dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: v1-harness
           workspaces: rsworkspace/fuzz/trogonai-harness-fuzz -> target
@@ -315,7 +315,7 @@ jobs:
 
       - name: Upload the crashing input
         if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: harness-fuzz-crash-${{ matrix.target }}
           path: rsworkspace/fuzz/trogonai-harness-fuzz/artifacts/${{ matrix.target }}

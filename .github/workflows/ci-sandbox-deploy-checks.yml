@@ -38,7 +38,7 @@ jobs:
           persist-credentials: false
 
       - name: Install chart tools
-        uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
+        uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
         with:
           install_args: aqua:helm/helm aqua:mikefarah/yq aqua:prometheus/prometheus
           cache_save: ${{ github.ref == 'refs/heads/main' }}
