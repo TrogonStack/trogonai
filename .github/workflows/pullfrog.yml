@@ -1,5 +1,6 @@
 # Runs Pullfrog's open-source agent entirely on our side: a workflow_dispatch on
-# main starts it, the model is the Sparks behind agentgateway on the tailnet, and
+# main starts it, either from a person or from pullfrog-trigger.yml for a pull
+# request opened from a branch of this repository, the model is the Sparks behind agentgateway on the tailnet, and
 # GitHub is reached with this job's own GITHUB_TOKEN. Pullfrog's hosted service
 # and its GitHub App are not involved.
 #
@@ -23,8 +24,16 @@ on:
       name:
         type: string
         description: Run name
+      pull_request:
+        type: string
+        description: Pull request number, when the run reviews one
 
 permissions: {}
+
+# A push to a pull request replaces the review of the commit before it.
+concurrency:
+  group: pullfrog-${{ inputs.pull_request || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   pullfrog:
@@ -33,6 +42,7 @@ jobs:
     permissions:
       id-token: write
       contents: read
+      pull-requests: write
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
