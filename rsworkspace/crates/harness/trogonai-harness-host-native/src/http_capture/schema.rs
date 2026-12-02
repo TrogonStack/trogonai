@@ -5,6 +5,7 @@ use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use trogonai_harness_host::{HttpError, HttpRequest, Redirects};
+use trogonai_harness_types::ContentHash;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "encoding", rename_all = "snake_case")]
@@ -12,6 +13,36 @@ pub(super) enum Payload {
     Json { event: Value },
     Utf8 { text: String },
     Base64 { data: String },
+}
+
+/// The record format; version 2 replaced the `scrubbed` flag with [`Redaction`].
+pub(super) const SCHEMA_VERSION: u32 = 2;
+
+/// Headers that carry credentials. The recorder never writes their values.
+const CREDENTIAL_HEADERS: [&str; 5] = ["authorization", "proxy-authorization", "x-api-key", "api-key", "cookie"];
+
+/// How much private data a record has had removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Redaction {
+    /// Live capture: credential headers hashed, everything else as sent.
+    Credentials,
+    /// Fixture export: the full [`super::ScrubPolicy`] has run.
+    Fixture,
+}
+
+/// Replaces credential header values with a short digest so requests stay
+/// correlatable without the secret ever reaching the capture file.
+fn redact_credentials(headers: &mut BTreeMap<String, String>) {
+    for (name, value) in headers.iter_mut() {
+        if CREDENTIAL_HEADERS
+            .iter()
+            .any(|header| name.eq_ignore_ascii_case(header))
+        {
+            let digest = ContentHash::of(value.as_bytes()).to_string();
+            *value = format!("sha256:{}", &digest[..12]);
+        }
+    }
 }
 
 impl Payload {
@@ -118,11 +149,14 @@ pub(super) enum Event {
 }
 
 impl Event {
+    /// The recorded form of a request, with credential headers hashed.
     pub fn request(request: &HttpRequest) -> Self {
+        let mut headers = request.headers.clone();
+        redact_credentials(&mut headers);
         Self::Request {
             method: request.method.as_str().to_owned(),
             path: request.url.clone(),
-            headers: request.headers.clone(),
+            headers,
             redirects: request.redirects == Redirects::Followed,
             body_present: request.body.is_some(),
             payload: Payload::new(request.body.as_deref().unwrap_or_default()),
@@ -147,8 +181,7 @@ pub(super) struct Record {
     pub transport: String,
     pub request_index: u64,
     pub payload_bytes: usize,
-    #[serde(default)]
-    pub scrubbed: bool,
+    pub redaction: Redaction,
     #[serde(flatten)]
     pub event: Event,
 }
