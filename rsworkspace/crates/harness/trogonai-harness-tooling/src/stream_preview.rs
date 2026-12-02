@@ -14,12 +14,7 @@
 //! happen to abut. A preview whose budget was never reached holds a head and a
 //! tail that overlap, and the overlap is subtracted rather than shown twice.
 
-use std::fmt::Write as _;
-
-use trogonai_harness_text::ModelText;
-
-mod constants;
-use constants::WRITE_CANNOT_FAIL;
+use trogonai_harness_text::{ModelText, utf8_prefix_end, utf8_suffix_start};
 
 /// A bounded head and tail of a stream that may never end.
 ///
@@ -88,8 +83,16 @@ impl StreamPreview {
     /// Closes the preview and hands back what it kept.
     ///
     /// Taking the preview by value here means there is no second snapshot to take.
+    ///
+    /// When the middle was dropped, each end is cut back to a whole character: a
+    /// half kept with a broken character in it is not text, and would be shown
+    /// as nothing at all.
     #[must_use]
-    pub fn finish(self) -> StreamPreviewSnapshot {
+    pub fn finish(mut self) -> StreamPreviewSnapshot {
+        if self.total_bytes > self.max_bytes {
+            self.head.truncate(utf8_prefix_end(&self.head));
+            self.tail.drain(..utf8_suffix_start(&self.tail));
+        }
         StreamPreviewSnapshot {
             head: self.head,
             tail: self.tail,
@@ -144,50 +147,65 @@ impl StreamPreviewSnapshot {
     ///
     /// A stream that produced nothing gets no envelope at all rather than an empty one, because
     /// an empty envelope reads as a command that answered.
+    #[must_use]
+    pub fn envelope(&self, label: &str) -> String {
+        if self.total_bytes == 0 {
+            return String::new();
+        }
+        format!("<{label}>\n{}</{label}>\n", self.text())
+    }
+
+    /// The stream as the model is shown it, ending a line.
+    ///
+    /// Whole when nothing was dropped; otherwise its two ends, with a line between them saying
+    /// how many bytes were left out.
     ///
     /// Whether the middle was dropped is answered by the byte count rather than
     /// by whether the two halves happen to abut: a preview whose budget was
     /// never reached still holds a head and a tail that overlap, and joining
     /// them without accounting for the overlap would show the middle twice.
     #[must_use]
-    pub fn envelope(&self, label: &str) -> String {
+    pub fn text(&self) -> String {
+        let mut text = String::new();
         if self.total_bytes == 0 {
-            return String::new();
+            return text;
         }
-
-        let mut envelope = format!("<{label}>\n");
         if self.is_truncated() {
-            let omitted = self.total_bytes - self.max_bytes;
-            push_kept(&mut envelope, &self.head);
-            writeln!(envelope, "[... {omitted} bytes truncated ...]").expect(WRITE_CANNOT_FAIL);
-            push_kept(&mut envelope, &self.tail);
+            let omitted = self.total_bytes - self.head.len() - self.tail.len();
+            push_kept(&mut text, &self.head);
+            text.push_str(&truncation_line(omitted));
+            push_kept(&mut text, &self.tail);
         } else {
             let overlap = (self.head.len() + self.tail.len()).saturating_sub(self.total_bytes);
             let mut whole = self.head.clone();
             if self.tail.len() > overlap {
                 whole.extend_from_slice(&self.tail[overlap..]);
             }
-            push_line(&mut envelope, ModelText::from_bytes(&whole).as_str());
+            push_line(&mut text, ModelText::from_bytes(&whole).as_str());
         }
-        writeln!(envelope, "</{label}>").expect(WRITE_CANNOT_FAIL);
-        envelope
+        text
     }
 }
 
+/// The line that stands in for the bytes dropped between two kept ends.
+pub(crate) fn truncation_line(omitted: usize) -> String {
+    format!("[... {omitted} bytes truncated ...]\n")
+}
+
 /// Writes one kept half, and nothing at all when that half is empty.
-fn push_kept(envelope: &mut String, kept: &[u8]) {
+fn push_kept(text: &mut String, kept: &[u8]) {
     let safe = ModelText::from_bytes(kept);
     if safe.as_str().is_empty() {
         return;
     }
-    push_line(envelope, safe.as_str());
+    push_line(text, safe.as_str());
 }
 
 /// Writes text that is to end a line, without doubling a newline it already has.
-fn push_line(envelope: &mut String, text: &str) {
-    envelope.push_str(text);
+fn push_line(out: &mut String, text: &str) {
+    out.push_str(text);
     if !text.ends_with('\n') {
-        envelope.push('\n');
+        out.push('\n');
     }
 }
 

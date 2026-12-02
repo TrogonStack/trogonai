@@ -46,7 +46,7 @@ pub enum ShellRunError {
     /// The run outlasted the time it was given.
     #[error("the command outlasted the time it was given")]
     TimedOut,
-    /// There was more output than the result may carry, and nowhere to put it.
+    /// Output past the allowance could not be written to the artifact store the run was given.
     #[error("the command wrote more than could be kept: {0}")]
     Spill(#[source] ArtifactError),
     /// The command could not be started, or could not be read.
@@ -163,9 +163,8 @@ impl<'run> ShellRun<'run> {
 
     /// The same run, putting output past the allowance into `artifacts`.
     ///
-    /// A run with nowhere to spill still runs; it fails only if it writes past
-    /// what it may carry, which is the point at which there is something that
-    /// would be lost.
+    /// A run with nowhere to spill still runs to the end; past its allowance it
+    /// keeps the two ends of each stream and counts what fell between them.
     #[must_use]
     pub const fn spilling_to(mut self, artifacts: &'run dyn CommandArtifacts) -> Self {
         self.artifacts = Some(artifacts);
@@ -567,17 +566,23 @@ impl ShellOutput {
                 stderr_preview: self.stderr_preview,
                 cancelled,
             }),
-            None => format_command_result(&CommandResultSnapshot {
-                command: command.to_owned(),
-                cwd: cwd.to_owned(),
-                status: self.status,
-                stdout_display: self.stdout,
-                stderr_display: self.stderr,
-                stdout_bytes: self.stdout_bytes,
-                stderr_bytes: self.stderr_bytes,
-                output_incomplete: self.completeness.is_incomplete(),
-                duration_ms: Some(duration_ms),
-            }),
+            None => {
+                let mut result = format_command_result(&CommandResultSnapshot {
+                    command: command.to_owned(),
+                    cwd: cwd.to_owned(),
+                    status: self.status,
+                    stdout_display: self.stdout,
+                    stderr_display: self.stderr,
+                    stdout_bytes: self.stdout_bytes,
+                    stderr_bytes: self.stderr_bytes,
+                    output_incomplete: self.completeness.is_incomplete(),
+                    duration_ms: Some(duration_ms),
+                });
+                if let Some(command_result) = result.command_result.as_mut() {
+                    command_result.truncated = self.truncated;
+                }
+                result
+            }
         }
     }
 }
@@ -587,7 +592,9 @@ impl ShellOutput {
 /// Output is held in memory until there is more of it than the result may carry, and from then
 /// on it is written to an artifact instead. The two ends of each stream are kept the whole way,
 /// at a cost that does not depend on how much went past, so a run that spilled can still be
-/// reported by what it started with and what it ended with.
+/// reported by what it started with and what it ended with. A run with no artifact to spill
+/// into is reported by those two ends alone: it is not stopped for having said too much, since
+/// a test runner's verdict or a loader's count is on its last line.
 #[derive(Debug)]
 struct OutputCollector<'run> {
     keep_at_most: usize,
@@ -636,6 +643,12 @@ impl<'run> OutputCollector<'run> {
             return artifact.append(stream, bytes).await;
         }
 
+        if self.artifacts.is_none() && self.total_bytes() > self.keep_at_most {
+            // The previews hold the two ends, and they are what this run reports.
+            self.stdout = Vec::new();
+            self.stderr = Vec::new();
+            return Ok(());
+        }
         match stream {
             Stream::Stdout => self.stdout.extend_from_slice(bytes),
             Stream::Stderr => self.stderr.extend_from_slice(bytes),
@@ -685,13 +698,21 @@ impl<'run> OutputCollector<'run> {
     ) -> Result<ShellOutput, ArtifactError> {
         let truncated = self.total_bytes() > self.keep_at_most;
         let Some(artifact) = self.artifact else {
+            let (stdout, stderr) = if truncated {
+                (self.stdout_preview.finish().text(), self.stderr_preview.finish().text())
+            } else {
+                (
+                    String::from_utf8_lossy(&self.stdout).into_owned(),
+                    String::from_utf8_lossy(&self.stderr).into_owned(),
+                )
+            };
             return Ok(ShellOutput {
                 status,
-                stdout: String::from_utf8_lossy(&self.stdout).into_owned(),
-                stderr: String::from_utf8_lossy(&self.stderr).into_owned(),
+                stdout,
+                stderr,
                 stdout_bytes: self.stdout_bytes,
                 stderr_bytes: self.stderr_bytes,
-                truncated: false,
+                truncated,
                 files: None,
                 stdout_preview: StreamPreviewSnapshot::default(),
                 stderr_preview: StreamPreviewSnapshot::default(),

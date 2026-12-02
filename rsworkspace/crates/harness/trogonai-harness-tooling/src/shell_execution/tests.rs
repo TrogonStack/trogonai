@@ -266,6 +266,31 @@ fn a_run_with_nowhere_to_put_the_rest_says_so_rather_than_dropping_it() {
 }
 
 #[test]
+fn a_run_with_no_artifact_store_keeps_both_ends_and_its_own_status() {
+    let argv = login_shell();
+    let spawn = ScriptedPipeline::answering(vec![
+        wrote(PipelineStream::Stdout, b"running 400 tests\n"),
+        wrote(PipelineStream::Stdout, &b"test ok\n".repeat(50)),
+        wrote(PipelineStream::Stdout, b"VERDICT: 3 failed\n"),
+        PipelineEvent::Ended {
+            completeness: OutputCompleteness::Complete,
+            status: ExitStatus::Code(3),
+        },
+    ]);
+
+    let result = ran(&ShellRun::of("test", "/workspace", &argv).keeping_at_most(128), &spawn)
+        .expect("a run past its allowance still finishes");
+
+    assert!(result.output.contains("running 400 tests"), "{result:?}");
+    assert!(result.output.contains("bytes truncated ...]"), "{result:?}");
+    assert!(result.output.contains("VERDICT: 3 failed"), "{result:?}");
+    let command = result.command_result.expect("a command result");
+    assert_eq!(command.exit_code, Some(3));
+    assert!(command.truncated);
+    assert_eq!(command.stdout_bytes, 436);
+}
+
+#[test]
 fn a_run_stopped_after_it_had_written_something_still_reports_what_it_wrote() {
     let argv = login_shell();
     let kept = Kept::default();
