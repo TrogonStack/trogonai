@@ -8,7 +8,7 @@ use trogon_sandbox_contract::{
 use super::dispatch_transaction_error::DispatchTransactionError;
 use super::lock::lock;
 use super::*;
-use crate::quota::{AttemptQuotaLimits, AttemptQuotaReservation};
+use crate::quota::{AttemptQuotaReservation, QuotaLimits};
 
 /// How a re-sent dispatch ended. See [`BrokerCore::send_stored_dispatch`].
 pub(super) enum StoredDispatchOutcome {
@@ -56,12 +56,14 @@ impl BrokerCore {
         lock
     }
 
-    pub(super) fn quota_limits(&self) -> AttemptQuotaLimits {
-        AttemptQuotaLimits {
+    pub(super) fn quota_limits(&self) -> QuotaLimits {
+        QuotaLimits {
             cpu: self.config.default_cpu_cap,
             wall: self.config.default_wall_cap,
             active: self.config.default_active_lease_cap,
             max_lease_lifetime_seconds: self.lifetime.max_lease_lifetime_seconds,
+            // Prewarm caps have no configuration yet.
+            ..QuotaLimits::built_in()
         }
     }
 

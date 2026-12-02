@@ -179,7 +179,6 @@ impl BrokerCore {
                     marker.recorded_at,
                     refund.cpu_seconds,
                     refund.wall_seconds,
-                    &self.quota_limits(),
                 )
                 .await?
         } else {

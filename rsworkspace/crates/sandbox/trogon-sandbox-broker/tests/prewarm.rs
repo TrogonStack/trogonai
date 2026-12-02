@@ -19,7 +19,7 @@ use trogon_sandbox_broker::metrics::BrokerMetrics;
 use trogon_sandbox_broker::prewarm::{
     InMemoryPrewarmStore, PrewarmController, PrewarmState, PrewarmStore, build_prewarm_request,
 };
-use trogon_sandbox_broker::quota::{InMemoryQuotaStore, PrewarmQuota, QuotaStore};
+use trogon_sandbox_broker::quota::{InMemoryQuotaStore, PrewarmUsage, QuotaLimits, QuotaStore};
 use trogon_sandbox_broker::resolved_digest::InMemoryResolvedDigestStore;
 use trogon_sandbox_broker::snapshot_tag::{InMemorySnapshotTagAuditor, InMemorySnapshotTagStore};
 use trogon_sandbox_broker::snapshot_tracker::{InMemoryLiveSnapshotStore, LiveSnapshotStore};
@@ -283,14 +283,13 @@ async fn prewarm_quota_stops_dispatches_at_cap() -> TestResult {
     inject_worker(&registry, &digest, 0).await?;
 
     let quota = Arc::new(InMemoryQuotaStore::new());
+    let limits = QuotaLimits::built_in();
     quota
-        .seed_prewarm_quota(
+        .seed_prewarm_usage(
             &tenant,
-            PrewarmQuota {
-                active_count: 2,
-                count_cap: 2,
+            PrewarmUsage {
+                active_count: limits.prewarm_count,
                 total_cpu_seconds: 0,
-                cpu_cap: 3600,
             },
         )
         .await;
@@ -308,7 +307,7 @@ async fn prewarm_quota_stops_dispatches_at_cap() -> TestResult {
     assert_eq!(dispatched, 0);
     assert_eq!(dispatch_count.load(Ordering::SeqCst), 0);
 
-    let denied = quota.check_prewarm_dispatch(&tenant, 60).await;
+    let denied = quota.check_prewarm_dispatch(&tenant, 60, &limits).await;
     assert!(matches!(denied, Err(LeaseError::PrewarmQuotaExceeded { .. })));
     Ok(())
 }

@@ -460,13 +460,9 @@ impl BrokerCore {
                 let live = self.quota.snapshot_live_store().ok_or_else(|| LeaseError::Backend {
                     message: "snapshot live projection is unavailable".into(),
                 })?;
-                let confirmation = crate::snapshot_tracker::account_snapshot_published(
-                    live.as_ref(),
-                    self.quota.as_ref(),
-                    self.quota.snapshot_defaults(),
-                    &published,
-                )
-                .await;
+                let confirmation =
+                    crate::snapshot_tracker::account_snapshot_published(live.as_ref(), self.quota.as_ref(), &published)
+                        .await;
                 if !matches!(
                     confirmation,
                     trogon_sandbox_contract::SnapshotAccountingResponse::Committed {

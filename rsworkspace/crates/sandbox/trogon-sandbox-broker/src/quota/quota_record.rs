@@ -3,29 +3,27 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use super::attempt_quota_limits::AttemptQuotaLimits;
 use super::pending_attempt_quota::PendingAttemptQuota;
-use super::prewarm_quota::PrewarmQuota;
-use super::snapshot_quota::SnapshotQuota;
+use super::prewarm_usage::PrewarmUsage;
+use super::quota_limits::QuotaLimits;
+use super::snapshot_usage::SnapshotUsage;
 use crate::constants::{
-    DEFAULT_ACTIVE_LEASE_CAP, DEFAULT_QUOTA_CPU_SECONDS, DEFAULT_QUOTA_WALL_SECONDS, MAX_REFUND_RECEIPT_BYTES,
-    MAX_REFUND_RECEIPTS, REFUND_RECEIPT_OVERHEAD_BYTES, REFUND_RECEIPT_RETENTION,
+    MAX_REFUND_RECEIPT_BYTES, MAX_REFUND_RECEIPTS, REFUND_RECEIPT_OVERHEAD_BYTES, REFUND_RECEIPT_RETENTION,
 };
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// A tenant's usage for one month. Carries no caps: every check reads them from the broker's configuration
+/// ([`QuotaLimits`]), so a configuration change applies mid-month and a new month's record cannot pick up stale caps.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct QuotaRecord {
     pub cpu_seconds_used: u32,
     pub wall_seconds_used: u32,
-    pub cap_cpu_seconds: u32,
-    pub cap_wall_seconds: u32,
+    /// Snapshot usage recorded before snapshot accounting moved to its own store. Read only to carry it over.
     #[serde(default)]
-    pub snapshot: SnapshotQuota,
+    pub snapshot: SnapshotUsage,
     #[serde(default)]
     pub active_leases: u32,
-    #[serde(default = "default_active_lease_cap")]
-    pub active_lease_cap: u32,
     #[serde(default)]
-    pub prewarm: PrewarmQuota,
+    pub prewarm: PrewarmUsage,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_attempt: Option<PendingAttemptQuota>,
     /// Releases already refunded to this record, by lease id, with the Unix
@@ -38,62 +36,10 @@ pub struct QuotaRecord {
     pub refunded_releases: BTreeMap<String, u64>,
 }
 
-fn default_active_lease_cap() -> u32 {
-    DEFAULT_ACTIVE_LEASE_CAP
-}
-
 impl QuotaRecord {
-    /// A record for a tenant seen for the first time through a counter other than CPU or wall time.
-    pub(super) fn on_demand() -> Self {
-        Self::new(DEFAULT_QUOTA_CPU_SECONDS, DEFAULT_QUOTA_WALL_SECONDS)
-    }
-
-    /// An empty record for a month, with the broker's configured caps.
-    pub(super) fn with_limits(limits: &AttemptQuotaLimits) -> Self {
-        Self {
-            active_lease_cap: limits.active,
-            ..Self::new(limits.cpu, limits.wall)
-        }
-    }
-
-    pub fn new(cap_cpu_seconds: u32, cap_wall_seconds: u32) -> Self {
-        Self {
-            cpu_seconds_used: 0,
-            wall_seconds_used: 0,
-            cap_cpu_seconds,
-            cap_wall_seconds,
-            snapshot: SnapshotQuota::default(),
-            active_leases: 0,
-            active_lease_cap: default_active_lease_cap(),
-            prewarm: PrewarmQuota::default(),
-            pending_attempt: None,
-            refunded_releases: BTreeMap::new(),
-        }
-    }
-
-    pub fn with_snapshot_quota(
-        cap_cpu_seconds: u32,
-        cap_wall_seconds: u32,
-        snapshot: SnapshotQuota,
-        active_lease_cap: u32,
-    ) -> Self {
-        Self {
-            cpu_seconds_used: 0,
-            wall_seconds_used: 0,
-            cap_cpu_seconds,
-            cap_wall_seconds,
-            snapshot,
-            active_leases: 0,
-            active_lease_cap,
-            prewarm: PrewarmQuota::default(),
-            pending_attempt: None,
-            refunded_releases: BTreeMap::new(),
-        }
-    }
-
-    pub fn would_exceed(&self, cpu_seconds: u32, wall_seconds: u32) -> bool {
-        self.cpu_seconds_used.saturating_add(cpu_seconds) > self.cap_cpu_seconds
-            || self.wall_seconds_used.saturating_add(wall_seconds) > self.cap_wall_seconds
+    pub fn would_exceed(&self, cpu_seconds: u32, wall_seconds: u32, limits: &QuotaLimits) -> bool {
+        self.cpu_seconds_used.saturating_add(cpu_seconds) > limits.cpu
+            || self.wall_seconds_used.saturating_add(wall_seconds) > limits.wall
     }
 
     pub fn consume(&mut self, cpu_seconds: u32, wall_seconds: u32) {
@@ -142,8 +88,8 @@ impl QuotaRecord {
         self.active_leases
     }
 
-    pub fn at_active_lease_cap(&self) -> bool {
-        self.active_leases >= self.active_lease_cap
+    pub fn at_active_lease_cap(&self, limits: &QuotaLimits) -> bool {
+        self.active_leases >= limits.active
     }
 
     pub fn increment_active_leases(&mut self) {

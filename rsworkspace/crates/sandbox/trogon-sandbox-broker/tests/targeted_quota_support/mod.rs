@@ -311,13 +311,10 @@ fn quota_diagnostic(record: Option<&QuotaRecord>) -> String {
     match record {
         None => "record absent".to_string(),
         Some(record) => format!(
-            "cpu {}/{} wall {}/{} active {}/{} pending {}",
+            "cpu {} wall {} active {} pending {}",
             record.cpu_seconds_used,
-            record.cap_cpu_seconds,
             record.wall_seconds_used,
-            record.cap_wall_seconds,
             record.active_leases,
-            record.active_lease_cap,
             record.pending_attempt.is_some(),
         ),
     }
@@ -606,7 +603,6 @@ async fn run_inner(scenario: &'static Scenario, ending: Ending) -> Result<(), Fa
     }
     let held = held.ok_or("successful quota admission must persist its finite record")?;
     assert_eq!(usage(&held), (CPU_CAP, TTL_SECONDS, 1));
-    assert_eq!((held.cap_cpu_seconds, held.cap_wall_seconds), (CPU_CAP, WALL_CAP));
     assert!(held.pending_attempt.is_none());
 
     match ending {
@@ -618,10 +614,6 @@ async fn run_inner(scenario: &'static Scenario, ending: Ending) -> Result<(), Fa
         .await?
         .ok_or("the quota record vanished")?;
     assert_eq!(usage(&released), (0, 0, 0));
-    assert_eq!(
-        (released.cap_cpu_seconds, released.cap_wall_seconds),
-        (CPU_CAP, WALL_CAP)
-    );
     let attempt = {
         let state = worker.state.lock().await;
         assert_eq!(

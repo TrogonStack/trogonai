@@ -11,18 +11,16 @@ use super::live_artifact::LiveArtifact;
 use super::refusal_result::Result;
 use super::snapshot_accounting_store::SnapshotAccountingStore;
 use crate::constants::{SNAPSHOT_ACCOUNTING_MAX_INTENT_BYTES, SNAPSHOT_ACCOUNTING_MAX_TENANTS};
-use crate::quota::SnapshotQuota;
+use crate::quota::{SnapshotCaps, SnapshotUsage};
 
 impl SnapshotAccountingStore {
     pub async fn apply_publication(
         &self,
         event: &SnapshotPublished,
-        defaults: SnapshotQuota,
-        legacy: Option<SnapshotQuota>,
+        caps: SnapshotCaps,
+        legacy: Option<SnapshotUsage>,
     ) -> Result<ConfirmedPublication> {
-        if let Some(observed) = legacy.as_ref()
-            && (observed.count_used != 0 || observed.bytes_used != 0)
-        {
+        if let Some(observed) = legacy.as_ref().filter(|usage| !usage.is_empty()) {
             self.quarantine_legacy(&event.tenant, observed).await?;
             return Err(Refusal::LegacyUnconfirmed);
         }
@@ -62,15 +60,7 @@ impl SnapshotAccountingStore {
                 if fence.pending_delete.is_some() {
                     return Err(Refusal::Pending);
                 }
-                if row.quota.is_none() {
-                    if legacy
-                        .as_ref()
-                        .is_some_and(|quota| quota.count_used != 0 || quota.bytes_used != 0)
-                    {
-                        return Err(Refusal::LegacyUnconfirmed);
-                    }
-                    row.quota = Some(legacy.clone().unwrap_or_else(|| defaults.clone()));
-                }
+                row.quota.get_or_insert_default();
                 let existing = row.live.get(&event.digest);
                 if existing.is_some_and(|live| {
                     live.entry.bytes != event.bytes || live.entry.artifact_type != event.artifact_type
@@ -84,7 +74,7 @@ impl SnapshotAccountingStore {
                         .bytes_used
                         .checked_add(event.bytes)
                         .ok_or(Refusal::QuotaExceeded)?;
-                    if count > quota.count_cap || bytes > quota.bytes_cap {
+                    if count > caps.count || bytes > caps.bytes {
                         return Err(Refusal::QuotaExceeded);
                     }
                     quota.count_used = count;
