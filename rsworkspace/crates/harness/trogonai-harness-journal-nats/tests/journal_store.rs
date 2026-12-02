@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 
-use trogonai_harness_host::handoff::{ClaimRequest, HandoffError, HandoffStore, RecoveryLimit, WorkerId};
+use trogonai_harness_host::handoff::{ClaimAccess, ClaimRequest, HandoffError, HandoffStore, RecoveryLimit, WorkerId};
 use trogonai_harness_host::journal::{
     JournalCursor, JournalEpoch, JournalId, JournalStore, JournalStoreError, LoadBounds,
 };
@@ -198,6 +198,55 @@ fn a_store_needs_a_stream_binding_its_subjects() {
         open(nats::config("JOURNALS_I1", "journals.other")).unwrap_err(),
         JournalStoreError::Invalid
     );
+}
+
+/// A stored authority record never changes, so one that does not decode is
+/// refused for good, not answered as an outage the holder retries until its
+/// deadline.
+#[test]
+fn an_authority_record_that_does_not_decode_is_refused_not_retried() {
+    let fixture = NatsFixture::new();
+    let store = &fixture.store;
+    block_on(async {
+        let claim = store
+            .claim(ClaimRequest {
+                journal_id: id(),
+                worker: WorkerId::new("holder").unwrap(),
+                predecessor: None,
+                deadline: UnixMillis::new(60_000),
+                recovery_limit: RecoveryLimit::default(),
+            })
+            .await
+            .unwrap();
+        fixture.nats.block_on(async {
+            let context = fixture.nats.context();
+            let stream = context.get_stream("JOURNALS_I1").await.unwrap();
+            let record = stream.get_last_raw_message_by_subject("journals.i1.>").await.unwrap();
+            // The same record on the same head, in a shape the store does not know.
+            let mut headers = async_nats::HeaderMap::new();
+            for (name, values) in record.headers.iter() {
+                let name: &str = name.as_ref();
+                if !name.starts_with("Nats-") {
+                    headers.insert(name, values[0].as_str());
+                }
+            }
+            context
+                .publish_with_headers(record.subject, headers, r#"{"recoveries":0}"#.into())
+                .await
+                .unwrap()
+                .await
+                .unwrap();
+        });
+
+        let refused = HandoffError::Storage(JournalStoreError::Invalid);
+        assert_eq!(store.check(&claim), Err(refused));
+        assert_eq!(store.confirm_claim(&claim, ClaimAccess::Execution).await, Err(refused));
+        assert_eq!(
+            fixture.nats.store().scope_status(&id()).await,
+            Err(refused),
+            "a fresh handle refuses it too"
+        );
+    });
 }
 
 /// A claim's revocation reaches a waiter on another handle without waiting

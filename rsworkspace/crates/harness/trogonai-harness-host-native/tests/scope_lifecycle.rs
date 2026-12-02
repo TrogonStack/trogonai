@@ -70,7 +70,7 @@ impl Drop for NativeFixture {
 trogonai_harness_host::scope_cases!(NativeFixture::new());
 
 #[test]
-fn scope_bearing_native_formats_refuse_missing_or_stripped_policy_records() {
+fn native_state_refuses_an_authority_without_its_policy_records() {
     futures_executor::block_on(async {
         let fixture = NativeFixture::new();
         let id = JournalId::new("native-scope-format").unwrap();
@@ -88,19 +88,20 @@ fn scope_bearing_native_formats_refuse_missing_or_stripped_policy_records() {
         let bytes = std::fs::read(&path).unwrap();
         let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         assert!(
-            value["version"].as_u64().unwrap() > 2,
-            "older claim/admission formats cannot silently accept new host authority"
+            value["authority"].get("scope").is_some(),
+            "the policy lives in the authority"
         );
-        assert!(value.get("scope").is_some());
-        for remove_scope in [false, true] {
+        for strip in ["scope", "authority"] {
             let mut invalid = value.clone();
-            if remove_scope {
-                invalid.as_object_mut().unwrap().remove("scope");
-            } else {
-                invalid["version"] = 2.into();
-            }
+            match strip {
+                "scope" => invalid["authority"].as_object_mut().unwrap().remove("scope"),
+                _ => invalid.as_object_mut().unwrap().remove("authority"),
+            };
             std::fs::write(&path, serde_json::to_vec(&invalid).unwrap()).unwrap();
-            assert!(fixture.concrete().load(&id, LoadBounds::default()).await.is_err());
+            assert!(
+                fixture.concrete().load(&id, LoadBounds::default()).await.is_err(),
+                "state without its {strip} is refused, not read as active"
+            );
         }
         std::fs::write(&path, bytes).unwrap();
         assert_eq!(

@@ -25,9 +25,9 @@ use trogonai_harness_types::UnixMillis;
 use trogonai_harness_types::hash::ContentHash;
 
 use super::{Inner, JetStreamJournalStore, Needs, Step, Subjects, View, append_step, checkpoint_step};
-use crate::authority::{Authority, Transaction};
 use crate::constants::{CHECK_TIMEOUT, MAX_ATTEMPTS, REREAD_BACKOFF};
 use crate::record;
+use trogonai_harness_host::authority::{Authority, ClaimKind, Transaction};
 
 impl Inner {
     /// Runs `decide` on a fresh transaction per attempt and publishes the
@@ -58,15 +58,13 @@ impl Inner {
     }
 
     fn transaction<'a>(&self, id: &'a JournalId, view: &'a View) -> Transaction<'a> {
-        Transaction {
+        Transaction::new(
             id,
-            authority: Authority::clone(&view.authority),
-            epoch: view.head.cursor.epoch,
-            cursor: view.head.cursor,
-            prefix: view.prefix.as_ref(),
-            sampled: UnixMillis::from_system_time(self.clock.now()),
-            write: false,
-        }
+            Authority::clone(&view.authority),
+            view.head.cursor,
+            view.prefix.as_ref(),
+            UnixMillis::from_system_time(self.clock.now()),
+        )
     }
 
     /// Publishes the transaction's authority if it changed, answering `then`.
@@ -77,15 +75,15 @@ impl Inner {
         transaction: &Transaction<'_>,
         then: T,
     ) -> Result<Step<T>, JournalStoreError> {
-        if !transaction.write {
+        if !transaction.changed() {
             return Ok(Step::Done(then));
         }
-        let payload = serde_json::to_vec(&transaction.authority).map_err(|_| JournalStoreError::Invalid)?;
+        let payload = serde_json::to_vec(transaction.authority()).map_err(|_| JournalStoreError::Invalid)?;
         if payload.len() > self.max_record_bytes {
             return Err(JournalStoreError::TooLarge);
         }
         let cursor = JournalCursor {
-            epoch: transaction.epoch,
+            epoch: transaction.epoch(),
             ..view.head.cursor
         };
         Ok(Step::Write {
@@ -105,12 +103,8 @@ impl Inner {
         bounds: Option<LoadBounds>,
     ) -> Result<Option<JournalLoad>, HandoffError> {
         self.transact(claim.journal_id(), bounds, |transaction| {
-            let previous = transaction.authority.last_clock;
-            transaction.current(claim, access == ClaimAccess::Execution)?;
-            if transaction.authority.last_clock != previous {
-                transaction.persist();
-            }
-            Ok(transaction.prefix.cloned())
+            transaction.confirm(claim, access)?;
+            Ok(transaction.prefix().cloned())
         })
         .await
     }
@@ -175,38 +169,6 @@ impl Inner {
         }
     }
 
-    async fn settle(&self, claim: &WorkerClaim, outcome: Settlement) -> Result<(), HandoffError> {
-        if !claim.can_execute() && outcome != Settlement::Failed {
-            return Err(HandoffError::Invalid);
-        }
-        self.transact(claim.journal_id(), None, |transaction| {
-            let receipt = transaction.authority.receipt(transaction.id, claim)?;
-            if let Some(previous) = receipt.outcome {
-                return if Settlement::from(previous) == outcome {
-                    Ok(())
-                } else {
-                    Err(HandoffError::Invalid)
-                };
-            }
-            if receipt.target.is_some() && outcome != Settlement::Failed {
-                return Err(HandoffError::Invalid);
-            }
-            match transaction.authority(claim) {
-                Ok(()) => (),
-                Err(HandoffError::Deadline) if matches!(outcome, Settlement::Cutoff | Settlement::EngineStopped) => {
-                    if transaction.now()? < claim.deadline() {
-                        return Err(HandoffError::Deadline);
-                    }
-                }
-                Err(error) => return Err(error),
-            }
-            transaction.current_mut()?.outcome = Some(outcome.into());
-            transaction.persist();
-            Ok(())
-        })
-        .await
-    }
-
     /// A claimed write: `step` runs only while `claim` is current, and the
     /// write is guarded on the same head the authority was read with.
     async fn claimed<T>(
@@ -218,7 +180,7 @@ impl Inner {
         let (result, sequence) = self
             .guarded(&subjects, Needs::AUTHORITY, |view| {
                 let mut transaction = self.transaction(claim.journal_id(), view);
-                match transaction.authority(claim) {
+                match transaction.current(claim, ClaimAccess::Journal) {
                     Ok(()) => Ok(step(&subjects, view)?.map(Ok)),
                     // An observed expiry is retained before it is refused.
                     Err(refusal) => self.authority_step(&subjects, view, &transaction, Err(fenced(refusal))),
@@ -241,7 +203,7 @@ impl JetStreamJournalStore {
     /// Runs `decide` against `id`'s authority on the store's runtime.
     fn decide<T, E, D>(
         &self,
-        id: &JournalId,
+        id: JournalId,
         prefix: Option<LoadBounds>,
         decide: D,
     ) -> impl Future<Output = Result<T, E>> + use<T, E, D>
@@ -250,7 +212,6 @@ impl JetStreamJournalStore {
         E: From<JournalStoreError> + Send + 'static,
         D: FnMut(&mut Transaction<'_>) -> Result<T, E> + Send + 'static,
     {
-        let id = id.clone();
         self.run(move |inner| async move { inner.transact(&id, prefix, decide).await })
     }
 
@@ -258,11 +219,11 @@ impl JetStreamJournalStore {
     /// and refused as unavailable if it does not answer within
     /// [`CHECK_TIMEOUT`]. A caller on a current-thread runtime that is also
     /// the store's cannot be answered, and is refused once the timeout passes.
-    fn check_now(&self, claim: &WorkerClaim, execution: bool) -> Result<(), HandoffError> {
+    fn check_now(&self, claim: &WorkerClaim, access: ClaimAccess) -> Result<(), HandoffError> {
         let (sender, receiver) = mpsc::sync_channel(1);
         let claim = claim.clone();
-        let check = self.decide(&claim.journal_id().clone(), None, move |transaction| {
-            transaction.current(&claim, execution)
+        let check = self.decide(claim.journal_id().clone(), None, move |transaction| {
+            transaction.current(&claim, access)
         });
         self.runtime.spawn(async move {
             let _ = sender.send(check.await);
@@ -285,8 +246,10 @@ impl JetStreamJournalStore {
 #[async_trait]
 impl HandoffStore for JetStreamJournalStore {
     async fn scope_status(&self, journal: &JournalId) -> Result<ScopeStatus, HandoffError> {
-        self.decide(journal, None, |transaction| Ok(transaction.authority.scope_status()))
-            .await
+        self.decide(journal.clone(), None, |transaction| {
+            Ok(transaction.authority().scope_status())
+        })
+        .await
     }
 
     async fn prepare_worker_admission(
@@ -294,7 +257,7 @@ impl HandoffStore for JetStreamJournalStore {
         request: WorkerAdmissionRequest,
     ) -> Result<WorkerAdmissionReceipt, HandoffError> {
         let id = request.source.journal_id().clone();
-        self.decide(&id, Some(LoadBounds::default()), move |transaction| {
+        self.decide(id, Some(LoadBounds::default()), move |transaction| {
             transaction.prepare(&request)
         })
         .await
@@ -303,7 +266,7 @@ impl HandoffStore for JetStreamJournalStore {
     async fn admit_worker_admission(&self, admission: &WorkerAdmissionReceipt) -> Result<WorkerClaim, HandoffError> {
         let admission = admission.clone();
         let id = admission.request().source.journal_id().clone();
-        self.decide(&id, Some(LoadBounds::default()), move |transaction| {
+        self.decide(id, Some(LoadBounds::default()), move |transaction| {
             transaction.admit(&admission)
         })
         .await
@@ -314,54 +277,43 @@ impl HandoffStore for JetStreamJournalStore {
         journal: &JournalId,
         id: &WorkerAdmissionId,
     ) -> Result<Option<WorkerAdmissionStatus>, HandoffError> {
-        let id = id.clone();
-        self.decide(journal, None, move |transaction| {
-            transaction
-                .authority
-                .admission(id.as_str())
-                .map(|record| record.status(transaction.id))
-                .transpose()
+        let (journal, id) = (journal.clone(), id.clone());
+        self.decide(journal.clone(), None, move |transaction| {
+            transaction.authority().worker_admission(&journal, &id)
         })
         .await
     }
 
     async fn claim(&self, request: ClaimRequest) -> Result<WorkerClaim, HandoffError> {
         let id = request.journal_id.clone();
-        self.decide(&id, None, move |transaction| {
-            transaction.claim(request.clone(), false, false)
+        self.decide(id, None, move |transaction| {
+            transaction.claim(request.clone(), ClaimKind::Execution)
         })
         .await
     }
 
     async fn claim_terminal(&self, request: ClaimRequest) -> Result<WorkerClaim, HandoffError> {
         let id = request.journal_id.clone();
-        self.decide(&id, None, move |transaction| {
-            transaction.claim(request.clone(), true, false)
+        self.decide(id, None, move |transaction| {
+            transaction.claim(request.clone(), ClaimKind::Terminal)
         })
         .await
     }
 
     async fn start(&self, claim: &WorkerClaim) -> Result<(), HandoffError> {
         let claim = claim.clone();
-        self.decide(&claim.journal_id().clone(), None, move |transaction| {
-            transaction.current(&claim, true)?;
-            let current = transaction.current_mut()?;
-            if current.started {
-                return Err(HandoffError::AlreadyRunning);
-            }
-            current.started = true;
-            transaction.persist();
-            Ok(())
+        self.decide(claim.journal_id().clone(), None, move |transaction| {
+            transaction.start(&claim)
         })
         .await
     }
 
     fn check(&self, claim: &WorkerClaim) -> Result<(), HandoffError> {
-        self.check_now(claim, true)
+        self.check_now(claim, ClaimAccess::Execution)
     }
 
     fn check_journal(&self, claim: &WorkerClaim) -> Result<(), HandoffError> {
-        self.check_now(claim, false)
+        self.check_now(claim, ClaimAccess::Journal)
     }
 
     async fn confirm_claim(&self, claim: &WorkerClaim, access: ClaimAccess) -> Result<(), HandoffError> {
@@ -406,46 +358,34 @@ impl HandoffStore for JetStreamJournalStore {
         proposed: RecoveryTarget,
     ) -> Result<RecoveryTarget, HandoffError> {
         let claim = claim.clone();
-        self.decide(&claim.journal_id().clone(), None, move |transaction| {
-            if let Some(target) = &transaction.authority.receipt(transaction.id, &claim)?.target {
-                return Ok(target.into());
-            }
-            transaction.authority(&claim)?;
-            transaction.current_mut()?.target = Some(proposed.clone().into());
-            transaction.persist();
-            Ok(proposed.clone())
+        self.decide(claim.journal_id().clone(), None, move |transaction| {
+            transaction.recovery_target(&claim, proposed.clone())
         })
         .await
     }
 
     async fn bound_recovery_target(&self, claim: &WorkerClaim) -> Result<Option<RecoveryTarget>, HandoffError> {
         let claim = claim.clone();
-        self.decide(&claim.journal_id().clone(), None, move |transaction| {
-            Ok(transaction
-                .authority
-                .receipt(transaction.id, &claim)?
-                .target
-                .as_ref()
-                .map(RecoveryTarget::from))
+        self.decide(claim.journal_id().clone(), None, move |transaction| {
+            transaction
+                .authority()
+                .bound_recovery_target(claim.journal_id(), &claim)
         })
         .await
     }
 
     async fn settle(&self, claim: &WorkerClaim, outcome: Settlement) -> Result<(), HandoffError> {
         let claim = claim.clone();
-        self.run(move |inner| async move { inner.settle(&claim, outcome).await })
-            .await
+        self.decide(claim.journal_id().clone(), None, move |transaction| {
+            transaction.settle(&claim, outcome)
+        })
+        .await
     }
 
     async fn settlement(&self, claim: &WorkerClaim) -> Result<Option<Settlement>, HandoffError> {
         let claim = claim.clone();
-        self.decide(&claim.journal_id().clone(), None, move |transaction| {
-            Ok(transaction
-                .authority
-                .receipt(transaction.id, &claim)
-                .ok()
-                .and_then(|receipt| receipt.outcome)
-                .map(Settlement::from))
+        self.decide(claim.journal_id().clone(), None, move |transaction| {
+            Ok(transaction.authority().settlement(claim.journal_id(), &claim))
         })
         .await
     }
@@ -496,7 +436,7 @@ impl ScopeAdminStore for JetStreamJournalStore {
         journal: &JournalId,
         change: ScopeChange,
     ) -> Result<ScopeChangeReceipt, ScopeAdminError> {
-        self.decide(journal, None, move |transaction| {
+        self.decide(journal.clone(), None, move |transaction| {
             transaction.change_scope(change.clone())
         })
         .await

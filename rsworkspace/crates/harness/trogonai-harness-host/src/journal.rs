@@ -186,7 +186,7 @@ pub enum JournalStoreError {
     /// The complete load would exceed its bounds.
     #[error("journal load too large")]
     TooLarge,
-    /// A namespace, bound, or cursor was invalid.
+    /// A namespace, bound, cursor, or stored state was invalid.
     #[error("invalid journal store request")]
     Invalid,
     /// The store does not keep blobs beside its journals.

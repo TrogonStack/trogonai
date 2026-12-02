@@ -12,7 +12,9 @@ use crate::journal::{
 use crate::scope_status::ScopeStatus;
 
 mod constants;
-pub use constants::{MAX_RECOVERY_CLAIMS, MAX_TERMINAL_REPAIRS, MAX_WORKER_ADMISSION_BYTES, MAX_WORKER_ADMISSIONS};
+pub use constants::{
+    MAX_RECEIPTS, MAX_RECOVERY_CLAIMS, MAX_TERMINAL_REPAIRS, MAX_WORKER_ADMISSION_BYTES, MAX_WORKER_ADMISSIONS,
+};
 
 /// A bounded successor budget for one unresolved turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

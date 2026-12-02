@@ -20,12 +20,12 @@ use trogonai_harness_types::hash::ContentHash;
 use trogonai_harness_types::hex;
 
 use crate::JournalStreamConfig;
-use crate::authority::Authority;
 use crate::constants::{
     AUTHORITY_TOKEN, BLOB_TOKEN, EVENT_TOKEN, EXPECTED_LAST_SUBJECT_SEQUENCE_SUBJECT, MAX_ATTEMPTS,
     MAX_CACHED_AUTHORITIES, RECORD_OVERHEAD_BYTES, SEQUENCE_HEADER, SNAPSHOT_TOKEN, TAIL_READ_TIMEOUT,
 };
 use crate::record::{self, Head, Retry};
+use trogonai_harness_host::authority::Authority;
 
 mod handoff;
 
@@ -319,8 +319,10 @@ impl Inner {
                 Err(_) => return Err(JournalStoreError::Unavailable),
             },
         };
+        // A stored record never changes, so one that does not decode never
+        // will: refuse it, rather than answer an error callers retry.
         let authority: Arc<Authority> =
-            Arc::new(serde_json::from_slice(&payload).map_err(|_| JournalStoreError::Unavailable)?);
+            Arc::new(serde_json::from_slice(&payload).map_err(|_| JournalStoreError::Invalid)?);
         let mut cache = self.cache();
         if cache.len() >= MAX_CACHED_AUTHORITIES {
             cache.clear();

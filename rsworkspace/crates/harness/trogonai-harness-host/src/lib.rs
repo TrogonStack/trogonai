@@ -5,6 +5,7 @@
 pub mod abnormal_exit;
 pub mod agent_identity;
 pub mod attached_process;
+pub mod authority;
 pub mod background_process;
 pub mod cancel;
 mod child_entry;

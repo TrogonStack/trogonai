@@ -7,7 +7,7 @@ use futures_util::task::noop_waker;
 use std::num::NonZeroU64;
 
 use super::*;
-use crate::handoff::{RecoveryLimit, WorkerId};
+use crate::handoff::{RecoveryLimit, WorkerAdmissionMetadata, WorkerId, worker_admission_fingerprint};
 use crate::memory::FixedClock;
 
 fn request(worker: &str, predecessor: Option<JournalEpoch>) -> ClaimRequest {
@@ -509,5 +509,43 @@ fn clock_rollback_cannot_restore_expired_authority() {
             store.claim(request("second", Some(first.epoch()))).await,
             Err(HandoffError::Deadline)
         );
+    });
+}
+
+#[test]
+fn an_expiry_during_an_exhausted_preparation_cannot_be_rolled_back() {
+    struct ScriptedClock(Mutex<std::vec::IntoIter<u64>>);
+    impl Clock for ScriptedClock {
+        fn now(&self) -> SystemTime {
+            SystemTime::UNIX_EPOCH + self.elapsed()
+        }
+        fn elapsed(&self) -> Duration {
+            Duration::from_millis(self.0.lock().unwrap().next().expect("a scripted sample"))
+        }
+    }
+    block_on(async {
+        // Two claims, the preparation's one sample, and a rolled-back check.
+        let samples = vec![0, 0, 1_000, 950];
+        let store = MemoryJournalStore::with_clock(Arc::new(ScriptedClock(Mutex::new(samples.into_iter()))));
+        let first = store.claim(request("first", None)).await.unwrap();
+        let source = store.claim(request("second", Some(first.epoch()))).await.unwrap();
+        let load = store.load(source.journal_id(), LoadBounds::default()).await.unwrap();
+        let admission = WorkerAdmissionRequest {
+            id: WorkerAdmissionId::new("admission").unwrap(),
+            destination: ClaimRequest {
+                deadline: UnixMillis::new(2_000),
+                recovery_limit: RecoveryLimit::new(1).unwrap(),
+                ..request("destination", Some(source.epoch()))
+            },
+            source: source.clone(),
+            expected: load.cursor,
+            prefix_fingerprint: worker_admission_fingerprint(&load),
+            metadata: WorkerAdmissionMetadata::new(b"profile".to_vec()).unwrap(),
+        };
+        assert_eq!(
+            store.prepare_worker_admission(admission).await,
+            Err(HandoffError::Deadline)
+        );
+        assert_eq!(store.check(&source), Err(HandoffError::Deadline));
     });
 }

@@ -45,8 +45,9 @@ use crate::step_run::{
     settle_rejected_call, settle_stopped_call, settle_stopped_step, settle_terminal_call,
 };
 use crate::tool_admission::{
-    PermissionRequestFailedError, SequentialRejection, TerminalValidationRetryState, TurnFileMutationDenials,
-    defer_visible_lifecycle_until_after_permission,
+    PermissionRequestFailedError, PermissionTrace, SequentialRejection, TargetClass, TerminalValidationRetryState,
+    TurnFileMutationDenials, classify_permission_target, defer_visible_lifecycle_until_after_permission,
+    permission_error_message,
 };
 use crate::tool_batch::{
     BatchRecording, CommittedFileRecording, OutputPreparation, StepBatch, TurnSuffix, UnexecutedCall,
@@ -211,6 +212,26 @@ pub struct StepDispatchState<'a, 'clock> {
     pub selected_dynamic_tools: &'a mut SelectedDynamicTools,
     /// Turn-scoped repeat-failure escalation for identical tool calls.
     pub identical_failure_escalation: &'a mut crate::tool_admission::IdenticalFailureEscalationState,
+}
+
+impl<'clock> StepDispatchState<'_, 'clock> {
+    /// What a call this step refuses before running it is settled through.
+    fn rejecting<'s, 'turn>(
+        &'s mut self,
+        seams: &'s StepDispatchSeams<'_, 'turn>,
+        start: AuthoritativeStart,
+    ) -> RejectedCallSeams<'s, 'turn, 'clock> {
+        RejectedCallSeams {
+            statuses: self.statuses,
+            suffix: self.suffix,
+            batch: self.batch,
+            recording: seams.recording,
+            output: seams.output,
+            validation_retry: self.validation_retry,
+            start,
+            identical_failure_escalation: self.identical_failure_escalation,
+        }
+    }
 }
 
 /// Why a step's calls could not be run to the end.
@@ -687,16 +708,7 @@ async fn dispatch_one_call(
                 CallPreparation::Failure(output) => {
                     let execution = skill_preparation_failure(output);
                     settle_rejected_call(
-                        RejectedCallSeams {
-                            statuses: state.statuses,
-                            suffix: state.suffix,
-                            batch: state.batch,
-                            recording: seams.recording,
-                            output: seams.output,
-                            validation_retry: state.validation_retry,
-                            start,
-                            identical_failure_escalation: state.identical_failure_escalation,
-                        },
+                        state.rejecting(seams, start),
                         call,
                         &execution.model_output,
                         SequentialRejection::PermissionPreflightFailure,
@@ -724,16 +736,7 @@ async fn dispatch_one_call(
         }
         CallFreshness::Refused(failure) => {
             settle_rejected_call(
-                RejectedCallSeams {
-                    statuses: state.statuses,
-                    suffix: state.suffix,
-                    batch: state.batch,
-                    recording: seams.recording,
-                    output: seams.output,
-                    validation_retry: state.validation_retry,
-                    start,
-                    identical_failure_escalation: state.identical_failure_escalation,
-                },
+                state.rejecting(seams, start),
                 call,
                 &failure.to_string(),
                 SequentialRejection::PermissionPreflightFailure,
@@ -776,16 +779,7 @@ async fn dispatch_one_call(
                 Ok(prepared) => Some(prepared),
                 Err(error) => {
                     settle_rejected_call(
-                        RejectedCallSeams {
-                            statuses: state.statuses,
-                            suffix: state.suffix,
-                            batch: state.batch,
-                            recording: seams.recording,
-                            output: seams.output,
-                            validation_retry: state.validation_retry,
-                            start,
-                            identical_failure_escalation: state.identical_failure_escalation,
-                        },
+                        state.rejecting(seams, start),
                         call,
                         &error.to_string(),
                         SequentialRejection::PermissionPreflightFailure,
@@ -799,7 +793,36 @@ async fn dispatch_one_call(
     };
     let change = CallChange::of(prepared);
     let arguments = call_arguments(call);
-    let subject = CallSubject::of(seams, call, &arguments, change.prepared()).await?;
+    let subject = match CallSubject::of(seams, call, &arguments, change.prepared()).await {
+        Ok(subject) => subject,
+        Err(failure) => {
+            // A target the model's own arguments made unreadable is the model's to fix, so it
+            // reads why instead of losing the turn. Anything else is this host's fault.
+            let target_class = match &failure {
+                PermissionRequestFailedError::Target(error) => {
+                    classify_permission_target(&call.name, Err(error), seams.tools.scope.workspace_root)
+                }
+                _ => TargetClass::Unknown,
+            };
+            let trace = PermissionTrace {
+                tracer: seams.tracer,
+                trace_context: seams.trace_context,
+                call,
+                mode: seams.permission_mode,
+                local_grant_count: seams.tools.run.session_grants.grants().len(),
+                target_class,
+            };
+            let message = permission_error_message(&trace, failure)?;
+            settle_rejected_call(
+                state.rejecting(seams, start),
+                call,
+                &message,
+                SequentialRejection::PermissionPreflightFailure,
+            )
+            .await?;
+            return Ok(SerialCall::Next);
+        }
+    };
     let mut live = match &subject {
         None => None,
         Some(subject) => match subject.read(seams, state, call).await? {
@@ -894,16 +917,7 @@ async fn dispatch_one_call(
             ..
         } => {
             settle_rejected_call(
-                RejectedCallSeams {
-                    statuses: state.statuses,
-                    suffix: state.suffix,
-                    batch: state.batch,
-                    recording: seams.recording,
-                    output: seams.output,
-                    validation_retry: state.validation_retry,
-                    start,
-                    identical_failure_escalation: state.identical_failure_escalation,
-                },
+                state.rejecting(seams, start),
                 call,
                 &message,
                 SequentialRejection::PermissionPreflightFailure,
