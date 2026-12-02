@@ -15,7 +15,7 @@ use trogonai_harness_contracts::provider::{
 use trogonai_harness_contracts::tool::{ToolRisk, ToolSpec};
 use trogonai_harness_gateway::{
     ConfiguredAuth, ConfiguredProtocol, ConfiguredProviderSpec, ConfiguredStreamProvider, ConfiguredStreamTiming,
-    SystemMessages, ToolChoiceMode, bundle,
+    SystemMessages, ToolChoiceMode, UnknownOutcome, bundle,
 };
 use trogonai_harness_host::Timer;
 use trogonai_harness_host::http::{HttpError, HttpRequest, HttpResponse, HttpTransport};
@@ -74,7 +74,7 @@ fn spec() -> ConfiguredProviderSpec {
         model_metadata: Vec::new(),
         min_request_interval: None,
         session_header: None,
-        unknown_outcome: Default::default(),
+        unknown_outcome: UnknownOutcome::Retry,
     }
 }
 
