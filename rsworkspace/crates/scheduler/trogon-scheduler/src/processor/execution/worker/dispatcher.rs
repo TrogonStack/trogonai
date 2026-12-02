@@ -33,7 +33,7 @@ use crate::constants::MISSING_CHECKPOINT_DELIVERY_CEILING;
 use crate::processor::execution::checkpoints::ProcessingFailureRecord;
 use crate::processor::execution::reconciliation::{DecodedScheduleEvent, lane_route_from_stream_event};
 
-use super::dispatcher_stopped::DispatcherStopped;
+use super::dispatcher_stopped_error::DispatcherStoppedError;
 use super::processor::{AckAction, PoisonReasonError, Processed, ProcessedOutcome, RetryableError, ScheduleProcessor};
 
 /// A delivered NATS message the dispatcher settles after a durable outcome.
@@ -98,8 +98,11 @@ pub struct DispatcherHandle<M> {
 
 impl<M> DispatcherHandle<M> {
     /// Submits a delivered record. Back-pressures when the channel is full.
-    pub async fn submit(&self, event: StreamEvent, message: M) -> Result<(), DispatcherStopped> {
-        self.submit.send((event, message)).await.map_err(|_| DispatcherStopped)
+    pub async fn submit(&self, event: StreamEvent, message: M) -> Result<(), DispatcherStoppedError> {
+        self.submit
+            .send((event, message))
+            .await
+            .map_err(|_| DispatcherStoppedError)
     }
 
     /// Number of lanes currently processing a record.

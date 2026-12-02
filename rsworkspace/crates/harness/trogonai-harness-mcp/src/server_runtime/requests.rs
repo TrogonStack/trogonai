@@ -13,7 +13,7 @@ use crate::runtime::{CallMeta, Continuation, InputResponder};
 use crate::server_runtime::catalog_store::feature_protocol;
 
 mod constants;
-use constants::{TEXT_SERIALIZE_CANNOT_FAIL, WRITE_CANNOT_FAIL};
+use constants::{IDEMPOTENCY_KEY_META, TEXT_SERIALIZE_CANNOT_FAIL, WRITE_CANNOT_FAIL};
 
 /// The `_meta` block a modern request carries.
 #[must_use]
@@ -124,9 +124,6 @@ pub fn build_tools_list_request(
     let metadata = modern_request_metadata(app_version, None, Capabilities::default());
     tools::build_list_request(request_id, feature_protocol(protocol), cursor, &metadata)
 }
-
-/// The `_meta` key a `tools/call` request's idempotency key is sent under.
-const IDEMPOTENCY_KEY_META: &str = "live.trogon/idempotencyKey";
 
 /// Everything one `tools/call` request says.
 ///
