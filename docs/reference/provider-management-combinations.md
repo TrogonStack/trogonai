@@ -27,6 +27,11 @@ both JSON orders and must fail parsing before shape validation. The explicit
 inventory also checks the built descriptor so a new arm requires a deliberate
 coverage update.
 
+Collision tests establish descriptor membership and parse each single-arm
+control successfully. Required-choice cases also parse successfully before
+validation, then assert the official validation rule ID and the structured path
+of the missing group. Diagnostic wording does not identify the rejection.
+
 An absent optional container differs from a present container with no selected
 required choice. Incomplete inputs within a selected alternative remain
 representable: blank endpoint input, an unconfigured key reference, incomplete
@@ -103,3 +108,15 @@ Buf executable and offline dependency cache as the existing contract checks.
 The task also validates the schema fixtures and runs the known-value binary
 roundtrip suite. These are representation and shape checks; contextual reference
 evaluation and provider execution remain separate boundaries.
+
+Structured semantic reports come from the pinned, development-only Protovalidate
+library. Binary descriptors preserve custom validation options before the
+descriptor registry is constructed. New negative fixtures use
+`expectedViolations` records with rule IDs and structured field paths; legacy
+display-text assertions remain separate from semantic classification. Parse,
+rule-compilation and evaluation errors cannot count as expected violations.
+
+Observation tests assert restored JSON keys directly for absent, false and zero
+values. The generic roundtrip comparator still supports intentionally implicit
+fields elsewhere; that allowance cannot hide loss of explicit presence in these
+observation fields.

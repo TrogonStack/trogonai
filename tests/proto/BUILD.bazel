@@ -4,7 +4,10 @@ load("@rules_python//python:py_test.bzl", "py_test")
 # //proto:contracts_test.
 filegroup(
     name = "contracts",
-    srcs = ["validate.py"] + glob(["*/fixtures/*.json"]),
+    srcs = [
+        "validate.py",
+        "validation_report.py",
+    ] + glob(["*/fixtures/*.json"]),
     visibility = ["//proto:__pkg__"],
 )
 
@@ -14,16 +17,20 @@ py_test(
     data = [
         "connector_mcp/fixtures/discovery-pins.json",
         "validate.py",
+        "validation_report.py",
         "//proto:buf.lock",
         "//proto:buf.yaml",
         "//.config/bazel:buf",
         "//.config/mise:config.toml",
         "//proto:buf_cache",
         "//proto:sources",
+        "//tsworkspace/packages/proto:validation_report",
     ],
     env = {
+        "BAZEL_BINDIR": ".",
         "VALIDATOR_TEST_BUF": "$(rootpath //.config/bazel:buf)",
         "VALIDATOR_TEST_BUF_CACHE": "$(rootpath //proto:buf_cache)",
+        "PROTO_VALIDATION_REPORT": "$(rootpath //tsworkspace/packages/proto:validation_report)",
     },
     main = "test_validate.py",
 )
@@ -35,16 +42,20 @@ py_test(
     data = [
         "provider_management/rejected-json.json",
         "validate.py",
+        "validation_report.py",
         "//proto:buf.lock",
         "//proto:buf.yaml",
         "//.config/bazel:buf",
         "//.config/mise:config.toml",
         "//proto:buf_cache",
         "//proto:sources",
+        "//tsworkspace/packages/proto:validation_report",
     ] + glob(["provider_management/fixtures/*.json"]),
     env = {
+        "BAZEL_BINDIR": ".",
         "PROVIDER_TEST_BUF": "$(rootpath //.config/bazel:buf)",
         "PROVIDER_TEST_BUF_CACHE": "$(rootpath //proto:buf_cache)",
+        "PROTO_VALIDATION_REPORT": "$(rootpath //tsworkspace/packages/proto:validation_report)",
     },
     main = "provider_management/test_roundtrip.py",
 )
@@ -59,16 +70,20 @@ py_test(
     data = [
         "provider_management/rejected-json.json",
         "validate.py",
+        "validation_report.py",
         "//proto:buf.lock",
         "//proto:buf.yaml",
         "//.config/bazel:buf",
         "//.config/mise:config.toml",
         "//proto:buf_cache",
         "//proto:sources",
+        "//tsworkspace/packages/proto:validation_report",
     ] + glob(["provider_management/fixtures/*.json"]),
     env = {
+        "BAZEL_BINDIR": ".",
         "PROVIDER_TEST_BUF": "$(rootpath //.config/bazel:buf)",
         "PROVIDER_TEST_BUF_CACHE": "$(rootpath //proto:buf_cache)",
+        "PROTO_VALIDATION_REPORT": "$(rootpath //tsworkspace/packages/proto:validation_report)",
     },
     main = "provider_management/test_combinations.py",
 )

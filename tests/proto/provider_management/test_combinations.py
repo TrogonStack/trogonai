@@ -234,6 +234,27 @@ class ProviderManagementCombinationsTest(unittest.TestCase):
     def test_every_exclusive_json_pair_rejects_both_input_orders_before_validation(self):
         checked = 0
         for boundary in self.boundaries():
+            message_type = PACKAGE + boundary.message
+            descriptor = self.codec.messages[message_type]
+            group = next(
+                index
+                for index, oneof in enumerate(descriptor["oneofDecl"])
+                if oneof["name"] == boundary.name
+            )
+            memberships = {
+                field.get("jsonName", field["name"]): field["oneofIndex"]
+                for field in descriptor.get("field", [])
+                if "oneofIndex" in field
+            }
+            self.assertEqual({memberships[arm] for arm in boundary.arms}, {group})
+            for arm, value in boundary.arms.items():
+                self.codec.convert(
+                    message_type,
+                    json.dumps(boundary.common | {arm: value}).encode(),
+                    "json",
+                    "bin",
+                    validate=False,
+                )
             for first, second in permutations(boundary.arms, 2):
                 with self.subTest(message=boundary.message, first=first, second=second):
                     payload = boundary.common | {
@@ -246,7 +267,7 @@ class ProviderManagementCombinationsTest(unittest.TestCase):
                             "convert",
                             str(self.codec.descriptor),
                             "--type",
-                            PACKAGE + boundary.message,
+                            message_type,
                             "--from=-#format=json",
                             "--to=-#format=bin",
                         ],
@@ -255,33 +276,40 @@ class ProviderManagementCombinationsTest(unittest.TestCase):
                         env=self.codec.env,
                     )
                     self.assertNotEqual(result.returncode, 0)
-                    self.assertIn("oneof", result.stderr.decode().lower())
                     checked += 1
         self.assertEqual(checked, 44)
 
     def test_empty_required_choices_reject_but_serving_state_may_be_unset(self):
+        required = []
         for boundary in self.boundaries():
             with self.subTest(message=boundary.message):
                 if not boundary.required:
                     self.roundtrip_payload(boundary.message, boundary.common)
                     continue
-                result = subprocess.run(
-                    [
-                        self.codec.buf,
-                        "convert",
-                        str(self.codec.descriptor),
-                        "--type",
-                        PACKAGE + boundary.message,
-                        "--from=-#format=json",
-                        "--to=-#format=bin",
-                        "--validate",
-                    ],
-                    input=json.dumps(boundary.common).encode(),
-                    capture_output=True,
-                    env=self.codec.env,
+                self.codec.convert(
+                    PACKAGE + boundary.message,
+                    json.dumps(boundary.common).encode(),
+                    "json",
+                    "bin",
+                    validate=False,
                 )
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn("required", result.stderr.decode().lower())
+                required.append(boundary)
+        results = self.codec.validation_results(
+            [
+                {"type": PACKAGE + boundary.message, "payload": boundary.common}
+                for boundary in required
+            ]
+        )
+        for boundary, result in zip(required, results, strict=True):
+            with self.subTest(message=boundary.message):
+                self.assertEqual(result["kind"], "invalid", result)
+                self.assertEqual(
+                    [
+                        (violation["ruleId"], violation["fieldPath"])
+                        for violation in result["violations"]
+                    ],
+                    [("required", [{"fieldName": boundary.name}])],
+                )
 
     def test_binary_oneofs_follow_standard_last_arm_wins_semantics(self):
         for boundary in self.boundaries():
@@ -482,10 +510,21 @@ class ProviderManagementCombinationsTest(unittest.TestCase):
             if truncated is not None:
                 payload["truncated"] = truncated
             with self.subTest(models=models, truncated=truncated):
-                self.roundtrip_payload("ProviderModelGlobLookupResult", payload)
+                restored = self.roundtrip_payload("ProviderModelGlobLookupResult", payload)
+                if truncated is None:
+                    self.assertNotIn("truncated", restored)
+                else:
+                    self.assertIn("truncated", restored)
+                    self.assertIs(restored["truncated"], truncated)
+        counter_names = ("discovered", "matched", "eligible", "heldForPricing", "excluded")
         for matched, counts in product(
             (None, False, True),
-            (None, {}, {"discovered": "0", "matched": "0", "eligible": "0"}),
+            (
+                None,
+                {},
+                dict.fromkeys(counter_names, "0"),
+                dict(zip(counter_names, ("13", "11", "5", "4", "2"))),
+            ),
         ):
             payload = {
                 "state": "PROVIDER_DISCOVERY_PREVIEW_STATE_READY",
@@ -496,7 +535,18 @@ class ProviderManagementCombinationsTest(unittest.TestCase):
             if counts is not None:
                 payload["counts"] = counts
             with self.subTest(matched=matched, counts=counts):
-                self.roundtrip_payload("ProviderDiscoveryPreview", payload)
+                restored = self.roundtrip_payload("ProviderDiscoveryPreview", payload)
+                model = restored["models"][0]
+                if matched is None:
+                    self.assertNotIn("matched", model)
+                else:
+                    self.assertIn("matched", model)
+                    self.assertIs(model["matched"], matched)
+                if counts is None:
+                    self.assertNotIn("counts", restored)
+                else:
+                    self.assertIn("counts", restored)
+                    self.assertEqual(restored["counts"], counts)
 
 
 if __name__ == "__main__":

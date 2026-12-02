@@ -2421,8 +2421,23 @@
           }
         }
       ],
-      "violations": [
-        "exactly one field is required"
+      "expectedViolations": [
+        {
+          "ruleId": "required",
+          "fieldPath": [
+            {
+              "fieldNumber": 1,
+              "fieldName": "subscription"
+            },
+            {
+              "fieldNumber": 1,
+              "fieldName": "presentation"
+            },
+            {
+              "fieldName": "presentation"
+            }
+          ]
+        }
       ]
     },
     {
@@ -2437,8 +2452,23 @@
           }
         }
       ],
-      "violations": [
-        "exactly one field is required"
+      "expectedViolations": [
+        {
+          "ruleId": "required",
+          "fieldPath": [
+            {
+              "fieldNumber": 2,
+              "fieldName": "passthrough"
+            },
+            {
+              "fieldNumber": 1,
+              "fieldName": "presentation"
+            },
+            {
+              "fieldName": "presentation"
+            }
+          ]
+        }
       ]
     },
     {
@@ -2453,8 +2483,23 @@
           }
         }
       ],
-      "violations": [
-        "exactly one field is required"
+      "expectedViolations": [
+        {
+          "ruleId": "required",
+          "fieldPath": [
+            {
+              "fieldNumber": 3,
+              "fieldName": "stored_credential"
+            },
+            {
+              "fieldNumber": 2,
+              "fieldName": "presentation"
+            },
+            {
+              "fieldName": "presentation"
+            }
+          ]
+        }
       ]
     },
     {
@@ -2469,8 +2514,19 @@
           }
         }
       ],
-      "violations": [
-        "exactly one field is required"
+      "expectedViolations": [
+        {
+          "ruleId": "required",
+          "fieldPath": [
+            {
+              "fieldNumber": 5,
+              "fieldName": "federation"
+            },
+            {
+              "fieldName": "target"
+            }
+          ]
+        }
       ]
     },
     {
@@ -2488,8 +2544,15 @@
           ]
         }
       ],
-      "violations": [
-        "exactly one field is required"
+      "expectedViolations": [
+        {
+          "ruleId": "required",
+          "fieldPath": [
+            {
+              "fieldName": "source"
+            }
+          ]
+        }
       ]
     },
     {
@@ -2504,16 +2567,30 @@
           ]
         }
       ],
-      "violations": [
-        "exactly one field is required"
+      "expectedViolations": [
+        {
+          "ruleId": "required",
+          "fieldPath": [
+            {
+              "fieldName": "selector"
+            }
+          ]
+        }
       ]
     },
     {
       "name": "auth-combination-authentication-unselected",
       "template": "authentication",
       "patch": [],
-      "violations": [
-        "exactly one field is required"
+      "expectedViolations": [
+        {
+          "ruleId": "required",
+          "fieldPath": [
+            {
+              "fieldName": "method"
+            }
+          ]
+        }
       ]
     },
     {
@@ -2536,8 +2613,11 @@
           }
         }
       ],
-      "violations": [
-        "condition environment must match the federation target"
+      "expectedViolations": [
+        {
+          "ruleId": "provider_federation_setup.condition_target",
+          "fieldPath": []
+        }
       ]
     },
     {
@@ -2565,8 +2645,11 @@
           ]
         }
       ],
-      "violations": [
-        "claim mapping environments must match the federation target"
+      "expectedViolations": [
+        {
+          "ruleId": "provider_federation_setup.mapping_target",
+          "fieldPath": []
+        }
       ]
     },
     {
@@ -2589,8 +2672,11 @@
           }
         }
       ],
-      "violations": [
-        "condition environment must match the federation target"
+      "expectedViolations": [
+        {
+          "ruleId": "provider_federation_setup.condition_target",
+          "fieldPath": []
+        }
       ]
     },
     {
@@ -2618,8 +2704,11 @@
           ]
         }
       ],
-      "violations": [
-        "claim mapping environments must match the federation target"
+      "expectedViolations": [
+        {
+          "ruleId": "provider_federation_setup.mapping_target",
+          "fieldPath": []
+        }
       ]
     },
     {

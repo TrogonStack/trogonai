@@ -511,8 +511,11 @@
           "value": "PROVIDER_DISCOVERY_RELEASE_POLICY_ADD_NEW_RELEASES"
         }
       ],
-      "violations": [
-        "adding new releases requires a whole-provider, lab or family match"
+      "expectedViolations": [
+        {
+          "ruleId": "provider_discovery_rule.release_policy_match",
+          "fieldPath": []
+        }
       ]
     },
     {
@@ -602,8 +605,15 @@
       "name": "selection-combinations-match-arm-required",
       "template": "match",
       "patch": [],
-      "violations": [
-        "exactly one field is required"
+      "expectedViolations": [
+        {
+          "ruleId": "required",
+          "fieldPath": [
+            {
+              "fieldName": "match"
+            }
+          ]
+        }
       ]
     },
     {
@@ -677,8 +687,15 @@
       "name": "selection-combinations-endpoint-arm-required",
       "template": "endpoint",
       "patch": [],
-      "violations": [
-        "exactly one field is required"
+      "expectedViolations": [
+        {
+          "ruleId": "required",
+          "fieldPath": [
+            {
+              "fieldName": "endpoint"
+            }
+          ]
+        }
       ]
     },
     {
@@ -694,8 +711,20 @@
           }
         }
       ],
-      "violations": [
-        "must not be in list"
+      "expectedViolations": [
+        {
+          "ruleId": "enum.not_in",
+          "fieldPath": [
+            {
+              "fieldNumber": 1,
+              "fieldName": "network"
+            },
+            {
+              "fieldNumber": 2,
+              "fieldName": "path_convention"
+            }
+          ]
+        }
       ]
     },
     {
@@ -711,8 +740,20 @@
           }
         }
       ],
-      "violations": [
-        "defined enum values"
+      "expectedViolations": [
+        {
+          "ruleId": "enum.defined_only",
+          "fieldPath": [
+            {
+              "fieldNumber": 1,
+              "fieldName": "network"
+            },
+            {
+              "fieldNumber": 2,
+              "fieldName": "path_convention"
+            }
+          ]
+        }
       ]
     },
     {
@@ -2061,8 +2102,16 @@
           "value": "PROVIDER_DISCOVERY_RELEASE_POLICY_UNSPECIFIED"
         }
       ],
-      "violations": [
-        "must not be in list"
+      "expectedViolations": [
+        {
+          "ruleId": "enum.not_in",
+          "fieldPath": [
+            {
+              "fieldNumber": 4,
+              "fieldName": "release_policy"
+            }
+          ]
+        }
       ]
     },
     {
@@ -2075,8 +2124,16 @@
           "value": 99
         }
       ],
-      "violations": [
-        "defined enum values"
+      "expectedViolations": [
+        {
+          "ruleId": "enum.defined_only",
+          "fieldPath": [
+            {
+              "fieldNumber": 4,
+              "fieldName": "release_policy"
+            }
+          ]
+        }
       ]
     },
     {
@@ -2091,8 +2148,20 @@
           }
         }
       ],
-      "violations": [
-        "must not be in list"
+      "expectedViolations": [
+        {
+          "ruleId": "enum.not_in",
+          "fieldPath": [
+            {
+              "fieldNumber": 2,
+              "fieldName": "discovery"
+            },
+            {
+              "fieldNumber": 1,
+              "fieldName": "mode"
+            }
+          ]
+        }
       ]
     },
     {
@@ -2107,8 +2176,20 @@
           }
         }
       ],
-      "violations": [
-        "defined enum values"
+      "expectedViolations": [
+        {
+          "ruleId": "enum.defined_only",
+          "fieldPath": [
+            {
+              "fieldNumber": 2,
+              "fieldName": "discovery"
+            },
+            {
+              "fieldNumber": 1,
+              "fieldName": "mode"
+            }
+          ]
+        }
       ]
     },
     {
