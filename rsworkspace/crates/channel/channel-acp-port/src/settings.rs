@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use acp_nats::{AcpPrefix, AcpPrefixError, NatsConfig};
+use trogon_channel::media_tool::{ENV_CHANNEL_PREFIX, ENV_MEDIA_CONFIG};
 use trogon_channel::{
     AgentId, ChannelAccount, CommandTriggerError, CommandTriggers, EndpointError, SafeToken, SafeTokenError,
 };
@@ -18,7 +19,9 @@ use trogon_nats::jetstream::ClaimBucket;
 use trogon_std::env::ReadEnv;
 
 use crate::bot_token::{BlankBotTokenError, BotToken};
+use crate::constants::ENV_MEDIA_COMMAND;
 use crate::group_admission::{GroupAdmission, GroupAdmissionError};
+use crate::media_tool::{MediaTool, MediaToolError};
 use crate::thread_idle_ttl::ThreadIdleTtl;
 use crate::turn_limit::TurnLimit;
 
@@ -78,16 +81,9 @@ impl Platform {
     }
 }
 
-/// Reads a variable, treating one that is present but blank as absent. Same
-/// reason as [`BotToken`]: a deployment that renders an unset variable as the
-/// empty string must fall back to the default rather than configure an empty
-/// stream name or KV bucket prefix.
-pub fn non_blank_var<E: ReadEnv>(env: &E, key: &str) -> Option<String> {
-    env.var(key)
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-}
+/// Re-exported so every bridge reads its variables the same way: blank is
+/// absent, for the reason [`BotToken`] gives.
+pub use trogon_std::env::non_blank_var;
 
 /// Why the environment did not describe a bridge.
 ///
@@ -129,6 +125,8 @@ pub enum SettingsError {
     CommandTriggers(#[from] CommandTriggerError),
     #[error("{} is not a usable ACP prefix", acp_nats::ENV_ACP_PREFIX)]
     AcpPrefix(#[from] AcpPrefixError),
+    #[error(transparent)]
+    MediaTool(#[from] MediaToolError),
 }
 
 /// Everything a bridge is configured with that does not depend on its platform.
@@ -184,6 +182,10 @@ pub struct BridgeSettings {
     /// can move out of the way of an agent that advertises the same triggers,
     /// or set none at all to forward everything.
     pub command_triggers: CommandTriggers,
+    /// The tool server every session is offered for opening files the user
+    /// sent (`CHANNEL_MEDIA_MCP_COMMAND`, `CHANNEL_MEDIA_MCP_CONFIG`). Unset,
+    /// sessions get no tools and attachments are only announced.
+    pub media_tool: Option<MediaTool>,
 }
 
 impl BridgeSettings {
@@ -192,7 +194,7 @@ impl BridgeSettings {
         let bot_token = BotToken::new(env.var(&token_var).unwrap_or_default())
             .map_err(|source| SettingsError::BotToken { var: token_var, source })?;
 
-        let channel_prefix = non_blank_var(env, "CHANNEL_PREFIX").unwrap_or_else(|| "prod".to_string());
+        let channel_prefix = non_blank_var(env, ENV_CHANNEL_PREFIX).unwrap_or_else(|| "prod".to_string());
         let inbound_stream =
             non_blank_var(env, &platform.var("INBOUND_STREAM")).unwrap_or_else(|| platform.default_stream.to_string());
         let account_var = platform.var("BOT_ACCOUNT");
@@ -251,6 +253,14 @@ impl BridgeSettings {
             Err(_) => CommandTriggers::default(),
         };
 
+        let media_tool = match non_blank_var(env, ENV_MEDIA_COMMAND) {
+            Some(command) => {
+                let config = non_blank_var(env, ENV_MEDIA_CONFIG).ok_or(MediaToolError::MissingConfig)?;
+                Some(MediaTool::new(command, config)?)
+            }
+            None => None,
+        };
+
         let raw_prefix =
             non_blank_var(env, acp_nats::ENV_ACP_PREFIX).unwrap_or_else(|| acp_nats::DEFAULT_ACP_PREFIX.to_string());
         let acp_prefix = AcpPrefix::new(raw_prefix)?;
@@ -271,6 +281,7 @@ impl BridgeSettings {
             group_admission,
             thread_idle,
             command_triggers,
+            media_tool,
         })
     }
 }

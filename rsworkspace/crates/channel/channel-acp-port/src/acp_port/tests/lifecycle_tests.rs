@@ -57,7 +57,7 @@ impl Fixture {
         };
         let methods = SessionMethods::advertised(&super::initialized(capabilities));
         let cwd = std::env::temp_dir().join("channel-port-fixture");
-        let port = AcpPort::new(bridge.clone(), cwd.clone(), methods);
+        let port = AcpPort::new(bridge.clone(), cwd.clone(), methods, media_tools());
         Self {
             _server: server,
             client,
@@ -134,6 +134,17 @@ fn conversation() -> ConversationRecord {
     }
 }
 
+/// What every fixture session is offered: the media tool, as a bridge
+/// configured with one builds it.
+fn media_tools() -> Vec<agent_client_protocol::v1::schema::McpServer> {
+    let tool =
+        crate::MediaTool::new("/opt/trogon/channel-media-mcp", "/etc/trogon/channel-media.toml").expect("absolute");
+    vec![tool.server(
+        "fixture",
+        &trogon_channel::ChannelAccount::new("telegram", "fixturebot").expect("account"),
+    )]
+}
+
 fn event(text: Option<&str>) -> InboundEvent {
     InboundEvent {
         thread: None,
@@ -166,7 +177,11 @@ async fn session_creation_forwards_workspace_and_preserves_the_agent_session_id(
         )
         .expect("session request");
         assert_eq!(params.cwd, fixture.cwd);
-        assert!(params.mcp_servers.is_empty());
+        assert_eq!(
+            params.mcp_servers,
+            media_tools(),
+            "every session is offered the media tool"
+        );
         fixture
             .reply_core(&request, Ok(json!({"sessionId": "session-a"})))
             .await;

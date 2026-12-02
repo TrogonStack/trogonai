@@ -276,3 +276,36 @@ fn the_turn_limit_defaults_and_refuses_what_is_not_a_count() {
     env.set("CHANNEL_MAX_CONCURRENT_TURNS", "0");
     assert!(matches!(rejection(&env), SettingsError::TurnLimit(_)));
 }
+
+/// The media tool is opt-in: unset, sessions get no tools; set, it must be a
+/// path the agent can launch without knowing the bridge's working directory.
+#[test]
+fn the_media_tool_is_offered_only_when_configured_and_only_by_absolute_path() {
+    let env = InMemoryEnv::new();
+    env.set("TELEGRAM_BOT_TOKEN", "secret-token");
+    assert!(load(&env).expect("config").media_tool.is_none());
+
+    env.set("CHANNEL_MEDIA_MCP_COMMAND", " /opt/trogon/channel-media-mcp ");
+    assert!(
+        matches!(rejection(&env), SettingsError::MediaTool(MediaToolError::MissingConfig)),
+        "a tool with no settings could not reach NATS, and would fail every session"
+    );
+
+    env.set("CHANNEL_MEDIA_MCP_CONFIG", " /etc/trogon/channel-media.toml ");
+    assert_eq!(
+        load(&env).expect("config").media_tool,
+        Some(MediaTool::new("/opt/trogon/channel-media-mcp", "/etc/trogon/channel-media.toml").expect("absolute"))
+    );
+
+    env.set("CHANNEL_MEDIA_MCP_COMMAND", "channel-media-mcp");
+    assert!(matches!(
+        rejection(&env),
+        SettingsError::MediaTool(MediaToolError::Command(_))
+    ));
+    env.set("CHANNEL_MEDIA_MCP_COMMAND", "/opt/trogon/channel-media-mcp");
+    env.set("CHANNEL_MEDIA_MCP_CONFIG", "channel-media.toml");
+    assert!(matches!(
+        rejection(&env),
+        SettingsError::MediaTool(MediaToolError::Config(_))
+    ));
+}

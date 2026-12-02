@@ -9,7 +9,8 @@ use std::time::Duration;
 use tokio::sync::Semaphore;
 use trogon_channel::store::PrincipalRecord;
 use trogon_channel::{
-    ChannelAccount, ChannelStore, Endpoint, MediaOutcome, MediaRecord, MimeType, PlatformRef, PrincipalId, SafeToken,
+    ChannelAccount, ChannelStore, Endpoint, MediaKey, MediaOutcome, MediaRecord, MimeType, PlatformRef, PrincipalId,
+    SafeToken,
 };
 use trogon_nats::jetstream::{ClaimBucket, ClaimBucketBinding, ClaimResolver, MockObjectStore};
 use trogon_nats::test_support::JetStreamTestServer;
@@ -74,7 +75,7 @@ impl FetchFile for Files {
             }
             Answer::OvertakenBy(store, record) => {
                 store
-                    .record_media(&endpoint(LINKED_CHAT), handle, &record)
+                    .record_media(&MediaKey::of(&endpoint(LINKED_CHAT), handle), &record)
                     .await
                     .expect("recorded");
                 Err(transient())
@@ -97,8 +98,8 @@ fn endpoint(chat: i64) -> Endpoint {
     account().endpoint_for(&SafeToken::from(chat))
 }
 
-fn handle(id: &str) -> PlatformRef {
-    PlatformRef::new(id).expect("valid handle")
+fn key(chat: i64, file_id: &str) -> MediaKey {
+    MediaKey::of(&endpoint(chat), &PlatformRef::new(file_id).expect("valid handle"))
 }
 
 /// A message from `from` in `chat` carrying `content`, its text or its file.
@@ -268,9 +269,9 @@ async fn a_linked_chats_file_is_fetched_once_stored_and_recorded_ready() {
     let first = downloader.handle(&world.next().await).await.expect("handled");
     let again = downloader.handle(&world.next().await).await.expect("handled");
 
-    let key = handle("doc-1").kv_key(&endpoint(LINKED_CHAT));
+    let doc = key(LINKED_CHAT, "doc-1");
     let ready = MediaRecord::Ready {
-        object_ref: key.clone(),
+        object_ref: doc.to_string(),
         mime: MimeType::new("application/pdf").expect("mime"),
         size: 8,
     };
@@ -279,11 +280,12 @@ async fn a_linked_chats_file_is_fetched_once_stored_and_recorded_ready() {
     assert_eq!(files.asked.get(), 1, "a recorded file is not fetched again");
     assert_eq!(
         world.objects.stored_objects(),
-        [(key, bytes::Bytes::from_static(b"%PDF-1.7"))]
+        [(doc.to_string(), bytes::Bytes::from_static(b"%PDF-1.7"))]
     );
     let read = world
         .store
-        .await_media(&endpoint(LINKED_CHAT), &handle("doc-1"), Duration::from_secs(1))
+        .media_reader()
+        .await_media(&doc, Duration::from_secs(1))
         .await
         .expect("awaited");
     assert_eq!(read, MediaOutcome::Recorded(ready));
@@ -313,7 +315,7 @@ async fn an_unlinked_chats_file_and_a_plain_message_are_acked_without_a_fetch() 
     assert!(
         !world
             .store
-            .media_recorded(&endpoint(UNLINKED_CHAT), &handle("doc-1"))
+            .media_recorded(&key(UNLINKED_CHAT, "doc-1"))
             .await
             .expect("read")
     );
@@ -406,7 +408,8 @@ async fn an_oversized_or_refused_file_is_recorded_failed() {
     assert_eq!(files.asked.get(), 1, "only the file within the limit is asked for");
     let outcome = world
         .store
-        .await_media(&endpoint(LINKED_CHAT), &handle("big"), Duration::from_secs(1))
+        .media_reader()
+        .await_media(&key(LINKED_CHAT, "big"), Duration::from_secs(1))
         .await
         .expect("awaited");
     assert!(
@@ -432,7 +435,7 @@ async fn a_transient_failure_is_retried_and_recorded_failed_on_the_last_delivery
     assert!(
         !world
             .store
-            .media_recorded(&endpoint(LINKED_CHAT), &handle("flaky"))
+            .media_recorded(&key(LINKED_CHAT, "flaky"))
             .await
             .expect("read"),
         "a try that may yet succeed is not an outcome"
@@ -463,7 +466,7 @@ async fn a_file_that_cannot_be_stored_is_left_for_redelivery() {
     assert!(
         !world
             .store
-            .media_recorded(&endpoint(LINKED_CHAT), &handle("doc-1"))
+            .media_recorded(&key(LINKED_CHAT, "doc-1"))
             .await
             .expect("read")
     );
@@ -539,7 +542,8 @@ async fn a_failure_does_not_replace_a_file_stored_meanwhile() {
     assert_eq!(last, Handled::AlreadyRecorded);
     let read = world
         .store
-        .await_media(&endpoint(LINKED_CHAT), &handle("doc-1"), Duration::from_secs(1))
+        .media_reader()
+        .await_media(&key(LINKED_CHAT, "doc-1"), Duration::from_secs(1))
         .await
         .expect("awaited");
     assert_eq!(read, MediaOutcome::Recorded(ready));
