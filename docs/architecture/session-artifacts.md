@@ -4,7 +4,7 @@ A command produces 40 MB of output. The session log records a claim-check to it
 and never the bytes. This page documents how a caller gets part of those bytes
 without pulling all of them, how it establishes that what it got is what the log
 promised, and what it is told when the bytes are not there. It documents the
-protobuf contract that exists today. There is no Rust implementation yet.
+protobuf contract and the pure core in the `trogon-session-artifacts` crate.
 
 See [Session Aggregate](./session-aggregate.md) for how artifacts are recorded,
 [Session Doctor](./session-doctor.md) for the check that probes the artifact
@@ -241,11 +241,10 @@ retry. The writer that crashed after committing but before acknowledging was
 retried with the same operation id. It had to return the original result, not
 apply the change a second time.
 
-None of this is built. The range reader, the availability resolver and the
-transport binding are still listed under Status as not shipped. Whichever store
-backs the availability resolver has to show how it keeps part 1 and states the
-window for part 2 before `HIDDEN` can be relied on for an artifact whose access
-changes.
+None of this is built. The availability resolver and the transport binding are
+still listed under Status as not shipped. Whichever store backs the availability
+resolver has to show how it keeps part 1 and states the window for part 2
+before `HIDDEN` can be relied on for an artifact whose access changes.
 
 ## Successive ranges are the streaming primitive
 
@@ -330,11 +329,22 @@ rather than in the schema; see
 
 Shipped: the six protos above and the `SessionView` rollup, lint-clean,
 formatted, building, and generating Rust bindings reachable at
-`trogonai_proto::session::sessions::artifacts_v1alpha1`.
+`trogonai_proto::session_contracts::trogonai::session::sessions::artifacts::v1alpha1`
+under the `session-contracts` feature. `mise run proto:generate-session`
+regenerates them and `--check` verifies the checked-in output.
 
-Not shipped: the artifact store binding, chunk hashing at record time, the range
-reader, the availability resolver, the completeness projection, the doctor probe
-that fills `observed`, and the transport binding.
+The `trogon-session-artifacts` crate holds the pure core of the read side:
+`ChunkManifest` hashes an artifact in fixed-size chunks and produces the
+`ContentChunks` for `StoredArtifact.chunks`; `RangePlan` decides the served
+range and its `RangeVerifiability`, or the `ArtifactErrorCode` that refuses it;
+`read_range` reads a planned range from an object store. On the caller's side,
+`TrustedManifest::establish` checks a served manifest against the size and
+manifest digest on the logged `StoredArtifact`, once per artifact, and
+`check_range` checks each served range against that manifest.
+
+Not shipped: recording chunk hashes when an artifact is stored, the availability
+resolver, the completeness projection, the doctor probe that fills `observed`,
+and the transport binding.
 
 `StoredArtifact.chunks` is optional, and it stays optional. Artifacts recorded
 before chunk hashing existed do not have one and cannot retroactively acquire
