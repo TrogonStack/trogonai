@@ -32,7 +32,7 @@ trogonai-harness-telemetry = { workspace = true }
 trogonai-harness-text = { workspace = true }
 trogonai-harness-types = { workspace = true }
 serde_json = { workspace = true }
-wit-bindgen = { version = "=0.62.0", default-features = true, features = ["async-spawn", "inter-task-wakeup"] }
+wit-bindgen = { workspace = true, features = ["async-spawn", "inter-task-wakeup"] }
 
 [features]
 embed = []

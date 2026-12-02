@@ -16,7 +16,7 @@ crate-type = ["cdylib", "rlib"]
 # else is plain Rust, so the encoder and the aggregation are tested natively.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 futures-util = { workspace = true, features = ["std"] }
-wit-bindgen = { version = "=0.62.0", default-features = true, features = ["async-spawn", "inter-task-wakeup"] }
+wit-bindgen = { workspace = true, features = ["async-spawn", "inter-task-wakeup"] }
 
 [dev-dependencies]
 # The upstream generated OTLP messages, used only to decode what this crate

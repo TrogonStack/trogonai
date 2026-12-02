@@ -13,7 +13,7 @@ name = "trogonai_harness_reference_contract_approver"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-wit-bindgen = { version = "=0.62.0", default-features = true, features = ["async-spawn", "inter-task-wakeup"] }
+wit-bindgen = { workspace = true, features = ["async-spawn", "inter-task-wakeup"] }
 
 [lints.rust]
 unsafe_code = "deny"
