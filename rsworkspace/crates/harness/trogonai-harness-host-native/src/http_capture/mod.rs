@@ -5,6 +5,7 @@
 //! before reviewing them for use as fixtures. Capture failures remain separate
 //! from HTTP results; callers inspect [`HttpRecorder::flush`] when finished.
 
+mod constants;
 mod records;
 mod replay;
 mod schema;
@@ -29,8 +30,9 @@ use futures_core::Stream;
 use trogonai_harness_host::http::ResponseCompletion;
 use trogonai_harness_host::{HttpError, HttpRequest, HttpResponse, HttpTransport, ResponseBody};
 
+use constants::SCHEMA_VERSION;
 pub use replay::ReplayHttpTransport;
-use schema::{Event, Payload, Record, Redaction, SCHEMA_VERSION};
+use schema::{Event, Payload, Record, Redaction};
 pub use scrub::{ScrubPolicy, scrub_recording};
 
 enum Command {

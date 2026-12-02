@@ -7,6 +7,8 @@ use serde_json::Value;
 use trogonai_harness_host::{HttpError, HttpRequest, Redirects};
 use trogonai_harness_types::ContentHash;
 
+use super::constants::CREDENTIAL_HEADERS;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "encoding", rename_all = "snake_case")]
 pub(super) enum Payload {
@@ -14,12 +16,6 @@ pub(super) enum Payload {
     Utf8 { text: String },
     Base64 { data: String },
 }
-
-/// The record format; version 2 replaced the `scrubbed` flag with [`Redaction`].
-pub(super) const SCHEMA_VERSION: u32 = 2;
-
-/// Headers that carry credentials. The recorder never writes their values.
-const CREDENTIAL_HEADERS: [&str; 5] = ["authorization", "proxy-authorization", "x-api-key", "api-key", "cookie"];
 
 /// How much private data a record has had removed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
