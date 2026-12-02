@@ -237,7 +237,7 @@ async fn only_a_ready_allocation_still_standing_is_adopted() -> TestResult {
     let identity = identity(Some(LeaseEpoch::new(1)?))?;
     let ledger = ready_ledger(directory.path(), &identity).await?;
     let ready = ledger.try_states().await?.pop().ok_or("no attempt")?;
-    assert!(E2bWorkerProvider::adoptable(&ready));
+    assert!(ready.adoptable());
     let mut requested = ready.clone();
     requested.phase = AttemptPhase::CleanupRequested;
     let mut torn_down = ready.clone();
@@ -245,7 +245,7 @@ async fn only_a_ready_allocation_still_standing_is_adopted() -> TestResult {
     let mut never_started = ready;
     never_started.allocation_started = false;
     for skipped in [requested, torn_down, never_started] {
-        assert!(!E2bWorkerProvider::adoptable(&skipped), "{skipped:?}");
+        assert!(!skipped.adoptable(), "{skipped:?}");
     }
     Ok(())
 }

@@ -1,6 +1,6 @@
 use async_nats::jetstream::Context;
 use trogon_sandbox_contract::{LeaseAttemptIdentity, LeaseId, Port, ProviderLease};
-use trogon_sandbox_protocol::{AttemptLedger, AttemptPhase, CleanupState, LostBackend, global_verifier};
+use trogon_sandbox_protocol::{AttemptLedger, LostBackend, global_verifier};
 
 use super::constants::{STATE_PAUSED, STATE_RUNNING};
 use super::{ActiveLease, E2bDispatchError, E2bWorkerProvider, LeaseAccess, LeaseLifetime, PauseOwnership};
@@ -18,7 +18,9 @@ impl E2bWorkerProvider {
             .configure_worker_command_launches(context.clone(), global_verifier())?;
         self.assignments.configure(context).await?;
         for state in ledger.try_states().await? {
-            if !Self::adoptable(&state) {
+            // The signed cleanup any other row queues checks and binds its own assignment and receipt, so a row
+            // recovery cannot vouch for never stops the worker's other leases.
+            if !state.adoptable() {
                 continue;
             }
             let receipt = state.receipt.as_ref().ok_or(E2bDispatchError::ReadyLacksReceipt)?;
@@ -41,13 +43,6 @@ impl E2bWorkerProvider {
             Self::record_unadopted(ledger, &state.identity.lease_id, adopted).await?;
         }
         Ok(())
-    }
-
-    /// Whether recovery adopts the native sandbox of `state`: a started allocation that is ready and not torn down.
-    /// Any other started allocation is left to the signed cleanup its ledger row already queues, which checks and binds
-    /// its own assignment and receipt, so a row recovery cannot vouch for never stops the worker's other leases.
-    pub(super) fn adoptable(state: &CleanupState) -> bool {
-        state.allocation_started && state.phase == AttemptPhase::Ready && !state.backend_cleaned
     }
 
     /// Records in `ledger` what a failed adoption of `lease` learned about its native sandbox, so the broker ends a

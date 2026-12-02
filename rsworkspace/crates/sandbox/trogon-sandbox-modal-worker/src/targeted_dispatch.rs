@@ -27,11 +27,7 @@ impl ModalProvider {
         worker_id: WorkerId,
         oracle: Arc<dyn AuthorityOracle>,
     ) -> AuthorityGuard {
-        let guard = AuthorityGuard::new(config, worker_id, oracle, self.clone());
-        match self.dispatch_ledger() {
-            Some(ledger) => guard.with_loss_ledger(Arc::clone(ledger)),
-            None => guard,
-        }
+        AuthorityGuard::new(config, worker_id, oracle, self.clone())
     }
 
     /// The ledger targeted dispatches are kept in, when the worker keeps one.

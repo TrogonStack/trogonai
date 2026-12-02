@@ -266,8 +266,7 @@ async fn serve(
             ledger.worker_id().clone(),
         )),
         Arc::new(host),
-    )
-    .with_loss_ledger(Arc::clone(ledger));
+    );
     tasks.spawn({
         let cancel = cancel.clone();
         async move { guard.run(cancel).await }
