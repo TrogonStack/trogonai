@@ -1,0 +1,743 @@
+[
+  {
+    "name": "discovery-whole-provider-rule",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderDiscoveryRule",
+    "valid": true,
+    "message": {
+      "ruleId": "whole-rule",
+      "name": "All models",
+      "match": {
+        "wholeProvider": {}
+      },
+      "releasePolicy": "PROVIDER_DISCOVERY_RELEASE_POLICY_ADD_NEW_RELEASES"
+    }
+  },
+  {
+    "name": "discovery-lab-rule",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderDiscoveryRule",
+    "valid": true,
+    "message": {
+      "match": {
+        "lab": {
+          "lab": {
+            "value": "example-lab"
+          }
+        }
+      },
+      "releasePolicy": "PROVIDER_DISCOVERY_RELEASE_POLICY_ADD_NEW_RELEASES"
+    }
+  },
+  {
+    "name": "discovery-family-rule-advanced-conditions",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderDiscoveryRule",
+    "valid": true,
+    "message": {
+      "ruleId": "family-rule",
+      "name": "Exact family",
+      "match": {
+        "family": {
+          "family": {
+            "value": "example-family"
+          }
+        }
+      },
+      "releasePolicy": "PROVIDER_DISCOVERY_RELEASE_POLICY_ADD_NEW_RELEASES",
+      "conditions": {
+        "exclusionPatterns": [
+          {
+            "pattern": "*-preview*"
+          },
+          {
+            "pattern": "Vendor/*:revision-?"
+          }
+        ],
+        "capabilityAllowlist": {
+          "types": {
+            "values": [
+              {
+                "value": "language"
+              },
+              {
+                "value": "embedding"
+              },
+              {
+                "value": "image"
+              },
+              {
+                "value": "realtime"
+              },
+              {
+                "value": "reranking"
+              },
+              {
+                "value": "speech"
+              },
+              {
+                "value": "transcription"
+              },
+              {
+                "value": "video"
+              }
+            ]
+          },
+          "apis": {
+            "values": [
+              {
+                "value": "chat"
+              }
+            ]
+          },
+          "inputModalities": {
+            "values": [
+              {
+                "value": "image"
+              },
+              {
+                "value": "pdf"
+              },
+              {
+                "value": "text"
+              }
+            ]
+          },
+          "outputModalities": {
+            "values": [
+              {
+                "value": "text"
+              }
+            ]
+          }
+        },
+        "capabilityExclusions": {
+          "types": {
+            "values": [
+              {
+                "value": "image"
+              }
+            ]
+          },
+          "apis": {},
+          "inputModalities": {
+            "values": [
+              {
+                "value": "pdf"
+              }
+            ]
+          },
+          "outputModalities": {}
+        },
+        "ruleReferences": [
+          {
+            "providerConnectionId": {
+              "value": "other-connection"
+            },
+            "ruleName": "other-family"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "discovery-model-ids-fixed-known-empty-saved-set",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderDiscoveryRule",
+    "valid": true,
+    "message": {
+      "ruleId": "fixed-rule",
+      "match": {
+        "modelIds": {
+          "models": [
+            {
+              "value": "Example/Native:alias"
+            }
+          ]
+        }
+      },
+      "releasePolicy": "PROVIDER_DISCOVERY_RELEASE_POLICY_FIXED_SET",
+      "savedFixedModels": {}
+    }
+  },
+  {
+    "name": "discovery-blank-lab-draft",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderDiscoveryMatch",
+    "valid": true,
+    "message": {
+      "lab": {}
+    }
+  },
+  {
+    "name": "discovery-blank-family-draft",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderDiscoveryMatch",
+    "valid": true,
+    "message": {
+      "family": {}
+    }
+  },
+  {
+    "name": "discovery-empty-model-id-draft",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderDiscoveryMatch",
+    "valid": true,
+    "message": {
+      "modelIds": {}
+    }
+  },
+  {
+    "name": "discovery-incomplete-reference-draft",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderDiscoveryRuleReference",
+    "valid": true,
+    "message": {
+      "ruleName": ""
+    }
+  },
+  {
+    "name": "discovery-match-arm-required",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderDiscoveryMatch",
+    "valid": false,
+    "message": {},
+    "violations": [
+      "exactly one field is required"
+    ]
+  },
+  {
+    "name": "discovery-model-ids-cannot-add-new-releases",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderDiscoveryRule",
+    "valid": false,
+    "message": {
+      "ruleId": "fixed-rule",
+      "match": {
+        "modelIds": {
+          "models": [
+            {
+              "value": "Example/Native:alias"
+            }
+          ]
+        }
+      },
+      "releasePolicy": "PROVIDER_DISCOVERY_RELEASE_POLICY_ADD_NEW_RELEASES",
+      "savedFixedModels": {}
+    },
+    "violations": [
+      "requires a whole-provider, lab or family match"
+    ]
+  },
+  {
+    "name": "discovery-unknown-release-policy",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderDiscoveryRule",
+    "valid": false,
+    "message": {
+      "releasePolicy": 999
+    },
+    "violations": [
+      "defined enum values"
+    ]
+  },
+  {
+    "name": "discovery-unknown-mode",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderDiscoveryConfiguration",
+    "valid": false,
+    "message": {
+      "mode": 999
+    },
+    "violations": [
+      "defined enum values"
+    ]
+  },
+  {
+    "name": "discovery-selected-empty-draft",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderModelSelection",
+    "valid": true,
+    "message": {
+      "discovery": {
+        "mode": "PROVIDER_DISCOVERY_MODE_SELECTED"
+      }
+    }
+  },
+  {
+    "name": "discovery-off-explicit",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderModelSelection",
+    "valid": true,
+    "message": {
+      "discovery": {
+        "mode": "PROVIDER_DISCOVERY_MODE_OFF"
+      }
+    }
+  },
+  {
+    "name": "discovery-listed-and-rules-coexist",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderModelSelection",
+    "valid": true,
+    "message": {
+      "listedModels": {
+        "models": [
+          {
+            "value": "manually-listed"
+          }
+        ]
+      },
+      "discovery": {
+        "mode": "PROVIDER_DISCOVERY_MODE_SELECTED",
+        "rules": [
+          {
+            "ruleId": "whole-rule",
+            "name": "All models",
+            "match": {
+              "wholeProvider": {}
+            },
+            "releasePolicy": "PROVIDER_DISCOVERY_RELEASE_POLICY_ADD_NEW_RELEASES"
+          },
+          {
+            "ruleId": "fixed-rule",
+            "match": {
+              "modelIds": {
+                "models": [
+                  {
+                    "value": "Example/Native:alias"
+                  }
+                ]
+              }
+            },
+            "releasePolicy": "PROVIDER_DISCOVERY_RELEASE_POLICY_FIXED_SET",
+            "savedFixedModels": {}
+          },
+          {
+            "ruleId": "family-rule",
+            "name": "Exact family",
+            "match": {
+              "family": {
+                "family": {
+                  "value": "example-family"
+                }
+              }
+            },
+            "releasePolicy": "PROVIDER_DISCOVERY_RELEASE_POLICY_ADD_NEW_RELEASES",
+            "conditions": {
+              "exclusionPatterns": [
+                {
+                  "pattern": "*-preview*"
+                },
+                {
+                  "pattern": "Vendor/*:revision-?"
+                }
+              ],
+              "capabilityAllowlist": {
+                "types": {
+                  "values": [
+                    {
+                      "value": "language"
+                    },
+                    {
+                      "value": "embedding"
+                    },
+                    {
+                      "value": "image"
+                    },
+                    {
+                      "value": "realtime"
+                    },
+                    {
+                      "value": "reranking"
+                    },
+                    {
+                      "value": "speech"
+                    },
+                    {
+                      "value": "transcription"
+                    },
+                    {
+                      "value": "video"
+                    }
+                  ]
+                },
+                "apis": {
+                  "values": [
+                    {
+                      "value": "chat"
+                    }
+                  ]
+                },
+                "inputModalities": {
+                  "values": [
+                    {
+                      "value": "image"
+                    },
+                    {
+                      "value": "pdf"
+                    },
+                    {
+                      "value": "text"
+                    }
+                  ]
+                },
+                "outputModalities": {
+                  "values": [
+                    {
+                      "value": "text"
+                    }
+                  ]
+                }
+              },
+              "capabilityExclusions": {
+                "types": {
+                  "values": [
+                    {
+                      "value": "image"
+                    }
+                  ]
+                },
+                "apis": {},
+                "inputModalities": {
+                  "values": [
+                    {
+                      "value": "pdf"
+                    }
+                  ]
+                },
+                "outputModalities": {}
+              },
+              "ruleReferences": [
+                {
+                  "providerConnectionId": {
+                    "value": "other-connection"
+                  },
+                  "ruleName": "other-family"
+                }
+              ]
+            }
+          }
+        ],
+        "exclusionPatterns": [
+          {
+            "pattern": "excluded-*"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "name": "discovery-explicit-empty-listed-wrapper",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderModelSelection",
+    "valid": true,
+    "message": {
+      "listedModels": {}
+    }
+  },
+  {
+    "name": "discovery-omitted-listed-wrapper",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderModelSelection",
+    "valid": true,
+    "message": {
+      "discovery": {
+        "mode": "PROVIDER_DISCOVERY_MODE_ALL"
+      }
+    }
+  },
+  {
+    "name": "discovery-explicit-empty-capability-groups",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderDiscoveryConditions",
+    "valid": true,
+    "message": {
+      "capabilityAllowlist": {
+        "types": {},
+        "apis": {},
+        "inputModalities": {},
+        "outputModalities": {}
+      },
+      "capabilityExclusions": {}
+    }
+  },
+  {
+    "name": "discovery-preview-checking",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderDiscoveryPreview",
+    "valid": true,
+    "message": {
+      "state": "PROVIDER_DISCOVERY_PREVIEW_STATE_CHECKING"
+    }
+  },
+  {
+    "name": "discovery-preview-no-source",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderDiscoveryPreview",
+    "valid": true,
+    "message": {
+      "state": "PROVIDER_DISCOVERY_PREVIEW_STATE_NO_SOURCE"
+    }
+  },
+  {
+    "name": "discovery-preview-ready",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderDiscoveryPreview",
+    "valid": true,
+    "message": {
+      "state": "PROVIDER_DISCOVERY_PREVIEW_STATE_READY"
+    }
+  },
+  {
+    "name": "discovery-preview-failed",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderDiscoveryPreview",
+    "valid": true,
+    "message": {
+      "state": "PROVIDER_DISCOVERY_PREVIEW_STATE_FAILED"
+    }
+  },
+  {
+    "name": "discovery-preview-inventory-counts-and-dispositions",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderDiscoveryPreview",
+    "valid": true,
+    "message": {
+      "state": "PROVIDER_DISCOVERY_PREVIEW_STATE_READY",
+      "inventory": {
+        "inventoryId": "inventory-example",
+        "observedAt": "2026-12-02T00:00:00Z",
+        "inventoryDigest": {
+          "algorithm": "sha256",
+          "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        }
+      },
+      "evaluatedAt": "2026-12-02T00:00:00Z",
+      "savedConnectionId": {
+        "value": "saved-example"
+      },
+      "savedRevision": "1",
+      "evaluatedSpecificationDigest": {
+        "algorithm": "sha256",
+        "value": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+      },
+      "counts": {
+        "discovered": "4",
+        "matched": "3",
+        "eligible": "1",
+        "heldForPricing": "1",
+        "excluded": "1"
+      },
+      "models": [
+        {
+          "model": {
+            "identifier": {
+              "value": "Example/Native:alias"
+            },
+            "displayName": "Example model",
+            "lab": {
+              "value": "example-lab"
+            },
+            "family": {
+              "value": "example-family"
+            },
+            "capabilities": {
+              "types": {
+                "values": [
+                  {
+                    "value": "language"
+                  },
+                  {
+                    "value": "embedding"
+                  },
+                  {
+                    "value": "image"
+                  },
+                  {
+                    "value": "realtime"
+                  },
+                  {
+                    "value": "reranking"
+                  },
+                  {
+                    "value": "speech"
+                  },
+                  {
+                    "value": "transcription"
+                  },
+                  {
+                    "value": "video"
+                  }
+                ]
+              },
+              "apis": {
+                "values": [
+                  {
+                    "value": "chat"
+                  }
+                ]
+              },
+              "inputModalities": {
+                "values": [
+                  {
+                    "value": "image"
+                  },
+                  {
+                    "value": "pdf"
+                  },
+                  {
+                    "value": "text"
+                  }
+                ]
+              },
+              "outputModalities": {
+                "values": [
+                  {
+                    "value": "text"
+                  }
+                ]
+              }
+            },
+            "providerRevision": "provider-revision-example"
+          },
+          "matched": true,
+          "disposition": "PROVIDER_DISCOVERY_MODEL_DISPOSITION_ELIGIBLE",
+          "matchedRules": [
+            {
+              "providerConnectionId": {
+                "value": "saved-example"
+              },
+              "ruleName": "family-rule"
+            }
+          ]
+        },
+        {
+          "model": {
+            "identifier": {
+              "value": "model-held"
+            }
+          },
+          "matched": true,
+          "disposition": "PROVIDER_DISCOVERY_MODEL_DISPOSITION_HELD_FOR_PRICING"
+        },
+        {
+          "model": {
+            "identifier": {
+              "value": "model-excluded"
+            }
+          },
+          "matched": true,
+          "disposition": "PROVIDER_DISCOVERY_MODEL_DISPOSITION_EXCLUDED"
+        },
+        {
+          "model": {
+            "identifier": {
+              "value": "model-not-matched"
+            }
+          },
+          "matched": false,
+          "disposition": "PROVIDER_DISCOVERY_MODEL_DISPOSITION_NOT_MATCHED"
+        }
+      ],
+      "diagnostics": [
+        {
+          "kind": "PROVIDER_DISCOVERY_DIAGNOSTIC_KIND_MISSING_REFERENCE",
+          "rule": {
+            "providerConnectionId": {
+              "value": "saved-example"
+            },
+            "ruleName": "missing-rule"
+          },
+          "detail": "Reference unavailable."
+        },
+        {
+          "kind": "PROVIDER_DISCOVERY_DIAGNOSTIC_KIND_REFERENCE_CYCLE",
+          "references": [
+            {
+              "providerConnectionId": {
+                "value": "saved-example"
+              },
+              "ruleName": "cycle-a"
+            },
+            {
+              "providerConnectionId": {
+                "value": "other-example"
+              },
+              "ruleName": "cycle-b"
+            }
+          ]
+        },
+        {
+          "kind": "PROVIDER_DISCOVERY_DIAGNOSTIC_KIND_INCOMPLETE_RULE"
+        },
+        {
+          "kind": "PROVIDER_DISCOVERY_DIAGNOSTIC_KIND_UNSUPPORTED_BEHAVIOR"
+        }
+      ]
+    }
+  },
+  {
+    "name": "discovery-preview-explicit-zero-counters",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderDiscoveryPreview",
+    "valid": true,
+    "message": {
+      "state": "PROVIDER_DISCOVERY_PREVIEW_STATE_READY",
+      "counts": {
+        "discovered": "0",
+        "matched": "0",
+        "eligible": "0",
+        "heldForPricing": "0",
+        "excluded": "0"
+      }
+    }
+  },
+  {
+    "name": "discovery-preview-unknown-state",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderDiscoveryPreview",
+    "valid": false,
+    "message": {
+      "state": 999
+    },
+    "violations": [
+      "defined enum values"
+    ]
+  },
+  {
+    "name": "discovery-preview-zero-saved-revision-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderDiscoveryPreview",
+    "valid": false,
+    "message": {
+      "savedRevision": "0"
+    },
+    "violations": [
+      "greater than 0"
+    ]
+  },
+  {
+    "name": "discovery-glob-lookup-request-is-query-data",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderModelGlobLookupRequest",
+    "valid": true,
+    "message": {
+      "connectionId": {
+        "value": "saved-example"
+      },
+      "glob": {
+        "pattern": "namespace/*:version-?"
+      },
+      "inventory": {
+        "inventoryId": "inventory-example"
+      }
+    }
+  },
+  {
+    "name": "discovery-glob-lookup-known-empty-result",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderModelGlobLookupResult",
+    "valid": true,
+    "message": {
+      "glob": {
+        "pattern": "namespace/*"
+      },
+      "matches": {},
+      "truncated": false
+    }
+  },
+  {
+    "name": "discovery-glob-lookup-observed-matches",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderModelGlobLookupResult",
+    "valid": true,
+    "message": {
+      "glob": {
+        "pattern": "namespace/*"
+      },
+      "matches": {
+        "models": [
+          {
+            "value": "namespace/model-a"
+          },
+          {
+            "value": "namespace/model-b"
+          }
+        ]
+      },
+      "truncated": true
+    }
+  }
+]

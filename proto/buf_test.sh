@@ -124,7 +124,9 @@ typescript)
   printf '#!/bin/sh\nBAZEL_BINDIR=. exec "%s" "$@"\n' "$protoc_gen_es" >"$ws/$package/node_modules/.bin/protoc-gen-es"
   chmod +x "$ws/$package/node_modules/.bin/protoc-gen-es"
 
-  "$ws/$package/generate-key-custody.sh" "$buf"
+  MISE_PROJECT_ROOT="$ws"
+  source "$MISE_PROJECT_ROOT/.config/mise/lib/proto-typescript.sh"
+  proto_generate_key_custody_typescript "$buf"
 
   assert_generated "$package/src/gen" "$ws/$package/src/gen" "mise run proto:generate-key-custody-typescript"
   ;;

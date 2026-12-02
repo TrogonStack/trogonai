@@ -1,0 +1,143 @@
+[
+  {
+    "name": "management-actions-edit-delete-and-disabled-test",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderManagementEntry",
+    "valid": true,
+    "message": {
+      "connectionId": {
+        "value": "saved-example"
+      },
+      "actions": [
+        {
+          "kind": "PROVIDER_MANAGEMENT_ACTION_KIND_EDIT_CONFIGURATION",
+          "availability": "PROVIDER_MANAGEMENT_ACTION_AVAILABILITY_ENABLED"
+        },
+        {
+          "kind": "PROVIDER_MANAGEMENT_ACTION_KIND_DELETE_CONFIGURATION",
+          "availability": "PROVIDER_MANAGEMENT_ACTION_AVAILABILITY_ENABLED"
+        },
+        {
+          "kind": "PROVIDER_MANAGEMENT_ACTION_KIND_TEST_CONNECTION",
+          "availability": "PROVIDER_MANAGEMENT_ACTION_AVAILABILITY_DISABLED",
+          "disableDetail": "Access testing is unavailable for the current caller."
+        }
+      ]
+    }
+  },
+  {
+    "name": "management-action-model-access-target",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderManagementActionCapability",
+    "valid": true,
+    "message": {
+      "kind": "PROVIDER_MANAGEMENT_ACTION_KIND_TEST_MODEL_ACCESS",
+      "availability": "PROVIDER_MANAGEMENT_ACTION_AVAILABILITY_ENABLED",
+      "model": {
+        "value": "model-example"
+      }
+    }
+  },
+  {
+    "name": "management-action-disabled-per-model-test",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderManagementActionCapability",
+    "valid": true,
+    "message": {
+      "kind": "PROVIDER_MANAGEMENT_ACTION_KIND_TEST_MODEL_ACCESS",
+      "availability": "PROVIDER_MANAGEMENT_ACTION_AVAILABILITY_DISABLED",
+      "model": {
+        "value": "Vendor/Model:alias"
+      },
+      "disableDetail": "No access test has been requested."
+    }
+  },
+  {
+    "name": "management-action-model-target-required",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderManagementActionCapability",
+    "valid": false,
+    "message": {
+      "kind": "PROVIDER_MANAGEMENT_ACTION_KIND_TEST_MODEL_ACCESS",
+      "availability": "PROVIDER_MANAGEMENT_ACTION_AVAILABILITY_ENABLED"
+    },
+    "violations": [
+      "present exactly for model-access tests"
+    ]
+  },
+  {
+    "name": "management-action-model-target-only-for-model-test",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderManagementActionCapability",
+    "valid": false,
+    "message": {
+      "kind": "PROVIDER_MANAGEMENT_ACTION_KIND_EDIT_CONFIGURATION",
+      "availability": "PROVIDER_MANAGEMENT_ACTION_AVAILABILITY_ENABLED",
+      "model": {
+        "value": "model-example"
+      }
+    },
+    "violations": [
+      "present exactly for model-access tests"
+    ]
+  },
+  {
+    "name": "management-action-unknown-kind-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderManagementActionCapability",
+    "valid": false,
+    "message": {
+      "kind": 999,
+      "availability": "PROVIDER_MANAGEMENT_ACTION_AVAILABILITY_ENABLED"
+    },
+    "violations": [
+      "defined enum values"
+    ]
+  },
+  {
+    "name": "management-action-unknown-availability-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderManagementActionCapability",
+    "valid": false,
+    "message": {
+      "kind": "PROVIDER_MANAGEMENT_ACTION_KIND_TEST_CONNECTION",
+      "availability": 999
+    },
+    "violations": [
+      "defined enum values"
+    ]
+  },
+  {
+    "name": "saved-route-model-access-action",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderSavedRouteModel",
+    "valid": true,
+    "message": {
+      "identifier": {
+        "value": "model-example"
+      },
+      "actionCapabilities": [
+        {
+          "kind": "PROVIDER_MANAGEMENT_ACTION_KIND_TEST_MODEL_ACCESS",
+          "availability": "PROVIDER_MANAGEMENT_ACTION_AVAILABILITY_ENABLED",
+          "model": {
+            "value": "model-example"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "name": "managed-service-action-availability",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ManagedProviderServiceOverview",
+    "valid": true,
+    "message": {
+      "actionCapabilities": [
+        {
+          "kind": "PROVIDER_MANAGEMENT_ACTION_KIND_BILLING",
+          "availability": "PROVIDER_MANAGEMENT_ACTION_AVAILABILITY_ENABLED"
+        },
+        {
+          "kind": "PROVIDER_MANAGEMENT_ACTION_KIND_REFRESH",
+          "availability": "PROVIDER_MANAGEMENT_ACTION_AVAILABILITY_ENABLED"
+        },
+        {
+          "kind": "PROVIDER_MANAGEMENT_ACTION_KIND_DISABLE",
+          "availability": "PROVIDER_MANAGEMENT_ACTION_AVAILABILITY_ENABLED"
+        }
+      ]
+    }
+  }
+]
