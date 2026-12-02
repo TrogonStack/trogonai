@@ -8,8 +8,8 @@ use tracing::info;
 use trogon_sandbox_contract::{LeaseId, ProviderKind, WorkerId};
 use trogon_sandbox_protocol::subjects::{provider_cancel, provider_dispatch};
 use trogon_sandbox_protocol::{
-    AuthorityConfig, AuthorityGuard, AuthorityMode, NatsAuthorityOracle, Provider, RedispatchGuard,
-    queue_subscribe_verified, subscribe_verified,
+    AuthorityConfig, AuthorityMode, NatsAuthorityOracle, Provider, RedispatchGuard, queue_subscribe_verified,
+    subscribe_verified,
 };
 use trogon_std::env::SystemEnv;
 
@@ -29,11 +29,10 @@ pub async fn run_worker(
     cancel: CancellationToken,
 ) -> Result<(), WorkerError> {
     provider.bind_worker(&worker)?;
-    let authority = AuthorityGuard::new(
+    let authority = provider.authority_guard(
         AuthorityConfig::new(AuthorityMode::from_env(&SystemEnv)?),
         worker.clone(),
         Arc::new(NatsAuthorityOracle::new(client.clone(), worker)),
-        provider.clone(),
     );
     tokio::spawn(authority.run(cancel.clone()));
     tokio::spawn(run_cleanup_retries(

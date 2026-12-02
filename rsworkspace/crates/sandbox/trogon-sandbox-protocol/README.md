@@ -17,8 +17,9 @@ with it.
   dispatch envelopes, a fence file rejects replays and stale epochs, and
   `RedispatchGuard` stops a lease from being dispatched twice.
 - Attempt ledger: `AttemptLedger` keeps a SQLite record of every dispatch attempt so
-  cleanup survives a worker restart. `AuthorityGuard` pauses and purges leases whose
-  authority lapses.
+  cleanup survives a worker restart, and records the leases a worker lost.
+  `AuthorityGuard` pauses and purges leases whose authority lapses, and with a loss
+  ledger reports the lost leases to the broker until they settle.
 - Policy evaluation: filesystem glob matching, domain and host pattern matching, request
   rule and response header matching, and proxy routing for `NetworkOptions`.
 - Secrets: `SentinelRegistry` swaps real credentials for per-host sentinels, the extract and

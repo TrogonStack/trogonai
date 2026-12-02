@@ -38,6 +38,7 @@ fn pending(tenant: &str, key: &str, id: &str) -> Result<LeaseRecord, Box<dyn std
             accounting: trogon_sandbox_contract::LeaseAccounting::Tenant,
             cleanup_reason: None,
             cleanup_started_at: None,
+            sandbox_lost: false,
             pending_dispatch: None,
         }),
         last_activity_at: None,

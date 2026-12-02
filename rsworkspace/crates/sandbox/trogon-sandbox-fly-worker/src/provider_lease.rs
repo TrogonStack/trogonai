@@ -3,6 +3,7 @@ use std::time::Duration;
 use trogon_sandbox_contract::{
     LeaseAttemptIdentity, LeaseId, LeaseRequest, ProviderDispatchPayload, ProviderKind, ProviderLease,
 };
+use trogon_sandbox_protocol::LostBackend;
 
 use crate::check::ensure;
 use crate::constants::{DEFAULT_CWD, META_ATTEMPT, META_LEASE};
@@ -10,18 +11,34 @@ use crate::fly_provider::LeaseRecord;
 use crate::{FlyProvider, FlyProviderError, MachineId, MachineSize};
 
 impl FlyProvider {
-    /// Destroys every Machine and workspace volume this worker owns. Returns how many Machines were destroyed.
+    /// Destroys every Machine and workspace volume this worker owns, recording the lease of each destroyed Machine
+    /// gone so the broker learns it was lost. Returns how many Machines were destroyed.
     pub async fn recover(&self) -> Result<usize, FlyProviderError> {
+        let (count, destroyed) = self.destroy_every_owned().await?;
+        // Outside the allocation lock: marking a lease waits on its gate, which a dispatch holds while it waits on
+        // that lock.
+        for lease in destroyed {
+            self.ledger.record_lease_lost(&lease, LostBackend::Gone).await?;
+        }
+        Ok(count)
+    }
+
+    /// Destroys every owned Machine and workspace volume. Returns how many Machines it destroyed and the leases
+    /// whose recorded attempt ran on one.
+    async fn destroy_every_owned(&self) -> Result<(usize, Vec<LeaseId>), FlyProviderError> {
         let _guard = self.allocation.lock().await;
         let mut count = 0;
+        let mut destroyed = Vec::new();
+        let states = self.ledger.try_states().await?;
         for machine in self.api.list().await? {
             if self.owned(&machine) {
-                for state in self.ledger.try_states().await? {
+                for state in &states {
                     if machine.metadata(META_ATTEMPT) == Some(state.identity.target.attempt_id.as_str())
                         && machine.metadata(META_LEASE) == Some(state.identity.lease_id.as_str())
                         && state.phase != trogon_sandbox_protocol::AttemptPhase::Cleaned
                     {
                         self.record_machine(&machine.id, Some(&state.identity)).await?;
+                        destroyed.push(state.identity.lease_id.clone());
                     }
                 }
                 self.destroy_owned(&machine.id).await?;
@@ -33,7 +50,7 @@ impl FlyProvider {
         }
         self.active.lock().await.clear();
         self.warm.lock().await.clear();
-        Ok(count)
+        Ok((count, destroyed))
     }
 
     pub async fn shutdown(&self) -> Result<(), FlyProviderError> {

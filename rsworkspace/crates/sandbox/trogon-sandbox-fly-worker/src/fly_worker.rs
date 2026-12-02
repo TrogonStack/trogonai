@@ -75,7 +75,7 @@ impl FlyWorker {
             },
         );
         let cleanup_provider = provider.clone();
-        let host = LedgerAuthorityHost::new(ledger, move |request: ProviderCleanupRequest| {
+        let host = LedgerAuthorityHost::new(Arc::clone(&ledger), move |request: ProviderCleanupRequest| {
             let provider = cleanup_provider.clone();
             async move { Ok::<_, AuthorityHostError>(provider.cleanup_dispatch(&request, None).await) }
         });
@@ -84,7 +84,8 @@ impl FlyWorker {
             worker_id.clone(),
             Arc::new(NatsAuthorityOracle::new(client.clone(), worker_id.clone())),
             Arc::new(host),
-        );
+        )
+        .with_loss_ledger(ledger);
         let guard_stop = stop.clone();
         let mut guard_task = tokio::spawn(async move { guard.run(guard_stop).await });
         let mut pool_tick = tokio::time::interval(DEFAULT_HEARTBEAT_INTERVAL);

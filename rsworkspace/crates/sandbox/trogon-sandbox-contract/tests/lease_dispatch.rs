@@ -165,6 +165,7 @@ fn dispatch_attempts_round_trip_with_every_field() -> TestResult {
         accounting: LeaseAccounting::Tenant,
         cleanup_reason: Some(LeaseReleasedReason::Failed),
         cleanup_started_at: Some(time(5)),
+        sandbox_lost: true,
         pending_dispatch: Some(PendingDispatch {
             sent_at: time(4),
             payload: json!({ "lease_id": "lease-1" }),
@@ -179,6 +180,7 @@ fn dispatch_attempts_round_trip_with_every_field() -> TestResult {
             "accounting": "tenant",
             "cleanup_reason": "failed",
             "cleanup_started_at": time_json(5),
+            "sandbox_lost": true,
             "pending_dispatch": { "sent_at": time_json(4), "payload": { "lease_id": "lease-1" } },
         }),
     )
@@ -191,6 +193,7 @@ fn dispatch_attempts_without_optional_fields_stay_unchanged() -> TestResult {
     assert_eq!(attempt.epoch, None);
     assert_eq!(attempt.cleanup_reason, None);
     assert_eq!(attempt.cleanup_started_at, None);
+    assert!(!attempt.sandbox_lost);
     assert_eq!(attempt.pending_dispatch, None);
     assert_eq!(serde_json::to_value(&attempt)?, legacy);
     Ok(())

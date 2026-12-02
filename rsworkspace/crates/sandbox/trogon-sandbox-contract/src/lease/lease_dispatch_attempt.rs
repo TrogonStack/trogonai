@@ -6,8 +6,8 @@ use crate::{DispatchAttemptId, LeaseAccounting, LeaseEpoch, LeaseReleasedReason,
 
 /// One dispatch attempt of a lease.
 ///
-/// The optional fields are omitted from JSON when absent and default to `None` when an older
-/// record leaves them out. `cleanup_started_at` uses serde's `SystemTime` encoding, an object of
+/// The optional fields are omitted from JSON when absent, `sandbox_lost` when false, and each takes
+/// its default when a record leaves it out. `cleanup_started_at` uses serde's `SystemTime` encoding, an object of
 /// `secs_since_epoch` and `nanos_since_epoch`.
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct LeaseDispatchAttempt {
@@ -22,6 +22,9 @@ pub struct LeaseDispatchAttempt {
     pub cleanup_reason: Option<LeaseReleasedReason>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cleanup_started_at: Option<SystemTime>,
+    /// The worker reported the attempt's sandbox lost, so its release has nothing to capture.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sandbox_lost: bool,
     /// The exact dispatch sent to the worker, journaled while the attempt is pending so a broker
     /// can re-send it when the reply was lost. Cleared once the attempt commits as running.
     #[serde(default, skip_serializing_if = "Option::is_none")]

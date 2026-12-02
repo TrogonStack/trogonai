@@ -3,12 +3,15 @@ use std::sync::Arc;
 
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
-use trogon_sandbox_contract::{LeaseEpoch, LeaseId, WorkerAuthorityRequest, WorkerAuthorityResponse, WorkerId};
+use trogon_sandbox_contract::{
+    LeaseAttemptIdentity, LeaseEpoch, LeaseId, WorkerAuthorityRequest, WorkerAuthorityResponse, WorkerId,
+};
 
 use crate::constants::MAX_LEASES_PER_REQUEST;
+use crate::lost_lease_reports::LostLeaseReports;
 use crate::{
-    AuthorityConfig, AuthorityHost, AuthorityMode, AuthorityOracle, AuthorityStats, FreezeOutcome, HeldLease,
-    OracleError, PurgeOutcome, ThawOutcome,
+    AttemptLedger, AuthorityConfig, AuthorityHost, AuthorityMode, AuthorityOracle, AuthorityStats, FreezeOutcome,
+    HeldLease, OracleError, PurgeOutcome, ThawOutcome,
 };
 
 #[derive(Debug)]
@@ -37,6 +40,7 @@ pub struct AuthorityGuard {
     strikes: HashMap<HeldLease, u32>,
     warned_no_responders: bool,
     last_success: Instant,
+    lost: Option<LostLeaseReports>,
 }
 
 impl AuthorityGuard {
@@ -58,7 +62,15 @@ impl AuthorityGuard {
             strikes: HashMap::new(),
             warned_no_responders: false,
             last_success: Instant::now(),
+            lost: None,
         }
+    }
+
+    /// Also reports the lost attempts in `ledger` on every check, in every mode, and settles them as the broker
+    /// answers. See [`AttemptLedger::record_lease_lost`].
+    pub fn with_loss_ledger(mut self, ledger: Arc<AttemptLedger>) -> Self {
+        self.lost = Some(LostLeaseReports::new(ledger));
+        self
     }
 
     /// The counters this guard updates.
@@ -66,9 +78,9 @@ impl AuthorityGuard {
         Arc::clone(&self.stats)
     }
 
-    /// Checks on a timer until `cancel` fires. Does nothing in `off` mode.
+    /// Checks on a timer until `cancel` fires. Does nothing in `off` mode unless it reports lost attempts.
     pub async fn run(mut self, cancel: CancellationToken) {
-        if self.config.mode == AuthorityMode::Off {
+        if self.config.mode == AuthorityMode::Off && self.lost.is_none() {
             return;
         }
         let mut ticker = tokio::time::interval(self.config.interval);
@@ -81,18 +93,22 @@ impl AuthorityGuard {
         }
     }
 
-    /// One check: ask the broker, then freeze, thaw and purge as the answer and the clock call for.
+    /// One check: ask the broker, then freeze, thaw and purge as the answer and the clock call for. In `off` mode it
+    /// only reports lost attempts.
     pub async fn tick(&mut self) {
-        if self.config.mode == AuthorityMode::Off {
-            return;
-        }
         let now = Instant::now();
-        let held = match self.host.held_leases().await {
-            Ok(held) => held,
-            Err(error) => {
-                AuthorityStats::bump(&self.stats.check_failures);
-                tracing::warn!(%error, "worker authority inventory failed; retaining pending ownership");
-                return;
+        let lost = self.due_lost(now).await;
+        let held = if self.config.mode == AuthorityMode::Off {
+            Vec::new()
+        } else {
+            match self.host.held_leases().await {
+                Ok(held) => held,
+                Err(error) => {
+                    AuthorityStats::bump(&self.stats.check_failures);
+                    tracing::warn!(%error, "worker authority inventory failed; retaining pending ownership");
+                    self.report_lost(&lost, now).await;
+                    return;
+                }
             }
         };
         // Equality and hashing of a held lease never read the atomic flag inside its completion handle.
@@ -109,14 +125,15 @@ impl AuthorityGuard {
                 pending.push(lease.clone());
             }
         }
-        if pending.is_empty() {
+        if pending.is_empty() && lost.is_empty() {
             self.last_success = now;
             return;
         }
 
-        match self.ask(&pending).await {
+        match self.ask(&pending, &lost).await {
             Ok(response) => {
                 self.last_success = now;
+                self.apply_lost(&lost, &response, now).await;
                 self.apply_answer(&pending, &response, now).await;
             }
             Err(OracleError::NoResponders) => {
@@ -162,23 +179,73 @@ impl AuthorityGuard {
         }
     }
 
-    async fn ask(&self, held: &[HeldLease]) -> Result<WorkerAuthorityResponse, OracleError> {
+    /// Asks about `held` in chunks, reporting `lost` in the first. With nothing held, one request reports `lost`.
+    async fn ask(
+        &self,
+        held: &[HeldLease],
+        lost: &[LeaseAttemptIdentity],
+    ) -> Result<WorkerAuthorityResponse, OracleError> {
         let mut ids: Vec<LeaseId> = held.iter().map(|lease| lease.lease_id().clone()).collect();
         ids.sort_by(|a, b| a.as_str().cmp(b.as_str()));
         ids.dedup();
+        let mut chunks: Vec<&[LeaseId]> = ids.chunks(MAX_LEASES_PER_REQUEST).collect();
+        if chunks.is_empty() {
+            chunks.push(&[]);
+        }
         let mut combined = WorkerAuthorityResponse::default();
-        for chunk in ids.chunks(MAX_LEASES_PER_REQUEST) {
+        let mut lost = lost.to_vec();
+        for chunk in chunks {
             let request = WorkerAuthorityRequest {
                 worker_id: self.worker_id.clone(),
                 lease_ids: chunk.to_vec(),
+                lost: std::mem::take(&mut lost),
             };
             let answer = tokio::time::timeout(self.config.request_timeout, self.oracle.owned(&request))
                 .await
                 .map_err(|_| OracleError::TimedOut)??;
             combined.owned.extend(answer.owned);
             combined.not_assigned.extend(answer.not_assigned);
+            combined.lost.extend(answer.lost);
         }
         Ok(combined)
+    }
+
+    /// The lost attempts due a report, or none when the guard reports none or the ledger cannot be read.
+    async fn due_lost(&mut self, now: Instant) -> Vec<LeaseAttemptIdentity> {
+        let Some(reports) = self.lost.as_mut() else {
+            return Vec::new();
+        };
+        match reports.due(now).await {
+            Ok(due) => due,
+            Err(error) => {
+                AuthorityStats::bump(&self.stats.check_failures);
+                tracing::warn!(worker_id = %self.worker_id, %error, "lost lease inventory failed; reporting later");
+                Vec::new()
+            }
+        }
+    }
+
+    /// Reports `lost` on its own, for a check that cannot ask about what the worker holds.
+    async fn report_lost(&mut self, lost: &[LeaseAttemptIdentity], now: Instant) {
+        if lost.is_empty() {
+            return;
+        }
+        match self.ask(&[], lost).await {
+            Ok(response) => self.apply_lost(lost, &response, now).await,
+            Err(error) => {
+                tracing::warn!(worker_id = %self.worker_id, %error, "lost lease report failed; reporting again");
+            }
+        }
+    }
+
+    async fn apply_lost(&mut self, lost: &[LeaseAttemptIdentity], response: &WorkerAuthorityResponse, now: Instant) {
+        let Some(reports) = self.lost.as_mut() else {
+            return;
+        };
+        AuthorityStats::add(&self.stats.lost_reported, lost.len());
+        reports
+            .apply(lost, &response.lost, now, self.config.confirmations, &self.stats)
+            .await;
     }
 
     async fn apply_answer(&mut self, held: &[HeldLease], response: &WorkerAuthorityResponse, now: Instant) {

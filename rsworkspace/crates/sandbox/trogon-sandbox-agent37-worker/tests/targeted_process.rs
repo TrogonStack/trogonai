@@ -11,8 +11,8 @@ use tokio::process::{Child, Command};
 use trogon_nats::test_support::CoreTestServer;
 use trogon_sandbox_contract::{
     CancelIntent, DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, LeaseId, ProviderCleanupRequest,
-    ProviderCleanupResponse, ProviderDispatchPayload, ProviderDispatchReply, ProviderKind, WorkerDispatchProtocol,
-    WorkerHeartbeat,
+    ProviderCleanupResponse, ProviderDispatchPayload, ProviderDispatchReply, ProviderKind, WorkerAuthorityRequest,
+    WorkerDispatchProtocol, WorkerHeartbeat,
 };
 use trogon_sandbox_protocol::{
     AUTH_HEADER, DispatchSigner, ENV_FENCE_FILE, ENV_PUBLIC_KEYS, ENV_PUBLIC_KEYS_FILE, ENV_VERIFY_MODE,
@@ -24,7 +24,8 @@ struct Running {
     beat: WorkerHeartbeat,
     client: async_nats::Client,
     fake: Agent37,
-    _child: Child,
+    child: Child,
+    command: Command,
     _nats: CoreTestServer,
     _state: tempfile::TempDir,
 }
@@ -75,10 +76,35 @@ async fn start(signer: Option<&DispatchSigner>) -> Boxed<Running> {
         beat: serde_json::from_slice(&beat.payload)?,
         client,
         fake,
-        _child: child,
+        child,
+        command,
         _nats: nats,
         _state: state,
     })
+}
+
+impl Running {
+    /// Dispatches a lease signed by `signer`, which the worker grants.
+    async fn granted(&self, signer: &DispatchSigner) -> Boxed<(ProviderDispatchPayload, DispatchTarget)> {
+        let target = DispatchTarget {
+            worker_id: self.beat.worker_id.clone(),
+            attempt_id: DispatchAttemptId::new("attempt-1")?,
+            epoch: Some(LeaseEpoch::FIRST),
+        };
+        let dispatch = ProviderDispatchPayload {
+            lease_id: LeaseId::new("lease-1"),
+            request: request()?,
+            correlation_id: None,
+            resolved_drives: Vec::new(),
+            target: Some(target.clone()),
+        };
+        let signed = signer.sign_payload(&serde_json::to_vec(&dispatch)?, OP_LEASE_DISPATCH)?;
+        let subject = subjects::worker_dispatch(ProviderKind::Agent37, &target.worker_id);
+        let reply = self.client.request(subject, signed.into()).await?;
+        let reply: ProviderDispatchReply = serde_json::from_slice(&reply.payload)?;
+        assert!(matches!(reply, ProviderDispatchReply::Granted(_)), "{reply:?}");
+        Ok((dispatch, target))
+    }
 }
 
 #[tokio::test]
@@ -93,23 +119,7 @@ async fn a_worker_that_requires_signatures_announces_targeted_dispatch_and_runs_
     let signer = DispatchSigner::new("agent37-test", [42; 32]);
     let running = start(Some(&signer)).await?;
     assert_eq!(running.beat.dispatch_protocol, WorkerDispatchProtocol::TargetedV1);
-    let target = DispatchTarget {
-        worker_id: running.beat.worker_id.clone(),
-        attempt_id: DispatchAttemptId::new("attempt-1")?,
-        epoch: Some(LeaseEpoch::FIRST),
-    };
-    let dispatch = ProviderDispatchPayload {
-        lease_id: LeaseId::new("lease-1"),
-        request: request()?,
-        correlation_id: None,
-        resolved_drives: Vec::new(),
-        target: Some(target.clone()),
-    };
-    let signed = signer.sign_payload(&serde_json::to_vec(&dispatch)?, OP_LEASE_DISPATCH)?;
-    let subject = subjects::worker_dispatch(ProviderKind::Agent37, &target.worker_id);
-    let reply = running.client.request(subject, signed.into()).await?;
-    let reply: ProviderDispatchReply = serde_json::from_slice(&reply.payload)?;
-    assert!(matches!(reply, ProviderDispatchReply::Granted(_)), "{reply:?}");
+    let (dispatch, target) = running.granted(&signer).await?;
 
     let cleanup = ProviderCleanupRequest {
         identity: LeaseAttemptIdentity {
@@ -144,6 +154,35 @@ async fn a_worker_that_requires_signatures_announces_targeted_dispatch_and_runs_
             intent: cleanup.intent,
         }
     );
+    assert!(running.fake.instances().is_empty());
+    Ok(())
+}
+
+/// A restart destroys every instance the worker owned, and its first authority check tells the broker so.
+#[tokio::test]
+async fn a_restart_reports_the_lease_it_lost_on_its_authority_check() -> TestResult {
+    let signer = DispatchSigner::new("agent37-test", [42; 32]);
+    let mut running = start(Some(&signer)).await?;
+    let (dispatch, target) = running.granted(&signer).await?;
+    running.child.kill().await?;
+    let mut checks = running
+        .client
+        .subscribe(subjects::worker_authority_check(&target.worker_id))
+        .await?;
+    running.client.flush().await?;
+
+    running.child = running.command.spawn()?;
+
+    let check = tokio::time::timeout(Duration::from_secs(30), checks.next())
+        .await?
+        .ok_or("no authority check")?;
+    let check: WorkerAuthorityRequest = serde_json::from_slice(&check.payload)?;
+    let lost = LeaseAttemptIdentity {
+        lease_id: dispatch.lease_id,
+        provider: ProviderKind::Agent37,
+        target,
+    };
+    assert_eq!(check.lost, vec![lost]);
     assert!(running.fake.instances().is_empty());
     Ok(())
 }

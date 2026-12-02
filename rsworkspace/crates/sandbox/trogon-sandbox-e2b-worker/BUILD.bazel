@@ -17,6 +17,7 @@ workspace_crate(
         "native_preparing_restart": {"tags": ["requires-network"]},
         "native_process_launch": {"tags": ["requires-network"]},
         "native_process_scope_refusal": {"tags": ["requires-network"]},
+        "native_recovery_loss": {"tags": ["requires-network"]},
         "native_recovery_refusal": {"tags": ["requires-network"]},
         "native_recovery_structure": {"tags": ["requires-network"]},
         "native_restart_process": {"tags": ["requires-network"]},

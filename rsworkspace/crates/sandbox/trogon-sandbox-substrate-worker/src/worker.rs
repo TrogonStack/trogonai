@@ -187,12 +187,15 @@ pub async fn run_with_authority(
     };
     serve_targeted(&client, targeted, &cancel).await?;
     let grants = Arc::new(RedispatchGuard::new());
-    let guard = AuthorityGuard::new(
+    let mut guard = AuthorityGuard::new(
         authority,
         owner.clone(),
         Arc::new(NatsAuthorityOracle::new(client.clone(), owner)),
         provider.clone(),
     );
+    if let Some(ledger) = provider.dispatch_ledger() {
+        guard = guard.with_loss_ledger(Arc::clone(ledger));
+    }
     let stop_authority = cancel.child_token();
     let authority_task = tokio::spawn(guard.run(stop_authority.clone()));
 

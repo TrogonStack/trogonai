@@ -302,6 +302,10 @@ async fn recovery_records_the_receipt_of_a_sandbox_from_an_earlier_run() -> Test
             .iter()
             .any(|state| state.receipt.is_some() && state.phase != AttemptPhase::Cleaned)
     );
+    let lost = rig.provider.dispatch_ledger().lost_leases().await?;
+    assert_eq!(lost.len(), 1);
+    assert_eq!(lost[0].identity.lease_id.as_str(), "lease-1");
+    assert!(lost[0].backend_cleaned, "the deleted sandbox is recorded gone");
     Ok(())
 }
 
@@ -311,6 +315,23 @@ async fn recovery_fails_when_spaces_listing_fails() -> TestResult {
     rig.space.state().list_status = Some(400);
     assert!(rig.provider.recover().await.is_err());
     assert!(rig.provider.shutdown().await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn shutdown_reports_a_dispatched_lease_lost_with_its_sandbox_gone() -> TestResult {
+    let rig = Rig::start().await?;
+    let worker = rig.worker();
+    rig.provider
+        .lease_dispatch(&dispatch("lease-1", Some((&worker, "attempt-1")))?)
+        .await?;
+    rig.provider.shutdown().await?;
+    assert!(rig.space.state().sandboxes.is_empty());
+    let lost = rig.provider.dispatch_ledger().lost_leases().await?;
+    assert_eq!(lost.len(), 1);
+    assert_eq!(lost[0].identity.lease_id.as_str(), "lease-1");
+    assert!(lost[0].backend_cleaned);
+    assert!(lost[0].receipt.is_some(), "a lost lease keeps its receipt");
     Ok(())
 }
 
