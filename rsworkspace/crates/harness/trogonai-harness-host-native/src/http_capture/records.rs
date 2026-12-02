@@ -1,6 +1,7 @@
 use std::io::{self, BufRead};
 
-use super::schema::{Event, Record, SCHEMA_VERSION};
+use super::constants::SCHEMA_VERSION;
+use super::schema::{Event, Record};
 
 pub(super) fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
