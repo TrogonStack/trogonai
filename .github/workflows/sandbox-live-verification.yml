@@ -22,6 +22,10 @@ on:
         description: Also verify the Vercel worker (needs the VERCEL_TOKEN secret)
         type: boolean
         default: false
+      instabox:
+        description: Also verify the InstaBox worker (needs the INSTABOX_API_KEY secret and TROGON_SANDBOX_INSTABOX_TEMPLATE variable)
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -256,12 +260,94 @@ jobs:
         if: always()
         run: mise run --skip-tools github:workflows:sandbox-live-verification:teardown
 
+  instabox:
+    name: InstaBox worker
+    # Opt in with the SANDBOX_LIVE_INSTABOX repository variable set to true, or
+    # tick the box on a manual run. Once opted in the job cannot skip quietly.
+    if: ${{ vars.SANDBOX_LIVE_INSTABOX == 'true' || inputs.instabox }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      WORKER: trogon-sandbox-instabox-worker
+      SMOKE_TEST: provider_stack_smoke
+      SANDBOX_SMOKE_PROVIDER: instabox
+      SANDBOX_SMOKE_IMAGE: ${{ vars.TROGON_SANDBOX_INSTABOX_TEMPLATE }}
+      # InstaBox only accepts ephemeral leases.
+      SANDBOX_SMOKE_PERSISTENT: 'false'
+      # The worker drains for up to 300 seconds before deleting its machines.
+      WORKER_TEARDOWN_GRACE_SECONDS: '600'
+      TROGON_SANDBOX_INSTABOX_TEMPLATE: ${{ vars.TROGON_SANDBOX_INSTABOX_TEMPLATE }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust
+        uses: ./.github/actions/setup-rust
+
+      - name: Require InstaBox credentials
+        env:
+          INSTABOX_API_KEY: ${{ secrets.INSTABOX_API_KEY }}
+        run: mise run --skip-tools github:workflows:sandbox-live-verification:require-credentials
+
+      - name: Cache dependencies
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          prefix-key: v1-sandbox-live
+          shared-key: instabox
+          workspaces: rsworkspace -> target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Require Docker
+        run: mise run --skip-tools github:workflows:sandbox-live-verification:require-docker
+
+      - name: Build the worker and the stack tests
+        run: mise run --skip-tools github:workflows:sandbox-live-verification:build
+
+      - name: Start the stack and the worker
+        env:
+          INSTABOX_API_KEY: ${{ secrets.INSTABOX_API_KEY }}
+        run: mise run --skip-tools github:workflows:sandbox-live-verification:start-stack
+
+      - name: Run the provider smoke test
+        run: mise run --skip-tools github:workflows:sandbox-live-verification:provider-smoke
+
+      - name: Leak sweep, leases
+        run: mise run --skip-tools github:workflows:sandbox-live-verification:lease-sweep
+
+      - name: Worker log
+        if: always()
+        run: mise run --skip-tools github:workflows:sandbox-live-verification:worker-log
+
+      - name: Tear down
+        if: always()
+        run: mise run --skip-tools github:workflows:sandbox-live-verification:teardown
+
+      - name: Run the worker live test
+        id: live_test
+        env:
+          TROGON_SANDBOX_INSTABOX_LIVE_TEST: '1'
+          INSTABOX_API_KEY: ${{ secrets.INSTABOX_API_KEY }}
+          TROGON_SANDBOX_INSTABOX_STATE_DIR: ${{ runner.temp }}/instabox-live-state
+        run: mise exec -- cargo test --locked --manifest-path rsworkspace/Cargo.toml -p trogon-sandbox-instabox-worker --test live -- --ignored
+
+      - name: Recover InstaBox machines
+        if: ${{ always() && steps.live_test.outcome != 'skipped' }}
+        env:
+          TROGON_SANDBOX_INSTABOX_LIVE_TEST: '1'
+          TROGON_SANDBOX_INSTABOX_LIVE_RECOVER_ONLY: '1'
+          INSTABOX_API_KEY: ${{ secrets.INSTABOX_API_KEY }}
+          TROGON_SANDBOX_INSTABOX_STATE_DIR: ${{ runner.temp }}/instabox-live-state
+        run: mise exec -- cargo test --locked --manifest-path rsworkspace/Cargo.toml -p trogon-sandbox-instabox-worker --test live -- --ignored
+
   # A scheduled run nobody watches is only useful if its failure reaches a
   # person. On main this opens one issue and then comments on it for each
   # further failing run, so a long outage is one thread and not a flood.
   notify-failure:
     name: Report failure
-    needs: [docker, docker-checkpoint, daytona, vercel]
+    needs: [docker, docker-checkpoint, daytona, vercel, instabox]
     # Skipped jobs do not count as failures; a cancelled run is not reported.
     if: ${{ always() && github.ref == 'refs/heads/main' && contains(needs.*.result, 'failure') }}
     runs-on: ubuntu-latest

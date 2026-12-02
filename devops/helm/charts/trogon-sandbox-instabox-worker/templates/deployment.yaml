@@ -1,0 +1,87 @@
+{{- if ne (int .Values.replicaCount) 1 }}
+{{- fail "InstaBox requires one replica per stable worker identity and state directory" }}
+{{- end }}
+{{- if and .Values.enabled (not .Values.template) }}
+{{- fail "trogon-sandbox-instabox-worker.template is required when the worker is enabled" }}
+{{- end }}
+{{- $claim := required "trogon-sandbox-instabox-worker.persistence.existingClaim is required so pod replacement cannot orphan InstaBox machines" .Values.persistence.existingClaim }}
+{{- if lt (int .Values.terminationGracePeriodSeconds) 360 }}
+{{- fail "trogon-sandbox-instabox-worker.terminationGracePeriodSeconds must be at least 360 so shutdown can drain and clean up" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "trogon-sandbox-instabox-worker.fullname" . }}
+  labels:
+    {{- include "trogon-sandbox-instabox-worker.labels" . | nindent 4 }}
+    sandbox.trogonai.io/egress-enforcement: {{ .Values.egressEnforcement | quote }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sandbox-instabox-worker
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        {{- include "trogon-sandbox-instabox-worker.labels" . | nindent 8 }}
+        sandbox.trogonai.io/egress-enforcement: {{ .Values.egressEnforcement | quote }}
+    spec:
+      serviceAccountName: {{ include "trogon-sandbox-instabox-worker.fullname" . }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: worker
+          image: {{ include "trogon-sandbox-library.image" (dict "image" .Values.serviceImage "name" "trogon-sandbox-instabox-worker" "global" .Values.global "path" "trogon-sandbox-instabox-worker.serviceImage") | quote }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "trogon-sandbox-instabox-worker.fullname" . }}
+          # Audience: private only: this service has no client listener; the port serves /-/liveness, /-/readiness and /metrics to the cluster only.
+          ports:
+            - name: private
+              containerPort: {{ .Values.metricsPort }}
+          env:
+            - name: INSTABOX_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "apiKeySecret.name is required" .Values.apiKeySecret.name }}
+                  key: {{ required "apiKeySecret.key is required" .Values.apiKeySecret.key }}
+          {{- with .Values.global.dispatchAuth }}
+            - name: SANDBOX_DISPATCH_PUBLIC_KEYS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .secretName }}
+                  key: {{ .publicKeysKey }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: state
+              mountPath: {{ .Values.stateDir | quote }}
+          startupProbe:
+            httpGet:
+              path: /-/liveness
+              port: private
+            periodSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /-/liveness
+              port: private
+            periodSeconds: 30
+            failureThreshold: 6
+          readinessProbe:
+            httpGet:
+              path: /-/readiness
+              port: private
+            periodSeconds: 10
+      volumes:
+        - name: state
+          persistentVolumeClaim:
+            claimName: {{ $claim | quote }}

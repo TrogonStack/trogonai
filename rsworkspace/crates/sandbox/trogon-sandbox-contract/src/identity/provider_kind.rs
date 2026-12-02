@@ -22,6 +22,7 @@ pub enum ProviderKind {
     Vercel,
     Space,
     Agent37,
+    Instabox,
     Mock,
 }
 
@@ -62,6 +63,7 @@ impl IsolationTier {
                 ProviderKind::Vercel,
                 ProviderKind::Space,
                 ProviderKind::DarwinVm,
+                ProviderKind::Instabox,
             ],
             Self::FullVm => &[ProviderKind::KubeVirt, ProviderKind::Proxmox],
             Self::WasmMicroVm => &[ProviderKind::V8Wasm, ProviderKind::Hyperlight],
@@ -82,6 +84,7 @@ impl ProviderKind {
             Self::Firecracker => &[IsolationTier::MicroVm],
             Self::Fly | Self::E2b | Self::Vercel | Self::Space => &[IsolationTier::MicroVm],
             Self::Proxmox => &[IsolationTier::MicroVm, IsolationTier::FullVm],
+            Self::Instabox => &[IsolationTier::MicroVm],
             Self::KubeVirt => &[IsolationTier::FullVm],
             Self::Hyperlight | Self::V8Wasm => &[IsolationTier::WasmMicroVm],
             Self::Mock => &[

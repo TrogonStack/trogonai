@@ -35,6 +35,15 @@ pub fn env_or(name: &str, default: &str) -> String {
     var(name).unwrap_or_else(|_| default.to_string())
 }
 
+/// A boolean environment flag, or `default` when it is unset or unrecognized.
+fn env_flag(name: &str, default: bool) -> bool {
+    match var(name).as_deref() {
+        Ok("1" | "true") => true,
+        Ok("0" | "false") => false,
+        _ => default,
+    }
+}
+
 /// The value of `name`, or an error naming it when it is unset, so a lane that cannot run fails instead of
 /// passing by skipping.
 pub fn required_env(name: &str) -> Result<String, String> {
@@ -117,7 +126,8 @@ pub fn spec_parts(
     })
 }
 
-/// A persistent lease of `spec` on `provider`, with a fresh idempotency key built from `label`.
+/// A lease of `spec` on `provider`, with a fresh idempotency key built from `label`. It is persistent unless
+/// `SANDBOX_SMOKE_PERSISTENT` is `false` or `0`, which providers that reject persistent leases need.
 pub fn lease_request(
     tenant: TenantId,
     provider: ProviderKind,
@@ -138,7 +148,7 @@ pub fn lease_request(
         prewarm: LeasePrewarm::Regular,
         tags: SandboxTags::default(),
         name: None,
-        persistent: LeasePersistence::Persistent,
+        persistent: LeasePersistence::from(env_flag("SANDBOX_SMOKE_PERSISTENT", true)),
         native: None,
         region: None,
         fallback_regions: Vec::new(),

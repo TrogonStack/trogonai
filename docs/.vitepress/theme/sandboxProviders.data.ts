@@ -61,6 +61,13 @@ const providers: Provider[] = [
     icon: "globe",
   },
   {
+    kind: "instabox",
+    name: "InstaBox",
+    environment: "Provider APIs",
+    summary: "Run each lease in a Linux VM created from an InstaBox template.",
+    icon: "server",
+  },
+  {
     kind: "modal",
     name: "Modal",
     environment: "Provider APIs",

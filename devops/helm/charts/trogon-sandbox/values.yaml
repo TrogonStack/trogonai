@@ -223,6 +223,17 @@ trogon-sandbox-daytona-worker:
       cpu: 500m
       memory: 256Mi
 
+trogon-sandbox-instabox-worker:
+  enabled: false
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
 trogon-sandbox-aca-worker:
   enabled: false
   replicaCount: 1

@@ -173,5 +173,6 @@ pub(crate) const PROVIDER_KINDS: &[ProviderKind] = &[
     ProviderKind::Vercel,
     ProviderKind::Space,
     ProviderKind::Agent37,
+    ProviderKind::Instabox,
     ProviderKind::Mock,
 ];

@@ -69,6 +69,7 @@ fn restore_snapshot_is_only_advertised_by_snapshot_restoring_providers() {
         ProviderKind::Vercel,
         ProviderKind::Space,
         ProviderKind::Agent37,
+        ProviderKind::Instabox,
         ProviderKind::Subprocess,
         ProviderKind::KubeVirt,
         ProviderKind::AzureContainerApps,

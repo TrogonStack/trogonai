@@ -240,6 +240,19 @@ const KNOWN_GAPS: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "trogon-sandbox-instabox-worker",
+        &[
+            "cpu_seconds",
+            "snapshot_out",
+            "boot_mode",
+            "wasi_capabilities",
+            "idle_timeout_seconds",
+            "no_ttl",
+            "idle_policy",
+            "retention",
+        ],
+    ),
+    (
         "trogon-sandbox-k8s-worker",
         &[
             "cpu_seconds",

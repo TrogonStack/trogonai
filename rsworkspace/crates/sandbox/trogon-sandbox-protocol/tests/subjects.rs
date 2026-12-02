@@ -304,6 +304,7 @@ fn provider_tokens_are_distinct_and_cover_every_kind() {
         (ProviderKind::Vercel, "vercel"),
         (ProviderKind::Space, "space"),
         (ProviderKind::Agent37, "agent37"),
+        (ProviderKind::Instabox, "instabox"),
         (ProviderKind::Mock, "mock"),
     ];
     for (kind, token) in kinds {

@@ -1,0 +1,51 @@
+enabled: false
+replicaCount: 1
+# Prometheus scrape port; the worker listens on it for the whole pod network.
+metricsPort: 9110
+# InstaBox API endpoint and the template every lease boots from.
+apiUrl: https://api.instabox.sh
+template: ""
+# Secret holding the InstaBox API key. Create it before installing; the chart
+# never holds the key.
+apiKeySecret:
+  name: sandbox-instabox
+  key: api-key
+# Optional assertion of the durable worker identity stored in stateDir. Empty
+# accepts the identity the worker creates on its first run.
+workerId: ""
+# Durable worker identity, dispatch ledger and exclusive process lock.
+stateDir: /var/lib/trogon-sandbox-instabox
+# Required when the worker is enabled. The claim must retain stateDir across
+# pod replacements: losing the owner identity orphans the machines it created.
+persistence:
+  existingClaim: ""
+# Must exceed the worker's 300 second drain timeout plus the time needed to
+# delete every owned machine during shutdown.
+terminationGracePeriodSeconds: 600
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  fsGroupChangePolicy: OnRootMismatch
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: [ALL]
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+egressEnforcement: none
+
+# The image this chart deploys, as <repository>:<tag>@<digest>. An empty
+# repository means <global.imageRegistry>/<chart name>. Tag and digest have no
+# default: the chart published for a commit carries that commit's image, and a
+# checkout must set both (see docs/how-to/sandbox/deploy.md).
+serviceImage:
+  repository: ""
+  tag: ""
+  digest: ""

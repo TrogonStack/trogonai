@@ -17,7 +17,7 @@ import {
   relativeTimeFromUnixSeconds,
   summarizeImage,
 } from '../output.js';
-import { parseImageReference, parseKeyValueFlags, validateTagCount } from '../parsing.js';
+import { parseImageReference, parseInstaboxTemplate, parseKeyValueFlags, validateTagCount } from '../parsing.js';
 
 const PROVIDER_KINDS: ProviderKind[] = [
   'k8s_micro_vm',
@@ -29,6 +29,7 @@ const PROVIDER_KINDS: ProviderKind[] = [
   'vercel',
   'space',
   'agent37',
+  'instabox',
   'hyperlight',
   'v8_wasm',
   'darwin_vm',
@@ -70,7 +71,7 @@ export function registerCreateCommand(program: Command): void {
   program
     .command('create')
     .description('Create a new sandbox lease')
-    .requiredOption('--image <ref>', 'OCI image reference, e.g. docker.io/library/alpine:latest')
+    .requiredOption('--image <ref>', 'OCI image reference, or the configured template with --provider instabox')
     .option('--name <name>', 'sandbox name (persistent identity across forks/restarts)')
     .option('--tag <k=v>', 'sandbox tag (repeatable, max 5)', collectFlag, [])
     .option('--env <k=v>', 'environment variable (repeatable)', collectFlag, [])
@@ -120,7 +121,9 @@ export function registerCreateCommand(program: Command): void {
           assertProviderKind(provider);
         }
 
-        const reference = parseImageReference(opts.image);
+        const reference = opts.provider.includes('instabox')
+          ? parseInstaboxTemplate(opts.image)
+          : parseImageReference(opts.image);
         const resolvedEnv = Object.keys(env).length > 0 ? env : {};
 
         const spec =
