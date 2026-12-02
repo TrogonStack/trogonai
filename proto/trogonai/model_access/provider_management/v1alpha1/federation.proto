@@ -184,6 +184,16 @@ message ProviderFederationSetupInstruction {
 // a matching configuration digest establish approval, caller identity or trust.
 message ProviderFederationSetup {
   option (buf.validate.message).cel = {
+    id: "provider_federation_setup.condition_target"
+    message: "condition environment must match the federation target"
+    expression: "!has(this.configuration) || !has(this.condition) || ((!has(this.configuration.anthropic) || this.condition.environment == 1) && (!has(this.configuration.google) || this.condition.environment == 2))"
+  };
+  option (buf.validate.message).cel = {
+    id: "provider_federation_setup.mapping_target"
+    message: "claim mapping environments must match the federation target"
+    expression: "!has(this.configuration) || this.claim_mappings.all(m, (!has(this.configuration.anthropic) || m.expression.environment == 1) && (!has(this.configuration.google) || m.expression.environment == 2))"
+  };
+  option (buf.validate.message).cel = {
     id: "provider_federation_setup.mapping_targets"
     message: "claim mapping target attributes must be unique"
     expression: "this.claim_mappings.map(m, m.target_attribute).unique()"

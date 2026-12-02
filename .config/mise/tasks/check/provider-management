@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+#MISE description="Validate provider management schema and settings combinations"
+
+set -euo pipefail
+
+cd "$MISE_PROJECT_ROOT"
+
+buf format --diff --exit-code proto
+buf lint proto
+buf build proto -o /dev/null
+python3 tests/proto/validate.py --suite provider_management
+python3 tests/proto/provider_management/test_combinations.py
+python3 tests/proto/provider_management/test_roundtrip.py

@@ -1,0 +1,2373 @@
+{
+  "templates": {
+    "selection": {
+      "type": "trogonai.model_access.provider_management.v1alpha1.ProviderModelSelection",
+      "payload": {}
+    },
+    "endpoint": {
+      "type": "trogonai.model_access.provider_management.v1alpha1.ProviderEndpointSpecification",
+      "payload": {}
+    },
+    "match": {
+      "type": "trogonai.model_access.provider_management.v1alpha1.ProviderDiscoveryMatch",
+      "payload": {}
+    },
+    "rule": {
+      "type": "trogonai.model_access.provider_management.v1alpha1.ProviderDiscoveryRule",
+      "payload": {
+        "name": "",
+        "match": {
+          "wholeProvider": {}
+        },
+        "releasePolicy": "PROVIDER_DISCOVERY_RELEASE_POLICY_ADD_NEW_RELEASES"
+      }
+    },
+    "conditions": {
+      "type": "trogonai.model_access.provider_management.v1alpha1.ProviderDiscoveryConditions",
+      "payload": {}
+    },
+    "specification": {
+      "type": "trogonai.model_access.provider_management.v1alpha1.ProviderConfigurationSpecification",
+      "payload": {
+        "contractVersion": "1"
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "selection-combinations-listed-omitted-discovery-omitted",
+      "template": "selection",
+      "patch": []
+    },
+    {
+      "name": "selection-combinations-listed-omitted-discovery-off",
+      "template": "selection",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/discovery",
+          "value": {
+            "mode": "PROVIDER_DISCOVERY_MODE_OFF"
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-listed-omitted-discovery-all",
+      "template": "selection",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/discovery",
+          "value": {
+            "mode": "PROVIDER_DISCOVERY_MODE_ALL"
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-listed-omitted-discovery-selected",
+      "template": "selection",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/discovery",
+          "value": {
+            "mode": "PROVIDER_DISCOVERY_MODE_SELECTED",
+            "rules": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-listed-empty-discovery-omitted",
+      "template": "selection",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/listedModels",
+          "value": {
+            "models": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-listed-empty-discovery-off",
+      "template": "selection",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/listedModels",
+          "value": {
+            "models": []
+          }
+        },
+        {
+          "op": "add",
+          "path": "/discovery",
+          "value": {
+            "mode": "PROVIDER_DISCOVERY_MODE_OFF"
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-listed-empty-discovery-all",
+      "template": "selection",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/listedModels",
+          "value": {
+            "models": []
+          }
+        },
+        {
+          "op": "add",
+          "path": "/discovery",
+          "value": {
+            "mode": "PROVIDER_DISCOVERY_MODE_ALL"
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-listed-empty-discovery-selected",
+      "template": "selection",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/listedModels",
+          "value": {
+            "models": []
+          }
+        },
+        {
+          "op": "add",
+          "path": "/discovery",
+          "value": {
+            "mode": "PROVIDER_DISCOVERY_MODE_SELECTED",
+            "rules": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-listed-explicit-discovery-omitted",
+      "template": "selection",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/listedModels",
+          "value": {
+            "models": [
+              {
+                "value": "namespace/Model:Alias"
+              },
+              {
+                "value": "vendor/worker-2026-12-02"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-listed-explicit-discovery-off",
+      "template": "selection",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/listedModels",
+          "value": {
+            "models": [
+              {
+                "value": "namespace/Model:Alias"
+              },
+              {
+                "value": "vendor/worker-2026-12-02"
+              }
+            ]
+          }
+        },
+        {
+          "op": "add",
+          "path": "/discovery",
+          "value": {
+            "mode": "PROVIDER_DISCOVERY_MODE_OFF"
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-listed-explicit-discovery-all",
+      "template": "selection",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/listedModels",
+          "value": {
+            "models": [
+              {
+                "value": "namespace/Model:Alias"
+              },
+              {
+                "value": "vendor/worker-2026-12-02"
+              }
+            ]
+          }
+        },
+        {
+          "op": "add",
+          "path": "/discovery",
+          "value": {
+            "mode": "PROVIDER_DISCOVERY_MODE_ALL"
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-listed-explicit-discovery-selected",
+      "template": "selection",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/listedModels",
+          "value": {
+            "models": [
+              {
+                "value": "namespace/Model:Alias"
+              },
+              {
+                "value": "vendor/worker-2026-12-02"
+              }
+            ]
+          }
+        },
+        {
+          "op": "add",
+          "path": "/discovery",
+          "value": {
+            "mode": "PROVIDER_DISCOVERY_MODE_SELECTED",
+            "rules": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-match-whole-release-omitted",
+      "template": "rule",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/match",
+          "value": {
+            "wholeProvider": {}
+          }
+        },
+        {
+          "op": "remove",
+          "path": "/releasePolicy"
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-match-whole-release-dynamic",
+      "template": "rule",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/match",
+          "value": {
+            "wholeProvider": {}
+          }
+        },
+        {
+          "op": "add",
+          "path": "/releasePolicy",
+          "value": "PROVIDER_DISCOVERY_RELEASE_POLICY_ADD_NEW_RELEASES"
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-match-whole-release-fixed",
+      "template": "rule",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/match",
+          "value": {
+            "wholeProvider": {}
+          }
+        },
+        {
+          "op": "add",
+          "path": "/releasePolicy",
+          "value": "PROVIDER_DISCOVERY_RELEASE_POLICY_FIXED_SET"
+        },
+        {
+          "op": "add",
+          "path": "/savedFixedModels",
+          "value": {
+            "models": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-match-lab-release-omitted",
+      "template": "rule",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/match",
+          "value": {
+            "lab": {
+              "lab": {
+                "value": "example-lab"
+              }
+            }
+          }
+        },
+        {
+          "op": "remove",
+          "path": "/releasePolicy"
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-match-lab-release-dynamic",
+      "template": "rule",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/match",
+          "value": {
+            "lab": {
+              "lab": {
+                "value": "example-lab"
+              }
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/releasePolicy",
+          "value": "PROVIDER_DISCOVERY_RELEASE_POLICY_ADD_NEW_RELEASES"
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-match-lab-release-fixed",
+      "template": "rule",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/match",
+          "value": {
+            "lab": {
+              "lab": {
+                "value": "example-lab"
+              }
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/releasePolicy",
+          "value": "PROVIDER_DISCOVERY_RELEASE_POLICY_FIXED_SET"
+        },
+        {
+          "op": "add",
+          "path": "/savedFixedModels",
+          "value": {
+            "models": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-match-family-release-omitted",
+      "template": "rule",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/match",
+          "value": {
+            "family": {
+              "family": {
+                "value": "example-family"
+              }
+            }
+          }
+        },
+        {
+          "op": "remove",
+          "path": "/releasePolicy"
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-match-family-release-dynamic",
+      "template": "rule",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/match",
+          "value": {
+            "family": {
+              "family": {
+                "value": "example-family"
+              }
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/releasePolicy",
+          "value": "PROVIDER_DISCOVERY_RELEASE_POLICY_ADD_NEW_RELEASES"
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-match-family-release-fixed",
+      "template": "rule",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/match",
+          "value": {
+            "family": {
+              "family": {
+                "value": "example-family"
+              }
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/releasePolicy",
+          "value": "PROVIDER_DISCOVERY_RELEASE_POLICY_FIXED_SET"
+        },
+        {
+          "op": "add",
+          "path": "/savedFixedModels",
+          "value": {
+            "models": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-match-ids-release-omitted",
+      "template": "rule",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/match",
+          "value": {
+            "modelIds": {
+              "models": [
+                {
+                  "value": "namespace/Model:Alias"
+                },
+                {
+                  "value": "vendor/worker-2026-12-02"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "op": "remove",
+          "path": "/releasePolicy"
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-match-ids-release-dynamic",
+      "template": "rule",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/match",
+          "value": {
+            "modelIds": {
+              "models": [
+                {
+                  "value": "namespace/Model:Alias"
+                },
+                {
+                  "value": "vendor/worker-2026-12-02"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/releasePolicy",
+          "value": "PROVIDER_DISCOVERY_RELEASE_POLICY_ADD_NEW_RELEASES"
+        }
+      ],
+      "violations": [
+        "adding new releases requires a whole-provider, lab or family match"
+      ]
+    },
+    {
+      "name": "selection-combinations-match-ids-release-fixed",
+      "template": "rule",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/match",
+          "value": {
+            "modelIds": {
+              "models": [
+                {
+                  "value": "namespace/Model:Alias"
+                },
+                {
+                  "value": "vendor/worker-2026-12-02"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/releasePolicy",
+          "value": "PROVIDER_DISCOVERY_RELEASE_POLICY_FIXED_SET"
+        },
+        {
+          "op": "add",
+          "path": "/savedFixedModels",
+          "value": {
+            "models": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-incomplete-rule-with-no-match-or-release",
+      "template": "rule",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/match"
+        },
+        {
+          "op": "remove",
+          "path": "/releasePolicy"
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-incomplete-lab-choice",
+      "template": "match",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/lab",
+          "value": {}
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-incomplete-family-choice",
+      "template": "match",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/family",
+          "value": {}
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-incomplete-model-ids-choice",
+      "template": "match",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/modelIds",
+          "value": {
+            "models": []
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-match-arm-required",
+      "template": "match",
+      "patch": [],
+      "violations": [
+        "exactly one field is required"
+      ]
+    },
+    {
+      "name": "selection-combinations-endpoint-network-empty-draft",
+      "template": "endpoint",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/network",
+          "value": {
+            "baseUrl": ""
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-endpoint-network-http-reference",
+      "template": "endpoint",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/network",
+          "value": {
+            "baseUrl": "http://127.0.0.1:41891",
+            "pathConvention": "PROVIDER_ENDPOINT_PATH_CONVENTION_APPEND_PROTOCOL_PATH"
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-endpoint-network-api-prefix",
+      "template": "endpoint",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/network",
+          "value": {
+            "baseUrl": "https://api.example.invalid/custom/v1/",
+            "pathConvention": "PROVIDER_ENDPOINT_PATH_CONVENTION_API_BASE"
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-endpoint-deployment-empty-draft",
+      "template": "endpoint",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/deployment",
+          "value": {
+            "endpointId": ""
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-endpoint-deployment-reference",
+      "template": "endpoint",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/deployment",
+          "value": {
+            "endpointId": "deployment-test-endpoint"
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-endpoint-arm-required",
+      "template": "endpoint",
+      "patch": [],
+      "violations": [
+        "exactly one field is required"
+      ]
+    },
+    {
+      "name": "selection-combinations-endpoint-explicit-unspecified-convention",
+      "template": "endpoint",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/network",
+          "value": {
+            "baseUrl": "",
+            "pathConvention": "PROVIDER_ENDPOINT_PATH_CONVENTION_UNSPECIFIED"
+          }
+        }
+      ],
+      "violations": [
+        "must not be in list"
+      ]
+    },
+    {
+      "name": "selection-combinations-endpoint-unknown-convention",
+      "template": "endpoint",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/network",
+          "value": {
+            "baseUrl": "",
+            "pathConvention": 99
+          }
+        }
+      ],
+      "violations": [
+        "defined enum values"
+      ]
+    },
+    {
+      "name": "selection-combinations-advanced-empty",
+      "template": "conditions",
+      "patch": []
+    },
+    {
+      "name": "selection-combinations-advanced-exclusion-patterns",
+      "template": "conditions",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/exclusionPatterns",
+          "value": [
+            {
+              "pattern": "*-preview*"
+            },
+            {
+              "pattern": "Vendor/*:revision-?"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-advanced-capability-allowlist",
+      "template": "conditions",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/capabilityAllowlist",
+          "value": {
+            "types": {
+              "values": [
+                {
+                  "value": "language"
+                },
+                {
+                  "value": "embedding"
+                }
+              ]
+            },
+            "apis": {
+              "values": [
+                {
+                  "value": "chat"
+                }
+              ]
+            },
+            "inputModalities": {
+              "values": [
+                {
+                  "value": "image"
+                },
+                {
+                  "value": "pdf"
+                },
+                {
+                  "value": "text"
+                }
+              ]
+            },
+            "outputModalities": {
+              "values": [
+                {
+                  "value": "text"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-advanced-exclusion-patterns-and-capability-allowlist",
+      "template": "conditions",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/exclusionPatterns",
+          "value": [
+            {
+              "pattern": "*-preview*"
+            },
+            {
+              "pattern": "Vendor/*:revision-?"
+            }
+          ]
+        },
+        {
+          "op": "add",
+          "path": "/capabilityAllowlist",
+          "value": {
+            "types": {
+              "values": [
+                {
+                  "value": "language"
+                },
+                {
+                  "value": "embedding"
+                }
+              ]
+            },
+            "apis": {
+              "values": [
+                {
+                  "value": "chat"
+                }
+              ]
+            },
+            "inputModalities": {
+              "values": [
+                {
+                  "value": "image"
+                },
+                {
+                  "value": "pdf"
+                },
+                {
+                  "value": "text"
+                }
+              ]
+            },
+            "outputModalities": {
+              "values": [
+                {
+                  "value": "text"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-advanced-capability-exclusions",
+      "template": "conditions",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/capabilityExclusions",
+          "value": {
+            "types": {
+              "values": [
+                {
+                  "value": "embedding"
+                }
+              ]
+            },
+            "inputModalities": {
+              "values": [
+                {
+                  "value": "pdf"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-advanced-exclusion-patterns-and-capability-exclusions",
+      "template": "conditions",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/exclusionPatterns",
+          "value": [
+            {
+              "pattern": "*-preview*"
+            },
+            {
+              "pattern": "Vendor/*:revision-?"
+            }
+          ]
+        },
+        {
+          "op": "add",
+          "path": "/capabilityExclusions",
+          "value": {
+            "types": {
+              "values": [
+                {
+                  "value": "embedding"
+                }
+              ]
+            },
+            "inputModalities": {
+              "values": [
+                {
+                  "value": "pdf"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-advanced-capability-allowlist-and-capability-exclusions",
+      "template": "conditions",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/capabilityAllowlist",
+          "value": {
+            "types": {
+              "values": [
+                {
+                  "value": "language"
+                },
+                {
+                  "value": "embedding"
+                }
+              ]
+            },
+            "apis": {
+              "values": [
+                {
+                  "value": "chat"
+                }
+              ]
+            },
+            "inputModalities": {
+              "values": [
+                {
+                  "value": "image"
+                },
+                {
+                  "value": "pdf"
+                },
+                {
+                  "value": "text"
+                }
+              ]
+            },
+            "outputModalities": {
+              "values": [
+                {
+                  "value": "text"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/capabilityExclusions",
+          "value": {
+            "types": {
+              "values": [
+                {
+                  "value": "embedding"
+                }
+              ]
+            },
+            "inputModalities": {
+              "values": [
+                {
+                  "value": "pdf"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-advanced-exclusion-patterns-and-capability-allowlist-and-capability-exclusions",
+      "template": "conditions",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/exclusionPatterns",
+          "value": [
+            {
+              "pattern": "*-preview*"
+            },
+            {
+              "pattern": "Vendor/*:revision-?"
+            }
+          ]
+        },
+        {
+          "op": "add",
+          "path": "/capabilityAllowlist",
+          "value": {
+            "types": {
+              "values": [
+                {
+                  "value": "language"
+                },
+                {
+                  "value": "embedding"
+                }
+              ]
+            },
+            "apis": {
+              "values": [
+                {
+                  "value": "chat"
+                }
+              ]
+            },
+            "inputModalities": {
+              "values": [
+                {
+                  "value": "image"
+                },
+                {
+                  "value": "pdf"
+                },
+                {
+                  "value": "text"
+                }
+              ]
+            },
+            "outputModalities": {
+              "values": [
+                {
+                  "value": "text"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/capabilityExclusions",
+          "value": {
+            "types": {
+              "values": [
+                {
+                  "value": "embedding"
+                }
+              ]
+            },
+            "inputModalities": {
+              "values": [
+                {
+                  "value": "pdf"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-advanced-rule-references",
+      "template": "conditions",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/ruleReferences",
+          "value": [
+            {
+              "providerConnectionId": {
+                "value": "other-provider"
+              },
+              "ruleName": "all-models"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-advanced-exclusion-patterns-and-rule-references",
+      "template": "conditions",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/exclusionPatterns",
+          "value": [
+            {
+              "pattern": "*-preview*"
+            },
+            {
+              "pattern": "Vendor/*:revision-?"
+            }
+          ]
+        },
+        {
+          "op": "add",
+          "path": "/ruleReferences",
+          "value": [
+            {
+              "providerConnectionId": {
+                "value": "other-provider"
+              },
+              "ruleName": "all-models"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-advanced-capability-allowlist-and-rule-references",
+      "template": "conditions",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/capabilityAllowlist",
+          "value": {
+            "types": {
+              "values": [
+                {
+                  "value": "language"
+                },
+                {
+                  "value": "embedding"
+                }
+              ]
+            },
+            "apis": {
+              "values": [
+                {
+                  "value": "chat"
+                }
+              ]
+            },
+            "inputModalities": {
+              "values": [
+                {
+                  "value": "image"
+                },
+                {
+                  "value": "pdf"
+                },
+                {
+                  "value": "text"
+                }
+              ]
+            },
+            "outputModalities": {
+              "values": [
+                {
+                  "value": "text"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/ruleReferences",
+          "value": [
+            {
+              "providerConnectionId": {
+                "value": "other-provider"
+              },
+              "ruleName": "all-models"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-advanced-exclusion-patterns-and-capability-allowlist-and-rule-references",
+      "template": "conditions",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/exclusionPatterns",
+          "value": [
+            {
+              "pattern": "*-preview*"
+            },
+            {
+              "pattern": "Vendor/*:revision-?"
+            }
+          ]
+        },
+        {
+          "op": "add",
+          "path": "/capabilityAllowlist",
+          "value": {
+            "types": {
+              "values": [
+                {
+                  "value": "language"
+                },
+                {
+                  "value": "embedding"
+                }
+              ]
+            },
+            "apis": {
+              "values": [
+                {
+                  "value": "chat"
+                }
+              ]
+            },
+            "inputModalities": {
+              "values": [
+                {
+                  "value": "image"
+                },
+                {
+                  "value": "pdf"
+                },
+                {
+                  "value": "text"
+                }
+              ]
+            },
+            "outputModalities": {
+              "values": [
+                {
+                  "value": "text"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/ruleReferences",
+          "value": [
+            {
+              "providerConnectionId": {
+                "value": "other-provider"
+              },
+              "ruleName": "all-models"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-advanced-capability-exclusions-and-rule-references",
+      "template": "conditions",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/capabilityExclusions",
+          "value": {
+            "types": {
+              "values": [
+                {
+                  "value": "embedding"
+                }
+              ]
+            },
+            "inputModalities": {
+              "values": [
+                {
+                  "value": "pdf"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/ruleReferences",
+          "value": [
+            {
+              "providerConnectionId": {
+                "value": "other-provider"
+              },
+              "ruleName": "all-models"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-advanced-exclusion-patterns-and-capability-exclusions-and-rule-references",
+      "template": "conditions",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/exclusionPatterns",
+          "value": [
+            {
+              "pattern": "*-preview*"
+            },
+            {
+              "pattern": "Vendor/*:revision-?"
+            }
+          ]
+        },
+        {
+          "op": "add",
+          "path": "/capabilityExclusions",
+          "value": {
+            "types": {
+              "values": [
+                {
+                  "value": "embedding"
+                }
+              ]
+            },
+            "inputModalities": {
+              "values": [
+                {
+                  "value": "pdf"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/ruleReferences",
+          "value": [
+            {
+              "providerConnectionId": {
+                "value": "other-provider"
+              },
+              "ruleName": "all-models"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-advanced-capability-allowlist-and-capability-exclusions-and-rule-references",
+      "template": "conditions",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/capabilityAllowlist",
+          "value": {
+            "types": {
+              "values": [
+                {
+                  "value": "language"
+                },
+                {
+                  "value": "embedding"
+                }
+              ]
+            },
+            "apis": {
+              "values": [
+                {
+                  "value": "chat"
+                }
+              ]
+            },
+            "inputModalities": {
+              "values": [
+                {
+                  "value": "image"
+                },
+                {
+                  "value": "pdf"
+                },
+                {
+                  "value": "text"
+                }
+              ]
+            },
+            "outputModalities": {
+              "values": [
+                {
+                  "value": "text"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/capabilityExclusions",
+          "value": {
+            "types": {
+              "values": [
+                {
+                  "value": "embedding"
+                }
+              ]
+            },
+            "inputModalities": {
+              "values": [
+                {
+                  "value": "pdf"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/ruleReferences",
+          "value": [
+            {
+              "providerConnectionId": {
+                "value": "other-provider"
+              },
+              "ruleName": "all-models"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-advanced-exclusion-patterns-and-capability-allowlist-and-capability-exclusions-and-rule-references",
+      "template": "conditions",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/exclusionPatterns",
+          "value": [
+            {
+              "pattern": "*-preview*"
+            },
+            {
+              "pattern": "Vendor/*:revision-?"
+            }
+          ]
+        },
+        {
+          "op": "add",
+          "path": "/capabilityAllowlist",
+          "value": {
+            "types": {
+              "values": [
+                {
+                  "value": "language"
+                },
+                {
+                  "value": "embedding"
+                }
+              ]
+            },
+            "apis": {
+              "values": [
+                {
+                  "value": "chat"
+                }
+              ]
+            },
+            "inputModalities": {
+              "values": [
+                {
+                  "value": "image"
+                },
+                {
+                  "value": "pdf"
+                },
+                {
+                  "value": "text"
+                }
+              ]
+            },
+            "outputModalities": {
+              "values": [
+                {
+                  "value": "text"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/capabilityExclusions",
+          "value": {
+            "types": {
+              "values": [
+                {
+                  "value": "embedding"
+                }
+              ]
+            },
+            "inputModalities": {
+              "values": [
+                {
+                  "value": "pdf"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/ruleReferences",
+          "value": [
+            {
+              "providerConnectionId": {
+                "value": "other-provider"
+              },
+              "ruleName": "all-models"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-all-conditions-with-whole-match",
+      "template": "rule",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/match",
+          "value": {
+            "wholeProvider": {}
+          }
+        },
+        {
+          "op": "add",
+          "path": "/releasePolicy",
+          "value": "PROVIDER_DISCOVERY_RELEASE_POLICY_FIXED_SET"
+        },
+        {
+          "op": "add",
+          "path": "/savedFixedModels",
+          "value": {
+            "models": [
+              {
+                "value": "namespace/Model:Alias"
+              }
+            ]
+          }
+        },
+        {
+          "op": "add",
+          "path": "/conditions",
+          "value": {
+            "exclusionPatterns": [
+              {
+                "pattern": "*-preview*"
+              },
+              {
+                "pattern": "Vendor/*:revision-?"
+              }
+            ],
+            "capabilityAllowlist": {
+              "types": {
+                "values": [
+                  {
+                    "value": "language"
+                  },
+                  {
+                    "value": "embedding"
+                  }
+                ]
+              },
+              "apis": {
+                "values": [
+                  {
+                    "value": "chat"
+                  }
+                ]
+              },
+              "inputModalities": {
+                "values": [
+                  {
+                    "value": "image"
+                  },
+                  {
+                    "value": "pdf"
+                  },
+                  {
+                    "value": "text"
+                  }
+                ]
+              },
+              "outputModalities": {
+                "values": [
+                  {
+                    "value": "text"
+                  }
+                ]
+              }
+            },
+            "capabilityExclusions": {
+              "types": {
+                "values": [
+                  {
+                    "value": "embedding"
+                  }
+                ]
+              },
+              "inputModalities": {
+                "values": [
+                  {
+                    "value": "pdf"
+                  }
+                ]
+              }
+            },
+            "ruleReferences": [
+              {
+                "providerConnectionId": {
+                  "value": "other-provider"
+                },
+                "ruleName": "all-models"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-all-conditions-with-lab-match",
+      "template": "rule",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/match",
+          "value": {
+            "lab": {
+              "lab": {
+                "value": "example-lab"
+              }
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/releasePolicy",
+          "value": "PROVIDER_DISCOVERY_RELEASE_POLICY_FIXED_SET"
+        },
+        {
+          "op": "add",
+          "path": "/savedFixedModels",
+          "value": {
+            "models": [
+              {
+                "value": "namespace/Model:Alias"
+              }
+            ]
+          }
+        },
+        {
+          "op": "add",
+          "path": "/conditions",
+          "value": {
+            "exclusionPatterns": [
+              {
+                "pattern": "*-preview*"
+              },
+              {
+                "pattern": "Vendor/*:revision-?"
+              }
+            ],
+            "capabilityAllowlist": {
+              "types": {
+                "values": [
+                  {
+                    "value": "language"
+                  },
+                  {
+                    "value": "embedding"
+                  }
+                ]
+              },
+              "apis": {
+                "values": [
+                  {
+                    "value": "chat"
+                  }
+                ]
+              },
+              "inputModalities": {
+                "values": [
+                  {
+                    "value": "image"
+                  },
+                  {
+                    "value": "pdf"
+                  },
+                  {
+                    "value": "text"
+                  }
+                ]
+              },
+              "outputModalities": {
+                "values": [
+                  {
+                    "value": "text"
+                  }
+                ]
+              }
+            },
+            "capabilityExclusions": {
+              "types": {
+                "values": [
+                  {
+                    "value": "embedding"
+                  }
+                ]
+              },
+              "inputModalities": {
+                "values": [
+                  {
+                    "value": "pdf"
+                  }
+                ]
+              }
+            },
+            "ruleReferences": [
+              {
+                "providerConnectionId": {
+                  "value": "other-provider"
+                },
+                "ruleName": "all-models"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-all-conditions-with-family-match",
+      "template": "rule",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/match",
+          "value": {
+            "family": {
+              "family": {
+                "value": "example-family"
+              }
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/releasePolicy",
+          "value": "PROVIDER_DISCOVERY_RELEASE_POLICY_FIXED_SET"
+        },
+        {
+          "op": "add",
+          "path": "/savedFixedModels",
+          "value": {
+            "models": [
+              {
+                "value": "namespace/Model:Alias"
+              }
+            ]
+          }
+        },
+        {
+          "op": "add",
+          "path": "/conditions",
+          "value": {
+            "exclusionPatterns": [
+              {
+                "pattern": "*-preview*"
+              },
+              {
+                "pattern": "Vendor/*:revision-?"
+              }
+            ],
+            "capabilityAllowlist": {
+              "types": {
+                "values": [
+                  {
+                    "value": "language"
+                  },
+                  {
+                    "value": "embedding"
+                  }
+                ]
+              },
+              "apis": {
+                "values": [
+                  {
+                    "value": "chat"
+                  }
+                ]
+              },
+              "inputModalities": {
+                "values": [
+                  {
+                    "value": "image"
+                  },
+                  {
+                    "value": "pdf"
+                  },
+                  {
+                    "value": "text"
+                  }
+                ]
+              },
+              "outputModalities": {
+                "values": [
+                  {
+                    "value": "text"
+                  }
+                ]
+              }
+            },
+            "capabilityExclusions": {
+              "types": {
+                "values": [
+                  {
+                    "value": "embedding"
+                  }
+                ]
+              },
+              "inputModalities": {
+                "values": [
+                  {
+                    "value": "pdf"
+                  }
+                ]
+              }
+            },
+            "ruleReferences": [
+              {
+                "providerConnectionId": {
+                  "value": "other-provider"
+                },
+                "ruleName": "all-models"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-all-conditions-with-ids-match",
+      "template": "rule",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/match",
+          "value": {
+            "modelIds": {
+              "models": [
+                {
+                  "value": "namespace/Model:Alias"
+                },
+                {
+                  "value": "vendor/worker-2026-12-02"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/releasePolicy",
+          "value": "PROVIDER_DISCOVERY_RELEASE_POLICY_FIXED_SET"
+        },
+        {
+          "op": "add",
+          "path": "/savedFixedModels",
+          "value": {
+            "models": [
+              {
+                "value": "namespace/Model:Alias"
+              }
+            ]
+          }
+        },
+        {
+          "op": "add",
+          "path": "/conditions",
+          "value": {
+            "exclusionPatterns": [
+              {
+                "pattern": "*-preview*"
+              },
+              {
+                "pattern": "Vendor/*:revision-?"
+              }
+            ],
+            "capabilityAllowlist": {
+              "types": {
+                "values": [
+                  {
+                    "value": "language"
+                  },
+                  {
+                    "value": "embedding"
+                  }
+                ]
+              },
+              "apis": {
+                "values": [
+                  {
+                    "value": "chat"
+                  }
+                ]
+              },
+              "inputModalities": {
+                "values": [
+                  {
+                    "value": "image"
+                  },
+                  {
+                    "value": "pdf"
+                  },
+                  {
+                    "value": "text"
+                  }
+                ]
+              },
+              "outputModalities": {
+                "values": [
+                  {
+                    "value": "text"
+                  }
+                ]
+              }
+            },
+            "capabilityExclusions": {
+              "types": {
+                "values": [
+                  {
+                    "value": "embedding"
+                  }
+                ]
+              },
+              "inputModalities": {
+                "values": [
+                  {
+                    "value": "pdf"
+                  }
+                ]
+              }
+            },
+            "ruleReferences": [
+              {
+                "providerConnectionId": {
+                  "value": "other-provider"
+                },
+                "ruleName": "all-models"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-allow-and-exclude-unknown-groups",
+      "template": "conditions",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/capabilityAllowlist",
+          "value": {}
+        },
+        {
+          "op": "add",
+          "path": "/capabilityExclusions",
+          "value": {}
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-allow-and-exclude-known-empty-groups",
+      "template": "conditions",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/capabilityAllowlist",
+          "value": {
+            "types": {
+              "values": []
+            },
+            "apis": {
+              "values": []
+            },
+            "inputModalities": {
+              "values": []
+            },
+            "outputModalities": {
+              "values": []
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/capabilityExclusions",
+          "value": {
+            "types": {
+              "values": []
+            },
+            "apis": {
+              "values": []
+            },
+            "inputModalities": {
+              "values": []
+            },
+            "outputModalities": {
+              "values": []
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-incomplete-reference-preserves-one-sided-input",
+      "template": "conditions",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/ruleReferences",
+          "value": [
+            {
+              "providerConnectionId": {
+                "value": "other-provider"
+              }
+            },
+            {
+              "ruleName": "unfinished-rule"
+            },
+            {}
+          ]
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-self-reference-is-contextual-not-structural",
+      "template": "rule",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/name",
+          "value": "self"
+        },
+        {
+          "op": "add",
+          "path": "/conditions",
+          "value": {
+            "ruleReferences": [
+              {
+                "providerConnectionId": {
+                  "value": "current-provider"
+                },
+                "ruleName": "self"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-release-explicit-unspecified",
+      "template": "rule",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/releasePolicy",
+          "value": "PROVIDER_DISCOVERY_RELEASE_POLICY_UNSPECIFIED"
+        }
+      ],
+      "violations": [
+        "must not be in list"
+      ]
+    },
+    {
+      "name": "selection-combinations-release-unknown",
+      "template": "rule",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/releasePolicy",
+          "value": 99
+        }
+      ],
+      "violations": [
+        "defined enum values"
+      ]
+    },
+    {
+      "name": "selection-combinations-discovery-explicit-unspecified",
+      "template": "selection",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/discovery",
+          "value": {
+            "mode": "PROVIDER_DISCOVERY_MODE_UNSPECIFIED"
+          }
+        }
+      ],
+      "violations": [
+        "must not be in list"
+      ]
+    },
+    {
+      "name": "selection-combinations-discovery-unknown",
+      "template": "selection",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/discovery",
+          "value": {
+            "mode": 99
+          }
+        }
+      ],
+      "violations": [
+        "defined enum values"
+      ]
+    },
+    {
+      "name": "selection-combinations-selection-compatibility-pricing-coexist",
+      "template": "specification",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/endpoint",
+          "value": {
+            "network": {
+              "baseUrl": "https://api.example.invalid/prefix/",
+              "pathConvention": "PROVIDER_ENDPOINT_PATH_CONVENTION_API_BASE"
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/modelSelection",
+          "value": {
+            "listedModels": {
+              "models": [
+                {
+                  "value": "namespace/Model:Alias"
+                },
+                {
+                  "value": "vendor/worker-2026-12-02"
+                }
+              ]
+            },
+            "discovery": {
+              "mode": "PROVIDER_DISCOVERY_MODE_SELECTED",
+              "rules": [
+                {
+                  "name": "all-models",
+                  "match": {
+                    "wholeProvider": {}
+                  },
+                  "releasePolicy": "PROVIDER_DISCOVERY_RELEASE_POLICY_ADD_NEW_RELEASES",
+                  "conditions": {
+                    "exclusionPatterns": [
+                      {
+                        "pattern": "*-preview*"
+                      },
+                      {
+                        "pattern": "Vendor/*:revision-?"
+                      }
+                    ],
+                    "capabilityAllowlist": {
+                      "types": {
+                        "values": [
+                          {
+                            "value": "language"
+                          },
+                          {
+                            "value": "embedding"
+                          }
+                        ]
+                      },
+                      "apis": {
+                        "values": [
+                          {
+                            "value": "chat"
+                          }
+                        ]
+                      },
+                      "inputModalities": {
+                        "values": [
+                          {
+                            "value": "image"
+                          },
+                          {
+                            "value": "pdf"
+                          },
+                          {
+                            "value": "text"
+                          }
+                        ]
+                      },
+                      "outputModalities": {
+                        "values": [
+                          {
+                            "value": "text"
+                          }
+                        ]
+                      }
+                    },
+                    "capabilityExclusions": {
+                      "types": {
+                        "values": [
+                          {
+                            "value": "embedding"
+                          }
+                        ]
+                      },
+                      "inputModalities": {
+                        "values": [
+                          {
+                            "value": "pdf"
+                          }
+                        ]
+                      }
+                    },
+                    "ruleReferences": [
+                      {
+                        "providerConnectionId": {
+                          "value": "other-provider"
+                        },
+                        "ruleName": "all-models"
+                      }
+                    ]
+                  }
+                }
+              ],
+              "exclusionPatterns": [
+                {
+                  "pattern": "*-preview*"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/compatibility",
+          "value": {
+            "defaultFormats": {
+              "formats": [
+                "PROVIDER_API_FORMAT_OPENAI_CHAT_COMPLETIONS",
+                "PROVIDER_API_FORMAT_OPENAI_RESPONSES"
+              ]
+            },
+            "modelOverrides": [
+              {
+                "match": {
+                  "pattern": "namespace/Model:*"
+                },
+                "replacementFormats": {
+                  "formats": []
+                }
+              },
+              {
+                "match": {
+                  "pattern": "*"
+                },
+                "replacementFormats": {
+                  "formats": [
+                    "PROVIDER_API_FORMAT_OPENAI_DECISIONS"
+                  ]
+                }
+              }
+            ],
+            "outputLimit": "OPEN_AI_OUTPUT_LIMIT_FIELD_MAX_COMPLETION_TOKENS"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/pricingBasis",
+          "value": {
+            "source": {
+              "value": "example-price-catalog"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-empty-default-formats-override-output-and-pricing-draft",
+      "template": "specification",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/modelSelection",
+          "value": {
+            "listedModels": {
+              "models": []
+            },
+            "discovery": {
+              "mode": "PROVIDER_DISCOVERY_MODE_ALL"
+            }
+          }
+        },
+        {
+          "op": "add",
+          "path": "/compatibility",
+          "value": {
+            "defaultFormats": {
+              "formats": []
+            },
+            "modelOverrides": [
+              {
+                "match": {
+                  "pattern": "namespace/Model:*"
+                },
+                "replacementFormats": {
+                  "formats": []
+                }
+              },
+              {
+                "match": {
+                  "pattern": "*"
+                },
+                "replacementFormats": {
+                  "formats": [
+                    "PROVIDER_API_FORMAT_OPENAI_DECISIONS"
+                  ]
+                }
+              }
+            ],
+            "outputLimit": "OPEN_AI_OUTPUT_LIMIT_FIELD_MAX_COMPLETION_TOKENS"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/pricingBasis",
+          "value": {
+            "source": {
+              "value": "example-price-catalog"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "selection-combinations-blank-override-and-output-limit-are-authoring-data",
+      "template": "specification",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/compatibility",
+          "value": {
+            "defaultFormats": {
+              "formats": [
+                "PROVIDER_API_FORMAT_ANTHROPIC_MESSAGES"
+              ]
+            },
+            "modelOverrides": [
+              {
+                "match": {
+                  "pattern": ""
+                },
+                "replacementFormats": {
+                  "formats": []
+                }
+              }
+            ],
+            "outputLimit": "OPEN_AI_OUTPUT_LIMIT_FIELD_MAX_TOKENS"
+          }
+        },
+        {
+          "op": "add",
+          "path": "/pricingBasis",
+          "value": {
+            "source": {
+              "value": "example-price-catalog"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
