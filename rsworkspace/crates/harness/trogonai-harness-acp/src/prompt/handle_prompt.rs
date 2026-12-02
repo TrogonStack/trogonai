@@ -680,7 +680,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
                 .into_iter()
                 .flat_map(|open| open.ambiguous_calls())
                 .filter(|call| rerun_id.as_ref() != Some(&call.id))
-                .map(|call| call.id.clone())
+                .cloned()
                 .collect(),
             _ => Vec::new(),
         };
@@ -1198,8 +1198,13 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         let mut turn_ctx = AcpContext::new(handles.clone(), captured)
             .with_active_tools(&active_tools)
             .with_turn_id(job.turn_id);
-        for id in &unresolved {
-            super::tool_execution::send_tool_call_unknown(&turn_ctx, id, None, None);
+        // A client that reconnected never saw these calls, so each is
+        // announced before it is marked, or the update has nothing to land on.
+        for call in &unresolved {
+            let acp_id = turn_ctx
+                .send_tool_call_pending(call)
+                .unwrap_or_else(|_| call.id.clone());
+            super::tool_execution::send_tool_call_unknown(&turn_ctx, &acp_id, None, None);
         }
         turn_ctx.mcp_advertisement = mcp_advertisement;
         turn_ctx

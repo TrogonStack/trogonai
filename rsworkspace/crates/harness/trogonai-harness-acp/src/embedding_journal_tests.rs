@@ -733,6 +733,12 @@ fn resuming_after_a_restart_tells_observers_the_unresolved_call_is_unknown_befor
         .iter()
         .position(|event| matches!(event, SessionEvent::ToolFinished { .. }))
         .unwrap();
+    // The restarted client never saw the call, so it is announced first.
+    let started = events
+        .iter()
+        .position(|event| matches!(event, SessionEvent::ToolStarted { call_id, .. } if *call_id == effect_call().id))
+        .expect("the unresolved call is announced");
+    assert!(started < finished, "{events:#?}");
     let model = events
         .iter()
         .position(|event| matches!(event, SessionEvent::TokenUsage { .. }))
