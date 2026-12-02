@@ -847,9 +847,17 @@ async fn handle_accepted_connection(
     violations: Option<Arc<ViolationReporter>>,
 ) {
     match recover_original_destination(&stream) {
+        // With connection tracking on, a connection nothing redirected recovers the listener itself.
+        Ok(dest) if is_local_address(&stream, dest) => error!(%peer_addr, "the connection was not redirected"),
         Ok(dest) => handle_redirected(stream, peer_addr, dest, shared, resolver, tls_intercept, violations).await,
         Err(err) => error!(%peer_addr, error = %err, "failed to recover original destination"),
     }
+}
+
+fn is_local_address(stream: &TcpStream, dest: SocketAddr) -> bool {
+    stream
+        .local_addr()
+        .is_ok_and(|local| SocketAddr::new(local.ip().to_canonical(), local.port()) == dest)
 }
 
 async fn handle_redirected(

@@ -51,6 +51,8 @@ struct FakePort {
     reply: String,
     sessions_created: RefCell<u32>,
     prompted: RefCell<Vec<(String, String)>>,
+    /// The file handles each prompt came with.
+    attached: RefCell<Vec<Vec<String>>>,
     released: RefCell<Vec<(String, ReleaseReason)>>,
     /// How many upcoming prompts fail with an error classified as a lost
     /// session. One models a session the agent really did forget, so the fresh
@@ -116,6 +118,7 @@ impl FakePort {
             reply: reply.to_string(),
             sessions_created: RefCell::new(0),
             prompted: RefCell::new(Vec::new()),
+            attached: RefCell::new(Vec::new()),
             released: RefCell::new(Vec::new()),
             rejections: RefCell::new(0),
             refusals: RefCell::new(0),
@@ -199,6 +202,13 @@ impl trogon_channel::AgentPort for FakePort {
         self.prompted
             .borrow_mut()
             .push((session.as_str().to_string(), event.text.clone().unwrap_or_default()));
+        self.attached.borrow_mut().push(
+            event
+                .attachments
+                .iter()
+                .map(|attachment| attachment.platform_ref.as_str().to_string())
+                .collect(),
+        );
 
         let hold = self
             .holds
@@ -338,6 +348,50 @@ fn raw_update(update_id: u64, chat_id: i64, user_id: u64, text: &str) -> Vec<u8>
         }
     }))
     .expect("serialize update")
+}
+
+/// A photo with no caption: a file and nothing said about it.
+fn raw_photo_update(update_id: u64, chat_id: i64, user_id: u64) -> Vec<u8> {
+    serde_json::to_vec(&serde_json::json!({
+        "update_id": update_id,
+        "message": {
+            "message_id": update_id,
+            "date": 1_700_000_000,
+            "chat": { "id": chat_id, "type": "private", "first_name": "Test" },
+            "from": { "id": user_id, "is_bot": false, "first_name": "Test" },
+            "photo": [{
+                "file_id": "photo-file-id",
+                "file_unique_id": "photo-unique-id",
+                "width": 320,
+                "height": 320,
+                "file_size": 3452,
+            }],
+        }
+    }))
+    .expect("serialize update")
+}
+
+/// One photo of the album `album`, which Telegram sends as a message of its own.
+/// A caption goes on one of them.
+fn raw_album_update(update_id: u64, chat_id: i64, album: &str, caption: Option<&str>) -> Vec<u8> {
+    let mut message = serde_json::json!({
+        "message_id": update_id,
+        "date": 1_700_000_000,
+        "chat": { "id": chat_id, "type": "private", "first_name": "Test" },
+        "from": { "id": chat_id, "is_bot": false, "first_name": "Test" },
+        "media_group_id": album,
+        "photo": [{
+            "file_id": format!("photo-{update_id}"),
+            "file_unique_id": format!("unique-{update_id}"),
+            "width": 320,
+            "height": 320,
+            "file_size": 3452,
+        }],
+    });
+    if let Some(caption) = caption {
+        message["caption"] = serde_json::json!(caption);
+    }
+    serde_json::to_vec(&serde_json::json!({ "update_id": update_id, "message": message })).expect("serialize update")
 }
 
 /// A group message, where the chat and the speaker are two different endpoints.
@@ -2419,4 +2473,363 @@ async fn a_linked_sender_opens_an_unlinked_group_and_a_stranger_does_not() {
 
     let answered: Vec<i64> = harness.outbound.sent.borrow().iter().map(|(chat, _)| *chat).collect();
     assert_eq!(answered, [-100], "only the adopted group is answered");
+}
+
+/// A photo sent with nothing said about it is still the user talking: it
+/// prompts the agent, announced as an attachment, where it used to be dropped
+/// for having no words. A bare `/new` beside it still prompts nothing.
+#[tokio::test]
+async fn a_photo_without_a_caption_reaches_the_agent() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "PHOTO", std::time::Duration::from_secs(30), &[42]).await;
+    publish_update(&js, "photo.message", raw_photo_update(1, 42, 42)).await;
+    publish_update(&js, "photo.message", raw_update(2, 42, 42, "/new")).await;
+
+    let harness = Harness::new("a cat");
+    let decoder = harness.decoder();
+    let pipeline = harness.pipeline(&store, &decoder);
+    let consumer: async_nats::jetstream::consumer::PullConsumer =
+        stream.get_consumer("bridge-test").await.expect("consumer");
+    let mut messages = consumer.messages().await.expect("messages");
+    pipeline
+        .handle_message(&next_message(&mut messages).await)
+        .await
+        .expect("handled");
+    pipeline
+        .handle_message(&next_message(&mut messages).await)
+        .await
+        .expect("handled");
+
+    let prompted: Vec<String> = harness
+        .port
+        .prompted
+        .borrow()
+        .iter()
+        .map(|(_, text)| text.clone())
+        .collect();
+    assert_eq!(
+        prompted,
+        [""],
+        "the photo prompts once, with no words, and the bare /new not at all"
+    );
+    let sent: Vec<String> = harness
+        .outbound
+        .sent
+        .borrow()
+        .iter()
+        .map(|(_, text)| text.clone())
+        .collect();
+    assert_eq!(sent, ["a cat", channel_acp_port::NEW_SESSION_ACKNOWLEDGEMENT]);
+    let info = settled_consumer_info(&stream, "bridge-test", 0).await;
+    assert_eq!(info.num_ack_pending, 0);
+}
+
+/// Consume `count` deliveries from `stream` to the end of their turns.
+async fn consume_deliveries(
+    js: &async_nats::jetstream::Context,
+    stream: &async_nats::jetstream::stream::Stream,
+    store: &ChannelStore,
+    harness: &Harness,
+    count: usize,
+) {
+    consume_decoded(js, stream, store, harness, &harness.decoder(), count).await;
+}
+
+/// The same, through a decoder of the scenario's own.
+async fn consume_decoded<D>(
+    js: &async_nats::jetstream::Context,
+    stream: &async_nats::jetstream::stream::Stream,
+    store: &ChannelStore,
+    harness: &Harness,
+    decoder: &D,
+    count: usize,
+) where
+    D: channel_acp_port::DecodeInbound<ReplyTo = i64>,
+{
+    let pipeline = harness.pipeline(store, decoder);
+    let consumer: async_nats::jetstream::consumer::PullConsumer =
+        stream.get_consumer("bridge-test").await.expect("consumer");
+    let messages = consumer.messages().await.expect("messages").take(count);
+    let dead_letters = no_dead_letters(js).await;
+    tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        pipeline.consume(
+            messages,
+            std::time::Duration::from_millis(200),
+            TurnLimit::default(),
+            &dead_letters,
+        ),
+    )
+    .await
+    .expect("every turn ends");
+}
+
+fn prompts(port: &FakePort) -> Vec<String> {
+    port.prompted.borrow().iter().map(|(_, text)| text.clone()).collect()
+}
+
+/// Telegram sends an album as a message per file. It is one thing the user
+/// said: one prompt with every file and whatever was said of any of them, one
+/// reply, and every message acked. A message sent amid it or after it, and
+/// another album, are turns of their own, in the order they came.
+#[tokio::test]
+async fn an_album_prompts_once_with_every_file_in_it() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "ALBUM", std::time::Duration::from_secs(30), &[42]).await;
+    let updates = [
+        raw_album_update(1, 42, "a", None),
+        raw_album_update(2, 42, "a", Some("my cats")),
+        // The platform may deliver a part twice.
+        raw_album_update(2, 42, "a", Some("my cats")),
+        raw_update(3, 42, 42, "and then"),
+        raw_album_update(4, 42, "a", None),
+        raw_album_update(5, 42, "b", None),
+    ];
+    let count = updates.len();
+    for update in updates {
+        publish_update(&js, "album.message", update).await;
+    }
+
+    let harness = Harness::new("nice");
+    consume_deliveries(&js, &stream, &store, &harness, count).await;
+
+    assert_eq!(prompts(&harness.port), ["my cats", "and then", ""]);
+    assert_eq!(
+        *harness.port.attached.borrow(),
+        [vec!["photo-1", "photo-2", "photo-4"], vec![], vec!["photo-5"]]
+    );
+    assert_eq!(harness.outbound.sent.borrow().len(), 3);
+    settled_consumer_info(&stream, "bridge-test", 0).await;
+}
+
+/// Telegram's decoder, taking longer over a text message than an album waits
+/// for more of itself.
+struct SlowTextDecoder<'a>(TelegramDecoder<'a>);
+
+impl channel_acp_port::DecodeInbound for SlowTextDecoder<'_> {
+    type ReplyTo = i64;
+
+    type Error = std::convert::Infallible;
+
+    async fn decode(&self, body: &[u8]) -> Result<Option<(InboundEvent, i64)>, Self::Error> {
+        let Ok(decoded) = channel_acp_port::DecodeInbound::decode(&self.0, body).await;
+        if decoded.as_ref().is_some_and(|(event, _)| event.album.is_none()) {
+            tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+        }
+        Ok(decoded)
+    }
+}
+
+/// A message from another chat that is slow to decode holds back the parts of
+/// an album received after it. The album waits for them.
+#[tokio::test]
+async fn an_album_waits_for_a_part_held_back_by_a_slow_message() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "ALBUMSLOW", std::time::Duration::from_secs(30), &[42, 43]).await;
+    let updates = [
+        raw_album_update(1, 42, "a", None),
+        raw_update(2, 43, 43, "slow"),
+        raw_album_update(3, 42, "a", None),
+    ];
+    let count = updates.len();
+    for update in updates {
+        publish_update(&js, "albumslow.message", update).await;
+    }
+
+    let harness = Harness::new("nice");
+    let decoder = SlowTextDecoder(harness.decoder());
+    consume_decoded(&js, &stream, &store, &harness, &decoder, count).await;
+
+    let mut albums = harness.port.attached.borrow().clone();
+    albums.retain(|files| !files.is_empty());
+    assert_eq!(albums, [["photo-1", "photo-3"]]);
+    assert_eq!(harness.outbound.sent.borrow().len(), 2);
+    settled_consumer_info(&stream, "bridge-test", 0).await;
+}
+
+/// A turn that fails leaves the whole album for redelivery, and it is an album
+/// again when it comes back.
+#[tokio::test]
+async fn an_album_whose_turn_fails_is_retried_as_one() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "ALBUMRETRY", std::time::Duration::from_secs(2), &[42]).await;
+    for id in [1, 2] {
+        publish_update(&js, "albumretry.message", raw_album_update(id, 42, "a", None)).await;
+    }
+
+    let harness = Harness::new("nice");
+    harness.port.refuse_next_prompts(1);
+    consume_deliveries(&js, &stream, &store, &harness, 4).await;
+
+    let album = vec!["photo-1", "photo-2"];
+    assert_eq!(*harness.port.attached.borrow(), [album.clone(), album]);
+    assert_eq!(harness.outbound.sent.borrow().len(), 1);
+    settled_consumer_info(&stream, "bridge-test", 0).await;
+}
+
+/// A `/new` sent while an album is still coming in drops it with whatever else
+/// the user is leaving behind; one that captions the album starts the new
+/// session with it.
+#[tokio::test]
+async fn a_new_session_drops_the_album_before_it_and_keeps_the_one_it_captions() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "ALBUMNEW", std::time::Duration::from_secs(30), &[42]).await;
+    let updates = [
+        raw_album_update(1, 42, "a", None),
+        raw_album_update(2, 42, "a", None),
+        raw_update(3, 42, 42, "/new"),
+        raw_album_update(4, 42, "b", Some("/new look")),
+        raw_album_update(5, 42, "b", None),
+    ];
+    let count = updates.len();
+    for update in updates {
+        publish_update(&js, "albumnew.message", update).await;
+    }
+
+    let harness = Harness::new("nice");
+    consume_deliveries(&js, &stream, &store, &harness, count).await;
+
+    assert_eq!(prompts(&harness.port), ["look"]);
+    assert_eq!(*harness.port.attached.borrow(), [["photo-4", "photo-5"]]);
+    settled_consumer_info(&stream, "bridge-test", 0).await;
+}
+
+/// A `/new` may caption any file of an album, not only the one that opened its
+/// turn. It stops the running turn all the same, and takes the whole album into
+/// the new session, ahead of what was already waiting.
+#[tokio::test]
+async fn a_new_session_on_a_later_file_of_an_album_stops_the_running_turn() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "ALBUMRESCUE", std::time::Duration::from_secs(30), &[42]).await;
+    let updates = [
+        raw_update(1, 42, 42, "stuck"),
+        raw_update(2, 42, 42, "waiting"),
+        raw_album_update(3, 42, "a", None),
+        raw_album_update(4, 42, "a", Some("/new look")),
+    ];
+    let count = updates.len();
+    for update in updates {
+        publish_update(&js, "albumrescue.message", update).await;
+    }
+
+    let harness = Harness::new("nice");
+    let _never_released = harness.port.hold_prompt("stuck");
+    consume_deliveries(&js, &stream, &store, &harness, count).await;
+
+    let asked = prompts(&harness.port);
+    assert_eq!(
+        asked.iter().filter(|text| *text != "stuck").collect::<Vec<_>>(),
+        ["look", "waiting"],
+        "the album went ahead of the message waiting before it"
+    );
+    assert!(
+        harness
+            .port
+            .attached
+            .borrow()
+            .contains(&vec!["photo-3".to_string(), "photo-4".to_string()]),
+        "the album stayed one turn"
+    );
+    let sent = harness.outbound.sent.borrow().len();
+    assert_eq!(sent, 2, "the stuck turn is never answered");
+    settled_consumer_info(&stream, "bridge-test", 0).await;
+}
+
+/// A `/new` that joins the album the chat is already gathering resets the
+/// session that album is about to use. It must not stop the album itself.
+#[tokio::test]
+async fn a_new_session_on_a_later_file_does_not_stop_its_own_album() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "ALBUMOWN", std::time::Duration::from_secs(30), &[42]).await;
+    let updates = [
+        raw_album_update(1, 42, "a", None),
+        raw_album_update(2, 42, "a", Some("/new look")),
+        // Already doing what this one asks, so not stopped by it either.
+        raw_update(3, 42, 42, "/new"),
+    ];
+    let count = updates.len();
+    for update in updates {
+        publish_update(&js, "albumown.message", update).await;
+    }
+
+    let harness = Harness::new("nice");
+    consume_deliveries(&js, &stream, &store, &harness, count).await;
+
+    assert_eq!(prompts(&harness.port), ["look"]);
+    assert_eq!(*harness.port.attached.borrow(), [["photo-1", "photo-2"]]);
+    let sent: Vec<String> = harness
+        .outbound
+        .sent
+        .borrow()
+        .iter()
+        .map(|(_, text)| text.clone())
+        .collect();
+    assert_eq!(sent, ["nice", channel_acp_port::NEW_SESSION_ACKNOWLEDGEMENT]);
+    settled_consumer_info(&stream, "bridge-test", 0).await;
+}
+
+/// The same for an album held back by the turn limit: a `/new` joining it there
+/// moves it ahead of other chats' turns, and one that comes after the album was
+/// stopped is a turn of its own rather than dropped with it.
+#[tokio::test]
+async fn a_new_session_joins_an_album_waiting_for_room_unless_it_was_stopped() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) =
+        consume_fixture(&js, "ALBUMROOM", std::time::Duration::from_secs(30), &[42, 43, 44, 45]).await;
+    let updates = [
+        raw_update(1, 42, 42, "busy"),
+        raw_update(2, 43, 43, "waiting"),
+        raw_album_update(3, 44, "a", None),
+        raw_album_update(4, 44, "a", Some("/new look")),
+        raw_album_update(5, 45, "b", None),
+        raw_update(6, 45, 45, "/new"),
+        raw_album_update(7, 45, "b", Some("/new again")),
+    ];
+    let count = updates.len();
+    for update in updates {
+        publish_update(&js, "albumroom.message", update).await;
+    }
+
+    let harness = Harness::new("nice");
+    let release_busy = harness.port.hold_prompt("busy");
+    let decoder = harness.decoder();
+    let pipeline = harness.pipeline(&store, &decoder);
+    let consumer: async_nats::jetstream::consumer::PullConsumer =
+        stream.get_consumer("bridge-test").await.expect("consumer");
+    let messages = consumer.messages().await.expect("messages").take(count);
+    let one_turn = TurnLimit::new(std::num::NonZeroUsize::MIN);
+    let dead_letters = no_dead_letters(&js).await;
+
+    let release_once_admitted = async {
+        while harness.port.prompted.borrow().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        // Everything else is admitted and waiting by then.
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        release_busy.notify_one();
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        tokio::join!(
+            pipeline.consume(messages, std::time::Duration::from_secs(5), one_turn, &dead_letters),
+            release_once_admitted
+        )
+    })
+    .await
+    .expect("every turn ends");
+
+    assert_eq!(prompts(&harness.port), ["busy", "look", "waiting", "again"]);
+    assert_eq!(
+        *harness.port.attached.borrow(),
+        [vec![], vec!["photo-3", "photo-4"], vec![], vec!["photo-7"]],
+        "the stopped album is dropped, and the /new that came after it is not"
+    );
+    settled_consumer_info(&stream, "bridge-test", 0).await;
 }

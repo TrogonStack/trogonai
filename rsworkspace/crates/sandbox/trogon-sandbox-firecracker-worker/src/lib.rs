@@ -16,6 +16,7 @@ pub mod config;
 pub mod disk;
 pub mod environment;
 pub mod error;
+pub mod findings;
 mod guest_link;
 mod host_links;
 mod host_network;

@@ -292,12 +292,15 @@ fn test_tls_intercept_context() -> Result<Arc<TlsInterceptContext>, TestError> {
         domain: "*.example.com".parse()?,
         action: DomainRuleAction::PassThrough,
     }])?)?;
-    Ok(Arc::new(TlsInterceptContext::new(
-        ca,
-        system_upstream_tls_config(),
-        Arc::new(UnconfiguredCredentialSource),
-        test_oidc_identity_context()?,
-    )))
+    Ok(Arc::new(
+        TlsInterceptContext::new(
+            ca,
+            system_upstream_tls_config(),
+            Arc::new(UnconfiguredCredentialSource),
+            test_oidc_identity_context()?,
+        )
+        .with_marking(dial::UpstreamMarking::NotNeeded),
+    ))
 }
 
 /// Accepts one connection on `proxy_listener` and drives it through the

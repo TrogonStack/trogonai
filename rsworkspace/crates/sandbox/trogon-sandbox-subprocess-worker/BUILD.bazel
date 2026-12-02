@@ -4,6 +4,11 @@ workspace_crate(
     compile_data = ["README.md"],
     integration_tests = {
         "mount_plan_cases": {"compile_data": ["tests/data/mount-plan-cases.txt"]},
+        # These build the egress proxy with a nested cargo when it is missing.
+        "egress_relay": {"tags": ["manual"]},
+        "masked_secrets": {"tags": ["manual"]},
+        "proxy_env": {"tags": ["manual"]},
+        "user_defined_egress": {"tags": ["manual"]},
         # These start a NATS server in a container through Docker.
         "live_user_rpc": {"tags": ["requires-network"]},
         "ssh_stream": {"tags": ["requires-network"]},
