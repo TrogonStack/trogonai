@@ -229,6 +229,43 @@ fn a_cut_off_call_the_execution_already_answers_is_shown_once() {
 }
 
 #[test]
+fn what_the_model_said_before_a_settled_call_still_comes_before_its_answer() {
+    let cut_off = call("q-call");
+    let answer = PersistedToolResult::new(
+        cut_off.id.clone(),
+        cut_off.name.clone(),
+        PersistedToolStatus::Failure,
+        crate::INTERRUPTED_TOOL_OUTPUT,
+    );
+    let mut entry = InterruptedHistoryTurn::cancelled(UserTurn::new("build it"));
+    entry.assistant = Some("Running the build now.".to_owned());
+    entry.tool_call = Some(cut_off.clone());
+    entry
+        .execution
+        .tool_steps
+        .push(trogonai_harness_types::execution::ToolExecutionStep::new(
+            vec![cut_off],
+            vec![answer],
+        ));
+    entry.settle_answered_call();
+
+    let mut messages = Vec::new();
+    append_history_messages(&mut messages, &[HistoryTurn::Interrupted(Box::new(entry))]);
+
+    assert_eq!(
+        roles(&messages),
+        vec![Role::User, Role::Assistant, Role::Tool, Role::Assistant, Role::User]
+    );
+    assert_eq!(messages[1].content(), Some("Running the build now."));
+    assert_eq!(messages[2].content(), Some(crate::INTERRUPTED_TOOL_OUTPUT));
+    assert!(
+        !messages[3]
+            .content()
+            .is_some_and(|text| text.contains("Running the build now."))
+    );
+}
+
+#[test]
 fn a_turn_that_stopped_with_nothing_in_flight_still_closes() {
     let entry = InterruptedHistoryTurn::cancelled(UserTurn::new("build it"));
 

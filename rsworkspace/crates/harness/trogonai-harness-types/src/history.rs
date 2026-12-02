@@ -113,6 +113,28 @@ impl InterruptedHistoryTurn {
         })
     }
 
+    /// Drops the in-flight call when the execution already answers it.
+    ///
+    /// What the model said before the call moves onto that step, so it still
+    /// comes before the call and its answer rather than after them.
+    pub fn settle_answered_call(&mut self) {
+        let Some(call) = &self.tool_call else {
+            return;
+        };
+        let Some(step) = self
+            .execution
+            .tool_steps
+            .iter_mut()
+            .find(|step| step.tool_calls.iter().any(|shown| shown.id == call.id))
+        else {
+            return;
+        };
+        if step.assistant.is_none() {
+            step.assistant = self.assistant.take();
+        }
+        self.tool_call = None;
+    }
+
     /// The same turn, recording that compaction cut it short rather than the user.
     #[must_use]
     pub const fn compacted(mut self) -> Self {
