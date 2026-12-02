@@ -8740,13 +8740,39 @@ fn a_subagent_call_whose_child_turn_fails_carries_the_real_reason_not_a_generic_
     // 429/500/502/503/504, and this scripted transport carries only one
     // reply, so a retryable status here would not fail cleanly -- it
     // would drive a second request the script has no answer for.
-    let transport = SharedScriptedTransport::new(
-        trogonai_harness_host::memory::ScriptedTransport::new()
-            .answering(trogonai_harness_host::memory::ScriptedReply::new(400)),
+    assert_failed_child_reports(
+        trogonai_harness_host::memory::ScriptedReply::new(400),
+        &["provider_http_error", "400"],
     );
+}
+
+#[test]
+fn a_subagent_call_whose_child_provider_fails_mid_stream_carries_what_the_provider_said() {
+    assert_failed_child_reports(
+        trogonai_harness_host::memory::ScriptedReply::new(200).body(
+            b"data: {\"type\":\"error\",\"error\":{\"code\":\"invalid_request_error\",\"message\":\"the prompt names an unknown tool\"}}\n\ndata: {\"type\":\"finish\",\"finishReason\":{\"unified\":\"error\"}}\n\n",
+        ),
+        &["the prompt names an unknown tool"],
+    );
+}
+
+#[test]
+fn a_subagent_call_whose_child_answer_contradicts_itself_says_so() {
+    assert_failed_child_reports(
+        trogonai_harness_host::memory::ScriptedReply::new(200)
+            .body(b"data: {\"type\":\"finish\",\"finishReason\":{\"unified\":\"tool-calls\"}}\n\n"),
+        &["agent_turn_failed", "InvalidToolFinish"],
+    );
+}
+
+/// Runs one subagent call whose child gets `reply`, and checks the reason the
+/// parent is given names every one of `expected`.
+fn assert_failed_child_reports(reply: trogonai_harness_host::memory::ScriptedReply, expected: &'static [&'static str]) {
+    let transport =
+        SharedScriptedTransport::new(trogonai_harness_host::memory::ScriptedTransport::new().answering(reply));
 
     let process: ProcessQueuedPromptFn<SharedScriptedTransport> =
-        Rc::new(|ctx, _sink, _lifecycle, _runtime_config, _prompt| {
+        Rc::new(move |ctx, _sink, _lifecycle, _runtime_config, _prompt| {
             Box::pin(async move {
                 let tool_name = trogonai_harness_types::ToolName::new("subagent").expect("a tool name");
                 let mut grants = trogonai_harness_permissions::grant::SessionGrants::new();
@@ -8784,11 +8810,12 @@ fn a_subagent_call_whose_child_turn_fails_carries_the_real_reason_not_a_generic_
                     .as_str()
                     .unwrap_or_else(|| panic!("result is a string: {envelope}"));
                 assert!(
-                    result.contains("provider_http_error") && result.contains("400"),
+                    expected.iter().all(|expected| result.contains(expected)),
                     "a failed managed child turn must carry the turn's own captured \
                          diagnostic, not the generic `agent_execution: {{ServiceError}}` \
                          fallback text\nresult: {result}\nenvelope: {envelope}"
                 );
+                assert!(!result.contains("AgentExecutionFailed"), "result: {result}");
                 assert!(
                     !result.contains("the provider failed that turn"),
                     "this is exactly the swallowed generic fallback the production fix \

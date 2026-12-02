@@ -79,6 +79,7 @@ pub mod tools;
 
 use crate::constants::VISION_TOOL_NAME;
 pub use crate::constants::{CHILD_TURN_ID, COMMITTED_FILE_HANDOFF_UNPUBLISHED};
+use crate::subagent_adapter::constants::AGENT_TURN_FAILED;
 
 /// The MCP servers a child may address, as the model is told about them.
 ///
@@ -1017,13 +1018,15 @@ pub async fn run_with_permission_dispatch(
     };
 
     if let Err(error) = run_normal_agent_turn(seams, turn_run).await {
-        context
-            .turn()
-            .borrow()
-            .set_failure_diagnostic("agent_turn_failed", &format!("{error:?}"));
         return Err(match error {
             NormalAgentError::Cancelled => ServiceError::Cancelled,
-            NormalAgentError::AgentExecutionFailed => ServiceError::ProviderFailed,
+            NormalAgentError::AgentExecutionFailed(cause) => {
+                context
+                    .turn()
+                    .borrow()
+                    .set_failure_diagnostic(AGENT_TURN_FAILED, &mask_text_for_display(&cause.to_string()));
+                ServiceError::ProviderFailed
+            }
         });
     }
 

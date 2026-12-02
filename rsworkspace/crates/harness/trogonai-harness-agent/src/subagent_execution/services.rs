@@ -28,14 +28,14 @@ pub trait Services: ChildRunner {
 }
 
 /// Why a normal agent turn could not run to completion.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum NormalAgentError {
     /// The turn was cancelled before it finished.
     #[error("that turn was cancelled")]
     Cancelled,
-    /// The agent could not complete that turn.
-    #[error("the agent could not complete that turn")]
-    AgentExecutionFailed,
+    /// The agent could not complete that turn, and this is why.
+    #[error("the agent could not complete that turn: {0}")]
+    AgentExecutionFailed(#[source] Box<TurnExecutionError>),
 }
 
 /// Runs one queued prompt through the normal agent's own turn driver.
@@ -57,7 +57,7 @@ pub async fn run_normal_agent_turn(seams: TurnRunSeams<'_, '_>, turn: TurnRun<'_
 fn translate(error: TurnExecutionError) -> NormalAgentError {
     match error {
         TurnExecutionError::Opening(_) => NormalAgentError::Cancelled,
-        _ => NormalAgentError::AgentExecutionFailed,
+        cause => NormalAgentError::AgentExecutionFailed(Box::new(cause)),
     }
 }
 
