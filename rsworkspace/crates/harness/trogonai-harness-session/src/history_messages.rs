@@ -360,7 +360,7 @@ fn append_history_messages_impl_with_steering(
             HistoryTurn::Interrupted(entry) => {
                 messages.push(user_message(&entry.user));
                 append_execution_memory_messages_with_steering(messages, &entry.execution, steering);
-                if let Some(tool_call) = &entry.tool_call {
+                if let Some(tool_call) = entry.in_flight_call() {
                     messages.push(Message::assistant(
                         format_interrupted_assistant_tool_content(entry),
                         vec![tool_call.clone()],

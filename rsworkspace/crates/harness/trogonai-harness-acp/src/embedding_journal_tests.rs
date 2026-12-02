@@ -579,6 +579,72 @@ fn cancellation_before_the_first_model_call_accounts_for_the_durable_prompt() {
     ));
 }
 
+/// A side-effecting tool that runs until its call is cancelled.
+struct StopsOnCancel(ToolSpec);
+
+#[async_trait::async_trait(?Send)]
+impl Tool for StopsOnCancel {
+    fn spec(&self) -> &ToolSpec {
+        &self.0
+    }
+    async fn call(&self, _: serde_json::Value, context: &ToolContext) -> Result<ToolOutcome, ToolError> {
+        context.cancel.cancelled().await;
+        Err(ToolError::Cancelled)
+    }
+}
+
+#[test]
+fn cancelling_a_running_effect_shows_the_next_request_its_call_once_as_possibly_executed() {
+    use trogonai_harness_types::Message;
+
+    let store = IntentStore::new(false);
+    let effect = Effect::new(store.clone());
+    let model = Model::new([Some(vec![effect_call()]), Some(Vec::new())]);
+    let runtime = production_runtime(model.clone(), effect.clone());
+    {
+        let mut state = block_on(runtime.state.lock());
+        let cfg = Rc::get_mut(&mut state.cfg).unwrap();
+        cfg.tool_registry = trogonai_harness_tooling::Registry::new()
+            .with(Arc::new(StopsOnCancel(effect.spec.clone())))
+            .unwrap();
+    }
+    block_on(runtime.attach_journal(store, journal_id())).unwrap();
+    let (_, task) = block_on(runtime.prompt("one", "run effect", &[]));
+    let mut task = task.unwrap();
+    poll_once(&mut task);
+    block_on(runtime.cancel("stop"));
+    block_on(task);
+    let (_, task) = block_on(runtime.prompt("two", "next", &[]));
+    block_on(task.unwrap());
+
+    let requests = model.requests.lock().unwrap();
+    let messages = &requests.last().unwrap().messages;
+    let id = effect_call().id;
+    let calls = messages
+        .iter()
+        .flat_map(|message| match message {
+            Message::Assistant { tool_calls, .. } => tool_calls.as_slice(),
+            _ => &[],
+        })
+        .filter(|call| call.id == id)
+        .count();
+    let answers: Vec<_> = messages
+        .iter()
+        .filter_map(|message| match message {
+            Message::ToolResult {
+                tool_call_id, content, ..
+            } if *tool_call_id == id => Some(content.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(calls, 1, "{messages:#?}");
+    assert_eq!(
+        answers,
+        [trogonai_harness_session::INTERRUPTED_TOOL_OUTPUT],
+        "{messages:#?}"
+    );
+}
+
 #[test]
 fn cancelling_an_in_flight_append_stops_admission_and_keeps_prior_inputs() {
     let store = IntentStore::new(false);
