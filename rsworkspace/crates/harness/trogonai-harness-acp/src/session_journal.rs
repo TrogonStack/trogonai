@@ -544,10 +544,8 @@ impl SessionJournal {
             // possibly executed, which is the accurate answer for a call with
             // durable intent. Keeping it in flight as well would show the model the
             // same call twice, with a second answer that says it was aborted.
-            if let trogonai_harness_types::history::HistoryTurn::Interrupted(entry) = &mut turn
-                && entry.in_flight_call().is_none()
-            {
-                entry.tool_call = None;
+            if let trogonai_harness_types::history::HistoryTurn::Interrupted(entry) = &mut turn {
+                entry.settle_answered_call();
             }
             let mut checkpoint = state.open_turn().map_or_else(
                 || RecoveryCheckpoint {
