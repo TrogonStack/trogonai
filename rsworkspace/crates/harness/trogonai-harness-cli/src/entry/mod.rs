@@ -466,16 +466,7 @@ impl Machine {
 
     /// Builds the tracer the environment selects, writing to a trace file when one is configured.
     pub fn tracer(&self) -> Tracer {
-        Tracer::from_environment(
-            self.clock.clone(),
-            self.environment.as_ref(),
-            &self.working_directory,
-            |path| {
-                FileTraceSink::create(path)
-                    .ok()
-                    .map(|sink| Arc::new(sink) as Arc<dyn TraceSink>)
-            },
-        )
+        configured_tracer(self.clock.clone(), self.environment.as_ref(), &self.working_directory)
     }
 
     /// The URL opener for the current platform.
@@ -2888,6 +2879,21 @@ fn pre_profile_action(raw_args: &[String], cli_args: &[String], environment: &dy
 pub fn write_entry_error(error: &EntryError) -> u8 {
     let _ = write_real_stderr(&format!("trogonai-agent: {error}\n"));
     1
+}
+
+/// The tracer `TROGONAI_AGENT_TRACE_LOG` and its siblings ask for, writing to a trace file when one
+/// is configured.
+///
+/// A relative log path is read against `working_directory`, so every consumer built from the same
+/// directory writes to the same file. Each call opens its own sink; `FileTraceSink` appends and
+/// locks per line, so several sinks on one file are safe.
+#[must_use]
+pub fn configured_tracer(clock: Arc<dyn Clock>, environment: &dyn Environment, working_directory: &Path) -> Tracer {
+    Tracer::from_environment(clock, environment, working_directory, |path| {
+        FileTraceSink::create(path)
+            .ok()
+            .map(|sink| Arc::new(sink) as Arc<dyn TraceSink>)
+    })
 }
 
 // These lived with the interactive application's tests while it was a child of
