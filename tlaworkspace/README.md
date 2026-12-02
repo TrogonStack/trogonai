@@ -16,8 +16,8 @@ mise run --skip-tools tla:check tlaworkspace/acp-commands/SharedFloor_TwoHosts.c
 TLC runs in a container (`eclipse-temurin`, pinned by digest) with a pinned,
 checksummed `tla2tools.jar` cached under `~/.cache/trogonai/tla`, so no host
 needs Java. It uses whatever `docker` points at: OrbStack on macOS, or rootless
-Podman on a Linux box. CI (`.github/workflows/ci-tla.yml`) checks each config
-in its own job whenever a spec, a config or the check changes.
+Podman on a Linux box. CI does not run it: the models check designs, not code,
+so run it before merging a change to a spec, a config or the check.
 
 Each `.cfg` states its expected result on its first line, and the check fails
 when TLC finds anything else:
