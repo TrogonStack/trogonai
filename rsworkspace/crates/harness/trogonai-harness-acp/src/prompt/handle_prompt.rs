@@ -1170,14 +1170,14 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             hooks.mark_rerun(None);
         }
         let replay_call = match rerun_id {
-            Some(id) => match handles.session.journal.rerun(&id).await {
+            Some(id) => match handles.session.journal.rerun(&id, &active_tools.registry).await {
                 Ok(call) => {
                     if let Some(hooks) = &handles.hooks {
                         hooks.mark_rerun(Some(call.id.clone()));
                     }
                     Some(call)
                 }
-                Err(error) => return Ok(internal_error(format!("portable journal: {error}"))),
+                Err(error) => return Ok(internal_error(error.to_string())),
             },
             None => None,
         };

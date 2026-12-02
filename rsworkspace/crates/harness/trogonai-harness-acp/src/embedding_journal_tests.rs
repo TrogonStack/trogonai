@@ -236,6 +236,7 @@ struct Effect {
     hold_call: Mutex<Option<ToolCallId>>,
     fence_after_effect: std::sync::atomic::AtomicBool,
     image: Mutex<Option<trogonai_harness_types::ToolImage>>,
+    replay: Mutex<Option<trogonai_harness_contracts::HostToolReplayPolicy>>,
 }
 
 impl Effect {
@@ -254,6 +255,7 @@ impl Effect {
             hold_call: Mutex::new(None),
             fence_after_effect: std::sync::atomic::AtomicBool::new(false),
             image: Mutex::new(None),
+            replay: Mutex::new(None),
         })
     }
 }
@@ -262,6 +264,17 @@ impl Effect {
 impl Tool for Effect {
     fn spec(&self) -> &ToolSpec {
         &self.spec
+    }
+    fn host_execution_policy(&self) -> Option<trogonai_harness_contracts::HostToolExecutionPolicy> {
+        let replay = (*self.replay.lock().unwrap())?;
+        Some(
+            trogonai_harness_contracts::HostToolExecutionPolicy::new(
+                trogonai_harness_contracts::HostToolEffect::Write,
+                trogonai_harness_contracts::HostToolConcurrency::Serial,
+                replay,
+            )
+            .unwrap(),
+        )
     }
     async fn call(&self, _: serde_json::Value, context: &ToolContext) -> Result<ToolOutcome, ToolError> {
         let durable = Journal::open(self.store.clone(), journal_id()).await.unwrap();
@@ -496,6 +509,66 @@ fn an_explicit_rerun_preserves_identity_and_obeys_the_current_permission_rules()
         assert_eq!(execution.tool_steps[0].tool_results.len(), 1);
         assert_eq!(execution.tool_steps[0].tool_results[0].call, effect_call().id);
     }
+}
+
+/// A restarted session whose only call, to `effect` declaring `replay`, may
+/// have run.
+fn restored_after_an_ambiguous_effect(
+    replay: trogonai_harness_contracts::HostToolReplayPolicy,
+) -> (
+    SessionRuntime<trogonai_harness_host::memory::OfflineTransport>,
+    Arc<Effect>,
+) {
+    let store = IntentStore::new(false);
+    let effect = Effect::new(store.clone());
+    *effect.replay.lock().unwrap() = Some(replay);
+    effect.hold_result.store(true, Ordering::SeqCst);
+    let runtime = production_runtime(Model::new([Some(vec![effect_call()])]), effect.clone());
+    block_on(runtime.attach_journal(store.clone(), journal_id())).unwrap();
+    let (_, task) = block_on(runtime.prompt("one", "run effect", &[]));
+    poll_once(&mut task.unwrap());
+    drop(runtime);
+    effect.hold_result.store(false, Ordering::SeqCst);
+    let restored = production_runtime(Model::new([Some(Vec::new())]), effect.clone());
+    block_on(restored.attach_journal(store, journal_id())).unwrap();
+    (restored, effect)
+}
+
+#[test]
+fn an_explicit_rerun_of_a_tool_that_never_replays_is_refused_and_stays_ambiguous() {
+    let (restored, effect) =
+        restored_after_an_ambiguous_effect(trogonai_harness_contracts::HostToolReplayPolicy::Never);
+
+    let (_, task) = block_on(restored.rerun_tool("rerun", &effect_call().id));
+    if let Some(task) = task {
+        block_on(task);
+    }
+
+    let result = restored.result("rerun");
+    assert_eq!(result.disposition, Disposition::Rejected, "{result:?}");
+    assert!(
+        result
+            .message
+            .as_deref()
+            .is_some_and(|message| message.contains("resume the turn")),
+        "{result:?}"
+    );
+    assert_eq!(effect.calls.load(Ordering::SeqCst), 1);
+    let state = block_on(restored.journal_state()).unwrap();
+    assert_eq!(state.open_turn().unwrap().ambiguous_calls().count(), 1);
+}
+
+#[test]
+fn an_explicit_rerun_of_an_idempotent_tool_runs_it_again() {
+    let (restored, effect) =
+        restored_after_an_ambiguous_effect(trogonai_harness_contracts::HostToolReplayPolicy::Idempotent);
+
+    let (_, task) = block_on(restored.rerun_tool("rerun", &effect_call().id));
+    block_on(task.unwrap());
+
+    assert_eq!(restored.result("rerun").disposition, Disposition::Accepted);
+    assert_eq!(effect.calls.load(Ordering::SeqCst), 2);
+    assert_eq!(block_on(restored.journal_state()).unwrap().history().len(), 1);
 }
 
 #[test]
