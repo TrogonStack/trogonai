@@ -584,6 +584,7 @@ impl ShellOutput {
                 if let Some(command_result) = result.command_result.as_mut() {
                     command_result.truncated = self.truncated;
                 }
+                result.cancelled = cancelled;
                 result
             }
         }

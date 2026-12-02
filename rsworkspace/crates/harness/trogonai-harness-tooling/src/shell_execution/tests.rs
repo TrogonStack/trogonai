@@ -320,6 +320,7 @@ fn a_run_with_no_artifact_store_stopped_past_its_allowance_reports_both_ends() {
 
     assert!(result.output.contains("running 400 tests"), "{result:?}");
     assert!(result.output.contains("last line before the stop"), "{result:?}");
+    assert!(result.cancelled, "{result:?}");
     let command = result.command_result.expect("a command result");
     assert!(command.truncated);
 }
