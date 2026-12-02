@@ -1,11 +1,12 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
-//! Composes a tiny fixture guest with the real runner and stdio components, then serves one
-//! `wasi:http` request through the result in wasmtime, in process, over the p3 HTTP bindings.
+//! Composes test guests built from `trogon-sandbox-wasmcloud-guest-*` with the real runner and stdio
+//! components, then serves one `wasi:http` request through the result in wasmtime, in process, over
+//! the p3 HTTP bindings.
 //!
-//! This needs `target/components/trogon-sandbox-wasmcloud-{runner,stdio}.wasm`, which
-//! `mise run sandbox:wasmcloud-runner` builds. It fails loudly when they are missing. Bazel does not
-//! build them, so the BUILD file marks this test manual.
+//! This needs `target/components/sandbox-wasmcloud/trogon-sandbox-wasmcloud-*.wasm` (the runner, stdio
+//! and the guests), which `mise run sandbox:wasmcloud-runner` builds from this tree. It fails loudly
+//! when they are missing. Bazel does not build them, so the BUILD file marks this test manual.
 
 use std::num::NonZeroU32;
 use std::path::PathBuf;
@@ -13,6 +14,7 @@ use std::path::PathBuf;
 use bytes::Bytes;
 use http_body_util::{BodyExt as _, Empty};
 use trogon_sandbox_wasmcloud_worker::{Composer, GuestAdmission, MemoryCap, RunExit, RunOutcome, RunnerArtifacts};
+use wasmparser::{Parser, Payload};
 use wasmtime::component::{Component, Linker, ResourceTable};
 use wasmtime::error::Context as _;
 use wasmtime::{Config, Engine, Store};
@@ -56,87 +58,17 @@ fn components_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../target/components/sandbox-wasmcloud")
 }
 
-fn fixture() -> Vec<u8> {
-    std::fs::read(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hello-guest.wasm"))
-        .expect("the fixture guest is checked in")
+/// A guest built from source by `mise run sandbox:wasmcloud-runner`, next to the runner it composes with.
+fn built_guest(name: &str) -> Vec<u8> {
+    let file = format!("trogon-sandbox-wasmcloud-guest-{name}.wasm");
+    std::fs::read(components_dir().join(&file)).unwrap_or_else(|error| {
+        panic!("build the components first: mise run sandbox:wasmcloud-runner ({file}: {error})")
+    })
 }
 
-/// A guest whose `run` returns `ok` only when its environment lacks `TROGON_RUN_TOKEN` and still has
-/// `GUEST_VAR`, so the run's exit says what the guest saw. It imports only `get-environment`.
-const ENV_PROBE_GUEST: &str = r#"
-(component
-  (import "wasi:cli/environment@0.3.0" (instance $env
-    (export "get-environment" (func (result (list (tuple string string)))))
-  ))
-  ;; The shape wit-component emits: one module owns the memory, and the lowered import reaches it
-  ;; through a shim table that a fixup module fills, so only one core instance touches a memory.
-  (core module $shim
-    (type $get_t (func (param i32)))
-    (table (export "$imports") 1 1 funcref)
-    (func (export "get-environment") (param i32)
-      (call_indirect (type $get_t) (local.get 0) (i32.const 0)))
-  )
-  (core instance $shim_i (instantiate $shim))
-  (core module $main
-    (import "env" "get-environment" (func $get (param i32)))
-    (memory (export "memory") 1)
-    (global $bump (mut i32) (i32.const 4096))
-    (func (export "realloc") (param i32 i32 i32 i32) (result i32)
-      (local $p i32)
-      (local.set $p (i32.and
-        (i32.add (global.get $bump) (i32.sub (local.get 2) (i32.const 1)))
-        (i32.sub (i32.const 0) (local.get 2))))
-      (global.set $bump (i32.add (local.get $p) (local.get 3)))
-      (local.get $p))
-    (data (i32.const 16) "TROGON_RUN_TOKEN")
-    (data (i32.const 48) "GUEST_VAR")
-    (func $eq (param $p i32) (param $n i32) (param $q i32) (param $m i32) (result i32)
-      (local $i i32)
-      (if (i32.ne (local.get $n) (local.get $m)) (then (return (i32.const 0))))
-      (block $done
-        (loop $next
-          (br_if $done (i32.ge_u (local.get $i) (local.get $n)))
-          (if (i32.ne (i32.load8_u (i32.add (local.get $p) (local.get $i)))
-                      (i32.load8_u (i32.add (local.get $q) (local.get $i))))
-            (then (return (i32.const 0))))
-          (local.set $i (i32.add (local.get $i) (i32.const 1)))
-          (br $next)))
-      (i32.const 1))
-    (func (export "run") (result i32)
-      (local $ptr i32) (local $len i32) (local $token i32) (local $var i32)
-      (call $get (i32.const 0))
-      (local.set $ptr (i32.load (i32.const 0)))
-      (local.set $len (i32.load (i32.const 4)))
-      (block $done
-        (loop $next
-          (br_if $done (i32.eqz (local.get $len)))
-          (if (call $eq (i32.load (local.get $ptr)) (i32.load offset=4 (local.get $ptr)) (i32.const 16) (i32.const 16))
-            (then (local.set $token (i32.const 1))))
-          (if (call $eq (i32.load (local.get $ptr)) (i32.load offset=4 (local.get $ptr)) (i32.const 48) (i32.const 9))
-            (then (local.set $var (i32.const 1))))
-          (local.set $ptr (i32.add (local.get $ptr) (i32.const 16)))
-          (local.set $len (i32.sub (local.get $len) (i32.const 1)))
-          (br $next)))
-      ;; result discriminant: 0 is ok, 1 is err
-      (i32.or (local.get $token) (i32.eqz (local.get $var))))
-  )
-  (core instance $main_i (instantiate $main (with "env" (instance $shim_i))))
-  (alias core export $main_i "memory" (core memory $memory))
-  (alias core export $main_i "realloc" (core func $realloc))
-  (core func $get (canon lower (func $env "get-environment") (memory $memory) (realloc $realloc)))
-  (core module $fixup
-    (import "" "$imports" (table 1 1 funcref))
-    (import "" "0" (func $get (param i32)))
-    (elem (i32.const 0) func $get)
-  )
-  (core instance (instantiate $fixup
-    (with "" (instance (export "$imports" (table $shim_i "$imports")) (export "0" (func $get))))))
-  (type $run_t (func async (result (result))))
-  (func $run (type $run_t) (canon lift (core func $main_i "run")))
-  (instance $run_i (export "run" (func $run)))
-  (export "wasi:cli/run@0.3.0" (instance $run_i))
-)
-"#;
+fn fixture() -> Vec<u8> {
+    built_guest("hello")
+}
 
 /// A guest whose `run` calls `wasi:cli/exit` with `ok` (`STATUS` 0) or `err` (`STATUS` 1) instead of
 /// returning, the way a command-line guest ends early.
@@ -283,7 +215,7 @@ async fn a_trapping_guest_is_a_500() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_guest_environment_lacks_the_run_token_while_the_runner_still_authenticates() {
-    let guest = wat::parse_str(ENV_PROBE_GUEST).expect("the probe guest is valid");
+    let guest = built_guest("env-probe");
     let component = composed_guest(guest, 64).await;
     let (status, body) = serve(&component, &[("GUEST_VAR", "from-host")], TOKEN)
         .await
@@ -305,7 +237,7 @@ async fn the_guest_environment_lacks_the_run_token_while_the_runner_still_authen
 #[tokio::test(flavor = "multi_thread")]
 async fn the_env_probe_guest_reports_a_missing_guest_var() {
     // Guards the probe itself: without GUEST_VAR it must answer err, so an ok above means something.
-    let guest = wat::parse_str(ENV_PROBE_GUEST).expect("the probe guest is valid");
+    let guest = built_guest("env-probe");
     let component = composed_guest(guest, 64).await;
     let (status, body) = serve(&component, &[], TOKEN).await.expect("served");
     assert_eq!(status, 200);
@@ -338,4 +270,25 @@ async fn a_guest_that_exits_ok_aborts_the_instance_instead_of_answering() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_guest_that_exits_err_aborts_the_instance_instead_of_answering() {
     assert_exit_aborts_the_instance(served_exit(1).await, 1);
+}
+
+#[test]
+fn the_hello_guest_is_admitted_and_has_no_core_start() {
+    let bytes = built_guest("hello");
+    assert!(
+        !Parser::new(0)
+            .parse_all(&bytes)
+            .any(|payload| matches!(payload, Ok(Payload::StartSection { .. }))),
+        "wit-component output has no core start section"
+    );
+    GuestAdmission::admit(bytes).expect("the hello guest is admitted");
+}
+
+#[test]
+fn the_bulk_guest_is_refused_for_its_http_import() {
+    // The bulk guest probes the host's egress policy, so admission must turn it away.
+    assert!(matches!(
+        GuestAdmission::admit(built_guest("bulk")),
+        Err(trogon_sandbox_wasmcloud_worker::GuestAdmissionError::Http(_))
+    ));
 }

@@ -13528,6 +13528,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogon-sandbox-wasmcloud-guest-bulk"
+version = "0.1.0"
+dependencies = [
+ "wit-bindgen 0.63.0",
+]
+
+[[package]]
+name = "trogon-sandbox-wasmcloud-guest-env-probe"
+version = "0.1.0"
+dependencies = [
+ "wit-bindgen 0.63.0",
+]
+
+[[package]]
+name = "trogon-sandbox-wasmcloud-guest-hello"
+version = "0.1.0"
+dependencies = [
+ "wit-bindgen 0.63.0",
+]
+
+[[package]]
 name = "trogon-sandbox-wasmcloud-runner"
 version = "0.1.0"
 dependencies = [

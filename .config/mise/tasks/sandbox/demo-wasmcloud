@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Run a hello lease on Cosmonic Desktop through the local sandbox stack and the wasmCloud worker"
-# Starts NATS and the broker in compose, builds the runner components and the
-# wasmCloud worker, publishes a hello guest to Desktop's registry, runs the
+# Starts NATS and the broker in compose, builds the runner components, the hello
+# test guest and the wasmCloud worker, publishes the hello guest to Desktop's registry, runs the
 # worker with --control desktop --allow-unsigned, submits one lease and prints
 # the lifecycle output it produced. Needs Cosmonic Desktop running (macOS),
 # docker with compose, curl, jq, openssl, cargo, wash and the nats CLI.
@@ -14,11 +14,11 @@
 # Optional: SANDBOX_NATS_PORT and SANDBOX_NATS_MONITOR_PORT (defaults 24222 and
 # 28222), WASMCLOUD_DEMO_NAMESPACE (default trogon-sandbox-demo-<time>-<random>,
 # fresh for every run; the worker owns it and deletes every workload in it that no
-# lease claims, so never point it at a shared one), WASMCLOUD_DEMO_GUEST (a component file to run instead of the test
-# fixture), WASMCLOUD_DEMO_TAG (default demo), WASMCLOUD_DEMO_WORKER_BIN (a
+# lease claims, so never point it at a shared one), WASMCLOUD_DEMO_GUEST (a component file to run instead of the hello
+# test guest built from source), WASMCLOUD_DEMO_TAG (default demo), WASMCLOUD_DEMO_WORKER_BIN (a
 # built worker binary to run instead of building one), WASMCLOUD_DEMO_GUEST_IMAGE
 # (a registry reference such as ghcr.io/acme/hello-guest:1 to lease instead of
-# pushing the fixture to Desktop's registry; the worker pulls plain HTTP only
+# pushing the hello guest to Desktop's registry; the worker pulls plain HTTP only
 # from loopback registries such as Desktop's oci.localhost:8200, and pulls from
 # a loopback registry only because the demo passes --guest-registry-allow for it).
 # The demo NATS has no TLS, so the worker runs with NATS_TLS_DISABLED=true.
@@ -35,7 +35,7 @@ INGRESS="http://127.0.0.1:8200"
 REGISTRY="oci.localhost:8200"
 NAMESPACE="${WASMCLOUD_DEMO_NAMESPACE:-trogon-sandbox-demo-$(date +%s)-$(openssl rand -hex 3)}"
 TAG="${WASMCLOUD_DEMO_TAG:-demo}"
-GUEST="${WASMCLOUD_DEMO_GUEST:-${ROOT}/rsworkspace/crates/sandbox/trogon-sandbox-wasmcloud-worker/tests/fixtures/hello-guest.wasm}"
+GUEST="${WASMCLOUD_DEMO_GUEST:-${ROOT}/rsworkspace/target/components/sandbox-wasmcloud/trogon-sandbox-wasmcloud-guest-hello.wasm}"
 IMAGE="${WASMCLOUD_DEMO_GUEST_IMAGE:-${REGISTRY}/trogon-sandbox/hello-guest:${TAG}}"
 IMAGE_REGISTRY="${IMAGE%%/*}"
 IMAGE_PATH="${IMAGE#*/}"
@@ -105,7 +105,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "Building the runner components and the worker..."
+echo "Building the runner components, the hello guest and the worker..."
 mise run sandbox:wasmcloud-runner >/dev/null
 cd "${ROOT}/rsworkspace"
 if [[ -n "${WASMCLOUD_DEMO_WORKER_BIN:-}" ]]; then

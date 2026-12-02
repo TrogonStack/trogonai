@@ -82,7 +82,10 @@ async fn compose_push_apply_invoke_and_delete_on_desktop() {
     let artifacts = RunnerArtifacts::load(&manifest_dir().join("../../../target/components/sandbox-wasmcloud"))
         .await
         .expect("build the components first: mise run sandbox:wasmcloud-runner");
-    let guest = std::fs::read(manifest_dir().join("tests/fixtures/hello-guest.wasm")).expect("fixture");
+    let guest = std::fs::read(
+        manifest_dir().join("../../../target/components/sandbox-wasmcloud/trogon-sandbox-wasmcloud-guest-hello.wasm"),
+    )
+    .expect("build the components first: mise run sandbox:wasmcloud-runner");
     let admitted = GuestAdmission::admit(guest).expect("admissible");
     let capped = MemoryCap::from_mib(NonZeroU32::new(64).expect("nonzero"))
         .apply(&admitted)

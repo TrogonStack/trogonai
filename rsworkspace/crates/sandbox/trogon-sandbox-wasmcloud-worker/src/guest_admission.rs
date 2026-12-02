@@ -144,24 +144,6 @@ mod tests {
     }
 
     #[test]
-    fn hello_fixture_passes_and_the_composed_bulk_fixture_has_no_core_start() {
-        GuestAdmission::admit(include_bytes!("../tests/fixtures/hello-guest.wasm").to_vec())
-            .expect("the hello fixture is admitted");
-        let bulk = include_bytes!("../tests/fixtures/composed-bulk.wasm");
-        for payload in Parser::new(0).parse_all(bulk) {
-            assert!(!matches!(
-                payload.expect("the bulk fixture parses"),
-                Payload::StartSection { .. }
-            ));
-        }
-        // The bulk probe is already composed and needs HTTP to test the host's egress policy.
-        assert!(matches!(
-            GuestAdmission::admit(bulk.to_vec()),
-            Err(GuestAdmissionError::Http(_))
-        ));
-    }
-
-    #[test]
     fn admits_a_guest_with_no_imports() {
         GuestAdmission::admit(run_only(&[])).expect("admitted");
     }

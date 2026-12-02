@@ -30,10 +30,61 @@ use trogon_sandbox_wasmcloud_worker::{
 
 const NAMESPACE: &str = "trogon-sandbox-p4";
 const WORKER: &str = "p4-live-worker";
-const HELLO: &[u8] = include_bytes!("fixtures/hello-guest.wasm");
+fn components_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../target/components/sandbox-wasmcloud")
+}
+
+fn component(name: &str) -> Vec<u8> {
+    let file = format!("trogon-sandbox-wasmcloud-{name}.wasm");
+    std::fs::read(components_dir().join(&file)).unwrap_or_else(|error| {
+        panic!("build the components first: mise run sandbox:wasmcloud-runner ({file}: {error})")
+    })
+}
+
 /// The runner, stdio capture and the bulk guest composed with no memory cap, so it can reach for
-/// the host's own limits.
-const BULK: &[u8] = include_bytes!("fixtures/composed-bulk.wasm");
+/// the host's own limits. Admission refuses the bulk guest (it imports `wasi:http` to probe egress),
+/// so this wires the same graph as `Composer` without going through admission.
+fn bulk_component() -> ComposedComponent {
+    use wac_graph::types::Package;
+    use wac_graph::{CompositionGraph, EncodeOptions};
+
+    let mut graph = CompositionGraph::new();
+    let mut register = |name: &str, file: &str| {
+        let package = Package::from_bytes(name, None, component(file), graph.types_mut()).expect("a component");
+        graph.register_package(package).expect("registers")
+    };
+    let stdio_pkg = register("local:stdio-capture", "stdio");
+    let guest_pkg = register("local:bulk-guest", "guest-bulk");
+    let runner_pkg = register("local:runner", "runner");
+
+    let stdio = graph.instantiate(stdio_pkg);
+    let guest = graph.instantiate(guest_pkg);
+    let runner = graph.instantiate(runner_pkg);
+    for interface in [
+        "wasi:cli/environment@0.3.0",
+        "wasi:cli/stdout@0.3.0",
+        "wasi:cli/stderr@0.3.0",
+    ] {
+        let export = graph.alias_instance_export(stdio, interface).expect("stdio exports it");
+        graph
+            .set_instantiation_argument(guest, interface, export)
+            .expect("wires");
+    }
+    let run = graph.alias_instance_export(guest, "wasi:cli/run@0.3.0").expect("run");
+    graph
+        .set_instantiation_argument(runner, "wasi:cli/run@0.3.0", run)
+        .expect("wires");
+    let capture_name = "trogonstack:sandbox-wasmcloud/capture@0.1.0";
+    let capture = graph.alias_instance_export(stdio, capture_name).expect("capture");
+    graph
+        .set_instantiation_argument(runner, capture_name, capture)
+        .expect("wires");
+    let handler = graph
+        .alias_instance_export(runner, "wasi:http/handler@0.3.0")
+        .expect("handler");
+    graph.export(handler, "wasi:http/handler@0.3.0").expect("exports");
+    ComposedComponent::from_validated(graph.encode(EncodeOptions::default()).expect("encodes"))
+}
 
 fn env_or(name: &str, default: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| default.to_string())
@@ -157,12 +208,11 @@ fn tail(bytes: &[u8]) -> String {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires wash host and nats-server"]
 async fn a_guest_runs_end_to_end_through_the_nats_control() {
-    let components = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../target/components/sandbox-wasmcloud");
-    let artifacts = RunnerArtifacts::load(&components)
+    let artifacts = RunnerArtifacts::load(&components_dir())
         .await
         .expect("build the components first: mise run sandbox:wasmcloud-runner");
     let stack = stack().await;
-    let admitted = GuestAdmission::admit(HELLO.to_vec()).expect("admissible");
+    let admitted = GuestAdmission::admit(component("guest-hello")).expect("admissible");
     let capped = MemoryCap::from_mib(NonZeroU32::new(64).expect("non-zero"))
         .apply(&admitted)
         .expect("capped");
@@ -208,7 +258,7 @@ async fn a_guest_runs_end_to_end_through_the_nats_control() {
 #[ignore = "requires wash host and nats-server"]
 async fn probe_memory_limit_mb_with_no_memory_cap() {
     let stack = stack().await;
-    let composed = ComposedComponent::from_validated(BULK.to_vec());
+    let composed = bulk_component();
     let placed = stack
         .start("p4-mem", &composed, &[("GUEST_MODE", "mem")], 64, &[])
         .await;
@@ -226,7 +276,7 @@ async fn probe_stop_and_disconnect_against_a_spinning_guest() {
     let idle = cpu_over(Duration::from_secs(2))
         .await
         .expect("WASHLET_HOST_PID must name the dedicated wash host");
-    let composed = ComposedComponent::from_validated(BULK.to_vec());
+    let composed = bulk_component();
 
     // Stop.
     let placed = stack
@@ -286,7 +336,7 @@ async fn probe_stop_and_disconnect_against_a_spinning_guest() {
 #[ignore = "requires wash host and nats-server"]
 async fn probe_allowed_hosts_denial() {
     let stack = stack().await;
-    let composed = ComposedComponent::from_validated(BULK.to_vec());
+    let composed = bulk_component();
     let placed = stack
         .start("p4-egress-denied", &composed, &[("GUEST_MODE", "egress")], 64, &[])
         .await;
@@ -301,7 +351,7 @@ async fn probe_allowed_hosts_denial() {
 #[ignore = "requires wash host and nats-server"]
 async fn probe_the_per_invocation_timeout() {
     let stack = stack().await;
-    let composed = ComposedComponent::from_validated(BULK.to_vec());
+    let composed = bulk_component();
 
     let idle = cpu_over(Duration::from_secs(2))
         .await

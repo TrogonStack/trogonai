@@ -24,7 +24,25 @@ use trogon_sandbox_wasmcloud_worker::{
 pub type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 pub const NAMESPACE: &str = "trogon-sandbox-test";
-pub const GUEST: &[u8] = include_bytes!("../fixtures/hello-guest.wasm");
+
+/// The smallest guest admission accepts: it exports `wasi:cli/run@0.3.0`, imports nothing and
+/// returns `ok`. The provider tests fake composing and publishing, so they need admissible bytes and
+/// no more; the real guests are built from source and composed in `compose_runs_in_wasmtime`.
+pub fn guest() -> Vec<u8> {
+    wat::parse_str(
+        r#"
+(component
+  (core module $main (func (export "run") (result i32) (i32.const 0)))
+  (core instance $main_i (instantiate $main))
+  (type $run_t (func async (result (result))))
+  (func $run (type $run_t) (canon lift (core func $main_i "run")))
+  (instance $run_i (export "run" (func $run)))
+  (export "wasi:cli/run@0.3.0" (instance $run_i))
+)
+"#,
+    )
+    .expect("the minimal guest is valid")
+}
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -80,7 +98,7 @@ impl GuestSource for FakeGuests {
             gate.pass().await;
         }
         Ok(FetchedGuest {
-            bytes: GUEST.to_vec(),
+            bytes: guest(),
             digest: "sha256:guest".to_string(),
         })
     }

@@ -1,28 +1,29 @@
 load("//.config/bazel:rust.bzl", "workspace_crate")
 
 workspace_crate(
-    compile_data = glob(["tests/fixtures/*.wasm", "tests/fixtures/*.json"]),
+    compile_data = glob(["tests/fixtures/*.json"]),
     integration_tests = {
-        # Needs target/components, which only `mise run sandbox:wasmcloud-runner` builds.
+        # Needs the runner, stdio and test guests in target/components, which only
+        # `mise run sandbox:wasmcloud-runner` builds.
         "compose_runs_in_wasmtime": {
-            "data": glob(["tests/fixtures/*.wasm", "tests/fixtures/*.json"]),
+            "data": glob(["tests/fixtures/*.json"]),
             "rustc_env": {"CARGO_MANIFEST_DIR": "{package}"},
             "tags": ["manual"],
         },
         # Runs the worker loop against a throwaway NATS server over fake host ports.
         "conformance": {
-            "data": glob(["tests/fixtures/*.wasm", "tests/fixtures/*.json"]),
+            "data": glob(["tests/fixtures/*.json"]),
             "rustc_env": {"CARGO_MANIFEST_DIR": "{package}"},
             "tags": ["requires-network"],
         },
-        # Runs every lease path over fake ports; needs only the fixture guest.
+        # Runs every lease path over fake ports and a minimal guest the test assembles itself.
         "wasmcloud_provider": {
-            "data": glob(["tests/fixtures/*.wasm", "tests/fixtures/*.json"]),
+            "data": glob(["tests/fixtures/*.json"]),
             "rustc_env": {"CARGO_MANIFEST_DIR": "{package}"},
         },
         # Needs a running Cosmonic Desktop and target/components, and is ignored by default.
         "live_provider": {
-            "data": glob(["tests/fixtures/*.wasm", "tests/fixtures/*.json"]),
+            "data": glob(["tests/fixtures/*.json"]),
             "rustc_env": {"CARGO_MANIFEST_DIR": "{package}"},
             "tags": ["manual", "live-stack", "requires-network"],
         },
@@ -43,13 +44,12 @@ workspace_crate(
         },
         # Needs a nats-server, a wash host, a registry and target/components, and is ignored by default.
         "live_washlet": {
-            "data": glob(["tests/fixtures/*.wasm"]),
             "rustc_env": {"CARGO_MANIFEST_DIR": "{package}"},
             "tags": ["manual", "live-stack", "requires-network"],
         },
         # Needs a running Cosmonic Desktop and is ignored by default.
         "live_desktop": {
-            "data": glob(["tests/fixtures/*.wasm", "tests/fixtures/*.json"]),
+            "data": glob(["tests/fixtures/*.json"]),
             "rustc_env": {"CARGO_MANIFEST_DIR": "{package}"},
             "tags": ["manual", "live-stack", "requires-network"],
         },
