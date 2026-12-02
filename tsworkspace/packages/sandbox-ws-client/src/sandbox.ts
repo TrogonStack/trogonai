@@ -3354,7 +3354,10 @@ export class Terminal implements AsyncIterable<TerminalChunk> {
 
   /** Ends the terminal. Safe to call more than once. */
   close(): Promise<void> {
-    this.closing ??= this.client.terminalClose(this.terminalId);
+    this.closing ??= this.client.terminalClose(this.terminalId).catch((error: unknown) => {
+      this.closing = undefined;
+      throw error;
+    });
     return this.closing;
   }
 

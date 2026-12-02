@@ -56,6 +56,8 @@ pub enum DevError {
     InvalidBrokerResponse(#[source] serde_json::Error),
     #[error("broker refused tenant limits during startup")]
     BrokerRefused,
+    #[error("broker failed tenant limits during startup")]
+    BrokerBackend,
     #[error("{name} exited ({status}) before the stack was ready")]
     ExitedDuringStartup { name: &'static str, status: String },
 }

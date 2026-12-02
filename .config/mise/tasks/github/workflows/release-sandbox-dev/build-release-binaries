@@ -5,6 +5,9 @@ set -euo pipefail
 : "${SANDBOX_DEV_BINARIES:?SANDBOX_DEV_BINARIES is required}"
 
 ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
+# shellcheck source=../../../../lib/release-build-paths.sh
+source "${MISE_PROJECT_ROOT:-$ROOT}/.config/mise/lib/release-build-paths.sh"
+configure_release_build_paths "$ROOT"
 cd "$ROOT/rsworkspace"
 
 args=()

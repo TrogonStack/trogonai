@@ -1,4 +1,4 @@
-use std::{ffi::OsStr, os::unix::fs::OpenOptionsExt, path::PathBuf};
+use std::{ffi::OsStr, path::PathBuf};
 use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 use anyhow::{Context, Result, ensure};
@@ -78,7 +78,7 @@ pub async fn seed(client: &Client, tenant: &TenantId, manifest: &Value) -> Resul
     Ok(())
 }
 
-fn publish_custody(name: &str, value: &Value) -> Result<()> {
+pub(super) fn publish_custody(name: &str, value: &Value) -> Result<()> {
     let supplied = PathBuf::from(
         SystemEnv
             .var_os("TROGON_SANDBOX_TEST_CUSTODY_ROOT")
@@ -89,32 +89,34 @@ fn publish_custody(name: &str, value: &Value) -> Result<()> {
         root == supplied && root.is_dir(),
         "test custody directory must be canonical"
     );
-    let mounts = PathBuf::from(
-        SystemEnv
-            .var_os("TROGON_SANDBOX_TEST_HOST_MOUNT_ROOT")
-            .context("missing private host mount fixture root")?,
-    )
-    .canonicalize()?;
-    ensure!(
-        !root.starts_with(mounts),
-        "custody records must not be inside a guest-granted mount root"
-    );
-    let temporary = root.join(format!(".{name}.pending"));
-    let file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&temporary)?;
-    serde_json::to_writer(&file, value)?;
-    file.sync_all()?;
-    drop(file);
-    std::fs::hard_link(&temporary, root.join(name))?;
-    std::fs::remove_file(temporary)?;
+    match SystemEnv.var_os("TROGON_SANDBOX_TEST_HOST_MOUNT_ROOT") {
+        Some(mounts) => {
+            let mounts = PathBuf::from(mounts).canonicalize()?;
+            ensure!(
+                !root.starts_with(mounts),
+                "custody records must not be inside a guest-granted mount root"
+            );
+        }
+        None if SystemEnv.var_os("TROGON_SANDBOX_TEST_HOST_MOUNTS").as_deref() == Some(OsStr::new("1")) => {
+            anyhow::bail!("missing private host mount fixture root")
+        }
+        None => {}
+    }
+    publish_custody_at(&root, name, value)
+}
+
+fn publish_custody_at(root: &std::path::Path, name: &str, value: &Value) -> Result<()> {
+    let mut pending = tempfile::NamedTempFile::new_in(root)?;
+    serde_json::to_writer(pending.as_file_mut(), value)?;
+    pending.as_file().sync_all()?;
+    pending.persist_noclobber(root.join(name))?;
     Ok(())
 }
 
 pub async fn capture_custody(server: &trogon_nats::test_support::JetStreamTestServer) -> Result<()> {
-    if SystemEnv.var_os("TROGON_SANDBOX_TEST_HOST_MOUNTS").as_deref() != Some(OsStr::new("1")) {
+    if SystemEnv.var_os("TROGON_SANDBOX_TEST_HOST_MOUNTS").as_deref() != Some(OsStr::new("1"))
+        && SystemEnv.var_os("TROGON_SANDBOX_TEST_CUSTODY_ROOT").is_none()
+    {
         return Ok(());
     }
     let report = server.failure_diagnostics().await;
@@ -137,3 +139,7 @@ pub fn capture_ready(heartbeat: &trogon_sandbox_contract::WorkerHeartbeat) -> Re
         }),
     )
 }
+
+#[cfg(test)]
+#[path = "host_mount_fixture/tests.rs"]
+mod regression_tests;

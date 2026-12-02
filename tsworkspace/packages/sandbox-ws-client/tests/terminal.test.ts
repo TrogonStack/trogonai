@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { MemorySandboxClient, Sandbox, SandboxWsError, leaseId, tenantId } from '../src/index.ts';
+import { MemorySandboxClient, Sandbox, SandboxWsError, Terminal, leaseId, tenantId } from '../src/index.ts';
 import {
   connectTestClient,
   onRequest,
@@ -118,5 +118,29 @@ describe('Sandbox.terminal', () => {
     const client = new MemorySandboxClient();
     const sandbox = await Sandbox.create(client, { tenant: tenantId('acme'), timeoutMs: 60_000 });
     await expect(sandbox.terminal()).rejects.toBeInstanceOf(SandboxWsError);
+  });
+});
+
+describe('Terminal.close', () => {
+  it('coalesces an in-flight close, retries rejection, and memoizes success', async () => {
+    const client = new MemorySandboxClient();
+    let calls = 0;
+    const firstAttempt = Promise.withResolvers<void>();
+    client.terminalClose = () => {
+      calls += 1;
+      return calls === 1 ? firstAttempt.promise : Promise.resolve();
+    };
+    const events = { async *[Symbol.asyncIterator]() {} };
+    const terminal = new Terminal(client, 'owned-terminal', events);
+    const first = terminal.close();
+    expect(terminal.close()).toBe(first);
+    const refusal = new Error('terminal output did not finish before the close deadline');
+    firstAttempt.reject(refusal);
+    await expect(first).rejects.toBe(refusal);
+    const retry = terminal.close();
+    expect(calls).toBe(2);
+    await retry;
+    expect(terminal.close()).toBe(retry);
+    expect(calls).toBe(2);
   });
 });

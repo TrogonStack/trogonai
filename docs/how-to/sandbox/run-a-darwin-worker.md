@@ -112,11 +112,22 @@ Configure every broker's `SANDBOX_TERMINAL_TRUST_FILE` with the same `deployment
 
 The worker signs terminal status after its durable ledger confirms teardown of the same tenant, lease, worker, attempt and epoch. The broker reconciles exact cleanup before settling usage; repeated confirmation refunds the reservation once. Missing or mismatched status leaves reconciliation pending. Without enrolled trust, use explicit release, an idle policy or a wall deadline for settlement.
 
-To rotate a receipt key, enroll the new public key alongside the old one, restart brokers, replace the worker secret and restart the worker, then remove the retired public key and restart brokers. Each broker accepts up to four public keys per worker. Retain worker state across restarts. Final deployment permissions and restart settlement require acceptance against the integrated binaries.
+To rotate a receipt key, enroll the new public key alongside the old one, restart brokers, replace the worker secret and restart the worker, then remove the retired public key and restart brokers. Each broker accepts up to four public keys per worker. Retain worker state across restarts. Deployment permissions and enrolled receipt trust require acceptance in the configured deployment.
 
 ## Capture and upgrade safely
 
 Cold snapshots capture the writable disk and restore into a new boot with fresh control credentials and processes. Capture requires a CPU-only lease, no live workspace mount, idle commands, closed terminals and a successful filesystem flush. Stop applications or use their backup procedure when application consistency matters; RAM and open transactions are not captured.
+
+The startup example sets `--max-leases 1`, which is also the worker default. A child restored while its source is still running consumes another lease slot. To keep a parent and child active together, start the worker with enough capacity for both, for example:
+
+```sh
+trogon-sandbox-darwin-worker \
+  --manifest "$TROGON_SANDBOX_DARWIN_MANIFEST" \
+  --state-dir "$TROGON_SANDBOX_DARWIN_STATE_DIR" \
+  --worker-id darwin-worker-1 --max-leases 2
+```
+
+Size host memory and vCPU capacity for the simultaneous guests. A cold reference does not transfer its retained source lease slot to a child. Each restore also reserves its own tenant CPU budget. Set explicit `spec.cpu_seconds` and `spec.memory_mib` in `Sandbox.fromSnapshot` options so the parent and children fit the tenant limits. The SDK default reserves 3600 CPU seconds for a restore; increasing `--max-leases` does not increase that quota. Retire an owned native capture using the helper in [snapshot capture and deletion](./snapshot-a-running-sandbox.md#provider-native-snapshots).
 
 Snapshot compatibility binds the tenant, worker, host identity and verified boot inputs. Retain state, the old host binary, manifest and assets until snapshots expire or are deleted. A changed host digest is not an interchangeable restore target.
 

@@ -25,7 +25,7 @@ where
     let session_ttl = Duration::from_secs(args.session_ttl_seconds);
 
     let nats = connect(&args.nats_url).await?;
-    tracing::info!(url = %args.nats_url, "connected to NATS");
+    tracing::info!(url = %trogon_sandbox_protocol::nats_connect::redact_server_userinfo(&args.nats_url), "connected to NATS");
     let health = args.observability.health().clone();
     health.require_nats(&nats);
 

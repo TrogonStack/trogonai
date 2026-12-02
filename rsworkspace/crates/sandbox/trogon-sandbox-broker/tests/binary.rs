@@ -2,6 +2,7 @@
 //! with a non-zero exit, and a started broker shuts down cleanly on SIGTERM.
 
 use std::error::Error;
+use std::io::Read;
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::Duration;
 
@@ -139,5 +140,53 @@ async fn a_running_broker_shuts_down_on_sigterm() -> TestResult {
     assert!(signalled.success());
     let status = wait_for_exit(child).await?;
     assert!(status.success(), "the broker exited with {status}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn startup_logs_keep_nats_userinfo_private() -> TestResult {
+    let server = JetStreamTestServer::start().await;
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_nanos();
+    let user = format!("log-user-{nonce}");
+    let password = format!("log-password-{nonce}");
+    let url = format!("nats://{user}:{password}@{}", server.address());
+    let mut child = broker()
+        .env("NATS_URL", url)
+        .env("RUST_LOG", "info")
+        .env("SANDBOX_JETSTREAM_REPLICAS", "1")
+        .env("SANDBOX_METRICS_ADDR", "127.0.0.1:0")
+        .arg("--allow-unsigned-dispatch")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let stdout = child.stdout.take().ok_or("broker stdout was not captured")?;
+    let stderr = child.stderr.take().ok_or("broker stderr was not captured")?;
+    let status = wait_for_exit(child).await?;
+    assert!(
+        !status.success(),
+        "the fixture must refuse missing authorization configuration"
+    );
+    let mut output = Vec::new();
+    stdout.take(65_537).read_to_end(&mut output)?;
+    assert!(output.len() <= 65_536, "broker stdout exceeded the capture bound");
+    let mut errors = Vec::new();
+    stderr.take(65_537).read_to_end(&mut errors)?;
+    assert!(errors.len() <= 65_536, "broker stderr exceeded the capture bound");
+    output.extend(errors);
+    let logged = String::from_utf8_lossy(&output);
+    assert!(
+        logged.contains("broker starting"),
+        "the broker startup event was not captured"
+    );
+    assert!(
+        !logged.contains(&user) && !logged.contains(&password),
+        "broker startup logging exposed NATS userinfo"
+    );
+    assert!(
+        logged.contains(&format!("nats://<redacted>@{}", server.address())),
+        "the broker log omitted the safe server address"
+    );
     Ok(())
 }
