@@ -34,7 +34,7 @@ pub enum ServeError {
     /// Leases could not be recovered from the cluster.
     /// Boxed because a whole `K8sWorkerError` would push `ServeError` past clippy's large-error limit.
     #[error("failed to recover leases from the cluster: {0}")]
-    Recovery(Box<K8sWorkerError>),
+    Recovery(#[source] Box<K8sWorkerError>),
     /// The worker loop failed.
     #[error(transparent)]
     Worker(#[from] WorkerError),
@@ -45,3 +45,6 @@ impl From<K8sWorkerError> for ServeError {
         Self::Recovery(Box::new(error))
     }
 }
+
+#[cfg(test)]
+mod tests;
