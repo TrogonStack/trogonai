@@ -2545,7 +2545,13 @@ fn build_native_run_deps(
         (tool_registry, load_mcp_runtime, subagent_provider)
     };
     let cancel = trogonai_harness_host::cancel::CancelToken::new();
-    let tracer = Arc::new(trogonai_harness_host::trace::Tracer::disabled());
+    // The loop's own events go to the same trace the host's do, read from the same directory.
+    let working_directory = std::env::current_dir()?;
+    let tracer = Arc::new(crate::entry::configured_tracer(
+        Arc::clone(&clock),
+        environment.as_ref(),
+        &working_directory,
+    ));
     #[expect(
         clippy::arc_with_non_send_sync,
         reason = "the rebound components are cached per root on the session thread, and their tools are not `Send`"
