@@ -49,6 +49,7 @@ async fn broker_readiness_and_refusal_contract_over_nats() {
         responses: Vec<super::GetAccountLimitsResponse>,
         timeout: std::time::Duration,
         probe: super::BrokerProbe,
+        response_delay: std::time::Duration,
     ) -> (Result<(), super::DevError>, usize) {
         let mut requests = client.subscribe(super::TENANT_LIMITS_REQUEST).await.unwrap();
         client.flush().await.unwrap();
@@ -59,6 +60,7 @@ async fn broker_readiness_and_refusal_contract_over_nats() {
             while let Some(message) = futures::StreamExt::next(&mut requests).await {
                 let index = observed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 let response = &responses[index.min(responses.len() - 1)];
+                tokio::time::sleep(response_delay).await;
                 responder
                     .publish(message.reply.unwrap(), serde_json::to_vec(response).unwrap().into())
                     .await
@@ -80,28 +82,34 @@ async fn broker_readiness_and_refusal_contract_over_nats() {
         vec![backend(), limits()],
         std::time::Duration::from_secs(2),
         super::BrokerProbe::AuthenticatedReadiness,
+        std::time::Duration::ZERO,
     )
     .await;
     assert!(result.is_ok(), "transient backend response prevented readiness");
     assert_eq!(count, 2);
 
-    let started = std::time::Instant::now();
-    let (result, count) = broker_probe(
-        &client,
-        vec![backend()],
-        std::time::Duration::from_millis(250),
-        super::BrokerProbe::AuthenticatedReadiness,
-    )
-    .await;
-    assert!(matches!(result, Err(super::DevError::BrokerDeadline)));
-    assert!((2..=3).contains(&count));
-    assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    for response_delay in [std::time::Duration::ZERO, std::time::Duration::from_millis(300)] {
+        let started = std::time::Instant::now();
+        let (result, count) = broker_probe(
+            &client,
+            vec![backend()],
+            std::time::Duration::from_millis(250),
+            super::BrokerProbe::AuthenticatedReadiness,
+            response_delay,
+        )
+        .await;
+        assert!(matches!(result, Err(super::DevError::BrokerDeadline)));
+        assert!(count <= 3);
+        assert!(started.elapsed() >= std::time::Duration::from_millis(250));
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+    }
 
     let (result, count) = broker_probe(
         &client,
         vec![backend(), limits()],
         std::time::Duration::from_secs(2),
         super::BrokerProbe::ExpectedRefusal,
+        std::time::Duration::ZERO,
     )
     .await;
     assert!(matches!(result, Err(super::DevError::BrokerBackend)));
@@ -118,6 +126,7 @@ async fn broker_readiness_and_refusal_contract_over_nats() {
             vec![refusal, limits()],
             std::time::Duration::from_secs(2),
             probe,
+            std::time::Duration::ZERO,
         )
         .await;
         assert!(matches!(result, Err(super::DevError::BrokerRefused)));

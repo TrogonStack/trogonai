@@ -254,6 +254,7 @@ fn worker_program(
     host_mounts: bool,
 ) -> std::result::Result<PathBuf, TestFixtureError> {
     match directory {
+        Some(directory) if directory.is_empty() => Err(TestFixtureError::PinnedWorker),
         Some(directory) => Ok(PathBuf::from(directory).join("trogon-sandbox-darwin-worker")),
         None if first_party || host_mounts => Err(TestFixtureError::PinnedWorker),
         None => Ok(PathBuf::from(env!("CARGO_BIN_EXE_trogon-sandbox-darwin-worker"))),

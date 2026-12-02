@@ -105,7 +105,15 @@ async function runProbe(bodyFailure: Failure, cleanupFailure: CleanupFailure) {
         max_concurrent_leases: 3,
       }),
     );
-    const loader = `import { registerHooks } from 'node:module';
+    const hooks = `
+      export async function resolve(specifier, context, next) {
+        return specifier === '../dist/index.js' && context.parentURL === ${JSON.stringify(probeUrl.href)}
+          ? { url: 'fixture:cold-sdk', shortCircuit: true } : next(specifier, context);
+      }
+      export async function load(url, context, next) {
+        return url === 'fixture:cold-sdk' ? { format: 'module', source: ${JSON.stringify(sdk)}, shortCircuit: true } : next(url, context);
+      }`;
+    const loader = `import { register } from 'node:module';
       import { writeFileSync } from 'node:fs';
       const observation = globalThis.coldProbeObservation = { events: [], cleanupErrors: [] };
       process.on('uncaughtExceptionMonitor', error => {
@@ -119,15 +127,7 @@ async function runProbe(bodyFailure: Failure, cleanupFailure: CleanupFailure) {
           leaves: leaves(error) };
       });
       process.on('exit', () => writeFileSync(${JSON.stringify(observationPath)}, JSON.stringify(observation)));
-      registerHooks({
-        resolve(specifier, context, next) {
-          return specifier === '../dist/index.js' && context.parentURL === ${JSON.stringify(probeUrl.href)}
-            ? { url: 'fixture:cold-sdk', shortCircuit: true } : next(specifier, context);
-        },
-        load(url, context, next) {
-          return url === 'fixture:cold-sdk' ? { format: 'module', source: ${JSON.stringify(sdk)}, shortCircuit: true } : next(url, context);
-        },
-      });`;
+      register(${JSON.stringify(`data:text/javascript;base64,${Buffer.from(hooks).toString('base64')}`)}, import.meta.url);`;
     const result = spawnSync(
       process.env.JS_BINARY__NODE_BINARY ?? process.execPath,
       ['--import', `data:text/javascript;base64,${Buffer.from(loader).toString('base64')}`, fileURLToPath(probeUrl)],

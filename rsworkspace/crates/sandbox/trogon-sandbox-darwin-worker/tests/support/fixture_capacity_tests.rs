@@ -88,3 +88,18 @@ fn first_party_requires_pinned_worker_before_startup() {
     assert!(super::worker_program(None, false, false).is_ok());
     assert!(super::worker_program(Some(std::ffi::OsStr::new("pinned")), true, true).is_ok());
 }
+
+#[test]
+fn empty_pinned_worker_directory_is_rejected_before_startup() {
+    for (first_party, host_mounts) in [(true, false), (false, true), (false, false)] {
+        assert!(matches!(
+            super::worker_program(Some(std::ffi::OsStr::new("")), first_party, host_mounts),
+            Err(super::TestFixtureError::PinnedWorker)
+        ));
+    }
+    assert_eq!(
+        super::worker_program(Some(std::ffi::OsStr::new("pinned")), true, false).unwrap(),
+        std::path::Path::new("pinned").join("trogon-sandbox-darwin-worker")
+    );
+    assert!(super::worker_program(None, false, false).is_ok());
+}
