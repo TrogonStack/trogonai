@@ -746,7 +746,7 @@ fn a_shared_child_is_answered_and_recorded_exactly_as_before_isolation_existed()
     let requested = answer["requested"].as_object().expect("a receipt");
     let mut keys: Vec<_> = requested.keys().map(String::as_str).collect();
     keys.sort_unstable();
-    assert_eq!(keys, ["event_sequence", "generation", "outcome"]);
+    assert_eq!(keys, ["event_sequence", "generation", "next", "outcome"]);
     assert!(!managed.body.contains("worktree"), "{}", managed.body);
     let child = session(answer["child_id"].as_str().expect("the child"));
     let record = block_on(harness.store.read_control(&child))
