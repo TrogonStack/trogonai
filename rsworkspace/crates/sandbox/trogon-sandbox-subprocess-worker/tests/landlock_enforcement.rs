@@ -1,5 +1,7 @@
 #![cfg(target_os = "linux")]
 
+mod support;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -46,7 +48,7 @@ with open("/workspace/out/probe.txt", "w") as out:
 "#;
 
 fn tools_available() -> bool {
-    which::which("bwrap").is_ok() && which::which("python3").is_ok()
+    which::which("bwrap").is_ok() && support::guest_visible_python().is_some()
 }
 
 fn landlock_enforced() -> bool {
@@ -80,7 +82,7 @@ fn backend() -> Result<BubblewrapBackend, Box<dyn std::error::Error>> {
 
 async fn probe(ws: &Path, backend: BubblewrapBackend) -> Result<BTreeMap<String, String>, Box<dyn std::error::Error>> {
     let spec = LaunchSpec {
-        binary: which::which("python3")?,
+        binary: support::guest_visible_python().ok_or("python3")?,
         args: vec!["-c".to_string(), PROBE.to_string()],
         env: vec![],
         workspace_host_path: ws.to_path_buf(),

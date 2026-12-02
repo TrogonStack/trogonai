@@ -1,5 +1,7 @@
 #![cfg(target_os = "linux")]
 
+mod support;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -84,7 +86,7 @@ with open("/workspace/out/probe.txt", "w") as out:
 "#;
 
 fn tools_available() -> bool {
-    which::which("bwrap").is_ok() && which::which("python3").is_ok()
+    which::which("bwrap").is_ok() && support::guest_visible_python().is_some()
 }
 
 fn policy() -> Result<FsPolicy, Box<dyn std::error::Error>> {
@@ -151,7 +153,7 @@ async fn run_script(
     let backend = BubblewrapBackend::new(which::which("bwrap")?)
         .with_confiner(PathBuf::from(env!("CARGO_BIN_EXE_trogon-sandbox-subprocess-worker")));
     let spec = LaunchSpec {
-        binary: which::which("python3")?,
+        binary: support::guest_visible_python().ok_or("python3")?,
         args: vec!["-c".to_string(), script.to_string()],
         env: vec![],
         workspace_host_path: ws.to_path_buf(),

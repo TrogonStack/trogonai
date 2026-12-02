@@ -4,6 +4,8 @@
 
 #![cfg(target_os = "linux")]
 
+mod support;
+
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -51,7 +53,7 @@ attempt('sibling_write', lambda: write(sibling))
 "#;
 
 fn tools_available() -> bool {
-    which::which("bwrap").is_ok() && which::which("python3").is_ok()
+    which::which("bwrap").is_ok() && support::guest_visible_python().is_some()
 }
 
 fn literal(raw: &str) -> Result<FsPathEntry, Box<dyn Error>> {
@@ -129,7 +131,7 @@ impl Case {
             vec![]
         };
         let spec = LaunchSpec {
-            binary: which::which("python3")?,
+            binary: support::guest_visible_python().ok_or("python3")?,
             args: vec!["-c".to_string(), PROBE.to_string(), self.target()],
             env: vec![],
             workspace_host_path: self.ws.path().to_path_buf(),

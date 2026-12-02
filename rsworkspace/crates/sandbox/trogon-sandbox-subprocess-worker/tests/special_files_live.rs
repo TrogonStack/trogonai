@@ -3,6 +3,8 @@
 //! Live tests of how the sandbox ends, what it cannot escalate to, and which
 //! special files it can make.
 
+mod support;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -21,12 +23,12 @@ fn literal(raw: &str) -> Result<FsPathEntry, Box<dyn std::error::Error>> {
 }
 
 fn tools_available() -> bool {
-    which::which("bwrap").is_ok() && which::which("python3").is_ok()
+    which::which("bwrap").is_ok() && support::guest_visible_python().is_some()
 }
 
 fn spec(ws: &Path, script: &str, fs_policy: Option<FsPolicy>) -> Result<LaunchSpec, Box<dyn std::error::Error>> {
     Ok(LaunchSpec {
-        binary: which::which("python3")?,
+        binary: support::guest_visible_python().ok_or("python3")?,
         args: vec!["-c".to_string(), script.to_string()],
         env: vec![],
         workspace_host_path: ws.to_path_buf(),

@@ -905,7 +905,7 @@
           "REPO_MAPPING:rules_rust+,rules_cc rules_cc+",
           "REPO_MAPPING:rules_rust+,rules_rust rules_rust+",
           "FILE:@@//rsworkspace/Cargo.lock b8acaaccf859429a2bb2d0646b0db73c64444e350559da2673537bb15d680f2d",
-          "FILE:@@//rsworkspace/Cargo.toml 07f649f1ec1e8cc9f5b73e1bd247fc6e31110f7604a39bcd5e2751c5ba08b0de",
+          "FILE:@@//rsworkspace/Cargo.toml 90552be9f19cfcddc9744af1ae49df8b86738937bce60f98b2fded22a7f24993",
           "FILE:@@//rsworkspace/crates/a2a/a2a-auth-callout/Cargo.toml 0c16e0ead250f738fdea900ab404d6973d01d2e3d9cd56e5c20b8be80e9c7e92",
           "FILE:@@//rsworkspace/crates/a2a/a2a-identity-types/Cargo.toml c2d8f7b88902124b212c28e3329be12b321229d1f482bbf32e40760bca4a983b",
           "FILE:@@//rsworkspace/crates/platform/trogon-identity-types/Cargo.toml 08538ae6f19b463626c737d77296d50e5ae2caf201f39d0eb662559a3078a3e3",
