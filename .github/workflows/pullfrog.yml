@@ -38,6 +38,12 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - name: Install mise
+        uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
+        with:
+          install: false
+          cache: false
+
       - name: Join the tailnet
         uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
         with:
@@ -62,7 +68,7 @@ jobs:
       # The agent never needs Google credentials, so the file the auth step left
       # in the workspace goes before it starts.
       - name: Drop Google credentials
-        run: rm -f -- "$GOOGLE_APPLICATION_CREDENTIALS"
+        run: mise run --skip-tools github:workflows:pullfrog:drop-google-credentials
 
       - name: Run agent
         uses: pullfrog/pullfrog@03ad51f7989b8c777788833405cb3b351de312d4 # v0.1.137
