@@ -172,3 +172,35 @@ fn output_within_the_allowance_survives_a_retried_delivery_whole() {
     assert!(!output.is_clipped());
     assert_eq!(shown(&mut output), "one\ntwo\nthree\n");
 }
+
+#[test]
+fn a_shown_character_finished_a_byte_at_a_time_keeps_its_bytes_in_order() {
+    let euro = "\u{20ac}".as_bytes();
+    let mut output = retained(30, &[b"BEGIN 123", &euro[..1]]);
+    let first = output.pending().to_vec();
+    output.append(&euro[1..2]);
+    output.append(&euro[2..]);
+    output.append(b" END\n");
+
+    output.delivered(first.len());
+    let mut all = first;
+    all.extend_from_slice(output.pending());
+    assert_eq!(
+        String::from_utf8(all).expect("what is shown is text"),
+        "BEGIN 123\u{20ac} END\n"
+    );
+}
+
+#[test]
+fn a_chunk_far_past_the_allowance_is_not_copied_whole() {
+    let mut output = retained(30, &[&b"x".repeat(10)]);
+    assert!(output.append(&b"y".repeat(1 << 20)));
+
+    assert!(output.tail.capacity() < 1024, "{}", output.tail.capacity());
+    let text = shown(&mut output);
+    assert!(text.ends_with(&"y".repeat(20)), "{text:?}");
+    assert!(
+        text.contains(&format!("[... {} bytes truncated ...]", (1 << 20) - 20)),
+        "{text:?}"
+    );
+}

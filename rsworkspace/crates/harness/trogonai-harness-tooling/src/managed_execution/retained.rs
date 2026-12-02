@@ -77,8 +77,14 @@ impl RetainedOutput {
                 return false;
             }
             // The head is closing: a character it cut short moves to the tail,
-            // where the rest of it follows.
-            let keep = utf8_prefix_end(&self.head).max(self.shown());
+            // where the rest of it follows, unless a delivery already showed
+            // its start, in which case everything gathered for it stays.
+            let complete = utf8_prefix_end(&self.head);
+            let keep = if self.shown() > complete {
+                self.head.len()
+            } else {
+                complete
+            };
             self.tail.extend(self.head.drain(keep..));
             // A delivery already showed the start of that character, so it
             // stays in the head, and the bytes that finish it join it there
@@ -94,11 +100,16 @@ impl RetainedOutput {
                 return false;
             }
         }
-        self.tail.extend(chunk);
-        let overflow = self.tail.len().saturating_sub(self.tail_limit());
+        // Only the last bytes that fit are copied, so a large chunk costs no
+        // more memory than the allowance.
+        let room = self.tail_limit();
+        let skipped = chunk.len().saturating_sub(room);
+        let chunk = &chunk[skipped..];
+        let overflow = (self.tail.len() + chunk.len()).saturating_sub(room);
         self.tail.drain(..overflow);
-        self.omitted += overflow;
-        overflow > 0
+        self.tail.extend(chunk);
+        self.omitted += skipped + overflow;
+        skipped + overflow > 0
     }
 
     /// The bytes a delivery shows: everything held, with a line where the
