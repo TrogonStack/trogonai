@@ -353,7 +353,10 @@ async fn collect_events(
             if output.total_bytes() == 0 {
                 return Err(ShellRunError::Cancelled);
             }
-            output.spill().await.map_err(|_| ShellRunError::Cancelled)?;
+            // A run with nowhere to spill reports the two ends it kept.
+            if output.artifacts.is_some() {
+                output.spill().await.map_err(|_| ShellRunError::Cancelled)?;
+            }
             true
         }
         Some(TerminationCause::OutputLimit) | None => false,

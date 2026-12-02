@@ -65,6 +65,19 @@ impl RetainedOutput {
             // where the rest of it follows.
             let keep = utf8_prefix_end(&self.head).max(self.shown);
             self.tail.extend(self.head.drain(keep..));
+            // A delivery already showed the start of that character, so it
+            // stays in the head, and the bytes that finish it join it there
+            // rather than in a tail the middle may be cut from.
+            while utf8_prefix_end(&self.head) < self.head.len()
+                && let Some((&byte, rest)) = chunk.split_first()
+                && (0x80..=0xBF).contains(&byte)
+            {
+                self.head.push(byte);
+                chunk = rest;
+            }
+            if chunk.is_empty() {
+                return false;
+            }
         }
         self.tail.extend(chunk);
         let overflow = self.tail.len().saturating_sub(self.tail_limit());

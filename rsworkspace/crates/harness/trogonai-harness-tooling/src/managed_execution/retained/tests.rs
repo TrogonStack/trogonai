@@ -95,3 +95,23 @@ fn a_committed_delivery_starts_the_next_one_afresh() {
     assert!(!output.is_clipped());
     assert_eq!(shown(&mut output), "after\n");
 }
+
+#[test]
+fn a_character_a_delivery_showed_the_start_of_is_finished_in_the_head() {
+    // The head (a third of 30 bytes) fills on the first byte of a three-byte
+    // character, a delivery is taken there, and the rest of the character and
+    // a run past the allowance arrive later.
+    let euro = "\u{20ac}".as_bytes();
+    let mut output = retained(30, &[b"BEGIN 123", &euro[..1]]);
+    let first = output.pending().to_vec();
+
+    output.append(&euro[1..]);
+    output.append(&b"x".repeat(100));
+    output.append(b"\nEND\n");
+
+    let all = output.pending().to_vec();
+    assert!(all.starts_with(&first));
+    let text = String::from_utf8(all).expect("what is shown is text");
+    assert!(text.starts_with("BEGIN 123\u{20ac}"), "{text:?}");
+    assert!(text.ends_with("\nEND\n"), "{text:?}");
+}

@@ -306,6 +306,25 @@ fn a_run_stopped_after_it_had_written_something_still_reports_what_it_wrote() {
 }
 
 #[test]
+fn a_run_with_no_artifact_store_stopped_past_its_allowance_reports_both_ends() {
+    let argv = login_shell();
+    let spawn = ScriptedPipeline::answering(vec![
+        wrote(PipelineStream::Stdout, b"running 400 tests\n"),
+        wrote(PipelineStream::Stdout, &b"test ok\n".repeat(50)),
+        wrote(PipelineStream::Stdout, b"last line before the stop\n"),
+    ])
+    .then_failing(ProcessError::Cancelled);
+
+    let result = ran(&ShellRun::of("test", "/workspace", &argv).keeping_at_most(128), &spawn)
+        .expect("a stopped run that said something has a result");
+
+    assert!(result.output.contains("running 400 tests"), "{result:?}");
+    assert!(result.output.contains("last line before the stop"), "{result:?}");
+    let command = result.command_result.expect("a command result");
+    assert!(command.truncated);
+}
+
+#[test]
 fn a_run_stopped_before_it_had_written_anything_has_nothing_to_report() {
     let argv = login_shell();
     let kept = Kept::default();
