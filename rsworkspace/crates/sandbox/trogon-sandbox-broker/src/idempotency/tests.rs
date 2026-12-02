@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use trogon_sandbox_contract::{LeaseError, LeaseGranted, LeaseId, ProviderKind, TenantId};
 
 use super::*;
-use crate::quota::QuotaStore;
+use crate::quota::{AttemptQuotaLimits, QuotaStore};
 
 fn pending(tenant: &str, key: &str, id: &str) -> Result<LeaseRecord, Box<dyn std::error::Error>> {
     Ok(LeaseRecord {
@@ -215,8 +215,7 @@ impl QuotaStore for CountingQuotaStore {
         _tenant: &TenantId,
         _cpu: u32,
         _ttl: u32,
-        _cpu_cap: u32,
-        _wall_cap: u32,
+        _limits: &AttemptQuotaLimits,
     ) -> Result<(), LeaseError> {
         self.count.fetch_add(1, Ordering::SeqCst);
         Ok(())
@@ -234,7 +233,11 @@ impl QuotaStore for CountingQuotaStore {
         Ok(())
     }
 
-    async fn increment_active_leases(&self, _tenant: &TenantId) -> Result<(), crate::quota::QuotaStoreError> {
+    async fn increment_active_leases(
+        &self,
+        _tenant: &TenantId,
+        _limits: &AttemptQuotaLimits,
+    ) -> Result<(), crate::quota::QuotaStoreError> {
         Ok(())
     }
 
@@ -267,6 +270,7 @@ impl QuotaStore for CountingQuotaStore {
         &self,
         _tenant: &TenantId,
         _cpu_seconds: u32,
+        _limits: &AttemptQuotaLimits,
     ) -> Result<(), crate::quota::QuotaStoreError> {
         Ok(())
     }
@@ -291,7 +295,9 @@ async fn same_key_returns_cached_without_double_quota() -> Result<(), Box<dyn st
     let key = "idem-1";
 
     // First: quota is charged (simulated externally), then cache is populated
-    quota.check_and_reserve(&t, 60, 300, 3600, 7200).await?;
+    quota
+        .check_and_reserve(&t, 60, 300, &AttemptQuotaLimits::built_in())
+        .await?;
     let g = granted("lease-abc");
     store.put_if_absent(&t, key, &g).await?;
 

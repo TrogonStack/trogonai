@@ -38,12 +38,6 @@ pub(super) fn attempt_month_key(reservation: &AttemptQuotaReservation) -> Result
     Ok(format!("{}:{year:04}-{month:02}", reservation.tenant.as_str()))
 }
 
-pub(super) fn new_attempt_record(limits: &AttemptQuotaLimits) -> QuotaRecord {
-    let mut record = QuotaRecord::new(limits.cpu, limits.wall);
-    record.active_lease_cap = limits.active;
-    record
-}
-
 fn unseen_attempt_age(reservation: &AttemptQuotaReservation) -> Result<Duration, LeaseError> {
     match SystemTime::now().duration_since(reservation.created_at) {
         Ok(age) => Ok(age),

@@ -40,6 +40,7 @@ enum Step {
         lease: usize,
         cpu: u32,
         wall: u32,
+        limits: AttemptQuotaLimits,
     },
     ReserveAttempt {
         attempt: Attempt,
@@ -50,23 +51,29 @@ enum Step {
         limits: AttemptQuotaLimits,
     },
     CheckActiveLeaseCap,
-    IncrementActiveLeases,
+    IncrementActiveLeases {
+        limits: AttemptQuotaLimits,
+    },
     DecrementActiveLeases,
     CheckPrewarmDispatch {
         cpu: u32,
     },
     RecordPrewarmDispatch {
         cpu: u32,
+        limits: AttemptQuotaLimits,
     },
     RecordPrewarmRelease {
         cpu: u32,
     },
 }
 
+/// The configured caps, as (cpu, wall, active).
+const CAPS: [(u32, u32, u32); 2] = [(10, 20, 2), (15, 15, 3)];
+
 /// Limits differ between calls because a tenant's first charge fixes the caps of its record: the two stores must
 /// agree on which call that was.
 fn limits() -> impl Strategy<Value = AttemptQuotaLimits> {
-    prop_oneof![Just((10, 20, 2)), Just((15, 15, 3))].prop_map(|(cpu, wall, active)| AttemptQuotaLimits {
+    proptest::sample::select(&CAPS[..]).prop_map(|(cpu, wall, active)| AttemptQuotaLimits {
         cpu,
         wall,
         active,
@@ -91,14 +98,14 @@ fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
         3 => (cost.clone(), cost.clone(), limits()).prop_map(|(cpu, wall, limits)| Step::CheckAndReserve { cpu, wall, limits }),
         1 => (cost.clone(), cost.clone()).prop_map(|(cpu, wall)| Step::Release { cpu, wall }),
-        2 => (0..3_usize, cost.clone(), cost.clone()).prop_map(|(lease, cpu, wall)| Step::RefundRelease { lease, cpu, wall }),
+        2 => (0..3_usize, cost.clone(), cost.clone(), limits()).prop_map(|(lease, cpu, wall, limits)| Step::RefundRelease { lease, cpu, wall, limits }),
         4 => (attempt(), limits()).prop_map(|(attempt, limits)| Step::ReserveAttempt { attempt, limits }),
         4 => (attempt(), limits()).prop_map(|(attempt, limits)| Step::ReleaseAttempt { attempt, limits }),
         1 => Just(Step::CheckActiveLeaseCap),
-        1 => Just(Step::IncrementActiveLeases),
+        1 => limits().prop_map(|limits| Step::IncrementActiveLeases { limits }),
         1 => Just(Step::DecrementActiveLeases),
         1 => cost.clone().prop_map(|cpu| Step::CheckPrewarmDispatch { cpu }),
-        1 => cost.clone().prop_map(|cpu| Step::RecordPrewarmDispatch { cpu }),
+        1 => (cost.clone(), limits()).prop_map(|(cpu, limits)| Step::RecordPrewarmDispatch { cpu, limits }),
         1 => cost.prop_map(|cpu| Step::RecordPrewarmRelease { cpu }),
     ]
 }
@@ -149,15 +156,18 @@ async fn apply(
     at: SystemTime,
 ) -> Result<Answer, TestCaseError> {
     Ok(match step {
-        Step::CheckAndReserve { cpu, wall, limits } => admitted(
-            store
-                .check_and_reserve(tenant, *cpu, *wall, limits.cpu, limits.wall)
-                .await,
-        ),
+        Step::CheckAndReserve { cpu, wall, limits } => {
+            admitted(store.check_and_reserve(tenant, *cpu, *wall, limits).await)
+        }
         Step::Release { cpu, wall } => recorded(store.release(tenant, *cpu, *wall).await),
-        Step::RefundRelease { lease, cpu, wall } => {
+        Step::RefundRelease {
+            lease,
+            cpu,
+            wall,
+            limits,
+        } => {
             let lease = LeaseId::new(format!("lease-{lease}"));
-            applied(store.refund_release(tenant, &lease, at, *cpu, *wall).await)
+            applied(store.refund_release(tenant, &lease, at, *cpu, *wall, limits).await)
         }
         Step::ReserveAttempt { attempt, limits } => {
             let reservation = reservation(tenant, attempt, at)?;
@@ -168,12 +178,22 @@ async fn apply(
             applied(store.release_attempt(&reservation, limits).await)
         }
         Step::CheckActiveLeaseCap => admitted(store.check_active_lease_cap(tenant).await),
-        Step::IncrementActiveLeases => recorded(store.increment_active_leases(tenant).await),
+        Step::IncrementActiveLeases { limits } => recorded(store.increment_active_leases(tenant, limits).await),
         Step::DecrementActiveLeases => recorded(store.decrement_active_leases(tenant).await),
         Step::CheckPrewarmDispatch { cpu } => admitted(store.check_prewarm_dispatch(tenant, *cpu).await),
-        Step::RecordPrewarmDispatch { cpu } => recorded(store.record_prewarm_dispatch(tenant, *cpu).await),
+        Step::RecordPrewarmDispatch { cpu, limits } => {
+            recorded(store.record_prewarm_dispatch(tenant, *cpu, limits).await)
+        }
         Step::RecordPrewarmRelease { cpu } => recorded(store.record_prewarm_release(tenant, *cpu).await),
     })
+}
+
+/// Each case starts with empty stores and records are kept per month, so a tenant's first record is what a month
+/// rollover looks like to a store. Whichever call creates it, it must hold configured caps, never the built-in ones.
+fn has_configured_caps(record: &Option<QuotaRecord>) -> bool {
+    record
+        .as_ref()
+        .is_none_or(|record| CAPS.contains(&(record.cap_cpu_seconds, record.cap_wall_seconds, record.active_lease_cap)))
 }
 
 /// A record as JSON without the Unix seconds its refund receipts were written at, which differ between stores.
@@ -200,6 +220,14 @@ async fn agree(jetstream: jetstream::Context, bucket: String, steps: Vec<(usize,
         prop_assert_eq!(from_memory, from_nats, "answers (memory, nats) to {:?}", step);
         for tenant in &tenants {
             let (from_memory, from_nats) = tokio::try_join!(memory.quota_record(tenant), nats.quota_record(tenant))?;
+            prop_assert!(
+                has_configured_caps(&from_memory) && has_configured_caps(&from_nats),
+                "records (memory, nats) of {} after {:?} lost the configured caps: {:?}, {:?}",
+                tenant.as_str(),
+                step,
+                from_memory,
+                from_nats
+            );
             prop_assert_eq!(
                 comparable(from_memory)?,
                 comparable(from_nats)?,

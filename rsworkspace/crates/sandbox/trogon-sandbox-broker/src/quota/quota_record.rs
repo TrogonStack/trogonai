@@ -3,6 +3,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
+use super::attempt_quota_limits::AttemptQuotaLimits;
 use super::pending_attempt_quota::PendingAttemptQuota;
 use super::prewarm_quota::PrewarmQuota;
 use super::snapshot_quota::SnapshotQuota;
@@ -45,6 +46,14 @@ impl QuotaRecord {
     /// A record for a tenant seen for the first time through a counter other than CPU or wall time.
     pub(super) fn on_demand() -> Self {
         Self::new(DEFAULT_QUOTA_CPU_SECONDS, DEFAULT_QUOTA_WALL_SECONDS)
+    }
+
+    /// An empty record for a month, with the broker's configured caps.
+    pub(super) fn with_limits(limits: &AttemptQuotaLimits) -> Self {
+        Self {
+            active_lease_cap: limits.active,
+            ..Self::new(limits.cpu, limits.wall)
+        }
     }
 
     pub fn new(cap_cpu_seconds: u32, cap_wall_seconds: u32) -> Self {

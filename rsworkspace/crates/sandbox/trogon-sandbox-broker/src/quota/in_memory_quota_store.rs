@@ -6,8 +6,7 @@ use async_trait::async_trait;
 use trogon_sandbox_contract::{AttemptQuotaReservation, DispatchAttemptId, LeaseError, LeaseId, TenantId};
 
 use super::attempt_budget::{
-    attempt_error, attempt_month_key, month_of, new_attempt_record, release_attempt_budget, reserve_attempt_budget,
-    validate_unseen_attempt,
+    attempt_error, attempt_month_key, month_of, release_attempt_budget, reserve_attempt_budget, validate_unseen_attempt,
 };
 use super::attempt_quota_limits::AttemptQuotaLimits;
 use super::attempt_quota_receipt::{AttemptQuotaPhase, AttemptQuotaReceipt};
@@ -140,7 +139,7 @@ impl QuotaStore for InMemoryQuotaStore {
             };
         }
         validate_unseen_attempt(reservation, AttemptQuotaPhase::Held, limits)?;
-        charge(&mut records, key, new_attempt_record(limits), |record| {
+        charge(&mut records, key, QuotaRecord::with_limits(limits), |record| {
             reserve_attempt_budget(record, reservation)
         })?;
         attempts.insert(
@@ -175,7 +174,7 @@ impl QuotaStore for InMemoryQuotaStore {
             true
         } else {
             validate_unseen_attempt(reservation, AttemptQuotaPhase::Released, limits)?;
-            records.entry(key).or_insert_with(|| new_attempt_record(limits));
+            records.entry(key).or_insert_with(|| QuotaRecord::with_limits(limits));
             false
         };
         attempts.insert(
@@ -192,13 +191,11 @@ impl QuotaStore for InMemoryQuotaStore {
         tenant: &TenantId,
         cpu_seconds: u32,
         ttl_seconds: u32,
-        default_cpu_cap: u32,
-        default_wall_cap: u32,
+        limits: &AttemptQuotaLimits,
     ) -> Result<(), LeaseError> {
         let key = quota_key(tenant);
         let mut records = self.records.lock().await;
-        let absent = QuotaRecord::new(default_cpu_cap, default_wall_cap);
-        charge(&mut records, key, absent, |record| {
+        charge(&mut records, key, QuotaRecord::with_limits(limits), |record| {
             if record.would_exceed(cpu_seconds, ttl_seconds) {
                 return Err(LeaseError::QuotaExceeded { tenant: tenant.clone() });
             }
@@ -223,11 +220,12 @@ impl QuotaStore for InMemoryQuotaStore {
         month_of_refund: SystemTime,
         cpu_seconds: u32,
         wall_seconds: u32,
+        limits: &AttemptQuotaLimits,
     ) -> Result<bool, QuotaStoreError> {
         let (year, month) = month_of(month_of_refund)?;
         let key = format!("{}:{year:04}-{month:02}", tenant.as_str());
         let mut records = self.records.lock().await;
-        let record = records.entry(key).or_insert_with(QuotaRecord::on_demand);
+        let record = records.entry(key).or_insert_with(|| QuotaRecord::with_limits(limits));
         Ok(record.refund_release_once(release_id.as_str(), unix_seconds(), cpu_seconds, wall_seconds))
     }
 
@@ -285,10 +283,14 @@ impl QuotaStore for InMemoryQuotaStore {
         Ok(())
     }
 
-    async fn increment_active_leases(&self, tenant: &TenantId) -> Result<(), QuotaStoreError> {
+    async fn increment_active_leases(
+        &self,
+        tenant: &TenantId,
+        limits: &AttemptQuotaLimits,
+    ) -> Result<(), QuotaStoreError> {
         let key = quota_key(tenant);
         let mut records = self.records.lock().await;
-        let record = records.entry(key).or_insert_with(QuotaRecord::on_demand);
+        let record = records.entry(key).or_insert_with(|| QuotaRecord::with_limits(limits));
         record.increment_active_leases();
         Ok(())
     }
@@ -343,10 +345,15 @@ impl QuotaStore for InMemoryQuotaStore {
         Ok(())
     }
 
-    async fn record_prewarm_dispatch(&self, tenant: &TenantId, cpu_seconds: u32) -> Result<(), QuotaStoreError> {
+    async fn record_prewarm_dispatch(
+        &self,
+        tenant: &TenantId,
+        cpu_seconds: u32,
+        limits: &AttemptQuotaLimits,
+    ) -> Result<(), QuotaStoreError> {
         let key = quota_key(tenant);
         let mut records = self.records.lock().await;
-        let record = records.entry(key).or_insert_with(QuotaRecord::on_demand);
+        let record = records.entry(key).or_insert_with(|| QuotaRecord::with_limits(limits));
         record.prewarm.record_dispatch(cpu_seconds);
         Ok(())
     }

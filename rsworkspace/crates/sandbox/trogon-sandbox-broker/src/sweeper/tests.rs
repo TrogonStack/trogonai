@@ -18,6 +18,7 @@ use crate::bus::BrokerBus;
 use crate::idle::tests::spec;
 use crate::idle::{IdleAction, IdlePauser};
 use crate::metrics::BrokerMetrics;
+use crate::quota::AttemptQuotaLimits;
 use crate::quota::{InMemoryQuotaStore, QuotaStore};
 
 type Published = Arc<Mutex<Vec<(String, Bytes)>>>;
@@ -114,7 +115,7 @@ async fn normal_cancel_deletes_record_and_refunds() -> Result<(), Box<dyn std::e
 
     // Pre-charge quota
     quota
-        .check_and_reserve(&TenantId::new("t")?, 60, 300, 3600, 7200)
+        .check_and_reserve(&TenantId::new("t")?, 60, 300, &AttemptQuotaLimits::built_in())
         .await?;
 
     let record = sample_record(
@@ -145,7 +146,7 @@ async fn sweeper_reclaims_expired_lease_and_publishes_event() -> Result<(), Box<
 
     // Pre-charge quota
     quota
-        .check_and_reserve(&TenantId::new("t")?, 60, 300, 3600, 7200)
+        .check_and_reserve(&TenantId::new("t")?, 60, 300, &AttemptQuotaLimits::built_in())
         .await?;
 
     // Insert an already-expired record
@@ -232,8 +233,12 @@ async fn concurrent_sweepers_refund_an_expired_lease_once() -> Result<(), Box<dy
     // Two leases hold a slot; only one expires, so a double decrement
     // would drive the counter to zero.
     for _ in 0..2 {
-        quota.check_and_reserve(&tenant, 60, 300, 3600, 7200).await?;
-        quota.increment_active_leases(&tenant).await?;
+        quota
+            .check_and_reserve(&tenant, 60, 300, &AttemptQuotaLimits::built_in())
+            .await?;
+        quota
+            .increment_active_leases(&tenant, &AttemptQuotaLimits::built_in())
+            .await?;
     }
     store
         .put(&sample_record(
