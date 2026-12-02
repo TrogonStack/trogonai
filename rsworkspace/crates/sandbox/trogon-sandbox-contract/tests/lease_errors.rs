@@ -68,10 +68,10 @@ fn cases() -> Result<Vec<Case>, Box<dyn std::error::Error>> {
         ),
         (
             LeaseError::NoWorkerSatisfiesCapabilities {
-                requirements: CapabilityRequirements {
+                requirements: Box::new(CapabilityRequirements {
                     needs_snapshot: CapabilityNeed::Required,
                     ..CapabilityRequirements::default()
-                },
+                }),
             },
             json!({
                 "kind": "no_worker_satisfies_capabilities",

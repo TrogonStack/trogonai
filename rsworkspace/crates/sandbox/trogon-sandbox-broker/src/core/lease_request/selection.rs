@@ -247,7 +247,7 @@ impl BrokerCore {
                     self.metrics
                         .record_dispatch(tenant.as_str(), ProviderKind::Mock, "denied_capabilities");
                     return Err(LeaseResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities {
-                        requirements,
+                        requirements: Box::new(requirements),
                     }));
                 }
                 Err(ProviderSelectionError::NoProviderAvailable) => {

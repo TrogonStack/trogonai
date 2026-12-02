@@ -327,7 +327,7 @@
         "usagesDigest": "dnMvMkyLB/1kjDqZO50ReUEi0SbRl1IoO08MaAMa6NE=",
         "recordedInputs": [
           "REPO_MAPPING:mise-bazel+,toml.bzl toml.bzl+",
-          "FILE:@@//.config/mise/config.toml e7fb9cfde7e9c56193a85e5118c0ab593f9a62e07562b5433c280c4599a9020f"
+          "FILE:@@//.config/mise/config.toml 4481ad5fdb5bc9d02a97ed349ec3c859b253244ce3d90e02801ff68295131942"
         ],
         "generatedRepoSpecs": {
           "mise_bazel": {
@@ -556,7 +556,7 @@
             "repoRuleId": "@@mise-bazel+//mise:repositories.bzl%mise_rust",
             "attributes": {
               "tool": "rust",
-              "version": "1.96.0",
+              "version": "1.100.1",
               "targets": [
                 "wasm32-unknown-unknown",
                 "wasm32-wasip2"

@@ -69,7 +69,9 @@ impl BrokerCore {
                 .is_some_and(|profile| profile.satisfies(&requirements));
             if !supported {
                 warn!(lease_id = %req.lease_id, provider = ?record.provider, ?requirements, "run_command denied: provider lacks a required exec capability");
-                return RunCommandResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities { requirements });
+                return RunCommandResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities {
+                    requirements: Box::new(requirements),
+                });
             }
         }
 
@@ -87,7 +89,9 @@ impl BrokerCore {
                 .is_some_and(|profile| profile.satisfies(&requirements));
             if !supported {
                 warn!(lease_id = %req.lease_id, provider = ?record.provider, "run_command denied: provider does not support output redaction");
-                return RunCommandResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities { requirements });
+                return RunCommandResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities {
+                    requirements: Box::new(requirements),
+                });
             }
         }
 

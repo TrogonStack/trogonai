@@ -9,7 +9,7 @@ impl BrokerCore {
                 .filter(|r| r.needs_cpu_time_limit.is_required())
         {
             return Err(LeaseResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities {
-                requirements: requirements.clone(),
+                requirements: Box::new(requirements.clone()),
             }));
         }
         let previous = record.spec.platform().guest;

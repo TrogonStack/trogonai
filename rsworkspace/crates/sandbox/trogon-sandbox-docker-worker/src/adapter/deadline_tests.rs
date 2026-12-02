@@ -297,7 +297,7 @@ async fn serve(mut stream: TcpStream, remote: Arc<RemoteExecution>) -> Result<()
         if remote.cleanup_attempts.load(Ordering::SeqCst) > 0
             && remote
                 .stop_answers
-                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1))
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1))
                 .is_err()
         {
             remote.end_inspections.cancelled().await;

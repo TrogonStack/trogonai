@@ -185,7 +185,7 @@ fn thirty_second_registry() -> Arc<InMemoryWorkerRegistry> {
 /// naming what came back instead.
 fn unsatisfied(response: LeaseResponse) -> Result<CapabilityRequirements, Box<dyn Error>> {
     match response {
-        LeaseResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities { requirements }) => Ok(requirements),
+        LeaseResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities { requirements }) => Ok(*requirements),
         other => Err(format!("expected NoWorkerSatisfiesCapabilities, got {other:?}").into()),
     }
 }

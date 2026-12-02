@@ -41,8 +41,6 @@ enum Failure {
 enum StoreError {
     #[error("rpc-sensitive-marker")]
     Injected,
-    #[error("fixture storage failed")]
-    Fixture(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("fixture append failed")]
     AppendFixture(#[source] <StoreFixture as StreamAppend<PeerId>>::Error),
 }
@@ -83,11 +81,8 @@ impl StreamRead<PeerId> for FaultStore {
         if self.fail_read() {
             return Err(StoreError::Injected);
         }
-        self.inner
-            .read_stream(request)
-            .await
-            .map_err(|error| StoreError::Fixture(Box::new(error)))
-            .and_then(|read| self.corrupt_read(read))
+        let Ok(read) = self.inner.read_stream(request).await;
+        self.corrupt_read(read)
     }
 
     async fn read_stream_bounded(
@@ -98,11 +93,8 @@ impl StreamRead<PeerId> for FaultStore {
         if self.fail_read() {
             return Err(StoreError::Injected);
         }
-        self.inner
-            .read_stream_bounded(request, maximum)
-            .await
-            .map_err(|error| StoreError::Fixture(Box::new(error)))
-            .and_then(|read| self.corrupt_read(read))
+        let Ok(read) = self.inner.read_stream_bounded(request, maximum).await;
+        self.corrupt_read(read)
     }
 }
 
@@ -125,7 +117,7 @@ impl StreamAppend<PeerId> for FaultStore {
     fn classify_append_failure(&self, error: &Self::Error) -> AppendFailure {
         match error {
             StoreError::AppendFixture(source) => self.inner.classify_append_failure(source),
-            StoreError::Injected | StoreError::Fixture(_) => AppendFailure::Fatal,
+            StoreError::Injected => AppendFailure::Fatal,
         }
     }
 }

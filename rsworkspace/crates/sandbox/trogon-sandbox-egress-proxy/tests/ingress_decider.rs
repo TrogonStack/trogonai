@@ -206,7 +206,7 @@ async fn start(setup: Setup) -> TestResult<Harness> {
         sink.clone(),
         ViolationRateLimit::default(),
     ));
-    let transport = ScriptedTransport::new(setup.reply.map_or(Reply::Unavailable, |reply| reply));
+    let transport = ScriptedTransport::new(setup.reply.unwrap_or(Reply::Unavailable));
     let publisher = Arc::new(RecordingPublisher::default());
     let shared: Arc<RwLock<NetworkPolicy>> = Arc::new(RwLock::new(setup.policy));
     let mut ingress = Ingress::new(

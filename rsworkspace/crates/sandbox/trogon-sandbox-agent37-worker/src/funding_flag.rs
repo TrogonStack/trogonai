@@ -22,12 +22,9 @@ impl FundingFlag {
     }
 
     pub fn mark_unfunded(&self) {
-        let previous = self
-            .0
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |state| {
-                Some(((state >> 1) + 1) << 1 | UNFUNDED)
-            })
-            .unwrap_or_default();
+        let previous = self.0.update(Ordering::SeqCst, Ordering::SeqCst, |state| {
+            ((state >> 1) + 1) << 1 | UNFUNDED
+        });
         if previous & UNFUNDED == 0 {
             tracing::warn!("the Agent37 wallet refused a request; this worker stops taking leases until it is funded");
         }

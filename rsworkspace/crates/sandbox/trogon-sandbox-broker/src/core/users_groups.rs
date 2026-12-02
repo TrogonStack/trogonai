@@ -73,7 +73,9 @@ impl BrokerCore {
         };
         if !self.provider_satisfies(record.provider, &requirements).await {
             warn!(lease_id = %req.lease_id, provider = ?record.provider, "create_group denied: provider has no sandbox groups");
-            return CreateSandboxGroupResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities { requirements });
+            return CreateSandboxGroupResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities {
+                requirements: Box::new(requirements),
+            });
         }
 
         let lease_id = req.lease_id.clone();
@@ -131,7 +133,9 @@ impl BrokerCore {
         };
         if !self.provider_satisfies(record.provider, &requirements).await {
             warn!(lease_id = %req.lease_id, provider = ?record.provider, "modify_group_membership denied: provider has no sandbox groups");
-            return ModifyGroupMembershipResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities { requirements });
+            return ModifyGroupMembershipResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities {
+                requirements: Box::new(requirements),
+            });
         }
 
         let lease_id = req.lease_id.clone();

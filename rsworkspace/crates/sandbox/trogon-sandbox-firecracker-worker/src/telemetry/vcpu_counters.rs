@@ -164,9 +164,7 @@ impl CounterGroup {
         // PERF_FORMAT_GROUP with both times: nr, time_enabled, time_running, then one value per event.
         let mut buffer = [0_u8; (3 + EVENTS.len()) * 8];
         self.leader.read_exact(&mut buffer)?;
-        let mut words = buffer
-            .chunks_exact(8)
-            .map(|chunk| chunk.try_into().map(u64::from_ne_bytes).unwrap_or(0));
+        let mut words = buffer.as_chunks::<8>().0.iter().map(|&chunk| u64::from_ne_bytes(chunk));
         let (_nr, enabled, running) = (words.next(), words.next().unwrap_or(0), words.next().unwrap_or(0));
         let mut raw = [0_u64; EVENTS.len()];
         for (value, word) in raw.iter_mut().zip(words) {
