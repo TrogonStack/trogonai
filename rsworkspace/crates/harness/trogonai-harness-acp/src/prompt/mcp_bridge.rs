@@ -22,9 +22,9 @@ use trogonai_harness_mcp::features::{completion, prompts, resources};
 use trogonai_harness_mcp::legacy_url_interaction::{FeatureInteraction, Interaction, InteractionError, Requested};
 use trogonai_harness_mcp::legacy_url_registry::RuntimeStatus;
 use trogonai_harness_mcp::runtime::{
-    Access, CallOptions, DefinitionSnapshot, DirectorySearch, DirectoryServer, DirectoryTool, DynamicToolCaller,
-    FeatureCallOptions, FeatureRequest, FeatureResult, InputResponder, RuntimeError, SearchResult, ToolSchemaResult,
-    ValidationResult,
+    Access, CallMeta, CallOptions, DefinitionSnapshot, DirectorySearch, DirectoryServer, DirectoryTool,
+    DynamicToolCaller, FeatureCallOptions, FeatureRequest, FeatureResult, InputResponder, RuntimeError, SearchResult,
+    ToolSchemaResult, ValidationResult,
 };
 use trogonai_harness_mcp::server_runtime::authentication_notice::{GuidancePolicy, GuidanceSurface};
 use trogonai_harness_mcp::server_runtime::feature_call::LegacyUrlAsk;
@@ -229,32 +229,32 @@ impl<Transport> trogonai_harness_mcp::contract::ProgressSink for AcpMcpProgress<
 #[async_trait::async_trait(?Send)]
 impl<Transport: HttpTransport + Clone + 'static> DynamicToolCaller for AcpLiveMcpCaller<Transport> {
     async fn call(&self, name: &str, arguments_json: &str) -> Result<Option<CallResult>, RuntimeError> {
-        self.call_live(name, arguments_json, None).await
+        self.call_live(name, arguments_json, CallMeta::default()).await
     }
 
-    async fn call_traced(
+    async fn call_with_meta(
         &self,
         name: &str,
         arguments_json: &str,
         access: Access<'_>,
-        traceparent: Option<&str>,
+        meta: CallMeta<'_>,
     ) -> Result<Option<CallResult>, RuntimeError> {
         match access {
-            Access::Unrestricted => self.call_live(name, arguments_json, traceparent).await,
+            Access::Unrestricted => self.call_live(name, arguments_json, meta).await,
             Access::Disabled | Access::Scoped(_) => self.call_with_access(name, arguments_json, access).await,
         }
     }
 }
 
 impl<Transport: HttpTransport + Clone + 'static> AcpLiveMcpCaller<Transport> {
-    /// The call, with the calling tool call's `traceparent` for the
-    /// request's `_meta`, whether this process or the embedding host owns the
+    /// The call, with what the request's `_meta` says about the calling
+    /// tool call, whether this process or the embedding host owns the
     /// MCP connection.
     async fn call_live(
         &self,
         name: &str,
         arguments_json: &str,
-        traceparent: Option<&str>,
+        meta: CallMeta<'_>,
     ) -> Result<Option<CallResult>, RuntimeError> {
         let broker = self.turn.borrow().handles().mcp_broker.clone();
         if let Some(broker) = broker {
@@ -270,7 +270,7 @@ impl<Transport: HttpTransport + Clone + 'static> AcpLiveMcpCaller<Transport> {
                 .call_cancellable(
                     name,
                     arguments_json,
-                    traceparent,
+                    meta,
                     &cancel,
                     &mut progress,
                     observed
@@ -304,7 +304,7 @@ impl<Transport: HttpTransport + Clone + 'static> AcpLiveMcpCaller<Transport> {
             input_responder: responder.as_ref().map(|responder| responder as &dyn InputResponder),
             continuation: None,
             access: Access::Unrestricted,
-            traceparent,
+            meta,
         };
         let result = mcp_call_tool_with_responder(
             &detached,
@@ -580,7 +580,7 @@ pub async fn mcp_call_host_tool<Transport>(
         // The host's own call reaches the session's whole MCP surface, as the
         // model's calls do.
         access: Access::Unrestricted,
-        traceparent: None,
+        meta: CallMeta::default(),
     };
     call_published_tool(ctx, &name, arguments_json, limit, options, None, false).await
 }

@@ -110,8 +110,24 @@ impl<Transport: HttpTransport + Clone + 'static> trogonai_harness_mcp::runtime::
         access: trogonai_harness_mcp::runtime::Access<'_>,
     ) -> Result<Option<trogonai_harness_mcp::call_result::CallResult>, trogonai_harness_mcp::runtime::RuntimeError>
     {
+        self.call_with_meta(
+            name,
+            arguments_json,
+            access,
+            trogonai_harness_mcp::runtime::CallMeta::default(),
+        )
+        .await
+    }
+    async fn call_with_meta(
+        &self,
+        name: &str,
+        arguments_json: &str,
+        access: trogonai_harness_mcp::runtime::Access<'_>,
+        meta: trogonai_harness_mcp::runtime::CallMeta<'_>,
+    ) -> Result<Option<trogonai_harness_mcp::call_result::CallResult>, trogonai_harness_mcp::runtime::RuntimeError>
+    {
         if let Some(broker) = &self.context.handles().mcp_broker {
-            return broker.call_with_access(name, arguments_json, access).await;
+            return broker.call_with_meta(name, arguments_json, access, meta).await;
         }
         crate::prompt::mcp_bridge::mcp_call_tool(
             &self.context,
@@ -127,7 +143,7 @@ impl<Transport: HttpTransport + Clone + 'static> trogonai_harness_mcp::runtime::
                 input_responder: None,
                 continuation: None,
                 access,
-                traceparent: None,
+                meta,
             },
         )
         .await

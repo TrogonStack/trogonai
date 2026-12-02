@@ -1690,7 +1690,7 @@ impl crate::mcp_broker::AcpMcpBroker for WatchedBroker {
         &self,
         _name: &str,
         _arguments_json: &str,
-        _traceparent: Option<&str>,
+        _meta: trogonai_harness_mcp::runtime::CallMeta<'_>,
         _cancel: &trogonai_harness_host::CancelToken,
         _progress: &mut dyn for<'a> FnMut(&'a str),
         _requests: Option<&dyn crate::mcp_broker::EngineRequestObserver>,

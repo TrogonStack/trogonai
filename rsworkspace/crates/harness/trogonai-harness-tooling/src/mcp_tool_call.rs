@@ -448,7 +448,7 @@ async fn call_tool_modern_http(
         continuation: call.options.continuation,
         capabilities: responder_capabilities(call.options.input_responder),
         app_version: call.connect.app_version,
-        traceparent: call.options.traceparent,
+        meta: call.options.meta,
     });
     let frame_cap = call.frame_cap();
     let url = server
@@ -531,7 +531,7 @@ pub async fn call_tool_legacy_http(
         continuation: call.options.continuation,
         capabilities: Capabilities::default(),
         app_version: call.connect.app_version,
-        traceparent: call.options.traceparent,
+        meta: call.options.meta,
     });
     let frame_cap = call.frame_cap();
     let committed = AtomicBool::new(false);
@@ -664,7 +664,7 @@ pub async fn call_tool_sse<'reader>(
         continuation: call.options.continuation,
         capabilities: Capabilities::default(),
         app_version: call.connect.app_version,
-        traceparent: call.options.traceparent,
+        meta: call.options.meta,
     });
     let frame_cap = call.frame_cap();
     let guard = ToolPrecommit::new(call.commitment(snapshot));

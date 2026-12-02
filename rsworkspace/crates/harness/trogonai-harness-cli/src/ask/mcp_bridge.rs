@@ -42,9 +42,9 @@ use trogonai_harness_mcp::legacy_url_registry::{
     LegacyUrlRegistry, RegisterError, RuntimeStatus, SourceIdentity, SourceWitness, Waiters, WitnessCheck,
 };
 use trogonai_harness_mcp::runtime::{
-    Access, CallOptions, DefinitionSnapshot, DirectorySearch, DirectoryServer, DirectoryTool, DynamicToolAdmission,
-    DynamicToolCaller, DynamicToolCatalog, DynamicToolDirectory, FeatureCallOptions, FeatureRequest, FeatureResult,
-    InputResponder, RuntimeError, SearchResult, ToolSchemaResult, ValidationResult,
+    Access, CallMeta, CallOptions, DefinitionSnapshot, DirectorySearch, DirectoryServer, DirectoryTool,
+    DynamicToolAdmission, DynamicToolCaller, DynamicToolCatalog, DynamicToolDirectory, FeatureCallOptions,
+    FeatureRequest, FeatureResult, InputResponder, RuntimeError, SearchResult, ToolSchemaResult, ValidationResult,
 };
 use trogonai_harness_mcp::server_runtime::authentication_notice::GuidancePolicy;
 use trogonai_harness_mcp::server_runtime::catalog::DiscoveryState;
@@ -115,8 +115,8 @@ pub struct LiveMcpCall<'call> {
     pub wake_ui: &'call dyn Fn(),
     /// The tool call that progress updates are reported against, if any.
     pub lifecycle_id: Option<&'call ToolLifecycleId>,
-    /// The calling tool call's W3C `traceparent`, for the request's `_meta`.
-    pub traceparent: Option<&'call str>,
+    /// What the request's `_meta` says about the calling tool call.
+    pub meta: CallMeta<'call>,
 }
 
 /// Host seams used to prepare an MCP runtime before publication.
@@ -174,18 +174,18 @@ pub struct NativeLiveMcpCaller {
 #[async_trait::async_trait(?Send)]
 impl DynamicToolCaller for NativeLiveMcpCaller {
     async fn call(&self, name: &str, arguments_json: &str) -> Result<Option<CallResult>, RuntimeError> {
-        self.call_live(name, arguments_json, None).await
+        self.call_live(name, arguments_json, CallMeta::default()).await
     }
 
-    async fn call_traced(
+    async fn call_with_meta(
         &self,
         name: &str,
         arguments_json: &str,
         access: Access<'_>,
-        traceparent: Option<&str>,
+        meta: CallMeta<'_>,
     ) -> Result<Option<CallResult>, RuntimeError> {
         match access {
-            Access::Unrestricted => self.call_live(name, arguments_json, traceparent).await,
+            Access::Unrestricted => self.call_live(name, arguments_json, meta).await,
             Access::Disabled | Access::Scoped(_) => self.call_with_access(name, arguments_json, access).await,
         }
     }
@@ -196,7 +196,7 @@ impl NativeLiveMcpCaller {
         &self,
         name: &str,
         arguments_json: &str,
-        traceparent: Option<&str>,
+        meta: CallMeta<'_>,
     ) -> Result<Option<CallResult>, RuntimeError> {
         call_live_mcp_tool(
             LiveMcpCall {
@@ -212,7 +212,7 @@ impl NativeLiveMcpCaller {
                 worker: &self.worker,
                 wake_ui: self.wake_ui.as_ref(),
                 lifecycle_id: self.lifecycle_id.as_ref(),
-                traceparent,
+                meta,
             },
             name,
             self.advertised,
@@ -252,15 +252,16 @@ impl DynamicToolCaller for HeadlessMcpCaller {
         arguments_json: &str,
         access: Access<'_>,
     ) -> Result<Option<CallResult>, RuntimeError> {
-        self.call_traced(name, arguments_json, access, None).await
+        self.call_with_meta(name, arguments_json, access, CallMeta::default())
+            .await
     }
 
-    async fn call_traced(
+    async fn call_with_meta(
         &self,
         name: &str,
         arguments_json: &str,
         access: Access<'_>,
-        traceparent: Option<&str>,
+        meta: CallMeta<'_>,
     ) -> Result<Option<CallResult>, RuntimeError> {
         mcp_call_tool(
             &self.seams,
@@ -277,7 +278,7 @@ impl DynamicToolCaller for HeadlessMcpCaller {
                 input_responder: None,
                 continuation: None,
                 access,
-                traceparent,
+                meta,
             },
         )
         .await
@@ -1440,7 +1441,7 @@ pub(crate) async fn mcp_call_tool(
         },
         continuation: options.continuation,
         access: options.access,
-        traceparent: options.traceparent,
+        meta: options.meta,
     };
     let (watched, registry) = lease.elicitation_parts();
     let host = AskElicitationHost {
@@ -1823,7 +1824,7 @@ pub async fn call_live_mcp_tool(
                 input_responder: Some(&responder),
                 continuation: None,
                 access: Access::Unrestricted,
-                traceparent: live.traceparent,
+                meta: live.meta,
             },
         },
         &mut ask,

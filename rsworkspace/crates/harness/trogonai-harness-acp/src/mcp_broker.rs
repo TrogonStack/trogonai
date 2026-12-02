@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use trogonai_harness_host::CancelToken;
 use trogonai_harness_mcp::call_result::CallResult;
 use trogonai_harness_mcp::runtime::{
-    DynamicToolAdmission, DynamicToolCaller, DynamicToolCatalog, DynamicToolDirectory, RuntimeError,
+    CallMeta, DynamicToolAdmission, DynamicToolCaller, DynamicToolCatalog, DynamicToolDirectory, RuntimeError,
 };
 
 /// The configured server a brokered tool belongs to, and the name that server
@@ -41,9 +41,9 @@ pub trait AcpMcpBroker: DynamicToolCatalog + DynamicToolAdmission + DynamicToolC
     ///
     /// `requests` hears the engine handle once the host assigns one.
     ///
-    /// `traceparent` is the calling tool call's W3C trace context; the host
-    /// sends it as the MCP request's `_meta.traceparent` so a traced server
-    /// joins the turn's trace.
+    /// `meta` says what the MCP request's `_meta` carries about the calling
+    /// tool call: its W3C trace context, so a traced server joins the turn's
+    /// trace, and its idempotency key, so a server can recognise a rerun.
     ///
     /// `progress` receives host events the session must show while the call is
     /// running: model progress, input progress, URL completion, catalog and
@@ -53,7 +53,7 @@ pub trait AcpMcpBroker: DynamicToolCatalog + DynamicToolAdmission + DynamicToolC
         &self,
         name: &str,
         arguments_json: &str,
-        traceparent: Option<&str>,
+        meta: CallMeta<'_>,
         cancel: &CancelToken,
         progress: &mut dyn for<'a> FnMut(&'a str),
         requests: Option<&dyn EngineRequestObserver>,

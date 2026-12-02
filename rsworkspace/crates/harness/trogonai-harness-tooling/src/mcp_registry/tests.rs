@@ -240,27 +240,27 @@ fn a_runtime_that_could_not_call_at_all_reads_back_as_an_execution_failure() {
     );
 }
 
-/// Remembers the `traceparent` each call was made with.
+/// Remembers the `traceparent` and idempotency key each call was made with.
 #[derive(Default)]
-struct Remembering(std::sync::Mutex<Vec<Option<String>>>);
+struct Remembering(std::sync::Mutex<Vec<(Option<String>, Option<String>)>>);
 
 #[async_trait::async_trait(?Send)]
 impl DynamicToolCaller for Remembering {
     async fn call(&self, _name: &str, _arguments_json: &str) -> Result<Option<CallResult>, RuntimeError> {
-        unreachable!("a traced tool calls through call_traced")
+        unreachable!("a tool calls through call_with_meta")
     }
 
-    async fn call_traced(
+    async fn call_with_meta(
         &self,
         _name: &str,
         _arguments_json: &str,
         _access: trogonai_harness_mcp::runtime::Access<'_>,
-        traceparent: Option<&str>,
+        meta: trogonai_harness_mcp::runtime::CallMeta<'_>,
     ) -> Result<Option<CallResult>, RuntimeError> {
-        self.0
-            .lock()
-            .expect("not poisoned")
-            .push(traceparent.map(str::to_owned));
+        self.0.lock().expect("not poisoned").push((
+            meta.traceparent.map(str::to_owned),
+            meta.idempotency_key.map(str::to_owned),
+        ));
         Ok(Some(CallResult {
             model_output: "ok".to_owned(),
             ..CallResult::default()
@@ -281,8 +281,41 @@ fn an_mcp_tool_hands_its_server_the_calls_span_as_traceparent() {
     block_on(tool.call(serde_json::json!({}), &context().with_trace_parent(span))).expect("the call succeeds");
     block_on(tool.call(serde_json::json!({}), &context())).expect("the call succeeds");
 
-    assert_eq!(
-        *remembering.0.lock().expect("not poisoned"),
-        [Some(SPAN.to_owned()), None]
+    let traceparents: Vec<_> = remembering
+        .0
+        .lock()
+        .expect("not poisoned")
+        .iter()
+        .map(|(traceparent, _)| traceparent.clone())
+        .collect();
+    assert_eq!(traceparents, [Some(SPAN.to_owned()), None]);
+}
+
+#[test]
+fn an_mcp_tool_gives_its_server_one_idempotency_key_per_call() {
+    let remembering = Arc::new(Remembering::default());
+    let shared: Arc<dyn DynamicToolCaller> = remembering.clone();
+    let Resolution::Registered(tool) = resolve(&["mcp_fs_read"], Some(&shared), "mcp_fs_read") else {
+        panic!("a registered tool");
+    };
+    let first = context();
+    let other = first.for_call(trogonai_harness_types::ToolCallId::new("another-call").unwrap());
+
+    block_on(tool.call(serde_json::json!({}), &first)).expect("the call succeeds");
+    block_on(tool.call(serde_json::json!({}), &first)).expect("the rerun succeeds");
+    block_on(tool.call(serde_json::json!({}), &other)).expect("the other call succeeds");
+
+    let keys: Vec<_> = remembering
+        .0
+        .lock()
+        .expect("not poisoned")
+        .iter()
+        .map(|(_, key)| key.clone().expect("every call has a key"))
+        .collect();
+    assert_eq!(keys[0], keys[1], "a rerun of one call keeps its key");
+    assert_ne!(keys[0], keys[2], "another call gets another key");
+    assert!(
+        !keys[0].contains(first.session_id.as_str()),
+        "the key does not reveal the session"
     );
 }
