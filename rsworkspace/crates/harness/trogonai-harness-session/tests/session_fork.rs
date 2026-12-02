@@ -27,7 +27,9 @@ use trogonai_harness_session::writable::SessionHost;
 use trogonai_harness_types::chat::ImageAttachment;
 use trogonai_harness_types::execution::UserTurn;
 use trogonai_harness_types::history::{AssistantHistoryTurn, HistoryTurn};
-use trogonai_harness_types::{CommandOutputReplayDescriptor, ModelId, Profile, SessionId, UnixMillis};
+use trogonai_harness_types::{
+    CommandOutputReplayDescriptor, ContentHash, ModelId, OperationId, Profile, SessionId, TurnOperation, UnixMillis,
+};
 
 struct Sequence(AtomicU8);
 
@@ -205,10 +207,13 @@ impl Conversation {
     }
 
     fn append(&mut self, prompt: &str, harness: &Harness) {
-        let turn = HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(
-            UserTurn::new(prompt),
-            format!("answer to {prompt}"),
-        )));
+        let mut user = UserTurn::new(prompt);
+        user.operations.push(TurnOperation {
+            id: OperationId::new(prompt).expect("an operation id"),
+            fingerprint: ContentHash::of(prompt.as_bytes()),
+            answer: None,
+        });
+        let turn = HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(user, format!("answer to {prompt}"))));
         block_on(self.native.append_event(
             Event::HistoryTurnCommitted(HistoryTurnCommitted {
                 conversation_language: self.native.state().conversation_language.clone(),
@@ -256,7 +261,7 @@ impl Conversation {
             .title
     }
 
-    fn prompts_of(&self, id: &SessionId, harness: &Harness) -> Vec<String> {
+    fn users_of(&self, id: &SessionId, harness: &Harness) -> Vec<UserTurn> {
         let resumed = block_on(self.store.root().resume_conversation_for_write(
             id,
             &Options::default(),
@@ -268,8 +273,12 @@ impl Conversation {
             .history
             .turns()
             .iter()
-            .filter_map(|turn| turn.user().map(|user| user.text.clone()))
+            .filter_map(|turn| turn.user().cloned())
             .collect()
+    }
+
+    fn prompts_of(&self, id: &SessionId, harness: &Harness) -> Vec<String> {
+        self.users_of(id, harness).into_iter().map(|user| user.text).collect()
     }
 }
 
@@ -300,6 +309,19 @@ fn a_fork_holds_only_the_turns_before_the_chosen_prompt_and_leaves_its_source_al
     assert_ne!(forked, conversation.id);
     assert_eq!(conversation.log(&conversation.id), source_before);
     assert_eq!(conversation.prompts_of(&forked, &harness), vec!["alpha", "bravo"]);
+}
+
+#[test]
+fn a_fork_does_not_answer_the_prompts_a_client_named_in_its_source() {
+    let harness = Harness::new();
+    let conversation = Conversation::new(&harness, &PROMPTS);
+    let forked = conversation
+        .fork(&conversation.id, 3, &harness)
+        .expect("a fork before the third prompt");
+    let source = String::from_utf8(conversation.log(&conversation.id)).expect("utf8");
+    assert!(source.contains("\"operations\""), "the source keeps its own: {source}");
+    let users = conversation.users_of(&forked, &harness);
+    assert!(users.iter().all(|user| user.operations.is_empty()), "{users:?}");
 }
 
 #[test]

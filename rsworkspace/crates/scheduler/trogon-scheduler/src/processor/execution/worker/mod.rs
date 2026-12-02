@@ -1,5 +1,6 @@
 mod consumer;
 mod dispatcher;
+mod dispatcher_stopped;
 mod processor;
 #[cfg(test)]
 mod testkit;
@@ -15,4 +16,5 @@ pub use consumer::{
     verify_message_scheduling_support,
 };
 pub use dispatcher::{Clock, DeliveredMessage, DispatchReport, DispatcherConfig, DispatcherHandle, spawn_dispatcher};
+pub use dispatcher_stopped::DispatcherStopped;
 pub use processor::{AckAction, Processed, ProcessedOutcome, RetryableError, ScheduleProcessor};

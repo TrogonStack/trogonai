@@ -35,6 +35,7 @@ fn user() -> ConversationEvent {
         images: Vec::new(),
         work_id: None,
         message_id: None,
+        operations: Vec::new(),
     })
 }
 

@@ -8,7 +8,6 @@ use trogonai_harness_session::history_messages::{
 };
 use trogonai_harness_types::Message;
 use trogonai_harness_types::context_note::{ContextNote, ContextNoteKind};
-use trogonai_harness_types::execution::UserTurn;
 
 use crate::interruption::{interrupted_history_count, partial_text_interrupted_closures};
 use crate::prompt_context::history_context_budget_tokens;
@@ -301,17 +300,6 @@ impl TurnOpening {
              partial_interrupted_closures={partial_closures}"
         );
         history_messages
-    }
-
-    /// What the stop this turn was given records as having been asked.
-    #[must_use]
-    pub fn user_turn(job: &QueuedPrompt) -> UserTurn {
-        UserTurn {
-            text: job.prompt.clone(),
-            images: job.images.clone(),
-            work_id: None,
-            message_id: None,
-        }
     }
 }
 

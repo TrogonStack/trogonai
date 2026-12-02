@@ -58,7 +58,9 @@ use trogonai_harness_tooling::limits::OutputLimit;
 use trogonai_harness_tooling::{
     CacheLimits, HookRuntime, HookRuntimeView, Modes, SearchProvider, WebFetchCache, WebSearchRuntime,
 };
-use trogonai_harness_types::{Credential, CredentialSource, ModeId, ModelId, ProviderId, ReasoningEffort, UnixMillis};
+use trogonai_harness_types::{
+    Credential, CredentialSource, ModeId, ModelId, ProviderId, ReasoningEffort, TurnOperation, UnixMillis,
+};
 use trogonai_harness_workspace::access::{DirectoryIdentities, WorkspaceAccess};
 use trogonai_harness_workspace::root::WorkspaceRoot;
 
@@ -3085,6 +3087,13 @@ pub(crate) async fn start_prompt<Transport: 'static>(
         mode,
         permission_mode,
     };
+    if let Some(operation) = &operation {
+        handles.lifecycle.name(TurnOperation {
+            id: operation.id.clone(),
+            fingerprint: operation.fingerprint,
+            answer: None,
+        });
+    }
     let policy = Rc::clone(&handles.session.execution_policy);
     let handler = Rc::clone(handler);
     let lifecycle = handles.lifecycle.clone();

@@ -64,6 +64,7 @@ fn a_record_trogonai_wrote_reads_back_as_the_session_it_was_written_from() {
                 }],
                 work_id: None,
                 message_id: None,
+                operations: Vec::new(),
             },
             assistant: "here it is".to_owned(),
             execution: ExecutionMemory {

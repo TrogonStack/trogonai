@@ -1,7 +1,5 @@
 //! Unit tests.
 
-use std::io::Write as _;
-
 use super::*;
 
 const SIMPLE_COMPONENT: &str = r#"

@@ -218,6 +218,12 @@ pub trait TurnClosing {
         disposition: Option<Disposition>,
     ) -> Result<(), TurnClosingError>;
 
+    /// Hears how the turn is about to end, before the history is offered it.
+    ///
+    /// For a caller that stores the ending with the turn. The turn is not
+    /// over until [`Self::finalize_turn`], so the default ignores it.
+    fn note_ending(&self, _outcome: TurnPresentationOutcome, _disposition: Option<Disposition>) {}
+
     /// Offers the ended turn to the history.
     ///
     /// # Errors
@@ -634,6 +640,7 @@ async fn finish_on_history_turn(
         ..FinishedPrompt::new(turn.clone())
     };
 
+    finalization.closing().note_ending(outcome, disposition);
     let propagated = finalization.closing().propagate_history_turn(turn).await;
     finalization.finish(outcome, disposition, Some(finished)).await?;
     finish_trace.finish(trace_outcome);

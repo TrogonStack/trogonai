@@ -1,0 +1,87 @@
+edition = "2024";
+
+package trogonai.model_access.provider_management.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogon/hierarchy/v1alpha1/node.proto";
+import "trogonai/agents/agents/v1alpha1/digest.proto";
+import "trogonai/model_access/provider_connections/v1alpha1/identity.proto";
+import "trogonai/model_access/provider_connections/v1alpha1/profile.proto";
+import "trogonai/model_access/provider_management/v1alpha1/authentication.proto";
+import "trogonai/model_access/provider_management/v1alpha1/discovery.proto";
+import "trogonai/model_access/provider_management/v1alpha1/endpoint.proto";
+import "trogonai/model_access/provider_management/v1alpha1/formats.proto";
+import "trogonai/model_access/provider_management/v1alpha1/pricing.proto";
+
+// A feature catalog identity, not an instruction or an executable type name.
+// Readers must explicitly support every required identity before interpretation.
+message ProviderConfigurationFeatureId {
+  string value = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.min_len = 1
+  ];
+}
+
+// Editable desired configuration, including incomplete preset defaults. Missing
+// identities, endpoint text and secret references remain draft state. This does
+// not confer routing, credential access or managed admission. Discovery resolves
+// a new exact offering snapshot before publication; it never rewrites a pinned
+// ProviderConnectionConfiguration or an existing Session route.
+message ProviderConfigurationSpecification {
+  option (buf.validate.message).cel = {
+    id: "provider_specification.features_unique"
+    message: "required configuration features must be unique"
+    expression: "this.required_features.map(f, f.value).unique()"
+  };
+  string contract_version = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.const = "1"
+  ];
+  trogonai.model_access.provider_connections.v1alpha1.ProviderConnectionId connection_id = 2;
+  trogon.hierarchy.v1alpha1.NodeId parent = 3;
+  trogonai.model_access.provider_connections.v1alpha1.ProviderId provider = 4;
+  ProviderEndpointSpecification endpoint = 5;
+  ProviderAuthenticationSpecification authentication = 6;
+  ProviderModelSelection model_selection = 7;
+  ProviderCompatibilityConfiguration compatibility = 8;
+  trogonai.model_access.provider_connections.v1alpha1.ProviderConnectionProfile profile = 9;
+  trogonai.model_access.provider_connections.v1alpha1.ProviderRoutingPolicy routing_policy = 10;
+  ProviderPricingBasis pricing_basis = 11;
+  // Committed artifacts include the complete required feature set here, inside
+  // the digested payload. Draft defaults may omit it. The envelope must carry
+  // the identical ordered declaration, so stripping a requirement is detectable.
+  repeated ProviderConfigurationFeatureId required_features = 12;
+}
+
+// Exact nonsecret specification bytes are authoritative. Verify their digest
+// before decoding and require the payload's contract_version to equal the
+// envelope version and its required_features to equal this envelope's list.
+// Version 1 requires provider_management.specification.v1 in both declarations.
+// Additional behavior requires a supported contract version and feature set;
+// unknown semantic fields and enum values reject interpretation. Relays retain
+// these bytes unchanged, including when their generated types discard unknown
+// fields. Never recover artifact identity by decoding and re-encoding content.
+message ProviderConfigurationArtifact {
+  option (buf.validate.message).cel = {
+    id: "provider_artifact.features_unique"
+    message: "required configuration features must be unique"
+    expression: "this.required_features.map(f, f.value).unique()"
+  };
+  option (buf.validate.message).cel = {
+    id: "provider_artifact.version_one_feature"
+    message: "specification version 1 requires its baseline feature"
+    expression: "this.specification_version != '1' || this.required_features.exists(f, f.value == 'provider_management.specification.v1')"
+  };
+
+  // Future versions are transportable even when this reader cannot interpret them.
+  string specification_version = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.min_len = 1
+  ];
+  bytes configuration_bytes = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).bytes.min_len = 1
+  ];
+  trogonai.agents.agents.v1alpha1.Digest configuration_digest = 3 [features.field_presence = LEGACY_REQUIRED];
+  repeated ProviderConfigurationFeatureId required_features = 4;
+}

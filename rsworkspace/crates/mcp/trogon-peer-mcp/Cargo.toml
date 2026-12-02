@@ -9,7 +9,7 @@ workspace = true
 
 [dependencies]
 buffa-types = { workspace = true }
-schemars = "=1.2.1"
+schemars = { workspace = true }
 rmcp = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

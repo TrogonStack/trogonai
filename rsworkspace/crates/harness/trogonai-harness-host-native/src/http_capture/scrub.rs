@@ -4,7 +4,7 @@ use std::io::{self, BufRead, Write};
 use serde_json::Value;
 
 use super::records::{invalid, read_records};
-use super::schema::{Event, Failure, Payload, Record};
+use super::schema::{Event, Failure, Payload, Record, Redaction};
 
 mod constants;
 use constants::REDACTED;
@@ -125,12 +125,8 @@ impl ScrubPolicy {
         for (name, value) in headers {
             if !safe_header(name) && !value.is_empty() {
                 self.literals.insert(value.clone());
-                if (name.eq_ignore_ascii_case("authorization") || name.eq_ignore_ascii_case("proxy-authorization"))
-                    && let Some((_, token)) = value.split_once(' ')
-                {
-                    self.literals.insert(token.into());
-                }
-                if name.eq_ignore_ascii_case("cookie") || name.eq_ignore_ascii_case("set-cookie") {
+                // Request credentials are already digests; response cookies are not.
+                if name.eq_ignore_ascii_case("set-cookie") {
                     for pair in value.split(';') {
                         if let Some((_, value)) = pair.trim().split_once('=')
                             && !value.is_empty()
@@ -226,7 +222,7 @@ fn sensitive(key: &str) -> bool {
     matches!(
         key.as_str(),
         "authorization"
-            | "r-key01"
+            | "apikey"
             | "key"
             | "token"
             | "accesstoken"
@@ -254,7 +250,7 @@ fn sensitive(key: &str) -> bool {
         || key.starts_with("organization")
         || key.starts_with("tenant")
         || key.ends_with("accountid")
-        || key.ends_with("r-key01")
+        || key.ends_with("apikey")
         || key.ends_with("accesstoken")
 }
 
@@ -386,7 +382,7 @@ pub fn scrub_recording(reader: impl BufRead, mut writer: impl Write, policy: &Sc
             },
             _ => {}
         }
-        record.scrubbed = true;
+        record.redaction = Redaction::Fixture;
         record.observed_unix_ns = 0;
         record.elapsed_ns = 0;
         record.payload_bytes = record.event.payload_bytes()?;
@@ -400,3 +396,6 @@ pub fn scrub_recording(reader: impl BufRead, mut writer: impl Write, policy: &Sc
     writer.write_all(&output)?;
     writer.flush()
 }
+
+#[cfg(test)]
+mod tests;

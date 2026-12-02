@@ -12,15 +12,14 @@ use trogonai_harness_host::Tracer;
 use trogonai_harness_host::background_process::{
     BackgroundProcessError, BackgroundProcesses, PreparedProcess, SpawnRequest,
 };
-use trogonai_harness_host::trace::TraceSink;
 #[cfg(unix)]
 use trogonai_harness_host_native::NativeTerminalSessions;
 use trogonai_harness_host_native::background_process::NativeBackgroundProcesses;
 use trogonai_harness_host_native::process_lineage::NativeProcessLineage;
 use trogonai_harness_host_native::{
-    BlockingTimer, FileTraceSink, NativeCurrentProcess, NativeFileDescriptorLimit, NativeFileSystem,
-    NativeForegroundChildren, NativePrivateFiles, NativePrivateListeners, NativePrivateRoots, NativeProcessSpawn,
-    NativeRunningExecutable, NativeStandardInput, ProcessEnvironment, SystemClock, SystemEntropy,
+    BlockingTimer, NativeCurrentProcess, NativeFileDescriptorLimit, NativeFileSystem, NativeForegroundChildren,
+    NativePrivateFiles, NativePrivateListeners, NativePrivateRoots, NativeProcessSpawn, NativeRunningExecutable,
+    NativeStandardInput, ProcessEnvironment, SystemClock, SystemEntropy,
 };
 use trogonai_harness_permissions::command_effect::TargetOs;
 use trogonai_harness_session::child_store::Mode as CapabilityMode;
@@ -330,17 +329,8 @@ enum HostRegistryError {
 
 /// The tracer `TROGONAI_AGENT_TRACE_LOG` and its siblings ask for, read the same way
 /// `Machine::tracer` reads them for the interactive path.
-///
-/// Called once per consumer rather than shared, matching `Machine::tracer`:
-/// [`Tracer`] holds no state worth sharing across an open log file, and
-/// `FileTraceSink::create` opens in append mode, so reopening it here is
-/// idempotent.
 fn configured_tracer(clock: &SystemClock, environment: &dyn Environment, working_directory: &Path) -> Tracer {
-    Tracer::from_environment(Arc::new(clock.clone()), environment, working_directory, |path| {
-        FileTraceSink::create(path)
-            .ok()
-            .map(|sink| Arc::new(sink) as Arc<dyn TraceSink>)
-    })
+    trogonai_harness_cli::entry::configured_tracer(Arc::new(clock.clone()), environment, working_directory)
 }
 
 #[cfg(test)]

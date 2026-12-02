@@ -77,6 +77,7 @@ fn reasoning_only_assistant_units_stay_before_the_final_reply() {
                 images: Vec::new(),
                 work_id: None,
                 message_id: None,
+                operations: Vec::new(),
             })
         ),
         frame(
@@ -162,6 +163,7 @@ fn steering_arrives_as_its_own_event_between_assistant_prefixes() {
                 images: Vec::new(),
                 work_id: None,
                 message_id: None,
+                operations: Vec::new(),
             })
         ),
         frame(
@@ -206,6 +208,7 @@ fn a_crash_after_the_tool_call_but_before_its_result_keeps_the_text_that_issued_
                 images: Vec::new(),
                 work_id: None,
                 message_id: None,
+                operations: Vec::new(),
             })
         ),
         frame(
@@ -239,6 +242,7 @@ fn a_finished_steps_text_does_not_attach_to_a_later_textless_active_call() {
                 images: Vec::new(),
                 work_id: None,
                 message_id: None,
+                operations: Vec::new(),
             })
         ),
         frame(
@@ -302,6 +306,7 @@ fn a_repaired_steps_text_is_not_duplicated_as_a_provider_replay_step() {
                 images: Vec::new(),
                 work_id: None,
                 message_id: None,
+                operations: Vec::new(),
             })
         ),
         frame(

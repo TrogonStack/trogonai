@@ -43,9 +43,7 @@ tenant or version does not open.
 
 `InProcessKey` is the root key, parsed from the standard base64 encoding of 32 bytes. Its
 `Debug` output never shows the key. `EnvelopeKms` wraps it for callers that want the
-envelope operations. Records written before the envelope format have no associated data;
-`CredentialBroker::migrate_legacy` rewrites them, and `--allow-legacy-credentials false`
-turns legacy reads off once none remain.
+envelope operations.
 
 ## Policy fence
 
@@ -61,7 +59,6 @@ committed revision onto the specs it dispatches.
 | --- | --- | --- | --- |
 | `--nats-url` | `NATS_URL` | `nats://127.0.0.1:4222` | NATS server to connect to |
 | `--kms-key` | `SANDBOX_KMS_KEY` | required | root key, base64 of 32 bytes |
-| `--allow-legacy-credentials` | `SANDBOX_CREDENTIAL_ALLOW_LEGACY` | `true` | keep reading legacy records |
 | `--fence-mode` | `SANDBOX_CREDENTIAL_FENCE_MODE` | `optional` | `optional` or `required` |
 
 The observability flags come from `trogon-sandbox-observability`. The broker stops

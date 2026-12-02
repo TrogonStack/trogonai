@@ -30,10 +30,6 @@ pub fn fit_poll_command_response(response: PollCommandResponse, max_payload: usi
 }
 
 /// Trims a finished command's output to one bus message, or says why it cannot be.
-#[expect(
-    clippy::result_large_err,
-    reason = "LeaseError is the contract's wire error; boxing it here would only be unboxed by every caller"
-)]
 fn fit(output: CommandOutput, max_payload: usize) -> Result<CommandOutput, LeaseError> {
     fit_within(&output, max_payload).ok_or(LeaseError::CommandOutputTooLargeForTransport {
         exit_code: output.exit_code,

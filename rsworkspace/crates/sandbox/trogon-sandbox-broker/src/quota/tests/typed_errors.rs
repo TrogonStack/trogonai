@@ -6,7 +6,7 @@ use trogon_sandbox_contract::SnapshotAccountingRefusal;
 use super::*;
 
 fn seeded_record(cpu: u32, wall: u32, active: u32, reservation: &AttemptQuotaReservation) -> QuotaRecord {
-    let mut record = new_attempt_record(&attempt_limits());
+    let mut record = QuotaRecord::with_limits(&attempt_limits());
     record.cpu_seconds_used = cpu;
     record.wall_seconds_used = wall;
     record.active_leases = active;
@@ -237,7 +237,13 @@ async fn the_default_store_has_no_atomic_dispatch_accounting() -> Result<(), Box
 
     #[async_trait::async_trait]
     impl QuotaStore for Bare {
-        async fn check_and_reserve(&self, _: &TenantId, _: u32, _: u32, _: u32, _: u32) -> Result<(), LeaseError> {
+        async fn check_and_reserve(
+            &self,
+            _: &TenantId,
+            _: u32,
+            _: u32,
+            _: &AttemptQuotaLimits,
+        ) -> Result<(), LeaseError> {
             Ok(())
         }
         async fn release(&self, _: &TenantId, _: u32, _: u32) -> Result<(), QuotaStoreError> {
@@ -249,7 +255,7 @@ async fn the_default_store_has_no_atomic_dispatch_accounting() -> Result<(), Box
         async fn check_active_lease_cap(&self, _: &TenantId) -> Result<(), LeaseError> {
             Ok(())
         }
-        async fn increment_active_leases(&self, _: &TenantId) -> Result<(), QuotaStoreError> {
+        async fn increment_active_leases(&self, _: &TenantId, _: &AttemptQuotaLimits) -> Result<(), QuotaStoreError> {
             Ok(())
         }
         async fn decrement_active_leases(&self, _: &TenantId) -> Result<(), QuotaStoreError> {
@@ -264,7 +270,12 @@ async fn the_default_store_has_no_atomic_dispatch_accounting() -> Result<(), Box
         async fn check_prewarm_dispatch(&self, _: &TenantId, _: u32) -> Result<(), LeaseError> {
             Ok(())
         }
-        async fn record_prewarm_dispatch(&self, _: &TenantId, _: u32) -> Result<(), QuotaStoreError> {
+        async fn record_prewarm_dispatch(
+            &self,
+            _: &TenantId,
+            _: u32,
+            _: &AttemptQuotaLimits,
+        ) -> Result<(), QuotaStoreError> {
             Ok(())
         }
         async fn record_prewarm_release(&self, _: &TenantId, _: u32) -> Result<(), QuotaStoreError> {
@@ -289,7 +300,9 @@ async fn nats_mutations_report_exhausted_retries() -> Result<(), Box<dyn std::er
     let store = store.with_cas_retries(0);
     let acme = tenant("typed-cas")?;
     assert!(matches!(
-        store.increment_active_leases(&acme).await,
+        store
+            .increment_active_leases(&acme, &AttemptQuotaLimits::built_in())
+            .await,
         Err(QuotaStoreError::CasRetriesExhausted)
     ));
     assert!(matches!(
@@ -297,7 +310,9 @@ async fn nats_mutations_report_exhausted_retries() -> Result<(), Box<dyn std::er
         Err(QuotaStoreError::ReleaseCasRetriesExhausted)
     ));
     assert!(matches!(
-        store.check_and_reserve(&acme, 1, 1, 3600, 7200).await,
+        store
+            .check_and_reserve(&acme, 1, 1, &AttemptQuotaLimits::built_in())
+            .await,
         Err(LeaseError::Backend { .. })
     ));
     assert!(matches!(
@@ -343,7 +358,7 @@ async fn nats_settlement_reports_its_own_failures() -> Result<(), Box<dyn std::e
 
     let advanced = reservation("typed-settle-advanced")?;
     let pending = pending_for(&advanced);
-    let mut record = new_attempt_record(&limits);
+    let mut record = QuotaRecord::with_limits(&limits);
     reserve_attempt_budget(&mut record, &advanced)?;
     record.pending_attempt = Some(pending.clone());
     store

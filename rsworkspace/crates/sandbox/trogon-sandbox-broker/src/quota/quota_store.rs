@@ -65,8 +65,7 @@ pub trait QuotaStore: Send + Sync {
         tenant: &TenantId,
         cpu_seconds: u32,
         ttl_seconds: u32,
-        default_cpu_cap: u32,
-        default_wall_cap: u32,
+        limits: &AttemptQuotaLimits,
     ) -> Result<(), LeaseError>;
 
     async fn release(&self, tenant: &TenantId, cpu_seconds: u32, ttl_seconds: u32) -> Result<(), QuotaStoreError>;
@@ -77,6 +76,8 @@ pub trait QuotaStore: Send + Sync {
     /// call applied it. Callers pass the same `month_of` on every attempt so a
     /// repeat lands on the record that holds the receipt. The default does not
     /// remember receipts; stores shared between brokers must override it.
+    ///
+    /// Calls that create a missing record, as at a month rollover, give it the caps in `limits`.
     async fn refund_release(
         &self,
         tenant: &TenantId,
@@ -84,6 +85,7 @@ pub trait QuotaStore: Send + Sync {
         _month_of: SystemTime,
         cpu_seconds: u32,
         wall_seconds: u32,
+        _limits: &AttemptQuotaLimits,
     ) -> Result<bool, QuotaStoreError> {
         self.release(tenant, cpu_seconds, wall_seconds).await?;
         self.decrement_active_leases(tenant).await?;
@@ -100,7 +102,11 @@ pub trait QuotaStore: Send + Sync {
 
     async fn check_active_lease_cap(&self, tenant: &TenantId) -> Result<(), LeaseError>;
 
-    async fn increment_active_leases(&self, tenant: &TenantId) -> Result<(), QuotaStoreError>;
+    async fn increment_active_leases(
+        &self,
+        tenant: &TenantId,
+        limits: &AttemptQuotaLimits,
+    ) -> Result<(), QuotaStoreError>;
 
     async fn decrement_active_leases(&self, tenant: &TenantId) -> Result<(), QuotaStoreError>;
 
@@ -115,7 +121,12 @@ pub trait QuotaStore: Send + Sync {
 
     async fn check_prewarm_dispatch(&self, tenant: &TenantId, cpu_seconds: u32) -> Result<(), LeaseError>;
 
-    async fn record_prewarm_dispatch(&self, tenant: &TenantId, cpu_seconds: u32) -> Result<(), QuotaStoreError>;
+    async fn record_prewarm_dispatch(
+        &self,
+        tenant: &TenantId,
+        cpu_seconds: u32,
+        limits: &AttemptQuotaLimits,
+    ) -> Result<(), QuotaStoreError>;
 
     async fn record_prewarm_release(&self, tenant: &TenantId, cpu_seconds: u32) -> Result<(), QuotaStoreError>;
 }

@@ -6,14 +6,19 @@ use std::sync::atomic::Ordering;
 
 use thiserror::Error;
 use trogonai_harness_session::NativeWritableSession;
+use trogonai_harness_session::durable_state::RecoveryCheckpoint;
 use trogonai_harness_session::event_log::{Event, EventLogError, HistoryTurnCommitted};
 use trogonai_harness_session::log::{FailedTailDisposition, Options};
 use trogonai_harness_session::writable::commit::CommitError;
 use trogonai_harness_subagent::resume_admission::retain_external_root_user_turn;
 use trogonai_harness_types::history::HistoryTurn;
-use trogonai_harness_types::{Disposition, TurnId, TurnPresentationOutcome, UnixMillis};
+use trogonai_harness_types::{
+    Disposition, MessageId, ModelRecoveryCause, TurnId, TurnOperation, TurnPresentationOutcome, UnixMillis, UserTurn,
+};
 
 use crate::active_session::ActiveSessionState;
+use crate::prompt_lifecycle::give_up;
+use crate::prompt_seam::TerminalOutcome;
 use crate::server::ServerHost;
 use crate::wire::StopReason;
 
@@ -77,6 +82,13 @@ impl<Transport> AcpContext<Transport> {
             "a turn is never finalized under the identity that means \"no turn\""
         );
         self.observe(trogonai_harness_output::session_event::SessionEvent::TurnFinished { outcome });
+        self.note_ending(outcome, disposition);
+        let cancel_requested = self.handles().session.cancel_flag.load(Ordering::SeqCst);
+        self.finish_open_tool_calls(unfinished_tool_call_text(outcome, cancel_requested));
+    }
+
+    /// Chooses what the client will be told stopped the turn.
+    pub fn note_ending(&mut self, outcome: TurnPresentationOutcome, disposition: Option<Disposition>) {
         if matches!(disposition, Some(Disposition::LengthLimited)) {
             self.set_stop_reason(StopReason::MaxOutputTokens);
         } else if matches!(
@@ -85,8 +97,46 @@ impl<Transport> AcpContext<Transport> {
         ) {
             self.set_stop_reason(StopReason::Refused);
         }
-        let cancel_requested = self.handles().session.cancel_flag.load(Ordering::SeqCst);
-        self.finish_open_tool_calls(unfinished_tool_call_text(outcome, cancel_requested));
+    }
+
+    /// How the client is told the turn ended, as it stands now.
+    pub(super) fn ending(&self) -> TerminalOutcome {
+        let session = &self.handles().session;
+        let reason = if session.cancel_flag.load(Ordering::SeqCst) {
+            StopReason::Cancelled
+        } else {
+            self.stop_reason()
+        };
+        TerminalOutcome::ended(reason, *session.kernel_turn_usage.borrow())
+    }
+
+    /// Writes what the client was told about its prompt beside what it said,
+    /// so a fresh process names the message and answers a retry the same way.
+    ///
+    /// Only the root turn is that prompt: a child's turn shares the root's
+    /// lifecycle. The journal keeps its own account of its inputs.
+    pub(super) fn keep_prompt_identity(&self, user: &mut UserTurn, ended: Option<&TerminalOutcome>) {
+        let handles = self.handles();
+        if self.delegating_call().is_some() {
+            return;
+        }
+        if let Some(message_id) = handles
+            .lifecycle
+            .accepted_message_id()
+            .and_then(|id| MessageId::new(id).ok())
+        {
+            user.message_id = Some(message_id);
+        }
+        self.keep_operations(&mut user.operations, ended);
+    }
+
+    /// Adds the prompt's operation to the ones its turn answers.
+    pub(super) fn keep_operations(&self, operations: &mut Vec<TurnOperation>, ended: Option<&TerminalOutcome>) {
+        let handles = self.handles();
+        if self.delegating_call().is_none() && !handles.session.journal.is_attached() {
+            let version = handles.connection.borrow().protocol_version;
+            handles.lifecycle.keep_operations(operations, version, ended);
+        }
     }
 
     /// Offers a finished turn to the session's durable history.
@@ -96,18 +146,8 @@ impl<Transport> AcpContext<Transport> {
     /// See [`HistoryTurnError`].
     pub async fn propagate_history_turn(&self, mut turn: HistoryTurn) -> Result<(), HistoryTurnError> {
         let handles = self.handles();
-        // A root turn keeps the id its message was accepted under, so a
-        // resumed session replays the message under the id its client was
-        // told. A child's turn shares the root's lifecycle but is not that
-        // message, so it is left unnamed.
-        if self.delegating_call().is_none()
-            && let Some(user) = turn.user_mut()
-            && let Some(message_id) = handles
-                .lifecycle
-                .accepted_message_id()
-                .and_then(|id| trogonai_harness_types::MessageId::new(id).ok())
-        {
-            user.message_id = Some(message_id);
+        if let Some(user) = turn.user_mut() {
+            self.keep_prompt_identity(user, Some(&self.ending()));
         }
         // A turn stopped before placing guidance it accepted keeps it: the
         // user said it, and the next turn's model is shown what they said. The
@@ -124,6 +164,22 @@ impl<Transport> AcpContext<Transport> {
             .map(|hooks| (hooks, handles.session.session_id.clone(), self.turn_id()));
         persist_acp_history_turn(&handles.session, turn, &handles.host.log_options, &handles.host, hooks).await
     }
+}
+
+/// Moves a turn that was cut off into the history, for a prompt that does not
+/// continue it: what was asked, and any call that was running, stay there.
+///
+/// A compaction cut off before it was committed left no turn to keep.
+pub(crate) async fn give_up_kept_turn(
+    active: &ActiveSessionState,
+    mut checkpoint: RecoveryCheckpoint,
+    host: &ServerHost,
+) -> Result<(), HistoryTurnError> {
+    if checkpoint.cause == ModelRecoveryCause::CompactionPrepared {
+        return Ok(());
+    }
+    give_up(&mut checkpoint.user.operations);
+    persist_acp_history_turn(active, checkpoint.superseded_turn(), &host.log_options, host, None).await
 }
 
 /// Writes one finished turn into the session's runtime history and, on a
@@ -149,6 +205,9 @@ pub(crate) async fn persist_acp_history_turn(
     let mut turn = committed?;
     active.runtime.borrow_mut().append_history_entry(turn.clone());
     active.publish_kernel_snapshot(None);
+    if let Some(user) = turn.user() {
+        active.settle_operations(user).await;
+    }
 
     let mut log = active.log.lock().await;
     let Some(writable) = log.as_mut() else {

@@ -18,6 +18,7 @@ inputs:
       - proto/trogonai/session/sessions/v1alpha1/execution_attempt_ready.proto
       - proto/trogonai/session/sessions/v1alpha1/execution_attempt_ended.proto
       - proto/trogonai/session/sessions/v1alpha1/operation_reserved.proto
+      - proto/trogonai/session/sessions/artifacts/v1alpha1
 plugins:
   - local: [.config/mise/lib/proto-plugin, protoc-gen-buffa]
     out: rsworkspace/crates/platform/trogonai-proto/src/session_gen

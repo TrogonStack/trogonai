@@ -4,8 +4,7 @@ use trogon_sandbox_contract::{AttemptQuotaReservation, DispatchAttemptId, LeaseE
 
 use super::NatsKvQuotaStore;
 use crate::quota::attempt_budget::{
-    attempt_error, attempt_month, new_attempt_record, release_attempt_budget, reserve_attempt_budget,
-    validate_unseen_attempt,
+    attempt_error, attempt_month, release_attempt_budget, reserve_attempt_budget, validate_unseen_attempt,
 };
 use crate::quota::attempt_quota_limits::AttemptQuotaLimits;
 use crate::quota::attempt_quota_receipt::{AttemptQuotaPhase, AttemptQuotaReceipt};
@@ -118,7 +117,7 @@ impl NatsKvQuotaStore {
                         .map_err(|error| attempt_error(error.to_string()))?,
                     Some(entry.revision),
                 ),
-                _ => (new_attempt_record(limits), None),
+                _ => (QuotaRecord::with_limits(limits), None),
             };
             if let Some(pending) = &record.pending_attempt {
                 self.settle_attempt(&key, pending)

@@ -158,7 +158,9 @@ impl BrokerCore {
         };
         if !self.provider_satisfies(record.provider, &requirements).await {
             warn!(lease_id = %req.lease_id, provider = ?record.provider, "network policy update denied: provider cannot update a running policy");
-            return NetworkPolicyUpdateResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities { requirements });
+            return NetworkPolicyUpdateResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities {
+                requirements: Box::new(requirements),
+            });
         }
 
         let mut updated = record.clone();

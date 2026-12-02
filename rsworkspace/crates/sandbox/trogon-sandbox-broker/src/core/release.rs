@@ -55,6 +55,7 @@ impl BrokerCore {
                         month_of,
                         refund.cpu_seconds,
                         refund.wall_seconds,
+                        &self.quota_limits(),
                     )
                     .await?;
             }
@@ -322,6 +323,7 @@ impl BrokerCore {
                     marker.recorded_at,
                     marker.refund.cpu_seconds,
                     marker.refund.wall_seconds,
+                    &self.quota_limits(),
                 )
                 .await?
         };

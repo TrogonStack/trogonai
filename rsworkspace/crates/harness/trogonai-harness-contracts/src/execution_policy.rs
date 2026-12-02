@@ -4,38 +4,7 @@ use async_trait::async_trait;
 use serde_json::Value;
 use thiserror::Error;
 use trogonai_harness_types::ContentHash;
-
-mod constants;
-pub use constants::MAX_OPERATION_ID_BYTES;
-
-/// Validated stable caller identity.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct OperationId(String);
-
-impl OperationId {
-    /// Validates and owns an identifier.
-    pub fn new(value: impl Into<String>) -> Result<Self, InvalidOperationIdError> {
-        let value = value.into();
-        if value.is_empty()
-            || value.len() > MAX_OPERATION_ID_BYTES
-            || value.chars().any(|c| c.is_whitespace() || c.is_control())
-        {
-            return Err(InvalidOperationIdError);
-        }
-        Ok(Self(value))
-    }
-
-    #[must_use]
-    /// Returns the validated text.
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-/// An operation id was not a safe bounded key.
-#[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
-#[error("operation id must be 1..={MAX_OPERATION_ID_BYTES} bytes without whitespace or controls")]
-pub struct InvalidOperationIdError;
+pub use trogonai_harness_types::{InvalidOperationIdError, MAX_OPERATION_ID_BYTES, OperationId};
 
 /// Protocol response retained for terminal replay.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -108,6 +77,3 @@ pub trait ExecutionPolicy {
     /// Releases an unfinished live claim.
     async fn release(&self, operation_id: &OperationId);
 }
-
-#[cfg(test)]
-mod tests;

@@ -199,7 +199,7 @@ pub async fn call_stdio_tool_once_with_notifications(
         continuation: call.options.continuation,
         capabilities: responder_capabilities(call.options.input_responder),
         app_version: call.app_version,
-        traceparent: call.options.traceparent,
+        meta: call.options.meta,
     });
 
     let guard = ToolPrecommit::new(CallCommitment {

@@ -529,12 +529,14 @@ impl AcpMcpBroker for WitMcpBroker {
         &self,
         name: &str,
         arguments_json: &str,
-        traceparent: Option<&str>,
+        meta: trogonai_harness_mcp::runtime::CallMeta<'_>,
         cancel: &CancelToken,
         progress: &mut dyn for<'a> FnMut(&'a str),
         requests: Option<&dyn EngineRequestObserver>,
     ) -> Result<Option<CallResult>, RuntimeError> {
-        self.call_inner(name, arguments_json, traceparent, cancel, progress, requests)
+        // The broker interface carries only the trace context, so a
+        // host-owned server is not given the call's idempotency key.
+        self.call_inner(name, arguments_json, meta.traceparent, cancel, progress, requests)
             .await
     }
 

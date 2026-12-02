@@ -32,13 +32,6 @@ impl NatsKvCredentialStore {
         }
     }
 
-    /// Whether legacy (no-AAD) records may still be read. Turn off once the migration has completed so a
-    /// downgraded record cannot be planted.
-    pub fn with_legacy_reads(mut self, allow: bool) -> Self {
-        self.codec.allow_legacy = allow;
-        self
-    }
-
     async fn bucket(&self, provider: CredentialProvider) -> Result<kv::Store, CredentialStoreError> {
         let store = self
             .jetstream
@@ -141,7 +134,6 @@ impl CredentialStore for NatsKvCredentialStore {
     async fn reencrypt_credential(
         &self,
         provider: CredentialProvider,
-        tenant: Option<&TenantId>,
         credential_id: &CredentialId,
     ) -> Result<u32, CredentialStoreError> {
         let kv = self.bucket(provider).await?;
@@ -149,23 +141,13 @@ impl CredentialStore for NatsKvCredentialStore {
             .await?
             .ok_or(CredentialStoreError::NotFound)?;
         let stored: StoredCredential = serde_json::from_slice(&entry.value)?;
-        let rewritten = self.codec.reseal(provider, tenant, credential_id, &stored).await?;
+        let rewritten = self.codec.reseal(provider, credential_id, &stored).await?;
         let payload = Bytes::from(serde_json::to_vec(&rewritten)?);
         // Compare-and-swap so a concurrent rotation is not overwritten.
         kv.update(credential_id.as_str(), payload, entry.revision)
             .await
             .map_err(|_| CredentialStoreError::Conflict)?;
         Ok(rewritten.version)
-    }
-
-    async fn list_legacy(&self, provider: CredentialProvider) -> Result<Vec<CredentialId>, CredentialStoreError> {
-        let kv = self.bucket(provider).await?;
-        Ok(Self::records(&kv)
-            .await?
-            .into_iter()
-            .filter(|(_, stored)| stored.is_legacy())
-            .map(|(id, _)| id)
-            .collect())
     }
 
     async fn map_pull_secret(

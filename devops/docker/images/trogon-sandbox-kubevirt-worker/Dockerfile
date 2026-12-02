@@ -11,7 +11,7 @@
 #   docker build -f devops/docker/images/trogon-sandbox-kubevirt-worker/Dockerfile -t trogon-sandbox-kubevirt-worker:dev .
 #
 # Pass `--build-arg CARGO_BUILD_JOBS=<n>` to cap the compile jobs.
-FROM rust:1.96.0-slim-trixie AS builder
+FROM rust:1.100.1-slim-trixie AS builder
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends build-essential cmake pkg-config \
@@ -27,7 +27,7 @@ WORKDIR /src
 RUN --mount=type=bind,source=rsworkspace,target=/src,rw \
     --mount=type=cache,id=trogonai-rust-registry,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=trogonai-rust-git,target=/usr/local/cargo/git,sharing=locked \
-    --mount=type=cache,id=trogonai-rust-1.96.0-${TARGETARCH},target=/cargo-target,sharing=locked \
+    --mount=type=cache,id=trogonai-rust-1.100.1-${TARGETARCH},target=/cargo-target,sharing=locked \
     find . -type f -exec touch {} + \
     && CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --locked --release --package trogon-sandbox-kubevirt-worker --bin trogon-sandbox-kubevirt-worker \
     && install -D /cargo-target/release/trogon-sandbox-kubevirt-worker /out/trogon-sandbox-kubevirt-worker

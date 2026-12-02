@@ -4,7 +4,7 @@ use async_nats::jetstream;
 use chrono::{TimeZone, Utc};
 use trogon_sandbox_contract::{DispatchAttemptId, LeaseAccounting, LeaseError, LeaseId, TenantId};
 
-use super::attempt_budget::{attempt_month_key, new_attempt_record, release_attempt_budget, reserve_attempt_budget};
+use super::attempt_budget::{attempt_month_key, release_attempt_budget, reserve_attempt_budget};
 use super::attempt_quota_receipt::{AttemptQuotaPhase, AttemptQuotaReceipt};
 use super::quota_keys::nats_kv_keys;
 use super::*;
@@ -167,7 +167,7 @@ async fn delayed_release_refunds_the_original_month() -> Result<(), Box<dyn std:
         .ok_or("invalid date")?;
     reservation.created_at = old_date.into();
     let limits = attempt_limits();
-    let mut record = new_attempt_record(&limits);
+    let mut record = QuotaRecord::with_limits(&limits);
     reserve_attempt_budget(&mut record, &reservation)?;
     store
         .records
@@ -181,7 +181,7 @@ async fn delayed_release_refunds_the_original_month() -> Result<(), Box<dyn std:
             phase: AttemptQuotaPhase::Held,
         },
     );
-    store.check_and_reserve(&reservation.tenant, 5, 11, 30, 70).await?;
+    store.check_and_reserve(&reservation.tenant, 5, 11, &limits).await?;
     assert!(store.release_attempt(&reservation, &limits).await?);
     let records = store.records.lock().await;
     let current = &records[&quota_key(&reservation.tenant)];
@@ -223,8 +223,12 @@ async fn nats_quota_seeds_the_current_key_from_the_legacy_record_once() -> Resul
     old.consume(10, 20);
     store.kv.create(&legacy, serde_json::to_vec(&old)?.into()).await?;
 
-    store.check_and_reserve(&colon, 5, 5, 3600, 7200).await?;
-    store.check_and_reserve(&colon, 5, 5, 3600, 7200).await?;
+    store
+        .check_and_reserve(&colon, 5, 5, &AttemptQuotaLimits::built_in())
+        .await?;
+    store
+        .check_and_reserve(&colon, 5, 5, &AttemptQuotaLimits::built_in())
+        .await?;
 
     let colon_record = store.quota_record(&colon).await?.ok_or("not found")?;
     assert_eq!(
@@ -313,14 +317,15 @@ fn receipts_older_than_the_retention_are_pruned() {
 async fn the_in_memory_store_refunds_a_lease_once() -> Result<(), Box<dyn std::error::Error>> {
     let store = InMemoryQuotaStore::new();
     let tenant = tenant("refund-once")?;
+    let limits = AttemptQuotaLimits::caps(1_000, 1_000);
     for _ in 0..2 {
-        store.check_and_reserve(&tenant, 30, 40, 1_000, 1_000).await?;
-        store.increment_active_leases(&tenant).await?;
+        store.check_and_reserve(&tenant, 30, 40, &limits).await?;
+        store.increment_active_leases(&tenant, &limits).await?;
     }
     let lease = LeaseId::new("lease-a");
     let at = SystemTime::now();
-    assert!(store.refund_release(&tenant, &lease, at, 30, 40).await?);
-    assert!(!store.refund_release(&tenant, &lease, at, 30, 40).await?);
+    assert!(store.refund_release(&tenant, &lease, at, 30, 40, &limits).await?);
+    assert!(!store.refund_release(&tenant, &lease, at, 30, 40, &limits).await?);
     let record = store.quota_record(&tenant).await?.ok_or("not found")?;
     assert_eq!(
         (record.cpu_seconds_used, record.wall_seconds_used, record.active_leases),
@@ -333,9 +338,10 @@ async fn nats_concurrent_refunds_of_one_lease_apply_once() -> Result<(), Box<dyn
     let (server, store) = local_attempt_store().await?;
     let other = NatsKvQuotaStore::new(jetstream::new(server.client.clone()), "atomic-quota").await?;
     let tenant = tenant("nats-refund")?;
+    let limits = AttemptQuotaLimits::caps(1_000, 1_000);
     for _ in 0..2 {
-        store.check_and_reserve(&tenant, 30, 40, 1_000, 1_000).await?;
-        store.increment_active_leases(&tenant).await?;
+        store.check_and_reserve(&tenant, 30, 40, &limits).await?;
+        store.increment_active_leases(&tenant, &limits).await?;
     }
     let lease = LeaseId::new("lease-a");
     let at = SystemTime::now();
@@ -344,7 +350,7 @@ async fn nats_concurrent_refunds_of_one_lease_apply_once() -> Result<(), Box<dyn
         let (tenant, lease) = (&tenant, &lease);
         async move {
             store
-                .refund_release(tenant, lease, at, 30, 40)
+                .refund_release(tenant, lease, at, 30, 40, &limits)
                 .await
                 .is_ok_and(|applied| applied)
         }
@@ -357,7 +363,7 @@ async fn nats_concurrent_refunds_of_one_lease_apply_once() -> Result<(), Box<dyn
         (30, 40, 1)
     );
     // A redo with the marker's timestamp lands on the same month record.
-    assert!(!other.refund_release(&tenant, &lease, at, 30, 40).await?);
+    assert!(!other.refund_release(&tenant, &lease, at, 30, 40, &limits).await?);
     Ok(())
 }
 async fn local_attempt_store() -> Result<(crate::test_support::LocalNats, NatsKvQuotaStore), Box<dyn std::error::Error>>
@@ -375,7 +381,9 @@ async fn giving_back_leaves_no_record(store: &dyn QuotaStore) -> Result<(), Box<
     store.record_snapshot_deleted(&tenant, 1).await?;
     assert!(store.quota_record(&tenant).await?.is_none());
 
-    store.check_and_reserve(&tenant, 1, 1, 10, 20).await?;
+    store
+        .check_and_reserve(&tenant, 1, 1, &AttemptQuotaLimits::caps(10, 20))
+        .await?;
     let record = store.quota_record(&tenant).await?.ok_or("not found")?;
     assert_eq!(
         (record.cap_cpu_seconds, record.cap_wall_seconds),
@@ -393,7 +401,12 @@ async fn a_refusal_leaves_no_record(store: &dyn QuotaStore) -> Result<(), Box<dy
         ..attempt_limits()
     };
     assert!(store.reserve_attempt(&attempt, &limits).await.is_err());
-    assert!(store.check_and_reserve(&tenant, 11, 1, 10, 20).await.is_err());
+    assert!(
+        store
+            .check_and_reserve(&tenant, 11, 1, &AttemptQuotaLimits::caps(10, 20))
+            .await
+            .is_err()
+    );
     let full = SnapshotQuota {
         count_cap: 0,
         ..SnapshotQuota::default()
@@ -423,7 +436,7 @@ async fn nats_attempts_recover_interrupted_budget_and_receipt_writes() -> Result
     let reservation = reservation("interrupted")?;
     let limits = attempt_limits();
     let key = attempt_month_key(&reservation)?.replace(':', "_");
-    let mut record = new_attempt_record(&limits);
+    let mut record = QuotaRecord::with_limits(&limits);
     reserve_attempt_budget(&mut record, &reservation)?;
     record.pending_attempt = Some(PendingAttemptQuota {
         receipt: AttemptQuotaReceipt {
@@ -531,7 +544,9 @@ fn tenant(s: &str) -> Result<TenantId, Box<dyn std::error::Error>> {
 #[tokio::test]
 async fn first_request_within_cap_succeeds() -> Result<(), Box<dyn std::error::Error>> {
     let store = InMemoryQuotaStore::new();
-    let result = store.check_and_reserve(&tenant("acme")?, 100, 300, 3600, 7200).await;
+    let result = store
+        .check_and_reserve(&tenant("acme")?, 100, 300, &AttemptQuotaLimits::built_in())
+        .await;
     assert!(result.is_ok());
     Ok(())
 }
@@ -539,8 +554,12 @@ async fn first_request_within_cap_succeeds() -> Result<(), Box<dyn std::error::E
 #[tokio::test]
 async fn request_exceeding_cpu_cap_is_denied() -> Result<(), Box<dyn std::error::Error>> {
     let store = InMemoryQuotaStore::new();
-    store.check_and_reserve(&tenant("acme")?, 3500, 300, 3600, 7200).await?;
-    let result = store.check_and_reserve(&tenant("acme")?, 200, 300, 3600, 7200).await;
+    store
+        .check_and_reserve(&tenant("acme")?, 3500, 300, &AttemptQuotaLimits::built_in())
+        .await?;
+    let result = store
+        .check_and_reserve(&tenant("acme")?, 200, 300, &AttemptQuotaLimits::built_in())
+        .await;
     assert!(matches!(result, Err(LeaseError::QuotaExceeded { .. })));
     Ok(())
 }
@@ -548,8 +567,12 @@ async fn request_exceeding_cpu_cap_is_denied() -> Result<(), Box<dyn std::error:
 #[tokio::test]
 async fn request_exceeding_wall_cap_is_denied() -> Result<(), Box<dyn std::error::Error>> {
     let store = InMemoryQuotaStore::new();
-    store.check_and_reserve(&tenant("acme")?, 100, 7000, 3600, 7200).await?;
-    let result = store.check_and_reserve(&tenant("acme")?, 100, 300, 3600, 7200).await;
+    store
+        .check_and_reserve(&tenant("acme")?, 100, 7000, &AttemptQuotaLimits::built_in())
+        .await?;
+    let result = store
+        .check_and_reserve(&tenant("acme")?, 100, 300, &AttemptQuotaLimits::built_in())
+        .await;
     assert!(matches!(result, Err(LeaseError::QuotaExceeded { .. })));
     Ok(())
 }
@@ -557,9 +580,13 @@ async fn request_exceeding_wall_cap_is_denied() -> Result<(), Box<dyn std::error
 #[tokio::test]
 async fn release_restores_capacity() -> Result<(), Box<dyn std::error::Error>> {
     let store = InMemoryQuotaStore::new();
-    store.check_and_reserve(&tenant("acme")?, 3500, 300, 3600, 7200).await?;
+    store
+        .check_and_reserve(&tenant("acme")?, 3500, 300, &AttemptQuotaLimits::built_in())
+        .await?;
     store.release(&tenant("acme")?, 3500, 300).await?;
-    let result = store.check_and_reserve(&tenant("acme")?, 200, 300, 3600, 7200).await;
+    let result = store
+        .check_and_reserve(&tenant("acme")?, 200, 300, &AttemptQuotaLimits::built_in())
+        .await;
     assert!(result.is_ok());
     Ok(())
 }
@@ -567,10 +594,10 @@ async fn release_restores_capacity() -> Result<(), Box<dyn std::error::Error>> {
 async fn different_tenants_have_independent_quotas() -> Result<(), Box<dyn std::error::Error>> {
     let store = InMemoryQuotaStore::new();
     store
-        .check_and_reserve(&tenant("tenant-a")?, 3500, 7000, 3600, 7200)
+        .check_and_reserve(&tenant("tenant-a")?, 3500, 7000, &AttemptQuotaLimits::built_in())
         .await?;
     let result = store
-        .check_and_reserve(&tenant("tenant-b")?, 100, 300, 3600, 7200)
+        .check_and_reserve(&tenant("tenant-b")?, 100, 300, &AttemptQuotaLimits::built_in())
         .await;
     assert!(result.is_ok());
     Ok(())
@@ -579,7 +606,9 @@ async fn different_tenants_have_independent_quotas() -> Result<(), Box<dyn std::
 #[tokio::test]
 async fn exact_cap_is_allowed() -> Result<(), Box<dyn std::error::Error>> {
     let store = InMemoryQuotaStore::new();
-    let result = store.check_and_reserve(&tenant("acme")?, 3600, 7200, 3600, 7200).await;
+    let result = store
+        .check_and_reserve(&tenant("acme")?, 3600, 7200, &AttemptQuotaLimits::built_in())
+        .await;
     assert!(result.is_ok());
     Ok(())
 }
@@ -587,7 +616,9 @@ async fn exact_cap_is_allowed() -> Result<(), Box<dyn std::error::Error>> {
 #[tokio::test]
 async fn one_over_cap_is_denied() -> Result<(), Box<dyn std::error::Error>> {
     let store = InMemoryQuotaStore::new();
-    let result = store.check_and_reserve(&tenant("acme")?, 3601, 7200, 3600, 7200).await;
+    let result = store
+        .check_and_reserve(&tenant("acme")?, 3601, 7200, &AttemptQuotaLimits::built_in())
+        .await;
     assert!(matches!(result, Err(LeaseError::QuotaExceeded { .. })));
     Ok(())
 }
@@ -657,7 +688,9 @@ async fn make_nats_store(
 async fn nats_kv_first_request_within_cap_succeeds() -> Result<(), Box<dyn std::error::Error>> {
     let bucket = format!("sandbox-quota-test-{}", crate::generated_ulid::generated_ulid());
     let (_server, store) = make_nats_store(&bucket).await?;
-    let result = store.check_and_reserve(&tenant("acme")?, 100, 300, 3600, 7200).await;
+    let result = store
+        .check_and_reserve(&tenant("acme")?, 100, 300, &AttemptQuotaLimits::built_in())
+        .await;
     assert!(result.is_ok());
     Ok(())
 }
@@ -666,8 +699,12 @@ async fn nats_kv_first_request_within_cap_succeeds() -> Result<(), Box<dyn std::
 async fn nats_kv_over_cap_is_denied() -> Result<(), Box<dyn std::error::Error>> {
     let bucket = format!("sandbox-quota-test-{}", crate::generated_ulid::generated_ulid());
     let (_server, store) = make_nats_store(&bucket).await?;
-    store.check_and_reserve(&tenant("acme")?, 3500, 300, 3600, 7200).await?;
-    let result = store.check_and_reserve(&tenant("acme")?, 200, 300, 3600, 7200).await;
+    store
+        .check_and_reserve(&tenant("acme")?, 3500, 300, &AttemptQuotaLimits::built_in())
+        .await?;
+    let result = store
+        .check_and_reserve(&tenant("acme")?, 200, 300, &AttemptQuotaLimits::built_in())
+        .await;
     assert!(matches!(result, Err(LeaseError::QuotaExceeded { .. })));
     Ok(())
 }
@@ -676,9 +713,13 @@ async fn nats_kv_over_cap_is_denied() -> Result<(), Box<dyn std::error::Error>> 
 async fn nats_kv_release_restores_capacity() -> Result<(), Box<dyn std::error::Error>> {
     let bucket = format!("sandbox-quota-test-{}", crate::generated_ulid::generated_ulid());
     let (_server, store) = make_nats_store(&bucket).await?;
-    store.check_and_reserve(&tenant("acme")?, 3500, 300, 3600, 7200).await?;
+    store
+        .check_and_reserve(&tenant("acme")?, 3500, 300, &AttemptQuotaLimits::built_in())
+        .await?;
     store.release(&tenant("acme")?, 3500, 300).await?;
-    let result = store.check_and_reserve(&tenant("acme")?, 200, 300, 3600, 7200).await;
+    let result = store
+        .check_and_reserve(&tenant("acme")?, 200, 300, &AttemptQuotaLimits::built_in())
+        .await;
     assert!(result.is_ok());
     Ok(())
 }
@@ -697,11 +738,17 @@ async fn nats_kv_concurrent_reserves_do_not_double_spend() -> Result<(), Box<dyn
 
     let s1 = std::sync::Arc::clone(&store);
     let t1 = t.clone();
-    let task1 = tokio::spawn(async move { s1.check_and_reserve(&t1, half_cpu, half_wall, cap_cpu, cap_wall).await });
+    let task1 = tokio::spawn(async move {
+        s1.check_and_reserve(&t1, half_cpu, half_wall, &AttemptQuotaLimits::caps(cap_cpu, cap_wall))
+            .await
+    });
 
     let s2 = std::sync::Arc::clone(&store);
     let t2 = t.clone();
-    let task2 = tokio::spawn(async move { s2.check_and_reserve(&t2, half_cpu, half_wall, cap_cpu, cap_wall).await });
+    let task2 = tokio::spawn(async move {
+        s2.check_and_reserve(&t2, half_cpu, half_wall, &AttemptQuotaLimits::caps(cap_cpu, cap_wall))
+            .await
+    });
 
     let r1 = task1.await?;
     let r2 = task2.await?;

@@ -262,7 +262,7 @@ pub async fn open_turn<'a>(
                     crate::runtime_execution_memory::restored_steering_message,
                 );
             }
-            let user = TurnOpening::user_turn(job);
+            let user = job.user_turn();
             let mut recovery_line = RouteRecoveryLine::default();
             let mut record = InterruptionRecord::new();
             interrupt_turn(
@@ -631,7 +631,7 @@ pub async fn run_prompt(mut seams: TurnRunSeams<'_, '_>, turn: TurnRun<'_>) -> R
         finish_trace,
     } = *ready;
 
-    let user = TurnOpening::user_turn(turn.job);
+    let user = turn.job.user_turn();
     let mut suffix = TurnSuffix::resuming(opening.within_turn_suffix.clone())
         .with_clock(seams.clock)
         .with_tool_progress(turn.config.tool_progress)

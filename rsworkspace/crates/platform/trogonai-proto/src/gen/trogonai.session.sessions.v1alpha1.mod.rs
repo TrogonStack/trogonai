@@ -3,6 +3,7 @@
 include!("trogonai.session.sessions.v1alpha1.session_id.rs");
 include!("trogonai.session.sessions.v1alpha1.session_ordinal.rs");
 include!("trogonai.session.sessions.v1alpha1.session_position_ref.rs");
+include!("trogonai.session.sessions.v1alpha1.token_usage.rs");
 #[allow(
     non_camel_case_types,
     dead_code,
@@ -23,12 +24,17 @@ pub mod __buffa {
         include!("trogonai.session.sessions.v1alpha1.session_id.__view.rs");
         include!("trogonai.session.sessions.v1alpha1.session_ordinal.__view.rs");
         include!("trogonai.session.sessions.v1alpha1.session_position_ref.__view.rs");
+        include!("trogonai.session.sessions.v1alpha1.token_usage.__view.rs");
     }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__SESSION_ID_JSON_ANY);
         reg.register_json_any(super::__SESSION_ORDINAL_JSON_ANY);
         reg.register_json_any(super::__SESSION_POSITION_REF_JSON_ANY);
+        reg.register_json_any(super::__TOKEN_USAGE_JSON_ANY);
+        reg.register_json_any(super::__MODALITY_TOKEN_COUNT_JSON_ANY);
+        reg.register_json_any(super::__PRICE_RATE_ID_JSON_ANY);
+        reg.register_json_any(super::__COST_JSON_ANY);
     }
 }
 #[doc(inline)]
@@ -43,5 +49,21 @@ pub use self::__buffa::view::SessionOrdinalOwnedView;
 pub use self::__buffa::view::SessionPositionRefView;
 #[doc(inline)]
 pub use self::__buffa::view::SessionPositionRefOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::TokenUsageView;
+#[doc(inline)]
+pub use self::__buffa::view::TokenUsageOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ModalityTokenCountView;
+#[doc(inline)]
+pub use self::__buffa::view::ModalityTokenCountOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::PriceRateIdView;
+#[doc(inline)]
+pub use self::__buffa::view::PriceRateIdOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::CostView;
+#[doc(inline)]
+pub use self::__buffa::view::CostOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

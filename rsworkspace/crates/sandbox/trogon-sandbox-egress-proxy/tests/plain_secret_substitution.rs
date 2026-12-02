@@ -66,7 +66,7 @@ async fn upstream() -> TestResult<(u16, Captured)> {
                 let mut buf = Vec::new();
                 let mut chunk = [0u8; 1024];
                 loop {
-                    let n = stream.read(&mut chunk).await.map_or(0, |read| read);
+                    let n = stream.read(&mut chunk).await.unwrap_or(0);
                     if n == 0 {
                         break;
                     }
@@ -81,7 +81,7 @@ async fn upstream() -> TestResult<(u16, Captured)> {
                         let length = text
                             .lines()
                             .find_map(|line| line.strip_prefix("content-length: "))
-                            .map_or(0, |value| value.trim().parse::<usize>().map_or(0, |n| n));
+                            .map_or(0, |value| value.trim().parse::<usize>().unwrap_or(0));
                         buf.len() >= head + length
                     };
                     if done {
@@ -251,7 +251,7 @@ fn message_end(buf: &[u8]) -> Option<usize> {
     let length = text
         .lines()
         .find_map(|line| line.strip_prefix("content-length: "))
-        .map_or(0, |value| value.trim().parse::<usize>().map_or(0, |n| n));
+        .map_or(0, |value| value.trim().parse::<usize>().unwrap_or(0));
     (buf.len() >= head + length).then_some(head + length)
 }
 
@@ -273,7 +273,7 @@ async fn reflecting_upstream() -> TestResult<(u16, Captured)> {
                 let mut chunk = [0u8; 1024];
                 loop {
                     let Some(end) = message_end(&buf) else {
-                        let n = stream.read(&mut chunk).await.map_or(0, |read| read);
+                        let n = stream.read(&mut chunk).await.unwrap_or(0);
                         if n == 0 {
                             return;
                         }

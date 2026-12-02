@@ -10,12 +10,12 @@ use futures_core::Stream;
 use trogonai_harness_host::{HttpError, HttpRequest, HttpResponse, HttpTransport};
 
 use super::records::{invalid, read_records};
-use super::schema::Event;
+use super::schema::{Event, Redaction};
 use super::scrub::ScrubPolicy;
 
 struct Exchange {
     request: Event,
-    scrubbed: bool,
+    redaction: Redaction,
     response: Option<Result<Head, HttpError>>,
     body: VecDeque<Result<Bytes, HttpError>>,
     complete: bool,
@@ -55,7 +55,7 @@ impl ReplayHttpTransport {
                     record.request_index,
                     Exchange {
                         request: record.event,
-                        scrubbed: record.scrubbed,
+                        redaction: record.redaction,
                         response: None,
                         body: VecDeque::new(),
                         complete: false,
@@ -69,8 +69,8 @@ impl ReplayHttpTransport {
             if exchange.complete {
                 return Err(invalid("event after exchange completed"));
             }
-            if record.scrubbed != exchange.scrubbed {
-                return Err(invalid("mixed raw and scrubbed exchange"));
+            if record.redaction != exchange.redaction {
+                return Err(invalid("mixed redaction levels in one exchange"));
             }
             match record.event {
                 Event::Response { status, headers } if exchange.response.is_none() => {
@@ -122,9 +122,14 @@ impl ReplayHttpTransport {
     }
 }
 
-fn matches_request(expected: &Event, request: &HttpRequest, scrubbed: bool, policy: &ScrubPolicy) -> io::Result<bool> {
+fn matches_request(
+    expected: &Event,
+    request: &HttpRequest,
+    redaction: Redaction,
+    policy: &ScrubPolicy,
+) -> io::Result<bool> {
     let mut actual = Event::request(request);
-    if scrubbed {
+    if redaction == Redaction::Fixture {
         policy.scrub_request(&mut actual)?;
     }
     match (expected, actual) {
@@ -162,7 +167,7 @@ impl HttpTransport for ReplayHttpTransport {
         let Some(next) = exchanges.front() else {
             return Err(HttpError::InvalidRequest("HTTP replay exhausted".into()));
         };
-        if !matches_request(&next.request, &request, next.scrubbed, &self.policy)
+        if !matches_request(&next.request, &request, next.redaction, &self.policy)
             .map_err(|error| HttpError::InvalidRequest(error.to_string()))?
         {
             return Err(HttpError::InvalidRequest(

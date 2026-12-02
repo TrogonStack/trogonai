@@ -1,0 +1,83 @@
+edition = "2024";
+
+package trogonai.model_access.provider_management.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/timestamp.proto";
+import "google/type/money.proto";
+import "trogonai/agents/agents/v1alpha1/digest.proto";
+import "trogonai/model_access/provider_connections/v1alpha1/identity.proto";
+import "trogonai/model_access/provider_management/v1alpha1/actions.proto";
+import "trogonai/model_access/provider_management/v1alpha1/formats.proto";
+import "trogonai/model_access/provider_management/v1alpha1/pricing.proto";
+
+enum ProviderManagedServiceReadiness {
+  PROVIDER_MANAGED_SERVICE_READINESS_UNSPECIFIED = 0;
+  PROVIDER_MANAGED_SERVICE_READINESS_READY = 1;
+  PROVIDER_MANAGED_SERVICE_READINESS_NOT_READY = 2;
+}
+
+enum ProviderManagedServiceCreditKind {
+  PROVIDER_MANAGED_SERVICE_CREDIT_KIND_UNSPECIFIED = 0;
+  PROVIDER_MANAGED_SERVICE_CREDIT_KIND_STARTER_CREDITS = 1;
+}
+
+enum ProviderManagedServiceAction {
+  PROVIDER_MANAGED_SERVICE_ACTION_UNSPECIFIED = 0;
+  PROVIDER_MANAGED_SERVICE_ACTION_BILLING = 1;
+  PROVIDER_MANAGED_SERVICE_ACTION_REFRESH = 2;
+  PROVIDER_MANAGED_SERVICE_ACTION_DISABLE = 3;
+}
+
+// Billing/credits are observations of a managed service, not an ordinary
+// connection's authentication mode. Displayed balance and Ready status do not
+// reserve funds, authorize spending or attest successful model access.
+message ManagedProviderServiceOverview {
+  trogonai.model_access.provider_connections.v1alpha1.ProviderConnectionId connection_id = 1;
+  google.type.Money balance = 2 [(buf.validate.field).cel = {
+    id: "managed_provider_service.balance_money"
+    message: "balance requires an uppercase ISO currency and normalized money"
+    expression: "this.currency_code.matches('^[A-Z]{3}$') && this.nanos >= -999999999 && this.nanos <= 999999999 && (this.units == 0 || (this.units > 0 ? this.nanos >= 0 : this.nanos <= 0))"
+  }];
+  ProviderManagedServiceCreditKind credit_kind = 3 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+  ProviderManagedServiceReadiness readiness = 4 [(buf.validate.field).enum = {
+    defined_only: true
+    not_in: [0]
+  }];
+  uint64 included_model_count = 5;
+  uint64 billing_required_model_count = 6;
+  // Available UI capabilities only; neither authorization nor mutation proof.
+  repeated ProviderManagedServiceAction actions = 7 [(buf.validate.field).repeated = {
+    unique: true
+    items: {
+      enum: {
+        defined_only: true
+        not_in: [0]
+      }
+    }
+  }];
+  google.protobuf.Timestamp observed_at = 8;
+  string credit_display_name = 9;
+  repeated ProviderManagementActionCapability action_capabilities = 10;
+}
+
+message ProviderSavedRouteModel {
+  trogonai.model_access.provider_connections.v1alpha1.ProviderModelIdentifier identifier = 1 [features.field_presence = LEGACY_REQUIRED];
+  ProviderApiFormatSet formats = 2;
+  ProviderModelPricing pricing = 3;
+  repeated ProviderManagementActionCapability action_capabilities = 4;
+}
+
+// Projection of the saved provider's current routing state. Keep it separate
+// from draft discovery previews and access probes. A listed model is not an
+// admitted managed Session route or proof that a request can succeed.
+message ProviderSavedRouteProjection {
+  trogonai.model_access.provider_connections.v1alpha1.ProviderConnectionId connection_id = 1;
+  trogonai.agents.agents.v1alpha1.Digest configuration_digest = 2;
+  uint64 observed_revision = 3 [(buf.validate.field).uint64.gt = 0];
+  google.protobuf.Timestamp observed_at = 4;
+  repeated ProviderSavedRouteModel models = 5;
+}

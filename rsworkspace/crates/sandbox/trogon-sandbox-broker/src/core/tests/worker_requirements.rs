@@ -38,12 +38,9 @@ async fn assert_no_worker_quota(provider: ProviderKind, expected_reservations: u
             tenant: &TenantId,
             cpu: u32,
             ttl: u32,
-            cpu_cap: u32,
-            wall_cap: u32,
+            limits: &AttemptQuotaLimits,
         ) -> Result<(), LeaseError> {
-            self.inner
-                .check_and_reserve(tenant, cpu, ttl, cpu_cap, wall_cap)
-                .await?;
+            self.inner.check_and_reserve(tenant, cpu, ttl, limits).await?;
             self.reserved.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
@@ -61,8 +58,12 @@ async fn assert_no_worker_quota(provider: ProviderKind, expected_reservations: u
             self.inner.check_active_lease_cap(tenant).await
         }
 
-        async fn increment_active_leases(&self, tenant: &TenantId) -> Result<(), crate::quota::QuotaStoreError> {
-            self.inner.increment_active_leases(tenant).await
+        async fn increment_active_leases(
+            &self,
+            tenant: &TenantId,
+            limits: &AttemptQuotaLimits,
+        ) -> Result<(), crate::quota::QuotaStoreError> {
+            self.inner.increment_active_leases(tenant, limits).await
         }
 
         async fn decrement_active_leases(&self, tenant: &TenantId) -> Result<(), crate::quota::QuotaStoreError> {
@@ -96,8 +97,9 @@ async fn assert_no_worker_quota(provider: ProviderKind, expected_reservations: u
             &self,
             tenant: &TenantId,
             cpu_seconds: u32,
+            limits: &AttemptQuotaLimits,
         ) -> Result<(), crate::quota::QuotaStoreError> {
-            self.inner.record_prewarm_dispatch(tenant, cpu_seconds).await
+            self.inner.record_prewarm_dispatch(tenant, cpu_seconds, limits).await
         }
 
         async fn record_prewarm_release(
@@ -183,7 +185,7 @@ fn thirty_second_registry() -> Arc<InMemoryWorkerRegistry> {
 /// naming what came back instead.
 fn unsatisfied(response: LeaseResponse) -> Result<CapabilityRequirements, Box<dyn Error>> {
     match response {
-        LeaseResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities { requirements }) => Ok(requirements),
+        LeaseResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities { requirements }) => Ok(*requirements),
         other => Err(format!("expected NoWorkerSatisfiesCapabilities, got {other:?}").into()),
     }
 }

@@ -2,3 +2,8 @@ exports_files([
     "config.toml",
     "mise.lock",
 ])
+
+exports_files(
+    ["lib/proto-typescript.sh"],
+    visibility = ["//tsworkspace/packages/proto:__pkg__"],
+)

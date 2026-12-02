@@ -908,7 +908,7 @@ fn public_tool_runner_unsent_reopen_updates_actual_acp_elicitation_source() {
                 input_responder: Some(&responder),
                 continuation: None,
                 access: Access::Unrestricted,
-                traceparent: None,
+                meta: trogonai_harness_mcp::runtime::CallMeta::default(),
             },
         },
         &mut ask,
@@ -2050,11 +2050,13 @@ fn exported_acp_prompt_reports_a_cancelled_approval_wait() {
     assert_eq!(evaluated["decision"], "denied");
 }
 
-/// A host broker with one echo tool. It keeps the `traceparent` of every
-/// call so a test can see what the host would send as `_meta`.
+/// A host broker with one echo tool. It keeps the `traceparent` and
+/// idempotency key of every call so a test can see what the host would send
+/// as `_meta`.
 #[derive(Default)]
 struct BrokeredEcho {
     traceparents: std::sync::Mutex<Vec<Option<String>>>,
+    idempotency_keys: std::sync::Mutex<Vec<Option<String>>>,
 }
 
 #[async_trait(?Send)]
@@ -2132,7 +2134,7 @@ impl crate::mcp_broker::AcpMcpBroker for BrokeredEcho {
         &self,
         _name: &str,
         _arguments_json: &str,
-        traceparent: Option<&str>,
+        meta: trogonai_harness_mcp::runtime::CallMeta<'_>,
         _cancel: &trogonai_harness_host::CancelToken,
         _progress: &mut dyn for<'a> FnMut(&'a str),
         requests: Option<&dyn crate::mcp_broker::EngineRequestObserver>,
@@ -2141,7 +2143,11 @@ impl crate::mcp_broker::AcpMcpBroker for BrokeredEcho {
         self.traceparents
             .lock()
             .expect("not poisoned")
-            .push(traceparent.map(str::to_owned));
+            .push(meta.traceparent.map(str::to_owned));
+        self.idempotency_keys
+            .lock()
+            .expect("not poisoned")
+            .push(meta.idempotency_key.map(str::to_owned));
         if let Some(requests) = requests {
             requests.engine_request(BROKERED_ENGINE_HANDLE);
         }
@@ -2273,6 +2279,11 @@ fn a_brokered_mcp_call_carries_its_tool_spans_traceparent_to_the_host() {
     assert_eq!(
         broker.traceparents.lock().expect("not poisoned").as_slice(),
         [Some(echo_span.traceparent())]
+    );
+    let keys = broker.idempotency_keys.lock().expect("not poisoned");
+    assert!(
+        matches!(keys.as_slice(), [Some(key)] if key.len() == 64),
+        "the host is given the call's idempotency key: {keys:?}"
     );
 }
 
@@ -2420,7 +2431,7 @@ fn a_subagents_call_reaches_a_session_mcp_tool_nothing_advertised() {
             input_responder: None,
             continuation: None,
             access: trogonai_harness_mcp::runtime::Access::Unrestricted,
-            traceparent: None,
+            meta: trogonai_harness_mcp::runtime::CallMeta::default(),
         },
     ))
     .expect("the call can be made");

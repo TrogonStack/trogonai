@@ -411,7 +411,7 @@ fn without_a_session_runtime_there_is_nothing_to_call() {
         input_responder: None,
         continuation: None,
         access: Access::Unrestricted,
-        traceparent: None,
+        meta: trogonai_harness_mcp::runtime::CallMeta::default(),
     };
 
     let result = futures_executor::block_on(mcp_call_tool(

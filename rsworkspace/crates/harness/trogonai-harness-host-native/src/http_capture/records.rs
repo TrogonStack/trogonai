@@ -1,5 +1,6 @@
 use std::io::{self, BufRead};
 
+use super::constants::SCHEMA_VERSION;
 use super::schema::{Event, Record};
 
 pub(super) fn invalid(message: &str) -> io::Error {
@@ -10,7 +11,7 @@ pub(super) fn read_records(reader: impl BufRead) -> io::Result<Vec<Record>> {
     let mut records = Vec::new();
     for (index, line) in reader.lines().enumerate() {
         let record: Record = serde_json::from_str(&line?).map_err(io::Error::other)?;
-        if record.schema_version != 1 || record.transport != "http" {
+        if record.schema_version != SCHEMA_VERSION || record.transport != "http" {
             return Err(invalid("unsupported HTTP capture schema or transport"));
         }
         if record.sequence != index as u64 + 1 || record.request_index == 0 {

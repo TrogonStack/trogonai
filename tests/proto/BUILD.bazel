@@ -27,3 +27,24 @@ py_test(
     },
     main = "test_validate.py",
 )
+
+py_test(
+    name = "provider_management_roundtrip_test",
+    timeout = "long",
+    srcs = ["provider_management/test_roundtrip.py"],
+    data = [
+        "provider_management/rejected-json.json",
+        "validate.py",
+        "//proto:buf.lock",
+        "//proto:buf.yaml",
+        "//.config/bazel:buf",
+        "//.config/mise:config.toml",
+        "//proto:buf_cache",
+        "//proto:sources",
+    ] + glob(["provider_management/fixtures/*.json"]),
+    env = {
+        "PROVIDER_TEST_BUF": "$(rootpath //.config/bazel:buf)",
+        "PROVIDER_TEST_BUF_CACHE": "$(rootpath //proto:buf_cache)",
+    },
+    main = "provider_management/test_roundtrip.py",
+)

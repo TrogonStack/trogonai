@@ -472,13 +472,7 @@ impl BrokerCore {
             Ok(())
         } else {
             self.quota
-                .check_and_reserve(
-                    tenant,
-                    cpu_seconds,
-                    wall_seconds,
-                    self.config.default_cpu_cap,
-                    self.config.default_wall_cap,
-                )
+                .check_and_reserve(tenant, cpu_seconds, wall_seconds, &self.quota_limits())
                 .await
         }
     }

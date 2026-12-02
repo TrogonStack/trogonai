@@ -18,6 +18,7 @@ use crate::idempotency::InMemoryIdempotencyStore;
 use crate::image_policy::{InMemoryImageAllowList, TenantImagePolicy};
 use crate::limits::{InMemoryTenantLimits, TenantLimit};
 use crate::metrics::BrokerMetrics;
+use crate::quota::AttemptQuotaLimits;
 use crate::quota::InMemoryQuotaStore;
 use crate::worker_registry::InMemoryWorkerRegistry;
 
@@ -171,11 +172,10 @@ impl QuotaStore for CountingQuotaStore {
         tenant: &TenantId,
         cpu: u32,
         ttl: u32,
-        cpu_cap: u32,
-        wall_cap: u32,
+        limits: &AttemptQuotaLimits,
     ) -> Result<(), LeaseError> {
         self.count.fetch_add(1, Ordering::SeqCst);
-        self.inner.check_and_reserve(tenant, cpu, ttl, cpu_cap, wall_cap).await
+        self.inner.check_and_reserve(tenant, cpu, ttl, limits).await
     }
 
     async fn release(&self, tenant: &TenantId, cpu: u32, ttl: u32) -> Result<(), crate::quota::QuotaStoreError> {
@@ -190,8 +190,12 @@ impl QuotaStore for CountingQuotaStore {
         self.inner.check_active_lease_cap(tenant).await
     }
 
-    async fn increment_active_leases(&self, tenant: &TenantId) -> Result<(), crate::quota::QuotaStoreError> {
-        self.inner.increment_active_leases(tenant).await
+    async fn increment_active_leases(
+        &self,
+        tenant: &TenantId,
+        limits: &AttemptQuotaLimits,
+    ) -> Result<(), crate::quota::QuotaStoreError> {
+        self.inner.increment_active_leases(tenant, limits).await
     }
 
     async fn decrement_active_leases(&self, tenant: &TenantId) -> Result<(), crate::quota::QuotaStoreError> {
@@ -225,8 +229,9 @@ impl QuotaStore for CountingQuotaStore {
         &self,
         tenant: &TenantId,
         cpu_seconds: u32,
+        limits: &AttemptQuotaLimits,
     ) -> Result<(), crate::quota::QuotaStoreError> {
-        self.inner.record_prewarm_dispatch(tenant, cpu_seconds).await
+        self.inner.record_prewarm_dispatch(tenant, cpu_seconds, limits).await
     }
 
     async fn record_prewarm_release(

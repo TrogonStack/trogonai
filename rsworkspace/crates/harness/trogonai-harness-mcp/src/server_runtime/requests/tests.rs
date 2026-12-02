@@ -267,6 +267,7 @@ fn a_version_that_could_close_the_handshake_early_cannot() {
 }
 
 const TRACEPARENT: &str = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01";
+const IDEMPOTENCY_KEY: &str = "4f2a";
 
 fn traced(protocol: StdioProtocol, progress_token: Option<u64>) -> Value {
     parsed(&build_tool_call_request(&ToolCallRequest {
@@ -276,7 +277,10 @@ fn traced(protocol: StdioProtocol, progress_token: Option<u64>) -> Value {
         protocol,
         progress_token,
         app_version: "1",
-        traceparent: Some(TRACEPARENT),
+        meta: crate::runtime::CallMeta {
+            traceparent: Some(TRACEPARENT),
+            idempotency_key: Some(IDEMPOTENCY_KEY),
+        },
         ..ToolCallRequest::default()
     }))
 }
@@ -287,17 +291,18 @@ fn a_traced_call_puts_traceparent_at_the_root_of_meta_beside_the_modern_metadata
 
     let meta = &value["params"]["_meta"];
     assert_eq!(meta["traceparent"], TRACEPARENT);
+    assert_eq!(meta["live.trogon/idempotencyKey"], IDEMPOTENCY_KEY);
     assert_eq!(meta["progressToken"], 3);
     assert!(meta["io.modelcontextprotocol/protocolVersion"].is_string());
 }
 
 #[test]
-fn a_legacy_server_gets_meta_for_the_traceparent_even_without_a_progress_token() {
+fn a_legacy_server_gets_meta_for_the_call_even_without_a_progress_token() {
     let value = traced(StdioProtocol::Legacy, None);
 
     assert_eq!(
         value["params"]["_meta"],
-        serde_json::json!({ "traceparent": TRACEPARENT })
+        serde_json::json!({ "traceparent": TRACEPARENT, "live.trogon/idempotencyKey": IDEMPOTENCY_KEY })
     );
     assert_eq!(value["params"]["name"], "read");
 }
