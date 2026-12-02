@@ -176,6 +176,7 @@ fn generate_session(home: &Path, target_mb: usize) -> Generated {
                 images: Vec::new(),
                 work_id: None,
                 message_id: None,
+                operations: Vec::new(),
             }),
             ConversationEvent::Assistant(ConversationAssistant {
                 text: assistant_text.clone(),

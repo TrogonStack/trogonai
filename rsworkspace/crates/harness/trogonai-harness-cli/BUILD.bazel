@@ -90,6 +90,7 @@ workspace_crate(
         "openai_responses_wire": {"tags": ["manual"]},
         "opencode_built_in": {"tags": ["manual"]},
         "openrouter_built_in": {"tags": ["manual"]},
+        "operation_replay_acp": {"tags": ["manual"]},
         "policy_enforcement_entry": {"tags": ["manual"]},
         "production_auth_entry_point": {"tags": ["manual"]},
         "prompt_hooks_acp": {"tags": ["manual"]},

@@ -86,6 +86,9 @@ pub struct ConversationUser {
     /// written when present, so a record without one reads the same as
     /// before ids were kept.
     pub message_id: Option<String>,
+    /// The prompts a client named that this turn answers. Only written when
+    /// there are any.
+    pub operations: Vec<trogonai_harness_types::TurnOperation>,
 }
 
 /// A tool call in a conversation record.
@@ -551,6 +554,7 @@ fn append_assistant_turn(
         images: entry.user.images.clone(),
         work_id: entry.user.work_id.as_ref().map(|id| id.as_str().to_owned()),
         message_id: entry.user.message_id.as_ref().map(|id| id.as_str().to_owned()),
+        operations: entry.user.operations.clone(),
     }));
     append_execution_conversation_events(events, &entry.execution)?;
     let follows_standalone = entry
@@ -581,6 +585,7 @@ fn append_interrupted_turn(
         images: entry.user.images.clone(),
         work_id: entry.user.work_id.as_ref().map(|id| id.as_str().to_owned()),
         message_id: entry.user.message_id.as_ref().map(|id| id.as_str().to_owned()),
+        operations: entry.user.operations.clone(),
     }));
     append_execution_conversation_events(events, &entry.execution)?;
     if let Some(call) = &entry.tool_call {
@@ -1112,6 +1117,12 @@ fn user_json(user: &ConversationUser) -> Value {
     if let Some(message_id) = &user.message_id {
         object.insert("message_id".to_owned(), Value::from(message_id.as_str()));
     }
+    if !user.operations.is_empty() {
+        object.insert(
+            "operations".to_owned(),
+            crate::durable_turn::turn_operations_json(&user.operations),
+        );
+    }
     Value::Object(object)
 }
 
@@ -1453,11 +1464,18 @@ fn parse_user(payload: &Value) -> Result<ConversationUser, ConversationEventErro
         .collect::<Result<Vec<_>, _>>()?;
     let work_id = optional_string(object.get("work_id"))?;
     let message_id = optional_string(object.get("message_id"))?;
+    let operations = match object.get("operations") {
+        None => Vec::new(),
+        Some(operations) => {
+            crate::durable_turn::parse_turn_operations(operations).ok_or(ConversationEventError::InvalidFrame)?
+        }
+    };
     Ok(ConversationUser {
         text,
         images,
         work_id,
         message_id,
+        operations,
     })
 }
 

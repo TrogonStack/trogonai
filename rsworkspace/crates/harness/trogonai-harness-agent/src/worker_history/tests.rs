@@ -48,6 +48,7 @@ fn assistant_turn_images_are_read_from_the_user_half() {
             images: vec![image(1, "/snap.png")],
             work_id: None,
             message_id: None,
+            operations: Vec::new(),
         },
         assistant: String::new(),
         execution: Default::default(),

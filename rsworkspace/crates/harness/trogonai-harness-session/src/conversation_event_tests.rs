@@ -7,6 +7,7 @@ use trogonai_harness_types::id::{ToolCallId, ToolName};
 use trogonai_harness_types::memory::ToolResultMemory;
 use trogonai_harness_types::persisted_result::PersistedToolResult;
 use trogonai_harness_types::tool_image::ToolImage;
+use trogonai_harness_types::{ContentHash, OperationId, TurnOperation};
 use trogonai_harness_types::{ToolOutputFragment, ToolStructuredContent};
 
 use super::*;
@@ -61,6 +62,7 @@ fn a_user_frame_keeps_what_identifies_each_attached_image() {
             images: vec![image.clone()],
             work_id: None,
             message_id: None,
+            operations: Vec::new(),
         }),
     };
     let encoded = encode_conversation_frame(&envelope).expect("a frame");
@@ -82,6 +84,7 @@ fn a_user_frame_keeps_the_id_its_message_was_accepted_under() {
             images: Vec::new(),
             work_id: None,
             message_id: message_id.map(str::to_owned),
+            operations: Vec::new(),
         }),
     };
     let named = encode_conversation_frame(&envelope(Some("m1"))).expect("a frame");
@@ -95,6 +98,38 @@ fn a_user_frame_keeps_the_id_its_message_was_accepted_under() {
         !unnamed.contains("message_id"),
         "a frame without an id is written as it always was: {unnamed}"
     );
+}
+
+#[test]
+fn a_user_frame_keeps_the_prompts_a_client_named() {
+    let envelope = |operations: Vec<TurnOperation>| ConversationEnvelope {
+        compatibility_usage_totals: None,
+        schema_version: CONVERSATION_SCHEMA_VERSION,
+        seq: 1,
+        timestamp_ms: 1,
+        event: ConversationEvent::User(ConversationUser {
+            text: "look".to_owned(),
+            images: Vec::new(),
+            work_id: None,
+            message_id: None,
+            operations,
+        }),
+    };
+    let operations = vec![TurnOperation {
+        id: OperationId::new("op-1").expect("an id"),
+        fingerprint: ContentHash::of(b"look"),
+        answer: Some(serde_json::json!({"stopReason": "end_turn"})),
+    }];
+    let named = encode_conversation_frame(&envelope(operations.clone())).expect("a frame");
+    let ConversationEvent::User(decoded) = decode_conversation_envelope(&named).expect("it decodes").event else {
+        panic!("a user frame decodes to a user event");
+    };
+    assert_eq!(decoded.operations, operations);
+
+    let unnamed = encode_conversation_frame(&envelope(Vec::new())).expect("a frame");
+    assert!(!unnamed.contains("operations"), "{unnamed}");
+    let broken = named.replace("\"op-1\"", "\"\"");
+    assert!(decode_conversation_envelope(&broken).is_err(), "{broken}");
 }
 
 #[test]
@@ -374,6 +409,7 @@ fn legacy_batches_remain_readable_but_cannot_mix_with_singular_data() {
         images: vec![],
         work_id: None,
         message_id: None,
+        operations: Vec::new(),
     });
     let complete = ConversationEvent::TurnCompleted(ConversationTurnCompleted {
         files: vec![],

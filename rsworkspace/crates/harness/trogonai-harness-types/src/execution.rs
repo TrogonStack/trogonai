@@ -3,7 +3,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::chat::{ImageAttachment, ProviderReplay, ToolCall};
+use crate::hash::ContentHash;
 use crate::id::{MessageId, ToolCallId, ToolName, WorkId};
+use crate::operation_id::OperationId;
 use crate::persisted_result::{PersistedToolResult, PersistedToolStatus};
 use crate::turn::TurnSummary;
 
@@ -266,6 +268,22 @@ impl ExecutionMemory {
     }
 }
 
+/// A prompt a client named, kept with the turn it started or continued.
+///
+/// What a retry of that prompt needs after the process that ran it is gone:
+/// which prompt it was, and how it was answered.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnOperation {
+    /// The name the client gave the prompt.
+    pub id: OperationId,
+    /// Digest of the prompt and the policy it ran under, so the name cannot
+    /// be reused for another prompt.
+    pub fingerprint: ContentHash,
+    /// The response a retry is answered with, once there is one. A turn that
+    /// was cut off before it answered has none.
+    pub answer: Option<serde_json::Value>,
+}
+
 /// What the user submitted to start a turn.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserTurn {
@@ -280,6 +298,11 @@ pub struct UserTurn {
     /// before ids were kept, which a replay then names afresh.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message_id: Option<MessageId>,
+    /// The prompts a client named that this turn answers: the one that
+    /// started it, then any that continued it. Empty on a turn no client
+    /// named, and on every turn stored before names were kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub operations: Vec<TurnOperation>,
 }
 
 impl UserTurn {
@@ -290,6 +313,7 @@ impl UserTurn {
             images: Vec::new(),
             work_id: None,
             message_id: None,
+            operations: Vec::new(),
         }
     }
 

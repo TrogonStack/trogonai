@@ -10,9 +10,9 @@ use futures_util::lock::{Mutex, MutexGuard};
 use trogonai_harness_agent::kernel_snapshot::KernelSnapshot;
 use trogonai_harness_agent::portable_journal::JournalError;
 use trogonai_harness_config::MaxAgentSteps;
-use trogonai_harness_contracts::ExecutionPolicy;
 use trogonai_harness_contracts::permission::PermissionMode;
 use trogonai_harness_contracts::provider::ToolChoice;
+use trogonai_harness_contracts::{ExecutionPolicy, ExecutionTerminal};
 use trogonai_harness_host::CancelToken;
 use trogonai_harness_permissions::grant::SessionGrants;
 use trogonai_harness_permissions::rule::PermissionRuleSet;
@@ -26,14 +26,18 @@ use trogonai_harness_types::{
 };
 use trogonai_harness_workspace::root::WorkspaceRoot;
 
-use trogonai_harness_types::ProviderUsage;
+use trogonai_harness_types::history::HistoryTurn;
+use trogonai_harness_types::{ProviderUsage, TurnOperation, UserTurn};
 
 use crate::context_used::ContextUsed;
+use crate::execution_policy::{MAX_RETAINED_OPERATIONS, MemoryExecutionPolicy};
 use crate::history_turn_committer::HistoryTurnCommitter;
 use crate::jsonrpc::RequestId;
 use crate::kernel_checkpoint::KernelCheckpointError;
 use crate::mcp_session_seams::McpSessionSeams;
+use crate::prompt::recovery_checkpoint::kept_checkpoint;
 use crate::prompt::title_task::TitleTaskSlot;
+use crate::prompt_lifecycle::give_up;
 use crate::session_mcp::SessionMcp;
 use crate::steering::SessionSteering;
 
@@ -455,6 +459,7 @@ impl ActiveSessionState {
             history_turn_committer,
             false,
         )
+        .remembering_operations()
     }
 
     /// A session on a wasm host, holding `state` in memory.
@@ -477,6 +482,7 @@ impl ActiveSessionState {
             history_turn_committer,
             false,
         )
+        .remembering_operations()
     }
 
     /// A session with neither a store nor a wasm state: what a native session
@@ -501,6 +507,45 @@ impl ActiveSessionState {
             history_turn_committer,
             false,
         )
+    }
+
+    /// Admits prompts knowing the operations this stored session already ran.
+    fn remembering_operations(mut self) -> Self {
+        let mut operations: Vec<TurnOperation> = self
+            .runtime
+            .borrow()
+            .history()
+            .iter()
+            .rev()
+            .filter_map(HistoryTurn::user)
+            .flat_map(|user| user.operations.iter().rev().cloned())
+            .take(MAX_RETAINED_OPERATIONS)
+            .collect();
+        operations.reverse();
+        // A turn in the history is over, so nothing is left to resume.
+        give_up(&mut operations);
+        if let Some(log) = self.log.try_lock()
+            && let Some(checkpoint) = kept_checkpoint(&self, log.as_ref())
+        {
+            operations.extend(checkpoint.user.operations);
+        }
+        self.execution_policy = Rc::new(MemoryExecutionPolicy::remembering(operations));
+        self
+    }
+
+    /// Answers a retry of each operation `user`'s turn settled, when another
+    /// prompt ended that turn.
+    pub(crate) async fn settle_operations(&self, user: &UserTurn) {
+        for operation in &user.operations {
+            let Some(answer) = operation.answer.clone() else {
+                continue;
+            };
+            // An operation this process never admitted is not retried here.
+            let _ = self
+                .execution_policy
+                .complete(&operation.id, operation.fingerprint, ExecutionTerminal::Result(answer))
+                .await;
+        }
     }
 
     #[expect(
@@ -536,7 +581,7 @@ impl ActiveSessionState {
             cancel_flag,
             cancel_token,
             pending_prompt_id: Rc::new(RefCell::new(None)),
-            execution_policy: Rc::new(crate::execution_policy::MemoryExecutionPolicy::default()),
+            execution_policy: Rc::new(MemoryExecutionPolicy::default()),
             steering: SessionSteering::default(),
             journal: crate::session_journal::SessionJournal::default(),
             latest_kernel_snapshot: Rc::new(RefCell::new(None)),
