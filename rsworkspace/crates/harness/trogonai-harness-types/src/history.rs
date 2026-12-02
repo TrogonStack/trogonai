@@ -98,6 +98,21 @@ impl InterruptedHistoryTurn {
         }
     }
 
+    /// The call still in flight, unless the execution already shows it.
+    ///
+    /// A call shown in both places would reach the model twice under one id,
+    /// which a provider rejects.
+    #[must_use]
+    pub fn in_flight_call(&self) -> Option<&ToolCall> {
+        self.tool_call.as_ref().filter(|call| {
+            !self
+                .execution
+                .tool_steps
+                .iter()
+                .any(|step| step.tool_calls.iter().any(|shown| shown.id == call.id))
+        })
+    }
+
     /// The same turn, recording that compaction cut it short rather than the user.
     #[must_use]
     pub const fn compacted(mut self) -> Self {
