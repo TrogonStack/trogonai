@@ -14,7 +14,7 @@ type MappingKey = (CredentialProvider, PullSecretId);
 
 /// Credentials held in process memory, sealed the same way the durable store seals them.
 pub struct InMemoryCredentialStore {
-    pub(crate) codec: RecordCodec,
+    codec: RecordCodec,
     pub(crate) credentials: Mutex<HashMap<RecordKey, StoredCredential>>,
     pull_secrets: Mutex<HashMap<MappingKey, CredentialId>>,
 }
@@ -26,12 +26,6 @@ impl InMemoryCredentialStore {
             credentials: Mutex::new(HashMap::new()),
             pull_secrets: Mutex::new(HashMap::new()),
         }
-    }
-
-    /// Whether legacy (no-AAD) records may still be read.
-    pub fn with_legacy_reads(mut self, allow: bool) -> Self {
-        self.codec.allow_legacy = allow;
-        self
     }
 }
 
@@ -92,25 +86,15 @@ impl CredentialStore for InMemoryCredentialStore {
     async fn reencrypt_credential(
         &self,
         provider: CredentialProvider,
-        tenant: Option<&TenantId>,
         credential_id: &CredentialId,
     ) -> Result<u32, CredentialStoreError> {
         let mut guard = self.credentials.lock().await;
         let key = (provider, credential_id.clone());
         let stored = guard.get(&key).ok_or(CredentialStoreError::NotFound)?;
-        let rewritten = self.codec.reseal(provider, tenant, credential_id, stored).await?;
+        let rewritten = self.codec.reseal(provider, credential_id, stored).await?;
         let version = rewritten.version;
         guard.insert(key, rewritten);
         Ok(version)
-    }
-
-    async fn list_legacy(&self, provider: CredentialProvider) -> Result<Vec<CredentialId>, CredentialStoreError> {
-        let guard = self.credentials.lock().await;
-        Ok(guard
-            .iter()
-            .filter(|((owner, _), stored)| *owner == provider && stored.is_legacy())
-            .map(|((_, id), _)| id.clone())
-            .collect())
     }
 
     async fn map_pull_secret(

@@ -2,7 +2,6 @@
 
 use std::convert::Infallible;
 use std::path::PathBuf;
-use std::str::FromStr;
 
 use clap::{Args, Parser, Subcommand};
 use trogon_sandbox_admin::constants::{
@@ -14,8 +13,8 @@ use trogon_sandbox_admin::tenant_policy::{validate_host_mount_prefix, validate_p
 use trogon_sandbox_admin::{AdminError, parse_artifact_type};
 use trogon_sandbox_auth::ApiKeyBucket;
 use trogon_sandbox_contract::{
-    ArtifactType, CredentialId, CredentialProvider, CredentialProviderError, Digest, LeaseId, ProviderKind,
-    ServiceAccountId, SnapshotTagName, TenantId, TokenId, WorkerId,
+    ArtifactType, CredentialId, CredentialProvider, Digest, LeaseId, ProviderKind, ServiceAccountId, SnapshotTagName,
+    TenantId, TokenId, WorkerId,
 };
 use trogon_sandbox_credential_broker::InProcessKey;
 use trogon_sandbox_oci::RegistryHost;
@@ -40,7 +39,7 @@ pub struct Cli {
     pub api_key_bucket: ApiKeyBucket,
 
     /// Base64 of the 32-byte key that seals stored credentials. Needed by `credential set`,
-    /// `list`, `rotate` and `migrate`.
+    /// `list` and `rotate`.
     #[arg(long, env = "SANDBOX_KMS_KEY", hide_env_values = true, global = true)]
     pub kms_key: Option<InProcessKey>,
 
@@ -104,21 +103,6 @@ fn pattern(raw: &str) -> Result<String, AdminError> {
 fn host_mount_prefix(raw: &str) -> Result<String, AdminError> {
     validate_host_mount_prefix(raw)?;
     Ok(raw.to_string())
-}
-
-/// A credential provider, or `all` for every one of them.
-#[derive(Clone, Copy, Debug)]
-pub struct ProviderSelection(pub Option<CredentialProvider>);
-
-impl FromStr for ProviderSelection {
-    type Err = CredentialProviderError;
-
-    fn from_str(raw: &str) -> Result<Self, Self::Err> {
-        if raw == "all" {
-            return Ok(Self(None));
-        }
-        raw.parse().map(|provider| Self(Some(provider)))
-    }
 }
 
 #[derive(Subcommand)]
@@ -416,8 +400,6 @@ pub enum CredentialCommand {
     List(CredentialListArgs),
     Rotate(CredentialRotateArgs),
     RevokeToken(CredentialRevokeTokenArgs),
-    /// Rewrite legacy (no-AAD) credential records in the envelope format.
-    Migrate(CredentialMigrateArgs),
 }
 
 #[derive(Args)]
@@ -452,23 +434,6 @@ pub struct CredentialRevokeTokenArgs {
     pub provider: CredentialProvider,
     #[arg(value_parser = token_id)]
     pub token_id: TokenId,
-}
-
-#[derive(Args)]
-pub struct CredentialMigrateArgs {
-    /// Tenant that owns the legacy records being migrated.
-    #[arg(long)]
-    pub tenant: TenantId,
-    /// Report what would be migrated without writing.
-    #[arg(long)]
-    pub dry_run: bool,
-    /// Migrate only this legacy record. Repeat it to name several. A legacy record names no
-    /// tenant, so when several tenants own legacy records, run the command once per tenant with
-    /// that tenant's ids.
-    #[arg(long = "credential-id", value_parser = credential_id)]
-    pub credential_ids: Vec<CredentialId>,
-    /// A provider name, or `all`.
-    pub provider: ProviderSelection,
 }
 
 #[derive(Subcommand)]

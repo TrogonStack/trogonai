@@ -33,9 +33,6 @@ mod in_process_key;
 mod jet_stream_audit_logger;
 mod kms_error;
 mod kms_provider;
-#[cfg(test)]
-mod legacy_seed;
-mod migration_report;
 mod nats_kv_committed_policies;
 mod nats_kv_credential_store;
 mod nats_kv_token_store;
@@ -84,7 +81,6 @@ pub use in_process_key::InProcessKey;
 pub use jet_stream_audit_logger::JetStreamAuditLogger;
 pub use kms_error::KmsError;
 pub use kms_provider::KmsProvider;
-pub use migration_report::MigrationReport;
 pub use nats_kv_committed_policies::NatsKvCommittedPolicies;
 pub use nats_kv_credential_store::NatsKvCredentialStore;
 pub use nats_kv_token_store::NatsKvTokenStore;

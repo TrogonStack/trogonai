@@ -18,15 +18,6 @@ pub struct BrokerArgs {
     #[arg(long, env = "NATS_URL", default_value = "nats://127.0.0.1:4222")]
     pub nats_url: String,
 
-    /// Keep reading legacy (no-AAD) credential records. Set to false once they have been migrated.
-    #[arg(
-        long,
-        env = "SANDBOX_CREDENTIAL_ALLOW_LEGACY",
-        default_value_t = true,
-        action = clap::ArgAction::Set
-    )]
-    pub allow_legacy_credentials: bool,
-
     /// How a credential request without a policy fence is treated: `optional` accepts it (clients that predate
     /// the fence), `required` refuses it. A request that carries a fence is always verified against the
     /// committed policy record.
@@ -48,7 +39,6 @@ impl BrokerArgs {
         let broker = CredentialBroker::jetstream(
             jetstream::new(client.clone()),
             Arc::new(self.kms_key.clone()),
-            self.allow_legacy_credentials,
             self.fence_mode,
         )
         .await?;

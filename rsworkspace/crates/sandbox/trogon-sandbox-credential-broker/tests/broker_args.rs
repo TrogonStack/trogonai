@@ -14,10 +14,9 @@ fn parse(extra: &[&str]) -> Result<BrokerArgs, clap::Error> {
 }
 
 #[test]
-fn defaults_keep_legacy_reads_and_an_optional_fence() -> Result<(), Box<dyn Error>> {
+fn defaults_keep_an_optional_fence() -> Result<(), Box<dyn Error>> {
     let args = parse(&[])?;
     assert_eq!(args.nats_url, "nats://127.0.0.1:4222");
-    assert!(args.allow_legacy_credentials);
     assert_eq!(args.fence_mode, FenceMode::Optional);
     assert!(!format!("{args:?}").contains(KEY));
     Ok(())
@@ -25,16 +24,8 @@ fn defaults_keep_legacy_reads_and_an_optional_fence() -> Result<(), Box<dyn Erro
 
 #[test]
 fn flags_override_the_defaults() -> Result<(), Box<dyn Error>> {
-    let args = parse(&[
-        "--nats-url",
-        "nats://example:1",
-        "--allow-legacy-credentials",
-        "false",
-        "--fence-mode",
-        "required",
-    ])?;
+    let args = parse(&["--nats-url", "nats://example:1", "--fence-mode", "required"])?;
     assert_eq!(args.nats_url, "nats://example:1");
-    assert!(!args.allow_legacy_credentials);
     assert_eq!(args.fence_mode, FenceMode::Required);
     Ok(())
 }

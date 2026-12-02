@@ -10,12 +10,9 @@ use trogon_sandbox_contract::{
 
 use crate::{
     AuditLogger, BrokerSetupError, CommittedPolicyStore, CredentialMaterial, CredentialStore, CredentialStoreError,
-    CredentialSummary, FenceMode, FenceRefusalError, JetStreamAuditLogger, KmsProvider, MigrationReport,
-    NatsKvCommittedPolicies, NatsKvCredentialStore, NatsKvTokenStore, TokenStore, check_fence,
+    CredentialSummary, FenceMode, FenceRefusalError, JetStreamAuditLogger, KmsProvider, NatsKvCommittedPolicies,
+    NatsKvCredentialStore, NatsKvTokenStore, TokenStore, check_fence,
 };
-
-#[cfg(test)]
-mod tests;
 
 fn backend(error: impl std::fmt::Display) -> CredentialError {
     CredentialError::Backend {
@@ -51,11 +48,9 @@ impl CredentialBroker {
     pub async fn jetstream(
         jetstream: jetstream::Context,
         kms: Arc<dyn KmsProvider>,
-        allow_legacy_credentials: bool,
         fence_mode: FenceMode,
     ) -> Result<Self, BrokerSetupError> {
-        let credentials =
-            NatsKvCredentialStore::new(jetstream.clone(), kms).with_legacy_reads(allow_legacy_credentials);
+        let credentials = NatsKvCredentialStore::new(jetstream.clone(), kms);
         let tokens = NatsKvTokenStore::new(NatsKvTokenStore::open_bucket(&jetstream).await?);
         let audit = JetStreamAuditLogger::new(jetstream.clone()).await?;
         let policies = NatsKvCommittedPolicies::new(NatsKvCommittedPolicies::open_bucket(&jetstream).await?);
@@ -162,62 +157,18 @@ impl CredentialBroker {
         Ok(self.audit_rotated(provider, &request.credential_id, version).await)
     }
 
-    /// Rewrites a stored credential in the current envelope format. Envelope records carry their own tenant;
-    /// legacy ones need [`Self::reencrypt_for`].
+    /// Re-seals a stored credential for its own tenant under a fresh data key.
     pub async fn reencrypt(
         &self,
         provider: CredentialProvider,
         request: CredentialRotateRequest,
     ) -> Result<CredentialAck, CredentialError> {
-        self.reencrypt_for(provider, None, request).await
-    }
-
-    pub async fn reencrypt_for(
-        &self,
-        provider: CredentialProvider,
-        tenant: Option<&TenantId>,
-        request: CredentialRotateRequest,
-    ) -> Result<CredentialAck, CredentialError> {
         let version = self
             .credentials
-            .reencrypt_credential(provider, tenant, &request.credential_id)
+            .reencrypt_credential(provider, &request.credential_id)
             .await
             .map_err(backend)?;
         Ok(self.audit_rotated(provider, &request.credential_id, version).await)
-    }
-
-    /// Rewrites every legacy (no-AAD) record of `provider` as an envelope record owned by `tenant`.
-    ///
-    /// Safe to re-run and to resume after a crash: the set of legacy records is re-read on every call, so records
-    /// already migrated are not listed, and a failure on one record does not stop the rest. With `dry_run`
-    /// nothing is written. A legacy record names no tenant, so when several tenants own legacy records, pass
-    /// `only` to migrate each tenant's ids in its own run; an empty `only` takes them all.
-    pub async fn migrate_legacy(
-        &self,
-        provider: CredentialProvider,
-        tenant: &TenantId,
-        only: &[CredentialId],
-        dry_run: bool,
-    ) -> Result<MigrationReport, CredentialStoreError> {
-        let mut report = MigrationReport::default();
-        for credential_id in self.credentials.list_legacy(provider).await? {
-            if !only.is_empty() && !only.contains(&credential_id) {
-                continue;
-            }
-            if dry_run {
-                report.would_migrate.push(credential_id);
-                continue;
-            }
-            let request = CredentialRotateRequest {
-                credential_id: credential_id.clone(),
-            };
-            match self.reencrypt_for(provider, Some(tenant), request).await {
-                Ok(_) => report.migrated.push(credential_id),
-                Err(error) => report.failed.push((credential_id, error)),
-            }
-        }
-        report.remaining = self.credentials.list_legacy(provider).await?.len();
-        Ok(report)
     }
 
     pub async fn validate_token(&self, token_id: &TokenId) -> Result<(), CredentialError> {
