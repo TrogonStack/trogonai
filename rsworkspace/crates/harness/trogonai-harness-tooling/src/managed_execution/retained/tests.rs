@@ -63,7 +63,8 @@ fn neither_end_is_cut_inside_a_character() {
         let (marker, tail) = rest.split_once('\n').expect("a marker line");
 
         assert_eq!(head, "\u{20ac}".repeat(3), "split {split}");
-        assert_eq!(tail, "\u{20ac}".repeat(6), "split {split}");
+        // The tail's twenty bytes, plus the one the head gave back.
+        assert_eq!(tail, "\u{20ac}".repeat(7), "split {split}");
         let omitted = text.len() - head.len() - tail.len();
         assert_eq!(marker, format!("[... {omitted} bytes truncated ...]"), "split {split}");
     }
@@ -109,9 +110,37 @@ fn a_character_a_delivery_showed_the_start_of_is_finished_in_the_head() {
     output.append(&b"x".repeat(100));
     output.append(b"\nEND\n");
 
-    let all = output.pending().to_vec();
-    assert!(all.starts_with(&first));
+    output.delivered(first.len());
+    let mut all = first;
+    all.extend_from_slice(output.pending());
     let text = String::from_utf8(all).expect("what is shown is text");
     assert!(text.starts_with("BEGIN 123\u{20ac}"), "{text:?}");
     assert!(text.ends_with("\nEND\n"), "{text:?}");
+}
+
+#[test]
+fn output_that_fits_the_allowance_is_kept_whole_even_across_a_character() {
+    // Thirty bytes in a thirty-byte allowance; the head's share ends inside
+    // the fourth character.
+    let text = "\u{20ac}".repeat(10);
+    let mut output = retained(30, &[text.as_bytes()]);
+
+    assert!(!output.is_clipped());
+    assert_eq!(shown(&mut output), text);
+}
+
+#[test]
+fn asking_again_for_a_delivery_that_was_never_taken_holds_no_more() {
+    let mut output = retained(30, &[b"BEGIN\n", &b"x".repeat(100)]);
+    let first = output.pending().to_vec();
+    for _ in 0..50 {
+        output.append(&b"y".repeat(100));
+        assert_eq!(output.pending(), first.as_slice());
+    }
+    assert!(output.head.len() + output.tail.len() <= first.len() + 30);
+
+    output.delivered(first.len());
+    let next = shown(&mut output);
+    assert!(next.starts_with("[... "), "{next:?}");
+    assert!(next.ends_with("yyy"), "{next:?}");
 }

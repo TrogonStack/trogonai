@@ -43,8 +43,10 @@ impl RetainedOutput {
         self.limit / RETAINED_HEAD_SHARE
     }
 
-    const fn tail_limit(&self) -> usize {
-        self.limit - self.head_limit()
+    /// What the tail may hold: the rest of the allowance, including any part of
+    /// the head's share a character cut short gave back.
+    fn tail_limit(&self) -> usize {
+        self.limit - self.head.len().min(self.head_limit())
     }
 
     /// Whether bytes have been dropped since the last delivery.
@@ -92,6 +94,12 @@ impl RetainedOutput {
     /// What is returned stays in place, unchanged, until [`Self::delivered`]
     /// takes it: later output is added after it and never cuts into it.
     pub(super) fn pending(&mut self) -> &[u8] {
+        // A delivery that was shown and never taken is offered again as it was:
+        // later output waits in the tail, which stays bounded, so asking again
+        // and again holds no more.
+        if self.shown > 0 {
+            return &self.head[..self.shown];
+        }
         if self.omitted > 0 {
             let partial = utf8_suffix_start(self.tail.make_contiguous());
             self.tail.drain(..partial);
