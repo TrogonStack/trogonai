@@ -21,9 +21,25 @@ pub(crate) enum RerunError {
     /// The journal could not find or record the rerun.
     #[error("portable journal: {0}")]
     Journal(#[from] JournalError),
-    /// The tool does not declare that running a call twice is safe.
-    #[error("tool `{0}` does not declare that running a call twice is safe; resume the turn instead")]
+    /// Running the call twice is not known to be safe.
+    #[error("a call to `{0}` is not known to be safe to run twice; resume the turn instead")]
     NotReplaySafe(trogonai_harness_types::ToolName),
+}
+
+/// Whether running `call` to `tool` a second time is known to be safe.
+///
+/// A tool the embedding executes declares this in its replay policy, and the
+/// default is that it is not; its runtime refuses a second start only while it
+/// remembers the first, which a restart forgets. Of the tools the harness runs
+/// itself, only a command that reads repeats: a command can change anything,
+/// and nothing can recognise it run again. Other built-in calls are left to
+/// whoever asked for the rerun.
+fn repeats_safely(tool: &dyn trogonai_harness_contracts::Tool, call: &ToolCall) -> bool {
+    if let Some(policy) = tool.host_execution_policy() {
+        return policy.replay() == trogonai_harness_contracts::HostToolReplayPolicy::Idempotent;
+    }
+    let arguments = serde_json::from_str(&call.arguments_json).unwrap_or(Value::Null);
+    !tool.uses_command_authority(&arguments) || tool.call_reads_only(&arguments)
 }
 
 /// Optional serialized owner of a portable session journal.
@@ -489,10 +505,8 @@ impl SessionJournal {
 
     /// Records an explicit rerun of one possibly executed call.
     ///
-    /// A call to a tool in `tools` that does not declare repeating a call safe
-    /// is refused before anything is recorded, and stays possibly executed.
-    /// The tool runtime refuses a second start only while it remembers the
-    /// first, which a restart forgets.
+    /// A call that [`repeats_safely`] does not allow is refused before
+    /// anything is recorded, and stays possibly executed.
     pub(crate) async fn rerun(
         &self,
         id: &ToolCallId,
@@ -511,8 +525,7 @@ impl SessionJournal {
             .ok_or(JournalError::Invalid)?;
         if tools
             .get(&call.name)
-            .and_then(|tool| tool.host_execution_policy())
-            .is_some_and(|policy| policy.replay() == trogonai_harness_contracts::HostToolReplayPolicy::Never)
+            .is_some_and(|tool| !repeats_safely(tool.as_ref(), &call))
         {
             return Err(RerunError::NotReplaySafe(call.name));
         }
