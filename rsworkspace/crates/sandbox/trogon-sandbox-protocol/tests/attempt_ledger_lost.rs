@@ -10,7 +10,7 @@ use trogon_sandbox_contract::{
     CancelIntent, DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, LeaseId, ProviderCleanupRequest,
     ProviderCleanupResponse, ProviderKind, ProviderLease, SandboxId, TenantId,
 };
-use trogon_sandbox_protocol::{AttemptLedger, AttemptPhase, LostBackend};
+use trogon_sandbox_protocol::{Adoption, AttemptLedger, AttemptPhase, LostBackend};
 
 type Boxed = Box<dyn std::error::Error + Send + Sync>;
 type TestResult = Result<(), Boxed>;
@@ -298,5 +298,86 @@ async fn a_recorded_loss_survives_a_restart() -> TestResult {
         vec![(lost, true), (restarted, false)],
         "a restart queues every unfinished attempt, and they are reported too"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn adopting_ready_attempts_serves_the_found_and_reports_the_rest() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let ledger = open(&dir.path().join("ledger.sqlite3"))?;
+    let kept = ready(&ledger, "kept").await?;
+    let gone = ready(&ledger, "gone").await?;
+    let unknown = ready(&ledger, "unknown").await?;
+    let seen = std::sync::Mutex::new(Vec::new());
+
+    let adopted = ledger
+        .adopt_ready(|state, receipt| {
+            seen.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(receipt.sandbox_id.as_str().to_owned());
+            let found = match state.identity.lease_id.as_str() {
+                "kept" => Adoption::Adopted,
+                "gone" => Adoption::Lost(LostBackend::Gone),
+                _ => Adoption::Lost(LostBackend::Unknown),
+            };
+            async move { Ok::<_, Boxed>(found) }
+        })
+        .await?;
+
+    assert_eq!(adopted, BTreeSet::from([kept.lease_id.clone()]));
+    let mut seen = seen.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+    seen.sort();
+    assert_eq!(
+        seen,
+        ["backend-gone", "backend-kept", "backend-unknown"],
+        "each receipt is looked up"
+    );
+    assert_eq!(
+        state(&ledger, "kept").await?.map(|state| state.phase),
+        Some(AttemptPhase::Ready)
+    );
+    let gone_state = state(&ledger, "gone").await?.ok_or("gone row")?;
+    assert_eq!(gone_state.phase, AttemptPhase::CleanupRequested);
+    assert!(
+        gone_state.backend_cleaned,
+        "a backend the lookup found gone needs no teardown"
+    );
+    let unknown_state = state(&ledger, "unknown").await?.ok_or("unknown row")?;
+    assert_eq!(unknown_state.phase, AttemptPhase::CleanupRequested);
+    assert!(
+        !unknown_state.backend_cleaned,
+        "a backend nobody vouches for is still torn down"
+    );
+    let mut lost: Vec<_> = ledger
+        .lost_leases()
+        .await?
+        .into_iter()
+        .map(|state| state.identity)
+        .collect();
+    lost.sort_by(|a, b| a.lease_id.as_str().cmp(b.lease_id.as_str()));
+    assert_eq!(lost, vec![gone, unknown]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_lookup_stops_the_adoption_and_leaves_the_attempts_ready() -> TestResult {
+    let dir = tempfile::tempdir()?;
+    let ledger = open(&dir.path().join("ledger.sqlite3"))?;
+    ready(&ledger, "first").await?;
+    ready(&ledger, "second").await?;
+
+    let failed = ledger
+        .adopt_ready(|_, _| async { Err::<Adoption, Boxed>("the backend is unreachable".into()) })
+        .await;
+
+    assert!(failed.is_err());
+    for lease in ["first", "second"] {
+        assert_eq!(
+            state(&ledger, lease).await?.map(|state| state.phase),
+            Some(AttemptPhase::Ready),
+            "{lease}"
+        );
+    }
+    assert!(ledger.lost_leases().await?.is_empty());
     Ok(())
 }

@@ -86,15 +86,12 @@ pub async fn run(
     let mut cancels = subscribe_verified(&client, constants::CANCEL).await?;
     let active: ActiveLeases = Arc::new(Mutex::new(Default::default()));
     let grants = Arc::new(RedispatchGuard::new());
-    let mut guard = AuthorityGuard::new(
+    let guard = AuthorityGuard::new(
         authority,
         worker_id.clone(),
         Arc::new(NatsAuthorityOracle::new(client.clone(), worker_id.clone())),
         e2b.clone(),
     );
-    if let Some(ledger) = e2b.dispatch_ledger() {
-        guard = guard.with_loss_ledger(Arc::clone(ledger));
-    }
     tokio::spawn(guard.run(cancel.clone()));
     client.flush().await?;
     e2b.mark_ready();

@@ -41,6 +41,7 @@ mod daytona_worker;
 mod daytona_worker_error;
 mod daytona_worker_provider;
 mod daytona_worker_provider_ssh;
+mod dispatch_recovery;
 mod execute_reply;
 mod execute_request;
 mod execution;

@@ -2,6 +2,8 @@
 
 //! The environment a lease's payload sees when it runs behind its egress proxy.
 
+mod support;
+
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -37,7 +39,7 @@ with open("/workspace/env.txt", "w") as f:
 "#;
 
 fn tools_available() -> bool {
-    which::which("bwrap").is_ok() && which::which("python3").is_ok()
+    which::which("bwrap").is_ok() && support::guest_visible_python().is_some()
 }
 
 fn proxy_binary() -> Result<PathBuf, Box<dyn Error>> {
@@ -112,7 +114,7 @@ async fn the_payload_sees_the_proxy_environment_and_the_ca_read_only() -> TestRe
     assert!(host_ca.contains("BEGIN CERTIFICATE"));
 
     let launch = LaunchSpec {
-        binary: which::which("python3")?,
+        binary: support::guest_visible_python().ok_or("python3")?,
         args: vec!["-c".to_string(), PAYLOAD.to_string()],
         env: environment.vars(),
         workspace_host_path: ws.path().to_path_buf(),

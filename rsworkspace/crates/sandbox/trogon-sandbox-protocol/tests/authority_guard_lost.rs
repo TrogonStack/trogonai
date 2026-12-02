@@ -142,7 +142,6 @@ impl Worker {
             broker.clone(),
             Arc::new(host),
         )
-        .with_loss_ledger(self.ledger.clone())
     }
 }
 
@@ -291,9 +290,9 @@ async fn off_mode_still_reports_lost_attempts_but_never_asks_about_held_leases()
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_guard_without_a_loss_ledger_reports_nothing() -> TestResult {
+async fn a_guard_over_a_ledger_host_reports_its_losses_without_being_told() -> TestResult {
     let worker = Worker::new()?;
-    worker.lost("gone", LostBackend::Gone).await?;
+    let lost = worker.lost("gone", LostBackend::Gone).await?;
     let broker = ReportingBroker::new(LostLeaseOutcome::Ended);
     let mut guard = AuthorityGuard::new(
         AuthorityConfig::new(AuthorityMode::Enforce),
@@ -306,7 +305,29 @@ async fn a_guard_without_a_loss_ledger_reports_nothing() -> TestResult {
     );
 
     guard.tick().await;
-    assert!(broker.requests().is_empty());
+    assert_eq!(broker.reported(), vec![vec![lost]]);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_ledger_host_without_loss_reports_reports_none() -> TestResult {
+    let worker = Worker::new()?;
+    worker.lost("expiring", LostBackend::Gone).await?;
+    let broker = ReportingBroker::new(LostLeaseOutcome::Ended);
+    let host = LedgerAuthorityHost::new(worker.ledger.clone(), |_: ProviderCleanupRequest| async {
+        Err(AuthorityHostError::ConfirmationMissing)
+    })
+    .without_loss_reports();
+    let mut guard = AuthorityGuard::new(
+        AuthorityConfig::new(AuthorityMode::Enforce),
+        worker.ledger.worker_id().clone(),
+        broker.clone(),
+        Arc::new(host),
+    );
+
+    guard.tick().await;
+    assert!(broker.reported().iter().all(Vec::is_empty));
+    assert_eq!(worker.ledger.lost_leases().await?.len(), 1);
     Ok(())
 }
 
@@ -331,7 +352,8 @@ async fn at_most_the_cap_is_reported_in_one_check() -> TestResult {
 }
 
 /// A host that cannot list what it holds.
-struct UnlistableHost;
+/// A host whose inventory always fails, over `ledger`.
+struct UnlistableHost(Arc<AttemptLedger>);
 
 #[async_trait]
 impl AuthorityHost for UnlistableHost {
@@ -341,6 +363,10 @@ impl AuthorityHost for UnlistableHost {
 
     async fn purge(&self, _: &HeldLease) -> Result<PurgeOutcome, AuthorityHostError> {
         Err(AuthorityHostError::ConfirmationMissing)
+    }
+
+    fn loss_ledger(&self) -> Option<Arc<AttemptLedger>> {
+        Some(Arc::clone(&self.0))
     }
 }
 
@@ -353,9 +379,8 @@ async fn a_lost_attempt_is_reported_while_the_held_inventory_fails() -> TestResu
         AuthorityConfig::new(AuthorityMode::Enforce),
         worker.ledger.worker_id().clone(),
         broker.clone(),
-        Arc::new(UnlistableHost),
-    )
-    .with_loss_ledger(worker.ledger.clone());
+        Arc::new(UnlistableHost(worker.ledger.clone())),
+    );
 
     guard.tick().await;
     assert_eq!(broker.reported(), vec![vec![lost]]);

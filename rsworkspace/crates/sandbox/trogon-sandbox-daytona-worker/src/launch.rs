@@ -49,10 +49,16 @@ pub async fn launch(
     );
     let worker_id = match &args.dispatch_ledger_file {
         Some(path) => {
-            let ledger = AttemptLedger::open(path, ProviderKind::Daytona, None).map_err(DaytonaDispatchError::from)?;
+            let ledger = AttemptLedger::open_for_adoption(path, ProviderKind::Daytona, None)
+                .map_err(DaytonaDispatchError::from)?;
             let ledger = Arc::new(ledger);
             let worker_id = ledger.worker_id().clone();
             daytona.configure_dispatch_ledger(ledger)?;
+            let adopted = daytona.recover_dispatch().await?;
+            info!(
+                adopted = adopted.len(),
+                "adopted the sandboxes the dispatch ledger still serves"
+            );
             worker_id
         }
         None => WorkerId::new(uuid::Uuid::new_v4().simple().to_string())?,

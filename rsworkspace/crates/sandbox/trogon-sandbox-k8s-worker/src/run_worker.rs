@@ -52,7 +52,7 @@ pub(crate) async fn run_when_ready(
         client.clone(),
         BridgeLimits::default(),
     );
-    let mut authority = AuthorityGuard::new(
+    let authority = AuthorityGuard::new(
         AuthorityConfig::new(AuthorityMode::from_env(&SystemEnv)?),
         worker.clone(),
         Arc::new(NatsAuthorityOracle::new(client.clone(), worker.clone())),
@@ -62,9 +62,6 @@ pub(crate) async fn run_when_ready(
             terminals.clone(),
         )),
     );
-    if let Some(store) = &provider.dispatch_store {
-        authority = authority.with_loss_ledger(Arc::clone(&store.ledger));
-    }
     tokio::spawn(authority.run(cancel.child_token()));
 
     let lease_subject = provider_dispatch(ProviderKind::K8sMicroVm);

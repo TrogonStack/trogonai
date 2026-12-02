@@ -46,6 +46,10 @@ fn failed(error: crate::K8sWorkerError) -> AuthorityHostError {
 
 #[async_trait]
 impl AuthorityHost for K8sAuthorityHost {
+    fn loss_ledger(&self) -> Option<std::sync::Arc<trogon_sandbox_protocol::AttemptLedger>> {
+        self.targeted.as_ref().and_then(|targeted| targeted.loss_ledger())
+    }
+
     async fn held_leases(&self) -> Result<Vec<HeldLease>, AuthorityHostError> {
         let mut held = self.provider.authority_held_leases().await.map_err(failed)?;
         if let Some(targeted) = &self.targeted {

@@ -4,6 +4,7 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_sandbox_actor_agent::{BIND_PATH, READYZ_PATH};
+use trogon_sandbox_protocol::AuthorityHost;
 use trogon_sandbox_protocol::lifecycle_subject;
 
 use super::super::tests_support::{BrokenIndex, FakeControl, TestResult, config, lease_request, provider_over};

@@ -125,7 +125,10 @@ pub async fn serve(
     let host = LedgerAuthorityHost::new(state.ledger.clone(), move |request| {
         let holdings = holdings.clone();
         async move { Ok::<_, AuthorityHostError>(holdings.cleanup(&request, None).await) }
-    });
+    })
+    // Every attempt a restart lost is cleaned before serving and ends by its terminal receipt. A queued row here is a
+    // lease this worker is expiring, which a lost report would end as failed.
+    .without_loss_reports();
     let guard = AuthorityGuard::new(
         config,
         worker.clone(),

@@ -60,7 +60,11 @@
 (*                 "Lease"         by the lease id, receipt or not.        *)
 (*               The receipt kinds refuse a cleanup they cannot locate.    *)
 (*   Reopen      what a restart does to a Ready row: "Open" requests its   *)
-(*               cleanup, "Adopt" keeps it (e2b, kubevirt, substrate).     *)
+(*               cleanup, "Adopt" keeps it unseen, "AdoptChecked" keeps it *)
+(*               only once the backend shows its sandbox, and otherwise    *)
+(*               requests its cleanup, recording the backend gone when the *)
+(*               backend says so (e2b, daytona, vercel).                   *)
+(*   Vanish      the backend may lose a sandbox while the worker is down.  *)
 (*   LoseLedger  the worker may lose its ledger file once.                 *)
 (*   Enforce     the guard purges, rather than only warns (the default).   *)
 (*   Report      the worker reports the leases it lost (TRUE), or the      *)
@@ -84,11 +88,13 @@ CONSTANTS
     LoseLedger,
     Enforce,
     Report,
-    Sweep
+    Sweep,
+    Vanish
 
 ASSUME EpochRace \in BOOLEAN /\ LoseLedger \in BOOLEAN /\ Enforce \in BOOLEAN
-ASSUME Report \in BOOLEAN /\ Sweep \in BOOLEAN
-ASSUME Locate \in {"Receipt", "ReceiptFirst", "ReceiptFirstAck", "Lease"} /\ Reopen \in {"Open", "Adopt"}
+ASSUME Report \in BOOLEAN /\ Sweep \in BOOLEAN /\ Vanish \in BOOLEAN
+ASSUME Locate \in {"Receipt", "ReceiptFirst", "ReceiptFirstAck", "Lease"}
+ASSUME Reopen \in {"Open", "Adopt", "AdoptChecked"}
 
 Statuses == {"None", "Pending", "Running", "Cancelling", "Released"}
 Phases == {"Absent", "Starting", "Ready", "CleanupRequested", "Cleaned"}
@@ -354,15 +360,24 @@ WCleanupRun ==
 \* A restart loses the work in flight. An allocation interrupted after its
 \* backend call may have created the sandbox; one that records its receipt
 \* first makes that call only once the receipt is recorded.
+\* With Vanish, the backend may lose the sandbox of a Ready row meanwhile. A
+\* checked adoption looks the sandbox up: one it finds is kept, unless it
+\* cannot vouch for it (`unknown`); one it does not find is recorded gone.
+\* A lookup that fails stops the restart, which is a restart not taken.
 WRestart ==
     /\ restarts < MaxRestarts
     /\ restarts' = restarts + 1
-    /\ sandbox' \in {sandbox, sandbox \/ MayCreate}
+    /\ \E created \in {sandbox, sandbox \/ MayCreate} :
+        sandbox' \in IF Vanish /\ wphase = "Ready" THEN {created, FALSE} ELSE {created}
+    /\ \E unknown \in IF Reopen = "AdoptChecked" /\ wphase = "Ready" THEN BOOLEAN ELSE {FALSE} :
+        LET checked == Reopen = "AdoptChecked" /\ wphase = "Ready"
+            reopened == wphase = "Starting"
+                        \/ (wphase = "Ready" /\ Reopen = "Open")
+                        \/ (checked /\ (unknown \/ ~sandbox'))
+        IN /\ wphase' = IF reopened THEN "CleanupRequested" ELSE wphase
+           /\ wgone' = (wgone \/ (checked /\ ~unknown /\ ~sandbox'))
     /\ wbusy' = NoReq /\ wclean' = {}
-    /\ wphase' = CASE wphase = "Starting" -> "CleanupRequested"
-                   [] wphase = "Ready" /\ Reopen = "Open" -> "CleanupRequested"
-                   [] OTHER -> wphase
-    /\ UNCHANGED <<lnet, wgone, broker, net, rep, wstarted, wreceipt, wepoch, strikes, livePurge,
+    /\ UNCHANGED <<lnet, broker, net, rep, wstarted, wreceipt, wepoch, strikes, livePurge,
                    expired, released, lost>>
 
 \* The startup sweep (docker, firecracker, proxmox, fly, space): destroy what
@@ -464,6 +479,9 @@ ReleasedMeansGone == jstatus = "Released" => ~sandbox
 \* A lease still running before its deadline is held by a Ready row, so the
 \* worker serves it.
 RunningIsServed == (jstatus = "Running" /\ ~expired /\ ~released) => wphase = "Ready"
+
+\* A row the worker serves has its sandbox.
+ReadyHasSandbox == wphase = "Ready" => sandbox
 
 \* Every lease ends Released with nothing left on the backend.
 EventuallyGone == <>[](jstatus = "Released" /\ ~sandbox)

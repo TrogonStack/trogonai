@@ -167,6 +167,10 @@ impl E2bWorkerProvider {
 
 #[async_trait]
 impl AuthorityHost for E2bWorkerProvider {
+    fn loss_ledger(&self) -> Option<std::sync::Arc<trogon_sandbox_protocol::AttemptLedger>> {
+        self.dispatch_ledger().cloned()
+    }
+
     async fn held_leases(&self) -> Result<Vec<HeldLease>, AuthorityHostError> {
         Ok(self.held_leases_inner().await?)
     }

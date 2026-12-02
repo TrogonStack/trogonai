@@ -3,6 +3,7 @@
 //! redaction, and sequencing.
 
 mod activity_signal;
+mod adoption;
 mod attempt_ledger;
 mod attempt_ledger_error;
 mod attempt_ledger_storage;
@@ -191,6 +192,7 @@ mod verified_verb_scope;
 mod with_lifecycle;
 
 pub use activity_signal::ActivitySignal;
+pub use adoption::Adoption;
 pub use attempt_ledger::AttemptLedger;
 pub use attempt_ledger_error::AttemptLedgerError;
 pub use attempt_phase::AttemptPhase;

@@ -4,6 +4,8 @@
 //! no text and stale mount points. Each runs a payload under
 //! bubblewrap and reads back what it could do.
 
+mod support;
+
 use std::collections::BTreeMap;
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
@@ -32,7 +34,7 @@ fn glob(raw: &str) -> Result<FsPathEntry, Box<dyn std::error::Error>> {
 }
 
 fn tools_available() -> bool {
-    which::which("bwrap").is_ok() && which::which("python3").is_ok()
+    which::which("bwrap").is_ok() && support::guest_visible_python().is_some()
 }
 
 async fn launch(
@@ -80,7 +82,7 @@ async fn probe(
     let prelude = "import sys\nsys.stdout = open('/workspace/probe.txt', 'w')\n";
     let (status, results) = launch(
         ws,
-        which::which("python3")?,
+        support::guest_visible_python().ok_or("python3")?,
         vec!["-c".to_string(), format!("{prelude}{script}")],
         fs_policy,
     )

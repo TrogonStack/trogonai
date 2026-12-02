@@ -16,8 +16,8 @@ mise run --skip-tools tla:check tlaworkspace/acp-commands/SharedFloor_TwoHosts.c
 TLC runs in a container (`eclipse-temurin`, pinned by digest) with a pinned,
 checksummed `tla2tools.jar` cached under `~/.cache/trogonai/tla`, so no host
 needs Java. It uses whatever `docker` points at: OrbStack on macOS, or rootless
-Podman on a Linux box. CI (`.github/workflows/ci-tla.yml`) checks each config
-in its own job whenever a spec, a config or the check changes.
+Podman on a Linux box. CI does not run it: the models check designs, not code,
+so run it before merging a change to a spec, a config or the check.
 
 Each `.cfg` states its expected result on its first line, and the check fails
 when TLC finds anything else:
@@ -150,7 +150,8 @@ with two broker replicas, a worker restart, request timeouts at any moment
 and stale puts to the active-lease index. It checks
 `NoLivePurge` (the guard never purges a lease the broker still owns),
 `ReleasedMeansGone` (a Released lease has no sandbox), `RunningIsServed` (a
-running lease's row stays Ready), `EventuallyGone` (every lease ends
+running lease's row stays Ready), `ReadyHasSandbox` (a row the worker
+serves has its sandbox), `EventuallyGone` (every lease ends
 Released with nothing left on the backend), `UnservedEndsReleased` (a running
 lease the worker no longer serves ends Released, under `ReportSpec`, where
 the deadline is not forced) and `ReleasedIsFinal` (nothing reopens a Released
@@ -165,6 +166,8 @@ lease).
 | A restart reopens Ready rows for cleanup (`AttemptLedger::open`) | A running lease loses its Ready row on a worker restart: the worker stops serving it, while the broker keeps it Running until its deadline. Workers that adopt coherent rows (`open_for_adoption`) keep it. | `Open_RestartUnserved` |
 | A restart reopens Ready rows and sweeps their sandboxes, and the broker never hears (the code today) | With no deadline to fall back on, a running lease whose sandbox the restart destroyed stays Running forever: the guard reports only held rows, the broker confirms those, and the swept row is not held, so nothing tells the broker the lease is gone. | `Open_RestartUnreported` |
 | The same, and the worker reports the rows it lost | Holds, liveness included, with no deadline: the report moves the lease to Cancelling and the swept row's cleanup confirms with no teardown. A grant or redrive that arrives after the report fails its compare-and-swap, and a second replica's copy of the report finds the lease already Cancelling. | `Open_RestartReported` |
+| A restart adopts Ready rows without looking at the backend | A sandbox the backend lost while the worker was down is still served: the row stays Ready with nothing behind it. | `Adopt_VanishedUnchecked` |
+| A restart adopts a Ready row only once the backend shows its sandbox, and reports the rest (e2b, daytona, vercel) | Holds, liveness included, with no deadline: a sandbox the backend lost is recorded gone and reported, one the lookup cannot confirm is reported and torn down by its cleanup, and a served row always has its sandbox. | `Adopt_Checked` |
 | The worker loses its ledger file | A cleanup for the lost row is recorded with no teardown, so the lease is Released with its sandbox still running, and the guard has no row to report. | `LostLedger_Orphan` |
 | The epoch always sent, cleanup by lease id, adopting restarts | Holds for every property, liveness included. | `Fixed` |
 

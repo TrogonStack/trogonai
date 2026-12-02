@@ -1,14 +1,15 @@
 //! Attempts whose backend resource the worker lost, which it reports to the broker until they settle.
 
 use std::collections::BTreeSet;
+use std::future::Future;
 
 use rusqlite::{OptionalExtension, TransactionBehavior};
-use trogon_sandbox_contract::{CancelIntent, DispatchAttemptId, LeaseAttemptIdentity, LeaseId};
+use trogon_sandbox_contract::{CancelIntent, DispatchAttemptId, LeaseAttemptIdentity, LeaseId, ProviderLease};
 
 use super::AttemptLedger;
 use crate::attempt_ledger_storage::write_state;
 use crate::constants::{ATTEMPT_OF_LEASE, LOST_ATTEMPTS};
-use crate::{AttemptLedgerError, AttemptPhase, CleanupState, LostBackend};
+use crate::{Adoption, AttemptLedgerError, AttemptPhase, CleanupState, LostBackend};
 
 impl AttemptLedger {
     /// The attempts a worker reports lost: every started allocation queued for cleanup, whether a restart, a loss or
@@ -43,6 +44,40 @@ impl AttemptLedger {
         backend: LostBackend,
     ) -> Result<Option<LeaseAttemptIdentity>, AttemptLedgerError> {
         self.mark_lost(lease, backend, false).await
+    }
+
+    /// Recovers the ready attempts a restart found, before the worker serves anything: `adopt` looks for the backend
+    /// resource each receipt names and serves its lease again, or says why it cannot, and each one it cannot serve is
+    /// recorded lost so the broker ends its lease. A ready attempt that cannot be adopted at all is recorded lost
+    /// with its backend unknown. An error from `adopt` stops the recovery and leaves the attempts it has not reached
+    /// ready for the next start. Returns the adopted leases.
+    pub async fn adopt_ready<E, F, Fut>(&self, mut adopt: F) -> Result<BTreeSet<LeaseId>, E>
+    where
+        E: From<AttemptLedgerError>,
+        F: FnMut(CleanupState, ProviderLease) -> Fut,
+        Fut: Future<Output = Result<Adoption, E>>,
+    {
+        let mut adopted = BTreeSet::new();
+        for state in self.try_states().await? {
+            if state.phase != AttemptPhase::Ready {
+                continue;
+            }
+            let lease = state.identity.lease_id.clone();
+            let found = match state.receipt.clone() {
+                Some(receipt) if state.adoptable() => adopt(state, receipt).await?,
+                _ => Adoption::Lost(LostBackend::Unknown),
+            };
+            match found {
+                Adoption::Adopted => {
+                    adopted.insert(lease);
+                }
+                Adoption::Lost(backend) => {
+                    tracing::warn!(provider = ?self.provider, lease_id = %lease, ?backend, "reporting a lease lost on restart");
+                    self.record_lease_lost(&lease, backend).await?;
+                }
+            }
+        }
+        Ok(adopted)
     }
 
     /// Queues for cleanup every ready attempt whose lease is not in `adopted`, because a recovery that adopted
