@@ -88,6 +88,8 @@ pub struct FailedAttemptSeams<'a, 'guard, 'trace> {
 pub struct FailedAttemptFacts<'a> {
     /// What went wrong.
     pub failure: &'a AttemptFailureError,
+    /// What was retried as often as it may be, when that is why the turn ends.
+    pub exhausted: Option<FailureCause>,
     /// How far the answer got before it did.
     pub progress: StreamProgress,
     /// What the model had said by then.
@@ -377,7 +379,9 @@ pub async fn settle_failed_attempt(
                     ending: if stalled {
                         TerminalEnding::Stalled(account.cause())
                     } else {
-                        TerminalEnding::GaveUp
+                        facts
+                            .exhausted
+                            .map_or(TerminalEnding::GaveUp, TerminalEnding::Exhausted)
                     },
                     transport_diagnosed: account.transport_diagnosed(),
                     replay_safe: recovery.replay_safe(),

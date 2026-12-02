@@ -131,6 +131,7 @@ trogon-policy-cel = { path = "crates/policy/trogon-policy-cel" }
 trogon-channel = { path = "crates/channel/trogon-channel" }
 channel-acp-port = { path = "crates/channel/channel-acp-port" }
 channel-bridge-telegram = { path = "crates/channel/channel-bridge-telegram" }
+channel-telegram = { path = "crates/channel/channel-telegram" }
 trogon-credential-aggregate = { path = "crates/credential/trogon-credential-aggregate" }
 trogon-credential-domain = { path = "crates/credential/trogon-credential-domain" }
 trogon-secret-store = { path = "crates/credential/trogon-secret-store" }
@@ -499,6 +500,11 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.winch-codegen]
+opt-level = 3
+
+# The egress proxy generates an RSA key as it starts. Unoptimized, that can
+# outlast the time a lease waits for its proxy to serve.
+[profile.dev.package.num-bigint-dig]
 opt-level = 3
 
 [profile.release]

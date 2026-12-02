@@ -30,7 +30,7 @@ use tracing::{info, warn};
 use trogon_sandbox_contract::{
     CapabilitySupport, CommandDeadline, CommandExecution, CommandOutputChunk, CreateSandboxGroupRequest,
     CreateSandboxGroupResponse, CreateSandboxUserRequest, CreateSandboxUserResponse, ExecutionId, KillCommandRequest,
-    KillCommandResponse, LeaseError, LeaseId, LeaseReleasedReason, LifecycleEvent, ModifyGroupMembershipRequest,
+    KillCommandResponse, LeaseError, LeaseId, LifecycleEvent, ModifyGroupMembershipRequest,
     ModifyGroupMembershipResponse, NetworkPolicyUpdateRequest, PollCommandRequest, PollCommandResponse,
     ProviderCapabilityProfile, ProviderKind, ReadFileRequest, ReadFileResponse, RunCommandRequest, RunCommandResponse,
     SandboxId, SnapshotExportError, SnapshotExportOutcome, SnapshotExportRequest, WorkerCapabilities, WorkerId,
@@ -155,36 +155,26 @@ impl ChunkSink for NatsChunkSink {
     }
 }
 
-/// Reports a lease whose VM is gone the way a failed launch is reported, then asks the
-/// broker to release it as `Failed`, since the broker only learns a lease is over through a
-/// cancel or its TTL and would otherwise keep routing verbs and holding quota for it.
-pub struct NatsLeaseLoss {
-    client: Client,
+/// Reports a lease whose VM is gone the way a failed launch is reported. The broker learns the lease is over from
+/// the authority guard, which reports the attempts the dispatch ledger records lost.
+pub struct NatsLeaseLossEvents {
     js: jetstream::Context,
 }
 
-impl NatsLeaseLoss {
-    pub fn new(client: Client, js: jetstream::Context) -> Self {
-        Self { client, js }
+impl NatsLeaseLossEvents {
+    pub fn new(js: jetstream::Context) -> Self {
+        Self { js }
     }
 }
 
 #[async_trait]
-impl LeaseLossSink for NatsLeaseLoss {
+impl LeaseLossSink for NatsLeaseLossEvents {
     async fn lost(&self, lease_id: &LeaseId, loss: &LeaseLoss) {
         publish_lease_event(&self.js, lease_id, |sandbox_id| LifecycleEvent::Failed {
             sandbox_id,
             error: loss.to_string(),
         })
         .await;
-        let reason = serde_json::to_vec(&LeaseReleasedReason::Failed).unwrap_or_default();
-        if let Err(e) = self
-            .client
-            .publish(subjects::lease_cancel(lease_id), Bytes::from(reason))
-            .await
-        {
-            warn!(lease_id = %lease_id, error = %e, "asking the broker to release a lost lease failed");
-        }
     }
 }
 

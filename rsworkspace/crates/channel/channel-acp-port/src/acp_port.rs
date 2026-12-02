@@ -2,7 +2,8 @@
 mod tests;
 
 use agent_client_protocol::ErrorCode;
-use agent_client_protocol::v1::schema::InitializeResponse;
+use agent_client_protocol::v1::schema::{InitializeResponse, McpServer};
+use std::fmt::Write as _;
 use trogon_channel::AgentPortError;
 
 use {
@@ -158,14 +159,22 @@ pub struct AcpPort {
     bridge: Arc<AcpBridge>,
     agent_cwd: PathBuf,
     methods: SessionMethods,
+    /// Offered to every session it opens: the media tool, when configured.
+    mcp_servers: Vec<McpServer>,
 }
 
 impl AcpPort {
-    pub fn new(bridge: Arc<AcpBridge>, agent_cwd: PathBuf, methods: SessionMethods) -> Self {
+    pub fn new(
+        bridge: Arc<AcpBridge>,
+        agent_cwd: PathBuf,
+        methods: SessionMethods,
+        mcp_servers: Vec<McpServer>,
+    ) -> Self {
         Self {
             bridge,
             agent_cwd,
             methods,
+            mcp_servers,
         }
     }
 
@@ -212,15 +221,36 @@ impl AcpPort {
 
 /// Human-readable context prefix: the only part of the conversational
 /// metadata a non-participating agent is guaranteed to see, since only prompt
-/// text reaches the model.
+/// text reaches the model. Each attachment follows the words on a line of its
+/// own, named by its media key: the file is announced, not delivered, and the
+/// key is what fetching it waits on (ADR#0044).
 fn prompt_text(event: &InboundEvent) -> String {
     let body = event.text.as_deref().unwrap_or_default();
-    format!(
+    let mut text = format!(
         "[{} message from {}]\n{}",
         event.endpoint.channel(),
         event.sender.display_name,
         body
-    )
+    );
+    for attachment in attachment_meta(event) {
+        let _ = write!(text, "\n[attached {} ({}", attachment.kind.as_str(), attachment.mime);
+        if let Some(size) = attachment.size {
+            let _ = write!(text, ", {size} bytes");
+        }
+        let _ = write!(text, "): {}]", attachment.media_key);
+    }
+    text
+}
+
+/// Each attachment as the agent is told of it, in the text and in `_meta`
+/// alike.
+fn attachment_meta(event: &InboundEvent) -> impl Iterator<Item = AttachmentMeta<'_>> {
+    event.attachments.iter().map(|attachment| AttachmentMeta {
+        kind: attachment.kind,
+        mime: attachment.mime.as_str(),
+        size: attachment.size,
+        media_key: trogon_channel::MediaKey::of(&event.endpoint, &attachment.platform_ref),
+    })
 }
 
 /// The `chat` entry of `_meta`: where the message arrived, who sent it, and
@@ -240,6 +270,17 @@ struct SenderMeta<'a> {
     display_name: &'a str,
 }
 
+/// One entry of `_meta.attachments`: the file as the platform described it,
+/// and the key its outcome is recorded under in `channel_media_{prefix}`.
+#[derive(serde::Serialize)]
+struct AttachmentMeta<'a> {
+    kind: trogon_channel::AttachmentKind,
+    mime: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    size: Option<u64>,
+    media_key: trogon_channel::MediaKey,
+}
+
 /// Structured twin of the context prefix, for agents that opt into reading
 /// `_meta` (see the architecture doc's `_meta` convention).
 fn prompt_meta(event: &InboundEvent) -> agent_client_protocol::v1::schema::Meta {
@@ -257,6 +298,12 @@ fn prompt_meta(event: &InboundEvent) -> agent_client_protocol::v1::schema::Meta 
     if let Ok(chat) = serde_json::to_value(chat) {
         meta.insert("chat".to_string(), chat);
     }
+    if !event.attachments.is_empty() {
+        let attachments: Vec<_> = attachment_meta(event).collect();
+        if let Ok(attachments) = serde_json::to_value(attachments) {
+            meta.insert("attachments".to_string(), attachments);
+        }
+    }
     meta
 }
 
@@ -266,7 +313,7 @@ impl AgentPort for AcpPort {
     async fn create_session(&self, _conversation: &ConversationRecord) -> Result<AgentSessionId, Self::Error> {
         let response = self
             .bridge
-            .new_session(NewSessionRequest::new(self.agent_cwd.clone()))
+            .new_session(NewSessionRequest::new(self.agent_cwd.clone()).mcp_servers(self.mcp_servers.clone()))
             .await
             .map_err(AcpPortError::Rpc)?;
         let minted = response.session_id.to_string();

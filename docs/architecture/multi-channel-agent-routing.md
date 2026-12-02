@@ -375,7 +375,32 @@ and there is nothing to redeem.
 See [ADR#0044](../adr/0044-inbound-media-fetch-out-of-band.md).
 `channel-downloader-telegram` is that downloader for Telegram: it stores the
 bytes in `channel_media_objects_{prefix}` and records `ready` or `failed` in
-`channel_media_{prefix}`. Nothing reads them yet; the bridge still drops media.
+`channel_media_{prefix}`. The Telegram bridge announces each file as an
+attachment, in the prompt text and in `_meta.attachments`, by its media key;
+media without a caption now prompts the agent too. Telegram sends an album as
+a message per file; those sharing a `media_group_id` are answered as one turn,
+with every file and caption in it, once no more of them have come for a moment.
+The agent opens a file
+with `open_attachment` on the `channel-media` MCP server (`channel-media-mcp`),
+which the bridge offers every session when `CHANNEL_MEDIA_MCP_COMMAND` names
+it. The tool waits for the record up to a deadline and opens only files sent to
+the session's own bot account. It reads NATS from a TOML settings file on the
+agent's host, named by `CHANNEL_MEDIA_MCP_CONFIG` on the bridge, which must be
+set with the command:
+
+```toml
+wait_secs = 30              # optional
+max_inline_bytes = 5242880  # optional
+
+[nats]
+url = "nats.internal:4222"
+creds = "/etc/trogon/channel-media.creds"
+```
+
+The session request carries only the store prefix, the account and that path, so
+no credential travels in it, and the agent need not pass its own environment to
+the tool. No file turns TLS off: where NATS has none, name a wrapper that sets
+`NATS_TLS_DISABLED=true` as the command.
 
 ## Agent dispatch: the AgentPort trait
 
@@ -506,12 +531,10 @@ that skips it does not see an error: it sees an empty body.
 Things this design commits to that the running system does not do yet. None of
 them change the topology above.
 
-- **Inbound media does not reach the agent.** Parsing keeps only the message
-  text, so a photo, voice note, or document arrives as nothing at all. The
-  Telegram downloader of
-  [ADR#0044](../adr/0044-inbound-media-fetch-out-of-band.md) already fetches
-  and records such files, but the event carries no attachments and no agent
-  tool awaits them; Discord and Slack have no downloader.
+- **Inbound media is Telegram's alone.** Discord and Slack drop media and
+  have no downloader. On Telegram a file opens only where the agent host has
+  `channel-media-mcp` and its settings file installed; otherwise the agent
+  is told a file arrived and cannot open it.
 - **Tool calls show only as a status line.** While a tool runs, the reply being
   written ends with `Working: {title}…` (the latest running tool's title, its
   first line cut at 80 characters), shown only where it fits the messages

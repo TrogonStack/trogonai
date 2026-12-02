@@ -87,6 +87,7 @@ pub fn inbound(
             // Empty until a downloader exists to redeem attachments out of band
             // (ADR#0044), exactly as for Telegram.
             attachments: Vec::new(),
+            album: None,
             message_ref: MessageRef::new(message.id.get().to_string()).ok()?,
             occurred_at: message.timestamp.as_secs(),
         },

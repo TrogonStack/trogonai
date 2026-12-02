@@ -10,7 +10,7 @@ use teloxide::types::FileId;
 use teloxide::{ApiError, Bot, RequestError};
 use trogon_channel::PlatformRef;
 
-use crate::media::reported_size;
+use channel_telegram::reported_size;
 
 /// Why a file could not be fetched, sorted by whether trying again could help.
 #[derive(Debug, thiserror::Error)]

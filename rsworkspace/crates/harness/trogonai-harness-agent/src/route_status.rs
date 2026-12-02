@@ -5,8 +5,9 @@
 //! needs no runtime.
 
 use trogonai_harness_types::{
-    Attempt, FinishReason, ModelFailureDiagnostic, ModelRecoveryAction, ModelRecoveryRequiredAction, PausedRecovery,
-    ProviderCompletion, RetryProgress, RouteRecoveryKind, RouteRecoveryStatus, RouteRecoveryUnsafeReason,
+    Attempt, FinishReason, ModelFailureDiagnostic, ModelRecoveryAction, ModelRecoveryCause,
+    ModelRecoveryRequiredAction, PausedRecovery, ProviderCompletion, RetryProgress, RouteRecoveryKind,
+    RouteRecoveryStatus, RouteRecoveryUnsafeReason,
 };
 
 use crate::checkpoint::{StreamProgress, checkpoint_action, provider_failure_replay_safe};
@@ -57,14 +58,7 @@ pub fn terminal_provider_failure(
             ModelRecoveryRequiredAction::ChangeRequest,
         ));
     }
-    Some(RouteRecoveryStatus::new(RouteRecoveryKind::TerminalProviderError(
-        PausedRecovery {
-            attempt,
-            cause: UNNAMED_PAUSED_CAUSE,
-            action: None,
-            diagnostic,
-        },
-    )))
+    Some(terminal_route_failure(attempt, UNNAMED_PAUSED_CAUSE, diagnostic))
 }
 
 /// Whether a recovery line is standing in for the stream right now.
@@ -89,14 +83,18 @@ pub fn terminal_auto_retry(
     if line == RecoveryLine::Absent {
         return None;
     }
-    Some(terminal_route_failure(attempt, Some(diagnostic)))
+    Some(terminal_route_failure(attempt, UNNAMED_PAUSED_CAUSE, Some(diagnostic)))
 }
 
 /// The plain line for a route that failed and is not being tried again.
-fn terminal_route_failure(attempt: Attempt, diagnostic: Option<ModelFailureDiagnostic>) -> RouteRecoveryStatus {
+fn terminal_route_failure(
+    attempt: Attempt,
+    cause: ModelRecoveryCause,
+    diagnostic: Option<ModelFailureDiagnostic>,
+) -> RouteRecoveryStatus {
     RouteRecoveryStatus::new(RouteRecoveryKind::TerminalProviderError(PausedRecovery {
         attempt,
-        cause: UNNAMED_PAUSED_CAUSE,
+        cause,
         action: None,
         diagnostic,
     }))
@@ -107,6 +105,8 @@ fn terminal_route_failure(attempt: Attempt, diagnostic: Option<ModelFailureDiagn
 pub enum TerminalEnding {
     /// Asking again could not help, or was not safe.
     GaveUp,
+    /// Asking again was tried as often as this cause allows.
+    Exhausted(FailureCause),
     /// Recovery stopped making progress on this cause.
     Stalled(FailureCause),
 }
@@ -153,13 +153,24 @@ pub fn terminal_failure_line(failure: &TerminalFailure) -> Option<RouteRecoveryS
             ModelRecoveryRequiredAction::SurfaceStall,
         ));
     }
+    if let TerminalEnding::Exhausted(cause) = failure.ending {
+        return Some(terminal_route_failure(
+            failure.attempt,
+            cause.into(),
+            failure.diagnostic.clone(),
+        ));
+    }
     if !failure.transport_diagnosed {
         return (failure.attempt.number() > 1 || failure.diagnostic.is_some())
-            .then(|| terminal_route_failure(failure.attempt, failure.diagnostic.clone()));
+            .then(|| terminal_route_failure(failure.attempt, UNNAMED_PAUSED_CAUSE, failure.diagnostic.clone()));
     }
     let nothing_to_repeat = failure.progress.text_bytes == 0 && !failure.progress.saw_provider_tool_start;
     if failure.replay_safe || (nothing_to_repeat && !failure.attempt.has_attempts_left()) {
-        return Some(terminal_route_failure(failure.attempt, failure.diagnostic.clone()));
+        return Some(terminal_route_failure(
+            failure.attempt,
+            UNNAMED_PAUSED_CAUSE,
+            failure.diagnostic.clone(),
+        ));
     }
     Some(unsafe_no_retry(
         if failure.progress.saw_tool_start {

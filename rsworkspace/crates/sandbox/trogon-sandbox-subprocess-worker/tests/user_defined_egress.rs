@@ -1,5 +1,7 @@
 #![cfg(target_os = "linux")]
 
+mod support;
+
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
@@ -71,9 +73,7 @@ with open("/workspace/probe.txt", "w") as f:
 "#;
 
 fn tools_available() -> bool {
-    ["bwrap", "python3", "bash"]
-        .iter()
-        .all(|tool| which::which(tool).is_ok())
+    ["bwrap", "bash"].iter().all(|tool| which::which(tool).is_ok()) && support::guest_visible_python().is_some()
 }
 
 fn target_profile_dir() -> Result<PathBuf, Box<dyn std::error::Error>> {

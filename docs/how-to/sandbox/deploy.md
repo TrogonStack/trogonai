@@ -279,9 +279,11 @@ Before retrying unresolved work, locate the original worker allocation and recon
 
 A worker asks the broker which of its leases are still assigned to it with a request on `sandbox.worker.authority.<worker_id>`. Workers carry no credential the broker can verify, so the broker only checks that the worker id in the subject equals the one in the body. Scope every worker's NATS user to publish only on its own `sandbox.worker.authority.<worker_id>` subject, never on the `sandbox.worker.authority.>` wildcard, so one worker cannot query another's leases. See [Client NATS permissions](../../reference/sandbox/client-nats-permissions.md) for the permission model.
 
+The same request also reports the leases a worker lost, for example after a restart destroyed what it held. The broker ends such a lease with reason `failed` only when its own record still runs that exact attempt on the asking worker, so this scoping is also what stops one worker from ending another's leases. A worker reports lost leases in every mode, including `off`.
+
 Set `SANDBOX_WORKER_AUTHORITY` to one of:
 
-- `off`: no authority check.
+- `off`: no authority check; lost leases are still reported.
 - `warn` (the default): log and count only. An older broker that does not serve the verb produces one warning and no change to any lease.
 - `enforce`: freeze, then purge, leases the broker does not assign to the worker. An unavailable authority service starts partition fencing after 45 seconds, and the guard purges suspect leases after a further 60 second grace period.
 

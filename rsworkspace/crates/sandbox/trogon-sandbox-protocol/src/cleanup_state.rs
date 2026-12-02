@@ -25,3 +25,11 @@ pub struct CleanupState {
     #[serde(default)]
     pub tenant: Option<TenantId>,
 }
+
+impl CleanupState {
+    /// Whether a restarted worker may adopt the backend resource of this attempt: a started allocation that is ready
+    /// and not torn down. Any other unfinished attempt is left to the cleanup its row queues.
+    pub fn adoptable(&self) -> bool {
+        self.allocation_started && self.phase == AttemptPhase::Ready && !self.backend_cleaned
+    }
+}

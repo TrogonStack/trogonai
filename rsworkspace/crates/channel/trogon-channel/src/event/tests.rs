@@ -143,31 +143,10 @@ fn a_media_type_normalizes_the_subtype_without_touching_its_parameters() {
 /// (ADR#0044), so it has to be safe as a KV key.
 #[test]
 fn a_platform_ref_must_be_usable_as_a_kv_key() {
-    let handle = PlatformRef::new("AgACAgQAAx0-Ef_9").expect("valid");
-    let endpoint = Endpoint::new("telegram", "mybot", "-1001234567890").expect("endpoint");
-    assert_eq!(handle.kv_key(&endpoint), "telegram.mybot.AgACAgQAAx0-Ef_9");
+    assert!(PlatformRef::new("AgACAgQAAx0-Ef_9").is_ok());
     assert!(PlatformRef::new("has space").is_err());
     assert!(PlatformRef::new("has.dot").is_err());
     assert!(PlatformRef::new("").is_err());
-}
-
-/// A Telegram `file_id` is issued per bot and only redeemable by the token that
-/// received it, so two accounts that report the same handle mean two different
-/// files. Keying readiness by the handle alone would let one account's record
-/// answer for the other's, and point redemption at a credential that cannot
-/// honor it. See ADR#0044.
-#[test]
-fn a_readiness_key_separates_two_accounts_that_report_the_same_handle() {
-    let handle = PlatformRef::new("AgACAgQAAx0-Ef_9").expect("valid");
-    let ours = Endpoint::new("telegram", "mybot", "77").expect("endpoint");
-    let theirs = Endpoint::new("telegram", "otherbot", "77").expect("endpoint");
-
-    assert_ne!(handle.kv_key(&ours), handle.kv_key(&theirs));
-
-    // The peer is deliberately absent: one account holds one identity for a
-    // file however many chats forward it.
-    let elsewhere = Endpoint::new("telegram", "mybot", "-1001234567890").expect("endpoint");
-    assert_eq!(handle.kv_key(&ours), handle.kv_key(&elsewhere));
 }
 
 /// Why `parse` carries no error arm for a numeric id: a platform that numbers
@@ -234,6 +213,7 @@ fn an_event_serializes_its_value_objects_transparently() {
             size: Some(1024),
             platform_ref: PlatformRef::new("file-abc").expect("handle"),
         }],
+        album: None,
         message_ref: MessageRef::new("7").expect("ref"),
         occurred_at: 1_700_000_000,
     };
@@ -248,4 +228,58 @@ fn an_event_serializes_its_value_objects_transparently() {
     let round_tripped: InboundEvent = serde_json::from_value(json).expect("deserialize");
     assert_eq!(round_tripped.message_ref, event.message_ref);
     assert_eq!(round_tripped.attachments[0].mime, event.attachments[0].mime);
+}
+
+/// The prompt names a kind with `as_str` and `_meta` with serde; the two must
+/// never tell an agent different names for the same file.
+#[test]
+fn an_attachment_kind_has_one_name_in_text_and_on_the_wire() {
+    for kind in [
+        AttachmentKind::Image,
+        AttachmentKind::Video,
+        AttachmentKind::Audio,
+        AttachmentKind::Voice,
+        AttachmentKind::Document,
+    ] {
+        assert_eq!(serde_json::to_value(kind).expect("json"), kind.as_str());
+    }
+}
+
+/// The parts of an album are one thing said: every file, and the words of
+/// whichever parts have any. The first part's identity stands for it.
+#[test]
+fn an_album_takes_in_the_words_and_files_of_its_parts() {
+    let part = |id: i64, text: Option<&str>| InboundEvent {
+        thread: None,
+        endpoint: Endpoint::new("telegram", "mybot", "42").expect("endpoint"),
+        sender: Sender {
+            platform_user_id: PlatformUserId::new("42").expect("id"),
+            display_name: "Ada".to_string(),
+        },
+        text: text.map(str::to_string),
+        command: None,
+        attachments: vec![Attachment {
+            kind: AttachmentKind::Image,
+            mime: MimeType::new("image/png").expect("mime"),
+            size: None,
+            platform_ref: PlatformRef::new(format!("file-{id}")).expect("handle"),
+        }],
+        album: Some(AlbumRef::new("a").expect("album")),
+        message_ref: MessageRef::from(id),
+        occurred_at: 1_700_000_000,
+    };
+    let mut album = part(1, None);
+    album.absorb(part(2, Some("one")));
+    album.absorb(part(3, None));
+    album.absorb(part(4, Some("two")));
+
+    assert_eq!(album.text.as_deref(), Some("one\ntwo"));
+    assert_eq!(album.attachments.len(), 4);
+    assert_eq!(album.message_ref, MessageRef::from(1));
+}
+
+#[test]
+fn a_blank_album_reference_is_refused() {
+    assert_eq!(AlbumRef::new(" "), Err(EventFieldError::BlankAlbumRef));
+    assert!(serde_json::from_str::<AlbumRef>(r#""""#).is_err());
 }

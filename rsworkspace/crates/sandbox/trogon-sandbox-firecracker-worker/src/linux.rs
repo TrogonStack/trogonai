@@ -461,7 +461,7 @@ pub async fn main() -> anyhow::Result<()> {
                 },
             )?))
             .with_lifecycle_stream(js.clone())
-            .with_loss_sink(Arc::new(worker::NatsLeaseLoss::new(nats.clone(), js.clone()))),
+            .with_loss_sink(Arc::new(worker::NatsLeaseLossEvents::new(js.clone()))),
     );
 
     let cleaned = provider.recover_stale().await?;

@@ -8,12 +8,14 @@ fn emits_all_families() -> Result<(), Box<dyn std::error::Error>> {
     metrics.inc_active_leases("tenant-a");
     metrics.locality_hit_total.with_label_values(&["mock"]).inc();
     metrics.digest_pin_mismatch_total.inc();
+    metrics.record_lost_lease_report(trogon_sandbox_contract::LostLeaseOutcome::Releasing);
 
     let text = metrics.gather_text()?;
     assert!(text.contains("sandbox_broker_lease_dispatch_total"));
     assert!(text.contains("sandbox_broker_active_leases"));
     assert!(text.contains("sandbox_broker_locality_hit_total"));
     assert!(text.contains("sandbox_broker_digest_pin_mismatch_total"));
+    assert!(text.contains(r#"sandbox_broker_lost_lease_reports_total{outcome="releasing"} 1"#));
     Ok(())
 }
 

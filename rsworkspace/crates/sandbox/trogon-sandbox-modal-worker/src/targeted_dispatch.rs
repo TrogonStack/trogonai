@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use trogon_sandbox_contract::{
     LeaseAttemptIdentity, LeaseId, ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload,
-    ProviderKind, ProviderLease, SandboxId, TenantId,
+    ProviderKind, ProviderLease, SandboxId, TenantId, WorkerId,
 };
-use trogon_sandbox_protocol::{AttemptLedger, LifecycleEmitter};
+use trogon_sandbox_protocol::{AttemptLedger, AuthorityConfig, AuthorityGuard, AuthorityOracle, LifecycleEmitter};
 
 use crate::constants::ATTEMPT_TAG;
 use crate::{AttemptLabel, ModalApiError, ModalDispatchError, ModalProvider};
@@ -17,6 +17,17 @@ impl ModalProvider {
         self.ledger
             .set(ledger)
             .map_err(|_| ModalDispatchError::AlreadyConfigured)
+    }
+
+    /// The authority guard for this provider as `worker_id`. With a dispatch ledger it also reports the attempts the
+    /// ledger queued for cleanup, so the broker ends the leases a restart lost.
+    pub fn authority_guard(
+        self: &Arc<Self>,
+        config: AuthorityConfig,
+        worker_id: WorkerId,
+        oracle: Arc<dyn AuthorityOracle>,
+    ) -> AuthorityGuard {
+        AuthorityGuard::new(config, worker_id, oracle, self.clone())
     }
 
     /// The ledger targeted dispatches are kept in, when the worker keeps one.

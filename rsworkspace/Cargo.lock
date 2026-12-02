@@ -2019,6 +2019,7 @@ dependencies = [
  "async-nats",
  "axum",
  "channel-acp-port",
+ "channel-telegram",
  "futures",
  "serde_json",
  "teloxide",
@@ -2040,6 +2041,7 @@ dependencies = [
  "async-nats",
  "bytes",
  "channel-acp-port",
+ "channel-telegram",
  "futures",
  "serde_json",
  "teloxide",
@@ -2051,6 +2053,41 @@ dependencies = [
  "trogon-std",
  "trogon-telemetry",
  "wiremock",
+]
+
+[[package]]
+name = "channel-media-mcp"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-nats",
+ "base64 0.23.1",
+ "bytes",
+ "confique",
+ "rmcp",
+ "schemars 1.2.1",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "trogon-channel",
+ "trogon-nats",
+ "trogon-service-config",
+ "trogon-std",
+]
+
+[[package]]
+name = "channel-telegram"
+version = "0.1.0"
+dependencies = [
+ "channel-acp-port",
+ "serde_json",
+ "teloxide",
+ "thiserror 2.0.21",
+ "trogon-channel",
 ]
 
 [[package]]

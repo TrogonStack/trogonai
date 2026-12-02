@@ -2,9 +2,11 @@ use std::sync::Arc;
 
 use trogon_sandbox_contract::{
     LeaseAttemptIdentity, LeaseId, ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload,
-    ProviderKind, ProviderLease, SandboxPhase,
+    ProviderKind, ProviderLease, SandboxPhase, WorkerId,
 };
-use trogon_sandbox_protocol::{AttemptLedger, run_phase, with_lifecycle};
+use trogon_sandbox_protocol::{
+    AttemptLedger, AuthorityConfig, AuthorityGuard, AuthorityOracle, run_phase, with_lifecycle,
+};
 
 use crate::owner_labels::owner_labels;
 use crate::{DaytonaDispatchError, DaytonaProviderError, DaytonaWorkerProvider};
@@ -17,6 +19,17 @@ impl DaytonaWorkerProvider {
         self.ledger
             .set(ledger)
             .map_err(|_| DaytonaDispatchError::AlreadyConfigured)
+    }
+
+    /// The authority guard for this provider as `worker_id`. With a dispatch ledger it also reports the attempts the
+    /// ledger queued for cleanup, so the broker ends the leases a restart lost.
+    pub fn authority_guard(
+        self: &Arc<Self>,
+        config: AuthorityConfig,
+        worker_id: WorkerId,
+        oracle: Arc<dyn AuthorityOracle>,
+    ) -> AuthorityGuard {
+        AuthorityGuard::new(config, worker_id, oracle, self.clone())
     }
 
     /// Leases the sandbox a targeted dispatch names, once per attempt. A repeat gets the first receipt, and an

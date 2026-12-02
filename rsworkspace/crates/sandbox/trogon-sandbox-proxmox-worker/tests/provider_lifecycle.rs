@@ -735,6 +735,37 @@ async fn recovery_destroys_a_recorded_vm_it_owns() -> TestResult {
 }
 
 #[tokio::test]
+async fn recovery_reports_a_destroyed_dispatch_lost_with_its_backend_gone() -> TestResult {
+    let env = Env::start().await?;
+    env.provider
+        .lease_dispatch(&dispatch_payload(&env, "lost-on-restart", "attempt-lost")?)
+        .await?;
+    let env = env.restarted(Duration::from_secs(1))?;
+    assert_eq!(env.provider.recover().await?, 1);
+    let lost = env.provider.dispatch_ledger().lost_leases().await?;
+    assert_eq!(lost.len(), 1);
+    assert_eq!(lost[0].identity.lease_id, lease_id("lost-on-restart"));
+    assert!(lost[0].backend_cleaned);
+    assert!(!env.fake.clone_exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn shutdown_reports_a_destroyed_dispatch_lost_with_its_backend_gone() -> TestResult {
+    let env = Env::start().await?;
+    env.provider
+        .lease_dispatch(&dispatch_payload(&env, "lost-on-shutdown", "attempt-stop")?)
+        .await?;
+    env.provider.shutdown().await?;
+    let lost = env.provider.dispatch_ledger().lost_leases().await?;
+    assert_eq!(lost.len(), 1);
+    assert_eq!(lost[0].identity.lease_id, lease_id("lost-on-shutdown"));
+    assert!(lost[0].backend_cleaned);
+    assert!(!env.fake.clone_exists());
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_vm_id_is_checked_against_the_proxmox_range() -> TestResult {
     assert!(VmId::try_from(99).is_err());
     assert_eq!(u32::from(VmId::try_from(VM)?), VM);

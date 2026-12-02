@@ -94,6 +94,7 @@ impl AuthorityOracle for FakeBroker {
                     epoch: self.epoch,
                 })
                 .collect(),
+            lost: Vec::new(),
         })
     }
 }
@@ -630,6 +631,7 @@ async fn an_ambiguous_broker_answer_does_not_confirm_a_lease() -> TestResult {
             },
         ],
         not_assigned: Vec::new(),
+        lost: Vec::new(),
     };
     let host = FakeHost::new(&["l1"], true)?;
     let mut guard = guard(AuthorityMode::Enforce, Arc::new(FixedOracle(answer)), &host)?;
@@ -645,6 +647,7 @@ async fn every_disowned_lease_is_frozen_whether_assigned_elsewhere_or_unknown() 
     let answer = WorkerAuthorityResponse {
         owned: Vec::new(),
         not_assigned: vec![lease("l1")],
+        lost: Vec::new(),
     };
     let host = FakeHost::new(&["l1", "l2"], true)?;
     let mut guard = guard(AuthorityMode::Enforce, Arc::new(FixedOracle(answer)), &host)?;

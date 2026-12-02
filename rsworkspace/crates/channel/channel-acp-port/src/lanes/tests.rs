@@ -61,3 +61,24 @@ fn items_pushed_ahead_jump_the_queue_but_keep_their_own_order() {
     );
     assert_eq!(lanes.finish(&"a"), Some(2), "what was already waiting still runs");
 }
+
+#[test]
+fn a_waiting_item_moved_ahead_goes_behind_those_already_ahead() {
+    let mut lanes = Lanes::default();
+    for item in [1, 2, 3] {
+        lanes.push("a", item);
+    }
+    lanes.push_ahead("a", 4);
+
+    lanes.move_ahead(&"a", |item| *item == 3);
+    lanes.move_ahead(&"a", |item| *item == 4);
+    lanes.move_ahead(&"a", |item| *item == 1);
+    lanes.move_ahead(&"b", |_| true);
+
+    assert_eq!(lanes.push_ahead("a", 5), None);
+    let mut order = vec![];
+    while let Some(next) = lanes.finish(&"a") {
+        order.push(next);
+    }
+    assert_eq!(order, [4, 3, 5, 2], "the running item and one already ahead stay put");
+}

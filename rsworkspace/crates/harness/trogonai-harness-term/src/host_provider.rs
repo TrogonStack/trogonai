@@ -450,6 +450,7 @@ fn completion_from_wit(value: wit::TurnOutcome) -> Result<ProviderCompletion, Pr
             wit::ProviderFailureCause::GatewayStreamTimeout => ProviderFailureCause::GatewayStreamTimeout,
             wit::ProviderFailureCause::NonRetryable => ProviderFailureCause::NonRetryable,
             wit::ProviderFailureCause::RateLimited => ProviderFailureCause::RateLimited,
+            wit::ProviderFailureCause::MalformedAnswer => ProviderFailureCause::MalformedAnswer,
         }),
         provider_failure_detail: value.provider_failure_detail,
         provider_state_json: value.provider_state_json,

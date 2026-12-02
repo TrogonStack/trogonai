@@ -3,6 +3,8 @@
 //! A lease with secret bindings: upstream sees the real value, the payload
 //! only ever holds sentinels, and a rule that matches nothing refuses the lease.
 
+mod support;
+
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -81,9 +83,7 @@ os.rename("/workspace/report.json.tmp", "/workspace/report.json")
 "#;
 
 fn tools_available() -> bool {
-    ["bwrap", "python3", "bash"]
-        .iter()
-        .all(|tool| which::which(tool).is_ok())
+    ["bwrap", "bash"].iter().all(|tool| which::which(tool).is_ok())
 }
 
 fn proxy_binary() -> Result<PathBuf, Box<dyn Error>> {
@@ -311,7 +311,7 @@ async fn wait_for_file(path: &Path) {
 
 #[tokio::test]
 async fn upstream_sees_the_real_value_and_the_payload_only_ever_holds_sentinels() -> TestResult {
-    if !tools_available() {
+    if !tools_available() || support::guest_visible_python().is_none() {
         return Ok(());
     }
     let pki = test_pki()?;

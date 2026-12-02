@@ -164,10 +164,13 @@ may run.
 omitted when absent.
 
 `WorkerAuthorityRequest` asks the broker which of a worker's `LeaseId` values it
-still owns. `WorkerAuthorityResponse` lists the `OwnedLease` values, each with an
-optional `LeaseEpoch` omitted when absent, and the `not_assigned` leases, which
-default to empty. These types carry the question and answer; they do not check
-ownership or freeze a lease.
+still owns, and may report `lost` attempts as `LeaseAttemptIdentity` values.
+`WorkerAuthorityResponse` lists the `OwnedLease` values, each with an
+optional `LeaseEpoch` omitted when absent, the `not_assigned` leases, and one
+`LostLeaseAnswer` per reported attempt, whose `LostLeaseOutcome` is `releasing`,
+`ended`, `unknown`, or `retry`. `not_assigned` and both `lost` lists default to
+empty, and the `lost` lists are omitted when empty. These types carry the
+question and answer; they do not check ownership or freeze a lease.
 
 `LeaseStatus` uses the JSON strings `pending`, `running`, `paused`, `suspending`,
 `suspended`, `waking`, `cancelling`, `released`, and `failed`. `LeaseUsage`

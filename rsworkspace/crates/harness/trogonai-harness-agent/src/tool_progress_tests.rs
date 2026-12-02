@@ -177,6 +177,70 @@ fn step(progress: &mut ToolProgress) -> Option<ProgressEnding> {
     progress.ending()
 }
 
+#[test]
+fn a_stalling_loop_is_warned_once_halfway_to_its_limit() {
+    let mut progress = tiny_progress(4, 8);
+    progress.observe(settled(0));
+    assert_eq!(step(&mut progress), None);
+    for round in 1..=8 {
+        progress.observe(settled(0));
+        let ending = step(&mut progress);
+        assert_eq!(ending.is_some(), round == 8, "round {round}");
+        let warning = progress.take_warning();
+        assert_eq!(warning.is_some(), round == 4, "round {round}");
+        if let Some(warning) = warning {
+            assert_eq!(warning.to_string(), "stalled_rounds=4 remaining_rounds=4");
+        }
+    }
+}
+
+#[test]
+fn new_evidence_and_steering_each_earn_a_stalling_loop_another_warning() {
+    let mut progress = tiny_progress(4, 4);
+    let stall = |progress: &mut ToolProgress| {
+        for _ in 0..2 {
+            progress.observe(settled(0));
+            assert_eq!(step(progress), None);
+        }
+        progress.take_warning()
+    };
+    progress.observe(settled(0));
+    assert_eq!(step(&mut progress), None);
+    assert!(stall(&mut progress).is_some());
+    progress.observe(settled(1));
+    assert_eq!(step(&mut progress), None);
+    assert_eq!(progress.take_warning(), None);
+    assert!(stall(&mut progress).is_some());
+    progress.accept_steering();
+    assert_eq!(progress.take_warning(), None);
+    assert!(stall(&mut progress).is_some());
+}
+
+#[test]
+fn an_allowance_of_one_round_leaves_no_room_for_a_warning() {
+    let mut progress = tiny_progress(4, 1);
+    progress.observe(settled(0));
+    assert_eq!(step(&mut progress), None);
+    progress.observe(settled(0));
+    assert!(step(&mut progress).is_some());
+    assert_eq!(progress.take_warning(), None);
+}
+
+#[test]
+fn waiting_on_a_running_operation_is_not_warned_about() {
+    let mut progress = waiting_progress(std::time::Duration::from_secs(600));
+    progress.observe(settled(0));
+    assert_eq!(step(&mut progress), None);
+    for _ in 0..20 {
+        progress.observe(ToolObservation::Pending {
+            evidence: evidence(0),
+            operation: LiveOperation::Shell(None),
+        });
+        assert_eq!(step(&mut progress), None);
+        assert_eq!(progress.take_warning(), None);
+    }
+}
+
 fn settled(round: usize) -> ToolObservation {
     ToolObservation::Settled(evidence(round))
 }

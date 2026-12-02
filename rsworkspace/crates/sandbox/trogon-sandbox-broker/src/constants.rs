@@ -240,3 +240,7 @@ pub(crate) const FREEZE_RESOLVE_ATTEMPTS: usize = 4;
 
 /// Revisions the drive registry keeps per key.
 pub(crate) const DRIVE_KV_HISTORY: i64 = 1;
+
+/// How long one worker authority request may spend on its lost-lease reports. The worker waits 5 s for the whole
+/// answer, so the reports it carries past this answer retry.
+pub(crate) const LOST_REPORT_BUDGET: std::time::Duration = std::time::Duration::from_secs(3);
