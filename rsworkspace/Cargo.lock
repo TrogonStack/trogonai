@@ -108,7 +108,7 @@ dependencies = [
  "time",
  "tokio",
  "tokio-util",
- "toml 1.2.0+spec-1.1.0",
+ "toml",
  "tonic",
  "tracing",
  "tracing-subscriber",
@@ -276,7 +276,7 @@ dependencies = [
  "sha2 0.11.1",
  "tempfile",
  "thiserror 2.0.21",
- "toml 1.2.0+spec-1.1.0",
+ "toml",
  "tracing",
  "wasmtime 49.0.7",
 ]
@@ -1764,7 +1764,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "toml 1.2.0+spec-1.1.0",
+ "toml",
  "which 8.0.6",
 ]
 
@@ -2228,22 +2228,21 @@ dependencies = [
 
 [[package]]
 name = "confique"
-version = "0.4.1"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "81b22ae852ca8a029d4deb2d7f9d70718129306f4153a8f644f06a09d71ec3e5"
+checksum = "f5ef69893a46527f31d213806589963a3e844001181b902c1f49d91fb8c0ecb1"
 dependencies = [
  "confique-macro",
  "serde",
- "toml 0.9.12+spec-1.1.0",
+ "toml",
 ]
 
 [[package]]
 name = "confique-macro"
-version = "0.0.14"
+version = "0.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "098d0083a1188c21441125db1160de7e9a212fd39c4be854cf6d5513d33e136b"
+checksum = "849f7eeedd3ca2c2ffb6d8695bb4519e67cc58c6d49a440f67354b03365dcc03"
 dependencies = [
- "heck",
  "proc-macro2",
  "quote",
  "syn 2.0.118",
@@ -5708,9 +5707,9 @@ checksum = "b28156deaa5fb6c0f06c23351eefb194a4bc8e3a0e934c3cb13ff8496aa30481"
 
 [[package]]
 name = "ipnet"
-version = "2.12.2"
+version = "2.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "791930b43c0d5973160d90a8f3894509f2b273430f5c5c73b668636d0287c5c0"
+checksum = "007d6e6b91097094791302ccc6cd0588e0700ddac5c6829035bcd71eff4dc433"
 dependencies = [
  "serde",
 ]
@@ -11023,21 +11022,6 @@ dependencies = [
 
 [[package]]
 name = "toml"
-version = "0.9.12+spec-1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf92845e79fc2e2def6a5d828f0801e29a2f8acc037becc5ab08595c7d5e9863"
-dependencies = [
- "indexmap 2.14.0",
- "serde_core",
- "serde_spanned",
- "toml_datetime 0.7.5+spec-1.1.0",
- "toml_parser",
- "toml_writer",
- "winnow 0.7.15",
-]
-
-[[package]]
-name = "toml"
 version = "1.2.0+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c5ffcdf8f50436dbbfd675c1fe1b8e0854f42b7defea8584bdebe1aee900e561"
@@ -11045,19 +11029,10 @@ dependencies = [
  "indexmap 2.14.0",
  "serde_core",
  "serde_spanned",
- "toml_datetime 1.1.2+spec-1.1.0",
+ "toml_datetime",
  "toml_parser",
  "toml_writer",
  "winnow 1.0.1",
-]
-
-[[package]]
-name = "toml_datetime"
-version = "0.7.5+spec-1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92e1cfed4a3038bc5a127e35a2d360f145e1f4b971b551a2ba5fd7aedf7e1347"
-dependencies = [
- "serde_core",
 ]
 
 [[package]]
@@ -11076,7 +11051,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ec6e78bd70db9420d8d212fa9dc97f116448a1ceff5d00eabb991d407e21396"
 dependencies = [
  "indexmap 2.14.0",
- "toml_datetime 1.1.2+spec-1.1.0",
+ "toml_datetime",
  "toml_parser",
  "winnow 1.0.1",
 ]
@@ -11773,7 +11748,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-util",
- "toml 1.2.0+spec-1.1.0",
+ "toml",
  "tracing",
  "tracing-subscriber",
  "trogon-audit",
@@ -12090,7 +12065,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
- "toml 1.2.0+spec-1.1.0",
+ "toml",
  "tower",
  "tracing",
  "tracing-opentelemetry",
@@ -13710,7 +13685,7 @@ dependencies = [
  "time",
  "tokio",
  "tokio-util",
- "toml 1.2.0+spec-1.1.0",
+ "toml",
  "tracing",
  "tracing-subscriber",
  "trogon-audit",
@@ -15333,7 +15308,7 @@ dependencies = [
  "serde_json",
  "target-triple",
  "termcolor",
- "toml 1.2.0+spec-1.1.0",
+ "toml",
 ]
 
 [[package]]
@@ -16268,7 +16243,7 @@ dependencies = [
  "serde",
  "serde_derive",
  "sha2 0.10.9",
- "toml 1.2.0+spec-1.1.0",
+ "toml",
  "wasmtime-environ 49.0.7",
  "windows-sys 0.61.2",
  "zstd 0.13.6",
