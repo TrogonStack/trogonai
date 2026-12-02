@@ -63,11 +63,25 @@ pub async fn start(
     let broker = broker
         .spawn()
         .context("build trogon-sandbox-broker before the public SDK acceptance test")?;
-    wait_for_broker(client, tenant, Duration::from_secs(60), Some(&api_key)).await?;
+    wait_for_broker(
+        client,
+        tenant,
+        Duration::from_secs(60),
+        Some(&api_key),
+        BrokerProbe::AuthenticatedReadiness,
+    )
+    .await?;
     if SystemEnv.var_os("TROGON_SANDBOX_TEST_SPICEDB_ENDPOINT").is_some() {
         ensure!(
             matches!(
-                wait_for_broker(client, tenant, Duration::from_secs(5), None).await,
+                wait_for_broker(
+                    client,
+                    tenant,
+                    Duration::from_secs(5),
+                    None,
+                    BrokerProbe::ExpectedRefusal
+                )
+                .await,
                 Err(DevError::BrokerRefused)
             ),
             "the authorization fixture must refuse an anonymous tenant request"
@@ -77,7 +91,14 @@ pub async fn start(
         register_api_key(client, &ungranted_tenant, &ungranted_key).await?;
         ensure!(
             matches!(
-                wait_for_broker(client, &ungranted_tenant, Duration::from_secs(5), Some(&ungranted_key)).await,
+                wait_for_broker(
+                    client,
+                    &ungranted_tenant,
+                    Duration::from_secs(5),
+                    Some(&ungranted_key),
+                    BrokerProbe::ExpectedRefusal
+                )
+                .await,
                 Err(DevError::BrokerRefused)
             ),
             "the authorization fixture must refuse a valid principal without a tenant grant"
@@ -105,11 +126,18 @@ async fn register_api_key(client: &Client, tenant: &TenantId, token: &BearerToke
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+enum BrokerProbe {
+    AuthenticatedReadiness,
+    ExpectedRefusal,
+}
+
 async fn wait_for_broker(
     client: &Client,
     tenant: &TenantId,
     timeout: Duration,
     token: Option<&BearerToken>,
+    probe: BrokerProbe,
 ) -> Result<(), DevError> {
     let deadline = tokio::time::Instant::now() + timeout;
     let mut headers = HeaderMap::new();
@@ -131,10 +159,18 @@ async fn wait_for_broker(
         .map_err(|_| DevError::BrokerDeadline)?;
         match reply {
             Ok(reply) => {
-                return classify_broker_response(
-                    serde_json::from_slice::<GetAccountLimitsResponse>(&reply.payload)
-                        .map_err(DevError::InvalidBrokerResponse)?,
-                );
+                let response = serde_json::from_slice::<GetAccountLimitsResponse>(&reply.payload)
+                    .map_err(DevError::InvalidBrokerResponse)?;
+                if !matches!(
+                    (probe, &response),
+                    (
+                        BrokerProbe::AuthenticatedReadiness,
+                        GetAccountLimitsResponse::Denied(trogon_sandbox_contract::LeaseError::Backend { .. })
+                    )
+                ) {
+                    return classify_broker_response(response);
+                }
+                tokio::time::sleep_until(deadline.min(tokio::time::Instant::now() + Duration::from_millis(100))).await;
             }
             Err(error) if error.kind() == RequestErrorKind::NoResponders => {
                 tokio::time::sleep_until(deadline.min(tokio::time::Instant::now() + Duration::from_millis(100))).await;

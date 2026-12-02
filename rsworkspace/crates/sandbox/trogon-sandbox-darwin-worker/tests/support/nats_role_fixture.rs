@@ -1,4 +1,8 @@
-use std::{collections::BTreeMap, io::Write as _, path::Path};
+use std::{
+    collections::BTreeMap,
+    io::{Read as _, Write as _},
+    path::Path,
+};
 
 use anyhow::{Context as _, Result, ensure};
 use serde::Deserialize;
@@ -40,12 +44,31 @@ impl Role {
         let value = SystemEnv
             .var(&self.password_name())
             .map_err(|_| anyhow::anyhow!("missing NATS role credential"))?;
-        ensure!(
-            (32..=128).contains(&value.len()) && value.bytes().all(|byte| byte.is_ascii_alphanumeric()),
-            "invalid NATS role credential"
-        );
-        SecretString::new(value).map_err(|_| anyhow::anyhow!("invalid NATS role credential"))
+        role_password(value)
     }
+}
+
+fn role_password(value: String) -> Result<SecretString> {
+    // NATS parses bare environment substitutions as scalars; a letter prefix prevents numeric coercion.
+    ensure!(
+        (32..=128).contains(&value.len())
+            && value.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+            && value.bytes().all(|byte| byte.is_ascii_alphanumeric()),
+        "invalid NATS role credential"
+    );
+    SecretString::new(value).map_err(|_| anyhow::anyhow!("invalid NATS role credential"))
+}
+
+fn read_policy(reader: impl std::io::Read) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    std::io::Read::take(reader, 131_073)
+        .read_to_end(&mut bytes)
+        .map_err(|_| anyhow::anyhow!("cannot read NATS role policy"))?;
+    ensure!(
+        !bytes.is_empty() && bytes.len() <= 131_072,
+        "invalid NATS role policy size"
+    );
+    Ok(bytes)
 }
 
 pub fn enabled() -> Result<bool> {
@@ -76,7 +99,9 @@ fn subjects(values: &[String]) -> Result<String> {
     let mut unique = std::collections::BTreeSet::new();
     for value in values {
         ensure!(
-            value.is_ascii() && !matches!(value.as_str(), ">" | "$JS.API.>") && unique.insert(value),
+            value.bytes().all(|byte| byte.is_ascii_graphic())
+                && !matches!(value.as_str(), ">" | "$JS.API.>")
+                && unique.insert(value),
             "invalid NATS role subject grant"
         );
         let tokens: Vec<_> = value.split('.').collect();
@@ -125,11 +150,8 @@ fn configuration(dir: &Path) -> Result<String> {
                 .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()),
         "invalid NATS role policy digest"
     );
-    let bytes = std::fs::read(path).map_err(|_| anyhow::anyhow!("cannot read NATS role policy"))?;
-    ensure!(
-        !bytes.is_empty() && bytes.len() <= 131_072,
-        "invalid NATS role policy size"
-    );
+    let file = std::fs::File::open(path).map_err(|_| anyhow::anyhow!("cannot read NATS role policy"))?;
+    let bytes = read_policy(file)?;
     let mut snapshot = tempfile::NamedTempFile::new_in(dir)?;
     snapshot.write_all(&bytes)?;
     let actual = trogon_sandbox_darwin_runtime::digest_boot_file(snapshot.path())?;

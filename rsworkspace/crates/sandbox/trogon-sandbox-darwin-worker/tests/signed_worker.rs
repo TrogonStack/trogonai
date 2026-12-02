@@ -228,11 +228,45 @@ async fn check_command_scope(client: &Client, signer: &DispatchSigner, exec: &st
     Ok(())
 }
 
-fn parse_test_max_leases(value: Option<&OsStr>) -> Result<Option<NonZeroU16>> {
+#[derive(Debug, thiserror::Error)]
+enum TestFixtureError {
+    #[error("test capacity must be UTF-8")]
+    CapacityEncoding,
+    #[error("test capacity must be a nonzero u16")]
+    CapacityParse(#[source] std::num::ParseIntError),
+    #[error("test capacity exceeds three leases")]
+    CapacityLimit,
+    #[error("test capacity requires a real manifest file")]
+    Manifest,
+    #[error("test capacity requires a real SDK probe file")]
+    Probe,
+    #[error("lifecycle fixture requires a real SDK probe file")]
+    LifecycleProbe,
+    #[error("test capacity requires a custody directory")]
+    Custody,
+    #[error("fixture requires a pinned worker binary directory")]
+    PinnedWorker,
+}
+
+fn worker_program(
+    directory: Option<&OsStr>,
+    first_party: bool,
+    host_mounts: bool,
+) -> std::result::Result<PathBuf, TestFixtureError> {
+    match directory {
+        Some(directory) => Ok(PathBuf::from(directory).join("trogon-sandbox-darwin-worker")),
+        None if first_party || host_mounts => Err(TestFixtureError::PinnedWorker),
+        None => Ok(PathBuf::from(env!("CARGO_BIN_EXE_trogon-sandbox-darwin-worker"))),
+    }
+}
+
+fn parse_test_max_leases(value: Option<&OsStr>) -> std::result::Result<Option<NonZeroU16>, TestFixtureError> {
     let Some(value) = value else { return Ok(None) };
-    let value = value.to_str().context("test capacity must be UTF-8")?;
-    let capacity: NonZeroU16 = value.parse().context("test capacity must be a nonzero u16")?;
-    ensure!(capacity.get() <= 3, "test capacity exceeds three leases");
+    let value = value.to_str().ok_or(TestFixtureError::CapacityEncoding)?;
+    let capacity: NonZeroU16 = value.parse().map_err(TestFixtureError::CapacityParse)?;
+    if capacity.get() > 3 {
+        return Err(TestFixtureError::CapacityLimit);
+    }
     Ok(Some(capacity))
 }
 
@@ -242,25 +276,21 @@ fn test_max_leases(
     probe: Option<&OsStr>,
     custody: Option<&OsStr>,
     lifecycle: bool,
-) -> Result<Option<NonZeroU16>> {
+) -> std::result::Result<Option<NonZeroU16>, TestFixtureError> {
     let capacity = parse_test_max_leases(value)?;
-    ensure!(
-        !lifecycle || probe.is_some_and(|path| Path::new(path).is_file()),
-        "lifecycle fixture requires a real SDK probe file"
-    );
+    if lifecycle && !probe.is_some_and(|path| Path::new(path).is_file()) {
+        return Err(TestFixtureError::LifecycleProbe);
+    }
     if capacity.is_some() {
-        ensure!(
-            manifest.is_some_and(|path| Path::new(path).is_file()),
-            "test capacity requires a real manifest file"
-        );
-        ensure!(
-            probe.is_some_and(|path| Path::new(path).is_file()),
-            "test capacity requires a real SDK probe file"
-        );
-        ensure!(
-            custody.is_some_and(|path| Path::new(path).is_dir()),
-            "test capacity requires a custody directory"
-        );
+        if !manifest.is_some_and(|path| Path::new(path).is_file()) {
+            return Err(TestFixtureError::Manifest);
+        }
+        if !probe.is_some_and(|path| Path::new(path).is_file()) {
+            return Err(TestFixtureError::Probe);
+        }
+        if !custody.is_some_and(|path| Path::new(path).is_dir()) {
+            return Err(TestFixtureError::Custody);
+        }
     }
     Ok(capacity)
 }
@@ -287,7 +317,7 @@ fn validate_test_max_leases(dir: &Path) -> Result<()> {
     }
     let invalid = parse_test_max_leases(Some(OsStr::new("65536"))).unwrap_err();
     ensure!(
-        invalid.downcast_ref::<std::num::ParseIntError>().is_some(),
+        std::error::Error::source(&invalid).is_some_and(|source| source.is::<std::num::ParseIntError>()),
         "test capacity lost typed parse error"
     );
     ensure!(
@@ -345,6 +375,11 @@ async fn signed_worker() -> Result<()> {
     let scratch = tempfile::tempdir()?;
     let dir = scratch.path();
     let first_party = SystemEnv.var_os("SANDBOX_FIRST_PARTY_COLD").as_deref() == Some(std::ffi::OsStr::new("1"));
+    let worker_program = worker_program(
+        SystemEnv.var_os("TROGON_SANDBOX_TEST_BIN_DIR").as_deref(),
+        first_party,
+        SystemEnv.var_os("TROGON_SANDBOX_TEST_HOST_MOUNTS").as_deref() == Some(OsStr::new("1")),
+    )?;
     let manifest = match SystemEnv.var_os("TROGON_SANDBOX_TEST_DARWIN_MANIFEST") {
         Some(path) => PathBuf::from(path),
         None if first_party => anyhow::bail!("first-party conformance requires TROGON_SANDBOX_TEST_DARWIN_MANIFEST"),
@@ -388,13 +423,6 @@ async fn signed_worker() -> Result<()> {
     let heartbeat = subjects::worker_heartbeat(provider, &worker);
     let mut heartbeats = client.subscribe(heartbeat).await?;
     client.flush().await?;
-    let worker_program = match SystemEnv.var_os("TROGON_SANDBOX_TEST_BIN_DIR") {
-        Some(directory) => PathBuf::from(directory).join("trogon-sandbox-darwin-worker"),
-        None if SystemEnv.var_os("TROGON_SANDBOX_TEST_HOST_MOUNTS").as_deref() == Some(std::ffi::OsStr::new("1")) => {
-            anyhow::bail!("mount fixture requires a pinned worker binary directory")
-        }
-        None => PathBuf::from(env!("CARGO_BIN_EXE_trogon-sandbox-darwin-worker")),
-    };
     let mut worker_command = tokio::process::Command::new(&worker_program);
     public_stack::nats_role_fixture::worker_connection(&mut worker_command, server.address())?;
     worker_command

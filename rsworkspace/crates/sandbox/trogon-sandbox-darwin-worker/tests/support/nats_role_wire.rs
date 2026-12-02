@@ -41,6 +41,42 @@ enum Frame {
     },
 }
 
+#[derive(Clone, Copy)]
+enum Credentials {
+    Anonymous,
+    Valid(Role),
+    InvalidPassword(Role),
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("I/O failure ({kind:?}, OS code {os_code:?})")]
+struct ProbeIoSourceError {
+    kind: std::io::ErrorKind,
+    os_code: Option<i32>,
+}
+
+impl From<std::io::Error> for ProbeIoSourceError {
+    fn from(error: std::io::Error) -> Self {
+        // Retain useful OS metadata without exposing arbitrary error payloads.
+        Self {
+            kind: error.kind(),
+            os_code: error.raw_os_error(),
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+enum ProbeIoError {
+    #[error("NATS probe connect failed")]
+    Connect(#[source] ProbeIoSourceError),
+    #[error("NATS probe connection ended")]
+    Read(#[source] ProbeIoSourceError),
+    #[error("NATS probe write failed")]
+    Write(#[source] ProbeIoSourceError),
+    #[error("incomplete NATS probe message")]
+    Payload(#[source] ProbeIoSourceError),
+}
+
 struct Wire {
     stream: BufReader<TcpStream>,
 }
@@ -53,7 +89,7 @@ impl Wire {
                 self.stream
                     .read_u8()
                     .await
-                    .map_err(|_| anyhow::anyhow!("NATS probe connection ended"))?,
+                    .map_err(|error| ProbeIoError::Read(error.into()))?,
             );
             if bytes.ends_with(b"\r\n") {
                 bytes.truncate(bytes.len() - 2);
@@ -68,13 +104,13 @@ impl Wire {
             .get_mut()
             .write_all(bytes)
             .await
-            .map_err(|_| anyhow::anyhow!("NATS probe write failed"))
+            .map_err(|error| ProbeIoError::Write(error.into()).into())
     }
 
-    async fn open(address: &str, role: Option<Role>, wrong: bool) -> Result<Self> {
+    async fn open(address: &str, credentials: Credentials) -> Result<Self> {
         let stream = TcpStream::connect(address)
             .await
-            .map_err(|_| anyhow::anyhow!("NATS probe connect failed"))?;
+            .map_err(|error| ProbeIoError::Connect(error.into()))?;
         let mut selected = Self {
             stream: BufReader::new(stream),
         };
@@ -88,13 +124,16 @@ impl Wire {
         );
         let mut connect =
             json!({"verbose":false,"pedantic":true,"lang":"rust","version":"role-fixture-v1","protocol":1});
-        if let Some(role) = role {
-            connect["user"] = json!(role.name());
-            connect["pass"] = if wrong {
-                json!("invalid-role-probe-password")
-            } else {
-                json!(role.password()?.as_str())
-            };
+        match credentials {
+            Credentials::Anonymous => {}
+            Credentials::Valid(role) => {
+                connect["user"] = json!(role.name());
+                connect["pass"] = json!(role.password()?.as_str());
+            }
+            Credentials::InvalidPassword(role) => {
+                connect["user"] = json!(role.name());
+                connect["pass"] = json!("invalid-role-probe-password");
+            }
         }
         let mut bytes = b"CONNECT ".to_vec();
         serde_json::to_writer(&mut bytes, &connect)?;
@@ -104,7 +143,7 @@ impl Wire {
     }
 
     async fn authenticated(address: &str, role: Role) -> Result<Self> {
-        let mut selected = Self::open(address, Some(role), false).await?;
+        let mut selected = Self::open(address, Credentials::Valid(role)).await?;
         ensure!(
             selected.barrier().await?.is_empty(),
             "NATS probe authentication rejected"
@@ -135,7 +174,7 @@ impl Wire {
             self.stream
                 .read_exact(&mut payload)
                 .await
-                .map_err(|_| anyhow::anyhow!("incomplete NATS probe message"))?;
+                .map_err(|error| ProbeIoError::Payload(error.into()))?;
             ensure!(payload.ends_with(b"\r\n"), "invalid NATS probe message terminator");
             payload.truncate(size);
             return Ok(Frame::Message {
@@ -174,8 +213,8 @@ impl Wire {
     }
 }
 
-async fn authentication_denied(address: &str, role: Option<Role>, wrong: bool) -> Result<()> {
-    let mut wire = Wire::open(address, role, wrong).await?;
+async fn authentication_denied(address: &str, credentials: Credentials) -> Result<()> {
+    let mut wire = Wire::open(address, credentials).await?;
     for _ in 0..8 {
         match wire.frame().await? {
             Frame::AuthorizationDenied => return Ok(()),
@@ -284,8 +323,8 @@ async fn denied(
 
 pub(super) async fn qualify(server: &JetStreamTestServer) -> Result<serde_json::Value> {
     let address = server.address();
-    authentication_denied(address, None, false).await?;
-    authentication_denied(address, Some(Role::Untrusted), true).await?;
+    authentication_denied(address, Credentials::Anonymous).await?;
+    authentication_denied(address, Credentials::InvalidPassword(Role::Untrusted)).await?;
     let client = server.client().await;
     let store = async_nats::jetstream::new(client)
         .create_key_value(async_nats::jetstream::kv::Config {

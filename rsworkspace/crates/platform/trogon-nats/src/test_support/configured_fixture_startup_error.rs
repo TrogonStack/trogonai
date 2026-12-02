@@ -47,25 +47,48 @@ impl ConfiguredFixtureStartupError {
                 break;
             }
         }
-        let mut text = String::from_utf8_lossy(&bytes).into_owned();
+        let original = String::from_utf8_lossy(&bytes);
         let mut secrets: Vec<_> = secrets.iter().map(SecretString::as_str).collect();
         secrets.sort_unstable_by_key(|value| std::cmp::Reverse(value.len()));
+        let mut ranges = Vec::new();
         let mut tail = 0;
         for secret in &secrets {
+            let mut offset = 0;
+            while let Some(found) = original[offset..].find(secret) {
+                let start = offset + found;
+                ranges.push(start..start + secret.len());
+                // Matches may overlap, including occurrences of the same secret.
+                offset = start + 1;
+            }
             for size in (1..=secret.len()).rev() {
-                if size > tail && secret.is_char_boundary(size) && text.ends_with(&secret[..size]) {
+                if size > tail && original.ends_with(&secret[..size]) {
                     tail = size;
                     break;
                 }
             }
         }
         if tail > 0 {
-            text.truncate(text.len() - tail);
+            ranges.push(original.len() - tail..original.len());
+        }
+        ranges.sort_unstable_by_key(|range| range.start);
+        let mut merged: Vec<std::ops::Range<usize>> = Vec::new();
+        for range in ranges {
+            if let Some(previous) = merged.last_mut()
+                && range.start < previous.end
+            {
+                previous.end = previous.end.max(range.end);
+            } else {
+                merged.push(range);
+            }
+        }
+        let mut text = String::new();
+        let mut offset = 0;
+        for range in merged {
+            text.push_str(&original[offset..range.start]);
             text.push_str("[REDACTED]");
+            offset = range.end;
         }
-        for secret in &secrets {
-            text = text.replace(secret, "[REDACTED]");
-        }
+        text.push_str(&original[offset..]);
         if secrets.iter().any(|secret| text.contains(secret)) {
             return None;
         }

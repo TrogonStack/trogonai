@@ -264,3 +264,52 @@ fn optional_startup_diagnostic_masks_complete_repetitive_tails() {
         Some("failed [REDACTED]")
     );
 }
+
+#[test]
+fn optional_startup_diagnostic_masks_intersecting_complete_and_partial_secrets() {
+    let first = format!("{}{}", "A".repeat(32), "B".repeat(8));
+    let second = format!("{}{}", "B".repeat(8), "C".repeat(32));
+    for complete in [false, true] {
+        for reverse in [false, true] {
+            let mut secrets = [first.clone(), second.clone()]
+                .map(|value| trogon_std::secret_string::SecretString::new(value).unwrap());
+            if reverse {
+                secrets.reverse();
+            }
+            let raw = if complete {
+                format!("failed {}{} then", first, "C".repeat(32))
+            } else {
+                format!("failed {}{}", first, "C".repeat(10))
+            };
+            let error = ConfiguredFixtureStartupError::from(TestcontainersError::WaitContainer(
+                WaitContainerError::WaitLog(WaitLogError::EndOfStream(vec![
+                    Bytes::copy_from_slice(&raw.as_bytes()[..40]),
+                    Bytes::copy_from_slice(&raw.as_bytes()[40..]),
+                ])),
+            ));
+            assert_eq!(
+                error.redacted_startup_logs(&secrets).as_deref(),
+                Some(if complete {
+                    "failed [REDACTED] then"
+                } else {
+                    "failed [REDACTED]"
+                })
+            );
+        }
+    }
+}
+
+#[test]
+fn optional_startup_diagnostic_preserves_disjoint_markers_and_masks_self_overlap() {
+    let secrets = ["ababa", "OtherSecret"].map(|value| trogon_std::secret_string::SecretString::new(value).unwrap());
+    for (raw, expected) in [
+        ("failed ababababa then", "failed [REDACTED] then"),
+        ("failed ababaOtherSecret then", "failed [REDACTED][REDACTED] then"),
+        ("failed ababa OtherSecret then", "failed [REDACTED] [REDACTED] then"),
+    ] {
+        let error = ConfiguredFixtureStartupError::from(TestcontainersError::WaitContainer(
+            WaitContainerError::WaitLog(WaitLogError::EndOfStream(vec![Bytes::from(raw)])),
+        ));
+        assert_eq!(error.redacted_startup_logs(&secrets).as_deref(), Some(expected));
+    }
+}

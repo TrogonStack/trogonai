@@ -56,7 +56,7 @@ alias(name = "typecheck_api", actual = ":typecheck")
 
 js_library(
     name = "test_inputs",
-    srcs = ["package.json", "vitest.config.ts", ":sources", ":unit_tests"],
+    srcs = ["package.json", "vitest.config.ts", "acceptance/darwin-cold.mjs", ":sources", ":unit_tests"],
 )
 
 vitest_bin.vitest_test(

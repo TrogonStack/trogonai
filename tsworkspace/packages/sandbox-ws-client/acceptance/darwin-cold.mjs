@@ -36,6 +36,7 @@ let capture;
 let captureDeleted = false;
 let forkCapture;
 let forkCaptureDeleted = false;
+const errors = [];
 try {
   const readiness = JSON.parse(await readFile(env.TROGON_SANDBOX_TEST_CUSTODY_ROOT + '/mount-readiness.json', 'utf8'));
   assert.equal(readiness.schema, 'native-public-mount-readiness-v1');
@@ -103,31 +104,43 @@ try {
   assert.equal(await fork.readFile({ path: marker }), 'fork\n');
   receipt.checks.forkCaptureDeletedChildSurvives = true;
   receipt.status = 'passed';
-} finally {
-  try {
-    const results = await Promise.allSettled(owned.map(sandbox => sandbox.delete()));
-    receipt.cleanup.leasesReleased = results.every(result => result.status === 'fulfilled');
-    const captures = [
-      ...(capture && !captureDeleted ? [{ reference: capture.reference, field: 'captureDeleted' }] : []),
-      ...(forkCapture && !forkCaptureDeleted ? [{ reference: forkCapture, field: 'forkCaptureDeleted' }] : []),
-    ];
-    const deleted = await Promise.allSettled(captures.map(async ({ reference, field }) => {
-      await Sandbox.deleteNativeSnapshot(client, reference);
-      receipt.cleanup[field] = true;
-    }));
-    const failures = deleted.filter(result => result.status === 'rejected').map(result => result.reason);
-    if (failures.length) throw new AggregateError(failures, 'Owned snapshot cleanup failed');
-    const inventory = await client.listLeases();
-    receipt.cleanup.inventoryReleased = receipt.leaseIds.every(id => inventory.leases.find(lease => lease.lease_id === id)?.state === 'released');
-    assert.equal(receipt.cleanup.leasesReleased, true);
-    assert.equal(receipt.cleanup.inventoryReleased, true);
-    assert.equal((await captureLimits('afterCleanup')).active_leases, 0);
-  } catch (error) {
-    receipt.status = 'failed';
-    throw error;
-  } finally {
-    client.close();
-    await writeFile(env.TROGON_SANDBOX_TEST_COLD_RECEIPT, JSON.stringify(receipt, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
-  }
+} catch (error) {
+  receipt.status = 'failed';
+  errors.push(error);
 }
+try {
+  const results = await Promise.allSettled(owned.map(sandbox => sandbox.delete()));
+  receipt.cleanup.leasesReleased = results.every(result => result.status === 'fulfilled');
+  const captures = [
+    ...(capture && !captureDeleted ? [{ reference: capture.reference, field: 'captureDeleted' }] : []),
+    ...(forkCapture && !forkCaptureDeleted ? [{ reference: forkCapture, field: 'forkCaptureDeleted' }] : []),
+  ];
+  const deleted = await Promise.allSettled(captures.map(async ({ reference, field }) => {
+    await Sandbox.deleteNativeSnapshot(client, reference);
+    receipt.cleanup[field] = true;
+  }));
+  const failures = deleted.filter(result => result.status === 'rejected').map(result => result.reason);
+  if (failures.length) throw new AggregateError(failures, 'Owned snapshot cleanup failed');
+  const inventory = await client.listLeases();
+  receipt.cleanup.inventoryReleased = receipt.leaseIds.every(id => inventory.leases.find(lease => lease.lease_id === id)?.state === 'released');
+  assert.equal(receipt.cleanup.leasesReleased, true);
+  assert.equal(receipt.cleanup.inventoryReleased, true);
+  assert.equal((await captureLimits('afterCleanup')).active_leases, 0);
+} catch (error) {
+  receipt.status = 'failed';
+  errors.push(error);
+}
+try {
+  client.close();
+} catch (error) {
+  receipt.status = 'failed';
+  errors.push(error);
+}
+try {
+  await writeFile(env.TROGON_SANDBOX_TEST_COLD_RECEIPT, JSON.stringify(receipt, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+} catch (error) {
+  errors.push(error);
+}
+if (errors.length === 1) throw errors[0];
+if (errors.length > 1) throw new AggregateError(errors, 'Cold probe and cleanup failed');
 console.log('Public native cold snapshot, restore, fork, independent writes, deletion and lease cleanup passed.');
