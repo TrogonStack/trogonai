@@ -1,5 +1,5 @@
-Before you finish a change, run `mise run check`, or the narrowest task that
-covers it (such as `mise run check:rust`), and report the real result,
+Before you finish a change, run the narrowest `mise run check:*` task that
+covers it (`mise run check` when it spans stacks), and report the real result,
 including failures you did not cause.
 
 Follow repository ADRs during implementation and review.
