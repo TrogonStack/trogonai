@@ -39,6 +39,7 @@ pub mod mcp;
 pub mod memory;
 pub mod notice;
 pub mod operation;
+pub mod operation_id;
 pub mod output;
 pub mod path;
 pub mod persisted_result;
@@ -84,7 +85,8 @@ pub use credential::{
 };
 pub use entry::{FileBirth, FileIdentity, FileKind};
 pub use execution::{
-    ExecutionMemory, FileEvidence, FileEvidenceAction, PersistedSteering, SteeringDelivery, ToolExecutionStep, UserTurn,
+    ExecutionMemory, FileEvidence, FileEvidenceAction, PersistedSteering, SteeringDelivery, ToolExecutionStep,
+    TurnOperation, UserTurn,
 };
 pub use gateway::{Credential, GatewayIdError, GatewayTimestamp, GenerationId, TeamId};
 pub use gateway_routing::{
@@ -121,6 +123,7 @@ pub use mcp::McpToolBinding;
 pub use memory::{StoredOutput, ToolResultMemory};
 pub use notice::{NoticeTone, NoticeVisibility, SemanticNotice, context_notice_body, notice_glyph};
 pub use operation::{BoundOperationId, OperationAuthority, OperationSource};
+pub use operation_id::{InvalidOperationIdError, MAX_OPERATION_ID_BYTES, OperationId};
 pub use output::OutputFormat;
 pub use path::{MAX_FILE_TARGET_COMPONENTS, PathSpan};
 pub use persisted_result::{PersistedToolResult, PersistedToolStatus};

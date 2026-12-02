@@ -120,6 +120,16 @@ pub enum TerminalOutcome {
 }
 
 impl TerminalOutcome {
+    /// A turn that stopped for `reason`, with its usage when any was reported.
+    #[must_use]
+    pub const fn ended(reason: StopReason, usage: ProviderUsage) -> Self {
+        if usage.is_reported() {
+            Self::StopReasonWithUsage(reason, usage)
+        } else {
+            Self::StopReason(reason)
+        }
+    }
+
     /// What `promptWorkerMain` publishes when the handler itself failed.
     #[must_use]
     pub fn from_failure(error: &PromptError) -> Self {

@@ -12,8 +12,8 @@ use trogonai_harness_session::log::{FailedTailDisposition, Options};
 use trogonai_harness_session::writable::SessionHost;
 use trogonai_harness_session::writable::commit::CommitError;
 use trogonai_harness_session::{DurableHistory, DurableSessionState, ReplacementReason};
-use trogonai_harness_types::UnixMillis;
 use trogonai_harness_types::execution::{ExecutionMemory, PersistedSteering};
+use trogonai_harness_types::{TurnOperation, UnixMillis};
 
 use crate::active_session::ActiveSessionState;
 use crate::history_turn_committer::HistoryTurnCommitError;
@@ -194,6 +194,21 @@ pub(crate) fn kept_checkpoint(
         })
 }
 
+/// The operations the session's kept checkpoint answers, read under its write
+/// lock without copying the rest of the checkpoint.
+pub(crate) fn kept_operations(session: &ActiveSessionState, log: Option<&NativeWritableSession>) -> Vec<TurnOperation> {
+    if let Some(checkpoint) = log.and_then(|writable| writable.state().recovery_checkpoint.as_ref()) {
+        return checkpoint.user.operations.clone();
+    }
+    session
+        .wasm
+        .borrow()
+        .as_ref()
+        .and_then(|wasm| wasm.state.recovery_checkpoint.as_ref())
+        .map(|checkpoint| checkpoint.user.operations.clone())
+        .unwrap_or_default()
+}
+
 /// Keeps `checkpoint` wherever the session is stored, under its write lock.
 async fn write_checkpoint(
     session: &ActiveSessionState,
@@ -262,6 +277,7 @@ impl<Transport> RecoveryCheckpointStore for AcpContext<Transport> {
             session.publish_kernel_snapshot(Some(checkpoint));
             return Ok(());
         }
+        self.keep_prompt_identity(&mut checkpoint.user, None);
         if checkpoint.disposition == trogonai_harness_session::durable_state::RecoveryCheckpointDisposition::Continuable
         {
             session.publish_kernel_snapshot(Some(checkpoint.clone()));

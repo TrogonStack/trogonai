@@ -177,6 +177,7 @@ fn conversation(
                 images: Vec::new(),
                 work_id: None,
                 message_id: None,
+                operations: Vec::new(),
             }),
             ConversationEvent::Assistant(ConversationAssistant {
                 text: filler.clone(),

@@ -267,6 +267,8 @@ pub enum Reply {
     QuotaExhausted,
     QuotaRefusal(Value),
     TextWithUsage(&'static str),
+    /// Text the provider cut at its output limit.
+    TruncatedText(&'static str),
     RichUsageText {
         text: &'static str,
         usage: Value,
@@ -368,6 +370,7 @@ impl Reply {
             );
         }
         let (delta, finish) = match self {
+            Self::TruncatedText(text) => (json!({"content":text}), "length"),
             Self::Text(text) | Self::TextWithUsage(text) | Self::RichUsageText { text, .. } => {
                 (json!({"content":text}), "stop")
             }
@@ -503,7 +506,7 @@ impl Reply {
             ),
         };
         let mut terminal = json!({"choices":[{"index":0,"delta":{},"finish_reason":finish}]});
-        if matches!(self, Self::TextWithUsage(_)) {
+        if matches!(self, Self::TextWithUsage(_) | Self::TruncatedText(_)) {
             terminal["usage"] = json!({"prompt_tokens":9,"completion_tokens":5,"total_tokens":14});
         }
         if let Self::RichUsageText { usage, .. } | Self::ToolWithUsage { usage, .. } = self {

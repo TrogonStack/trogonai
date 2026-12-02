@@ -8,7 +8,7 @@ use trogonai_harness_contracts::{
     ExecutionAdmission, ExecutionPolicy, ExecutionPolicyDisposition, ExecutionPolicyError, ExecutionTerminal,
     OperationId,
 };
-use trogonai_harness_types::ContentHash;
+use trogonai_harness_types::{ContentHash, TurnOperation};
 
 mod constants;
 use constants::MAX_RETAINED_OPERATIONS;
@@ -22,9 +22,34 @@ struct Entry {
 }
 
 #[derive(Debug, Default)]
-/// In-memory policy used when a host did not supply durable admission.
+/// In-memory policy used when a host did not supply durable admission. What
+/// it admitted outlives the process only through the turns a session stores.
 pub struct MemoryExecutionPolicy {
     entries: RefCell<VecDeque<Entry>>,
+}
+
+impl MemoryExecutionPolicy {
+    /// A policy that knows the operations a stored session kept, oldest
+    /// first. One with no answer was cut off, and a retry resumes it.
+    #[must_use]
+    pub(crate) fn remembering(operations: Vec<TurnOperation>) -> Self {
+        let policy = Self::default();
+        let mut entries = policy.entries.borrow_mut();
+        for operation in operations {
+            entries.retain(|entry| entry.id != operation.id);
+            if entries.len() == MAX_RETAINED_OPERATIONS {
+                entries.pop_front();
+            }
+            entries.push_back(Entry {
+                id: operation.id,
+                fingerprint: operation.fingerprint,
+                claimed: false,
+                terminal: operation.answer.map(ExecutionTerminal::Result),
+            });
+        }
+        drop(entries);
+        policy
+    }
 }
 
 #[async_trait(?Send)]

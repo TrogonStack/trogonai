@@ -17,6 +17,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use trogonai_harness_types::TurnOperation;
+
 use crate::jsonrpc::{RequestId, RpcError, error_code};
 use crate::prompt_seam::{PromptHandles, TerminalOutcome};
 use crate::server::SharedWriter;
@@ -35,6 +37,8 @@ struct LifecycleState {
     accepted: Option<Accepted>,
     /// How many questions to the person are waiting for an answer.
     person_waits: u32,
+    /// The operation this prompt names.
+    operation: Option<TurnOperation>,
 }
 
 #[derive(Debug, Clone)]
@@ -53,6 +57,44 @@ impl PromptLifecycle {
             .accepted
             .as_ref()
             .map(|accepted| accepted.message_id.clone())
+    }
+
+    /// Names the operation this prompt is, for the turn to keep.
+    pub(crate) fn name(&self, operation: TurnOperation) {
+        self.0.borrow_mut().operation = Some(operation);
+    }
+
+    /// Whether `operations` holds the one this prompt names.
+    pub(crate) fn is_named_in(&self, operations: &[TurnOperation]) -> bool {
+        self.0
+            .borrow()
+            .operation
+            .as_ref()
+            .is_some_and(|own| operations.iter().any(|operation| operation.id == own.id))
+    }
+
+    /// Adds the operation this prompt names to the ones its turn already
+    /// answers, each with the response a retry of it is given. Until the turn
+    /// `ended` only an accepted version 2 prompt has one.
+    pub(crate) fn keep_operations(
+        &self,
+        operations: &mut Vec<TurnOperation>,
+        version: ProtocolVersion,
+        ended: Option<&TerminalOutcome>,
+    ) {
+        if let Some(mut own) = self.0.borrow().operation.clone() {
+            own.answer = match ended {
+                Some(outcome) => self.answer(version, outcome).replayable().ok(),
+                None => self.accepted_message_id().map(|id| v2::prompt_response(&id)),
+            };
+            operations.retain(|operation| operation.id != own.id);
+            operations.push(own);
+        }
+        // Another prompt's operation left unanswered is a version 1 one: a
+        // version 2 prompt is answered when its message is accepted.
+        if let Some(outcome) = ended {
+            answer_unanswered(operations, outcome);
+        }
     }
 
     /// Accepts the prompt `request_id` asked for: on version 2, answers it
@@ -190,6 +232,19 @@ impl PromptAnswer<'_> {
             Self::Respond(answer) => answer.clone(),
             Self::Report { message_id, .. } => Ok(v2::prompt_response(message_id)),
         }
+    }
+}
+
+/// Answers every operation still waiting on a turn that was given up: it was
+/// stopped, and a retry does not run it again.
+pub(crate) fn give_up(operations: &mut [TurnOperation]) {
+    answer_unanswered(operations, &TerminalOutcome::StopReason(StopReason::Cancelled));
+}
+
+/// Answers each version 1 operation still waiting with how its turn ended.
+fn answer_unanswered(operations: &mut [TurnOperation], outcome: &TerminalOutcome) {
+    for operation in operations.iter_mut().filter(|operation| operation.answer.is_none()) {
+        operation.answer = held_answer(ProtocolVersion::V1, outcome).ok();
     }
 }
 

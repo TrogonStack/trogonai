@@ -568,6 +568,7 @@ fn user_turn(value: ConversationUser) -> Result<UserTurn, ConversationHistoryErr
         images: value.images,
         work_id,
         message_id,
+        operations: value.operations,
     })
 }
 

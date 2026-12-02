@@ -41,6 +41,7 @@ fn conversation_writer_appends_one_durable_line_per_event() {
                         images: Vec::new(),
                         work_id: None,
                         message_id: None,
+                        operations: Vec::new(),
                     }),
                 )
                 .await
@@ -240,6 +241,7 @@ fn a_writer_whose_log_another_writer_grew_fails_and_stays_failed() {
                         images: Vec::new(),
                         work_id: None,
                         message_id: None,
+                        operations: Vec::new(),
                     }),
                 )
                 .await,

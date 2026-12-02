@@ -26,7 +26,10 @@ use trogonai_harness_types::result::{
     CommittedFileKind, CommittedFileLine, CommittedFilePresentation, DiffStat, TerminalActionPresentation,
     TerminalReturnPresentation,
 };
-use trogonai_harness_types::{TokenCount, ToolImage, ToolResultObservations, TurnSummary, TurnTokens, UnixMillis};
+use trogonai_harness_types::{
+    ContentHash, OperationId, TokenCount, ToolImage, ToolResultObservations, TurnOperation, TurnSummary, TurnTokens,
+    UnixMillis,
+};
 
 use crate::durable::{DurableBytes, exact_object, require_object};
 use crate::session_json::{committed_file_json, file_evidence_json, tool_call_json};
@@ -345,9 +348,9 @@ fn parse_interrupted(value: &Value) -> Result<InterruptedHistoryTurn, SessionFor
 
 /// What the user asked, and what they attached.
 ///
-/// The work identifier and the message id are the runtime's own bookkeeping
-/// rather than part of the conversation, so a turn that has neither is
-/// written without the field, exactly as before either was kept.
+/// The work identifier, the message id and the named prompts are the runtime's own bookkeeping
+/// rather than part of the conversation, so a turn that has none is
+/// written without the field, exactly as before they were kept.
 #[must_use]
 pub fn durable_user_turn_json(user: &UserTurn) -> Value {
     let mut json = Map::new();
@@ -359,7 +362,41 @@ pub fn durable_user_turn_json(user: &UserTurn) -> Value {
     if let Some(message_id) = &user.message_id {
         json.insert("message_id".to_owned(), message_id.as_str().into());
     }
+    if !user.operations.is_empty() {
+        json.insert("operations".to_owned(), turn_operations_json(&user.operations));
+    }
     Value::Object(json)
+}
+
+/// The prompts a client named that a turn answers.
+pub(crate) fn turn_operations_json(operations: &[TurnOperation]) -> Value {
+    operations
+        .iter()
+        .map(|operation| {
+            let mut json = Map::new();
+            json.insert("id".to_owned(), operation.id.as_str().into());
+            json.insert("fingerprint".to_owned(), operation.fingerprint.to_string().into());
+            json.insert("answer".to_owned(), operation.answer.clone().unwrap_or(Value::Null));
+            Value::Object(json)
+        })
+        .collect()
+}
+
+/// Reads back the prompts a client named that a turn answers, or none when
+/// this is not a list of them as they are written.
+pub(crate) fn parse_turn_operations(value: &Value) -> Option<Vec<TurnOperation>> {
+    let operations = value.as_array().filter(|operations| !operations.is_empty())?;
+    operations
+        .iter()
+        .map(|operation| {
+            let entry = exact_object(operation, &["id", "fingerprint", "answer"]).ok()?;
+            Some(TurnOperation {
+                id: OperationId::new(entry["id"].as_str()?).ok()?,
+                fingerprint: ContentHash::parse(entry["fingerprint"].as_str()?)?,
+                answer: Some(entry["answer"].clone()).filter(|answer| !answer.is_null()),
+            })
+        })
+        .collect()
 }
 
 /// Reads back what the user asked.
@@ -367,12 +404,12 @@ pub fn durable_user_turn_json(user: &UserTurn) -> Value {
 /// # Errors
 ///
 /// Returns [`SessionFormatError::Malformed`] when the turn is not the object it
-/// is written as, or names work or a message that could not be named.
+/// is written as, or names work, a message or a prompt that could not be named.
 pub fn parse_durable_user_turn(value: &Value) -> Result<UserTurn, SessionFormatError> {
     let source = require_object(value)?;
     // `text` and `images` always; each optional member only when written.
     let mut keys = vec!["text", "images"];
-    for optional in ["work_id", "message_id"] {
+    for optional in ["work_id", "message_id", "operations"] {
         if source.contains_key(optional) {
             keys.push(optional);
         }
@@ -395,6 +432,10 @@ pub fn parse_durable_user_turn(value: &Value) -> Result<UserTurn, SessionFormatE
             Some(_) => {
                 Some(MessageId::new(require_str(entry, "message_id")?).map_err(|_| SessionFormatError::Malformed)?)
             }
+        },
+        operations: match entry.get("operations") {
+            None => Vec::new(),
+            Some(operations) => parse_turn_operations(operations).ok_or(SessionFormatError::Malformed)?,
         },
     })
 }

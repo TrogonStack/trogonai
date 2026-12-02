@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use async_trait::async_trait;
 use trogonai_harness_agent::attempt_loop::{TurnCredential, TurnProviders};
@@ -61,6 +60,7 @@ use crate::native_sessions::{
 use crate::prompt::agent_config::{AgentConfigSections, build_agent_config};
 use crate::prompt::context::{AcpContext, CapturedTurnPolicy};
 use crate::prompt::gateway_tools::build_gateway_tool_projection;
+use crate::prompt::history_turn::give_up_kept_turn;
 use crate::prompt::image_capture::prompt_image_snapshot_directory;
 use crate::prompt::input::{ConversationImages, PromptImagesStopped, parse_prompt_input_with_first_image_id};
 use crate::prompt::mcp_bridge::AcpLiveMcpCaller;
@@ -556,8 +556,14 @@ impl<Transport> TurnClosing for SharedTurn<Transport> {
         Ok(())
     }
 
+    fn note_ending(&self, outcome: TurnPresentationOutcome, disposition: Option<Disposition>) {
+        self.turn.borrow_mut().note_ending(outcome, disposition);
+    }
+
     async fn propagate_history_turn(&self, turn: HistoryTurn) -> Result<(), TurnClosingError> {
-        self.detached()
+        let mut turn_ctx = self.detached();
+        turn_ctx.set_stop_reason(self.turn.borrow().stop_reason());
+        turn_ctx
             .propagate_history_turn(turn)
             .await
             .map_err(|error| TurnClosingError::new(error.to_string()))
@@ -721,31 +727,20 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             return Ok(internal_error(error));
         }
 
-        if parsed.continue_recovery && recovered.is_none() {
-            let checkpoint = kept_checkpoint(&handles.session, handles.session.log.lock().await.as_ref());
-            let Some(checkpoint) = checkpoint else {
-                return Ok(internal_error("there is no saved turn to continue"));
-            };
-            recovered = Some(checkpoint);
-        }
-        // A new prompt gives up continuing an interrupted turn, not the turn
-        // itself: what was asked, and any call that was running, stay in the
-        // history this prompt is answered with and in the log. A journaled
-        // session keeps its open turn in the journal instead.
-        if recovered.is_none() && !handles.session.journal.is_attached() {
-            let superseded =
-                kept_checkpoint(&handles.session, handles.session.log.lock().await.as_ref()).filter(|checkpoint| {
-                    checkpoint.cause != trogonai_harness_types::ModelRecoveryCause::CompactionPrepared
-                });
-            if let Some(checkpoint) = superseded
-                && let Err(error) = crate::prompt::history_turn::persist_acp_history_turn(
-                    &handles.session,
-                    checkpoint.superseded_turn(),
-                    &handles.host.log_options,
-                    &handles.host,
-                    None,
-                )
-                .await
+        if recovered.is_none() {
+            let kept = kept_checkpoint(&handles.session, handles.session.log.lock().await.as_ref());
+            // A retry of the prompt that was cut off asks for that turn, not
+            // for a second one.
+            let retried = kept
+                .as_ref()
+                .is_some_and(|kept| handles.lifecycle.is_named_in(&kept.user.operations));
+            if parsed.continue_recovery || retried {
+                recovered = kept;
+                if recovered.is_none() {
+                    return Ok(internal_error("there is no saved turn to continue"));
+                }
+            } else if let Some(kept) = kept
+                && let Err(error) = give_up_kept_turn(&handles.session, kept, &handles.host).await
             {
                 return Ok(internal_error(format!(
                     "the interrupted turn could not be kept: {error}"
@@ -1382,15 +1377,10 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         handles.subagent_provider.clear_turn();
         complete_acp_title_task(&handles.session).await;
 
-        let mut stop_reason = match prompt_result {
-            Ok(()) => turn.borrow().stop_reason(),
-            Err(error) => return Ok(internal_error(error.to_string())),
-        };
-
-        if handles.session.cancel_flag.load(Ordering::SeqCst) {
-            stop_reason = StopReason::Cancelled;
-            turn.borrow_mut().set_stop_reason(StopReason::Cancelled);
+        if let Err(error) = prompt_result {
+            return Ok(internal_error(error.to_string()));
         }
+        let ending = turn.borrow().ending();
 
         if let Err(error) = send_active_session_info_update_for_handles(&handles).await {
             trace_log!(
@@ -1409,12 +1399,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
 
         parsed.borrow_mut().retain_image_snapshots();
 
-        let usage = *handles.session.kernel_turn_usage.borrow();
-        if usage.is_reported() {
-            Ok(TerminalOutcome::StopReasonWithUsage(stop_reason, usage))
-        } else {
-            Ok(TerminalOutcome::StopReason(stop_reason))
-        }
+        Ok(ending)
     }
 }
 
