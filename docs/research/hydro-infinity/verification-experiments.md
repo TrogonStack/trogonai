@@ -20,16 +20,16 @@ Once implementation changes begin, reproduce the missing behavior with a failing
 
 | Existing source | Useful claim or fixture |
 | --- | --- |
-| [F23:44-109](https://github.com/TrogonStack/trogonai/blob/571b7d4f066cccba4b69fa88f40baec0ccdf6dd4/rsworkspace/crates/harness/trogonai-harness-agent/tests/portable_session_journal.rs) | Versioned interrupted turn identity and accepted inputs across snapshot/withdrawal |
-| [F23:110-187](https://github.com/TrogonStack/trogonai/blob/571b7d4f066cccba4b69fa88f40baec0ccdf6dd4/rsworkspace/crates/harness/trogonai-harness-agent/tests/portable_session_journal.rs) | Poisoning on append failure, epoch takeover, exact append retry and conflict |
-| [F23:257-321](https://github.com/TrogonStack/trogonai/blob/571b7d4f066cccba4b69fa88f40baec0ccdf6dd4/rsworkspace/crates/harness/trogonai-harness-agent/tests/portable_session_journal.rs) | Input acknowledgement after successful durable append |
-| [F23:490-598](https://github.com/TrogonStack/trogonai/blob/571b7d4f066cccba4b69fa88f40baec0ccdf6dd4/rsworkspace/crates/harness/trogonai-harness-agent/tests/portable_session_journal.rs) | Cancelled persistence futures, checkpoint retry identity, snapshot/tail consistency |
-| [F23:636-749](https://github.com/TrogonStack/trogonai/blob/571b7d4f066cccba4b69fa88f40baec0ccdf6dd4/rsworkspace/crates/harness/trogonai-harness-agent/tests/portable_session_journal.rs) | Durable intent and immutable open-turn authority |
-| [F23:810-849](https://github.com/TrogonStack/trogonai/blob/571b7d4f066cccba4b69fa88f40baec0ccdf6dd4/rsworkspace/crates/harness/trogonai-harness-agent/tests/portable_session_journal.rs) | Explicit rerun retains ambiguity through snapshot and restart |
-| [F23:899-983](https://github.com/TrogonStack/trogonai/blob/571b7d4f066cccba4b69fa88f40baec0ccdf6dd4/rsworkspace/crates/harness/trogonai-harness-agent/tests/portable_session_journal.rs) | Input rebase without losing execution barriers or replaying ambiguous acknowledgement |
-| [F23:1009-1143](https://github.com/TrogonStack/trogonai/blob/571b7d4f066cccba4b69fa88f40baec0ccdf6dd4/rsworkspace/crates/harness/trogonai-harness-agent/tests/portable_session_journal.rs) | Recorded tool results prevent rerunning already completed calls |
+| [F23:45-90](https://github.com/TrogonStack/trogonai/blob/571b7d4f066cccba4b69fa88f40baec0ccdf6dd4/rsworkspace/crates/harness/trogonai-harness-agent/tests/portable_session_journal.rs) | Versioned interrupted turn identity and accepted inputs across snapshot/withdrawal |
+| [F23:92-149](https://github.com/TrogonStack/trogonai/blob/571b7d4f066cccba4b69fa88f40baec0ccdf6dd4/rsworkspace/crates/harness/trogonai-harness-agent/tests/portable_session_journal.rs) | Poisoning on append failure, epoch takeover, exact append retry and conflict |
+| [F23:205-255](https://github.com/TrogonStack/trogonai/blob/571b7d4f066cccba4b69fa88f40baec0ccdf6dd4/rsworkspace/crates/harness/trogonai-harness-agent/tests/portable_session_journal.rs) | Input acknowledgement after successful durable append |
+| [F23:395-477](https://github.com/TrogonStack/trogonai/blob/571b7d4f066cccba4b69fa88f40baec0ccdf6dd4/rsworkspace/crates/harness/trogonai-harness-agent/tests/portable_session_journal.rs) | Cancelled persistence futures, checkpoint retry identity, snapshot/tail consistency |
+| [F23:511-608](https://github.com/TrogonStack/trogonai/blob/571b7d4f066cccba4b69fa88f40baec0ccdf6dd4/rsworkspace/crates/harness/trogonai-harness-agent/tests/portable_session_journal.rs) | Durable intent and immutable open-turn authority |
+| [F23:651-680](https://github.com/TrogonStack/trogonai/blob/571b7d4f066cccba4b69fa88f40baec0ccdf6dd4/rsworkspace/crates/harness/trogonai-harness-agent/tests/portable_session_journal.rs) | Explicit rerun retains ambiguity through snapshot and restart |
+| [F23:728-804](https://github.com/TrogonStack/trogonai/blob/571b7d4f066cccba4b69fa88f40baec0ccdf6dd4/rsworkspace/crates/harness/trogonai-harness-agent/tests/portable_session_journal.rs) | Input rebase without losing execution barriers or replaying ambiguous acknowledgement |
+| [F23:828-930](https://github.com/TrogonStack/trogonai/blob/571b7d4f066cccba4b69fa88f40baec0ccdf6dd4/rsworkspace/crates/harness/trogonai-harness-agent/tests/portable_session_journal.rs) | Recorded tool results prevent rerunning already completed calls |
 | F24 | Retained guest handles cannot learn or guess successor epoch to append, checkpoint, or access blobs |
-| `crates/platform/trogonai_harness_wasmtime_host/tests/guest_queue_crash_acceptance.rs` | Killed guest preserves acknowledged input order and consumes identities once |
+| F25 | Killed guest preserves acknowledged input order and consumes identities once |
 | F26 | Built guest resource counts, provider lifetime and repeated lifecycle fixtures |
 | F27 and its included owner modules | Owner cleanup, cancellation, bounded admission, and epoch journeys |
 | F30 | Typed MCP owner/broker integration, cancellation and selection lifecycle |

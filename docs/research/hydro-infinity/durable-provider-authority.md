@@ -1,7 +1,11 @@
 # Durable identity for a host-managed model provider
 
-Design decision, 2026-11-07. The contract below is proposed. Its new provider
-binding and wire interface are not implemented or verified yet.
+Design decision, 2026-11-07. The binding path is implemented: a provider that
+declares a host binding is captured with it, its credential authority is
+derived from that binding, and recovery checks that authority. The wire
+interface that carries the binding to a component guest is implemented too. A
+checkpoint captured without a binding still refuses recovery. The proof list
+below remains the acceptance bar, not a record of passing results.
 
 ## The observed gap
 
@@ -12,14 +16,14 @@ the saved turn because captured provider and credential authority cannot be
 established.
 
 This is a correct refusal. A host-managed provider can serve an ordinary turn
-without exposing a credential to the guest. The current capture path deliberately
-omits persistent credential authority for that arrangement. Matching a provider
+without exposing a credential to the guest. Without a host binding, the capture path
+deliberately omits persistent credential authority for that arrangement. Matching a provider
 name and model after restart cannot establish that a newly installed backend
 has the same authority.
 
 The observed failure is not evidence that canonical reopening lost credential
-metadata. The original host-managed checkpoint already lacks a persistent
-credential identity. An external-work claim grants authority over durable work;
+metadata. A host-managed checkpoint captured without a binding lacks a
+persistent credential identity. An external-work claim grants authority over durable work;
 it does not identify the model provider or its credential domain.
 
 ## Decision
@@ -58,11 +62,13 @@ authorize a model outside the current host's policy.
 
 ## Preserve the existing wire boundary
 
-Use an additive provider recovery interface. Keep the existing provider request
-and event types and ordinary streaming interface compatible.
+The additive provider recovery interface is the
+[`host-provider-binding`](https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/wit/deps/trogonstack-trogonai-provider-0.1.0/host-provider-binding.wit)
+interface, imported by the `durable-bound-embed` world. It keeps the existing
+provider request and event types and ordinary streaming interface compatible.
 
-The new interface should expose the current admitted identity and a stream
-operation bound to an expected identity. The host must compare that expectation
+The interface exposes the current admitted identity (`current-binding`) and a
+stream operation bound to an expected identity (`stream-bound`). The host must compare that expectation
 with the same provider registration it then uses for the call. Checking one
 registration and subsequently looking up another would leave a race between
 identity checking and execution.
@@ -80,9 +86,10 @@ component-linking tests.
 ## Reuse the checkpoint's authority representation
 
 The existing turn authority already carries a credential source and an opaque
-credential-authority digest. Investigate retaining that shape: use the existing
-host-managed source only with an explicitly admitted binding, and derive its
-authority digest under a new versioned domain that includes the binding.
+credential-authority digest. The implementation retains that shape: it uses the
+existing host-managed source only with an explicitly admitted binding, and
+derives its authority digest under a new versioned domain that includes the
+binding.
 
 Do not replace the legacy credential derivation or its missing-authority
 refusal. A legacy reader's ordinary host-managed slot digest must differ from
@@ -131,14 +138,21 @@ substitute another provider.
   after their host fixture explicitly selects the new supported registration.
 
 These are feature requirements, not passing results. No durable Rust SDK API,
-cloud deployment or capacity claim follows from the proposal.
+cloud deployment or capacity claim follows from this design.
 
 ## Source pointers
 
-The current refusal is in
-`trogonai_harness_acp/src/prompt/handle_prompt.rs`; credential capture is in
-`trogonai_harness_agent/src/attempt_loop.rs`, and matching is in
-`trogonai_harness_agent/src/checkpoint.rs`. The component provider bridge is
-`trogonai_harness_core_component/src/host_provider.rs`. The host provider service and its live
-leases are the authority boundary to extend, rather than treating journal data
-as a credential resolver.
+`BoundHostProvider` lives in
+[`trogonai-harness-contracts/src/provider.rs`](https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/harness/trogonai-harness-contracts/src/provider.rs).
+The binding is captured, and an unbound saved turn is refused, in
+[`trogonai-harness-acp/src/prompt/handle_prompt.rs`](https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/harness/trogonai-harness-acp/src/prompt/handle_prompt.rs).
+Credential authority is derived from the binding in
+[`trogonai-harness-agent/src/attempt_loop.rs`](https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/harness/trogonai-harness-agent/src/attempt_loop.rs),
+and recovery matching is in
+[`trogonai-harness-agent/src/checkpoint.rs`](https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/harness/trogonai-harness-agent/src/checkpoint.rs).
+The component provider bridge is
+[`trogonai-harness-guest-runtime/src/host_provider.rs`](https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/harness/trogonai-harness-guest-runtime/src/host_provider.rs).
+The host provider service and its live leases, in
+[`trogonai-harness-wasmtime-host/src/host_provider_service.rs`](https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/harness/trogonai-harness-wasmtime-host/src/host_provider_service.rs),
+are the authority boundary, rather than treating journal data as a credential
+resolver.

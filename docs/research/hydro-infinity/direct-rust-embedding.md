@@ -50,7 +50,7 @@ separate consumer gates remain a private, unactivated proposal.
 
 The supported starting profile is volatile, local-executor and read-only. Its host serves `read_file`, `list_files`, `glob_files` and `grep_files` from the read and search tool components, which the native adapter carries and admits to the workspace alone, reading through the host's own directory tree. The runtime itself has no file tools: a host that serves none gives its sessions none. It grants no process, network or secret services, and opens no background executor. The supplied provider remains application-owned. The facade does not grant filesystem authority to that provider's own implementation.
 
-A `Run` drives the production turn when polled. `finish` drains it and returns its outcome. Identical-request replay returns retained terminal metadata with empty answer text in this initial contract. The current pilot has no convenience `session.run`, permission-response API, managed executor, durable reopen or suspension API. The standalone consumer also passed real outside-path and static file/directory symlink refusals, plus forced unadvertised write and shell calls with unchanged files. Public lifecycle tests also pass busy admission, unpolled and partially polled run drop, distinct turns, deterministic provider refusal and real observation overflow. The overflow regression first exposed cancellation starvation from an always-ready provider stream. Checking cancellation between provider events makes the unchanged test stop that source early, release it, preserve `ObservationLimit` through `finish`, and perform no later provider polling. The original failure remains retained with the repair evidence.
+A `Run` drives the production turn when polled. `finish` drains it and returns its outcome. Identical-request replay returns retained terminal metadata with empty answer text in this initial contract. The current pilot has no convenience `session.run`, managed executor or suspension API. [`Session::respond_permission`](https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/harness/trogonai-harness-sdk/src/lib.rs) answers the exact observed question under one retained command identity, and refuses a question from another session, one that is not pending or one whose details changed. [`System::reopen`](https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/harness/trogonai-harness-sdk/src/lib.rs) loads a completed session without calling a model, but only for a canonical profile such as `LocalHost::durable_read_only`; a volatile profile refuses it, and so does a stored session that holds a recovery checkpoint. The standalone consumer also passed real outside-path and static file/directory symlink refusals, plus forced unadvertised write and shell calls with unchanged files. Public lifecycle tests also pass busy admission, unpolled and partially polled run drop, distinct turns, deterministic provider refusal and real observation overflow. The overflow regression first exposed cancellation starvation from an always-ready provider stream. Checking cancellation between provider events makes the unchanged test stop that source early, release it, preserve `ObservationLimit` through `finish`, and perform no later provider polling. The original failure remains retained with the repair evidence.
 
 A separate replay-overlap regression exposed an ownership bug: finishing a
 replayed request could clear the active-run marker belonging to a newer turn.
@@ -99,7 +99,7 @@ This returns a command receipt, not the model's answer. A `SessionObserver` rece
 
 The runtime contains `Rc`/`RefCell`, and its `TurnTask` has no `Send` bound. The supported starting point is a local executor. A facade must not silently promise compatibility with `tokio::spawn`, create an independent runtime, or add unsafe `Send` implementations. An optional executor adapter can run the local owner and expose bounded command/event channels after its behavior is verified.
 
-The workspace declares edition 2024 and Rust 1.90. Every side effect a session has goes through a Wasm component and only the capabilities its host grants, so native embedding does carry the file-tool components and the Wasmtime engine that runs them; the native adapter embeds them at build time, so nothing is installed beside the application. The portable facade itself stays free of Wasmtime: compiled for Wasm, it has the file tools its embedding supplies as host tools, and none otherwise.
+The workspace declares edition 2024 and Rust 1.90. Every side effect the session itself has goes through a Wasm component and only the capabilities its host grants. The exception is the application-supplied provider, which is native code that does its own I/O. Native embedding therefore does carry the file-tool components and the Wasmtime engine that runs them; the native adapter embeds them at build time, so nothing is installed beside the application. The portable facade itself stays free of Wasmtime: compiled for Wasm, it has the file tools its embedding supplies as host tools, and none otherwise.
 
 ## Proposed everyday API
 
@@ -167,11 +167,14 @@ Add durable operation as an explicit profile of the same facade after the underl
 The current built-component E1 run advances through suspension, teardown,
 external-input acceptance and reopen, then the successor refuses a saved turn
 without captured provider, model and credential authority. Source inspection
-shows that the original host-managed provider capture lacks persistent identity;
-the refusal does not establish capture metadata loss. Explicit host admission
-of persistent provider identity remains design work. Preserve legacy
+shows that a host-managed provider captured without a host binding lacks
+persistent identity; the refusal does not establish capture metadata loss. A
+provider that declares a host binding is captured with it, and the
+[durable provider authority](durable-provider-authority.md) note separates that
+implemented path from the unbound case that still refuses. Preserve legacy
 missing-authority and changed-authority refusals while establishing that
-contract. The facade's durable reopen and suspension APIs remain unimplemented.
+contract. The facade's suspension API remains unimplemented, and its reopen
+loads only a completed canonical session.
 
 Keep these actions separate in the API:
 

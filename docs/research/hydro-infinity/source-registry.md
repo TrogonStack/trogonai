@@ -6,7 +6,7 @@ Captured UTC: 2026-11-06T10:03:11.054349+00:00
 
 Upstream commit: `e1a3e4b36e5f6143e03a59a7ad86e1abacfd22e8`. This snapshot is evidence, not release provenance.
 
-Source IDs used throughout this study resolve here. Upstream links point to the reviewed commit. Repository links locate the current files and may differ from the state reviewed on the research date. Supporting indexed files were not necessarily exhaustively reviewed.
+Source IDs used throughout this study resolve here. Upstream links point to the reviewed commit. A repository link through commit `571b7d4f` is pinned: it shows the file as it was at that commit, so it can show code older than the current contract. A repository link through `main`, or a relative link into this documentation, follows the current file. Neither kind is guaranteed to match the state reviewed on the research date. A line range after a source ID was recorded on the research date and can be offset from the same material in the linked file. Supporting indexed files were not necessarily exhaustively reviewed.
 
 ## Infinity
 

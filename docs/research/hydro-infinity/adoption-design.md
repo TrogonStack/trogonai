@@ -39,8 +39,8 @@ A stable producer event ID is preferable to a new receiver UUID. A receiver may 
 
 1. Bound the request's encoded bytes, parsed nesting, content count, and decoded artifacts before expensive allocation.
 2. Authenticate the transport and resolve the configured producer binding without logging credentials or the raw body.
-3. Resolve the intended operation or active subscription under host-owned scope. Refuse unknown, cancelled, closed, or mismatched identities.
-4. Compare the producer delivery ID with retained receipts. An exact retry returns the original acknowledgement. Different bytes under the same identity conflict.
+3. Resolve the intended operation or subscription under host-owned scope, including one that is cancelled or closed, so its retained receipts stay reachable. Refuse unknown or mismatched identities.
+4. Compare the producer delivery ID with retained receipts. An exact retry returns the original acknowledgement, even after the operation or subscription closed. Different bytes under the same identity conflict. Refuse any other event for a cancelled or closed operation or subscription.
 5. Persist the admitted event and its receipt under the journal/inbox's atomic comparison rule.
 6. Return a successful callback acknowledgement only after durable acceptance.
 7. Notify the scheduler after persistence. Notification can be retried or reconstructed from pending work; it must not be the only copy of the event.
@@ -163,4 +163,4 @@ A child can finish successfully while its patch conflicts or has not been review
 
 Begin with an inventory of existing contracts and a failing acceptance scenario for a delayed external result after guest teardown. Implement durable ingress and a controlled idempotent operation fixture. Establish crash safety and admission bounds. Then pilot an adapter with one configured read-only tool and measure retained resources.
 
-Add subscriptions only with stable delivery identity and explicit lifecycle rules. Consider a user-facing detached-work interface after the underlying owner model is proven. Choose a cloud scheduler only if a concrete deployment needs it. Every phase can be rejected independently if its measured value is low or its guarantees are weaker than the existing path.
+Add subscriptions only with explicit lifecycle rules and a stated delivery contract. The contract is stable delivery identity from the producer or a controlled gateway. Where neither can supply one, it is a documented weaker contract: a retry cannot be told apart from a new event, so duplicates can reach the session, and identity is never invented from the payload. Consider a user-facing detached-work interface after the underlying owner model is proven. Choose a cloud scheduler only if a concrete deployment needs it. Every phase can be rejected independently if its measured value is low or its guarantees are weaker than the existing path.
