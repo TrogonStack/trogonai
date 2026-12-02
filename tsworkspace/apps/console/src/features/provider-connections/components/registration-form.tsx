@@ -81,6 +81,7 @@ interface RegistrationFormProps {
   onSubmit: (draft: RegistrationDraft) => Promise<unknown>;
   submitError?: unknown;
   initialValues?: RegistrationFormValues;
+  initialPreset?: Preset;
 }
 
 function Section({
@@ -162,6 +163,7 @@ function SectionNav() {
 }
 
 function presetHint(preset: Preset): string {
+  if (preset.setupHint) return preset.setupHint;
   const { baseUrl, endpointId } = preset.values;
   if (baseUrl) {
     try {
@@ -289,9 +291,12 @@ export function RegistrationForm({
   onSubmit,
   submitError,
   initialValues = emptyRegistrationValues,
+  initialPreset,
 }: RegistrationFormProps) {
-  const [presetKey, setPresetKey] = useState('');
-  const [defaultValues, setDefaultValues] = useState(initialValues);
+  const [presetKey, setPresetKey] = useState(initialPreset?.key ?? '');
+  const [defaultValues, setDefaultValues] = useState(() =>
+    initialPreset ? applyPreset(initialValues, initialPreset) : initialValues,
+  );
 
   const form = useForm({
     defaultValues,

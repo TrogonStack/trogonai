@@ -6,6 +6,7 @@ import { emptyModelRow, emptyRegistrationValues, type RegistrationFormValues } f
 export interface Preset {
   readonly key: string;
   readonly label: string;
+  readonly setupHint?: string;
   readonly values: Partial<RegistrationFormValues>;
 }
 
@@ -13,7 +14,7 @@ function managedModel(identifier: string) {
   return { ...emptyModelRow, identifier, pinModelId: identifier };
 }
 
-export const presets: readonly Preset[] = [
+const existingPresets: readonly Preset[] = [
   {
     key: 'openai',
     label: 'OpenAI',
@@ -52,7 +53,7 @@ export const presets: readonly Preset[] = [
   },
   {
     key: 'gemini',
-    label: 'Gemini',
+    label: 'Google AI Studio',
     values: {
       providerId: 'google-gemini',
       endpointKind: 'network',
@@ -70,7 +71,7 @@ export const presets: readonly Preset[] = [
   },
   {
     key: 'bedrock',
-    label: 'Bedrock',
+    label: 'AWS Bedrock',
     values: {
       providerId: 'aws-bedrock',
       endpointKind: 'network',
@@ -119,6 +120,125 @@ export const presets: readonly Preset[] = [
       binding: { ...emptyBindingValues, authenticationKind: 'deployment-no-credential' },
     },
   },
+];
+
+function existingPreset(key: string): Preset {
+  const preset = existingPresets.find((preset) => preset.key === key);
+  if (!preset) throw new Error(`Unknown provider preset: ${key}`);
+  return preset;
+}
+
+function openAiCompatiblePreset({
+  key,
+  label,
+  providerId,
+  baseUrl,
+  accessScope = ProviderAccessScope.MANAGED,
+}: {
+  key: string;
+  label: string;
+  providerId: string;
+  baseUrl: string;
+  accessScope?: ProviderAccessScope;
+}): Preset {
+  return {
+    key,
+    label,
+    values: {
+      providerId,
+      endpointKind: 'network',
+      baseUrl,
+      accessScope,
+      models: [{ ...emptyModelRow }],
+      protocols: [ProviderProtocol.OPENAI_CHAT_COMPLETIONS],
+      outputLimit: OpenAiOutputLimitField.INFER_FROM_MODEL,
+      binding: {
+        ...emptyBindingValues,
+        authenticationKind: accessScope === ProviderAccessScope.GATEWAY_ONLY ? 'gateway' : 'stored-api-key',
+        gatewayMode: accessScope === ProviderAccessScope.GATEWAY_ONLY ? 'override-key' : 'configured-key',
+        authorization: AuthorizationScheme.BEARER_TOKEN,
+      },
+    },
+  };
+}
+
+export const defaultProviderPresets: readonly Preset[] = [
+  existingPreset('anthropic'),
+  existingPreset('bedrock'),
+  openAiCompatiblePreset({
+    key: 'crusoe',
+    label: 'Crusoe',
+    providerId: 'crusoe',
+    baseUrl: 'https://api.inference.crusoecloud.com/v1',
+  }),
+  {
+    key: 'gemini-enterprise',
+    label: 'Gemini Enterprise Agent Platform',
+    setupHint: 'Configure your Google Cloud project and location endpoint',
+    values: {
+      providerId: 'google-vertex',
+      endpointKind: 'network',
+      baseUrl: '',
+      accessScope: ProviderAccessScope.MANAGED,
+      models: [{ ...emptyModelRow }],
+      protocols: [ProviderProtocol.GEMINI_GENERATE_CONTENT],
+      outputLimit: OpenAiOutputLimitField.UNSPECIFIED,
+      binding: {
+        ...emptyBindingValues,
+        authenticationKind: 'stored-api-key',
+        authorization: AuthorizationScheme.BEARER_TOKEN,
+      },
+    },
+  },
+  existingPreset('gemini'),
+  openAiCompatiblePreset({
+    key: 'mistral',
+    label: 'Mistral AI',
+    providerId: 'mistral',
+    baseUrl: 'https://api.mistral.ai/v1',
+  }),
+  openAiCompatiblePreset({
+    key: 'ollama-cloud',
+    label: 'Ollama Cloud',
+    providerId: 'ollama',
+    baseUrl: 'https://ollama.com/v1',
+  }),
+  existingPreset('openai'),
+  openAiCompatiblePreset({
+    key: 'openrouter',
+    label: 'OpenRouter',
+    providerId: 'openrouter',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    accessScope: ProviderAccessScope.GATEWAY_ONLY,
+  }),
+  {
+    key: 'test-harness',
+    label: 'Test Harness',
+    setupHint: 'Configure your deployment test endpoint',
+    values: {
+      providerId: 'test-harness',
+      endpointKind: 'deployment-local',
+      endpointId: '',
+      accessScope: ProviderAccessScope.MANAGED,
+      models: [{ ...emptyModelRow }],
+      protocols: [ProviderProtocol.OPENAI_CHAT_COMPLETIONS],
+      outputLimit: OpenAiOutputLimitField.UNSPECIFIED,
+      binding: { ...emptyBindingValues, authenticationKind: 'deployment-no-credential' },
+    },
+  },
+  openAiCompatiblePreset({
+    key: 'vercel-ai-gateway',
+    label: 'Vercel AI Gateway',
+    providerId: 'vercel-ai-gateway',
+    baseUrl: 'https://ai-gateway.vercel.sh/v1',
+    accessScope: ProviderAccessScope.GATEWAY_ONLY,
+  }),
+];
+
+export const presets: readonly Preset[] = [
+  ...defaultProviderPresets,
+  existingPreset('cloudflare-ai-gateway'),
+  existingPreset('local'),
 ];
 
 export function applyPreset(current: RegistrationFormValues, preset: Preset): RegistrationFormValues {

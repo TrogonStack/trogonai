@@ -138,6 +138,9 @@ importers:
 
   packages/proto:
     dependencies:
+      '@buf/googleapis_googleapis.bufbuild_es':
+        specifier: 2.16.0-20260414192239-c17df5b2beca.1
+        version: 2.16.0-20260414192239-c17df5b2beca.1(@bufbuild/protobuf@2.16.0)
       '@bufbuild/protobuf':
         specifier: 2.16.0
         version: 2.16.0
@@ -600,6 +603,11 @@ packages:
   '@bramus/specificity@2.4.2':
     resolution: {integrity: sha512-ctxtJ/eA+t+6q2++vj5j7FYX3nRu311q1wfYH3xjlLOsczhlhxAg2FWNUXhpGvAw3BWo1xBcvOV6/YLc2r5FJw==}
     hasBin: true
+
+  '@buf/googleapis_googleapis.bufbuild_es@2.16.0-20260414192239-c17df5b2beca.1':
+    resolution: {integrity: sha512-ITQdP2btucIkgtyZowFvqsq3tAXuNXlAvLrI3ZCjkUYspY4y2iGujdTxudk8OXZcQhcHSzu2qcKg1ksagH1JFA==, tarball: https://buf.build/gen/npm/v1/@buf/googleapis_googleapis.bufbuild_es/-/googleapis_googleapis.bufbuild_es-2.16.0-20260414192239-c17df5b2beca.1.tgz}
+    peerDependencies:
+      '@bufbuild/protobuf': ^2.16.0
 
   '@bufbuild/protobuf@2.16.0':
     resolution: {integrity: sha512-FWa0sPlqYGJgpTs6OxBRcL/AW4JT0OIO+W1ajerluoTVh8CV0B7XM1qsNCRgnkSCkRCgOICKHRQlY17jrsm0+Q==}
@@ -4146,6 +4154,10 @@ snapshots:
   '@bramus/specificity@2.4.2':
     dependencies:
       css-tree: 3.2.1
+
+  '@buf/googleapis_googleapis.bufbuild_es@2.16.0-20260414192239-c17df5b2beca.1(@bufbuild/protobuf@2.16.0)':
+    dependencies:
+      '@bufbuild/protobuf': 2.16.0
 
   '@bufbuild/protobuf@2.16.0': {}
 

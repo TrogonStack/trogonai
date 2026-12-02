@@ -36,7 +36,10 @@ ts_project(
     srcs = [":sources"],
     no_emit = True,
     tsconfig = "tsconfig.json",
-    deps = [":node_modules/@bufbuild/protobuf"],
+    deps = [
+        ":node_modules/@buf/googleapis_googleapis.bufbuild_es",
+        ":node_modules/@bufbuild/protobuf",
+    ],
 )
 
 oxlint_bin.oxlint_test(
@@ -93,11 +96,13 @@ sh_test(
         "$(rootpaths //proto:buf.yaml)",
         "$(rootpaths //proto:sources)",
         "$(rootpaths buf.key-custody.gen.yaml)",
+        "$(rootpaths generate.sh)",
         "$(rootpaths generate-key-custody.sh)",
         "$(rootpaths :generated)",
     ],
     data = [
         "buf.key-custody.gen.yaml",
+        "generate.sh",
         "generate-key-custody.sh",
         ":generated",
         ":protoc_gen_es",

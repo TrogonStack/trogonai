@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Generates the TypeScript key custody bindings from a clean output set, with
+# Generates the TypeScript custody and provider-management bindings, with
 # the buf executable given as the first argument.
 set -euo pipefail
 
@@ -9,6 +9,10 @@ output=src/gen
 
 if [[ -d "$output/trogonai/platform/key_custody" ]]; then
   find "$output/trogonai/platform/key_custody" -type f -delete
+fi
+
+if [[ -d "$output/trogonai/model_access/provider_management" ]]; then
+  find "$output/trogonai/model_access/provider_management" -type f -delete
 fi
 
 for imported_binding in \
@@ -24,4 +28,4 @@ do
   fi
 done
 
-exec "$buf" generate --template buf.key-custody.gen.yaml
+exec ./generate.sh "$buf" buf.key-custody.gen.yaml
