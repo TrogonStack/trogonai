@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 /// The export every guest must provide, and the one the runner imports.
 pub const RUN_INTERFACE: &str = "wasi:cli/run@0.3.0";
 
@@ -99,3 +101,50 @@ pub const NATS_START_DEADLINE: std::time::Duration = std::time::Duration::from_s
 
 /// How long a washlet may take to answer a status or stop.
 pub const NATS_REQUEST_DEADLINE: std::time::Duration = std::time::Duration::from_secs(10);
+
+pub(crate) const EVENT_DEADLINE: Duration = Duration::from_secs(1);
+
+/// The stdio component's filtered environment export, which every guest environment import is wired
+/// to so the guest never reads the run token.
+pub(crate) const ENVIRONMENT_INTERFACE: &str = "wasi:cli/environment@0.3.0";
+
+pub(crate) const REQUEST_DEADLINE: Duration = Duration::from_secs(30);
+
+pub(crate) const SOCKET_UNDER_HOME: &str = "Library/Application Support/Cosmonic/cosmonicd.sock";
+
+pub(crate) const API_VERSION: &str = "runtime.wasmcloud.dev/v1alpha1";
+
+pub(crate) const KIND: &str = "Workload";
+
+pub(crate) const FIRST_BACKOFF: Duration = Duration::from_millis(100);
+
+pub(crate) const MAX_BACKOFF: Duration = Duration::from_secs(1);
+
+pub(crate) const MAX_TEXT_BYTES: usize = 8 * 1024;
+
+pub(crate) const MAX_EVENTS_PER_STREAM: usize = 32;
+
+pub(crate) const TRUNCATION_MARKER: &str = "[output truncated]\n";
+
+pub(crate) const IMAGE_RETIRE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Fixed so the same component always yields the same config blob, and so the same image digest.
+pub(crate) const CREATED: &str = "1970-01-01T00:00:00Z";
+
+pub(crate) const MANIFEST_TYPES: &str = "application/vnd.oci.image.manifest.v1+json, \
+     application/vnd.oci.image.index.v1+json, \
+     application/vnd.docker.distribution.manifest.v2+json";
+
+/// How long shutdown waits for the assignments still being answered.
+pub(crate) const DRAIN_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long a workload may take to reach `running` before the lease fails.
+pub(crate) const DEFAULT_START_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// How often a workload's state is polled while waiting on it.
+pub(crate) const DEFAULT_POLL_INTERVAL: Duration = Duration::from_millis(100);
+
+/// How long a delete may take to be confirmed before the workload is reported stuck.
+pub(crate) const DEFAULT_RECLAIM_TIMEOUT: Duration = Duration::from_secs(30);
+
+pub(crate) const HASH_CHARS: usize = 8;

@@ -5,6 +5,13 @@ use trogon_sandbox_protocol::register_fence_file;
 use trogon_sandbox_wasmcloud_worker::{WorkerArgs, serve};
 
 #[tokio::main]
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        debug_remnants,
+        reason = "A failed startup is reported to the operator on stderr before exit."
+    )
+)]
 async fn main() -> std::process::ExitCode {
     match run().await {
         Ok(()) => std::process::ExitCode::SUCCESS,

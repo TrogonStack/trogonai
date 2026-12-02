@@ -5,11 +5,9 @@ use oci_client::{Client, Reference};
 use serde::Serialize;
 use trogon_sandbox_oci::is_loopback_registry;
 
+use crate::constants;
 use crate::constants::{HANDLER_INTERFACE, WASM_CONFIG_MEDIA_TYPE, WASM_LAYER_MEDIA_TYPE};
 use crate::{ComposedComponent, PublishError, PublishedImage};
-
-/// Fixed so the same component always yields the same config blob, and so the same image digest.
-const CREATED: &str = "1970-01-01T00:00:00Z";
 
 /// Pushes composed components to a registry as wasmCloud component images: one `application/wasm`
 /// layer and an `application/vnd.wasm.config.v0+json` config.
@@ -70,7 +68,7 @@ impl Publisher {
 
         let layer = ImageLayer::new(component.bytes().to_vec(), WASM_LAYER_MEDIA_TYPE.to_string(), None);
         let config_json = serde_json::to_vec(&WasmConfig {
-            created: CREATED,
+            created: constants::CREATED,
             author: "trogon-sandbox-wasmcloud-worker",
             architecture: "wasm",
             os: "wasip2",
@@ -102,25 +100,4 @@ impl Publisher {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn config_blob_matches_the_wasm_image_shape() {
-        let json = serde_json::to_value(WasmConfig {
-            created: CREATED,
-            author: "a",
-            architecture: "wasm",
-            os: "wasip2",
-            layer_digests: vec!["sha256:ab".to_string()],
-            component: ComponentInfo {
-                exports: vec![HANDLER_INTERFACE],
-                imports: Vec::new(),
-            },
-        })
-        .expect("serializes");
-        assert_eq!(json["architecture"], "wasm");
-        assert_eq!(json["layerDigests"][0], "sha256:ab");
-        assert_eq!(json["component"]["exports"][0], "wasi:http/handler@0.3.0");
-    }
-}
+mod tests;

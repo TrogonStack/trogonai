@@ -13,6 +13,7 @@
 
 #[allow(unsafe_code, reason = "wit-bindgen generates the canonical ABI glue")]
 mod bindings;
+mod constants;
 
 use std::hint::black_box;
 
@@ -20,10 +21,6 @@ use bindings::wasi::cli::{environment, stderr, stdout};
 use bindings::wasi::clocks::monotonic_clock;
 use bindings::wasi::http::types::{Fields, Method, Request, Scheme};
 use bindings::{Component, wit_future, wit_stream};
-
-const DEFAULT_BYTES: usize = 1 << 20;
-const MEM_LIMIT_MIB: usize = 512;
-const SPIN_NANOS: u64 = 8_000_000_000;
 
 fn variable(env: &[(String, String)], name: &str) -> Option<String> {
     env.iter().find(|(key, _)| key == name).map(|(_, value)| value.clone())
@@ -75,7 +72,7 @@ async fn egress() -> Result<String, String> {
 
 async fn grow() -> Result<(), ()> {
     let mut held: Vec<Vec<u8>> = Vec::new();
-    for mib in 1..=MEM_LIMIT_MIB {
+    for mib in 1..=constants::MEM_LIMIT_MIB {
         let mut chunk: Vec<u8> = Vec::new();
         if chunk.try_reserve_exact(1 << 20).is_err() {
             say(format!("grow failed at {} MiB\n", mib - 1)).await;
@@ -88,7 +85,7 @@ async fn grow() -> Result<(), ()> {
         }
     }
     black_box(&held);
-    say(format!("reached {MEM_LIMIT_MIB} MiB\n")).await;
+    say(format!("reached {} MiB\n", constants::MEM_LIMIT_MIB)).await;
     Ok(())
 }
 
@@ -97,7 +94,7 @@ impl bindings::exports::wasi::cli::run::Guest for Component {
         let env = environment::get_environment();
         let len: usize = variable(&env, "GUEST_BYTES")
             .and_then(|value| value.parse().ok())
-            .unwrap_or(DEFAULT_BYTES);
+            .unwrap_or(constants::DEFAULT_BYTES);
         let mode = variable(&env, "GUEST_MODE").unwrap_or_else(|| "nowait".to_string());
         match mode.as_str() {
             "nowait" => write(false, payload(len), false).await,
@@ -118,7 +115,7 @@ impl bindings::exports::wasi::cli::run::Guest for Component {
                 say("spinning 8s\n".to_string()).await;
                 let start = monotonic_clock::now();
                 let mut count = 0u64;
-                while monotonic_clock::now() - start < SPIN_NANOS {
+                while monotonic_clock::now() - start < constants::SPIN_NANOS {
                     for _ in 0..100_000 {
                         count = black_box(count.wrapping_add(1));
                     }

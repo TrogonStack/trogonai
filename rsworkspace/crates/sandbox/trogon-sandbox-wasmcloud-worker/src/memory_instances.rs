@@ -3,7 +3,7 @@ use wasmparser::{
     Instance, Parser, Payload, TypeRef,
 };
 
-use crate::{MemoryCapError, MemoryCapRejection};
+use crate::{MemoryCapError, MemoryCapRejectionError};
 
 #[derive(Default)]
 struct ComponentMemory {
@@ -14,9 +14,9 @@ struct ComponentMemory {
 
 impl ComponentMemory {
     fn add(&mut self, memories: Option<usize>) -> Result<(), MemoryCapError> {
-        self.instantiated += memories.ok_or(MemoryCapError::Rejected(MemoryCapRejection::UnknownInstance))?;
+        self.instantiated += memories.ok_or(MemoryCapError::Rejected(MemoryCapRejectionError::UnknownInstance))?;
         if self.instantiated > 1 {
-            return Err(MemoryCapError::Rejected(MemoryCapRejection::MultipleMemories));
+            return Err(MemoryCapError::Rejected(MemoryCapRejectionError::MultipleMemories));
         }
         Ok(())
     }

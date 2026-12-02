@@ -38,7 +38,7 @@ async fn a_lease_runs_on_desktop_through_the_provider() {
     let artifacts = RunnerArtifacts::load(&components)
         .await
         .expect("build the components first: mise run sandbox:wasmcloud-runner");
-    let control = Arc::new(DesktopHostControl::from_home().expect("HOME"));
+    let control = Arc::new(DesktopHostControl::from_home(&trogon_std::env::SystemEnv).expect("HOME"));
     let dir = tempfile::tempdir().expect("tempdir");
     let ledger =
         Arc::new(AttemptLedger::open(dir.path().join("ledger.db"), ProviderKind::Wasmcloud, None).expect("ledger"));

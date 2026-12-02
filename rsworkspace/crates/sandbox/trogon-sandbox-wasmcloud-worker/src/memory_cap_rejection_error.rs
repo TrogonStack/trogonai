@@ -1,6 +1,6 @@
 /// A guest memory the cap cannot be applied to.
 #[derive(Debug, Clone, Copy, Eq, PartialEq, thiserror::Error)]
-pub enum MemoryCapRejection {
+pub enum MemoryCapRejectionError {
     #[error("guests may instantiate at most one linear memory")]
     MultipleMemories,
     #[error("the guest instantiates a core module or component whose memory use cannot be bounded")]

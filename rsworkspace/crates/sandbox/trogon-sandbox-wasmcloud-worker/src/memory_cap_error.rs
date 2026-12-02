@@ -1,4 +1,4 @@
-use crate::MemoryCapRejection;
+use crate::MemoryCapRejectionError;
 
 /// Why a guest could not be memory capped.
 #[derive(Debug, thiserror::Error)]
@@ -7,8 +7,8 @@ pub enum MemoryCapError {
     Read(#[from] wasmparser::BinaryReaderError),
     /// A memory in the guest cannot be capped.
     #[error(transparent)]
-    Rejected(MemoryCapRejection),
+    Rejected(MemoryCapRejectionError),
     /// The component could not be read or written back.
     #[error("rewriting the guest component failed: {0}")]
-    Reencode(wasm_encoder::reencode::Error<MemoryCapRejection>),
+    Reencode(wasm_encoder::reencode::Error<MemoryCapRejectionError>),
 }

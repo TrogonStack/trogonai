@@ -58,3 +58,5 @@ pub(crate) const ARTIFACT_TYPES: [ArtifactType; 6] = [
 ];
 pub(crate) const OCI_LAYOUT_FILE: &str = r#"{"imageLayoutVersion":"1.0.0"}"#;
 pub(crate) const WASM_COMPONENT_LAYER_MEDIA_TYPE: &str = "application/wasm";
+/// WASI OS names, most preferred first.
+pub(crate) const WASM_OSES: [&str; 3] = ["wasip2", "wasi", "wasip1"];

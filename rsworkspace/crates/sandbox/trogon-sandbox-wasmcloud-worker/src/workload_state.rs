@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::washlet::WorkloadState as Wire;
+
 /// A workload's lifecycle state as Desktop reports it. Only `running` has been observed on the wire;
 /// the others come from the host's documented filter values. Anything else is preserved verbatim.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,7 +48,6 @@ impl From<crate::washlet::WorkloadState> for WorkloadState {
     /// A washlet's states, as this worker tells them apart. `NOT_FOUND` has no state of its own
     /// here: the control answers "no workload" instead.
     fn from(state: crate::washlet::WorkloadState) -> Self {
-        use crate::washlet::WorkloadState as Wire;
         match state {
             Wire::Starting | Wire::Unspecified => Self::Pending,
             Wire::Running => Self::Running,
@@ -60,15 +61,4 @@ impl From<crate::washlet::WorkloadState> for WorkloadState {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn known_states_decode_and_unknown_ones_are_preserved() {
-        let running: WorkloadState = serde_json::from_str("\"running\"").expect("decodes");
-        assert_eq!(running, WorkloadState::Running);
-        let odd: WorkloadState = serde_json::from_str("\"draining\"").expect("decodes");
-        assert_eq!(odd, WorkloadState::Other("draining".to_string()));
-        assert_eq!(serde_json::to_string(&odd).expect("encodes"), "\"draining\"");
-    }
-}
+mod tests;

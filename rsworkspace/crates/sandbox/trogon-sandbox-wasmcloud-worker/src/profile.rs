@@ -96,9 +96,4 @@ pub static PROFILE: LazyLock<ProviderCapabilityProfile> = LazyLock::new(|| Provi
 });
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn the_profile_advertises_no_volume_modes() {
-        assert!(super::PROFILE.volume.supported_modes.is_empty());
-    }
-}
+mod tests;

@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use std::time::Duration;
 
 use async_nats::Client;
 use futures::StreamExt;
@@ -16,14 +15,12 @@ use trogon_std::env::SystemEnv;
 
 use crate::build_heartbeat::build_heartbeat;
 use crate::cancel_dispatch::handle_cancel;
+use crate::constants;
 use crate::constants::CLEANUP_RETRY_INTERVAL;
 use crate::routed_reply::handle_verb;
 use crate::wasmcloud_targeted_host::WasmcloudTargetedHost;
 use crate::worker_event::WorkerEvent;
 use crate::{RoutedVerb, WasmcloudProvider, WorkerError, run_cleanup_retries};
-
-/// How long shutdown waits for the assignments still being answered.
-const DRAIN_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Serves lease dispatches, cancels and routed verbs for the provider's worker until `cancel`
 /// fires, then stops every run still going and waits for each to delete its workload.
@@ -107,7 +104,7 @@ pub async fn run_worker(
         }
     }
     info!("worker shutting down");
-    let deadline = tokio::time::Instant::now() + DRAIN_TIMEOUT;
+    let deadline = tokio::time::Instant::now() + constants::DRAIN_TIMEOUT;
     provider.shutdown_by(deadline).await;
     serving
         .drain(deadline.saturating_duration_since(tokio::time::Instant::now()))

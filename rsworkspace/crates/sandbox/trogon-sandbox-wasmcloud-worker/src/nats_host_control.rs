@@ -14,6 +14,7 @@ use trogon_nats::{RequestClient, SubscribeClient};
 use crate::attempt_files;
 use crate::constants::{HOST_HEARTBEAT_SUBJECT, NATS_REQUEST_DEADLINE, NATS_START_DEADLINE};
 use crate::host_roster::HostRoster;
+use crate::subject_token::is_subject_token;
 use crate::washlet::{
     HostHeartbeat, Workload, WorkloadStartRequest, WorkloadStartResponse, WorkloadState as WireState, WorkloadStatus,
     WorkloadStatusRequest, WorkloadStatusResponse, WorkloadStopRequest, WorkloadStopResponse,
@@ -253,10 +254,6 @@ impl<C: RequestClient> Drop for NatsHostControl<C> {
             listener.abort();
         }
     }
-}
-
-pub(crate) fn is_subject_token(value: &str) -> bool {
-    !value.is_empty() && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
 fn refused(status: &WorkloadStatus) -> HostControlError {

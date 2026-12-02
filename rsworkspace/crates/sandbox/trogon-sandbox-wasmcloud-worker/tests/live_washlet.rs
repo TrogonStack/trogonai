@@ -22,6 +22,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use trogon_std::env::{ReadEnv, SystemEnv};
+use wac_graph::types::Package;
+use wac_graph::{CompositionGraph, EncodeOptions};
+
 use trogon_sandbox_wasmcloud_worker::{
     ComposedComponent, Composer, GuestAdmission, HostControl, ImageRetirer, InvokeError, Invoker, MemoryCap,
     NatsHostControl, Publisher, RegistryImageRetirer, RunExit, RunnerArtifacts, WorkloadName, WorkloadRenderInput,
@@ -45,9 +49,6 @@ fn component(name: &str) -> Vec<u8> {
 /// the host's own limits. Admission refuses the bulk guest (it imports `wasi:http` to probe egress),
 /// so this wires the same graph as `Composer` without going through admission.
 fn bulk_component() -> ComposedComponent {
-    use wac_graph::types::Package;
-    use wac_graph::{CompositionGraph, EncodeOptions};
-
     let mut graph = CompositionGraph::new();
     let mut register = |name: &str, file: &str| {
         let package = Package::from_bytes(name, None, component(file), graph.types_mut()).expect("a component");
@@ -87,7 +88,7 @@ fn bulk_component() -> ComposedComponent {
 }
 
 fn env_or(name: &str, default: &str) -> String {
-    std::env::var(name).unwrap_or_else(|_| default.to_string())
+    SystemEnv.var(name).unwrap_or_else(|_| default.to_string())
 }
 
 struct Stack {
@@ -183,7 +184,7 @@ impl Stack {
 
 /// Cumulative CPU seconds of the host process, from `ps`.
 fn host_cpu_seconds() -> Option<f64> {
-    let pid = std::env::var("WASHLET_HOST_PID").ok()?;
+    let pid = SystemEnv.var("WASHLET_HOST_PID").ok()?;
     let out = std::process::Command::new("ps")
         .args(["-o", "cputime=", "-p", &pid])
         .output()

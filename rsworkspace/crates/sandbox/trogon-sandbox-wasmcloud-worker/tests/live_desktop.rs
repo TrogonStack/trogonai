@@ -114,7 +114,7 @@ async fn compose_push_apply_invoke_and_delete_on_desktop() {
     };
     let name = input.name().to_string();
 
-    let control = DesktopHostControl::from_home().expect("HOME");
+    let control = DesktopHostControl::from_home(&trogon_std::env::SystemEnv).expect("HOME");
     let result = full_path(&control, &input).await;
     let deleted = control.delete(NAMESPACE, &name).await;
     println!("delete: {deleted:?}");

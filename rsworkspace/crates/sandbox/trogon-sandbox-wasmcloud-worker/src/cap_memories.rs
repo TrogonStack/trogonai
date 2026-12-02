@@ -1,6 +1,6 @@
 use wasm_encoder::reencode::{Error, Reencode, ReencodeComponent};
 
-use crate::MemoryCapRejection;
+use crate::MemoryCapRejectionError;
 
 /// Caps every 32-bit, non-shared linear memory, defined or imported, of every embedded core module
 /// at `budget_pages`. Each memory gets the whole budget.
@@ -11,23 +11,23 @@ pub(crate) struct CapMemories {
 }
 
 impl Reencode for CapMemories {
-    type Error = MemoryCapRejection;
+    type Error = MemoryCapRejectionError;
 
     fn memory_type(
         &mut self,
         ty: wasmparser::MemoryType,
-    ) -> Result<wasm_encoder::MemoryType, Error<MemoryCapRejection>> {
+    ) -> Result<wasm_encoder::MemoryType, Error<MemoryCapRejectionError>> {
         if ty.memory64 {
-            return Err(Error::UserError(MemoryCapRejection::Memory64));
+            return Err(Error::UserError(MemoryCapRejectionError::Memory64));
         }
         if ty.shared {
-            return Err(Error::UserError(MemoryCapRejection::Shared));
+            return Err(Error::UserError(MemoryCapRejectionError::Shared));
         }
         let mut out = wasm_encoder::reencode::utils::memory_type(self, ty);
         self.seen += 1;
         let new_max = out.maximum.map_or(self.budget_pages, |m| m.min(self.budget_pages));
         if out.minimum > new_max {
-            return Err(Error::UserError(MemoryCapRejection::MinimumExceedsBudget {
+            return Err(Error::UserError(MemoryCapRejectionError::MinimumExceedsBudget {
                 minimum: out.minimum,
                 budget: self.budget_pages,
             }));

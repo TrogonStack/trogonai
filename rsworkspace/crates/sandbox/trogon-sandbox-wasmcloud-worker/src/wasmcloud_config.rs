@@ -1,15 +1,7 @@
 use std::time::Duration;
 
 use crate::PublishTarget;
-
-/// How long a workload may take to reach `running` before the lease fails.
-pub const DEFAULT_START_TIMEOUT: Duration = Duration::from_secs(60);
-
-/// How often a workload's state is polled while waiting on it.
-pub const DEFAULT_POLL_INTERVAL: Duration = Duration::from_millis(100);
-
-/// How long a delete may take to be confirmed before the workload is reported stuck.
-pub const DEFAULT_RECLAIM_TIMEOUT: Duration = Duration::from_secs(30);
+use crate::constants;
 
 /// What the provider needs to place a lease's workload on the host.
 #[derive(Debug, Clone)]
@@ -52,9 +44,9 @@ impl WasmcloudConfig {
             ingress_domain: ingress_domain.into(),
             allow_unsigned,
             max_concurrent_leases,
-            start_timeout: DEFAULT_START_TIMEOUT,
-            poll_interval: DEFAULT_POLL_INTERVAL,
-            reclaim_timeout: DEFAULT_RECLAIM_TIMEOUT,
+            start_timeout: constants::DEFAULT_START_TIMEOUT,
+            poll_interval: constants::DEFAULT_POLL_INTERVAL,
+            reclaim_timeout: constants::DEFAULT_RECLAIM_TIMEOUT,
             apply_settle_window: Duration::from_secs(2),
             attempt_files: None,
         }

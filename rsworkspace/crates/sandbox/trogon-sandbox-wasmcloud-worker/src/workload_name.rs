@@ -1,5 +1,6 @@
 use sha2::{Digest as _, Sha256};
 
+use crate::constants;
 use crate::constants::DNS_LABEL_MAX;
 
 /// A workload name that is a valid DNS label, because Desktop also uses it as the ingress host label.
@@ -12,8 +13,6 @@ use crate::constants::DNS_LABEL_MAX;
 /// verbatim.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkloadName(String);
-
-const HASH_CHARS: usize = 8;
 
 impl WorkloadName {
     /// Builds the name for one attempt of a lease.
@@ -38,10 +37,10 @@ impl WorkloadName {
             return Self(trimmed.to_string());
         }
         let digest = hex::encode(Sha256::digest(raw.as_bytes()));
-        let keep = DNS_LABEL_MAX - HASH_CHARS - 1;
+        let keep = DNS_LABEL_MAX - constants::HASH_CHARS - 1;
         let head: String = trimmed.chars().take(keep).collect();
         let head = head.trim_end_matches('-');
-        Self(format!("{head}-{}", &digest[..HASH_CHARS]))
+        Self(format!("{head}-{}", &digest[..constants::HASH_CHARS]))
     }
 
     pub fn as_str(&self) -> &str {
@@ -56,35 +55,4 @@ impl std::fmt::Display for WorkloadName {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_clean_name_is_kept_verbatim() {
-        assert_eq!(WorkloadName::for_attempt("abc123", "2").as_str(), "lease-abc123-a2");
-    }
-
-    #[test]
-    fn an_unclean_name_is_sanitized_with_a_hash_suffix() {
-        let name = WorkloadName::for_attempt("AB_c", "1");
-        assert!(name.as_str().starts_with("lease-ab-c-a1-"));
-        assert_eq!(name.as_str().len(), "lease-ab-c-a1-".len() + HASH_CHARS);
-    }
-
-    #[test]
-    fn a_long_name_fits_a_label_and_stays_distinct() {
-        let a = WorkloadName::for_attempt(&"x".repeat(80), "1");
-        let b = WorkloadName::for_attempt(&format!("{}y", "x".repeat(79)), "1");
-        assert!(a.as_str().len() <= DNS_LABEL_MAX);
-        assert_ne!(a, b);
-        assert!(!a.as_str().ends_with('-') && !a.as_str().starts_with('-'));
-    }
-
-    #[test]
-    fn sanitized_collisions_are_told_apart_by_the_hash() {
-        assert_ne!(
-            WorkloadName::for_attempt("a_b", "1"),
-            WorkloadName::for_attempt("a.b", "1")
-        );
-    }
-}
+mod tests;
