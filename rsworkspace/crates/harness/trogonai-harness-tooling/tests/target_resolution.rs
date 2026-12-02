@@ -156,17 +156,27 @@ fn resolution_failures_name_the_argument_the_model_can_correct() {
 }
 
 #[test]
-fn a_failure_the_contract_never_named_is_left_to_the_tool_to_explain() {
+fn arguments_that_name_no_target_are_described_to_the_model_that_wrote_them() {
     let not_an_object = block_on(targets().resolve(
         &spec("read_file", PermissionTarget::PathExisting),
         &serde_json::json!("not an object"),
         &context(),
     ))
     .expect_err("the arguments are not an object");
+    let no_path = block_on(targets().resolve(
+        &spec("read_file", PermissionTarget::PathExisting),
+        &serde_json::json!({"file": "src/lib.rs"}),
+        &context(),
+    ))
+    .expect_err("the arguments carry no path");
 
     assert_eq!(
-        resolution_failure_message(&call("read_file", serde_json::json!("not an object")), &not_an_object),
-        None
+        resolution_failure_message(&call("read_file", serde_json::json!("not an object")), &not_an_object).as_deref(),
+        Some("arguments were not a JSON object")
+    );
+    assert_eq!(
+        resolution_failure_message(&call("read_file", serde_json::json!({"file": "src/lib.rs"})), &no_path).as_deref(),
+        Some("read_file needs a string `path` argument")
     );
     assert!(!recoverable_existing_path_failure(&not_an_object));
 }

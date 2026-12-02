@@ -32,6 +32,13 @@ pub fn resolution_refuses_call(tool: &ToolName, error: &TargetError) -> bool {
 /// misidentify the target that failed.
 #[must_use]
 pub fn resolution_failure_message(call: &ToolCall, error: &TargetError) -> Option<String> {
+    // These are the arguments themselves, and saying so is what lets the model fix them.
+    if matches!(
+        error,
+        TargetError::NotAnObject | TargetError::MissingArgument { .. } | TargetError::Domain(_)
+    ) {
+        return Some(error.to_string());
+    }
     let (reason, error_name) = resolution_failure_description(error)?;
     let path = target_path_for_failure_message(call);
     match (reason, path) {
