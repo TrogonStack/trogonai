@@ -2,5 +2,5 @@
 #MISE description="List every TLA+ model config under tlaworkspace, one per line"
 set -euo pipefail
 
-# Tracked configs only, so a local run checks what CI checks.
+# Tracked configs only, so an untracked scratch config is never checked.
 git -C "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}" ls-files -- 'tlaworkspace/*.cfg'
