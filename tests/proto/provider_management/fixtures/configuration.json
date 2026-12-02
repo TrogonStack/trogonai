@@ -156,7 +156,7 @@
       "baseUrl": "https://api.example.invalid?key=reference"
     },
     "violations": [
-      "without credentials, query or fragment"
+      "without credentials, query, fragment"
     ]
   },
   {
@@ -167,7 +167,7 @@
       "baseUrl": "https://reference@[2001:db8::1]"
     },
     "violations": [
-      "without credentials, query or fragment"
+      "without credentials, query, fragment"
     ]
   },
   {
@@ -178,7 +178,29 @@
       "baseUrl": "https://api.example.invalid/#reference"
     },
     "violations": [
-      "without credentials, query or fragment"
+      "without credentials, query, fragment"
+    ]
+  },
+  {
+    "name": "endpoint-whitespace-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderNetworkEndpointSpecification",
+    "valid": false,
+    "message": {
+      "baseUrl": "https://api.example .invalid/v1"
+    },
+    "violations": [
+      "whitespace or control characters"
+    ]
+  },
+  {
+    "name": "endpoint-line-break-rejected",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderNetworkEndpointSpecification",
+    "valid": false,
+    "message": {
+      "baseUrl": "https://api.example.invalid/v1\r\nX-Injected: 1"
+    },
+    "violations": [
+      "whitespace or control characters"
     ]
   },
   {

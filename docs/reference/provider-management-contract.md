@@ -63,7 +63,7 @@ case and revision punctuation.
 | Complete URL path and trailing slash | `ProviderEndpointSpecification.network.base_url` | `specification-complete`, `endpoint-path-convention-known` |
 | API base versus appending a protocol path | `ProviderEndpointPathConvention` | `endpoint-path-convention-known`, the `preset-*` fixtures |
 | HTTP reference data and deployment-local references | Network authoring URL or `.deployment.endpoint_id` | `endpoint-authored-http-is-not-admission`, `deployment-endpoint-is-a-reference`, `deployment-endpoint-incomplete-draft` |
-| Credential-free URLs | Network endpoint constraint | `endpoint-query-rejected`, `endpoint-user-info-rejected`, `endpoint-fragment-rejected` |
+| Credential-free URLs | Network endpoint constraint | `endpoint-query-rejected`, `endpoint-user-info-rejected`, `endpoint-fragment-rejected`, `endpoint-whitespace-rejected`, `endpoint-line-break-rejected` |
 | Display name and description | Existing `ProviderConnectionProfile` in `.profile` | `specification-complete`, preset fixtures with explicit names |
 | Neutral/negative preference and disabled eligibility | Existing `ProviderRoutingPolicy` in `.routing_policy` | `specification-complete`, `specification-negative-routing-preference`, `specification-described-disabled-preferred` |
 | Provider API formats | `ProviderCompatibilityConfiguration.default_formats` and `ProviderApiFormatSet.formats` | `formats-all-observed-api-formats`, `formats-explicit-empty-is-representable`, `formats-unknown-rejected` |
@@ -79,7 +79,7 @@ case and revision punctuation.
 | Bearer presentation | `CredentialPresentation.bearer_token` | `auth-stored-opaque-reference` |
 | `x-api-key` and `x-goog-api-key` headers | `.api_key_header.name`, `.placement` | `auth-header-x-api-key`, `auth-header-x-goog-api-key` |
 | Cloudflare header with the `Bearer` prefix | `.api_key_header.prefix` | `auth-header-cf-aig-authorization` |
-| Header spelling and prefix presence | Typed presentation with optional prefix | `auth-header-future-name-and-empty-prefix-retained`, `auth-header-invalid-token`, `auth-header-prefix-no-line-breaks` |
+| Header spelling and prefix presence | Typed presentation with optional prefix | `auth-header-future-name-and-empty-prefix-retained`, `auth-header-invalid-token`, `auth-header-prefix-no-line-breaks`, `auth-header-prefix-no-control-characters` |
 | Anthropic federation rule, organization and service account | `ProviderFederationConfiguration.anthropic` | `federation-anthropic-complete-target` |
 | Optional Anthropic workspace and incomplete target inputs | `.anthropic.workspace_id` and draft-preserving target fields | `federation-anthropic-blank-target-draft`, `federation-anthropic-complete-target` |
 | Google workload identity provider and optional billing project | `.google.workload_identity_provider`, `.project_id` | `federation-google-complete-authored-audience-url`, `federation-google-resource-path-and-explicit-empty-project` |

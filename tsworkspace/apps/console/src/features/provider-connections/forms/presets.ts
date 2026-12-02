@@ -200,7 +200,7 @@ export const defaultProviderPresets: readonly Preset[] = [
   openAiCompatiblePreset({
     key: 'ollama-cloud',
     label: 'Ollama Cloud',
-    providerId: 'ollama',
+    providerId: 'ollama-cloud',
     baseUrl: 'https://ollama.com/v1',
   }),
   existingPreset('openai'),

@@ -36,6 +36,7 @@ import {
   selectableOutputLimits,
   selectableProtocols,
 } from '../domain/labels';
+import { endpointHost } from '../domain/view';
 import { applyPreset, presets, type Preset } from '../forms/presets';
 import {
   emptyModelRow,
@@ -165,13 +166,7 @@ function SectionNav() {
 function presetHint(preset: Preset): string {
   if (preset.setupHint) return preset.setupHint;
   const { baseUrl, endpointId } = preset.values;
-  if (baseUrl) {
-    try {
-      return new URL(baseUrl).host;
-    } catch {
-      return baseUrl;
-    }
-  }
+  if (baseUrl) return endpointHost(baseUrl);
   return endpointId ? `local · ${endpointId}` : 'Blank form';
 }
 

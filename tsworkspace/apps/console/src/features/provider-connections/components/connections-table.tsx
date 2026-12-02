@@ -46,7 +46,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { cn } from '@/lib/utils';
 
 import { accessScopeLabels, connectionLifecycleLabels, protocolLabels } from '../domain/labels';
-import { describeEndpoint, type ConnectionView, type EndpointView } from '../domain/view';
+import { describeEndpoint, endpointHost, type ConnectionView, type EndpointView } from '../domain/view';
 import { AddProviderMenu } from './add-provider-menu';
 import { ConnectionOverview } from './connection-overview';
 
@@ -64,14 +64,6 @@ const matchesText: TextMatcher<ConnectionView> = (connection, needle) =>
     .toLowerCase()
     .includes(needle);
 
-function hostOf(baseUrl: string): string {
-  try {
-    return new URL(baseUrl).host;
-  } catch {
-    return baseUrl;
-  }
-}
-
 function EndpointCell({ endpoint }: { endpoint: EndpointView }) {
   if (endpoint.kind === 'deployment-local') {
     return (
@@ -86,7 +78,7 @@ function EndpointCell({ endpoint }: { endpoint: EndpointView }) {
   }
   return (
     <span title={endpoint.baseUrl} className="block max-w-40 truncate font-mono text-xs">
-      {hostOf(endpoint.baseUrl)}
+      {endpointHost(endpoint.baseUrl)}
     </span>
   );
 }
@@ -102,6 +94,10 @@ function PreferenceChip({ value }: { value: number }) {
   );
 }
 
+function panelId(overviewId: string, rowId: string): string {
+  return `${overviewId}-${rowId}`;
+}
+
 function buildColumns(overviewId: string) {
   return [
     columnHelper.display({
@@ -114,7 +110,7 @@ function buildColumns(overviewId: string) {
           size="icon-sm"
           aria-label={`Details for ${row.original.displayName || row.original.id}`}
           aria-expanded={row.getIsExpanded()}
-          aria-controls={`${overviewId}-${row.id}`}
+          aria-controls={row.getIsExpanded() ? panelId(overviewId, row.id) : undefined}
           onClick={row.getToggleExpandedHandler()}
         >
           <ChevronRightIcon className={cn('size-4 transition-transform', row.getIsExpanded() && 'rotate-90')} />
@@ -173,7 +169,7 @@ function buildColumns(overviewId: string) {
           size="sm"
           onClick={() => row.toggleExpanded()}
           aria-expanded={row.getIsExpanded()}
-          aria-controls={`${overviewId}-${row.id}`}
+          aria-controls={row.getIsExpanded() ? panelId(overviewId, row.id) : undefined}
           aria-label={`Show models for ${row.original.displayName || row.original.id}`}
         >
           {row.original.models.length} allowed {row.original.models.length === 1 ? 'model' : 'models'}
@@ -381,7 +377,7 @@ export function ConnectionsTable({ connections }: { connections: readonly Connec
                   <TableRow className="hover:bg-transparent">
                     <TableCell colSpan={columns.length} className="p-0">
                       <div
-                        id={`${overviewId}-${row.id}`}
+                        id={panelId(overviewId, row.id)}
                         role="region"
                         aria-label={`Details for ${row.original.displayName || row.original.id}`}
                       >

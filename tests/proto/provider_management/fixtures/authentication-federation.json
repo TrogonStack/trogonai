@@ -136,6 +136,19 @@
     ]
   },
   {
+    "name": "auth-header-prefix-no-control-characters",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ApiKeyHeaderPresentation",
+    "valid": false,
+    "message": {
+      "name": "x-example-key",
+      "placement": "PROVIDER_CREDENTIAL_PLACEMENT_HEADER",
+      "prefix": "\u0000Bearer "
+    },
+    "violations": [
+      "does not match regex pattern"
+    ]
+  },
+  {
     "name": "auth-header-placement-unknown",
     "type": "trogonai.model_access.provider_management.v1alpha1.ApiKeyHeaderPresentation",
     "valid": false,

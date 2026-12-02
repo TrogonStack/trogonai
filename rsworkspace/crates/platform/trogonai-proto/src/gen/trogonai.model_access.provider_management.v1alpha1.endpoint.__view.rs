@@ -3,8 +3,8 @@
 
 /// Draft/reference data only. HTTP and an empty input are representable; neither
 /// grants egress, local access, or an exception to admitted endpoint trust rules.
-/// Preserve the complete path and trailing slash. Credentials, query and fragment
-/// do not belong in endpoint configuration.
+/// Preserve the complete path and trailing slash. Credentials, query, fragment,
+/// whitespace and control characters do not belong in endpoint configuration.
 #[derive(Clone, Debug, Default)]
 pub struct ProviderNetworkEndpointSpecificationView<'a> {
     /// Field 1: `base_url`

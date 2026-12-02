@@ -9,7 +9,7 @@ describe('registration form', () => {
     { key: 'crusoe', providerId: 'crusoe', endpoint: 'https://api.inference.crusoecloud.com/v1' },
     { key: 'gemini-enterprise', providerId: 'google-vertex', endpoint: '' },
     { key: 'mistral', providerId: 'mistral', endpoint: 'https://api.mistral.ai/v1' },
-    { key: 'ollama-cloud', providerId: 'ollama', endpoint: 'https://ollama.com/v1' },
+    { key: 'ollama-cloud', providerId: 'ollama-cloud', endpoint: 'https://ollama.com/v1' },
     { key: 'openrouter', providerId: 'openrouter', endpoint: 'https://openrouter.ai/api/v1' },
     { key: 'test-harness', providerId: 'test-harness', endpoint: '' },
     { key: 'vercel-ai-gateway', providerId: 'vercel-ai-gateway', endpoint: 'https://ai-gateway.vercel.sh/v1' },

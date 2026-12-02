@@ -7,11 +7,12 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
+import { endpointHost } from '../domain/view';
 import { defaultProviderPresets, type Preset } from '../forms/presets';
 
 function endpointHint(preset: Preset): string {
   if (preset.setupHint) return preset.setupHint;
-  return preset.values.baseUrl ? new URL(preset.values.baseUrl).host : 'Configure your deployment endpoint';
+  return preset.values.baseUrl ? endpointHost(preset.values.baseUrl) : 'Configure your deployment endpoint';
 }
 
 export function AddProviderMenu({
