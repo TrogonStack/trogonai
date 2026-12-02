@@ -98,3 +98,59 @@ async fn the_client_traits_publish_subscribe_flush_and_request_against_a_live_se
         .expect("the responder must not panic");
     assert_eq!(reply.expect("timeout").unwrap().payload, "ping");
 }
+
+async fn connect_with_request_timeout(server: &CoreTestServer, timeout: Duration) -> NatsAsyncClient {
+    async_nats::ConnectOptions::new()
+        .request_timeout(Some(timeout))
+        .connect(server.address())
+        .await
+        .unwrap()
+}
+
+/// Answers every request on `subject` after `delay`.
+async fn slow_responder(client: NatsAsyncClient, subject: &'static str, delay: Duration) {
+    let mut requests = client.subscribe(subject).await.unwrap();
+    client.flush().await.unwrap();
+    tokio::spawn(async move {
+        while let Some(request) = requests.next().await {
+            tokio::time::sleep(delay).await;
+            client.publish(request.reply.unwrap(), "late".into()).await.unwrap();
+        }
+    });
+}
+
+const SLOW_SUBJECT: &str = "request.slow";
+const CLIENT_DEFAULT: Duration = Duration::from_millis(200);
+const REPLY_DELAY: Duration = Duration::from_millis(600);
+
+#[tokio::test]
+async fn a_request_with_its_own_timeout_outlasts_the_client_default() {
+    let server = CoreTestServer::start().await;
+    slow_responder(connect(&server).await, SLOW_SUBJECT, REPLY_DELAY).await;
+    let client = connect_with_request_timeout(&server, CLIENT_DEFAULT).await;
+
+    let reply = RequestClient::request_with_headers_and_timeout(
+        &client,
+        SLOW_SUBJECT,
+        HeaderMap::new(),
+        Bytes::new(),
+        Duration::from_secs(5),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(reply.payload, "late");
+}
+
+#[tokio::test]
+async fn a_request_without_its_own_timeout_stops_at_the_client_default() {
+    let server = CoreTestServer::start().await;
+    slow_responder(connect(&server).await, SLOW_SUBJECT, REPLY_DELAY).await;
+    let client = connect_with_request_timeout(&server, CLIENT_DEFAULT).await;
+
+    let error = RequestClient::request_with_headers(&client, SLOW_SUBJECT, HeaderMap::new(), Bytes::new())
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.kind(), async_nats::client::RequestErrorKind::TimedOut);
+}

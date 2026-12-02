@@ -1,5 +1,5 @@
 use async_nats::subject::ToSubject;
-use async_nats::{HeaderMap, Message};
+use async_nats::{HeaderMap, Message, Subject};
 use bytes::Bytes;
 use std::time::Duration;
 use tokio::time::Instant;
@@ -70,25 +70,34 @@ async fn until_connected(client: &impl ConnectionAware, deadline: Instant) {
     }
 }
 
-impl<N: ConnectionAware> RequestClient for OutageTolerantNats<N> {
-    type RequestError = N::RequestError;
-
-    async fn request_with_headers<S: ToSubject + Send>(
+impl<N: ConnectionAware> OutageTolerantNats<N> {
+    /// Sends one request, again while nobody answers, until the window closes.
+    /// `timeout` is how long each attempt waits for its reply; `None` leaves
+    /// that to the inner client.
+    async fn request_retrying(
         &self,
-        subject: S,
+        subject: Subject,
         headers: HeaderMap,
         payload: Bytes,
-    ) -> Result<Message, Self::RequestError> {
-        let subject = subject.to_subject();
+        timeout: Option<Duration>,
+    ) -> Result<Message, N::RequestError> {
         until_connected(&self.inner, Instant::now() + self.window).await;
         let deadline = Instant::now() + self.window;
         let mut backoff = RETRY_BACKOFF_START;
         loop {
-            match self
-                .inner
-                .request_with_headers(subject.clone(), headers.clone(), payload.clone())
-                .await
-            {
+            let attempt = match timeout {
+                Some(timeout) => {
+                    self.inner
+                        .request_with_headers_and_timeout(subject.clone(), headers.clone(), payload.clone(), timeout)
+                        .await
+                }
+                None => {
+                    self.inner
+                        .request_with_headers(subject.clone(), headers.clone(), payload.clone())
+                        .await
+                }
+            };
+            match attempt {
                 Err(error) if N::is_no_responders(&error) && Instant::now() + backoff < deadline => {
                     debug!(%subject, ?backoff, "no responders; the client may still be reconnecting, sending again");
                     tokio::time::sleep(backoff).await;
@@ -98,6 +107,31 @@ impl<N: ConnectionAware> RequestClient for OutageTolerantNats<N> {
                 result => return result,
             }
         }
+    }
+}
+
+impl<N: ConnectionAware> RequestClient for OutageTolerantNats<N> {
+    type RequestError = N::RequestError;
+
+    async fn request_with_headers<S: ToSubject + Send>(
+        &self,
+        subject: S,
+        headers: HeaderMap,
+        payload: Bytes,
+    ) -> Result<Message, Self::RequestError> {
+        self.request_retrying(subject.to_subject(), headers, payload, None)
+            .await
+    }
+
+    async fn request_with_headers_and_timeout<S: ToSubject + Send>(
+        &self,
+        subject: S,
+        headers: HeaderMap,
+        payload: Bytes,
+        timeout: Duration,
+    ) -> Result<Message, Self::RequestError> {
+        self.request_retrying(subject.to_subject(), headers, payload, Some(timeout))
+            .await
     }
 }
 

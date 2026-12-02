@@ -64,6 +64,16 @@ impl RequestClient for CallbackTransport {
             "callback dispatch must not issue a broker request",
         ))
     }
+
+    async fn request_with_headers_and_timeout<S: ToSubject + Send>(
+        &self,
+        subject: S,
+        headers: HeaderMap,
+        payload: Bytes,
+        _timeout: std::time::Duration,
+    ) -> std::result::Result<Message, Self::RequestError> {
+        RequestClient::request_with_headers(self, subject, headers, payload).await
+    }
 }
 
 impl PublishClient for CallbackTransport {

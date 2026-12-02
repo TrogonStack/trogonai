@@ -92,7 +92,7 @@ impl<C: RequestClient> CredentialClient<C> {
         let reply = tokio::time::timeout(
             self.timeout,
             self.client
-                .request_with_headers(subject, HeaderMap::new(), Bytes::from(payload)),
+                .request_with_headers_and_timeout(subject, HeaderMap::new(), Bytes::from(payload), self.timeout),
         )
         .await
         .map_err(|_| ClientError::Timeout(self.timeout))?

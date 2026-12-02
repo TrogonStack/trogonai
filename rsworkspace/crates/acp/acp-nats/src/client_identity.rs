@@ -89,6 +89,17 @@ impl<T: RequestClient> RequestClient for ClientStamped<T> {
         self.inner
             .request_with_headers(subject, self.identity.stamp(headers), payload)
     }
+
+    fn request_with_headers_and_timeout<S: async_nats::subject::ToSubject + Send>(
+        &self,
+        subject: S,
+        headers: HeaderMap,
+        payload: Bytes,
+        timeout: std::time::Duration,
+    ) -> impl Future<Output = Result<async_nats::Message, Self::RequestError>> + Send {
+        self.inner
+            .request_with_headers_and_timeout(subject, self.identity.stamp(headers), payload, timeout)
+    }
 }
 
 impl<T: PublishClient> PublishClient for ClientStamped<T> {
