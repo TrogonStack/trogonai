@@ -1,0 +1,73 @@
+# Pullfrog runs its agent here. The Pullfrog GitHub App starts every run with a
+# workflow_dispatch on main, and the agent reaches models through agentgateway
+# on the tailnet.
+#
+# The tailnet identity and the Secret Manager grant behind this job admit only a
+# workflow_dispatch run of this file as it is on refs/heads/main, on a
+# GitHub-hosted runner. A dispatch on another branch, a pull request that edits
+# this file, or a self-hosted runner gets nothing, so changes to this file are
+# changes to that grant.
+name: Pullfrog
+run-name: ${{ inputs.name || github.workflow }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      prompt:
+        type: string
+        description: Agent prompt
+      name:
+        type: string
+        description: Run name
+
+permissions: {}
+
+jobs:
+  pullfrog:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Join the tailnet
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          audience: ${{ secrets.TS_AUDIENCE }}
+          tags: tag:ci
+
+      - name: Google Cloud auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          project_id: ${{ secrets.GCP_PULLFROG_PROJECT_ID }}
+          workload_identity_provider: ${{ secrets.GCP_PULLFROG_WORKLOAD_IDENTITY_PROVIDER }}
+
+      - name: Gateway credentials
+        id: gateway
+        uses: google-github-actions/get-secretmanager-secrets@bc9c54b29fdffb8a47776820a7d26e77b379d262 # v3.0.0
+        with:
+          secrets: |-
+            url:${{ secrets.GCP_PULLFROG_TAILNET_URL_SECRET }}
+            api_key:${{ secrets.GCP_PULLFROG_API_KEY_SECRET }}
+
+      # The agent never needs Google credentials, so the file the auth step left
+      # in the workspace goes before it starts.
+      - name: Drop Google credentials
+        run: rm -f -- "$GOOGLE_APPLICATION_CREDENTIALS"
+
+      - name: Run agent
+        uses: pullfrog/pullfrog@03ad51f7989b8c777788833405cb3b351de312d4 # v0.1.137
+        with:
+          prompt: ${{ inputs.prompt }}
+        env:
+          ANTHROPIC_BASE_URL: ${{ steps.gateway.outputs.url }}/ai/sparks
+          ANTHROPIC_API_KEY: ${{ steps.gateway.outputs.api_key }}
+          GOOGLE_APPLICATION_CREDENTIALS: ""
+          CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE: ""
+          GOOGLE_GHA_CREDS_PATH: ""
