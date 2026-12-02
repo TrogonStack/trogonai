@@ -6,7 +6,7 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "generate": "mise exec -- ./generate.sh buf buf.gen.yaml",
+    "generate": "mise run --skip-tools proto:generate-typescript",
     "generate:key-custody": "mise run --skip-tools proto:generate-key-custody-typescript",
     "build": "tsc --noEmit",
     "typecheck": "tsc --noEmit",

@@ -181,8 +181,11 @@ management desired artifact keep their identities separate.
 TypeScript imports `google.type.Money` from the pinned Buf-generated Google APIs
 SDK. Its schema revision and generator version match the repository's Buf and
 Protobuf-ES pins. The generation templates map Money imports to that dependency;
-the shared generation script removes its redundant local binding. Run the package
-generation scripts to preserve this dependency boundary.
+the mise generation tasks remove its redundant local binding. Run
+`mise run proto:generate-typescript` for the full TypeScript output or
+`mise run proto:generate-key-custody-typescript` for custody and provider
+management. Both tasks use shared code under `.config/mise/lib/` to preserve this
+dependency boundary.
 
 The contract fixtures exercise every captured provider preset, observed option
 family and distinction listed above. They include negative cases for malformed
