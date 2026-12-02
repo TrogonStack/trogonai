@@ -65,12 +65,16 @@ enum Script {
     QuietCommandPolledPastTheWaitLimit,
     RepeatedShellCommand,
     RepeatedOversizedBatch,
+    RepeatedReadUntilWarned,
 }
 
 impl Script {
     fn rounds(self) -> usize {
         match self {
-            Self::ChangedReadHash | Self::NewFileEvidence | Self::DistinctSilentProbes => ADVANCING_ROUNDS,
+            Self::ChangedReadHash
+            | Self::NewFileEvidence
+            | Self::DistinctSilentProbes
+            | Self::RepeatedReadUntilWarned => ADVANCING_ROUNDS,
             Self::EffectThenRepeatedRead => REPETITIONS + 1,
             Self::SteeredAfterAnAnswer => PREMATURE_ANSWER_STEP + 8,
             Self::QuietCommandPolledUntilItFinishes => QUIET_POLLS + 1,
@@ -414,6 +418,10 @@ impl StreamProvider for ProgressProvider {
             assert!(request.messages.starts_with(&previous.messages));
         }
         assert!(request.tools.iter().any(|spec| spec.name.as_str() == "read_file"));
+        let script = match self.script {
+            Script::RepeatedReadUntilWarned if warnings(&request) > 0 => Script::NewFileEvidence,
+            script => script,
+        };
         requests.push(request);
         let completion = if step == self.script.rounds() {
             answering(Some(SENTINEL), FinishReason::Stop)
@@ -422,7 +430,7 @@ impl StreamProvider for ProgressProvider {
         } else {
             ProviderCompletion {
                 content: self.script.narration(step),
-                tool_calls: self.script.calls(step),
+                tool_calls: script.calls(step),
                 finish_reason: Some(FinishReason::ToolCalls),
                 ..ProviderCompletion::default()
             }
@@ -734,6 +742,60 @@ fn unchanged_reads_stop_despite_fresh_ids_narration_and_json_formatting() {
             .all(|result| result.status == ToolExecutionStatus::Success)
     );
     assert!(journey.results.windows(2).all(|pair| pair[0].output == pair[1].output));
+}
+
+/// The user messages of a request that warn of repeated steps.
+fn warnings(request: &ProviderRequest) -> usize {
+    request
+        .messages
+        .iter()
+        .filter(|message| {
+            matches!(message, Message::User { .. })
+                && message.content().is_some_and(|content| {
+                    content.starts_with("<context-note kind=\"runtime-guidance\">")
+                        && content.contains("tool steps only repeated calls (most recently read_file)")
+                })
+        })
+        .count()
+}
+
+#[test]
+fn a_repeating_loop_is_warned_once_in_the_user_turn_before_the_limit_stops_it() {
+    let journey = assert_stalls(Script::RepeatedRead);
+    let limit = ToolProgressPolicy::DEFAULT.stall_limit().get();
+    assert_eq!(journey.results.len(), limit + 1, "the warning does not move the limit");
+    let requests = journey.provider.requests.lock().unwrap();
+    for (index, request) in requests.iter().enumerate() {
+        assert_eq!(
+            warnings(request),
+            usize::from(index > limit / 2),
+            "request {index}: warned from the fifth repeat on, and only once"
+        );
+    }
+    assert!(journey.rig.traced().contains("tool_progress_warned"));
+    let answer = durable(&journey.rig);
+    assert!(
+        answer.execution.context_notes.is_empty(),
+        "no later turn is warned of this one"
+    );
+    assert!(answer.execution.steering.is_empty());
+}
+
+#[test]
+fn a_model_that_changes_course_when_warned_finishes_the_turn() {
+    let journey = run_script(Script::RepeatedReadUntilWarned);
+    assert_eq!(journey.rig.ended(), [TurnPresentationOutcome::Completed]);
+    assert_eq!(journey.results.len(), ADVANCING_ROUNDS);
+    assert_eq!(durable(&journey.rig).assistant, SENTINEL);
+    let requests = journey.provider.requests.lock().unwrap();
+    assert_eq!(warnings(requests.last().unwrap()), 1);
+}
+
+#[test]
+fn a_turn_that_keeps_finding_new_evidence_is_never_warned() {
+    let journey = run_script(Script::NewFileEvidence);
+    let requests = journey.provider.requests.lock().unwrap();
+    assert!(requests.iter().all(|request| warnings(request) == 0));
 }
 
 #[test]

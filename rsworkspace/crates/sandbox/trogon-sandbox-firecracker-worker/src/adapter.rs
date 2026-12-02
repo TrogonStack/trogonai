@@ -12,6 +12,7 @@ use checkpoint_error::failed;
 use constants::NO_TTL_RESERVATION_SPAN;
 use guest_lifecycle::*;
 pub use lease_loss::LeaseLoss;
+use lease_loss::LossReport;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -28,7 +29,7 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_contract::{ProviderLease, SandboxPhase};
 use trogon_sandbox_protocol::ProviderError as ProviderFailure;
-use trogon_sandbox_protocol::{LifecycleEmitter, Provider, run_phase};
+use trogon_sandbox_protocol::{LifecycleEmitter, LostBackend, Provider, run_phase};
 
 use crate::agent::{DiscardChunks, GuestAgent};
 use crate::api::FirecrackerApi;
@@ -179,24 +180,6 @@ impl FirecrackerProvider {
             None => Vec::new(),
         }
     }
-    pub async fn answers_for(&self, lease: &LeaseId) -> bool {
-        self.active.lock().await.contains_key(lease.as_str()) || self.losses.lock().await.contains_key(lease.as_str())
-    }
-    pub async fn access(&self, lease: &LeaseId) -> LeaseAccess {
-        if let Some(loss) = self.losses.lock().await.get(lease.as_str()).cloned() {
-            return LeaseAccess::Lost(loss);
-        }
-        match self.active.lock().await.get(lease.as_str()) {
-            Some(vm) => LeaseAccess::Live(vm.agent.clone()),
-            None => LeaseAccess::NotHeld,
-        }
-    }
-    async fn record_loss(&self, lease: &LeaseId, loss: LeaseLoss) {
-        self.losses.lock().await.insert(lease.as_str().to_owned(), loss.clone());
-        if let Some(sink) = &self.loss_sink {
-            sink.lost(lease, &loss).await;
-        }
-    }
     async fn recover_network(&self, dir: &VmDir) -> anyhow::Result<()> {
         crate::network::recover(dir).await?;
         if let Some(config) = &self.config.legacy_network {
@@ -284,6 +267,10 @@ impl FirecrackerProvider {
 
     pub async fn dispatch_ledger(&self) -> anyhow::Result<&Arc<trogon_sandbox_protocol::AttemptLedger>> {
         self.recover_stale().await?;
+        self.open_dispatch_ledger().await
+    }
+
+    async fn open_dispatch_ledger(&self) -> anyhow::Result<&Arc<trogon_sandbox_protocol::AttemptLedger>> {
         self.dispatch_ledger
             .get_or_try_init(|| async {
                 Ok(Arc::new(trogon_sandbox_protocol::AttemptLedger::open(
@@ -399,7 +386,7 @@ impl FirecrackerProvider {
                 Arc::clone(&self.losses),
                 Arc::clone(&self.launcher),
                 Arc::clone(&self.lease_gates),
-                self.loss_sink.clone(),
+                self.loss_report(),
                 self.lifecycle.clone(),
                 self.resources.clone(),
                 lease,
@@ -505,8 +492,15 @@ impl FirecrackerProvider {
         }
         startup.ready = true;
         drop(startup);
+        if !reclaimed.is_empty() {
+            // Opened now so each reclaimed lease is recorded gone and reported to the broker.
+            self.open_dispatch_ledger()
+                .await
+                .map_err(|error| ProviderError::Launch(format!("opening the dispatch ledger: {error}")))?;
+        }
         for lease in reclaimed {
-            self.record_loss(&lease, LeaseLoss::WorkerRestarted).await;
+            self.record_loss(&lease, LeaseLoss::WorkerRestarted, LostBackend::Gone)
+                .await;
         }
         Ok(cleaned)
     }
@@ -514,12 +508,16 @@ impl FirecrackerProvider {
     /// Stops every VM this worker holds. Called on shutdown, since a restarted worker does
     /// not adopt VMs and would only delete their directories.
     pub async fn shutdown(&self) {
-        let held: Vec<String> = self.active.lock().await.keys().cloned().collect();
-        for id in held {
-            if let Err(e) = self.cancel_inner(&LeaseId::new(id.clone())).await {
-                warn!(lease_id = %id, error = %e, "releasing a lease on shutdown failed");
-            }
-            self.record_loss(&LeaseId::new(id), LeaseLoss::WorkerStopped).await;
+        let held: Vec<LeaseId> = self.active.lock().await.keys().cloned().map(LeaseId::new).collect();
+        for lease in held {
+            let backend = match self.cancel_inner(&lease).await {
+                Ok(()) => LostBackend::Gone,
+                Err(e) => {
+                    warn!(lease_id = %lease, error = %e, "releasing a lease on shutdown failed");
+                    LostBackend::Unknown
+                }
+            };
+            self.record_loss(&lease, LeaseLoss::WorkerStopped, backend).await;
         }
     }
 
@@ -684,12 +682,12 @@ impl FirecrackerProvider {
     }
 
     fn watch(&self, lease: LeaseId, generation: u64, exit: VmExit) {
-        let (active, losses, launcher, gates, sink, lifecycle, resources) = (
+        let (active, losses, launcher, gates, report, lifecycle, resources) = (
             self.active.clone(),
             self.losses.clone(),
             self.launcher.clone(),
             self.lease_gates.clone(),
-            self.loss_sink.clone(),
+            self.loss_report(),
             self.lifecycle.clone(),
             self.resources.clone(),
         );
@@ -699,7 +697,7 @@ impl FirecrackerProvider {
                 losses,
                 launcher,
                 gates,
-                sink,
+                report,
                 lifecycle,
                 resources,
                 lease,

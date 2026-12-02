@@ -2,7 +2,7 @@ use trogon_sandbox_contract::{
     LeaseAttemptIdentity, LeaseId, ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload,
     ProviderKind, ProviderLease, TenantId,
 };
-use trogon_sandbox_protocol::{AttemptPhase, CleanupState};
+use trogon_sandbox_protocol::{AttemptPhase, CleanupState, LostBackend};
 
 use crate::{LeaseViolationError, SpaceId, SpaceProvider, SpaceProviderError};
 
@@ -108,7 +108,8 @@ impl SpaceProvider {
     }
 
     /// Deletes every sandbox this worker owns, which is how a restart reclaims what a
-    /// crashed run left behind. Returns how many it deleted.
+    /// crashed run left behind, and records each deleted lease gone so the broker learns
+    /// it was lost. Returns how many it deleted.
     pub async fn recover(&self) -> Result<usize, SpaceProviderError> {
         let mut count = 0;
         let states = self.ledger.try_states().await?;
@@ -118,11 +119,16 @@ impl SpaceProvider {
                     && sandbox.metadata_text("sandbox_lease") == Some(state.identity.lease_id.as_str())
                     && state.phase != AttemptPhase::Cleaned
             });
-            for state in attempts {
+            for state in attempts.clone() {
                 let receipt = Self::receipt(&sandbox.id, &state.identity.lease_id);
                 self.ledger.record_backend_receipt(&state.identity, receipt).await?;
             }
             self.destroy(&sandbox.id).await?;
+            for state in attempts {
+                self.ledger
+                    .record_lease_lost(&state.identity.lease_id, LostBackend::Gone)
+                    .await?;
+            }
             count += 1;
         }
         self.registry.lock().await.active.clear();

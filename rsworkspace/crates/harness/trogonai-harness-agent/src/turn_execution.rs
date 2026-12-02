@@ -916,6 +916,15 @@ async fn run_step_loop(
                 }
                 break 'step StepFlow::Over;
             }
+            if let Some(warning) = suffix.warn_of_stalled_progress() {
+                trace_event!(
+                    seams.tracer,
+                    AGENT_TRACE_SCOPE,
+                    "tool_progress_warned",
+                    seams.context,
+                    "{warning}"
+                );
+            }
             let parent = match seams.parent {
                 Some(parent) => parent.prepare().await,
                 None => None,

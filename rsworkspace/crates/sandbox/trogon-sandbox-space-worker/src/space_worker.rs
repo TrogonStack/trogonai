@@ -75,7 +75,7 @@ impl SpaceWorker {
         );
 
         let cleanup_provider = Arc::clone(&self.provider);
-        let host = LedgerAuthorityHost::new(ledger, move |request| {
+        let host = LedgerAuthorityHost::new(Arc::clone(&ledger), move |request| {
             let provider = Arc::clone(&cleanup_provider);
             async move { Ok(provider.cleanup_dispatch(&request, None).await) }
         });
@@ -84,7 +84,8 @@ impl SpaceWorker {
             worker_id.clone(),
             Arc::new(NatsAuthorityOracle::new(self.client.clone(), worker_id)),
             Arc::new(host),
-        );
+        )
+        .with_loss_ledger(ledger);
         let mut tasks = JoinSet::new();
         tasks.spawn(guard.run(stop.clone()));
         let mut requests = JoinSet::new();

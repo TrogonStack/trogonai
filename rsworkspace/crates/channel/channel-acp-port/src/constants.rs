@@ -85,3 +85,6 @@ pub(crate) const TOOL_TITLE_MAX_CHARS: usize = 80;
 /// How long a turn waits for more of its album after the last part of it came.
 /// A platform sends the parts back to back, each a delivery of its own.
 pub(crate) const ALBUM_QUIET: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Where the agent's host keeps the `channel-media-mcp` binary.
+pub(crate) const ENV_MEDIA_COMMAND: &str = "CHANNEL_MEDIA_MCP_COMMAND";

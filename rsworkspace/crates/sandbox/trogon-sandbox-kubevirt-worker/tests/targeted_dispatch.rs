@@ -164,3 +164,66 @@ async fn a_misplaced_ledger_leaves_the_custody_directory_reopenable() -> TestRes
     Harness::over(h.cluster, h.dir, h.backend, h.probe)?;
     Ok(())
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_dispatch_whose_vm_and_disk_are_gone_after_a_restart_is_reported_lost_with_nothing_to_tear_down() -> TestResult
+{
+    let dir = tempdir()?;
+    let h = open(Harness::new()?, dir.path())?;
+    let payload = dispatch(&h, "attempt-1")?;
+    let receipt = endpoint(&h)?.lease(&payload, &NoopLifecycleEmitter).await?;
+    let h = open(h.restart()?, dir.path())?;
+    h.cluster.with_store(|store| {
+        store.delete("virtualmachines", receipt.sandbox_id.as_str());
+        store.delete("datavolumes", "dv-lease-1");
+    });
+    h.provider.recover_leases().await?;
+
+    let ledger = h.provider.dispatch_ledger().ok_or("no dispatch ledger")?;
+    let lost = ledger.lost_leases().await?;
+    let request = cleanup(&payload)?;
+    assert_eq!(lost.len(), 1);
+    assert_eq!(lost[0].identity, request.identity);
+    assert!(lost[0].backend_cleaned);
+    let answer = endpoint(&h)?.cleanup(&request, &payload.request.tenant, async {}).await;
+    assert!(matches!(answer, ProviderCleanupResponse::Cleaned { .. }), "{answer:?}");
+    assert_eq!(h.cluster.count_requests(fake_cluster::Verb::Delete, "datavolumes"), 0);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dispatch_missing_its_vm_after_a_restart_is_reported_lost_with_its_disk_left_for_cleanup() -> TestResult {
+    let dir = tempdir()?;
+    let h = open(Harness::new()?, dir.path())?;
+    let payload = dispatch(&h, "attempt-1")?;
+    let receipt = endpoint(&h)?.lease(&payload, &NoopLifecycleEmitter).await?;
+    let h = open(h.restart()?, dir.path())?;
+    h.cluster.with_store(|store| {
+        store.delete("virtualmachines", receipt.sandbox_id.as_str());
+    });
+    h.provider.recover_leases().await?;
+
+    let ledger = h.provider.dispatch_ledger().ok_or("no dispatch ledger")?;
+    let lost = ledger.lost_leases().await?;
+    assert_eq!(lost.len(), 1);
+    assert!(!lost[0].backend_cleaned);
+    let request = cleanup(&payload)?;
+    let answer = endpoint(&h)?.cleanup(&request, &payload.request.tenant, async {}).await;
+    assert!(matches!(answer, ProviderCleanupResponse::Cleaned { .. }), "{answer:?}");
+    assert!(h.cluster.names("datavolumes").is_empty());
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_dispatch_held_again_after_a_restart_is_not_reported_lost() -> TestResult {
+    let dir = tempdir()?;
+    let h = open(Harness::new()?, dir.path())?;
+    endpoint(&h)?
+        .lease(&dispatch(&h, "attempt-1")?, &NoopLifecycleEmitter)
+        .await?;
+    let h = open(h.restart()?, dir.path())?;
+    h.provider.recover_leases().await?;
+    let ledger = h.provider.dispatch_ledger().ok_or("no dispatch ledger")?;
+    assert!(ledger.lost_leases().await?.is_empty());
+    Ok(())
+}

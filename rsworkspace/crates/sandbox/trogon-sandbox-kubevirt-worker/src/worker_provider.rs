@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use trogon_sandbox_contract::{LeaseId, ProviderCapabilityProfile};
-use trogon_sandbox_protocol::{AuthorityHost, Provider, ProviderError};
+use trogon_sandbox_protocol::{AttemptLedger, AuthorityHost, Provider, ProviderError};
 use trogon_sandbox_ssh_gateway::TerminalHub;
 
 use crate::{LeaseHolding, WarmPoolManager};
@@ -13,6 +13,11 @@ use crate::{LeaseHolding, WarmPoolManager};
 pub trait WorkerProvider: Provider + AuthorityHost + LeaseHolding {
     /// The durable dispatch endpoint when this provider has a ledger.
     fn targeted_dispatch(&self) -> Option<crate::KubeVirtDispatch<'_>> {
+        None
+    }
+
+    /// The dispatch ledger whose lost attempts the worker reports to the broker, when this provider keeps one.
+    fn dispatch_ledger(&self) -> Option<Arc<AttemptLedger>> {
         None
     }
 

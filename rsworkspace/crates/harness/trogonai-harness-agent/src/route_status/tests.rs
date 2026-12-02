@@ -359,6 +359,18 @@ fn a_first_attempt_the_transport_could_not_diagnose_still_reports_what_the_provi
 }
 
 #[test]
+fn a_retry_that_ran_out_names_what_was_retried() {
+    let line = terminal_failure_line(&TerminalFailure {
+        ending: TerminalEnding::Exhausted(FailureCause::ResponseMalformed),
+        transport_diagnosed: false,
+        replay_safe: false,
+        ..a_terminal_failure()
+    })
+    .expect("a line");
+    assert!(line.label().contains("Malformed response"), "{}", line.label());
+}
+
+#[test]
 fn a_later_attempt_the_transport_could_not_diagnose_reports_the_retrying_ending() {
     let line = terminal_failure_line(&TerminalFailure {
         transport_diagnosed: false,

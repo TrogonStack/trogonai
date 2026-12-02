@@ -345,6 +345,7 @@ impl Fixture {
         let authority = WorkerAuthorityRequest {
             worker_id: self.worker.clone(),
             lease_ids: vec![self.lease.clone()],
+            lost: Vec::new(),
         };
         Ok(vec![
             (subjects::lease_cancel(&self.lease), Bytes::new()),
@@ -395,6 +396,7 @@ impl Fixture {
         let foreign = WorkerAuthorityRequest {
             worker_id: WorkerId::new("worker-2")?,
             lease_ids: vec![self.lease.clone()],
+            lost: Vec::new(),
         };
         Ok(vec![
             (TENANT_USAGE_REQUEST.to_owned(), garbage()),

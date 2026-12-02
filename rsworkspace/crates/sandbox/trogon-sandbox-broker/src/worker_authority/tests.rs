@@ -17,6 +17,7 @@ fn request(worker_id: &str, leases: &[&str]) -> Result<WorkerAuthorityRequest, B
     Ok(WorkerAuthorityRequest {
         worker_id: worker(worker_id)?,
         lease_ids: leases.iter().map(|id| LeaseId::new(*id)).collect(),
+        lost: Vec::new(),
     })
 }
 
@@ -59,6 +60,7 @@ async fn it_returns_only_the_listed_leases_assigned_to_the_asker_with_their_epoc
                 epoch: Some(LeaseEpoch::new(3)?),
             }],
             not_assigned: vec![LeaseId::new("moved"), LeaseId::new("done")],
+            lost: Vec::new(),
         }),
         "an unknown lease is in neither list"
     );
@@ -148,5 +150,40 @@ async fn a_store_failure_is_not_answered_as_owning_nothing() -> TestResult {
         answer(&BrokenStore, &worker("w1")?, &request("w1", &["l1"])?).await,
         Err(AuthorityRefusal::Store("kv unavailable".into()))
     );
+    Ok(())
+}
+
+fn lost_attempt(
+    lease: &str,
+    worker_id: &str,
+) -> Result<trogon_sandbox_contract::LeaseAttemptIdentity, Box<dyn std::error::Error>> {
+    Ok(trogon_sandbox_contract::LeaseAttemptIdentity {
+        lease_id: LeaseId::new(lease),
+        provider: trogon_sandbox_contract::ProviderKind::Fly,
+        target: trogon_sandbox_contract::DispatchTarget {
+            worker_id: worker(worker_id)?,
+            attempt_id: trogon_sandbox_contract::DispatchAttemptId::new(format!("attempt-{lease}"))?,
+            epoch: Some(LeaseEpoch::FIRST),
+        },
+    })
+}
+
+#[test]
+fn a_lost_attempt_naming_another_worker_refuses_the_whole_request() -> TestResult {
+    let mut request = request("w1", &["l1"])?;
+    request.lost = vec![lost_attempt("mine", "w1")?, lost_attempt("theirs", "w2")?];
+    assert_eq!(check(&worker("w1")?, &request), Err(AuthorityRefusal::WorkerMismatch));
+    Ok(())
+}
+
+#[test]
+fn more_lost_attempts_than_the_cap_refuse_the_whole_request() -> TestResult {
+    let mut request = request("w1", &[])?;
+    request.lost = (0..=MAX_LOST_PER_REQUEST)
+        .map(|n| lost_attempt(&format!("l{n}"), "w1"))
+        .collect::<Result<_, _>>()?;
+    assert_eq!(check(&worker("w1")?, &request), Err(AuthorityRefusal::TooManyLost));
+    request.lost.pop();
+    assert_eq!(check(&worker("w1")?, &request), Ok(()));
     Ok(())
 }

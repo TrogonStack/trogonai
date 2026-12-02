@@ -14,7 +14,7 @@ pub(crate) async fn activity(context: Arc<RouteContext>, message: Message) {
     context.broker.handle_worker_activity(&lease_id).await;
 }
 
-/// Answers a worker asking whether it still holds a lease.
+/// Answers a worker asking whether it still holds a lease, and ends the leases it reports lost.
 pub(crate) async fn authority(context: Arc<RouteContext>, message: Message) {
-    worker_authority::serve(&context.nats, &context.active_leases, message).await;
+    worker_authority::serve(&context.nats, &context.active_leases, &context.broker, message).await;
 }

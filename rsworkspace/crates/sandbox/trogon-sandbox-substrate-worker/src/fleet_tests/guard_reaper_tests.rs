@@ -87,6 +87,7 @@ async fn actual_guard(replace_uid: bool) -> TestResult {
                 let response = WorkerAuthorityResponse {
                     owned: Vec::new(),
                     not_assigned: query.lease_ids,
+                    lost: Vec::new(),
                 };
                 let (Some(reply), Ok(payload)) = (message.reply, serde_json::to_vec(&response)) else {
                     continue;

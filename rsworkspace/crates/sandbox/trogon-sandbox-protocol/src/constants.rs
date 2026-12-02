@@ -7,6 +7,9 @@ pub(crate) const HAS_TENANT_COLUMN: &str =
     "SELECT EXISTS(SELECT 1 FROM pragma_table_info('attempts') WHERE name='tenant')";
 pub(crate) const SQLITE_MAGIC: &[u8; 16] = b"SQLite format 3\0";
 pub(crate) const HAS_LEASE: &str = "SELECT EXISTS(SELECT 1 FROM attempts WHERE lease_id=?1)";
+pub(crate) const ATTEMPT_OF_LEASE: &str = "SELECT attempt_id FROM attempts WHERE lease_id=?1";
+pub(crate) const LOST_ATTEMPTS: &str =
+    "SELECT attempt_id FROM attempts WHERE phase=2 AND allocation_started=1 ORDER BY attempt_id";
 /// Verbs the broker sends to the worker holding a lease, as the fourth token of
 /// `sandbox.provider.<provider>.<verb>.<lease>`.
 pub(crate) const LEASE_VERBS: &[&str] = &[
@@ -444,6 +447,10 @@ pub const CA_TRUST_ENV_VARS: [&str; 11] = [
 pub const ENV_WORKER_AUTHORITY: &str = "SANDBOX_WORKER_AUTHORITY";
 /// Most lease ids one request may carry; a worker splits larger sets.
 pub const MAX_LEASES_PER_REQUEST: usize = 10_000;
+/// Most lost attempts one authority request may report; a worker reports the rest on later checks.
+pub const MAX_LOST_PER_REQUEST: usize = 64;
+/// How long a worker waits before reporting again an attempt the broker answered is releasing.
+pub(crate) const LOST_REREPORT_AFTER: Duration = Duration::from_secs(120);
 /// Time between authority checks.
 pub const DEFAULT_CHECK_INTERVAL: Duration = Duration::from_secs(15);
 /// Failed checks for this long make every held lease suspect.

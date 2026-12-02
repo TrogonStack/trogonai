@@ -12,9 +12,10 @@ use serde_json::json;
 use tempfile::TempDir;
 use trogon_sandbox_contract::{
     CancelIntent, DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, ProviderCleanupRequest,
-    ProviderCleanupResponse, ProviderDispatchPayload, ProviderKind, WorkerId,
+    ProviderCleanupResponse, ProviderDispatchPayload, ProviderKind, WorkerAuthorityRequest, WorkerAuthorityResponse,
+    WorkerId,
 };
-use trogon_sandbox_protocol::{AttemptLedger, Provider};
+use trogon_sandbox_protocol::{AttemptLedger, AuthorityConfig, AuthorityMode, AuthorityOracle, OracleError, Provider};
 use trogon_sandbox_vercel_worker::{VercelDispatchError, VercelWorkerProvider};
 
 const WORKER: &str = "vercel-worker-1";
@@ -344,5 +345,44 @@ async fn a_second_ledger_is_refused() -> TestResult {
         matches!(second, Err(VercelDispatchError::AlreadyConfigured)),
         "{second:?}"
     );
+    Ok(())
+}
+
+/// A broker that records every attempt reported lost and answers each check with nothing owned.
+#[derive(Default)]
+struct RecordingBroker(std::sync::Mutex<Vec<LeaseAttemptIdentity>>);
+
+#[async_trait::async_trait]
+impl AuthorityOracle for RecordingBroker {
+    async fn owned(&self, request: &WorkerAuthorityRequest) -> Result<WorkerAuthorityResponse, OracleError> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .extend(request.lost.iter().cloned());
+        Ok(WorkerAuthorityResponse::default())
+    }
+}
+
+#[tokio::test]
+async fn a_restarted_worker_reports_the_attempt_it_lost_on_its_authority_check() -> TestResult {
+    let rig = Rig::start().await?;
+    within(rig.provider.lease_dispatch(&dispatch("l1", "attempt-a")?, None)).await??;
+    let rig = rig.restarted()?;
+    let provider = Arc::new(rig.provider);
+    let broker = Arc::new(RecordingBroker::default());
+    let mut guard = provider.authority_guard(
+        AuthorityConfig::new(AuthorityMode::Off),
+        WorkerId::new(WORKER)?,
+        broker.clone(),
+    );
+
+    guard.tick().await;
+
+    let reported = broker
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    assert_eq!(reported, vec![cleanup("l1", "attempt-a")?.identity]);
     Ok(())
 }

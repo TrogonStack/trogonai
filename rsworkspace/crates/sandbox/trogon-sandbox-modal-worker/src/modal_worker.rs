@@ -13,7 +13,7 @@ use trogon_sandbox_contract::{
     WorkerHeartbeat, WorkerId,
 };
 use trogon_sandbox_protocol::{
-    AuthorityConfig, AuthorityGuard, DEFAULT_HEARTBEAT_INTERVAL, NatsAuthorityOracle, RedispatchGuard, VerifiedRequest,
+    AuthorityConfig, DEFAULT_HEARTBEAT_INTERVAL, NatsAuthorityOracle, RedispatchGuard, VerifiedRequest,
     announced_dispatch_protocol, queue_subscribe_verified, spawn_heartbeat_loop, subjects, subscribe_verified,
     subscribe_verified_context,
 };
@@ -86,11 +86,10 @@ impl ModalWorker {
                 async move { heartbeat(&provider, worker_id, dispatch_protocol).await }
             },
         );
-        let guard = AuthorityGuard::new(
+        let guard = provider.authority_guard(
             authority,
             worker_id.clone(),
             Arc::new(NatsAuthorityOracle::new(client.clone(), worker_id.clone())),
-            provider.clone(),
         );
         let guard_stop = stop.clone();
         let mut guard_task = tokio::spawn(async move { guard.run(guard_stop).await });

@@ -9,7 +9,7 @@ use futures_util::future::{Either, select};
 use trogonai_harness_contracts::provider::{RequestData, StreamEvent};
 use trogonai_harness_host::CancelToken;
 use trogonai_harness_host::http::{HttpError, ResponseBody};
-use trogonai_harness_types::{FinishReason, ProviderCompletion, ProviderUsage};
+use trogonai_harness_types::{FinishReason, ProviderCompletion, ProviderFailureCause, ProviderUsage};
 
 use crate::anthropic_messages_protocol::AnthropicMessagesProtocolError;
 use crate::anthropic_messages_reducer::{AnthropicReducer, AnthropicReducerError};
@@ -294,9 +294,7 @@ impl ChatStreamState {
             (error, _) => error,
         };
         let usage = self.reducer.reported_usage();
-        if usage.is_reported()
-            && let Some(failed) = failed_turn(&error, usage)
-        {
+        if let Some(failed) = failed_turn(&error, usage) {
             self.pending.push_back(Ok(StreamEvent::Finished(Box::new(failed))));
             return;
         }
@@ -336,11 +334,34 @@ impl ChatStreamState {
 /// retryable, and a body cut off before its terminal event becomes an
 /// interrupted turn. A rejection of the request, a refused credential or a
 /// throttle stays an error, because the turn loop shrinks the request,
-/// re-authenticates or waits on what that error says. A settled failure
-/// carries no tool calls and no replay state: nothing from a broken stream
-/// may run or be sent back.
+/// re-authenticates or waits on what that error says.
+///
+/// An answer that contradicts itself or names a call nobody can make settles
+/// even when no usage was reported. Nothing about that request is in doubt: it
+/// was served, it was billed, and no call in it ran, so the turn loop may ask
+/// for another answer. A wire the runtime cannot read, a limit, a refusal, a
+/// missing required call and a call nobody offered stay errors.
+///
+/// A settled failure carries no tool calls and no replay state: nothing from a
+/// broken stream may run or be sent back.
 fn failed_turn(error: &ChatStreamError, usage: ProviderUsage) -> Option<ProviderCompletion> {
-    let (finish_reason, detail) = match error {
+    let (finish_reason, cause, detail) = match error {
+        ChatStreamError::Protocol(ChatCompletionsProtocolError::Reducer(
+            ReducerError::InconsistentFinishReason
+            | ReducerError::InvalidToolCallId
+            | ReducerError::InvalidToolName
+            | ReducerError::InvalidToolArguments,
+        ))
+        | ChatStreamError::AnthropicProtocol(AnthropicMessagesProtocolError::Stream(
+            AnthropicReducerError::InconsistentFinishReason
+            | AnthropicReducerError::InvalidToolCallId
+            | AnthropicReducerError::InvalidToolName,
+        )) => (
+            Some(FinishReason::ProviderError),
+            Some(ProviderFailureCause::MalformedAnswer),
+            error.to_string(),
+        ),
+        _ if !usage.is_reported() => return None,
         ChatStreamError::Failed(failure)
             if matches!(
                 failure.kind,
@@ -351,7 +372,7 @@ fn failed_turn(error: &ChatStreamError, usage: ProviderUsage) -> Option<Provider
                     | StreamFailureKind::ProviderError
             ) =>
         {
-            (Some(FinishReason::ProviderError), failure.detail.clone())
+            (Some(FinishReason::ProviderError), None, failure.detail.clone())
         }
         ChatStreamError::Protocol(ChatCompletionsProtocolError::Reducer(ReducerError::IncompleteStream))
         | ChatStreamError::AnthropicProtocol(AnthropicMessagesProtocolError::Stream(
@@ -359,11 +380,12 @@ fn failed_turn(error: &ChatStreamError, usage: ProviderUsage) -> Option<Provider
         ))
         | ChatStreamError::ResponsesProtocol(OpenaiResponsesProtocolError::Stream(
             crate::responses_reducer::ReducerError::StreamIncomplete,
-        )) => (None, error.to_string()),
+        )) => (None, None, error.to_string()),
         _ => return None,
     };
     Some(ProviderCompletion {
         usage,
+        provider_failure_cause: cause,
         provider_failure_detail: Some(detail),
         finish_reason,
         ..ProviderCompletion::default()

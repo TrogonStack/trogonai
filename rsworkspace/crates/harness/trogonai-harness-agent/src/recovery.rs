@@ -9,8 +9,12 @@
 use std::num::NonZeroU32;
 use std::time::Duration;
 
+use trogonai_harness_types::FinishReason;
+use trogonai_harness_types::completion::{ProviderCompletion, ProviderFailureCause};
+
 pub use crate::constants::{
-    BILLABLE_RETRY_WINDOW, MAX_PROVIDER_ATTEMPTS, MAX_RETRY_AFTER, PAUSE_RETRY_AFTER, THROTTLED_RETRY_DELAY,
+    BILLABLE_RETRY_WINDOW, MAX_MALFORMED_RETRIES, MAX_PROVIDER_ATTEMPTS, MAX_RETRY_AFTER, PAUSE_RETRY_AFTER,
+    THROTTLED_RETRY_DELAY,
 };
 
 /// Why the turn did not finish.
@@ -22,6 +26,8 @@ pub enum FailureCause {
     TransportInterrupted,
     /// The response arrived but stopped mid-way through.
     ResponseInterrupted,
+    /// The whole response arrived, and what the model wrote cannot be used.
+    ResponseMalformed,
     /// The gateway held the stream open and sent nothing, so the runtime ended it.
     ProviderStreamTimeout,
     /// The provider answered that it cannot serve the request right now.
@@ -41,11 +47,36 @@ pub enum FailureCause {
 }
 
 impl FailureCause {
+    /// What a turn recovering from an answer the provider failed is recovering from.
+    #[must_use]
+    pub fn of_provider_failure(answer: &ProviderCompletion) -> Self {
+        if answer.finish_reason == Some(FinishReason::ContentFilter) {
+            return Self::ContentFilter;
+        }
+        match answer.provider_failure_cause {
+            Some(ProviderFailureCause::MalformedAnswer) => Self::ResponseMalformed,
+            _ => Self::ProviderUnavailable,
+        }
+    }
+
     /// Whether recovering from it spends the provider attempt budget, which
     /// then bounds the recovery instead of a stall verdict.
     #[must_use]
     pub const fn spends_provider_attempts(self) -> bool {
         !matches!(self, Self::ConnectivityLost | Self::ProviderStreamTimeout)
+    }
+
+    /// How many times in a row a call may be asked again for it, when that is
+    /// fewer than the turn's requests allow.
+    ///
+    /// Every malformed answer was paid for whole, so the next one is worth far
+    /// fewer requests than a connection that keeps dropping.
+    #[must_use]
+    pub const fn consecutive_retry_limit(self) -> Option<u32> {
+        match self {
+            Self::ResponseMalformed => Some(MAX_MALFORMED_RETRIES),
+            _ => None,
+        }
     }
 
     /// The name a trace line calls this by.
@@ -55,6 +86,7 @@ impl FailureCause {
             Self::ConnectivityLost => "connectivity_lost",
             Self::TransportInterrupted => "transport_interrupted",
             Self::ResponseInterrupted => "response_interrupted",
+            Self::ResponseMalformed => "response_malformed",
             Self::ProviderStreamTimeout => "provider_stream_timeout",
             Self::ProviderUnavailable => "provider_unavailable",
             Self::RateLimited => "rate_limited",
@@ -605,6 +637,13 @@ pub fn decide(evidence: Evidence) -> Decision {
         .recovery_elapsed
         .is_some_and(|elapsed| elapsed > BILLABLE_RETRY_WINDOW);
     let next_pacing = evidence.pacing.after_failure(evidence.cause, evidence.retry_after);
+    if evidence
+        .cause
+        .consecutive_retry_limit()
+        .is_some_and(|limit| next_pacing.attempt_number() > limit)
+    {
+        return Decision::stopping();
+    }
     let delay = match evidence.retry_after {
         Some(asked_for) if asked_for.is_zero() => retry_delay(next_pacing.attempt_number()),
         Some(asked_for) => {

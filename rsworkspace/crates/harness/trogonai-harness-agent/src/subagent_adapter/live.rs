@@ -22,7 +22,7 @@ use trogonai_harness_text::diff::DiffEntryPayload;
 use trogonai_harness_tooling::{LiveChunk, Stream};
 use trogonai_harness_types::ToolLifecycleId;
 use trogonai_harness_types::lifecycle::ToolLifecycleEvent;
-use trogonai_harness_types::recovery::RouteRecoveryStatus;
+use trogonai_harness_types::recovery::{RouteRecoveryStatus, RouteRecoveryStatusTone};
 use trogonai_harness_types::{CredentialSource, HttpStatus, Message, SessionId};
 use trogonai_harness_workspace::AccessScope;
 
@@ -217,6 +217,12 @@ impl NoticeSink for ChildLiveRecord<'_, '_> {
 #[async_trait(?Send)]
 impl RouteRecoverySink for ChildLiveRecord<'_, '_> {
     async fn show(&self, status: RouteRecoveryStatus) {
+        // The line that ends recovery is the only account of which fault did.
+        if status.tone() == RouteRecoveryStatusTone::Danger {
+            self.turn
+                .borrow()
+                .set_failure_diagnostic(PROVIDER_FAILED, &status.label());
+        }
         self.turn
             .borrow()
             .append_live_event(&WorkerEvent::RouteRecoveryStatus(Box::new(status)));
@@ -365,7 +371,7 @@ impl SurfaceContext for ChildSurface<'_> {
     }
 }
 
-use crate::subagent_adapter::constants::{NO_MCP_RUNTIME, PROVIDER_HTTP_ERROR};
+use crate::subagent_adapter::constants::{NO_MCP_RUNTIME, PROVIDER_FAILED, PROVIDER_HTTP_ERROR};
 
 /// Where a child writes down that the gateway refused one of its requests.
 ///

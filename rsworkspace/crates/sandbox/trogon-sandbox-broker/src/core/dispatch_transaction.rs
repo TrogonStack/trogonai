@@ -41,6 +41,7 @@ mod preparation;
 mod reconciliation;
 mod redrive;
 mod reply;
+mod report_lost_lease;
 mod terminal;
 
 impl BrokerCore {

@@ -139,13 +139,22 @@ request, Released once the worker confirms (`trogon-sandbox-broker`,
 `core::dispatch_transaction`). The worker keeps one ledger row per attempt and
 never deletes it (`trogon-sandbox-protocol`, `AttemptLedger`), and its
 authority guard purges a lease the broker no longer confirms
-(`AuthorityGuard`). `TargetedDispatch.tla` models one lease on one worker
+(`AuthorityGuard`). With the `Report` switch, the guard also reports each
+started row a restart reopened for cleanup as lost, on the authority subject
+every broker replica receives, and a broker that finds the attempt Pending or
+Running in its journal moves it to Cancelling by compare-and-swap. With
+`Sweep`, a restarted worker destroys what it owns and records the row's
+backend gone, so the row's cleanup confirms with no teardown.
+`TargetedDispatch.tla` models one lease on one worker
 with two broker replicas, a worker restart, request timeouts at any moment
 and stale puts to the active-lease index. It checks
 `NoLivePurge` (the guard never purges a lease the broker still owns),
 `ReleasedMeansGone` (a Released lease has no sandbox), `RunningIsServed` (a
-running lease's row stays Ready) and `EventuallyGone` (every lease ends
-Released with nothing left on the backend).
+running lease's row stays Ready), `EventuallyGone` (every lease ends
+Released with nothing left on the backend), `UnservedEndsReleased` (a running
+lease the worker no longer serves ends Released, under `ReportSpec`, where
+the deadline is not forced) and `ReleasedIsFinal` (nothing reopens a Released
+lease).
 
 | Design | Result | Config |
 | --- | --- | --- |
@@ -154,12 +163,14 @@ Released with nothing left on the backend).
 | By a receipt for an id the worker chose, recorded before the backend call (ACA) | The same loop, for an allocation that fails before it records the receipt. | `Code_ReceiptFirst_Stuck` |
 | Receipt first, and a started attempt with no receipt is confirmed with no teardown | Holds for every property, liveness included: with the receipt recorded before the backend call, no receipt means nothing was created. | `ReceiptFirstAck` |
 | A restart reopens Ready rows for cleanup (`AttemptLedger::open`) | A running lease loses its Ready row on a worker restart: the worker stops serving it, while the broker keeps it Running until its deadline. Workers that adopt coherent rows (`open_for_adoption`) keep it. | `Open_RestartUnserved` |
+| A restart reopens Ready rows and sweeps their sandboxes, and the broker never hears (the code today) | With no deadline to fall back on, a running lease whose sandbox the restart destroyed stays Running forever: the guard reports only held rows, the broker confirms those, and the swept row is not held, so nothing tells the broker the lease is gone. | `Open_RestartUnreported` |
+| The same, and the worker reports the rows it lost | Holds, liveness included, with no deadline: the report moves the lease to Cancelling and the swept row's cleanup confirms with no teardown. A grant or redrive that arrives after the report fails its compare-and-swap, and a second replica's copy of the report finds the lease already Cancelling. | `Open_RestartReported` |
 | The worker loses its ledger file | A cleanup for the lost row is recorded with no teardown, so the lease is Released with its sandbox still running, and the guard has no row to report. | `LostLedger_Orphan` |
 | The epoch always sent, cleanup by lease id, adopting restarts | Holds for every property, liveness included. | `Fixed` |
 
 The races the protocol is built for hold in every design: a redrive racing a
 cancel, a grant arriving after a cancel, a dispatch sent after its journal
-write lost to a cancel, and stale index puts. The worker's row does the work:
+write lost to a cancel, a lost report racing both, and stale index puts. The worker's row does the work:
 it is never deleted, a cleanup that arrives first records the attempt
 Cleaned so a later dispatch is refused, and an allocation a cleanup overtook
 is torn down once it releases the lease's gate.

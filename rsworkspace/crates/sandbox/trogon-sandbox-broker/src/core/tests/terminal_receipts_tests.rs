@@ -174,6 +174,7 @@ async fn terminal_receipt_scenario(fail_usage: bool) -> TestResult {
             idempotency_key: key.clone(),
             accounting: LeaseAccounting::Tenant,
             cleanup_reason: None,
+            sandbox_lost: false,
             cleanup_started_at: None,
             pending_dispatch: None,
         });

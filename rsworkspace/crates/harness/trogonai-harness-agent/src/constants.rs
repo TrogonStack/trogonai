@@ -612,6 +612,9 @@ pub(crate) const OPTION_COUNT: std::ops::RangeInclusive<usize> = 2..=6;
 /// How many provider requests one prompt may spend before the runtime stops on its own.
 pub const MAX_PROVIDER_ATTEMPTS: u32 = 10;
 
+/// How many times in a row one model call is asked again after a malformed answer.
+pub const MAX_MALFORMED_RETRIES: u32 = 2;
+
 /// The longest the runtime waits between two provider requests.
 ///
 /// It caps both the wait the runtime chooses and the one an issuer asks for, because a

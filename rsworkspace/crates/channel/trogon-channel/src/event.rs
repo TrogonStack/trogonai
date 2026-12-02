@@ -293,16 +293,6 @@ impl PlatformRef {
     pub fn as_str(&self) -> &str {
         self.0.as_str()
     }
-
-    /// KV key for this handle's readiness record in `channel_media_{prefix}`,
-    /// scoped by the endpoint that received it. Only the endpoint's channel and
-    /// account take part: they name the credential that can redeem the handle,
-    /// and a handle is meaningless to any other. The peer is left out because
-    /// the same file reaches the same account under one identity whichever chat
-    /// it arrived in.
-    pub fn kv_key(&self, endpoint: &Endpoint) -> String {
-        format!("{}.{}.{}", endpoint.channel(), endpoint.account(), self.0)
-    }
 }
 
 impl std::fmt::Display for PlatformRef {

@@ -322,9 +322,9 @@ async fn a_cleanup_of_a_lease_this_process_does_not_hold_skips_a_sandbox_already
     let adopted = ProviderLease {
         sandbox_id: SandboxId::new("sbx1")?,
         evidence_subject: "evidence".to_owned(),
-        worker_id: None,
-        attempt_id: None,
-        epoch: None,
+        worker_id: Some(identity.target.worker_id.clone()),
+        attempt_id: Some(identity.target.attempt_id.clone()),
+        epoch: identity.target.epoch,
     };
     let recovery = crate::assignments::Recovery::from_request(&request()?);
     rig.provider

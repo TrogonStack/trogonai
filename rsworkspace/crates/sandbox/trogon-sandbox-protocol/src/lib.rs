@@ -110,6 +110,8 @@ mod lifecycle_publish_error;
 mod lifecycle_subject;
 mod literal_path_ext;
 mod loopback;
+mod lost_backend;
+mod lost_lease_reports;
 mod mach_service_match;
 mod mask_plan;
 mod masked_claim;
@@ -224,7 +226,8 @@ pub use constants::{
 };
 pub use constants::{
     COMMAND_REPLY_MARKER_ROOM, CONFIRMATIONS, DEFAULT_CHECK_INTERVAL, DEFAULT_GRACE, DEFAULT_PARTITION_AFTER,
-    ENV_WORKER_AUTHORITY, INVALID_CLEANUP_SCOPE, MAX_LEASES_PER_REQUEST, MIN_LEASE_AGE, WORKER_CLEANUP_REPLY_TIMEOUT,
+    ENV_WORKER_AUTHORITY, INVALID_CLEANUP_SCOPE, MAX_LEASES_PER_REQUEST, MAX_LOST_PER_REQUEST, MIN_LEASE_AGE,
+    WORKER_CLEANUP_REPLY_TIMEOUT,
 };
 pub use context_verified_subscriber::ContextVerifiedSubscriber;
 pub use conventional_aws_pair::ConventionalAwsPair;
@@ -314,6 +317,7 @@ pub use lifecycle_publish_error::LifecyclePublishError;
 pub use lifecycle_subject::lifecycle_subject;
 pub use literal_path_ext::LiteralPathExt;
 pub use loopback::{canonical_ip, is_loopback_host, is_loopback_name};
+pub use lost_backend::LostBackend;
 pub use mach_service_match::MachServiceMatch;
 pub use mask_plan::MaskPlan;
 pub use masked_claim::MaskedClaim;

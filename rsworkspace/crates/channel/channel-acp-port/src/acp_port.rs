@@ -2,7 +2,7 @@
 mod tests;
 
 use agent_client_protocol::ErrorCode;
-use agent_client_protocol::v1::schema::InitializeResponse;
+use agent_client_protocol::v1::schema::{InitializeResponse, McpServer};
 use std::fmt::Write as _;
 use trogon_channel::AgentPortError;
 
@@ -159,14 +159,22 @@ pub struct AcpPort {
     bridge: Arc<AcpBridge>,
     agent_cwd: PathBuf,
     methods: SessionMethods,
+    /// Offered to every session it opens: the media tool, when configured.
+    mcp_servers: Vec<McpServer>,
 }
 
 impl AcpPort {
-    pub fn new(bridge: Arc<AcpBridge>, agent_cwd: PathBuf, methods: SessionMethods) -> Self {
+    pub fn new(
+        bridge: Arc<AcpBridge>,
+        agent_cwd: PathBuf,
+        methods: SessionMethods,
+        mcp_servers: Vec<McpServer>,
+    ) -> Self {
         Self {
             bridge,
             agent_cwd,
             methods,
+            mcp_servers,
         }
     }
 
@@ -241,7 +249,7 @@ fn attachment_meta(event: &InboundEvent) -> impl Iterator<Item = AttachmentMeta<
         kind: attachment.kind,
         mime: attachment.mime.as_str(),
         size: attachment.size,
-        media_key: attachment.platform_ref.kv_key(&event.endpoint),
+        media_key: trogon_channel::MediaKey::of(&event.endpoint, &attachment.platform_ref),
     })
 }
 
@@ -270,7 +278,7 @@ struct AttachmentMeta<'a> {
     mime: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     size: Option<u64>,
-    media_key: String,
+    media_key: trogon_channel::MediaKey,
 }
 
 /// Structured twin of the context prefix, for agents that opt into reading
@@ -305,7 +313,7 @@ impl AgentPort for AcpPort {
     async fn create_session(&self, _conversation: &ConversationRecord) -> Result<AgentSessionId, Self::Error> {
         let response = self
             .bridge
-            .new_session(NewSessionRequest::new(self.agent_cwd.clone()))
+            .new_session(NewSessionRequest::new(self.agent_cwd.clone()).mcp_servers(self.mcp_servers.clone()))
             .await
             .map_err(AcpPortError::Rpc)?;
         let minted = response.session_id.to_string();
