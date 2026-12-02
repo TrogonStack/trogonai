@@ -41,7 +41,7 @@ impl SandboxClient {
                         .into());
                     }
                     return Err(ClientError::Denied(LeaseError::NoWorkerSatisfiesCapabilities {
-                        requirements: requirements.clone(),
+                        requirements: Box::new(requirements.clone()),
                     }));
                 }
                 Ok(granted)

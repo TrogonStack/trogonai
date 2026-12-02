@@ -193,10 +193,6 @@ impl K8sWorkerProvider {
         gate
     }
 
-    #[expect(
-        clippy::result_large_err,
-        reason = "K8sWorkerError carries the provider errors by value so callers can match on them"
-    )]
     pub fn worker_id(&self) -> Result<Option<WorkerId>, K8sWorkerError> {
         Ok(self.inner.worker_identity().map(WorkerId::new).transpose()?)
     }

@@ -32,9 +32,16 @@ pub enum ServeError {
     #[error("failed to load the Cosign public key: {0}")]
     Cosign(#[from] CosignError),
     /// Leases could not be recovered from the cluster.
+    /// Boxed because a whole `K8sWorkerError` would push `ServeError` past clippy's large-error limit.
     #[error("failed to recover leases from the cluster: {0}")]
-    Recovery(#[from] K8sWorkerError),
+    Recovery(Box<K8sWorkerError>),
     /// The worker loop failed.
     #[error(transparent)]
     Worker(#[from] WorkerError),
+}
+
+impl From<K8sWorkerError> for ServeError {
+    fn from(error: K8sWorkerError) -> Self {
+        Self::Recovery(Box::new(error))
+    }
 }

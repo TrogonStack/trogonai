@@ -13,10 +13,6 @@ use trogon_sandbox_providers::policy_needs_egress_proxy;
 /// `NetworkPolicy` to let the proxy through would also open the non-TCP traffic
 /// the proxy never sees. The worker therefore serves only `AllowAll`, `DenyAll`
 /// and policies made of IP ranges.
-#[expect(
-    clippy::result_large_err,
-    reason = "LeaseError is the contract's wire error; boxing it here would only be unboxed by every caller"
-)]
 pub(crate) fn ensure_policy_enforceable(policy: Option<&NetworkPolicy>) -> Result<(), LeaseError> {
     match policy {
         Some(policy) if policy_needs_egress_proxy(policy) => Err(LeaseError::InvalidNetworkPolicy {

@@ -21,8 +21,9 @@ pub enum LeaseError {
     Backend { message: String },
     #[error("unauthorized: {reason}")]
     Unauthorized { reason: String },
+    /// Boxed so every error that carries a `LeaseError` stays small; serde reads and writes it unchanged.
     #[error("no worker satisfies required capabilities")]
-    NoWorkerSatisfiesCapabilities { requirements: CapabilityRequirements },
+    NoWorkerSatisfiesCapabilities { requirements: Box<CapabilityRequirements> },
     #[error("no worker can restore snapshot {digest}")]
     NoWorkerCanRestoreSnapshot { digest: Digest },
     #[error("too many active leases for tenant {tenant} (cap {cap})")]

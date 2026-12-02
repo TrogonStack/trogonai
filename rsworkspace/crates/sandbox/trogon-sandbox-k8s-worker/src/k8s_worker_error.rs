@@ -20,8 +20,9 @@ pub enum K8sWorkerError {
     Pull(#[from] SnapshotPullError),
     #[error(transparent)]
     Volume(#[from] VolumeSyncError),
+    /// Boxed because `WarmPoolError` alone would push every `K8sWorkerError` past clippy's large-error limit.
     #[error(transparent)]
-    WarmPool(#[from] WarmPoolError),
+    WarmPool(Box<WarmPoolError>),
     #[error(transparent)]
     Lease(#[from] LeaseError),
     #[error(transparent)]
@@ -58,6 +59,12 @@ pub enum K8sWorkerError {
         exit_code: i32,
         stderr: String,
     },
+}
+
+impl From<WarmPoolError> for K8sWorkerError {
+    fn from(error: WarmPoolError) -> Self {
+        Self::WarmPool(Box::new(error))
+    }
 }
 
 impl From<trogon_sandbox_protocol::AttemptLedgerError> for K8sWorkerError {

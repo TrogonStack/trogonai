@@ -4,10 +4,6 @@ use trogon_sandbox_providers::K8sResourceReceipt;
 
 use crate::{K8sWorkerError, K8sWorkerProvider};
 
-#[expect(
-    clippy::result_large_err,
-    reason = "K8sWorkerError carries the provider errors by value so callers can match on them"
-)]
 fn resource(lease: &LeaseId, receipt: &K8sResourceReceipt) -> Result<HeldLease, K8sWorkerError> {
     Ok(HeldLease::Provider {
         lease_id: lease.clone(),
