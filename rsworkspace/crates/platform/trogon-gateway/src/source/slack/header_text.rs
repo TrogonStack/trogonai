@@ -25,7 +25,7 @@ impl HeaderText {
     }
 
     pub fn unknown() -> Self {
-        Self(HeaderValue::from_lossy("unknown"))
+        Self("unknown".into_header_value())
     }
 
     pub fn or_unknown(value: &str) -> Self {
