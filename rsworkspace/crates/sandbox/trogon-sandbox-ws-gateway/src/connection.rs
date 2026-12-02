@@ -69,7 +69,16 @@ impl Connection {
             tokio::pin!(close);
             loop {
                 tokio::select! {
-                    frame = &mut close => return send_frame(&mut self.ws_tx, &frame).await,
+                    frame = &mut close => {
+                        // Completion acknowledges enqueueing the exit, before the socket has sent it.
+                        for _ in 0..events.len() {
+                            let Ok((stream_id, event)) = events.try_recv() else { break };
+                            if !send_frame(&mut self.ws_tx, &WsFrame::event(stream_id, event)).await {
+                                return false;
+                            }
+                        }
+                        return send_frame(&mut self.ws_tx, &frame).await;
+                    }
                     Some((stream_id, event)) = events.recv() => {
                         if !send_frame(&mut self.ws_tx, &WsFrame::event(stream_id, event)).await {
                             return false;

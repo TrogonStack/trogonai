@@ -67,7 +67,15 @@ impl DispatchError {
                 );
                 body.retryable = Some(error == TerminalDrainError::TimedOut);
                 body.outcome_unknown = Some(true);
-                body.hint = Some("retry closing the owned terminal or close this connection".to_string());
+                body.hint = Some(
+                    match error {
+                        TerminalDrainError::TimedOut => "retry closing the owned terminal or close this connection",
+                        TerminalDrainError::ForwarderStopped => {
+                            "close this connection; terminal output forwarding has stopped"
+                        }
+                    }
+                    .to_string(),
+                );
                 WsFrame::response_error_body(id, body)
             }
             Self::Entropy(_) | Self::Probe(_) | Self::TerminalId(_) => {

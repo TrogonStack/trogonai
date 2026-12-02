@@ -194,10 +194,7 @@ async fn close(
                 )
                 .await,
         );
-        if let Err(error) = result {
-            open.stop.cancel();
-            return Err(error);
-        }
+        result?;
         open.close_state = TerminalCloseState::BackendClosed;
     }
     match tokio::time::timeout(TERMINAL_CLEANUP_TIMEOUT, open.output.wait_for_exit()).await {

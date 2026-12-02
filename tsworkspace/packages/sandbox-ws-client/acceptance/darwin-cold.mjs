@@ -107,14 +107,16 @@ try {
   try {
     const results = await Promise.allSettled(owned.map(sandbox => sandbox.delete()));
     receipt.cleanup.leasesReleased = results.every(result => result.status === 'fulfilled');
-    if (capture && !captureDeleted) {
-      await Sandbox.deleteNativeSnapshot(client, capture.reference);
-      receipt.cleanup.captureDeleted = true;
-    }
-    if (forkCapture && !forkCaptureDeleted) {
-      await Sandbox.deleteNativeSnapshot(client, forkCapture);
-      receipt.cleanup.forkCaptureDeleted = true;
-    }
+    const captures = [
+      ...(capture && !captureDeleted ? [{ reference: capture.reference, field: 'captureDeleted' }] : []),
+      ...(forkCapture && !forkCaptureDeleted ? [{ reference: forkCapture, field: 'forkCaptureDeleted' }] : []),
+    ];
+    const deleted = await Promise.allSettled(captures.map(async ({ reference, field }) => {
+      await Sandbox.deleteNativeSnapshot(client, reference);
+      receipt.cleanup[field] = true;
+    }));
+    const failures = deleted.filter(result => result.status === 'rejected').map(result => result.reason);
+    if (failures.length) throw new AggregateError(failures, 'Owned snapshot cleanup failed');
     const inventory = await client.listLeases();
     receipt.cleanup.inventoryReleased = receipt.leaseIds.every(id => inventory.leases.find(lease => lease.lease_id === id)?.state === 'released');
     assert.equal(receipt.cleanup.leasesReleased, true);

@@ -45,6 +45,10 @@ impl MockSandboxBackend {
         true
     }
 
+    pub fn stop_terminal_output(&self, terminal_id: &str) -> bool {
+        locked(&self.terminal_outputs).remove(terminal_id).is_some()
+    }
+
     pub fn hold_terminal_exit(&self) {
         self.terminal_exit_held.store(true, Ordering::SeqCst);
     }

@@ -476,3 +476,38 @@ fn the_verb_table_has_no_duplicates() -> TestResult {
     }
     Ok(())
 }
+
+struct UnavailableAuthorizer;
+
+#[async_trait]
+impl Authorizer for UnavailableAuthorizer {
+    async fn authorize_sandbox_lease(&self, _req: &SandboxAuthzRequest) -> Result<(), AuthzError> {
+        Err(AuthzError::Backend(Box::new(std::io::Error::from(
+            std::io::ErrorKind::ConnectionRefused,
+        ))))
+    }
+}
+
+#[tokio::test]
+async fn authorization_backend_failure_remains_a_backend_outcome() -> TestResult {
+    let store = store_with_key("backend-outcome-token", "tenant-a").await?;
+    let ctx = ctx_with(store, Arc::new(UnavailableAuthorizer), true);
+    let headers = headers_with_bearer("backend-outcome-token");
+    let owner = tenant("tenant-a")?;
+    let denied = authorize_tenant(&ctx, Some(&headers), ClientVerb::OperationGet, &owner)
+        .await
+        .expect_err("unavailable authorization backend must fail closed");
+    let wire: LeaseError = denied.into();
+    assert!(matches!(wire, LeaseError::Backend { .. }), "{wire:?}");
+    let denied = authorize_lease(
+        &ctx,
+        Some(&headers),
+        ClientVerb::Cancel,
+        &lease_id("backend-outcome-lease"),
+        async { Some(owner) },
+    )
+    .await
+    .expect_err("unavailable authorization backend must fail closed");
+    assert!(matches!(denied, LeaseError::Backend { .. }), "{denied:?}");
+    Ok(())
+}

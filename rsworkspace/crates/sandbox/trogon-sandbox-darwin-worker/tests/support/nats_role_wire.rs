@@ -294,16 +294,7 @@ pub(super) async fn qualify(server: &JetStreamTestServer) -> Result<serde_json::
         })
         .await
         .map_err(|_| anyhow::anyhow!("NATS protected probe bucket setup failed"))?;
-    let subjects = [
-        "sandbox.provider.darwin_vm.run_command.role-proof",
-        "sandbox.provider.darwin_vm.terminal.role-proof",
-        "sandbox.worker.heartbeat.darwin_vm.role-proof",
-        "$KV.sandbox-api-keys.role-proof",
-        "$JS.API.STREAM.INFO.KV_sandbox-api-keys",
-        "sandbox.audit.credentials",
-        "sandbox.terminal.out.role-proof",
-        "_INBOX.role-proof",
-    ];
+    let subjects = protected_subjects();
     let mut receipts = Vec::new();
     for subject in subjects {
         for action in [Action::Publish, Action::Subscribe] {
@@ -417,3 +408,21 @@ pub(super) fn validate_parser() -> Result<()> {
     );
     Ok(())
 }
+
+fn protected_subjects() -> [&'static str; 9] {
+    [
+        "sandbox.provider.darwin_vm.run_command.role-proof",
+        "sandbox.provider.darwin_vm.terminal.role-proof",
+        "sandbox.worker.heartbeat.darwin_vm.role-proof",
+        "$KV.sandbox-api-keys.role-proof",
+        "$JS.API.STREAM.INFO.KV_sandbox-api-keys",
+        "sandbox.audit.credentials",
+        "sandbox.audit.credentials.event",
+        "sandbox.terminal.out.role-proof",
+        "_INBOX.role-proof",
+    ]
+}
+
+#[cfg(test)]
+#[path = "nats_role_wire/tests.rs"]
+mod regression_tests;

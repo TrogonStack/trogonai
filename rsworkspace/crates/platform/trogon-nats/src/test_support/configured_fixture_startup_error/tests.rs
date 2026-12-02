@@ -233,3 +233,34 @@ fn optional_startup_diagnostic_keeps_the_prefixed_hex_role_password_path() {
         "role credential [REDACTED] rejected"
     );
 }
+
+#[test]
+fn optional_startup_diagnostic_masks_overlapping_partial_tails_before_full_secrets() {
+    for values in [["workerPassword9876", "worker"], ["worker", "workerPassword9876"]] {
+        for (prefix, expected) in [
+            ("failed ", "failed [REDACTED]"),
+            ("workerPassword9876 failed ", "[REDACTED] failed [REDACTED]"),
+        ] {
+            let secrets = values.map(|value| trogon_std::secret_string::SecretString::new(value).unwrap());
+            let error = ConfiguredFixtureStartupError::from(TestcontainersError::WaitContainer(
+                WaitContainerError::WaitLog(WaitLogError::EndOfStream(vec![
+                    Bytes::from(format!("{prefix}work")),
+                    Bytes::from_static(b"erPasswor"),
+                ])),
+            ));
+            assert_eq!(error.redacted_startup_logs(&secrets).as_deref(), Some(expected));
+        }
+    }
+}
+
+#[test]
+fn optional_startup_diagnostic_masks_complete_repetitive_tails() {
+    let secrets = ["abab", "ab"].map(|value| trogon_std::secret_string::SecretString::new(value).unwrap());
+    let error = ConfiguredFixtureStartupError::from(TestcontainersError::WaitContainer(WaitContainerError::WaitLog(
+        WaitLogError::EndOfStream(vec![Bytes::from_static(b"failed abab")]),
+    )));
+    assert_eq!(
+        error.redacted_startup_logs(&secrets).as_deref(),
+        Some("failed [REDACTED]")
+    );
+}

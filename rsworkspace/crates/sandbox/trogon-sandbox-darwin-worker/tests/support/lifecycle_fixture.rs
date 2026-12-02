@@ -207,18 +207,34 @@ impl Lifecycle<'_> {
 
     pub async fn supervise(mut self, node: &mut Child, client: &Client, worker: &WorkerId) -> Result<ExitStatus> {
         let root = custody_root()?;
-        let request = root.join("lifecycle-request-1.json");
-        let mut consumed = false;
-        loop {
-            tokio::select! {
-                status = node.wait() => return Ok(status?),
-                () = tokio::time::sleep(Duration::from_millis(25)) => {}
-            }
-            if !consumed && request.is_file() {
-                let request = serde_json::from_reader(File::open(&request)?)?;
-                consumed = true;
-                self.restart(client, worker, request).await?;
-            }
+        supervise_restarts(&root, node, async |request| self.restart(client, worker, request).await).await
+    }
+}
+
+async fn supervise_restarts(
+    root: &Path,
+    node: &mut Child,
+    mut restart: impl AsyncFnMut(Request) -> Result<()>,
+) -> Result<ExitStatus> {
+    let request = root.join("lifecycle-request-1.json");
+    let mut consumed = false;
+    loop {
+        tokio::select! {
+            status = node.wait() => {
+                let status = status?;
+                ensure!(!status.success() || consumed, "lifecycle probe exited before a completed restart");
+                return Ok(status);
+            },
+            () = tokio::time::sleep(Duration::from_millis(25)) => {}
+        }
+        if !consumed && request.is_file() {
+            let request = serde_json::from_reader(File::open(&request)?)?;
+            restart(request).await?;
+            consumed = true;
         }
     }
 }
+
+#[cfg(test)]
+#[path = "lifecycle_fixture/tests.rs"]
+mod regression_tests;

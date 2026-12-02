@@ -172,7 +172,7 @@ async fn operator_guest_cold_fork() -> Result<()> {
 }
 
 #[tokio::test]
-#[ignore = "needs Apple silicon macOS, an entitled VM host and a count-one cold snapshot manifest with retention at most 30s: set TROGON_DARWIN_RETENTION_MANIFEST; run cargo test -p trogon-sandbox-darwin-runtime --test cold_fork operator_guest_cold_snapshot_retention -- --ignored --exact"]
+#[ignore = "needs Apple silicon macOS, an entitled VM host and a count-one cold snapshot manifest with retention 30s: set TROGON_DARWIN_RETENTION_MANIFEST; run cargo test -p trogon-sandbox-darwin-runtime --test cold_fork operator_guest_cold_snapshot_retention -- --ignored --exact"]
 async fn operator_guest_cold_snapshot_retention() -> Result<()> {
     tokio::time::timeout(std::time::Duration::from_secs(240), retention_round_trip())
         .await
@@ -190,8 +190,8 @@ async fn retention_round_trip() -> Result<()> {
         .as_u64()
         .context("retention fixture requires an expiry policy")?;
     ensure!(
-        (1..=30).contains(&retention),
-        "retention fixture must expire within thirty seconds"
+        retention == 30,
+        "retention fixture requires thirty seconds for capture and child startup"
     );
     ensure!(
         manifest["cold_disk_snapshots"]["max_snapshots_per_tenant"] == 1,

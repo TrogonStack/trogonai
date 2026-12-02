@@ -57,6 +57,7 @@ pub fn enabled() -> Result<bool> {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Policy {
     schema: String,
     worker_id: String,
@@ -79,6 +80,15 @@ fn subjects(values: &[String]) -> Result<String> {
             "invalid NATS role subject grant"
         );
         let tokens: Vec<_> = value.split('.').collect();
+        ensure!(
+            tokens.iter().any(|token| !matches!(*token, "*" | ">")),
+            "invalid NATS role subject grant"
+        );
+        let broad_api_grant = matches!(
+            tokens.as_slice(),
+            ["$JS" | "*", ">"] | ["$JS" | "*", "API" | "*", "*" | ">", ..]
+        );
+        ensure!(!broad_api_grant, "invalid NATS role subject grant");
         for (index, token) in tokens.iter().enumerate() {
             ensure!(
                 !token.is_empty()
@@ -281,6 +291,8 @@ pub fn validate_source(dir: &Path) -> Result<serde_json::Value> {
     for invalid in [
         ">",
         "$JS.API.>",
+        "$JS.>",
+        "*.>",
         "sandbox.>.tail",
         "sandbox.",
         "sandbox..tail",
@@ -299,3 +311,7 @@ pub fn validate_source(dir: &Path) -> Result<serde_json::Value> {
         serde_json::json!({"schema":"native-nats-role-source-validation-v1", "policy_validated":true, "typed_permission_parser_validated":true, "empty_permissions_explicit_deny":true, "config_sha256":digest.as_str().strip_prefix("sha256:").context("invalid role configuration digest")?}),
     )
 }
+
+#[cfg(test)]
+#[path = "nats_role_fixture/tests.rs"]
+mod regression_tests;

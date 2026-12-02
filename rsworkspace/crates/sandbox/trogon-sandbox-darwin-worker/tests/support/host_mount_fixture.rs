@@ -1,4 +1,4 @@
-use std::{ffi::OsStr, os::unix::fs::OpenOptionsExt, path::PathBuf};
+use std::{ffi::OsStr, path::PathBuf};
 use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 use anyhow::{Context, Result, ensure};
@@ -102,17 +102,14 @@ pub(super) fn publish_custody(name: &str, value: &Value) -> Result<()> {
         }
         None => {}
     }
-    let temporary = root.join(format!(".{name}.pending"));
-    let file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&temporary)?;
-    serde_json::to_writer(&file, value)?;
-    file.sync_all()?;
-    drop(file);
-    std::fs::hard_link(&temporary, root.join(name))?;
-    std::fs::remove_file(temporary)?;
+    publish_custody_at(&root, name, value)
+}
+
+fn publish_custody_at(root: &std::path::Path, name: &str, value: &Value) -> Result<()> {
+    let mut pending = tempfile::NamedTempFile::new_in(root)?;
+    serde_json::to_writer(pending.as_file_mut(), value)?;
+    pending.as_file().sync_all()?;
+    pending.persist_noclobber(root.join(name))?;
     Ok(())
 }
 
@@ -142,3 +139,7 @@ pub fn capture_ready(heartbeat: &trogon_sandbox_contract::WorkerHeartbeat) -> Re
         }),
     )
 }
+
+#[cfg(test)]
+#[path = "host_mount_fixture/tests.rs"]
+mod regression_tests;

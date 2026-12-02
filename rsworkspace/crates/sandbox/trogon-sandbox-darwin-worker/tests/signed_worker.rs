@@ -241,8 +241,13 @@ fn test_max_leases(
     manifest: Option<&OsStr>,
     probe: Option<&OsStr>,
     custody: Option<&OsStr>,
+    lifecycle: bool,
 ) -> Result<Option<NonZeroU16>> {
     let capacity = parse_test_max_leases(value)?;
+    ensure!(
+        !lifecycle || probe.is_some_and(|path| Path::new(path).is_file()),
+        "lifecycle fixture requires a real SDK probe file"
+    );
     if capacity.is_some() {
         ensure!(
             manifest.is_some_and(|path| Path::new(path).is_file()),
@@ -290,7 +295,7 @@ fn validate_test_max_leases(dir: &Path) -> Result<()> {
         "non-UTF8 test capacity accepted"
     );
     ensure!(
-        test_max_leases(None, None, None, None)?.is_none(),
+        test_max_leases(None, None, None, None, false)?.is_none(),
         "default capacity requires fixtures"
     );
     let file = dir.join("capacity-fixture");
@@ -307,11 +312,11 @@ fn validate_test_max_leases(dir: &Path) -> Result<()> {
         (file, file, file),
     ] {
         ensure!(
-            test_max_leases(value, inputs.0, inputs.1, inputs.2).is_err(),
+            test_max_leases(value, inputs.0, inputs.1, inputs.2, false).is_err(),
             "incomplete capacity fixtures accepted"
         );
     }
-    let capacity = test_max_leases(value, file, file, custody)?;
+    let capacity = test_max_leases(value, file, file, custody, false)?;
     let mut command = tokio::process::Command::new("unused");
     apply_test_max_leases(&mut command, None);
     ensure!(
@@ -335,6 +340,7 @@ async fn signed_worker() -> Result<()> {
         SystemEnv.var_os("TROGON_SANDBOX_TEST_DARWIN_MANIFEST").as_deref(),
         SystemEnv.var_os("TROGON_SANDBOX_TEST_SDK_PROBE").as_deref(),
         SystemEnv.var_os("TROGON_SANDBOX_TEST_CUSTODY_ROOT").as_deref(),
+        SystemEnv.var_os("TROGON_SANDBOX_TEST_WORKER_LIFECYCLE").as_deref() == Some(OsStr::new("1")),
     )?;
     let scratch = tempfile::tempdir()?;
     let dir = scratch.path();
@@ -702,3 +708,7 @@ async fn restart_cleanup_scope(
 fn report_conformance_failure(failure: &impl std::fmt::Display) {
     eprintln!("Darwin provider conformance failed: {failure}");
 }
+
+#[cfg(test)]
+#[path = "support/fixture_capacity_tests.rs"]
+mod fixture_capacity_tests;

@@ -362,3 +362,78 @@ async fn a_socket_holds_a_bounded_number_of_terminals() -> TestResult {
     assert_eq!(last["error"]["kind"], "too_many_terminals", "{last}");
     Ok(())
 }
+
+#[tokio::test]
+async fn close_response_follows_the_terminal_exit_on_the_socket() -> TestResult {
+    let mock = Arc::new(MockSandboxBackend::new());
+    let mut ws = open_socket(mock, &api_key("terminal-close-order"), "tenant-test").await?;
+    {
+        let terminal = open_terminal(&mut ws, "lease-close-order").await?;
+        read_event(&mut ws).await?;
+        support::send(
+            &mut ws,
+            "ordered-close",
+            "sandbox_terminal_close",
+            json!({"terminal_id":terminal}),
+        )
+        .await?;
+        tokio::time::timeout(Duration::from_secs(1), async {
+            let mut exit_seen = false;
+            loop {
+                let message = ws.next().await.ok_or("socket closed")??;
+                if let Message::Text(text) = message {
+                    let frame: Value = serde_json::from_str(&text)?;
+                    if frame["kind"] == "event" && frame["stream_id"] == terminal {
+                        assert_eq!(frame["event"]["type"], "exit");
+                        exit_seen = true;
+                    } else if frame["kind"] == "response" && frame["id"] == "ordered-close" {
+                        assert!(frame["error"].is_null(), "{frame}");
+                        assert!(exit_seen, "close response preceded its queued terminal exit");
+                        return Ok::<(), Box<dyn std::error::Error>>(());
+                    }
+                }
+            }
+        })
+        .await??;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_backend_close_preserves_output_for_a_successful_retry() -> TestResult {
+    let mock = Arc::new(MockSandboxBackend::new());
+    let mut ws = open_socket(mock.clone(), &api_key("terminal-close-retry"), "tenant-test").await?;
+    let terminal = open_terminal(&mut ws, "lease-close-retry").await?;
+    read_event(&mut ws).await?;
+    mock.set_terminal_fault(Some(TerminalFault::Timeout));
+    let failed = call(&mut ws, "sandbox_terminal_close", json!({"terminal_id":terminal})).await?;
+    assert_eq!(failed["error"]["code"], "timeout", "{failed}");
+    mock.set_terminal_fault(None);
+    let retry = call_ok(&mut ws, "sandbox_terminal_close", json!({"terminal_id":terminal})).await?;
+    assert_eq!(retry["outcome"], "done");
+    assert_eq!(
+        mock.terminal_ops()
+            .iter()
+            .filter(|(_, _, op)| *op == TerminalOp::Close)
+            .count(),
+        2
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stopped_forwarder_advises_connection_cleanup_instead_of_close_retry() -> TestResult {
+    let mock = Arc::new(MockSandboxBackend::new());
+    let mut ws = open_socket(mock.clone(), &api_key("terminal-forwarder-stop"), "tenant-test").await?;
+    let terminal = open_terminal(&mut ws, "lease-forwarder-stop").await?;
+    read_event(&mut ws).await?;
+    assert!(mock.stop_terminal_output(&terminal));
+    let failed = call(&mut ws, "sandbox_terminal_close", json!({"terminal_id":terminal})).await?;
+    assert_eq!(failed["error"]["kind"], "forwarder_stopped");
+    assert_eq!(failed["error"]["retryable"], false);
+    assert_eq!(
+        failed["error"]["hint"],
+        "close this connection; terminal output forwarding has stopped"
+    );
+    Ok(())
+}

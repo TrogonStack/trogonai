@@ -50,12 +50,9 @@ impl ConfiguredFixtureStartupError {
         let mut text = String::from_utf8_lossy(&bytes).into_owned();
         let mut secrets: Vec<_> = secrets.iter().map(SecretString::as_str).collect();
         secrets.sort_unstable_by_key(|value| std::cmp::Reverse(value.len()));
-        for secret in &secrets {
-            text = text.replace(secret, "[REDACTED]");
-        }
         let mut tail = 0;
         for secret in &secrets {
-            for size in (1..secret.len()).rev() {
+            for size in (1..=secret.len()).rev() {
                 if size > tail && secret.is_char_boundary(size) && text.ends_with(&secret[..size]) {
                     tail = size;
                     break;
@@ -65,6 +62,9 @@ impl ConfiguredFixtureStartupError {
         if tail > 0 {
             text.truncate(text.len() - tail);
             text.push_str("[REDACTED]");
+        }
+        for secret in &secrets {
+            text = text.replace(secret, "[REDACTED]");
         }
         if secrets.iter().any(|secret| text.contains(secret)) {
             return None;

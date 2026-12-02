@@ -131,12 +131,10 @@ async fn wait_for_broker(
         .map_err(|_| DevError::BrokerDeadline)?;
         match reply {
             Ok(reply) => {
-                return match serde_json::from_slice::<GetAccountLimitsResponse>(&reply.payload)
-                    .map_err(DevError::InvalidBrokerResponse)?
-                {
-                    GetAccountLimitsResponse::Limits { .. } => Ok(()),
-                    GetAccountLimitsResponse::Denied(_) => Err(DevError::BrokerRefused),
-                };
+                return classify_broker_response(
+                    serde_json::from_slice::<GetAccountLimitsResponse>(&reply.payload)
+                        .map_err(DevError::InvalidBrokerResponse)?,
+                );
             }
             Err(error) if error.kind() == RequestErrorKind::NoResponders => {
                 tokio::time::sleep_until(deadline.min(tokio::time::Instant::now() + Duration::from_millis(100))).await;
@@ -175,3 +173,17 @@ pub async fn preflight_only(dir: &Path) -> Result<()> {
     broker.kill().await?;
     Ok(())
 }
+
+fn classify_broker_response(response: GetAccountLimitsResponse) -> Result<(), DevError> {
+    match response {
+        GetAccountLimitsResponse::Limits { .. } => Ok(()),
+        GetAccountLimitsResponse::Denied(trogon_sandbox_contract::LeaseError::Unauthorized { .. }) => {
+            Err(DevError::BrokerRefused)
+        }
+        GetAccountLimitsResponse::Denied(_) => Err(DevError::BrokerBackend),
+    }
+}
+
+#[cfg(test)]
+#[path = "public_stack_auth/tests.rs"]
+mod regression_tests;
