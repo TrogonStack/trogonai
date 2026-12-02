@@ -16,7 +16,7 @@ async fn ext_notification_publishes_to_nats() {
 
     let published = mock.published_messages();
     assert!(
-        published.iter().any(|s| s.contains("agent.ext.my_notify")),
+        published.iter().any(|s| s.contains("agent.ext._my_notify")),
         "Expected ext notification publish, got: {:?}",
         published
     );

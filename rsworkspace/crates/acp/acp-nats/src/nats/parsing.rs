@@ -53,19 +53,19 @@ impl GlobalAgentMethod {
     }
 
     /// ACP protocol method for the canonical JSON-RPC body (ADR#0056).
-    pub fn protocol_method(&self) -> String {
+    pub fn protocol_method(&self) -> &str {
         match self {
-            Self::Initialize => "initialize".to_string(),
-            Self::Authenticate => "authenticate".to_string(),
-            Self::AuthStatus => "auth/status".to_string(),
-            Self::Logout => "logout".to_string(),
-            Self::SessionNew => "session/new".to_string(),
-            Self::SessionList => "session/list".to_string(),
-            Self::SessionOptions => "session/options".to_string(),
-            Self::ProvidersList => "providers/list".to_string(),
-            Self::ProvidersSet => "providers/set".to_string(),
-            Self::ProvidersDisable => "providers/disable".to_string(),
-            Self::Ext(name) => name.protocol_method().into_owned(),
+            Self::Initialize => "initialize",
+            Self::Authenticate => "authenticate",
+            Self::AuthStatus => "auth/status",
+            Self::Logout => "logout",
+            Self::SessionNew => "session/new",
+            Self::SessionList => "session/list",
+            Self::SessionOptions => "session/options",
+            Self::ProvidersList => "providers/list",
+            Self::ProvidersSet => "providers/set",
+            Self::ProvidersDisable => "providers/disable",
+            Self::Ext(name) => name.protocol_method(),
         }
     }
 
@@ -203,23 +203,22 @@ pub enum ClientMethod {
 impl ClientMethod {
     /// ACP protocol method for the canonical JSON-RPC body (ADR#0056).
     ///
-    /// Subject terminals are the dotted projection of this string (except
-    /// [`Self::Ext`], which projects to `ext.{name}` while the body uses the name with
-    /// a leading `_`, added only when missing).
-    pub fn protocol_method(&self) -> String {
+    /// Subject terminals are the dotted projection of this string, except
+    /// [`Self::Ext`], whose subject is `ext.{name}` with the same stored name.
+    pub fn protocol_method(&self) -> &str {
         match self {
-            Self::FsReadTextFile => "fs/read_text_file".to_string(),
-            Self::FsWriteTextFile => "fs/write_text_file".to_string(),
-            Self::SessionRequestPermission => "session/request_permission".to_string(),
-            Self::SessionUpdate => "session/update".to_string(),
-            Self::TerminalCreate => "terminal/create".to_string(),
-            Self::TerminalKill => "terminal/kill".to_string(),
-            Self::TerminalOutput => "terminal/output".to_string(),
-            Self::TerminalRelease => "terminal/release".to_string(),
-            Self::TerminalWaitForExit => "terminal/wait_for_exit".to_string(),
-            Self::ElicitationCreate => "elicitation/create".to_string(),
-            Self::ElicitationComplete => "elicitation/complete".to_string(),
-            Self::Ext(name) => name.protocol_method().into_owned(),
+            Self::FsReadTextFile => "fs/read_text_file",
+            Self::FsWriteTextFile => "fs/write_text_file",
+            Self::SessionRequestPermission => "session/request_permission",
+            Self::SessionUpdate => "session/update",
+            Self::TerminalCreate => "terminal/create",
+            Self::TerminalKill => "terminal/kill",
+            Self::TerminalOutput => "terminal/output",
+            Self::TerminalRelease => "terminal/release",
+            Self::TerminalWaitForExit => "terminal/wait_for_exit",
+            Self::ElicitationCreate => "elicitation/create",
+            Self::ElicitationComplete => "elicitation/complete",
+            Self::Ext(name) => name.protocol_method(),
         }
     }
 

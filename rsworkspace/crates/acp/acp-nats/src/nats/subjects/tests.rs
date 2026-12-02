@@ -92,7 +92,7 @@ fn agent_providers_disable() {
 fn agent_ext() {
     assert_eq!(
         global::ExtSubject::new(&p("acp"), &method("my_tool")).to_string(),
-        "acp.v1.global.agent.ext.my_tool"
+        "acp.v1.global.agent.ext._my_tool"
     );
 }
 
@@ -100,7 +100,7 @@ fn agent_ext() {
 fn agent_ext_dotted() {
     assert_eq!(
         global::ExtSubject::new(&p("acp"), &method("vendor.op")).to_string(),
-        "acp.v1.global.agent.ext.vendor.op"
+        "acp.v1.global.agent.ext._vendor.op"
     );
 }
 
@@ -646,7 +646,7 @@ fn to_subject_produces_correct_nats_subject() {
     // ExtNotifySubject doesn't impl ToSubject — verify via Display
     assert_eq!(
         global::ExtNotifySubject::new(&prefix, &method("my_tool")).to_string(),
-        "acp.v1.global.agent.ext.my_tool"
+        "acp.v1.global.agent.ext._my_tool"
     );
 
     // Subscription subjects
