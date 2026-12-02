@@ -4,6 +4,13 @@ updates:
     directory: /rsworkspace
     schedule:
       interval: monthly
+    ignore:
+      # wasmtime 50 needs rustc 1.97; lift this with the rust-toolchain.toml bump.
+      - dependency-name: "wasmtime*"
+        update-types: ["version-update:semver-major"]
+      # kube pins the k8s-openapi minor it builds against; move both together.
+      - dependency-name: "k8s-openapi"
+        update-types: ["version-update:semver-minor"]
     groups:
       rust-dependencies:
         patterns:

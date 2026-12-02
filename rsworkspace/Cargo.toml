@@ -319,7 +319,7 @@ nix = { version = "=0.32.0", default-features = false, features = ["fs", "signal
 chrono = "=0.4.45"
 ipnet = "=2.12.2"
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
-k8s-openapi = { version = "=0.29.0", features = ["latest"] }
+k8s-openapi = { version = "=0.28.0", features = ["latest"] }
 kube = { version = "=4.2.1", default-features = false, features = ["aws-lc-rs", "client", "runtime", "rustls-tls", "ws"] }
 chrono-tz = "=0.10.4"
 ed25519-dalek = { version = "=2.2.0", features = ["std", "rand_core"] }
@@ -399,8 +399,8 @@ prost-reflect = "=0.14.7"
 prost-types = "=0.14.3"
 serde_urlencoded = "=0.7.1"
 serde_yaml = "=0.9.34"
-wasmtime-wasi = "=50.0.3"
-wasmtime-wasi-http = "=50.0.3"
+wasmtime-wasi = "=49.0.7"
+wasmtime-wasi-http = "=49.0.7"
 wat = "=1.263.0"
 wasmparser = "=0.263.0"
 wit-bindgen = "=0.63.0"

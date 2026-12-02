@@ -158,6 +158,9 @@ impl<T: Transport> Transport for PollingTransport<T> {
     }
 
     fn await_input(&mut self, timeout: NextTimeout) -> Result<bool, ureq::Error> {
+        // This layer slices the read into cancellation polls, so it applies the
+        // per-read cap once here and hands the inner transport plain slices.
+        let timeout = timeout.for_read();
         let local = ReadDeadline::from_timeout(timeout);
         loop {
             let deadline = read_deadline(local);
@@ -170,6 +173,7 @@ impl<T: Transport> Transport for PollingTransport<T> {
             let result = self.inner.await_input(NextTimeout {
                 after: TransportDuration::Exact(poll),
                 reason: timeout.reason,
+                ..NextTimeout::default()
             });
             if let Some(deadline) = read_deadline(local)
                 && Instant::now() >= deadline.at
