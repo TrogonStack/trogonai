@@ -47,7 +47,7 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.language == 'go' && 'autobuild' || 'none' }}
           queries: security-and-quality
-          ram: ${{ matrix.language == 'rust' && '4096' || '' }}
+          ram: ${{ matrix.language == 'rust' && '12288' || '' }}
           threads: ${{ matrix.language == 'rust' && '2' || '' }}
 
       - name: Perform CodeQL analysis
