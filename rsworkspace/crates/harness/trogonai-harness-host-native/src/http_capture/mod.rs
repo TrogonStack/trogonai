@@ -1,6 +1,7 @@
 //! Optional HTTP observation and offline replay at the native host boundary.
 //!
-//! Raw recordings contain private data. Export them through [`scrub_recording`]
+//! Credential headers are hashed as each request is recorded, but raw
+//! recordings still contain private data. Export them through [`scrub_recording`]
 //! before reviewing them for use as fixtures. Capture failures remain separate
 //! from HTTP results; callers inspect [`HttpRecorder::flush`] when finished.
 
@@ -29,7 +30,7 @@ use trogonai_harness_host::http::ResponseCompletion;
 use trogonai_harness_host::{HttpError, HttpRequest, HttpResponse, HttpTransport, ResponseBody};
 
 pub use replay::ReplayHttpTransport;
-use schema::{Event, Payload, Record};
+use schema::{Event, Payload, Record, Redaction, SCHEMA_VERSION};
 pub use scrub::{ScrubPolicy, scrub_recording};
 
 enum Command {
@@ -142,7 +143,7 @@ fn record_worker(mut writer: impl Write, receiver: mpsc::Receiver<Command>, fail
             } if !failed => {
                 sequence += 1;
                 let record = Record {
-                    schema_version: 1,
+                    schema_version: SCHEMA_VERSION,
                     sequence,
                     observed_unix_ns: observed,
                     elapsed_ns: elapsed,
@@ -155,7 +156,7 @@ fn record_worker(mut writer: impl Write, receiver: mpsc::Receiver<Command>, fail
                     transport: "http".into(),
                     request_index,
                     payload_bytes: event.payload_bytes().unwrap_or_default(),
-                    scrubbed: false,
+                    redaction: Redaction::Credentials,
                     event,
                 };
                 serde_json::to_vec(&record)

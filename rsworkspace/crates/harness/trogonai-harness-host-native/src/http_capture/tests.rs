@@ -312,7 +312,7 @@ fn malformed_truncated_and_out_of_order_recordings_are_rejected() {
     for (from, to) in [
         ("\"sequence\":2", "\"sequence\":7"),
         ("\"payload_bytes\":2", "\"payload_bytes\":1"),
-        ("\"schema_version\":1", "\"schema_version\":9"),
+        ("\"schema_version\":2", "\"schema_version\":9"),
     ] {
         assert!(ReplayHttpTransport::from_reader(Cursor::new(text.replace(from, to))).is_err());
     }
@@ -336,7 +336,10 @@ fn export_scrubs_reflected_secrets_and_account_ids_across_chunk_boundaries() {
     scrub_recording(
         buffer.reader(),
         &mut clean,
-        &ScrubPolicy::default().redact("private-tenant"),
+        // Credential headers are hashed at record time, so the export can no
+        // longer learn a token from them; a token echoed in a response body
+        // has to be named in the policy.
+        &ScrubPolicy::default().redact("private-tenant").redact("r-test-001"),
     )
     .unwrap();
     let text = String::from_utf8(clean.clone()).unwrap();
@@ -474,4 +477,49 @@ fn recording_forwards_semantic_completion_to_the_inner_transport() {
     completion.succeed();
     assert!(inner.0.lock().unwrap().as_ref().unwrap().is_successful());
     drop(response);
+}
+
+#[test]
+fn recorded_requests_never_store_raw_credentials() {
+    let tree = crate::scratch::TempTree::new("http-capture-credentials");
+    let path = tree.path("capture.jsonl");
+    let recorder = HttpRecorder::create(&path).unwrap();
+    let transport = RecordingHttpTransport::new(Arc::new(ScriptedTransport::new()), recorder.clone());
+    let secrets = [
+        ("Authorization", "Bearer bearer-secret-001"),
+        ("PROXY-AUTHORIZATION", "Basic proxy-secret-002"),
+        ("X-Api-Key", "api-secret-003"),
+        ("api-key", "azure-secret-004"),
+        ("Cookie", "session=cookie-secret-005"),
+    ];
+    for _ in 0..2 {
+        let request = secrets.iter().fold(
+            HttpRequest::get("https://provider.example/v1/models").header("accept", "application/json"),
+            |request, (name, value)| request.header(*name, *value),
+        );
+        let _ = block_on(transport.send(request));
+    }
+    recorder.flush().unwrap();
+    let raw = std::fs::read_to_string(&path).unwrap();
+    assert!(!raw.contains("-secret-"), "a credential reached the capture file");
+    let requests = raw
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|record| record["kind"] == "request")
+        .collect::<Vec<_>>();
+    assert_eq!(requests.len(), 2);
+    for record in &requests {
+        assert_eq!(record["redaction"], "credentials");
+        assert_eq!(record["headers"]["accept"], "application/json");
+        for (name, _) in secrets {
+            assert!(
+                record["headers"][name].as_str().unwrap().starts_with("sha256:"),
+                "{name} was not hashed"
+            );
+        }
+    }
+    assert_eq!(
+        requests[0]["headers"], requests[1]["headers"],
+        "hashes correlate requests"
+    );
 }
