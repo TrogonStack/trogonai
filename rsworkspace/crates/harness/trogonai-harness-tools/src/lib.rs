@@ -27,6 +27,7 @@ pub mod open;
 pub mod read_tool_result;
 pub mod result_store;
 pub mod search;
+pub mod session_replay;
 pub mod shell;
 pub mod skill;
 pub mod skill_search;

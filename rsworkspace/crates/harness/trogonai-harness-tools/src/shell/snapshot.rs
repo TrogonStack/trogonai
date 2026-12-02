@@ -12,8 +12,8 @@ use crate::result_store::LARGE_RESULT_THRESHOLD_BYTES;
 
 mod constants;
 use constants::{
-    LINE_SHELL_NAMES, LINE_SHELL_PARSE_RETRY_GUIDANCE, OMISSION_MARKER, USAGE_ERROR_RETRY_GUIDANCE,
-    ZSH_PARSE_RETRY_GUIDANCE,
+    LINE_SHELL_NAMES, LINE_SHELL_PARSE_RETRY_GUIDANCE, OMISSION_MARKER, UNSAVED_OMISSION_MARKER,
+    USAGE_ERROR_RETRY_GUIDANCE, ZSH_PARSE_RETRY_GUIDANCE,
 };
 
 /// Whether a stop observation should be reported as a tool failure.
@@ -93,7 +93,7 @@ pub fn format_snapshot_with_limit(
     // Colors, cursor movement and redrawn lines are removed from the raw bytes
     // before anything is escaped: afterwards a real escape byte and a literal
     // `\x1b` in the output would look the same. Only this view changes; the
-    // exact bytes stay behind `full_output_handle`, and the status heuristics
+    // exact bytes stay behind `full_output_handle` when they were saved, and the status heuristics
     // below still read the raw output.
     let shown = strip_terminal_controls(&snapshot.output_delta);
     if let Some(full) = format_model_safe_snapshot_raw(
@@ -107,12 +107,13 @@ pub fn format_snapshot_with_limit(
         return Ok(full);
     }
 
+    let marker = omission_marker(snapshot);
     let mut minimum = 0usize;
     let mut maximum = shown.len().min(inline_max_bytes);
     let mut best: Option<String> = None;
     while minimum <= maximum {
         let content_budget = minimum + (maximum - minimum) / 2;
-        let projected = head_tail_raw(&shown, content_budget);
+        let projected = head_tail_raw(&shown, content_budget, marker);
         let Some(candidate) =
             format_model_safe_snapshot_raw(snapshot, accepted_bytes, &projected, true, inline_max_bytes)?
         else {
@@ -424,19 +425,29 @@ fn persistence_name(persistence: Persistence) -> &'static str {
     }
 }
 
-fn head_tail_raw(bytes: &[u8], max_content_bytes: usize) -> Vec<u8> {
+/// What stands in for the bytes left out of the middle: a pointer to the saved
+/// output when there is one, and only the fact of the cut when nothing was saved.
+const fn omission_marker(snapshot: &Snapshot) -> &'static str {
+    if snapshot.output_file.is_some() {
+        OMISSION_MARKER
+    } else {
+        UNSAVED_OMISSION_MARKER
+    }
+}
+
+fn head_tail_raw(bytes: &[u8], max_content_bytes: usize, marker: &str) -> Vec<u8> {
     if bytes.len() <= max_content_bytes {
         return bytes.to_vec();
     }
-    if max_content_bytes <= OMISSION_MARKER.len() {
+    if max_content_bytes <= marker.len() {
         return bytes[..max_content_bytes].to_vec();
     }
-    let retained = max_content_bytes - OMISSION_MARKER.len();
+    let retained = max_content_bytes - marker.len();
     let head_bytes = retained.div_ceil(2);
     let tail_bytes = retained - head_bytes;
     let mut out = Vec::with_capacity(max_content_bytes);
     out.extend_from_slice(&bytes[..head_bytes.min(bytes.len())]);
-    out.extend_from_slice(OMISSION_MARKER.as_bytes());
+    out.extend_from_slice(marker.as_bytes());
     let tail_start = bytes.len().saturating_sub(tail_bytes);
     out.extend_from_slice(&bytes[tail_start..]);
     out
