@@ -44,6 +44,8 @@ corpora. Entries are public repositories unless the line says otherwise.
   [docs](https://docs.litellm.ai) and
   [`llms.txt`](https://docs.litellm.ai/llms.txt) index, which now live in
   [BerriAI/litellm-docs](https://github.com/BerriAI/litellm-docs)
+- [hydro-project/infinity](https://github.com/hydro-project/infinity), studied in the
+  [Hydro Infinity dossier](./hydro-infinity/index.md)
 - [Guild](https://guild.ai): no public repo, studied through its
   [docs](https://docs.guild.ai) and [`llms.txt`](https://docs.guild.ai/llms.txt)
   index
