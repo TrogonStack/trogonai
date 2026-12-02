@@ -10,7 +10,7 @@ use trogonai_harness_gateway::capabilities::Capabilities;
 use trogonai_harness_types::memory::{ToolResultMemory, provider_image_notice};
 use trogonai_harness_types::{Message, ModelId, ProviderId, ProviderSelection, project_provider_replay};
 
-use crate::checkpoint::network_recovery_instruction;
+use crate::checkpoint::recovery_instruction;
 use crate::gateway_step::{StepToolExposure, ToolExposureInput};
 use crate::image_location_notes::{FileReadAccess, note_attachment_locations};
 use crate::loop_state::{SettledAttempt, StepOpening, TurnLoopState};
@@ -95,7 +95,12 @@ impl AttemptRequest {
         let mut recovery_source_messages = messages.into_messages();
         project_unavailable_tool_images(&mut recovery_source_messages, config.settings.result_limit.max_bytes);
         if let Some(strategy) = state.recovery.strategy
-            && let Some(instruction) = network_recovery_instruction(strategy, checkpoint_assistant_source)
+            && let Some(instruction) = recovery_instruction(
+                state.recovery.cause,
+                strategy,
+                state.latest_recovery_diagnostic.as_ref(),
+                checkpoint_assistant_source,
+            )
         {
             let note = trogonai_harness_types::context_note::ContextNote {
                 kind: trogonai_harness_types::context_note::ContextNoteKind::RuntimeGuidance,

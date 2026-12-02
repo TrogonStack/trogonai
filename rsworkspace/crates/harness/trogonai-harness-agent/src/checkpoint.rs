@@ -294,6 +294,7 @@ impl From<FailureCause> for ModelRecoveryCause {
             FailureCause::TransportInterrupted => Self::NetworkInterrupted,
             FailureCause::ConnectivityLost => Self::ConnectivityLost,
             FailureCause::ResponseInterrupted => Self::ResponseInterrupted,
+            FailureCause::ResponseMalformed => Self::ResponseMalformed,
             FailureCause::ProviderStreamTimeout => Self::ProviderStreamTimeout,
             FailureCause::ProviderUnavailable | FailureCause::ContentFilter => Self::ProviderUnavailable,
             FailureCause::RateLimited => Self::RateLimited,
@@ -317,6 +318,7 @@ impl FailureCause {
             ModelRecoveryCause::NetworkInterrupted => Self::TransportInterrupted,
             ModelRecoveryCause::ConnectivityLost => Self::ConnectivityLost,
             ModelRecoveryCause::ResponseInterrupted => Self::ResponseInterrupted,
+            ModelRecoveryCause::ResponseMalformed => Self::ResponseMalformed,
             ModelRecoveryCause::ProviderStreamTimeout => Self::ProviderStreamTimeout,
             ModelRecoveryCause::ProviderUnavailable => Self::ProviderUnavailable,
             ModelRecoveryCause::RateLimited => Self::RateLimited,
@@ -545,6 +547,37 @@ pub fn network_recovery_instruction(strategy: Strategy, partial_assistant: &str)
         }
     };
     Some(Message::system(instruction))
+}
+
+/// What a request recovering from `cause` tells the model about the attempt before it.
+///
+/// After a malformed answer the connection held, and a model told it dropped
+/// would write the same answer again, so it is told what was wrong instead.
+/// `detail` is the runtime's own account of that fault.
+pub(crate) fn recovery_instruction(
+    cause: FailureCause,
+    strategy: Strategy,
+    detail: Option<&ModelFailureDiagnostic>,
+    partial_assistant: &str,
+) -> Option<Message> {
+    if cause != FailureCause::ResponseMalformed {
+        return network_recovery_instruction(strategy, partial_assistant);
+    }
+    let next = match strategy {
+        Strategy::RetryRequest => "Answer the same request again.".to_owned(),
+        Strategy::RegenerateTool => {
+            "Make the tool call again if it is still needed, with a tool name exactly as the tool list gives it."
+                .to_owned()
+        }
+        Strategy::ContinueResponse => format!(
+            "Continue the same response from the exact partial source below, making the tool call it was about to make if there was one. Do not repeat the text and do not start a new answer.\n<partial_assistant>\n{partial_assistant}\n</partial_assistant>"
+        ),
+        other => return network_recovery_instruction(other, partial_assistant),
+    };
+    let detail = detail.map_or("it did not follow the response format", ModelFailureDiagnostic::as_str);
+    Some(Message::system(format!(
+        "<malformed_response>\nThe previous response could not be used: {detail}. No tool call from it ran.\n{next}\n</malformed_response>"
+    )))
 }
 
 /// The turn's messages with the local calls `answer` is about to run already answered.

@@ -268,6 +268,7 @@ fn every_cause_has_something_to_say_when_the_provider_does_not() {
     for cause in [
         ModelRecoveryCause::NetworkInterrupted,
         ModelRecoveryCause::ResponseInterrupted,
+        ModelRecoveryCause::ResponseMalformed,
         ModelRecoveryCause::ProviderUnavailable,
         ModelRecoveryCause::RateLimited,
         ModelRecoveryCause::SystemResumed,

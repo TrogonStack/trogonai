@@ -105,6 +105,8 @@ pub enum ProviderFailureCause {
     NonRetryable,
     /// The provider asked the runtime to slow down.
     RateLimited,
+    /// The answer arrived whole, and what the model wrote in it cannot be used.
+    MalformedAnswer,
 }
 
 /// The settled payload of one provider turn.
