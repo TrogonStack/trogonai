@@ -221,7 +221,7 @@ fn call<'call, 'reader>(
             input_responder: None,
             continuation: None,
             access: Access::Unrestricted,
-            traceparent: None,
+            meta: trogonai_harness_mcp::runtime::CallMeta::default(),
         },
     }
 }

@@ -9,7 +9,7 @@ use crate::compact_json::write_compact;
 use crate::elicitation::{Capabilities, Wire};
 use crate::features::tools;
 use crate::protocol_negotiation::{MODERN_PROTOCOL_VERSION, Protocol as StdioProtocol};
-use crate::runtime::{Continuation, InputResponder};
+use crate::runtime::{CallMeta, Continuation, InputResponder};
 use crate::server_runtime::catalog_store::feature_protocol;
 
 mod constants;
@@ -125,6 +125,9 @@ pub fn build_tools_list_request(
     tools::build_list_request(request_id, feature_protocol(protocol), cursor, &metadata)
 }
 
+/// The `_meta` key a `tools/call` request's idempotency key is sent under.
+const IDEMPOTENCY_KEY_META: &str = "live.trogon/idempotencyKey";
+
 /// Everything one `tools/call` request says.
 ///
 /// They are one value here, so the common case is the rest of the fields left at their
@@ -147,8 +150,8 @@ pub struct ToolCallRequest<'call> {
     pub capabilities: Capabilities,
     /// What the runtime calls itself.
     pub app_version: &'call str,
-    /// The calling tool call's W3C `traceparent`, when there is one.
-    pub traceparent: Option<&'call str>,
+    /// What `_meta` says about the calling tool call.
+    pub meta: CallMeta<'call>,
 }
 
 /// The `tools/call` request for one call.
@@ -166,23 +169,32 @@ pub fn build_tool_call_request(request: &ToolCallRequest<'_>) -> String {
     )
     .expect(WRITE_CANNOT_FAIL);
     // `traceparent` sits at the root of `_meta`, unprefixed: MCP reserves it
-    // there (SEP-414) for W3C Trace Context.
-    let traceparent = request.traceparent.map(|value| {
-        format!(
-            "\"traceparent\":{}",
-            serde_json::to_string(value).expect(TEXT_SERIALIZE_CANNOT_FAIL)
-        )
-    });
+    // there (SEP-414) for W3C Trace Context. The idempotency key has no
+    // standard name yet, so it carries the project's own prefix.
+    let call_entries = [
+        ("traceparent", request.meta.traceparent),
+        (IDEMPOTENCY_KEY_META, request.meta.idempotency_key),
+    ]
+    .into_iter()
+    .filter_map(|(key, value)| {
+        value.map(|value| {
+            format!(
+                "\"{key}\":{}",
+                serde_json::to_string(value).expect(TEXT_SERIALIZE_CANNOT_FAIL)
+            )
+        })
+    })
+    .collect::<Vec<_>>();
     if request.protocol == StdioProtocol::Modern {
         out.push_str("\"_meta\":");
         let metadata = modern_request_metadata(request.app_version, request.progress_token, request.capabilities);
-        match (&traceparent, metadata.strip_suffix('}')) {
-            (Some(entry), Some(open)) => {
+        match metadata.strip_suffix('}') {
+            Some(open) if !call_entries.is_empty() => {
                 out.push_str(open);
                 if open.len() > 1 {
                     out.push(',');
                 }
-                out.push_str(entry);
+                out.push_str(&call_entries.join(","));
                 out.push('}');
             }
             _ => out.push_str(&metadata),
@@ -193,7 +205,7 @@ pub fn build_tool_call_request(request: &ToolCallRequest<'_>) -> String {
         if let Some(token) = request.progress_token {
             entries.push(format!("\"progressToken\":{token}"));
         }
-        entries.extend(traceparent);
+        entries.extend(call_entries);
         if !entries.is_empty() {
             write!(out, "\"_meta\":{{{}}},", entries.join(",")).expect(WRITE_CANNOT_FAIL);
         }

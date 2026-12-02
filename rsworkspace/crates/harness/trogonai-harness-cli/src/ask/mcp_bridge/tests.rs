@@ -307,7 +307,7 @@ fn a_run_with_no_runtime_has_nothing_to_call() {
                 input_responder: None,
                 continuation: None,
                 access: Access::Unrestricted,
-                traceparent: None,
+                meta: trogonai_harness_mcp::runtime::CallMeta::default(),
             },
         ))
     });

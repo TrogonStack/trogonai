@@ -238,10 +238,23 @@ pub struct CallOptions<'call> {
     pub access: Access<'call>,
     /// Told the request id the call is sent under.
     pub requests: Option<&'call dyn RequestObserver>,
+    /// What the request's `_meta` says about the tool call that sent it.
+    pub meta: CallMeta<'call>,
+}
+
+/// What a `tools/call` request's `_meta` says about the tool call that sent it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CallMeta<'call> {
     /// The calling tool call's W3C `traceparent`, when the turn reports
     /// telemetry. Sent as `_meta.traceparent` (MCP SEP-414), so a traced
     /// server's spans join the turn's trace.
     pub traceparent: Option<&'call str>,
+    /// The same for every attempt of one tool call, including an explicit
+    /// rerun after a restart, and different for every other call. Sent as
+    /// `_meta["live.trogon/idempotencyKey"]`, so a server that deduplicates
+    /// can answer a repeated call with its first result instead of acting
+    /// twice. MCP has no standard field for it yet.
+    pub idempotency_key: Option<&'call str>,
 }
 
 impl std::fmt::Debug for CallOptions<'_> {
@@ -531,23 +544,24 @@ pub trait DynamicToolCaller {
         }
     }
 
-    /// [`Self::call_with_access`], naming the calling tool call's W3C
-    /// `traceparent` for the request's `_meta`.
+    /// [`Self::call_with_access`], with what the request's `_meta` says
+    /// about the calling tool call.
     ///
     /// A caller that cannot put it on the wire makes the call without it: a
-    /// server outside the trace still answers.
+    /// server outside the trace, or one that does not deduplicate, still
+    /// answers.
     ///
     /// # Errors
     ///
     /// As [`Self::call_with_access`].
-    async fn call_traced(
+    async fn call_with_meta(
         &self,
         name: &str,
         arguments_json: &str,
         access: Access<'_>,
-        traceparent: Option<&str>,
+        meta: CallMeta<'_>,
     ) -> Result<Option<CallResult>, RuntimeError> {
-        let _ = traceparent;
+        let _ = meta;
         self.call_with_access(name, arguments_json, access).await
     }
 }

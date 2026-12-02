@@ -14,7 +14,10 @@ use trogonai_harness_contracts::{
     ToolRisk, ToolSpec, TurnEnding,
 };
 use trogonai_harness_mcp::call_result::CallStatus;
-use trogonai_harness_mcp::runtime::{Access, DynamicToolCaller, RuntimeError, is_advertised_dynamic_tool_name};
+use trogonai_harness_mcp::runtime::{
+    Access, CallMeta, DynamicToolCaller, RuntimeError, is_advertised_dynamic_tool_name,
+};
+use trogonai_harness_types::hash::ContentHasher;
 use trogonai_harness_types::{ToolActivityKind, ToolName};
 
 mod constants;
@@ -129,6 +132,20 @@ impl Tool for DynamicMcpTool {
     }
 }
 
+/// The key an MCP server can deduplicate this tool call by.
+///
+/// It digests the session and the call, so it stays the same when the journal
+/// reruns the call after a restart, differs between sessions whose models
+/// reuse a call id, and does not tell a third-party server the session id.
+fn idempotency_key(context: &ToolContext) -> String {
+    let mut hasher = ContentHasher::new();
+    hasher.update(b"trogonai.mcp.idempotency-key.v1\0");
+    hasher.update(context.session_id.as_str().as_bytes());
+    hasher.update(b"\0");
+    hasher.update(context.call_id.as_str().as_bytes());
+    hasher.finish().to_string()
+}
+
 impl DynamicMcpTool {
     /// Borrows this tool under the authority of one child call.
     #[must_use]
@@ -143,15 +160,20 @@ impl DynamicMcpTool {
         context: &ToolContext,
     ) -> Result<ToolOutcome, ToolError> {
         // The server is told which tool call asked, so its spans join the
-        // turn's trace when it is traced itself.
+        // turn's trace when it is traced itself, and so it can recognise a
+        // rerun of the same call.
         let traceparent = context.trace_parent.map(|span| span.traceparent());
+        let idempotency_key = idempotency_key(context);
         let answer = self
             .caller
-            .call_traced(
+            .call_with_meta(
                 self.spec.name.as_str(),
                 &arguments.to_string(),
                 access,
-                traceparent.as_deref(),
+                CallMeta {
+                    traceparent: traceparent.as_deref(),
+                    idempotency_key: Some(&idempotency_key),
+                },
             )
             .await
             .map_err(|failure| self.execution_failure(&failure))?;

@@ -48,7 +48,7 @@ impl Fixture {
                 input_responder: None,
                 continuation: None,
                 access: Access::Unrestricted,
-                traceparent: None,
+                meta: crate::runtime::CallMeta::default(),
             },
         }
     }
