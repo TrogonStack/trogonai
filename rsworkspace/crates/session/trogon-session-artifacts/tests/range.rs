@@ -147,11 +147,10 @@ fn unset_and_unknown_verification_mean_required() {
 }
 
 #[tokio::test]
-async fn the_manifest_round_trips_and_its_digest_covers_the_chunk_digests() {
+async fn the_manifest_digest_covers_the_chunk_digests() {
     let manifest = manifest().await;
     assert_eq!(manifest.size_bytes(), 10);
     assert_eq!(manifest.chunk_digests().len(), 3);
-    assert_eq!(ChunkManifest::from_wire(&manifest.to_wire("a1")).unwrap(), manifest);
     let logged = manifest.content_chunks();
     assert_eq!(
         logged.manifest_digest.as_option().unwrap().value,

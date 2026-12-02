@@ -30,22 +30,18 @@ pub async fn read_range<S: ObjectStoreGet>(
     let skipped = tokio::io::copy(&mut (&mut reader).take(plan.start()), &mut sink())
         .await
         .map_err(RangeReadError::Read)?;
-    if skipped < plan.start() {
-        return Err(RangeReadError::Truncated {
-            expected_end: plan.end(),
-            actual_end: skipped,
-        });
-    }
     let mut content = Vec::with_capacity(usize::try_from(plan.len()).unwrap_or(0));
     let read = reader
         .take(plan.len())
         .read_to_end(&mut content)
         .await
         .map_err(RangeReadError::Read)?;
-    if (read as u64) < plan.len() {
+    // A short skip leaves the reader at its end, so the read finds nothing and this catches it too.
+    let actual_end = skipped + read as u64;
+    if actual_end < plan.end() {
         return Err(RangeReadError::Truncated {
             expected_end: plan.end(),
-            actual_end: plan.start() + read as u64,
+            actual_end,
         });
     }
     Ok(content)

@@ -40,14 +40,14 @@ impl ChunkManifest {
     /// Hashes an artifact as it is recorded. Memory use is one fixed read buffer, whatever the
     /// chunk size.
     pub async fn hash<R: AsyncRead + Unpin>(reader: &mut R, chunk_size: ChunkSize) -> Result<Self, ChunkManifestError> {
-        let mut buffer = [0; READ_BUFFER_BYTES];
+        let mut buffer = vec![0; READ_BUFFER_BYTES];
         let mut size_bytes = 0;
         let mut chunk_digests = Vec::new();
         let mut chunk = Sha256::new();
         let mut chunk_filled = 0;
         loop {
-            let room = usize::try_from(chunk_size.get() - chunk_filled).unwrap_or(usize::MAX);
-            let read = reader.read(&mut buffer[..room.min(READ_BUFFER_BYTES)]).await?;
+            let room = (chunk_size.get() - chunk_filled).min(READ_BUFFER_BYTES as u64) as usize;
+            let read = reader.read(&mut buffer[..room]).await?;
             if read == 0 {
                 break;
             }
@@ -55,7 +55,7 @@ impl ChunkManifest {
             chunk_filled += read as u64;
             size_bytes += read as u64;
             if chunk_filled == chunk_size.get() {
-                chunk_digests.push(std::mem::take(&mut chunk).finalize().into());
+                chunk_digests.push(chunk.finalize_reset().into());
                 chunk_filled = 0;
             }
         }

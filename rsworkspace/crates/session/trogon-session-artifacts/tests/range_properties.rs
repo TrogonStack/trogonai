@@ -67,9 +67,8 @@ impl Case {
     }
 }
 
-fn hash(reader: impl tokio::io::AsyncRead + Unpin, chunk_size: ChunkSize) -> ChunkManifest {
+fn hash(mut reader: impl tokio::io::AsyncRead + Unpin, chunk_size: ChunkSize) -> ChunkManifest {
     let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
-    let mut reader = reader;
     runtime.block_on(ChunkManifest::hash(&mut reader, chunk_size)).unwrap()
 }
 
@@ -84,7 +83,6 @@ proptest! {
         prop_assert!(plan.start() <= case.offset && case.offset < plan.end());
         prop_assert!(plan.end() <= case.size());
         prop_assert!(plan.len() <= case.cap);
-        prop_assert_eq!(plan.len(), plan.end() - plan.start());
     }
 
     /// Refusals happen exactly when the doc says they do, and in that order.

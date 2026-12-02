@@ -52,10 +52,10 @@ impl RangePlan {
                     });
                 }
                 let start = chunk.floor(offset);
-                // The chunk holding the last requested byte ends at the next boundary, or at the
-                // end of the artifact for the last chunk.
-                let last = requested_end - 1;
-                let aligned_end = chunk.floor(last).saturating_add(chunk_bytes).min(size_bytes);
+                let aligned_end = requested_end
+                    .checked_next_multiple_of(chunk_bytes)
+                    .unwrap_or(u64::MAX)
+                    .min(size_bytes);
                 let capped_end = start.saturating_add(whole_chunks * chunk_bytes);
                 (
                     start,

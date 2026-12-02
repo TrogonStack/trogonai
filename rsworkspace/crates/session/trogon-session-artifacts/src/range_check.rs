@@ -35,7 +35,7 @@ pub fn check_range(manifest: &TrustedManifest, offset: u64, content: &[u8]) -> R
         let expected = usize::try_from(index)
             .ok()
             .and_then(|index| manifest.chunk_digests().get(index));
-        if expected.map(<[u8; 32]>::as_slice) != Some(Sha256::digest(bytes).as_slice()) {
+        if expected != Some(&Sha256::digest(bytes).into()) {
             return Err(RangeCheckError::ChunkMismatch { index });
         }
     }
