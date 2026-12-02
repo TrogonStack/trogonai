@@ -127,7 +127,10 @@ verdict field names its own author.
   withheld_vocabulary_ref` naming terms that would reveal how a run is scored,
   and rejects a repeated exact version string;
   `RetireRubric` stops new versions and bindings. A pinned reference is
-  `RubricVersionRef { rubric_id, version }`.
+  `RubricVersionRef { rubric_id, version }`. Criteria state their scope
+  exactly: a criterion that stands in for a deterministic checker covers what
+  that checker checks and nothing more, and the rubric names which values of
+  each criterion are favorable.
 - `evaluation/bindings`: an `EvaluationBinding` pins a `RubricVersionRef` and is
   immutable once bound. Rebinding is an unbind followed by a new binding under
   a new `EvaluationBindingId`.
@@ -140,10 +143,12 @@ verdict field names its own author.
   is a rubric-defined `category`, a `FindingTarget` expressed in the terms of
   the `EditableSurface` (a settings path or a platform component, so a finding
   can only point at something a candidate could change), a `confidence` between
-  0 and 1, and an optional `ClaimCheck rationale_ref`. `JudgeInputCoverage`
-  records the effective ordinal, withheld count, and clamped count of the
-  run-history read the judge received, so a score is read against what the
-  judge did not see. Findings stay in the evaluation stream like scores: they
+  0 and 1, an optional `ClaimCheck rationale_ref`, and up to 4
+  `EvidenceCitation`s. `JudgeInputCoverage` records the effective ordinal,
+  withheld count, and clamped count of the run-history read the judge
+  received, the evidence it fetched after that read, and how many clipped
+  fields it never read in full, so a score is read against what the judge did
+  not see. Findings stay in the evaluation stream like scores: they
   reach a proposal only as cited `EvaluationResultRef`s, never as content.
   A judge that runs as an agent session records its own `SessionPositionRef`
   as `judge_session_ref`; its model spend is read from that session's usage
@@ -188,6 +193,74 @@ trigger it. The judge reads the run through the label-keyed run-history query,
 so it is blind to the same things an improver is, and records its result with
 `judge_session_ref` set. The evaluated session is never reopened: judging adds
 nothing to its stream.
+
+#### A judge reads clipped fields, cites what it relies on, and may abstain
+
+A judge spike measured these rules on 148 harness benchmark runs whose
+outcomes a deterministic checker had already graded.
+
+- **The judge reads the run-history items, never a raw transcript.** The
+  items are already the cleaned shape: no streaming deltas, status events, or
+  reasoning. Across 1,887 benchmark runs, raw transcripts were 3 times the
+  cleaned size at the median and 29 times for a harness that stores every
+  streaming delta, and no cleaned run exceeded 47k tokens.
+- **A shortened field keeps its head and its tail.** When the run-history
+  query shortens a field, it cuts the middle, never the end, writes an in-band
+  marker at the cut, and reports a `FieldClip` beside that field saying where
+  the cut starts and how long it is; `truncated` stays set exactly when a clip
+  is reported. A run's closing test summary sits near the end of its output: at
+  the same budget, cutting only the end left the last summary visible in 76%
+  of runs and cutting the middle in 98%. For a strong judge, a view clipped
+  this way agreed with full reads on 95–98% of verdicts against 97% agreement
+  between two full reads, at 0.74 times the tokens.
+- **A finding or a criterion cites where it rests.** An `EvidenceCitation`
+  names an `EvidenceLocation { ordinal, field }`, where the ordinal is the run
+  item's own and the field is the message text, the tool input, or the tool
+  result, and quotes it. Dispatch checks each quote against the full field
+  after collapsing whitespace, and for tool input and result after decoding
+  JSON string escapes, and refuses a quote the run does not contain. Tool
+  output arrives JSON-escaped, so a byte-exact check rejected 16% of a strong
+  judge's correct quotes; the normalized check left 0.5% unmatched. The rubric
+  names which criterion values are favorable, and a reader counts a favorable
+  value with no verified citation of a tool field as not judged; the value is
+  still recorded, so calibration can measure how often such values were
+  wrong. Verification filters a weak judge's fabrications, 9–15% of its quotes
+  appearing nowhere in the run, but says little about a strong judge's
+  correctness, whose errors were well cited.
+- **A judge that cannot decide abstains with the evidence it needs.**
+  Each `EvidenceRequest` is either one location to read in full or a literal
+  search. The judge gets one fetch round for the held questions only, is asked
+  again only when the fetch returned text it had not seen whole, and records
+  every request in `JudgeInputCoverage.fetches`; `effective_through` alone
+  cannot say whether a clipped field was read. A question still undecided
+  after that round is recorded as `Score.abstained`, an `Abstention` with a
+  reason and the evidence that would still be needed, never coerced into a
+  number. A vector criterion left undecided is absent from the vector. A strong judge held on 4.8% of runs
+  and every hold resolved on one fetch. The judge gets no unrequested second
+  look after a decided verdict: in the spike one changed 0 of 228 verdicts.
+
+#### A difference between candidates counts only above the judge's noise floor
+
+Before scores under a rubric version are used to compare candidates, the
+binding's judge scores a fixed calibration set twice, with deterministic
+checker verdicts where they exist, and both rounds are ordinary results. The
+noise floor of a rubric version and judge revision is the disagreement
+between the two rounds on the same runs. It is a projection over results that
+share a rubric version, a judge revision read from `judge_session_ref`, and an
+`evaluated_ref`, not stored state. A difference
+between candidates within the floor is not evidence for promotion, and a
+verdict authority does not approve a proposal on it.
+
+The floor decides whether a judge model is usable for comparisons. A strong
+judge's two rounds agreed on 95.8–97.1% of verdicts, and its accuracy against
+the checker moved by up to 7 points between rounds on 30 runs. A 35B
+open-weight judge agreed with itself on 72.5%, more than most differences it
+would be asked to detect, so it cannot compare candidates. Calibration also
+shows when a rubric is broader than its checker: most of the strong judge's
+measured errors were verdicts the rubric asked for and the checker did not
+count, such as writes outside the output directory. The judge's model
+ceiling stays an agent policy; calibration is how to tell whether the model
+it allows is good enough.
 
 ### 6. Pointers are typed, and references are value objects
 
@@ -269,6 +342,22 @@ Rejected. A declaration grants nothing, and an open default would let a
 candidate under evaluation reach the stores that hold its own rubric and scores.
 Absence is deny, as for delegation.
 
+### Clipping a long field from the end only
+
+Rejected. It hides the closing summary of a command's output, which is often
+the evidence a verdict needs.
+
+### Byte-exact quote checks
+
+Rejected. Tool output arrives JSON-escaped, so a byte-exact check refuses
+correct quotes and rewards a judge for copying escapes rather than reading
+output.
+
+### A second look after every decided verdict
+
+Rejected. An unrequested follow-up with more of the run changed no verdict and
+only adds cost. A judge reads more only when it asks.
+
 ### Letting an agent judge every class of change
 
 Rejected. Absence of a verdict authority binding means a human member, and the
@@ -292,6 +381,19 @@ charter.
   The refusals are `EvaluationFindingOutsideEditableSurfaceError` and
   `EvaluationFindingMatchesWithheldVocabularyError`; neither names the term or
   rubric that matched.
+- Dispatch of `RecordEvaluationResult` must check every citation against the
+  evaluated run's full field after whitespace and JSON-escape normalization.
+  It reads each cited field once however many citations point at it. The
+  refusal is `EvaluationCitationNotFoundError`, which names no quote.
+- The run-history query must render shortened fields head and tail with a
+  `FieldClip`, and must serve the two reads a held judge needs: named fields
+  in full, and a bounded literal search returning `(ordinal, field, window)`
+  hits under a hit cap. Dispatch's citation check needs the same full-field
+  read. All of them pass through the same label resolution and
+  withheld-vocabulary screening as any other read. These read shapes are not
+  defined in this change.
+- The noise-floor projection over repeated results, and the query that reads
+  it, are not defined in this change.
 - Dispatch of `BindRubric` verifies the rubric version exists on a rubric that
   is not retired and that the judge differs from the subject.
 - Rendering a run history must resolve the comparison's screening rubric

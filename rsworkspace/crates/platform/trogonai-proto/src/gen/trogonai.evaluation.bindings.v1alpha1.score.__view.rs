@@ -9,6 +9,15 @@ pub struct CriterionScoreView<'a> {
     pub criterion: &'a str,
     /// Field 2: `value`
     pub value: f64,
+    /// Where in the run the value rests. The bound rubric says which values are
+    /// favorable, and a reader counts a favorable value with no citation of a
+    /// tool field as not judged; the value itself is still recorded.
+    ///
+    /// Field 3: `citations`
+    pub citations: ::buffa::RepeatedView<
+        'a,
+        super::super::__buffa::view::EvidenceCitationView<'a>,
+    >,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
 }
@@ -76,6 +85,26 @@ impl<'a> ::buffa::MessageView<'a> for CriterionScoreView<'a> {
                 view.value = ::buffa::types::decode_double(&mut cur)?;
                 view.__buffa_required_seen_0 |= 2u64;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                ctx.register_element_memory(
+                    ::core::mem::size_of::<
+                        super::super::__buffa::view::EvidenceCitationView,
+                    >(),
+                )?;
+                view.citations
+                    .push(
+                        <super::super::__buffa::view::EvidenceCitationView as ::buffa::MessageView>::decode_view_ctx(
+                            sub,
+                            __sub_ctx,
+                        )?,
+                    );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -98,30 +127,51 @@ impl<'a> ::buffa::MessageView<'a> for CriterionScoreView<'a> {
         ::core::result::Result::Ok(super::super::CriterionScore {
             criterion: self.criterion.to_string(),
             value: self.value,
+            citations: self
+                .citations
+                .iter()
+                .map(|v| v.to_owned_from_source(__buffa_src))
+                .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
             ..::core::default::Default::default()
         })
     }
 }
 impl<'a> ::buffa::ViewEncode<'a> for CriterionScoreView<'a> {
     #[allow(clippy::needless_borrow, clippy::let_and_return)]
-    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
         size += 1u64 + ::buffa::types::string_encoded_len(&self.criterion) as u64;
         size += 1u64 + ::buffa::types::FIXED64_ENCODED_LEN as u64;
+        for v in &self.citations {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
     fn write_to(
         &self,
-        _cache: &mut ::buffa::SizeCache,
+        __cache: &mut ::buffa::SizeCache,
         buf: &mut impl ::buffa::EncodeSink,
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         ::buffa::types::put_string_field(1u32, &self.criterion, buf);
         ::buffa::types::put_double_field(2u32, self.value, buf);
+        for v in &self.citations {
+            ::buffa::types::put_len_delimited_header(
+                3u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -151,6 +201,9 @@ impl<'__a> ::serde::Serialize for CriterionScoreView<'__a> {
                     "value",
                     &::buffa::json_helpers::ProtoJson(&self.value),
                 )?;
+        }
+        if !self.citations.is_empty() {
+            __map.serialize_entry("citations", &*self.citations)?;
         }
         __map.end()
     }
@@ -255,6 +308,20 @@ impl CriterionScoreOwnedView {
     pub fn value(&self) -> f64 {
         self.0.reborrow().value
     }
+    /// Where in the run the value rests. The bound rubric says which values are
+    /// favorable, and a reader counts a favorable value with no citation of a
+    /// tool field as not judged; the value itself is still recorded.
+    ///
+    /// Field 3: `citations`
+    #[must_use]
+    pub fn citations(
+        &self,
+    ) -> &::buffa::RepeatedView<
+        '_,
+        super::super::__buffa::view::EvidenceCitationView<'_>,
+    > {
+        &self.0.reborrow().citations
+    }
 }
 impl ::core::convert::From<::buffa::OwnedView<CriterionScoreView<'static>>>
 for CriterionScoreOwnedView {
@@ -286,6 +353,8 @@ impl ::serde::Serialize for CriterionScoreOwnedView {
         ::serde::Serialize::serialize(&self.0, __s)
     }
 }
+/// A vector lists only the criteria the judge decided. A rubric criterion that
+/// is absent was not judged, which is never the same as a low value.
 #[derive(Clone, Debug, Default)]
 pub struct ScoreVectorView<'a> {
     /// Field 1: `criteria`
@@ -560,7 +629,7 @@ impl ::serde::Serialize for ScoreVectorOwnedView {
         ::serde::Serialize::serialize(&self.0, __s)
     }
 }
-/// A measurement. Scores exist only in the evaluation streams and must never be
+/// A measurement, or the judge's statement that it could not make one. Scores exist only in the evaluation streams and must never be
 /// readable via agent, proposal, or session queries (ADR#0024).
 #[derive(Clone, Debug, Default)]
 pub struct ScoreView<'a> {
@@ -640,6 +709,37 @@ impl<'a> ::buffa::MessageView<'a> for ScoreView<'a> {
                     );
                 }
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                if let Some(
+                    super::super::__buffa::view::oneof::score::Value::Abstained(
+                        ref mut existing,
+                    ),
+                ) = view.value
+                {
+                    ::buffa::MessageView::merge_into_view(
+                        &mut **existing,
+                        sub,
+                        __sub_ctx,
+                    )?;
+                } else {
+                    view.value = Some(
+                        super::super::__buffa::view::oneof::score::Value::Abstained(
+                            ::buffa::alloc::boxed::Box::new(
+                                <super::super::__buffa::view::AbstentionView as ::buffa::MessageView>::decode_view_ctx(
+                                    sub,
+                                    __sub_ctx,
+                                )?,
+                            ),
+                        ),
+                    );
+                }
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -676,6 +776,15 @@ impl<'a> ::buffa::MessageView<'a> for ScoreView<'a> {
                                     ),
                                 )
                             }
+                            super::super::__buffa::view::oneof::score::Value::Abstained(
+                                v,
+                            ) => {
+                                super::super::__buffa::oneof::score::Value::Abstained(
+                                    ::buffa::alloc::boxed::Box::new(
+                                        v.to_owned_from_source(__buffa_src)?,
+                                    ),
+                                )
+                            }
                         },
                     )
                 }
@@ -704,6 +813,14 @@ impl<'a> ::buffa::ViewEncode<'a> for ScoreView<'a> {
                         += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
                             + inner as u64;
                 }
+                super::super::__buffa::view::oneof::score::Value::Abstained(x) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
             }
         }
         ::buffa::saturate_size(size)
@@ -724,6 +841,14 @@ impl<'a> ::buffa::ViewEncode<'a> for ScoreView<'a> {
                 super::super::__buffa::view::oneof::score::Value::Vector(x) => {
                     ::buffa::types::put_len_delimited_header(
                         2u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                super::super::__buffa::view::oneof::score::Value::Abstained(x) => {
+                    ::buffa::types::put_len_delimited_header(
+                        3u32,
                         u64::from(__cache.consume_next()),
                         buf,
                     );
@@ -762,6 +887,9 @@ impl<'__a> ::serde::Serialize for ScoreView<'__a> {
                 }
                 super::super::__buffa::view::oneof::score::Value::Vector(v) => {
                     __map.serialize_entry("vector", v)?;
+                }
+                super::super::__buffa::view::oneof::score::Value::Abstained(v) => {
+                    __map.serialize_entry("abstained", v)?;
                 }
             }
         }
@@ -880,6 +1008,316 @@ impl ::buffa::HasMessageView for super::super::Score {
     type ViewHandle = ScoreOwnedView;
 }
 impl ::serde::Serialize for ScoreOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+/// Why a judge did not decide, and the evidence it would still need. The judge
+/// gets one fetch round before it abstains, recorded in JudgeInputCoverage, so
+/// this names what that round did not settle.
+#[derive(Clone, Debug, Default)]
+pub struct AbstentionView<'a> {
+    /// Field 1: `reason`
+    pub reason: &'a str,
+    /// Field 2: `requested_evidence`
+    pub requested_evidence: ::buffa::RepeatedView<
+        'a,
+        super::super::__buffa::view::EvidenceRequestView<'a>,
+    >,
+    #[doc(hidden)]
+    pub __buffa_required_seen_0: u64,
+}
+impl<'a> AbstentionView<'a> {
+    /**Whether required field `reason` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_reason(&self) -> bool {
+        self.__buffa_required_seen_0 & 1u64 != 0
+    }
+}
+impl<'a> ::buffa::MessageView<'a> for AbstentionView<'a> {
+    type Owned = super::super::Abstention;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        _before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.reason = ::buffa::types::borrow_str(&mut cur)?;
+                view.__buffa_required_seen_0 |= 1u64;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                ctx.register_element_memory(
+                    ::core::mem::size_of::<
+                        super::super::__buffa::view::EvidenceRequestView,
+                    >(),
+                )?;
+                view.requested_evidence
+                    .push(
+                        <super::super::__buffa::view::EvidenceRequestView as ::buffa::MessageView>::decode_view_ctx(
+                            sub,
+                            __sub_ctx,
+                        )?,
+                    );
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::Abstention, ::buffa::DecodeError> {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<super::super::Abstention, ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::Abstention {
+            reason: self.reason.to_string(),
+            requested_evidence: self
+                .requested_evidence
+                .iter()
+                .map(|v| v.to_owned_from_source(__buffa_src))
+                .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for AbstentionView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.reason) as u64;
+        for v in &self.requested_evidence {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_string_field(1u32, &self.reason, buf);
+        for v in &self.requested_evidence {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for AbstentionView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        {
+            __map.serialize_entry("reason", self.reason)?;
+        }
+        if !self.requested_evidence.is_empty() {
+            __map.serialize_entry("requestedEvidence", &*self.requested_evidence)?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for AbstentionView<'a> {
+    const PACKAGE: &'static str = "trogonai.evaluation.bindings.v1alpha1";
+    const NAME: &'static str = "Abstention";
+    const FULL_NAME: &'static str = "trogonai.evaluation.bindings.v1alpha1.Abstention";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.evaluation.bindings.v1alpha1.Abstention";
+}
+::buffa::impl_default_view_instance!(AbstentionView);
+::buffa::impl_view_reborrow!(AbstentionView);
+/** Self-contained, `'static` owned view of a `Abstention` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`AbstentionView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`AbstentionView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct AbstentionOwnedView(::buffa::OwnedView<AbstentionView<'static>>);
+impl AbstentionOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            AbstentionOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            AbstentionOwnedView(::buffa::OwnedView::decode_with_options(bytes, opts)?),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::Abstention,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            AbstentionOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`AbstentionView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &AbstentionView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::Abstention {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Field 1: `reason`
+    #[must_use]
+    pub fn reason(&self) -> &'_ str {
+        self.0.reborrow().reason
+    }
+    /// Field 2: `requested_evidence`
+    #[must_use]
+    pub fn requested_evidence(
+        &self,
+    ) -> &::buffa::RepeatedView<
+        '_,
+        super::super::__buffa::view::EvidenceRequestView<'_>,
+    > {
+        &self.0.reborrow().requested_evidence
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<AbstentionView<'static>>>
+for AbstentionOwnedView {
+    fn from(inner: ::buffa::OwnedView<AbstentionView<'static>>) -> Self {
+        AbstentionOwnedView(inner)
+    }
+}
+impl ::core::convert::From<AbstentionOwnedView>
+for ::buffa::OwnedView<AbstentionView<'static>> {
+    fn from(wrapper: AbstentionOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<AbstentionView<'static>>>
+for AbstentionOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<AbstentionView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::Abstention {
+    type View<'a> = AbstentionView<'a>;
+    type ViewHandle = AbstentionOwnedView;
+}
+impl ::serde::Serialize for AbstentionOwnedView {
     fn serialize<__S: ::serde::Serializer>(
         &self,
         __s: __S,

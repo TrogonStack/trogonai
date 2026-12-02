@@ -28,6 +28,16 @@ pub struct Finding {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub rationale_ref: ::buffa::MessageField<ClaimCheck, ::buffa::Inline<ClaimCheck>>,
+    /// Where in the run the finding rests. Each quote is verified against the
+    /// run when the result is recorded.
+    ///
+    /// Field 5: `citations`
+    #[serde(
+        rename = "citations",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub citations: ::buffa::alloc::vec::Vec<EvidenceCitation>,
 }
 impl ::core::fmt::Debug for Finding {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -36,6 +46,7 @@ impl ::core::fmt::Debug for Finding {
             .field("target", &self.target)
             .field("confidence", &self.confidence)
             .field("rationale_ref", &self.rationale_ref)
+            .field("citations", &self.citations)
             .finish()
     }
 }
@@ -84,6 +95,14 @@ impl ::buffa::Message for Finding {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        for v in &self.citations {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -110,6 +129,14 @@ impl ::buffa::Message for Finding {
                 buf,
             );
             self.rationale_ref.write_to(__cache, buf);
+        }
+        for v in &self.citations {
+            ::buffa::types::put_len_delimited_header(
+                5u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
         }
     }
     fn merge_field(
@@ -159,6 +186,18 @@ impl ::buffa::Message for Finding {
                     ctx,
                 )?;
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let mut elem = ::core::default::Default::default();
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&elem),
+                )?;
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
+                self.citations.push(elem);
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -170,6 +209,7 @@ impl ::buffa::Message for Finding {
         self.target = ::buffa::MessageField::none();
         self.confidence = 0f64;
         self.rationale_ref = ::buffa::MessageField::none();
+        self.citations.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for Finding {
@@ -456,6 +496,27 @@ pub struct JudgeInputCoverage {
         with = "::buffa::json_helpers::uint32"
     )]
     pub contract_clamped_count: u32,
+    /// Fields the judge received clipped and never read in full, because no
+    /// location fetch named them. effective_through alone cannot say this.
+    ///
+    /// Field 4: `clipped_unread_count`
+    #[serde(
+        rename = "clippedUnreadCount",
+        alias = "clipped_unread_count",
+        with = "::buffa::json_helpers::uint32"
+    )]
+    pub clipped_unread_count: u32,
+    /// What the judge asked to read after its first pass, in order. A location
+    /// fetch reads that field in full; a search returns windows around its hits.
+    /// Empty means the judge decided from the first read.
+    ///
+    /// Field 5: `fetches`
+    #[serde(
+        rename = "fetches",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub fetches: ::buffa::alloc::vec::Vec<EvidenceRequest>,
 }
 impl ::core::fmt::Debug for JudgeInputCoverage {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -463,6 +524,8 @@ impl ::core::fmt::Debug for JudgeInputCoverage {
             .field("effective_through", &self.effective_through)
             .field("withheld_count", &self.withheld_count)
             .field("contract_clamped_count", &self.contract_clamped_count)
+            .field("clipped_unread_count", &self.clipped_unread_count)
+            .field("fetches", &self.fetches)
             .finish()
     }
 }
@@ -489,7 +552,7 @@ impl ::buffa::Message for JudgeInputCoverage {
     /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
     /// points reject, never a silently wrapped size.
     #[allow(clippy::let_and_return)]
-    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
@@ -498,11 +561,22 @@ impl ::buffa::Message for JudgeInputCoverage {
         size
             += 1u64
                 + ::buffa::types::uint32_encoded_len(self.contract_clamped_count) as u64;
+        size
+            += 1u64
+                + ::buffa::types::uint32_encoded_len(self.clipped_unread_count) as u64;
+        for v in &self.fetches {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
         &self,
-        _cache: &mut ::buffa::SizeCache,
+        __cache: &mut ::buffa::SizeCache,
         buf: &mut impl ::buffa::EncodeSink,
     ) {
         #[allow(unused_imports)]
@@ -510,6 +584,15 @@ impl ::buffa::Message for JudgeInputCoverage {
         ::buffa::types::put_uint64_field(1u32, self.effective_through, buf);
         ::buffa::types::put_uint32_field(2u32, self.withheld_count, buf);
         ::buffa::types::put_uint32_field(3u32, self.contract_clamped_count, buf);
+        ::buffa::types::put_uint32_field(4u32, self.clipped_unread_count, buf);
+        for v in &self.fetches {
+            ::buffa::types::put_len_delimited_header(
+                5u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
     }
     fn merge_field(
         &mut self,
@@ -543,6 +626,25 @@ impl ::buffa::Message for JudgeInputCoverage {
                 )?;
                 self.contract_clamped_count = ::buffa::types::decode_uint32(buf)?;
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.clipped_unread_count = ::buffa::types::decode_uint32(buf)?;
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let mut elem = ::core::default::Default::default();
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&elem),
+                )?;
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
+                self.fetches.push(elem);
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -553,6 +655,8 @@ impl ::buffa::Message for JudgeInputCoverage {
         self.effective_through = 0u64;
         self.withheld_count = 0u32;
         self.contract_clamped_count = 0u32;
+        self.clipped_unread_count = 0u32;
+        self.fetches.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for JudgeInputCoverage {
