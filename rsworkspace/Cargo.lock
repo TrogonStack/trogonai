@@ -13748,6 +13748,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogon-session-artifacts"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "bytes",
+ "proptest",
+ "sha2 0.11.1",
+ "thiserror 2.0.21",
+ "tokio",
+ "trogon-nats",
+ "trogonai-proto",
+]
+
+[[package]]
 name = "trogon-session-plan"
 version = "0.1.0"
 dependencies = [
