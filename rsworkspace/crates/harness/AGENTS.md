@@ -2,12 +2,11 @@ The harness crates are an embeddable coding-agent core with native CLI, terminal
 
 ## Before declaring work ready
 
-Run these from `rsworkspace`, and state which ones you ran. "It compiles" is not a report.
+Run `mise run check:rust` (see the root `AGENTS.md`), then these from `rsworkspace`, and state which ones you ran. "It compiles" is not a report.
 
-1. `cargo fmt --all --check`
-2. `cargo clippy -p <crate> --all-targets --all-features -- -D warnings` for every crate you changed
-3. `cargo test -p <crate> --all-features` for every crate you changed
-4. `mise run github:workflows:ci-harness:wasm-build` for any change to a host-independent crate
+1. `cargo clippy -p <crate> --all-targets --all-features -- -D warnings` for every crate you changed
+2. `cargo test -p <crate> --all-features` for every crate you changed
+3. `mise run github:workflows:ci-harness:wasm-build` for any change to a host-independent crate
 
 ## Rules that are not negotiable
 
