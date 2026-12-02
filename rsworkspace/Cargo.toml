@@ -502,6 +502,11 @@ opt-level = 3
 [profile.dev.package.winch-codegen]
 opt-level = 3
 
+# The egress proxy generates an RSA key as it starts. Unoptimized, that can
+# outlast the time a lease waits for its proxy to serve.
+[profile.dev.package.num-bigint-dig]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 strip = "symbols"

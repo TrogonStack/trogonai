@@ -3,6 +3,8 @@
 //! A lease with secret bindings: upstream sees the real value, the payload
 //! only ever holds sentinels, and a rule that matches nothing refuses the lease.
 
+mod support;
+
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -81,9 +83,7 @@ os.rename("/workspace/report.json.tmp", "/workspace/report.json")
 "#;
 
 fn tools_available() -> bool {
-    ["bwrap", "python3", "bash"]
-        .iter()
-        .all(|tool| which::which(tool).is_ok())
+    ["bwrap", "bash"].iter().all(|tool| which::which(tool).is_ok()) && support::guest_visible_python().is_some()
 }
 
 fn proxy_binary() -> Result<PathBuf, Box<dyn Error>> {

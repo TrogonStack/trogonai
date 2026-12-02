@@ -1,5 +1,7 @@
 #![cfg(target_os = "linux")]
 
+mod support;
+
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -84,7 +86,7 @@ with open("/workspace/probe.txt", "w") as f:
 "#;
 
 fn tools_available() -> bool {
-    which::which("bwrap").is_ok() && which::which("python3").is_ok()
+    which::which("bwrap").is_ok() && support::guest_visible_python().is_some()
 }
 
 fn proxy_binary() -> Result<PathBuf, Box<dyn std::error::Error>> {
@@ -193,7 +195,7 @@ async fn run_script(
     let backend = BubblewrapBackend::new(which::which("bwrap")?);
     let launch = spec(
         ws.path(),
-        which::which("python3")?,
+        support::guest_visible_python().ok_or("python3")?,
         vec![
             "-c".to_string(),
             script.to_string(),

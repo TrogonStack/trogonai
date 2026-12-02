@@ -1,5 +1,7 @@
 #![cfg(target_os = "linux")]
 
+mod support;
+
 use std::path::PathBuf;
 
 use trogon_sandbox_contract::{LinuxOptions, PlatformOptions};
@@ -120,7 +122,7 @@ fn running_as_root() -> bool {
 }
 
 fn tools_available() -> bool {
-    which::which("bwrap").is_ok() && which::which("python3").is_ok()
+    which::which("bwrap").is_ok() && support::guest_visible_python().is_some()
 }
 
 async fn run_probe(
@@ -145,7 +147,7 @@ async fn run_script(
     let backend = BubblewrapBackend::new(which::which("bwrap")?)
         .with_guest_init(PathBuf::from(env!("CARGO_BIN_EXE_trogon-sandbox-subprocess-worker")));
     let spec = LaunchSpec {
-        binary: which::which("python3")?,
+        binary: support::guest_visible_python().ok_or("python3")?,
         args: vec!["-c".to_string(), script.to_string()],
         env,
         workspace_host_path: scratch.path().to_path_buf(),
