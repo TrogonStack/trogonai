@@ -1211,8 +1211,13 @@ impl LiveToolAuthorityProvider for Decides {
 
 /// A call the workspace can resolve a target for.
 fn a_read(id: &str) -> ToolCall {
+    a_read_of(id, r#"{"path":"/w/note.txt"}"#)
+}
+
+/// A read whose arguments are `arguments`, verbatim.
+fn a_read_of(id: &str, arguments: &str) -> ToolCall {
     let mut call = call(id, "read_file");
-    call.arguments_json = r#"{"path":"/w/note.txt"}"#.to_owned();
+    call.arguments_json = arguments.to_owned();
     call
 }
 
@@ -1324,4 +1329,47 @@ fn a_turn_nobody_outside_decides_for_takes_no_reading_at_all() {
         "an absent live-tool authority reaches the hook as no authority"
     );
     assert_eq!(runner.ran(), vec!["a-call".to_owned()]);
+}
+
+#[test]
+fn a_call_the_host_cannot_be_asked_about_reaches_the_model_and_the_step_goes_on() {
+    let sink = Rows::default();
+    let heard = Heard::default();
+    let shown = Surfaces::default();
+    let permission = Allows::default();
+    let runner = Ran::default();
+    let host = Decides::saying(LiveToolAuthorityDecision::Allow);
+
+    let watched = Watched {
+        rows: &sink,
+        heard: &heard,
+        shown: &shown,
+        cancel: &CancelToken::new(),
+    };
+    let (dispatched, _) = dispatch_under(
+        Some(&host),
+        &watched,
+        &permission,
+        &runner,
+        PermissionMode::Ask,
+        &[
+            a_read_of("no-path", r#"{"file":"/w/note.txt"}"#),
+            a_read_of("no-home", r#"{"path":"~/notes.md"}"#),
+            a_read("a-call"),
+        ],
+        StepAdvertisedDynamic::none(),
+    )
+    .expect("a call the model can correct must not end the turn");
+
+    assert!(matches!(dispatched, StepDispatch::Ran));
+    assert_eq!(runner.ran(), vec!["a-call".to_owned()]);
+    let ended = ended(&sink);
+    for refused in ["no-path", "no-home"] {
+        assert!(
+            ended
+                .iter()
+                .any(|(id, kind)| id == refused && *kind == ToolOutcomeKind::Failed),
+            "{refused} ends as a failure the model reads: {ended:?}"
+        );
+    }
 }

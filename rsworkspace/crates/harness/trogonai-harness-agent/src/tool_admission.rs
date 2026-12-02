@@ -1052,6 +1052,18 @@ pub fn permission_error_outcome<'mutation>(
     trace: &PermissionTrace<'_>,
     failure: PermissionRequestFailedError,
 ) -> Result<PermissionOutcome<'mutation>, PermissionRequestFailedError> {
+    permission_error_message(trace, failure).map(PermissionOutcome::tool_failure)
+}
+
+/// What the model is told about a failed permission request, when it is its to fix.
+///
+/// # Errors
+///
+/// Returns the failure it was given when the model has nothing to be told.
+pub fn permission_error_message(
+    trace: &PermissionTrace<'_>,
+    failure: PermissionRequestFailedError,
+) -> Result<String, PermissionRequestFailedError> {
     let call_id = trace.call.id.as_str();
     let name = trace.call.name.as_str();
     let mode = trace.mode.label();
@@ -1066,7 +1078,7 @@ pub fn permission_error_outcome<'mutation>(
             trace.trace_context,
             "call_id={call_id} tool_name={name} permission_mode={mode} err={error} outside_workspace={outside} approval_source=tool_layer"
         );
-        return Ok(PermissionOutcome::tool_failure(message));
+        return Ok(message);
     }
     trace_event!(
         trace.tracer,
