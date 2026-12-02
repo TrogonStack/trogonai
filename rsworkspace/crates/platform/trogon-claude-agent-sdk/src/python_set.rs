@@ -82,13 +82,13 @@ impl Table {
                 self.slots[i] = Some((hash, index));
                 return;
             }
-            if i + LINEAR_PROBES <= mask {
-                for at in i + 1..=i + LINEAR_PROBES {
-                    if self.slots[at].is_none() {
-                        self.slots[at] = Some((hash, index));
-                        return;
-                    }
-                }
+            if i + LINEAR_PROBES <= mask
+                && let Some(slot) = self.slots[i + 1..=i + LINEAR_PROBES]
+                    .iter_mut()
+                    .find(|slot| slot.is_none())
+            {
+                *slot = Some((hash, index));
+                return;
             }
             perturb >>= PERTURB_SHIFT;
             i = next(i, perturb, mask);

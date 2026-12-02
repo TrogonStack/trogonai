@@ -1,4 +1,4 @@
-use std::future::{Future as _, poll_fn};
+use std::future::poll_fn;
 use std::sync::Mutex;
 use std::task::Poll;
 

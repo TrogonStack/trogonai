@@ -267,10 +267,9 @@ fn record_key(record: &JsonObject) -> Option<String> {
             None => format!("call\n{id}\n"),
             Some(inner) => format!("call\n{id}\n{inner}\n{name}"),
         }
-    } else if let Some(id) = str_field(record, "event_id") {
-        format!("event\n{id}\n{name}\n{}", inner.unwrap_or_default())
     } else {
-        return None;
+        let id = str_field(record, "event_id")?;
+        format!("event\n{id}\n{name}\n{}", inner.unwrap_or_default())
     };
     let origin = record.get("source").and_then(Value::as_object);
     let touched = record.get("touched").and_then(Value::as_object);

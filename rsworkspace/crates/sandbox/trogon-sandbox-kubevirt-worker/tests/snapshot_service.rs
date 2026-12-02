@@ -80,7 +80,7 @@ impl SnapshotRegistry for FakeRegistry {
     async fn push(&self, target: &OciArtifactRef, layer: Layer) -> Result<OciArtifactRef, OciError> {
         let refused = self
             .push_failures
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1))
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1))
             .is_ok();
         if refused {
             return Err(OciError::RegistryRejected("the push was refused".to_owned()));

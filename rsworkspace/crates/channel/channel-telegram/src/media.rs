@@ -39,15 +39,14 @@ pub fn media_of(message: &Message) -> Option<Result<Attachment, MediaError>> {
         (AttachmentKind::Video, &video.file, video.mime_type.as_ref(), UNTYPED)
     } else if let Some(note) = message.video_note() {
         (AttachmentKind::Video, &note.file, None, "video/mp4")
-    } else if let Some(animation) = message.animation() {
+    } else {
+        let animation = message.animation()?;
         (
             AttachmentKind::Video,
             &animation.file,
             animation.mime_type.as_ref(),
             UNTYPED,
         )
-    } else {
-        return None;
     };
     let mime = mime.map_or_else(|| fallback.to_string(), ToString::to_string);
     Some(attachment(kind, meta, mime))

@@ -202,17 +202,14 @@ fn siphash13(k0: u64, k1: u64, src: &[u8]) -> u64 {
         k0 ^ 0x6c79_6765_6e65_7261,
         k1 ^ 0x7465_6462_7974_6573,
     ];
-    let mut blocks = src.chunks_exact(8);
-    for block in &mut blocks {
-        let mut word = [0_u8; 8];
-        word.copy_from_slice(block);
-        let mi = u64::from_le_bytes(word);
+    let (blocks, rest) = src.as_chunks::<8>();
+    for &block in blocks {
+        let mi = u64::from_le_bytes(block);
         v[3] ^= mi;
         single_round(&mut v);
         v[0] ^= mi;
     }
     let mut tail = [0_u8; 8];
-    let rest = blocks.remainder();
     tail[..rest.len()].copy_from_slice(rest);
     let b = ((src.len() as u64) << 56) | u64::from_le_bytes(tail);
     v[3] ^= b;

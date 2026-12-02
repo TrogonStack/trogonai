@@ -531,6 +531,10 @@ impl HostProviderService {
         + 'static,
     ) -> Result<NativeEventProducer, HostProviderServiceError> {
         static NEXT_STREAM: AtomicU64 = AtomicU64::new(1);
+        #[expect(
+            deprecated,
+            reason = "`try_update` is stable since Rust 1.95, after this crate's MSRV of 1.90"
+        )]
         let generation = NEXT_STREAM
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |value| value.checked_add(1))
             .map(crate::application_authority::ProviderStreamId)

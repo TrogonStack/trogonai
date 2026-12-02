@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM rust:1.96.0-slim-bookworm AS builder
+FROM rust:1.100.1-slim-bookworm AS builder
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends build-essential cmake pkg-config \
@@ -14,7 +14,7 @@ WORKDIR /src
 RUN --mount=type=bind,source=rsworkspace,target=/src,rw \
     --mount=type=cache,id=trogonai-rust-registry,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=trogonai-rust-git,target=/usr/local/cargo/git,sharing=locked \
-    --mount=type=cache,id=trogonai-rust-1.96.0-${TARGETARCH},target=/cargo-target,sharing=locked \
+    --mount=type=cache,id=trogonai-rust-1.100.1-${TARGETARCH},target=/cargo-target,sharing=locked \
     find . -type f -exec touch {} + \
     && cargo build --locked --release --package trogon-provider-gateway --bin trogon-provider-gateway \
     && install -D /cargo-target/release/trogon-provider-gateway /out/trogon-provider-gateway
