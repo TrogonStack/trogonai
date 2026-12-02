@@ -3,10 +3,11 @@ use trogon_nats::test_support::JetStreamTestServer;
 use trogon_std::env::InMemoryEnv;
 use trogon_std::log_capture::{CapturedEvents, CapturedLogs, LevelFilter, LogLevel};
 
-use super::{constants::PLATFORM, runtime};
+use super::runtime;
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::InitializeResponse;
 use channel_acp_port::{BridgeSettings, DeadLetters, DeliveryLimit, RunError};
+use channel_telegram::PLATFORM;
 use futures::{StreamExt, stream};
 use std::time::Duration;
 use teloxide::Bot;

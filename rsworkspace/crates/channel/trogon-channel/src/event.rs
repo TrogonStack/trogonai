@@ -12,6 +12,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 pub enum EventFieldError {
     #[error("a message reference may not be blank")]
     BlankMessageRef,
+    #[error("an album reference may not be blank")]
+    BlankAlbumRef,
     #[error(transparent)]
     NotAMediaType(#[from] MediaTypeError),
 }
@@ -109,6 +111,32 @@ impl MessageRef {
     }
 }
 
+/// A platform's own identifier for the album a message is one part of. Opaque,
+/// and scoped to its chat: it only ever tells a chat's messages apart.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct AlbumRef(String);
+
+impl AlbumRef {
+    pub fn new(reference: impl Into<String>) -> Result<Self, EventFieldError> {
+        let reference = reference.into();
+        if reference.trim().is_empty() {
+            return Err(EventFieldError::BlankAlbumRef);
+        }
+        Ok(Self(reference))
+    }
+}
+
+impl<'de> Deserialize<'de> for AlbumRef {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        Self::new(raw).map_err(serde::de::Error::custom)
+    }
+}
+
 /// A platform that numbers its messages hands the id over as an integer, whose
 /// decimal form is never blank, so this path has no failure to report either.
 impl From<i64> for MessageRef {
@@ -148,6 +176,19 @@ pub enum AttachmentKind {
     /// because it is transcribable rather than merely playable.
     Voice,
     Document,
+}
+
+impl AttachmentKind {
+    /// The kind's wire name, as an agent reads it in a prompt.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Image => "image",
+            Self::Video => "video",
+            Self::Audio => "audio",
+            Self::Voice => "voice",
+            Self::Document => "document",
+        }
+    }
 }
 
 /// Which rule a would-be media type broke. Named reasons rather than a copy of
@@ -321,6 +362,10 @@ pub struct InboundEvent {
     pub command: Option<Command>,
     #[serde(default)]
     pub attachments: Vec<Attachment>,
+    /// The album this message is one part of, on a platform that sends several
+    /// files as a message each.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album: Option<AlbumRef>,
     /// Platform message identity, for dedup, replies, and edits.
     pub message_ref: MessageRef,
     /// Unix seconds, as reported by the platform. A bare integer for the same
@@ -334,5 +379,21 @@ impl InboundEvent {
     /// thread's.
     pub fn conversation_key(&self) -> ConversationKey {
         ConversationKey::new(self.endpoint.clone(), self.thread.clone())
+    }
+
+    /// Take in what another part of this message's album says and carries.
+    /// Everything else, the message's own identity included, stays as it is.
+    pub fn absorb(&mut self, part: Self) {
+        self.text = match (self.text.take(), part.text) {
+            (Some(said), Some(more)) => Some(format!("{said}\n{more}")),
+            (said, more) => said.or(more),
+        };
+        self.attachments.extend(part.attachments);
+    }
+
+    /// Whether there is anything to prompt the agent with: words, or a file
+    /// sent without any. A bare `/new` has neither.
+    pub fn has_content(&self) -> bool {
+        self.text.is_some() || !self.attachments.is_empty()
     }
 }

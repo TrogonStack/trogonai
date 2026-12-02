@@ -26,9 +26,11 @@ use crate::constants::{
 };
 use crate::dead_letters::{DeadLetters, Settled};
 use crate::group_admission::GroupAdmission;
+use crate::intake::Intake;
 use crate::lanes::Lanes;
 use crate::live_reply::{LiveReply, interval_after};
 use crate::outbound::{EditText, SendText, SendTyping};
+use crate::turn::{Admission, Inbound, NewSession, Turn, merged, new_session};
 use crate::turn_limit::TurnLimit;
 
 /// Normalize one platform's raw inbound payload into the channel-neutral event
@@ -125,6 +127,20 @@ where
     msg.ack().await.map_err(PipelineError::Ack)
 }
 
+/// Ack a turn's messages, leaving in `batch` whichever were not.
+async fn ack_all<PE, SE, OE>(batch: &mut Vec<Inbound>) -> Result<(), PipelineError<PE, SE, OE>>
+where
+    PE: std::error::Error + 'static,
+    SE: std::error::Error + 'static,
+    OE: std::error::Error + 'static,
+{
+    while let Some(inbound) = batch.first() {
+        ack(&inbound.msg).await?;
+        batch.remove(0);
+    }
+    Ok(())
+}
+
 /// The durable pull consumer [`Pipeline::consume`] is built for. Its delivery
 /// settings and the heartbeat in `consume` are one contract (the heartbeat
 /// must beat well inside `ack_wait`), so they live together here rather than
@@ -144,84 +160,31 @@ pub fn inbound_consumer_config(durable_name: String) -> pull::Config {
     }
 }
 
-/// A `/new` and whether its sender may use it, settled once on admission so
-/// the lane and the turn act on the same answer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum NewSession {
-    Authorized,
-    Refused,
-}
-
-/// Where an admitted message goes in its chat's lane.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Admission {
-    /// Behind everything already there.
-    Queue,
-    /// Ahead of what is waiting, stopping the turn that is running. For an
-    /// authorized `/new`, which is usually sent to escape that turn.
-    Preempt,
-}
-
-/// A decoded message waiting for, or holding, its chat's lane. Shared rather
-/// than cloned: the lane keeps it for the heartbeat while its turn runs.
-struct Turn<R> {
-    msg: async_nats::jetstream::Message,
-    event: InboundEvent,
-    reply_to: R,
-    new_session: Option<NewSession>,
-    admission: Admission,
-    /// Raised when a `/new` preempts this turn. The turn stops at its prompt,
-    /// the one place it waits on the agent, so the writes around it are never
-    /// cut short; raised anywhere else, the turn simply finishes first.
-    stop: tokio::sync::Notify,
-    /// Set with `stop`, so a turn stopped before it started (waiting for room
-    /// under the turn limit) ends at once instead of doing a turn's work first.
-    stopped: std::cell::Cell<bool>,
-    /// The conversation the message belongs to, worked out once.
-    key: ConversationKey,
-}
-
-impl<R> Turn<R> {
-    /// The lane a message runs in: its conversation, which is its chat, or its
-    /// thread on a platform that has them. Messages in one conversation must
-    /// reach it in order; messages in two share nothing that needs ordering.
-    fn lane(&self) -> &ConversationKey {
-        &self.key
-    }
-}
-
 /// Turns due to start but held back by the turn limit, in the order they
 /// became due, except that a `/new` goes ahead of the rest (behind any earlier
-/// `/new`), the same rule a chat's own lane keeps.
+/// `/new`), the same rule a chat's own lane keeps. Read off the turns as each
+/// starts, since a `/new` can join an album already waiting here.
 struct Ready<T> {
     turns: VecDeque<Rc<Turn<T>>>,
-    ahead: usize,
 }
 
 impl<T> Default for Ready<T> {
     fn default() -> Self {
-        Self {
-            turns: VecDeque::new(),
-            ahead: 0,
-        }
+        Self { turns: VecDeque::new() }
     }
 }
 
 impl<T> Ready<T> {
     fn push(&mut self, turn: Rc<Turn<T>>) {
-        match turn.admission {
-            Admission::Preempt => {
-                self.turns.insert(self.ahead, turn);
-                self.ahead += 1;
-            }
-            Admission::Queue => self.turns.push_back(turn),
-        }
+        self.turns.push_back(turn);
     }
 
     fn pop(&mut self) -> Option<Rc<Turn<T>>> {
-        let turn = self.turns.pop_front()?;
-        self.ahead = self.ahead.saturating_sub(1);
-        Some(turn)
+        let preempting = self
+            .turns
+            .iter()
+            .position(|turn| turn.admission() == Admission::Preempt);
+        self.turns.remove(preempting.unwrap_or(0))
     }
 
     fn is_empty(&self) -> bool {
@@ -230,22 +193,32 @@ impl<T> Ready<T> {
 }
 
 /// Admit a turn to its chat's lane, and return it if it should start now. A
-/// preempting turn stops the running one, unless that is itself preempting:
-/// it is already doing what this one asks.
-fn enqueue<R>(lanes: &mut Lanes<ConversationKey, Rc<Turn<R>>>, turn: Rc<Turn<R>>) -> Option<Rc<Turn<R>>> {
+/// preempting turn stops the running one, unless that is itself preempting: it
+/// is already doing what this one asks. More of an album joins the turn taking
+/// it instead, which a preempting message moves ahead in the lane, and which it
+/// does not stop if that turn is the running one.
+fn enqueue<R>(lanes: &mut Lanes<ConversationKey, Rc<Turn<R>>>, turn: Turn<R>) -> Option<Rc<Turn<R>>> {
     let lane = turn.lane().clone();
-    match turn.admission {
-        Admission::Queue => lanes.push(lane, turn),
-        Admission::Preempt => {
-            if let Some(current) = lanes
-                .running(&lane)
-                .filter(|current| current.admission == Admission::Queue)
-            {
-                current.stop.notify_one();
-                current.stopped.set(true);
-            }
-            lanes.push_ahead(lane, turn)
+    let admission = turn.admission();
+    let gathering = lanes.iter().find(|pending| pending.takes(&turn)).cloned();
+    let joins = |pending: &Rc<Turn<R>>| gathering.as_ref().is_some_and(|taking| Rc::ptr_eq(taking, pending));
+    if admission == Admission::Preempt {
+        if let Some(current) = lanes
+            .running(&lane)
+            .filter(|current| current.admission() == Admission::Queue && !joins(current))
+        {
+            current.stop.notify_one();
+            current.stopped.set(true);
         }
+        lanes.move_ahead(&lane, joins);
+    }
+    if let Some(taking) = gathering {
+        taking.join(turn);
+        return None;
+    }
+    match admission {
+        Admission::Queue => lanes.push(lane, Rc::new(turn)),
+        Admission::Preempt => lanes.push_ahead(lane, Rc::new(turn)),
     }
 }
 
@@ -357,6 +330,7 @@ where
         // loop, instead of stalling every chat's turn. Ordered, so two messages
         // from one chat still join their lane in the order they arrived.
         let mut admitting = FuturesOrdered::new();
+        let intake = Intake::default();
         let mut running = FuturesUnordered::new();
         // Turns due to start but held back by the limit.
         let mut ready = Ready::default();
@@ -367,29 +341,35 @@ where
             while running.len() < limit.get()
                 && let Some(due) = ready.pop()
             {
-                running.push(self.run_turn(due, dead_letters));
+                running.push(self.run_turn(due, &intake, dead_letters));
             }
             tokio::select! {
                 next = messages.next(), if open => match next {
                     None => open = false,
                     Some(Err(e)) => warn!(error = %e, "Error receiving from inbound consumer"),
-                    Some(Ok(msg)) => admitting.push_back(async move {
-                        // Kept to settle a failure with, since admitting takes
-                        // the message; a clone shares its payload.
-                        let kept = msg.clone();
-                        match self.admit(msg).await {
-                            Ok(admitted) => admitted,
-                            Err(e) => {
-                                self.fail(&kept, &e, None, dead_letters).await;
-                                None
+                    Some(Ok(msg)) => {
+                        intake.received();
+                        admitting.push_back(async move {
+                            // Kept to settle a failure with, since admitting takes
+                            // the message; a clone shares its payload.
+                            let kept = msg.clone();
+                            match self.admit(msg).await {
+                                Ok(admitted) => admitted,
+                                Err(e) => {
+                                    self.fail(&kept, &e, None, dead_letters).await;
+                                    None
+                                }
                             }
-                        }
-                    }),
+                        });
+                    }
                 },
                 Some(admitted) = admitting.next(), if !admitting.is_empty() => {
-                    if let Some(due) = admitted.and_then(|turn| enqueue(&mut lanes, Rc::new(turn))) {
+                    if let Some(due) = admitted.and_then(|turn| enqueue(&mut lanes, turn)) {
                         ready.push(due);
                     }
+                    // Once the message is in its lane, so an album waiting for
+                    // it has it.
+                    intake.admitted();
                 }
                 Some(lane) = running.next(), if !running.is_empty() => {
                     if let Some(next) = lanes.finish(&lane) {
@@ -399,10 +379,12 @@ where
                 _ = progress.tick() => {
                     // All at once: a backlog held back by the turn limit is
                     // marked in one round rather than one message at a time.
-                    let marks = lanes.iter().map(|turn| async move {
-                        if let Err(e) = turn.msg.ack_with(AckKind::Progress).await {
-                            warn!(error = %e, conversation_key = %turn.lane(), "Failed to mark a pending message in progress");
-                        }
+                    let marks = lanes.iter().flat_map(|turn| {
+                        turn.messages().into_iter().map(move |msg| async move {
+                            if let Err(e) = msg.ack_with(AckKind::Progress).await {
+                                warn!(error = %e, conversation_key = %turn.lane(), "Failed to mark a pending message in progress");
+                            }
+                        })
                     });
                     futures::future::join_all(marks).await;
                 }
@@ -436,32 +418,37 @@ where
                 } else {
                     Admission::Queue
                 };
-                Ok(Some(Turn {
+                let inbound = Inbound {
                     msg,
-                    key: event.conversation_key(),
                     event,
-                    reply_to,
                     new_session,
-                    admission,
-                    stop: tokio::sync::Notify::new(),
-                    stopped: std::cell::Cell::new(false),
-                }))
+                };
+                Ok(Some(Turn::new(inbound, reply_to, admission)))
             }
             None => ack(&msg).await.map(|()| None),
         }
     }
 
-    /// Run one turn to its end and hand back its lane, so the next message
-    /// waiting in that chat can start.
-    async fn run_turn(&self, turn: Rc<Turn<D::ReplyTo>>, dead_letters: &DeadLetters) -> ConversationKey {
-        if turn.stopped.get() {
-            if let Err(e) = self.stopped(&turn.msg, turn.lane()).await {
-                self.fail(&turn.msg, &e, Some(turn.lane()), dead_letters).await;
+    /// Run one turn to its end, once its album is all there, and hand back its
+    /// lane, so the next message waiting in that chat can start. A turn that
+    /// fails leaves each of its messages to be settled on its own.
+    async fn run_turn(
+        &self,
+        turn: Rc<Turn<D::ReplyTo>>,
+        intake: &Intake,
+        dead_letters: &DeadLetters,
+    ) -> ConversationKey {
+        turn.gathered(intake).await;
+        let mut batch = turn.seal();
+        let ended = if turn.stopped.get() {
+            self.stopped(&mut batch, turn.lane()).await
+        } else {
+            self.process(&turn, &mut batch).await
+        };
+        if let Err(e) = ended {
+            for inbound in &batch {
+                self.fail(&inbound.msg, &e, Some(turn.lane()), dead_letters).await;
             }
-            return turn.lane().clone();
-        }
-        if let Err(e) = self.process(&turn).await {
-            self.fail(&turn.msg, &e, Some(turn.lane()), dead_letters).await;
         }
         turn.lane().clone()
     }
@@ -531,16 +518,16 @@ where
             .await
     }
 
-    /// A `/new` stopped this turn. Its message is acked, not left for
-    /// redelivery: the user asked to be rid of it, and a redelivery would replay
-    /// it into the very session the reset opens.
+    /// A `/new` stopped this turn. Its messages are acked, not left for
+    /// redelivery: the user asked to be rid of them, and a redelivery would
+    /// replay them into the very session the reset opens.
     async fn stopped(
         &self,
-        msg: &async_nats::jetstream::Message,
+        batch: &mut Vec<Inbound>,
         key: &ConversationKey,
     ) -> Result<(), PipelineError<P::Error, S::Error, <O as SendText<D::ReplyTo>>::Error>> {
-        info!(conversation_key = %key, "Turn stopped by /new; dropping its message");
-        ack(msg).await
+        info!(conversation_key = %key, "Turn stopped by /new; dropping its messages");
+        ack_all(batch).await
     }
 
     /// Redeem and decode one raw gateway message. `None` is a message the bridge
@@ -575,33 +562,35 @@ where
         msg: &async_nats::jetstream::Message,
     ) -> Result<(), PipelineError<P::Error, S::Error, <O as SendText<D::ReplyTo>>::Error>> {
         match self.admit(msg.clone()).await? {
-            Some(turn) => self.process(&turn).await,
+            Some(turn) => self.process(&turn, &mut turn.seal()).await,
             None => Ok(()),
         }
     }
 
-    /// The reply is out: remember the message, then ack it. A marker that cannot
+    /// The reply is out: remember the turn's messages, then ack them. A marker that cannot
     /// be written is logged rather than failing the message, because the reply
     /// has already been sent and leaving it unacked would guarantee the
     /// duplicate the marker exists to prevent.
     async fn finish(
         &self,
-        msg: &async_nats::jetstream::Message,
-        event: &InboundEvent,
+        batch: &mut Vec<Inbound>,
     ) -> Result<(), PipelineError<P::Error, S::Error, <O as SendText<D::ReplyTo>>::Error>> {
-        if let Err(e) = self.store.mark_handled(&event.endpoint, &event.message_ref).await {
-            warn!(error = %e, endpoint = %event.endpoint, message = %event.message_ref, "Could not record the message as handled; a redelivery would answer it again");
+        for Inbound { event, .. } in batch.iter() {
+            if let Err(e) = self.store.mark_handled(&event.endpoint, &event.message_ref).await {
+                warn!(error = %e, endpoint = %event.endpoint, message = %event.message_ref, "Could not record the message as handled; a redelivery would answer it again");
+            }
         }
-        ack(msg).await
+        ack_all(batch).await
     }
 
     /// Everything after decoding: identity, conversation, prompt, reply.
     async fn process(
         &self,
         turn: &Turn<D::ReplyTo>,
+        batch: &mut Vec<Inbound>,
     ) -> Result<(), PipelineError<P::Error, S::Error, <O as SendText<D::ReplyTo>>::Error>> {
         let mut live = LiveReply::new();
-        let answered = self.answer(turn, &mut live).await;
+        let answered = self.answer(turn, batch, &mut live).await;
         // A failed turn is redelivered and answered again in new messages, so
         // what it showed is marked rather than left looking like the answer. A
         // failed ack is not such a failure: it comes after the reply is
@@ -616,20 +605,32 @@ where
         answered
     }
 
-    /// [`process`](Self::process), showing the reply through `live`.
+    /// [`process`](Self::process), showing the reply through `live`. Messages
+    /// acked on the way leave `batch`, so what is left of it when this fails is
+    /// what is still to be settled.
     async fn answer(
         &self,
         turn: &Turn<D::ReplyTo>,
+        batch: &mut Vec<Inbound>,
         live: &mut LiveReply<<O as SendText<D::ReplyTo>>::Message>,
     ) -> Result<(), PipelineError<P::Error, S::Error, <O as SendText<D::ReplyTo>>::Error>> {
-        let (msg, event, reply_to) = (&turn.msg, &turn.event, turn.reply_to);
+        let reply_to = turn.reply_to;
         // Delivery is at least once: a turn whose reply went out but whose ack
         // did not reach the server comes back. Answering it again would repeat
         // the agent's work and the user's reply, so it is acked and dropped.
-        if self.store.is_handled(&event.endpoint, &event.message_ref).await? {
-            info!(endpoint = %event.endpoint, message = %event.message_ref, "Message already answered; acking the redelivery");
-            return ack(msg).await;
+        let mut next = 0;
+        while let Some(Inbound { msg, event, .. }) = batch.get(next) {
+            if self.store.is_handled(&event.endpoint, &event.message_ref).await? {
+                info!(endpoint = %event.endpoint, message = %event.message_ref, "Message already answered; acking the redelivery");
+                ack(msg).await?;
+                batch.remove(next);
+            } else {
+                next += 1;
+            }
         }
+        let Some(event) = &merged(batch) else {
+            return Ok(());
+        };
 
         let principal = match self.store.principal_for(&event.endpoint).await? {
             Some(principal) => principal,
@@ -637,7 +638,7 @@ where
                 Some(principal) => principal,
                 None => {
                     info!(endpoint = %event.endpoint, "Unknown endpoint; ignoring (no principal linked)");
-                    return ack(msg).await;
+                    return ack_all(batch).await;
                 }
             },
         };
@@ -676,16 +677,16 @@ where
             }
         };
 
-        match turn.new_session {
+        match new_session(batch) {
             None => {}
             Some(NewSession::Authorized) => {
                 self.release_current_session(&conversation_id, &mut record).await?;
-                if event.text.is_none() {
+                if !event.has_content() {
                     self.outbound
                         .send_text(reply_to, NEW_SESSION_ACKNOWLEDGEMENT)
                         .await
                         .map_err(PipelineError::SendText)?;
-                    return self.finish(msg, event).await;
+                    return self.finish(batch).await;
                 }
             }
             Some(NewSession::Refused) => {
@@ -700,8 +701,8 @@ where
             }
         }
 
-        if event.text.is_none() {
-            return ack(msg).await;
+        if !event.has_content() {
+            return ack_all(batch).await;
         }
 
         let mut active_session = match record.current_session.clone() {
@@ -739,7 +740,7 @@ where
             .await
         else {
             live.mark(self.outbound, reply_to, REPLY_STOPPED).await;
-            return self.stopped(msg, turn.lane()).await;
+            return self.stopped(batch, turn.lane()).await;
         };
         let outcome = match prompted {
             Ok(outcome) => outcome,
@@ -782,7 +783,7 @@ where
                         "Released the session opened to repair a suspected loss; /new stopped its turn"
                     );
                     live.mark(self.outbound, reply_to, REPLY_STOPPED).await;
-                    return self.stopped(msg, turn.lane()).await;
+                    return self.stopped(batch, turn.lane()).await;
                 };
                 match retried {
                     Ok(outcome) => {
@@ -887,6 +888,6 @@ where
             }
         }
 
-        self.finish(msg, event).await
+        self.finish(batch).await
     }
 }
