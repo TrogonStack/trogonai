@@ -311,6 +311,7 @@ fn seed_large_conversation(profile: &Profile, session: &str) -> String {
                 images: Vec::new(),
                 work_id: None,
                 message_id: None,
+                operations: Vec::new(),
             }),
             ConversationEvent::Assistant(ConversationAssistant {
                 text: format!("LARGE_REPLAY_SAVED_ANSWER_{index}"),

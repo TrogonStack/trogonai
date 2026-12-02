@@ -115,6 +115,7 @@ fn assistant_turn() -> HistoryTurn {
             images: Vec::new(),
             work_id: Some(WorkId::new("job-9").expect("a work id")),
             message_id: None,
+            operations: Vec::new(),
         },
         assistant: "done".to_owned(),
         execution: execution(),
@@ -149,6 +150,7 @@ fn a_provider_executed_web_search_result_survives_a_durable_round_trip() {
             images: Vec::new(),
             work_id: None,
             message_id: None,
+            operations: Vec::new(),
         },
         assistant: "Here is what I found.".to_owned(),
         execution: ExecutionMemory {
@@ -419,6 +421,7 @@ fn a_snapshot_is_written_by_where_it_sits_in_the_session_not_where_it_was_captur
         }],
         work_id: None,
         message_id: None,
+        operations: Vec::new(),
     };
     let record = durable_user_turn_json(&user);
     assert_eq!(record["images"][0]["snapshot_path"], "images/shot.png");
@@ -456,6 +459,32 @@ fn a_message_id_is_kept_beside_the_turn_and_read_back() {
         parse_durable_user_turn(&durable_user_turn_json(&with_work)),
         Ok(with_work)
     );
+}
+
+#[test]
+fn the_prompts_a_client_named_are_kept_beside_the_turn_and_read_back() {
+    let mut user = UserTurn::new("go");
+    for answer in [None, Some(json!({ "messageId": "m1" }))] {
+        user.operations.push(TurnOperation {
+            id: OperationId::new("op-1").expect("an id"),
+            fingerprint: ContentHash::of(b"go"),
+            answer,
+        });
+    }
+    let record = durable_user_turn_json(&user);
+    assert_eq!(parse_durable_user_turn(&record), Ok(user));
+
+    for broken in [
+        json!([]),
+        json!("op-1"),
+        json!([{ "id": "op-1", "answer": null }]),
+        json!([{ "id": "op-1", "fingerprint": "short", "answer": null }]),
+        json!([{ "id": "", "fingerprint": ContentHash::of(b"go").to_string(), "answer": null }]),
+    ] {
+        let mut record = record.clone();
+        record["operations"] = broken;
+        assert_eq!(parse_durable_user_turn(&record), Err(SessionFormatError::Malformed));
+    }
 }
 
 #[test]

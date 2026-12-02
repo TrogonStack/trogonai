@@ -4,6 +4,7 @@ use crate::active_session::ActiveSessionState;
 use crate::jsonrpc::{RpcError, error_code};
 use crate::prompt::context::AcpContext;
 use crate::prompt::handle_prompt::SharedTurn;
+use crate::prompt::history_turn::give_up_kept_turn;
 use crate::prompt::recovery_checkpoint::kept_checkpoint;
 use crate::prompt_seam::TerminalOutcome;
 use crate::server::ServerHost;
@@ -133,10 +134,15 @@ impl<Transport> AcpContext<Transport> {
     pub async fn commit_context_compaction(
         &self,
         summary: CompactedSummaryHistoryTurn,
-        active_prefix: Option<AssistantHistoryTurn>,
+        mut active_prefix: Option<AssistantHistoryTurn>,
         retained_from: Option<ContextHistoryCut>,
     ) -> Result<(), CompactionCommitError> {
         let handles = self.handles();
+        // The commit clears the turn's checkpoint, so what the turn did so far
+        // has to say whose it is until the next one.
+        if let Some(prefix) = &mut active_prefix {
+            self.keep_operations(&mut prefix.user.operations, None);
+        }
         let summary = commit_compaction(
             &handles.session,
             &handles.host,
@@ -203,10 +209,11 @@ pub(crate) async fn compact_prompt<T: trogonai_harness_host::http::HttpTransport
 async fn run_compaction<T: trogonai_harness_host::http::HttpTransport + Clone + 'static>(
     handles: &crate::prompt_seam::PromptHandles<T>,
 ) -> Result<CompactedSummaryHistoryTurn, CompactionCommitError> {
-    let history = {
+    let current = || {
         let runtime = handles.session.runtime.borrow();
         runtime.history()[runtime.context_history_start()..].to_vec()
     };
+    let mut history = current();
     let raw = trogonai_harness_session::context_history::raw_history_turn_count(&history);
     if raw < 2 {
         return Err(CompactionCommitError::new("there is no older context to compact"));
@@ -221,6 +228,18 @@ async fn run_compaction<T: trogonai_harness_host::http::HttpTransport + Clone + 
         return Err(CompactionCommitError::new(
             "an interrupted turn must be resolved before compaction",
         ));
+    }
+    // Committing a compaction clears the checkpoint of a turn that was cut off.
+    let kept = if handles.session.journal.is_attached() {
+        None
+    } else {
+        kept_checkpoint(&handles.session, handles.session.log.lock().await.as_ref())
+    };
+    if let Some(kept) = kept {
+        give_up_kept_turn(&handles.session, kept, &handles.host)
+            .await
+            .map_err(|error| CompactionCommitError::new(error.to_string()))?;
+        history = current();
     }
     let retain = history
         .iter()

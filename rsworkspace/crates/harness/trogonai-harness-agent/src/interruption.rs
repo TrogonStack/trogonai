@@ -184,6 +184,9 @@ impl InterruptionRecord {
         };
 
         self.persisted = true;
+        finalization
+            .closing()
+            .note_ending(TurnPresentationOutcome::Interrupted, None);
         let propagated = finalization.closing().propagate_history_turn(finished.0.clone()).await;
         trace_interrupted_persistence(runtime, &turn, assistant.as_deref());
         finalization
@@ -238,6 +241,9 @@ impl InterruptionRecord {
         };
 
         self.persisted = true;
+        finalization
+            .closing()
+            .note_ending(TurnPresentationOutcome::Failed, None);
         let propagated = finalization.closing().propagate_history_turn(history).await;
         let prompt_bytes = user.text.len();
         let partial_assistant_bytes = partial_assistant.len();

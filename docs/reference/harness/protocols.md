@@ -68,6 +68,18 @@ reused for a different prompt is invalid params. A prompt refused before its
 message was accepted records nothing, so its key can be sent again. Version
 `1` names an operation with `_meta.trogonai.operationId` instead, unchanged.
 
+A named prompt is stored with its turn, so a retry is recognized after the
+agent restarts and the session is loaded or resumed, for the last 64 operations
+in its history. A retry of a finished turn is answered as the first attempt was.
+A turn cut off before it ended, such as by a kill, depends on the version: a
+version `2` retry is answered with the same `messageId` and runs nothing, and a
+version `1` retry continues the saved turn, as `continueRecovery` does, without
+running an interrupted tool again. Once a new prompt has given the cut-off turn
+up, a version `1` retry of it is answered `cancelled`. A prompt cut off before
+its turn's first checkpoint, and a `/compact` prompt, are not stored, so a retry
+runs. A journaled session keeps its own record of its inputs, and a fork does
+not inherit operations.
+
 A version `2` turn keeps the id its message was accepted under in the session's
 stored history, as an optional `message_id` beside the turn's text and images,
 and a replay of that turn names the message the same way. A turn no version `2`

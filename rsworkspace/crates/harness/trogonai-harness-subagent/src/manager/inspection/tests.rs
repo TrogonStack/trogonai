@@ -117,6 +117,7 @@ fn a_conversation_turn_carries_both_sides_and_its_work() {
             images: Vec::new(),
             work_id: Some(WorkId::new("w1").expect("an id is text")),
             message_id: None,
+            operations: Vec::new(),
         },
         assistant: "answer".to_owned(),
         execution: ExecutionMemory::default(),

@@ -58,6 +58,7 @@ fn publication_digest_streams_large_journals_and_refuses_early_eof() {
                     images: Vec::new(),
                     work_id: None,
                     message_id: None,
+                    operations: Vec::new(),
                 }),
                 ConversationEvent::Assistant(crate::conversation_event::ConversationAssistant {
                     text: "reply".to_owned(),

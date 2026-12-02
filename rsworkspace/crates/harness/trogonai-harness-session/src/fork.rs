@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use trogonai_harness_host::private_state::PrivateStore;
 
+use trogonai_harness_types::history::HistoryTurn;
 use trogonai_harness_types::id::SessionId;
 
 use crate::child_store::{Mode, SessionChildCapability};
@@ -175,6 +176,10 @@ impl SessionStore {
         let context_start = recovered.history.context_start().min(point.history_index);
         let mut turns = recovered.history.into_turns();
         turns.truncate(point.history_index);
+        // A client names its prompts within one session, and the fork is another.
+        for user in turns.iter_mut().filter_map(HistoryTurn::user_mut) {
+            user.operations.clear();
+        }
         recovered.history =
             DurableHistory::restored(turns, context_start).unwrap_or_else(|| DurableHistory::new(Vec::new()));
         recovered.recovery_checkpoint = None;

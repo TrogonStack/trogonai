@@ -479,13 +479,18 @@ impl QueuedPrompt {
     }
 
     /// What the model is handed when this prompt becomes a turn.
+    ///
+    /// A prompt that continues a saved turn is that turn, so it keeps what
+    /// clients were told the turn goes by.
     #[must_use]
     pub fn user_turn(&self) -> UserTurn {
+        let saved = self.recovery.as_ref().map(|recovery| &recovery.checkpoint.user);
         UserTurn {
             text: self.prompt.clone(),
             images: self.images.clone(),
             work_id: None,
-            message_id: None,
+            message_id: saved.and_then(|saved| saved.message_id.clone()),
+            operations: saved.map(|saved| saved.operations.clone()).unwrap_or_default(),
         }
     }
 

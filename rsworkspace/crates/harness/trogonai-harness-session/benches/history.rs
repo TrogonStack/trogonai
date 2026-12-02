@@ -63,6 +63,7 @@ fn log() -> String {
                 images: Vec::new(),
                 work_id: None,
                 message_id: None,
+                operations: Vec::new(),
             }),
             ConversationEvent::Assistant(ConversationAssistant {
                 text: format!("answer {index}"),

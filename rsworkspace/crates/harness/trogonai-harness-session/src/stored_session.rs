@@ -240,6 +240,7 @@ fn parse_user_turn(value: &Value) -> Result<UserTurn, SessionFormatError> {
         images: parse_images(entry.get("images"))?,
         work_id: None,
         message_id: None,
+        operations: Vec::new(),
     })
 }
 

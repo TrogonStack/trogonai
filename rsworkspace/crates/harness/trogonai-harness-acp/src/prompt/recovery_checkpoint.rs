@@ -262,6 +262,7 @@ impl<Transport> RecoveryCheckpointStore for AcpContext<Transport> {
             session.publish_kernel_snapshot(Some(checkpoint));
             return Ok(());
         }
+        self.keep_prompt_identity(&mut checkpoint.user, None);
         if checkpoint.disposition == trogonai_harness_session::durable_state::RecoveryCheckpointDisposition::Continuable
         {
             session.publish_kernel_snapshot(Some(checkpoint.clone()));

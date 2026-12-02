@@ -26,6 +26,7 @@ fn pending(id: u64, phase: Phase, text: &str) -> Record {
             images: Vec::new(),
             work_id: None,
             message_id: None,
+            operations: Vec::new(),
         },
         skills: Vec::new(),
         live_turn: Some(trogonai_harness_types::TurnId::new(id)),
