@@ -315,8 +315,9 @@ pub(super) async fn tenant_holding_quota(
     cpu: u32,
     wall: u32,
 ) -> anyhow::Result<()> {
-    core.quota.check_and_reserve(tenant, cpu, wall, 1_000, 1_000).await?;
-    core.quota.increment_active_leases(tenant).await?;
+    let limits = AttemptQuotaLimits::caps(1_000, 1_000);
+    core.quota.check_and_reserve(tenant, cpu, wall, &limits).await?;
+    core.quota.increment_active_leases(tenant, &limits).await?;
     Ok(())
 }
 

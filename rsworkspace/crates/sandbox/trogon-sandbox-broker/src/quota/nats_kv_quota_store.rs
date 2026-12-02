@@ -106,17 +106,23 @@ impl NatsKvQuotaStore {
         }
     }
 
-    async fn mutate_record<F>(&self, tenant: &TenantId, f: F) -> Result<(), QuotaStoreError>
+    /// Changes the tenant's record, creating it with the configured caps in `limits` when there is none.
+    async fn mutate_record<F>(
+        &self,
+        tenant: &TenantId,
+        limits: &AttemptQuotaLimits,
+        f: F,
+    ) -> Result<(), QuotaStoreError>
     where
         F: FnMut(&mut QuotaRecord),
     {
         let (key, legacy) = nats_kv_keys(tenant);
-        self.mutate_record_at(&key, &legacy, Some(QuotaRecord::on_demand()), f)
+        self.mutate_record_at(&key, &legacy, Some(QuotaRecord::with_limits(limits)), f)
             .await
     }
 
     /// Changes the tenant's record if it has one. For changes that only give usage back: a record created for one
-    /// would hold no usage, yet fix the tenant's caps for the month at the built-in defaults.
+    /// would hold no usage.
     async fn mutate_existing_record<F>(&self, tenant: &TenantId, f: F) -> Result<(), QuotaStoreError>
     where
         F: FnMut(&mut QuotaRecord),
@@ -268,8 +274,7 @@ impl QuotaStore for NatsKvQuotaStore {
         tenant: &TenantId,
         cpu_seconds: u32,
         ttl_seconds: u32,
-        default_cpu_cap: u32,
-        default_wall_cap: u32,
+        limits: &AttemptQuotaLimits,
     ) -> Result<(), LeaseError> {
         let (key, legacy) = nats_kv_keys(tenant);
 
@@ -281,7 +286,7 @@ impl QuotaStore for NatsKvQuotaStore {
                     });
                 }
                 Ok(None) => {
-                    let mut record = QuotaRecord::new(default_cpu_cap, default_wall_cap);
+                    let mut record = QuotaRecord::with_limits(limits);
                     if record.would_exceed(cpu_seconds, ttl_seconds) {
                         return Err(LeaseError::QuotaExceeded { tenant: tenant.clone() });
                     }
@@ -358,12 +363,13 @@ impl QuotaStore for NatsKvQuotaStore {
         month_of_refund: SystemTime,
         cpu_seconds: u32,
         wall_seconds: u32,
+        limits: &AttemptQuotaLimits,
     ) -> Result<bool, QuotaStoreError> {
         let (year, month) = month_of(month_of_refund)?;
         let key = quota_kv_key_for_month(tenant, year, month);
         let legacy = legacy_quota_kv_key_for_month(tenant, year, month);
         let mut applied = false;
-        self.mutate_record_at(&key, &legacy, Some(QuotaRecord::on_demand()), |record| {
+        self.mutate_record_at(&key, &legacy, Some(QuotaRecord::with_limits(limits)), |record| {
             applied = record.refund_release_once(release_id.as_str(), unix_seconds(), cpu_seconds, wall_seconds);
         })
         .await?;
@@ -423,8 +429,12 @@ impl QuotaStore for NatsKvQuotaStore {
         }
     }
 
-    async fn increment_active_leases(&self, tenant: &TenantId) -> Result<(), QuotaStoreError> {
-        self.mutate_record(tenant, |record| {
+    async fn increment_active_leases(
+        &self,
+        tenant: &TenantId,
+        limits: &AttemptQuotaLimits,
+    ) -> Result<(), QuotaStoreError> {
+        self.mutate_record(tenant, limits, |record| {
             record.increment_active_leases();
         })
         .await
@@ -520,8 +530,13 @@ impl QuotaStore for NatsKvQuotaStore {
         }
     }
 
-    async fn record_prewarm_dispatch(&self, tenant: &TenantId, cpu_seconds: u32) -> Result<(), QuotaStoreError> {
-        self.mutate_record(tenant, |record| {
+    async fn record_prewarm_dispatch(
+        &self,
+        tenant: &TenantId,
+        cpu_seconds: u32,
+        limits: &AttemptQuotaLimits,
+    ) -> Result<(), QuotaStoreError> {
+        self.mutate_record(tenant, limits, |record| {
             record.prewarm.record_dispatch(cpu_seconds);
         })
         .await
