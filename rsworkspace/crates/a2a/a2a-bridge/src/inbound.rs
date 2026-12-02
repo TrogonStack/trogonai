@@ -280,13 +280,18 @@ impl GatewayUnaryPublish for AsyncNatsTokenGatewayUnary {
         let client = connect_as_caller(&self.nats, caller_jwt, self.connect_timeout)
             .await
             .map_err(|e| BridgeError::NatsPublish(e.to_string()))?;
-        // request_with_headers itself has no deadline — without this
-        // wrapper a hung gateway responder blocks the inbound HTTPS
-        // request indefinitely and the configured RPC timeout is silently
-        // ignored.
+        // The request carries the configured RPC timeout, because async-nats
+        // would otherwise give up at its own default (10 s) whatever the
+        // configuration says. The outer timeout also bounds sending it.
         tokio::time::timeout(
             self.rpc_timeout.get(),
-            client.request_with_headers(subject.to_owned(), headers, payload),
+            trogon_nats::RequestClient::request_with_headers_and_timeout(
+                &client,
+                subject.to_owned(),
+                headers,
+                payload,
+                self.rpc_timeout.get(),
+            ),
         )
         .await
         .map_err(|_| BridgeError::NatsPublish(format!("gateway RPC exceeded {:?}", self.rpc_timeout.get())))?
