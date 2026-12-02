@@ -78,7 +78,7 @@ fn bytes_a_delivery_was_shown_stay_in_place_until_it_commits() {
     // Output that arrives while the delivery is pending goes after it.
     output.append(&b"y".repeat(100));
     output.append(b"END\n");
-    assert!(output.pending().starts_with(&first));
+    assert_eq!(output.pending(), first.as_slice());
 
     output.delivered(first.len());
     let next = shown(&mut output);
@@ -130,17 +130,45 @@ fn output_that_fits_the_allowance_is_kept_whole_even_across_a_character() {
 }
 
 #[test]
-fn asking_again_for_a_delivery_that_was_never_taken_holds_no_more() {
-    let mut output = retained(30, &[b"BEGIN\n", &b"x".repeat(100)]);
-    let first = output.pending().to_vec();
-    for _ in 0..50 {
-        output.append(&b"y".repeat(100));
-        assert_eq!(output.pending(), first.as_slice());
+fn a_delivery_retried_after_it_was_not_taken_shows_what_one_never_shown_would() {
+    let chunks: [&[u8]; 4] = [b"BEGIN\n", &[b'x'; 100], &[b'y'; 100], b"\nEND\n"];
+    let mut never_shown = retained(30, &chunks);
+    let mut retried = RetainedOutput::new(30);
+    for chunk in chunks {
+        retried.append(chunk);
+        retried.pending();
+        retried.withdraw();
     }
-    assert!(output.head.len() + output.tail.len() <= first.len() + 30);
 
-    output.delivered(first.len());
-    let next = shown(&mut output);
-    assert!(next.starts_with("[... "), "{next:?}");
-    assert!(next.ends_with("yyy"), "{next:?}");
+    assert_eq!(shown(&mut retried), shown(&mut never_shown));
+}
+
+#[test]
+fn retried_deliveries_hold_no_more_than_the_allowance() {
+    let mut output = RetainedOutput::new(30);
+    output.append(b"BEGIN\n");
+    for _ in 0..1000 {
+        output.pending();
+        output.withdraw();
+        output.append(b"0123456789\n");
+    }
+
+    let text = shown(&mut output);
+    assert!(text.len() <= 30 + 1 + truncation_line(10_000).len(), "{text:?}");
+    assert!(text.starts_with("BEGIN\n"), "{text:?}");
+    assert!(text.ends_with("0123456789\n"), "{text:?}");
+}
+
+#[test]
+fn output_within_the_allowance_survives_a_retried_delivery_whole() {
+    let mut output = retained(30, &[b"one\n"]);
+    output.pending();
+    output.withdraw();
+    output.append(b"two\n");
+    output.pending();
+    output.withdraw();
+    output.append(b"three\n");
+
+    assert!(!output.is_clipped());
+    assert_eq!(shown(&mut output), "one\ntwo\nthree\n");
 }

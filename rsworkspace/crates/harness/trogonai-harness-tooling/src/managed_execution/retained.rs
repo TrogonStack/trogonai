@@ -20,11 +20,24 @@ pub(super) struct RetainedOutput {
     /// The first bytes since the last delivery, and everything a pending
     /// delivery was shown, which must stay byte for byte until it commits.
     head: Vec<u8>,
-    /// How much of the head a pending delivery was shown.
-    shown: usize,
+    /// The delivery shown and not yet taken, if any.
+    shown: Option<Shown>,
     /// The latest bytes, at most the tail's share of the allowance.
     tail: VecDeque<u8>,
     /// Bytes dropped between the head and the tail.
+    omitted: usize,
+}
+
+/// A delivery's place in the head, and what to undo if it is never taken.
+#[derive(Debug, Clone, Copy)]
+struct Shown {
+    /// How much of the head it was shown.
+    len: usize,
+    /// Where the head ended before the delivery was laid out.
+    head_end: usize,
+    /// Where the bytes laid out from the tail start, after any marker line.
+    tail_start: usize,
+    /// The bytes the marker line counted.
     omitted: usize,
 }
 
@@ -33,7 +46,7 @@ impl RetainedOutput {
         Self {
             limit,
             head: Vec::new(),
-            shown: 0,
+            shown: None,
             tail: VecDeque::new(),
             omitted: 0,
         }
@@ -65,7 +78,7 @@ impl RetainedOutput {
             }
             // The head is closing: a character it cut short moves to the tail,
             // where the rest of it follows.
-            let keep = utf8_prefix_end(&self.head).max(self.shown);
+            let keep = utf8_prefix_end(&self.head).max(self.shown());
             self.tail.extend(self.head.drain(keep..));
             // A delivery already showed the start of that character, so it
             // stays in the head, and the bytes that finish it join it there
@@ -92,39 +105,66 @@ impl RetainedOutput {
     /// middle was dropped saying how much of it there was.
     ///
     /// What is returned stays in place, unchanged, until [`Self::delivered`]
-    /// takes it: later output is added after it and never cuts into it.
+    /// takes it or [`Self::withdraw`] puts it back: later output is added after
+    /// it and never cuts into it, and asking again meanwhile returns it as it
+    /// was.
     pub(super) fn pending(&mut self) -> &[u8] {
-        // A delivery that was shown and never taken is offered again as it was:
-        // later output waits in the tail, which stays bounded, so asking again
-        // and again holds no more.
-        if self.shown > 0 {
-            return &self.head[..self.shown];
+        if let Some(shown) = self.shown {
+            return &self.head[..shown.len];
         }
+        let head_end = self.head.len();
+        let mut omitted = 0;
         if self.omitted > 0 {
             let partial = utf8_suffix_start(self.tail.make_contiguous());
             self.tail.drain(..partial);
-            self.omitted += partial;
-            // Bytes already shown end that delivery, not a line of this one.
-            if self.head.len() > self.shown && self.head.last().is_some_and(|byte| *byte != b'\n') {
+            omitted = std::mem::take(&mut self.omitted) + partial;
+            if self.head.last().is_some_and(|byte| *byte != b'\n') {
                 self.head.push(b'\n');
             }
-            self.head.extend_from_slice(truncation_line(self.omitted).as_bytes());
-            self.omitted = 0;
+            self.head.extend_from_slice(truncation_line(omitted).as_bytes());
         }
+        let tail_start = self.head.len();
         self.head.extend(self.tail.drain(..));
-        self.shown = self.head.len();
+        self.shown = Some(Shown {
+            len: self.head.len(),
+            head_end,
+            tail_start,
+            omitted,
+        });
         &self.head
     }
 
-    /// How many bytes the last delivery was shown that it has not yet taken.
-    pub(super) const fn shown(&self) -> usize {
-        self.shown
+    /// Puts a delivery that was shown and will not be taken back as held
+    /// output, as if it had never been laid out, so retrying a delivery holds
+    /// no more than the allowance.
+    pub(super) fn withdraw(&mut self) {
+        let Some(shown) = self.shown.take() else {
+            return;
+        };
+        let returned = self.head.split_off(shown.tail_start);
+        self.head.truncate(shown.head_end);
+        let mut later = std::mem::take(&mut self.tail);
+        let later_omitted = std::mem::replace(&mut self.omitted, shown.omitted);
+        self.append(&returned);
+        if later_omitted > 0 {
+            // Output since the delivery overflowed, so what it returned no
+            // longer adjoins what is kept of the latest bytes.
+            self.omitted += self.tail.len() + later_omitted;
+            self.tail = later;
+        } else {
+            self.append(later.make_contiguous());
+        }
     }
 
-    /// Drops the first `bytes` a delivery showed, once it has committed.
+    /// How many bytes the last delivery was shown that it has not yet taken.
+    pub(super) fn shown(&self) -> usize {
+        self.shown.map_or(0, |shown| shown.len)
+    }
+
+    /// Drops the bytes a delivery showed, once it has committed.
     pub(super) fn delivered(&mut self, bytes: usize) {
         self.head.drain(..bytes);
-        self.shown = self.shown.saturating_sub(bytes);
+        self.shown = None;
     }
 }
 

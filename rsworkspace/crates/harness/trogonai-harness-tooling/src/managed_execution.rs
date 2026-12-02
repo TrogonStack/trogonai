@@ -1059,12 +1059,7 @@ impl Runtime {
     /// Cancels delivery without advancing, so the same suffix can be replayed.
     pub fn cancel_delivery(&self, execution_id: &str, reservation_id: u64) -> Result<(), ManagedExecutionError> {
         let entry = self.entry(execution_id)?;
-        let mut data = entry.lock();
-        data.delivery = data
-            .delivery
-            .cancel(reservation_id)
-            .map_err(|_| ManagedExecutionError::UnknownReservation)?;
-        Ok(())
+        Self::cancel_entry_delivery(&entry, reservation_id)
     }
 
     /// Commits a reservation without requiring its execution identity.
@@ -1076,11 +1071,18 @@ impl Runtime {
     /// Cancels a reservation without requiring its execution identity.
     pub fn cancel_reservation(&self, reservation_id: u64) -> Result<(), ManagedExecutionError> {
         let entry = self.entry_for_reservation(reservation_id)?;
+        Self::cancel_entry_delivery(&entry, reservation_id)
+    }
+
+    /// Releases a reservation and puts the output it was shown back, so the
+    /// next delivery replays it along with whatever arrived since.
+    fn cancel_entry_delivery(entry: &Entry, reservation_id: u64) -> Result<(), ManagedExecutionError> {
         let mut data = entry.lock();
         data.delivery = data
             .delivery
             .cancel(reservation_id)
             .map_err(|_| ManagedExecutionError::UnknownReservation)?;
+        data.output.withdraw();
         Ok(())
     }
 
