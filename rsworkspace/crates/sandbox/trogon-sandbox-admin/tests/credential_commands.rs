@@ -1,24 +1,22 @@
-//! Runs the `credential` commands against a private NATS server: set, list, rotate, migrate and
+//! Runs the `credential` commands against a private NATS server: set, list, rotate and
 //! revoke-token, through the library and through the binary.
 
 use std::error::Error;
 use std::process::Stdio;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use async_nats::jetstream;
-use bytes::Bytes;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 use trogon_nats::test_support::JetStreamTestServer;
-use trogon_sandbox_admin::credential::{self, MigrateRequest};
+use trogon_sandbox_admin::credential;
 use trogon_sandbox_admin::{AdminError, Console};
 use trogon_sandbox_contract::{CredentialId, CredentialProvider, CredentialScope, ShortLivedToken, TenantId, TokenId};
 use trogon_sandbox_credential_broker::{
     BrokerService, CredentialBroker, CredentialMaterial, CredentialStore, InMemoryAuditLogger, InMemoryCredentialStore,
-    InMemoryTokenStore, InProcessKey, KmsProvider, NatsKvCredentialStore, TokenStore,
+    InMemoryTokenStore, InProcessKey, NatsKvCredentialStore, TokenStore,
 };
-use trogon_sandbox_protocol::subjects::credential_kv_bucket;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -76,29 +74,6 @@ async fn set(js: &jetstream::Context, id: &str, password: &str) -> TestResult {
     )
     .await?;
     Ok(())
-}
-
-/// Writes a record the way the format before envelopes did: sealed with no associated data.
-async fn seed_legacy(js: &jetstream::Context, id: &str, password: &str) -> TestResult {
-    let (ciphertext, nonce) = key().encrypt(&[], &serde_json::to_vec(&material(password))?).await?;
-    let record = serde_json::json!({
-        "version": 1,
-        "last_rotated": serde_json::to_value(SystemTime::now())?,
-        "nonce": nonce,
-        "ciphertext": ciphertext,
-    });
-    let bucket = js.get_key_value(credential_kv_bucket(REGISTRY)).await?;
-    bucket.put(id, Bytes::from(serde_json::to_vec(&record)?)).await?;
-    Ok(())
-}
-
-async fn migrate(js: &jetstream::Context, request: MigrateRequest) -> (Result<(), AdminError>, Buffers) {
-    let mut buffers = Buffers::default();
-    let result = {
-        let mut console = Console::new(&mut buffers.out, &mut buffers.err);
-        credential::migrate(js.clone(), key(), request, &mut console).await
-    };
-    (result, buffers)
 }
 
 #[tokio::test]
@@ -218,102 +193,6 @@ async fn rotate_bumps_the_version_and_keeps_the_material() -> TestResult {
 }
 
 #[tokio::test]
-async fn migrate_dry_run_reports_without_writing_then_a_real_run_rewrites() -> TestResult {
-    let server = JetStreamTestServer::start().await;
-    let js = server.jetstream().await;
-    set(&js, "current", "new").await?;
-    seed_legacy(&js, "old", "legacy-pass").await?;
-
-    let request = |dry_run| -> Result<MigrateRequest, Box<dyn Error>> {
-        Ok(MigrateRequest {
-            tenant: tenant()?,
-            provider: Some(REGISTRY),
-            dry_run,
-            only: Vec::new(),
-        })
-    };
-
-    let (dry, dry_buffers) = migrate(&js, request(true)?).await;
-    dry?;
-    let out = dry_buffers.out();
-    assert!(out.contains("would migrate registry old"), "{out}");
-    assert!(out.contains("legacy remaining 1 (dry run)"), "{out}");
-
-    let (real, real_buffers) = migrate(&js, request(false)?).await;
-    real?;
-    let out = real_buffers.out();
-    assert!(out.contains("migrated registry old"), "{out}");
-    assert!(
-        out.contains("migrated 1, would migrate 0, failed 0, legacy remaining 0"),
-        "{out}"
-    );
-
-    let strict = NatsKvCredentialStore::new(js.clone(), Arc::new(key())).with_legacy_reads(false);
-    assert_eq!(
-        strict
-            .get_material(REGISTRY, &tenant()?, &CredentialId::new("old"))
-            .await?,
-        material("legacy-pass")
-    );
-
-    let (again, again_buffers) = migrate(&js, request(false)?).await;
-    again?;
-    assert!(again_buffers.out().contains("migrated 0"), "{}", again_buffers.out());
-    Ok(())
-}
-
-#[tokio::test]
-async fn migrate_with_named_ids_leaves_the_others_and_every_provider_is_visited() -> TestResult {
-    let server = JetStreamTestServer::start().await;
-    let js = server.jetstream().await;
-    set(&js, "current", "new").await?;
-    seed_legacy(&js, "first", "a").await?;
-    seed_legacy(&js, "second", "b").await?;
-
-    let (result, buffers) = migrate(
-        &js,
-        MigrateRequest {
-            tenant: tenant()?,
-            provider: None,
-            dry_run: false,
-            only: vec![CredentialId::new("first")],
-        },
-    )
-    .await;
-    result?;
-    let out = buffers.out();
-    assert!(out.contains("migrated registry first"), "{out}");
-    assert!(!out.contains("migrated registry second"), "{out}");
-    assert!(
-        out.contains("migrated 1, would migrate 0, failed 0, legacy remaining 1"),
-        "{out}"
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn migrate_fails_on_a_record_that_cannot_be_read() -> TestResult {
-    let server = JetStreamTestServer::start().await;
-    let js = server.jetstream().await;
-    set(&js, "current", "new").await?;
-    let bucket = js.get_key_value(credential_kv_bucket(REGISTRY)).await?;
-    bucket.put("broken", Bytes::from_static(b"not json")).await?;
-
-    let (result, _) = migrate(
-        &js,
-        MigrateRequest {
-            tenant: tenant()?,
-            provider: Some(REGISTRY),
-            dry_run: false,
-            only: Vec::new(),
-        },
-    )
-    .await;
-    assert!(result.is_err());
-    Ok(())
-}
-
-#[tokio::test]
 async fn revoke_token_invalidates_a_token_through_the_broker() -> TestResult {
     let server = JetStreamTestServer::start().await;
     let client = server.client().await;
@@ -397,7 +276,7 @@ async fn binary(url: &str, args: &[&str], stdin: Option<&str>) -> Result<std::pr
 }
 
 #[tokio::test]
-async fn the_binary_sets_lists_rotates_and_migrates_credentials() -> TestResult {
+async fn the_binary_sets_lists_and_rotates_credentials() -> TestResult {
     let server = JetStreamTestServer::start().await;
     let url = server.address();
 
@@ -423,33 +302,6 @@ async fn the_binary_sets_lists_rotates_and_migrates_credentials() -> TestResult 
     assert!(rotated.status.success(), "{}", String::from_utf8_lossy(&rotated.stderr));
     assert!(String::from_utf8_lossy(&rotated.stdout).contains("rotated pull to version 2"));
 
-    let js = server.jetstream().await;
-    seed_legacy(&js, "old", "legacy-pass").await?;
-    let dry = binary(
-        url,
-        &["credential", "migrate", "--tenant", "acme", "--dry-run", "registry"],
-        None,
-    )
-    .await?;
-    assert!(dry.status.success(), "{}", String::from_utf8_lossy(&dry.stderr));
-    assert!(String::from_utf8_lossy(&dry.stdout).contains("would migrate registry old"));
-
-    let real = binary(
-        url,
-        &[
-            "credential",
-            "migrate",
-            "--tenant",
-            "acme",
-            "--credential-id",
-            "old",
-            "registry",
-        ],
-        None,
-    )
-    .await?;
-    assert!(real.status.success(), "{}", String::from_utf8_lossy(&real.stderr));
-    assert!(String::from_utf8_lossy(&real.stdout).contains("migrated registry old"));
     Ok(())
 }
 

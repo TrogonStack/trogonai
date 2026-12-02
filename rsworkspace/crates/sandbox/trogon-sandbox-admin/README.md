@@ -13,7 +13,7 @@ function that writes to a `Console`; the binary only parses flags and dispatches
 - `lease clear-freeze | retry-freeze` resolve a pause or resume the broker gave up settling.
 - `worker cordon | drain | uncordon | status | list` fence workers out of placement.
 - `capability show | diff` read provider capability profiles from live worker heartbeats.
-- `credential set | list | rotate | revoke-token | migrate` manage sealed credentials.
+- `credential set | list | rotate | revoke-token` manage sealed credentials.
 - `tag set | get | list | history | clear` manage snapshot tags and read their audit trail.
 - `prewarm set | show | clear` manage warm templates.
 - `snapshot delete | status` remove a snapshot artifact or read a capture result.

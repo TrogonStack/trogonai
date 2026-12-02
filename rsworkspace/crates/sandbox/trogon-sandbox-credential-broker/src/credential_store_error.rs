@@ -5,14 +5,6 @@ use crate::{BackendError, KmsError};
 pub enum CredentialStoreError {
     #[error("credential not found")]
     NotFound,
-    #[error("credential uses the legacy format and legacy reads are disabled")]
-    LegacyDisabled,
-    #[error("credential record is missing its envelope")]
-    MissingEnvelope,
-    #[error("credential belongs to a different tenant")]
-    TenantMismatch,
-    #[error("legacy credential has no recorded tenant; migrate it with a tenant")]
-    LegacyTenantRequired,
     #[error("credential changed during re-encryption")]
     Conflict,
     #[error(transparent)]

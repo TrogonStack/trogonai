@@ -310,15 +310,6 @@ async fn run_credential(
             let key = require_kms_key(kms_key)?;
             credential::rotate(js, key, args.provider, &args.tenant, &args.credential_id, console).await?;
         }
-        CredentialCommand::Migrate(args) => {
-            let request = credential::MigrateRequest {
-                tenant: args.tenant,
-                provider: args.provider.0,
-                dry_run: args.dry_run,
-                only: args.credential_ids,
-            };
-            credential::migrate(js, require_kms_key(kms_key)?, request, console).await?;
-        }
         CredentialCommand::RevokeToken(args) => {
             credential::revoke_token(nats, args.provider, args.tenant, args.token_id, console).await?;
         }
