@@ -37,7 +37,6 @@
 //! [`HandoffStore`]: trogonai_harness_host::handoff::HandoffStore
 //! [`ScopeAdminStore`]: trogonai_harness_host::scope_lifecycle::ScopeAdminStore
 
-mod authority;
 mod constants;
 mod jetstream_journal_store;
 mod journal_stream_config;

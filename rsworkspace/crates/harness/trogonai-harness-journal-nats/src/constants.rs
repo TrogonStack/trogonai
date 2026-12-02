@@ -30,9 +30,6 @@ pub(crate) const RETRY_HEADER: &str = "Trogon-Journal-Retry";
 /// The server-side guard's subject, so one guard covers every record subject.
 pub(crate) const EXPECTED_LAST_SUBJECT_SEQUENCE_SUBJECT: &str = "Nats-Expected-Last-Subject-Sequence-Subject";
 
-/// Claim receipts one journal's authority retains, as the native store does.
-pub(crate) const MAX_RECEIPTS: usize = 4096;
-
 /// How long a synchronous authority check waits for the store before it
 /// refuses as unavailable.
 pub(crate) const CHECK_TIMEOUT: Duration = Duration::from_secs(2);

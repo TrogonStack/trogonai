@@ -79,7 +79,7 @@ trogonai_harness_host::admission_cases!(NativeFixture::new());
 trogonai_harness_host::claim_cases!(NativeFixture::new());
 
 #[test]
-fn admission_format_versions_refuse_ambiguous_legacy_or_missing_authority_fields() {
+fn native_state_refuses_missing_or_malformed_admission_records() {
     futures_executor::block_on(async {
         let fixture = NativeFixture::new();
         let id = JournalId::new("format-compatibility").expect("journal identity");
@@ -93,42 +93,33 @@ fn admission_format_versions_refuse_ambiguous_legacy_or_missing_authority_fields
                 recovery_limit: RecoveryLimit::default(),
             })
             .await
-            .expect("legacy data without admissions remains readable");
+            .expect("a claim without admissions");
         let path = fixture
             .path
             .join(format!("journal-{}.json", ContentHash::of(id.as_str().as_bytes())));
-        let original = std::fs::read(&path).expect("actual native legacy state");
+        let original = std::fs::read(&path).expect("actual native state");
         let value: serde_json::Value = serde_json::from_slice(&original).expect("native state encoding");
-        assert_eq!(value["version"], 1);
-        assert!(value.get("admissions").is_none());
-        for (version, admissions) in [
-            (1, Some(serde_json::json!([]))),
-            (1, Some(serde_json::Value::Null)),
-            (2, None),
-            (2, Some(serde_json::Value::Null)),
-            (3, Some(serde_json::json!([]))),
-        ] {
+        assert_eq!(value["authority"]["admissions"], serde_json::json!([]));
+        for admissions in [None, Some(serde_json::Value::Null), Some(serde_json::json!({}))] {
             let mut invalid = value.clone();
-            invalid["version"] = serde_json::json!(version);
-            if let Some(admissions) = admissions {
-                invalid["admissions"] = admissions;
-            }
-            std::fs::write(
-                &path,
-                serde_json::to_vec(&invalid).expect("versioned native compatibility fixture"),
-            )
-            .expect("replace only disposable native fixture");
+            let authority = invalid["authority"].as_object_mut().unwrap();
+            match &admissions {
+                Some(admissions) => authority.insert("admissions".to_owned(), admissions.clone()),
+                None => authority.remove("admissions"),
+            };
+            std::fs::write(&path, serde_json::to_vec(&invalid).expect("malformed native fixture"))
+                .expect("replace only disposable native fixture");
             assert_eq!(
                 fixture.store().load(&id, LoadBounds::default()).await,
                 Err(JournalStoreError::Invalid),
-                "authority-bearing native format must refuse ambiguous version {version}"
+                "admission records {admissions:?} are refused"
             );
         }
-        std::fs::write(&path, original).expect("restore exact legacy fixture bytes");
+        std::fs::write(&path, original).expect("restore exact fixture bytes");
         fixture
             .store()
             .load(&id, LoadBounds::default())
             .await
-            .expect("legacy compatibility control");
+            .expect("the untouched state still loads");
     });
 }

@@ -9,6 +9,7 @@ repository = "https://github.com/TrogonStack/trogonai"
 
 [dependencies]
 async-trait = { workspace = true }
+base64 = { workspace = true }
 bytes = { workspace = true }
 futures-core = { workspace = true }
 futures-executor = { workspace = true, optional = true }

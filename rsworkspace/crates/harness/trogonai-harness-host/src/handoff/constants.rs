@@ -9,3 +9,6 @@ pub const MAX_WORKER_ADMISSIONS: usize = 64;
 
 /// Maximum immutable host metadata bytes bound to one worker admission.
 pub const MAX_WORKER_ADMISSION_BYTES: usize = 8 * 1024;
+
+/// Maximum claim receipts one journal's authority retains.
+pub const MAX_RECEIPTS: usize = 4096;

@@ -371,7 +371,8 @@ impl MemoryJournalStore {
         if worker_admission_fingerprint(&prefix) != request.prefix_fingerprint {
             return Err(HandoffError::AdmissionConflict);
         }
-        if self.now(state)? >= request.destination.deadline {
+        let now = self.now(state)?;
+        if now >= request.source.deadline() || now >= request.destination.deadline {
             return Err(HandoffError::Deadline);
         }
         if state.receipts.contains_key(&(
@@ -379,6 +380,11 @@ impl MemoryJournalStore {
             request.destination.worker.clone(),
         )) {
             return Err(HandoffError::AdmissionConflict);
+        }
+        if state.claims.get(request.source.journal_id()).is_some_and(|source| {
+            source.recoveries >= source.recovery_limit.min(request.destination.recovery_limit.get())
+        }) {
+            return Err(HandoffError::RecoveryExhausted);
         }
         Ok(())
     }
