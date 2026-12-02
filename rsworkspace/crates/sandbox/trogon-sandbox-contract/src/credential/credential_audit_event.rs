@@ -3,7 +3,10 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{CredentialId, CredentialScope, ServiceAccountId, TenantId, TokenId};
+use crate::{
+    CredentialId, CredentialScope, GitCredentialOperation, GitRepositoryUrl, LeaseAttemptIdentity, ServiceAccountId,
+    TenantId, TokenId,
+};
 
 /// A record of a credential being issued, revoked, or rotated, tagged by `event`.
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
@@ -16,6 +19,16 @@ pub enum CredentialAuditEvent {
         scope: CredentialScope,
         ttl_seconds: NonZeroU32,
         requester: ServiceAccountId,
+        at: SystemTime,
+    },
+    GitIssued {
+        tenant: TenantId,
+        credential_id: CredentialId,
+        attempt: LeaseAttemptIdentity,
+        repository: GitRepositoryUrl,
+        operation: GitCredentialOperation,
+        requester: ServiceAccountId,
+        expires_at: SystemTime,
         at: SystemTime,
     },
     Revoked {

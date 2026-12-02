@@ -18,6 +18,8 @@ mod lease;
 mod snapshot;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod stop;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod workspace_share;
 
 use clap::Parser as _;
 use std::io::{self, Write};
@@ -83,6 +85,8 @@ fn probe() -> host_report::HostReport {
             cold_disk_snapshot: available,
             live_mount: available,
             metal: available && apple::metal_available(),
+            model_relay: available,
+            git_relay: available,
             memory_restore: false,
         }
     }
@@ -94,6 +98,8 @@ fn probe() -> host_report::HostReport {
         cold_disk_snapshot: false,
         live_mount: false,
         metal: false,
+        model_relay: false,
+        git_relay: false,
         memory_restore: false,
     }
 }

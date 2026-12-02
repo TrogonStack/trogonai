@@ -15,8 +15,8 @@ use tokio::process::{Child, ChildStdout, Command};
 use tokio::sync::{Mutex, OnceCell};
 use trogon_sandbox_actor_agent::BindLeaseRequest;
 use trogon_sandbox_contract::{
-    GuestRuntime, LeaseId, NativeSnapshotReceipt, NativeSnapshotRef, ProviderDispatchPayload, SandboxImage, TenantId,
-    WorkerId,
+    DARWIN_GIT_FETCH_ENDPOINT, DARWIN_GIT_PUSH_ENDPOINT, DARWIN_MODEL_RELAY_ENDPOINT, GuestRuntime, LeaseId,
+    NativeSnapshotReceipt, NativeSnapshotRef, ProviderDispatchPayload, SandboxImage, TenantId, WorkerId,
 };
 
 use crate::GuestControl;
@@ -89,6 +89,10 @@ impl DarwinRuntime {
 
     pub fn boot_profile(&self) -> trogon_sandbox_contract::GuestBootProfile {
         self.manifest.boot_profile()
+    }
+
+    pub fn verify_workspace_pool(&self, tenant: &TenantId, root: &Path, paths: &[PathBuf]) -> Result<()> {
+        self.manifest.verify_workspace_pool(tenant, root, paths)
     }
 
     pub fn guest(&self) -> GuestRuntime {
@@ -164,9 +168,31 @@ impl DarwinRuntime {
         payload: &ProviderDispatchPayload,
         stop: &tokio_util::sync::CancellationToken,
     ) -> Result<DarwinLease> {
+        self.launch_workspace(payload, stop, None).await
+    }
+
+    pub async fn launch_workspace(
+        &self,
+        payload: &ProviderDispatchPayload,
+        stop: &tokio_util::sync::CancellationToken,
+        index: Option<&trogon_sandbox_actor_agent::WorkspaceIndexWitness>,
+    ) -> Result<DarwinLease> {
         ensure!(!stop.is_cancelled(), "guest allocation cancelled");
         let spec = &payload.request.spec;
         let resources = self.manifest.validate(payload)?;
+        let preparation = match (index, &resources.share, &payload.target) {
+            (Some(index), Some((_, access)), Some(target)) if !access.is_read_only() => {
+                Some(trogon_sandbox_actor_agent::PrepareWorkspace {
+                    scope: trogon_sandbox_actor_agent::WorkspacePreparationScope {
+                        lease_id: payload.lease_id.clone(),
+                        attempt_id: target.attempt_id.clone(),
+                        reservation: payload.request.idempotency_key.clone(),
+                    },
+                    index,
+                })
+            }
+            _ => None,
+        };
         self.backend().await?;
         ensure!(
             !payload
@@ -218,9 +244,12 @@ impl DarwinRuntime {
             self.supports_cold_snapshots() && !resources.metal,
             m.cold_disk_snapshots,
             payload.target.as_ref(),
-            resources.share,
+            resources.share.is_some()
+                || resources.model_relay_port.is_some()
+                || resources.git_fetch_socket.is_some()
+                || resources.git_push_socket.is_some(),
         ) {
-            (true, Some(policy), Some(target), None) => {
+            (true, Some(policy), Some(target), false) => {
                 let staging = dir.path().join("capture");
                 private_dir(&staging)?;
                 Some(SnapshotSource {
@@ -258,9 +287,40 @@ impl DarwinRuntime {
         if let Some(source) = &capture {
             host.arg("--snapshot-dir").arg(&source.staging);
         }
-        if let Some((directory, writable)) = resources.share {
-            host.arg("--share-dir").arg(directory);
-            if writable {
+        if resources.model_relay_port.is_some()
+            || resources.git_fetch_socket.is_some()
+            || resources.git_push_socket.is_some()
+        {
+            host.arg("--host-ipv4")
+                .arg(DARWIN_MODEL_RELAY_ENDPOINT.ip().to_string());
+        }
+        if let Some(port) = resources.model_relay_port {
+            host.arg("--model-relay-guest-port")
+                .arg(DARWIN_MODEL_RELAY_ENDPOINT.port().to_string())
+                .arg("--model-relay-host-port")
+                .arg(port.to_string());
+        }
+        if let Some(path) = &resources.git_fetch_socket {
+            host.arg("--git-fetch-relay-socket")
+                .arg(path)
+                .arg("--git-fetch-relay-port")
+                .arg(DARWIN_GIT_FETCH_ENDPOINT.port().to_string());
+        }
+        if let Some(path) = &resources.git_push_socket {
+            host.arg("--git-push-relay-socket")
+                .arg(path)
+                .arg("--git-push-relay-port")
+                .arg(DARWIN_GIT_PUSH_ENDPOINT.port().to_string());
+        }
+        if let Some((directory, access)) = &resources.share {
+            let (device, inode) = directory.identity()?;
+            host.arg("--share-dir")
+                .arg(directory.path())
+                .arg("--share-device")
+                .arg(device.to_string())
+                .arg("--share-inode")
+                .arg(inode.to_string());
+            if !access.is_read_only() {
                 host.arg("--share-writable");
             }
         }
@@ -300,14 +360,33 @@ impl DarwinRuntime {
                 env: spec.env().clone(),
                 working_dir: spec
                     .working_dir()
-                    .or(resources.share.map(|_| "/workspace"))
+                    .or(resources.share.as_ref().map(|_| "/workspace"))
                     .map(str::to_owned),
                 exposed_port: None,
             };
+            let mut preparation = preparation.as_ref();
+            let mut workspace_mounted = false;
             loop {
                 let child = process.child.as_ref().context("guest host exited")?;
                 if let Some(status) = child.lock().await.try_wait()? {
                     bail!("guest host exited during boot with {status}");
+                }
+                if let Some(request) = preparation {
+                    match guest.prepare_workspace(request).await {
+                        Ok(mounted) => {
+                            workspace_mounted = mounted;
+                            preparation = None;
+                        }
+                        Err(error)
+                            if error
+                                .downcast_ref::<reqwest::Error>()
+                                .is_some_and(reqwest::Error::is_connect) =>
+                        {
+                            tokio::time::sleep(Duration::from_millis(200)).await;
+                            continue;
+                        }
+                        Err(error) => return Err(error),
+                    }
                 }
                 match guest.bind(&binding).await {
                     Ok(()) => {
@@ -316,7 +395,7 @@ impl DarwinRuntime {
                                 .declare_application_ports(&binding.lease_id, spec.exposed_ports())
                                 .await?;
                         }
-                        if resources.share.is_some() {
+                        if resources.share.is_some() && !workspace_mounted {
                             guest.mount_workspace(&payload.lease_id).await?;
                         }
                         if self.supports_file_ops() {

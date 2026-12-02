@@ -12,12 +12,12 @@ use support::{Reply, ScriptedBus, TestResult, lease_request};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use trogon_nats::test_support::JetStreamTestServer;
-use trogon_sandbox_client::{BusMessage, ClientError};
+use trogon_sandbox_client::{BusMessage, ClientError, TransportError};
 use trogon_sandbox_contract::{
     CancelOperationRequest, Digest, ExecutionId, GroupMembershipAction, LeaseError, LeaseId, LeaseName,
-    NativeSnapshotAcceptance, NetworkPolicy, OperationId, ProcessName, ReadLogsRequest, ReadyPorts, RunCommandRequest,
-    RunCommandResponse, SandboxFileWrite, SandboxGroupName, SandboxTags, SandboxUserName, SnapshotTagName, StdinChunk,
-    StdinEof, StdinSeq, SuspendRequestLevel, TenantId, TerminalId, TerminalOp, UnixSignal,
+    LeaseRequestKey, NativeSnapshotAcceptance, NetworkPolicy, OperationId, ProcessName, ReadLogsRequest, ReadyPorts,
+    RunCommandRequest, RunCommandResponse, SandboxFileWrite, SandboxGroupName, SandboxTags, SandboxUserName,
+    SnapshotTagName, StdinChunk, StdinEof, StdinSeq, SuspendRequestLevel, TenantId, TerminalId, TerminalOp, UnixSignal,
 };
 use trogon_sandbox_protocol::subjects::{SNAPSHOT_KV_BUCKET, SNAPSHOT_LIVE_KV_BUCKET, SNAPSHOT_TAG_KV_BUCKET};
 use trogon_sandbox_ws_gateway::{
@@ -76,6 +76,38 @@ async fn forwarder_gone(probe: &mpsc::Sender<(String, Value)>) -> TestResult {
         }
     })
     .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn managed_workspace_delete_requires_the_brokers_exact_confirmation() -> TestResult {
+    let bus = ScriptedBus::answering_json(&json!({"outcome": "deleted", "confirmed_lease_id": "lease-1"}))?
+        .then(reply(&json!({"outcome": "deleted"}))?)
+        .then(reply(
+            &json!({"outcome": "deleted", "confirmed_lease_id": "other-lease"}),
+        )?)
+        .then(reply(
+            &json!({"outcome": "denied", "kind": "lease_not_found", "lease_id": "lease-1"}),
+        )?);
+    let (backend, _server) = backend_over(bus).await?;
+    let key = LeaseRequestKey::new("workspace-create")?;
+    for _ in 0..2 {
+        assert!(matches!(
+            backend.delete_workspace_lease(KEY, tenant()?, &lease(), &key).await,
+            Err(ClientError::Transport(TransportError::UnexpectedReply { .. }))
+        ));
+    }
+    assert!(matches!(
+        backend.delete_workspace_lease(KEY, tenant()?, &lease(), &key).await,
+        Err(ClientError::Denied(LeaseError::LeaseNotFound { .. }))
+    ));
+    backend.delete_workspace_lease(KEY, tenant()?, &lease(), &key).await?;
+    let reservation = trogon_sandbox_contract::DeleteWorkspaceReservationRequest {
+        tenant: tenant()?,
+        creation_key: key,
+        workspace_path: "/srv/workspaces/slot".into(),
+    };
+    assert_eq!(backend.delete_workspace_reservation(KEY, &reservation).await?, lease());
     Ok(())
 }
 

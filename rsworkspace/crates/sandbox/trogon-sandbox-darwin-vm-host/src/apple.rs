@@ -21,6 +21,7 @@ use objc2_virtualization::*;
 
 use crate::args::Args;
 use crate::endpoint::Endpoint;
+use crate::workspace_share::WorkspaceShare;
 
 use crate::{lease, snapshot};
 
@@ -61,6 +62,7 @@ fn machine(
     disk: &Path,
     socket: UnixDatagram,
     device: &mut Option<Retained<AnyObject>>,
+    workspace: Option<&WorkspaceShare<'_>>,
 ) -> io::Result<Retained<VZVirtualMachine>> {
     let kernel = file_url(&args.kernel)?;
     let ramdisk = file_url(&args.initrd)?;
@@ -94,14 +96,9 @@ fn machine(
         config.setNetworkDevices(&NSArray::from_retained_slice(&[Retained::into_super(nic)]));
         let entropy = VZVirtioEntropyDeviceConfiguration::new();
         config.setEntropyDevices(&NSArray::from_retained_slice(&[Retained::into_super(entropy)]));
-        if let Some(path) = &args.share_dir {
-            if !path.symlink_metadata()?.is_dir() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "live share must be a directory",
-                ));
-            }
-            let url = file_url(&path.canonicalize()?)?;
+        if let Some(workspace) = workspace {
+            workspace.verify_path()?;
+            let url = file_url(workspace.path())?;
             let dir = VZSharedDirectory::initWithURL_readOnly(VZSharedDirectory::alloc(), &url, !args.share_writable);
             let share = VZSingleDirectoryShare::initWithDirectory(VZSingleDirectoryShare::alloc(), &dir);
             let fs = VZVirtioFileSystemDeviceConfiguration::initWithTag(
@@ -201,6 +198,16 @@ pub(crate) fn run(args: Args) -> io::Result<()> {
             "Virtualization.framework is unavailable",
         ));
     }
+    let workspace = match (args.share_dir.as_deref(), args.share_device.zip(args.share_inode)) {
+        (Some(path), Some(expected)) => Some(WorkspaceShare::open(path, expected)?),
+        (None, None) => None,
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "workspace requires a path and identity",
+            ));
+        }
+    };
     let lease = lease::private_directory(&args.state_dir)?;
     let disk = lease.path().join("root.img");
     crate::disk::copy_private(&args.disk, &disk)?;
@@ -209,10 +216,36 @@ pub(crate) fn run(args: Args) -> io::Result<()> {
         return Ok(());
     }
     let (host, guest) = lease::network_pair()?;
-    let mut endpoint = Endpoint::new(host, args.host_ipv4, args.guest_ipv4, args.guest_agent_port)?;
+    let mut endpoint = Endpoint::new(
+        host,
+        args.host_ipv4,
+        args.guest_ipv4,
+        args.guest_agent_port,
+        args.model_relay_guest_port.zip(args.model_relay_host_port),
+    )?;
+    for (path, port) in [
+        (args.git_fetch_relay_socket.as_ref(), args.git_fetch_relay_port),
+        (args.git_push_relay_socket.as_ref(), args.git_push_relay_port),
+    ] {
+        if let Some((path, port)) = path.zip(port) {
+            endpoint.attach_unix_relay(args.host_ipv4, port, path.clone())?;
+        }
+    }
     let mut compute_device = None;
-    let vm = machine(&args, &disk, guest, &mut compute_device)?;
+    let vm = machine(&args, &disk, guest, &mut compute_device, workspace.as_ref())?;
+    // Virtualization.framework takes a URL, so the operator must keep the share's parent stable.
+    if let Some(workspace) = &workspace {
+        workspace.verify_path()?;
+    }
     transition(&vm, Transition::Start)?;
+    if let Some(workspace) = &workspace
+        && let Err(error) = workspace.verify_path()
+    {
+        if unsafe { vm.canStop() } {
+            transition(&vm, Transition::Stop)?;
+        }
+        return Err(error);
+    }
     crate::emit(HostEvent::Running {
         control_port: endpoint.port()?,
     })?;
@@ -227,14 +260,7 @@ pub(crate) fn run(args: Args) -> io::Result<()> {
             break Err(error);
         }
         if let Ok(request) = owner.commands.try_recv()
-            && let Err(error) = capture(
-                &vm,
-                &disk,
-                &endpoint,
-                snapshots.as_mut(),
-                args.share_dir.is_some(),
-                &request,
-            )
+            && let Err(error) = capture(&vm, &disk, &endpoint, snapshots.as_mut(), workspace.is_some(), &request)
         {
             break Err(error);
         }

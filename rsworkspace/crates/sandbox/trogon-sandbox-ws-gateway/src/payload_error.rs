@@ -21,4 +21,6 @@ pub enum PayloadError {
     NonEmptyCapabilitiesPayload,
     #[error("operation lookup takes only operation_id")]
     CompensateOnLookup,
+    #[error("give a lease ID or both the workspace path and creation key")]
+    InvalidLeaseDeleteTarget,
 }

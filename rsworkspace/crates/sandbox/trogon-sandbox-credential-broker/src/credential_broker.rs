@@ -1,17 +1,18 @@
 use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use async_nats::jetstream;
 use tracing::{info, warn};
 use trogon_sandbox_contract::{
     CredentialAck, CredentialAuditEvent, CredentialError, CredentialId, CredentialIssueRequest,
-    CredentialIssueResponse, CredentialProvider, CredentialRevokeRequest, CredentialRotateRequest, TenantId, TokenId,
+    CredentialIssueResponse, CredentialProvider, CredentialRevokeRequest, CredentialRotateRequest, CredentialScope,
+    LeaseRecord, ShortLivedToken, TenantId, TokenId,
 };
 
 use crate::{
     AuditLogger, BrokerSetupError, CommittedPolicyStore, CredentialMaterial, CredentialStore, CredentialStoreError,
-    CredentialSummary, FenceMode, FenceRefusalError, JetStreamAuditLogger, KmsProvider, NatsKvCommittedPolicies,
-    NatsKvCredentialStore, NatsKvTokenStore, TokenStore, check_fence,
+    CredentialSummary, FenceMode, FenceRefusalError, GitCredential, GitCredentialBinding, JetStreamAuditLogger,
+    KmsProvider, NatsKvCommittedPolicies, NatsKvCredentialStore, NatsKvTokenStore, TokenStore, check_fence,
 };
 
 fn backend(error: impl std::fmt::Display) -> CredentialError {
@@ -78,39 +79,10 @@ impl CredentialBroker {
         tenant: &TenantId,
         request: CredentialIssueRequest,
     ) -> Result<CredentialIssueResponse, CredentialError> {
-        check_fence(
-            self.policies.as_deref(),
-            self.fence_mode,
-            tenant,
-            request.fence.as_ref(),
-            &request.pull_secret_id,
-        )
-        .await
-        .map_err(|refusal| {
-            if refusal == FenceRefusalError::Missing {
-                warn!(%provider, %tenant, "refused an unfenced credential request");
-            }
-            CredentialError::PolicyFenceRefused {
-                message: refusal.to_string(),
-            }
-        })?;
-        let credential_id = self
-            .credentials
-            .resolve_pull_secret(provider, &request.pull_secret_id)
-            .await
-            .map_err(backend)?;
-        let material = self
-            .credentials
-            .get_material(provider, tenant, &credential_id)
-            .await
-            .map_err(|_| CredentialError::NotFound {
-                message: "credential not found".to_string(),
-            })?;
-        let token_value = material
-            .issue_for_scope(&request.scope)
-            .map_err(|error| CredentialError::ScopeDenied {
-                message: error.to_string(),
-            })?;
+        if provider == CredentialProvider::Git || matches!(request.scope, CredentialScope::GitRepository { .. }) {
+            return Err(GitCredentialBinding::denied());
+        }
+        let (credential_id, token_value) = self.scoped_material(provider, tenant, &request).await?;
         let response = self
             .tokens
             .issue(&credential_id, &request.scope, token_value, request.ttl_seconds)
@@ -128,6 +100,89 @@ impl CredentialBroker {
         .await;
         info!(%provider, %tenant, token_id = %response.token_id, %credential_id, "issued credential token");
         Ok(response)
+    }
+
+    /// Issue on the host after the caller has resolved the current lease record and its trusted binding.
+    pub async fn issue_git_credential(
+        &self,
+        record: &LeaseRecord,
+        binding: &GitCredentialBinding,
+        request: CredentialIssueRequest,
+    ) -> Result<GitCredential, CredentialError> {
+        let now = SystemTime::now();
+        binding.authorize(record, &request, now)?;
+        let (credential_id, token) = self
+            .scoped_material(CredentialProvider::Git, &binding.tenant, &request)
+            .await?;
+        let expires_at = now + Duration::from_secs(u64::from(request.ttl_seconds.get()));
+        self.check_request_fence(CredentialProvider::Git, &binding.tenant, &request)
+            .await?;
+        if expires_at <= SystemTime::now() {
+            return Err(GitCredentialBinding::denied());
+        }
+        self.audit(CredentialAuditEvent::GitIssued {
+            tenant: binding.tenant.clone(),
+            credential_id,
+            attempt: binding.attempt.clone(),
+            repository: binding.repository.clone(),
+            operation: binding.operation,
+            requester: request.requester,
+            expires_at,
+            at: now,
+        })
+        .await;
+        Ok(GitCredential::new(token, expires_at))
+    }
+
+    async fn scoped_material(
+        &self,
+        provider: CredentialProvider,
+        tenant: &TenantId,
+        request: &CredentialIssueRequest,
+    ) -> Result<(CredentialId, ShortLivedToken), CredentialError> {
+        self.check_request_fence(provider, tenant, request).await?;
+        let credential_id = self
+            .credentials
+            .resolve_pull_secret(provider, &request.pull_secret_id)
+            .await
+            .map_err(backend)?;
+        let material = self
+            .credentials
+            .get_material(provider, tenant, &credential_id)
+            .await
+            .map_err(|_| CredentialError::NotFound {
+                message: "credential not found".to_string(),
+            })?;
+        let token_value = material
+            .issue_for_scope(&request.scope)
+            .map_err(|error| CredentialError::ScopeDenied {
+                message: error.to_string(),
+            })?;
+        Ok((credential_id, token_value))
+    }
+
+    async fn check_request_fence(
+        &self,
+        provider: CredentialProvider,
+        tenant: &TenantId,
+        request: &CredentialIssueRequest,
+    ) -> Result<(), CredentialError> {
+        check_fence(
+            self.policies.as_deref(),
+            self.fence_mode,
+            tenant,
+            request.fence.as_ref(),
+            &request.pull_secret_id,
+        )
+        .await
+        .map_err(|refusal| {
+            if refusal == FenceRefusalError::Missing {
+                warn!(%provider, %tenant, "refused an unfenced credential request");
+            }
+            CredentialError::PolicyFenceRefused {
+                message: refusal.to_string(),
+            }
+        })
     }
 
     pub async fn revoke(&self, request: CredentialRevokeRequest) -> Result<CredentialAck, CredentialError> {

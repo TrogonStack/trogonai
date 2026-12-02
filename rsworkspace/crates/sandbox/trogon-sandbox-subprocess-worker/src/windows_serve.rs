@@ -96,7 +96,7 @@ pub async fn serve() -> anyhow::Result<()> {
     // AppContainer leases have no namespace to enter, so nothing registers a
     // forward and every domain lookup answers that the lease holds none.
     let port_forwards = trogon_sandbox_subprocess_worker::port_forward::PortForwardRegistry::new();
-    worker::run(nats, js, provider, workspaces, port_forwards, cancel, worker_id).await
+    worker::run(nats, js, provider, workspaces, port_forwards, cancel, Some(worker_id)).await
 }
 
 fn spawn_shutdown_listener(cancel: CancellationToken) -> anyhow::Result<()> {

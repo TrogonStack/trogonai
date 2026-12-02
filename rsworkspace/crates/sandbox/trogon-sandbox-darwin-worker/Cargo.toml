@@ -24,6 +24,7 @@ trogon-sandbox-observability = { workspace = true }
 trogon-sandbox-protocol = { workspace = true }
 trogon-sandbox-actor-agent = { workspace = true }
 trogon-sandbox-darwin-runtime = { path = "../trogon-sandbox-darwin-runtime" }
+trogon-sandbox-workspace-slots = { path = "../trogon-sandbox-workspace-slots" }
 trogon-std = { workspace = true }
 
 [[test]]
@@ -34,6 +35,7 @@ harness = false
 [dev-dependencies]
 trogon-sandbox-auth = { workspace = true }
 thiserror = { workspace = true }
+trogon-sandbox-client = { workspace = true }
 trogon-sandbox-conformance = { path = "../trogon-sandbox-conformance" }
 base64 = { workspace = true }
 trogon-sandbox-dev = { workspace = true }

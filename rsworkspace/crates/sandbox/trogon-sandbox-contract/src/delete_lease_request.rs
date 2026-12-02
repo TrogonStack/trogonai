@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{LeaseId, OperationId, TenantId};
+use crate::{LeaseId, LeaseRequestKey, OperationId, TenantId};
 
 /// Client-facing request to permanently delete a lease.
 ///
@@ -16,4 +16,21 @@ pub struct DeleteLeaseRequest {
     pub lease_id: LeaseId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operation_id: Option<OperationId>,
+}
+
+/// Delete wire payload. A creation key requests confirmation for that exact managed workspace grant.
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeleteLeasePayload {
+    #[serde(flatten)]
+    pub request: DeleteLeaseRequest,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub creation_key: Option<LeaseRequestKey>,
+}
+
+/// Delete the targeted Darwin workspace assignment when the create receipt was lost.
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeleteWorkspaceReservationRequest {
+    pub tenant: TenantId,
+    pub creation_key: LeaseRequestKey,
+    pub workspace_path: String,
 }

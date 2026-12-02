@@ -64,6 +64,8 @@ pub mod win_command;
 
 #[cfg(target_os = "linux")]
 pub use bubblewrap::BubblewrapBackend;
+#[cfg(target_os = "linux")]
+pub(crate) use constants::ROOT_SYSTEM_DIRS;
 #[cfg(unix)]
 pub use host_view::HostView;
 #[cfg(unix)]

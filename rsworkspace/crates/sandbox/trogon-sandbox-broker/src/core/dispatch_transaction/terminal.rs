@@ -92,7 +92,7 @@ impl BrokerCore {
     }
 }
 
-pub(super) fn same_assignment(left: &LeaseRecord, right: &LeaseRecord) -> bool {
+pub(in crate::core) fn same_assignment(left: &LeaseRecord, right: &LeaseRecord) -> bool {
     let same_attempt = |a: &LeaseDispatchAttempt, b: &LeaseDispatchAttempt| {
         a.id == b.id && a.epoch == b.epoch && a.idempotency_key == b.idempotency_key && a.accounting == b.accounting
     };

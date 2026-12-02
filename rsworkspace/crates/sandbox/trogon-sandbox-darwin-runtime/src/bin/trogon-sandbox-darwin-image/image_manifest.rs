@@ -2,7 +2,7 @@ use crate::image_artifact::ImageArtifact;
 use serde::Serialize;
 use std::num::NonZeroU32;
 use trogon_sandbox_contract::OciImageRef;
-use trogon_sandbox_darwin_runtime::{ColdDiskSnapshots, WorkspaceShare};
+use trogon_sandbox_darwin_runtime::{ColdDiskSnapshots, GitRelay, ModelRelay, WorkspaceShare};
 
 #[derive(Serialize)]
 pub(crate) struct ImageManifest {
@@ -21,6 +21,10 @@ pub(crate) struct ImageManifest {
     pub(crate) structured_file_ops: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) application_preview: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) model_relay: Option<ModelRelay>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) git_relay: Option<GitRelay>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) metal: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]

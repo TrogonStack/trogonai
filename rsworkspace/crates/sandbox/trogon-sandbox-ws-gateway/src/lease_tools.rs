@@ -1,7 +1,8 @@
 use serde::Deserialize;
 use serde_json::Value;
 use trogon_sandbox_contract::{
-    ExtendLeaseTimeoutRequest, LeaseId, LeaseRequest, NativeSnapshotRef, NetworkPolicyUpdateRequest,
+    DeleteWorkspaceReservationRequest, ExtendLeaseTimeoutRequest, LeaseId, LeaseRequest, NativeSnapshotRef,
+    NetworkPolicyUpdateRequest,
 };
 
 use crate::constants::{DEFAULT_LEASE_TIMEOUT, DEFAULT_WAIT_TIMEOUT};
@@ -9,7 +10,7 @@ use crate::encode::encode;
 use crate::from_payload::{from_payload, timeout_or};
 use crate::lease_payloads;
 use crate::response_bodies::{CancelledBody, ExtendedBody, OutcomeBody, ReleasedBody, UpdatedBody};
-use crate::{DispatchError, ToolContext};
+use crate::{DispatchError, PayloadError, ToolContext};
 
 pub(crate) async fn call(ctx: &ToolContext, tool: &str, payload: &Value) -> Result<Option<Value>, DispatchError> {
     let value = match tool {
@@ -23,9 +24,34 @@ pub(crate) async fn call(ctx: &ToolContext, tool: &str, payload: &Value) -> Resu
             encode(OutcomeBody { outcome: "stopped" })?
         }
         "sandbox_delete_lease" => {
-            let lease_id = lease_payloads::lease_id(payload)?;
-            ctx.backend.delete_lease(ctx.api_key(), ctx.tenant(), &lease_id).await?;
-            encode(OutcomeBody { outcome: "deleted" })?
+            let request: lease_payloads::DeleteLeasePayload = from_payload(payload)?;
+            match (request.lease_id, request.creation_key, request.workspace_path) {
+                (Some(lease_id), Some(key), None) => {
+                    ctx.backend
+                        .delete_workspace_lease(ctx.api_key(), ctx.tenant(), &lease_id, &key)
+                        .await?;
+                    serde_json::json!({ "outcome": "deleted", "lease_id": lease_id })
+                }
+                (Some(lease_id), None, None) => {
+                    ctx.backend.delete_lease(ctx.api_key(), ctx.tenant(), &lease_id).await?;
+                    encode(OutcomeBody { outcome: "deleted" })?
+                }
+                (None, Some(creation_key), Some(workspace_path)) => {
+                    let lease_id = ctx
+                        .backend
+                        .delete_workspace_reservation(
+                            ctx.api_key(),
+                            &DeleteWorkspaceReservationRequest {
+                                tenant: ctx.tenant(),
+                                creation_key,
+                                workspace_path,
+                            },
+                        )
+                        .await?;
+                    serde_json::json!({ "outcome": "deleted", "lease_id": lease_id })
+                }
+                _ => return Err(PayloadError::InvalidLeaseDeleteTarget.into()),
+            }
         }
         "sandbox_pause_lease" => {
             let (lease_id, max_paused_seconds) = lease_payloads::pause_lease(payload)?;

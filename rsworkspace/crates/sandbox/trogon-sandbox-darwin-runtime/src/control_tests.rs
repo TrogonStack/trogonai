@@ -8,7 +8,10 @@ use serde_json::json;
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 use trogon_sandbox_actor_agent::{self as agent, ActorIdentitySource, AgentState, BindLeaseRequest};
-use trogon_sandbox_contract::{LeaseId, ReadFileResponse, RunCommandResponse, WriteFilesResponse};
+use trogon_sandbox_contract::{
+    LeaseId, OutputStream, PollCommandResponse, ReadFileResponse, RunCommandResponse, WriteFilesResponse,
+    WriteStdinResponse,
+};
 
 use super::{GuestControl, credentials::LeaseCredentials};
 
@@ -111,6 +114,7 @@ async fn lease_bound_https_exec_and_binary_files() -> Result<()> {
     assert_eq!(result.exit_code, 7);
     assert_eq!(result.stdout, b"out");
     assert_eq!(result.stderr, b"err");
+    check_detached_command(&control, &binding.lease_id).await?;
     let expired = serde_json::from_value(json!({"lease_id":"other-lease","path":path}))?;
     assert!(matches!(
         control.read_file(&expired).await?,
@@ -118,6 +122,49 @@ async fn lease_bound_https_exec_and_binary_files() -> Result<()> {
     ));
     cancel.cancel();
     server.await??;
+    Ok(())
+}
+
+async fn check_detached_command(control: &GuestControl, lease: &LeaseId) -> Result<()> {
+    let request = serde_json::from_value(json!({
+        "lease_id": lease,
+        "command": ["/bin/sh", "-c", "read line; printf '%s' \"$line\"; printf separate >&2; exit 7"],
+        "detached": true,
+        "stdin": "interactive",
+        "stream_output": true,
+        "output_retention": "stream_only",
+    }))?;
+    let (RunCommandResponse::Started(started), Some(stream)) = control.exec_detached_stream(&request).await? else {
+        anyhow::bail!("expected a running command before writing stdin")
+    };
+    let stdin = serde_json::from_value(json!({
+        "lease_id": lease, "execution_id": started.execution_id, "seq": 0, "data": b"echo\n", "eof": true,
+    }))?;
+    assert!(matches!(
+        control.write_stdin(&stdin).await?,
+        WriteStdinResponse::Written { .. }
+    ));
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    let outcome = stream
+        .follow(|chunk| {
+            match chunk.stream {
+                OutputStream::Stdout => stdout.extend(chunk.data),
+                OutputStream::Stderr => stderr.extend(chunk.data),
+            }
+            std::future::ready(Ok(()))
+        })
+        .await?;
+    assert_eq!(stdout, b"echo");
+    assert_eq!(stderr, b"separate");
+    assert_eq!(outcome.exit_code, 7);
+    assert!(outcome.stdout.is_empty());
+    let poll = serde_json::from_value(json!({"lease_id": lease, "execution_id": started.execution_id}))?;
+    assert_eq!(control.poll(&poll).await?, PollCommandResponse::Completed(outcome));
+
+    let legacy = serde_json::from_value(json!({
+        "lease_id": lease, "command": ["/bin/sh", "-c", "printf legacy"], "detached": true, "stream_output": true,
+    }))?;
+    assert!(matches!(control.exec(&legacy).await?, RunCommandResponse::Started(_)));
     Ok(())
 }
 

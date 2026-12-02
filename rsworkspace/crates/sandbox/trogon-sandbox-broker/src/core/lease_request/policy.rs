@@ -1,4 +1,5 @@
 use super::*;
+use crate::host_mount_path::HostMountPath;
 
 impl BrokerCore {
     pub(super) async fn check_lease_policy(
@@ -113,6 +114,12 @@ impl BrokerCore {
         }
 
         if let WorkspaceSource::HostMount { path, .. } = &req.spec.workspace() {
+            let mount_path = HostMountPath::new(path).map_err(|error| {
+                warn!(tenant = %tenant, "lease request denied: malformed host_mount path");
+                LeaseResponse::Denied(LeaseError::InvalidSpec {
+                    reason: error.to_string(),
+                })
+            })?;
             match self.host_mount_allowlist.allowed_for(&tenant).await {
                 Err(e) => {
                     warn!(error = %e, "lease request denied: host_mount allow-list lookup failed");
@@ -125,11 +132,7 @@ impl BrokerCore {
                     }));
                 }
                 Ok(Some(policy)) => {
-                    let allowed = policy
-                        .path_prefixes
-                        .iter()
-                        .any(|prefix| path_prefix_matches(prefix, path));
-                    if !allowed {
+                    if !policy.permits(mount_path) {
                         warn!(tenant = %tenant, path = %path, "lease request denied: host_mount path not under allowed prefix");
                         return Err(LeaseResponse::Denied(LeaseError::InvalidSpec {
                             reason: format!(

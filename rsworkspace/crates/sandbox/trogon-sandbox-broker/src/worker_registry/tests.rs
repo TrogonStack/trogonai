@@ -92,6 +92,108 @@ async fn a_fenced_worker_takes_no_new_placements() -> Result<(), Box<dyn std::er
     Ok(())
 }
 
+#[tokio::test]
+async fn darwin_model_relay_placement_requires_the_exact_worker_and_tenant_grant()
+-> Result<(), Box<dyn std::error::Error>> {
+    use serde_json::json;
+    use std::num::NonZeroU32;
+    use trogon_sandbox_contract::{GuestBootProfile, GuestModelRelayGrant, GuestRuntime, SandboxSpec};
+
+    let reg = InMemoryWorkerRegistry::new(Duration::from_secs(30));
+    let tenant = TenantId::new("relay-tenant")?;
+    let provider = ProviderKind::DarwinVm;
+    let guest = json!({"os":"darwin","architecture":"arm64","execution_mode":"native"});
+    let image =
+        json!({"registry":"registry.example.test","repository":"guest","digest":format!("sha256:{}", "a".repeat(64))});
+    let wire = json!({"image":{"kind":"registry","reference":image},"workspace":{"empty":{}},"env":{},
+        "memory_mib":256,"cpu_seconds":30,"platform":{"guest":guest},
+        "network_policy":{"user_defined":{"rules":[],"allow_ranges":["192.0.2.1:8180"],"deny_ranges":[],"opaque_tunnels":"allow"}}});
+    let spec: SandboxSpec = serde_json::from_value(wire.clone())?;
+    let mut plain = hb("a-plain", provider, 0, 2, Duration::from_secs(1))?;
+    plain.profile.provider = provider;
+    plain.dispatch_protocol = WorkerDispatchProtocol::TargetedV1;
+    plain.supports_lease_epoch = CapabilitySupport::Supported;
+    plain.profile.isolation.egress = EgressCapability::DENY_ONLY;
+    plain.profile.isolation.egress_enforcement = EgressEnforcementLevel::Mandatory;
+    plain.profile.placement.guest = Some(serde_json::from_value::<GuestRuntime>(guest)?);
+    let mut boot = GuestBootProfile {
+        image: serde_json::from_value(image)?,
+        max_cpus: NonZeroU32::MIN,
+        max_memory_mib: NonZeroU32::new(512).ok_or("zero memory")?,
+        disk_mib: None,
+        shares: vec![],
+        model_relay: None,
+        git_relay: None,
+    };
+    plain.profile.placement.guest_boot = Some(boot.clone());
+    reg.inject(plain.clone()).await;
+    fn constraints<'a>(tenant: &'a TenantId, spec: &'a SandboxSpec) -> WorkerSelectionConstraints<'a> {
+        WorkerSelectionConstraints {
+            guest_spec: Some((tenant, spec)),
+            guest: spec.platform().guest,
+            ..Default::default()
+        }
+    }
+    let requirements = CapabilityRequirements {
+        min_egress_enforcement: Some(EgressEnforcementLevel::Mandatory),
+        ..Default::default()
+    };
+    assert!(
+        select_provider_with_constraints(
+            &*reg,
+            &[provider],
+            Some(&requirements),
+            None,
+            constraints(&tenant, &spec)
+        )
+        .await
+        .is_err()
+    );
+
+    boot.model_relay = Some(GuestModelRelayGrant::for_tenant(&tenant));
+    let mut relay = plain;
+    relay.worker_id = WorkerId::new("b-relay")?;
+    relay.profile.placement.guest_boot = Some(boot);
+    reg.inject(relay.clone()).await;
+    let selected = select_provider_with_constraints(
+        &*reg,
+        &[provider],
+        Some(&requirements),
+        None,
+        constraints(&tenant, &spec),
+    )
+    .await
+    .map_err(|error| format!("{error:?}"))?;
+    assert_eq!(selected.worker_id.as_ref(), Some(&relay.worker_id));
+    let other = TenantId::new("another-tenant")?;
+    assert!(
+        select_provider_with_constraints(
+            &*reg,
+            &[provider],
+            Some(&requirements),
+            None,
+            constraints(&other, &spec)
+        )
+        .await
+        .is_err()
+    );
+    let mut other_policy = wire;
+    other_policy["network_policy"]["user_defined"]["allow_ranges"] = json!(["192.0.2.1:8181"]);
+    let other_policy = serde_json::from_value::<SandboxSpec>(other_policy)?;
+    assert!(
+        select_provider_with_constraints(
+            &*reg,
+            &[provider],
+            Some(&requirements),
+            None,
+            constraints(&tenant, &other_policy)
+        )
+        .await
+        .is_err()
+    );
+    Ok(())
+}
+
 fn regions(names: &[&str]) -> Vec<String> {
     names.iter().map(|r| r.to_string()).collect()
 }

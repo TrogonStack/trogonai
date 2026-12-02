@@ -27,6 +27,7 @@ mod guest_entropy_seed;
 mod guest_protocol_error;
 mod guest_protocol_version;
 mod min_protocol_version_error;
+mod prepare_workspace;
 mod terminal_frame;
 
 #[cfg(feature = "server")]
@@ -120,19 +121,25 @@ mod terminal_sessions;
 mod unix_signals;
 #[cfg(feature = "server")]
 mod user_provisioning;
+#[cfg(all(target_os = "macos", feature = "server"))]
+mod workspace_startup;
 
 pub use actor_id::ActorId;
 pub use actor_id_error::ActorIdError;
 pub use actor_identity::ActorIdentity;
 pub use bind_lease_request::BindLeaseRequest;
 pub use bind_lease_response::BindLeaseResponse;
+pub use prepare_workspace::{
+    PREPARE_WORKSPACE_PATH, PrepareWorkspace, PreparedWorkspace, WorkspacePreparationScope,
+};
+pub use trogon_sandbox_workspace_index::IndexWitness as WorkspaceIndexWitness;
 pub use constants::{
-    ACTOR_ID_PATH, AGENT_MIN_PROTOCOL_VERSION_HEADER, AGENT_PROTOCOL_VERSION_HEADER, BIND_PATH, EXEC_KILL_PATH,
-    EXEC_PATH, EXEC_POLL_PATH, EXEC_WRITE_STDIN_PATH, FILES_READ_PATH, FILES_WRITE_PATH, GROUP_MEMBERSHIP_PATH,
-    GROUPS_CREATE_PATH, GUEST_PROTOCOL_VERSION, IDENTITY_PATH, MIN_AGENT_PROTOCOL_VERSION_ENV,
-    MIN_SUPPORTED_AGENT_PROTOCOL_VERSION, MIN_SUPPORTED_WORKER_PROTOCOL_VERSION, MIN_WORKER_PROTOCOL_VERSION_ENV,
-    PROTOCOL_REFUSED_STATUS, READYZ_PATH, RESERVED_PATH_PREFIX, TERMINAL_OP_PATH, TERMINAL_OPEN_PATH,
-    UNIMPLEMENTED_STATUS, USERS_CREATE_PATH, WORKER_PROTOCOL_VERSION_HEADER,
+    ACTOR_ID_PATH, AGENT_MIN_PROTOCOL_VERSION_HEADER, AGENT_PROTOCOL_VERSION_HEADER, BIND_PATH,
+    EXEC_DETACHED_STREAM_PATH, EXEC_KILL_PATH, EXEC_PATH, EXEC_POLL_PATH, EXEC_WRITE_STDIN_PATH, FILES_READ_PATH,
+    FILES_WRITE_PATH, GROUP_MEMBERSHIP_PATH, GROUPS_CREATE_PATH, GUEST_PROTOCOL_VERSION, IDENTITY_PATH,
+    MIN_AGENT_PROTOCOL_VERSION_ENV, MIN_SUPPORTED_AGENT_PROTOCOL_VERSION, MIN_SUPPORTED_WORKER_PROTOCOL_VERSION,
+    MIN_WORKER_PROTOCOL_VERSION_ENV, PROTOCOL_REFUSED_STATUS, READYZ_PATH, RESERVED_PATH_PREFIX, TERMINAL_OP_PATH,
+    TERMINAL_OPEN_PATH, UNIMPLEMENTED_STATUS, USERS_CREATE_PATH, WORKER_PROTOCOL_VERSION_HEADER,
 };
 pub use exec_begin::ExecBegin;
 pub use exec_frame::ExecFrame;

@@ -1,17 +1,29 @@
 use std::ffi::CString;
 use std::fmt;
-use std::fs;
-use std::io;
-use std::os::unix::ffi::OsStrExt;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::os::unix::{
+    ffi::OsStrExt,
+    fs::{MetadataExt, OpenOptionsExt},
+};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use nix::libc;
+use nix::{
+    fcntl::{OFlag, openat},
+    libc,
+    sys::stat::Mode,
+};
 use tokio::process::Command;
 
 pub use super::resource_limits::{CpuTimeLimit, MemoryLimit, ProcessLimit, ResourceLimits};
 
 use super::constants::{CGROUP_MOUNT, CPU_PERIOD_MICROS, REMOVE_RETRIES, REMOVE_RETRY_INTERVAL};
+
+#[cfg(any(target_os = "linux", test))]
+mod receipt;
+#[cfg(target_os = "linux")]
+pub(crate) use receipt::CgroupReceipt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LimitMechanism {
@@ -107,6 +119,23 @@ impl ResourceEnforcer {
         Self { cgroup: None }
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn in_delegation(root: &Path) -> io::Result<Self> {
+        let root = root.canonicalize()?;
+        let own = own_cgroup()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::Unsupported, "current cgroup is unavailable"))?
+            .canonicalize()?;
+        if own != root && own != root.join("worker") {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "worker is outside its configured cgroup delegation",
+            ));
+        }
+        Ok(Self {
+            cgroup: Some(CgroupDelegation::claim(&root)?),
+        })
+    }
+
     pub fn mechanism(&self) -> LimitMechanism {
         match self.cgroup {
             Some(_) => LimitMechanism::CgroupV2,
@@ -125,12 +154,7 @@ impl ResourceEnforcer {
     }
 
     pub fn prepare(&self, limits: &ResourceLimits) -> io::Result<PreparedLimits> {
-        if limits.vcpu_millis.is_some() && !self.enforces_cpu_quota() {
-            return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "a vCPU share needs the cgroup cpu controller, which is not available to this worker",
-            ));
-        }
+        self.check_cpu_quota(limits)?;
         let mut rlimits = Vec::new();
         if let Some(cpu) = limits.cpu_time {
             let seconds = u64::from(cpu.seconds());
@@ -155,6 +179,38 @@ impl ResourceEnforcer {
 
         let procs = cgroup.as_ref().map(LeaseCgroup::procs_path).transpose()?;
         Ok(PreparedLimits { cgroup, procs, rlimits })
+    }
+
+    fn check_cpu_quota(&self, limits: &ResourceLimits) -> io::Result<()> {
+        if limits.vcpu_millis.is_some() && !self.enforces_cpu_quota() {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "a vCPU share needs the cgroup cpu controller, which is not available to this worker",
+            ));
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn configure_owned(&self, guard: &LimitGuard, limits: &ResourceLimits) -> io::Result<()> {
+        self.check_cpu_quota(limits)?;
+        let delegation = self
+            .cgroup
+            .as_ref()
+            .ok_or_else(|| io::Error::other("no cgroup delegation"))?;
+        let cgroup = guard
+            .cgroup
+            .as_ref()
+            .ok_or_else(|| io::Error::other("lease cgroup is absent"))?;
+        let owned = cgroup
+            .owned
+            .as_ref()
+            .ok_or_else(|| io::Error::other("lease does not own its cgroup"))?;
+        if cgroup.path.parent() != Some(delegation.leases.as_path()) {
+            return Err(io::Error::other("lease cgroup belongs to a different delegation"));
+        }
+        cgroup.require_identity(owned)?;
+        cgroup.configure(delegation, limits)
     }
 }
 
@@ -234,24 +290,40 @@ impl LimitGuard {
     }
 
     pub async fn release(mut self) {
-        if let Some(cgroup) = self.cgroup.take() {
-            cgroup.remove().await;
+        while let Err(error) = self.try_release().await {
+            tracing::warn!(%error, "lease cgroup removal remains unconfirmed");
+            tokio::time::sleep(crate::constants::TERMINATION_POLL).await;
         }
+    }
+
+    async fn try_release(&mut self) -> io::Result<()> {
+        if let Some(cgroup) = &mut self.cgroup {
+            cgroup.remove().await?;
+        }
+        self.cgroup = None;
+        Ok(())
     }
 }
 
 struct LeaseCgroup {
     path: PathBuf,
-    /// Whether this launch made the cgroup. One that only joined a cgroup
-    /// leaves it, and the processes in it, to the launch that did.
-    owned: bool,
+    /// Only the launch that created the cgroup can remove it.
+    owned: Option<File>,
 }
 
 impl LeaseCgroup {
     fn create(delegation: &CgroupDelegation, limits: &ResourceLimits) -> io::Result<Self> {
         let path = delegation.leases.join(uuid::Uuid::now_v7().simple().to_string());
         fs::create_dir(&path)?;
-        let cgroup = Self { path, owned: true };
+        let directory = open_directory(&path);
+        let owned = match directory {
+            Ok(directory) => Some(directory),
+            Err(error) => {
+                let _ = fs::remove_dir(&path);
+                return Err(error);
+            }
+        };
+        let cgroup = Self { path, owned };
         cgroup.configure(delegation, limits)?;
         Ok(cgroup)
     }
@@ -262,7 +334,7 @@ impl LeaseCgroup {
         }
         Ok(Self {
             path: path.to_path_buf(),
-            owned: false,
+            owned: None,
         })
     }
 
@@ -286,31 +358,79 @@ impl LeaseCgroup {
         CString::new(self.path.join("cgroup.procs").as_os_str().as_bytes()).map_err(io::Error::other)
     }
 
-    fn kill_all(&self) {
-        let _ = fs::write(self.path.join("cgroup.kill"), "1");
+    fn require_identity(&self, owned: &File) -> io::Result<()> {
+        let pinned = owned.metadata()?;
+        let current = fs::symlink_metadata(&self.path)?;
+        if !current.is_dir() || (pinned.dev(), pinned.ino()) != (current.dev(), current.ino()) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "lease cgroup identity changed",
+            ));
+        }
+        Ok(())
     }
 
-    async fn remove(self) {
-        if !self.owned {
-            return;
+    fn kill_all(owned: &File) -> io::Result<()> {
+        let control = openat(
+            owned,
+            "cgroup.kill",
+            OFlag::O_WRONLY | OFlag::O_CLOEXEC | OFlag::O_NOFOLLOW,
+            Mode::empty(),
+        )?;
+        File::from(control).write_all(b"1")
+    }
+
+    fn remove_if_empty(&self, owned: &File) -> io::Result<bool> {
+        self.require_identity(owned)?;
+        match fs::remove_dir(&self.path) {
+            Ok(()) => Ok(true),
+            Err(error)
+                if error.raw_os_error() == Some(libc::EBUSY) || error.kind() == io::ErrorKind::DirectoryNotEmpty =>
+            {
+                Ok(false)
+            }
+            Err(error) => Err(error),
         }
-        self.kill_all();
+    }
+
+    async fn remove(&mut self) -> io::Result<()> {
+        let Some(owned) = &self.owned else {
+            return Ok(());
+        };
+        if self.remove_if_empty(owned)? {
+            self.owned = None;
+            return Ok(());
+        }
+        Self::kill_all(owned)?;
         for _ in 0..REMOVE_RETRIES {
-            if fs::remove_dir(&self.path).is_ok() {
-                return;
+            if self.remove_if_empty(owned)? {
+                self.owned = None;
+                return Ok(());
             }
             tokio::time::sleep(REMOVE_RETRY_INTERVAL).await;
         }
+        Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "lease cgroup remains populated",
+        ))
     }
+}
+
+fn open_directory(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(path)
 }
 
 impl Drop for LeaseCgroup {
     fn drop(&mut self) {
-        if !self.owned {
-            return;
+        if let Some(owned) = &self.owned
+            && self.require_identity(owned).is_ok()
+        {
+            let _ = Self::kill_all(owned);
+            let _ = self.remove_if_empty(owned);
         }
-        self.kill_all();
-        let _ = fs::remove_dir(&self.path);
     }
 }
 

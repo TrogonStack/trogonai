@@ -43,6 +43,7 @@ mod redrive;
 mod reply;
 mod report_lost_lease;
 mod terminal;
+pub(super) use terminal::same_assignment;
 
 impl BrokerCore {
     pub(super) fn attempt_lock(&self, lease: &LeaseId) -> Arc<tokio::sync::Mutex<()>> {

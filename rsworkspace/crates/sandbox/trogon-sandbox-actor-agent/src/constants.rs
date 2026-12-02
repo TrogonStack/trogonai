@@ -15,6 +15,7 @@ use std::time::Duration;
 pub const READYZ_PATH: &str = "/readyz";
 pub const BIND_PATH: &str = "/_sandbox/v1/lease/bind";
 pub const EXEC_PATH: &str = "/_sandbox/v1/exec";
+pub const EXEC_DETACHED_STREAM_PATH: &str = "/_sandbox/v1/exec/stream";
 pub const EXEC_POLL_PATH: &str = "/_sandbox/v1/exec/poll";
 pub const EXEC_KILL_PATH: &str = "/_sandbox/v1/exec/kill";
 pub const EXEC_WRITE_STDIN_PATH: &str = "/_sandbox/v1/exec/write_stdin";
@@ -103,6 +104,10 @@ pub(crate) const PHASE_CANCELLED: u8 = 2;
 #[cfg(feature = "server")]
 /// Frames buffered between the task that owns a child and the HTTP response reading them.
 pub(crate) const EXEC_FRAME_BUFFER: usize = 64;
+
+#[cfg(feature = "server")]
+/// A stalled stream may not reserve an actor command slot indefinitely.
+pub(crate) const OUTPUT_DELIVERY_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[cfg(feature = "server")]
 /// How many signals may wait for the task that owns a child.

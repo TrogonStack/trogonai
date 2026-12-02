@@ -312,8 +312,8 @@ impl AttemptLedger {
             .collect())
     }
 
-    /// The record of exactly `expected`, or `None` when the ledger holds no attempt with that whole identity.
-    pub(crate) async fn authority_state(
+    /// The record of exactly `expected`, including cleaned attempts. A different or unknown attempt returns `None`.
+    pub async fn authority_state(
         &self,
         expected: &LeaseAttemptIdentity,
     ) -> Result<Option<CleanupState>, AttemptLedgerError> {

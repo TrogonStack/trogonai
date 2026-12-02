@@ -140,6 +140,23 @@ impl GuestControl {
         Ok(())
     }
 
+    pub(crate) async fn prepare_workspace(&self, request: &agent::PrepareWorkspace<'_>) -> Result<bool> {
+        let result: Result<agent::PreparedWorkspace> = self.call(agent::PREPARE_WORKSPACE_PATH, request).await;
+        match result {
+            Ok(receipt) => {
+                ensure!(receipt.scope == request.scope, "guest returned a different workspace preparation scope");
+                Ok(true)
+            }
+            Err(error)
+                if error.downcast_ref::<reqwest::Error>().and_then(reqwest::Error::status)
+                    == Some(reqwest::StatusCode::NOT_FOUND) =>
+            {
+                Ok(false)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     pub async fn exec(&self, request: &RunCommandRequest) -> Result<RunCommandResponse> {
         self.exec_with(request, |_| async { Ok(()) }).await
     }
@@ -162,6 +179,54 @@ impl GuestControl {
             }
         }
         result.context("guest command ended without an outcome")
+    }
+
+    pub async fn exec_detached_stream(
+        &self,
+        request: &RunCommandRequest,
+    ) -> Result<(RunCommandResponse, Option<DetachedCommandStream>)> {
+        let operation = self.capture_gate.clone().read_owned().await;
+        let timeout = Duration::from_secs(u64::from(request.timeout_seconds)) + CONTROL_TIMEOUT;
+        tokio::time::timeout(CONTROL_TIMEOUT, async {
+            let response = match self
+                .send(self.post(agent::EXEC_DETACHED_STREAM_PATH, request).timeout(timeout))
+                .await
+            {
+                Ok(response) => response,
+                Err(error)
+                    if error.downcast_ref::<reqwest::Error>().and_then(reqwest::Error::status)
+                        == Some(reqwest::StatusCode::NOT_FOUND) =>
+                {
+                    return Ok((
+                        RunCommandResponse::Denied(LeaseError::InvalidSpec {
+                            reason: "guest image does not support detached command streaming".into(),
+                        }),
+                        None,
+                    ));
+                }
+                Err(error) => return Err(error),
+            };
+            let mut frames = Frames::new(response);
+            let Some(agent::ExecFrame::Response(outcome)) = frames.next().await? else {
+                bail!("guest detached command did not acknowledge launch");
+            };
+            let stream = match &outcome {
+                RunCommandResponse::Started(started) => Some(DetachedCommandStream {
+                    execution_id: started.execution_id.clone(),
+                    frames,
+                    _operation: operation,
+                }),
+                _ => {
+                    ensure!(
+                        frames.next::<agent::ExecFrame>().await?.is_none(),
+                        "guest emitted frames after final outcome"
+                    );
+                    None
+                }
+            };
+            Ok((outcome, stream))
+        })
+        .await?
     }
 
     pub async fn file_op(&self, request: &FileOpRequest) -> Result<FileOpResponse> {
@@ -297,6 +362,50 @@ impl Frames {
             "invalid guest frame length or delimiter"
         );
         Ok(Some(serde_json::from_slice(&line)?))
+    }
+}
+
+pub struct DetachedCommandStream {
+    execution_id: ExecutionId,
+    frames: Frames,
+    _operation: tokio::sync::OwnedRwLockReadGuard<()>,
+}
+
+impl DetachedCommandStream {
+    pub async fn follow<F, Fut>(mut self, mut output: F) -> Result<CommandOutput>
+    where
+        F: FnMut(CommandOutputChunk) -> Fut,
+        Fut: std::future::Future<Output = Result<()>>,
+    {
+        let (mut stdout, mut stderr) = (0_u64, 0_u64);
+        while let Some(frame) = self.frames.next::<agent::ExecFrame>().await? {
+            match frame {
+                agent::ExecFrame::Chunk(chunk) => {
+                    ensure!(
+                        chunk.execution_id == self.execution_id,
+                        "guest emitted output for another execution"
+                    );
+                    let next = match chunk.stream {
+                        OutputStream::Stdout => &mut stdout,
+                        OutputStream::Stderr => &mut stderr,
+                    };
+                    ensure!(chunk.seq == *next, "guest emitted out-of-order command output");
+                    *next = next
+                        .checked_add(1)
+                        .context("guest command output sequence overflowed")?;
+                    output(chunk).await?;
+                }
+                agent::ExecFrame::Response(RunCommandResponse::Completed(result)) => {
+                    ensure!(
+                        self.frames.next::<agent::ExecFrame>().await?.is_none(),
+                        "guest emitted frames after detached command completion"
+                    );
+                    return Ok(result);
+                }
+                _ => bail!("guest emitted an invalid detached command frame"),
+            }
+        }
+        bail!("guest detached command stream ended without completion")
     }
 }
 

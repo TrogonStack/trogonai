@@ -55,9 +55,9 @@ impl ExecRegistry {
 
     /// Runs a command, returning the frames of the newline-delimited response body.
     ///
-    /// A detached request emits a single `Started` frame and leaves the command running; an attached request emits any
-    /// streamed chunks followed by exactly one `Completed` frame. Either way the stream is finite and ends the HTTP
-    /// response.
+    /// A detached request emits `Started` before streaming output. When streaming is disabled, the receiver closes
+    /// after `Started` and the caller can poll for completion. Attached requests and detached streams emit a final
+    /// `Completed` on successful delivery.
     pub async fn run(&self, request: RunCommandRequest, binding: LeaseBinding) -> mpsc::Receiver<ExecFrame> {
         let (frames, receiver) = mpsc::channel(EXEC_FRAME_BUFFER);
         let Ok(slot) = self.slots.clone().try_acquire_owned() else {
