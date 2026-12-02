@@ -531,7 +531,7 @@ impl HostProviderService {
         + 'static,
     ) -> Result<NativeEventProducer, HostProviderServiceError> {
         static NEXT_STREAM: AtomicU64 = AtomicU64::new(1);
-        #[expect(
+        #[allow(
             deprecated,
             reason = "`try_update` is stable since Rust 1.95, after this crate's MSRV of 1.90"
         )]

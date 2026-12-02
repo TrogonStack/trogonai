@@ -29,7 +29,7 @@ impl PersistenceResources {
         }))
     }
     pub fn acquire(&self) -> Option<Arc<Lease>> {
-        #[expect(
+        #[allow(
             deprecated,
             reason = "`try_update` is stable since Rust 1.95, after this crate's MSRV of 1.90"
         )]
