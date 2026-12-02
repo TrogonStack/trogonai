@@ -182,6 +182,13 @@ const providers: Provider[] = [
     },
   },
   {
+    kind: "wasmcloud",
+    name: "wasmCloud",
+    environment: "Infrastructure",
+    summary: "Run a WASI 0.3 component as a workload on a wasmCloud v2 host, such as Cosmonic Desktop.",
+    icon: "boxes",
+  },
+  {
     kind: "hyperlight",
     name: "Hyperlight",
     environment: "Embedded & test",

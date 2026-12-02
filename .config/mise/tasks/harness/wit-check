@@ -221,3 +221,6 @@ encode_first_party wit/deps/trogonstack-trogonai-contract-0.1.0 "trogonstack:tro
 encode_first_party wit/deps/trogonstack-trogonai-telemetry-0.1.0 "trogonstack:trogonai-telemetry@0.1.0" \
   --profile require_otlp_exporter_profile \
   otlp-exporter
+
+encode_first_party wit/deps/trogonstack-sandbox-wasmcloud-0.1.0 "trogonstack:sandbox-wasmcloud@0.1.0" \
+  stdio-capture runner

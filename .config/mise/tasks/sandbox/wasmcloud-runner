@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+#MISE description="Build and validate the wasmCloud sandbox runner and stdio-capture guest components"
+set -euo pipefail
+
+ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
+cd "$ROOT/rsworkspace"
+
+wasm_tools_bin="$(mise which wasm-tools --tool "wasm-tools@$(mise current wasm-tools)")"
+
+cargo build --release --target wasm32-unknown-unknown \
+  -p trogon-sandbox-wasmcloud-stdio \
+  -p trogon-sandbox-wasmcloud-runner
+mkdir -p target/components/sandbox-wasmcloud
+
+for name in runner stdio; do
+  core="target/wasm32-unknown-unknown/release/trogon_sandbox_wasmcloud_${name}.wasm"
+  out="target/components/sandbox-wasmcloud/trogon-sandbox-wasmcloud-${name}.wasm"
+  "$wasm_tools_bin" component new "$core" -o "$out"
+  "$wasm_tools_bin" validate --features cm-async "$out"
+  "$wasm_tools_bin" component wit "$out"
+done

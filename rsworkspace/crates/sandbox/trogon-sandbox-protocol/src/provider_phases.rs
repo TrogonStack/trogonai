@@ -38,7 +38,7 @@ pub fn phases_supported_by(provider: ProviderKind) -> &'static [SandboxPhase] {
             SandboxPhase::Snapshotting,
             SandboxPhase::Reclaim,
         ],
-        ProviderKind::DarwinVm | ProviderKind::V8Wasm => &[
+        ProviderKind::DarwinVm | ProviderKind::V8Wasm | ProviderKind::Wasmcloud => &[
             SandboxPhase::Allocate,
             SandboxPhase::BootRuntime,
             SandboxPhase::Execute,

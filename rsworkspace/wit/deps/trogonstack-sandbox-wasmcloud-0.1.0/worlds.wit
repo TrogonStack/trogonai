@@ -1,0 +1,26 @@
+package trogonstack:sandbox-wasmcloud@0.1.0;
+
+/// Buffers a guest's stdout and stderr (capped) and hands them to the runner.
+///
+/// It also gives the guest its environment: the exported `wasi:cli/environment`
+/// is the host's environment minus `TROGON_RUN_TOKEN`, so the guest cannot read
+/// the token that authorizes `/run`.
+world stdio-capture {
+  import wasi:clocks/monotonic-clock@0.3.0;
+  import wasi:cli/environment@0.3.0;
+  export wasi:cli/environment@0.3.0;
+  export wasi:cli/stdout@0.3.0;
+  export wasi:cli/stderr@0.3.0;
+  export capture;
+}
+
+/// Serves `POST /run`: runs the composed guest once and answers with its
+/// captured output. Deliberately does not include `wasi:http/service`, which
+/// would drag in `wasi:cli/stdout` and `wasi:cli/stderr`.
+world runner {
+  import wasi:cli/environment@0.3.0;
+  import wasi:http/types@0.3.0;
+  export wasi:http/handler@0.3.0;
+  import wasi:cli/run@0.3.0;
+  import capture;
+}

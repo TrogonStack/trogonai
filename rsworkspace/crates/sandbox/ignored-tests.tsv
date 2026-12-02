@@ -154,3 +154,10 @@ rsworkspace/crates/sandbox/trogon-sandbox-vercel-worker/tests/hosted_image_contr
 rsworkspace/crates/sandbox/trogon-sandbox-vercel-worker/tests/hosted_image_contract.rs	hosted_managed_vcr_image_snapshot_restore_and_exact_cleanup	paid hosted Vercel: set SANDBOX_VERCEL_HOSTED_TEST=1 and SANDBOX_VERCEL_PAID_TEST=1 with VERCEL_TOKEN, VERCEL_TEAM_ID and VERCEL_PROJECT_ID
 rsworkspace/crates/sandbox/trogon-sandbox-vercel-worker/tests/hosted_image_contract.rs	hosted_nonpersistent_managed_image_snapshot_restore_and_exact_cleanup	paid hosted Vercel: set SANDBOX_VERCEL_HOSTED_TEST=1 and SANDBOX_VERCEL_PAID_TEST=1 with VERCEL_TOKEN, VERCEL_TEAM_ID and VERCEL_PROJECT_ID
 rsworkspace/crates/sandbox/trogon-sandbox-volumes/tests/s3_roundtrip.rs	s3_backed_volume_round_trips_in_every_mode	requires Docker and the RustFS image; run with --ignored
+rsworkspace/crates/sandbox/trogon-sandbox-wasmcloud-worker/tests/live_desktop.rs	compose_push_apply_invoke_and_delete_on_desktop	requires Cosmonic Desktop
+rsworkspace/crates/sandbox/trogon-sandbox-wasmcloud-worker/tests/live_provider.rs	a_lease_runs_on_desktop_through_the_provider	requires Cosmonic Desktop
+rsworkspace/crates/sandbox/trogon-sandbox-wasmcloud-worker/tests/live_washlet.rs	a_guest_runs_end_to_end_through_the_nats_control	requires wash host and nats-server
+rsworkspace/crates/sandbox/trogon-sandbox-wasmcloud-worker/tests/live_washlet.rs	probe_allowed_hosts_denial	requires wash host and nats-server
+rsworkspace/crates/sandbox/trogon-sandbox-wasmcloud-worker/tests/live_washlet.rs	probe_memory_limit_mb_with_no_memory_cap	requires wash host and nats-server
+rsworkspace/crates/sandbox/trogon-sandbox-wasmcloud-worker/tests/live_washlet.rs	probe_stop_and_disconnect_against_a_spinning_guest	requires wash host and nats-server
+rsworkspace/crates/sandbox/trogon-sandbox-wasmcloud-worker/tests/live_washlet.rs	probe_the_per_invocation_timeout	requires wash host and nats-server

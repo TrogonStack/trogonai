@@ -134,6 +134,7 @@ pub fn provider_token(kind: ProviderKind) -> &'static str {
         ProviderKind::Vercel => "vercel",
         ProviderKind::Space => "space",
         ProviderKind::Agent37 => "agent37",
+        ProviderKind::Wasmcloud => "wasmcloud",
         ProviderKind::Mock => "mock",
     }
 }
@@ -811,6 +812,7 @@ pub fn parse_provider_kind(s: &str) -> Result<ProviderKind, UnknownProviderKindE
         "vercel" | "vercel-sandbox" => Ok(ProviderKind::Vercel),
         "space" | "perplexity-space" => Ok(ProviderKind::Space),
         "agent37" | "agent-37" => Ok(ProviderKind::Agent37),
+        "wasmcloud" | "wasm-cloud" | "cosmonic" => Ok(ProviderKind::Wasmcloud),
         "mock" => Ok(ProviderKind::Mock),
         other => Err(UnknownProviderKindError::new(other)),
     }

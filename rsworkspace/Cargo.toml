@@ -117,6 +117,7 @@ trogon-sandbox-ssh-gateway = { path = "crates/sandbox/trogon-sandbox-ssh-gateway
 trogon-sandbox-subprocess-worker = { path = "crates/sandbox/trogon-sandbox-subprocess-worker" }
 trogon-sandbox-substrate-worker = { path = "crates/sandbox/trogon-sandbox-substrate-worker" }
 trogon-sandbox-v8-wasm-worker = { path = "crates/sandbox/trogon-sandbox-v8-wasm-worker" }
+trogon-sandbox-wasmcloud-worker = { path = "crates/sandbox/trogon-sandbox-wasmcloud-worker" }
 trogon-sandbox-vercel-worker = { path = "crates/sandbox/trogon-sandbox-vercel-worker" }
 trogon-sandbox-volumes = { path = "crates/sandbox/trogon-sandbox-volumes" }
 trogon-sandbox-windows-fence = { path = "crates/sandbox/trogon-sandbox-windows-fence" }
@@ -403,6 +404,8 @@ wasmtime-wasi = "=49.0.7"
 wasmtime-wasi-http = "=49.0.7"
 wat = "=1.263.0"
 wasmparser = "=0.263.0"
+wasm-encoder = { version = "=0.263.0", features = ["wasmparser", "component-model"] }
+wac-graph = "=0.12.0"
 wit-bindgen = "=0.63.0"
 
 # Auth callout

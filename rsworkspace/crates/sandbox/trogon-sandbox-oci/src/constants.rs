@@ -57,3 +57,4 @@ pub(crate) const ARTIFACT_TYPES: [ArtifactType; 6] = [
     ArtifactType::ScanReportV1,
 ];
 pub(crate) const OCI_LAYOUT_FILE: &str = r#"{"imageLayoutVersion":"1.0.0"}"#;
+pub(crate) const WASM_COMPONENT_LAYER_MEDIA_TYPE: &str = "application/wasm";
