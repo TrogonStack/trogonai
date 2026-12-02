@@ -26,6 +26,7 @@ use crate::constants::{
 };
 use crate::dead_letters::{DeadLetters, Settled};
 use crate::group_admission::GroupAdmission;
+use crate::intake::Intake;
 use crate::lanes::Lanes;
 use crate::live_reply::{LiveReply, interval_after};
 use crate::outbound::{EditText, SendText, SendTyping};
@@ -329,6 +330,7 @@ where
         // loop, instead of stalling every chat's turn. Ordered, so two messages
         // from one chat still join their lane in the order they arrived.
         let mut admitting = FuturesOrdered::new();
+        let intake = Intake::default();
         let mut running = FuturesUnordered::new();
         // Turns due to start but held back by the limit.
         let mut ready = Ready::default();
@@ -339,29 +341,35 @@ where
             while running.len() < limit.get()
                 && let Some(due) = ready.pop()
             {
-                running.push(self.run_turn(due, dead_letters));
+                running.push(self.run_turn(due, &intake, dead_letters));
             }
             tokio::select! {
                 next = messages.next(), if open => match next {
                     None => open = false,
                     Some(Err(e)) => warn!(error = %e, "Error receiving from inbound consumer"),
-                    Some(Ok(msg)) => admitting.push_back(async move {
-                        // Kept to settle a failure with, since admitting takes
-                        // the message; a clone shares its payload.
-                        let kept = msg.clone();
-                        match self.admit(msg).await {
-                            Ok(admitted) => admitted,
-                            Err(e) => {
-                                self.fail(&kept, &e, None, dead_letters).await;
-                                None
+                    Some(Ok(msg)) => {
+                        intake.received();
+                        admitting.push_back(async move {
+                            // Kept to settle a failure with, since admitting takes
+                            // the message; a clone shares its payload.
+                            let kept = msg.clone();
+                            match self.admit(msg).await {
+                                Ok(admitted) => admitted,
+                                Err(e) => {
+                                    self.fail(&kept, &e, None, dead_letters).await;
+                                    None
+                                }
                             }
-                        }
-                    }),
+                        });
+                    }
                 },
                 Some(admitted) = admitting.next(), if !admitting.is_empty() => {
                     if let Some(due) = admitted.and_then(|turn| enqueue(&mut lanes, turn)) {
                         ready.push(due);
                     }
+                    // Once the message is in its lane, so an album waiting for
+                    // it has it.
+                    intake.admitted();
                 }
                 Some(lane) = running.next(), if !running.is_empty() => {
                     if let Some(next) = lanes.finish(&lane) {
@@ -424,8 +432,13 @@ where
     /// Run one turn to its end, once its album is all there, and hand back its
     /// lane, so the next message waiting in that chat can start. A turn that
     /// fails leaves each of its messages to be settled on its own.
-    async fn run_turn(&self, turn: Rc<Turn<D::ReplyTo>>, dead_letters: &DeadLetters) -> ConversationKey {
-        turn.gathered().await;
+    async fn run_turn(
+        &self,
+        turn: Rc<Turn<D::ReplyTo>>,
+        intake: &Intake,
+        dead_letters: &DeadLetters,
+    ) -> ConversationKey {
+        turn.gathered(intake).await;
         let mut batch = turn.seal();
         let ended = if turn.stopped.get() {
             self.stopped(&mut batch, turn.lane()).await

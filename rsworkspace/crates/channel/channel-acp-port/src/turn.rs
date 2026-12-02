@@ -9,6 +9,7 @@ use tokio::time::Instant;
 use trogon_channel::{ConversationKey, InboundEvent};
 
 use crate::constants::ALBUM_QUIET;
+use crate::intake::Intake;
 
 /// A `/new` and whether its sender may use it, settled once on admission so
 /// the lane and the turn act on the same answer.
@@ -143,17 +144,23 @@ impl<R> Turn<R> {
     }
 
     /// Wait until no more of the turn's album has come for a while, or until
-    /// the turn is stopped. A message of no album is a whole turn already.
-    pub(crate) async fn gathered(&self) {
+    /// the turn is stopped. A message received in that while counts even if it
+    /// is still being admitted, since what album it is of is not known before.
+    /// A message of no album is a whole turn already.
+    pub(crate) async fn gathered(&self, intake: &Intake) {
         let in_album = self.messages.borrow().iter().any(|part| part.event.album.is_some());
         while in_album && !self.stopped.get() {
-            let quiet_at = self.joined_at.get() + ALBUM_QUIET;
-            if Instant::now() >= quiet_at {
-                break;
-            }
+            let parts = self.messages.borrow().len();
+            let quiet = async {
+                tokio::time::sleep_until(self.joined_at.get() + ALBUM_QUIET).await;
+                intake.caught_up().await;
+            };
             tokio::select! {
-                () = tokio::time::sleep_until(quiet_at) => {}
+                () = quiet => {}
                 () = self.stop.notified() => {}
+            }
+            if self.messages.borrow().len() == parts {
+                break;
             }
         }
     }

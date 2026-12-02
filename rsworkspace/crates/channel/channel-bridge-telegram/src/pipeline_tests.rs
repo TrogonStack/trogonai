@@ -2533,8 +2533,21 @@ async fn consume_deliveries(
     harness: &Harness,
     count: usize,
 ) {
-    let decoder = harness.decoder();
-    let pipeline = harness.pipeline(store, &decoder);
+    consume_decoded(js, stream, store, harness, &harness.decoder(), count).await;
+}
+
+/// The same, through a decoder of the scenario's own.
+async fn consume_decoded<D>(
+    js: &async_nats::jetstream::Context,
+    stream: &async_nats::jetstream::stream::Stream,
+    store: &ChannelStore,
+    harness: &Harness,
+    decoder: &D,
+    count: usize,
+) where
+    D: channel_acp_port::DecodeInbound<ReplyTo = i64>,
+{
+    let pipeline = harness.pipeline(store, decoder);
     let consumer: async_nats::jetstream::consumer::PullConsumer =
         stream.get_consumer("bridge-test").await.expect("consumer");
     let messages = consumer.messages().await.expect("messages").take(count);
@@ -2588,6 +2601,52 @@ async fn an_album_prompts_once_with_every_file_in_it() {
         [vec!["photo-1", "photo-2", "photo-4"], vec![], vec!["photo-5"]]
     );
     assert_eq!(harness.outbound.sent.borrow().len(), 3);
+    settled_consumer_info(&stream, "bridge-test", 0).await;
+}
+
+/// Telegram's decoder, taking longer over a text message than an album waits
+/// for more of itself.
+struct SlowTextDecoder<'a>(TelegramDecoder<'a>);
+
+impl channel_acp_port::DecodeInbound for SlowTextDecoder<'_> {
+    type ReplyTo = i64;
+
+    type Error = std::convert::Infallible;
+
+    async fn decode(&self, body: &[u8]) -> Result<Option<(InboundEvent, i64)>, Self::Error> {
+        let Ok(decoded) = channel_acp_port::DecodeInbound::decode(&self.0, body).await;
+        if decoded.as_ref().is_some_and(|(event, _)| event.album.is_none()) {
+            tokio::time::sleep(std::time::Duration::from_millis(2500)).await;
+        }
+        Ok(decoded)
+    }
+}
+
+/// A message from another chat that is slow to decode holds back the parts of
+/// an album received after it. The album waits for them.
+#[tokio::test]
+async fn an_album_waits_for_a_part_held_back_by_a_slow_message() {
+    let server = JetStreamTestServer::start().await;
+    let js = server.jetstream().await;
+    let (store, stream) = consume_fixture(&js, "ALBUMSLOW", std::time::Duration::from_secs(30), &[42, 43]).await;
+    let updates = [
+        raw_album_update(1, 42, "a", None),
+        raw_update(2, 43, 43, "slow"),
+        raw_album_update(3, 42, "a", None),
+    ];
+    let count = updates.len();
+    for update in updates {
+        publish_update(&js, "albumslow.message", update).await;
+    }
+
+    let harness = Harness::new("nice");
+    let decoder = SlowTextDecoder(harness.decoder());
+    consume_decoded(&js, &stream, &store, &harness, &decoder, count).await;
+
+    let mut albums = harness.port.attached.borrow().clone();
+    albums.retain(|files| !files.is_empty());
+    assert_eq!(albums, [["photo-1", "photo-3"]]);
+    assert_eq!(harness.outbound.sent.borrow().len(), 2);
     settled_consumer_info(&stream, "bridge-test", 0).await;
 }
 

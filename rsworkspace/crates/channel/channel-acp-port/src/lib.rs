@@ -31,6 +31,7 @@ mod dead_letters;
 mod delivery_limit;
 mod group_admission;
 mod idle_threads;
+mod intake;
 mod lanes;
 mod live_reply;
 mod outbound;
