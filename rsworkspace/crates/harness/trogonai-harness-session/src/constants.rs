@@ -750,15 +750,14 @@ pub const INTERRUPTED_TURN_CONTEXT: &str = concat!(
 /// Stored in place of the assistant text of a turn that ended early.
 pub const INTERRUPTED_BEFORE_COMPLETION_OUTPUT: &str = "The previous response ended before completion.";
 
-/// Stored in place of the result of a call the stop cut short.
-pub const ABORTED_TOOL_OUTPUT: &str = "aborted by user";
-
-/// Stored in place of the result of a call that was running when the session stopped.
+/// Stored in place of the result of a call that was running when its turn or
+/// session stopped.
 ///
-/// Nobody stopped the call: the process that ran it went away. Whether it took
-/// effect cannot be known, so the model is told it may have, and that nothing
-/// ran it again, because a call read as never having run is a call the model
-/// repeats.
+/// A user cancel, a closed connection and a process that went away all leave
+/// the same thing behind: a call that was dispatched and never reported back.
+/// Whether it took effect cannot be known, so the model is told it may have,
+/// and that nothing ran it again, because a call read as never having run is a
+/// call the model repeats.
 pub const INTERRUPTED_TOOL_OUTPUT: &str =
     "Session interrupted: this tool may have executed. It was not automatically replayed.";
 

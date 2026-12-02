@@ -66,10 +66,7 @@ pub fn format_execution_file_context(files: &[FileEvidence]) -> String {
 #[must_use]
 pub fn format_completed_tool_summary(names: &[ToolName]) -> String {
     let plural = if names.len() == 1 { "" } else { "s" };
-    let mut out = format!(
-        "Interrupted by user after completing {} tool call{plural}: ",
-        names.len()
-    );
+    let mut out = format!("Interrupted after completing {} tool call{plural}: ", names.len());
     for (index, name) in names.iter().enumerate() {
         if index > 0 {
             out.push_str(", ");

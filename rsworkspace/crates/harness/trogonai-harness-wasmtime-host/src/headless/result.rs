@@ -198,11 +198,13 @@ impl RunSummary {
 }
 
 /// `ask`'s `status` for a call: `success` for one that completed, `error`
-/// for one that was denied, cancelled or failed.
+/// for one that was denied, cancelled or failed, and `unknown` for one that
+/// may have run without reporting how it ended.
 fn tool_call_json(call: &ToolCall) -> Value {
     let status = match call.outcome {
         Some(ToolOutcomeKind::Completed) => "success",
         Some(ToolOutcomeKind::Deferred) => "deferred",
+        Some(ToolOutcomeKind::Unknown) => "unknown",
         Some(ToolOutcomeKind::Denied | ToolOutcomeKind::Cancelled | ToolOutcomeKind::Failed) | None => "error",
     };
     object([

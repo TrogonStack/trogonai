@@ -6,7 +6,7 @@ use trogonai_harness_types::persisted_result::{PersistedToolResult, PersistedToo
 use trogonai_harness_types::{ToolCallId, ToolName, ToolOutputFragment, ToolStructuredContent};
 
 use super::*;
-use crate::turn::ABORTED_TOOL_OUTPUT;
+use crate::turn::INTERRUPTED_TOOL_OUTPUT;
 
 fn assistant_turn(user_text: &str, assistant: &str) -> HistoryTurn {
     HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(UserTurn::new(user_text), assistant)))
@@ -190,7 +190,7 @@ fn a_call_that_was_cut_off_is_answered_so_the_conversation_closes() {
         roles(&messages),
         vec![Role::User, Role::Assistant, Role::Tool, Role::User]
     );
-    assert_eq!(messages[2].content(), Some(ABORTED_TOOL_OUTPUT));
+    assert_eq!(messages[2].content(), Some(INTERRUPTED_TOOL_OUTPUT));
     assert_eq!(messages[3].content(), Some(INTERRUPTED_TURN_CONTEXT));
 }
 
@@ -201,7 +201,7 @@ fn a_cut_off_call_the_execution_already_answers_is_shown_once() {
         cut_off.id.clone(),
         cut_off.name.clone(),
         PersistedToolStatus::Failure,
-        crate::INTERRUPTED_TOOL_OUTPUT,
+        INTERRUPTED_TOOL_OUTPUT,
     );
     let mut entry = InterruptedHistoryTurn::cancelled(UserTurn::new("build it"));
     entry.tool_call = Some(cut_off.clone());
@@ -220,11 +220,13 @@ fn a_cut_off_call_the_execution_already_answers_is_shown_once() {
         roles(&messages),
         vec![Role::User, Role::Assistant, Role::Tool, Role::Assistant, Role::User]
     );
-    assert_eq!(messages[2].content(), Some(crate::INTERRUPTED_TOOL_OUTPUT));
-    assert!(
-        !messages
+    assert_eq!(messages[2].content(), Some(INTERRUPTED_TOOL_OUTPUT));
+    assert_eq!(
+        messages
             .iter()
-            .any(|message| message.content() == Some(ABORTED_TOOL_OUTPUT))
+            .filter(|message| message.content() == Some(INTERRUPTED_TOOL_OUTPUT))
+            .count(),
+        1
     );
 }
 

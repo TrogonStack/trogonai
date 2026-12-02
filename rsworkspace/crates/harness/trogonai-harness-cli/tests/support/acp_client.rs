@@ -225,6 +225,17 @@ pub fn model_turns(provider: &Provider) -> Vec<Value> {
         .collect()
 }
 
+/// What `request` tells the model the call `id` returned, once per answer.
+pub fn tool_answers(request: &Value, id: &str) -> Vec<String> {
+    request["messages"]
+        .as_array()
+        .expect("chat messages")
+        .iter()
+        .filter(|message| message["role"] == "tool" && message["tool_call_id"] == id)
+        .map(|message| message["content"].to_string())
+        .collect()
+}
+
 pub fn user_texts(request: &Value) -> Vec<String> {
     request["messages"]
         .as_array()

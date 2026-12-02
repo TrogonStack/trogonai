@@ -86,7 +86,7 @@ mod constants;
 pub use constants::RESUME_PUBLICATION_ROWS_PER_FRAME;
 use constants::{
     CANCELLED_GLYPH, COMPLETED_GLYPH, DEFAULT_DIM_STYLE, DEFAULT_HINT_STYLE, DEFAULT_RED_STYLE, DEFAULT_RESET_STYLE,
-    DEFAULT_SYSTEM_NOTICE_TEXT_STYLE, DEFAULT_WARNING_STYLE, DEFERRED_GLYPH, DENIED_GLYPH,
+    DEFAULT_SYSTEM_NOTICE_TEXT_STYLE, DEFAULT_WARNING_STYLE, DEFERRED_GLYPH, DENIED_GLYPH, UNKNOWN_GLYPH,
 };
 
 fn default_transcript_styles() -> Styles<'static> {
@@ -133,6 +133,10 @@ fn lifecycle_marker(styles: Styles<'_>, kind: ToolOutcomeKind) -> LifecycleMarke
         ToolOutcomeKind::Deferred => LifecycleMarker {
             style: styles.notice_warning_style,
             glyph: DEFERRED_GLYPH.as_bytes(),
+        },
+        ToolOutcomeKind::Unknown => LifecycleMarker {
+            style: styles.notice_warning_style,
+            glyph: UNKNOWN_GLYPH.as_bytes(),
         },
     }
 }

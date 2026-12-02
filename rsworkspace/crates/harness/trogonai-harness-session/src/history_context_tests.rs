@@ -37,7 +37,7 @@ fn file_evidence_names_every_field_that_applies_and_no_others() {
 fn one_finished_call_is_counted_in_the_singular() {
     assert_eq!(
         format_completed_tool_summary(&[tool("read")]),
-        "Interrupted by user after completing 1 tool call: read."
+        "Interrupted after completing 1 tool call: read."
     );
 }
 
@@ -45,7 +45,7 @@ fn one_finished_call_is_counted_in_the_singular() {
 fn several_finished_calls_are_listed_in_the_order_they_ran() {
     assert_eq!(
         format_completed_tool_summary(&[tool("read"), tool("edit"), tool("bash")]),
-        "Interrupted by user after completing 3 tool calls: read, edit, bash."
+        "Interrupted after completing 3 tool calls: read, edit, bash."
     );
 }
 
@@ -53,6 +53,6 @@ fn several_finished_calls_are_listed_in_the_order_they_ran() {
 fn no_finished_calls_still_says_how_many_there_were() {
     assert_eq!(
         format_completed_tool_summary(&[]),
-        "Interrupted by user after completing 0 tool calls: ."
+        "Interrupted after completing 0 tool calls: ."
     );
 }

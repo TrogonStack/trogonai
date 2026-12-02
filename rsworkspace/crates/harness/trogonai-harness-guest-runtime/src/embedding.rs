@@ -760,6 +760,7 @@ fn observation(value: SessionEvent) -> wit::Observation {
                 ToolOutcomeKind::Cancelled => wit::ToolOutcome::Cancelled,
                 ToolOutcomeKind::Failed => wit::ToolOutcome::Failed,
                 ToolOutcomeKind::Deferred => wit::ToolOutcome::Deferred,
+                ToolOutcomeKind::Unknown => wit::ToolOutcome::Unknown,
             },
             result,
         }),
