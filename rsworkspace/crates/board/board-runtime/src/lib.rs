@@ -22,6 +22,7 @@ mod batch;
 pub mod board_schemas;
 pub mod collaboration;
 pub mod connector_admission;
+pub mod connector_change;
 pub mod connector_import;
 mod connector_lookup;
 pub mod feed;

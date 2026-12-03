@@ -362,3 +362,218 @@ async fn generic_replies_preserve_mentions_and_reply_anchors_and_bind_client_ids
     );
     Ok(())
 }
+
+use board_runtime::connector_change::{
+    ConnectorChangeInput, ConnectorMutationInput, ConnectorReaction, ConnectorTargetInput,
+};
+
+fn change(change: ConnectorMutationInput) -> ConnectorChangeInput<'static> {
+    ConnectorChangeInput {
+        key: KEY,
+        from: Some(KEY),
+        author: "generic:system",
+        display: profile("Connector system"),
+        target: ConnectorTargetInput::Origin {
+            thread: "generic:room:discussion",
+            message: "message/one",
+        },
+        change,
+    }
+}
+
+#[tokio::test]
+async fn generic_origin_edit_keeps_the_real_connector_actor_and_the_import_author() -> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    let root = fixture
+        .store
+        .import_connector_root(BOARD, &fixture.connector, fixture.post())
+        .await?;
+    let changed = fixture
+        .store
+        .change_connector_message(
+            BOARD,
+            &fixture.connector,
+            change(ConnectorMutationInput::Edit {
+                content: Content {
+                    markdown: "Changed by connector".into(),
+                    ..Default::default()
+                },
+                revision: Some(1),
+                mentioned: Default::default(),
+            }),
+        )
+        .await?;
+    assert_eq!(changed.as_deref(), Some(root.message_id.as_str()));
+    let state = fixture
+        .store
+        .read_thread(BOARD, &fixture.connector, &root.thread_id)
+        .await?;
+    assert_eq!(state.root().unwrap().author, "connector+generic:user:external-user");
+    assert_eq!(
+        state.root().unwrap().content.as_ref().unwrap().markdown,
+        "Changed by connector"
+    );
+    let events = board_runtime::feed::Feed::new(&fixture.store)
+        .read(
+            BOARD,
+            &fixture.connector.access,
+            None,
+            &board_runtime::feed::EventFilter {
+                kinds: ["message.edited".into()].into(),
+                ..Default::default()
+            },
+            10,
+        )
+        .await?;
+    let board_runtime::feed::FeedPayload::Thread(event) = &events[0].event else {
+        panic!("expected edit event");
+    };
+    assert_eq!(event.actor, "connector+generic:system");
+    assert_eq!(serde_json::to_value(event)?["sync_from"], KEY);
+    Ok(())
+}
+
+#[tokio::test]
+async fn generic_origin_system_delete_is_idempotent_and_retains_the_import_mapping() -> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    let root = fixture
+        .store
+        .import_connector_root(BOARD, &fixture.connector, fixture.post())
+        .await?;
+    assert_eq!(
+        fixture
+            .store
+            .change_connector_message(
+                BOARD,
+                &fixture.connector,
+                change(ConnectorMutationInput::Delete { revision: Some(1) })
+            )
+            .await?,
+        Some(root.message_id.clone())
+    );
+    assert!(
+        fixture
+            .store
+            .thread_state(BOARD, &root.thread_id)
+            .await?
+            .root()
+            .unwrap()
+            .is_deleted()
+    );
+    assert_eq!(
+        fixture
+            .store
+            .change_connector_message(
+                BOARD,
+                &fixture.connector,
+                change(ConnectorMutationInput::Delete { revision: None })
+            )
+            .await?,
+        Some(root.message_id)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn generic_origin_reactions_preserve_the_platform_reactor_without_requiring_native_react_role()
+-> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    let root = fixture
+        .store
+        .import_connector_root(BOARD, &fixture.connector, fixture.post())
+        .await?;
+    fixture
+        .store
+        .change_connector_message(
+            BOARD,
+            &fixture.connector,
+            change(ConnectorMutationInput::React {
+                emoji: "👍".to_owned().try_into()?,
+                change: ConnectorReaction::Add,
+            }),
+        )
+        .await?;
+    let state = fixture
+        .store
+        .read_thread(BOARD, &fixture.connector, &root.thread_id)
+        .await?;
+    assert!(state.conversation.reactions[&root.message_id]["thumbs_up"].contains("connector+generic:system"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn generic_origin_labels_compare_and_swap_under_connector_channel_authority() -> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    let root = fixture
+        .store
+        .import_connector_root(BOARD, &fixture.connector, fixture.post())
+        .await?;
+    fixture
+        .store
+        .change_connector_message(
+            BOARD,
+            &fixture.connector,
+            change(ConnectorMutationInput::Labels {
+                changes: BTreeMap::from([("state".into(), Some("review".into()))]),
+                expected: BTreeMap::from([("state".into(), None)]),
+            }),
+        )
+        .await?;
+    assert_eq!(
+        fixture
+            .store
+            .read_thread(BOARD, &fixture.connector, &root.thread_id)
+            .await?
+            .root()
+            .unwrap()
+            .labels["state"],
+        "review"
+    );
+    assert!(
+        fixture
+            .store
+            .change_connector_message(
+                BOARD,
+                &fixture.connector,
+                change(ConnectorMutationInput::Labels {
+                    changes: BTreeMap::from([("state".into(), Some("done".into()))]),
+                    expected: BTreeMap::from([("state".into(), None)])
+                })
+            )
+            .await
+            .is_err()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn generic_origin_link_refresh_preserves_content_revision() -> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    let root = fixture
+        .store
+        .import_connector_root(BOARD, &fixture.connector, fixture.post())
+        .await?;
+    let link = board_domain::thread::ConnectorLinkInput {
+        url: "https://example.invalid/thread".into(),
+        message: None,
+        snapshot: None,
+        unavailable: None,
+    }
+    .try_into()?;
+    fixture
+        .store
+        .change_connector_message(
+            BOARD,
+            &fixture.connector,
+            change(ConnectorMutationInput::Links { links: vec![link] }),
+        )
+        .await?;
+    let state = fixture
+        .store
+        .read_thread(BOARD, &fixture.connector, &root.thread_id)
+        .await?;
+    let stored = serde_json::to_value(state.root().unwrap())?;
+    assert_eq!(stored["links"][0]["url"], "https://example.invalid/thread");
+    assert_eq!(state.root().unwrap().revision, 1);
+    Ok(())
+}
