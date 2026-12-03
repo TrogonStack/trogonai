@@ -389,6 +389,12 @@ async fn generic_origin_edit_keeps_the_real_connector_actor_and_the_import_autho
         .store
         .import_connector_root(BOARD, &fixture.connector, fixture.post())
         .await?;
+    let revision = fixture
+        .store
+        .read_thread_history(BOARD, &fixture.connector, &root.thread_id)
+        .await?
+        .messages[&root.message_id]
+        .revision;
     let changed = fixture
         .store
         .change_connector_message(
@@ -399,7 +405,7 @@ async fn generic_origin_edit_keeps_the_real_connector_actor_and_the_import_autho
                     markdown: "Changed by connector".into(),
                     ..Default::default()
                 },
-                revision: Some(1),
+                revision: Some(revision),
                 mentioned: Default::default(),
             }),
         )
@@ -441,13 +447,21 @@ async fn generic_origin_system_delete_is_idempotent_and_retains_the_import_mappi
         .store
         .import_connector_root(BOARD, &fixture.connector, fixture.post())
         .await?;
+    let revision = fixture
+        .store
+        .read_thread_history(BOARD, &fixture.connector, &root.thread_id)
+        .await?
+        .messages[&root.message_id]
+        .revision;
     assert_eq!(
         fixture
             .store
             .change_connector_message(
                 BOARD,
                 &fixture.connector,
-                change(ConnectorMutationInput::Delete { revision: Some(1) })
+                change(ConnectorMutationInput::Delete {
+                    revision: Some(revision)
+                })
             )
             .await?,
         Some(root.message_id.clone())
@@ -591,6 +605,12 @@ async fn generic_changes_hold_another_owners_claim_and_respect_revision_and_lock
         .store
         .import_connector_root(BOARD, &fixture.connector, fixture.post())
         .await?;
+    let revision = fixture
+        .store
+        .read_thread_history(BOARD, &fixture.connector, &root.thread_id)
+        .await?
+        .messages[&root.message_id]
+        .revision;
     let manager = caller(Principal::Person("manager".to_owned().try_into()?));
     fixture
         .store
@@ -669,7 +689,7 @@ async fn generic_changes_hold_another_owners_claim_and_respect_revision_and_lock
                         markdown: "Stale edit".into(),
                         ..Default::default()
                     },
-                    revision: Some(1),
+                    revision: Some(revision),
                     mentioned: Default::default()
                 })
             )

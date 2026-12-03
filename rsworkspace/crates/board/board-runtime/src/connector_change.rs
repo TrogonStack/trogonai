@@ -184,10 +184,31 @@ impl Store {
             {
                 ensure!(profiled.authored_message(&message.author), AccessError::Denied);
             }
-            ensure!(
-                requested_revision.is_none_or(|revision| revision == message.revision),
-                ThreadError::RevisionConflict
-            );
+            let history = if requested_revision.is_some()
+                || (message.id == located.thread
+                    && located.state.task.is_some()
+                    && matches!(input.change, ConnectorMutationInput::Edit { .. }))
+            {
+                let history = self.read_thread_history(board, &profiled, &located.thread).await?;
+                if !history
+                    .state
+                    .messages
+                    .get(&located.message)
+                    .is_some_and(|current| current.revision == message.revision)
+                {
+                    continue;
+                }
+                ensure!(
+                    requested_revision.is_none_or(|revision| history
+                        .messages
+                        .get(&located.message)
+                        .is_some_and(|current| current.revision == revision)),
+                    ThreadError::RevisionConflict
+                );
+                Some(history)
+            } else {
+                None
+            };
             if message.is_deleted() {
                 return match input.change {
                     ConnectorMutationInput::Delete { .. } | ConnectorMutationInput::Links { .. } => {
@@ -223,15 +244,9 @@ impl Store {
                         return Ok(Some(located.message));
                     }
                     if message.id == located.thread && located.state.task.is_some() {
-                        let history = self.read_thread_history(board, &profiled, &located.thread).await?;
-                        ensure!(
-                            history
-                                .state
-                                .root()
-                                .is_some_and(|root| root.revision == message.revision),
-                            ThreadError::RevisionConflict
-                        );
-                        if !profiled.authored_message(&history.task_origin.context(ThreadError::NoTask)?.actor) {
+                        let history = history.as_ref().context(ThreadError::NoTask)?;
+                        if !profiled.authored_message(&history.task_origin.as_ref().context(ThreadError::NoTask)?.actor)
+                        {
                             ThreadAction::EditTaskRoot {
                                 id: message.id.clone(),
                                 if_revision: message.revision,
@@ -300,10 +315,7 @@ impl Store {
                     }
                     return Ok(Some(located.message));
                 }
-                Err(error)
-                    if matches!(error.downcast_ref::<ThreadError>(), Some(ThreadError::RevisionConflict))
-                        && requested_revision.is_none() =>
-                {
+                Err(error) if matches!(error.downcast_ref::<ThreadError>(), Some(ThreadError::RevisionConflict)) => {
                     continue;
                 }
                 Err(error) if matches!(error.downcast_ref::<ThreadError>(), Some(ThreadError::NoChange)) => {
