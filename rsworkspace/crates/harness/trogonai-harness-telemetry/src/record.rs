@@ -198,6 +198,8 @@ pub enum ModelPurpose {
     Title,
     /// Reviewing a permission request.
     PermissionReview,
+    /// A web search answered by a model of its own.
+    WebSearch,
     /// Anything else.
     Auxiliary,
 }
@@ -212,6 +214,7 @@ impl ModelPurpose {
             Self::Vision => "vision",
             Self::Title => "title",
             Self::PermissionReview => "permission_review",
+            Self::WebSearch => "web_search",
             Self::Auxiliary => "auxiliary",
         }
     }

@@ -89,6 +89,7 @@ const fn purpose_in(purpose: types::ModelPurpose) -> ModelPurpose {
         types::ModelPurpose::Vision => ModelPurpose::Vision,
         types::ModelPurpose::Title => ModelPurpose::Title,
         types::ModelPurpose::PermissionReview => ModelPurpose::PermissionReview,
+        types::ModelPurpose::WebSearch => ModelPurpose::WebSearch,
         types::ModelPurpose::Auxiliary => ModelPurpose::Auxiliary,
     }
 }

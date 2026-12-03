@@ -181,6 +181,18 @@ impl ToolUsage {
     }
 }
 
+impl From<ToolUsage> for ProviderUsage {
+    /// A tool's own model spend, as a provider report: its two counts, and
+    /// nothing it never reported.
+    fn from(usage: ToolUsage) -> Self {
+        Self {
+            input_tokens: Some(usage.input_tokens),
+            output_tokens: Some(usage.output_tokens),
+            ..Self::default()
+        }
+    }
+}
+
 /// Exact usage metadata returned by a completed provider stream.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Billing {

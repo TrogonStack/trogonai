@@ -63,6 +63,8 @@ interface types {
     vision,
     title,
     permission-review,
+    /// A web search answered by a model of its own.
+    web-search,
     auxiliary,
   }
 

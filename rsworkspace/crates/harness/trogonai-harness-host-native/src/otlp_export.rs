@@ -794,6 +794,7 @@ const fn purpose_out(purpose: ModelPurpose) -> types::ModelPurpose {
         ModelPurpose::Vision => types::ModelPurpose::Vision,
         ModelPurpose::Title => types::ModelPurpose::Title,
         ModelPurpose::PermissionReview => types::ModelPurpose::PermissionReview,
+        ModelPurpose::WebSearch => types::ModelPurpose::WebSearch,
         ModelPurpose::Auxiliary => types::ModelPurpose::Auxiliary,
     }
 }

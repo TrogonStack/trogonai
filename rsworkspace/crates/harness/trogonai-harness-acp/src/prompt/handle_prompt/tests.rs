@@ -299,3 +299,68 @@ fn a_failed_turn_does_not_duplicate_a_classified_http_diagnostic() {
         1
     );
 }
+
+#[test]
+fn a_tool_s_own_model_spend_counts_toward_the_turn_but_not_the_context_used() {
+    let turn = shared_turn();
+    block_on(turn.report_reasoning_usage(
+        ReportedUsage {
+            input: Some(10),
+            output: Some(25),
+        },
+        None,
+    ));
+    let context_used = turn.turn.borrow().handles().session.context_used.get();
+
+    turn.record(
+        &ToolName::new("web_search").expect("a tool name"),
+        &ToolUsage {
+            input_tokens: 40,
+            output_tokens: 12,
+            web_search_requests: 1,
+        },
+    );
+    block_on(turn.report_reasoning_usage(
+        ReportedUsage {
+            input: Some(12),
+            output: Some(30),
+        },
+        None,
+    ));
+
+    let usage = *turn.turn.borrow().handles().session.kernel_turn_usage.borrow();
+    assert_eq!(usage.input_tokens, Some(62));
+    assert_eq!(usage.output_tokens, Some(67));
+    let after = turn.turn.borrow().handles().session.context_used.get();
+    assert_eq!(
+        after,
+        context_used.after(ProviderUsage {
+            input_tokens: Some(12),
+            output_tokens: Some(30),
+            ..ProviderUsage::default()
+        })
+    );
+}
+
+#[test]
+fn a_tool_s_spend_before_the_first_model_report_is_kept() {
+    let turn = shared_turn();
+    turn.record(
+        &ToolName::new("describe_image").expect("a tool name"),
+        &ToolUsage {
+            input_tokens: 7,
+            output_tokens: 3,
+            web_search_requests: 0,
+        },
+    );
+    block_on(turn.report_reasoning_usage(
+        ReportedUsage {
+            input: Some(10),
+            output: Some(25),
+        },
+        None,
+    ));
+
+    let usage = *turn.turn.borrow().handles().session.kernel_turn_usage.borrow();
+    assert_eq!((usage.input_tokens, usage.output_tokens), (Some(17), Some(28)));
+}
