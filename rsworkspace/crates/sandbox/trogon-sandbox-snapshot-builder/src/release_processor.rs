@@ -52,13 +52,20 @@ impl ReleaseProcessor {
             // An earlier delivery of this release reserved the capture, and the builder holding it sent no progress
             // for a whole ack wait. Only that builder could bind the reservation, so it is abandoned instead of
             // refusing every deletion claim for the tenant. The worker export is not repeated. When the abandon fails,
-            // the release stays in the stream so the next delivery tries again.
+            // the release stays in the stream so the next delivery tries again. With no capture under the key, the
+            // refusal came from the tenant's pending deletion, which refuses a first delivery the same way.
             Err(SnapshotAccountingRefusal::Pending) if redelivered => {
-                self.accounting
+                let abandoned = self
+                    .accounting
                     .abandon_pending(&event.tenant, &event.lease_id, &capture_key)
-                    .await
-                    .map_err(|reason| ExportError::AbandonDeferred(format!("{reason:?}")))?;
-                return Err(ExportError::Interrupted);
+                    .await;
+                return Err(match abandoned {
+                    Ok(()) => ExportError::Interrupted,
+                    Err(SnapshotAccountingRefusal::UnknownGeneration) => {
+                        ExportError::Permanent("snapshot reservation refused: Pending".to_string())
+                    }
+                    Err(reason) => ExportError::AbandonDeferred(format!("{reason:?}")),
+                });
             }
             Err(reason) => {
                 return Err(ExportError::Permanent(format!(
