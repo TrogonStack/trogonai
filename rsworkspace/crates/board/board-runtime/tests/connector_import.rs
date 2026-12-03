@@ -912,3 +912,154 @@ async fn generic_wire_revisions_follow_content_changes_through_native_task_updat
     );
     Ok(())
 }
+
+impl Fixture {
+    async fn native_copy(&self) -> anyhow::Result<String> {
+        use board_runtime::connector_delivery::{
+            ConnectorCopyInput, ConnectorFilesInput, ConnectorReceiptInput, ConnectorSyncCause, ConnectorTargetKind,
+        };
+        let root = "thr-01jd0000000000000000000009";
+        let manager = caller(Principal::Person("manager".to_owned().try_into()?));
+        self.store
+            .write_message(
+                BOARD,
+                &manager,
+                root,
+                None,
+                board_domain::thread::ThreadAction::Post {
+                    channel: self.channel.as_str().into(),
+                    content: Content {
+                        markdown: "Native original".into(),
+                        ..Default::default()
+                    },
+                    labels: Default::default(),
+                },
+            )
+            .await?;
+        self.store
+            .record_connector_receipt(
+                BOARD,
+                &self.connector,
+                ConnectorReceiptInput::Thread {
+                    message: root.into(),
+                    target: "generic:room".into(),
+                    target_kind: ConnectorTargetKind::Channel,
+                    cause: ConnectorSyncCause::Config,
+                },
+            )
+            .await?;
+        self.store
+            .record_connector_receipt(
+                BOARD,
+                &self.connector,
+                ConnectorReceiptInput::Message {
+                    message: root.into(),
+                    target: "generic:room".into(),
+                    external: ConnectorCopyInput {
+                        thread: "generic:copied-thread".into(),
+                        message: "copy/root".into(),
+                    },
+                    files: ConnectorFilesInput::Unspecified,
+                },
+            )
+            .await?;
+        Ok(root.into())
+    }
+}
+
+#[tokio::test]
+async fn generic_changes_resolve_an_origin_without_a_message_to_its_imported_root() -> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    let root = fixture
+        .store
+        .import_connector_root(BOARD, &fixture.connector, fixture.post())
+        .await?;
+    let mut edit = change(ConnectorMutationInput::Edit {
+        content: Content {
+            markdown: "Edited by root origin".into(),
+            ..Default::default()
+        },
+        revision: None,
+        mentioned: Default::default(),
+    });
+    edit.target = ConnectorTargetInput::RootOrigin("generic:room:discussion");
+    assert_eq!(
+        fixture
+            .store
+            .change_connector_message(BOARD, &fixture.connector, edit)
+            .await?,
+        Some(root.message_id)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn generic_changes_use_confirmed_copy_identity_without_changing_native_authorship() -> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    let root = fixture.native_copy().await?;
+    let mut edit = change(ConnectorMutationInput::Edit {
+        content: Content {
+            markdown: "Provider edit of native copy".into(),
+            ..Default::default()
+        },
+        revision: None,
+        mentioned: Default::default(),
+    });
+    edit.target = ConnectorTargetInput::Origin {
+        thread: "generic:copied-thread",
+        message: "copy/root",
+    };
+    assert_eq!(
+        fixture
+            .store
+            .change_connector_message(BOARD, &fixture.connector, edit)
+            .await?,
+        Some(root.clone())
+    );
+    let state = fixture.store.thread_state(BOARD, &root).await?;
+    assert_eq!(state.root().unwrap().author, "manager");
+    assert_eq!(
+        state.root().unwrap().content.as_ref().unwrap().markdown,
+        "Provider edit of native copy"
+    );
+    let mut unknown = change(ConnectorMutationInput::Delete { revision: None });
+    unknown.target = ConnectorTargetInput::Origin {
+        thread: "generic:copied-thread",
+        message: "not-recorded",
+    };
+    assert!(
+        fixture
+            .store
+            .change_connector_message(BOARD, &fixture.connector, unknown)
+            .await?
+            .is_none()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn generic_replies_use_confirmed_native_thread_identity() -> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    let root = fixture.native_copy().await?;
+    let mut reply = fixture.post();
+    reply.id = Some("reply-to-copy");
+    reply.origin = Some(
+        ConnectorOriginInput {
+            channel: Some("generic:room".into()),
+            thread: "generic:copied-thread".into(),
+            message: "reply/one".into(),
+            subthread: None,
+            context: None,
+        }
+        .try_into()?,
+    );
+    let reply = fixture
+        .store
+        .import_connector_reply(BOARD, &fixture.connector, &root, reply)
+        .await?;
+    assert_eq!(reply.thread_id, root);
+    let state = fixture.store.thread_state(BOARD, &root).await?;
+    assert_eq!(state.message_order.len(), 2);
+    assert_eq!(state.root().unwrap().author, "manager");
+    Ok(())
+}

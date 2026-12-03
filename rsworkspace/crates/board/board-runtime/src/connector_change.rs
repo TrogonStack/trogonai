@@ -18,6 +18,7 @@ use crate::{
 pub enum ConnectorTargetInput<'a> {
     Message(&'a str),
     Origin { thread: &'a str, message: &'a str },
+    RootOrigin(&'a str),
 }
 
 pub enum ConnectorReaction {
@@ -72,6 +73,9 @@ impl Store {
     ) -> Result<Option<Located>> {
         let namespace = format!("{}:", input.key);
         let (thread, wanted) = match &input.target {
+            ConnectorTargetInput::RootOrigin(_) => {
+                return Err(crate::InvalidRequest("connector root origin lookup is unavailable").into());
+            }
             ConnectorTargetInput::Message(id) => {
                 ensure!(
                     crate::valid_id(id, "thr-") || crate::valid_id(id, "msg-"),
