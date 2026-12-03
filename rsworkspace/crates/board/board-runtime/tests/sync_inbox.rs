@@ -97,3 +97,134 @@ async fn inbox_deduplication_and_thread_order_survive_restart() -> anyhow::Resul
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn competing_inbox_workers_preserve_lanes_and_fence_retried_leases_after_restart() -> anyhow::Result<()> {
+    let owner = Principal::Workload("connector".to_owned().try_into()?);
+    let access = AccessContext {
+        principal: owner.clone(),
+        github: None,
+        groups: Default::default(),
+        role_cap: Default::default(),
+        delegated_cap: None,
+    };
+    let broker = Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let worker = Store::open(broker.jetstream().await).await?;
+    let queue = store.pull_watchers().await?;
+    let second = worker.pull_watchers().await?;
+    queue
+        .register_with_sync(
+            BOARD,
+            &access,
+            Default::default(),
+            0,
+            None,
+            vec![SyncRegistration {
+                key: "fixture".into(),
+                platform: "fixture".into(),
+            }],
+        )
+        .await?;
+    queue
+        .push_inbox(
+            BOARD,
+            &owner,
+            "fixture",
+            vec![
+                event("one", "fixture:thread"),
+                event("two", "fixture:thread"),
+                event("three", "fixture:other"),
+            ],
+            100,
+        )
+        .await?;
+    let (left, right) = tokio::join!(
+        queue.pull_inbox(BOARD, &owner, "fixture", 1, 100),
+        second.pull_inbox(BOARD, &owner, "fixture", 1, 100)
+    );
+    let items: Vec<_> = left?.into_iter().chain(right?).collect();
+    assert_eq!(items.len(), 2);
+    assert_ne!(items[0].event.thread, items[1].event.thread);
+    assert!(queue.pull_inbox(BOARD, &owner, "fixture", 50, 100).await?.is_empty());
+    let first = items.iter().find(|item| item.event.event["message"] == "one").unwrap();
+    drop(store);
+    drop(worker);
+    let broker = broker.restart().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let queue = store.pull_watchers().await?;
+    let expired = 300_100;
+    assert!(
+        queue
+            .pull_inbox(BOARD, &owner, "fixture", 50, expired - 1)
+            .await?
+            .is_empty()
+    );
+    let replacement = queue.pull_inbox(BOARD, &owner, "fixture", 50, expired).await?;
+    let retry = replacement.iter().find(|item| item.event.id == first.event.id).unwrap();
+    assert_eq!(retry.attempt, 1);
+    assert_ne!(retry.lease, first.lease);
+    let stale = queue
+        .ack_inbox(
+            BOARD,
+            &owner,
+            "fixture",
+            &first.event.id,
+            &first.lease,
+            InboxDisposition::Complete,
+            expired,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        stale.downcast_ref::<board_runtime::pull_watchers::PullWatcherError>(),
+        Some(board_runtime::pull_watchers::PullWatcherError::StaleLease)
+    ));
+    queue
+        .ack_inbox(
+            BOARD,
+            &owner,
+            "fixture",
+            &retry.event.id,
+            &retry.lease,
+            InboxDisposition::Retry,
+            expired,
+        )
+        .await?;
+    assert!(
+        queue
+            .pull_inbox(BOARD, &owner, "fixture", 50, expired + 1_999)
+            .await?
+            .is_empty()
+    );
+    let mut at = expired + 2_000;
+    let mut attempt = 2;
+    loop {
+        let pending = queue.pull_inbox(BOARD, &owner, "fixture", 50, at).await?;
+        assert_eq!(pending.len(), 1);
+        let item = &pending[0];
+        assert_eq!(item.event.id, first.event.id);
+        assert_eq!(item.attempt, attempt);
+        queue
+            .ack_inbox(
+                BOARD,
+                &owner,
+                "fixture",
+                &item.event.id,
+                &item.lease,
+                InboxDisposition::Retry,
+                at,
+            )
+            .await?;
+        if attempt == 4 {
+            break;
+        }
+        at += 1_000 << attempt;
+        attempt += 1;
+    }
+    let next = queue.pull_inbox(BOARD, &owner, "fixture", 50, at).await?;
+    assert_eq!(next.len(), 1);
+    assert_eq!(next[0].event.event["message"], "two");
+    assert_eq!(queue.read_inbox(BOARD, &owner, "fixture", None, 50).await?.len(), 3);
+    Ok(())
+}
