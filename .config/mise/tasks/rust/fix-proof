@@ -17,7 +17,7 @@ files, and checks that they match the originals byte for byte.
 Exit codes:
     0  PROVEN        the tests pass with the fix and fail without it
     1  NOT PROVEN    the tests still pass without the fix
-    2  usage error, or the tests fail even with the fix
+    2  usage error, the tests fail even with the fix, or the task itself fails
     3  INCONCLUSIVE  without the fix the crate does not compile, the tests
                      time out, or the run fails with no test failing, so the
                      failure says nothing about the behaviour the fix changes
@@ -37,6 +37,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 MARKER = "// fix-proof: "
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
 PROVEN, NOT_PROVEN, USAGE, INCONCLUSIVE = 0, 1, 2, 3
 
 
@@ -105,19 +106,29 @@ def cargo(args: list[str], timeout: float | None = None) -> Run:
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        encoding="utf-8",
+        errors="replace",
+        env={**os.environ, "CARGO_TERM_COLOR": "never"},
         start_new_session=True,
     )
     try:
         output, _ = process.communicate(timeout=timeout)
         return Run(process.returncode, output)
     except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL)
+        kill_group(process)
         output, _ = process.communicate()
         return Run(None, output)
     except BaseException:
-        os.killpg(process.pid, signal.SIGKILL)
+        kill_group(process)
         process.wait()
         raise
+
+
+def kill_group(process: subprocess.Popen) -> None:
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
 
 
 def build(crate: str) -> Run:
@@ -133,7 +144,7 @@ def tests_with(output: str, outcome: str) -> list[str]:
 
 
 def compile_errors(output: str) -> str:
-    lines = output.splitlines()
+    lines = ANSI.sub("", output).splitlines()
     picked = []
     for index, line in enumerate(lines):
         if line.startswith("error"):
@@ -144,9 +155,14 @@ def compile_errors(output: str) -> str:
     return "\n".join(picked[:12])
 
 
-def panics(output: str) -> str:
-    blocks = re.findall(r"^thread '[^']*'.*? panicked at .*?(?=^\s*$|^note:|^---- |\Z)", output, re.MULTILINE | re.DOTALL)
-    return "\n".join(block.rstrip() for block in blocks)
+def failures(output: str) -> str:
+    """The output libtest prints for each failing test: a panic, or the Err a test returned."""
+    sections = re.findall(r"^---- (.+?) stdout ----\n(.*?)(?=^---- |^failures:$|\Z)", output, re.MULTILINE | re.DOTALL)
+    kept = []
+    for name, body in sections:
+        lines = [line for line in body.rstrip().splitlines() if not line.startswith("note: run with `RUST_BACKTRACE")]
+        kept.append(f"---- {name}\n" + "\n".join(lines))
+    return "\n\n".join(kept)
 
 
 def comment_out(target: Target) -> None:
@@ -178,7 +194,7 @@ def prove(crate: str, test_filter: str, targets: list[Target], timeout: float) -
     with_fix = test(crate, test_filter, timeout)
     passed = tests_with(with_fix.output, "ok")
     if with_fix.timed_out or with_fix.code != 0:
-        report("ERROR: the tests do not pass with the fix", panics(with_fix.output) or with_fix.output[-2000:])
+        report("ERROR: the tests do not pass with the fix", failures(with_fix.output) or with_fix.output[-2000:])
         return USAGE
     if not passed:
         report(f"ERROR: no test matches '{test_filter}'", "")
@@ -232,7 +248,7 @@ def prove(crate: str, test_filter: str, targets: list[Target], timeout: float) -
         return INCONCLUSIVE
     report(
         f"PROVEN: {len(failed)} of {len(passed)} test(s) fail without the fix",
-        "Failing without the fix:\n  " + "\n  ".join(failed) + "\n\n" + panics(without_fix.output),
+        "Failing without the fix:\n  " + "\n  ".join(failed) + "\n\n" + failures(without_fix.output),
     )
     return PROVEN
 
@@ -248,4 +264,9 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except Exception as error:
+        # Exit 1 means NOT PROVEN, so an unexpected failure must not use it.
+        print(f"fix-proof: ERROR: {type(error).__name__}: {error}", file=sys.stderr)
+        sys.exit(USAGE)
