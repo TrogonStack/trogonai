@@ -43,6 +43,11 @@ pub struct InboxMatch {
     pub attempt: u8,
 }
 
+pub struct InboxLease<'a> {
+    pub id: &'a str,
+    pub lease: &'a str,
+}
+
 #[derive(Clone, Copy)]
 pub enum InboxDisposition {
     Complete,
@@ -162,6 +167,17 @@ impl WatchSnapshot {
 }
 
 impl PullWatchers {
+    pub async fn verify_inbox_lease(
+        &self,
+        _board: &str,
+        _owner: &Principal,
+        _key: &str,
+        _proof: InboxLease<'_>,
+        _now: u64,
+    ) -> Result<InboxEvent> {
+        Err(PullWatcherError::StaleLease.into())
+    }
+
     pub async fn push_inbox(
         &self,
         board: &str,
