@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use serde::Serialize;
-use trogonai_harness_contracts::{ToolResultFailure, ToolResultStore};
+use trogonai_harness_contracts::{ToolResultFailure, ToolResultStore, WindowStart};
 use trogonai_harness_host::private_state::PrivateDirHandle;
 use trogonai_harness_session::child_store::{
     ChildStoreError, ManagedChildKind, ManagedFile, ManagedName, ManagedStat, SessionChildCapability,
@@ -35,7 +35,9 @@ mod constants;
 pub use constants::{
     FULL_READ_CHUNK_BYTES, LARGE_RESULT_THRESHOLD_BYTES, MAX_RESULT_FRAME_BYTES, PREVIEW_BYTES, STORED_TEXT_MAX_BYTES,
 };
-use constants::{RESULT_SUFFIX, SEARCH_MATCH_LIMIT, TOOL_NAME_BUDGET, UNNAMED_TOOL, WRITE_CANNOT_FAIL};
+use constants::{
+    MATCH_READ_HINT, RESULT_SUFFIX, SEARCH_MATCH_LIMIT, TOOL_NAME_BUDGET, UNNAMED_TOOL, WRITE_CANNOT_FAIL,
+};
 
 /// Text that could not name a stored result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -474,8 +476,9 @@ pub(crate) async fn store_at_handle(
 
 /// A window onto a stored result, framed so the model can ask for the next one.
 ///
-/// `start_byte` is one-based, because it is what a model was shown in the frame
-/// before. A `byte_count` of zero means the usual window.
+/// Both kinds of start are one-based, because that is what a model was shown in
+/// the frame or search before; a start of zero is the top. A `byte_count` of
+/// zero means the usual window.
 ///
 /// # Errors
 ///
@@ -485,14 +488,13 @@ pub(crate) async fn store_at_handle(
 pub async fn read_by_range(
     capability: &mut SessionChildCapability,
     handle: &ResultHandle,
-    start_byte: usize,
+    start: WindowStart,
     byte_count: usize,
 ) -> Result<String, ResultStoreError> {
     let text = read_stored_text(capability, handle).await?;
-    let start = if start_byte == 0 {
-        0
-    } else {
-        (start_byte - 1).min(text.len())
+    let start = match start {
+        WindowStart::Byte(byte) => byte.saturating_sub(1).min(text.len()),
+        WindowStart::Line(line) => line_start(&text, line),
     };
     let requested = if byte_count == 0 {
         READ_DEFAULT_BYTES
@@ -510,11 +512,28 @@ pub async fn read_by_range(
     write!(
         out,
         "<tool_result handle=\"{handle}\" start_byte=\"{}\" end_byte=\"{safe_end}\" \
-         total_bytes=\"{total}\">\n{window}\n</tool_result>",
-        safe_start + 1
+         start_line=\"{}\" total_bytes=\"{total}\">\n{window}\n</tool_result>",
+        safe_start + 1,
+        line_number_at(&text, safe_start)
     )
     .expect(WRITE_CANNOT_FAIL);
     Ok(out)
+}
+
+/// Where line `line` of `text` begins, one-based; past the last line is the end.
+fn line_start(text: &str, line: usize) -> usize {
+    match line {
+        0 | 1 => 0,
+        _ => text
+            .match_indices('\n')
+            .nth(line - 2)
+            .map_or(text.len(), |(at, _)| at + 1),
+    }
+}
+
+/// The one-based number of the line holding byte `at` of `text`.
+fn line_number_at(text: &str, at: usize) -> usize {
+    text.as_bytes()[..at].iter().filter(|byte| **byte == b'\n').count() + 1
 }
 
 /// The whole of a stored result, for putting a turn back together.
@@ -578,7 +597,10 @@ pub async fn search_by_query(
     }
 
     const FOOTER: &str = "</tool_result_query>";
-    let content_limit = READ_MAX_BYTES - FOOTER.len() - query_truncation_notice(usize::MAX).len();
+    let content_limit = READ_MAX_BYTES
+        - FOOTER.len()
+        - MATCH_READ_HINT.len()
+        - query_truncation_notice(WindowStart::Byte(usize::MAX)).len();
     let mut matches = 0usize;
     let mut line_start = 0usize;
     let mut continuation = None;
@@ -589,7 +611,7 @@ pub async fn search_by_query(
             continue;
         }
         if matches >= SEARCH_MATCH_LIMIT {
-            continuation = Some(start + 1);
+            continuation = Some(WindowStart::Line(index + 1));
             break;
         }
         matches += 1;
@@ -600,25 +622,32 @@ pub async fn search_by_query(
             if end > 0 {
                 writeln!(out, "{label}{}", &line[..end]).expect(WRITE_CANNOT_FAIL);
             }
-            continuation = Some(start + end + 1);
+            continuation = Some(WindowStart::Byte(start + end + 1));
             break;
         }
         writeln!(out, "{label}{line}").expect(WRITE_CANNOT_FAIL);
     }
     if matches == 0 {
         out.push_str("(no matches)\n");
+    } else {
+        out.push_str(MATCH_READ_HINT);
     }
-    if let Some(start_byte) = continuation {
-        out.push_str(&query_truncation_notice(start_byte));
+    if let Some(start) = continuation {
+        out.push_str(&query_truncation_notice(start));
     }
     out.push_str(FOOTER);
     Ok(out)
 }
 
-fn query_truncation_notice(start_byte: usize) -> String {
-    format!(
-        "... [query output truncated; use start_byte={start_byte} and byte_count={READ_DEFAULT_BYTES} to read more]\n"
-    )
+/// Where a cut search answer picks up: at the next matching line when the match limit cut it,
+/// or at the first byte not shown when a long line was cut inside, where its line would start
+/// over at what was already shown.
+fn query_truncation_notice(start: WindowStart) -> String {
+    let start = match start {
+        WindowStart::Byte(byte) => format!("start_byte={byte}"),
+        WindowStart::Line(line) => format!("start_line={line}"),
+    };
+    format!("... [query output truncated; use {start} and byte_count={READ_DEFAULT_BYTES} to read more]\n")
 }
 
 /// What is known about a stored result without reading it.
@@ -744,12 +773,12 @@ impl ToolResultStore for SessionToolResults {
     async fn read_window(
         &self,
         handle: &str,
-        start_byte: usize,
+        start: WindowStart,
         byte_count: usize,
     ) -> Result<String, ToolResultFailure> {
         let handle = named(handle)?;
         let mut capability = self.holding().await?;
-        read_by_range(&mut capability, &handle, start_byte, byte_count)
+        read_by_range(&mut capability, &handle, start, byte_count)
             .await
             .map_err(told)
     }

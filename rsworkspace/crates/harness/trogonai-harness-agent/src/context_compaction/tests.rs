@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use futures_executor::block_on;
-use trogonai_harness_contracts::{EventStream, ProviderError};
+use trogonai_harness_contracts::{EventStream, ProviderError, WindowStart};
 use trogonai_harness_host::memory::FixedClock;
 use trogonai_harness_host::private_state::memory::MemoryPrivateDir;
 use trogonai_harness_host::{CancelToken, Tracer};
@@ -625,7 +625,7 @@ fn compaction_result_retention_snapshots_uncertain_history_without_changing_cano
     };
     let memory = memory.as_ref().expect("memory");
     let handle = ResultHandle::parse(memory.output().handle().expect("handle")).expect("handle");
-    let stored = block_on(read_by_range(&mut capability, &handle, 1, 100)).expect("read");
+    let stored = block_on(read_by_range(&mut capability, &handle, WindowStart::Byte(1), 100)).expect("read");
     assert!(stored.contains("available legacy bytes"));
 
     let mut current_incomplete = vec![

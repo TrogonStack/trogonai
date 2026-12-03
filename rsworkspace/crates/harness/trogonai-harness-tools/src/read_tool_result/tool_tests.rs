@@ -10,7 +10,7 @@ use super::*;
 
 #[derive(Default)]
 struct Asked {
-    window: Mutex<Vec<(String, usize, usize)>>,
+    window: Mutex<Vec<(String, WindowStart, usize)>>,
     query: Mutex<Vec<(String, String)>>,
     answer: Option<ToolResultFailure>,
 }
@@ -20,13 +20,13 @@ impl ToolResultStore for Asked {
     async fn read_window(
         &self,
         handle: &str,
-        start_byte: usize,
+        start: WindowStart,
         byte_count: usize,
     ) -> Result<String, ToolResultFailure> {
         self.window
             .lock()
             .expect("nothing else holds the record")
-            .push((handle.to_owned(), start_byte, byte_count));
+            .push((handle.to_owned(), start, byte_count));
         match &self.answer {
             Some(failure) => Err(failure.clone()),
             None => Ok("a window".to_owned()),
@@ -77,9 +77,23 @@ fn a_call_naming_no_query_asks_the_store_for_the_window_it_named() {
     assert_eq!(answer.expect("the window"), "a window");
     assert_eq!(
         *store.window.lock().expect("the record"),
-        vec![("h.txt".to_owned(), 7, 9)]
+        vec![("h.txt".to_owned(), WindowStart::Byte(7), 9)]
     );
     assert!(store.query.lock().expect("the record").is_empty());
+}
+
+#[test]
+fn a_call_naming_a_line_asks_the_store_for_a_window_from_that_line_whatever_byte_it_names() {
+    let store = Arc::new(Asked::default());
+    answered(
+        &store,
+        serde_json::json!({"handle": "h.txt", "start_line": 2417, "start_byte": 110000}),
+    )
+    .expect("the window");
+    assert_eq!(
+        *store.window.lock().expect("the record"),
+        vec![("h.txt".to_owned(), WindowStart::Line(2417), READ_DEFAULT_BYTES)]
+    );
 }
 
 #[test]
@@ -103,7 +117,7 @@ fn a_call_naming_no_window_asks_for_the_usual_one() {
     answered(&store, serde_json::json!({"handle": "h.txt"})).expect("the window");
     assert_eq!(
         *store.window.lock().expect("the record"),
-        vec![("h.txt".to_owned(), 1, READ_DEFAULT_BYTES)]
+        vec![("h.txt".to_owned(), WindowStart::Byte(1), READ_DEFAULT_BYTES)]
     );
 }
 

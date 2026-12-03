@@ -26,3 +26,7 @@ pub(super) const UNNAMED_TOOL: &str = "call";
 
 /// How many matching lines a search of a stored result answers with.
 pub(super) const SEARCH_MATCH_LIMIT: usize = 50;
+
+/// What a search with matches ends on, so a read can start at a match's line rather than at a
+/// guessed byte.
+pub(super) const MATCH_READ_HINT: &str = "[read from a matching line with start_line=<number>]\n";

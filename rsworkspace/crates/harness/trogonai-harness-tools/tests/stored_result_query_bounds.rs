@@ -141,7 +141,7 @@ fn a_line_limit_discloses_the_continuation_instead_of_looking_complete() {
     assert_bounded_frame(&output);
     assert_eq!(output.matches("|needle\n").count(), 50);
     assert!(output.contains("query output truncated"));
-    assert!(output.contains("start_byte=351"));
+    assert!(output.contains("start_line=51"));
 }
 
 #[test]
@@ -151,7 +151,7 @@ fn an_uncut_query_preserves_literal_matching_and_line_numbers() {
     assert_eq!(
         output,
         format!(
-            "<tool_result_query handle=\"{handle}\">\nquery: \"\\\"quoted\\\"\"\n2|\"quoted\"\n</tool_result_query>"
+            "<tool_result_query handle=\"{handle}\">\nquery: \"\\\"quoted\\\"\"\n2|\"quoted\"\n[read from a matching line with start_line=<number>]\n</tool_result_query>"
         )
     );
 }

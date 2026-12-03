@@ -9,7 +9,7 @@ use async_trait::async_trait;
 
 use trogonai_harness_contracts::{
     CallPresentation, LabelArgKind, PermissionTarget, Tool, ToolContext, ToolError, ToolOutcome, ToolResultFailure,
-    ToolSpec,
+    ToolSpec, WindowStart,
 };
 use trogonai_harness_tooling::read_result_label;
 use trogonai_harness_types::ToolActivityKind;
@@ -25,8 +25,8 @@ pub use constants::{READ_DEFAULT_BYTES, READ_MAX_BYTES, READ_TOOL_RESULT_RISK};
 pub struct ReadToolResultInput {
     /// The handle the store knows the result by.
     pub handle: String,
-    /// The first byte to read, counting from one.
-    pub start_byte: usize,
+    /// Where to start reading: a line when one was named, else a byte, counting from one.
+    pub start: WindowStart,
     /// How many bytes to read from there.
     pub byte_count: usize,
     /// What to find in the result instead of reading a window of it.
@@ -39,12 +39,14 @@ pub struct ReadToolResultInput {
 ///
 /// Returns [`ToolError::InvalidArguments`] when the arguments are not an object,
 /// when the handle is missing, wrongly typed or blank, or when a window field is
-/// present without being a positive whole number.
+/// present without being a positive whole number. A `start_line` wins over a
+/// `start_byte`, because the line is what a search answered with.
 pub fn decode(arguments: &serde_json::Value) -> Result<ReadToolResultInput, ToolError> {
     let fields = Fields::of(TOOL, arguments)?;
 
     let handle = fields.string("handle")?;
     let start_byte = fields.optional_integer("start_byte", 1, "positive")?;
+    let start_line = fields.optional_integer("start_line", 1, "positive")?;
     let byte_count = fields.optional_integer("byte_count", 1, "positive")?;
     let query = fields.optional_typed_string("query")?.map(str::to_owned);
 
@@ -57,7 +59,7 @@ pub fn decode(arguments: &serde_json::Value) -> Result<ReadToolResultInput, Tool
 
     Ok(ReadToolResultInput {
         handle: handle.to_owned(),
-        start_byte: start_byte.unwrap_or(1),
+        start: start_line.map_or(WindowStart::Byte(start_byte.unwrap_or(1)), WindowStart::Line),
         byte_count: byte_count.map_or(READ_DEFAULT_BYTES, |count| count.min(READ_MAX_BYTES)),
         query,
     })
@@ -87,6 +89,10 @@ impl ReadToolResultTool {
                     vec![
                         ("handle", Property::string("The handle the preview gave.")),
                         ("start_byte", Property::integer("1-based byte offset; defaults to 1.")),
+                        (
+                            "start_line",
+                            Property::integer("1-based line to start at, as a query numbers it; wins over start_byte."),
+                        ),
                         ("byte_count", Property::integer("Bytes to read; bounded.")),
                         ("query", Property::string("Literal line query; ignores the range.")),
                     ],
@@ -127,11 +133,7 @@ impl Tool for ReadToolResultTool {
         };
         let answer = match &input.query {
             Some(query) => store.search(&input.handle, query).await,
-            None => {
-                store
-                    .read_window(&input.handle, input.start_byte, input.byte_count)
-                    .await
-            }
+            None => store.read_window(&input.handle, input.start, input.byte_count).await,
         };
         answer
             .map(ToolOutcome::text)

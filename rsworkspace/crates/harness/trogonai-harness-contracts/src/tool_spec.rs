@@ -147,6 +147,18 @@ pub enum ToolResultError {
 /// The name this error type had before error types carried the `Error` suffix.
 pub type ToolResultFailure = ToolResultError;
 
+/// Where a window onto a stored result begins.
+///
+/// Both counts are one-based, as the frames around a window and a search show them; a search
+/// answers with line numbers, so a read can start at one without guessing the byte it is at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowStart {
+    /// The first byte to read.
+    Byte(usize),
+    /// The first line to read.
+    Line(usize),
+}
+
 /// Where a session holds the results too large to keep in its transcript.
 ///
 /// A trait because the store belongs to `trogonai-harness-session`, which is built on this
@@ -159,7 +171,8 @@ pub trait ToolResultStore: Send + Sync {
     ///
     /// Returns [`ToolResultError`] when nothing is held under the handle or
     /// the store refuses.
-    async fn read_window(&self, handle: &str, start_byte: usize, byte_count: usize) -> Result<String, ToolResultError>;
+    async fn read_window(&self, handle: &str, start: WindowStart, byte_count: usize)
+    -> Result<String, ToolResultError>;
 
     /// Every line of a stored result carrying `query`, numbered.
     ///

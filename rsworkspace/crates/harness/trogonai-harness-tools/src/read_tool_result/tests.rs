@@ -1,5 +1,5 @@
 use super::{READ_DEFAULT_BYTES, READ_MAX_BYTES, decode};
-use trogonai_harness_contracts::ToolError;
+use trogonai_harness_contracts::{ToolError, WindowStart};
 
 fn refused(arguments: serde_json::Value) -> String {
     match decode(&arguments) {
@@ -19,7 +19,7 @@ fn a_call_carries_a_window_or_a_query() {
     .expect("a complete call");
 
     assert_eq!(input.handle, "h.txt");
-    assert_eq!(input.start_byte, 2);
+    assert_eq!(input.start, WindowStart::Byte(2));
     assert_eq!(input.byte_count, 9);
     assert_eq!(input.query.as_deref(), Some("needle"));
 }
@@ -28,9 +28,24 @@ fn a_call_carries_a_window_or_a_query() {
 fn a_call_that_names_no_window_gets_the_default_one() {
     let input = decode(&serde_json::json!({"handle": "h.txt"})).expect("a handle on its own");
 
-    assert_eq!(input.start_byte, 1);
+    assert_eq!(input.start, WindowStart::Byte(1));
     assert_eq!(input.byte_count, READ_DEFAULT_BYTES);
     assert_eq!(input.query, None);
+}
+
+#[test]
+fn a_named_line_is_where_the_window_starts() {
+    let input = decode(&serde_json::json!({"handle": "h.txt", "start_line": 40})).expect("a line to start at");
+
+    assert_eq!(input.start, WindowStart::Line(40));
+}
+
+#[test]
+fn a_line_counts_from_one() {
+    assert_eq!(
+        refused(serde_json::json!({"handle": "h.txt", "start_line": 0})),
+        "read_tool_result field \"start_line\" must be a positive integer",
+    );
 }
 
 #[test]

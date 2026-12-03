@@ -11,7 +11,7 @@ use trogonai_harness_types::{
 
 pub use crate::tool_spec::{
     AdmittedToolInvocation, ApprovalPolicy, ObservedEntry, PermissionTarget, TargetEntries, TargetEntryKind,
-    ToolContext, ToolDeadline, ToolResultError, ToolResultFailure, ToolResultStore, ToolRisk, ToolSpec,
+    ToolContext, ToolDeadline, ToolResultError, ToolResultFailure, ToolResultStore, ToolRisk, ToolSpec, WindowStart,
 };
 
 use crate::command::CapturedCommandHost;

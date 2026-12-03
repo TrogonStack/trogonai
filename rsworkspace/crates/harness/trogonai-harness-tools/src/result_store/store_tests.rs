@@ -47,7 +47,8 @@ fn a_tool_going_back_for_a_stored_result_reads_the_one_the_session_filed() {
         "abcdefghij",
     ))
     .expect("a result trogonai may file");
-    let window = block_on(reading(&root).read_window(handle.as_str(), 3, 4)).expect("a window on the result");
+    let window =
+        block_on(reading(&root).read_window(handle.as_str(), WindowStart::Byte(3), 4)).expect("a window on the result");
     assert!(window.contains("start_byte=\"3\" end_byte=\"6\""));
     assert!(window.contains("\ncdef\n"));
 }
@@ -70,8 +71,8 @@ fn a_tool_searching_a_stored_result_is_answered_out_of_the_session() {
 #[test]
 fn a_handle_the_session_never_filed_is_told_apart_from_a_store_that_refused() {
     let root = MemoryPrivateDir::new();
-    let missing =
-        block_on(reading(&root).read_window("result-absent.txt", 1, 0)).expect_err("nothing under the handle");
+    let missing = block_on(reading(&root).read_window("result-absent.txt", WindowStart::Byte(1), 0))
+        .expect_err("nothing under the handle");
     assert_eq!(missing, ToolResultFailure::HandleNotFound);
     let refused = block_on(reading(&root).search("result-absent.txt", "  ")).expect_err("nothing to search for");
     assert_eq!(refused, ToolResultFailure::Refused("InvalidQuery".to_owned()));
@@ -80,7 +81,8 @@ fn a_handle_the_session_never_filed_is_told_apart_from_a_store_that_refused() {
 #[test]
 fn text_that_could_leave_the_store_is_not_a_handle_the_session_is_asked_about() {
     let root = MemoryPrivateDir::new();
-    let refused = block_on(reading(&root).read_window("../elsewhere.txt", 1, 0)).expect_err("not a handle");
+    let refused =
+        block_on(reading(&root).read_window("../elsewhere.txt", WindowStart::Byte(1), 0)).expect_err("not a handle");
     assert_eq!(refused, ToolResultFailure::Refused("InvalidHandle".to_owned()));
 }
 
@@ -133,7 +135,7 @@ fn the_same_result_from_the_same_call_is_filed_under_the_same_name_twice() {
 fn a_name_nothing_was_filed_under_holds_no_result() {
     let (mut capability, _) = filed("something");
     let missing = handle_of("result-absent.txt");
-    let error = block_on(read_by_range(&mut capability, &missing, 1, 0))
+    let error = block_on(read_by_range(&mut capability, &missing, WindowStart::Byte(1), 0))
         .expect_err("no result under a name nothing was filed under");
     assert!(matches!(error, ResultStoreError::HandleNotFound));
     assert_eq!(error.name(), "ResultHandleNotFound");
@@ -142,11 +144,12 @@ fn a_name_nothing_was_filed_under_holds_no_result() {
 #[test]
 fn a_window_says_where_in_the_result_it_came_from() {
     let (mut capability, handle) = filed("abcdefghij");
-    let window = block_on(read_by_range(&mut capability, &handle, 3, 4)).expect("a window on the result");
+    let window =
+        block_on(read_by_range(&mut capability, &handle, WindowStart::Byte(3), 4)).expect("a window on the result");
     assert_eq!(
         window,
         format!(
-            "<tool_result handle=\"{}\" start_byte=\"3\" end_byte=\"6\" total_bytes=\"10\">\ncdef\n</tool_result>",
+            "<tool_result handle=\"{}\" start_byte=\"3\" end_byte=\"6\" start_line=\"1\" total_bytes=\"10\">\ncdef\n</tool_result>",
             handle.as_str()
         )
     );
@@ -155,7 +158,8 @@ fn a_window_says_where_in_the_result_it_came_from() {
 #[test]
 fn a_window_asked_for_from_the_top_starts_at_the_top() {
     let (mut capability, handle) = filed("abcdefghij");
-    let window = block_on(read_by_range(&mut capability, &handle, 0, 3)).expect("a window on the result");
+    let window =
+        block_on(read_by_range(&mut capability, &handle, WindowStart::Byte(0), 3)).expect("a window on the result");
     assert!(window.contains("start_byte=\"1\" end_byte=\"3\""));
     assert!(window.contains("\nabc\n"));
 }
@@ -163,7 +167,8 @@ fn a_window_asked_for_from_the_top_starts_at_the_top() {
 #[test]
 fn a_window_asked_for_past_the_end_of_the_result_holds_nothing() {
     let (mut capability, handle) = filed("abcdefghij");
-    let window = block_on(read_by_range(&mut capability, &handle, 400, 4)).expect("a window on the result");
+    let window =
+        block_on(read_by_range(&mut capability, &handle, WindowStart::Byte(400), 4)).expect("a window on the result");
     assert!(window.contains("start_byte=\"11\" end_byte=\"10\""));
     assert!(window.ends_with("total_bytes=\"10\">\n\n</tool_result>"));
 }
@@ -172,7 +177,8 @@ fn a_window_asked_for_past_the_end_of_the_result_holds_nothing() {
 fn a_window_asked_for_with_no_length_is_the_usual_one() {
     let text = "x".repeat(READ_DEFAULT_BYTES * 2);
     let (mut capability, handle) = filed(&text);
-    let window = block_on(read_by_range(&mut capability, &handle, 1, 0)).expect("a window on the result");
+    let window =
+        block_on(read_by_range(&mut capability, &handle, WindowStart::Byte(1), 0)).expect("a window on the result");
     assert!(window.contains(&format!("end_byte=\"{READ_DEFAULT_BYTES}\"")));
 }
 
@@ -180,17 +186,61 @@ fn a_window_asked_for_with_no_length_is_the_usual_one() {
 fn a_window_larger_than_one_is_given_is_cut_back_to_it() {
     let text = "x".repeat(READ_MAX_BYTES * 2);
     let (mut capability, handle) = filed(&text);
-    let window =
-        block_on(read_by_range(&mut capability, &handle, 1, READ_MAX_BYTES * 2)).expect("a window on the result");
+    let window = block_on(read_by_range(
+        &mut capability,
+        &handle,
+        WindowStart::Byte(1),
+        READ_MAX_BYTES * 2,
+    ))
+    .expect("a window on the result");
     assert!(window.contains(&format!("end_byte=\"{READ_MAX_BYTES}\"")));
 }
 
 #[test]
 fn a_window_that_would_cut_a_character_in_two_holds_neither_half() {
     let (mut capability, handle) = filed("\u{1f600}rest");
-    let window = block_on(read_by_range(&mut capability, &handle, 2, 1)).expect("a window on the result");
+    let window =
+        block_on(read_by_range(&mut capability, &handle, WindowStart::Byte(2), 1)).expect("a window on the result");
     assert!(window.contains("start_byte=\"5\" end_byte=\"4\""));
     assert!(window.contains(">\n\n</tool_result>"));
+}
+
+#[test]
+fn a_window_can_start_at_the_line_a_search_answered_with() {
+    let (mut capability, handle) = filed("one\ntwo\nthree\nfour\n");
+    let found = block_on(search_by_query(&mut capability, &handle, "three")).expect("a search answer");
+    assert!(found.contains("\n3|three\n"));
+    let window =
+        block_on(read_by_range(&mut capability, &handle, WindowStart::Line(3), 0)).expect("a window on the result");
+    assert!(window.contains("start_byte=\"9\" end_byte=\"19\" start_line=\"3\""));
+    assert!(window.contains(">\nthree\nfour\n\n</tool_result>"));
+}
+
+#[test]
+fn a_window_from_the_first_line_or_line_zero_starts_at_the_top() {
+    let (mut capability, handle) = filed("one\ntwo\n");
+    for line in [0, 1] {
+        let window = block_on(read_by_range(&mut capability, &handle, WindowStart::Line(line), 3))
+            .expect("a window on the result");
+        assert!(window.contains("start_byte=\"1\" end_byte=\"3\" start_line=\"1\""));
+    }
+}
+
+#[test]
+fn a_window_from_a_line_past_the_last_holds_nothing() {
+    let (mut capability, handle) = filed("one\ntwo");
+    let window =
+        block_on(read_by_range(&mut capability, &handle, WindowStart::Line(9), 0)).expect("a window on the result");
+    assert!(window.contains("start_byte=\"8\" end_byte=\"7\" start_line=\"2\""));
+    assert!(window.contains(">\n\n</tool_result>"));
+}
+
+#[test]
+fn a_window_from_a_byte_says_which_line_it_starts_in() {
+    let (mut capability, handle) = filed("one\ntwo\nthree\n");
+    let window =
+        block_on(read_by_range(&mut capability, &handle, WindowStart::Byte(10), 3)).expect("a window on the result");
+    assert!(window.contains("start_byte=\"10\" end_byte=\"12\" start_line=\"3\""));
 }
 
 #[test]
@@ -200,7 +250,7 @@ fn every_line_of_a_result_that_carries_the_query_is_answered_with_its_number() {
     assert_eq!(
         found,
         format!(
-            "<tool_result_query handle=\"{}\">\nquery: \"alpha\"\n1|alpha\n3|alpha again\n</tool_result_query>",
+            "<tool_result_query handle=\"{}\">\nquery: \"alpha\"\n1|alpha\n3|alpha again\n{MATCH_READ_HINT}</tool_result_query>",
             handle.as_str()
         )
     );
@@ -299,7 +349,8 @@ fn a_result_replaced_by_something_that_is_not_text_is_refused_rather_than_cut() 
     let mut capability = holding(&root);
     let handle = block_on(store_large_result(&mut capability, "c", "t", "text")).expect("a result trogonai may file");
     branch.put_file(handle.as_str(), vec![0xff, 0xfe], FileMode::PRIVATE_FILE);
-    let error = block_on(read_by_range(&mut capability, &handle, 1, 0)).expect_err("not text any more");
+    let error =
+        block_on(read_by_range(&mut capability, &handle, WindowStart::Byte(1), 0)).expect_err("not text any more");
     assert!(matches!(error, ResultStoreError::NotText));
     assert_eq!(error.name(), "ResultNotText");
 }

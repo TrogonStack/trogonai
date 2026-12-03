@@ -105,6 +105,6 @@ pub use tool::{
     AdmittedToolInvocation, ApprovalPolicy, CommandCompatibility, FileMutationTool, FileRead, ModelContentKind,
     ObservedEntry, PermissionTarget, RetainedContents, RetainedFileMutation, RetainedMutation, SelectedDynamicTool,
     TargetEntries, TargetEntryKind, Tool, ToolContext, ToolDeadline, ToolError, ToolObservations, ToolOutcome,
-    ToolResultError, ToolResultFailure, ToolResultStore, ToolRisk, ToolSpec, TurnEnding,
+    ToolResultError, ToolResultFailure, ToolResultStore, ToolRisk, ToolSpec, TurnEnding, WindowStart,
 };
 pub use trogonai_harness_types::ReadCoverage;
