@@ -26,6 +26,7 @@ const FORBIDDEN: ReadError = ReadError(
 #[serde(deny_unknown_fields)]
 pub(super) struct SourceAccessRequest {
     target: String,
+    message: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -37,6 +38,37 @@ struct SourceAccessResponse {
     source: String,
     channel: String,
     target: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+}
+
+fn source_lookup_error(error: anyhow::Error) -> ReadError {
+    let mapped = super::lookup_error(error);
+    if mapped.0 == StatusCode::NOT_FOUND {
+        FORBIDDEN
+    } else {
+        mapped
+    }
+}
+
+async fn retained_root(
+    reads: &Reads,
+    caller: &Caller,
+    target: &str,
+    message: Option<&str>,
+) -> Result<Option<String>, ReadError> {
+    let store = &reads.gateway.store;
+    let mut found = store
+        .connector_retained_location(&reads.board, caller, target, message)
+        .await
+        .map_err(source_lookup_error)?;
+    if found.is_none() && message.is_some() {
+        found = store
+            .connector_retained_location(&reads.board, caller, target, None)
+            .await
+            .map_err(source_lookup_error)?;
+    }
+    Ok(found.map(|(root, _)| root))
 }
 
 pub(super) fn reference(reads: &Reads, caller: &Caller) -> Result<(String, String), ReadError> {
@@ -102,7 +134,13 @@ pub(super) async fn access(
     let Path(key) = path.map_err(|_| ReadError::INVALID_QUERY)?;
     let key: ConnectorKey = key.try_into().map_err(|_| ReadError::INVALID_QUERY)?;
     let Json(body) = body.map_err(|_| ReadError::INVALID_QUERY)?;
-    if body.target.is_empty() || body.target.encode_utf16().count() > 4000 {
+    if body.target.is_empty()
+        || body.target.encode_utf16().count() > 4000
+        || body
+            .message
+            .as_ref()
+            .is_some_and(|message| !(1..=300).contains(&message.encode_utf16().count()) || message.contains('\0'))
+    {
         return Err(ReadError::INVALID_QUERY);
     }
     let store = &reads.gateway.store;
@@ -153,18 +191,9 @@ pub(super) async fn access(
     if candidates.len() > 1 {
         return Err(FORBIDDEN);
     }
+    let mut retained = None;
     if candidates.is_empty()
-        && let Some((root, _)) = store
-            .connector_retained_location(&reads.board, &connector, &body.target, None)
-            .await
-            .map_err(|error| {
-                let mapped = super::lookup_error(error);
-                if mapped.0 == StatusCode::NOT_FOUND {
-                    FORBIDDEN
-                } else {
-                    mapped
-                }
-            })?
+        && let Some(root) = retained_root(&reads, &connector, &body.target, body.message.as_deref()).await?
     {
         let state = store
             .read_thread(&reads.board, &connector, &root)
@@ -190,6 +219,7 @@ pub(super) async fn access(
                         }))
             })
             .collect();
+        retained = Some(root);
     }
     let [source] = candidates.as_slice() else {
         return Err(FORBIDDEN);
@@ -198,18 +228,32 @@ pub(super) async fn access(
         return Err(FORBIDDEN);
     }
     if body.target != source.external_channel().as_str() {
-        let admission = store
-            .admit_connector_source(
-                &reads.board,
-                &connector,
-                key.as_str(),
-                source.external_channel().as_str(),
-                &body.target,
-            )
-            .await
-            .map_err(super::lookup_error)?;
-        if admission.channel() != source.channel() {
-            return Err(FORBIDDEN);
+        let retained = match retained {
+            Some(root) => Some(root),
+            None => retained_root(&reads, &connector, &body.target, body.message.as_deref()).await?,
+        };
+        if let Some(root) = retained {
+            let state = store
+                .read_thread(&reads.board, &connector, &root)
+                .await
+                .map_err(source_lookup_error)?;
+            if state.channel.as_deref() != Some(source.channel().as_str()) {
+                return Err(FORBIDDEN);
+            }
+        } else {
+            let admission = store
+                .admit_connector_source(
+                    &reads.board,
+                    &connector,
+                    key.as_str(),
+                    source.external_channel().as_str(),
+                    &body.target,
+                )
+                .await
+                .map_err(super::lookup_error)?;
+            if admission.channel() != source.channel() {
+                return Err(FORBIDDEN);
+            }
         }
     }
     let (actor, principal) = reference(&reads, &caller)?;
@@ -221,5 +265,6 @@ pub(super) async fn access(
         source: source.external_channel().as_str().to_owned(),
         channel: source.channel().as_str().to_owned(),
         target: body.target,
+        message: body.message,
     })?))
 }
