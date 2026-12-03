@@ -151,7 +151,8 @@ connector events. The connector must use an unprofiled, unnarrowed workload
 credential, retain Read and Post in the exact Board channel, and have that
 channel's explicit connector opt-in. Register its key with
 `POST /watchers`, using `sync: [{"key":"support","platform":"slack"}]`.
-The external Slack thread must already be linked through `/sync/imports`.
+Link the external Slack thread through `/sync/imports`, or configure a
+source binding as described below before queuing its first event.
 
 Submit events to `POST /inbox/support` with an `events` array. Each entry
 contains a stable provider event `id`, a normalized `event`, and an optional
@@ -177,10 +178,54 @@ access applies before the limit: revoking one channel withholds its events
 while other authorized channels continue processing. An acknowledgment for
 a revoked target is refused.
 
+### Admit a new Slack thread
+
+Bind the external Slack channel to its destination Board channel before
+queuing events for an unlinked thread. Use a manager credential with
+current Board Read and Manage access and an explicit Read and Manage grant
+on the exact destination channel. The connector workload must already have
+that channel's connector opt-in.
+
+Send this action to `POST /v1/boards/{board_id}:mutate` on the native gateway:
+
+```json
+{
+  "setConnectorSource": {
+    "bind": {
+      "channel": "operations/support",
+      "workloadId": "slack-relay",
+      "key": "support",
+      "externalChannel": "support:C0123ABC"
+    }
+  }
+}
+```
+
+Use the verified tenant workload ID, the registered connector key, and the
+external channel prefixed by that key. A source can name one destination
+channel per workload and connector key. Repeat the same action safely;
+to remove it, replace `bind` with `unbind` and retain the binding fields.
+Disabling the channel's connector opt-in also removes its source bindings.
+Re-enabling opt-in requires binding the source again.
+
+Run the hosted worker with `trogonAiBackend()` so its SDK imports carry the
+current inbox delivery proof. Board uses the binding only when the native
+thread has never existed. A first-seen reply can import its parent through
+the SDK provider's `fetchRoot` hook before importing the reply. Retry and
+restart preserve the imported message IDs. Settling or replacing the inbox
+lease prevents an older callback from importing more messages.
+
+Existing linked threads retain their recorded Board channel when a source
+binding changes. Deleted, transferred, hidden, or conflicting roots do not
+become new threads through source fallback. Board checks current connector
+and channel access again before import. Source bindings and
+`connector.source_changed` audit events are visible only to managers with
+current Board and exact-channel access.
+
 Inbox acceptance records work; the hosted SDK worker applies it. The native
 reply queue at `/sync/slack/replies` remains available for replies that
-Board's own worker applies. Intake before a root is linked, general
-connector imports and provider helpers require additional implementation.
+Board's own worker applies. General connector imports and provider helpers
+require additional implementation.
 
 ### Wake deployed Vercel watchers
 

@@ -470,6 +470,18 @@ message SetConnectorSync {
   string key = 3;
   bool enabled = 4;
 }
+message ConnectorSourceBinding {
+  string channel = 1;
+  string workload_id = 2;
+  string key = 3;
+  string external_channel = 4;
+}
+message SetConnectorSource {
+  oneof action {
+    ConnectorSourceBinding bind = 1;
+    ConnectorSourceBinding unbind = 2;
+  }
+}
 message MutateBoardRequest {
   string board_id = 1;
   oneof action {
@@ -480,6 +492,7 @@ message MutateBoardRequest {
     Watcher register_watcher = 6;
     string revoke_watcher_id = 7;
     SetConnectorSync set_connector_sync = 8;
+    SetConnectorSource set_connector_source = 9;
   }
 }
 message MutateBoardResponse {
@@ -497,6 +510,7 @@ message Board {
   map<string, uint64> channel_activity = 4;
   // Caller actor ID, included on request.
   string viewer_actor = 5;
+  repeated ConnectorSourceBinding connector_sources = 6;
 }
 message ExplainAccessRequest {
   string board_id = 1;

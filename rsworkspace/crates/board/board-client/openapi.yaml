@@ -4040,6 +4040,14 @@ paths:
                         - revokeWatcherId
                     - type: object
                       properties:
+                        setConnectorSource:
+                          title: set_connector_source
+                          $ref: '#/components/schemas/board.v1.SetConnectorSource'
+                      title: set_connector_source
+                      required:
+                        - setConnectorSource
+                    - type: object
+                      properties:
                         setConnectorSync:
                           title: set_connector_sync
                           $ref: '#/components/schemas/board.v1.SetConnectorSync'
@@ -4609,6 +4617,11 @@ components:
           type: string
           title: viewer_actor
           description: Caller actor ID, included on request.
+        connectorSources:
+          type: array
+          items:
+            $ref: '#/components/schemas/board.v1.ConnectorSourceBinding'
+          title: connector_sources
       title: Board
       additionalProperties: false
     board.v1.Board.ChannelActivityEntry:
@@ -5125,6 +5138,23 @@ components:
             $ref: '#/components/schemas/board.v1.TaskArtifactOutput'
           title: outputs
       title: CompleteTaskWithArtifactsRequest
+      additionalProperties: false
+    board.v1.ConnectorSourceBinding:
+      type: object
+      properties:
+        channel:
+          type: string
+          title: channel
+        workloadId:
+          type: string
+          title: workload_id
+        key:
+          type: string
+          title: key
+        externalChannel:
+          type: string
+          title: external_channel
+      title: ConnectorSourceBinding
       additionalProperties: false
     board.v1.Content:
       type: object
@@ -8465,6 +8495,14 @@ components:
                 - revokeWatcherId
             - type: object
               properties:
+                setConnectorSource:
+                  title: set_connector_source
+                  $ref: '#/components/schemas/board.v1.SetConnectorSource'
+              title: set_connector_source
+              required:
+                - setConnectorSource
+            - type: object
+              properties:
                 setConnectorSync:
                   title: set_connector_sync
                   $ref: '#/components/schemas/board.v1.SetConnectorSync'
@@ -9224,6 +9262,27 @@ components:
             - "null"
           title: page_token
       title: SearchIssuesRequest
+      additionalProperties: false
+    board.v1.SetConnectorSource:
+      type: object
+      oneOf:
+        - type: object
+          properties:
+            bind:
+              title: bind
+              $ref: '#/components/schemas/board.v1.ConnectorSourceBinding'
+          title: bind
+          required:
+            - bind
+        - type: object
+          properties:
+            unbind:
+              title: unbind
+              $ref: '#/components/schemas/board.v1.ConnectorSourceBinding'
+          title: unbind
+          required:
+            - unbind
+      title: SetConnectorSource
       additionalProperties: false
     board.v1.SetConnectorSync:
       type: object

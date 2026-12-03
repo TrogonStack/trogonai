@@ -14,6 +14,7 @@ use board_domain::{
 };
 use board_runtime::{
     access::{Caller, SlackRootImport, SlackTextEdit},
+    pull_watchers::InboxLease,
     slack_inbound::{SlackInboundError, SlackReply},
 };
 use http::{HeaderMap, StatusCode};
@@ -169,10 +170,11 @@ pub(super) async fn import(
     headers: HeaderMap,
     body: Result<Bytes, BytesRejection>,
 ) -> Result<Json<Value>, ReadError> {
-    let caller = connector(&reads, headers).await?;
+    let proof = inbox_proof::parse(&headers)?;
+    let caller = connector(&reads, headers.clone()).await?;
     match serde_json::from_slice(&body.map_err(|_| INVALID)?).map_err(|_| INVALID)? {
-        ImportRequest::Post(input) => Box::pin(post(&reads, &caller, input)).await,
-        ImportRequest::Edit(input) => Box::pin(edit(&reads, &caller, input)).await,
+        ImportRequest::Post(input) => Box::pin(post(&reads, &caller, input, proof)).await,
+        ImportRequest::Edit(input) => Box::pin(edit(&reads, &caller, input, proof)).await,
         ImportRequest::Unsupported => Err(UNSUPPORTED),
     }
 }
@@ -190,7 +192,7 @@ pub(super) async fn enqueue(
     if input.channel.is_some() || !input.labels.is_empty() {
         return Err(INVALID);
     }
-    let origin = import_origin(&input)?.ok_or(INVALID)?;
+    let origin = import_origin(&input, None)?.ok_or(INVALID)?;
     let thread = input.re.ok_or(INVALID)?;
     reads
         .gateway
@@ -225,7 +227,7 @@ pub(super) async fn enqueue(
     Ok(StatusCode::ACCEPTED)
 }
 
-fn import_origin(input: &ImportBody) -> Result<Option<SlackImportOrigin>, ReadError> {
+fn import_origin(input: &ImportBody, root_inbox: Option<&str>) -> Result<Option<SlackImportOrigin>, ReadError> {
     if input.source.key != input.from
         || external_thread(&input.source.thread) != Some((input.from.as_str(), input.source.channel.as_str()))
         || !input.author.valid_for(&input.from)
@@ -239,7 +241,8 @@ fn import_origin(input: &ImportBody) -> Result<Option<SlackImportOrigin>, ReadEr
         .map(|origin| {
             if origin.channel != input.source.channel
                 || origin.thread != input.source.thread
-                || !timestamp(&origin.message)
+                || (!timestamp(&origin.message)
+                    && !root_inbox.is_some_and(|id| origin.message.strip_prefix("root:") == Some(id)))
                 || origin.subthread.is_some()
                 || origin.context.is_some()
             {
@@ -254,11 +257,22 @@ fn import_origin(input: &ImportBody) -> Result<Option<SlackImportOrigin>, ReadEr
         .transpose()
 }
 
-async fn post(reads: &Reads, caller: &Caller, input: ImportBody) -> Result<Json<Value>, ReadError> {
+async fn post(
+    reads: &Reads,
+    caller: &Caller,
+    input: ImportBody,
+    proof: Option<InboxLease<'_>>,
+) -> Result<Json<Value>, ReadError> {
     let store = &reads.gateway.store;
-    let channel = match input.channel.as_ref() {
-        Some(channel) => channel.clone(),
-        None => {
+    let admission = match proof.as_ref() {
+        Some(proof) => Some(inbox_proof::authorize(reads, caller, proof, &input.from, &input.source).await?),
+        None => None,
+    };
+    let channel = match (input.channel.as_ref(), admission.as_ref()) {
+        (Some(channel), Some(admission)) if channel != admission.channel() => return Err(FORBIDDEN),
+        (_, Some(admission)) => admission.channel().clone(),
+        (Some(channel), None) => channel.clone(),
+        (None, None) => {
             let thread = input.re.as_deref().ok_or(INVALID)?;
             store
                 .slack_reply_channel(&reads.board, caller, thread, &input.from, &input.source.thread)
@@ -276,7 +290,11 @@ async fn post(reads: &Reads, caller: &Caller, input: ImportBody) -> Result<Json<
     if !input.labels.is_empty() {
         return Err(UNSUPPORTED);
     }
-    let origin = import_origin(&input)?;
+    let root_inbox = match input.re.as_ref() {
+        None => proof.as_ref().map(|proof| proof.id),
+        Some(_) => None,
+    };
+    let origin = import_origin(&input, root_inbox)?;
     let request = SlackRootImport {
         channel: &channel,
         key: &input.from,
@@ -293,9 +311,19 @@ async fn post(reads: &Reads, caller: &Caller, input: ImportBody) -> Result<Json<
         origin,
         no_sync: input.no_sync,
     };
+    if let Some(proof) = proof.as_ref() {
+        inbox_proof::verify(reads, caller, proof, &input.from, &input.source).await?;
+    }
     let receipt = match input.re {
         Some(thread) => store.import_slack_reply(&reads.board, caller, &thread, request).await,
-        None => store.import_slack_root(&reads.board, caller, request).await,
+        None => match admission.as_ref() {
+            Some(admission) => {
+                store
+                    .import_admitted_slack_root(&reads.board, caller, admission, request)
+                    .await
+            }
+            None => store.import_slack_root(&reads.board, caller, request).await,
+        },
     }
     .map_err(import_error)?;
     Ok(Json(crate::vercel_reads::wire::encode(
@@ -305,8 +333,27 @@ async fn post(reads: &Reads, caller: &Caller, input: ImportBody) -> Result<Json<
     )?))
 }
 
-async fn edit(reads: &Reads, caller: &Caller, input: EditBody) -> Result<Json<Value>, ReadError> {
+async fn edit(
+    reads: &Reads,
+    caller: &Caller,
+    input: EditBody,
+    proof: Option<InboxLease<'_>>,
+) -> Result<Json<Value>, ReadError> {
     let (key, channel) = external_thread(&input.origin.thread).ok_or(INVALID)?;
+    if let Some(proof) = proof.as_ref() {
+        inbox_proof::authorize(
+            reads,
+            caller,
+            proof,
+            &input.from,
+            &Source {
+                key: key.into(),
+                channel: channel.into(),
+                thread: input.origin.thread.clone(),
+            },
+        )
+        .await?;
+    }
     if input.from != key
         || !input.author.valid_for(key)
         || !timestamp(&input.origin.message)
@@ -384,3 +431,4 @@ fn import_error(error: anyhow::Error) -> ReadError {
     }
     writes::write_error(error)
 }
+mod inbox_proof;

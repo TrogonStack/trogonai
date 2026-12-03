@@ -9,14 +9,14 @@ use ulid::Ulid;
 
 use super::{Gateway, Store, TestAuthority, common};
 
-struct NativeMount {
+pub(super) struct NativeMount {
     server: JoinHandle<std::io::Result<()>>,
-    url: String,
-    mutate: String,
+    pub(super) url: String,
+    pub(super) mutate: String,
 }
 
 impl NativeMount {
-    async fn open(broker: &common::Server, auth: Arc<TestAuthority>, board: &str) -> Result<Self> {
+    pub(super) async fn open(broker: &common::Server, auth: Arc<TestAuthority>, board: &str) -> Result<Self> {
         let gateway = Gateway {
             store: Store::open(broker.jetstream().await).await?,
             auth,
@@ -192,7 +192,7 @@ impl Fixture {
     }
 }
 
-async fn accepted(request: RequestBuilder) -> Result<Value> {
+pub(super) async fn accepted(request: RequestBuilder) -> Result<Value> {
     Ok(request.send().await?.error_for_status()?.json().await?)
 }
 

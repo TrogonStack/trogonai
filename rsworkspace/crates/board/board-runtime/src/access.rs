@@ -82,6 +82,12 @@ impl Decider for BoardMutation {
                 }
                 Ok(Decision::event(state.decide(&cmd.action)?))
             }
+            BoardAction::SetConnectorSource(change) => {
+                if !caller.manages_connector_sync(state, change.binding().channel()) {
+                    return Err(AccessError::Denied);
+                }
+                Ok(Decision::event(state.decide(&cmd.action)?))
+            }
             BoardAction::Grant(_)
             | BoardAction::Revoke { .. }
             | BoardAction::RegisterWatcher(_)
