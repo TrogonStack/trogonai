@@ -135,3 +135,19 @@ fn key_files_must_hold_a_hex_key() -> anyhow::Result<()> {
     assert!(CheckpointKey::load(&short).is_err());
     Ok(())
 }
+
+/// Sealed by the RustCrypto AES-256-GCM this worker used before AWS-LC, with
+/// key `[1; 32]`, salt `[3; 32]` and nonce `[4; 12]`: the format did not
+/// change with the cipher, so an archive pushed before still restores.
+#[test]
+fn an_archive_sealed_before_the_cipher_changed_still_opens() -> anyhow::Result<()> {
+    let keys = CheckpointKeys::new(Some(key(1)), vec![], AllowPlaintext)?;
+    let (_, annotations) = sealed(&keys, b"")?;
+    let mut archive = [3u8; 32].to_vec();
+    archive.extend_from_slice(&[4u8; 12]);
+    archive.extend_from_slice(&hex::decode(
+        "d28f70181f396dd3151cc8c696abe409c501e85a25d07a711cade6b9bb4f",
+    )?);
+    assert_eq!(keys.open(archive, &annotations)?, b"process memory");
+    Ok(())
+}

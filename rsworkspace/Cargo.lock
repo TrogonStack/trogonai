@@ -12915,14 +12915,15 @@ dependencies = [
 name = "trogon-sandbox-docker-worker"
 version = "0.1.0"
 dependencies = [
- "aes-gcm",
  "anyhow",
  "async-nats",
  "async-trait",
+ "aws-lc-rs",
  "base64 0.23.1",
  "bollard",
  "bytes",
  "clap",
+ "criterion",
  "flate2",
  "futures",
  "hex",
