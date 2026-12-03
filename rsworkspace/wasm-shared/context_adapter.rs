@@ -8,6 +8,9 @@ use trogonai_harness_agent::context_contract::{
     ContextDelivery, ContextDeliveryError, ContextOmissionInput, ContextProvider, ContextTurnId, InitialContextInput,
     Interactivity, LaterContextInput, OmissionReason, ProviderContext, StaticContextInput, TransientContextInput,
 };
+use trogonai_harness_agent::context_rule_report::{
+    ContextRuleAction, ContextRuleOmission, ContextRuleReport, ContextRuleScope,
+};
 use trogonai_harness_agent::runtime_context::{
     STALE_SHELL_HANDLES_CONTEXT, append_focused_verification_context, append_workspace_access_context,
     permission_mode_context,
@@ -127,6 +130,7 @@ impl WitContextProvider {
                 acknowledged: false,
             },
         );
+        let rule_reports = rule_reports(&batch);
         ProviderContext {
             unavailable_sources,
             source_stamps,
@@ -139,8 +143,54 @@ impl WitContextProvider {
                 .collect(),
             notices: batch.notices,
             delivery: Some(ContextDelivery::new(turn, sequence)),
+            rule_reports,
         }
     }
+}
+
+/// What became of each instruction file in `batch`, named by the host's safe
+/// label, never a native path.
+fn rule_reports(batch: &wit::InstructionBatch) -> Vec<ContextRuleReport> {
+    let mut reports: Vec<ContextRuleReport> = batch
+        .included
+        .iter()
+        .map(|included| {
+            let bytes = included.span.end_byte.saturating_sub(included.span.start_byte);
+            let revision = trogonai_harness_types::hex::encode(&included.content_revision.value);
+            let observed_bytes = batch
+                .truncations
+                .iter()
+                .find(|cut| cut.source.id == included.source.id)
+                .map(|cut| cut.observed_bytes);
+            let action = ContextRuleAction::shown(bytes, revision, observed_bytes);
+            ContextRuleReport {
+                path: included.source.label.clone(),
+                scope: Some(match included.scope {
+                    wit::InstructionScope::Global => ContextRuleScope::Global,
+                    wit::InstructionScope::Ancestor(_) => ContextRuleScope::Ancestor,
+                    wit::InstructionScope::Workspace => ContextRuleScope::Workspace,
+                    wit::InstructionScope::Subtree(_) => ContextRuleScope::Subtree,
+                }),
+                action,
+            }
+        })
+        .collect();
+    reports.extend(batch.omissions.iter().map(|omission| ContextRuleReport {
+        path: omission.source.label.clone(),
+        scope: None,
+        action: ContextRuleAction::Omitted(match omission.reason {
+            wit::OmissionReason::HomeUnavailable => ContextRuleOmission::HomeUnavailable,
+            wit::OmissionReason::WorkspaceOutsideHome => ContextRuleOmission::HomeOutsideWorkspace,
+            wit::OmissionReason::UnsafeTarget => ContextRuleOmission::UnsafeTarget,
+            wit::OmissionReason::Unreadable => ContextRuleOmission::Unreadable,
+            wit::OmissionReason::Oversized => ContextRuleOmission::Oversized,
+            wit::OmissionReason::NonRegular => ContextRuleOmission::NonRegular,
+            wit::OmissionReason::Symlink => ContextRuleOmission::Symlink,
+            wit::OmissionReason::SelectionCap => ContextRuleOmission::SelectionCap,
+            wit::OmissionReason::TotalLimit => ContextRuleOmission::TotalLimit,
+        }),
+    }));
+    reports
 }
 
 #[async_trait]

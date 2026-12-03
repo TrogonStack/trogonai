@@ -118,6 +118,11 @@ pub struct StepContextSeams<'a, 'turn> {
     pub output: OutputPreparation,
     /// Where a row that would not close is written down.
     pub tracer: &'a Tracer,
+    /// Where the rules a step's calls brought in are reported, when the turn
+    /// reports anything.
+    pub telemetry: Option<&'a crate::turn_telemetry::TurnTelemetry>,
+    /// Which turn and step this is.
+    pub trace_context: trogonai_harness_host::TraceContext,
 }
 
 /// Why a step could not be told what its calls are about.
@@ -255,6 +260,13 @@ pub async fn deliver_step_context(
             .statuses
             .settle_failed_step(seams.rows, seams.tracer, &calls, &error.to_string());
         return Err(error.into());
+    }
+    if let Some(telemetry) = seams.telemetry {
+        telemetry.context_rules(
+            &selected.rule_reports,
+            trogonai_harness_telemetry::ContextRuleLoadReason::ToolTarget,
+            seams.trace_context,
+        );
     }
     Ok(delivered(preparations, deferred, delta))
 }

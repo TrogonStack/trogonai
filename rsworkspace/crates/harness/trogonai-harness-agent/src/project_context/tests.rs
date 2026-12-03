@@ -543,3 +543,106 @@ fn a_run_nobody_is_watching_is_told_to_state_a_blocker_rather_than_ask() {
     assert_eq!(interactive[1], permission_mode_context(PermissionMode::Ask));
     assert_eq!(interactive.len(), 2);
 }
+
+mod rule_reports {
+    use trogonai_harness_telemetry::{ContextRuleAction, ContextRuleOmission, ContextRuleScope};
+
+    use super::*;
+    use crate::context_rule_report::ContextRuleReport;
+
+    fn paths(reports: &[ContextRuleReport]) -> Vec<(&str, &str)> {
+        reports
+            .iter()
+            .map(|report| {
+                let action = match report.action {
+                    ContextRuleAction::Loaded { .. } => "loaded",
+                    ContextRuleAction::Truncated { .. } => "truncated",
+                    ContextRuleAction::Omitted(_) => "omitted",
+                };
+                (report.path.as_str(), action)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_file_shown_at_turn_start_is_reported_without_naming_the_machine() {
+        let context = gather(a_project(), Some(HOME), &[], &ContextLimits::default());
+
+        assert_eq!(
+            paths(&context.rule_reports),
+            [("~/.trogonai-agent/AGENTS.md", "loaded"), ("AGENTS.md", "loaded")]
+        );
+        assert_eq!(context.rule_reports[0].scope, Some(ContextRuleScope::Global));
+        assert_eq!(context.rule_reports[1].scope, Some(ContextRuleScope::Workspace));
+        let ContextRuleAction::Loaded { revision, bytes } = &context.rule_reports[1].action else {
+            unreachable!("the project rule was shown whole");
+        };
+        assert_eq!(revision.len(), 64, "a SHA-256 in hex: {revision}");
+        assert!(*bytes > 0);
+        assert!(
+            context
+                .rule_reports
+                .iter()
+                .all(|report| !report.path.contains("/home/dev")),
+            "{:?}",
+            context.rule_reports
+        );
+    }
+
+    #[test]
+    fn a_file_cut_short_reports_what_it_held() {
+        let files =
+            MemoryFileSystem::new().with_file("/home/dev/repo/AGENTS.md", "first line kept\nsecond line dropped\n");
+
+        let context = gather(files, None, &[], &small_file_limit(20));
+
+        assert_eq!(
+            paths(&context.rule_reports),
+            [("AGENTS.md", "truncated"), ("HOME", "omitted")],
+            "with no home, the global rules are reported left out"
+        );
+        let ContextRuleAction::Truncated { observed_bytes, .. } = &context.rule_reports[0].action else {
+            unreachable!("the rule was cut");
+        };
+        assert_eq!(*observed_bytes, 36);
+    }
+
+    #[test]
+    fn a_file_left_out_reports_why() {
+        let files = MemoryFileSystem::new()
+            .with_file("/elsewhere/rules.md", "Rules from somewhere else.\n")
+            .with_link("/home/dev/repo/AGENTS.md", "/elsewhere/rules.md");
+
+        let context = gather(files, None, &[], &ContextLimits::default());
+
+        assert_eq!(
+            context.rule_reports[0],
+            ContextRuleReport {
+                path: "AGENTS.md".to_owned(),
+                scope: None,
+                action: ContextRuleAction::Omitted(ContextRuleOmission::Symlink),
+            }
+        );
+    }
+
+    #[test]
+    fn a_later_pass_reports_only_the_rule_a_tool_target_brought_in() {
+        let files = a_project().with_file("/home/dev/repo/crates/AGENTS.md", "Crate rule.\n");
+        let provider = provider(files, Some(HOME));
+
+        let context = block_on(provider.select_applicable_project_context(&LaterContextInput {
+            prior_revisions: &[],
+            delivered_revisions: &[],
+            turn: crate::context_contract::ContextTurnId::scoped("project-context-test", 4),
+            workspace_root: Path::new(ROOT),
+            access_scope: None,
+            targets: &[target("/home/dev/repo/crates/lex.rs", TargetEntryKind::File)],
+            delivered_sources: &[],
+            evaluated_endpoints: &[],
+            context_limits: &ContextLimits::default(),
+        }));
+
+        assert_eq!(paths(&context.rule_reports), [("crates/AGENTS.md", "loaded")]);
+        assert_eq!(context.rule_reports[0].scope, Some(ContextRuleScope::Subtree));
+    }
+}

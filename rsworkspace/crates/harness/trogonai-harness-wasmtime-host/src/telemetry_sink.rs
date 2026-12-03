@@ -12,6 +12,7 @@ use std::num::NonZeroU64;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use trogonai_harness_telemetry::{
+    ContextRuleAction, ContextRuleLoadReason, ContextRuleOmission, ContextRuleRecord, ContextRuleScope,
     ModelCallFailure, ModelCallRecord, ModelPurpose, NetworkCallKind, NetworkCallRecord, SpanContext, SpanId,
     SpanPosition, TelemetryRecord, TelemetryScope, ToolCallRecord, ToolKind, ToolOutcome, TraceFlags, TraceId,
     TraceState, TurnFinishedRecord, TurnOutcome, TurnStartedRecord,
@@ -193,7 +194,60 @@ fn record_in(record: types::TelemetryRecord) -> Option<TelemetryRecord> {
                 failure: call.failure.as_deref().and_then(NetworkCallRecord::failure_name),
             })
         }
+        types::TelemetryRecord::ContextRule(rule) => {
+            // The path leaves the machine, so one that names it is dropped
+            // here rather than trusted to the component.
+            if rule.path.starts_with(['/', '\\']) || rule.path.as_bytes().get(1) == Some(&b':') {
+                return None;
+            }
+            TelemetryRecord::ContextRule(ContextRuleRecord {
+                within: context_in(rule.within)?,
+                scope: scope_in(rule.scope),
+                at: unix(rule.at),
+                path: rule.path,
+                rule_scope: rule.rule_scope.map(rule_scope_in),
+                load_reason: match rule.load_reason {
+                    types::ContextRuleLoadReason::TurnStart => ContextRuleLoadReason::TurnStart,
+                    types::ContextRuleLoadReason::ToolTarget => ContextRuleLoadReason::ToolTarget,
+                },
+                action: rule_action_in(rule.action),
+            })
+        }
     })
+}
+
+const fn rule_scope_in(scope: types::ContextRuleScope) -> ContextRuleScope {
+    match scope {
+        types::ContextRuleScope::Global => ContextRuleScope::Global,
+        types::ContextRuleScope::Ancestor => ContextRuleScope::Ancestor,
+        types::ContextRuleScope::Workspace => ContextRuleScope::Workspace,
+        types::ContextRuleScope::Subtree => ContextRuleScope::Subtree,
+    }
+}
+
+fn rule_action_in(action: types::ContextRuleAction) -> ContextRuleAction {
+    match action {
+        types::ContextRuleAction::Loaded(shown) => ContextRuleAction::Loaded {
+            bytes: shown.bytes,
+            revision: shown.revision,
+        },
+        types::ContextRuleAction::Truncated(cut) => ContextRuleAction::Truncated {
+            bytes: cut.bytes,
+            observed_bytes: cut.observed_bytes,
+            revision: cut.revision,
+        },
+        types::ContextRuleAction::Omitted(reason) => ContextRuleAction::Omitted(match reason {
+            types::ContextRuleOmission::HomeUnavailable => ContextRuleOmission::HomeUnavailable,
+            types::ContextRuleOmission::HomeOutsideWorkspace => ContextRuleOmission::HomeOutsideWorkspace,
+            types::ContextRuleOmission::UnsafeTarget => ContextRuleOmission::UnsafeTarget,
+            types::ContextRuleOmission::Unreadable => ContextRuleOmission::Unreadable,
+            types::ContextRuleOmission::Oversized => ContextRuleOmission::Oversized,
+            types::ContextRuleOmission::NonRegular => ContextRuleOmission::NonRegular,
+            types::ContextRuleOmission::Symlink => ContextRuleOmission::Symlink,
+            types::ContextRuleOmission::SelectionCap => ContextRuleOmission::SelectionCap,
+            types::ContextRuleOmission::TotalLimit => ContextRuleOmission::TotalLimit,
+        }),
+    }
 }
 
 #[cfg(test)]

@@ -92,23 +92,21 @@ async fn deliver(config: &Config, outgoing: Outgoing) -> (wit::ExportReport, Opt
         spans_rejected: 0,
         data_points_sent: 0,
         data_points_rejected: 0,
+        log_records_sent: 0,
+        log_records_rejected: 0,
         retries: 0,
     };
     let mut failure = None;
     let mut metrics_accepted = false;
     if let Some(endpoint) = &config.traces_endpoint {
-        for (body, spans) in outgoing.traces {
-            match post(endpoint, &config.headers, body, deadline).await {
-                Ok(posted) => {
-                    report.spans_sent = report.spans_sent.saturating_add(spans);
-                    report.spans_rejected = report.spans_rejected.saturating_add(posted.rejected);
-                    report.retries = report.retries.saturating_add(posted.retries);
-                }
-                Err(error) => {
-                    failure.get_or_insert(error);
-                }
-            }
-        }
+        let (sent, rejected) = post_all(endpoint, config, outgoing.traces, deadline, &mut report, &mut failure).await;
+        report.spans_sent = sent;
+        report.spans_rejected = rejected;
+    }
+    if let Some(endpoint) = &config.logs_endpoint {
+        let (sent, rejected) = post_all(endpoint, config, outgoing.logs, deadline, &mut report, &mut failure).await;
+        report.log_records_sent = sent;
+        report.log_records_rejected = rejected;
     }
     if let (Some(endpoint), Some((body, points))) = (&config.metrics_endpoint, outgoing.metrics) {
         match post(endpoint, &config.headers, body, deadline).await {
@@ -124,6 +122,33 @@ async fn deliver(config: &Config, outgoing: Outgoing) -> (wit::ExportReport, Opt
         }
     }
     (report, failure, metrics_accepted)
+}
+
+/// Posts each body in turn, counting retries and the first failure into
+/// `report` and `failure`, and returns how many items were sent and how many
+/// the collector rejected.
+async fn post_all(
+    endpoint: &Endpoint,
+    config: &Config,
+    bodies: Vec<(Vec<u8>, u32)>,
+    deadline: u64,
+    report: &mut wit::ExportReport,
+    failure: &mut Option<wit::ExportError>,
+) -> (u32, u64) {
+    let (mut sent, mut rejected) = (0u32, 0u64);
+    for (body, items) in bodies {
+        match post(endpoint, &config.headers, body, deadline).await {
+            Ok(posted) => {
+                sent = sent.saturating_add(items);
+                rejected = rejected.saturating_add(posted.rejected);
+                report.retries = report.retries.saturating_add(posted.retries);
+            }
+            Err(error) => {
+                failure.get_or_insert(error);
+            }
+        }
+    }
+    (sent, rejected)
 }
 
 /// What one request came to once the collector accepted it.
@@ -291,6 +316,7 @@ fn config_in(config: wit::ExporterConfig) -> Result<Config, wit::ConfigError> {
     Ok(Config {
         traces_endpoint: endpoint(config.traces_endpoint)?,
         metrics_endpoint: endpoint(config.metrics_endpoint)?,
+        logs_endpoint: endpoint(config.logs_endpoint)?,
         headers: config.headers,
         timeout_millis: config.timeout_millis.max(1),
         resource: config
@@ -444,5 +470,63 @@ fn record_in(record: wit::TelemetryRecord) -> model::Record {
             status: call.status,
             failure: call.failure,
         }),
+        wit::TelemetryRecord::ContextRule(rule) => model::Record::ContextRule(context_rule_in(rule)),
+    }
+}
+
+fn context_rule_in(rule: wit::ContextRule) -> model::ContextRule {
+    use crate::conventions as names;
+    let shown = |bytes, observed_bytes, revision| (Some(bytes), observed_bytes, Some(revision));
+    let (action, omission_reason, (bytes, observed_bytes, revision)) = match rule.action {
+        wit::ContextRuleAction::Loaded(loaded) => (
+            names::TROGONAI_CONTEXT_RULE_ACTION_LOADED,
+            None,
+            shown(loaded.bytes, None, loaded.revision),
+        ),
+        wit::ContextRuleAction::Truncated(cut) => (
+            names::TROGONAI_CONTEXT_RULE_ACTION_TRUNCATED,
+            None,
+            shown(cut.bytes, Some(cut.observed_bytes), cut.revision),
+        ),
+        wit::ContextRuleAction::Omitted(reason) => (
+            names::TROGONAI_CONTEXT_RULE_ACTION_OMITTED,
+            Some(match reason {
+                wit::ContextRuleOmission::HomeUnavailable => {
+                    names::TROGONAI_CONTEXT_RULE_OMISSION_REASON_HOME_UNAVAILABLE
+                }
+                wit::ContextRuleOmission::HomeOutsideWorkspace => {
+                    names::TROGONAI_CONTEXT_RULE_OMISSION_REASON_HOME_OUTSIDE_WORKSPACE
+                }
+                wit::ContextRuleOmission::UnsafeTarget => names::TROGONAI_CONTEXT_RULE_OMISSION_REASON_UNSAFE_TARGET,
+                wit::ContextRuleOmission::Unreadable => names::TROGONAI_CONTEXT_RULE_OMISSION_REASON_UNREADABLE,
+                wit::ContextRuleOmission::Oversized => names::TROGONAI_CONTEXT_RULE_OMISSION_REASON_OVERSIZED,
+                wit::ContextRuleOmission::NonRegular => names::TROGONAI_CONTEXT_RULE_OMISSION_REASON_NON_REGULAR,
+                wit::ContextRuleOmission::Symlink => names::TROGONAI_CONTEXT_RULE_OMISSION_REASON_SYMLINK,
+                wit::ContextRuleOmission::SelectionCap => names::TROGONAI_CONTEXT_RULE_OMISSION_REASON_SELECTION_CAP,
+                wit::ContextRuleOmission::TotalLimit => names::TROGONAI_CONTEXT_RULE_OMISSION_REASON_TOTAL_LIMIT,
+            }),
+            (None, None, None),
+        ),
+    };
+    model::ContextRule {
+        within: context_in(rule.within),
+        scope: scope_in(rule.scope),
+        at: rule.at,
+        path: rule.path,
+        rule_scope: rule.rule_scope.map(|scope| match scope {
+            wit::ContextRuleScope::Global => names::TROGONAI_CONTEXT_RULE_SCOPE_GLOBAL,
+            wit::ContextRuleScope::Ancestor => names::TROGONAI_CONTEXT_RULE_SCOPE_ANCESTOR,
+            wit::ContextRuleScope::Workspace => names::TROGONAI_CONTEXT_RULE_SCOPE_WORKSPACE,
+            wit::ContextRuleScope::Subtree => names::TROGONAI_CONTEXT_RULE_SCOPE_SUBTREE,
+        }),
+        load_reason: match rule.load_reason {
+            wit::ContextRuleLoadReason::TurnStart => names::TROGONAI_CONTEXT_RULE_LOAD_REASON_TURN_START,
+            wit::ContextRuleLoadReason::ToolTarget => names::TROGONAI_CONTEXT_RULE_LOAD_REASON_TOOL_TARGET,
+        },
+        action,
+        omission_reason,
+        bytes,
+        observed_bytes,
+        revision,
     }
 }

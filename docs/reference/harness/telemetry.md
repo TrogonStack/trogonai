@@ -1,10 +1,12 @@
 # Telemetry export
 
 The agent can send what it did to an OpenTelemetry collector as OTLP/HTTP:
-one trace per turn, and cumulative metrics for model requests, token usage,
-tool calls and turns. It is off unless you turn it on, and nothing a person
-typed leaves the machine: no prompts, answers, tool arguments, tool results or
-file paths.
+one trace per turn, cumulative metrics for model requests, token usage,
+tool calls and turns, and events for the project instruction files each turn
+ran under. It is off unless you turn it on, and nothing a person typed leaves
+the machine: no prompts, answers, tool arguments, tool results, instruction
+text or absolute file paths. The one path sent is an instruction file's,
+relative to the workspace (or starting with `~/` under home).
 
 ## Turning it on
 
@@ -22,9 +24,9 @@ its work somewhere because a different program was configured to.
 | Variable | Effect |
 | --- | --- |
 | `TROGONAI_AGENT_TELEMETRY` | `1` turns exporting on. Anything else leaves it off. |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | Base URL; `/v1/traces` and `/v1/metrics` are appended. |
-| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | Per-signal URLs, used exactly as given. |
-| `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER` | `none` turns that signal off. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Base URL; `/v1/traces`, `/v1/metrics` and `/v1/logs` are appended. |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` | Per-signal URLs, used exactly as given. |
+| `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER`, `OTEL_LOGS_EXPORTER` | `none` turns that signal off. |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` (and per-signal) | Only `http/protobuf`, the default. Anything else turns exporting off with a message. |
 | `OTEL_EXPORTER_OTLP_HEADERS` | `key=value,key=value`, percent-decoded; sent with every request. |
 | `OTEL_EXPORTER_OTLP_TIMEOUT` | Milliseconds one export may take, retries included. Default `10000`. |
@@ -100,6 +102,20 @@ Spans, one trace per turn:
   the provider reported, finish reason or error type, and a
   `trogonai.first_output` event.
 - `execute_tool {tool}`: each tool call, including calls policy refused.
+
+Events, as log records with an `event_name` and the trace and span ids of the
+turn they happened in. OpenTelemetry is retiring the span-event API in favour
+of these (OTEP 4430); a backend that joins logs to traces shows them beside
+the turn.
+
+- `trogonai.context.rule`: one per project instruction file (`AGENTS.md`) a
+  turn looked at, when the turn opened (`load_reason=turn_start`) or when a
+  tool call touched a path under the file's directory
+  (`load_reason=tool_target`). It says what became of the file
+  (`action=loaded|truncated|omitted`, with `omission_reason` when it was left
+  out), its `path`, `scope` (`global`, `ancestor`, `workspace`, `subtree`),
+  `bytes` shown, `observed_bytes` when cut short, and `revision`, the SHA-256
+  of what the model saw. Never the file's text.
 
 Metrics, cumulative:
 

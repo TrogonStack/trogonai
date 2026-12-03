@@ -84,6 +84,7 @@ fn kinds(records: &[TelemetryRecord]) -> Vec<&'static str> {
             TelemetryRecord::ModelCall(_) => "model_call",
             TelemetryRecord::ToolCall(_) => "tool_call",
             TelemetryRecord::NetworkCall(_) => "network_call",
+            TelemetryRecord::ContextRule(_) => "context_rule",
         })
         .collect()
 }
@@ -103,7 +104,7 @@ fn a_turn_reports_its_requests_and_its_tool_call_as_children_of_one_span() {
     );
     let root = turn.span();
     for record in &records[1..4] {
-        let span = record.span();
+        let span = record.span().expect("a request or a call has a span");
         assert_eq!(span.context.trace_id, root.trace_id);
         assert_eq!(span.parent, Some(root.span_id));
         assert_ne!(span.context.span_id, root.span_id);
@@ -125,6 +126,7 @@ fn a_turn_reports_its_requests_and_its_tool_call_as_children_of_one_span() {
             TelemetryRecord::ModelCall(r) => &r.scope,
             TelemetryRecord::ToolCall(r) => &r.scope,
             TelemetryRecord::NetworkCall(r) => &r.scope,
+            TelemetryRecord::ContextRule(r) => &r.scope,
         };
         scope.session.as_ref().map(|s| s.as_str()) == Some("telemetry")
     }));
