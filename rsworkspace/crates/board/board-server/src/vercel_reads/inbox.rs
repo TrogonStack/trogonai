@@ -104,12 +104,10 @@ async fn own(reads: &Reads, headers: HeaderMap, key: &str) -> Result<Caller, Rea
         .snapshot(&reads.board, &caller.access.principal)
         .await
         .map_err(queue_error)?;
-    if !snapshot.registration().is_some_and(|registration| {
-        registration
-            .sync()
-            .iter()
-            .any(|entry| entry.key == key && entry.platform == "slack")
-    }) {
+    if !snapshot
+        .registration()
+        .is_some_and(|registration| registration.sync().iter().any(|entry| entry.key == key))
+    {
         return Err(FORBIDDEN);
     }
     let state = store.board_state(&reads.board).await.map_err(queue_error)?;

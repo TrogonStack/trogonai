@@ -448,6 +448,7 @@ impl Schedules {
                 &actor,
                 ScheduleEvent::VercelCanceled(ScheduleCancellation {
                     actor: actor.clone(),
+                    principal: Some(caller.access.principal.clone()),
                     workflow_repository_id: caller.workflow_repository_id().map(str::to_owned),
                     reason: ScheduleCancellationReason::Canceled,
                 }),
@@ -630,6 +631,7 @@ impl Schedules {
                             "board.scheduler",
                             ScheduleEvent::VercelCanceled(ScheduleCancellation {
                                 actor: "board.scheduler".into(),
+                                principal: None,
                                 workflow_repository_id: None,
                                 reason: ScheduleCancellationReason::ThreadDeleted,
                             }),

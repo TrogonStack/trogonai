@@ -197,7 +197,7 @@ pub(super) async fn accepted(request: RequestBuilder) -> Result<Value> {
 }
 
 #[tokio::test]
-#[ignore = "requires BOARD_TEST_HOSTING_PACKAGE and BOARD_TEST_VERCEL_PACKAGE"]
+#[ignore = "requires the built native board-hosting package and BOARD_TEST_VERCEL_PACKAGE"]
 async fn stock_hosted_connector_preserves_writes_and_acknowledgments_across_restart() -> Result<()> {
     let fixture = Fixture {
         auth: Arc::new(TestAuthority {
@@ -205,12 +205,7 @@ async fn stock_hosted_connector_preserves_writes_and_acknowledgments_across_rest
             observer: Ulid::new().to_string(),
         }),
         http: Client::new(),
-        hosting: PathBuf::from(
-            SystemEnv
-                .var_os("BOARD_TEST_HOSTING_PACKAGE")
-                .context("set BOARD_TEST_HOSTING_PACKAGE")?,
-        )
-        .canonicalize()?,
+        hosting: crate::vercel_schemas_tests::hosting_package()?,
         package: PathBuf::from(
             SystemEnv
                 .var_os("BOARD_TEST_VERCEL_PACKAGE")

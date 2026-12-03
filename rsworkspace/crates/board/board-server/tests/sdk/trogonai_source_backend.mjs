@@ -22,7 +22,7 @@ const settings = z.object({
 const stock = createRequire(join(packageDirectory, 'package.json')).resolve;
 assert.equal(JSON.parse(await readFile(join(packageDirectory, 'package.json'), 'utf8')).version, '0.57.0');
 const { envelope, SyncProvider } = await import(pathToFileURL(stock('@vercel/board/sync')));
-const { trogonBoard } = await import(pathToFileURL(join(hostingDirectory, 'src/index.ts')));
+const { trogonBoard } = await import(pathToFileURL(createRequire(join(hostingDirectory, 'package.json')).resolve('@trogonai/board-hosting')));
 let fetched = 0;
 class Provider extends SyncProvider {
   constructor(sync) { super({ platform: 'slack' }, sync); }

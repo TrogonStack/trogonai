@@ -3,7 +3,7 @@
 mod common;
 
 use board_runtime::issues::suggestions::{Action, CloseReason, Command, Proposal, State};
-use board_runtime::issues::transfers::TransferError;
+use board_runtime::issues::transfers::{TransferError, TransferReceipt};
 use board_runtime::issues::work::{LinkRequest, WorkKind};
 use board_runtime::tasks::{ClaimNext, TaskQueue};
 
@@ -26,6 +26,7 @@ use board_runtime::{
 
 const A: &str = "brd-01jd0000000000000000000050";
 const B: &str = "brd-01jd0000000000000000000051";
+const TRANSFER_COMMENT: &str = "msg-01jd0000000000000000000050";
 
 struct Credentials(Caller, Option<&'static str>);
 impl BoardCallers for Credentials {
@@ -204,7 +205,7 @@ async fn a_transfer_preserves_identity_and_artifact_history_and_hides_the_old_co
             },
         )
         .await?;
-    let comment = "msg-01jd0000000000000000000050";
+    let comment = TRANSFER_COMMENT;
     reply(&store, &caller, A, &id, comment, "before transfer").await?;
     store
         .mutate_issue_artifact(
@@ -229,6 +230,28 @@ async fn a_transfer_preserves_identity_and_artifact_history_and_hides_the_old_co
     assert_eq!(receipt.destination.number, 2);
     assert_eq!(receipt.source.number, 1);
     let restarted = Store::open(js).await?;
+    tokio::spawn(verify_transferred_history(
+        restarted,
+        caller,
+        all,
+        source_only,
+        id,
+        parent.id,
+        receipt,
+    ))
+    .await?
+}
+
+async fn verify_transferred_history(
+    restarted: Store,
+    caller: Caller,
+    all: Credentials,
+    source_only: Credentials,
+    id: String,
+    parent_id: String,
+    receipt: TransferReceipt,
+) -> Result<()> {
+    let comment = TRANSFER_COMMENT;
     assert_eq!(
         restarted.transfer_issue(A, &all, "1", B, Some(1), "move").await?,
         receipt
@@ -271,7 +294,7 @@ async fn a_transfer_preserves_identity_and_artifact_history_and_hides_the_old_co
     assert_eq!(moved.data.milestone.as_deref(), Some("release"));
     assert_eq!(moved.data.assignees, ["owner".to_string()].into());
     assert_eq!(
-        restarted.issue_relationships(B, &caller, &parent.id).await?.children,
+        restarted.issue_relationships(B, &caller, &parent_id).await?.children,
         std::slice::from_ref(&id)
     );
     assert!(restarted.issue_relationships(B, &caller, &id).await?.parent.is_some());

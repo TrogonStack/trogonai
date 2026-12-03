@@ -75,10 +75,7 @@ impl Registration {
 
     pub fn accepts_sync(&self, key: &str, position: u64) -> bool {
         self.sync_activation.is_some_and(|activation| activation < position)
-            && self
-                .sync
-                .iter()
-                .any(|entry| entry.key == key && entry.platform == "slack")
+            && self.sync.iter().any(|entry| entry.key == key)
     }
 
     pub fn owner_id(&self) -> String {

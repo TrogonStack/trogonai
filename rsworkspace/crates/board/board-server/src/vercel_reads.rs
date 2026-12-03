@@ -28,6 +28,7 @@ use crate::{
 
 mod attachments;
 pub(crate) use attachments::native_attachment_routes;
+mod connector_records;
 mod events;
 mod grant_writes;
 mod grants;
@@ -37,11 +38,14 @@ mod lists;
 mod mentions;
 mod metadata;
 mod profile;
+mod provider_sources;
+mod provider_threads;
 mod schedules;
 mod schemas;
 mod scope;
 mod slack;
 mod slack_delivery;
+mod slack_input;
 mod task_state;
 mod tasks;
 mod validation;
@@ -455,6 +459,9 @@ impl Gateway {
             .route("/inbox/{key}/next", get(inbox::next))
             .route("/inbox/{key}/{id}/ack", post(inbox::ack))
             .route("/sync/imports", post(slack::import))
+            .route("/sources/{key}/access", post(provider_sources::access))
+            .route("/helpers/thread", post(provider_threads::thread))
+            .route("/helpers/linked", post(provider_threads::linked))
             .route("/sync/slack/replies", post(slack::enqueue))
             .route("/sync/find", get(slack::find))
             .route("/sync/threads/{thread}", get(slack_delivery::thread))
@@ -605,9 +612,9 @@ async fn thread(
     )
     .await?;
     let mut replies: Vec<_> = replies
-        .map(|reply| message_view(&history, &thread, reply, blocks.as_ref()))
+        .map(|reply| message_view(&reads, &history, &thread, reply, blocks.as_ref()))
         .collect();
-    let mut root = message_view(&history, &thread, root_message, blocks.as_ref());
+    let mut root = message_view(&reads, &history, &thread, root_message, blocks.as_ref());
     identity::refresh_message_authors(
         &reads,
         &caller,
@@ -739,8 +746,36 @@ fn block_views(message: &Message, reader: Option<&BlockReader>) -> Vec<Value> {
         reason = "Messages combine task, schedule, connector, and schema-defined payloads into the compatibility view."
     )
 )]
-fn message_view(history: &ThreadHistory, root: &str, message: &Message, reader: Option<&BlockReader>) -> Value {
+fn message_view(
+    reads: &Reads,
+    history: &ThreadHistory,
+    root: &str,
+    message: &Message,
+    reader: Option<&BlockReader>,
+) -> Value {
     let metadata = &history.messages[&message.id];
+    let projected = ((message.slack_origin.is_none() && message.sync_import.is_none())
+        || metadata.author_is_workload == Some(true))
+    .then(|| {
+        identity::configured_actor(
+            reads,
+            &message.author,
+            metadata.author_is_workload,
+            metadata.author_profile.as_ref(),
+        )
+    })
+    .flatten();
+    let (author, author_view) = match &projected {
+        Some((actor, view)) => (actor.as_str(), Some(view.clone())),
+        None => (
+            message.author.as_str(),
+            identity::actor_view(
+                &message.author,
+                metadata.author_is_workload,
+                metadata.author_profile.as_ref(),
+            ),
+        ),
+    };
     let blocks = block_views(message, reader);
     let label_view = if message.is_deleted() {
         json!({})
@@ -757,7 +792,14 @@ fn message_view(history: &ThreadHistory, root: &str, message: &Message, reader: 
         .map(|(emoji, actors)| {
             let actors = actors
                 .iter()
-                .map(|actor| identity::actor_ref(actor, history.reaction_profile(&message.id, emoji, actor)))
+                .map(|actor| {
+                    identity::bound_actor_ref(
+                        reads,
+                        actor,
+                        history.reaction_actor_is_workload(&message.id, emoji, actor),
+                        history.reaction_profile(&message.id, emoji, actor),
+                    )
+                })
                 .collect();
             (emoji, actors)
         })
@@ -765,13 +807,13 @@ fn message_view(history: &ThreadHistory, root: &str, message: &Message, reader: 
     let mut view = json!({
         "id": message.id,
         "channel": history.state.channel,
-        "text": message.content.as_ref().map_or("", |content| content.markdown.as_str()),
+        "text": mentions::imported_text(reads, message, metadata.author_is_workload),
         "re": (message.id != root).then_some(root),
         "replyTo": message.reply_to,
         "thread": root,
         "labels": label_view,
         "reactions": reactions,
-        "by": identity::author_ref(&message.author, metadata.author_profile.as_ref()),
+        "by": identity::author_ref(author, metadata.author_profile.as_ref()),
         "noSync": message.no_sync.unwrap_or_else(|| metadata.schedule.as_ref().is_none_or(|schedule| schedule.no_sync)),
         "origin": null,
         "from": null,
@@ -780,10 +822,10 @@ fn message_view(history: &ThreadHistory, root: &str, message: &Message, reader: 
         "deleted": message.is_deleted(),
         "undelivered": {},
         "attachments": message.content.as_ref().map_or(&[][..], |content| content.attachments.as_slice()),
-        "links": [],
+        "links": if message.is_deleted() { &[][..] } else { message.connector_links() },
         "version": metadata.version,
         "revision": metadata.revision,
-        "author": identity::actor_view(&message.author, metadata.author_is_workload, metadata.author_profile.as_ref()),
+        "author": author_view,
         "blocks": blocks,
     });
     if !message.is_deleted()
@@ -799,12 +841,19 @@ fn message_view(history: &ThreadHistory, root: &str, message: &Message, reader: 
         });
         view["author"]["kind"] = json!("external");
     }
+    if !message.is_deleted()
+        && let Some(import) = &message.sync_import
+    {
+        view["from"] = json!(import.from);
+        view["origin"] = json!(import.origin);
+        identity::connector_actor_view(&mut view["author"], &import.author, &message.author);
+    }
     if let Some(schedule) = &metadata.schedule {
         view["schedule"] = json!({ "id": schedules::wire_id(&schedule.id), "n": schedule.n });
     }
     if message.id == root
         && !message.is_deleted()
-        && let Some(task) = tasks::view(history)
+        && let Some(task) = tasks::view(reads, history)
     {
         view["labels"]["board.task"] = task["state"].clone();
         view["task"] = task;

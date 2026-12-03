@@ -15,7 +15,8 @@ use axum::{
 };
 use board_domain::{
     board::{ChannelPath, ConnectorSyncGrant, Permission, Principal, project_workload_id},
-    thread::{ThreadChange, ThreadEvent},
+    conversation::ConversationAction,
+    thread::{ConnectorDeliveryAction, ThreadChange, ThreadEvent},
     watcher::Owner,
 };
 use board_runtime::{
@@ -25,7 +26,6 @@ use board_runtime::{
     pull_watchers::{
         ClaimCheck, MatchSource, PullWatcherError, Registration, SyncRegistration, VercelWakeTarget, WatchSnapshot,
     },
-    slack_delivery::exportable_slack_reply,
 };
 use http::{HeaderMap, StatusCode};
 use serde::Deserialize;
@@ -79,7 +79,7 @@ async fn own(reads: &Reads, headers: HeaderMap) -> Result<Caller, ReadError> {
     Ok(caller)
 }
 
-fn registration_owner(reads: &Reads, registration: &Registration) -> String {
+pub(super) fn registration_owner(reads: &Reads, registration: &Registration) -> String {
     if let Some(id) = registration.workflow_repository_id() {
         return format!("github:repo:{id}");
     }
@@ -241,7 +241,7 @@ pub(super) async fn register(
         _ => return Err(INVALID),
     };
     let sync = body.sync.unwrap_or_default();
-    if sync.iter().any(|entry| entry.platform != "slack") || (!sync.is_empty() && wake.is_some()) {
+    if !sync.is_empty() && wake.is_some() {
         return Err(ReadError(
             StatusCode::NOT_IMPLEMENTED,
             "no_sync",
@@ -268,9 +268,11 @@ pub(super) async fn register(
     }
     let mut sync_keys = BTreeSet::new();
     if sync.len() > 32
-        || sync
-            .iter()
-            .any(|entry| !ConnectorSyncGrant::valid_key(&entry.key) || !sync_keys.insert(&entry.key))
+        || sync.iter().any(|entry| {
+            !ConnectorSyncGrant::valid_key(&entry.key)
+                || !(1..=64).contains(&entry.platform.encode_utf16().count())
+                || !sync_keys.insert(&entry.key)
+        })
     {
         return Err(INVALID);
     }
@@ -440,7 +442,7 @@ async fn visible_match(
         let Some(FeedPayload::Thread(event)) = record.visible.as_ref().map(|event| &event.event) else {
             return Ok(None);
         };
-        if event.thread_id != source.thread || !slack_reply(reads, caller, registration, record.position, event).await?
+        if event.thread_id != source.thread || !sync_change(reads, caller, registration, record.position, event).await?
         {
             return Ok(None);
         }
@@ -596,7 +598,7 @@ async fn scan(
             continue;
         };
         if let Some(active) = snapshot.registration()
-            && slack_reply(reads, caller, active, record.position, event).await?
+            && sync_change(reads, caller, active, record.position, event).await?
         {
             candidates.push(MatchSource {
                 position: record.position,
@@ -628,7 +630,7 @@ async fn scan(
     Ok((through, candidates))
 }
 
-async fn slack_reply(
+async fn sync_change(
     reads: &Reads,
     caller: &Caller,
     registration: &Registration,
@@ -637,12 +639,31 @@ async fn slack_reply(
 ) -> Result<bool, ReadError> {
     if registration.sync().is_empty()
         || registration.owner() != &caller.access.principal
-        || !matches!(event.change, ThreadChange::Posted)
-        || event.message.id == event.thread_id
-        || !exportable_slack_reply(&event.message)
+        || !matches!(
+            event.change,
+            ThreadChange::Posted
+                | ThreadChange::Edited
+                | ThreadChange::Deleted
+                | ThreadChange::LabelsChanged
+                | ThreadChange::Collaboration(
+                    ConversationAction::AddReaction { .. } | ConversationAction::RemoveReaction { .. }
+                )
+                | ThreadChange::ConnectorDelivery(_)
+        )
     {
         return Ok(false);
     }
+    let delivery = match &event.change {
+        ThreadChange::ConnectorDelivery(delivery) => {
+            if !matches!(delivery.action(), ConnectorDeliveryAction::Thread { .. })
+                || !matches!(&caller.access.principal,Principal::Workload(owner) if owner==delivery.owner())
+            {
+                return Ok(false);
+            }
+            Some(delivery)
+        }
+        _ => None,
+    };
     let store = &reads.gateway.store;
     let state = store
         .thread_state(&reads.board, &event.thread_id)
@@ -651,24 +672,22 @@ async fn slack_reply(
     let Some(root) = state.root() else {
         return Ok(false);
     };
-    let Some(origin) = &root.slack_origin else {
-        return Ok(false);
-    };
-    if root.is_deleted()
-        || root.no_sync != Some(false)
-        || !caller.authored_message(&root.author)
-        || !registration.accepts_sync(&origin.key, position)
+    if (root.is_deleted() && !matches!(event.change, ThreadChange::Deleted))
         || state.channel.as_deref() != Some(event.channel.as_str())
         || !state
             .messages
             .get(&event.message.id)
-            .is_some_and(exportable_slack_reply)
+            .is_some_and(|message| !message.is_deleted() || matches!(event.change, ThreadChange::Deleted))
     {
         return Ok(false);
     }
     let channel: ChannelPath = event.channel.parse().map_err(|_| UNAVAILABLE)?;
     let board = store.board_state(&reads.board).await.map_err(queue_error)?;
-    Ok(caller.can_sync(&board, &channel, &origin.key))
+    Ok(registration.sync().iter().any(|entry| {
+        registration.accepts_sync(&entry.key, position)
+            && caller.can_sync(&board, &channel, &entry.key)
+            && delivery.is_none_or(|delivery| delivery.key() == entry.key)
+    }))
 }
 
 fn compile(reads: &Arc<Reads>, expression: &str) -> Result<EventRequest, ReadError> {

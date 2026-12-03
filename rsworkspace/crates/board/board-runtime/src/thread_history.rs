@@ -17,6 +17,9 @@ use crate::{
     feed::Cursor,
 };
 
+mod reaction_actor;
+use reaction_actor::ReactionActor;
+
 pub struct MessageHistory {
     pub schedule: Option<crate::schedules::ScheduleOccurrence>,
     pub author_is_workload: Option<bool>,
@@ -30,43 +33,56 @@ pub struct MessageHistory {
 
 pub struct TaskOrigin {
     pub actor: String,
+    pub actor_is_workload: Option<bool>,
     pub actor_profile: Option<ActorProfile>,
     pub position: u64,
 }
 
-type ReactionProfiles = BTreeMap<String, BTreeMap<String, BTreeMap<String, ActorProfile>>>;
+type ReactionActors = BTreeMap<String, BTreeMap<String, BTreeMap<String, ReactionActor>>>;
 
 pub struct ThreadHistory {
     pub task_origin: Option<TaskOrigin>,
     pub claim_actor_profile: Option<ActorProfile>,
+    pub claim_actor_is_workload: Option<bool>,
     pub state: ThreadState,
     pub messages: BTreeMap<String, MessageHistory>,
-    reaction_profiles: ReactionProfiles,
+    reaction_actors: ReactionActors,
     pub cursor: Cursor,
 }
 
 impl ThreadHistory {
     pub fn reaction_profile(&self, message: &str, emoji: &str, actor: &str) -> Option<&ActorProfile> {
-        self.reaction_profiles.get(message)?.get(emoji)?.get(actor)
+        self.reaction_actors
+            .get(message)?
+            .get(emoji)?
+            .get(actor)?
+            .profile
+            .as_ref()
+    }
+
+    pub fn reaction_actor_is_workload(&self, message: &str, emoji: &str, actor: &str) -> Option<bool> {
+        self.reaction_actors.get(message)?.get(emoji)?.get(actor)?.is_workload
     }
 }
 
-fn track_reaction_profiles(profiles: &mut ReactionProfiles, event: &ThreadEvent) {
+fn track_reaction_actors(actors: &mut ReactionActors, event: &ThreadEvent) {
     match &event.change {
         ThreadChange::Collaboration(ConversationAction::AddReaction { message, content }) => {
-            if let Some(profile) = &event.actor_profile
-                && profile.workflow_repository_id.is_some()
-            {
-                profiles
-                    .entry(message.clone())
-                    .or_default()
-                    .entry(content.clone())
-                    .or_default()
-                    .insert(event.actor.clone(), profile.clone());
-            }
+            actors
+                .entry(message.clone())
+                .or_default()
+                .entry(content.clone())
+                .or_default()
+                .insert(
+                    event.actor.clone(),
+                    ReactionActor {
+                        is_workload: event.actor_is_workload,
+                        profile: event.actor_profile.clone(),
+                    },
+                );
         }
         ThreadChange::Collaboration(ConversationAction::RemoveReaction { message, content }) => {
-            if let Some(emojis) = profiles.get_mut(message) {
+            if let Some(emojis) = actors.get_mut(message) {
                 if let Some(actors) = emojis.get_mut(content) {
                     actors.remove(&event.actor);
                     if actors.is_empty() {
@@ -74,12 +90,12 @@ fn track_reaction_profiles(profiles: &mut ReactionProfiles, event: &ThreadEvent)
                     }
                 }
                 if emojis.is_empty() {
-                    profiles.remove(message);
+                    actors.remove(message);
                 }
             }
         }
         ThreadChange::Deleted => {
-            profiles.remove(&event.message.id);
+            actors.remove(&event.message.id);
         }
         _ => {}
     }
@@ -127,10 +143,11 @@ impl Store {
             })?;
         let mut state = ThreadState::default();
         let mut messages = BTreeMap::new();
-        let mut reaction_profiles = BTreeMap::new();
+        let mut reaction_actors = BTreeMap::new();
         let mut cursor = 0;
         let mut task_origin = None;
         let mut claim_actor_profile = None;
+        let mut claim_actor_is_workload = None;
         for record in history.events {
             let version = record.stream_position.as_u64();
             if version > through {
@@ -141,8 +158,11 @@ impl Store {
                 continue;
             };
             state = state.evolve(&event)?;
-            track_reaction_profiles(&mut reaction_profiles, &event);
+            track_reaction_actors(&mut reaction_actors, &event);
             if let ThreadChange::Task(TaskEvent::Claimed { lease }) = &event.change {
+                claim_actor_is_workload = (lease.holder == event.actor)
+                    .then_some(event.actor_is_workload)
+                    .flatten();
                 claim_actor_profile = event
                     .actor_profile
                     .as_ref()
@@ -153,10 +173,12 @@ impl Store {
                 Some(TaskStatus::Claimed { .. })
             ) {
                 claim_actor_profile = None;
+                claim_actor_is_workload = None;
             }
             if matches!(event.change, ThreadChange::TaskCreated | ThreadChange::TaskAttached) {
                 task_origin = Some(TaskOrigin {
                     actor: event.actor.clone(),
+                    actor_is_workload: event.actor_is_workload,
                     actor_profile: event.actor_profile.clone(),
                     position: version,
                 });
@@ -198,9 +220,10 @@ impl Store {
         Ok(ThreadHistory {
             task_origin,
             claim_actor_profile,
+            claim_actor_is_workload,
             state,
             messages,
-            reaction_profiles,
+            reaction_actors,
             cursor: Cursor::at(board, cursor),
         })
     }

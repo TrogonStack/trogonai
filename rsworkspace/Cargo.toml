@@ -400,6 +400,7 @@ tar = { version = "=0.4.46", default-features = false }
 tempfile = "=3.27.0"
 time = "=0.3.55"
 unicode-ident = "=1.0.27"
+unicode-normalization = "=0.1.26"
 url = "=2.5.9"
 ureq = { version = "=3.5.2", default-features = false, features = ["rustls", "gzip"] }
 httparse = "=1.10.1"

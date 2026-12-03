@@ -49,6 +49,13 @@ The native service exposes ConnectRPC, gRPC, resource HTTP endpoints, and
 NATS RPC. The CLI and stdio MCP server use the same native API. The browser
 uses authorized resource HTTP calls.
 
+An optional TypeScript mount adapts the SDK Backend interface to the Rust
+gateway. The host runs connector callbacks and polls native inbox and
+watcher leases; JetStream retains the authoritative records. Provider links,
+source reads and typing callbacks require that configured mount and current
+native authorization.
+[Mount the native backend](/how-to/board/protocol-compatibility#mount-the-native-backend-in-typescript)
+
 - [Protobuf contract](https://github.com/TrogonStack/trogonai/blob/main/proto/board/v1/board.proto)
 - [OpenAPI contract](https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/board/board-client/openapi.yaml)
 - [Run Board for a tenant](/how-to/board/run-for-a-tenant)

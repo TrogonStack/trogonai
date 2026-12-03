@@ -13,6 +13,10 @@ mod cloning_tests;
 #[path = "sdk/comments.rs"]
 mod comments_tests;
 use board_runtime::test_support as common;
+#[path = "sdk/configured_identity.rs"]
+mod configured_identity_tests;
+#[path = "sdk/configured_projects.rs"]
+mod configured_projects_tests;
 #[path = "sdk/connector_sources.rs"]
 mod connector_sources_tests;
 #[path = "sdk/connector_sync_access.rs"]
@@ -21,6 +25,8 @@ mod connector_sync_access_tests;
 mod discovery_tests;
 #[path = "sdk/forms_public.rs"]
 mod forms_public_tests;
+#[path = "sdk/generic_sync_records.rs"]
+mod generic_sync_records_tests;
 #[path = "sdk/inspector_task_access.rs"]
 mod inspector_task_access_tests;
 #[path = "sdk/inspector.rs"]
@@ -31,6 +37,8 @@ mod issue_api_tests;
 mod message_reactions_tests;
 #[path = "sdk/multi_select.rs"]
 mod multi_select_tests;
+#[path = "sdk/provider_sources.rs"]
+mod provider_sources_tests;
 #[path = "sdk/slack_delivery.rs"]
 mod slack_delivery_tests;
 #[path = "sdk/slack_inbound.rs"]

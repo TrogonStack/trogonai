@@ -29,7 +29,7 @@ const packageJson = JSON.parse(await readFile(join(packageDirectory, 'package.js
 assert.equal(packageJson.version, '0.57.0');
 const stock = createRequire(join(packageDirectory, 'package.json')).resolve;
 const { envelope, SyncProvider } = await import(pathToFileURL(stock('@vercel/board/sync')));
-const { trogonBoard } = await import(pathToFileURL(join(hostingDirectory, 'src/index.ts')));
+const { trogonBoard } = await import(pathToFileURL(createRequire(join(hostingDirectory, 'package.json')).resolve('@trogonai/board-hosting')));
 
 class Provider extends SyncProvider {
   constructor(sync) { super({ platform: 'slack' }, sync); }

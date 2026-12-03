@@ -22,6 +22,15 @@ mod batch;
 pub mod board_schemas;
 pub mod collaboration;
 pub mod connector_admission;
+mod connector_authorization;
+pub mod connector_change;
+mod connector_claims;
+pub mod connector_delivery;
+mod connector_identity;
+pub mod connector_import;
+mod connector_import_journal;
+mod connector_intake;
+mod connector_lookup;
 pub mod feed;
 pub mod handles;
 pub mod issue_relationships;
@@ -297,6 +306,11 @@ impl Store {
                 cmd.action,
                 board_domain::thread::ThreadAction::ImportSlackRoot { .. }
                     | board_domain::thread::ThreadAction::ImportSlackReply { .. }
+                    | board_domain::thread::ThreadAction::ImportConnectorRoot { .. }
+                    | board_domain::thread::ThreadAction::ImportConnectorReply { .. }
+                    | board_domain::thread::ThreadAction::ImportConnectorChange { .. }
+                    | board_domain::thread::ThreadAction::ConnectorLinks { .. }
+                    | board_domain::thread::ThreadAction::RecordConnectorDelivery { .. }
             ),
             access::AccessError::Denied
         );
