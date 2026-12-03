@@ -1818,7 +1818,7 @@ async fn run_step_loop(
                 && disposition == Disposition::Completed
                 && opened.opening.last_word.is_none()
                 && config.steps.limit.allows_step(step + 1)
-                && state.finish_review.asks()
+                && state.finish_review.asks(step)
             {
                 trace_event!(
                     seams.tracer,

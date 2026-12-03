@@ -742,14 +742,16 @@ impl TurnLoopState {
 }
 
 pub use crate::constants::SUMMARIZE_WHAT_YOU_DID;
-use crate::constants::{FINISH_REVIEW_LIMIT, SILENT_STEP_RUN_BEFORE_SUMMARY};
+use crate::constants::{FINISH_REVIEW_LIMIT, FINISH_REVIEW_MIN_STEPS, SILENT_STEP_RUN_BEFORE_SUMMARY};
 
 /// The reviews a turn asks for before it accepts the model's final answer.
 ///
 /// A model that stops at its first passing smoke test leaves the rest of the
 /// task undone, and a run with nobody watching has no one to say "continue".
 /// An answer that follows changes the model made is sent back for a check
-/// against the request. Its next answer ends the turn unless it changed
+/// against the request, once the turn has taken [`FINISH_REVIEW_MIN_STEPS`]
+/// steps: a shorter task has already checked what it changed, and a review only
+/// runs those checks again. Its next answer ends the turn unless it changed
 /// something again, and the asking stops after [`FINISH_REVIEW_LIMIT`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FinishReview {
@@ -778,9 +780,9 @@ impl FinishReview {
         self.changed |= wrote;
     }
 
-    /// Whether the answer goes back for a review, spending one.
-    pub const fn asks(&mut self) -> bool {
-        let asking = self.changed && self.asked < FINISH_REVIEW_LIMIT;
+    /// Whether the answer, given after `steps_taken` steps, goes back for a review, spending one.
+    pub const fn asks(&mut self, steps_taken: usize) -> bool {
+        let asking = self.changed && steps_taken >= FINISH_REVIEW_MIN_STEPS && self.asked < FINISH_REVIEW_LIMIT;
         if asking {
             self.asked += 1;
             self.changed = false;

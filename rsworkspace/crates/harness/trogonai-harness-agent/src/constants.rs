@@ -451,6 +451,12 @@ pub const SUMMARIZE_WHAT_YOU_DID: &str = "Summarize what you just did.";
 /// How many times one turn sends a final answer back for a review of its changes.
 pub(crate) const FINISH_REVIEW_LIMIT: usize = 3;
 
+/// How many steps a turn takes before its final answer is sent back for a review.
+///
+/// Short tasks have already checked what they changed, so a review there only re-runs passing
+/// checks; long builds are the ones that stop at their first passing smoke test.
+pub(crate) const FINISH_REVIEW_MIN_STEPS: usize = 50;
+
 /// What the model reads when its final answer is sent back for a review.
 pub(crate) const FINISH_REVIEW_GUIDANCE: &str = "Before this run ends, check your work against the original request. Nobody is watching this run, so no one will ask you to continue, and only what you leave behind counts. Re-read the request and every spec or file it points to, and list each requirement, including edge cases and error behavior. Check each one by running it, not by reading code, and check the ones you have not exercised yet first. Treat every failing or surprising result as a bug in your work unless the request itself says otherwise. Fix what is wrong or missing and check it again. When every requirement checks out, give your final answer.";
 
