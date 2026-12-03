@@ -41,14 +41,20 @@ use clap::Parser;
 use tokio_util::sync::CancellationToken;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use tracing::{info, warn};
+#[cfg(target_os = "linux")]
+use trogon_sandbox_contract::ProviderKind;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use trogon_sandbox_contract::WorkerId;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use trogon_sandbox_egress_proxy::{NatsViolationSink, ViolationRateLimit};
 #[cfg(target_os = "linux")]
+use trogon_sandbox_protocol::{AttemptLedger, serve_targeted};
+#[cfg(target_os = "linux")]
 use trogon_sandbox_subprocess_worker::isolation::{guest_init, landlock, nested, observer, relay};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use trogon_sandbox_subprocess_worker::lease_secrets::NatsCredentialSources;
+#[cfg(target_os = "linux")]
+use trogon_sandbox_subprocess_worker::subprocess::targeted::{TargetedSubprocess, WorkspaceSlotsConfig};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use trogon_sandbox_subprocess_worker::{IsolationBackendKind, SubprocessWorker, WorkerConfig};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -265,10 +271,6 @@ async fn serve() -> anyhow::Result<()> {
     let cancel = CancellationToken::new();
     #[cfg(target_os = "linux")]
     let targeted = if let Some(path) = args.attempt_ledger {
-        use trogon_sandbox_contract::ProviderKind;
-        use trogon_sandbox_protocol::{AttemptLedger, serve_targeted};
-        use trogon_sandbox_subprocess_worker::subprocess::targeted::{TargetedSubprocess, WorkspaceSlotsConfig};
-
         let ledger = Arc::new(AttemptLedger::open(&path, ProviderKind::Subprocess, None)?);
         let workspace_slots = args
             .workspace_slots_config
