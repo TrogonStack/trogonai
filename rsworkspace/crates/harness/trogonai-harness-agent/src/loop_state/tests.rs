@@ -212,6 +212,7 @@ fn begun(config: &RuntimeConfig, job: &QueuedPrompt) -> TurnLoopState {
         turn_context: TraceContext::default(),
         stable_prefix: &[],
         history_messages: &[],
+        project_notes: None,
     })
     .expect("a prompt that can be run")
 }
@@ -325,6 +326,7 @@ fn the_first_request_carries_the_prompt_after_everything_it_was_told() {
         turn_context: TraceContext::default(),
         stable_prefix: &prefix,
         history_messages: &history,
+        project_notes: None,
     })
     .expect("a prompt that can be run");
 
@@ -344,6 +346,7 @@ fn a_prompt_attaching_the_same_image_twice_cannot_start() {
         turn_context: TraceContext::default(),
         stable_prefix: &[],
         history_messages: &[],
+        project_notes: None,
     });
 
     assert_eq!(started.err(), Some(TurnLoopStartError::Images(ImageIdError::Duplicate)));

@@ -1056,6 +1056,8 @@ pub struct AskContext<'ctx, T: HttpTransport + Clone + 'static> {
     pub(crate) running_subagent_limit: trogonai_harness_config::MaxRunningSubagents,
     /// Whether a child may ask for a git worktree of its own.
     pub(crate) subagent_worktrees: bool,
+    /// Whether the agent keeps notes for its later sessions in the project.
+    pub(crate) project_notes: bool,
     pub(crate) max_tool_result_bytes: usize,
     pub(crate) context_limits: context_limits::Limits,
     pub(crate) fast_mode: bool,
@@ -1296,6 +1298,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             subagent_step_limit: trogonai_harness_config::DEFAULT_SUBAGENT_STEPS,
             running_subagent_limit: trogonai_harness_config::DEFAULT_RUNNING_SUBAGENTS,
             subagent_worktrees: true,
+            project_notes: false,
             max_tool_result_bytes: 64 * 1024,
             context_limits: context_limits::Limits::default(),
             fast_mode: false,
@@ -2952,6 +2955,7 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         ctx.subagent_step_limit = startup.subagent_step_limit;
         ctx.running_subagent_limit = startup.running_subagent_limit;
         ctx.subagent_worktrees = startup.subagent_worktrees;
+        ctx.project_notes = startup.project_notes;
         ctx.max_tool_result_bytes = startup.max_tool_result_bytes.max_bytes;
         ctx.context_limits = startup.context_limits;
         ctx.context_limits.apply_command_line(&ctx.cfg.context_limit_overrides);
@@ -3616,6 +3620,12 @@ fn build_runtime_config<T: HttpTransport + Clone + 'static>(
     config.settings.routing = ctx.provider_routing.clone();
     config.settings.effort = ctx.effort.clone();
     config.settings.first_call_tool_choice = ctx.first_call_tool_choice.clone();
+    config.project_notes = ctx.project_notes.then(|| {
+        trogonai_harness_agent::project_notes::ProjectNotes::under(
+            ctx.deps.host.file_system(),
+            workspace_root.as_path(),
+        )
+    });
     config.workspace_root = Some(workspace_root.clone());
     config.access_scope = Some(ctx.workspace_access.scope(workspace_root));
     config.authority = RootAuthority::root();

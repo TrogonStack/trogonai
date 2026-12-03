@@ -780,6 +780,7 @@ pub async fn run_with_permission_dispatch(
         recovery_pause: None,
         review_enabled: false,
         finish_review: false,
+        project_notes: None,
         workspace_root: context.config().workspace_root.clone(),
         access_scope: context.config().access_scope.clone(),
         authority,

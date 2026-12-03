@@ -151,6 +151,7 @@ fn settled(
             text: watching,
             contract: None,
             finish_review: None,
+            project_notes: None,
         },
         stop_state,
         suffix,

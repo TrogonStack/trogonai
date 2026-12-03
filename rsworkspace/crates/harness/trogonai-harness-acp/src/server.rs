@@ -1238,6 +1238,8 @@ pub struct Connection {
     pub running_subagent_limit: trogonai_harness_config::MaxRunningSubagents,
     /// Whether a child may ask for a git worktree of its own.
     pub subagent_worktrees: bool,
+    /// Whether the agent keeps notes for its later sessions in the project.
+    pub project_notes: bool,
     /// How much of a tool's result the model is shown.
     pub max_tool_result_bytes: OutputLimit,
     /// How much context the model is given.
@@ -1335,6 +1337,7 @@ impl Connection {
             subagent_step_limit: trogonai_harness_config::DEFAULT_SUBAGENT_STEPS,
             running_subagent_limit: trogonai_harness_config::DEFAULT_RUNNING_SUBAGENTS,
             subagent_worktrees: true,
+            project_notes: false,
             max_tool_result_bytes: OutputLimit::DEFAULT,
             context_limits: Limits::default(),
             fast_mode: false,
@@ -2186,6 +2189,7 @@ pub(crate) async fn handle_initialize<Transport: HttpTransport + Clone + 'static
         connection.subagent_step_limit = startup.subagent_step_limit;
         connection.running_subagent_limit = startup.running_subagent_limit;
         connection.subagent_worktrees = startup.subagent_worktrees;
+        connection.project_notes = startup.project_notes;
         connection.max_tool_result_bytes = startup.max_tool_result_bytes;
         connection.context_limits = startup.context_limits;
         connection

@@ -1,0 +1,59 @@
+use futures_executor::block_on;
+use trogonai_harness_host::memory::MemoryFileSystem;
+
+use super::*;
+
+const ROOT: &str = "/w";
+
+fn notes_in(files: &MemoryFileSystem) -> ProjectNotes {
+    ProjectNotes::under(Arc::new(files.clone()), Path::new(ROOT))
+}
+
+fn notes_path() -> PathBuf {
+    Path::new(ROOT).join(NOTES_PATH)
+}
+
+#[test]
+fn a_first_session_is_told_there_are_no_notes_yet() {
+    assert!(opening_note(None).contains("(none yet)"));
+    assert!(opening_note(Some("  \n")).contains("(none yet)"));
+    assert!(opening_note(Some("exit 3 on user errors")).contains("exit 3 on user errors"));
+}
+
+#[test]
+fn notes_are_read_through_the_host() {
+    let files = MemoryFileSystem::new().with_file(notes_path(), "exit 3 on user errors");
+    assert_eq!(
+        block_on(notes_in(&files).read()).as_deref(),
+        Some("exit 3 on user errors")
+    );
+    assert_eq!(block_on(notes_in(&MemoryFileSystem::new()).read()), None);
+}
+
+#[test]
+fn a_turn_that_wrote_files_but_not_the_notes_is_asked_once() {
+    let files = MemoryFileSystem::new();
+    let mut check = block_on(NotesCheck::start(notes_in(&files)));
+    assert!(!block_on(check.asks()), "nothing written yet");
+    check.stepped(true);
+    assert!(block_on(check.asks()));
+    assert!(!block_on(check.asks()), "only once");
+}
+
+#[test]
+fn a_turn_that_updated_the_notes_is_not_asked() {
+    let files = MemoryFileSystem::new();
+    let mut check = block_on(NotesCheck::start(notes_in(&files)));
+    check.stepped(true);
+    block_on(files.write(&notes_path(), b"rules")).expect("the notes are written");
+    assert!(!block_on(check.asks()));
+}
+
+#[test]
+fn long_notes_are_cut_on_a_character_boundary() {
+    let note = opening_note(Some(&"é".repeat(NOTES_LIMIT_BYTES)));
+    let shown = note.split_once(":\n").expect("the notes follow the heading").1;
+    let kept = shown.split_once("\n[notes cut short]").expect("the cut is marked").0;
+    assert!(kept.len() <= NOTES_LIMIT_BYTES);
+    assert!(kept.chars().all(|c| c == 'é'));
+}

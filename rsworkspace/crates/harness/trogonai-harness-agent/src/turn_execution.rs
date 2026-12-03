@@ -247,7 +247,7 @@ pub async fn open_turn<'a>(
         .reporting_to(seams.closing)
         .with_telemetry(seams.telemetry);
 
-    let opened = match TurnOpening::open(&seams.opening, config, job, seams.context).await {
+    let mut opened = match TurnOpening::open(&seams.opening, config, job, seams.context).await {
         Ok(opened) => opened,
         Err(CancelledError) => {
             if let (Some(store), Some(recovery)) = (seams.checkpoints, &job.recovery) {
@@ -299,6 +299,7 @@ pub async fn open_turn<'a>(
         turn_context: seams.context,
         stable_prefix: &opened.stable_prefix,
         history_messages: &opened.history_messages,
+        project_notes: opened.project_notes.take(),
     }) {
         Ok(state) => state,
         Err(err) => {
@@ -1681,6 +1682,9 @@ async fn run_step_loop(
                     }),
                 )?;
                 state.finish_review.stepped(batch.had_writes());
+                if let Some(notes) = &mut state.project_notes {
+                    notes.stepped(batch.had_writes());
+                }
                 if let Some(ended) = stop_for_repeated_validation(
                     &mut state.terminal_validation_retry,
                     seams.notices,
@@ -1814,6 +1818,10 @@ async fn run_step_loop(
                     contract: held_to.as_deref(),
                     finish_review: (config.finish_review && opened.opening.last_word.is_none())
                         .then_some(&mut state.finish_review),
+                    project_notes: state
+                        .project_notes
+                        .as_mut()
+                        .filter(|_| opened.opening.last_word.is_none()),
                 },
                 &mut open.stop_state,
                 &mut *suffix,
