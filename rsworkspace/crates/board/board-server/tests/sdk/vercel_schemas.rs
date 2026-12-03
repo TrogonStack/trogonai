@@ -18,14 +18,31 @@ pub(super) struct Fixture {
 
 impl Fixture {
     pub(super) async fn start() -> anyhow::Result<Self> {
-        let broker = common::Server::start().await;
-        let auth = Arc::new(TestAuthority {
+        let auth = Self::authority();
+        Self::start_with(auth.clone(), auth).await
+    }
+
+    pub(super) async fn start_profiled() -> anyhow::Result<Self> {
+        let auth = Self::authority();
+        let verifier = Arc::new(super::vercel_profiles_tests::ProfileAuthority(TestAuthority {
+            owner: auth.owner.clone(),
+            observer: auth.observer.clone(),
+        }));
+        Self::start_with(auth, verifier).await
+    }
+
+    fn authority() -> Arc<TestAuthority> {
+        Arc::new(TestAuthority {
             owner: Ulid::new().to_string(),
             observer: Ulid::new().to_string(),
-        });
+        })
+    }
+
+    async fn start_with(auth: Arc<TestAuthority>, verifier: Arc<dyn super::Authority>) -> anyhow::Result<Self> {
+        let broker = common::Server::start().await;
         let gateway = Gateway {
             store: Store::open(broker.jetstream().await).await?,
-            auth: auth.clone(),
+            auth: verifier,
         };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let endpoint = format!("http://{}", listener.local_addr()?);

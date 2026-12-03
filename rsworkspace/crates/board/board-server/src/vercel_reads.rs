@@ -28,6 +28,7 @@ use crate::{
 
 mod attachments;
 pub(crate) use attachments::native_attachment_routes;
+mod connector_records;
 mod events;
 mod grant_writes;
 mod grants;
@@ -798,6 +799,14 @@ fn message_view(history: &ThreadHistory, root: &str, message: &Message, reader: 
             "context": null,
         });
         view["author"]["kind"] = json!("external");
+    }
+    if !message.is_deleted()
+        && let Some(import) = &message.sync_import
+    {
+        view["from"] = json!(import.from);
+        view["origin"] = json!(import.origin);
+        view["links"] = json!(import.links);
+        identity::connector_actor_view(&mut view["author"], &import.author);
     }
     if let Some(schedule) = &metadata.schedule {
         view["schedule"] = json!({ "id": schedules::wire_id(&schedule.id), "n": schedule.n });

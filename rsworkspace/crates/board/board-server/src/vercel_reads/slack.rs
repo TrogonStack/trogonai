@@ -124,7 +124,8 @@ struct Origin {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct FindQuery {
-    thread: String,
+    post: Option<String>,
+    thread: Option<String>,
     message: Option<String>,
 }
 
@@ -155,7 +156,7 @@ pub(super) fn timestamp(value: &str) -> bool {
     })
 }
 
-fn external_thread(value: &str) -> Option<(&str, &str)> {
+pub(super) fn external_thread(value: &str) -> Option<(&str, &str)> {
     let (channel, time) = value.rsplit_once(':')?;
     let (key, id) = channel.split_once(':')?;
     (ConnectorSyncGrant::valid_key(key) && slack_id(id, b"CG") && timestamp(time)).then_some((key, channel))
@@ -172,7 +173,12 @@ pub(super) async fn import(
 ) -> Result<Json<Value>, ReadError> {
     let proof = inbox_proof::parse(&headers)?;
     let caller = connector(&reads, headers.clone()).await?;
-    match serde_json::from_slice(&body.map_err(|_| INVALID)?).map_err(|_| INVALID)? {
+    let body = body.map_err(|_| INVALID)?;
+    let value = serde_json::from_slice(&body).map_err(|_| INVALID)?;
+    if let Some(key) = super::connector_records::dispatch_key(&reads, &caller, &value).await? {
+        return super::connector_records::import(&reads, &caller, &key, &body, proof).await;
+    }
+    match serde_json::from_slice(&body).map_err(|_| INVALID)? {
         ImportRequest::Post(input) => Box::pin(post(&reads, &caller, input, proof)).await,
         ImportRequest::Edit(input) => Box::pin(edit(&reads, &caller, input, proof)).await,
         ImportRequest::Unsupported => Err(UNSUPPORTED),
@@ -391,13 +397,49 @@ pub(super) async fn find(
 ) -> Result<Json<Value>, ReadError> {
     let caller = connector(&reads, headers).await?;
     let Query(query) = query.map_err(|_| ReadError::INVALID_QUERY)?;
-    if external_thread(&query.thread).is_none() || query.message.as_deref().is_some_and(|id| !timestamp(id)) {
+    let store = &reads.gateway.store;
+    if let Some(post) = query.post {
+        if query.thread.is_some() || query.message.is_some() || !bounded_text(&post, 200) {
+            return Err(ReadError::INVALID_QUERY);
+        }
+        let found = store
+            .find_connector_post(&reads.board, &caller, &post)
+            .await
+            .map_err(super::connector_records::import_error)?;
+        let (thread, message) = found.map_or((None, None), |(thread, message)| (Some(thread), Some(message)));
+        return Ok(Json(super::wire::encode(super::wire::FindMessageResponse {
+            thread,
+            message,
+        })?));
+    }
+    let thread = query.thread.ok_or(ReadError::INVALID_QUERY)?;
+    if !(3..=300).contains(&thread.encode_utf16().count())
+        || thread.contains('\0')
+        || query
+            .message
+            .as_deref()
+            .is_some_and(|id| id.is_empty() || id.encode_utf16().count() > 300 || id.contains('\0'))
+    {
         return Err(ReadError::INVALID_QUERY);
     }
-    let found = reads
-        .gateway
-        .store
-        .find_slack_root(&reads.board, &caller, &query.thread, query.message.as_deref())
+    let generic = store
+        .find_connector_root(&reads.board, &caller, &thread, query.message.as_deref())
+        .await
+        .map_err(super::connector_records::import_error)?;
+    if generic.is_some() || external_thread(&thread).is_none() {
+        let (thread, message) = generic.map_or((None, None), |(thread, message)| {
+            (Some(thread), query.message.as_ref().map(|_| message))
+        });
+        return Ok(Json(super::wire::encode(super::wire::FindMessageResponse {
+            thread,
+            message,
+        })?));
+    }
+    if query.message.as_deref().is_some_and(|id| !timestamp(id)) {
+        return Err(ReadError::INVALID_QUERY);
+    }
+    let found = store
+        .find_slack_root(&reads.board, &caller, &thread, query.message.as_deref())
         .await
         .map_err(import_error)?;
     let (thread, message) = found.map_or((None, None), |(thread, message)| {

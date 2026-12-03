@@ -4,7 +4,7 @@ use axum::{
 };
 use board_domain::{
     board::{Board, Grantee, Principal, project_workload_id},
-    thread::ActorProfile,
+    thread::{ActorProfile, ConnectorActor},
 };
 use board_runtime::{
     Store,
@@ -279,6 +279,9 @@ async fn actor_directory_for(
             found.is_workload.or_else(|| legacy_workload(&state, &found.id))
         };
         if let Some(mut view) = actor_view(&found.id, workload, details) {
+            if let Some(connector) = &found.connector {
+                connector_actor_view(&mut view, connector);
+            }
             if is_own {
                 observed_own = true;
                 view["verified"] = json!(true);
@@ -457,4 +460,11 @@ pub(super) fn actor_view(actor: &str, workload: Option<bool>, details: Option<&A
         view["verified"] = json!(true);
     }
     Some(view)
+}
+
+pub(super) fn connector_actor_view(view: &mut Value, actor: &ConnectorActor) {
+    view["kind"] = Value::String("external".into());
+    view["handle"] = Value::String(actor.handle().into());
+    view["name"] = Value::String(actor.profile().name.clone());
+    view["avatar"] = actor.profile().avatar.clone().map_or(Value::Null, Value::String);
 }

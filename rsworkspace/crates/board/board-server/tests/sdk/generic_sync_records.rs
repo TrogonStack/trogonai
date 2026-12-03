@@ -16,7 +16,7 @@ struct Connector {
 
 impl Connector {
     async fn start() -> anyhow::Result<Self> {
-        let fixture = Fixture::start().await?;
+        let fixture = Fixture::start_profiled().await?;
         let origin = fixture.mount.strip_suffix("/compat/vercel").context("native origin")?;
         let connector = Self {
             mutate_url: format!("{origin}/v1/boards/{}:mutate", fixture.board),
