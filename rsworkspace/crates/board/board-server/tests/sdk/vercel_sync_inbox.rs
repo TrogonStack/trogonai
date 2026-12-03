@@ -152,7 +152,7 @@ async fn registered_slack_connector_can_push_lease_ack_and_read_linked_inbox_eve
         );
     }
     let leased = accepted(inbox.next().bearer_auth(&inbox.machine).send().await?).await?;
-    let items = leased.as_array().context("stock inbox item array")?;
+    let items = leased["items"].as_array().context("stock inbox item array")?;
     assert_eq!(items.len(), 1);
     let item = &items[0];
     assert_eq!(item["key"], KEY);
@@ -163,7 +163,7 @@ async fn registered_slack_connector_can_push_lease_ack_and_read_linked_inbox_eve
     assert!(item["lease"].as_str().is_some_and(|lease| !lease.is_empty()));
     assert_eq!(
         accepted(inbox.next().bearer_auth(&inbox.machine).send().await?).await?,
-        json!([])
+        json!({"items":[]})
     );
     assert_eq!(
         accepted(inbox.ack(item)?.bearer_auth(&inbox.machine).send().await?).await?,
@@ -171,10 +171,10 @@ async fn registered_slack_connector_can_push_lease_ack_and_read_linked_inbox_eve
     );
     assert_eq!(
         accepted(inbox.next().bearer_auth(&inbox.machine).send().await?).await?,
-        json!([])
+        json!({"items":[]})
     );
     let history = accepted(inbox.history().bearer_auth(&inbox.machine).send().await?).await?;
-    let entries = history.as_array().context("stock inbox history array")?;
+    let entries = history["events"].as_array().context("stock inbox history array")?;
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0]["id"], item["id"]);
     assert_eq!(entries[0]["sync"], KEY);
@@ -191,7 +191,7 @@ async fn slack_inbox_rechecks_workload_scope_registration_and_exact_channel_opt_
     inbox.register().await?;
     accepted(inbox.push().bearer_auth(&inbox.machine).send().await?).await?;
     let leased = accepted(inbox.next().bearer_auth(&inbox.machine).send().await?).await?;
-    let item = leased
+    let item = leased["items"]
         .as_array()
         .and_then(|items| items.first())
         .context("leased inbox event")?;
@@ -270,7 +270,7 @@ async fn linked_slack_inbox_round_trips_all_normalized_event_variants_and_long_e
     .await?;
     for expected in &events {
         let leased = accepted(inbox.next().bearer_auth(&inbox.machine).send().await?).await?;
-        let items = leased.as_array().context("normalized event lease array")?;
+        let items = leased["items"].as_array().context("normalized event lease array")?;
         assert_eq!(items.len(), 1);
         assert_eq!(items[0]["event"], expected["event"]);
         assert_eq!(items[0]["raw"], expected["raw"]);
@@ -278,10 +278,10 @@ async fn linked_slack_inbox_round_trips_all_normalized_event_variants_and_long_e
     }
     assert_eq!(
         accepted(inbox.next().bearer_auth(&inbox.machine).send().await?).await?,
-        json!([])
+        json!({"items":[]})
     );
     let history = accepted(inbox.history().bearer_auth(&inbox.machine).send().await?).await?;
-    let history = history.as_array().context("normalized event history")?;
+    let history = history["events"].as_array().context("normalized event history")?;
     assert_eq!(history.len(), events.len());
     for (actual, expected) in history.iter().zip(events.iter().rev()) {
         assert_eq!(actual["event"], expected["event"]);
@@ -311,7 +311,7 @@ async fn linked_slack_inbox_validates_the_entire_batch_before_persistence() -> a
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         assert_eq!(
             accepted(inbox.history().bearer_auth(&inbox.machine).send().await?).await?,
-            json!([])
+            json!({"events":[]})
         );
     }
     Ok(())
