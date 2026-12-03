@@ -1612,6 +1612,7 @@ dependencies = [
  "trogon-std",
  "trogonai-proto",
  "ulid",
+ "unicode-normalization",
  "url",
 ]
 

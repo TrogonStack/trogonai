@@ -23,6 +23,7 @@ base64 = { workspace = true }
 getrandom = { workspace = true }
 hex = { workspace = true }
 sha2 = { workspace = true }
+unicode-normalization = { workspace = true }
 buffa = { workspace = true }
 connectrpc = { workspace = true, features = ["server", "axum"] }
 http = { workspace = true }

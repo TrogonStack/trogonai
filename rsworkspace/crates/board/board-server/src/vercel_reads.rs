@@ -781,7 +781,7 @@ fn message_view(history: &ThreadHistory, root: &str, message: &Message, reader: 
         "deleted": message.is_deleted(),
         "undelivered": {},
         "attachments": message.content.as_ref().map_or(&[][..], |content| content.attachments.as_slice()),
-        "links": [],
+        "links": if message.is_deleted() { &[][..] } else { message.connector_links() },
         "version": metadata.version,
         "revision": metadata.revision,
         "author": identity::actor_view(&message.author, metadata.author_is_workload, metadata.author_profile.as_ref()),
@@ -805,8 +805,7 @@ fn message_view(history: &ThreadHistory, root: &str, message: &Message, reader: 
     {
         view["from"] = json!(import.from);
         view["origin"] = json!(import.origin);
-        view["links"] = json!(import.links);
-        identity::connector_actor_view(&mut view["author"], &import.author);
+        identity::connector_actor_view(&mut view["author"], &import.author, &message.author);
     }
     if let Some(schedule) = &metadata.schedule {
         view["schedule"] = json!({ "id": schedules::wire_id(&schedule.id), "n": schedule.n });

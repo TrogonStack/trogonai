@@ -22,6 +22,8 @@ use std::{
 
 use super::{ReadError, Reads, VercelProjectBinding, authenticate_scoped, author_parts, scope::Scope};
 
+mod imported_handle;
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct IdentityResponse<Can> {
@@ -280,7 +282,7 @@ async fn actor_directory_for(
         };
         if let Some(mut view) = actor_view(&found.id, workload, details) {
             if let Some(connector) = &found.connector {
-                connector_actor_view(&mut view, connector);
+                connector_actor_view(&mut view, connector, &found.id);
             }
             if is_own {
                 observed_own = true;
@@ -462,9 +464,14 @@ pub(super) fn actor_view(actor: &str, workload: Option<bool>, details: Option<&A
     Some(view)
 }
 
-pub(super) fn connector_actor_view(view: &mut Value, actor: &ConnectorActor) {
+pub(super) fn connector_actor_view(view: &mut Value, actor: &ConnectorActor, id: &str) {
+    let (principal, profile) = author_parts(id);
+    let external = profile.unwrap_or(id);
+    let fallback = external.split_once(':').map_or(external, |(_, id)| id);
+    let via = view["via"]["name"].as_str().unwrap_or(&principal);
+    let handle = imported_handle::imported_handle(via, actor.handle(), fallback);
     view["kind"] = Value::String("external".into());
-    view["handle"] = Value::String(actor.handle().into());
+    view["handle"] = Value::String(handle);
     view["name"] = Value::String(actor.profile().name.clone());
     view["avatar"] = actor.profile().avatar.clone().map_or(Value::Null, Value::String);
 }
