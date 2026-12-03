@@ -1,4 +1,4 @@
-use super::vercel_schemas_tests::Fixture;
+use super::{api, vercel_schemas_tests::Fixture};
 use board_server::{VercelBindings, VercelUserBinding};
 use reqwest::Client;
 use serde_json::{Value, json};
@@ -7,15 +7,116 @@ const CHANNEL: &str = "dev/identities";
 const PERSON: &str = "vercel:user:sdk-manager";
 
 async fn fixture() -> anyhow::Result<Fixture> {
-    Fixture::start_with_bindings(VercelBindings {
-        users: vec![VercelUserBinding {
-            user_id: "sdk-manager".into(),
-            email: None,
-            principal_id: "owner".into(),
-        }],
+    let fixture = Fixture::start_with_bindings(VercelBindings {
+        users: vec![
+            VercelUserBinding {
+                user_id: "sdk-manager".into(),
+                email: None,
+                principal_id: "owner".into(),
+            },
+            VercelUserBinding {
+                user_id: "reserved-person".into(),
+                email: None,
+                principal_id: "machine".into(),
+            },
+        ],
         ..Default::default()
     })
-    .await
+    .await?;
+    fixture
+        .mutate(api::mutate_board_request::Action::Grant(Box::new(api::Grant {
+            id: "configured-owner-access".into(),
+            pattern: CHANNEL.into(),
+            grantee: buffa::MessageField::some(api::Grantee {
+                target: Some(api::grantee::Target::Person("owner".into())),
+                ..Default::default()
+            }),
+            permissions: [
+                api::Permission::Read,
+                api::Permission::Post,
+                api::Permission::Label,
+                api::Permission::React,
+            ]
+            .into_iter()
+            .map(Into::into)
+            .collect(),
+            ..Default::default()
+        })))
+        .await?;
+    Ok(fixture)
+}
+
+#[tokio::test]
+async fn configured_user_bindings_preserve_workload_task_reaction_and_event_identity() -> anyhow::Result<()> {
+    let fixture = fixture().await?;
+    fixture
+        .mutate(api::mutate_board_request::Action::Grant(Box::new(api::Grant {
+            id: "typed-workload-writer".into(),
+            pattern: CHANNEL.into(),
+            grantee: buffa::MessageField::some(api::Grantee {
+                target: Some(api::grantee::Target::Workload("machine".into())),
+                ..Default::default()
+            }),
+            permissions: [
+                api::Permission::Read,
+                api::Permission::Post,
+                api::Permission::Label,
+                api::Permission::React,
+            ]
+            .into_iter()
+            .map(Into::into)
+            .collect(),
+            ..Default::default()
+        })))
+        .await?;
+    let http = Client::new();
+    let created: Value = http
+        .post(format!("{}/tasks", fixture.mount))
+        .bearer_auth(fixture.auth.machine_credential())
+        .json(&json!({"channel":CHANNEL,"text":"Workload identity","claim":true,"lease":60}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let id = created["task"]["id"].as_str().unwrap();
+    assert_eq!(created["task"]["task"]["owner"], "machine");
+    assert_eq!(created["task"]["task"]["by"], "machine");
+    assert_eq!(created["task"]["task"]["claim"]["actor"], "machine");
+    http.post(format!("{}/messages/{id}/reactions", fixture.mount))
+        .bearer_auth(fixture.auth.machine_credential())
+        .json(&json!({"emoji":"eyes"}))
+        .send()
+        .await?
+        .error_for_status()?;
+    let read: Value = http
+        .get(format!("{}/messages/{id}", fixture.mount))
+        .bearer_auth(&fixture.auth.owner)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(read["message"]["reactions"]["eyes"], json!(["machine"]));
+    let feed: Value = http
+        .get(format!("{}/events", fixture.mount))
+        .bearer_auth(&fixture.auth.owner)
+        .query(&[("channel", CHANNEL), ("last", "10")])
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let event = feed["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["type"] == "reaction.added")
+        .unwrap();
+    assert_eq!(event["payload"]["by"]["actor"], "machine");
+    assert_eq!(event["actor"]["id"], "machine");
+    assert_eq!(event["actor"]["kind"], "deployment");
+    Ok(())
 }
 
 #[tokio::test]

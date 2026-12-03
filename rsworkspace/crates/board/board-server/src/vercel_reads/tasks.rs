@@ -26,7 +26,7 @@ use std::{borrow::Cow, collections::BTreeSet, sync::Arc};
 
 use super::{
     ReadError, Reads, authenticate_scoped, author_parts,
-    identity::{actor_ref, refresh_message_authors},
+    identity::{actor_ref, bound_actor_ref, refresh_message_authors},
     lists::{
         author_matches, channel_selector, parse_label_query, summary, summary_messages, visible_candidates,
         visible_history,
@@ -393,7 +393,12 @@ pub(super) async fn list(
                 if wanted == "me" {
                     owner == principal
                 } else {
-                    let reference = actor_ref(&origin.actor, origin.actor_profile.as_ref());
+                    let reference = bound_actor_ref(
+                        &reads,
+                        &origin.actor,
+                        origin.actor_is_workload,
+                        origin.actor_profile.as_ref(),
+                    );
                     let (wire_owner, _) = author_parts(&reference);
                     let wanted = wanted.trim_start_matches('@');
                     owner.eq_ignore_ascii_case(wanted) || wire_owner.eq_ignore_ascii_case(wanted)
@@ -500,16 +505,26 @@ pub(super) fn assignee_ref<'a>(owner: &str, details: Option<&ActorProfile>, assi
         reason = "The compatibility task view adds fields according to its current lifecycle and lease."
     )
 )]
-pub(super) fn view(history: &ThreadHistory) -> Option<Value> {
+pub(super) fn view(reads: &Reads, history: &ThreadHistory) -> Option<Value> {
     let task = history.state.task.as_ref()?;
     let origin = history.task_origin.as_ref()?;
-    let author = actor_ref(&origin.actor, origin.actor_profile.as_ref());
+    let author = bound_actor_ref(
+        reads,
+        &origin.actor,
+        origin.actor_is_workload,
+        origin.actor_profile.as_ref(),
+    );
     let (owner, _) = author_parts(&author);
     let now = u64::try_from(Utc::now().timestamp_millis()).ok()?;
     let claim = match task.status() {
         TaskStatus::Claimed { lease } if now < lease.expires_at_ms => {
             let until = DateTime::from_timestamp_millis(i64::try_from(lease.expires_at_ms).ok()?)?;
-            let holder = actor_ref(&lease.holder, history.claim_actor_profile.as_ref());
+            let holder = bound_actor_ref(
+                reads,
+                &lease.holder,
+                history.claim_actor_is_workload,
+                history.claim_actor_profile.as_ref(),
+            );
             Some(json!({
                 "actor": holder, "until": until.to_rfc3339_opts(SecondsFormat::Millis, true)
             }))

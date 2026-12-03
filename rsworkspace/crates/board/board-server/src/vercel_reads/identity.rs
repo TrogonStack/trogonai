@@ -123,6 +123,16 @@ pub(super) fn caller_wire_principal(reads: &Reads, caller: &Caller) -> String {
     author_parts(&caller.actor()).0.into_owned()
 }
 
+pub(super) fn bound_actor_ref<'a>(
+    reads: &Reads,
+    actor: &'a str,
+    workload: Option<bool>,
+    details: Option<&ActorProfile>,
+) -> Cow<'a, str> {
+    configured_user_actor(reads, actor, workload, details)
+        .map_or_else(|| actor_ref(actor, details), |(actor, _)| Cow::Owned(actor))
+}
+
 pub(super) fn configured_user_actor(
     reads: &Reads,
     native_actor: &str,

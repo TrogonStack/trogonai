@@ -792,7 +792,14 @@ fn message_view(
         .map(|(emoji, actors)| {
             let actors = actors
                 .iter()
-                .map(|actor| identity::actor_ref(actor, history.reaction_profile(&message.id, emoji, actor)))
+                .map(|actor| {
+                    identity::bound_actor_ref(
+                        reads,
+                        actor,
+                        history.reaction_actor_is_workload(&message.id, emoji, actor),
+                        history.reaction_profile(&message.id, emoji, actor),
+                    )
+                })
                 .collect();
             (emoji, actors)
         })
@@ -846,7 +853,7 @@ fn message_view(
     }
     if message.id == root
         && !message.is_deleted()
-        && let Some(task) = tasks::view(history)
+        && let Some(task) = tasks::view(reads, history)
     {
         view["labels"]["board.task"] = task["state"].clone();
         view["task"] = task;

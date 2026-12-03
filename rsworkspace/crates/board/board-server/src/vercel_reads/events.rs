@@ -36,7 +36,8 @@ use serde_json::{Value, json};
 use super::{
     ReadError, Reads, authenticate_scoped,
     identity::{
-        actor_ref, actor_view, author_ref, configured_project_actor, refresh_message_authors, repository_actor_ref,
+        actor_ref, actor_view, author_ref, bound_actor_ref, configured_project_actor, configured_user_actor,
+        refresh_message_authors, repository_actor_ref,
     },
     lists::{author_matches, mention_matches, parse_label_query, visible_history},
     load_block_reader, lookup_error, message_view,
@@ -566,12 +567,21 @@ impl EventRequest {
                             .reaction_profile(message, emoji, &event.actor)
                     })
                     .or(event.actor_profile.as_ref());
-                let mut actor = actor_view(&event.actor, event.actor_is_workload, actor_profile);
+                let projected =
+                    configured_user_actor(&self.reads, &event.actor, event.actor_is_workload, actor_profile);
+                let mut actor = projected
+                    .map(|(_, view)| view)
+                    .or_else(|| actor_view(&event.actor, event.actor_is_workload, actor_profile));
                 if let Some(actor) = actor.as_mut() {
-                    actor["id"] = json!(actor_ref(&event.actor, actor_profile));
+                    actor["id"] = json!(bound_actor_ref(
+                        &self.reads,
+                        &event.actor,
+                        event.actor_is_workload,
+                        actor_profile
+                    ));
                 }
                 let Some((kind, payload)) = thread_payload(
-                    &record.kind,
+                    &self.reads,
                     &event,
                     actor_profile,
                     &rendered,
@@ -665,7 +675,7 @@ impl EventRequest {
     )
 )]
 fn thread_payload(
-    kind: &str,
+    reads: &Reads,
     event: &ThreadEvent,
     actor_profile: Option<&ActorProfile>,
     view: &Value,
@@ -683,7 +693,7 @@ fn thread_payload(
         };
     }
     match &event.change {
-        ThreadChange::Task(task) => return task_payload(event, task, history),
+        ThreadChange::Task(task) => return task_payload(reads, event, task, history),
         ThreadChange::TaskAttached => {
             let task = event.task.as_ref()?;
             return Some((
@@ -694,7 +704,7 @@ fn thread_payload(
                     "for": task.assignee().map(|assignee| {
                         assignee_ref(&event.actor, event.actor_profile.as_ref(), assignee)
                     }),
-                    "by": author_ref(&event.actor, actor_profile),
+                    "by": author_ref(&bound_actor_ref(reads, &event.actor, event.actor_is_workload, actor_profile), actor_profile),
                 }),
             ));
         }
@@ -702,8 +712,11 @@ fn thread_payload(
     }
     let id = &event.message.id;
     let thread = &event.thread_id;
-    let by = author_ref(&event.actor, actor_profile);
-    let result = match kind {
+    let by = author_ref(
+        &bound_actor_ref(reads, &event.actor, event.actor_is_workload, actor_profile),
+        actor_profile,
+    );
+    let result = match event.change.kind() {
         "message.posted" | "task.created" => (
             "message.posted",
             json!({
@@ -784,11 +797,25 @@ fn thread_payload(
         reason = "The compatibility task event carries fields specific to each transition."
     )
 )]
-fn task_payload(event: &ThreadEvent, transition: &TaskEvent, history: &ThreadHistory) -> Option<(&'static str, Value)> {
+fn task_payload(
+    reads: &Reads,
+    event: &ThreadEvent,
+    transition: &TaskEvent,
+    history: &ThreadHistory,
+) -> Option<(&'static str, Value)> {
     let task = event.task.as_ref()?;
     let mut payload = json!({"id": event.message.id, "thread": event.thread_id});
     if !matches!(transition, TaskEvent::Ready | TaskEvent::Expired) {
-        payload["by"] = author_ref(&event.actor, event.actor_profile.as_ref()).into();
+        payload["by"] = author_ref(
+            &bound_actor_ref(
+                reads,
+                &event.actor,
+                event.actor_is_workload,
+                event.actor_profile.as_ref(),
+            ),
+            event.actor_profile.as_ref(),
+        )
+        .into();
     }
     match transition {
         TaskEvent::Claimed { lease } => {
