@@ -20,6 +20,7 @@ const MEMORY_MODULE: &str = r#"
   (core instance $mem (instantiate $mem_module))
 "#;
 
+#[allow(clippy::expect_used)]
 fn parse(text: &str) -> Vec<u8> {
     wat::parse_str(text).expect("the guest fixture is valid WAT")
 }
