@@ -26,7 +26,7 @@ pub struct ConnectorOriginInput {
 pub struct ConnectorOriginError;
 
 fn bounded(value: &str, min: usize, max: usize) -> bool {
-    (min..=max).contains(&value.chars().count()) && !value.contains('\0')
+    (min..=max).contains(&value.encode_utf16().count()) && !value.contains('\0')
 }
 
 impl TryFrom<ConnectorOriginInput> for ConnectorOrigin {

@@ -23,6 +23,7 @@ pub mod board_schemas;
 pub mod collaboration;
 pub mod connector_admission;
 pub mod connector_import;
+mod connector_lookup;
 pub mod feed;
 pub mod handles;
 pub mod issue_relationships;
@@ -298,6 +299,8 @@ impl Store {
                 cmd.action,
                 board_domain::thread::ThreadAction::ImportSlackRoot { .. }
                     | board_domain::thread::ThreadAction::ImportSlackReply { .. }
+                    | board_domain::thread::ThreadAction::ImportConnectorRoot { .. }
+                    | board_domain::thread::ThreadAction::ImportConnectorReply { .. }
             ),
             access::AccessError::Denied
         );

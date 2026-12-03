@@ -152,6 +152,8 @@ impl Schemas {
                 ..
             }
             | ThreadAction::Reply { content, .. }
+            | ThreadAction::ImportConnectorRoot { content, .. }
+            | ThreadAction::ImportConnectorReply { content, .. }
             | ThreadAction::EditTaskRoot { content, .. }
             | ThreadAction::Edit { content, .. } => {
                 for block in &content.blocks {

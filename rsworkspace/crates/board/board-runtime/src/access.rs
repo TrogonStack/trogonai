@@ -783,6 +783,8 @@ impl Store {
             ThreadAction::ClaimReady { .. }
             | ThreadAction::ImportSlackRoot { .. }
             | ThreadAction::ImportSlackReply { .. }
+            | ThreadAction::ImportConnectorRoot { .. }
+            | ThreadAction::ImportConnectorReply { .. }
             | ThreadAction::VercelTask { .. }
             | ThreadAction::EditTaskRoot { .. }
             | ThreadAction::StartVercelTask { .. }

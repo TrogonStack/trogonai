@@ -37,6 +37,7 @@ pub struct ActorObservation {
     pub position: u64,
     pub is_workload: Option<bool>,
     pub profile: Option<board_domain::thread::ActorProfile>,
+    pub connector: Option<board_domain::thread::ConnectorActor>,
 }
 
 pub(crate) use crate::lookup_index::LookupBuckets;
@@ -306,16 +307,42 @@ impl Lookups {
             for prefix in prefixes {
                 for (key, seq) in rows(&self.buckets.actors, &prefix, candidates).await? {
                     let event = self.thread_event(&home, seq).await?;
-                    ensure!(
-                        format!("{prefix}.{key}")
-                            == format!(
-                                "v3.{home}.{}.{}.{}",
-                                dimension(&event.actor),
-                                dimension(&event.channel),
-                                event.thread_id
-                            ),
-                        "actor index points to the wrong event"
-                    );
+                    let row_key = format!("{prefix}.{key}");
+                    let event_actor_key = |actor: &str| {
+                        format!(
+                            "v3.{home}.{}.{}.{}",
+                            dimension(actor),
+                            dimension(&event.channel),
+                            event.thread_id
+                        )
+                    };
+                    let imported = event.message.sync_import.as_ref();
+                    let (actor_id, is_workload, profile, connector) = if row_key == event_actor_key(&event.actor) {
+                        let connector = imported
+                            .filter(|_| event.actor == event.message.author)
+                            .map(|metadata| metadata.author.clone());
+                        (
+                            event.actor.clone(),
+                            event.actor_is_workload,
+                            event.actor_profile.clone(),
+                            connector,
+                        )
+                    } else {
+                        let (actor, details) = imported
+                            .and_then(|metadata| {
+                                metadata
+                                    .mentioned
+                                    .iter()
+                                    .find(|(actor, _)| row_key == event_actor_key(actor))
+                            })
+                            .context("actor index points to the wrong event")?;
+                        (
+                            actor.clone(),
+                            Some(true),
+                            Some(details.profile().clone()),
+                            Some(details.clone()),
+                        )
+                    };
                     let channel = event.channel.parse()?;
                     if includes(&channel)
                         && self
@@ -326,10 +353,10 @@ impl Lookups {
                             == Some(board)
                         && state.resolve(caller, &channel).permissions.contains(&Permission::Read)
                     {
-                        let rank = (event.actor_profile.is_some(), event.actor_is_workload.is_some(), seq);
-                        let existing = actors.entry(event.actor).or_insert((Default::default(), None, None));
+                        let rank = (profile.is_some(), is_workload.is_some(), seq);
+                        let existing = actors.entry(actor_id).or_insert((Default::default(), None, None, None));
                         if rank > existing.0 {
-                            *existing = (rank, event.actor_is_workload, event.actor_profile);
+                            *existing = (rank, is_workload, profile, connector);
                         }
                     }
                 }
@@ -338,12 +365,15 @@ impl Lookups {
         Ok(actors
             .into_iter()
             .take(candidates)
-            .map(|(id, ((_, _, position), is_workload, profile))| ActorObservation {
-                id,
-                position,
-                is_workload,
-                profile,
-            })
+            .map(
+                |(id, ((_, _, position), is_workload, profile, connector))| ActorObservation {
+                    id,
+                    position,
+                    is_workload,
+                    profile,
+                    connector,
+                },
+            )
             .collect())
     }
 }

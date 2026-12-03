@@ -8,7 +8,7 @@ use board_domain::{
         AccessContext, BoardAction, ChannelPath, ChannelPattern, ConnectorSyncGrant, Grant, Grantee, Permission,
         Principal,
     },
-    thread::{ActorProfile, ConnectorOriginInput, Content},
+    thread::{ActorProfile, ConnectorActor, ConnectorActorInput, ConnectorActorKind, ConnectorOriginInput, Content},
 };
 use board_runtime::{
     Store, access::Caller, connector_import::ConnectorPostInput, lookup::Lookups, pull_watchers::SyncRegistration,
@@ -34,13 +34,19 @@ fn caller(principal: Principal) -> Caller {
     }
 }
 
-fn profile(name: &str) -> ActorProfile {
-    ActorProfile {
-        name: name.into(),
-        avatar: None,
-        workflow_repository: None,
-        workflow_repository_id: None,
+fn profile(name: &str) -> ConnectorActor {
+    ConnectorActorInput {
+        handle: name.to_owned(),
+        kind: ConnectorActorKind::Person,
+        profile: ActorProfile {
+            name: name.into(),
+            avatar: None,
+            workflow_repository: None,
+            workflow_repository_id: None,
+        },
     }
+    .try_into()
+    .unwrap()
 }
 
 struct Fixture {
@@ -136,6 +142,8 @@ impl Fixture {
                 ("generic:user:unmentioned".into(), profile("Unmentioned user")),
             ]),
             attachments: vec![],
+            links: vec![],
+            reply_to: None,
             after: None,
         }
     }
@@ -168,18 +176,19 @@ async fn generic_import_keeps_origin_labels_attachments_and_only_mentioned_actor
     assert_eq!(root.labels.get("source").map(String::as_str), Some("generic-provider"));
     assert_eq!(
         root.content.as_ref().unwrap().markdown,
-        "hello @[workload:connector+generic:user:mentioned]"
+        "hello @[connector+generic:user:mentioned]"
     );
     assert_eq!(root.content.as_ref().unwrap().attachments[0].id, attachment.id);
     let stored = serde_json::to_value(root)?;
     assert_eq!(stored["sync_import"]["origin"]["subthread"], "generic:subthread");
     assert_eq!(stored["sync_import"]["origin"]["context"], "external context");
-    let observations = Lookups::open(&reopened)
-        .await?
+    let lookups = Lookups::open(&reopened).await?;
+    lookups.catch_up(BOARD).await?;
+    let observations = lookups
         .actor_observations(BOARD, &fixture.connector.access, None, 100)
         .await?;
     assert!(observations.iter().any(|actor| {
-        actor.id == "workload:connector+generic:user:mentioned"
+        actor.id == "connector+generic:user:mentioned"
             && actor
                 .profile
                 .as_ref()
@@ -231,6 +240,123 @@ async fn generic_callback_without_origin_keeps_null_provenance_and_registration_
         fixture
             .store
             .import_connector_root(BOARD, &fixture.connector, fixture.post())
+            .await
+            .is_err()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn generic_replies_preserve_mentions_and_reply_anchors_and_bind_client_ids_to_their_destination()
+-> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    let root = fixture
+        .store
+        .import_connector_root(BOARD, &fixture.connector, fixture.post())
+        .await?;
+    let mut input = fixture.post();
+    input.id = Some("generic-reply");
+    input.origin = Some(
+        ConnectorOriginInput {
+            channel: None,
+            thread: "generic:room:discussion".into(),
+            message: "message/two".into(),
+            subthread: None,
+            context: None,
+        }
+        .try_into()?,
+    );
+    input.content.markdown = "plain @[generic:user:mentioned] escaped \\@[generic:user:mentioned] prefixx@[generic:user:mentioned] unknown @[generic:user:missing]".into();
+    input.after = Some(&root.message_id);
+    let reply = fixture
+        .store
+        .import_connector_reply(BOARD, &fixture.connector, &root.thread_id, input)
+        .await?;
+    let mut nested = fixture.post();
+    nested.id = Some("generic-nested");
+    nested.from = None;
+    nested.origin = None;
+    nested.reply_to = Some(&reply.message_id);
+    nested.after = Some(&reply.message_id);
+    let nested = fixture
+        .store
+        .import_connector_reply(BOARD, &fixture.connector, &root.thread_id, nested)
+        .await?;
+    let state = fixture
+        .store
+        .read_thread(BOARD, &fixture.connector, &root.thread_id)
+        .await?;
+    assert_eq!(
+        state.messages[&reply.message_id].content.as_ref().unwrap().markdown,
+        "plain @[connector+generic:user:mentioned] escaped \\@[generic:user:mentioned] prefixx@[generic:user:mentioned] unknown @[connector+generic:user:missing]"
+    );
+    assert_eq!(
+        state.messages[&nested.message_id].reply_to.as_deref(),
+        Some(reply.message_id.as_str())
+    );
+    assert_eq!(
+        fixture
+            .store
+            .find_connector_root(
+                BOARD,
+                &fixture.connector,
+                "generic:room:discussion",
+                Some("message/two")
+            )
+            .await?,
+        Some((root.thread_id.clone(), reply.message_id.clone()))
+    );
+    assert_eq!(
+        fixture
+            .store
+            .find_connector_post(BOARD, &fixture.connector, "generic-nested")
+            .await?,
+        Some((root.thread_id.clone(), nested.message_id))
+    );
+    let mut conflicting = fixture.post();
+    conflicting.id = Some("generic-nested");
+    conflicting.origin = None;
+    conflicting.from = None;
+    assert!(
+        fixture
+            .store
+            .import_connector_reply(BOARD, &fixture.connector, &root.thread_id, conflicting)
+            .await
+            .is_err()
+    );
+    let mut wrong_place = fixture.post();
+    wrong_place.id = Some("generic-reply");
+    wrong_place.origin = None;
+    assert!(
+        fixture
+            .store
+            .import_connector_root(BOARD, &fixture.connector, wrong_place)
+            .await
+            .is_err()
+    );
+    let mut no_id = fixture.post();
+    no_id.id = None;
+    no_id.origin = None;
+    no_id.from = None;
+    let first = fixture
+        .store
+        .import_connector_reply(BOARD, &fixture.connector, &root.thread_id, no_id)
+        .await?;
+    let mut no_id = fixture.post();
+    no_id.id = None;
+    no_id.origin = None;
+    no_id.from = None;
+    let second = fixture
+        .store
+        .import_connector_reply(BOARD, &fixture.connector, &root.thread_id, no_id)
+        .await?;
+    assert_ne!(first.message_id, second.message_id);
+    let mut narrowed = fixture.connector.clone();
+    narrowed.access.delegated_cap = Some(fixture.connector.access.role_cap.clone());
+    assert!(
+        fixture
+            .store
+            .find_connector_post(BOARD, &narrowed, "generic-nested")
             .await
             .is_err()
     );

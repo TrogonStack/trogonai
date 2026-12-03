@@ -36,7 +36,10 @@ async fn update(bucket: &kv::Store, key: &str, revision: u64, claim: &Claim) -> 
 impl Lookups {
     /// The intent and stream revision let another writer safely finish a reply after a lost acknowledgement.
     pub(crate) async fn reply(store: &Store, board: &str, cmd: &ThreadCommand) -> Result<Outcome> {
-        let (ThreadAction::Reply { id, .. } | ThreadAction::ImportSlackReply { id, .. }) = &cmd.action else {
+        let (ThreadAction::Reply { id, .. }
+        | ThreadAction::ImportSlackReply { id, .. }
+        | ThreadAction::ImportConnectorReply { id, .. }) = &cmd.action
+        else {
             anyhow::bail!("expected reply command");
         };
         board_id(board)?;

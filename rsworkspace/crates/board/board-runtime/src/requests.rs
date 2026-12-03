@@ -18,7 +18,9 @@ impl Binding {
         Ok(Self {
             thread: command.thread_id.clone(),
             reply: match &command.action {
-                ThreadAction::Reply { id, .. } | ThreadAction::ImportSlackReply { id, .. } => Some(id.clone()),
+                ThreadAction::Reply { id, .. }
+                | ThreadAction::ImportSlackReply { id, .. }
+                | ThreadAction::ImportConnectorReply { id, .. } => Some(id.clone()),
                 _ => None,
             },
             fingerprint: command.fingerprint()?,
@@ -29,7 +31,9 @@ impl Binding {
         if command.thread_id.is_empty() {
             command.thread_id.clone_from(&self.thread);
         }
-        if let ThreadAction::Reply { id, .. } | ThreadAction::ImportSlackReply { id, .. } = &mut command.action
+        if let ThreadAction::Reply { id, .. }
+        | ThreadAction::ImportSlackReply { id, .. }
+        | ThreadAction::ImportConnectorReply { id, .. } = &mut command.action
             && id.is_empty()
             && let Some(reply) = self.reply
         {
@@ -48,8 +52,9 @@ fn generate_ids(mut command: ThreadCommand) -> ThreadCommand {
     if command.thread_id.is_empty() {
         command.thread_id = id("thr");
     }
-    if let ThreadAction::Reply { id: reply, .. } | ThreadAction::ImportSlackReply { id: reply, .. } =
-        &mut command.action
+    if let ThreadAction::Reply { id: reply, .. }
+    | ThreadAction::ImportSlackReply { id: reply, .. }
+    | ThreadAction::ImportConnectorReply { id: reply, .. } = &mut command.action
         && reply.is_empty()
     {
         *reply = id("msg");
@@ -62,6 +67,25 @@ fn request_slot(board: &str, owner: &str, key: &str) -> Result<String> {
 }
 
 impl Store {
+    pub(crate) async fn read_owned_bound_post(
+        &self,
+        board: &str,
+        caller: &Caller,
+        key: &str,
+    ) -> Result<Option<(ThreadHistory, String)>> {
+        let Some(value) = self.requests.get(request_slot(board, &caller.actor(), key)?).await? else {
+            return Ok(None);
+        };
+        let binding: Binding = serde_json::from_slice(&value)?;
+        let message = binding.reply.unwrap_or_else(|| binding.thread.clone());
+        let history = self.read_thread_history(board, caller, &binding.thread).await?;
+        let landed = history.state.messages.get(&message).is_some_and(|message| {
+            caller.authored_message(&message.author)
+                && history.state.receipt_message_id(&message.author, key) == Some(&message.id)
+        });
+        Ok(landed.then_some((history, message)))
+    }
+
     pub async fn read_vercel_post(
         &self,
         board: &str,

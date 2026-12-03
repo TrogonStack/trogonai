@@ -1,14 +1,18 @@
 use std::collections::BTreeMap;
 
-use anyhow::Result;
+use anyhow::{Context, Result, ensure};
 use board_domain::{
-    board::ChannelPath,
-    thread::{ActorProfile, ConnectorOrigin, Content, Labels},
+    board::{ChannelPath, ConnectorKey},
+    thread::{
+        ConnectorActor, ConnectorImportMetadata, ConnectorLink, ConnectorOrigin, Content, Labels, ThreadAction,
+        ThreadCommand, ThreadError, ThreadState, mentioned_handles,
+    },
 };
 
 use crate::{
     Store,
-    access::{Caller, WriteReceipt},
+    access::{AccessError, Caller, WriteReceipt},
+    attachment_claims::AttachmentClaims,
 };
 
 pub struct ConnectorPostInput<'a> {
@@ -17,23 +21,343 @@ pub struct ConnectorPostInput<'a> {
     pub from: Option<&'a str>,
     pub id: Option<&'a str>,
     pub author: &'a str,
-    pub display: ActorProfile,
+    pub display: ConnectorActor,
     pub content: Content,
     pub labels: Labels,
     pub no_sync: bool,
     pub origin: Option<ConnectorOrigin>,
-    pub mentioned: BTreeMap<String, ActorProfile>,
+    pub mentioned: BTreeMap<String, ConnectorActor>,
     pub attachments: Vec<String>,
+    pub links: Vec<ConnectorLink>,
+    pub reply_to: Option<&'a str>,
     pub after: Option<&'a str>,
 }
 
+pub(crate) fn post_key(id: &str) -> String {
+    format!("board.connector.import:{id}")
+}
+
+fn rewrite_mentions(
+    caller: &Caller,
+    key: &str,
+    markdown: &str,
+    candidates: BTreeMap<String, ConnectorActor>,
+) -> Result<(String, BTreeMap<String, ConnectorActor>)> {
+    let mentioned = mentioned_handles(markdown);
+    let namespace = format!("{key}:");
+    let mut actors = BTreeMap::new();
+    let ids: BTreeMap<_, _> = mentioned
+        .iter()
+        .filter(|id| id.strip_prefix(&namespace).is_some_and(|tail| !tail.is_empty()))
+        .map(|id| {
+            (
+                id.clone(),
+                Caller {
+                    profile: Some(id.clone()),
+                    ..caller.clone()
+                }
+                .actor(),
+            )
+        })
+        .collect();
+    for (id, profile) in candidates.into_iter().filter(|(id, _)| mentioned.contains(id)) {
+        ensure!(
+            id.strip_prefix(&namespace).is_some_and(|tail| !tail.is_empty()),
+            AccessError::Denied
+        );
+        let actor = Caller {
+            profile: Some(id.clone()),
+            ..caller.clone()
+        }
+        .actor();
+        actors.insert(actor, profile);
+    }
+    let mut output = String::with_capacity(markdown.len());
+    let mut copied = 0;
+    for (at, _) in markdown.match_indices("@[") {
+        if at < copied {
+            continue;
+        }
+        if markdown[..at]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '@' | '\\'))
+        {
+            continue;
+        }
+        let Some((id, _)) = markdown[at + 2..].split_once(']') else {
+            continue;
+        };
+        let Some(actor) = ids.get(id) else {
+            continue;
+        };
+        output.push_str(&markdown[copied..at]);
+        output.push_str("@[");
+        output.push_str(actor);
+        output.push(']');
+        copied = at + id.len() + 3;
+    }
+    output.push_str(&markdown[copied..]);
+    if output.encode_utf16().count() > 10000 {
+        output = markdown.into();
+    }
+    Ok((output, actors))
+}
+
 impl Store {
+    pub(crate) async fn authorize_connector(
+        &self,
+        board: &str,
+        caller: &Caller,
+        channel: &ChannelPath,
+        key: &str,
+    ) -> Result<ConnectorKey> {
+        let key: ConnectorKey = key.to_owned().try_into()?;
+        ensure!(
+            caller.can_sync(&self.board_state(board).await?, channel, key.as_str()),
+            AccessError::Denied
+        );
+        let registered = self
+            .pull_watchers()
+            .await?
+            .snapshot(board, &caller.access.principal)
+            .await?;
+        ensure!(
+            registered
+                .registration()
+                .is_some_and(|registration| registration.sync().iter().any(|entry| entry.key == key.as_str())),
+            AccessError::Denied
+        );
+        Ok(key)
+    }
+
     pub async fn import_connector_root(
         &self,
-        _board: &str,
-        _caller: &Caller,
-        _input: ConnectorPostInput<'_>,
+        board: &str,
+        caller: &Caller,
+        input: ConnectorPostInput<'_>,
     ) -> Result<WriteReceipt> {
-        Err(crate::InvalidRequest("generic connector imports are unavailable").into())
+        self.post_connector(board, caller, None, input).await
+    }
+
+    pub async fn import_connector_reply(
+        &self,
+        board: &str,
+        caller: &Caller,
+        thread: &str,
+        input: ConnectorPostInput<'_>,
+    ) -> Result<WriteReceipt> {
+        self.post_connector(board, caller, Some(thread), input).await
+    }
+
+    async fn post_connector(
+        &self,
+        board: &str,
+        caller: &Caller,
+        reply: Option<&str>,
+        input: ConnectorPostInput<'_>,
+    ) -> Result<WriteReceipt> {
+        let key = self
+            .authorize_connector(board, caller, input.channel, input.key)
+            .await?;
+        let namespace = format!("{}:", key.as_str());
+        ensure!(
+            input
+                .author
+                .strip_prefix(&namespace)
+                .is_some_and(|tail| !tail.is_empty())
+                && !input.author.contains('\0')
+                && input.from.is_none_or(|from| from == key.as_str()),
+            AccessError::Denied
+        );
+        ensure!(
+            input
+                .id
+                .is_none_or(|id| (1..=200).contains(&id.encode_utf16().count()) && !id.contains('\0'))
+                && input.content.markdown.encode_utf16().count() <= 10000
+                && input.links.len() <= 10
+                && input.mentioned.len() <= 50
+                && input.content.attachments.is_empty(),
+            crate::InvalidRequest("invalid connector import")
+        );
+        if let Some(origin) = &input.origin {
+            ensure!(
+                origin
+                    .thread()
+                    .strip_prefix(&namespace)
+                    .is_some_and(|tail| !tail.is_empty())
+                    && origin
+                        .channel()
+                        .is_none_or(|channel| channel.strip_prefix(&namespace).is_some_and(|tail| !tail.is_empty())),
+                AccessError::Denied
+            );
+        }
+        ensure!(
+            reply.is_some() || (input.after.is_none() && input.reply_to.is_none()),
+            crate::InvalidRequest("a root has no reply precondition")
+        );
+        let profiled = Caller {
+            profile: Some(input.author.into()),
+            profile_details: Some(input.display.profile().clone()),
+            ..caller.clone()
+        };
+        let actor = profiled.actor();
+        let owner = caller.actor();
+        let receipt_key = input.id.map(post_key);
+        if let Some(receipt_key) = &receipt_key
+            && let Some((history, message)) = self.read_bound_post(board, &profiled, &owner, receipt_key).await?
+        {
+            let landed = history.state.messages.get(&message).ok_or(ThreadError::KeyConflict)?;
+            let stored = landed.sync_import.as_ref().ok_or(ThreadError::KeyConflict)?;
+            let placement = match reply {
+                None => history.state.thread_id.as_deref() == Some(message.as_str()),
+                Some(thread) => {
+                    history.state.thread_id.as_deref() == Some(thread)
+                        && message != thread
+                        && landed.reply_to.as_deref() == input.reply_to
+                }
+            };
+            ensure!(
+                stored.key == key && history.state.channel.as_deref() == Some(input.channel.as_str()) && placement,
+                ThreadError::KeyConflict
+            );
+            return self
+                .original_receipt(
+                    board,
+                    history.state.thread_id.as_deref().context(ThreadError::NoThread)?,
+                    &actor,
+                    receipt_key,
+                )
+                .await;
+        }
+        let thread = match reply {
+            Some(thread) => {
+                crate::thread_id(thread)?;
+                thread.to_owned()
+            }
+            None => input
+                .origin
+                .as_ref()
+                .map(|origin| crate::slack_import::root_id(caller, origin.thread()))
+                .transpose()?
+                .unwrap_or_default(),
+        };
+        let current = if thread.is_empty() {
+            ThreadState::default()
+        } else {
+            self.thread_state(board, &thread).await?
+        };
+        if reply.is_none() {
+            ensure!(
+                current.thread_id.is_none()
+                    && (thread.is_empty() || !self.has_issue_reservation(board, &thread).await?),
+                ThreadError::ThreadExists
+            );
+        } else {
+            let root = current
+                .root()
+                .filter(|root| !root.is_deleted())
+                .ok_or(ThreadError::NoThread)?;
+            ensure!(
+                current.channel.as_deref() == Some(input.channel.as_str()),
+                AccessError::Denied
+            );
+            ensure!(!current.conversation.locked, ThreadError::Locked);
+            if let Some(origin) = &input.origin {
+                ensure!(
+                    caller.authored_message(&root.author)
+                        && root.sync_import.as_ref().is_some_and(|metadata| metadata.key == key
+                            && metadata
+                                .origin
+                                .as_ref()
+                                .is_some_and(|linked| linked.thread() == origin.thread())),
+                    AccessError::Denied
+                );
+            }
+        }
+        let mut content = input.content;
+        let (markdown, mentioned) = rewrite_mentions(caller, key.as_str(), &content.markdown, input.mentioned)?;
+        content.markdown = markdown;
+        content.attachments = self
+            .attachments_for_message(
+                board,
+                caller,
+                input.channel,
+                &AttachmentClaims {
+                    ids: input.attachments,
+                    same_channel_only: false,
+                },
+            )
+            .await?;
+        let metadata = ConnectorImportMetadata {
+            key: key.clone(),
+            from: input.from.map(|_| key.clone()),
+            origin: input.origin,
+            author: input.display,
+            mentioned,
+            links: input.links,
+        };
+        let action = if reply.is_some() {
+            ThreadAction::ImportConnectorReply {
+                id: String::new(),
+                content,
+                labels: input.labels,
+                metadata,
+                no_sync: input.no_sync,
+                after: input.after.map(str::to_owned),
+                reply_to: input.reply_to.map(str::to_owned),
+            }
+        } else {
+            ThreadAction::ImportConnectorRoot {
+                channel: input.channel.as_str().into(),
+                content,
+                labels: input.labels,
+                metadata,
+                no_sync: input.no_sync,
+            }
+        };
+        let command = ThreadCommand {
+            can_write_locked: false,
+            actor_is_workload: true,
+            actor_profile: profiled.actor_profile(),
+            thread_id: thread,
+            actor,
+            idempotency_key: receipt_key,
+            action,
+        };
+        let command = self
+            .bind_request_for_owner(board, command, &current, Some(&owner))
+            .await?;
+        self.authorize_connector(board, caller, input.channel, key.as_str())
+            .await?;
+        let result = if reply.is_some() {
+            Box::pin(crate::lookup::Lookups::reply(self, board, &command)).await
+        } else {
+            self.append_thread(board, &command, None).await
+        };
+        match result {
+            Ok(result) => Ok(WriteReceipt::from_event(
+                board,
+                result
+                    .events
+                    .as_slice()
+                    .last()
+                    .context("connector import has no event")?,
+                result.stream_position.as_u64(),
+            )),
+            Err(error) => {
+                if let Some(receipt_key) = &command.idempotency_key
+                    && let Err(ThreadError::AlreadyApplied { .. }) =
+                        self.thread_state(board, &command.thread_id).await?.decide(&command)
+                {
+                    self.authorize_connector(board, caller, input.channel, key.as_str())
+                        .await?;
+                    return self
+                        .original_receipt(board, &command.thread_id, &command.actor, receipt_key)
+                        .await;
+                }
+                Err(error)
+            }
+        }
     }
 }

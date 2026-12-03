@@ -3,7 +3,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::board::ChannelPath;
 use crate::conversation::ConversationAction;
 pub use crate::thread_error::ThreadError;
+mod connector_actor;
 mod connector_origin;
+pub use connector_actor::{ConnectorActor, ConnectorActorError, ConnectorActorInput, ConnectorActorKind};
+mod connector_link;
+pub use connector_link::{
+    ConnectorLink, ConnectorLinkError, ConnectorLinkFileInput, ConnectorLinkInput, ConnectorLinkSnapshotInput,
+};
+mod connector_import_metadata;
+pub use connector_import_metadata::ConnectorImportMetadata;
 mod conversation_validation;
 pub use crate::constants::VERCEL_POST_KEY_PREFIX;
 pub use connector_origin::{ConnectorOrigin, ConnectorOriginError, ConnectorOriginInput};
@@ -67,6 +75,8 @@ pub struct Message {
     pub no_sync: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slack_origin: Option<SlackImportMetadata>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync_import: Option<ConnectorImportMetadata>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<String>,
     pub revision: u64,
@@ -162,6 +172,22 @@ pub enum ThreadAction {
         key: String,
         origin: SlackImportOrigin,
         no_sync: bool,
+    },
+    ImportConnectorRoot {
+        channel: String,
+        content: Content,
+        labels: Labels,
+        metadata: ConnectorImportMetadata,
+        no_sync: bool,
+    },
+    ImportConnectorReply {
+        id: String,
+        content: Content,
+        labels: Labels,
+        metadata: ConnectorImportMetadata,
+        no_sync: bool,
+        after: Option<String>,
+        reply_to: Option<String>,
     },
     Reply {
         id: String,
@@ -316,6 +342,16 @@ impl ThreadCommand {
     }
 
     pub fn fingerprint(&self) -> Result<[u8; 32], ThreadError> {
+        if let ThreadAction::ImportConnectorRoot { channel, metadata, .. } = &self.action {
+            let bytes = serde_json::to_vec(&("connector.post", &self.actor, channel, &metadata.key))
+                .map_err(|_| ThreadError::Invalid("command serialization"))?;
+            return Ok(Sha256::digest(bytes).into());
+        }
+        if let ThreadAction::ImportConnectorReply { metadata, reply_to, .. } = &self.action {
+            let bytes = serde_json::to_vec(&("connector.reply", &self.actor, &self.thread_id, &metadata.key, reply_to))
+                .map_err(|_| ThreadError::Invalid("command serialization"))?;
+            return Ok(Sha256::digest(bytes).into());
+        }
         if matches!(self.action, ThreadAction::ImportSlackReply { .. }) {
             let bytes = serde_json::to_vec(&(&self.actor, &self.action))
                 .map_err(|_| ThreadError::Invalid("command serialization"))?;
@@ -452,6 +488,7 @@ fn new_message(id: &str, actor: &str, content: &Content, labels: &Labels) -> Res
     Ok(Message {
         no_sync: None,
         slack_origin: None,
+        sync_import: None,
         id: id.into(),
         author: actor.into(),
         reply_to: None,
@@ -621,6 +658,24 @@ impl ThreadState {
                     snapshots.push((ThreadChange::Posted, root, None));
                 }
             }
+            ThreadAction::ImportConnectorRoot {
+                channel: path,
+                content,
+                labels,
+                metadata,
+                no_sync,
+            } => {
+                if self.thread_id.is_some() {
+                    return Err(ThreadError::ThreadExists);
+                }
+                path.parse::<ChannelPath>()
+                    .map_err(|_| ThreadError::Invalid("channel path"))?;
+                channel = path;
+                let mut root = new_message(&cmd.thread_id, &cmd.actor, content, labels)?;
+                root.no_sync = Some(*no_sync);
+                root.sync_import = Some(metadata.clone());
+                snapshots.push((ThreadChange::Posted, root, None));
+            }
             ThreadAction::ImportSlackRoot {
                 channel: path,
                 content,
@@ -756,6 +811,60 @@ impl ThreadState {
                 self.conversation.validate(self, action, &cmd.actor)?;
                 let message = self.writable(action.message(&cmd.thread_id), None)?;
                 snapshots.push((ThreadChange::Collaboration(action.clone()), message, None));
+            }
+            ThreadAction::ImportConnectorReply {
+                id,
+                content,
+                labels,
+                metadata,
+                no_sync,
+                after,
+                reply_to,
+            } => {
+                let root = self
+                    .root()
+                    .filter(|root| !root.is_deleted())
+                    .ok_or(ThreadError::NoThread)?;
+                if id.is_empty() || self.messages.contains_key(id) {
+                    return Err(ThreadError::MessageExists);
+                }
+                if after
+                    .as_ref()
+                    .is_some_and(|after| Some(after) != self.message_order.last())
+                {
+                    return Err(ThreadError::ReplyConflict);
+                }
+                if reply_to
+                    .as_ref()
+                    .is_some_and(|reply_to| !self.messages.contains_key(reply_to))
+                {
+                    return Err(ThreadError::NoMessage);
+                }
+                if let Some(origin) = &metadata.origin {
+                    let linked = root
+                        .sync_import
+                        .as_ref()
+                        .and_then(|metadata| metadata.origin.as_ref())
+                        .ok_or(ThreadError::Invalid("connector reply root"))?;
+                    if linked.thread() != origin.thread() {
+                        return Err(ThreadError::Invalid("connector reply source"));
+                    }
+                    if self.messages.values().any(|message| {
+                        message.sync_import.as_ref().is_some_and(|stored| {
+                            stored.key == metadata.key
+                                && stored.origin.as_ref().is_some_and(|stored| {
+                                    stored.thread() == origin.thread() && stored.message() == origin.message()
+                                })
+                        })
+                    }) {
+                        return Err(ThreadError::MessageExists);
+                    }
+                }
+                let mut message = new_message(id, &cmd.actor, content, labels)?;
+                message.no_sync = Some(*no_sync);
+                message.reply_to.clone_from(reply_to);
+                message.sync_import = Some(metadata.clone());
+                snapshots.push((ThreadChange::Posted, message, None));
             }
             ThreadAction::ImportSlackReply {
                 id,
