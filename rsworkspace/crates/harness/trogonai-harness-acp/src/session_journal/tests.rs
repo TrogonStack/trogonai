@@ -1,5 +1,6 @@
 use super::*;
 use crate::embedding::PromptImage;
+use trogonai_harness_contracts::HostToolReplayPolicy::{Idempotent, Never};
 
 #[test]
 fn prompt_blocks_keep_the_wire_key_order() {
@@ -53,7 +54,6 @@ impl trogonai_harness_contracts::Tool for Declared {
 
 #[test]
 fn a_rerun_repeats_only_a_call_known_to_be_safe_to_run_twice() {
-    use trogonai_harness_contracts::HostToolReplayPolicy::{Idempotent, Never};
     let call = ToolCall::local(
         ToolCallId::new("call-1").unwrap(),
         trogonai_harness_types::ToolName::new("tool").unwrap(),

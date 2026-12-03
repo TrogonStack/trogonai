@@ -274,6 +274,17 @@ pub fn encode_result(
     encode_result_with_worktree(operation_id, result, max_result_bytes, wait_timed_out, None)
 }
 
+#[derive(serde::Serialize)]
+struct ReceiptRequest<'a> {
+    outcome: &'a str,
+    generation: u64,
+    event_sequence: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    worktree: Option<Value>,
+}
+
 /// [`encode_result`], with what became of an isolated child's worktree in a
 /// receipt's `requested` document.
 ///
@@ -293,20 +304,14 @@ pub fn encode_result_with_worktree(
             None,
             OutcomeReport::Reached {
                 status: OutcomeStatus::Reached(receipt.code),
-                requested: {
-                    let mut document = serde_json::json!({
-                        "outcome": receipt.code.label(),
-                        "generation": receipt.generation,
-                        "event_sequence": receipt.event_sequence,
-                    });
-                    if let Some(guidance) = receipt.code.guidance() {
-                        document["next"] = guidance.into();
-                    }
-                    if let Some(report) = worktree {
-                        document["worktree"] = report.render();
-                    }
-                    document.to_string()
-                },
+                requested: serde_json::to_string(&ReceiptRequest {
+                    outcome: receipt.code.label(),
+                    generation: receipt.generation,
+                    event_sequence: receipt.event_sequence,
+                    next: receipt.code.guidance(),
+                    worktree: worktree.map(WorktreeReport::render),
+                })
+                .expect("receipt strings, integers and JSON values always serialize"),
                 verbatim: false,
             },
         ),
