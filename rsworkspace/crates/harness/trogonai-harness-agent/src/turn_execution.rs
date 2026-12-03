@@ -1816,6 +1816,7 @@ async fn run_step_loop(
             }
             if config.finish_review
                 && disposition == Disposition::Completed
+                && opened.opening.last_word.is_none()
                 && config.steps.limit.allows_step(step + 1)
                 && state.finish_review.asks()
             {
@@ -1831,7 +1832,7 @@ async fn run_step_loop(
                     .text
                     .push_text(crate::runtime_deps::TextEmission::AssistantRendered("\n".to_owned()))
                     .await;
-                suffix.send_answer_back(Some(said), provider_replay, &finish_review_note());
+                suffix.send_answer_back(Some(said), final_replay, &finish_review_note());
                 break 'step StepFlow::Again;
             }
 
