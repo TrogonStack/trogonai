@@ -130,6 +130,12 @@ pub fn relative_path(source: &str, workspace_root: &Path, home: Option<&str>) ->
     {
         return file_name(source);
     }
+    // A filesystem root is no anchor: everything is below it, so a path
+    // relative to it is the whole path again.
+    let home = home.filter(|home| Path::new(home).parent().is_some());
+    if workspace_root.parent().is_none() {
+        return file_name(source);
+    }
     if home.is_some_and(|home| path == Path::new(home)) {
         return "~".to_owned();
     }

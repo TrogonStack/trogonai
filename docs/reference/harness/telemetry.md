@@ -116,7 +116,9 @@ the turn.
   out), its `path` (`.` for the workspace itself and `~` for home itself,
   as in `omission_reason=home_outside_workspace`), `scope` for a file shown (`global`, `ancestor`, `workspace`, `subtree`),
   `bytes` shown, `observed_bytes` when cut short, and `revision`, the SHA-256
-  of what the model saw. Never the file's text.
+  of what the model saw. Never the file's text. At most 32 left-out files
+  are reported per selection, the same records the provider keeps; beyond
+  that only the model's notice counts them.
 
 Metrics, cumulative:
 

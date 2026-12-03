@@ -73,6 +73,15 @@ fn a_relative_or_climbing_path_keeps_only_its_name() {
 }
 
 #[test]
+fn a_root_home_or_workspace_names_no_location() {
+    assert_eq!(
+        relative_path("/srv/build/AGENTS.md", Path::new(ROOT), Some("/")),
+        "AGENTS.md"
+    );
+    assert_eq!(relative_path("/srv/build/AGENTS.md", Path::new("/"), HOME), "AGENTS.md");
+}
+
+#[test]
 fn home_itself_is_a_tilde() {
     assert_eq!(relative_path("/home/dev", Path::new(ROOT), HOME), "~");
 }
