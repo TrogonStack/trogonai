@@ -40,19 +40,12 @@ impl TryFrom<String> for ExternalChannel {
     type Error = ExternalChannelError;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
-        if value.encode_utf16().count() > EXTERNAL_CHANNEL_MAX {
+        if !(3..=EXTERNAL_CHANNEL_MAX).contains(&value.encode_utf16().count()) {
             return Err(ExternalChannelError::Length);
         }
         let (key, identifier) = value.split_once(':').ok_or(ExternalChannelError::Namespace)?;
         ConnectorKey::try_from(key.to_owned())?;
-        if identifier.is_empty()
-            || identifier.chars().any(|character| {
-                character.is_control()
-                    || character.is_whitespace()
-                    || matches!(character, ':' | '*' | '?' | '[' | ']' | '{' | '}')
-            })
-            || identifier.split('/').any(|segment| matches!(segment, "" | "." | ".."))
-        {
+        if identifier.is_empty() || identifier.contains('\0') {
             return Err(ExternalChannelError::Identifier);
         }
         Ok(Self(value))

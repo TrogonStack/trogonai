@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use trogon_decider_nats::StreamSubjectResolver;
 
 use anyhow::{Context, Result, ensure};
 use board_domain::{
@@ -10,6 +11,7 @@ use board_domain::{
 use crate::{
     Store,
     access::{AccessError, Caller},
+    connector_admission::ConnectorIntake,
     connector_import::rewrite_mentions,
 };
 
@@ -146,6 +148,16 @@ impl Store {
         caller: &Caller,
         input: ConnectorChangeInput<'_>,
     ) -> Result<Option<String>> {
+        Box::pin(self.change_connector_message_scoped(board, caller, input, None)).await
+    }
+
+    pub(crate) async fn change_connector_message_scoped(
+        &self,
+        board: &str,
+        caller: &Caller,
+        input: ConnectorChangeInput<'_>,
+        intake: Option<&ConnectorIntake>,
+    ) -> Result<Option<String>> {
         let key = self.authorize_connector_owner(board, caller, input.key).await?;
         let namespace = format!("{}:", key.as_str());
         ensure!(
@@ -167,9 +179,19 @@ impl Store {
             _ => None,
         };
         for _ in 0..8 {
+            let head = if let Some(intake) = intake {
+                let head = self.stream().get_info().await?.state.last_sequence;
+                self.refresh_connector_intake(board, caller, intake).await?;
+                Some(head)
+            } else {
+                None
+            };
             let Some(located) = self.connector_change_target(board, caller, &input).await? else {
                 return Ok(None);
             };
+            if let Some(intake) = intake {
+                ensure!(&located.channel == intake.channel(), AccessError::Denied);
+            }
             let message = located
                 .state
                 .messages
@@ -210,6 +232,9 @@ impl Store {
                 None
             };
             if message.is_deleted() {
+                if let Some(intake) = intake {
+                    self.refresh_connector_intake(board, caller, intake).await?;
+                }
                 return match input.change {
                     ConnectorMutationInput::Delete { .. } | ConnectorMutationInput::Links { .. } => {
                         Ok(Some(located.message))
@@ -241,6 +266,9 @@ impl Store {
                     let mut content = content.clone();
                     content.markdown = markdown;
                     if original.markdown == content.markdown && original.blocks == content.blocks {
+                        if let Some(intake) = intake {
+                            self.refresh_connector_intake(board, caller, intake).await?;
+                        }
                         return Ok(Some(located.message));
                     }
                     if message.id == located.thread && located.state.task.is_some() {
@@ -308,7 +336,45 @@ impl Store {
             };
             self.authorize_connector(board, caller, &located.channel, key.as_str())
                 .await?;
-            match self.append_thread(board, &command, None).await {
+            let result = if let Some(intake) = intake {
+                let events = match located.state.decide(&command) {
+                    Ok(events) => events,
+                    Err(ThreadError::NoChange) => {
+                        self.verify_connector_intake_command(board, caller, intake, &command)
+                            .await?;
+                        return Ok(Some(located.message));
+                    }
+                    Err(error) => return Err(error.into()),
+                };
+                self.verify_connector_intake_command(board, caller, intake, &command)
+                    .await?;
+                let aggregate = self.aggregate(board, crate::Family::Thread)?;
+                let subject = aggregate
+                    .0
+                    .subject_resolver()
+                    .resolve_subject_state(self.stream(), &command.thread_id)
+                    .await?;
+                let batch = events
+                    .iter()
+                    .map(|event| {
+                        crate::batch::Append::new(subject.subject.as_str().to_owned(), event.change.kind(), event)
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                if !self
+                    .append_batch_at(
+                        head.context("connector change head is missing")?,
+                        &command.actor,
+                        &batch,
+                    )
+                    .await?
+                {
+                    continue;
+                }
+                Ok(())
+            } else {
+                self.append_thread(board, &command, None).await.map(|_| ())
+            };
+            match result {
                 Ok(_) => {
                     if reconcile {
                         Box::pin(self.reconcile_task_work(board, &located.thread, &command.actor)).await?;

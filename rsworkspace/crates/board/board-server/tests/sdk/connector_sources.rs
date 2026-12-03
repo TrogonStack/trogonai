@@ -316,7 +316,7 @@ async fn native_source_mutations_refuse_profiles_delegations_unverified_workload
         (CHANNEL, "owner", KEY, EXTERNAL),
         (CHANNEL, "machine", "wrong", EXTERNAL),
         (CHANNEL, "machine", KEY, "wrong:C0123ABC"),
-        (CHANNEL, "machine", KEY, "source-fixture:*"),
+        (CHANNEL, "machine", KEY, "source-fixture:\0"),
         (CHANNEL, "machine", KEY, "source-fixture:"),
     ] {
         let response = native

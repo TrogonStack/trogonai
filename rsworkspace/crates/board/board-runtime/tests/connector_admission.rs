@@ -585,7 +585,7 @@ async fn an_exact_manager_binding_admits_only_an_authorized_absent_root() -> any
                 &fixture.connector,
                 KEY,
                 EXTERNAL_CHANNEL,
-                "support:C0123ABC-other:1730000000.000001"
+                "foreign:C0123ABC-other:1730000000.000001"
             )
             .await
             .is_err()
@@ -1059,6 +1059,203 @@ async fn generic_intake_materializes_a_first_root_and_reply_on_one_current_lease
             .message_order
             .len(),
         2
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn generic_intake_keeps_callback_identity_and_rejects_foreign_source_and_capabilities() -> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    let source = "support:source-room";
+    let thread = "support:independent-thread";
+    fixture.bind_source(source, &fixture.channel).await?;
+    let item = fixture.queued(source, thread).await?;
+    assert!(
+        fixture
+            .store
+            .admit_connector_intake(
+                BOARD,
+                &fixture.connector,
+                KEY,
+                InboxLease {
+                    id: &item.event.id,
+                    lease: "wrong-lease"
+                }
+            )
+            .await
+            .is_err()
+    );
+    let intake = fixture
+        .store
+        .admit_connector_intake(
+            BOARD,
+            &fixture.connector,
+            KEY,
+            InboxLease {
+                id: &item.event.id,
+                lease: &item.lease,
+            },
+        )
+        .await?;
+    let mut forged = fixture.generic_post(Some("support:another-thread"), Some("forged-origin"));
+    assert!(
+        fixture
+            .store
+            .import_admitted_connector_root(BOARD, &fixture.connector, &intake, forged)
+            .await
+            .is_err()
+    );
+    forged = fixture.generic_post(Some(thread), Some("forged-channel"));
+    forged.origin = Some(
+        ConnectorOriginInput {
+            channel: Some("support:another-source".into()),
+            thread: thread.into(),
+            message: "message".into(),
+            subthread: None,
+            context: None,
+        }
+        .try_into()?,
+    );
+    assert!(
+        fixture
+            .store
+            .import_admitted_connector_root(BOARD, &fixture.connector, &intake, forged)
+            .await
+            .is_err()
+    );
+    let mut delegated = fixture.connector.clone();
+    delegated.access.delegated_cap = Some(delegated.access.role_cap.clone());
+    assert!(
+        fixture
+            .store
+            .import_admitted_connector_root(
+                BOARD,
+                &delegated,
+                &intake,
+                fixture.generic_post(None, Some("delegated"))
+            )
+            .await
+            .is_err()
+    );
+    let mut callback = fixture.generic_post(None, Some("callback-with-from"));
+    callback.from = Some(KEY);
+    callback.author = "support:user:callback-author";
+    let root = fixture
+        .store
+        .import_admitted_connector_root(BOARD, &fixture.connector, &intake, callback)
+        .await?;
+    let state = fixture.store.thread_state(BOARD, &root.thread_id).await?;
+    let message = state.root().unwrap();
+    assert_eq!(message.author, "connector+support:user:callback-author");
+    assert!(message.sync_import.as_ref().unwrap().origin.is_none());
+    assert_eq!(
+        message.sync_import.as_ref().unwrap().from.as_ref().unwrap().as_str(),
+        KEY
+    );
+    let mutation = ConnectorChangeInput {
+        key: KEY,
+        from: Some(KEY),
+        author: "support:user:callback-author",
+        display: fixture.generic_post(None, None).display,
+        target: ConnectorTargetInput::Message(&root.message_id),
+        change: ConnectorMutationInput::Edit {
+            content: Content {
+                markdown: "Live callback edit".into(),
+                ..Default::default()
+            },
+            revision: None,
+            mentioned: Default::default(),
+        },
+    };
+    assert_eq!(
+        fixture
+            .store
+            .change_admitted_connector_message(BOARD, &fixture.connector, &intake, mutation)
+            .await?,
+        Some(root.message_id.clone())
+    );
+    for _ in 0..2 {
+        let labels = ConnectorChangeInput {
+            key: KEY,
+            from: None,
+            author: "support:user:callback-author",
+            display: fixture.generic_post(None, None).display,
+            target: ConnectorTargetInput::Message(&root.message_id),
+            change: ConnectorMutationInput::Labels {
+                changes: BTreeMap::from([("provider".into(), Some("checked".into()))]),
+                expected: Default::default(),
+            },
+        };
+        assert_eq!(
+            fixture
+                .store
+                .change_admitted_connector_message(BOARD, &fixture.connector, &intake, labels)
+                .await?,
+            Some(root.message_id.clone())
+        );
+    }
+    let native = fixture
+        .store
+        .write_message(
+            BOARD,
+            &fixture.manager,
+            "thr-01jd0000000000000000000002",
+            None,
+            ThreadAction::Post {
+                channel: fixture.channel.as_str().into(),
+                content: Content {
+                    markdown: "Native callback destination".into(),
+                    ..Default::default()
+                },
+                labels: Default::default(),
+            },
+        )
+        .await?;
+    let mut reply = fixture.generic_post(None, Some("native-callback-reply"));
+    reply.from = Some(KEY);
+    reply.author = "support:user:reply-author";
+    let reply = fixture
+        .store
+        .import_admitted_connector_reply(BOARD, &fixture.connector, &intake, &native.thread_id, reply)
+        .await?;
+    let state = fixture.store.thread_state(BOARD, &native.thread_id).await?;
+    assert_eq!(
+        state.messages[&reply.message_id].author,
+        "connector+support:user:reply-author"
+    );
+    assert!(
+        state.messages[&reply.message_id]
+            .sync_import
+            .as_ref()
+            .unwrap()
+            .origin
+            .is_none()
+    );
+    fixture
+        .store
+        .pull_watchers()
+        .await?
+        .ack_inbox(
+            BOARD,
+            &fixture.connector.access.principal,
+            KEY,
+            InboxAck {
+                id: &item.event.id,
+                lease: &item.lease,
+                disposition: InboxDisposition::Complete,
+            },
+            u64::try_from(chrono::Utc::now().timestamp_millis())?,
+        )
+        .await?;
+    let mut replay = fixture.generic_post(None, Some("callback-with-from"));
+    replay.from = Some(KEY);
+    replay.author = "support:user:callback-author";
+    assert!(
+        fixture
+            .store
+            .import_admitted_connector_root(BOARD, &fixture.connector, &intake, replay)
+            .await
+            .is_err()
     );
     Ok(())
 }

@@ -23,16 +23,7 @@ fn connector_source_values_enforce_exact_canonical_namespaces_and_utf16_limits()
     let encoded = serde_json::to_string(&channel).unwrap();
     assert_eq!(encoded, r#""acme-slack:C123""#);
     assert_eq!(serde_json::from_str::<ExternalChannel>(&encoded).unwrap(), channel);
-    for invalid in [
-        "other:C123",
-        "acme-slack:",
-        "acme-slack:C123:1727.1234",
-        "acme-slack:*",
-        "acme-slack:C123/*",
-        "acme-slack:C123/",
-        "acme-slack: C123",
-        "acme-slack:C123\n",
-    ] {
+    for invalid in ["other:C123", "acme-slack:", "acme-slack:C123\0"] {
         assert!(
             ExternalChannel::new(&key, invalid.into()).is_err(),
             "accepted {invalid:?}"
@@ -40,6 +31,22 @@ fn connector_source_values_enforce_exact_canonical_namespaces_and_utf16_limits()
         if !invalid.starts_with("other:") {
             assert!(serde_json::from_str::<ExternalChannel>(&serde_json::to_string(invalid).unwrap()).is_err());
         }
+    }
+    for literal in [
+        "acme-slack:C123:1727.1234",
+        "acme-slack:*",
+        "acme-slack:C123/*",
+        "acme-slack:C123/",
+        "acme-slack: C123",
+        "acme-slack:C123\n",
+        "acme-slack:room: opaque */../literal",
+    ] {
+        let channel = ExternalChannel::new(&key, literal.into()).unwrap();
+        assert_eq!(channel.as_str(), literal);
+        assert_eq!(
+            serde_json::from_str::<ExternalChannel>(&serde_json::to_string(&channel).unwrap()).unwrap(),
+            channel
+        );
     }
     let short = ConnectorKey::try_from("s".to_owned()).unwrap();
     assert!(ExternalChannel::new(&short, format!("s:{}", "x".repeat(298))).is_ok());

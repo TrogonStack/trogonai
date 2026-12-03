@@ -13,6 +13,7 @@ use crate::{
     Store,
     access::{AccessError, Caller, WriteReceipt},
     attachment_claims::AttachmentClaims,
+    connector_admission::ConnectorIntake,
 };
 
 pub struct ConnectorPostInput<'a> {
@@ -153,7 +154,7 @@ impl Store {
         caller: &Caller,
         input: ConnectorPostInput<'_>,
     ) -> Result<WriteReceipt> {
-        self.post_connector(board, caller, None, input).await
+        Box::pin(self.post_connector(board, caller, None, input, None)).await
     }
 
     pub async fn import_connector_reply(
@@ -163,16 +164,20 @@ impl Store {
         thread: &str,
         input: ConnectorPostInput<'_>,
     ) -> Result<WriteReceipt> {
-        self.post_connector(board, caller, Some(thread), input).await
+        Box::pin(self.post_connector(board, caller, Some(thread), input, None)).await
     }
 
-    async fn post_connector(
+    pub(crate) async fn post_connector(
         &self,
         board: &str,
         caller: &Caller,
         reply: Option<&str>,
         input: ConnectorPostInput<'_>,
+        intake: Option<&ConnectorIntake>,
     ) -> Result<WriteReceipt> {
+        if let Some(intake) = intake {
+            self.refresh_connector_intake(board, caller, intake).await?;
+        }
         let key = self
             .authorize_connector(board, caller, input.channel, input.key)
             .await?;
@@ -237,6 +242,9 @@ impl Store {
                 stored.key == key && history.state.channel.as_deref() == Some(input.channel.as_str()) && placement,
                 ThreadError::KeyConflict
             );
+            if let Some(intake) = intake {
+                self.refresh_connector_intake(board, caller, intake).await?;
+            }
             return self
                 .original_receipt(
                     board,
@@ -347,7 +355,12 @@ impl Store {
         self.authorize_connector(board, caller, input.channel, key.as_str())
             .await?;
         let result = if reply.is_some() {
-            Box::pin(crate::lookup::Lookups::connector_reply(self, board, caller, &command, None)).await
+            Box::pin(crate::lookup::Lookups::connector_reply(
+                self, board, caller, &command, intake,
+            ))
+            .await
+        } else if let Some(intake) = intake {
+            Box::pin(self.append_connector_import_scoped(board, caller, &command, None, Some(intake))).await
         } else {
             self.append_connector_import(board, caller, &command, None).await
         };
@@ -368,6 +381,10 @@ impl Store {
                 {
                     self.authorize_connector(board, caller, input.channel, key.as_str())
                         .await?;
+                    if let Some(intake) = intake {
+                        self.verify_connector_intake_command(board, caller, intake, &command)
+                            .await?;
+                    }
                     return self
                         .original_receipt(board, &command.thread_id, &command.actor, receipt_key)
                         .await;
