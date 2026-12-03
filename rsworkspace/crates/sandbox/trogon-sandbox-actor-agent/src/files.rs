@@ -178,7 +178,7 @@ async fn read_as_user(shell: &str, path: &Path, user: &TargetUser) -> ReadFileRe
     let stderr = stderr_of(&stderr);
     // Only a path that does not exist is "not found": a file that exists but belongs to another user is exactly what
     // asking for `as_user` is meant to surface as a denial, and calling it missing would be a lie.
-    if stderr.contains("No such file or directory") {
+    if is_missing_file(&stderr) {
         return ReadFileResponse::NotFound;
     }
     ReadFileResponse::Denied(backend(format!(
@@ -251,6 +251,14 @@ fn spawn_as_user(shell: &str, script: &str, user: &TargetUser, stdin: Stdio) -> 
     command
         .spawn()
         .map_err(|e| backend(format!("failed to start {shell} as {}: {e}", user.name())))
+}
+
+/// Whether a shell's stderr says the path does not exist.
+///
+/// bash and busybox print `No such file or directory`, while dash (the `/bin/sh` on Debian and Ubuntu) prints
+/// `cannot open <path>: No such file` for a failed redirection. Neither matches a permission or directory error.
+fn is_missing_file(stderr: &str) -> bool {
+    stderr.contains("No such file")
 }
 
 fn stderr_of(stderr: &[u8]) -> String {
