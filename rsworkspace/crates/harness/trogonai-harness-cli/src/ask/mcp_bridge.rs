@@ -437,6 +437,13 @@ impl DynamicToolCatalog for HeadlessMcpCatalog {
         }
     }
 
+    async fn nearest(&self, name: &str, access: Access<'_>) -> Vec<String> {
+        let directory = HeadlessMcpDirectory {
+            seams: self.seams.clone(),
+        };
+        trogonai_harness_mcp::runtime::nearest_tools(&directory, name, access).await
+    }
+
     async fn schema_for(
         &self,
         name: &str,

@@ -617,6 +617,49 @@ pub trait DynamicToolCatalog {
         access: Access<'_>,
         cancel: Option<&CancelToken>,
     ) -> Result<Option<ToolSchemaResult>, RuntimeError>;
+
+    /// The reachable tools `name` most resembles, best first, for a caller
+    /// that asked for a tool by a name nothing has.
+    ///
+    /// Nothing named here is selected for the model. A catalogue with no
+    /// directory to look in names nothing.
+    async fn nearest(&self, name: &str, access: Access<'_>) -> Vec<String> {
+        let _ = (name, access);
+        Vec::new()
+    }
+}
+
+/// How many reachable tools a request for an unknown name is answered with.
+pub const NEAREST_TOOLS: usize = 3;
+
+/// Longest unknown name that is searched for, in bytes: past what any tool is
+/// named, a "name" is no guess at one.
+pub const LONGEST_GUESS_BYTES: usize = 256;
+
+/// The reachable tools in `directory` that `name` most resembles, best first.
+///
+/// A guess is usually the right words joined the wrong way, often a tool's
+/// name without its `mcp_<server>_` prefix, so it is searched for as words.
+/// The directory answers within `access` and selects nothing, so this names
+/// nothing a search would not, and costs the model's context nothing.
+pub async fn nearest_tools(directory: &dyn DynamicToolDirectory, name: &str, access: Access<'_>) -> Vec<String> {
+    // Every tool's name starts with `mcp`, so that word tells none apart.
+    // A query with no words, or too long to prepare, matches everything.
+    let words = name
+        .strip_prefix("mcp")
+        .unwrap_or(name)
+        .trim_start_matches(|c: char| !c.is_ascii_alphanumeric());
+    if words.is_empty() || words.len() > LONGEST_GUESS_BYTES {
+        return Vec::new();
+    }
+    let search = DirectorySearch {
+        text: words,
+        server: None,
+        limit: NEAREST_TOOLS,
+        detail: SearchDetail::Name,
+    };
+    let found = directory.search(search, access).await.unwrap_or_default();
+    found.into_iter().map(|tool| tool.name).collect()
 }
 
 /// One MCP server, as a program browsing the catalogue sees it.
