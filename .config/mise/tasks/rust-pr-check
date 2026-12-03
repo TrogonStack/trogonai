@@ -21,8 +21,8 @@ RSWS="$ROOT/rsworkspace"
 # shellcheck source=../lib/rustup-path.sh
 source "$ROOT/.config/mise/lib/rustup-path.sh"
 
-if [[ ! -d "$RSWS/crates/$CRATE" ]]; then
-    echo "FAIL: crate '$CRATE' not found under $RSWS/crates/" >&2
+if ! cargo pkgid --manifest-path "$RSWS/Cargo.toml" "$CRATE" >/dev/null 2>&1; then
+    echo "FAIL: crate '$CRATE' is not a package in $RSWS" >&2
     exit 2
 fi
 
