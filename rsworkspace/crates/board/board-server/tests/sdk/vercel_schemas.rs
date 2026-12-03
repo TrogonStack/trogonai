@@ -6,6 +6,17 @@ use std::{path::PathBuf, sync::Arc};
 use trogon_std::env::{ReadEnv, SystemEnv};
 use ulid::Ulid;
 
+pub(super) fn hosting_package() -> anyhow::Result<PathBuf> {
+    SystemEnv
+        .var_os("BOARD_TEST_HOSTING_PACKAGE")
+        .map_or_else(
+            || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../../tsworkspace/packages/board-hosting"),
+            PathBuf::from,
+        )
+        .canonicalize()
+        .context("build tsworkspace/packages/board-hosting or set BOARD_TEST_HOSTING_PACKAGE")
+}
+
 pub(super) struct Fixture {
     _broker: common::Server,
     server: tokio::task::AbortHandle,

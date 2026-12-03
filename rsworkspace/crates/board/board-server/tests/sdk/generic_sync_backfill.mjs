@@ -8,7 +8,7 @@ const {z}=await import(pathToFileURL(require.resolve('zod')));
 const settings=z.object({url:z.string().url(),channel:z.string().min(1),key:z.string().min(1),token:z.string().min(1)}).parse({url,channel,key,token:process.env.BOARD_GENERIC_SYNC_TOKEN});
 assert.equal(require('@vercel/board/package.json').version,'0.57.0');
 const {SyncProvider}=await import(pathToFileURL(require.resolve('@vercel/board/sync')));
-const {trogonBoard}=await import(pathToFileURL(join(hosting,'src/index.ts')));
+const {trogonBoard}=await import(pathToFileURL(createRequire(join(hosting, 'package.json')).resolve('@trogonai/board-hosting')));
 const sent=[];
 const seen=[];
 class Provider extends SyncProvider {

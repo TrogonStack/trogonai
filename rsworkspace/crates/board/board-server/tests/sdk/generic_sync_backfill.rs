@@ -5,7 +5,7 @@ use trogon_std::env::{ReadEnv, SystemEnv};
 use super::{CHANNEL, Connector, KEY};
 
 #[tokio::test]
-#[ignore = "requires BOARD_TEST_HOSTING_PACKAGE and BOARD_TEST_VERCEL_PACKAGE"]
+#[ignore = "requires the built native board-hosting package and BOARD_TEST_VERCEL_PACKAGE"]
 async fn stock_sdk_backfills_a_new_target_and_preserves_no_sync_delivery_suppression() -> anyhow::Result<()> {
     let connector = Connector::start().await?;
     connector
@@ -13,12 +13,7 @@ async fn stock_sdk_backfills_a_new_target_and_preserves_no_sync_delivery_suppres
         .send()
         .await?
         .error_for_status()?;
-    let hosting = std::path::PathBuf::from(
-        SystemEnv
-            .var_os("BOARD_TEST_HOSTING_PACKAGE")
-            .context("set BOARD_TEST_HOSTING_PACKAGE")?,
-    )
-    .canonicalize()?;
+    let hosting = crate::vercel_schemas_tests::hosting_package()?;
     let package = std::path::PathBuf::from(
         SystemEnv
             .var_os("BOARD_TEST_VERCEL_PACKAGE")

@@ -59,7 +59,7 @@ async fn generic_http_intake_keeps_the_live_source_lease_on_callback_writes() ->
 }
 
 #[tokio::test]
-#[ignore = "requires BOARD_TEST_HOSTING_PACKAGE and BOARD_TEST_VERCEL_PACKAGE"]
+#[ignore = "requires the built native board-hosting package and BOARD_TEST_VERCEL_PACKAGE"]
 async fn stock_sdk_lifecycle_and_callback_writes_keep_native_intake_authority() -> anyhow::Result<()> {
     let connector = Connector::start().await?;
     connector
@@ -73,12 +73,7 @@ async fn stock_sdk_lifecycle_and_callback_writes_keep_native_intake_authority() 
     connector.http.post(format!("{}/inbox/{KEY}",connector.fixture.mount)).bearer_auth(&connector.token)
         .json(&json!({"events":[{"id":"generic-lifecycle-event","raw":{"marker":"generic-lifecycle"},"event":{"kind":"lifecycle","channel":source,"thread":external_thread,"type":"opened","title":"Native lifecycle root","url":null,"body":"Lifecycle body","labels":{"state":"open"},"unset":[],"reply":null,"createRoot":true,"author":author("author-person","External author")}}]}))
         .send().await?.error_for_status()?;
-    let hosting = std::path::PathBuf::from(
-        SystemEnv
-            .var_os("BOARD_TEST_HOSTING_PACKAGE")
-            .context("set BOARD_TEST_HOSTING_PACKAGE")?,
-    )
-    .canonicalize()?;
+    let hosting = crate::vercel_schemas_tests::hosting_package()?;
     let package = std::path::PathBuf::from(
         SystemEnv
             .var_os("BOARD_TEST_VERCEL_PACKAGE")

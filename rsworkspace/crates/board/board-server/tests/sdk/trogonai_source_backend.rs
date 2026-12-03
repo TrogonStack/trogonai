@@ -139,7 +139,7 @@ impl Bridge {
 }
 
 #[tokio::test]
-#[ignore = "requires BOARD_TEST_HOSTING_PACKAGE and BOARD_TEST_VERCEL_PACKAGE"]
+#[ignore = "requires the built native board-hosting package and BOARD_TEST_VERCEL_PACKAGE"]
 async fn stock_hosted_intake_creates_first_roots_and_materializes_first_seen_replies() -> Result<()> {
     let bridge = Bridge {
         auth: Arc::new(TestAuthority {
@@ -147,12 +147,7 @@ async fn stock_hosted_intake_creates_first_roots_and_materializes_first_seen_rep
             observer: Ulid::new().to_string(),
         }),
         http: Client::new(),
-        hosting: PathBuf::from(
-            SystemEnv
-                .var_os("BOARD_TEST_HOSTING_PACKAGE")
-                .context("set BOARD_TEST_HOSTING_PACKAGE")?,
-        )
-        .canonicalize()?,
+        hosting: crate::vercel_schemas_tests::hosting_package()?,
         package: PathBuf::from(
             SystemEnv
                 .var_os("BOARD_TEST_VERCEL_PACKAGE")

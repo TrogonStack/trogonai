@@ -22,7 +22,7 @@ async fn stock_workload_report_exercises_every_generic_sync_case() -> anyhow::Re
 }
 
 #[tokio::test]
-#[ignore = "requires BOARD_TEST_HOSTING_PACKAGE and BOARD_TEST_VERCEL_PACKAGE"]
+#[ignore = "requires the built native board-hosting package and BOARD_TEST_VERCEL_PACKAGE"]
 async fn stock_mounted_workload_report_exercises_every_generic_sync_case() -> anyhow::Result<()> {
     run_report(true).await
 }
@@ -87,11 +87,7 @@ async fn run_report(mounted: bool) -> anyhow::Result<()> {
             .arg(package)
             .args([&mount, CHANNEL, &mutate, principal]);
         if mounted {
-            command.arg(
-                SystemEnv
-                    .var_os("BOARD_TEST_HOSTING_PACKAGE")
-                    .context("set BOARD_TEST_HOSTING_PACKAGE")?,
-            );
+            command.arg(crate::vercel_schemas_tests::hosting_package()?);
         }
         command
             .env("BOARD_TOKEN", token)

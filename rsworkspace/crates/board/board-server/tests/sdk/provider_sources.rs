@@ -342,13 +342,13 @@ async fn source_access_rechecks_the_connector_grant_and_global_manager_access() 
 }
 
 #[tokio::test]
-#[ignore = "requires BOARD_TEST_HOSTING_PACKAGE and BOARD_TEST_VERCEL_PACKAGE"]
+#[ignore = "requires the built native board-hosting package and BOARD_TEST_VERCEL_PACKAGE"]
 async fn stock_source_helpers_use_native_authorization_before_provider_callbacks() -> anyhow::Result<()> {
     run_stock_source_helpers(Fixture::start_as("vercel:user:provider-manager").await?).await
 }
 
 #[tokio::test]
-#[ignore = "requires BOARD_TEST_HOSTING_PACKAGE and BOARD_TEST_VERCEL_PACKAGE"]
+#[ignore = "requires the built native board-hosting package and BOARD_TEST_VERCEL_PACKAGE"]
 async fn stock_source_helpers_project_a_configured_user_without_changing_the_native_identity() -> anyhow::Result<()> {
     let fixture = Fixture::start_with_bindings(
         "owner",
@@ -564,11 +564,7 @@ async fn run_stock_source_helpers(fixture: Fixture) -> anyhow::Result<()> {
     use anyhow::{Context, ensure};
     use trogon_std::env::{ReadEnv, SystemEnv};
 
-    let hosting = PathBuf::from(
-        SystemEnv
-            .var_os("BOARD_TEST_HOSTING_PACKAGE")
-            .context("set BOARD_TEST_HOSTING_PACKAGE")?,
-    );
+    let hosting = crate::vercel_schemas_tests::hosting_package()?;
     let package = PathBuf::from(
         SystemEnv
             .var_os("BOARD_TEST_VERCEL_PACKAGE")

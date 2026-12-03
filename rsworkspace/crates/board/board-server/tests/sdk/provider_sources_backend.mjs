@@ -19,7 +19,7 @@ if (!credentials.success) throw new Error('The provider fixture credentials are 
 assert.equal(createRequire(join(packageDirectory, 'package.json'))('@vercel/board/package.json').version, '0.57.0');
 const stock = createRequire(join(packageDirectory, 'package.json')).resolve;
 const { SyncProvider, envelope } = await import(pathToFileURL(stock('@vercel/board/sync')));
-const { trogonBoard } = await import(pathToFileURL(join(hosting, 'src/index.ts')));
+const { trogonBoard } = await import(pathToFileURL(createRequire(join(hosting, 'package.json')).resolve('@trogonai/board-hosting')));
 
 const key = 'provider-source';
 const app = 'http://provider-board.fixture.invalid/api/board';
