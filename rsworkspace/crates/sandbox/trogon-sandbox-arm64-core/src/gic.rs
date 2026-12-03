@@ -103,9 +103,17 @@ impl Gic {
         }
     }
 
+    fn separate_group_one_binary_point(&self) -> u8 {
+        // Older snapshots encode two without changing the effective preemption boundary.
+        self.bpr[1].max(3)
+    }
+
     fn group_priority(&self, irq: Interrupt) -> u8 {
-        let group = usize::from(irq.group1 && self.ctlr & 1 == 0);
-        let subpriority_bits = self.bpr[group] + 1;
+        let subpriority_bits = if irq.group1 && self.ctlr & 1 == 0 {
+            self.separate_group_one_binary_point()
+        } else {
+            self.bpr[0] + 1
+        };
         irq.priority & (u16::from(u8::MAX) << subpriority_bits) as u8
     }
 
@@ -160,7 +168,8 @@ impl Gic {
         let Some(irq) = self.inputs.get(id as usize) else {
             return;
         };
-        if !irq.active || usize::from(irq.group1) != group {
+        // Split deactivation can precede the CPU-interface priority drop.
+        if usize::from(irq.group1) != group || (self.ctlr & 2 == 0 && !irq.active) {
             return;
         }
         let priorities = &mut self.active_priorities[group];
@@ -193,7 +202,11 @@ impl Gic {
             0xd538cb60 => self.running_priority().into(),
             0xd538cc00 => self.acknowledge(1),
             0xd538cc40 => self.next[1],
-            0xd538cc60 => self.bpr[usize::from(self.ctlr & 1 == 0)].into(),
+            0xd538cc60 => u32::from(if self.ctlr & 1 == 0 {
+                self.separate_group_one_binary_point()
+            } else {
+                (self.bpr[0] + 1).min(7)
+            }),
             0xd538cc80 => (4 << 8) | u32::from(self.ctlr), // ICC_CTLR_EL1, PRIbits=5
             0xd538cca0 => 7,                               // ICC_SRE_EL1
             0xd538ccc0 => u32::from(self.cpu & 1),
@@ -223,7 +236,7 @@ impl Gic {
             0xd518cc20 => self.end_interrupt(1, (value & 0xff_ffff) as u32),
             0xd518cc60 => {
                 if self.ctlr & 1 == 0 {
-                    self.bpr[1] = ((value & 7) as u8).max(2);
+                    self.bpr[1] = ((value & 7) as u8).max(3);
                 }
             }
             0xd518cc80 => self.ctlr = value as u8 & 3,
