@@ -1132,3 +1132,164 @@ async fn generic_new_imports_reject_detached_subthreads_without_breaking_retaine
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn generic_new_import_subthread_is_a_strict_descendant_of_its_thread() -> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    let mut input = fixture.post();
+    input.origin = Some(
+        ConnectorOriginInput {
+            channel: Some("generic:room".into()),
+            thread: "generic:room:discussion".into(),
+            message: "message/one".into(),
+            subthread: Some("generic:room:discussion".into()),
+            context: None,
+        }
+        .try_into()?,
+    );
+    assert!(
+        fixture
+            .store
+            .import_connector_root(BOARD, &fixture.connector, input)
+            .await
+            .is_err(),
+        "an equal thread is not a subthread"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn generic_new_import_with_an_origin_requires_its_from_key() -> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    let mut input = fixture.post();
+    input.from = None;
+    assert!(
+        fixture
+            .store
+            .import_connector_root(BOARD, &fixture.connector, input)
+            .await
+            .is_err(),
+        "a platform origin must name its source sync key"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn generic_sync_can_react_label_and_link_native_messages_without_taking_edit_authorship() -> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    let manager = caller(Principal::Person("manager".to_owned().try_into()?));
+    let native = fixture
+        .store
+        .write_message(
+            BOARD,
+            &manager,
+            "thr-01jd0000000000000000000010",
+            None,
+            board_domain::thread::ThreadAction::Post {
+                channel: fixture.channel.as_str().into(),
+                content: Content {
+                    markdown: "Ordinary native root".into(),
+                    ..Default::default()
+                },
+                labels: Default::default(),
+            },
+        )
+        .await?;
+    let link = board_domain::thread::ConnectorLinkInput {
+        url: "https://example.invalid/provider".into(),
+        message: None,
+        snapshot: None,
+        unavailable: None,
+    }
+    .try_into()?;
+    let mut outcomes = Vec::new();
+    for (name, mutation) in [
+        (
+            "react",
+            ConnectorMutationInput::React {
+                emoji: "thumbsup".to_owned().try_into()?,
+                change: ConnectorReaction::Add,
+            },
+        ),
+        (
+            "labels",
+            ConnectorMutationInput::Labels {
+                changes: BTreeMap::from([("provider".into(), Some("observed".into()))]),
+                expected: Default::default(),
+            },
+        ),
+        ("links", ConnectorMutationInput::Links { links: vec![link] }),
+    ] {
+        let mut input = change(mutation);
+        input.from = None;
+        input.target = ConnectorTargetInput::Message(&native.message_id);
+        let result = fixture
+            .store
+            .change_connector_message(BOARD, &fixture.connector, input)
+            .await;
+        outcomes.push((
+            name,
+            result.is_ok_and(|message| message.as_deref() == Some(native.message_id.as_str())),
+        ));
+    }
+    assert!(
+        outcomes.iter().all(|(_, accepted)| *accepted),
+        "native sync mutation results: {outcomes:?}"
+    );
+    let state = fixture.store.thread_state(BOARD, &native.thread_id).await?;
+    assert_eq!(state.root().unwrap().author, "manager");
+    assert_eq!(
+        state.root().unwrap().labels.get("provider").map(String::as_str),
+        Some("observed")
+    );
+    assert_eq!(state.root().unwrap().connector_links().len(), 1);
+    for mutation in [
+        ConnectorMutationInput::Edit {
+            content: Content {
+                markdown: "Cannot edit another author".into(),
+                ..Default::default()
+            },
+            revision: None,
+            mentioned: Default::default(),
+        },
+        ConnectorMutationInput::Delete { revision: None },
+    ] {
+        let mut input = change(mutation);
+        input.from = None;
+        input.target = ConnectorTargetInput::Message(&native.message_id);
+        assert!(
+            fixture
+                .store
+                .change_connector_message(BOARD, &fixture.connector, input)
+                .await
+                .is_err()
+        );
+    }
+    fixture
+        .store
+        .mutate_board(
+            BOARD,
+            &manager,
+            BoardAction::SetConnectorSync(ConnectorSyncGrant {
+                channel: fixture.channel.clone(),
+                workload_id: "connector".to_owned().try_into()?,
+                key: KEY.into(),
+                enabled: false,
+            }),
+        )
+        .await?;
+    let mut revoked = change(ConnectorMutationInput::Labels {
+        changes: BTreeMap::from([("provider".into(), Some("revoked".into()))]),
+        expected: Default::default(),
+    });
+    revoked.from = None;
+    revoked.target = ConnectorTargetInput::Message(&native.message_id);
+    assert!(
+        fixture
+            .store
+            .change_connector_message(BOARD, &fixture.connector, revoked)
+            .await
+            .is_err()
+    );
+    Ok(())
+}
