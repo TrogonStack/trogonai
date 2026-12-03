@@ -2,14 +2,23 @@
 
 use super::*;
 
-use crate::constants::FINISH_REVIEW_LIMIT;
-use trogonai_harness_types::ToolActivityKind;
+use crate::constants::{FINISH_REVIEW_LIMIT, FINISH_REVIEW_MIN_STEPS};
+use trogonai_harness_types::{ToolActivityKind, ToolCall, ToolCallId};
 
-fn stepped(tool: &str) -> ProviderCompletion {
+/// A step calling `tool` with `arguments`.
+fn tool_step(id: &str, tool: &str, arguments: String) -> ProviderCompletion {
     ProviderCompletion {
-        tool_calls: vec![crate::tool_batch::tests::call("a-call", tool)],
+        tool_calls: vec![ToolCall::local(
+            ToolCallId::new(id).expect("a call id"),
+            crate::tool_batch::tests::tool(tool),
+            arguments,
+        )],
         ..answering(Some("working"), FinishReason::ToolCalls)
     }
+}
+
+fn stepped(tool: &str) -> ProviderCompletion {
+    tool_step("a-call", tool, "{}".to_owned())
 }
 
 /// A tool that changes something and runs as an ordinary call, not through the file mutation path.
@@ -25,6 +34,21 @@ fn checked() -> ProviderCompletion {
 
 fn done(text: &str) -> ProviderCompletion {
     answering(Some(text), FinishReason::Stop)
+}
+
+/// The read-only steps that, with one changing step after them, bring a turn to the length a
+/// review needs.
+const WARM_UP: usize = FINISH_REVIEW_MIN_STEPS - 1;
+
+/// A read-only step that reads something no earlier step read, so the turn does not stop it as
+/// a repeat.
+fn looked(step: usize) -> ProviderCompletion {
+    tool_step(&format!("look-{step}"), "read_file", format!(r#"{{"step":{step}}}"#))
+}
+
+/// `answers` after a turn has already run [`WARM_UP`] read-only steps.
+fn after_warm_up(answers: impl IntoIterator<Item = ProviderCompletion>) -> Vec<ProviderCompletion> {
+    (0..WARM_UP).map(looked).chain(answers).collect()
 }
 
 fn reviewing() -> RuntimeConfig {
@@ -67,11 +91,11 @@ fn run(config: &RuntimeConfig, answers: Vec<ProviderCompletion>) -> (Rig, Vec<Pr
 fn an_answer_after_changes_is_sent_back_once_for_a_review() {
     let (rig, requests) = run(
         &reviewing(),
-        vec![changed(), done("all done"), done("checked, all done")],
+        after_warm_up([changed(), done("all done"), done("checked, all done")]),
     );
 
-    assert_eq!(requests.len(), 3);
-    assert_eq!(requests.iter().map(reviews).collect::<Vec<_>>(), [0, 0, 1]);
+    assert_eq!(requests.len(), WARM_UP + 3);
+    assert_eq!(requests[WARM_UP..].iter().map(reviews).collect::<Vec<_>>(), [0, 0, 1]);
     let last = requests.last().unwrap();
     let answered = last
         .messages
@@ -92,9 +116,9 @@ fn changes_after_a_review_earn_another_until_the_limit() {
         answers.push(changed());
         answers.push(done(&format!("done {round}")));
     }
-    let (rig, requests) = run(&reviewing(), answers);
+    let (rig, requests) = run(&reviewing(), after_warm_up(answers));
 
-    assert_eq!(requests.len(), 2 * (FINISH_REVIEW_LIMIT + 1));
+    assert_eq!(requests.len(), WARM_UP + 2 * (FINISH_REVIEW_LIMIT + 1));
     assert_eq!(reviews(requests.last().unwrap()), FINISH_REVIEW_LIMIT);
     assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
     assert!(rig.said.text().contains(&format!("done {FINISH_REVIEW_LIMIT}")));
@@ -104,23 +128,36 @@ fn changes_after_a_review_earn_another_until_the_limit() {
 fn a_review_answered_with_checks_alone_ends_the_turn() {
     let (rig, requests) = run(
         &reviewing(),
-        vec![changed(), done("all done"), checked(), done("checked, all done")],
+        after_warm_up([changed(), done("all done"), checked(), done("checked, all done")]),
     );
 
-    assert_eq!(requests.len(), 4);
+    assert_eq!(requests.len(), WARM_UP + 4);
     assert_eq!(reviews(requests.last().unwrap()), 1);
     assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
 }
 
 #[test]
 fn a_turn_that_changed_nothing_is_not_reviewed() {
-    for answers in [vec![done("hello")], vec![checked(), done("it says hello")]] {
+    for answers in [
+        vec![done("hello")],
+        vec![checked(), done("it says hello")],
+        after_warm_up([checked(), done("it says hello")]),
+    ] {
         let expected = answers.len();
         let (rig, requests) = run(&reviewing(), answers);
 
         assert_eq!(requests.len(), expected);
         assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
     }
+}
+
+#[test]
+fn a_short_turn_that_changed_something_is_not_reviewed() {
+    let (rig, requests) = run(&reviewing(), vec![changed(), done("all done")]);
+
+    assert_eq!(requests.len(), 2);
+    assert!(requests.iter().all(|request| reviews(request) == 0));
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
 }
 
 #[test]
