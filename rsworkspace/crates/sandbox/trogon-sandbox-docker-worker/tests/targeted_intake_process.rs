@@ -1,8 +1,8 @@
 #![cfg(unix)]
 
-mod image_support;
 #[path = "targeted_process_support/authority.rs"]
 mod authority;
+mod image_support;
 use authority::*;
 
 use std::collections::BTreeSet;

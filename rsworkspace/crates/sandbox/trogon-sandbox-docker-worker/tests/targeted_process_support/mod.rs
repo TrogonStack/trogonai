@@ -352,7 +352,11 @@ impl Native {
     pub async fn new(owner: String) -> anyhow::Result<Self> {
         let docker = bollard::Docker::connect_with_defaults()?;
         tokio::time::timeout(Duration::from_secs(5), docker.ping()).await??;
-        tokio::time::timeout(Duration::from_secs(300), crate::image_support::ensure_image(&docker, IMAGE)).await??;
+        tokio::time::timeout(
+            Duration::from_secs(300),
+            crate::image_support::ensure_image(&docker, IMAGE),
+        )
+        .await??;
         Ok(Self {
             docker,
             owner,
