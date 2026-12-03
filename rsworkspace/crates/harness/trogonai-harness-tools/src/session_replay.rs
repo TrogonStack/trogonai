@@ -108,7 +108,7 @@ impl SessionReplayStore {
 
     /// Keeps spools among the children of the session kept in `session_dir`.
     #[cfg(test)]
-    fn of(
+    pub(crate) fn of(
         session_dir: Arc<dyn PrivateDirHandle>,
         display_session_path: impl Into<String>,
         entropy: Arc<dyn Entropy>,

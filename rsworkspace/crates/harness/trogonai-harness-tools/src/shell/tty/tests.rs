@@ -12,6 +12,8 @@ use trogonai_harness_terminal::client::ClientHost;
 use trogonai_harness_tooling::command_admission::{
     AdmissionFingerprint, CommandContext, CommandExecutionAuthority, CommandExecutionMode, ShellAuthorizationSource,
 };
+use trogonai_harness_tooling::command_replay::UnsavedReplay;
+use trogonai_harness_tooling::managed_execution::Runtime;
 
 use std::path::Path;
 
@@ -143,7 +145,6 @@ fn with_unreachable_host<R>(body: impl FnOnce(&mut ShellTerminalWiring<'_, '_>) 
         profile_user: AuthorityText::new("profile-user").expect("a profile"),
         workspace_root: AbsolutePath::new("/tmp").expect("a workspace root"),
         transport_role: TransportRole::Interactive,
-        replay_capability: None,
         entropy: &entropy,
         clock: &clock,
         timer: &timer,
@@ -192,7 +193,7 @@ fn execution_context<'a>(
         max_tool_result_bytes: 16 * 1024,
         command_timeout_ms: None,
         command_artifacts: None,
-        replay_capability: None,
+        replay_capability: Arc::new(UnsavedReplay),
         cancel_flag: None,
         publish_command_result: false,
         publish_tool_result_memory: false,
@@ -272,7 +273,7 @@ fn index_lost(runtime: &Runtime) {
         max_output_bytes: 4096,
         published_running: true,
         capacity_reserved: false,
-        replay_capability: None,
+        replay_capability: Arc::new(UnsavedReplay),
     }))
     .expect("a lost terminal indexes");
     runtime

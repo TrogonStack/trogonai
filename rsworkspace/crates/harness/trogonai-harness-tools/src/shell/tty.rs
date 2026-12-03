@@ -31,8 +31,7 @@ use trogonai_harness_terminal::shell::{Backend, ReturnCondition, ShellSpec};
 use trogonai_harness_terminal::store::profile_store::OwnerAuthorityReload;
 use trogonai_harness_terminal::text::{AbsolutePath, AuthorityText, CommandText, NotBoundedText, ShellPath};
 use trogonai_harness_tooling::command_admission::{CommandContext, CommandExecutionAuthority, CommandExecutionMode};
-use trogonai_harness_tooling::command_replay::ReplaySpoolStore;
-use trogonai_harness_tooling::managed_execution::{PreparedSnapshot, Runtime, SnapshotState, TtyCursor, TtyUpdate};
+use trogonai_harness_tooling::managed_execution::{PreparedSnapshot, SnapshotState, TtyCursor, TtyUpdate};
 use trogonai_harness_tooling::shell_snapshot::StartupApproval;
 use trogonai_harness_types::SessionId;
 
@@ -60,8 +59,6 @@ pub struct ShellTerminalWiring<'a, 'client> {
     pub workspace_root: AbsolutePath,
     /// How the person is talking to trogonai.
     pub transport_role: TransportRole,
-    /// Where a newly registered run's replay bytes are spooled.
-    pub replay_capability: Option<Arc<dyn ReplaySpoolStore>>,
     /// Where the proof of a newly minted owner-catalog claim comes from.
     pub entropy: &'a dyn Entropy,
     /// What the store reads the time from.
@@ -207,15 +204,7 @@ pub async fn call_tty_run(
     let runtime = Arc::clone(&ctx.runtime);
     let result = async {
         let initial_state = managed_observer::snapshot_state(&started.session, Some(started.outcome));
-        let observed = observe_tty(
-            wiring,
-            &ctx.runtime,
-            ctx.max_command_output_bytes,
-            &session_id,
-            initial_state,
-            None,
-        )
-        .await?;
+        let observed = observe_tty(wiring, &ctx, &session_id, initial_state, None).await?;
         finalize_completed_tty(wiring, &session_id, observed.state).await?;
         let prepared = ctx
             .runtime
@@ -232,7 +221,7 @@ pub async fn call_tty_run(
                 max_output_bytes: ctx.max_command_output_bytes,
                 published_running: observed.state == SnapshotState::Running,
                 capacity_reserved: true,
-                replay_capability: wiring.replay_capability.clone(),
+                replay_capability: Arc::clone(&ctx.replay_capability),
             })
             .await
             .map_err(|error| ShellCallError::Runtime(runtime_failure(&error)))?;
@@ -359,15 +348,7 @@ pub async fn call_tty_interact(
         if accepted_bytes.is_some() && yield_time_ms == 0 {
             wiring.timer.sleep(Duration::from_millis(100)).await;
         }
-        observe_tty(
-            wiring,
-            &ctx.runtime,
-            ctx.max_command_output_bytes,
-            session_id,
-            state,
-            ctx.runtime.tty_cursor_for(session_id),
-        )
-        .await
+        observe_tty(wiring, &ctx, session_id, state, ctx.runtime.tty_cursor_for(session_id)).await
     }
     .await;
     if ctx.runtime.external_wait_preempted(session_id, waiter_id) {
@@ -392,7 +373,7 @@ pub async fn call_tty_interact(
             max_output_bytes: ctx.max_command_output_bytes,
             published_running: true,
             capacity_reserved: false,
-            replay_capability: None,
+            replay_capability: Arc::clone(&ctx.replay_capability),
         })
         .await
         .map_err(|error| ShellCallError::Runtime(runtime_failure(&error)))?;
@@ -436,8 +417,7 @@ pub async fn call_tty_stop(
     let stopped_status = status_from_outcome(wait_result.outcome);
     let observed = observe_tty(
         wiring,
-        &ctx.runtime,
-        ctx.max_command_output_bytes,
+        &ctx,
         session_id,
         managed_observer::snapshot_state(&wait_result.session, Some(wait_result.outcome)),
         ctx.runtime.tty_cursor_for(session_id),
@@ -468,7 +448,7 @@ pub async fn call_tty_stop(
             max_output_bytes: ctx.max_command_output_bytes,
             published_running: true,
             capacity_reserved: false,
-            replay_capability: None,
+            replay_capability: Arc::clone(&ctx.replay_capability),
         })
         .await
         .map_err(|error| ShellCallError::Runtime(runtime_failure(&error)))?;
@@ -484,7 +464,7 @@ pub async fn ensure_owned_tty_indexed(
     if ctx.runtime.state_for(session_id).is_some() {
         return Ok(());
     }
-    let mut observer = observer(wiring, &ctx.runtime, ctx.max_command_output_bytes);
+    let mut observer = observer(wiring, ctx);
     let synced = observer.sync_owned().await;
     if ctx.runtime.state_for(session_id).is_none()
         && let Ok(session) = SessionId::new(session_id)
@@ -502,7 +482,7 @@ pub async fn refresh_tty_execution(
     session_id: &str,
     command: &str,
 ) -> Result<(), ShellCallError> {
-    let mut observer = observer(wiring, &ctx.runtime, ctx.max_command_output_bytes);
+    let mut observer = observer(wiring, ctx);
     observer.refresh(session_id, command).await.map_err(map_observe_error)?;
     Ok(())
 }
@@ -529,7 +509,7 @@ async fn finish_terminal_tty_interact(
             max_output_bytes: ctx.max_command_output_bytes,
             published_running: true,
             capacity_reserved: false,
-            replay_capability: None,
+            replay_capability: Arc::clone(&ctx.replay_capability),
         })
         .await
         .map_err(|error| ShellCallError::Runtime(runtime_failure(&error)))?;
@@ -559,7 +539,7 @@ pub async fn finish_terminal_tty_stop(
             max_output_bytes: ctx.max_command_output_bytes,
             published_running: true,
             capacity_reserved: false,
-            replay_capability: None,
+            replay_capability: Arc::clone(&ctx.replay_capability),
         })
         .await
         .map_err(|error| ShellCallError::Runtime(runtime_failure(&error)))?;
@@ -816,19 +796,18 @@ async fn close_tty_best_effort(wiring: &mut ShellTerminalWiring<'_, '_>, session
 
 fn observer<'a, 'w, 'client>(
     wiring: &'a mut ShellTerminalWiring<'w, 'client>,
-    runtime: &'a Runtime,
-    max_output_bytes: usize,
+    ctx: &'a ShellExecutionContext<'_>,
 ) -> Observer<'a, 'client> {
     Observer {
         terminal_client: wiring.terminal_client,
-        managed_runtime: runtime,
+        managed_runtime: &ctx.runtime,
         owner: wiring.owner,
-        replay_capability: wiring.replay_capability.clone(),
+        replay_capability: Arc::clone(&ctx.replay_capability),
         profile_user: wiring.profile_user.clone(),
         durable_session_id: wiring.durable_session_id.clone(),
         workspace_root: wiring.workspace_root.clone(),
         transport_role: wiring.transport_role,
-        max_output_bytes,
+        max_output_bytes: ctx.max_command_output_bytes,
         entropy: wiring.entropy,
         clock: wiring.clock,
         timer: wiring.timer,
@@ -839,15 +818,14 @@ fn observer<'a, 'w, 'client>(
 
 async fn observe_tty<'a, 'w, 'client>(
     wiring: &'a mut ShellTerminalWiring<'w, 'client>,
-    runtime: &'a Runtime,
-    max_output_bytes: usize,
+    ctx: &'a ShellExecutionContext<'_>,
     session_id: &str,
     state: SnapshotState,
     previous_cursor: Option<TtyCursor>,
 ) -> Result<managed_observer::Observation, ShellCallError> {
     let session =
         SessionId::new(session_id).map_err(|_| ShellCallError::Runtime(runtime_failure(&InvalidBackendError)))?;
-    observer(wiring, runtime, max_output_bytes)
+    observer(wiring, ctx)
         .observe(&session, state, previous_cursor)
         .await
         .map_err(map_observe_error)

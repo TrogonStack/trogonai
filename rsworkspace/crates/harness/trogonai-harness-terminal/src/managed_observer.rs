@@ -160,7 +160,7 @@ pub struct Observer<'obs, 'host> {
     /// The private state the session's terminal authority is filed in.
     pub owner: &'obs mut SessionChildCapability,
     /// Where a newly registered run's replay bytes are spooled.
-    pub replay_capability: Option<Arc<dyn ReplaySpoolStore>>,
+    pub replay_capability: Arc<dyn ReplaySpoolStore>,
     /// The profile the session is running under.
     pub profile_user: AuthorityText,
     /// The session that opened the terminals.
@@ -259,7 +259,7 @@ impl Observer<'_, '_> {
                 max_output_bytes: self.max_output_bytes,
                 published_running: true,
                 capacity_reserved: false,
-                replay_capability: None,
+                replay_capability: Arc::clone(&self.replay_capability),
             })
             .await?;
         Ok(())

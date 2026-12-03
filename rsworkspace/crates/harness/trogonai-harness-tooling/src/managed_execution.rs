@@ -25,7 +25,7 @@ use crate::command_artifact::CommandArtifacts;
 use crate::command_contract::{CommandStatus, RunCommandResult};
 use crate::command_execution::Machine;
 use crate::command_output::Stream;
-use crate::command_replay::{Capture, ReplaySpoolFile, ReplaySpoolStore, SPOOL_SUFFIX, SpoolError};
+use crate::command_replay::{Capture, ReplaySpoolStore};
 use crate::command_route::{
     PreparedCommand, RouteSettings, RoutedRunError, execute_prepared_command, prepare_authorized_route,
 };
@@ -78,13 +78,12 @@ pub struct StartCapturedInput {
     pub timeout_ms: Option<u64>,
     /// Optional callback for output accepted by the managed run.
     pub on_output_chunk: Option<OutputChunkCallback>,
-    /// Where this run's replay bytes are spooled, when a session offers a place.
+    /// Where this run's replay bytes are spooled.
     ///
-    /// A run given nowhere of its own spools into the runtime's store, which
-    /// lives and dies with the process: its output is deliverable while the
-    /// process is up and gone afterwards. A session that wants the output
-    /// readable by a later one hands its own store in here.
-    pub replay_capability: Option<Arc<dyn ReplaySpoolStore>>,
+    /// The session's own store, so `read_tool_result` can open the handle a
+    /// clipped result names, or [`UnsavedReplay`](crate::command_replay::UnsavedReplay)
+    /// when there is no session, so the result says its output was not saved.
+    pub replay_capability: Arc<dyn ReplaySpoolStore>,
     /// Where output too large to hand back is written, when anywhere is.
     pub artifacts: Option<Arc<dyn CommandArtifacts>>,
     /// Initial observation window.
@@ -161,11 +160,10 @@ pub struct TtyUpdate {
     pub published_running: bool,
     /// Whether admission capacity was reserved before registration.
     pub capacity_reserved: bool,
-    /// Where this run's replay bytes are spooled, when a session offers a place.
+    /// Where this run's replay bytes are spooled.
     ///
-    /// Carries the same meaning it does on [`StartCapturedInput`]: a TTY run
-    /// registered without one replays only for as long as the process lives.
-    pub replay_capability: Option<Arc<dyn ReplaySpoolStore>>,
+    /// Carries the same meaning it does on [`StartCapturedInput`].
+    pub replay_capability: Arc<dyn ReplaySpoolStore>,
 }
 
 impl fmt::Debug for TtyUpdate {
@@ -381,133 +379,6 @@ impl Entry {
     }
 }
 
-#[derive(Default)]
-struct ReplayState {
-    next: u64,
-    files: HashMap<String, Vec<u8>>,
-}
-
-/// Ephemeral replay storage owned by a runtime.
-#[derive(Default)]
-pub struct ReplayStore {
-    state: Mutex<ReplayState>,
-}
-
-struct ReplayFile {
-    store: Arc<ReplayStore>,
-    name: String,
-}
-
-#[async_trait]
-impl ReplaySpoolFile for ReplayFile {
-    async fn write_all(&mut self, bytes: &[u8]) -> Result<(), SpoolError> {
-        self.store
-            .state
-            .lock()
-            .expect("replay store poisoned")
-            .files
-            .get_mut(&self.name)
-            .ok_or(SpoolError::NotFound)?
-            .extend_from_slice(bytes);
-        Ok(())
-    }
-
-    async fn sync(&mut self) -> Result<(), SpoolError> {
-        Ok(())
-    }
-
-    async fn size_bytes(&mut self) -> Result<usize, SpoolError> {
-        self.store
-            .state
-            .lock()
-            .expect("replay store poisoned")
-            .files
-            .get(&self.name)
-            .map(Vec::len)
-            .ok_or(SpoolError::NotFound)
-    }
-
-    async fn read_range(&mut self, offset: usize, len: usize) -> Result<Vec<u8>, SpoolError> {
-        let state = self.store.state.lock().expect("replay store poisoned");
-        let bytes = state.files.get(&self.name).ok_or(SpoolError::NotFound)?;
-        let start = offset.min(bytes.len());
-        let end = start.saturating_add(len).min(bytes.len());
-        Ok(bytes[start..end].to_vec())
-    }
-}
-
-#[async_trait]
-impl ReplaySpoolStore for Arc<ReplayStore> {
-    async fn create_spool(
-        &self,
-    ) -> Result<(trogonai_harness_types::ArtifactHandle, Box<dyn ReplaySpoolFile>), SpoolError> {
-        let name = {
-            let mut state = self.state.lock().expect("replay store poisoned");
-            state.next = state.next.wrapping_add(1).max(1);
-            let name = format!("trogonai-managed-replay-{}{SPOOL_SUFFIX}", state.next);
-            state.files.insert(name.clone(), Vec::new());
-            name
-        };
-        let handle = trogonai_harness_types::ArtifactHandle::new(name.clone(), SPOOL_SUFFIX)
-            .map_err(|_| SpoolError::Refused("the generated replay name is invalid".to_owned()))?;
-        Ok((
-            handle,
-            Box::new(ReplayFile {
-                store: Arc::clone(self),
-                name,
-            }),
-        ))
-    }
-
-    async fn open_spool(
-        &self,
-        handle: &trogonai_harness_types::ArtifactHandle,
-    ) -> Result<Box<dyn ReplaySpoolFile>, SpoolError> {
-        if !self
-            .state
-            .lock()
-            .expect("replay store poisoned")
-            .files
-            .contains_key(handle.as_str())
-        {
-            return Err(SpoolError::NotFound);
-        }
-        Ok(Box::new(ReplayFile {
-            store: Arc::clone(self),
-            name: handle.as_str().to_owned(),
-        }))
-    }
-
-    async fn rename(
-        &self,
-        from: &trogonai_harness_types::ArtifactHandle,
-        to: &trogonai_harness_types::ArtifactHandle,
-    ) -> Result<(), SpoolError> {
-        let mut state = self.state.lock().expect("replay store poisoned");
-        let bytes = state.files.remove(from.as_str()).ok_or(SpoolError::NotFound)?;
-        state.files.insert(to.as_str().to_owned(), bytes);
-        Ok(())
-    }
-
-    async fn delete(&self, handle: &trogonai_harness_types::ArtifactHandle) -> Result<(), SpoolError> {
-        self.state
-            .lock()
-            .expect("replay store poisoned")
-            .files
-            .remove(handle.as_str())
-            .map(|_| ())
-            .ok_or(SpoolError::NotFound)
-    }
-
-    async fn has_indeterminate_entry(&self, handle: &trogonai_harness_types::ArtifactHandle) -> bool {
-        self.state
-            .lock()
-            .expect("replay store poisoned")
-            .files
-            .contains_key(handle.as_str())
-    }
-}
-
 struct RuntimeData {
     entries: HashMap<String, Arc<Entry>>,
     next_reservation_id: u64,
@@ -524,7 +395,6 @@ pub struct Runtime {
     clock: Arc<dyn Clock>,
     timer: Arc<dyn Timer>,
     target_os: TargetOs,
-    replay_store: Arc<ReplayStore>,
 }
 
 impl Runtime {
@@ -549,7 +419,6 @@ impl Runtime {
             clock,
             timer,
             target_os,
-            replay_store: Arc::new(ReplayStore::default()),
         }
     }
 
@@ -565,12 +434,6 @@ impl Runtime {
         let value = data.next_generated_id;
         data.next_generated_id = data.next_generated_id.wrapping_add(1).max(1);
         format!("shell-{value}")
-    }
-
-    /// Returns the ephemeral store behind replay handles.
-    #[must_use]
-    pub fn replay_store(&self) -> Arc<ReplayStore> {
-        Arc::clone(&self.replay_store)
     }
 
     /// Admits and starts a captured execution, or observes the existing identical one.
@@ -616,10 +479,6 @@ impl Runtime {
                 return Err(ManagedExecutionError::ExecutionCapacityExceeded);
             }
             evict_oldest_tombstone(&mut data);
-            let capture_store: Arc<dyn ReplaySpoolStore> = input
-                .replay_capability
-                .clone()
-                .unwrap_or_else(|| Arc::new(Arc::clone(&self.replay_store)));
             let entry = Arc::new(Entry {
                 data: Mutex::new(EntryData {
                     execution_id: input.execution_id.clone(),
@@ -634,7 +493,10 @@ impl Runtime {
                     state: State::Starting,
                     barrier: CompletionBarrier::default(),
                     output: RetainedOutput::new(input.max_output_bytes),
-                    capture: Some(Capture::new(input.max_output_bytes, Some(capture_store))),
+                    capture: Some(Capture::new(
+                        input.max_output_bytes,
+                        Some(Arc::clone(&input.replay_capability)),
+                    )),
                     output_handle: None,
                     output_framed_bytes: 0,
                     stdout_bytes: 0,
@@ -761,11 +623,7 @@ impl Runtime {
         }
 
         let replay = input.replay_output.as_deref().unwrap_or(&input.output);
-        let capture_store: Arc<dyn ReplaySpoolStore> = input
-            .replay_capability
-            .clone()
-            .unwrap_or_else(|| Arc::new(Arc::clone(&self.replay_store)));
-        let mut capture = Capture::new(input.max_output_bytes, Some(capture_store));
+        let mut capture = Capture::new(input.max_output_bytes, Some(Arc::clone(&input.replay_capability)));
         if !replay.is_empty() {
             capture.append_accepted(Stream::Stdout, replay).await;
         }

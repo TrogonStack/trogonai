@@ -18,6 +18,7 @@ use trogonai_harness_permissions::command_effect::TargetOs;
 use trogonai_harness_tooling::command_admission::{
     AdmissionFingerprint, CommandContext, CommandExecutionAuthority, ShellAuthorizationSource,
 };
+use trogonai_harness_tooling::command_replay::UnsavedReplay;
 use trogonai_harness_tooling::managed_execution::Runtime;
 use trogonai_harness_tools::shell::{Action, Input, ShellExecutionContext, call, command_environment};
 use trogonai_harness_types::{SessionId, ToolCallId};
@@ -89,7 +90,7 @@ fn run(work: &Path, command: &str) -> serde_json::Value {
             max_tool_result_bytes: 64 * 1024,
             command_timeout_ms: Some(60_000),
             command_artifacts: None,
-            replay_capability: None,
+            replay_capability: Arc::new(UnsavedReplay),
             cancel_flag: None,
             publish_command_result: false,
             publish_tool_result_memory: false,
