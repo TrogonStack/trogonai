@@ -6,10 +6,7 @@ use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 
-#[cfg(target_os = "macos")]
-const NOFOLLOW: libc::c_int = libc::O_NOFOLLOW_ANY;
-#[cfg(not(target_os = "macos"))]
-const NOFOLLOW: libc::c_int = libc::O_NOFOLLOW;
+use crate::constants::NOFOLLOW;
 
 pub(crate) struct WorkspaceDirectory {
     path: PathBuf,

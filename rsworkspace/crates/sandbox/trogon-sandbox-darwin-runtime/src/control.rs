@@ -144,7 +144,10 @@ impl GuestControl {
         let result: Result<agent::PreparedWorkspace> = self.call(agent::PREPARE_WORKSPACE_PATH, request).await;
         match result {
             Ok(receipt) => {
-                ensure!(receipt.scope == request.scope, "guest returned a different workspace preparation scope");
+                ensure!(
+                    receipt.scope == request.scope,
+                    "guest returned a different workspace preparation scope"
+                );
                 Ok(true)
             }
             Err(error)

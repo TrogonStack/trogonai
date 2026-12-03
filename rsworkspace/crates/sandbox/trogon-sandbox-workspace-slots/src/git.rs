@@ -1,11 +1,14 @@
 use std::{
-    env, fs,
+    fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
 };
 
 use fs2::FileExt;
+#[cfg(target_os = "macos")]
+use trogon_sandbox_workspace_index::{MAX_INDEX_PREPARATION_BYTES, witness_checkout, witness_clone};
+use trogon_std::env::{EnumerateEnv, SystemEnv};
 
 use crate::{
     BranchName, Commit, RepositoryRemote, Revision, SHARED_OBJECTS_MOUNT_PATH, SlotError,
@@ -95,7 +98,11 @@ pub(crate) fn materialize(
             Path::new(SHARED_OBJECTS_MOUNT_PATH),
         )?;
     }
-    Ok(Materialized { commit, shared_objects, index_witness })
+    Ok(Materialized {
+        commit,
+        shared_objects,
+        index_witness,
+    })
 }
 
 fn copy_checkout(
@@ -105,10 +112,11 @@ fn copy_checkout(
 ) -> Result<Option<trogon_sandbox_workspace_index::IndexWitness>, SlotError> {
     #[cfg(target_os = "macos")]
     {
-        use trogon_sandbox_workspace_index::{MAX_INDEX_PREPARATION_BYTES, witness_checkout, witness_clone};
         let before = prepare_git_index.then(|| witness_checkout(template).ok()).flatten();
         let native_clone = tree_copy::copy(template, destination)?;
-        let witness = before.filter(|_| native_clone).and_then(|before| witness_clone(template, destination, &before).ok());
+        let witness = before
+            .filter(|_| native_clone)
+            .and_then(|before| witness_clone(template, destination, &before).ok());
         Ok(witness.filter(|witness| {
             // Leave room for the dispatch identity in the guest control request.
             serde_json::to_vec(witness).is_ok_and(|bytes| bytes.len() <= MAX_INDEX_PREPARATION_BYTES - 4096)
@@ -269,7 +277,7 @@ fn resolve_revision(remote: &RepositoryRemote, revision: &Revision) -> Result<Co
 
 fn git_command() -> Command {
     let mut git = Command::new("git");
-    for (key, _) in env::vars_os() {
+    for (key, _) in SystemEnv.vars_os() {
         if key.as_encoded_bytes().starts_with(b"GIT_") {
             git.env_remove(key);
         }

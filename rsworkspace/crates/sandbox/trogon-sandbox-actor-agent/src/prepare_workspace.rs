@@ -2,9 +2,6 @@ use serde::{Deserialize, Serialize};
 use trogon_sandbox_contract::{DispatchAttemptId, LeaseId, LeaseRequestKey};
 use trogon_sandbox_workspace_index::IndexWitness;
 
-/// Private authenticated worker control route, available before a Darwin lease is bound.
-pub const PREPARE_WORKSPACE_PATH: &str = "/_sandbox/v1/workspace/prepare";
-
 #[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct WorkspacePreparationScope {

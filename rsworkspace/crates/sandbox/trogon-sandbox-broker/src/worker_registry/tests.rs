@@ -1,6 +1,10 @@
 use std::collections::HashMap;
+use std::num::NonZeroU32;
+
+use serde_json::json;
 use std::time::{Duration, SystemTime};
 use tokio_util::sync::CancellationToken;
+use trogon_sandbox_contract::{GuestBootProfile, GuestModelRelayGrant, GuestRuntime, SandboxSpec};
 
 use trogon_sandbox_contract::{
     CapabilityRequirements, CapabilitySupport, Digest, ProviderCapabilityProfile, ProviderKind, WorkerCapabilities,
@@ -95,10 +99,6 @@ async fn a_fenced_worker_takes_no_new_placements() -> Result<(), Box<dyn std::er
 #[tokio::test]
 async fn darwin_model_relay_placement_requires_the_exact_worker_and_tenant_grant()
 -> Result<(), Box<dyn std::error::Error>> {
-    use serde_json::json;
-    use std::num::NonZeroU32;
-    use trogon_sandbox_contract::{GuestBootProfile, GuestModelRelayGrant, GuestRuntime, SandboxSpec};
-
     let reg = InMemoryWorkerRegistry::new(Duration::from_secs(30));
     let tenant = TenantId::new("relay-tenant")?;
     let provider = ProviderKind::DarwinVm;

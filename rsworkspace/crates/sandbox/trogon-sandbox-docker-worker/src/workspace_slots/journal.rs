@@ -9,7 +9,9 @@ use sha2::{Digest, Sha256};
 use trogon_sandbox_contract::{LeaseAttemptIdentity, ProviderKind, TenantId, WorkerId};
 use trogon_sandbox_workspace_slots::{Commit, RepositoryId, ReservationId};
 
-const BINDING_FILE: &str = "binding.json";
+mod constants;
+
+use constants::BINDING_FILE;
 
 #[derive(Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -29,5 +29,6 @@ tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal"] }
 trogon-nats.workspace = true
 trogon-sandbox-contract.workspace = true
 trogon-sandbox-protocol.workspace = true
+trogon-std.workspace = true
 trogon-sandbox-workspace-index = { path = "../trogon-sandbox-workspace-index", features = ["native"] }
 url.workspace = true

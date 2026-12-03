@@ -2,7 +2,7 @@ use std::io::{self, ErrorKind};
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::num::NonZeroU16;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use smoltcp::iface::{SocketHandle, SocketSet};
 use smoltcp::socket::tcp;
@@ -10,11 +10,9 @@ use smoltcp::wire::{IpAddress, IpListenEndpoint};
 use socket2::{Domain, Protocol, SockAddr, Socket, Type};
 
 use super::{Client, transfer};
-use crate::constants::{BUFFER_SIZE, FIRST_CONTROL_PORT};
-
-const MAX_RELAY_CONNECTIONS: usize = 8;
-const CONNECT_BUDGET: Duration = Duration::from_secs(2);
-const IDLE_TIMEOUT: smoltcp::time::Duration = smoltcp::time::Duration::from_secs(60);
+use crate::constants::{
+    BUFFER_SIZE, FIRST_CONTROL_PORT, MAX_RELAY_CONNECTIONS, RELAY_CONNECT_BUDGET, RELAY_IDLE_TIMEOUT,
+};
 
 pub(super) enum RelayDestination {
     Loopback(NonZeroU16),
@@ -64,7 +62,7 @@ impl GuestTcpRelay {
         for _ in 0..MAX_RELAY_CONNECTIONS {
             let buffer = || tcp::SocketBuffer::new(vec![0; BUFFER_SIZE]);
             let mut socket = tcp::Socket::new(buffer(), buffer());
-            socket.set_timeout(Some(IDLE_TIMEOUT));
+            socket.set_timeout(Some(RELAY_IDLE_TIMEOUT));
             socket.listen(listener).map_err(io::Error::other)?;
             pool.push(RelaySocket {
                 handle: sockets.add(socket),
@@ -168,7 +166,9 @@ impl RelayClient {
                 self.pending_since = None;
                 Ok(true)
             }
-            Err(error) if error.kind() == ErrorKind::NotConnected && started.elapsed() < CONNECT_BUDGET => Ok(false),
+            Err(error) if error.kind() == ErrorKind::NotConnected && started.elapsed() < RELAY_CONNECT_BUDGET => {
+                Ok(false)
+            }
             Err(error) => Err(error),
         }
     }

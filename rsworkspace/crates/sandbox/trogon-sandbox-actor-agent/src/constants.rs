@@ -14,6 +14,8 @@ use std::time::Duration;
 /// binds a lease during either, so this must not require a bind; lease identity is enforced per request instead.
 pub const READYZ_PATH: &str = "/readyz";
 pub const BIND_PATH: &str = "/_sandbox/v1/lease/bind";
+/// Private authenticated worker control route, available before a Darwin lease is bound.
+pub const PREPARE_WORKSPACE_PATH: &str = "/_sandbox/v1/workspace/prepare";
 pub const EXEC_PATH: &str = "/_sandbox/v1/exec";
 pub const EXEC_DETACHED_STREAM_PATH: &str = "/_sandbox/v1/exec/stream";
 pub const EXEC_POLL_PATH: &str = "/_sandbox/v1/exec/poll";

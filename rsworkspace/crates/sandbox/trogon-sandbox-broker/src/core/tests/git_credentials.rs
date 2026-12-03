@@ -13,6 +13,10 @@ use trogon_sandbox_credential_broker::{
 
 use super::*;
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(test_module_naming, reason = "the test module is named for the behavior it covers")
+)]
 mod relay;
 
 const FIXTURE_TOKEN: &str = "synthetic-upstream-material";

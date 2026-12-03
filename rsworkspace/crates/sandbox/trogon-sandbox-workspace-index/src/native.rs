@@ -8,22 +8,10 @@ use git2::{Index, IndexEntry, IndexTime};
 use rustix::fs::{self, AtFlags, FileType, Mode, OFlags};
 use sha2::{Digest as _, Sha256};
 
+use crate::constants::{DIRECTORY, GIT_INDEX, GIT_INDEX_LOCK, MAX_INDEX_BYTES, MAX_TRACKED_FILES, METADATA_FILE};
 use crate::{FileStat, IndexWitness, TrackedFile};
 
 mod index_format;
-
-const MAX_INDEX_BYTES: usize = 256 * 1024;
-const MAX_TRACKED_FILES: usize = 4096;
-const GIT_INDEX: &str = "index";
-const GIT_INDEX_LOCK: &str = "index.lock";
-const DIRECTORY: OFlags = OFlags::RDONLY
-    .union(OFlags::DIRECTORY)
-    .union(OFlags::NOFOLLOW)
-    .union(OFlags::CLOEXEC);
-const METADATA_FILE: OFlags = OFlags::RDONLY
-    .union(OFlags::NOFOLLOW)
-    .union(OFlags::NONBLOCK)
-    .union(OFlags::CLOEXEC);
 
 #[derive(Debug, thiserror::Error)]
 pub enum IndexPreparationError {

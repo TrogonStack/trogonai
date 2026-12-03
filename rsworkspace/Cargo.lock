@@ -13528,6 +13528,7 @@ dependencies = [
  "sha2 0.11.1",
  "tempfile",
  "thiserror 2.0.21",
+ "trogon-std",
 ]
 
 [[package]]
@@ -13552,6 +13553,7 @@ dependencies = [
  "trogon-sandbox-contract",
  "trogon-sandbox-protocol",
  "trogon-sandbox-workspace-index",
+ "trogon-std",
  "url",
  "uuid",
 ]

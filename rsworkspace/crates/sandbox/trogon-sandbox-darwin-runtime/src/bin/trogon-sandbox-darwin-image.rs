@@ -116,9 +116,14 @@ fn main() -> Result<()> {
             .zip(args.model_relay_host_port)
             .map(|(tenant, port)| TenantId::new(tenant).map(|tenant| ModelRelay::new(tenant, port)))
             .transpose()?,
-        git_relay: args.git_relay_tenant.zip(args.git_relay_socket_root)
+        git_relay: args
+            .git_relay_tenant
+            .zip(args.git_relay_socket_root)
             .map(|(tenant, socket_root)| -> Result<GitRelay> {
-                Ok(GitRelay { tenant: TenantId::new(tenant)?, socket_root: socket_root.canonicalize()? })
+                Ok(GitRelay {
+                    tenant: TenantId::new(tenant)?,
+                    socket_root: socket_root.canonicalize()?,
+                })
             })
             .transpose()?,
         metal: args.metal.then_some(true),

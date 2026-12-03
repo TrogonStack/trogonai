@@ -4,13 +4,15 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
+use trogon_std::env::{EnumerateEnv, SystemEnv};
+
 use super::{IndexPreparationError, seed_index, witness_checkout};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 fn git(path: &Path, args: &[&str]) -> Result<Vec<u8>, io::Error> {
     let mut command = Command::new("git");
-    for (key, _) in std::env::vars_os() {
+    for (key, _) in SystemEnv.vars_os() {
         if key.as_encoded_bytes().starts_with(b"GIT_") {
             command.env_remove(key);
         }

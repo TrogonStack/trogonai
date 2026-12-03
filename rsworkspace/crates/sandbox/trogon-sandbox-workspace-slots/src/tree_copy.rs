@@ -1,6 +1,12 @@
+#[cfg(target_os = "linux")]
+use std::os::unix::fs::FileExt;
+#[cfg(target_os = "macos")]
+use std::{ffi::CString, os::unix::ffi::OsStrExt};
 use std::{fs::File, io, path::Path};
 
 use rustix::fs::{self, AtFlags, Dir, FileType, Mode, OFlags};
+#[cfg(target_os = "linux")]
+use rustix::io::Errno;
 
 use crate::SlotError;
 
@@ -25,8 +31,6 @@ pub(crate) fn copy(source: &Path, destination: &Path) -> Result<bool, SlotError>
 
 #[cfg(target_os = "macos")]
 fn clone_directory(source: &Path, destination: &Path) -> io::Result<()> {
-    use std::{ffi::CString, os::unix::ffi::OsStrExt};
-
     const CLONE_NOFOLLOW: u32 = 0x0001;
     let source = CString::new(source.as_os_str().as_bytes())?;
     let destination = CString::new(destination.as_os_str().as_bytes())?;
@@ -99,8 +103,6 @@ fn copy_regular(mut source: &File, mut destination: &File, _metadata: &std::fs::
 
 #[cfg(target_os = "linux")]
 fn copy_regular(source: &File, destination: &File, metadata: &std::fs::Metadata) -> io::Result<()> {
-    use rustix::io::Errno;
-
     match fs::ioctl_ficlone(destination, source) {
         Ok(()) => Ok(()),
         Err(Errno::XDEV | Errno::NOTSUP | Errno::NOTTY | Errno::INVAL | Errno::NOSYS) => {
@@ -112,9 +114,6 @@ fn copy_regular(source: &File, destination: &File, metadata: &std::fs::Metadata)
 
 #[cfg(target_os = "linux")]
 fn copy_sparse(source: &File, destination: &File, len: u64) -> io::Result<()> {
-    use rustix::io::Errno;
-    use std::os::unix::fs::FileExt;
-
     destination.set_len(len)?;
     let mut block = vec![0; len.min(128 * 1024) as usize];
     let mut offset = 0;
@@ -156,61 +155,4 @@ fn copy_sparse(source: &File, destination: &File, len: u64) -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::os::unix::fs::{PermissionsExt, symlink};
-
-    #[test]
-    fn fallback_preserves_relative_links_and_executable_mode() -> io::Result<()> {
-        let fixture = tempfile::tempdir()?;
-        let source = fixture.path().join("template");
-        let destination = fixture.path().join("slot");
-        std::fs::create_dir(&source)?;
-        std::fs::write(source.join("entry"), b"workspace fixture")?;
-        std::fs::set_permissions(source.join("entry"), std::fs::Permissions::from_mode(0o755))?;
-        symlink("entry", source.join("link"))?;
-        copy_tree(&source, &destination)?;
-        assert_eq!(std::fs::read_link(destination.join("link"))?, Path::new("entry"));
-        assert_eq!(
-            std::fs::metadata(destination.join("entry"))?.permissions().mode() & 0o777,
-            0o755
-        );
-        assert_eq!(std::fs::read(destination.join("entry"))?, b"workspace fixture");
-        assert!(matches!(
-            copy_tree(&source, &destination),
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists
-        ));
-        let alias = fixture.path().join("alias");
-        symlink(&source, &alias)?;
-        assert!(copy_tree(&alias, &fixture.path().join("unexpected")).is_err());
-        Ok(())
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn sparse_fallback_preserves_data_and_holes() -> io::Result<()> {
-        use std::os::unix::fs::{FileExt, MetadataExt};
-
-        let fixture = tempfile::tempdir()?;
-        let source = File::create_new(fixture.path().join("source"))?;
-        let len = 32 * 1024 * 1024;
-        let data_at = len / 2;
-        source.set_len(len)?;
-        source.write_all_at(b"slot", data_at)?;
-        drop(source);
-        let source = File::open(fixture.path().join("source"))?;
-        let output = File::create_new(fixture.path().join("destination"))?;
-        copy_sparse(&source, &output, len)?;
-        drop(output);
-        let output = File::open(fixture.path().join("destination"))?;
-        let mut value = [0; 4];
-        output.read_exact_at(&mut value, data_at)?;
-        assert_eq!(&value, b"slot");
-        output.read_exact_at(&mut value, len - 4)?;
-        assert_eq!(value, [0; 4]);
-        let metadata = output.metadata()?;
-        assert_eq!(metadata.len(), len);
-        assert!(metadata.blocks() * 512 < len / 2);
-        Ok(())
-    }
-}
+mod tests;

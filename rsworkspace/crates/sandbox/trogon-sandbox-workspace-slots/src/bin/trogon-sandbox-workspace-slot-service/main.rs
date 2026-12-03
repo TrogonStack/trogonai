@@ -1,4 +1,5 @@
 #[cfg(unix)]
+mod constants;
 mod nats;
 
 #[cfg(unix)]

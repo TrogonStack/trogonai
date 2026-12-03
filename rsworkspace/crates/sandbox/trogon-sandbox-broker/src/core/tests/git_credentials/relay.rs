@@ -13,6 +13,7 @@ use axum::http::{Request, StatusCode, header};
 use axum::response::{IntoResponse as _, Response};
 use tokio::net::{TcpListener, UnixListener, UnixStream};
 use tokio::task::{JoinHandle, JoinSet};
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 use crate::git_http_relay::{GitHttpAuthentication, GitHttpRelay};
 
@@ -28,7 +29,7 @@ fn fixture_git(directory: &Path) -> Command {
     let mut git = Command::new("git");
     git.current_dir(directory)
         .env_clear()
-        .envs(std::env::var_os("PATH").map(|path| ("PATH", path)))
+        .envs(SystemEnv.var_os("PATH").map(|path| ("PATH", path)))
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_AUTHOR_NAME", "Synthetic Git Fixture")

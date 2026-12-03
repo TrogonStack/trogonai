@@ -646,6 +646,11 @@ mod entity_shadow_mode;
     expect(test_module_naming, reason = "the test module is named for the behavior it covers")
 )]
 mod credential_policy_flow;
+
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(test_module_naming, reason = "the test module is named for the behavior it covers")
+)]
 mod git_credentials;
 
 #[cfg_attr(

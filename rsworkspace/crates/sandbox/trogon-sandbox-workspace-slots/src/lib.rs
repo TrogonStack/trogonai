@@ -4,6 +4,7 @@
 
 mod branch_name;
 mod commit;
+mod constants;
 mod directory;
 mod git;
 mod git_reference;
@@ -29,5 +30,4 @@ pub use revision::{Revision, RevisionError};
 pub use slot_error::SlotError;
 pub use slot_pool::{SlotMountGuard, SlotPool, SlotStatus, SlotStatusEntry};
 
-/// Guest path for the host-resolved object directory of a shared Clone reservation.
-pub const SHARED_OBJECTS_MOUNT_PATH: &str = "/run/trogon-workspace-objects";
+pub use constants::SHARED_OBJECTS_MOUNT_PATH;

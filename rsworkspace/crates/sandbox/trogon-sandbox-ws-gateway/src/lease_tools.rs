@@ -9,7 +9,7 @@ use crate::constants::{DEFAULT_LEASE_TIMEOUT, DEFAULT_WAIT_TIMEOUT};
 use crate::encode::encode;
 use crate::from_payload::{from_payload, timeout_or};
 use crate::lease_payloads;
-use crate::response_bodies::{CancelledBody, ExtendedBody, OutcomeBody, ReleasedBody, UpdatedBody};
+use crate::response_bodies::{CancelledBody, DeletedLeaseBody, ExtendedBody, OutcomeBody, ReleasedBody, UpdatedBody};
 use crate::{DispatchError, PayloadError, ToolContext};
 
 pub(crate) async fn call(ctx: &ToolContext, tool: &str, payload: &Value) -> Result<Option<Value>, DispatchError> {
@@ -30,7 +30,10 @@ pub(crate) async fn call(ctx: &ToolContext, tool: &str, payload: &Value) -> Resu
                     ctx.backend
                         .delete_workspace_lease(ctx.api_key(), ctx.tenant(), &lease_id, &key)
                         .await?;
-                    serde_json::json!({ "outcome": "deleted", "lease_id": lease_id })
+                    encode(DeletedLeaseBody {
+                        outcome: "deleted",
+                        lease_id,
+                    })?
                 }
                 (Some(lease_id), None, None) => {
                     ctx.backend.delete_lease(ctx.api_key(), ctx.tenant(), &lease_id).await?;
@@ -48,7 +51,10 @@ pub(crate) async fn call(ctx: &ToolContext, tool: &str, payload: &Value) -> Resu
                             },
                         )
                         .await?;
-                    serde_json::json!({ "outcome": "deleted", "lease_id": lease_id })
+                    encode(DeletedLeaseBody {
+                        outcome: "deleted",
+                        lease_id,
+                    })?
                 }
                 _ => return Err(PayloadError::InvalidLeaseDeleteTarget.into()),
             }

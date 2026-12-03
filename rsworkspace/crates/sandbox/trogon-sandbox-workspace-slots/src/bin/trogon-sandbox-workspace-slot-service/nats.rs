@@ -15,7 +15,7 @@ use trogon_sandbox_workspace_slots::{
     BranchName, RepositoryId, Reservation, ReservationId, Revision, SlotError, SlotPool,
 };
 
-const MAX_IN_FLIGHT: usize = 8;
+use crate::constants::MAX_IN_FLIGHT;
 
 #[derive(Parser)]
 #[command(about = "Serve a host workspace pool to authorized NATS clients")]

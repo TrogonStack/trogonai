@@ -60,6 +60,7 @@ mod guest_file_op;
 pub use application_ports::{ApplicationPorts, reserved_application_port};
 pub use constants::{
     APPLICATION_HTTP_PATH, APPLICATION_PORTS_PATH, COLD_DISK_FLUSH_PATH, FILE_OP_PATH, MAX_APPLICATION_PORTS,
+    PREPARE_WORKSPACE_PATH,
 };
 #[cfg(feature = "server")]
 mod application_http;
@@ -129,10 +130,6 @@ pub use actor_id_error::ActorIdError;
 pub use actor_identity::ActorIdentity;
 pub use bind_lease_request::BindLeaseRequest;
 pub use bind_lease_response::BindLeaseResponse;
-pub use prepare_workspace::{
-    PREPARE_WORKSPACE_PATH, PrepareWorkspace, PreparedWorkspace, WorkspacePreparationScope,
-};
-pub use trogon_sandbox_workspace_index::IndexWitness as WorkspaceIndexWitness;
 pub use constants::{
     ACTOR_ID_PATH, AGENT_MIN_PROTOCOL_VERSION_HEADER, AGENT_PROTOCOL_VERSION_HEADER, BIND_PATH,
     EXEC_DETACHED_STREAM_PATH, EXEC_KILL_PATH, EXEC_PATH, EXEC_POLL_PATH, EXEC_WRITE_STDIN_PATH, FILES_READ_PATH,
@@ -152,7 +149,9 @@ pub use guest_protocol_version::{
     admit_agent_version, admit_protocol_version, parse_protocol_version, try_min_protocol_version_from_env,
 };
 pub use min_protocol_version_error::MinProtocolVersionError;
+pub use prepare_workspace::{PrepareWorkspace, PreparedWorkspace, WorkspacePreparationScope};
 pub use terminal_frame::TerminalFrame;
+pub use trogon_sandbox_workspace_index::IndexWitness as WorkspaceIndexWitness;
 
 #[cfg(feature = "server")]
 pub use actor_identity_error::ActorIdentityError;
