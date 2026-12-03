@@ -8,11 +8,20 @@ use board_domain::{
         AccessContext, BoardAction, ChannelPath, ChannelPattern, ConnectorSyncGrant, Grant, Grantee, Permission,
         Principal,
     },
-    thread::{ActorProfile, ConnectorActor, ConnectorActorInput, ConnectorActorKind, ConnectorOriginInput, Content},
+    conversation::ConversationAction,
+    task::{TaskCommand, TaskStatus},
+    thread::{
+        ActorProfile, ConnectorActor, ConnectorActorInput, ConnectorActorKind, ConnectorOriginInput, Content,
+        ThreadAction,
+    },
 };
 use board_runtime::{
     Store, access::Caller, connector_import::ConnectorPostInput, lookup::Lookups, pull_watchers::SyncRegistration,
     test_support::Server,
+};
+
+use board_runtime::connector_delivery::{
+    ConnectorCopyInput, ConnectorFilesInput, ConnectorReceiptInput, ConnectorSyncCause, ConnectorTargetKind,
 };
 
 const BOARD: &str = "brd-01jd0000000000000000000000";
@@ -598,11 +607,6 @@ async fn generic_origin_link_refresh_preserves_content_revision() -> anyhow::Res
 
 #[tokio::test]
 async fn generic_changes_hold_another_owners_claim_and_respect_revision_and_lock_fences() -> anyhow::Result<()> {
-    use board_domain::{
-        conversation::ConversationAction,
-        task::{TaskCommand, TaskStatus},
-        thread::ThreadAction,
-    };
     let fixture = Fixture::start().await?;
     let root = fixture
         .store
@@ -733,7 +737,6 @@ async fn generic_changes_hold_another_owners_claim_and_respect_revision_and_lock
 #[tokio::test]
 async fn generic_changes_do_not_expand_to_ordinary_messages_or_other_actors_and_lose_authority_on_revocation()
 -> anyhow::Result<()> {
-    use board_domain::thread::ThreadAction;
     let fixture = Fixture::start().await?;
     let root = fixture
         .store
@@ -836,7 +839,6 @@ async fn generic_changes_do_not_expand_to_ordinary_messages_or_other_actors_and_
 
 #[tokio::test]
 async fn generic_wire_revisions_follow_content_changes_through_native_task_updates() -> anyhow::Result<()> {
-    use board_domain::{task::TaskCommand, thread::ThreadAction};
     let fixture = Fixture::start().await?;
     let root = fixture
         .store
@@ -918,9 +920,6 @@ async fn generic_wire_revisions_follow_content_changes_through_native_task_updat
 
 impl Fixture {
     async fn native_copy(&self) -> anyhow::Result<String> {
-        use board_runtime::connector_delivery::{
-            ConnectorCopyInput, ConnectorFilesInput, ConnectorReceiptInput, ConnectorSyncCause, ConnectorTargetKind,
-        };
         let root = "thr-01jd0000000000000000000009";
         let manager = caller(Principal::Person("manager".to_owned().try_into()?));
         self.store

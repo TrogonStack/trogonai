@@ -3,7 +3,6 @@ use board_domain::{
     board::{ChannelPath, ConnectorSyncGrant, Principal},
     thread::{ActorProfile, ThreadAction, ThreadCommand, ThreadError, ThreadState},
 };
-use sha2::{Digest, Sha256};
 
 use crate::{
     Store,
@@ -12,18 +11,7 @@ use crate::{
 
 use crate::slack_request::{SlackRootImport, SlackTextEdit};
 
-pub(crate) fn root_id(caller: &Caller, external_thread: &str) -> Result<String> {
-    let Principal::Workload(workload) = &caller.access.principal else {
-        return Err(AccessError::Denied.into());
-    };
-    let digest = Sha256::digest(serde_json::to_vec(&("slack", workload.as_str(), external_thread))?);
-    let mut bytes = [0; 16];
-    bytes.copy_from_slice(&digest[..16]);
-    Ok(format!(
-        "thr-{}",
-        ulid::Ulid::from_bytes(bytes).to_string().to_ascii_lowercase()
-    ))
-}
+pub(crate) use crate::connector_identity::root_id;
 
 impl Store {
     pub async fn edit_slack_text(&self, board: &str, caller: &Caller, request: SlackTextEdit<'_>) -> Result<String> {
