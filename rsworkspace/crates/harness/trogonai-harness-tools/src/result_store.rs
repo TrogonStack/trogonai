@@ -548,7 +548,8 @@ pub async fn read_for_replay(
     Ok(text)
 }
 
-/// Every line of a stored result that carries `query`, numbered.
+/// Every line of a stored result that carries `query`, numbered and with the
+/// `start_byte` a read of the text from that line on would take.
 ///
 /// The query is literal text, not a pattern, and the answer stops at fifty
 /// lines or at the byte ceiling, including framing and continuation details.
@@ -583,24 +584,24 @@ pub async fn search_by_query(
     let mut line_start = 0usize;
     let mut continuation = None;
     for (index, line) in text.split('\n').enumerate() {
-        let start = line_start;
+        let start_byte = line_start + 1;
         line_start += line.len() + 1;
         if !line.contains(trimmed) {
             continue;
         }
         if matches >= SEARCH_MATCH_LIMIT {
-            continuation = Some(start + 1);
+            continuation = Some(start_byte);
             break;
         }
         matches += 1;
-        let label = format!("{}|", index + 1);
+        let label = format!("{}|start_byte={start_byte}|", index + 1);
         let room = content_limit.saturating_sub(out.len());
         if label.len() + line.len() + 1 > room {
             let end = backward_boundary(line, room.saturating_sub(label.len() + 1));
             if end > 0 {
                 writeln!(out, "{label}{}", &line[..end]).expect(WRITE_CANNOT_FAIL);
             }
-            continuation = Some(start + end + 1);
+            continuation = Some(start_byte + end);
             break;
         }
         writeln!(out, "{label}{line}").expect(WRITE_CANNOT_FAIL);

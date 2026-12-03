@@ -64,7 +64,7 @@ fn a_tool_searching_a_stored_result_is_answered_out_of_the_session() {
     ))
     .expect("a result trogonai may file");
     let found = block_on(reading(&root).search(handle.as_str(), "beta")).expect("a search answer");
-    assert!(found.contains("2|beta\n"));
+    assert!(found.contains("2|start_byte=7|beta\n"));
 }
 
 #[test]
@@ -194,13 +194,13 @@ fn a_window_that_would_cut_a_character_in_two_holds_neither_half() {
 }
 
 #[test]
-fn every_line_of_a_result_that_carries_the_query_is_answered_with_its_number() {
+fn every_line_of_a_result_that_carries_the_query_is_answered_with_its_number_and_offset() {
     let (mut capability, handle) = filed("alpha\nbeta\nalpha again\n");
     let found = block_on(search_by_query(&mut capability, &handle, "alpha")).expect("a search answer");
     assert_eq!(
         found,
         format!(
-            "<tool_result_query handle=\"{}\">\nquery: \"alpha\"\n1|alpha\n3|alpha again\n</tool_result_query>",
+            "<tool_result_query handle=\"{}\">\nquery: \"alpha\"\n1|start_byte=1|alpha\n3|start_byte=12|alpha again\n</tool_result_query>",
             handle.as_str()
         )
     );
