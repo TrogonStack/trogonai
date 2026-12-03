@@ -146,3 +146,30 @@ async fn imported_project_exact_mentions_project_only_recorded_tokens_and_keep_c
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn imported_project_event_actor_keeps_its_external_display_and_host_reference() -> anyhow::Result<()> {
+    let connector = fixture().await?;
+    let imported: Value = connector
+        .import(&generic_post())
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let root = imported["message"].as_str().context("imported root")?;
+    let feed = connector.read(&format!("/events?re={root}&last=10")).await?;
+    let event = feed["events"]
+        .as_array()
+        .context("import events")?
+        .iter()
+        .find(|event| event["type"] == "message.posted" && event["message"]["id"] == root)
+        .context("import event")?;
+    assert_eq!(event["actor"]["id"], format!("{PROJECT}+{KEY}:user:author-person"));
+    assert_eq!(event["actor"]["kind"], "external");
+    assert_eq!(event["actor"]["name"], "External author");
+    assert_eq!(event["actor"]["handle"], "import-host/author-person");
+    assert_eq!(event["actor"]["via"]["name"], "import-host");
+    assert_eq!(event["message"]["author"]["kind"], "external");
+    Ok(())
+}
