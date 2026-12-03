@@ -40,6 +40,7 @@ use trogonai_harness_permissions::review_calls::ReviewCalls;
 use trogonai_harness_session::history_messages::append_execution_memory_messages_with_steering;
 use trogonai_harness_tooling::Registry;
 use trogonai_harness_types::completion::{Disposition, ProviderCompletion};
+use trogonai_harness_types::context_note::{ContextNote, ContextNoteKind};
 use trogonai_harness_types::execution::UserTurn;
 use trogonai_harness_types::{Attempt, FinishReason, StepId, ToolName, TurnId, TurnPresentationOutcome};
 use trogonai_harness_types::{Message, ProviderReplay, ProviderSelection};
@@ -108,7 +109,7 @@ use crate::turn_loop::{
 use crate::turn_opening::{TurnOpening, TurnOpeningRuntime};
 use crate::turn_telemetry::TurnTelemetry;
 
-use crate::constants::{AGENT_TRACE_SCOPE, PERMISSION_TRACE_SCOPE};
+use crate::constants::{AGENT_TRACE_SCOPE, FINISH_REVIEW_GUIDANCE, PERMISSION_TRACE_SCOPE};
 use trogonai_harness_contracts::ProviderReplayError;
 
 /// Where the trace files a last word that called tools anyway, and what it
@@ -521,6 +522,16 @@ pub(crate) fn advertised_mcp_bindings(
         .iter()
         .filter_map(|tool| Some((tool.name.clone(), tool.mcp_binding?)))
         .collect()
+}
+
+/// The note that sends a final answer back for a check against the request.
+fn finish_review_note() -> String {
+    ContextNote {
+        kind: ContextNoteKind::RuntimeGuidance,
+        sources: Vec::new(),
+        text: FINISH_REVIEW_GUIDANCE.to_owned(),
+    }
+    .render()
 }
 
 fn trace_unusable_answer(
@@ -1671,6 +1682,7 @@ async fn run_step_loop(
                         settled_ids: settled_images,
                     }),
                 )?;
+                state.finish_review.stepped(batch.had_writes());
                 if let Some(ended) = stop_for_repeated_validation(
                     &mut state.terminal_validation_retry,
                     seams.notices,
@@ -1788,16 +1800,30 @@ async fn run_step_loop(
                         "injecting continuation after {} silent tool steps",
                         silent_steps
                     );
-                    suffix.messages_mut().push(Message::Assistant {
-                        content: answer.content.clone(),
-                        tool_calls: Vec::new(),
-                        provider_replay,
-                        standalone_response: false,
-                    });
-                    suffix.append_user_continuation(SUMMARIZE_WHAT_YOU_DID);
+                    suffix.send_answer_back(answer.content.clone(), provider_replay, SUMMARIZE_WHAT_YOU_DID);
                     break 'step StepFlow::Again;
                 }
                 SilentStepEnding::Settles => {}
+            }
+            if config.finish_review
+                && disposition == Disposition::Completed
+                && config.steps.limit.allows_step(step + 1)
+                && state.finish_review.asks()
+            {
+                trace_event!(
+                    seams.tracer,
+                    AGENT_TRACE_SCOPE,
+                    "finish_review_requested",
+                    context,
+                    "review={}",
+                    state.finish_review.asked()
+                );
+                seams
+                    .text
+                    .push_text(crate::runtime_deps::TextEmission::AssistantRendered("\n".to_owned()))
+                    .await;
+                suffix.send_answer_back(Some(said), provider_replay, &finish_review_note());
+                break 'step StepFlow::Again;
             }
 
             let stop_already_asked = open.stop_state.dispatched;

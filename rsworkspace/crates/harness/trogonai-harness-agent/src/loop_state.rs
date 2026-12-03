@@ -531,6 +531,8 @@ pub struct TurnLoopState {
     pub authorization: trogonai_harness_types::ProviderAuthorization,
     /// The steps in a row that ran tools without the model saying anything.
     pub silent_steps: SilentSteps,
+    /// The reviews of its own work this turn has asked the model for.
+    pub finish_review: FinishReview,
     /// The output cap selected by this turn's one empty length-limited retry.
     pub empty_length_retry_output_tokens: Option<std::num::NonZeroU32>,
     /// The request-local effort of the single resend of a cut-short reply.
@@ -645,6 +647,7 @@ impl TurnLoopState {
             root_intent: root_intent(config, job)?,
             authorization: job.route.authorization.clone(),
             silent_steps: SilentSteps::new(),
+            finish_review: FinishReview::new(),
             empty_length_retry_output_tokens: None,
             length_resend: crate::request_shape::LengthResend::default(),
             current_step_index: 0,
@@ -738,8 +741,53 @@ impl TurnLoopState {
     }
 }
 
-use crate::constants::SILENT_STEP_RUN_BEFORE_SUMMARY;
 pub use crate::constants::SUMMARIZE_WHAT_YOU_DID;
+use crate::constants::{FINISH_REVIEW_LIMIT, SILENT_STEP_RUN_BEFORE_SUMMARY};
+
+/// The reviews a turn asks for before it accepts the model's final answer.
+///
+/// A model that stops at its first passing smoke test leaves the rest of the
+/// task undone, and a run with nobody watching has no one to say "continue".
+/// An answer that follows changes the model made is sent back for a check
+/// against the request. Its next answer ends the turn unless it changed
+/// something again, and the asking stops after [`FINISH_REVIEW_LIMIT`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FinishReview {
+    asked: usize,
+    changed: bool,
+}
+
+impl FinishReview {
+    /// A turn that has asked for no review yet.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            asked: 0,
+            changed: false,
+        }
+    }
+
+    /// How many reviews the turn has asked for.
+    #[must_use]
+    pub const fn asked(&self) -> usize {
+        self.asked
+    }
+
+    /// Notes a step that ran tools; `wrote` says whether one changed a file.
+    pub const fn stepped(&mut self, wrote: bool) {
+        self.changed |= wrote;
+    }
+
+    /// Whether the answer goes back for a review, spending one.
+    pub const fn asks(&mut self) -> bool {
+        let asking = self.changed && self.asked < FINISH_REVIEW_LIMIT;
+        if asking {
+            self.asked += 1;
+            self.changed = false;
+        }
+        asking
+    }
+}
 
 /// The turn's account of steps that ran tools and said nothing.
 ///

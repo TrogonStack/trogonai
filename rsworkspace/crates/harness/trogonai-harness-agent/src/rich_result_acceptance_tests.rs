@@ -214,12 +214,6 @@ fn evidence_rig(calls: &Arc<Mutex<Vec<trogonai_harness_types::ToolCallId>>>) -> 
     rig
 }
 
-fn yolo_job() -> QueuedPrompt {
-    let mut job = a_named_job();
-    job.permission.mode = PermissionMode::Yolo;
-    job
-}
-
 fn with_evidence_tools<T>(
     rig: &Rig,
     config: &RuntimeConfig,

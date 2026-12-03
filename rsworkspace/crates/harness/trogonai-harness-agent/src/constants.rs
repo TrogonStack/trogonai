@@ -448,6 +448,12 @@ pub(crate) const SILENT_STEP_RUN_BEFORE_SUMMARY: usize = 2;
 /// What the model is asked when it has run tools for a while without a word.
 pub const SUMMARIZE_WHAT_YOU_DID: &str = "Summarize what you just did.";
 
+/// How many times one turn sends a final answer back for a review of its changes.
+pub(crate) const FINISH_REVIEW_LIMIT: usize = 3;
+
+/// What the model reads when its final answer is sent back for a review.
+pub(crate) const FINISH_REVIEW_GUIDANCE: &str = "Before this run ends, check your work against the original request. Nobody is watching this run, so no one will ask you to continue, and only what you leave behind counts. Re-read the request and every spec or file it points to, and list each requirement, including edge cases and error behavior. Check each one by running it, not by reading code, and check the ones you have not exercised yet first. Treat every failing or surprising result as a bug in your work unless the request itself says otherwise. Fix what is wrong or missing and check it again. When every requirement checks out, give your final answer.";
+
 pub(crate) const RETRY_DELAY: Duration = Duration::from_secs(1);
 
 pub(crate) const FAILED_CATALOG_RETRY_WAIT: Duration = Duration::from_secs(2);

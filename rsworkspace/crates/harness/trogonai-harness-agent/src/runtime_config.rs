@@ -248,6 +248,9 @@ pub struct RuntimeConfig {
     pub recovery_pause: Option<CancelToken>,
     /// Whether calls are put to a reviewing model before they run.
     pub review_enabled: bool,
+    /// Whether a final answer that ends tool work goes back to the model for a
+    /// check against the request, for a run nobody is watching.
+    pub finish_review: bool,
     /// The project, when the run has one.
     pub workspace_root: Option<WorkspaceRoot>,
     /// The directories this run may reach, when the run is scoped.
@@ -279,6 +282,7 @@ impl RuntimeConfig {
             cancel,
             recovery_pause: None,
             review_enabled: false,
+            finish_review: false,
             workspace_root: None,
             access_scope: None,
             authority: RootAuthority::root(),
