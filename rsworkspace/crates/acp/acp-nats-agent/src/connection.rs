@@ -372,7 +372,7 @@ async fn dispatch_global<N: PublishClient + FlushClient, A: AgentHandler + Sync>
         GlobalAgentMethod::Initialize => {
             handle_jsonrpc_request(
                 msg,
-                method.protocol_method().as_str(),
+                method.protocol_method(),
                 nats,
                 // As sent, so members the typed request does not name reach
                 // an agent that relays the handshake.
@@ -381,88 +381,64 @@ async fn dispatch_global<N: PublishClient + FlushClient, A: AgentHandler + Sync>
             .await
         }
         GlobalAgentMethod::Authenticate => {
-            handle_jsonrpc_request(
-                msg,
-                method.protocol_method().as_str(),
-                nats,
-                |req: AuthenticateRequest| agent.authenticate(req),
-            )
+            handle_jsonrpc_request(msg, method.protocol_method(), nats, |req: AuthenticateRequest| {
+                agent.authenticate(req)
+            })
             .await
         }
         GlobalAgentMethod::AuthStatus => {
-            handle_jsonrpc_request(
-                msg,
-                method.protocol_method().as_str(),
-                nats,
-                |req: AuthStatusRequest| agent.auth_status(req),
-            )
+            handle_jsonrpc_request(msg, method.protocol_method(), nats, |req: AuthStatusRequest| {
+                agent.auth_status(req)
+            })
             .await
         }
         GlobalAgentMethod::Logout => {
-            handle_jsonrpc_request(msg, method.protocol_method().as_str(), nats, |req: LogoutRequest| {
+            handle_jsonrpc_request(msg, method.protocol_method(), nats, |req: LogoutRequest| {
                 agent.logout(req)
             })
             .await
         }
         GlobalAgentMethod::SessionNew => {
-            handle_jsonrpc_request(
-                msg,
-                method.protocol_method().as_str(),
-                nats,
-                |req: NewSessionRequest| agent.new_session(req),
-            )
+            handle_jsonrpc_request(msg, method.protocol_method(), nats, |req: NewSessionRequest| {
+                agent.new_session(req)
+            })
             .await
         }
         GlobalAgentMethod::SessionList => {
-            handle_jsonrpc_request(
-                msg,
-                method.protocol_method().as_str(),
-                nats,
-                |req: ListSessionsRequest| agent.list_sessions(req),
-            )
+            handle_jsonrpc_request(msg, method.protocol_method(), nats, |req: ListSessionsRequest| {
+                agent.list_sessions(req)
+            })
             .await
         }
         GlobalAgentMethod::SessionOptions => {
-            handle_jsonrpc_request(
-                msg,
-                method.protocol_method().as_str(),
-                nats,
-                |req: SessionOptionsRequest| agent.session_options(req),
-            )
+            handle_jsonrpc_request(msg, method.protocol_method(), nats, |req: SessionOptionsRequest| {
+                agent.session_options(req)
+            })
             .await
         }
         GlobalAgentMethod::ProvidersList => {
-            handle_jsonrpc_request(
-                msg,
-                method.protocol_method().as_str(),
-                nats,
-                |req: ListProvidersRequest| agent.list_providers(req),
-            )
+            handle_jsonrpc_request(msg, method.protocol_method(), nats, |req: ListProvidersRequest| {
+                agent.list_providers(req)
+            })
             .await
         }
         GlobalAgentMethod::ProvidersSet => {
-            handle_jsonrpc_request(
-                msg,
-                method.protocol_method().as_str(),
-                nats,
-                |req: SetProviderRequest| agent.set_provider(req),
-            )
+            handle_jsonrpc_request(msg, method.protocol_method(), nats, |req: SetProviderRequest| {
+                agent.set_provider(req)
+            })
             .await
         }
         GlobalAgentMethod::ProvidersDisable => {
-            handle_jsonrpc_request(
-                msg,
-                method.protocol_method().as_str(),
-                nats,
-                |req: DisableProviderRequest| agent.disable_provider(req),
-            )
+            handle_jsonrpc_request(msg, method.protocol_method(), nats, |req: DisableProviderRequest| {
+                agent.disable_provider(req)
+            })
             .await
         }
         GlobalAgentMethod::Ext(ref name) => {
             // `method` is `#[serde(skip)]` in the ACP schema, so the body carries only
             // the params; the subject token carries the exact name.
             if msg.reply.is_some() {
-                handle_jsonrpc_request(msg, &name.protocol_method(), nats, |params: Arc<RawValue>| {
+                handle_jsonrpc_request(msg, name.protocol_method(), nats, |params: Arc<RawValue>| {
                     agent.ext_method(ExtRequest::new(name.as_str(), params))
                 })
                 .await
