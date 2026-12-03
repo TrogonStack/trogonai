@@ -27,6 +27,7 @@ fn registry(address: &str, deadline: Duration) -> Result<BoundedRegistry, Box<dy
         RegistryAuth::Anonymous,
         &insecure,
         Instant::now() + deadline,
+        false,
     )?;
     Ok(transport)
 }

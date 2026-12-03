@@ -52,7 +52,7 @@ impl OciClient {
 
     async fn pull_artifact_inner(&self, target: &OciArtifactRef) -> Result<PulledArtifact, OciError> {
         let reference = digest_reference(target)?;
-        let auth = self.auth().auth_for(target)?;
+        let auth = self.registry_auth(&target.registry)?;
         self.inner()
             .store_auth_if_needed(reference.resolve_registry(), &auth)
             .await;
@@ -109,7 +109,7 @@ impl OciClient {
         limits: ArtifactPullLimits,
     ) -> Result<PulledArtifact, OciError> {
         let reference = digest_reference(target)?;
-        let auth = self.auth().auth_for(target)?;
+        let auth = self.registry_auth(&target.registry)?;
         let mut transport = self.transport(&reference, auth, tokio::time::Instant::now() + limits.timeout)?;
         let (raw, _) = transport.manifest(target.digest.as_str()).await?;
         let manifest: OciImageManifest =
@@ -144,7 +144,7 @@ impl OciClient {
         let reference = digest_reference(target)?;
         let mut transport = self.transport(
             &reference,
-            self.auth().auth_for(target)?,
+            self.registry_auth(&target.registry)?,
             crate::client::metadata_deadline(),
         )?;
         let (raw, digest) = transport.manifest(target.digest.as_str()).await?;
@@ -155,7 +155,7 @@ impl OciClient {
     }
 }
 
-fn check_layer_budget(manifest: &OciImageManifest, limits: ArtifactPullLimits) -> Result<(), OciError> {
+pub(crate) fn check_layer_budget(manifest: &OciImageManifest, limits: ArtifactPullLimits) -> Result<(), OciError> {
     if manifest.layers.len() > limits.max_layers {
         return Err(OciError::Config("OCI artifact exceeds layer-count limit".into()));
     }
@@ -179,7 +179,7 @@ fn check_layer_budget(manifest: &OciImageManifest, limits: ArtifactPullLimits) -
     Ok(())
 }
 
-async fn pull_layers(
+pub(crate) async fn pull_layers(
     transport: &mut BoundedRegistry,
     manifest: &OciImageManifest,
     limits: ArtifactPullLimits,

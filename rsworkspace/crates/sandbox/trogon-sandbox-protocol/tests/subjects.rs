@@ -304,6 +304,7 @@ fn provider_tokens_are_distinct_and_cover_every_kind() {
         (ProviderKind::Vercel, "vercel"),
         (ProviderKind::Space, "space"),
         (ProviderKind::Agent37, "agent37"),
+        (ProviderKind::Wasmcloud, "wasmcloud"),
         (ProviderKind::Mock, "mock"),
     ];
     for (kind, token) in kinds {
@@ -325,6 +326,8 @@ fn provider_kind_aliases_parse() {
         ("modal-labs", ProviderKind::Modal),
         ("v8-wasm", ProviderKind::V8Wasm),
         ("v8wasm", ProviderKind::V8Wasm),
+        ("wasm-cloud", ProviderKind::Wasmcloud),
+        ("cosmonic", ProviderKind::Wasmcloud),
         ("aca", ProviderKind::AzureContainerApps),
         ("azure-container-apps", ProviderKind::AzureContainerApps),
         ("agent-substrate", ProviderKind::Substrate),

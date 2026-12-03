@@ -1,0 +1,231 @@
+#!/usr/bin/env bash
+#MISE description="Run a hello lease on Cosmonic Desktop through the local sandbox stack and the wasmCloud worker"
+# Starts NATS and the broker in compose, builds the runner components, the hello
+# test guest and the wasmCloud worker, publishes the hello guest to Desktop's registry, runs the
+# worker with --control desktop --allow-unsigned, submits one lease and prints
+# the lifecycle output it produced. Needs Cosmonic Desktop running (macOS),
+# docker with compose, curl, jq, openssl, cargo, wash and the nats CLI.
+#
+# The run passes only when the broker granted the lease, a terminal `completed`
+# lifecycle event arrived and the worker left no workload in its namespace. Any
+# other outcome fails the run; the exit handler then deletes what is left in that
+# namespace, and only there, and says how many workloads it had to delete.
+#
+# Optional: SANDBOX_NATS_PORT and SANDBOX_NATS_MONITOR_PORT (defaults 24222 and
+# 28222), WASMCLOUD_DEMO_NAMESPACE (default trogon-sandbox-demo-<time>-<random>,
+# fresh for every run; the worker owns it and deletes every workload in it that no
+# lease claims, so never point it at a shared one), WASMCLOUD_DEMO_GUEST (a component file to run instead of the hello
+# test guest built from source), WASMCLOUD_DEMO_TAG (default demo), WASMCLOUD_DEMO_WORKER_BIN (a
+# built worker binary to run instead of building one), WASMCLOUD_DEMO_GUEST_IMAGE
+# (a registry reference such as ghcr.io/acme/hello-guest:1 to lease instead of
+# pushing the hello guest to Desktop's registry; the worker pulls plain HTTP only
+# from loopback registries such as Desktop's oci.localhost:8200, and pulls from
+# a loopback registry only because the demo passes --guest-registry-allow for it).
+# The demo NATS has no TLS, so the worker runs with NATS_TLS_DISABLED=true.
+set -euo pipefail
+
+ROOT="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+STACK="${ROOT}/devops/docker/compose/sandbox"
+COMPOSE=(docker compose -f "${STACK}/compose.yaml")
+export SANDBOX_NATS_PORT="${SANDBOX_NATS_PORT:-24222}"
+export SANDBOX_NATS_MONITOR_PORT="${SANDBOX_NATS_MONITOR_PORT:-28222}"
+NATS="nats://127.0.0.1:${SANDBOX_NATS_PORT}"
+SOCKET="${HOME}/Library/Application Support/Cosmonic/cosmonicd.sock"
+INGRESS="http://127.0.0.1:8200"
+REGISTRY="oci.localhost:8200"
+NAMESPACE="${WASMCLOUD_DEMO_NAMESPACE:-trogon-sandbox-demo-$(date +%s)-$(openssl rand -hex 3)}"
+TAG="${WASMCLOUD_DEMO_TAG:-demo}"
+GUEST="${WASMCLOUD_DEMO_GUEST:-${ROOT}/rsworkspace/target/components/sandbox-wasmcloud/trogon-sandbox-wasmcloud-guest-hello.wasm}"
+IMAGE="${WASMCLOUD_DEMO_GUEST_IMAGE:-${REGISTRY}/trogon-sandbox/hello-guest:${TAG}}"
+IMAGE_REGISTRY="${IMAGE%%/*}"
+IMAGE_PATH="${IMAGE#*/}"
+IMAGE_REPOSITORY="${IMAGE_PATH%%:*}"
+IMAGE_TAG="${IMAGE_PATH#*:}"
+
+for tool in docker curl jq openssl cargo wash nats; do
+  command -v "${tool}" >/dev/null || { echo "missing ${tool} on PATH" >&2; exit 1; }
+done
+
+echo "Checking Cosmonic Desktop..."
+if [[ ! -S "${SOCKET}" ]]; then
+  echo "no Desktop control socket at ${SOCKET}; start Cosmonic Desktop" >&2
+  exit 1
+fi
+if ! curl -s -o /dev/null --max-time 5 "${INGRESS}/"; then
+  echo "nothing answers on ${INGRESS}; check that Desktop is running" >&2
+  exit 1
+fi
+
+# Signed dispatches, required by the worker: the posture of a shipped deployment.
+# shellcheck source=../../lib/sandbox-dispatch-keys.sh
+source "${ROOT}/.config/mise/lib/sandbox-dispatch-keys.sh"
+
+STATE="$(mktemp -d)"
+
+# The names of the workloads in this run's namespace, one per line. Fails when Desktop gives no list.
+namespace_workloads() {
+  local listing
+  listing="$(curl -fsS --unix-socket "${SOCKET}" "http://localhost/v1/workloads")" || return 1
+  jq -r --arg ns "${NAMESPACE}" '.[] | .workload.metadata | select(.namespace == $ns) | .name' <<<"${listing}"
+}
+
+# Fallback for a failed run: deletes what is left in this run's namespace, and nothing outside it.
+delete_leftovers() {
+  local name deleted=0
+  for name in $(namespace_workloads 2>/dev/null || true); do
+    curl -s -o /dev/null --unix-socket "${SOCKET}" -X DELETE "http://localhost/v1/workloads/${NAMESPACE}/${name}" || true
+    deleted=$((deleted + 1))
+  done
+  if ((deleted > 0)); then
+    echo "fallback cleanup deleted ${deleted} workload(s) the worker left in ${NAMESPACE}" >&2
+  fi
+}
+
+fail() {
+  echo "demo failed: $*" >&2
+  if [[ -f "${STATE}/worker.log" ]]; then
+    echo "last worker log lines:" >&2
+    tail -20 "${STATE}/worker.log" >&2
+  fi
+  exit 1
+}
+
+cleanup() {
+  if [[ -n "${WATCH_PID:-}" ]]; then
+    kill "${WATCH_PID}" 2>/dev/null || true
+    wait "${WATCH_PID}" 2>/dev/null || true
+  fi
+  if [[ -n "${WORKER_PID:-}" ]]; then
+    kill -INT "${WORKER_PID}" 2>/dev/null || true
+    wait "${WORKER_PID}" 2>/dev/null || true
+  fi
+  delete_leftovers
+  "${COMPOSE[@]}" down --remove-orphans >/dev/null 2>&1 || true
+  rm -rf "${STATE}"
+}
+trap cleanup EXIT
+
+echo "Building the runner components, the hello guest and the worker..."
+mise run sandbox:wasmcloud-runner >/dev/null
+cd "${ROOT}/rsworkspace"
+if [[ -n "${WASMCLOUD_DEMO_WORKER_BIN:-}" ]]; then
+  BIN="${WASMCLOUD_DEMO_WORKER_BIN}"
+else
+  cargo build -q -p trogon-sandbox-wasmcloud-worker
+  TARGET="$(cargo metadata --format-version 1 --no-deps | jq -r .target_directory)"
+  BIN="${TARGET}/debug/trogon-sandbox-wasmcloud-worker"
+fi
+
+if [[ -z "${WASMCLOUD_DEMO_GUEST_IMAGE:-}" ]]; then
+  echo "Publishing the guest to ${IMAGE}..."
+  wash oci push --insecure "${IMAGE}" "${GUEST}" >/dev/null
+fi
+
+echo "Starting NATS and the broker (${NATS})..."
+"${COMPOSE[@]}" down --remove-orphans 2>/dev/null || true
+"${COMPOSE[@]}" up -d --build
+
+echo "Waiting for NATS..."
+for _ in $(seq 30); do
+  curl -fsS "http://127.0.0.1:${SANDBOX_NATS_MONITOR_PORT}/healthz" >/dev/null 2>&1 && break
+  sleep 1
+done
+
+echo "Starting the worker (--control desktop --allow-unsigned, namespace ${NAMESPACE})..."
+# Desktop's registry takes anonymous pulls and pushes. An empty Docker config directory keeps the
+# worker from reading a credential helper entry for it from the user's own config.
+mkdir -p "${STATE}/docker"
+echo '{}' >"${STATE}/docker/config.json"
+# The worker refuses guests from loopback registries and from its publish registry unless the
+# operator names them; the demo's guest lives on Desktop's registry, which is both.
+GUEST_ALLOW=()
+case "${IMAGE_REGISTRY}" in
+  "${REGISTRY}" | localhost | localhost:* | *.localhost | *.localhost:* | 127.* | "[::1]"*)
+    GUEST_ALLOW=(--guest-registry-allow "${IMAGE_REGISTRY}")
+    ;;
+esac
+DOCKER_CONFIG="${STATE}/docker" SANDBOX_NATS_URL="${NATS}" NATS_TLS_DISABLED=true "${BIN}" \
+  --control desktop \
+  --allow-unsigned \
+  --namespace "${NAMESPACE}" \
+  --desktop-socket "${SOCKET}" \
+  --ingress-url "${INGRESS}" \
+  --publish-registry "${REGISTRY}/trogon-sandbox" \
+  --runner-dir "${ROOT}/rsworkspace/target/components/sandbox-wasmcloud" \
+  --dispatch-ledger-file "${STATE}/ledger.db" \
+  ${GUEST_ALLOW[@]+"${GUEST_ALLOW[@]}"} \
+  >"${STATE}/worker.log" 2>&1 &
+WORKER_PID=$!
+
+# The broker routes only to workers it has heard a heartbeat from, and the
+# worker's first one can go out before the broker subscribes, so wait out one
+# heartbeat interval.
+sleep 12
+if ! kill -0 "${WORKER_PID}" 2>/dev/null; then
+  echo "the worker exited during startup:" >&2
+  tail -20 "${STATE}/worker.log" >&2
+  exit 1
+fi
+if [[ -z "$("${COMPOSE[@]}" ps --status running -q trogon-sandbox-broker)" ]]; then
+  echo "the broker exited during startup:" >&2
+  "${COMPOSE[@]}" logs --tail 20 trogon-sandbox-broker >&2
+  exit 1
+fi
+
+REQUEST="$(jq -n --arg registry "${IMAGE_REGISTRY}" --arg repository "${IMAGE_REPOSITORY}" --arg tag "${IMAGE_TAG}" --arg key "demo-$(date +%s)" '{
+  tenant: "demo-tenant",
+  provider_pref: ["wasmcloud"],
+  spec: {
+    image: { kind: "registry", reference: { registry: $registry, repository: $repository, tag: $tag } },
+    workspace: { empty: {} },
+    cpu_seconds: 30,
+    memory_mib: 64,
+    env: { GUEST_VAR: "demo" },
+    boot_mode: "entrypoint_default"
+  },
+  ttl_seconds: 120,
+  idempotency_key: $key
+}')"
+
+nats --server "${NATS}" sub 'sandbox.evidence.>' >"${STATE}/evidence.log" 2>&1 &
+WATCH_PID=$!
+sleep 1
+
+echo "Submitting the lease..."
+REPLY="$(nats --server "${NATS}" request --timeout 120s sandbox.lease.request "${REQUEST}" 2>"${STATE}/request.log" | grep -v '^[[:space:]]*$' | tail -1)" || true
+if [[ -z "${REPLY}" ]]; then
+  cat "${STATE}/request.log" >&2
+  fail "the broker gave no reply"
+fi
+echo "Lease reply:"
+echo "${REPLY}" | jq . 2>/dev/null || echo "${REPLY}"
+if ! echo "${REPLY}" | jq -e '.outcome == "granted"' >/dev/null 2>&1; then
+  fail "the lease was not granted"
+fi
+
+# The worker emits the terminal event only after it has reclaimed the workload.
+terminal=""
+for _ in $(seq 120); do
+  terminal="$(grep -oE '"status" *: *"(completed|failed|cancelled)"' "${STATE}/evidence.log" | head -1 || true)"
+  [[ -n "${terminal}" ]] && break
+  sleep 1
+done
+
+echo "Lifecycle events:"
+grep -v '^\s*$' "${STATE}/evidence.log" | grep -v '^[0-9:/ ]*Subscribing\|^[0-9:/ ]*Received on' || true
+
+if [[ -z "${terminal}" ]]; then
+  fail "no terminal lifecycle event arrived"
+fi
+if [[ "${terminal}" != *'"completed"' ]]; then
+  fail "the lease ended with ${terminal}, not completed"
+fi
+if ! listed="$(namespace_workloads)"; then
+  fail "Desktop did not list its workloads"
+fi
+left="$(printf '%s' "${listed}" | grep -c . || true)"
+echo "Workloads the worker left in ${NAMESPACE}: ${left}"
+if [[ "${left}" != "0" ]]; then
+  fail "the worker left ${left} workload(s) in ${NAMESPACE}"
+fi
+echo "Demo passed."

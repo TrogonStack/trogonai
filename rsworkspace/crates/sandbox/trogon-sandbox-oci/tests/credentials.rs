@@ -181,3 +181,71 @@ async fn a_credential_store_without_an_inline_entry_fails_the_request_instead_of
     assert!(matches!(error, Some(OciError::Config(_))), "{error:?}");
     Ok(())
 }
+
+#[tokio::test]
+async fn the_anonymous_fallback_goes_anonymous_when_a_credential_store_cannot_answer() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    std::fs::write(directory.path().join("config.json"), r#"{"credsStore":"osxkeychain"}"#)?;
+    let registry = support::FakeRegistry::start().await?;
+    let artifact = push_artifact(&registry, "repo", trogon_sandbox_contract::ArtifactType::SbomV1, b"x").await?;
+    let client = OciClient::new(OciClientConfig {
+        insecure_registries: vec![RegistryHost::new(&registry.address)?],
+        docker_config: DockerConfigSource::Directory(directory.path().to_path_buf()),
+        ..Default::default()
+    })?
+    .with_anonymous_fallback();
+    client.delete_artifact(&artifact).await?;
+    Ok(())
+}
+
+/// A Docker config whose `auths` entry would authenticate `registry`.
+fn stored_auths_for(registry: &str) -> Result<tempfile::TempDir, Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let encoded = base64::engine::general_purpose::STANDARD.encode("alice:s3cret");
+    std::fs::write(
+        directory.path().join("config.json"),
+        format!(r#"{{"auths": {{"{registry}": {{"auth": "{encoded}"}}}}}}"#),
+    )?;
+    Ok(directory)
+}
+
+fn loopback_client(directory: &tempfile::TempDir) -> Result<OciClient, Box<dyn std::error::Error>> {
+    Ok(OciClient::new(OciClientConfig {
+        docker_config: DockerConfigSource::Directory(directory.path().to_path_buf()),
+        ..Default::default()
+    })?
+    .allow_loopback_http())
+}
+
+#[tokio::test]
+async fn loopback_http_never_sends_stored_credentials() -> TestResult {
+    let (address, delete_seen) = probe().await?;
+    let directory = stored_auths_for(&address)?;
+    let (artifact, _) = support::artifact(&address, b"x")?;
+    loopback_client(&directory)?.delete_artifact(&artifact).await?;
+    assert_eq!(delete_seen.await?, None);
+
+    let (address, pull_seen) = probe().await?;
+    let directory = stored_auths_for(&address)?;
+    let image = support::image_ref(&address, "v1");
+    let _refused = loopback_client(&directory)?
+        .pull_wasm_component(&image, support::limits())
+        .await;
+    assert_eq!(pull_seen.await?, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_opted_in_delete_reaches_a_localhost_subdomain_through_the_pinned_address() -> TestResult {
+    let (address, seen) = probe().await?;
+    let port = address
+        .rsplit_once(':')
+        .map(|(_, port)| port)
+        .ok_or("probe address has a port")?;
+    let registry = format!("trogon-pin-probe.localhost:{port}");
+    let directory = stored_auths_for(&registry)?;
+    let (artifact, _) = support::artifact(&registry, b"x")?;
+    loopback_client(&directory)?.delete_artifact(&artifact).await?;
+    assert_eq!(seen.await?, None);
+    Ok(())
+}

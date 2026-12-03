@@ -102,6 +102,7 @@ use trogonai_harness_host::journal::{JournalCursor, JournalLoad, JournalStore, J
 use trogonai_harness_permissions::session_state::{
     ConfirmedDecision, ConfirmedRuleEvent, DisplayIdentity, RuleIdentity, RuleKey, RuleKind, SetRule,
 };
+use trogonai_harness_types::Message as TranscriptMessage;
 use trogonai_harness_types::{FinishReason, ProviderCompletion, ToolCall, ToolCallId, ToolName};
 
 struct Model {
@@ -595,8 +596,6 @@ impl Tool for StopsOnCancel {
 
 #[test]
 fn cancelling_a_running_effect_shows_the_next_request_its_call_once_as_possibly_executed() {
-    use trogonai_harness_types::Message;
-
     let store = IntentStore::new(false);
     let effect = Effect::new(store.clone());
     let model = Model::new([Some(vec![effect_call()]), Some(Vec::new())]);
@@ -623,7 +622,7 @@ fn cancelling_a_running_effect_shows_the_next_request_its_call_once_as_possibly_
     let calls = messages
         .iter()
         .flat_map(|message| match message {
-            Message::Assistant { tool_calls, .. } => tool_calls.as_slice(),
+            TranscriptMessage::Assistant { tool_calls, .. } => tool_calls.as_slice(),
             _ => &[],
         })
         .filter(|call| call.id == id)
@@ -631,7 +630,7 @@ fn cancelling_a_running_effect_shows_the_next_request_its_call_once_as_possibly_
     let answers: Vec<_> = messages
         .iter()
         .filter_map(|message| match message {
-            Message::ToolResult {
+            TranscriptMessage::ToolResult {
                 tool_call_id, content, ..
             } if *tool_call_id == id => Some(content.as_str()),
             _ => None,
