@@ -18,7 +18,22 @@ async fn reconcile(queue: &board_runtime::tasks::TaskQueue<'_>, board: &str) -> 
 #[tokio::test]
 #[ignore = "requires BOARD_TEST_VERCEL_PACKAGE pointing to the pinned stock SDK"]
 async fn stock_workload_report_exercises_every_generic_sync_case() -> anyhow::Result<()> {
-    let connector = Connector::start().await?;
+    run_report(false).await
+}
+
+#[tokio::test]
+#[ignore="requires BOARD_TEST_HOSTING_PACKAGE and BOARD_TEST_VERCEL_PACKAGE"]
+async fn stock_mounted_workload_report_exercises_every_generic_sync_case()->anyhow::Result<()> {
+    run_report(true).await
+}
+
+async fn run_report(mounted:bool)->anyhow::Result<()> {
+    let principal=if mounted {"vercel:project:prj_mountedconformance:production"}else{"machine"};
+    let connector = if mounted {
+        Connector::start_with_bindings(board_server::VercelBindings {projects:vec![board_server::VercelProjectBinding {
+            project_id:"prj_mountedconformance".into(),name:None,environment:"production".into(),workload_id:"machine".into(),
+        }],..Default::default()}).await?
+    } else {Connector::start().await?};
     connector
         .mutate(json!({"grant":{
             "id":"conformance-worker","pattern":CHANNEL,"grantee":{"workload":"machine"},
@@ -43,16 +58,17 @@ async fn stock_workload_report_exercises_every_generic_sync_case() -> anyhow::Re
     let queue = board_runtime::tasks::TaskQueue::open(&connector.fixture.store).await?;
     let reconciliation = reconcile(&queue, &connector.fixture.board);
     let process = tokio::task::spawn_blocking(move || {
-        std::process::Command::new("node")
-            .arg(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/tests/sdk/generic_sync_conformance.mjs"
-            ))
+        let mut command=std::process::Command::new("node");
+        if mounted {command.arg("--experimental-transform-types");}
+        command.arg(if mounted {concat!(env!("CARGO_MANIFEST_DIR"),"/tests/sdk/generic_sync_mounted_conformance.mjs")}else{concat!(env!("CARGO_MANIFEST_DIR"),"/tests/sdk/generic_sync_conformance.mjs")})
             .arg(package)
-            .args([&mount, CHANNEL, &mutate, "machine"])
+            .args([&mount, CHANNEL, &mutate, principal]);
+        if mounted {command.arg(SystemEnv.var_os("BOARD_TEST_HOSTING_PACKAGE").context("set BOARD_TEST_HOSTING_PACKAGE")?);}
+        command
             .env("BOARD_TOKEN", token)
             .env("BOARD_MANAGER_TOKEN", manager)
             .output()
+            .map_err(anyhow::Error::from)
     });
     let output = tokio::select! {
         output = process => output??,
@@ -100,6 +116,10 @@ async fn stock_workload_report_exercises_every_generic_sync_case() -> anyhow::Re
     report["controls"] =
         json!({"foreignOwner":foreign_owner.as_u16(),"foreignKey":foreign_key.as_u16(),"optedOut":opted_out.as_u16()});
     println!("{}", serde_json::to_string_pretty(&report)?);
+    if mounted {
+        ensure!(report["report"]["ok"]==true,"the full mounted stock contract is incomplete");
+        ensure!(report["mountedChecks"].as_object().is_some_and(|checks|checks.len()==5 && checks.values().all(|value|value==true)),"the mounted provider link and native admission checks are incomplete");
+    }
     ensure!(
         [foreign_owner, foreign_key, opted_out]
             .into_iter()
@@ -107,7 +127,7 @@ async fn stock_workload_report_exercises_every_generic_sync_case() -> anyhow::Re
         "fixture provisioning must preserve connector authority refusals"
     );
     ensure!(
-        report["identity"]["principal"] == "machine",
+        report["identity"]["principal"] == principal,
         "the report must use its own verified workload"
     );
     let checks = report["report"]["checks"].as_array().context("full stock checks")?;
