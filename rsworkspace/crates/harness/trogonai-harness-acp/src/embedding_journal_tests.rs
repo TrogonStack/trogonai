@@ -751,6 +751,108 @@ fn cancelling_a_running_effect_shows_the_next_request_its_call_once_as_possibly_
     );
 }
 
+/// What observers were told, in order.
+#[derive(Default)]
+struct Observed(RefCell<Vec<SessionEvent>>);
+
+impl SessionObserver for Observed {
+    fn observe(&self, _: &SessionId, _: TurnId, event: SessionEvent) {
+        self.0.borrow_mut().push(event);
+    }
+}
+
+impl Observed {
+    fn finished(&self, id: &ToolCallId) -> Vec<(trogonai_harness_types::ToolOutcomeKind, Option<String>)> {
+        self.0
+            .borrow()
+            .iter()
+            .filter_map(|event| match event {
+                SessionEvent::ToolFinished {
+                    call_id,
+                    outcome,
+                    result,
+                } if call_id == id => Some((*outcome, result.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn cancelling_a_running_effect_tells_observers_its_outcome_is_unknown() {
+    let store = IntentStore::new(false);
+    let effect = Effect::new(store.clone());
+    let runtime = production_runtime(Model::new([Some(vec![effect_call()])]), effect.clone());
+    {
+        let mut state = block_on(runtime.state.lock());
+        let cfg = Rc::get_mut(&mut state.cfg).unwrap();
+        cfg.tool_registry = trogonai_harness_tooling::Registry::new()
+            .with(Arc::new(StopsOnCancel(effect.spec.clone())))
+            .unwrap();
+    }
+    let observed = Rc::new(Observed::default());
+    block_on(runtime.observe(observed.clone()));
+    block_on(runtime.attach_journal(store, journal_id())).unwrap();
+    let (_, task) = block_on(runtime.prompt("one", "run effect", &[]));
+    let mut task = task.unwrap();
+    poll_once(&mut task);
+    block_on(runtime.cancel("stop"));
+    block_on(task);
+
+    assert_eq!(
+        observed.finished(&effect_call().id),
+        [(
+            trogonai_harness_types::ToolOutcomeKind::Unknown,
+            Some(trogonai_harness_session::INTERRUPTED_TOOL_OUTPUT.to_owned())
+        )]
+    );
+}
+
+#[test]
+fn resuming_after_a_restart_tells_observers_the_unresolved_call_is_unknown_before_the_model_runs() {
+    let store = IntentStore::new(false);
+    let effect = Effect::new(store.clone());
+    effect.hold_result.store(true, Ordering::SeqCst);
+    let runtime = production_runtime(Model::new([Some(vec![effect_call()])]), effect.clone());
+    block_on(runtime.attach_journal(store.clone(), journal_id())).unwrap();
+    let (_, task) = block_on(runtime.prompt("one", "run effect", &[]));
+    let mut task = task.unwrap();
+    poll_once(&mut task);
+    drop(task);
+    drop(runtime);
+
+    let restored = production_runtime(Model::new([Some(Vec::new())]), effect);
+    let observed = Rc::new(Observed::default());
+    block_on(restored.observe(observed.clone()));
+    block_on(restored.attach_journal(store, journal_id())).unwrap();
+    let (_, task) = block_on(restored.resume("resume"));
+    block_on(task.unwrap());
+
+    assert_eq!(
+        observed.finished(&effect_call().id),
+        [(
+            trogonai_harness_types::ToolOutcomeKind::Unknown,
+            Some(trogonai_harness_session::INTERRUPTED_TOOL_OUTPUT.to_owned())
+        )]
+    );
+    let events = observed.0.borrow();
+    let finished = events
+        .iter()
+        .position(|event| matches!(event, SessionEvent::ToolFinished { .. }))
+        .unwrap();
+    // The restarted client never saw the call, so it is announced first.
+    let started = events
+        .iter()
+        .position(|event| matches!(event, SessionEvent::ToolStarted { call_id, .. } if *call_id == effect_call().id))
+        .expect("the unresolved call is announced");
+    assert!(started < finished, "{events:#?}");
+    let model = events
+        .iter()
+        .position(|event| matches!(event, SessionEvent::TokenUsage { .. }))
+        .unwrap();
+    assert!(finished < model, "{events:#?}");
+}
+
 #[test]
 fn cancelling_an_in_flight_append_stops_admission_and_keeps_prior_inputs() {
     let store = IntentStore::new(false);

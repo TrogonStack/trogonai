@@ -1551,7 +1551,7 @@ fn registered_active_cancellation_with_startup(test: &str, tty: bool, command: &
     pty.submit("Complete the next turn and report the prior cancellation accurately.");
     pty.until("TROGONAI_REGISTERED_CANCEL_RECOVERED");
     let cancelled = pty_harness::tool_result(&provider.request(1), "outcome-cancel");
-    assert_eq!(cancelled, trogonai_harness_session::turn::ABORTED_TOOL_OUTPUT);
+    assert_eq!(cancelled, trogonai_harness_session::turn::INTERRUPTED_TOOL_OUTPUT);
     assert!(!cancelled.contains("TimeoutExpired"), "{cancelled}");
     assert!(
         interrupted_turn_was_cancelled(&profile),
@@ -1707,7 +1707,7 @@ fn registered_published_wait_cancellation_matrix(test: &str, tty: bool) {
     pty.submit("Now explicitly stop that same owned job.");
     pty.until("TROGONAI_REGISTERED_WAIT_OWNER_STOPPED");
     let cancelled = pty_harness::tool_result(&provider.request(3), "outcome-wait-cancel");
-    assert_eq!(cancelled, trogonai_harness_session::turn::ABORTED_TOOL_OUTPUT);
+    assert_eq!(cancelled, trogonai_harness_session::turn::INTERRUPTED_TOOL_OUTPUT);
     assert!(!cancelled.contains("TimeoutExpired"), "{cancelled}");
     let interrupted = interrupted_shell_call(&profile, "outcome-wait-cancel");
     let call = interrupted
@@ -1999,7 +1999,7 @@ fn registered_tty_write_lease_matrix_with_arguments(
         assert!(accepted_prefix.iter().all(|byte| *byte == b'x'));
         assert_eq!(
             pty_harness::tool_result(&provider.request(3), "lease-write"),
-            trogonai_harness_session::turn::ABORTED_TOOL_OUTPUT
+            trogonai_harness_session::turn::INTERRUPTED_TOOL_OUTPUT
         );
     }
     pty.exit_within(EXIT_BUDGET);

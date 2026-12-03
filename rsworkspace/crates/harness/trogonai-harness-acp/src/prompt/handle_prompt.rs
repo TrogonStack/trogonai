@@ -673,6 +673,17 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             Ok(id) => id,
             Err(_) => return Ok(internal_error("invalid rerun call identity")),
         };
+        // The calls a resume answers as possibly executed, rather than reruns.
+        let unresolved: Vec<_> = match (&recovered, &journal_state) {
+            (Some(_), Some(state)) => state
+                .open_turn()
+                .into_iter()
+                .flat_map(|open| open.ambiguous_calls())
+                .filter(|call| rerun_id.as_ref() != Some(&call.id))
+                .cloned()
+                .collect(),
+            _ => Vec::new(),
+        };
         if let (Some(checkpoint), Some(id)) = (&mut recovered, &rerun_id) {
             for step in &mut checkpoint.execution.tool_steps {
                 step.tool_calls.retain(|call| call.id != *id);
@@ -1187,6 +1198,14 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         let mut turn_ctx = AcpContext::new(handles.clone(), captured)
             .with_active_tools(&active_tools)
             .with_turn_id(job.turn_id);
+        // A client that reconnected never saw these calls, so each is
+        // announced before it is marked, or the update has nothing to land on.
+        for call in &unresolved {
+            let acp_id = turn_ctx
+                .send_tool_call_pending(call)
+                .unwrap_or_else(|_| call.id.clone());
+            super::tool_execution::send_tool_call_unknown(&turn_ctx, &acp_id, None, None);
+        }
         turn_ctx.mcp_advertisement = mcp_advertisement;
         turn_ctx
             .refresh_statusline_identity(workspace_root.as_path().to_string_lossy().as_ref())

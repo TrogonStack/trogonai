@@ -26,7 +26,9 @@ pub fn acp_tool_name(tool_name: &str) -> &str {
 pub fn provider_terminal_status(outcome: ToolOutcomeKind) -> Option<ToolCallStatus> {
     match outcome {
         ToolOutcomeKind::Completed => Some(ToolCallStatus::Completed),
-        ToolOutcomeKind::Failed | ToolOutcomeKind::Denied | ToolOutcomeKind::Cancelled => Some(ToolCallStatus::Failed),
+        ToolOutcomeKind::Failed | ToolOutcomeKind::Denied | ToolOutcomeKind::Cancelled | ToolOutcomeKind::Unknown => {
+            Some(ToolCallStatus::Failed)
+        }
         ToolOutcomeKind::Deferred => None,
     }
 }
