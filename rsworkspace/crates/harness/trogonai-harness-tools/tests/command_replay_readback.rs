@@ -78,7 +78,7 @@ fn a_reopened_command_replay_reads_by_range_and_query_through_the_public_tool() 
     assert!(range.content.contains("\nsecond\n"), "{}", range.content);
     let query = read(root, json!({"handle":handle,"query":"second"}));
     assert!(query.is_success(), "{}", query.content);
-    assert!(query.content.contains("2|second"), "{}", query.content);
+    assert!(query.content.contains("2|start_byte=7|second"), "{}", query.content);
 }
 
 #[test]
@@ -242,7 +242,10 @@ fn a_large_multiframe_command_replay_exposes_its_saved_tail_by_range_and_query()
     let query = read(root, json!({"handle":handle,"query":"LARGE_COMMAND_UNIQUE_TAIL"}));
     assert!(query.is_success(), "{}", query.content);
     assert!(
-        query.content.contains("150002|LARGE_COMMAND_UNIQUE_TAIL"),
+        query.content.contains(&format!(
+            "150002|start_byte={}|LARGE_COMMAND_UNIQUE_TAIL",
+            text.len() - TAIL.len() + 1
+        )),
         "{}",
         query.content
     );
