@@ -21,6 +21,7 @@ pub mod attachments;
 mod batch;
 pub mod board_schemas;
 pub mod collaboration;
+pub mod connector_admission;
 pub mod feed;
 pub mod handles;
 pub mod issue_relationships;

@@ -82,6 +82,7 @@ impl Decider for BoardMutation {
                 }
                 Ok(Decision::event(state.decide(&cmd.action)?))
             }
+            BoardAction::SetConnectorSource(_) => Err(AccessError::Denied),
             BoardAction::Grant(_)
             | BoardAction::Revoke { .. }
             | BoardAction::RegisterWatcher(_)

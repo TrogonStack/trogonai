@@ -858,6 +858,7 @@ impl Visibility {
                             && channel_access.contains(&Permission::Read)
                             && channel_access.contains(&Permission::Manage)
                     }
+                    BoardEvent::ConnectorSourceChanged(_) => false,
                     BoardEvent::Granted(_)
                     | BoardEvent::GrantBundleCreated { .. }
                     | BoardEvent::GrantBundleUpdated { .. }
