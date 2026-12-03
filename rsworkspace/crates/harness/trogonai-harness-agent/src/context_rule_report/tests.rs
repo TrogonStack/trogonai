@@ -66,6 +66,10 @@ fn a_relative_or_climbing_path_keeps_only_its_name() {
         "AGENTS.md"
     );
     assert_eq!(relative_path("crates/lex.rs", Path::new(ROOT), HOME), "lex.rs");
+    assert_eq!(
+        relative_path(r"C:\Users\dev\AGENTS.md", Path::new(ROOT), HOME),
+        "AGENTS.md"
+    );
 }
 
 #[test]

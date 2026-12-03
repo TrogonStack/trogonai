@@ -128,7 +128,7 @@ pub fn relative_path(source: &str, workspace_root: &Path, home: Option<&str>) ->
             .components()
             .any(|component| matches!(component, Component::ParentDir | Component::CurDir))
     {
-        return file_name(path);
+        return file_name(source);
     }
     if home.is_some_and(|home| path == Path::new(home)) {
         return "~".to_owned();
@@ -144,12 +144,13 @@ pub fn relative_path(source: &str, workspace_root: &Path, home: Option<&str>) ->
     {
         return format!("~/{}", slashed(under));
     }
-    file_name(path)
+    file_name(source)
 }
 
-fn file_name(path: &Path) -> String {
-    path.file_name()
-        .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+/// The last part of `source`, split at either separator, so a Windows path
+/// named on another system keeps only its name too.
+fn file_name(source: &str) -> String {
+    source.rsplit(['/', '\\']).next().unwrap_or_default().to_owned()
 }
 
 fn slashed(path: &Path) -> String {
