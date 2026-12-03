@@ -29,6 +29,11 @@ message ProviderConfigurationFeatureId {
 // ProviderConnectionConfiguration or an existing Session route.
 message ProviderConfigurationSpecification {
   option (buf.validate.message).cel = {
+    id: "provider_specification.managed_oauth2_feature"
+    message: "declared managed OAuth 2.0 configuration requires its authentication feature"
+    expression: "!has(this.authentication) || !has(this.authentication.managed_oauth2) || this.required_features.size() == 0 || this.required_features.exists(f, f.value == 'provider_management.authentication.managed_oauth2.v1')"
+  };
+  option (buf.validate.message).cel = {
     id: "provider_specification.features_unique"
     message: "required configuration features must be unique"
     expression: "this.required_features.map(f, f.value).unique()"

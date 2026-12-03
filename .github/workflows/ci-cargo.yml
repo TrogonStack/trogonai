@@ -1,8 +1,9 @@
 name: CI Cargo
 
 # Runs the rsworkspace tests that Bazel tags manual or skips: trybuild, nested
-# cargo builds, tests that read files outside their Bazel package, the Wasm
-# host tests that load the built components, the release binary tests, and
+# cargo builds, the Wasm host and harness tests that need components Bazel does
+# not build, tests that spawn a built binary from a scratch directory,
+# tests that need wasm-tools or a Docker daemon, the release binary tests, and
 # the Docker execution tests.
 # Bazel runs everything else.
 on:
@@ -31,7 +32,7 @@ permissions:
 jobs:
   bazel-manual-tests:
     name: Cargo-only tests
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
     permissions:
       actions: write
       contents: read
@@ -43,7 +44,7 @@ jobs:
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
         with:
-          install-args: rust python buf cargo:cargo-component cargo:wasm-tools github:WebAssembly/wasi-sdk
+          install-args: rust python buf cargo:cargo-component github:bytecodealliance/wasm-tools github:WebAssembly/wasi-sdk
 
       - name: Cache dependencies
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
@@ -78,7 +79,12 @@ jobs:
 
   release-binary:
     name: Release binary tests
-    runs-on: ubuntu-latest
+    # The heaviest job here: it compiles the whole workspace in release mode.
+    # Trusted runs send it straight to the sunny-go self-hosted runners, where
+    # it waits for a slot instead of in the organization's hosted queue, the
+    # bottleneck on the Free plan. The runner image provides the libclang that
+    # rquickjs-sys's bindgen loads.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
     timeout-minutes: 90
     env:
       # Keep the tests off the network upgrade check and the OS keychain the
@@ -93,7 +99,7 @@ jobs:
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
         with:
-          install-args: rust python buf cargo:cargo-component cargo:wasm-tools github:WebAssembly/wasi-sdk
+          install-args: rust python buf cargo:cargo-component github:bytecodealliance/wasm-tools github:WebAssembly/wasi-sdk
 
       - name: Cache dependencies
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2

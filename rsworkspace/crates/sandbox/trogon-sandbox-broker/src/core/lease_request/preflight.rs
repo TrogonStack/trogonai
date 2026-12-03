@@ -1,7 +1,36 @@
 use super::*;
 
 impl BrokerCore {
-    async fn check_existing_guest(&self, req: &LeaseRequest, record: &LeaseRecord) -> Result<(), LeaseResponse> {
+    pub(in crate::core) async fn check_existing_guest(
+        &self,
+        req: &LeaseRequest,
+        record: &LeaseRecord,
+    ) -> Result<(), LeaseResponse> {
+        let workspace = req.spec.workspace();
+        let previous_workspace = record.spec.workspace();
+        if (matches!(workspace, WorkspaceSource::HostMount { .. })
+            || matches!(previous_workspace, WorkspaceSource::HostMount { .. }))
+            && (workspace != previous_workspace || !req.provider_pref.contains(&record.provider))
+        {
+            return Err(LeaseResponse::Denied(LeaseError::InvalidSpec {
+                reason: "existing lease does not match the requested host workspace".into(),
+            }));
+        }
+        if super::super::lease_delete::is_managed_workspace_lease(record) {
+            match self.active_leases.get(&record.lease_id).await {
+                Ok(Some(indexed))
+                    if !super::super::dispatch_transaction::same_assignment(&indexed, record)
+                        || indexed.spec.workspace() != previous_workspace
+                        || (!indexed.sandbox_id.is_empty() && indexed.sandbox_id != record.sandbox_id) =>
+                {
+                    return Err(LeaseResponse::Denied(LeaseError::InvalidSpec {
+                        reason: "active workspace lease does not match the original dispatch attempt".into(),
+                    }));
+                }
+                Ok(_) => {}
+                Err(error) => return Err(LeaseResponse::Denied(backend(error))),
+            }
+        }
         if record.provider == ProviderKind::DarwinVm
             && let Some(requirements) = req
                 .required_capabilities
@@ -298,7 +327,7 @@ impl BrokerCore {
                 }
                 info!(
                     tenant = %req.tenant,
-                    idempotency_key = %req.idempotency_key,
+                    idempotency_key = %request_key_for_log(req),
                     lease_id = %cached.lease_id,
                     "idempotent lease request: returning cached grant"
                 );

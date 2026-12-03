@@ -1,7 +1,7 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
-use trogon_sandbox_contract::{CredentialScope, ShortLivedToken};
+use trogon_sandbox_contract::{CredentialScope, GitCredentialOperation, GitRepositoryUrl, ShortLivedToken};
 
 use crate::CredentialMaterialError;
 
@@ -34,6 +34,11 @@ pub enum CredentialMaterial {
     SshGateway {
         gateway_id: String,
     },
+    GitHttpToken {
+        repository: GitRepositoryUrl,
+        operation: GitCredentialOperation,
+        token: String,
+    },
 }
 
 impl CredentialMaterial {
@@ -45,6 +50,7 @@ impl CredentialMaterial {
             Self::DaytonaApi { .. } => "DaytonaApi",
             Self::AzureServicePrincipal { .. } => "AzureServicePrincipal",
             Self::SshGateway { .. } => "SshGateway",
+            Self::GitHttpToken { .. } => "GitHttpToken",
         }
     }
 
@@ -87,6 +93,17 @@ impl CredentialMaterial {
             (Self::SshGateway { gateway_id }, CredentialScope::SshSession { lease_id }) => {
                 format!("{gateway_id}:{lease_id}")
             }
+            (
+                Self::GitHttpToken {
+                    repository,
+                    operation,
+                    token,
+                },
+                CredentialScope::GitRepository {
+                    repository: requested_repository,
+                    operation: requested_operation,
+                },
+            ) if repository == requested_repository && operation == requested_operation => token.clone(),
             _ => return Err(CredentialMaterialError::ScopeMismatch),
         };
         Ok(ShortLivedToken::new(value))

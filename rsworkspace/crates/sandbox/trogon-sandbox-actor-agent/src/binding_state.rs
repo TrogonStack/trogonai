@@ -9,6 +9,8 @@ use crate::{BindingError, LeaseBinding};
 #[derive(Debug, Default)]
 pub struct BindingState {
     current: RwLock<Option<Bound>>,
+    #[cfg(target_os = "macos")]
+    workspace_startup: std::sync::Arc<tokio::sync::Mutex<Option<LeaseId>>>,
 }
 
 #[derive(Debug)]
@@ -27,6 +29,28 @@ impl BindingState {
             lease: binding,
             ports: None,
         });
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) async fn prepare_workspace(
+        &self,
+        lease: &LeaseId,
+    ) -> Option<tokio::sync::OwnedMutexGuard<Option<LeaseId>>> {
+        let mut startup = self.workspace_startup.clone().lock_owned().await;
+        if startup.is_some() || self.current.read().await.is_some() {
+            return None;
+        }
+        *startup = Some(lease.clone());
+        Some(startup)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) async fn allow_binding(&self, lease: &LeaseId) -> Option<tokio::sync::MutexGuard<'_, Option<LeaseId>>> {
+        let startup = self.workspace_startup.lock().await;
+        startup
+            .as_ref()
+            .is_none_or(|preparing| preparing == lease)
+            .then_some(startup)
     }
 
     pub(crate) async fn declare_application_ports(&self, lease: &LeaseId, ports: Vec<Port>) -> bool {
@@ -73,3 +97,6 @@ impl BindingState {
             .and_then(|binding| binding.lease.exposed_port)
     }
 }
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests;

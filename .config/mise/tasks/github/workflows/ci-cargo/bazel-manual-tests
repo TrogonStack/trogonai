@@ -21,6 +21,7 @@ A `live-stack` tag anywhere but beside `manual` in integration_tests fails the
 task.
 """
 
+import ast
 import re
 import subprocess
 import sys
@@ -30,8 +31,6 @@ from pathlib import Path
 ROOT = Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip())
 WORKSPACE = ROOT / "rsworkspace"
 
-# `"name": {"tags": ["manual", ...]}` inside integration_tests; group 2 is the tag list.
-MANUAL_TEST = re.compile(r'"([\w-]+)":\s*\{[^{}]*"tags":\s*\[([^\]]*"manual"[^\]]*)\][^{}]*\}')
 UNIT_TEST_ARGS = re.compile(r"unit_test_args\s*=\s*\[(.*?)\]", re.S)
 STRING = re.compile(r'"([^"]*)"')
 PASSED = re.compile(r"test result: ok\. (\d+) passed")
@@ -41,6 +40,38 @@ IGNORED = re.compile(r"test result: ok\. \d+ passed; \d+ failed; (\d+) ignored")
 def build_files():
     listed = subprocess.check_output(["git", "ls-files", "-z", "--", ":(glob)rsworkspace/**/BUILD.bazel"], cwd=ROOT, text=True)
     return [ROOT / name for name in listed.split("\0") if name]
+
+
+def parse_manual_tests(text):
+    manual = []
+    manual_count = 0
+    live_stack_count = 0
+    # Starlark is a Python subset, so the AST reads nested integration_tests
+    # entries without a fragile brace-matching regex.
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            manual_count += node.value == "manual"
+            live_stack_count += node.value == "live-stack"
+        if not isinstance(node, ast.Call):
+            continue
+        for keyword in node.keywords:
+            if keyword.arg != "integration_tests" or not isinstance(keyword.value, ast.Dict):
+                continue
+            for name, entry in zip(keyword.value.keys, keyword.value.values):
+                if not isinstance(name, ast.Constant) or not isinstance(name.value, str):
+                    continue
+                if not isinstance(entry, ast.Dict):
+                    continue
+                tags = []
+                for key, value in zip(entry.keys, entry.values):
+                    if not isinstance(key, ast.Constant) or key.value != "tags":
+                        continue
+                    if not isinstance(value, (ast.List, ast.Tuple)):
+                        continue
+                    tags = [item.value for item in value.elts if isinstance(item, ast.Constant) and isinstance(item.value, str)]
+                if "manual" in tags:
+                    manual.append((name.value, tags))
+    return manual, manual_count, live_stack_count
 
 
 def crate_name(package):
@@ -83,11 +114,11 @@ def main():
     runs = []
     for build in build_files():
         text = build.read_text()
-        manual = MANUAL_TEST.findall(text)
-        if text.count('"manual"') != len(manual):
+        manual, manual_count, live_stack_count = parse_manual_tests(text)
+        if manual_count != len(manual):
             sys.exit(f"{build.relative_to(ROOT)}: a manual tag outside integration_tests that this task cannot run")
-        live = [name for name, tags in manual if "live-stack" in STRING.findall(tags)]
-        if text.count('"live-stack"') != len(live):
+        live = [name for name, tags in manual if "live-stack" in tags]
+        if live_stack_count != len(live):
             sys.exit(f"{build.relative_to(ROOT)}: a live-stack tag outside a manual integration test")
         skipped = skipped_unit_tests(text)
         if not manual and not skipped:

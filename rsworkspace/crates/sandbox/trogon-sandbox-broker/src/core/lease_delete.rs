@@ -1,3 +1,8 @@
+use trogon_sandbox_contract::{DeleteLeaseReply, DeleteWorkspaceReservationRequest, HostMountAccess, WorkspaceSource};
+
+use crate::host_mount_path::HostMountPath;
+
+use super::dispatch_transaction::same_assignment;
 use super::lease_release_error::LeaseReleaseError;
 use super::*;
 
@@ -36,7 +41,7 @@ impl BrokerCore {
     pub(crate) async fn delete_lease_inline(&self, req: DeleteLeaseRequest) -> DeleteLeaseResponse {
         let record = match self.active_leases.get(&req.lease_id).await {
             Ok(Some(r)) => r,
-            Ok(None) => return self.retry_pending_delete(req).await,
+            Ok(None) => return self.retry_pending_delete(req, false).await,
             Err(e) => {
                 warn!(error = %e, "delete lease denied: active lease lookup failed");
                 return DeleteLeaseResponse::Denied(LeaseError::Backend { message: e.to_string() });
@@ -50,6 +55,145 @@ impl BrokerCore {
             });
         }
 
+        self.delete_active_lease(req, record).await
+    }
+
+    /// Deletes a managed workspace lease or proves that its granted guest already finished cleanup.
+    /// The creation key locates the durable targeted dispatch even after the active index drops it.
+    pub(crate) async fn handle_delete_workspace_lease(
+        &self,
+        req: DeleteLeaseRequest,
+        creation_key: &LeaseRequestKey,
+    ) -> DeleteLeaseResponse {
+        if req.operation_id.is_some() {
+            return DeleteLeaseResponse::Denied(LeaseError::InvalidSpec {
+                reason: "managed workspace delete uses its creation key for replay".into(),
+            });
+        }
+        let not_found = || {
+            DeleteLeaseResponse::Denied(LeaseError::LeaseNotFound {
+                lease_id: req.lease_id.clone(),
+            })
+        };
+        let backend_error = |message| DeleteLeaseResponse::Denied(LeaseError::Backend { message });
+        let journal = match self.idempotency.get_attempt(&req.tenant, creation_key).await {
+            Ok(Some(record))
+                if record.tenant == req.tenant
+                    && record.lease_id == req.lease_id
+                    && !record.sandbox_id.is_empty()
+                    && is_managed_workspace_lease(&record) =>
+            {
+                record
+            }
+            Ok(_) => return not_found(),
+            Err(error) => return backend_error(error.to_string()),
+        };
+        self.delete_workspace_attempt(req, journal).await
+    }
+
+    pub(crate) async fn handle_delete_workspace_reservation(
+        &self,
+        req: DeleteWorkspaceReservationRequest,
+    ) -> DeleteLeaseReply {
+        let denied = |error| DeleteLeaseReply {
+            response: DeleteLeaseResponse::Denied(error),
+            confirmed_lease_id: None,
+        };
+        if let Err(error) = HostMountPath::new(&req.workspace_path) {
+            return denied(LeaseError::InvalidSpec {
+                reason: error.to_string(),
+            });
+        }
+        let journal = match self.idempotency.get_attempt(&req.tenant, &req.creation_key).await {
+            Ok(Some(record))
+                if record.tenant == req.tenant
+                    && is_managed_workspace_lease(&record)
+                    && matches!(record.spec.workspace(), WorkspaceSource::HostMount { path, .. } if path == &req.workspace_path) =>
+            {
+                record
+            }
+            Ok(_) => {
+                return denied(LeaseError::InvalidSpec {
+                    reason: "no targeted lease attempt matches the workspace reservation".into(),
+                });
+            }
+            Err(error) => return denied(backend(error)),
+        };
+        let lease_id = journal.lease_id.clone();
+        let response = self
+            .delete_workspace_attempt(
+                DeleteLeaseRequest {
+                    tenant: req.tenant,
+                    lease_id: lease_id.clone(),
+                    operation_id: None,
+                },
+                journal,
+            )
+            .await;
+        DeleteLeaseReply {
+            confirmed_lease_id: matches!(response, DeleteLeaseResponse::Deleted { .. }).then_some(lease_id),
+            response,
+        }
+    }
+
+    async fn delete_workspace_attempt(&self, req: DeleteLeaseRequest, journal: LeaseRecord) -> DeleteLeaseResponse {
+        let not_found = || {
+            DeleteLeaseResponse::Denied(LeaseError::LeaseNotFound {
+                lease_id: req.lease_id.clone(),
+            })
+        };
+        let active = match self.active_leases.get(&req.lease_id).await {
+            Ok(Some(record))
+                if same_assignment(&record, &journal)
+                    && record.spec.workspace() == journal.spec.workspace()
+                    && (record.sandbox_id == journal.sandbox_id
+                        || record.status == LeaseStatus::Pending && record.sandbox_id.is_empty())
+                    && is_managed_workspace_lease(&record) =>
+            {
+                Some(record)
+            }
+            Ok(Some(_)) => return not_found(),
+            Ok(None) => None,
+            Err(error) => return DeleteLeaseResponse::Denied(backend(error)),
+        };
+
+        if journal.status == LeaseStatus::Released {
+            // Unstarted attempts can also become Released. The cleanup transition distinguishes those from
+            // attempts whose release was committed after the matching worker confirmed teardown.
+            if journal
+                .dispatch_attempt
+                .as_ref()
+                .is_some_and(|attempt| attempt.cleanup_reason.is_some() && attempt.cleanup_started_at.is_some())
+            {
+                return self.retry_pending_delete(req, true).await;
+            }
+            return not_found();
+        }
+        if active
+            .as_ref()
+            .is_some_and(|record| record.status == LeaseStatus::Released)
+        {
+            return not_found();
+        }
+        // A restarted signer reads the active index to bind cleanup to the exact tenant and attempt.
+        if active.is_none()
+            && journal.status == LeaseStatus::Cancelling
+            && let Err(error) = self.active_leases.put(&journal).await
+        {
+            return DeleteLeaseResponse::Denied(backend(error));
+        }
+        // This assignment has no snapshots, drives, or name. The worker must durably fence even an
+        // unacknowledged dispatch before T3 can release the directory it might still mount.
+        if let Err(error) = self
+            .cancel_targeted(&journal, CancelIntent::Purge, LeaseReleasedReason::Cancelled)
+            .await
+        {
+            return DeleteLeaseResponse::Denied(backend(error));
+        }
+        self.retry_pending_delete(req, true).await
+    }
+
+    async fn delete_active_lease(&self, req: DeleteLeaseRequest, record: LeaseRecord) -> DeleteLeaseResponse {
         // The purge may only remove the tag as it stands now: anything set
         // under the name later belongs to whoever set it.
         let tag_revision = match self.current_tag_revision(&record).await {
@@ -94,7 +238,8 @@ impl BrokerCore {
         if let Err(error) = super::operation_fence::ensure_claim_held().await {
             return DeleteLeaseResponse::Denied(error);
         }
-        if let Err(e) = self.cancel_lease(req.lease_id.clone(), CancelIntent::Purge).await {
+        let result = self.cancel_lease(req.lease_id.clone(), CancelIntent::Purge).await;
+        if let Err(e) = result {
             warn!(error = %e, lease_id = %req.lease_id, "delete lease denied: cancel failed");
             return DeleteLeaseResponse::Denied(LeaseError::Backend { message: e.to_string() });
         }
@@ -224,9 +369,9 @@ impl BrokerCore {
     /// this lease released it but did not finish the purge, finish it now;
     /// otherwise the lease is unknown. A marker of another tenant reads as
     /// not found.
-    async fn retry_pending_delete(&self, req: DeleteLeaseRequest) -> DeleteLeaseResponse {
+    async fn retry_pending_delete(&self, req: DeleteLeaseRequest, teardown_confirmed: bool) -> DeleteLeaseResponse {
         match self.pending_purges.get(&req.lease_id).await {
-            Ok(Some(marker)) if marker.tenant == req.tenant => {
+            Ok(Some(marker)) if marker.tenant == req.tenant && marker.lease_id == req.lease_id => {
                 info!(lease_id = %req.lease_id, "delete lease: finishing an earlier purge");
                 let marker = match self.redo_released_cleanup(marker).await {
                     Ok(marker) => marker,
@@ -245,6 +390,7 @@ impl BrokerCore {
                     Err(e) => DeleteLeaseResponse::Denied(e),
                 }
             }
+            Ok(None) if teardown_confirmed => DeleteLeaseResponse::Deleted { operation_id: None },
             Ok(_) => {
                 warn!(lease_id = %req.lease_id, "delete lease denied: lease not found");
                 DeleteLeaseResponse::Denied(LeaseError::LeaseNotFound { lease_id: req.lease_id })
@@ -500,6 +646,25 @@ impl BrokerCore {
             DeleteNamedSandboxResponse::NotFound
         }
     }
+}
+
+pub(super) fn is_managed_workspace_lease(record: &LeaseRecord) -> bool {
+    record.provider == ProviderKind::DarwinVm
+        && record.dispatch_attempt.is_some()
+        && record.name.is_none()
+        && record.entity_id.is_none()
+        && record.restored_from.is_none()
+        && matches!(record.spec.image(), SandboxImage::Registry { .. })
+        && record.spec.retention().snapshots == SnapshotCaptureAccess::Refused
+        && record.spec.snapshot_out().is_none()
+        && record.spec.drives().is_empty()
+        && matches!(
+            record.spec.workspace(),
+            WorkspaceSource::HostMount {
+                access: HostMountAccess::ReadWrite,
+                ..
+            }
+        )
 }
 
 /// The tag `name` names in `tenant`.

@@ -67,7 +67,10 @@ impl BrokerCore {
                 let _ = self.snapshot_pins.unpin(&lease_id).await;
                 let _ = self.resolved_digests.clear(&lease_id).await;
                 return match self.idempotency.get_attempt(&record.tenant, &key).await {
-                    Ok(Some(existing)) => self.attempt_response(existing).await,
+                    Ok(Some(existing)) => match self.check_existing_guest(&request, &existing).await {
+                        Ok(()) => self.attempt_response(existing).await,
+                        Err(denied) => denied,
+                    },
                     _ => LeaseResponse::Denied(LeaseError::Backend {
                         message: "request attempt changed while reserving it; retry".into(),
                     }),
@@ -105,7 +108,7 @@ impl BrokerCore {
             };
         }
         let preparation = async {
-            self.commit_credential_policy(&record.tenant, &lease_id, &request.spec)
+            self.commit_targeted_credential_policy(&record, &request)
                 .await
                 .map_err(|denial| DispatchTransactionError::CredentialPolicy {
                     message: format!("{denial:?}"),

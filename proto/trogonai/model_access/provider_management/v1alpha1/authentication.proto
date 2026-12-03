@@ -3,6 +3,7 @@ edition = "2024";
 package trogonai.model_access.provider_management.v1alpha1;
 
 import "buf/validate/validate.proto";
+import "trogonai/connections/types/v1alpha1/reference.proto";
 import "trogonai/model_access/provider_management/v1alpha1/federation.proto";
 import "trogonai/secrets/v1alpha1/secret_ref.proto";
 
@@ -51,8 +52,8 @@ message CredentialPresentation {
   }
 }
 
-// The caller is resolved from authenticated execution context, never from an
-// authored identity. Subscription sign-in is not interchangeable with an API key.
+// Provider-specific subscription authentication forwards the client's own
+// subscription credential. The client owns sign-in and refresh.
 message SubscriptionAuthentication {
   CredentialPresentation presentation = 1;
 }
@@ -70,6 +71,14 @@ message StoredProviderCredential {
 
 message NoProviderAuthentication {}
 
+// The reference pins connection configuration, not permission to use it.
+// Draft absence is representable; admission must resolve authorization and
+// credential custody without placing token material in this specification.
+message ManagedOAuth2Authentication {
+  trogonai.connections.types.v1alpha1.ConnectionRef connection_ref = 1;
+  CredentialPresentation presentation = 2 [features.field_presence = LEGACY_REQUIRED];
+}
+
 enum ProviderAuthenticationKind {
   PROVIDER_AUTHENTICATION_KIND_UNSPECIFIED = 0;
   PROVIDER_AUTHENTICATION_KIND_SUBSCRIPTION = 1;
@@ -77,6 +86,7 @@ enum ProviderAuthenticationKind {
   PROVIDER_AUTHENTICATION_KIND_STORED_CREDENTIAL = 3;
   PROVIDER_AUTHENTICATION_KIND_NO_AUTHENTICATION = 4;
   PROVIDER_AUTHENTICATION_KIND_FEDERATION = 5;
+  PROVIDER_AUTHENTICATION_KIND_MANAGED_OAUTH2 = 6;
 }
 
 // Authoring vocabulary does not widen the existing managed-binding admission
@@ -89,5 +99,6 @@ message ProviderAuthenticationSpecification {
     StoredProviderCredential stored_credential = 3;
     NoProviderAuthentication no_authentication = 4;
     ProviderFederationConfiguration federation = 5;
+    ManagedOAuth2Authentication managed_oauth2 = 6;
   }
 }

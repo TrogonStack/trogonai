@@ -56,6 +56,18 @@ async fn sessions_and_lease_tools_round_trip() -> TestResult {
     let cases: Vec<(&str, Value, &str, Value)> = vec![
         ("sandbox_stop_lease", lease.clone(), "/outcome", json!("stopped")),
         ("sandbox_delete_lease", lease.clone(), "/outcome", json!("deleted")),
+        (
+            "sandbox_delete_lease",
+            json!({"lease_id": "lease-evidence-1", "creation_key": "workspace-create"}),
+            "/lease_id",
+            json!("lease-evidence-1"),
+        ),
+        (
+            "sandbox_delete_lease",
+            json!({"creation_key": "workspace-create", "workspace_path": "/srv/workspaces/slot"}),
+            "/lease_id",
+            json!("lease-evidence-1"),
+        ),
         ("sandbox_cancel", lease.clone(), "/cancelled", json!(true)),
         (
             "sandbox_pause_lease",

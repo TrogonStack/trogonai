@@ -53,12 +53,18 @@ pub async fn run(
     workspaces: WorkspaceRegistry,
     port_forwards: PortForwardRegistry,
     cancel: CancellationToken,
-    worker_id: WorkerId,
+    legacy_worker: Option<WorkerId>,
 ) -> anyhow::Result<()> {
     let kind = ProviderKind::Subprocess;
     let any = any_lease();
-    let mut lease_sub = queue_subscribe_verified(&client, provider_dispatch(kind), LEASE_QUEUE).await?;
-    let mut cancel_sub = subscribe_verified(&client, provider_cancel(kind, &any)).await?;
+    let (mut lease_sub, mut cancel_sub) = if legacy_worker.is_some() {
+        (
+            Some(queue_subscribe_verified(&client, provider_dispatch(kind), LEASE_QUEUE).await?),
+            Some(subscribe_verified(&client, provider_cancel(kind, &any)).await?),
+        )
+    } else {
+        (None, None)
+    };
     let mut checkpoint_running_sub = subscribe_verified(&client, provider_checkpoint_running(kind, &any)).await?;
     let mut create_user_sub = subscribe_verified(&client, provider_create_user(kind, &any)).await?;
     let mut create_group_sub = subscribe_verified(&client, provider_create_group(kind, &any)).await?;
@@ -78,7 +84,7 @@ pub async fn run(
                 info!("worker shutting down");
                 break;
             }
-            maybe_msg = lease_sub.next() => {
+            maybe_msg = next_legacy(&mut lease_sub) => {
                 let msg = match maybe_msg {
                     Some(m) => m,
                     None => break,
@@ -89,7 +95,9 @@ pub async fn run(
                 let provider_clone = Arc::clone(&provider);
                 let active_clone = Arc::clone(&active);
                 let grants_clone = Arc::clone(&grants);
-                let lease_worker = worker_id.clone();
+                let Some(lease_worker) = legacy_worker.clone() else {
+                    continue;
+                };
 
                 tokio::spawn(async move {
                     if let Err(e) = handle_lease_msg(msg, client_clone, js_clone, provider_clone, active_clone, grants_clone, lease_worker).await {
@@ -97,7 +105,7 @@ pub async fn run(
                     }
                 });
             }
-            maybe_cancel = cancel_sub.next() => {
+            maybe_cancel = next_legacy(&mut cancel_sub) => {
                 let msg = match maybe_cancel {
                     Some(m) => m,
                     None => break,
@@ -205,6 +213,15 @@ pub async fn run(
     }
 
     Ok(())
+}
+
+async fn next_legacy(
+    subscriber: &mut Option<trogon_sandbox_protocol::VerifiedSubscriber>,
+) -> Option<async_nats::Message> {
+    match subscriber {
+        Some(subscriber) => subscriber.next().await,
+        None => std::future::pending().await,
+    }
 }
 
 #[tracing::instrument(skip_all, fields(tenant = %req_ref.tenant, lease_id = %lease_id))]

@@ -80,6 +80,10 @@ impl DockerWorkerProvider {
         assignment: Option<&trogon_sandbox_contract::LeaseAttemptIdentity>,
     ) -> anyhow::Result<ProviderLease> {
         trogon_sandbox_protocol::reject_unsupported_privileged(&req.spec, &crate::profile::PROFILE)?;
+        #[cfg(unix)]
+        if let Some(slots) = &self.workspace_slots {
+            slots.check_external_mount(req.spec.workspace())?;
+        }
         // Refuse bad native options before any image pull or container work.
         let native_hardening = hardening_with_native(self.inner.hardening(), req.native.as_ref())?;
         let browser = crate::browser::admit_browser(req, self.browser_support.as_ref(), self.inner.hardening())?;
@@ -201,6 +205,19 @@ impl DockerWorkerProvider {
         let cpu = lease_cpus(&req.spec);
 
         let mut spec = translate_lease_request_to_sandbox_spec(&prepared, lease_id)?;
+        #[cfg(unix)]
+        let reservation = match &self.workspace_slots {
+            Some(slots) => slots.prepare(req, assignment, &self.docker).await?,
+            None => None,
+        };
+        #[cfg(unix)]
+        if let Some(reservation) = &reservation {
+            spec.clone = None;
+            spec.host_mount = Some(trogon_sandbox_providers::HostMount {
+                path: reservation.path.clone(),
+                access: HostMountAccess::ReadOnly,
+            });
+        }
         if let Some(browser) = browser.as_ref() {
             spec.image = trogon_sandbox_providers::ImageRef::new(browser.image_id.clone());
             spec.user = Some(browser.user.clone());
@@ -218,6 +235,14 @@ impl DockerWorkerProvider {
             (handles, binds)
         };
         spec.extra_binds = fuse_binds;
+        #[cfg(unix)]
+        if let Some(objects) = reservation.as_ref().and_then(|slot| slot.shared_objects.as_ref()) {
+            spec.extra_binds.push(format!(
+                "{}:{}:ro",
+                objects.display(),
+                trogon_sandbox_workspace_slots::SHARED_OBJECTS_MOUNT_PATH
+            ));
+        }
         if let Some(mount) = &runtime_mount {
             spec.extra_binds.push(mount.binding());
         }
@@ -294,7 +319,7 @@ impl DockerWorkerProvider {
                 memory_mib: req.spec.memory_mib().get(),
                 cpu,
                 policy_file_path,
-                sidecar_id,
+                sidecar_id: sidecar_id.clone(),
                 exposed_port_endpoints,
                 warm_pool_eligible,
                 request: Box::new(req.clone()),
@@ -314,6 +339,19 @@ impl DockerWorkerProvider {
             snapshot_digest,
         )
         .await?;
+        #[cfg(unix)]
+        if let (Some(slots), Some(reservation), Some(assignment)) = (&self.workspace_slots, reservation, assignment) {
+            slots
+                .record_launch(
+                    &self.docker,
+                    assignment,
+                    &req.tenant,
+                    &reservation,
+                    &sandbox_id,
+                    sidecar_id.as_deref(),
+                )
+                .await?;
+        }
         let receipt = self
             .retain_allocated_assignment(lease_id, &sandbox_id, assignment)
             .await?;

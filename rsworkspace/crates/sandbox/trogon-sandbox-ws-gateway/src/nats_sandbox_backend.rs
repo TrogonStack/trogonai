@@ -6,22 +6,23 @@ use serde_json::Value;
 use std::time::SystemTime;
 use tokio_util::sync::CancellationToken;
 use trogon_sandbox_client::ClientError;
+use trogon_sandbox_contract::DeleteWorkspaceReservationRequest;
 use trogon_sandbox_contract::{
     AccountLimits, CancelCommandLaunchRequest, CancelCommandLaunchResponse, CancelOperationRequest,
     CancelOperationResponse, CheckpointId, CommandExecution, CreateSandboxGroupResponse, CreateSandboxUserResponse,
     DeleteEntityResponse, DeleteNamedSandboxResponse, DeleteSnapshotTagResponse, Digest, DriveId, DriveRecord,
     DriveStorage, EntityRef, ExecutionId, FileOpRequest, FileOpResponse, GetEntityResponse, GetLeaseByNameResponse,
     GetSandboxDomainResponse, GroupMembershipAction, KillCommandResponse, LeaseError, LeaseGranted, LeaseId, LeaseName,
-    LeaseReleasedReason, LeaseRequest, LeaseUsage, ListEntitiesRequest, ListEntitiesResponse, ListProcessesResponse,
-    NativeHandleResponse, NativeSnapshotAcceptance, NativeSnapshotDeleteResponse, NativeSnapshotRef, NetworkPolicy,
-    OperationCapabilities, OperationId, OperationRecord, OutputRetention, PauseLeaseResponse, PollCommandResponse,
-    ProcessName, ReadLogsRequest, ReadLogsResponse, ReadyPorts, ReapLeasesRequest, ReapLeasesResponse,
-    RestartCommandRequest, RestartCommandResponse, ResumeLeaseResponse, RunCommandRequest, RunCommandResponse,
-    SandboxFileWrite, SandboxGroupName, SandboxTags, SandboxUserName, SnapshotDeleteResponse, SnapshotGetResponse,
-    SnapshotLeaseResponse, SnapshotTagHistoryResponse, SnapshotTagName, SnapshotTreeResponse, SshAccessResponse,
-    StdinChunk, StdinEof, StdinSeq, StopCommandRequest, StopCommandResponse, SuspendLeaseResponse, SuspendRequestLevel,
-    TenantId, TenantUsage, TerminalId, TerminalOp, TerminalOutput, TerminalResponse, UnixSignal, WaitReadyResponse,
-    WaitSandboxReadyResponse, WakeLeaseResponse, WriteStdinResponse,
+    LeaseReleasedReason, LeaseRequest, LeaseRequestKey, LeaseUsage, ListEntitiesRequest, ListEntitiesResponse,
+    ListProcessesResponse, NativeHandleResponse, NativeSnapshotAcceptance, NativeSnapshotDeleteResponse,
+    NativeSnapshotRef, NetworkPolicy, OperationCapabilities, OperationId, OperationRecord, OutputRetention,
+    PauseLeaseResponse, PollCommandResponse, ProcessName, ReadLogsRequest, ReadLogsResponse, ReadyPorts,
+    ReapLeasesRequest, ReapLeasesResponse, RestartCommandRequest, RestartCommandResponse, ResumeLeaseResponse,
+    RunCommandRequest, RunCommandResponse, SandboxFileWrite, SandboxGroupName, SandboxTags, SandboxUserName,
+    SnapshotDeleteResponse, SnapshotGetResponse, SnapshotLeaseResponse, SnapshotTagHistoryResponse, SnapshotTagName,
+    SnapshotTreeResponse, SshAccessResponse, StdinChunk, StdinEof, StdinSeq, StopCommandRequest, StopCommandResponse,
+    SuspendLeaseResponse, SuspendRequestLevel, TenantId, TenantUsage, TerminalId, TerminalOp, TerminalOutput,
+    TerminalResponse, UnixSignal, WaitReadyResponse, WaitSandboxReadyResponse, WakeLeaseResponse, WriteStdinResponse,
 };
 
 use std::sync::Arc;
@@ -254,6 +255,28 @@ impl SandboxBackend for NatsSandboxBackend {
 
     async fn delete_lease(&self, api_key: &str, tenant: TenantId, lease_id: &LeaseId) -> Result<(), ClientError> {
         self.client_with_key(api_key).delete_lease(tenant, lease_id).await
+    }
+
+    async fn delete_workspace_lease(
+        &self,
+        api_key: &str,
+        tenant: TenantId,
+        lease_id: &LeaseId,
+        creation_key: &LeaseRequestKey,
+    ) -> Result<(), ClientError> {
+        self.client_with_key(api_key)
+            .delete_workspace_lease(tenant, lease_id, creation_key)
+            .await
+    }
+
+    async fn delete_workspace_reservation(
+        &self,
+        api_key: &str,
+        request: &DeleteWorkspaceReservationRequest,
+    ) -> Result<LeaseId, ClientError> {
+        self.client_with_key(api_key)
+            .delete_workspace_reservation(request)
+            .await
     }
 
     async fn extend_lease_timeout(

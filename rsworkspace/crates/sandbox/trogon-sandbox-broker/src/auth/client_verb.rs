@@ -19,6 +19,7 @@ pub enum ClientVerb {
     TenantUsage,
     TenantLimits,
     DeleteLease,
+    DeleteWorkspaceReservation,
     StopLease,
     PauseLease,
     ResumeLease,
@@ -85,6 +86,7 @@ impl ClientVerb {
         Self::TenantUsage,
         Self::TenantLimits,
         Self::DeleteLease,
+        Self::DeleteWorkspaceReservation,
         Self::StopLease,
         Self::PauseLease,
         Self::ResumeLease,
@@ -175,6 +177,7 @@ impl ClientVerb {
             | Self::TenantUsage
             | Self::TenantLimits
             | Self::DeleteLease
+            | Self::DeleteWorkspaceReservation
             | Self::StopLease
             | Self::PauseLease
             | Self::ResumeLease

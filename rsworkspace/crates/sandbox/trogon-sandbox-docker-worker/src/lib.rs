@@ -30,6 +30,8 @@ pub mod snapshot;
 pub mod terminal;
 pub mod warm_pool;
 pub mod worker;
+#[cfg(unix)]
+pub mod workspace_slots;
 
 pub use checkpoint::checkpoint_key::CheckpointKey;
 pub use checkpoint::checkpoint_key_error::CheckpointKeyError;

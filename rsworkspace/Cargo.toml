@@ -398,7 +398,6 @@ windows = { version = "=0.62.2", features = [
 testcontainers-modules = { version = "=0.15.0", features = ["nats"] }
 tar = { version = "=0.4.46", default-features = false }
 tempfile = "=3.27.0"
-filetime = "=0.2.30"
 time = "=0.3.55"
 unicode-ident = "=1.0.27"
 url = "=2.5.9"

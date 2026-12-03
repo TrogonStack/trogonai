@@ -65,6 +65,7 @@ trogon-sandbox-ssh-gateway = { workspace = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock = { workspace = true }
 seccompiler = { workspace = true }
+trogon-sandbox-workspace-slots = { path = "../trogon-sandbox-workspace-slots" }
 
 [dev-dependencies]
 regex = { workspace = true }

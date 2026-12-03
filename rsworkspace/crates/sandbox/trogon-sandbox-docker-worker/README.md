@@ -8,6 +8,31 @@ The worker implements the provider side of `trogon-sandbox-protocol` for the `lo
 the daemon through `trogon-sandbox-providers`, reads leases and writes lifecycle events in the types of
 `trogon-sandbox-contract`, and pushes and pulls snapshots as OCI artifacts.
 
+## Managed clone workspaces
+
+On Unix, initialize a dedicated workspace slot pool with the `trogon-sandbox-workspace-slots` tool.
+Set `--workspace-slots-config` and `--workspace-slots-tenant` on the worker to authorize that tenant
+to use the pool's configured repositories. The pool must be on a path the local Docker daemon can
+bind, with the workspace readable by the configured container user. Use the worker's locked
+`--state-dir` owner and enable strict targeted dispatch.
+
+For a targeted clone with no request credentials, the worker uses the slot only when the tenant
+and remote match and the request names a full commit ID. The checkout is detached with the
+configured origin, and Docker mounts it read-only at `/workspace`, as with an ordinary clone.
+Other clone requests use the existing materialization path.
+
+For a pool on a filesystem without copy-on-write, set `--workspace-slots-shared-objects`.
+Each repository has a host-owned bare mirror that retains the pinned commits. The worker
+binds only its object directory at `/run/trogon-workspace-objects` in read-only mode.
+Each checkout has its own Git metadata, which refers to that directory. The mirror remains
+in the pool after the slot is released.
+
+Keep the same state directory, pool, and Docker daemon across worker restarts. The worker
+remembers the exact attempt and reservation before launch. It returns a retired workspace to the
+pool after Docker confirms removal of the workload, sidecar, and any earlier containers from the
+attempt. A stopped container that is still being removed keeps the slot reserved. Use a pool
+dedicated to this worker so it can own the entire reservation lifecycle.
+
 ## Live checkpoint
 
 At startup, the worker advertises `snapshot.can_checkpoint_running` only after Docker leaves a source container

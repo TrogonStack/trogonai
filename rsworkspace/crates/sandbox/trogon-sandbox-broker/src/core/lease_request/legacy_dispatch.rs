@@ -303,7 +303,7 @@ impl BrokerCore {
                 lease_id = %granted.lease_id,
                 kept_lease_id = %earlier.lease_id,
                 tenant = %tenant,
-                idempotency_key = %req.idempotency_key,
+                idempotency_key = %request_key_for_log(&req),
                 "idempotent lease request lost the race; releasing the duplicate lease"
             );
             if let Err(e) = self
