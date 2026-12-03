@@ -15,8 +15,6 @@ mod comments_tests;
 use board_runtime::test_support as common;
 #[path = "sdk/connector_sources.rs"]
 mod connector_sources_tests;
-#[path = "sdk/source_import.rs"]
-mod source_import_tests;
 #[path = "sdk/connector_sync_access.rs"]
 mod connector_sync_access_tests;
 #[path = "sdk/discovery.rs"]
@@ -39,10 +37,14 @@ mod slack_delivery_tests;
 mod slack_inbound_tests;
 #[path = "sdk/slack_sdk.rs"]
 mod slack_sdk_tests;
+#[path = "sdk/source_import.rs"]
+mod source_import_tests;
 #[path = "sdk/suggestions.rs"]
 mod suggestions_tests;
 #[path = "sdk/tenant_definitions.rs"]
 mod tenant_definitions_tests;
+#[path = "sdk/trogonai_source_backend.rs"]
+mod trogonai_source_backend_tests;
 #[path = "sdk/trogonai_sync_backend.rs"]
 mod trogonai_sync_backend_tests;
 #[path = "sdk/vercel_attachments.rs"]
