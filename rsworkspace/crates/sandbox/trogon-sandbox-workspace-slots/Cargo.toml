@@ -2,6 +2,7 @@
 name = "trogon-sandbox-workspace-slots"
 version = "0.1.0"
 edition = "2024"
+license = "Apache-2.0"
 publish = false
 description = "Host-owned Git workspace slots for sandbox leases"
 
