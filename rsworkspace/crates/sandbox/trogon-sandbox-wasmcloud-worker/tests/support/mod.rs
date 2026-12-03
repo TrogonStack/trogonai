@@ -15,13 +15,13 @@ use trogon_sandbox_contract::{
     CancelIntent, DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseId, LeaseRequest, LifecycleEvent,
     OciImageRef, ProviderCleanupRequest, ProviderDispatchPayload, ProviderKind,
 };
-use trogon_sandbox_protocol::{AttemptLedger, LifecycleEmitter};
+use trogon_sandbox_protocol::{AttemptLedger, LifecycleEmitter, ProviderError};
 use trogon_sandbox_wasmcloud_worker::{
     CappedGuest, ComposeError, ComposedComponent, FetchedGuest, GuestComposer, GuestSource, GuestSourceError,
     HostControl, HostControlError, HostIncarnation, ImagePublisher, ImageRetireError, ImageRetireOutcome, ImageRetirer,
     InvokeError, PublishError, PublishTarget, PublishedImage, RunExit, RunInvoker, RunOutcome, WasmcloudConfig,
-    WasmcloudLeaseError, WasmcloudPorts, WasmcloudProvider, WorkloadEntry, WorkloadOwnership, WorkloadRenderInput,
-    WorkloadState, WorkloadStatus,
+    WasmcloudDispatchError, WasmcloudLeaseError, WasmcloudPorts, WasmcloudProvider, WorkloadEntry, WorkloadOwnership,
+    WorkloadRenderInput, WorkloadState, WorkloadStatus,
 };
 
 pub type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -555,11 +555,7 @@ pub fn ok() -> Script {
 
 /// The error a failed lease carried, so tests match variants instead of messages.
 /// Any other failure comes back unchanged as the original provider error.
-pub fn lease_error(
-    error: trogon_sandbox_protocol::ProviderError,
-) -> Result<Box<WasmcloudLeaseError>, trogon_sandbox_protocol::ProviderError> {
-    use trogon_sandbox_protocol::ProviderError;
-    use trogon_sandbox_wasmcloud_worker::WasmcloudDispatchError;
+pub fn lease_error(error: ProviderError) -> Result<Box<WasmcloudLeaseError>, ProviderError> {
     match error {
         ProviderError::Backend(source) => match source.downcast::<WasmcloudDispatchError>() {
             Ok(dispatch) => match *dispatch {
