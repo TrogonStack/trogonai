@@ -84,39 +84,54 @@ impl Store {
             }
             let mut batch = Vec::new();
             if let Some(origin) = &metadata.origin {
-                let aliases: std::collections::BTreeSet<_> =
-                    std::iter::once(origin.thread()).chain(origin.subthread()).collect();
-                for alias in aliases {
-                    let target: board_domain::thread::ConnectorTarget = alias.to_owned().try_into()?;
-                    ensure!(key.as_str() == target.key(), AccessError::Denied);
-                    self.claim_for_delivery(
-                        board,
-                        caller,
-                        ConnectorLocation {
-                            key: &key,
-                            thread: &target,
-                            external_message: None,
-                            root: &command.thread_id,
-                            message: None,
-                        },
-                        &mut batch,
-                    )
-                    .await?;
-                    self.claim_for_delivery(
-                        board,
-                        caller,
-                        ConnectorLocation {
-                            key: &key,
-                            thread: &target,
-                            external_message: Some(origin.message()),
-                            root: &command.thread_id,
-                            message: Some(message),
-                        },
-                        &mut batch,
-                    )
-                    .await?;
-                }
+                let group: board_domain::thread::ConnectorTarget = origin.thread().to_owned().try_into()?;
+                let exact: board_domain::thread::ConnectorTarget =
+                    origin.subthread().unwrap_or(origin.thread()).to_owned().try_into()?;
+                ensure!(
+                    key.as_str() == group.key() && key.as_str() == exact.key(),
+                    AccessError::Denied
+                );
+                self.claim_for_delivery(
+                    board,
+                    caller,
+                    ConnectorLocation {
+                        key: &key,
+                        thread: &group,
+                        external_message: None,
+                        root: &command.thread_id,
+                        message: None,
+                    },
+                    &mut batch,
+                )
+                .await?;
+                self.claim_for_delivery(
+                    board,
+                    caller,
+                    ConnectorLocation {
+                        key: &key,
+                        thread: &exact,
+                        external_message: Some(origin.message()),
+                        root: &command.thread_id,
+                        message: Some(message),
+                    },
+                    &mut batch,
+                )
+                .await?;
+                self.claim_connector_group_message(
+                    board,
+                    caller,
+                    ConnectorLocation {
+                        key: &key,
+                        thread: &group,
+                        external_message: Some(origin.message()),
+                        root: &command.thread_id,
+                        message: Some(message),
+                    },
+                    &mut batch,
+                )
+                .await?;
             }
+
             let mut evolved = state;
             for event in &events {
                 evolved = evolved.evolve(event)?;

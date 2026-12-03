@@ -13,10 +13,21 @@ impl Store {
     ) -> Result<Option<(String, String)>> {
         let target: board_domain::thread::ConnectorTarget = external_thread.to_owned().try_into()?;
         self.authorize_connector_owner(board, caller, target.key()).await?;
-        if let Some(thread) = self
-            .connector_claimed_thread(board, caller, target.key(), external_thread)
-            .await?
-        {
+        let claimed_message = match external_message {
+            Some(message) => {
+                self.connector_claimed_message(board, caller, target.key(), external_thread, message)
+                    .await?
+            }
+            None => None,
+        };
+        let claimed_thread = match &claimed_message {
+            Some((root, _)) => Some(root.clone()),
+            None => {
+                self.connector_claimed_thread(board, caller, target.key(), external_thread)
+                    .await?
+            }
+        };
+        if let Some(thread) = claimed_thread {
             let state = self.read_thread(board, caller, &thread).await?;
             let Some(root) = state.root().filter(|root| !root.is_deleted()) else {
                 return Ok(None);
@@ -25,11 +36,8 @@ impl Store {
             self.authorize_connector(board, caller, &channel, target.key()).await?;
             let message = match external_message {
                 None => root.id.clone(),
-                Some(message) => {
-                    let Some((claimed_root, message)) = self
-                        .connector_claimed_message(board, caller, target.key(), external_thread, message)
-                        .await?
-                    else {
+                Some(_) => {
+                    let Some((claimed_root, message)) = claimed_message else {
                         return Ok(None);
                     };
                     ensure!(

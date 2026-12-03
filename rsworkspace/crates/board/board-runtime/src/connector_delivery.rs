@@ -99,6 +99,29 @@ pub struct ConnectorDeliverySnapshot {
     pub undelivered: BTreeMap<String, String>,
 }
 
+pub struct ConnectorLocationLookup {
+    key: ConnectorKey,
+    thread: ConnectorTarget,
+    message: Option<String>,
+}
+impl ConnectorLocationLookup {
+    pub fn new(key: String, thread: String, message: Option<String>) -> Result<Self> {
+        let key: ConnectorKey = key.try_into()?;
+        let thread: ConnectorTarget = thread.try_into()?;
+        ensure!(thread.key() == key.as_str(), ConnectorDeliveryError::Invalid);
+        if let Some(message) = &message {
+            ConnectorCopy::new(thread.clone(), message.clone())?;
+        }
+        Ok(Self { key, thread, message })
+    }
+}
+
+pub struct ConnectorLocatedMessage {
+    pub key: ConnectorKey,
+    pub thread: String,
+    pub message: String,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ConnectorCopyRecord {
     pub thread: String,
@@ -129,6 +152,20 @@ fn owner(caller: &Caller) -> Result<&PrincipalId> {
     Ok(owner)
 }
 
+#[derive(Clone, Copy)]
+enum InverseKind {
+    Location,
+    GroupMessage,
+}
+impl InverseKind {
+    fn event_kind(self) -> &'static str {
+        match self {
+            Self::Location => "connector.location_claimed",
+            Self::GroupMessage => "connector.group_message_linked",
+        }
+    }
+}
+
 fn claim_subject(
     board: &str,
     owner: &PrincipalId,
@@ -138,6 +175,21 @@ fn claim_subject(
 ) -> Result<String> {
     crate::board_id(board)?;
     let hash = Sha256::digest(serde_json::to_vec(&(owner, key, thread, message))?);
+    Ok(format!(
+        "board.v1.events.{board}.connector_inverse.{}",
+        hex::encode(hash)
+    ))
+}
+
+fn group_subject(
+    board: &str,
+    owner: &PrincipalId,
+    key: &ConnectorKey,
+    thread: &ConnectorTarget,
+    message: Option<&str>,
+) -> Result<String> {
+    crate::board_id(board)?;
+    let hash = Sha256::digest(serde_json::to_vec(&("group_message", owner, key, thread, message))?);
     Ok(format!(
         "board.v1.events.{board}.connector_inverse.{}",
         hex::encode(hash)
@@ -238,11 +290,47 @@ impl Store {
         external_thread: &str,
         external_message: Option<&str>,
     ) -> Result<Option<(String, String)>> {
+        let target: ConnectorTarget = external_thread.to_owned().try_into()?;
+        let location = ConnectorLocationLookup::new(
+            target.key().into(),
+            external_thread.into(),
+            external_message.map(str::to_owned),
+        )?;
+        Ok(self
+            .connector_retained_locations(board, caller, &[location])
+            .await?
+            .map(|located| (located.thread, located.message)))
+    }
+
+    pub async fn connector_retained_locations(
+        &self,
+        board: &str,
+        caller: &Caller,
+        locations: &[ConnectorLocationLookup],
+    ) -> Result<Option<ConnectorLocatedMessage>> {
+        ensure!((1..=4096).contains(&locations.len()), ConnectorDeliveryError::Invalid);
         for _ in 0..16 {
             let head = self.stream().get_info().await?.state.last_sequence;
-            let located = Box::pin(self.retained_location(board, caller, external_thread, external_message)).await?;
+            let mut found = None;
+            for location in locations {
+                if let Some((thread, message)) = Box::pin(self.retained_location(
+                    board,
+                    caller,
+                    location.thread.as_str(),
+                    location.message.as_deref(),
+                ))
+                .await?
+                {
+                    found = Some(ConnectorLocatedMessage {
+                        key: location.key.clone(),
+                        thread,
+                        message,
+                    });
+                    break;
+                }
+            }
             if self.stream().get_info().await?.state.last_sequence == head {
-                return Ok(located);
+                return Ok(found);
             }
         }
         Err(ThreadError::RevisionConflict.into())
@@ -257,9 +345,20 @@ impl Store {
     ) -> Result<Option<(String, String)>> {
         let target: ConnectorTarget = external_thread.to_owned().try_into()?;
         let key = self.authorize_connector_owner(board, caller, target.key()).await?;
-        let claimed = self
-            .connector_claimed_thread(board, caller, key.as_str(), external_thread)
-            .await?;
+        let message_claim = match external_message {
+            Some(message) => {
+                self.connector_claimed_message(board, caller, key.as_str(), external_thread, message)
+                    .await?
+            }
+            None => None,
+        };
+        let claimed = match &message_claim {
+            Some((root, _)) => Some(root.clone()),
+            None => {
+                self.connector_claimed_thread(board, caller, key.as_str(), external_thread)
+                    .await?
+            }
+        };
         let root = match &claimed {
             Some(root) => root.clone(),
             None => crate::slack_import::root_id(caller, external_thread)?,
@@ -290,10 +389,7 @@ impl Store {
         }
         let message = match external_message {
             None => Some(root.clone()),
-            Some(message) => match self
-                .connector_claimed_message(board, caller, key.as_str(), external_thread, message)
-                .await?
-            {
+            Some(message) => match message_claim {
                 Some((claimed_root, message)) => {
                     ensure!(
                         claimed_root == root && state.messages.contains_key(&message),
@@ -321,14 +417,31 @@ impl Store {
         thread: &ConnectorTarget,
         message: Option<&str>,
     ) -> Result<Option<InverseClaim>> {
+        self.inverse_record(board, caller, key, thread, message, InverseKind::Location)
+            .await
+    }
+
+    async fn inverse_record(
+        &self,
+        board: &str,
+        caller: &Caller,
+        key: &ConnectorKey,
+        thread: &ConnectorTarget,
+        message: Option<&str>,
+        kind: InverseKind,
+    ) -> Result<Option<InverseClaim>> {
         let owner = owner(caller)?;
-        let subject = claim_subject(board, owner, key, thread, message)?;
+        let subject = match kind {
+            InverseKind::Location => claim_subject(board, owner, key, thread, message)?,
+            InverseKind::GroupMessage => group_subject(board, owner, key, thread, message)?,
+        };
         let raw = match self.stream().get_last_raw_message_by_subject(&subject).await {
             Ok(raw) => raw,
             Err(error) if error.kind() == RawMessageErrorKind::NoMessageFound => return Ok(None),
             Err(error) => return Err(error.into()),
         };
         let claim: InverseClaim = serde_json::from_slice(&raw.payload)?;
+        let expected_kind = kind.event_kind();
         ensure!(
             raw.headers
                 .get("Trogon-Header-actor")
@@ -336,7 +449,7 @@ impl Store {
                 && raw
                     .headers
                     .get("Trogon-Event-Type")
-                    .is_some_and(|kind| kind.as_str() == "connector.location_claimed")
+                    .is_some_and(|kind| kind.as_str() == expected_kind)
                 && claim.board == board
                 && claim.owner == *owner
                 && claim.key == *key
@@ -379,21 +492,26 @@ impl Store {
         let key: ConnectorKey = key.to_owned().try_into()?;
         let target: ConnectorTarget = external_thread.to_owned().try_into()?;
         ensure!(target.key() == key.as_str(), AccessError::Denied);
-        let Some(claim) = self
-            .inverse_claim(board, caller, &key, &target, Some(external_message))
+        let claim = match self
+            .inverse_record(
+                board,
+                caller,
+                &key,
+                &target,
+                Some(external_message),
+                InverseKind::GroupMessage,
+            )
             .await?
-        else {
-            return Ok(None);
+        {
+            Some(claim) => Some(claim),
+            None => {
+                self.inverse_claim(board, caller, &key, &target, Some(external_message))
+                    .await?
+            }
         };
-        let thread = self
-            .inverse_claim(board, caller, &key, &target, None)
-            .await?
-            .ok_or(ConnectorDeliveryError::Unavailable)?;
-        ensure!(thread.root == claim.root, ConnectorDeliveryError::Unavailable);
-        Ok(Some((
-            claim.root,
-            claim.message.ok_or(ConnectorDeliveryError::Unavailable)?,
-        )))
+        claim
+            .map(|claim| Ok((claim.root, claim.message.ok_or(ConnectorDeliveryError::Unavailable)?)))
+            .transpose()
     }
 
     async fn delivery_state(
@@ -576,6 +694,50 @@ impl Store {
             }
         }
         Ok(result)
+    }
+
+    pub(crate) async fn claim_connector_group_message(
+        &self,
+        board: &str,
+        caller: &Caller,
+        location: ConnectorLocation<'_>,
+        batch: &mut Vec<Append>,
+    ) -> Result<()> {
+        let ConnectorLocation {
+            key,
+            thread,
+            external_message,
+            root,
+            message,
+        } = location;
+        ensure!(
+            external_message.is_some() && message.is_some(),
+            ConnectorDeliveryError::Invalid
+        );
+        if let Some(saved) = self
+            .inverse_record(board, caller, key, thread, external_message, InverseKind::GroupMessage)
+            .await?
+        {
+            ensure!(saved.root == root, ConnectorDeliveryError::AlreadySynced);
+            if saved.message.as_deref() == message {
+                return Ok(());
+            }
+        }
+        let claim = InverseClaim {
+            board: board.into(),
+            owner: owner(caller)?.clone(),
+            key: key.clone(),
+            external_thread: thread.clone(),
+            external_message: external_message.map(str::to_owned),
+            root: root.into(),
+            message: message.map(str::to_owned),
+        };
+        batch.push(Append::new(
+            group_subject(board, &claim.owner, key, thread, external_message)?,
+            InverseKind::GroupMessage.event_kind(),
+            &claim,
+        )?);
+        Ok(())
     }
 
     pub(crate) async fn claim_for_delivery(

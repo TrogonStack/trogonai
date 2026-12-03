@@ -39,7 +39,7 @@ struct SourceAccessResponse {
     target: String,
 }
 
-fn reference(reads: &Reads, caller: &Caller) -> Result<(String, String), ReadError> {
+pub(super) fn reference(reads: &Reads, caller: &Caller) -> Result<(String, String), ReadError> {
     if matches!(caller.access.principal, Principal::Person(_))
         && let Some((actor, _)) = identity::configured_user_actor(reads, &caller.actor(), Some(false), None)
     {
@@ -59,7 +59,7 @@ fn reference(reads: &Reads, caller: &Caller) -> Result<(String, String), ReadErr
     Ok((actor, principal))
 }
 
-fn connector_headers(headers: &HeaderMap) -> Result<HeaderMap, ReadError> {
+pub(super) fn connector_headers(headers: &HeaderMap) -> Result<HeaderMap, ReadError> {
     let values = headers.get_all(CONNECTOR_AUTHORIZATION);
     let mut values = values.iter();
     let value = values.next().ok_or(ReadError::UNAUTHORIZED)?;
@@ -126,18 +126,75 @@ pub(super) async fn access(
         .registration()
         .filter(|registration| registration.sync().iter().any(|entry| entry.key == key.as_str()))
         .ok_or(FORBIDDEN)?;
-    let mut sources = board.connector_sources().filter(|binding| {
-        binding.workload_id() == workload && binding.key() == key.as_str() && {
-            let source = binding.external_channel().as_str();
-            body.target == source
-                || body
-                    .target
-                    .strip_prefix(source)
-                    .is_some_and(|suffix| suffix.starts_with(':') && suffix.len() > 1)
-        }
-    });
-    let source = sources.next().ok_or(FORBIDDEN)?;
-    if sources.next().is_some() || !connector.can_sync(&board, source.channel(), key.as_str()) {
+    let platform = registered
+        .sync()
+        .iter()
+        .find(|entry| entry.key == key.as_str())
+        .ok_or(FORBIDDEN)?
+        .platform
+        .as_str();
+    let bindings: Vec<_> = board
+        .connector_sources()
+        .filter(|binding| binding.workload_id() == workload && binding.key() == key.as_str())
+        .collect();
+    let slack_source = (platform == "slack")
+        .then(|| super::slack::external_thread(&body.target))
+        .flatten()
+        .filter(|(target_key, _)| *target_key == key.as_str())
+        .map(|(_, source)| source);
+    let mut candidates: Vec<_> = bindings
+        .iter()
+        .copied()
+        .filter(|binding| {
+            binding.external_channel().as_str() == body.target
+                || slack_source == Some(binding.external_channel().as_str())
+        })
+        .collect();
+    if candidates.len() > 1 {
+        return Err(FORBIDDEN);
+    }
+    if candidates.is_empty()
+        && let Some((root, _)) = store
+            .connector_retained_location(&reads.board, &connector, &body.target, None)
+            .await
+            .map_err(|error| {
+                let mapped = super::lookup_error(error);
+                if mapped.0 == StatusCode::NOT_FOUND {
+                    FORBIDDEN
+                } else {
+                    mapped
+                }
+            })?
+    {
+        let state = store
+            .read_thread(&reads.board, &connector, &root)
+            .await
+            .map_err(super::lookup_error)?;
+        let channel = state.channel.as_deref().ok_or(FORBIDDEN)?;
+        let imported = state
+            .root()
+            .filter(|message| connector.authored_message(&message.author))
+            .and_then(|message| message.sync_import.as_ref())
+            .filter(|metadata| metadata.key == key)
+            .and_then(|metadata| metadata.origin.as_ref())
+            .and_then(|origin| origin.channel());
+        let copies = state.connector_delivery.external(workload);
+        candidates = bindings
+            .iter()
+            .copied()
+            .filter(|binding| {
+                binding.channel().as_str() == channel
+                    && (imported == Some(binding.external_channel().as_str())
+                        || copies.iter().any(|(target, external)| {
+                            external.as_str() == body.target && target.as_str() == binding.external_channel().as_str()
+                        }))
+            })
+            .collect();
+    }
+    let [source] = candidates.as_slice() else {
+        return Err(FORBIDDEN);
+    };
+    if !connector.can_sync(&board, source.channel(), key.as_str()) {
         return Err(FORBIDDEN);
     }
     if body.target != source.external_channel().as_str() {

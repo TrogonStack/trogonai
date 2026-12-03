@@ -39,6 +39,7 @@ mod mentions;
 mod metadata;
 mod profile;
 mod provider_sources;
+mod provider_threads;
 mod schedules;
 mod schemas;
 mod scope;
@@ -458,6 +459,8 @@ impl Gateway {
             .route("/inbox/{key}/{id}/ack", post(inbox::ack))
             .route("/sync/imports", post(slack::import))
             .route("/sources/{key}/access", post(provider_sources::access))
+            .route("/helpers/thread", post(provider_threads::thread))
+            .route("/helpers/linked", post(provider_threads::linked))
             .route("/sync/slack/replies", post(slack::enqueue))
             .route("/sync/find", get(slack::find))
             .route("/sync/threads/{thread}", get(slack_delivery::thread))
