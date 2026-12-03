@@ -5,18 +5,21 @@ use trogonai_harness_host::CancelToken;
 use trogonai_harness_types::{Disposition, Message, ProviderReplay, StepId, TurnId};
 
 use crate::assistant_stream::{history_text_for_completed_stream, normalize_assistant_text_for_display};
+use crate::constants::{AGENT_TRACE_SCOPE, FINISH_REVIEW_GUIDANCE};
 use crate::contract_gate::{ActiveContract, ClaimJudgement, ClaimSeams, judge_claim};
 use crate::failure_diagnostic::{REPEATED_SCRIPT_REFUSAL_NOTICE, REPEATED_TERMINAL_VALIDATION_NOTICE};
 use crate::finalization::PromptOutcome;
 use crate::lifecycle::{LifecycleContext, StopCheckpoint, dispatch_stop_checkpoint};
-use crate::loop_state::{AnswerHandover, CommonStopState};
+use crate::loop_state::{AnswerHandover, CommonStopState, FinishReview};
 use crate::runtime_deps::{NoticeSink, TextEmission, TextEmitter};
 use crate::telemetry::trace_cancel_observed;
 use crate::tool_admission::{RepeatedValidation, TerminalValidationRetryState};
 use crate::tool_batch::{BatchRecording, ReviewContinuation, StepBatch, TurnSuffix};
 use crate::vision::VisionRoute;
 use crate::vision::pending::{VisionAttempt, transition_pending_images};
+use trogonai_harness_host::trace_event;
 use trogonai_harness_images::ImageIdError;
+use trogonai_harness_types::context_note::{ContextNote, ContextNoteKind};
 
 /// The turn ending a step settled on.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,6 +84,9 @@ pub struct CompletionSeams<'a, 'turn> {
     pub text: &'a dyn TextEmitter,
     /// The task contract a completion claim is judged against, when the run has one.
     pub contract: Option<&'a ActiveContract>,
+    /// The reviews the answer may still be sent back for, when the run asks
+    /// for them and the step is not a last word.
+    pub finish_review: Option<&'a mut FinishReview>,
 }
 
 /// Leaves the step's own reading matter for the model.
@@ -155,7 +161,9 @@ pub async fn settle_terminal_completion(
         recording,
         text,
         contract,
+        finish_review,
     } = seams;
+    let finish_review = finish_review.filter(|_| completion.disposition == Disposition::Completed);
     let normalized = normalize_assistant_text_for_display(completion.content);
     let normalized_was_empty = normalized.is_empty();
     let rendered = if normalized_was_empty {
@@ -200,9 +208,11 @@ pub async fn settle_terminal_completion(
         return hold_to_contract(
             ContractClaim {
                 contract,
+                finish_review,
                 cancel,
                 recording,
                 can_continue: completion.can_continue,
+                step: completion.step,
             },
             stop_state,
             suffix,
@@ -244,9 +254,11 @@ pub async fn settle_terminal_completion(
             hold_to_contract(
                 ContractClaim {
                     contract,
+                    finish_review,
                     cancel,
                     recording,
                     can_continue: completion.can_continue,
+                    step: completion.step,
                 },
                 stop_state,
                 suffix,
@@ -289,9 +301,12 @@ fn keep_answer_as_step(
 /// What judging a completion claim reaches.
 struct ContractClaim<'a, 'turn> {
     contract: Option<&'a ActiveContract>,
+    finish_review: Option<&'a mut FinishReview>,
     cancel: &'a CancelToken,
     recording: &'a BatchRecording<'turn>,
     can_continue: bool,
+    /// The step the answer ends, which says how long the turn has run.
+    step: StepId,
 }
 
 /// The answer a step would end the turn on, in each form a continuation needs.
@@ -302,9 +317,11 @@ struct ClaimedAnswer<'a> {
     provider_replay: Option<&'a ProviderReplay>,
 }
 
-/// Ends the turn on `answer` unless the run's task contract says otherwise.
+/// Ends the turn on `answer` unless the run's task contract, or its finish
+/// review, says otherwise.
 ///
-/// A run without a contract finishes as it always did. With one, the answer is
+/// A run without a contract finishes, unless its finish review sends the answer
+/// back once more for a check against the request. With one, the answer is
 /// a claim: met, it finishes; unmet with room to try again, the answer stays in
 /// history and the report follows it as the next message; unmet without room,
 /// or tampered, the turn finishes unmet with the report after the answer.
@@ -320,7 +337,23 @@ async fn hold_to_contract(
             outcome,
         }))
     };
+    // A held contract runs the run's own checks, so it alone judges the
+    // answer; the finish review only stands in when there is none.
     let Some(contract) = claim.contract else {
+        if claim.can_continue
+            && let Some(review) = claim.finish_review
+            && review.asks(steps_before(claim.step))
+        {
+            trace_event!(
+                claim.recording.tracer,
+                AGENT_TRACE_SCOPE,
+                "finish_review_requested",
+                claim.recording.trace_context,
+                "review={}",
+                review.asked()
+            );
+            return continue_from_answer(stop_state, suffix, answer, &finish_review_note());
+        }
         return finished(answer.assistant_text, PromptOutcome::Assistant);
     };
     let judgement = judge_claim(
@@ -335,15 +368,7 @@ async fn hold_to_contract(
     .await;
     match judgement {
         ClaimJudgement::Accepted => finished(answer.assistant_text, PromptOutcome::Assistant),
-        ClaimJudgement::Retry { continuation } => {
-            keep_answer_as_step(suffix, answer.provider_replay, answer.history, answer.rendered);
-            suffix.append_user_continuation(&continuation);
-            // The retried answer is already in history; carrying it as a
-            // candidate too would print it twice when the turn finally ends.
-            stop_state.retained_candidate = None;
-            stop_state.latest_partial = None;
-            StepEnding::NextStep
-        }
+        ClaimJudgement::Retry { continuation } => continue_from_answer(stop_state, suffix, answer, &continuation),
         ClaimJudgement::Unmet { report } => {
             claim.recording.notices.push_system(&report).await;
             finished(
@@ -356,6 +381,37 @@ async fn hold_to_contract(
             StepEnding::Stopped
         }
     }
+}
+
+/// Keeps `answer` in history and asks the model to go on from it with `continuation`.
+fn continue_from_answer(
+    stop_state: &mut CommonStopState,
+    suffix: &mut TurnSuffix<'_>,
+    answer: ClaimedAnswer<'_>,
+    continuation: &str,
+) -> StepEnding {
+    keep_answer_as_step(suffix, answer.provider_replay, answer.history, answer.rendered);
+    suffix.append_user_continuation(continuation);
+    // The answer is already in history; carrying it as a candidate too would
+    // print it twice when the turn finally ends.
+    stop_state.retained_candidate = None;
+    stop_state.latest_partial = None;
+    StepEnding::NextStep
+}
+
+/// How many steps the turn took before the one numbered `step`.
+fn steps_before(step: StepId) -> usize {
+    usize::try_from(step.get().saturating_sub(1)).unwrap_or(usize::MAX)
+}
+
+/// The note that sends a final answer back for a check against the request.
+fn finish_review_note() -> String {
+    ContextNote {
+        kind: ContextNoteKind::RuntimeGuidance,
+        sources: Vec::new(),
+        text: FINISH_REVIEW_GUIDANCE.to_owned(),
+    }
+    .render()
 }
 
 #[cfg(test)]
