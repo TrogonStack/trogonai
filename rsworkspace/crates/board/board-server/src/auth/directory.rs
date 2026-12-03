@@ -1,5 +1,6 @@
+use super::spicedb::Consistency;
 use super::{ConnectError, ErrorCode, TenantAuthority};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 #[derive(Deserialize)]
@@ -31,6 +32,36 @@ struct Token {
     token: String,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReadRelationships<'a> {
+    consistency: Consistency,
+    relationship_filter: RelationshipFilter<'a>,
+    optional_limit: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    optional_cursor: Option<ReadCursor<'a>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RelationshipFilter<'a> {
+    resource_type: &'static str,
+    optional_resource_id: &'a str,
+    optional_relation: &'a str,
+    optional_subject_filter: SubjectFilter,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SubjectFilter {
+    subject_type: &'static str,
+}
+
+#[derive(Serialize)]
+struct ReadCursor<'a> {
+    token: &'a str,
+}
+
 impl TenantAuthority {
     pub(super) async fn read_assignment_ids(&self) -> Result<BTreeSet<String>, ConnectError> {
         let unavailable = || ConnectError::new(ErrorCode::Unavailable, "membership directory unavailable");
@@ -42,14 +73,19 @@ impl TenantAuthority {
         for relation in ["person", "workload"] {
             let mut cursor = String::new();
             loop {
-                let mut request = serde_json::json!({
-                    "consistency":{"fullyConsistent":true},
-                    "relationshipFilter":{"resourceType":"board_tenant","optionalResourceId":self.account.as_str(),"optionalRelation":relation, "optionalSubjectFilter":{"subjectType":"board_identity"}},
-                    "optionalLimit":100
-                });
-                if !cursor.is_empty() {
-                    request["optionalCursor"] = serde_json::json!({"token":cursor});
-                }
+                let request = ReadRelationships {
+                    consistency: Consistency::fully_consistent(),
+                    relationship_filter: RelationshipFilter {
+                        resource_type: "board_tenant",
+                        optional_resource_id: self.account.as_str(),
+                        optional_relation: relation,
+                        optional_subject_filter: SubjectFilter {
+                            subject_type: "board_identity",
+                        },
+                    },
+                    optional_limit: 100,
+                    optional_cursor: (!cursor.is_empty()).then_some(ReadCursor { token: &cursor }),
+                };
                 let lines = self
                     .graph
                     .post(url.clone())

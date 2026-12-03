@@ -2,6 +2,10 @@
 #[path = "../src/test_support.rs"]
 mod common;
 
+use futures_util::TryStreamExt;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use trogon_audit::{AuditStream, ensure_audit_stream};
+
 use board_domain::{
     board::{AccessContext, BoardAction, Permission, Principal},
     schedule::{ScheduleSpec, ScheduleStatus, ScheduleTarget},
@@ -270,7 +274,6 @@ async fn failed_webhook_persists_retry_and_dead_letters_after_restart() {
 
 #[tokio::test]
 async fn trusted_http_origin_receives_the_same_cursor_as_the_event() {
-    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
     let (_server, store, who) = setup().await;
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
         .await
@@ -342,7 +345,6 @@ async fn trusted_http_origin_receives_the_same_cursor_as_the_event() {
 
 #[tokio::test]
 async fn watcher_resumes_filtered_backlog_beyond_a_scan_batch() {
-    use futures_util::TryStreamExt;
     let (server, store, who) = setup().await;
     store
         .mutate_board(
@@ -460,7 +462,6 @@ async fn watcher_resumes_filtered_backlog_beyond_a_scan_batch() {
 
 #[tokio::test]
 async fn platform_audit_gates_permits_and_records_refusals() {
-    use trogon_audit::{AuditStream, ensure_audit_stream};
     let (server, store, who) = setup().await;
     let js = server.jetstream().await;
     let subject = "board.watchers.targets.audit";

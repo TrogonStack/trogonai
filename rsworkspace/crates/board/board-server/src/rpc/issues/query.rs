@@ -3,15 +3,8 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use connectrpc::{ConnectError, ErrorCode};
 use sha2::{Digest, Sha256};
 
-const COLUMNS: [api::IssueStatus; 7] = [
-    api::IssueStatus::Backlog,
-    api::IssueStatus::Todo,
-    api::IssueStatus::InProgress,
-    api::IssueStatus::InReview,
-    api::IssueStatus::Done,
-    api::IssueStatus::NotPlanned,
-    api::IssueStatus::Duplicate,
-];
+mod constants;
+use constants::COLUMNS;
 
 mod search;
 mod tenant;
@@ -277,72 +270,4 @@ impl Gateway {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn pagination_uses_issue_number_to_break_each_timestamp_tie() {
-        let issues: Vec<_> = (1..=4)
-            .map(|number| Issue {
-                silent_mentions: Default::default(),
-                attachments: Vec::new(),
-                attachment_origin: None,
-                pinned: false,
-                reopened_at_ms: None,
-                id: format!("thread-{number}"),
-                number,
-                revision: 1,
-                author: "ada".into(),
-                created_at_ms: 100,
-                updated_at_ms: if number == 1 { 200 } else { 100 },
-                data: NewIssue {
-                    tenant: Default::default(),
-                    channel: "dev".parse().unwrap(),
-                    title: "build".into(),
-                    body: String::new(),
-                    status: IssueStatus::Backlog,
-                    assignees: Default::default(),
-                    labels: Default::default(),
-                    issue_type: None,
-                    milestone: None,
-                    fields: Default::default(),
-                },
-            })
-            .collect();
-        let mut across = IssueQuery {
-            filter: Default::default(),
-            query: "sort:created-asc".into(),
-            size: 1,
-            token: None,
-        };
-        let located = vec![
-            ("board-b".to_owned(), issues[0].clone()),
-            ("board-a".to_owned(), issues[0].clone()),
-        ];
-        let first = across.select_located("", "ada", "discover", located.clone()).unwrap();
-        assert_eq!(first.issues[0].0, "board-a");
-        across.token = first.next;
-        let second = across.select_located("", "ada", "discover", located).unwrap();
-        assert_eq!(second.issues[0].0, "board-b");
-        assert!(second.next.is_none());
-        for (sort, expected) in [
-            ("created-asc", [1, 2, 3, 4]),
-            ("created-desc", [4, 3, 2, 1]),
-            ("updated-asc", [2, 3, 4, 1]),
-            ("updated-desc", [1, 4, 3, 2]),
-        ] {
-            let mut query = IssueQuery {
-                query: format!("sort:{sort}"),
-                filter: Default::default(),
-                size: 1,
-                token: None,
-            };
-            for n in expected {
-                let result = query.select("repository", "ada", "search", issues.clone()).unwrap();
-                assert_eq!(result.issues.len(), 1);
-                assert_eq!(result.issues[0].1.number, n);
-                query.token = result.next;
-            }
-            assert!(query.token.is_none());
-        }
-    }
-}
+mod tests;

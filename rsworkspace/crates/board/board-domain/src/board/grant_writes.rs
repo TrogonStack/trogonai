@@ -2,6 +2,8 @@ use super::{
     AccessContext, Board, BoardError, BoardEvent, ChannelPattern, GithubGrant, Grant, Grantee, Permission, Permissions,
     Principal, PrincipalId,
 };
+use crate::constants::GRANT_RECIPIENT_LIMIT;
+use Permission::{Label, Manage, Post, React, Read};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
@@ -15,7 +17,6 @@ pub enum GrantCan {
 
 impl GrantCan {
     pub fn effective(&self) -> Permissions {
-        use Permission::{Label, Manage, Post, React, Read};
         match self {
             Self::Native(permissions) => permissions.clone(),
             Self::All => [Read, Post, React, Label, Manage].into_iter().collect(),
@@ -42,8 +43,6 @@ pub struct GrantBundle {
     #[serde(default)]
     pub match_subject_first: bool,
 }
-
-pub const GRANT_RECIPIENT_LIMIT: usize = 32;
 
 pub fn is_project_id(project: &str) -> bool {
     project.len() <= 200
@@ -97,7 +96,7 @@ impl GrantRemoval {
                 Grantee::Individual(Principal::Workload(candidate)),
             ) => !selector.is_narrowed() && legacy_workload == candidate,
             (Self::VercelProject(project), Grantee::Individual(Principal::Workload(id))) => {
-                project_workload(&id.0).is_some_and(|(candidate, _)| candidate == project)
+                project_workload(id.as_str()).is_some_and(|(candidate, _)| candidate == project)
             }
             (Self::VercelProject(project), Grantee::VercelProject { project_id, .. }) => project == project_id,
             (Self::VercelProjectGroup(team), Grantee::VercelProjects { team: candidate, .. }) => team == candidate,
@@ -402,7 +401,6 @@ impl Board {
 }
 
 fn may_inherit(removed: &Grantee, fallback: &Grantee) -> bool {
-    use super::Principal;
     match (removed, fallback) {
         (Grantee::Individual(Principal::Person(_)), Grantee::AllPeople)
         | (Grantee::Individual(Principal::Workload(_)), Grantee::AllWorkloads)
@@ -427,7 +425,8 @@ impl GrantBundle {
         for grantee in &self.grantees {
             match grantee {
                 Grantee::Individual(Principal::Workload(id)) => {
-                    count += usize::from(project_workload(&id.0).is_none_or(|(project, _)| projects.insert(project)));
+                    count +=
+                        usize::from(project_workload(id.as_str()).is_none_or(|(project, _)| projects.insert(project)));
                 }
                 Grantee::VercelProject { project_id, .. } => {
                     count += usize::from(projects.insert(project_id.as_str()));

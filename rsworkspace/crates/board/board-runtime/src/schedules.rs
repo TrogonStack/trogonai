@@ -22,6 +22,14 @@ use trogon_scheduler_domain::{
     CreateSchedule,
     domain::{Delivery, MessageContent, Schedule, ScheduleEventStatus, ScheduleMessage},
 };
+use trogon_scheduler_domain::{RemoveSchedule, RemoveScheduleError};
+
+#[derive(serde::Serialize)]
+struct ScheduleTimerPayload<'a> {
+    board: &'a str,
+    schedule: &'a str,
+    due_at_ms: u64,
+}
 
 #[derive(Clone)]
 pub struct Schedules {
@@ -56,34 +64,11 @@ struct TimerTarget {
     due_at_ms: u64,
 }
 
-const VERCEL_OCCURRENCE: &str = "board.schedule.vercel.";
+pub(crate) mod constants;
+use constants::VERCEL_OCCURRENCE;
 
-#[derive(serde::Serialize, serde::Deserialize)]
-pub struct ScheduleOccurrence {
-    pub id: String,
-    pub n: u64,
-    pub no_sync: bool,
-}
-
-pub(crate) async fn occurrence_header(store: &Store, board: &str, key: Option<&str>) -> Result<Option<String>> {
-    let Some((id, _)) = key
-        .and_then(|key| key.strip_prefix(VERCEL_OCCURRENCE))
-        .and_then(|key| key.split_once('.'))
-    else {
-        return Ok(None);
-    };
-    let view = Schedules::load(store, board, id).await?;
-    view.vercel
-        .map(|vercel| {
-            serde_json::to_string(&ScheduleOccurrence {
-                id: view.id,
-                n: view.delivered,
-                no_sync: vercel.no_sync,
-            })
-        })
-        .transpose()
-        .map_err(Into::into)
-}
+pub use crate::schedule_occurrence::ScheduleOccurrence;
+pub(crate) use crate::schedule_occurrence::occurrence_header;
 
 fn occurrence_id(board: &str, id: &str, due: u64) -> ulid::Ulid {
     let digest = Sha256::digest(format!("{board}/{id}/{due}"));
@@ -137,7 +122,6 @@ impl Schedules {
     }
 
     async fn retire(&self, board: &str, id: &str, due: u64) -> Result<()> {
-        use trogon_scheduler_domain::{RemoveSchedule, RemoveScheduleError};
         let timer_id = format!("{:032x}", occurrence_id(board, id, due).0);
         let command = RemoveSchedule::new(timer_id.parse()?);
         match Box::pin(CommandExecution::new(&self.timers.event_store, &command).execute()).await {
@@ -218,7 +202,11 @@ impl Schedules {
         let at =
             chrono::DateTime::from_timestamp_millis(i64::try_from(due_at_ms)?).context("invalid schedule timestamp")?;
         let timer_id = format!("{:032x}", occurrence_id(board, &view.id, due_at_ms).0);
-        let payload = serde_json::json!({"board":board,"schedule":view.id,"due_at_ms":due_at_ms}).to_string();
+        let payload = serde_json::to_string(&ScheduleTimerPayload {
+            board,
+            schedule: &view.id,
+            due_at_ms,
+        })?;
         let matches_timer = |timer: trogon_scheduler::Schedule| -> bool {
             timer.schedule == trogon_scheduler::ScheduleEventSchedule::At { at }
                 && matches!(timer.delivery,trogon_scheduler::ScheduleEventDelivery::NatsMessage{ref subject,..} if subject == "board.schedule")
@@ -745,3 +733,6 @@ fn action(board: &str, id: &str, due: u64, spec: &ScheduleSpec) -> Result<(Strin
         }
     })
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,4 +1,4 @@
-use super::vercel_schemas::Fixture;
+use super::vercel_schemas_tests::Fixture;
 use anyhow::Context;
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};

@@ -7,8 +7,8 @@ use sha2::{Digest, Sha256};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use trogon_decider_nats::ensure_bucket;
 
-pub const MAX_TTL_SECONDS: u32 = 3600;
-pub const PREFIX: &str = "brdh_";
+mod constants;
+pub use constants::{MAX_TTL_SECONDS, PREFIX};
 
 pub fn now() -> Result<u64, std::time::SystemTimeError> {
     Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())

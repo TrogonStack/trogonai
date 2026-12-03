@@ -1,9 +1,10 @@
 use super::{Gateway, RpcResult, api, invalid, issue_out, service_error};
+use api::issue_form_answer::Value as V;
+use api::{issue_form_element::Element as E, issue_form_question::Input as I};
 use board_domain::issue_form as d;
 use connectrpc::{RequestContext, Response, ServiceRequest, ServiceResult};
 
 fn answer(input: api::IssueFormAnswer) -> RpcResult<d::Answer> {
-    use api::issue_form_answer::Value as V;
     Ok(
         match input.value.ok_or_else(|| invalid("form answer is missing its value"))? {
             V::Text(v) => d::Answer::Text(v),
@@ -31,7 +32,6 @@ fn answer(input: api::IssueFormAnswer) -> RpcResult<d::Answer> {
     )
 }
 fn answer_out(input: d::Answer) -> api::IssueFormAnswer {
-    use api::issue_form_answer::Value as V;
     let value = match input {
         d::Answer::Text(v) => V::Text(v),
         d::Answer::Choice(v) => V::Choice(v),
@@ -70,7 +70,6 @@ fn upload_out(file: d::Upload) -> api::IssueFormUpload {
 }
 
 fn element(input: api::IssueFormElement) -> RpcResult<d::FormElement> {
-    use api::{issue_form_element::Element as E, issue_form_question::Input as I};
     Ok(match input.element.ok_or_else(|| invalid("form element is missing"))? {
         E::Instructions(text) => d::FormElement::Instructions(text),
         E::Question(q) => {
@@ -97,7 +96,6 @@ fn element(input: api::IssueFormElement) -> RpcResult<d::FormElement> {
     })
 }
 fn element_out(input: d::FormElement) -> api::IssueFormElement {
-    use api::{issue_form_element::Element as E, issue_form_question::Input as I};
     let element = match input {
         d::FormElement::Instructions(text) => E::Instructions(text),
         d::FormElement::Question(q) => {

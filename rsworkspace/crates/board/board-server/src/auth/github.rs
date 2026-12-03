@@ -3,7 +3,8 @@ use board_domain::board::GithubIdentity;
 use serde::Deserialize;
 use serde_json::Value;
 
-pub(super) const ISSUER: &str = "https://token.actions.githubusercontent.com";
+mod constants;
+pub(super) use constants::ISSUER;
 
 pub(super) fn payload(bearer: &str) -> Option<Value> {
     let (_, remainder) = bearer.split_once('.')?;

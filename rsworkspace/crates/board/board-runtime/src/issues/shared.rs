@@ -65,7 +65,7 @@ impl Store {
                 let issue = self
                     .authorized_clone_source(&source.board, &source.id, callers, &cmd.caller)
                     .await?;
-                cloning::require_triage(&cmd.board, &cmd.caller, &data.channel, true)?;
+                require_triage(&cmd.board, &cmd.caller, &data.channel, true)?;
                 Some((issue, source.revision))
             } else {
                 None
@@ -85,7 +85,7 @@ impl Store {
             let event = Mutation::issue_event(&book, &cmd)?;
             if let Some((source, revision)) = clone_source {
                 ensure!(source.revision == revision, IssueError::RevisionConflict);
-                ensure!(source.is_open(), cloning::ClosedSource);
+                ensure!(source.is_open(), ClosedSource);
             }
             self.validate_tenant_assignment(head, &cmd.request, &book).await?;
             if self

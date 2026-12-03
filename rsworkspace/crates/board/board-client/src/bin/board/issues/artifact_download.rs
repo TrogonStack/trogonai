@@ -1,11 +1,17 @@
 use anyhow::{Context, Result, ensure};
 use board_client::{BoardClient, board::v1 as api};
 use clap::Args;
-use serde_json::{Value, json};
+use serde::Serialize;
+use serde_json::Value;
 use std::{
     io::Write,
     path::{Path, PathBuf},
 };
+
+#[derive(Serialize)]
+struct DownloadedFiles {
+    files: Vec<PathBuf>,
+}
 
 #[derive(Args)]
 pub(crate) struct Download {
@@ -108,7 +114,10 @@ impl Download {
                 }
             }
         }
-        Ok((self.output.as_deref() != Some(Path::new("-"))).then(|| json!({"files":files})))
+        if self.output.as_deref() == Some(Path::new("-")) {
+            return Ok(None);
+        }
+        Ok(Some(serde_json::to_value(DownloadedFiles { files })?))
     }
 
     fn save(&self, artifact: &api::IssueArtifact, files: &mut Vec<PathBuf>) -> Result<()> {

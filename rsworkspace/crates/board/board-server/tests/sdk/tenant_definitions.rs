@@ -207,7 +207,7 @@ async fn shared_fields_and_type_filters_use_current_tenant_and_board_permissions
         .await
         .unwrap_err();
     assert_eq!(stale.code, ErrorCode::Aborted);
-    super::multi_select::multi_select_membership(&owner, &reader, &boards[0], &boards[1]).await?;
+    super::multi_select_tests::multi_select_membership(&owner, &reader, &boards[0], &boards[1]).await?;
     transfer_shared_assignments(&owner, &reader, &boards[0], &boards[1]).await?;
     server.abort();
     Ok(())

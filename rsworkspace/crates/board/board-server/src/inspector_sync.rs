@@ -10,7 +10,7 @@ use connectrpc::RequestContext;
 use http::{HeaderMap, header::CACHE_CONTROL};
 use serde::Serialize;
 
-use crate::{Gateway, rpc::service_error, transport::failure};
+use crate::{Gateway, rpc::service_error, wire_error::failure};
 
 #[derive(Serialize)]
 struct ExternalOrigin {

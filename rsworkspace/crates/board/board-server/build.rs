@@ -1,4 +1,4 @@
-#[path = "../board-client/descriptor.rs"]
+#[path = "../board-client/descriptor/mod.rs"]
 mod descriptor;
 
 use anyhow::{Context, ensure};
@@ -6,12 +6,15 @@ use heck::ToSnakeCase;
 use prost::Message;
 use prost_types::FileDescriptorSet;
 use serde_json::Value;
-use std::{env, fs, path::PathBuf};
+use std::{
+    fs,
+    io::{self, Write},
+};
 
 fn main() -> anyhow::Result<()> {
     let openapi = "../board-client/openapi.yaml";
-    println!("cargo:rerun-if-changed={openapi}");
-    let out = PathBuf::from(env::var_os("OUT_DIR").context("OUT_DIR is required")?);
+    writeln!(io::stdout().lock(), "cargo:rerun-if-changed={openapi}")?;
+    let out = descriptor::output_directory()?;
     let descriptor = descriptor::board_descriptor()?;
     let set = FileDescriptorSet::decode(fs::read(descriptor)?.as_slice())?;
     let spec: Value = serde_yaml_ng::from_str(&fs::read_to_string(openapi)?)?;

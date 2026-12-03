@@ -1,6 +1,7 @@
 use std::{net::Ipv6Addr, sync::LazyLock};
 
-use serde_json::{Map, Value, json};
+use serde::Serialize;
+use serde_json::{Map, Value};
 
 use super::{COMMIT_SHA_PATTERN, DEPLOYMENT_URL_PATTERN, definition::equivalent};
 
@@ -132,10 +133,23 @@ fn format_matches(format: &str, value: &Value, text: &str) -> bool {
     }
 }
 
+#[derive(Serialize)]
+struct UriSchema {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    format: &'static str,
+}
+
 static URI: LazyLock<Option<jsonschema::Validator>> = LazyLock::new(|| {
     jsonschema::options()
         .should_validate_formats(true)
-        .build(&json!({"type":"string","format":"uri"}))
+        .build(
+            &serde_json::to_value(UriSchema {
+                kind: "string",
+                format: "uri",
+            })
+            .ok()?,
+        )
         .ok()
 });
 

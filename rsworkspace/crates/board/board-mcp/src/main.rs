@@ -1,9 +1,11 @@
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+mod constants;
+
 use std::collections::{BTreeMap, BTreeSet};
-use std::env;
 
 use anyhow::{Context, Result};
 use board_client::{BoardClient, board::v1 as api};
+use constants::METHODS;
 use rmcp::{
     ErrorData, RoleServer, ServerHandler, ServiceExt,
     model::{
@@ -12,7 +14,14 @@ use rmcp::{
     },
     service::RequestContext,
 };
-use serde_json::{Map, Value, json};
+use serde::Serialize;
+use serde_json::{Map, Value};
+use trogon_std::env::{ReadEnv, SystemEnv};
+
+#[derive(Serialize)]
+struct ToolInvocationFailure {
+    error: String,
+}
 
 struct BoardTools {
     client: BoardClient,
@@ -97,7 +106,12 @@ impl ServerHandler for BoardTools {
             .await
         {
             Ok(value) => CallToolResult::structured(value),
-            Err(error) => CallToolResult::structured_error(json!({"error":error.to_string()})),
+            Err(error) => CallToolResult::structured_error(
+                serde_json::to_value(ToolInvocationFailure {
+                    error: error.to_string(),
+                })
+                .map_err(|_| ErrorData::internal_error("could not encode Board tool error", None))?,
+            ),
         };
         Ok(result.into())
     }
@@ -105,12 +119,14 @@ impl ServerHandler for BoardTools {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let endpoint = env::var("BOARD_ENDPOINT").unwrap_or_else(|_| "http://127.0.0.1:8080".into());
+    let endpoint = SystemEnv
+        .var("BOARD_ENDPOINT")
+        .unwrap_or_else(|_| "http://127.0.0.1:8080".into());
     let client = board_client::connect(
         &endpoint,
         connectrpc::Protocol::Connect,
-        env::var("BOARD_TOKEN").ok().as_deref(),
-        env::var("BOARD_PROFILE").ok().as_deref(),
+        SystemEnv.var("BOARD_TOKEN").ok().as_deref(),
+        SystemEnv.var("BOARD_PROFILE").ok().as_deref(),
     )?;
     BoardTools {
         client,
@@ -124,15 +140,4 @@ async fn main() -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn all_methods_have_local_input_schemas() {
-        let tools = super::tools().unwrap();
-        assert_eq!(tools.len(), super::METHODS.len());
-        assert!(tools.iter().any(|t| t.name == "board_write_message"));
-        for tool in tools {
-            let schema = serde_json::to_string(&tool.input_schema).unwrap();
-            assert!(!schema.contains("#/components/schemas/"));
-        }
-    }
-}
+mod tests;

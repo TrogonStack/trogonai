@@ -4,7 +4,19 @@
 
 pub mod access;
 mod aggregate;
-pub mod artifacts;
+mod attachment_claims;
+mod authorization;
+mod caller;
+mod clock;
+mod constants;
+mod cursor;
+mod dependency_action;
+mod projection;
+mod relationship_scope;
+mod schedule_occurrence;
+mod slack_import;
+mod slack_request;
+pub use issues::artifacts;
 pub mod attachments;
 mod batch;
 pub mod board_schemas;
@@ -14,6 +26,7 @@ pub mod handles;
 pub mod issue_relationships;
 pub mod issues;
 pub mod lookup;
+mod lookup_index;
 pub mod pull_watchers;
 mod requests;
 pub mod schedules;
@@ -33,6 +46,7 @@ use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::{self, kv};
 use board_domain::board::{Board, BoardCommand, BoardEvent};
 use board_domain::thread::{ThreadCommand, ThreadEvent, ThreadState};
+use futures_util::StreamExt;
 use trogon_decider::Evolve;
 use trogon_decider_nats::{
     JetStreamStore, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope, SubjectState, ensure_bucket,
@@ -53,7 +67,8 @@ fn valid_id(value: &str, prefix: &str) -> bool {
 
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
-pub struct InvalidRequest(pub &'static str);
+pub struct InvalidRequestError(pub &'static str);
+pub use InvalidRequestError as InvalidRequest;
 
 pub fn board_id(value: &str) -> Result<()> {
     ensure!(valid_id(value, "brd-"), InvalidRequest("invalid board id"));
@@ -326,7 +341,6 @@ impl Store {
     }
 
     pub async fn tenant_board_ids(&self) -> Result<Vec<String>> {
-        use futures_util::StreamExt;
         let mut boards = self.stream.info_with_subjects("board.v1.events.*.board.*").await?;
         let mut ids = Vec::new();
         while let Some(subject) = boards.next().await {

@@ -3,22 +3,23 @@ use opentelemetry::{KeyValue, global, metrics::Counter};
 use opentelemetry_sdk::{Resource, metrics::SdkMeterProvider};
 use std::{future::Future, sync::LazyLock};
 use trogon_semconv::attribute::{OPERATION, OUTCOME};
+use trogon_std::env::{ReadEnv, SystemEnv};
 
-const REQUESTS: &str = "board.rpc.requests";
-const AUTHENTICATIONS: &str = "board.authentication.attempts";
-const TAIL_ERRORS: &str = "board.tail.errors";
+use trogon_semconv::metric::{build_board_authentication_attempts, build_board_rpc_requests, build_board_tail_errors};
 
-fn counter(name: &'static str, unit: &'static str) -> Counter<u64> {
-    global::meter("board-server").u64_counter(name).with_unit(unit).build()
-}
-static RPC: LazyLock<Counter<u64>> = LazyLock::new(|| counter(REQUESTS, "{request}"));
-static AUTH: LazyLock<Counter<u64>> = LazyLock::new(|| counter(AUTHENTICATIONS, "{attempt}"));
-static TAIL: LazyLock<Counter<u64>> = LazyLock::new(|| counter(TAIL_ERRORS, "{error}"));
+static RPC: LazyLock<Counter<u64>> = LazyLock::new(|| build_board_rpc_requests(&global::meter("board-server")));
+static AUTH: LazyLock<Counter<u64>> =
+    LazyLock::new(|| build_board_authentication_attempts(&global::meter("board-server")));
+static TAIL: LazyLock<Counter<u64>> = LazyLock::new(|| build_board_tail_errors(&global::meter("board-server")));
 
 pub fn init_metrics() -> anyhow::Result<Option<SdkMeterProvider>> {
+    init_metrics_with_env(&SystemEnv)
+}
+
+pub fn init_metrics_with_env(env: &impl ReadEnv) -> anyhow::Result<Option<SdkMeterProvider>> {
     if ["OTEL_EXPORTER_OTLP_METRICS_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT"]
         .iter()
-        .all(|name| std::env::var_os(name).is_none())
+        .all(|name| env.var_os(name).is_none())
     {
         return Ok(None);
     }
@@ -64,73 +65,4 @@ pub(crate) fn tail_error(error: &ConnectError) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[tokio::test]
-    async fn exports_registry_counters_with_only_closed_attributes() {
-        use opentelemetry_sdk::metrics::{
-            InMemoryMetricExporter,
-            data::{AggregatedMetrics, MetricData},
-        };
-        use std::collections::BTreeMap;
-
-        let exporter = InMemoryMetricExporter::default();
-        let provider = SdkMeterProvider::builder()
-            .with_periodic_exporter(exporter.clone())
-            .build();
-        global::set_meter_provider(provider.clone());
-        let failure = ConnectError::new(connectrpc::ErrorCode::PermissionDenied, "private error detail");
-        rpc("GetBoard", async {
-            authenticate(async { Ok("private response") }).await
-        })
-        .await
-        .unwrap();
-        rpc("WriteMessage", async { Err::<(), _>(failure.clone()) })
-            .await
-            .unwrap_err();
-        tail_error(&failure);
-        provider.force_flush().unwrap();
-
-        let mut observed = BTreeMap::<String, Vec<Vec<(String, String)>>>::new();
-        for resource in exporter.get_finished_metrics().unwrap() {
-            for scope in resource.scope_metrics() {
-                for metric in scope.metrics() {
-                    let AggregatedMetrics::U64(MetricData::Sum(sum)) = metric.data() else {
-                        panic!("expected a counter");
-                    };
-                    for point in sum.data_points() {
-                        assert_eq!(point.value(), 1);
-                        let mut labels = point
-                            .attributes()
-                            .map(|kv| (kv.key.to_string(), kv.value.to_string()))
-                            .collect::<Vec<_>>();
-                        labels.sort();
-                        observed.entry(metric.name().into()).or_default().push(labels);
-                    }
-                }
-            }
-        }
-        let labels = |pairs: &[(&str, &str)]| {
-            pairs
-                .iter()
-                .map(|(k, v)| (k.to_string(), v.to_string()))
-                .collect::<Vec<_>>()
-        };
-        observed.get_mut(REQUESTS).unwrap().sort();
-        assert_eq!(
-            observed,
-            BTreeMap::from([
-                (
-                    REQUESTS.into(),
-                    vec![
-                        labels(&[(OPERATION, "GetBoard"), (OUTCOME, "ok")]),
-                        labels(&[(OPERATION, "WriteMessage"), (OUTCOME, "permission_denied")])
-                    ]
-                ),
-                (AUTHENTICATIONS.into(), vec![labels(&[(OUTCOME, "ok")])]),
-                (TAIL_ERRORS.into(), vec![labels(&[(OUTCOME, "permission_denied")])]),
-            ])
-        );
-        provider.shutdown().unwrap();
-    }
-}
+mod tests;

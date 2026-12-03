@@ -1,16 +1,17 @@
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
-#[path = "board/issues.rs"]
+#[path = "board/issues/mod.rs"]
 mod issues;
 #[path = "board/views.rs"]
 mod views;
 use std::collections::BTreeMap;
+use std::io::{self, Write};
 
 use anyhow::{Context, Result, bail, ensure};
-use board_client::board::v1::*;
+use board_client::board::v1::{change_task_request::Action, *};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use connectrpc::Protocol;
 use serde::Serialize;
-use serde_json::json;
+use trogon_std::env::{ReadEnv, SystemEnv};
 use ulid::Ulid;
 
 #[derive(Parser)]
@@ -501,18 +502,25 @@ fn label_map(labels: &[String]) -> Result<BTreeMap<String, String>> {
     }
     Ok(result)
 }
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateBoardResult {
+    board_id: String,
+    cursor: String,
+}
+
 fn print_response(value: &impl Serialize, compact: bool) -> Result<()> {
-    if compact {
-        println!("{}", serde_json::to_string(value)?);
+    let response = if compact {
+        serde_json::to_string(value)?
     } else {
-        println!("{}", serde_json::to_string_pretty(value)?);
-    }
+        serde_json::to_string_pretty(value)?
+    };
+    writeln!(io::stdout().lock(), "{response}")?;
     Ok(())
 }
 
 impl TaskOp {
     fn request(self, board: &str, key: Option<&str>) -> Result<ChangeTaskRequest> {
-        use change_task_request::Action;
         let (thread_id, action) = match self {
             Self::Create {
                 channel,
@@ -630,7 +638,7 @@ impl TaskOp {
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
-    let token = std::env::var("BOARD_TOKEN").ok();
+    let token = SystemEnv.var("BOARD_TOKEN").ok();
     let rpc = board_client::connect(
         &cli.endpoint,
         if cli.grpc { Protocol::Grpc } else { Protocol::Connect },
@@ -891,7 +899,13 @@ async fn main() -> Result<()> {
                 })
                 .await?
                 .into_owned();
-            print_response(&json!({"boardId":board,"cursor":result.cursor}), compact)?;
+            print_response(
+                &CreateBoardResult {
+                    board_id: board,
+                    cursor: result.cursor,
+                },
+                compact,
+            )?;
         }
         Command::Channels => print_response(
             &rpc.get_board(GetBoardRequest {
@@ -980,7 +994,7 @@ async fn main() -> Result<()> {
             };
             let response = rpc.read_events(req).await?.into_owned();
             if !compact && !response.cursor.is_empty() {
-                eprintln!("Continue with --after {}", response.cursor);
+                writeln!(io::stderr().lock(), "Continue with --after {}", response.cursor)?;
             }
             print_response(&response, compact)?;
         }
@@ -1198,73 +1212,5 @@ async fn main() -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cli_supports_scoped_handles_and_reference_entry_points() {
-        use clap::CommandFactory;
-        Cli::command().debug_assert();
-        let request = Cli::try_parse_from([
-            "board",
-            "--as",
-            "reviewer",
-            "--can",
-            "read,post",
-            "read",
-            "dev",
-            "--after",
-            "cursor",
-        ])
-        .unwrap();
-        assert_eq!(request.can.len(), 2);
-        assert!(Cli::try_parse_from(["board", "--can", "read", "channels"]).is_err());
-        assert!(Cli::try_parse_from(["board", "wait", "msg-anchor"]).is_ok());
-    }
-
-    #[test]
-    fn retryable_creates_request_server_assigned_ids() {
-        assert_eq!(write_id(None, "thr", Some("post")), "");
-        assert_eq!(write_id(None, "msg", Some("reply")), "");
-        assert!(write_id(None, "thr", None).starts_with("thr-"));
-        assert_eq!(write_id(Some("chosen".into()), "thr", Some("post")), "chosen");
-        let cli =
-            Cli::try_parse_from(["board", "--idempotency-key", "task", "tasks", "create", "dev", "work"]).unwrap();
-        let Command::Tasks { task } = cli.command else {
-            panic!("expected tasks")
-        };
-        assert!(
-            task.request("brd-1", cli.idempotency_key.as_deref())
-                .unwrap()
-                .thread_id
-                .is_empty()
-        );
-    }
-
-    #[test]
-    fn common_task_flags_produce_a_typed_protobuf_oneof() {
-        let task = TaskOp::Renew {
-            thread: "thr-1".into(),
-            epoch: 4,
-            lease_ms: 8000,
-        };
-        let request = task.request("brd-1", Some("renew")).unwrap();
-        assert_eq!(request.thread_id, "thr-1");
-        assert_eq!(request.idempotency_key.as_deref(), Some("renew"));
-        let wire = serde_json::to_value(request).unwrap();
-        assert_eq!(wire["renew"]["epoch"], "4");
-        assert_eq!(wire["renew"]["leaseMs"], "8000");
-    }
-
-    #[test]
-    fn stream_filters_preserve_channel_and_labels() {
-        let feed = Feed {
-            channel: Some("dev".into()),
-            labels: vec!["team=core".into()],
-            ..Default::default()
-        };
-        let filter = feed.filter().unwrap();
-        assert_eq!(filter.labels.get("team").unwrap(), "core");
-        assert_eq!(filter.channel.as_deref(), Some("dev"));
-    }
-}
+#[path = "board/tests.rs"]
+mod tests;

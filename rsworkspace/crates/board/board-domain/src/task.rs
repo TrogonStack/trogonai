@@ -273,43 +273,33 @@ impl TaskEvent {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum TaskError {
+    #[error("task state does not allow this operation")]
     InvalidState,
+    #[error("current task lease is required")]
     StaleLease,
+    #[error("task is already claimed")]
     ClaimHeld,
+    #[error("task is assigned to a different actor")]
     ClaimAssigned,
+    #[error("task is waiting for dependencies")]
     ClaimWaiting,
+    #[error("task is blocked")]
     ClaimBlocked,
+    #[error("task is finished")]
     ClaimFinished,
+    #[error("lease must extend to a representable future time")]
     InvalidDuration,
+    #[error("actor is required")]
     InvalidActor,
+    #[error("reason is required")]
     InvalidReason,
+    #[error("invalid task dependencies")]
     InvalidDependencies,
+    #[error("task attempt counter exhausted")]
     TooManyAttempts,
 }
-
-impl std::fmt::Display for TaskError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let message = match self {
-            Self::InvalidState => "task state does not allow this operation",
-            Self::StaleLease => "current task lease is required",
-            Self::ClaimHeld => "task is already claimed",
-            Self::ClaimAssigned => "task is assigned to a different actor",
-            Self::ClaimWaiting => "task is waiting for dependencies",
-            Self::ClaimBlocked => "task is blocked",
-            Self::ClaimFinished => "task is finished",
-            Self::InvalidDuration => "lease must extend to a representable future time",
-            Self::InvalidActor => "actor is required",
-            Self::InvalidReason => "reason is required",
-            Self::InvalidDependencies => "invalid task dependencies",
-            Self::TooManyAttempts => "task attempt counter exhausted",
-        };
-        f.write_str(message)
-    }
-}
-
-impl std::error::Error for TaskError {}
 
 impl Task {
     pub(crate) fn start_vercel(start: &VercelTaskStart) -> Result<Self, TaskError> {
@@ -470,9 +460,6 @@ impl Task {
         now_ms: u64,
         token_hash: Option<&ClaimTokenHash>,
     ) -> Result<Vec<TaskEvent>, TaskError> {
-        use TaskCommand as C;
-        use TaskEvent as E;
-        use TaskStatus as S;
         if actor.trim().is_empty() {
             return Err(TaskError::InvalidActor);
         }
@@ -483,76 +470,81 @@ impl Task {
                 .ok_or(TaskError::InvalidDuration)
         };
         let event = match command {
-            C::Claim { lease_ms } if self.can_claim(actor) => E::Claimed {
+            TaskCommand::Claim { lease_ms } if self.can_claim(actor) => TaskEvent::Claimed {
                 lease: Lease {
                     holder: actor.to_owned(),
                     epoch: self.attempts.checked_add(1).ok_or(TaskError::TooManyAttempts)?,
                     expires_at_ms: deadline(*lease_ms)?,
                 },
             },
-            C::Renew { epoch, lease_ms } => {
+            TaskCommand::Renew { epoch, lease_ms } => {
                 let current = self.require_lease(actor, *epoch, now_ms, token_hash)?;
                 let expires_at_ms = deadline(*lease_ms)?;
                 if token_hash.is_none() && expires_at_ms <= current.expires_at_ms {
                     return Err(TaskError::InvalidDuration);
                 }
-                E::Renewed { expires_at_ms }
+                TaskEvent::Renewed { expires_at_ms }
             }
-            C::Release { epoch } => {
+            TaskCommand::Release { epoch } => {
                 self.require_lease(actor, *epoch, now_ms, token_hash)?;
-                E::Released
+                TaskEvent::Released
             }
-            C::Complete { epoch } | C::FinishReview { epoch, .. } => {
+            TaskCommand::Complete { epoch } | TaskCommand::FinishReview { epoch, .. } => {
                 self.require_lease(actor, *epoch, now_ms, token_hash)?;
-                E::Completed
+                TaskEvent::Completed
             }
-            C::Fail { epoch, reason: text } => {
+            TaskCommand::Fail { epoch, reason: text } => {
                 self.require_lease(actor, *epoch, now_ms, token_hash)?;
-                E::Failed {
+                TaskEvent::Failed {
                     reason: checked_reason(text)?,
                 }
             }
-            C::Block { epoch, reason: text } if matches!(self.status, S::Ready | S::Created | S::Claimed { .. }) => {
+            TaskCommand::Block { epoch, reason: text }
+                if matches!(
+                    self.status,
+                    TaskStatus::Ready | TaskStatus::Created | TaskStatus::Claimed { .. }
+                ) =>
+            {
                 match epoch {
                     Some(epoch) => {
                         self.require_lease(actor, *epoch, now_ms, token_hash)?;
                     }
-                    None if matches!(self.status, S::Claimed { .. }) => {
+                    None if matches!(self.status, TaskStatus::Claimed { .. }) => {
                         return Err(TaskError::StaleLease);
                     }
                     None => {}
                 }
-                E::Blocked {
+                TaskEvent::Blocked {
                     reason: checked_reason(text)?,
                 }
             }
-            C::Unblock if matches!(self.status, S::Blocked { .. }) => E::Unblocked,
-            C::Cancel if !self.status.terminal() => E::Canceled,
-            C::Reopen if self.status.terminal() => E::Reopened,
-            C::Assign { assignee } => {
+            TaskCommand::Unblock if matches!(self.status, TaskStatus::Blocked { .. }) => TaskEvent::Unblocked,
+            TaskCommand::Cancel if !self.status.terminal() => TaskEvent::Canceled,
+            TaskCommand::Reopen if self.status.terminal() => TaskEvent::Reopened,
+            TaskCommand::Assign { assignee } => {
                 if assignee.as_deref().is_some_and(|name| name.trim().is_empty()) {
                     return Err(TaskError::InvalidActor);
                 }
                 if self.assignee == *assignee {
                     return Ok(vec![]);
                 }
-                E::Assigned {
+                TaskEvent::Assigned {
                     assignee: assignee.clone(),
                 }
             }
-            C::SetNeeds { needs, completed } if self.can_edit_needs() => {
+            TaskCommand::SetNeeds { needs, completed } if self.can_edit_needs() => {
                 if !completed.is_subset(needs) {
                     return Err(TaskError::InvalidDependencies);
                 }
                 if self.needs == *needs && self.completed_needs == *completed {
                     return Ok(vec![]);
                 }
-                E::NeedsChanged {
+                TaskEvent::NeedsChanged {
                     needs: needs.clone(),
                     completed: completed.clone(),
                 }
             }
-            C::DependencyChanged { dependency, completed } => {
+            TaskCommand::DependencyChanged { dependency, completed } => {
                 if !self.needs.contains(dependency) || self.completed_needs.contains(dependency) == *completed {
                     return Ok(vec![]);
                 }
@@ -562,23 +554,25 @@ impl Task {
                 } else {
                     satisfied.remove(dependency);
                 }
-                E::NeedsChanged {
+                TaskEvent::NeedsChanged {
                     needs: self.needs.clone(),
                     completed: satisfied,
                 }
             }
-            C::Expire { epoch } => match &self.status {
-                S::Claimed { lease } if lease.epoch == *epoch && lease.expires_at_ms <= now_ms => E::Expired,
+            TaskCommand::Expire { epoch } => match &self.status {
+                TaskStatus::Claimed { lease } if lease.epoch == *epoch && lease.expires_at_ms <= now_ms => {
+                    TaskEvent::Expired
+                }
                 _ => return Ok(vec![]),
             },
             _ => return Err(TaskError::InvalidState),
         };
         let mut projected = self.clone();
         projected.apply(&event);
-        let ready = projected.status == S::Created && projected.needs == projected.completed_needs;
+        let ready = projected.status == TaskStatus::Created && projected.needs == projected.completed_needs;
         let mut events = vec![event];
         if ready {
-            events.push(E::Ready);
+            events.push(TaskEvent::Ready);
         }
         Ok(events)
     }
@@ -589,9 +583,8 @@ impl Task {
         actor: &str,
         now_ms: u64,
     ) -> Result<(TaskCommand, Vec<TaskEvent>), TaskError> {
-        use VercelTaskCommand as C;
         let (command, token_hash) = match action {
-            C::Block { reason, proof, .. } => {
+            VercelTaskCommand::Block { reason, proof, .. } => {
                 if let Some(proof) = proof {
                     self.require_lease(actor, proof.epoch, now_ms, Some(&proof.token_hash))?;
                 } else {
@@ -611,7 +604,7 @@ impl Task {
                 };
                 return Ok((command, vec![TaskEvent::Blocked { reason }]));
             }
-            C::Unblock => {
+            VercelTaskCommand::Unblock => {
                 let command = TaskCommand::Unblock;
                 let events = match self.status {
                     TaskStatus::Blocked { .. } if self.needs.is_empty() => {
@@ -623,7 +616,7 @@ impl Task {
                 };
                 return Ok((command, events));
             }
-            C::Assign { assignee } => {
+            VercelTaskCommand::Assign { assignee } => {
                 if self.status.terminal() {
                     return Err(TaskError::ClaimFinished);
                 }
@@ -636,7 +629,7 @@ impl Task {
                 let events = self.decide(&command, actor, now_ms)?;
                 return Ok((command, events));
             }
-            C::SetNeeds { needs, completed } => {
+            VercelTaskCommand::SetNeeds { needs, completed } => {
                 if self.status.terminal() {
                     return Err(TaskError::ClaimFinished);
                 }
@@ -670,7 +663,7 @@ impl Task {
                 }
                 return Ok((command, events));
             }
-            C::Cancel { reason } => {
+            VercelTaskCommand::Cancel { reason } => {
                 if matches!(self.status, TaskStatus::Completed | TaskStatus::Canceled) {
                     return Err(TaskError::ClaimFinished);
                 }
@@ -679,7 +672,7 @@ impl Task {
                 }
                 return Ok((TaskCommand::Cancel, vec![TaskEvent::Canceled]));
             }
-            C::Reopen => {
+            VercelTaskCommand::Reopen => {
                 let command = TaskCommand::Reopen;
                 let events = match self.status {
                     TaskStatus::Failed { .. } => self.decide(&command, actor, now_ms)?,
@@ -690,7 +683,7 @@ impl Task {
                 };
                 return Ok((command, events));
             }
-            C::Claim {
+            VercelTaskCommand::Claim {
                 lease_ms, token_hash, ..
             } => {
                 if self.vercel_claim(token_hash, now_ms).is_some() {
@@ -722,7 +715,7 @@ impl Task {
                 events.extend(ready.decide(&command, actor, now_ms)?);
                 return Ok((command, events));
             }
-            C::Renew {
+            VercelTaskCommand::Renew {
                 epoch,
                 token_hash,
                 lease_ms,
@@ -733,9 +726,11 @@ impl Task {
                 },
                 token_hash,
             ),
-            C::Release { epoch, token_hash } => (TaskCommand::Release { epoch: *epoch }, token_hash),
-            C::Complete { epoch, token_hash, .. } => (TaskCommand::Complete { epoch: *epoch }, token_hash),
-            C::Fail {
+            VercelTaskCommand::Release { epoch, token_hash } => (TaskCommand::Release { epoch: *epoch }, token_hash),
+            VercelTaskCommand::Complete { epoch, token_hash, .. } => {
+                (TaskCommand::Complete { epoch: *epoch }, token_hash)
+            }
+            VercelTaskCommand::Fail {
                 epoch,
                 token_hash,
                 reason,
@@ -804,52 +799,51 @@ impl Task {
     }
 
     pub fn apply(&mut self, event: &TaskEvent) {
-        use TaskEvent as E;
-        use TaskStatus as S;
         match event {
-            E::Ready => self.status = S::Ready,
-            E::Claimed { lease } => {
+            TaskEvent::Ready => self.status = TaskStatus::Ready,
+            TaskEvent::Claimed { lease } => {
                 self.claim_token_hash = None;
                 self.attempts = lease.epoch;
-                self.status = S::Claimed { lease: lease.clone() };
+                self.status = TaskStatus::Claimed { lease: lease.clone() };
             }
-            E::Renewed { expires_at_ms } => {
-                if let S::Claimed { lease } = &mut self.status {
+            TaskEvent::Renewed { expires_at_ms } => {
+                if let TaskStatus::Claimed { lease } = &mut self.status {
                     lease.expires_at_ms = *expires_at_ms;
                 }
             }
-            E::Released | E::Expired | E::Unblocked | E::Reopened => {
+            TaskEvent::Released | TaskEvent::Expired | TaskEvent::Unblocked | TaskEvent::Reopened => {
                 self.result = None;
                 self.cancel_reason = None;
-                self.status = if matches!(event, E::Released | E::Expired) && self.claim_token_hash.is_some() {
-                    S::Ready
-                } else {
-                    S::Created
-                };
+                self.status =
+                    if matches!(event, TaskEvent::Released | TaskEvent::Expired) && self.claim_token_hash.is_some() {
+                        TaskStatus::Ready
+                    } else {
+                        TaskStatus::Created
+                    };
             }
-            E::Completed => self.status = S::Completed,
-            E::Failed { reason } => self.status = S::Failed { reason: reason.clone() },
-            E::Blocked { reason } => {
+            TaskEvent::Completed => self.status = TaskStatus::Completed,
+            TaskEvent::Failed { reason } => self.status = TaskStatus::Failed { reason: reason.clone() },
+            TaskEvent::Blocked { reason } => {
                 self.block_kind = None;
-                self.status = S::Blocked { reason: reason.clone() }
+                self.status = TaskStatus::Blocked { reason: reason.clone() }
             }
-            E::Canceled => self.status = S::Canceled,
-            E::Assigned { assignee } => {
+            TaskEvent::Canceled => self.status = TaskStatus::Canceled,
+            TaskEvent::Assigned { assignee } => {
                 self.workload_only = false;
                 self.assignee.clone_from(assignee)
             }
-            E::NeedsChanged { needs, completed } => {
+            TaskEvent::NeedsChanged { needs, completed } => {
                 self.needs.clone_from(needs);
                 self.completed_needs.clone_from(completed);
-                if self.status == S::Ready && self.needs != self.completed_needs {
-                    self.status = S::Created;
+                if self.status == TaskStatus::Ready && self.needs != self.completed_needs {
+                    self.status = TaskStatus::Created;
                 }
             }
         }
-        if !matches!(self.status, S::Claimed { .. }) {
+        if !matches!(self.status, TaskStatus::Claimed { .. }) {
             self.claim_token_hash = None;
         }
-        if !matches!(self.status, S::Blocked { .. }) {
+        if !matches!(self.status, TaskStatus::Blocked { .. }) {
             self.block_kind = None;
         }
     }
@@ -926,175 +920,4 @@ pub fn claim_candidates<'a>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn apply(task: &mut Task, command: TaskCommand, actor: &str, now: u64) -> Vec<TaskEvent> {
-        let events = task.decide(&command, actor, now).unwrap();
-        for event in &events {
-            task.apply(event);
-        }
-        events
-    }
-
-    #[test]
-    fn holder_loses_lease_at_its_deadline() {
-        let lease = Lease {
-            holder: "worker".into(),
-            epoch: 1,
-            expires_at_ms: 20,
-        };
-        assert!(lease.held_by("worker", 1, 19));
-        assert!(!lease.held_by("worker", 1, 20));
-    }
-
-    #[test]
-    fn expiry_and_renewal_are_fenced_by_attempt_and_deadline() {
-        let mut task = Task::create(BTreeSet::new());
-        apply(&mut task, TaskCommand::Claim { lease_ms: 10 }, "ada", 100);
-        assert_eq!(
-            task.decide(&TaskCommand::Claim { lease_ms: 10 }, "bea", 101),
-            Err(TaskError::InvalidState)
-        );
-        assert_eq!(
-            task.decide(&TaskCommand::Complete { epoch: 1 }, "bea", 101),
-            Err(TaskError::StaleLease)
-        );
-        apply(&mut task, TaskCommand::Renew { epoch: 1, lease_ms: 20 }, "ada", 105);
-        assert!(apply(&mut task, TaskCommand::Expire { epoch: 1 }, "timer", 110).is_empty());
-        assert_eq!(
-            task.decide(&TaskCommand::Complete { epoch: 1 }, "ada", 125),
-            Err(TaskError::StaleLease)
-        );
-        assert_eq!(
-            apply(&mut task, TaskCommand::Expire { epoch: 1 }, "timer", 125),
-            vec![TaskEvent::Expired, TaskEvent::Ready]
-        );
-        assert_eq!(
-            task.decide(
-                &TaskCommand::Block {
-                    epoch: Some(1),
-                    reason: "late".into()
-                },
-                "ada",
-                126
-            ),
-            Err(TaskError::StaleLease)
-        );
-        apply(&mut task, TaskCommand::Claim { lease_ms: 10 }, "ada", 130);
-        assert_eq!(task.attempts(), 2);
-        assert!(apply(&mut task, TaskCommand::Expire { epoch: 1 }, "timer", 140).is_empty());
-        assert_eq!(
-            task.decide(&TaskCommand::Release { epoch: 1 }, "ada", 131),
-            Err(TaskError::StaleLease)
-        );
-    }
-
-    #[test]
-    fn failed_work_only_becomes_ready_after_explicit_reopen() {
-        let mut task = Task::create(BTreeSet::new());
-        apply(&mut task, TaskCommand::Claim { lease_ms: 10 }, "ada", 0);
-        apply(
-            &mut task,
-            TaskCommand::Fail {
-                epoch: 1,
-                reason: "compilation failed".into(),
-            },
-            "ada",
-            1,
-        );
-        assert!(apply(&mut task, TaskCommand::Expire { epoch: 1 }, "timer", 30).is_empty());
-        assert_eq!(task.status().as_str(), "failed");
-        assert_eq!(
-            task.decide(&TaskCommand::Claim { lease_ms: 10 }, "ada", 31),
-            Err(TaskError::InvalidState)
-        );
-        assert_eq!(
-            apply(&mut task, TaskCommand::Reopen, "ada", 32),
-            vec![TaskEvent::Reopened, TaskEvent::Ready]
-        );
-    }
-
-    #[test]
-    fn dependency_replay_preserves_blocks_and_ignores_duplicates() {
-        let mut task = Task::create(BTreeSet::from(["work".into()]));
-        assert_eq!(task.status(), &TaskStatus::Created);
-        apply(
-            &mut task,
-            TaskCommand::Block {
-                epoch: None,
-                reason: "holiday".into(),
-            },
-            "ada",
-            1,
-        );
-        let completed = TaskCommand::DependencyChanged {
-            dependency: "work".into(),
-            completed: true,
-        };
-        assert_eq!(apply(&mut task, completed.clone(), "reactor", 2).len(), 1);
-        assert!(apply(&mut task, completed, "reactor", 3).is_empty());
-        assert_eq!(task.status().as_str(), "blocked");
-        assert_eq!(
-            apply(&mut task, TaskCommand::Unblock, "ada", 4),
-            vec![TaskEvent::Unblocked, TaskEvent::Ready]
-        );
-        apply(
-            &mut task,
-            TaskCommand::DependencyChanged {
-                dependency: "work".into(),
-                completed: false,
-            },
-            "reactor",
-            5,
-        );
-        assert_eq!(task.status(), &TaskStatus::Created);
-    }
-
-    #[test]
-    fn graph_rejects_unknown_and_transitively_circular_dependencies() {
-        let graph = BTreeMap::from([
-            ("a".into(), BTreeSet::from(["b".into()])),
-            ("b".into(), BTreeSet::from(["c".into()])),
-            ("c".into(), BTreeSet::new()),
-        ]);
-        assert!(validate_dependencies("d", &BTreeSet::from(["a".into()]), &graph).is_ok());
-        assert_eq!(
-            validate_dependencies("c", &BTreeSet::from(["a".into()]), &graph),
-            Err(TaskError::InvalidDependencies)
-        );
-        assert_eq!(
-            validate_dependencies("d", &BTreeSet::from(["unknown".into()]), &graph),
-            Err(TaskError::InvalidDependencies)
-        );
-    }
-
-    #[test]
-    fn claim_candidates_prefer_assignments_preserve_age_and_limit_scan() {
-        let unassigned = Task::create(BTreeSet::new());
-        let mut assigned = unassigned.clone();
-        apply(
-            &mut assigned,
-            TaskCommand::Assign {
-                assignee: Some("ada".into()),
-            },
-            "ada",
-            0,
-        );
-        let matching = BTreeMap::from([("team".into(), "a".into())]);
-        let missing = BTreeMap::new();
-        let items = [
-            ("old", &unassigned, &matching),
-            ("skip", &assigned, &missing),
-            ("mine", &assigned, &matching),
-            ("new", &unassigned, &matching),
-            ("beyond-limit", &assigned, &matching),
-        ]
-        .map(|(thread_id, task, labels)| ReadyCandidate {
-            thread_id,
-            task,
-            labels,
-        });
-        assert_eq!(claim_candidates(items, "ada", &matching, 4), vec!["mine", "old", "new"]);
-    }
-}
+mod tests;

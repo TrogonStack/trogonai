@@ -1,21 +1,14 @@
-#[path = "issues/artifacts.rs"]
 mod artifacts;
-#[path = "issues/catalog.rs"]
 mod catalog;
-#[path = "issues/collaboration.rs"]
 mod collaboration;
-#[path = "issues/comments.rs"]
 mod comments;
-#[path = "issues/definitions.rs"]
 mod definitions;
-#[path = "issues/forms.rs"]
 mod forms;
-#[path = "issues/relationships.rs"]
 mod relationships;
-#[path = "issues/suggestions.rs"]
 mod suggestions;
 
 use anyhow::{Context, Result, ensure};
+use api::issue_patch::{MilestoneChange, TypeChange};
 use board_client::{BoardClient, board::v1 as api};
 use buffa::Map;
 use clap::{Args, Subcommand, ValueEnum};
@@ -656,7 +649,6 @@ impl Operation {
                 clear_tenant_fields,
                 if_revision,
             } => {
-                use api::issue_patch::{MilestoneChange, TypeChange};
                 let names = |values: Vec<String>, clear| {
                     (!values.is_empty() || clear)
                         .then_some(api::IssueNames {

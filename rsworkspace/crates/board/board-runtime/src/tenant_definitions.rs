@@ -11,9 +11,8 @@ use board_domain::{
     tenant_definitions::{Catalog, Definition, DefinitionEvent},
 };
 
-const SUBJECT: &str = "board.v1.events.tenant.issue_definitions.catalog";
-const KIND: &str = "tenant.issue_definition_changed";
-const STARTER_SUBJECT: &str = "board.v1.events.tenant.issue_definitions.starter_v1";
+mod constants;
+use constants::{KIND, STARTER_SUBJECT, SUBJECT};
 
 fn tenant_access(caller: &Caller, permission: Permission) -> Result<()> {
     ensure!(

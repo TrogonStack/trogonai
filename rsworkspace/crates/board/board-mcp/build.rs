@@ -1,14 +1,14 @@
-#[path = "../board-client/descriptor.rs"]
+#[path = "../board-client/descriptor/mod.rs"]
 mod descriptor;
 
 use anyhow::{Context, Result};
 use heck::ToSnakeCase;
 use prost::Message;
 use prost_types::FileDescriptorSet;
-use std::{env, fs, path::PathBuf};
+use std::fs;
 
 fn main() -> Result<()> {
-    let out = PathBuf::from(env::var_os("OUT_DIR").context("Cargo output directory")?);
+    let out = descriptor::output_directory()?;
     let descriptor = descriptor::board_descriptor()?;
     let set = FileDescriptorSet::decode(fs::read(descriptor)?.as_slice())?;
     let service = set
@@ -53,10 +53,13 @@ fn main() -> Result<()> {
         }
     }
     fs::write(
+        out.join("constants.rs"),
+        format!("pub(super) const METHODS:&[(&str,&str,&str)]=&[{}];", methods.join(",")),
+    )?;
+    fs::write(
         out.join("methods.rs"),
         format!(
-            "const METHODS:&[(&str,&str,&str)]=&[{}]; impl BoardTools {{ async fn invoke(&self, name:&str,args:Value)->Result<Value> {{ match name {{ {}, _=>anyhow::bail!(\"unknown Board tool\") }} }} }}",
-            methods.join(","),
+            "impl BoardTools {{ async fn invoke(&self, name:&str,args:Value)->Result<Value> {{ match name {{ {}, _=>anyhow::bail!(\"unknown Board tool\") }} }} }}",
             arms.join(",")
         ),
     )?;

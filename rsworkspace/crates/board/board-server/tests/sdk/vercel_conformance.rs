@@ -1,11 +1,14 @@
 use super::{
     Authority, Caller, ConnectError, Gateway, Permission, Principal, Protocol, Store, TestAuthority, api, common,
-    vercel_profiles::ProfileAuthority,
+    vercel_profiles_tests::ProfileAuthority,
 };
 use anyhow::{Context, ensure};
 use board_domain::watcher::Owner;
+use reqwest::StatusCode;
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::{path::PathBuf, sync::Arc};
+use trogon_std::env::{ReadEnv, SystemEnv};
 use ulid::Ulid;
 
 #[tokio::test]
@@ -239,9 +242,6 @@ async fn start_board_for(client: ConformanceClient) -> anyhow::Result<Conformanc
 
 #[tokio::test]
 async fn stock_cli_fixture_grants_its_generated_project_and_repository() -> anyhow::Result<()> {
-    use reqwest::StatusCode;
-    use serde_json::{Value, json};
-
     let fixture = start_board_for(ConformanceClient::Cli).await?;
     let http = reqwest::Client::new();
     let grants = format!("{}/grants", fixture.mount);
@@ -282,9 +282,6 @@ async fn stock_cli_fixture_grants_its_generated_project_and_repository() -> anyh
 
 #[tokio::test]
 async fn vercel_grants_accept_the_authenticated_persons_wire_user_id() -> anyhow::Result<()> {
-    use reqwest::StatusCode;
-    use serde_json::{Value, json};
-
     let fixture = start_board().await?;
     let http = reqwest::Client::new();
     let grants = format!("{}/grants", fixture.mount);
@@ -329,8 +326,6 @@ async fn vercel_grants_accept_the_authenticated_persons_wire_user_id() -> anyhow
 
 #[tokio::test]
 async fn vercel_canonical_person_has_a_mentionable_handle() -> anyhow::Result<()> {
-    use serde_json::{Value, json};
-
     let fixture = start_board().await?;
     let http = reqwest::Client::new();
     let caller: Value = http
@@ -357,9 +352,6 @@ async fn vercel_canonical_person_has_a_mentionable_handle() -> anyhow::Result<()
 
 #[tokio::test]
 async fn vercel_repository_grants_require_an_exact_verified_workload() -> anyhow::Result<()> {
-    use reqwest::StatusCode;
-    use serde_json::{Value, json};
-
     let fixture = start_board().await?;
     let http = reqwest::Client::new();
     let grants = format!("{}/grants", fixture.mount);
@@ -412,9 +404,6 @@ async fn vercel_repository_grants_require_an_exact_verified_workload() -> anyhow
 
 #[tokio::test]
 async fn vercel_everyone_grants_require_a_workload_to_be_admitted() -> anyhow::Result<()> {
-    use reqwest::StatusCode;
-    use serde_json::{Value, json};
-
     let fixture = start_board().await?;
     let http = reqwest::Client::new();
     let grants = format!("{}/grants", fixture.mount);
@@ -474,9 +463,6 @@ async fn vercel_everyone_grants_require_a_workload_to_be_admitted() -> anyhow::R
 
 #[tokio::test]
 async fn vercel_all_projects_only_admits_members_of_the_selected_team_environment() -> anyhow::Result<()> {
-    use reqwest::StatusCode;
-    use serde_json::{Value, json};
-
     let fixture = start_board().await?;
     let http = reqwest::Client::new();
     let grants = format!("{}/grants", fixture.mount);
@@ -518,7 +504,7 @@ async fn vercel_all_projects_only_admits_members_of_the_selected_team_environmen
         write(&fixture.other_team_credential).send().await?.status(),
         StatusCode::FORBIDDEN
     );
-    let unconfigured = super::vercel_schemas::Fixture::start().await?;
+    let unconfigured = super::vercel_schemas_tests::Fixture::start().await?;
     let refused = http
         .post(format!("{}/grants", unconfigured.mount))
         .bearer_auth(&unconfigured.auth.owner)
@@ -534,9 +520,6 @@ async fn vercel_all_projects_only_admits_members_of_the_selected_team_environmen
 
 #[tokio::test]
 async fn vercel_app_grants_resolve_aliases_and_team_membership() -> anyhow::Result<()> {
-    use reqwest::StatusCode;
-    use serde_json::{Value, json};
-
     let fixture = start_board().await?;
     let http = reqwest::Client::new();
     let grants = format!("{}/grants", fixture.mount);
@@ -629,7 +612,8 @@ async fn conformance_report(
     client: ConformanceClient,
 ) -> anyhow::Result<(std::process::ExitStatus, serde_json::Value)> {
     let package = PathBuf::from(
-        std::env::var_os("BOARD_TEST_VERCEL_PACKAGE")
+        SystemEnv
+            .var_os("BOARD_TEST_VERCEL_PACKAGE")
             .context("set BOARD_TEST_VERCEL_PACKAGE to the installed @vercel/board directory")?,
     )
     .canonicalize()?;

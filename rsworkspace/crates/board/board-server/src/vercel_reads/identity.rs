@@ -12,6 +12,7 @@ use board_runtime::{
     lookup::Lookups,
 };
 use http::{HeaderMap, StatusCode};
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
     borrow::Cow,
@@ -20,6 +21,22 @@ use std::{
 };
 
 use super::{ReadError, Reads, VercelProjectBinding, authenticate_scoped, author_parts, scope::Scope};
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct IdentityResponse<Can> {
+    actor: String,
+    principal: String,
+    kind: Value,
+    handle: Value,
+    name: Value,
+    avatar: Value,
+    profile: Option<String>,
+    expires_at: Option<String>,
+    can: Can,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    via: Option<Value>,
+}
 
 pub(super) async fn me(State(reads): State<Arc<Reads>>, headers: HeaderMap) -> Result<Json<Value>, ReadError> {
     let (caller, scope) = authenticate_scoped(&reads, headers).await?;
@@ -51,24 +68,25 @@ pub(super) async fn me(State(reads): State<Arc<Reads>>, headers: HeaderMap) -> R
     };
     let can = state.access_summary(&caller.access);
     let can = match scope {
-        Some(scope) => json!(scope.summary(can)?),
-        None => json!(can),
+        Some(scope) => scope.summary(can)?,
+        None => can
+            .into_iter()
+            .map(|(pattern, permissions)| (pattern, permissions.into_iter().collect()))
+            .collect(),
     };
-    let mut response = json!({
-        "actor": actor,
-        "principal": principal,
-        "kind": view["kind"],
-        "handle": view["handle"],
-        "name": view["name"],
-        "avatar": view["avatar"],
-        "profile": caller.profile,
-        "expiresAt": caller.credential_expires_at().map(|time| time.to_rfc3339()),
-        "can": can,
-    });
-    if let Some(via) = view.get("via") {
-        response["via"] = via.clone();
-    }
-    Ok(Json(response))
+    let response = IdentityResponse {
+        actor,
+        principal,
+        kind: view["kind"].clone(),
+        handle: view["handle"].clone(),
+        name: view["name"].clone(),
+        avatar: view["avatar"].clone(),
+        expires_at: caller.credential_expires_at().map(|time| time.to_rfc3339()),
+        profile: caller.profile,
+        can,
+        via: view.get("via").cloned(),
+    };
+    Ok(Json(super::wire::encode(response)?))
 }
 
 pub(super) fn caller_project<'a>(reads: &'a Reads, caller: &Caller) -> Option<&'a VercelProjectBinding> {
@@ -109,6 +127,13 @@ pub(super) fn configured_project_actor(
     Some((id, project_view(project, profile, details)))
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "Project identity fields vary with verified provider bindings."
+    )
+)]
 fn project_view(project: &VercelProjectBinding, profile: Option<&str>, details: Option<&ActorProfile>) -> Value {
     let project_name = project.name.as_deref().unwrap_or(&project.project_id);
     let environment = project.environment.as_str();
@@ -151,9 +176,10 @@ pub(super) async fn actors(
         store.thread_read_head().await.map_err(|_| ReadError::UNAVAILABLE)
     },)?;
     let actors = actors.into_selected(&wanted);
-    Ok(Json(
-        json!({ "actors": actors, "cursor": Store::thread_read_cursor(&reads.board, head).0 }),
-    ))
+    Ok(Json(super::wire::encode(super::wire::ActorListResponse {
+        actors,
+        cursor: Store::thread_read_cursor(&reads.board, head).0,
+    })?))
 }
 
 #[derive(Default)]
@@ -167,7 +193,7 @@ struct DirectoryActor {
 
 impl ActorDirectory {
     fn insert(&mut self, id: String, alias: String, position: Option<u64>, mut view: Value) {
-        view["id"] = json!(id);
+        view["id"] = Value::String(id.clone());
         match self.0.entry(id) {
             Entry::Vacant(slot) => {
                 slot.insert(DirectoryActor {
@@ -208,6 +234,13 @@ pub(super) async fn actor_directory(
     actor_directory_for(reads, caller, scope, &[]).await
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "The actor directory merges dynamically bound users, workloads and profiles."
+    )
+)]
 async fn actor_directory_for(
     reads: &Reads,
     caller: &board_runtime::access::Caller,
@@ -364,12 +397,40 @@ pub(super) fn repository_actor_ref<'a>(actor: &'a str, repository_id: Option<&st
     Cow::Owned(reference)
 }
 
-pub(super) fn author_ref(actor: &str, details: Option<&ActorProfile>) -> Value {
-    let actor = actor_ref(actor, details);
-    let (principal, profile) = author_parts(&actor);
-    json!({"actor":actor,"principal":principal,"profile":profile})
+#[derive(Clone, Serialize)]
+pub(super) struct AuthorReference {
+    actor: String,
+    principal: String,
+    profile: Option<String>,
 }
 
+impl From<AuthorReference> for Value {
+    fn from(reference: AuthorReference) -> Self {
+        Value::Object(serde_json::Map::from_iter([
+            ("actor".into(), Value::String(reference.actor)),
+            ("principal".into(), Value::String(reference.principal)),
+            ("profile".into(), reference.profile.map_or(Value::Null, Value::String)),
+        ]))
+    }
+}
+
+pub(super) fn author_ref(actor: &str, details: Option<&ActorProfile>) -> AuthorReference {
+    let actor = actor_ref(actor, details);
+    let (principal, profile) = author_parts(&actor);
+    AuthorReference {
+        principal: principal.into_owned(),
+        profile: profile.map(str::to_owned),
+        actor: actor.into_owned(),
+    }
+}
+
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "Actor views vary across external, workload and person identities."
+    )
+)]
 pub(super) fn actor_view(actor: &str, workload: Option<bool>, details: Option<&ActorProfile>) -> Option<Value> {
     let (principal, profile) = author_parts(actor);
     let workflow = details.and_then(|details| details.workflow_repository.as_deref());

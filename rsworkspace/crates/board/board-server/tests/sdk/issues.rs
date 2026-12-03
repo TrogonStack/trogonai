@@ -1,4 +1,6 @@
 use super::{Gateway, Store, TestAuthority, api, common};
+use board_domain::board::{BoardAction, ChannelPattern, Grant, Grantee, Permission};
+use board_server::auth::Authority;
 use connectrpc::{ErrorCode, Protocol};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -421,8 +423,6 @@ async fn collaboration_workflow(
 
 #[tokio::test]
 async fn transfer_redirect_respects_both_boards_over_rest_connect_and_grpc() -> anyhow::Result<()> {
-    use board_domain::board::{BoardAction, ChannelPattern, Grant, Grantee, Permission};
-    use board_server::auth::Authority;
     let broker = common::Server::start().await;
     let auth = Arc::new(TestAuthority {
         owner: Ulid::new().to_string(),

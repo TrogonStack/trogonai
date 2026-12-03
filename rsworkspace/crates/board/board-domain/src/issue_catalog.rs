@@ -1,3 +1,4 @@
+use crate::field_value::valid_date;
 use crate::issue::{FieldValue, IssueError, NewIssue};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -62,9 +63,6 @@ impl Definition {
             Err(IssueError::Invalid("catalog definition"))
         }
     }
-}
-pub(crate) fn valid_date(text: &str) -> bool {
-    text.len() == 10 && chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").is_ok()
 }
 fn valid_name(text: &str) -> bool {
     !text.is_empty() && text == text.trim() && text.len() <= 256

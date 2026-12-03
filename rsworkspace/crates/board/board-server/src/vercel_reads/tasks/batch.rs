@@ -20,7 +20,7 @@ use board_runtime::{
 };
 use http::{HeaderMap, StatusCode};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::{
@@ -81,21 +81,9 @@ pub(in crate::vercel_reads) struct Lookup {
     request: Option<String>,
 }
 
-const TOO_LARGE: ReadError = ReadError(
-    StatusCode::BAD_REQUEST,
-    "batch_too_large",
-    "at most 100 tasks can be created in one batch",
-);
-const CONFLICT: ReadError = ReadError(
-    StatusCode::CONFLICT,
-    "duplicate_id",
-    "that id already names a different batch",
-);
-const BATCH_MISSING: ReadError = ReadError(
-    StatusCode::NOT_FOUND,
-    "batch_not_found",
-    "no visible batch of yours has that id",
-);
+use crate::vercel_reads::constants::{
+    TASKS_BATCH_BATCH_MISSING as BATCH_MISSING, TASKS_BATCH_CONFLICT as CONFLICT, TASKS_BATCH_TOO_LARGE as TOO_LARGE,
+};
 
 fn valid_request(request: &str) -> bool {
     (1..=64).contains(&request.encode_utf16().count())
@@ -285,5 +273,7 @@ async fn view(
         tasks.push(message_view(&history, &thread, root, blocks.as_ref()));
     }
     refresh_message_authors(reads, caller, scope, &mut tasks).await?;
-    Ok(Json(json!({"tasks":tasks})))
+    Ok(Json(super::super::wire::encode(
+        super::super::wire::BatchTasksResponse { tasks },
+    )?))
 }

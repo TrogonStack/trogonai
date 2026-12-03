@@ -11,40 +11,15 @@ use board_domain::board::{
 use board_runtime::access::{Caller, GrantRecord};
 use http::{HeaderMap, StatusCode};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::{ReadError, Reads, authenticate_scoped, grants, scope::Scope, valid_app_name, writes::validates_channel};
 
-const INVALID: ReadError = ReadError(
-    StatusCode::BAD_REQUEST,
-    "invalid_grant",
-    "invalid grant or unsupported recipient selector",
-);
-const PROJECT_NOT_FOUND: ReadError = ReadError(
-    StatusCode::BAD_REQUEST,
-    "project_not_found",
-    "no verified project workload for that environment",
-);
-const REPOSITORY_NOT_FOUND: ReadError = ReadError(
-    StatusCode::BAD_REQUEST,
-    "repository_not_found",
-    "no verified workload for that repository",
-);
-const APP_NOT_FOUND: ReadError = ReadError(
-    StatusCode::BAD_REQUEST,
-    "app_not_found",
-    "no verified app workload for that selector",
-);
-const FORBIDDEN: ReadError = ReadError(
-    StatusCode::FORBIDDEN,
-    "forbidden",
-    "grant change exceeds current authority",
-);
-const UNAVAILABLE: ReadError = ReadError(
-    StatusCode::SERVICE_UNAVAILABLE,
-    "unavailable",
-    "grant change is unavailable",
-);
+use crate::vercel_reads::constants::{
+    GRANT_WRITES_APP_NOT_FOUND as APP_NOT_FOUND, GRANT_WRITES_FORBIDDEN as FORBIDDEN, GRANT_WRITES_INVALID as INVALID,
+    GRANT_WRITES_PROJECT_NOT_FOUND as PROJECT_NOT_FOUND, GRANT_WRITES_REPOSITORY_NOT_FOUND as REPOSITORY_NOT_FOUND,
+    GRANT_WRITES_UNAVAILABLE as UNAVAILABLE,
+};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -535,7 +510,12 @@ pub(super) async fn create(
     )
     .await?;
     let row = rows.and_then(|rows| rows.into_iter().next()).ok_or(UNAVAILABLE)?;
-    Ok((StatusCode::CREATED, Json(json!({"grant":row}))))
+    Ok((
+        StatusCode::CREATED,
+        Json(crate::vercel_reads::wire::encode(
+            crate::vercel_reads::wire::GrantResponse { grant: row },
+        )?),
+    ))
 }
 
 pub(super) async fn batch(
@@ -562,7 +542,12 @@ pub(super) async fn batch(
     )
     .await?
     .ok_or(UNAVAILABLE)?;
-    Ok((StatusCode::CREATED, Json(json!({"grants":rows}))))
+    Ok((
+        StatusCode::CREATED,
+        Json(crate::vercel_reads::wire::encode(
+            crate::vercel_reads::wire::GrantsResponse { grants: rows },
+        )?),
+    ))
 }
 
 pub(super) async fn update(
@@ -591,7 +576,9 @@ pub(super) async fn update(
     let change = GrantChange::Update { id, add, remove, can };
     let rows = apply(&reads, &caller, scope.as_ref(), change, body.lock_me_out).await?;
     let row = rows.and_then(|rows| rows.into_iter().next()).ok_or(UNAVAILABLE)?;
-    Ok(Json(json!({"grant":row})))
+    Ok(Json(crate::vercel_reads::wire::encode(
+        crate::vercel_reads::wire::GrantResponse { grant: row },
+    )?))
 }
 
 pub(super) async fn revoke(
@@ -604,5 +591,9 @@ pub(super) async fn revoke(
     valid_id(&id)?;
     let allow_lockout = body.map_err(|_| INVALID)?.is_some_and(|Json(body)| body.lock_me_out);
     let result = apply(&reads, &caller, scope.as_ref(), GrantChange::Revoke(id), allow_lockout).await?;
-    Ok(Json(json!({"revoked":result.is_some()})))
+    Ok(Json(crate::vercel_reads::wire::encode(
+        crate::vercel_reads::wire::RevokedResponse {
+            revoked: result.is_some(),
+        },
+    )?))
 }

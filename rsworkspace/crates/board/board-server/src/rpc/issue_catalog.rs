@@ -1,9 +1,9 @@
 use super::{Gateway, RpcResult, api, invalid, service_error};
+use api::issue_metadata::Definition as WireDefinition;
 use board_domain::issue_catalog::{CatalogEntry, CatalogKind, Definition, FieldRule};
 use connectrpc::{ConnectError, ErrorCode, RequestContext, Response, ServiceRequest, ServiceResult};
 
 fn from_api(id: String, expected: u64, entry: api::IssueMetadata) -> RpcResult<CatalogEntry> {
-    use api::issue_metadata::Definition as Wire;
     if (!entry.id.is_empty() && entry.id != id) || (entry.revision != 0 && entry.revision != expected) {
         return Err(invalid(
             "send the catalog revision in ifRevision and use the resource ID",
@@ -13,22 +13,22 @@ fn from_api(id: String, expected: u64, entry: api::IssueMetadata) -> RpcResult<C
         .definition
         .ok_or_else(|| invalid("metadata definition is required"))?
     {
-        Wire::Label(v) => Definition::Label { color: v.color },
-        Wire::IssueType(v) => Definition::IssueType { color: v.color },
-        Wire::Milestone(v) => Definition::Milestone {
+        WireDefinition::Label(v) => Definition::Label { color: v.color },
+        WireDefinition::IssueType(v) => Definition::IssueType { color: v.color },
+        WireDefinition::Milestone(v) => Definition::Milestone {
             closed: v.closed,
             due_on: v.due_on,
         },
-        Wire::TextField(v) => Definition::Field(FieldRule::Text {
+        WireDefinition::TextField(v) => Definition::Field(FieldRule::Text {
             max_length: v.max_length,
         }),
-        Wire::NumberField(v) => Definition::Field(FieldRule::Number {
+        WireDefinition::NumberField(v) => Definition::Field(FieldRule::Number {
             minimum: v.minimum,
             maximum: v.maximum,
         }),
-        Wire::DateField(_) => Definition::Field(FieldRule::Date),
-        Wire::SingleSelectField(v) => Definition::Field(FieldRule::SingleSelect { options: v.options }),
-        Wire::MultiSelectField(v) => Definition::Field(FieldRule::MultiSelect { options: v.options }),
+        WireDefinition::DateField(_) => Definition::Field(FieldRule::Date),
+        WireDefinition::SingleSelectField(v) => Definition::Field(FieldRule::SingleSelect { options: v.options }),
+        WireDefinition::MultiSelectField(v) => Definition::Field(FieldRule::MultiSelect { options: v.options }),
     };
     Ok(CatalogEntry {
         id,
@@ -39,41 +39,42 @@ fn from_api(id: String, expected: u64, entry: api::IssueMetadata) -> RpcResult<C
     })
 }
 fn to_api(entry: CatalogEntry) -> api::IssueMetadata {
-    use api::issue_metadata::Definition as W;
     let definition = match entry.definition {
-        Definition::Label { color } => W::Label(Box::new(api::MetadataColor {
+        Definition::Label { color } => WireDefinition::Label(Box::new(api::MetadataColor {
             color,
             ..Default::default()
         })),
-        Definition::IssueType { color } => W::IssueType(Box::new(api::MetadataColor {
+        Definition::IssueType { color } => WireDefinition::IssueType(Box::new(api::MetadataColor {
             color,
             ..Default::default()
         })),
-        Definition::Milestone { closed, due_on } => W::Milestone(Box::new(api::MetadataMilestone {
+        Definition::Milestone { closed, due_on } => WireDefinition::Milestone(Box::new(api::MetadataMilestone {
             closed,
             due_on,
             ..Default::default()
         })),
-        Definition::Field(FieldRule::Text { max_length }) => W::TextField(Box::new(api::MetadataTextField {
-            max_length,
-            ..Default::default()
-        })),
+        Definition::Field(FieldRule::Text { max_length }) => {
+            WireDefinition::TextField(Box::new(api::MetadataTextField {
+                max_length,
+                ..Default::default()
+            }))
+        }
         Definition::Field(FieldRule::Number { minimum, maximum }) => {
-            W::NumberField(Box::new(api::MetadataNumberField {
+            WireDefinition::NumberField(Box::new(api::MetadataNumberField {
                 minimum,
                 maximum,
                 ..Default::default()
             }))
         }
-        Definition::Field(FieldRule::Date) => W::DateField(Default::default()),
+        Definition::Field(FieldRule::Date) => WireDefinition::DateField(Default::default()),
         Definition::Field(FieldRule::SingleSelect { options }) => {
-            W::SingleSelectField(Box::new(api::MetadataSelectField {
+            WireDefinition::SingleSelectField(Box::new(api::MetadataSelectField {
                 options,
                 ..Default::default()
             }))
         }
         Definition::Field(FieldRule::MultiSelect { options }) => {
-            W::MultiSelectField(Box::new(api::MetadataSelectField {
+            WireDefinition::MultiSelectField(Box::new(api::MetadataSelectField {
                 options,
                 ..Default::default()
             }))

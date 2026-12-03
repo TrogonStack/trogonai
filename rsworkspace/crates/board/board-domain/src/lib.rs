@@ -16,3 +16,18 @@ pub mod task;
 pub mod tenant_definitions;
 pub mod thread;
 pub mod watcher;
+
+mod assignments;
+mod board_error;
+mod channel_path;
+mod channel_pattern;
+mod constants;
+mod event_filter;
+mod field_value;
+mod github_identity;
+mod option_definition;
+mod permission;
+mod principal;
+mod principal_id;
+mod thread_error;
+mod watcher_error;

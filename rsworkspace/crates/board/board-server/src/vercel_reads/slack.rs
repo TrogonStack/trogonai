@@ -18,27 +18,15 @@ use board_runtime::{
 };
 use http::{HeaderMap, StatusCode};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use url::Url;
 
 use super::{ReadError, Reads, authenticate_scoped, writes};
 
-const INVALID: ReadError = ReadError(StatusCode::BAD_REQUEST, "invalid_request", "invalid Slack text import");
-const FORBIDDEN: ReadError = ReadError(
-    StatusCode::FORBIDDEN,
-    "forbidden",
-    "the credential cannot sync this Slack channel",
-);
-const QUEUE_FULL: ReadError = ReadError(
-    StatusCode::TOO_MANY_REQUESTS,
-    "slack_queue_full",
-    "the Board or thread Slack reply queue is full",
-);
-const UNSUPPORTED: ReadError = ReadError(
-    StatusCode::NOT_IMPLEMENTED,
-    "not_supported",
-    "only Slack text posts and edits without additional metadata can be imported",
-);
+use crate::vercel_reads::constants::{
+    SLACK_FORBIDDEN as FORBIDDEN, SLACK_INVALID as INVALID, SLACK_QUEUE_FULL as QUEUE_FULL,
+    SLACK_UNSUPPORTED as UNSUPPORTED,
+};
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
@@ -310,7 +298,11 @@ async fn post(reads: &Reads, caller: &Caller, input: ImportBody) -> Result<Json<
         None => store.import_slack_root(&reads.board, caller, request).await,
     }
     .map_err(import_error)?;
-    Ok(Json(json!({"message":receipt.message_id})))
+    Ok(Json(crate::vercel_reads::wire::encode(
+        crate::vercel_reads::wire::MessageResponse {
+            message: receipt.message_id,
+        },
+    )?))
 }
 
 async fn edit(reads: &Reads, caller: &Caller, input: EditBody) -> Result<Json<Value>, ReadError> {
@@ -340,7 +332,9 @@ async fn edit(reads: &Reads, caller: &Caller, input: EditBody) -> Result<Json<Va
         )
         .await
         .map_err(import_error)?;
-    Ok(Json(json!({"message":message})))
+    Ok(Json(crate::vercel_reads::wire::encode(
+        crate::vercel_reads::wire::MessageResponse { message },
+    )?))
 }
 
 pub(super) async fn find(
@@ -362,7 +356,10 @@ pub(super) async fn find(
     let (thread, message) = found.map_or((None, None), |(thread, message)| {
         (Some(thread), query.message.as_ref().map(|_| message))
     });
-    Ok(Json(json!({"thread":thread,"message":message})))
+    Ok(Json(super::wire::encode(super::wire::FindMessageResponse {
+        thread,
+        message,
+    })?))
 }
 
 fn import_error(error: anyhow::Error) -> ReadError {

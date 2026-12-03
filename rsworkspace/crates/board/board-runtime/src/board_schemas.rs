@@ -12,20 +12,15 @@ use std::{
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::{Context as JetStream, context::PublishErrorKind, message::PublishMessage, stream};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::sync::OnceCell;
 use trogon_decider_nats::{StreamSubject, ensure_stream, subject_current_position};
 
-const STREAM: &str = "BOARD_SCOPED_SCHEMAS";
-const SUBJECT_PREFIX: &str = "board.v1.scoped_schemas";
-const MAX_SCHEMAS: usize = 500;
-const MAX_NAME: usize = 80;
-const MAX_VERSION: u32 = 99_999;
-const MAX_DESCRIPTION: usize = 2_000;
-const GIT_COMMIT: &str = "git-commit";
-const VERCEL_DEPLOYMENT: &str = "vercel-deployment";
-const COMMIT_SHA_PATTERN: &str = "^(?:[0-9a-f]{40}|[0-9a-f]{64})$";
-const DEPLOYMENT_URL_PATTERN: &str = "^https://";
+mod constants;
+use constants::{
+    COMMIT_SHA_PATTERN, DEPLOYMENT_URL_PATTERN, GIT_COMMIT, MAX_DESCRIPTION, MAX_NAME, MAX_SCHEMAS, MAX_VERSION,
+    STREAM, SUBJECT_PREFIX, VERCEL_DEPLOYMENT,
+};
 
 #[derive(Clone)]
 pub struct BoardSchemas {
@@ -161,7 +156,7 @@ impl BoardSchemas {
                 .cmp(&b.definition.name)
                 .then(a.definition.version.cmp(&b.definition.version))
         });
-        Ok(built_ins()
+        Ok(built_ins()?
             .into_iter()
             .chain(registrations.into_iter().map(DataSchema::from))
             .collect())
@@ -170,7 +165,7 @@ impl BoardSchemas {
     pub async fn get(&self, board: &str, id: &str) -> Result<DataSchema> {
         let subject = board_subject(board)?;
         let (name, version) = parse_id(id).ok_or(BoardSchemaError::InvalidId)?;
-        if let Some(schema) = built_ins()
+        if let Some(schema) = built_ins()?
             .into_iter()
             .find(|schema| schema.definition.name == name && schema.definition.version == version)
         {
@@ -276,38 +271,95 @@ fn parse_id(id: &str) -> Option<(&str, u32)> {
         .then_some((name, version))
 }
 
-fn built_ins() -> [DataSchema; 2] {
-    let sha = json!({
-        "type": "string",
-        "pattern": COMMIT_SHA_PATTERN,
-        "description": "Full lowercase commit SHA",
-    });
-    [
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StringSchema {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pattern: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    format: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    min_length: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    max_length: Option<usize>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ObjectSchema {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    additional_properties: bool,
+    required: Vec<&'static str>,
+    properties: std::collections::BTreeMap<&'static str, StringSchema>,
+}
+
+fn sha_schema() -> StringSchema {
+    StringSchema {
+        kind: "string",
+        pattern: Some(COMMIT_SHA_PATTERN),
+        description: Some("Full lowercase commit SHA"),
+        format: None,
+        min_length: None,
+        max_length: None,
+    }
+}
+
+fn built_ins() -> Result<[DataSchema; 2]> {
+    let commit = ObjectSchema {
+        kind: "object",
+        additional_properties: false,
+        required: vec!["sha", "title"],
+        properties: [
+            ("sha", sha_schema()),
+            (
+                "title",
+                StringSchema {
+                    kind: "string",
+                    pattern: None,
+                    description: None,
+                    format: None,
+                    min_length: Some(1),
+                    max_length: Some(1024),
+                },
+            ),
+        ]
+        .into(),
+    };
+    let deployment = ObjectSchema {
+        kind: "object",
+        additional_properties: false,
+        required: vec!["url"],
+        properties: [
+            (
+                "url",
+                StringSchema {
+                    kind: "string",
+                    pattern: Some(DEPLOYMENT_URL_PATTERN),
+                    description: None,
+                    format: Some("uri"),
+                    min_length: None,
+                    max_length: Some(2048),
+                },
+            ),
+            ("gitSha", sha_schema()),
+        ]
+        .into(),
+    };
+    Ok([
         (
             GIT_COMMIT,
             "A Git commit, by its full SHA and the first line of its message.",
-            json!({
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["sha", "title"],
-                "properties": {
-                    "sha": sha,
-                    "title": {"type": "string", "minLength": 1, "maxLength": 1024},
-                },
-            }),
+            serde_json::to_value(commit)?,
         ),
         (
             VERCEL_DEPLOYMENT,
             "A Vercel deployment, by its URL and optionally the commit it was built from.",
-            json!({
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["url"],
-                "properties": {
-                    "url": {"type": "string", "format": "uri", "pattern": DEPLOYMENT_URL_PATTERN, "maxLength": 2048},
-                    "gitSha": sha,
-                },
-            }),
+            serde_json::to_value(deployment)?,
         ),
     ]
     .map(|(name, description, schema)| DataSchema {
@@ -319,5 +371,5 @@ fn built_ins() -> [DataSchema; 2] {
         },
         registered_by: None,
         registered_at_ms: None,
-    })
+    }))
 }

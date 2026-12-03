@@ -1,11 +1,11 @@
 use super::{Gateway, RpcResult, api, field_in, field_out, invalid, key, service_error};
 use crate::rpc::issue_relationships::RequestCallers;
+use api::suggestion_action::Change;
 use board_runtime::issues::suggestions::{Action, CloseReason, Command, Confidence, Proposal, State, Suggestion};
 use connectrpc::{RequestContext, Response, ServiceRequest, ServiceResult};
 use std::collections::BTreeSet;
 
 fn action_in(action: api::SuggestionAction) -> RpcResult<Action> {
-    use api::suggestion_action::Change;
     Ok(
         match action.change.ok_or_else(|| invalid("missing suggestion action"))? {
             Change::SetType(name) => Action::SetType(name),
@@ -31,7 +31,6 @@ fn action_in(action: api::SuggestionAction) -> RpcResult<Action> {
 }
 
 fn action_out(action: Action) -> api::SuggestionAction {
-    use api::suggestion_action::Change;
     api::SuggestionAction {
         change: Some(match action {
             Action::SetType(name) => Change::SetType(name),

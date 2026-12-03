@@ -1,8 +1,10 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #[path = "../src/test_support.rs"]
 mod common;
+
+use board_domain::issue_catalog::{CatalogEntry, CatalogKind, Definition, FieldRule};
 #[path = "issues/status_changes.rs"]
-mod status_changes;
+mod status_changes_tests;
 
 use board_domain::{
     board::{AccessContext, BoardAction, Grant, Grantee, Permission, Principal},
@@ -377,7 +379,6 @@ async fn duplicate_cycles_and_hidden_channels_are_enforced_on_reads_writes_and_f
 
 #[tokio::test]
 async fn metadata_catalog_migrates_existing_issues_and_validates_managed_values() {
-    use board_domain::issue_catalog::{CatalogEntry, CatalogKind, Definition, FieldRule};
     let broker = common::Server::start().await;
     let js = broker.jetstream().await;
     let store = Store::open(js.clone()).await.unwrap();

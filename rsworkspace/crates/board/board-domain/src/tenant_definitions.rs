@@ -1,4 +1,6 @@
 mod starter;
+use crate::field_value::valid_date;
+pub use crate::{assignments::Assignments, option_definition::OptionDefinition};
 
 use crate::issue::{FieldValue, IssueError};
 use serde::{Deserialize, Serialize};
@@ -10,15 +12,6 @@ pub enum Visibility {
     #[default]
     Restricted,
     Public,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OptionDefinition {
-    pub id: String,
-    pub name: String,
-    pub description: String,
-    pub color: String,
-    pub retired: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,27 +46,6 @@ pub struct Definition {
     pub revision: u64,
     pub retired: bool,
     pub kind: DefinitionKind,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct Assignments {
-    pub issue_type: Option<String>,
-    pub fields: BTreeMap<String, FieldValue>,
-    #[serde(skip)]
-    pub type_name: Option<String>,
-    #[serde(skip)]
-    pub field_names: BTreeMap<String, String>,
-    #[serde(skip)]
-    pub option_names: BTreeMap<String, String>,
-    #[serde(skip)]
-    pub selected_options: BTreeMap<String, Vec<OptionDefinition>>,
-    #[serde(skip)]
-    pub pinned_fields: BTreeSet<String>,
-}
-impl Assignments {
-    pub fn empty(&self) -> bool {
-        self.issue_type.is_none() && self.fields.is_empty()
-    }
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -272,7 +244,7 @@ impl Catalog {
                     kind: FieldKind::Date, ..
                 },
                 FieldValue::Date(v),
-            ) => crate::issue_catalog::valid_date(v),
+            ) => valid_date(v),
             (
                 DefinitionKind::Field {
                     kind: FieldKind::SingleSelect(options),

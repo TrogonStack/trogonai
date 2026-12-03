@@ -34,9 +34,9 @@ use super::{
     writes::{INVALID, parse_body, parse_content, present, resolve, validates_channel, validates_labels, write_error},
 };
 
-const MIN_INTERVAL: u64 = 60_000;
-const MAX_AHEAD: u64 = 366 * 86_400_000;
-const MISSING: ReadError = ReadError(StatusCode::NOT_FOUND, "schedule_not_found", "schedule not found");
+use crate::vercel_reads::constants::{
+    SCHEDULES_MAX_AHEAD as MAX_AHEAD, SCHEDULES_MIN_INTERVAL as MIN_INTERVAL, SCHEDULES_MISSING as MISSING,
+};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -138,8 +138,10 @@ pub(super) async fn create(
         )
         .await
         .map_err(schedule_error)?;
-    let mut response = json!({ "schedule": view(&reads, &result).await? });
-    settled.add_to(&mut response, &result.spec.content.markdown);
+    let mut response = super::wire::encode(super::wire::ScheduleResponse {
+        schedule: view(&reads, &result).await?,
+    })?;
+    settled.add_to(&mut response, &result.spec.content.markdown)?;
     Ok(Json(response))
 }
 
@@ -205,7 +207,9 @@ pub(super) async fn list(
         }
         schedules.push(view(&reads, &schedule).await?);
     }
-    Ok(Json(json!({ "schedules": schedules })))
+    Ok(Json(crate::vercel_reads::wire::encode(
+        crate::vercel_reads::wire::SchedulesResponse { schedules },
+    )?))
 }
 
 pub(super) async fn cancel(
@@ -230,9 +234,10 @@ pub(super) async fn cancel(
         })
         .await
         .map_err(schedule_error)?;
-    Ok(Json(
-        json!({ "schedule": view(&reads, &schedule).await?, "canceled": canceled }),
-    ))
+    Ok(Json(super::wire::encode(super::wire::CancelledScheduleResponse {
+        schedule: view(&reads, &schedule).await?,
+        canceled,
+    })?))
 }
 
 pub(super) async fn pending_for_thread(
@@ -255,6 +260,13 @@ pub(super) fn wire_id(id: &str) -> String {
     id.replacen("sch-", "sch_", 1)
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "Scheduled message views include optional delivery metadata and actor variants."
+    )
+)]
 async fn view(reads: &Reads, schedule: &ScheduleView) -> Result<Value, ReadError> {
     let created = Schedules::created_at(&reads.gateway.store, &reads.board, &schedule.id)
         .await

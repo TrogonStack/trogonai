@@ -2,6 +2,7 @@ use crate::Gateway;
 use anyhow::{Context, Result};
 use board_runtime::{Store, schedules::Schedules, watchers::Watchers};
 use std::time::Duration;
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 pub struct Reactors {
     schedules: Schedules,
@@ -9,9 +10,13 @@ pub struct Reactors {
 }
 impl Reactors {
     pub async fn open(store: &Store) -> Result<Self> {
+        Self::open_with_env(store, &SystemEnv).await
+    }
+
+    pub async fn open_with_env(store: &Store, env: &impl ReadEnv) -> Result<Self> {
         let mut watchers = Watchers::open(store).await?;
-        if let Some(project) = std::env::var_os("BOARD_AUDIT_PROJECT") {
-            let tenant = std::env::var("BOARD_TENANT").context("missing audit tenant")?;
+        if let Some(project) = env.var_os("BOARD_AUDIT_PROJECT") {
+            let tenant = env.var("BOARD_TENANT").context("missing audit tenant")?;
             watchers = watchers.with_platform_audit(&tenant, project.to_str().context("invalid audit project")?)?;
         }
         Ok(Self {

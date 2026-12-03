@@ -11,29 +11,17 @@ use board_runtime::attachments::DirectUploadError;
 use futures_util::StreamExt;
 use http::{HeaderMap, StatusCode, header};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::{fs::File, io::AsyncWriteExt};
 
 use super::{attachment_error, authorize_scoped_file_access, authorize_scoped_upload};
-use crate::vercel_reads::{ReadError, Reads, authenticate_scoped, writes::present};
+use crate::vercel_reads::{ReadError, Reads, authenticate_scoped, validation::present};
 
-const UPLOAD_KEY: &str = "x-board-upload-key";
-const INVALID: ReadError = ReadError(
-    StatusCode::BAD_REQUEST,
-    "invalid_request",
-    "invalid direct upload request",
-);
-const MISSING: ReadError = ReadError(StatusCode::NOT_FOUND, "upload_not_found", "upload not found");
-const TOO_LARGE: ReadError = ReadError(
-    StatusCode::PAYLOAD_TOO_LARGE,
-    "too_large",
-    "the payload exceeds the size in the upload ticket",
-);
-const WORK_FILE: ReadError = ReadError(
-    StatusCode::SERVICE_UNAVAILABLE,
-    "unavailable",
-    "upload staging is unavailable",
-);
+use crate::vercel_reads::constants::{
+    ATTACHMENTS_DIRECT_INVALID as INVALID, ATTACHMENTS_DIRECT_MISSING as MISSING,
+    ATTACHMENTS_DIRECT_TOO_LARGE as TOO_LARGE, ATTACHMENTS_DIRECT_UPLOAD_KEY as UPLOAD_KEY,
+    ATTACHMENTS_DIRECT_WORK_FILE as WORK_FILE,
+};
 
 #[derive(Deserialize)]
 pub(crate) struct StartBody {
@@ -67,15 +55,17 @@ pub(crate) async fn start(
     let base = reads.discovery["url"].as_str().ok_or(WORK_FILE)?;
     Ok((
         [(header::CACHE_CONTROL, "no-store")],
-        Json(json!({
-            "id": ticket.id,
-            "url": format!("{base}/attachment-payloads/{}", ticket.id),
-            "headers": {
-                UPLOAD_KEY: ticket.key,
-                "content-type": ticket.content_type,
+        Json(super::super::wire::encode(
+            super::super::wire::AttachmentTicketResponse {
+                url: format!("{base}/attachment-payloads/{}", ticket.id),
+                id: ticket.id,
+                headers: std::collections::BTreeMap::from([
+                    (UPLOAD_KEY, ticket.key),
+                    ("content-type", ticket.content_type),
+                ]),
+                expires_at: ticket.expires_at,
             },
-            "expiresAt": ticket.expires_at,
-        })),
+        )?),
     ))
 }
 
@@ -141,7 +131,12 @@ pub(crate) async fn finish(
         .finish_attachment_upload(&reads.board, &caller, &id)
         .await
         .map_err(direct_error)?;
-    Ok((StatusCode::CREATED, Json(json!({ "attachment": attachment }))))
+    Ok((
+        StatusCode::CREATED,
+        Json(crate::vercel_reads::wire::encode(
+            crate::vercel_reads::wire::AttachmentResponse { attachment },
+        )?),
+    ))
 }
 
 fn direct_error(error: anyhow::Error) -> ReadError {

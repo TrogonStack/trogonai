@@ -1,5 +1,5 @@
 use super::{
-    transfers::last,
+    last,
     work::{WorkKind, WorkState},
     *,
 };

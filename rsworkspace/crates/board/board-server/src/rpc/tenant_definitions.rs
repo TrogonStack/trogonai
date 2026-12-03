@@ -1,4 +1,5 @@
 use super::{Gateway, RpcResult, api, invalid, service_error};
+use api::{tenant_issue_definition::Definition as D, tenant_issue_field_definition::Kind as F};
 use board_domain::tenant_definitions::{Definition, DefinitionKind, FieldKind, OptionDefinition, Visibility};
 use connectrpc::{ConnectError, ErrorCode, RequestContext, Response, ServiceRequest, ServiceResult};
 
@@ -32,7 +33,6 @@ pub(super) fn options_out(options: Vec<OptionDefinition>) -> api::TenantSelectOp
 }
 
 fn decode(input: api::TenantIssueDefinition, id: String, revision: u64) -> RpcResult<Definition> {
-    use api::{tenant_issue_definition::Definition as D, tenant_issue_field_definition::Kind as F};
     if (!input.id.is_empty() && input.id != id) || (input.revision != 0 && input.revision != revision) {
         return Err(invalid("definition identity or revision differs from request"));
     }
@@ -70,7 +70,6 @@ fn decode(input: api::TenantIssueDefinition, id: String, revision: u64) -> RpcRe
 }
 
 fn wire(d: Definition) -> api::TenantIssueDefinition {
-    use api::{tenant_issue_definition::Definition as D, tenant_issue_field_definition::Kind as F};
     let definition = match d.kind {
         DefinitionKind::IssueType { color } => D::IssueType(Box::new(api::MetadataColor {
             color,

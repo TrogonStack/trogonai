@@ -24,15 +24,11 @@ use crate::{
     board_id,
 };
 
-const BLOB_BUCKET: &str = "board-attachment-blobs";
-pub const ATTACHMENT_LIMIT: usize = 4 * 1024 * 1024;
-pub const ATTACHMENTS_PER_MESSAGE_LIMIT: usize = 10;
+mod constants;
+use constants::BLOB_BUCKET;
+pub use constants::{ATTACHMENT_LIMIT, ATTACHMENTS_PER_MESSAGE_LIMIT};
 
-#[derive(Default)]
-pub struct AttachmentClaims {
-    pub ids: Vec<String>,
-    pub same_channel_only: bool,
-}
+pub use crate::attachment_claims::AttachmentClaims;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AttachmentError {

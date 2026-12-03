@@ -1,4 +1,4 @@
-use super::vercel_schemas::Fixture;
+use super::vercel_schemas_tests::Fixture;
 use axum::{Json, Router, extract::State, routing::post};
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};

@@ -14,12 +14,8 @@ use trogon_decider_nats::{StreamSubject, ensure_stream, subject_current_position
 
 use crate::{Store, board_id};
 
-const STREAM: &str = "BOARD_PULL_WATCHERS";
-const PREFIX: &str = "board.v1.pull_watchers";
-const LEASE_MS: u64 = 5 * 60 * 1_000;
-const WAKE_RETRY_MS: u64 = 5_000;
-const MAX_TRIES: u8 = 5;
-const RETRIES: usize = 8;
+mod constants;
+use constants::{LEASE_MS, MAX_TRIES, PREFIX, RETRIES, STREAM, WAKE_RETRY_MS};
 
 pub type WatchDefinitions = BTreeMap<String, String>;
 
@@ -434,11 +430,14 @@ impl PullWatchers {
             Principal::Workload(_) => access.github.as_deref().map(|identity| &identity.repository_id),
             Principal::Person(_) => None,
         };
-        let mut canonical: Vec<_> = watch.iter().map(|(id, tail)| serde_json::json!([id, tail])).collect();
+        let mut canonical: Vec<_> = watch
+            .iter()
+            .map(|(id, tail)| serde_json::to_value((id, tail)))
+            .collect::<Result<_, _>>()?;
         if !sync.is_empty() {
             let mut entries: Vec<_> = sync.iter().map(|entry| (&entry.key, &entry.platform)).collect();
             entries.sort_unstable();
-            canonical.push(serde_json::json!(["sync", entries]));
+            canonical.push(serde_json::to_value(("sync", entries))?);
         }
         let hash = hex::encode(&Sha256::digest(serde_json::to_vec(&canonical)?)[..16]);
         for _ in 0..RETRIES {

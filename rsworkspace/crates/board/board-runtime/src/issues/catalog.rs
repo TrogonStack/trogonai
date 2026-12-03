@@ -1,4 +1,4 @@
-use super::{Book, IssueEvent, STREAM};
+use super::{Book, LedgerEvent, STREAM};
 use crate::{
     Family, Store,
     access::{AccessError, Caller},
@@ -11,9 +11,7 @@ use board_domain::{
 };
 use serde::{Deserialize, Serialize};
 use std::time::{SystemTime, UNIX_EPOCH};
-use trogon_decider::{
-    Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, WritePrecondition,
-};
+use trogon_decider::{Decider, Decision, WritePrecondition};
 use trogon_decider_runtime::{ConflictRetryLimit, Headers};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -62,74 +60,6 @@ impl CatalogEvent {
                 .on_catalog(&book.catalog, &book.issues, actor, self.at_ms);
         }
         Ok(())
-    }
-}
-
-#[derive(Debug, Clone)]
-pub(crate) enum LedgerEvent {
-    Deleted(super::deletion::DeletedIssue),
-    Transfer(Box<super::transfers::TransferEvent>),
-    Suggestion(Box<super::suggestions::SuggestionEvent>),
-    Issue(Box<IssueEvent>),
-    Catalog(CatalogEvent),
-}
-impl trogon_decider_runtime::EventIdentity for LedgerEvent {}
-impl EventType for LedgerEvent {
-    type Error = std::convert::Infallible;
-    fn event_type(&self) -> Result<&'static str, Self::Error> {
-        match self {
-            Self::Deleted(_) => Ok("issue.deleted"),
-            Self::Issue(issue) => issue.event_type(),
-            Self::Transfer(e) => Ok(e.kind()),
-            Self::Suggestion(_) => Ok("issue.suggestion_changed"),
-            Self::Catalog(_) => Ok("issue.metadata_changed"),
-        }
-    }
-}
-impl EventEncode for LedgerEvent {
-    type Error = serde_json::Error;
-    fn encode(&self) -> Result<Vec<u8>, Self::Error> {
-        match self {
-            Self::Deleted(e) => serde_json::to_vec(e),
-            Self::Issue(e) => e.encode(),
-            Self::Transfer(e) => serde_json::to_vec(e),
-            Self::Suggestion(e) => serde_json::to_vec(e),
-            Self::Catalog(e) => serde_json::to_vec(e),
-        }
-    }
-}
-impl EventDecode for LedgerEvent {
-    type Error = board_domain::thread::EventDecodeError;
-    fn decode(stored: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        if stored.event_type == "issue.deleted" {
-            return Ok(EventDecodeOutcome::Decoded(Self::Deleted(serde_json::from_slice(
-                stored.payload,
-            )?)));
-        }
-        if matches!(
-            stored.event_type,
-            "issue.transferred_in" | "issue.transferred_out" | "issue.suggestion_transferred"
-        ) {
-            let event: super::transfers::TransferEvent = serde_json::from_slice(stored.payload)?;
-            if event.kind() != stored.event_type {
-                return Err(Self::Error::TypeMismatch);
-            }
-            return Ok(EventDecodeOutcome::Decoded(Self::Transfer(Box::new(event))));
-        }
-        if stored.event_type == "issue.suggestion_changed" {
-            return Ok(EventDecodeOutcome::Decoded(Self::Suggestion(serde_json::from_slice(
-                stored.payload,
-            )?)));
-        }
-        if stored.event_type == "issue.metadata_changed" {
-            return Ok(EventDecodeOutcome::Decoded(Self::Catalog(serde_json::from_slice(
-                stored.payload,
-            )?)));
-        }
-        Ok(match IssueEvent::decode(stored)? {
-            EventDecodeOutcome::Decoded(e) => EventDecodeOutcome::Decoded(Self::Issue(Box::new(e))),
-            EventDecodeOutcome::Skipped => EventDecodeOutcome::Skipped,
-        })
     }
 }
 

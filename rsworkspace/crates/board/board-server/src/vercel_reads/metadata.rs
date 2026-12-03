@@ -10,7 +10,7 @@ use board_domain::thread::{Labels, ThreadAction, ThreadError};
 use board_runtime::access::Caller;
 use http::{HeaderMap, StatusCode};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::{collections::BTreeMap, sync::Arc};
 
 use super::{
@@ -24,11 +24,7 @@ use super::{
     },
 };
 
-const POST_MISSING: ReadError = ReadError(
-    StatusCode::NOT_FOUND,
-    "post_not_found",
-    "no post of yours has that client id",
-);
+use crate::vercel_reads::constants::METADATA_POST_MISSING as POST_MISSING;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -85,7 +81,9 @@ pub(super) async fn posted(
     load_block_reader(&reads, &mut blocks, [message]).await?;
     let mut view = message_view(&history, root, message, blocks.as_ref());
     refresh_message_authors(&reads, &caller, scope.as_ref(), [&mut view]).await?;
-    Ok(Json(json!({"message": view})))
+    Ok(Json(crate::vercel_reads::wire::encode(
+        crate::vercel_reads::wire::MessageResponse { message: view },
+    )?))
 }
 
 pub(super) async fn react(
@@ -165,9 +163,17 @@ async fn change(
             .transpose()?;
         let writer = limited.as_ref().unwrap_or(caller);
         match Box::pin(store.write_vercel_message(&reads.board, writer, &thread, None, action.clone())).await {
-            Ok(_) => return Ok(Json(json!({"ok": true}))),
+            Ok(_) => {
+                return Ok(Json(crate::vercel_reads::wire::encode(
+                    crate::vercel_reads::wire::OkResponse { ok: true },
+                )?));
+            }
             Err(error) => match error.chain().find_map(|cause| cause.downcast_ref::<ThreadError>()) {
-                Some(ThreadError::NoChange) => return Ok(Json(json!({"ok": true}))),
+                Some(ThreadError::NoChange) => {
+                    return Ok(Json(crate::vercel_reads::wire::encode(
+                        crate::vercel_reads::wire::OkResponse { ok: true },
+                    )?));
+                }
                 Some(ThreadError::RevisionConflict) => continue,
                 Some(ThreadError::LabelConflict(_)) => {
                     return Err(ReadError(

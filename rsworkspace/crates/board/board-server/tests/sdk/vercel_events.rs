@@ -110,7 +110,7 @@ async fn vercel_events_poll_resume_long_poll_and_sse_on_jetstream() -> anyhow::R
     let notified = tokio::time::timeout(Duration::from_secs(3), waiting).await??;
     assert_eq!(notified["events"][0]["message"]["id"], next);
 
-    if let Some(waited) = vercel_reads::stock_cli(
+    if let Some(waited) = vercel_reads_tests::stock_cli(
         &mount,
         &auth.owner,
         &["wait", "dev/feed", "--after", latest_cursor, "--timeout", "2"],

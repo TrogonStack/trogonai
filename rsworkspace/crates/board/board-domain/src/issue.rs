@@ -1,4 +1,7 @@
+use crate::assignments::Assignments;
 use crate::board::{ChannelPath, Principal};
+pub use crate::field_value::FieldValue;
+use crate::field_value::valid_date;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -45,34 +48,9 @@ impl IssueStatus {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum FieldValue {
-    Text(String),
-    Number(f64),
-    Date(String),
-    SingleSelect(String),
-    MultiSelect(BTreeSet<String>),
-}
-impl FieldValue {
-    pub fn matches_filter(&self, filter: &Self) -> bool {
-        match (self, filter) {
-            (Self::MultiSelect(actual), Self::MultiSelect(wanted)) => wanted.is_subset(actual),
-            _ => self == filter,
-        }
-    }
-    pub fn contains_option(&self, id: &str) -> bool {
-        match self {
-            Self::SingleSelect(value) => value == id,
-            Self::MultiSelect(values) => values.contains(id),
-            _ => false,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NewIssue {
-    #[serde(default, skip_serializing_if = "crate::tenant_definitions::Assignments::empty")]
-    pub tenant: crate::tenant_definitions::Assignments,
+    #[serde(default, skip_serializing_if = "Assignments::empty")]
+    pub tenant: Assignments,
     pub channel: ChannelPath,
     pub title: String,
     #[serde(default)]
@@ -190,7 +168,7 @@ impl NewIssue {
                 FieldValue::Number(number) if !number.is_finite() => {
                     return Err(IssueError::Invalid("numeric field"));
                 }
-                FieldValue::Date(date) if !crate::issue_catalog::valid_date(date) => {
+                FieldValue::Date(date) if !valid_date(date) => {
                     return Err(IssueError::Invalid("date field"));
                 }
                 FieldValue::SingleSelect(option) if option.trim().is_empty() => {
@@ -340,32 +318,4 @@ impl Issue {
 }
 
 #[cfg(test)]
-mod assignment_tests {
-    use super::IssueStatus;
-    #[test]
-    fn person_and_workload_assignment_preserve_review_and_closed_status() {
-        for (source, human, worker) in [
-            (IssueStatus::Backlog, IssueStatus::Todo, IssueStatus::InProgress),
-            (IssueStatus::Todo, IssueStatus::Todo, IssueStatus::InProgress),
-            (
-                IssueStatus::InProgress,
-                IssueStatus::InProgress,
-                IssueStatus::InProgress,
-            ),
-            (IssueStatus::InReview, IssueStatus::InReview, IssueStatus::InReview),
-            (IssueStatus::Done, IssueStatus::Done, IssueStatus::Done),
-            (
-                IssueStatus::NotPlanned,
-                IssueStatus::NotPlanned,
-                IssueStatus::NotPlanned,
-            ),
-        ] {
-            let mut as_human = source.clone();
-            let mut as_worker = source;
-            as_human.on_assignment(false);
-            as_worker.on_assignment(true);
-            assert_eq!(as_human, human);
-            assert_eq!(as_worker, worker);
-        }
-    }
-}
+mod assignment_tests;

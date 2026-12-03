@@ -1,3 +1,8 @@
+use api::IssueCloseReason as Reason;
+use api::IssueStatus as Wire;
+use api::issue_field::Value;
+use api::issue_patch::TenantTypeChange;
+use api::issue_patch::{MilestoneChange, TypeChange};
 mod assignment;
 mod cloning;
 mod forms;
@@ -10,7 +15,6 @@ use connectrpc::{RequestContext, Response, ServiceRequest, ServiceResult};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn status_in(value: buffa::EnumValue<api::IssueStatus>) -> RpcResult<IssueStatus> {
-    use api::IssueStatus as Wire;
     Ok(match value.as_known() {
         Some(Wire::Unspecified | Wire::Backlog) => IssueStatus::Backlog,
         Some(Wire::Todo) => IssueStatus::Todo,
@@ -36,7 +40,6 @@ fn status_out(value: &IssueStatus) -> api::IssueStatus {
 }
 
 fn field_in(value: api::IssueField) -> RpcResult<FieldValue> {
-    use api::issue_field::Value;
     Ok(
         match value.value.ok_or_else(|| invalid("expected an issue field value"))? {
             Value::Text(s) => FieldValue::Text(s),
@@ -57,7 +60,6 @@ fn field_in(value: api::IssueField) -> RpcResult<FieldValue> {
     )
 }
 fn field_out(value: FieldValue) -> api::IssueField {
-    use api::issue_field::Value;
     api::IssueField {
         value: Some(match value {
             FieldValue::Text(s) => Value::Text(s),
@@ -148,10 +150,8 @@ pub(super) fn key<'a>(ctx: &'a RequestContext, body: Option<&'a str>) -> RpcResu
     Ok(body.or(header))
 }
 fn changes(p: api::IssuePatch) -> RpcResult<Vec<IssueChange>> {
-    use api::issue_patch::{MilestoneChange, TypeChange};
     let mut edits = Vec::new();
     if let Some(kind) = p.tenant_type_change {
-        use api::issue_patch::TenantTypeChange;
         edits.push(IssueChange::TenantType(match kind {
             TenantTypeChange::TenantTypeId(id) => Some(id),
             TenantTypeChange::ClearTenantType(_) => None,
@@ -409,7 +409,6 @@ impl Gateway {
         input: ServiceRequest<'_, api::CloseIssueRequest>,
     ) -> ServiceResult<api::Issue> {
         let p = input.to_owned_message();
-        use api::IssueCloseReason as Reason;
         let status = match (p.reason.as_known(), p.duplicate_of) {
             (Some(Reason::Unspecified | Reason::Completed), None) => IssueStatus::Done,
             (Some(Reason::NotPlanned), None) => IssueStatus::NotPlanned,

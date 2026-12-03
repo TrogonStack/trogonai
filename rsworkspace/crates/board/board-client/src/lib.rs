@@ -1,7 +1,16 @@
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 //! Typed clients and service contract for Board.
-connectrpc::include_generated!();
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        constant_outside_constants_module,
+        reason = "connectrpc-build emits RPC method specifications beside their generated bindings"
+    )
+)]
+mod generated;
 pub mod tasks;
+
+pub use generated::board;
 
 use anyhow::{Context, Result, bail, ensure};
 use connectrpc::client::{ClientConfig, HttpClient};

@@ -1,4 +1,7 @@
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use axum::{
     Json,
@@ -11,15 +14,11 @@ use axum::{
 use board_runtime::slack_delivery::SlackCopy;
 use http::{HeaderMap, StatusCode};
 use serde::Deserialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use super::{ReadError, Reads, lookup_error, slack, writes};
 
-const INVALID_RECEIPT: ReadError = ReadError(
-    StatusCode::BAD_REQUEST,
-    "invalid_request",
-    "invalid Slack text delivery receipt",
-);
+use crate::vercel_reads::constants::SLACK_DELIVERY_INVALID_RECEIPT as INVALID_RECEIPT;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -50,13 +49,13 @@ pub(super) async fn thread(
         .slack_thread_link(&reads.board, &caller, &id)
         .await
         .map_err(lookup_error)?;
-    Ok(Json(json!({
-        "thread": link.root,
-        "root": link.root,
-        "channel": link.channel,
-        "targets": [&link.target],
-        "external": {(&link.target): link.target}
-    })))
+    Ok(Json(super::wire::encode(super::wire::SlackThreadResponse {
+        thread: link.root.clone(),
+        root: link.root,
+        channel: link.channel,
+        targets: [link.target.clone()],
+        external: BTreeMap::from([(link.target.clone(), link.target)]),
+    })?))
 }
 
 pub(super) async fn copies(
@@ -86,13 +85,15 @@ pub(super) async fn copies(
         {
             Ok(Some(copy)) => {
                 let target = copy.thread.clone();
-                copies.insert(id.into_owned(), json!({(target): copy}));
+                copies.insert(id.into_owned(), super::wire::encode(BTreeMap::from([(target, copy)]))?);
             }
             Ok(None) | Err(ReadError(StatusCode::NOT_FOUND, _, _)) => {}
             Err(error) => return Err(error),
         }
     }
-    Ok(Json(json!({"copies": copies})))
+    Ok(Json(crate::vercel_reads::wire::encode(
+        crate::vercel_reads::wire::CopiesResponse { copies },
+    )?))
 }
 
 pub(super) async fn receipt(
@@ -111,5 +112,7 @@ pub(super) async fn receipt(
         .record_slack_copy(&reads.board, &caller, &input.message, &input.target, input.external)
         .await
         .map_err(writes::write_error)?;
-    Ok(Json(json!({"ok": true})))
+    Ok(Json(crate::vercel_reads::wire::encode(
+        crate::vercel_reads::wire::OkResponse { ok: true },
+    )?))
 }

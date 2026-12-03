@@ -39,25 +39,10 @@ use super::{
     },
 };
 
-const NOT_A_TASK: ReadError = ReadError(StatusCode::NOT_FOUND, "not_a_task", "thread is not a task");
-const ALREADY_A_TASK: ReadError = ReadError(StatusCode::CONFLICT, "already_a_task", "thread is already a task");
-const INVALID_NEEDS: ReadError = ReadError(
-    StatusCode::BAD_REQUEST,
-    "invalid_needs",
-    "dependencies must name readable tasks that can complete",
-);
-const NEEDS_MAX: usize = 20;
-const STATES: &[&str] = &[
-    "open",
-    "all",
-    "waiting",
-    "ready",
-    "claimed",
-    "blocked",
-    "completed",
-    "failed",
-    "canceled",
-];
+use crate::vercel_reads::constants::{
+    TASKS_ALREADY_A_TASK as ALREADY_A_TASK, TASKS_INVALID_NEEDS as INVALID_NEEDS, TASKS_NEEDS_MAX as NEEDS_MAX,
+    TASKS_NOT_A_TASK as NOT_A_TASK, TASKS_STATES as STATES,
+};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -284,7 +269,7 @@ pub(super) async fn create(
     settled.add_to(
         &mut response,
         root.content.as_ref().map_or("", |content| &content.markdown),
-    );
+    )?;
     Ok((StatusCode::CREATED, Json(response)))
 }
 
@@ -452,10 +437,10 @@ pub(super) async fn list(
         selected.iter_mut().flat_map(|(_, view)| summary_messages(view)),
     )
     .await?;
-    Ok(Json(json!({
-        "tasks": selected.into_iter().map(|(_, view)| view).collect::<Vec<_>>(),
-        "cursor": Store::thread_read_cursor(board, cursor).0,
-    })))
+    Ok(Json(super::wire::encode(super::wire::TaskListResponse {
+        tasks: selected.into_iter().map(|(_, view)| view).collect::<Vec<_>>(),
+        cursor: Store::thread_read_cursor(board, cursor).0,
+    })?))
 }
 
 async fn after_position(
@@ -485,13 +470,7 @@ fn matches_state(requested: &str, actual: &str) -> bool {
     }
 }
 
-pub(super) fn state(history: &ThreadHistory) -> Option<&'static str> {
-    state_at(history, u64::try_from(Utc::now().timestamp_millis()).unwrap_or(0))
-}
-
-fn state_at(history: &ThreadHistory, now: u64) -> Option<&'static str> {
-    history.state.task.as_ref().map(|task| task.queue_state_at(now))
-}
+pub(super) use super::task_state::{state, state_at};
 
 fn native_assignee(owner: &str, details: Option<&ActorProfile>, assignee: String) -> String {
     let public_owner = actor_ref(owner, details);
@@ -514,6 +493,13 @@ pub(super) fn assignee_ref<'a>(owner: &str, details: Option<&ActorProfile>, assi
     actor_ref(assignee, assignee_profile(owner, details, assignee))
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "The compatibility task view adds fields according to its current lifecycle and lease."
+    )
+)]
 pub(super) fn view(history: &ThreadHistory) -> Option<Value> {
     let task = history.state.task.as_ref()?;
     let origin = history.task_origin.as_ref()?;

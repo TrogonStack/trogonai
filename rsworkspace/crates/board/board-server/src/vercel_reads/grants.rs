@@ -10,7 +10,7 @@ use board_domain::board::{
 };
 use board_runtime::access::{Caller, GrantRecord};
 use chrono::SecondsFormat;
-use http::{HeaderMap, StatusCode};
+use http::HeaderMap;
 use serde_json::{Value, json};
 
 use super::{
@@ -20,22 +20,11 @@ use super::{
     writes::validates_channel,
 };
 
-const FORBIDDEN: ReadError = ReadError(
-    StatusCode::FORBIDDEN,
-    "forbidden",
-    "grant inspection requires manage at *",
-);
-const MISSING: ReadError = ReadError(StatusCode::NOT_FOUND, "board_not_found", "board not found");
-const UNAVAILABLE: ReadError = ReadError(
-    StatusCode::SERVICE_UNAVAILABLE,
-    "unavailable",
-    "grant inspection is unavailable",
-);
-const UNSUPPORTED: ReadError = ReadError(
-    StatusCode::NOT_IMPLEMENTED,
-    "not_supported",
-    "this identity selector is unsupported",
-);
+pub(super) use crate::vercel_reads::constants::GRANTS_REPOSITORY_WORKLOAD_PREFIX as REPOSITORY_WORKLOAD_PREFIX;
+use crate::vercel_reads::constants::{
+    GRANTS_FORBIDDEN as FORBIDDEN, GRANTS_MISSING as MISSING, GRANTS_UNAVAILABLE as UNAVAILABLE,
+    GRANTS_UNSUPPORTED as UNSUPPORTED,
+};
 
 fn manages(state: &Board, caller: &Caller, scope: Option<&Scope>) -> bool {
     scope.is_none_or(Scope::allows_board_manage)
@@ -67,6 +56,13 @@ fn environment_rank(environment: &str) -> u8 {
     }
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "Grant subjects vary by provider, named project and deployment environment."
+    )
+)]
 fn principal_views(reads: &Reads, grantees: &[Grantee]) -> Vec<Value> {
     let mut principals = Vec::with_capacity(grantees.len());
     let mut projects = BTreeMap::<(&str, String), (usize, Vec<String>)>::new();
@@ -125,8 +121,6 @@ pub(super) fn own_user_id(caller: &Caller, requested: &str) -> Option<PrincipalI
     (wire_user_id(&principal) == requested).then(|| id.clone())
 }
 
-pub(super) const REPOSITORY_WORKLOAD_PREFIX: &str = "github:repo:";
-
 pub(super) fn valid_repository(repository: &str) -> bool {
     let valid_part = |part: &str| {
         !part.is_empty()
@@ -181,6 +175,13 @@ pub(super) fn github_selector(
     })
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "The compatibility protocol supports provider-specific grant subject variants."
+    )
+)]
 fn principal_view(reads: &Reads, grantee: &Grantee) -> Value {
     match grantee {
         Grantee::Individual(Principal::Person(id)) => {
@@ -244,6 +245,13 @@ fn principal_view(reads: &Reads, grantee: &Grantee) -> Value {
     }
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "Grant permissions use channel patterns as dynamic keys and support multiple subject variants."
+    )
+)]
 pub(super) fn view(reads: &Reads, grant: &GrantBundle, record: &GrantRecord) -> Value {
     let principals = principal_views(reads, &grant.grantees);
     let can: BTreeMap<String, Value> = grant
@@ -299,7 +307,9 @@ pub(super) async fn list(State(reads): State<Arc<Reads>>, headers: HeaderMap) ->
         return Err(FORBIDDEN);
     }
     let grants = views(&reads, &state, &provenance, |_| true);
-    Ok(Json(json!({ "grants": grants })))
+    Ok(Json(crate::vercel_reads::wire::encode(
+        crate::vercel_reads::wire::GrantsResponse { grants },
+    )?))
 }
 
 #[derive(Clone, Copy)]
@@ -467,6 +477,13 @@ async fn github_subject(reads: &Reads, selector: &GithubGrant) -> Result<Option<
     Ok(Some(subject))
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "The access explanation includes dynamically selected grant and channel-pattern fields."
+    )
+)]
 pub(super) async fn explain(
     State(reads): State<Arc<Reads>>,
     headers: HeaderMap,

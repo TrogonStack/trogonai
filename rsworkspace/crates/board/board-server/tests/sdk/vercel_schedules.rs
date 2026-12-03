@@ -1,4 +1,5 @@
 use super::*;
+use board_domain::schedule::ScheduleStatus;
 use board_runtime::schedules::Schedules;
 use serde_json::{Value, json};
 
@@ -236,7 +237,7 @@ async fn vercel_schedules_replay_ownership_and_deliver_native_timers() -> anyhow
     assert_eq!(repeat["schedule"]["noSync"], false);
     assert!(repeat["schedule"]["until"].is_string());
     let cli_target = format!("#{root}");
-    if let Some(cli) = vercel_reads::stock_cli(
+    if let Some(cli) = vercel_reads_tests::stock_cli(
         &mount,
         &auth.owner,
         &["schedule", &cli_target, "Stock client", "--in", "1d", "--no-sync"],
@@ -244,12 +245,12 @@ async fn vercel_schedules_replay_ownership_and_deliver_native_timers() -> anyhow
     .await?
     {
         let id = cli["schedule"]["id"].as_str().unwrap();
-        let listed = vercel_reads::stock_cli(&mount, &auth.owner, &["schedules", id])
+        let listed = vercel_reads_tests::stock_cli(&mount, &auth.owner, &["schedules", id])
             .await?
             .unwrap();
         assert_eq!(listed["schedules"][0]["id"], id);
         assert_eq!(listed["schedules"][0]["noSync"], true);
-        let stopped = vercel_reads::stock_cli(&mount, &auth.owner, &["schedule", "cancel", id])
+        let stopped = vercel_reads_tests::stock_cli(&mount, &auth.owner, &["schedule", "cancel", id])
             .await?
             .unwrap();
         assert_eq!(stopped["schedule"]["state"], "canceled");
@@ -415,8 +416,6 @@ async fn vercel_schedules_replay_ownership_and_deliver_native_timers() -> anyhow
 
 #[tokio::test]
 async fn native_schedules_deliver_files_after_broker_restart() -> anyhow::Result<()> {
-    use board_domain::schedule::ScheduleStatus;
-
     let broker = common::Server::start().await;
     let auth = Arc::new(TestAuthority {
         owner: Ulid::new().to_string(),

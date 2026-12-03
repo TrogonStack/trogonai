@@ -1,4 +1,9 @@
 use super::*;
+use board_domain::{
+    board::{BoardAction, ChannelPattern, Grant, Grantee},
+    thread::{Content, ThreadAction},
+};
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 #[tokio::test]
 async fn vercel_discovery_and_thread_read_use_current_board_authority() -> anyhow::Result<()> {
@@ -232,10 +237,6 @@ async fn vercel_discovery_and_thread_read_use_current_board_authority() -> anyho
     assert_eq!(deleted["replies"][0]["text"], "");
     assert_eq!(deleted["replies"][0]["labels"], serde_json::json!({}));
     assert!(deleted["replies"][0]["revision"].as_u64() > edited["replies"][0]["revision"].as_u64());
-    use board_domain::{
-        board::{BoardAction, ChannelPattern, Grant, Grantee},
-        thread::{Content, ThreadAction},
-    };
     let owner = auth.caller(&gateway.store, &board, &auth.owner, None).await?;
     let machine = auth
         .caller(&gateway.store, &board, &auth.machine_credential(), None)
@@ -322,7 +323,7 @@ pub(super) async fn stock_cli(
     token: &str,
     arguments: &[&str],
 ) -> anyhow::Result<Option<serde_json::Value>> {
-    let Some(client_path) = std::env::var_os("BOARD_TEST_VERCEL_CLIENT") else {
+    let Some(client_path) = SystemEnv.var_os("BOARD_TEST_VERCEL_CLIENT") else {
         return Ok(None);
     };
     let endpoint = endpoint.to_owned();

@@ -1,3 +1,5 @@
+use crate::lookup_index::{Lookups, component, posted, sequence};
+pub mod artifacts;
 pub mod catalog;
 pub mod cloning;
 pub mod deletion;
@@ -12,15 +14,83 @@ mod work_artifacts;
 use crate::{
     Family, Store,
     access::{AccessError, Caller},
-    issue_relationships::{BoardCallers, OneBoard},
+    issue_relationships::{BoardCallers, IssueRef, OneBoard},
 };
 use anyhow::{Context, Result, ensure};
+use board_domain::issue_catalog::{Catalog, CatalogKind, Definition};
 use board_domain::{
     board::{AccessContext, Board, ChannelPath, Permission},
     issue::{Issue, IssueChange, IssueError, IssueStatus, NewIssue},
-    thread::{Content, ThreadAction, ThreadCommand, ThreadError},
+    thread::{Content, ThreadAction, ThreadCommand, ThreadError, ThreadEvent},
 };
-use catalog::LedgerEvent;
+#[derive(Debug, Clone)]
+pub(crate) enum LedgerEvent {
+    Deleted(deletion::DeletedIssue),
+    Transfer(Box<transfers::TransferEvent>),
+    Suggestion(Box<suggestions::SuggestionEvent>),
+    Issue(Box<IssueEvent>),
+    Catalog(catalog::CatalogEvent),
+}
+impl trogon_decider_runtime::EventIdentity for LedgerEvent {}
+impl EventType for LedgerEvent {
+    type Error = std::convert::Infallible;
+    fn event_type(&self) -> Result<&'static str, Self::Error> {
+        match self {
+            Self::Deleted(_) => Ok("issue.deleted"),
+            Self::Issue(issue) => issue.event_type(),
+            Self::Transfer(e) => Ok(e.kind()),
+            Self::Suggestion(_) => Ok("issue.suggestion_changed"),
+            Self::Catalog(_) => Ok("issue.metadata_changed"),
+        }
+    }
+}
+impl EventEncode for LedgerEvent {
+    type Error = serde_json::Error;
+    fn encode(&self) -> Result<Vec<u8>, Self::Error> {
+        match self {
+            Self::Deleted(e) => serde_json::to_vec(e),
+            Self::Issue(e) => e.encode(),
+            Self::Transfer(e) => serde_json::to_vec(e),
+            Self::Suggestion(e) => serde_json::to_vec(e),
+            Self::Catalog(e) => serde_json::to_vec(e),
+        }
+    }
+}
+impl EventDecode for LedgerEvent {
+    type Error = board_domain::thread::EventDecodeError;
+    fn decode(stored: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+        if stored.event_type == "issue.deleted" {
+            return Ok(EventDecodeOutcome::Decoded(Self::Deleted(serde_json::from_slice(
+                stored.payload,
+            )?)));
+        }
+        if matches!(
+            stored.event_type,
+            "issue.transferred_in" | "issue.transferred_out" | "issue.suggestion_transferred"
+        ) {
+            let event: transfers::TransferEvent = serde_json::from_slice(stored.payload)?;
+            if event.kind() != stored.event_type {
+                return Err(Self::Error::TypeMismatch);
+            }
+            return Ok(EventDecodeOutcome::Decoded(Self::Transfer(Box::new(event))));
+        }
+        if stored.event_type == "issue.suggestion_changed" {
+            return Ok(EventDecodeOutcome::Decoded(Self::Suggestion(serde_json::from_slice(
+                stored.payload,
+            )?)));
+        }
+        if stored.event_type == "issue.metadata_changed" {
+            return Ok(EventDecodeOutcome::Decoded(Self::Catalog(serde_json::from_slice(
+                stored.payload,
+            )?)));
+        }
+        Ok(match IssueEvent::decode(stored)? {
+            EventDecodeOutcome::Decoded(e) => EventDecodeOutcome::Decoded(Self::Issue(Box::new(e))),
+            EventDecodeOutcome::Skipped => EventDecodeOutcome::Skipped,
+        })
+    }
+}
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -33,7 +103,8 @@ use trogon_decider::{
 };
 use trogon_decider_runtime::{ConflictRetryLimit, Headers, ReadFrom, ReadStreamRequest, StreamRead};
 
-const STREAM: &str = "issues";
+mod constants;
+use constants::STREAM;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Receipt {
@@ -869,5 +940,159 @@ impl Store {
                 .await?;
         }
         Ok(())
+    }
+}
+
+pub(super) async fn last<T: serde::de::DeserializeOwned>(
+    stream: &async_nats::jetstream::stream::Stream,
+    subject: String,
+) -> Result<Option<T>> {
+    match stream.get_last_raw_message_by_subject(&subject).await {
+        Ok(msg) => Ok(Some(serde_json::from_slice(&msg.payload)?)),
+        Err(e) if e.kind() == async_nats::jetstream::stream::RawMessageErrorKind::NoMessageFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("only open issues can be cloned")]
+pub struct ClosedSourceError;
+pub use ClosedSourceError as ClosedSource;
+
+pub(super) fn require_triage(board: &Board, who: &Caller, channel: &ChannelPath, create: bool) -> Result<()> {
+    let rights = board.resolve(&who.access, channel).permissions;
+    ensure!(
+        rights.contains(&Permission::Read)
+            && (rights.contains(&Permission::Label) || rights.contains(&Permission::Manage))
+            && (!create || rights.contains(&Permission::Post)),
+        AccessError::Denied
+    );
+    Ok(())
+}
+
+impl Store {
+    pub(super) async fn authorized_clone_source(
+        &self,
+        board: &str,
+        id: &str,
+        callers: &impl BoardCallers,
+        destination: &Caller,
+    ) -> Result<Issue> {
+        let who = callers.caller(board).await?.ok_or(AccessError::Denied)?;
+        ensure!(
+            who.access.principal == destination.access.principal && who.actor() == destination.actor(),
+            AccessError::Denied
+        );
+        let issue = self.issue_book(board).await?.get(id)?.clone();
+        let board = self.board_state(board).await?;
+        ensure!(can_read(&board, &who.access, &issue.data.channel), IssueError::Missing);
+        require_triage(&board, &who, &issue.data.channel, false)?;
+        Ok(issue)
+    }
+}
+
+pub(super) fn metadata(
+    issue: &mut Issue,
+    source: &board_domain::issue_catalog::Catalog,
+    target: &board_domain::issue_catalog::Catalog,
+) -> Result<()> {
+    let entry = |catalog: &Catalog, kind: CatalogKind, name: &str| {
+        catalog
+            .entries
+            .values()
+            .find(|e| e.definition.kind() == kind && e.name == name)
+            .map(|e| e.definition.clone())
+    };
+    issue
+        .data
+        .labels
+        .retain(|name| entry(target, CatalogKind::Label, name).is_some());
+    if let Some(name) = &issue.data.milestone {
+        let matched = matches!((entry(source,CatalogKind::Milestone,name),entry(target,CatalogKind::Milestone,name)),
+           (Some(Definition::Milestone{due_on:a,..}),Some(Definition::Milestone{due_on:b,..})) if a==b);
+        if !matched {
+            issue.data.milestone = None;
+        }
+    }
+    if let Some(t) = &issue.data.issue_type
+        && target.managed.contains(&CatalogKind::IssueType)
+        && entry(target, CatalogKind::IssueType, t).is_none()
+    {
+        issue.data.issue_type = None;
+    }
+    if target.managed.contains(&CatalogKind::Field) {
+        issue.data.fields.retain(|name, _| {
+            entry(source, CatalogKind::Field, name) == entry(target, CatalogKind::Field, name)
+                && entry(target, CatalogKind::Field, name).is_some()
+        });
+    }
+    target.validate_issue(&issue.data, None)?;
+    Ok(())
+}
+
+impl Store {
+    pub(super) async fn readable_target(&self, board: &str, callers: &impl BoardCallers, id: &str) -> Result<String> {
+        let target = IssueRef::parse(board, id)?;
+        let owner = self.resolve_issue_location(target.board, callers, target.id).await?;
+        Ok(IssueRef {
+            board: &owner.board,
+            id: &owner.id,
+        }
+        .relative(board))
+    }
+}
+
+impl Store {
+    pub(crate) async fn issue_storage_home(&self, board: &str, id: &str) -> Result<String> {
+        if let Some(t) = transfers::binding(self.stream(), board, id).await? {
+            ensure!(t.receipt.destination.board == board, IssueError::Missing);
+            Ok(t.home)
+        } else {
+            Ok(board.to_owned())
+        }
+    }
+    pub(crate) async fn logical_issue_board(&self, board: &str, id: &str) -> Result<Option<String>> {
+        let route = transfers::binding(&self.stream, board, id).await?;
+        let home = route.as_ref().map_or(board, |t| t.home.as_str());
+        if deletion::deleted(&self.stream, home, id).await? {
+            return Ok(None);
+        }
+        Ok(Some(
+            route.map_or_else(|| board.to_owned(), |t| t.receipt.destination.board),
+        ))
+    }
+}
+
+impl Lookups {
+    pub(crate) async fn message_homes(&self, board: &str) -> Result<std::collections::BTreeSet<String>> {
+        let mut homes = std::collections::BTreeSet::from([board.to_owned()]);
+        homes.extend(self.store.incoming_transfers(board).await?.into_iter().map(|t| t.home));
+        for home in &homes {
+            self.catch_up(home).await?;
+        }
+        Ok(homes)
+    }
+
+    pub(crate) async fn posted_message(
+        &self,
+        board: &str,
+        homes: &std::collections::BTreeSet<String>,
+        id: &str,
+    ) -> Result<Option<(u64, ThreadEvent)>> {
+        for home in homes {
+            let Some(value) = self.buckets.messages.get(format!("{home}.{}", component(id))).await? else {
+                continue;
+            };
+            let seq = sequence(&value)?;
+            let event = self.thread_event(home, seq).await?;
+            if self.store.logical_issue_board(home, &event.thread_id).await?.as_deref() == Some(board) {
+                ensure!(
+                    event.message.id == id && posted(&event),
+                    "message index points to the wrong event"
+                );
+                return Ok(Some((seq, event)));
+            }
+        }
+        Ok(None)
     }
 }

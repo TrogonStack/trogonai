@@ -1,3 +1,5 @@
+use serde::Serialize;
+use spicedb::{Consistency, ObjectReference, SubjectReference};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
@@ -46,6 +48,14 @@ pub trait Authority: Send + Sync {
     ) -> anyhow::Result<Option<Caller>> {
         Ok(None)
     }
+}
+
+#[derive(Serialize)]
+struct CheckPermission<'a> {
+    consistency: Consistency,
+    resource: ObjectReference<'a>,
+    permission: &'a str,
+    subject: SubjectReference<'a>,
 }
 
 pub struct TenantAuthority {
@@ -120,10 +130,20 @@ impl TenantAuthority {
     }
 
     async fn check(&self, ty: &str, id: &str, perm: &str, subject: &str) -> Result<bool, ConnectError> {
-        let payload = serde_json::json!({
-            "consistency":{"fullyConsistent":true},"resource":{"objectType":ty,"objectId":id},
-            "permission":perm,"subject":{"object":{"objectType":"board_identity","objectId":subject}}
-        });
+        let payload = CheckPermission {
+            consistency: Consistency::fully_consistent(),
+            resource: ObjectReference {
+                object_type: ty,
+                object_id: id,
+            },
+            permission: perm,
+            subject: SubjectReference {
+                object: ObjectReference {
+                    object_type: "board_identity",
+                    object_id: subject,
+                },
+            },
+        };
         let unavailable = || ConnectError::new(ErrorCode::Unavailable, "membership service unavailable");
         let response = self
             .graph
@@ -343,3 +363,4 @@ impl TenantAuthority {
 }
 
 mod directory;
+mod spicedb;

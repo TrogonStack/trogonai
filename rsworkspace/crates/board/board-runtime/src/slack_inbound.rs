@@ -16,11 +16,8 @@ use crate::{
     board_id,
 };
 
-const MAX_PENDING: usize = 128;
-const MAX_PENDING_PER_THREAD: usize = 32;
-const MAX_QUEUE_BYTES: usize = 512 * 1024;
-const MAX_THREAD_QUEUE_BYTES: usize = 128 * 1024;
-const CAS_ATTEMPTS: usize = 8;
+mod constants;
+use constants::{CAS_ATTEMPTS, MAX_PENDING, MAX_PENDING_PER_THREAD, MAX_QUEUE_BYTES, MAX_THREAD_QUEUE_BYTES};
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct SlackReply {

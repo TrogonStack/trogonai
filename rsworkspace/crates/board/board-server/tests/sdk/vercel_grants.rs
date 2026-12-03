@@ -1,7 +1,9 @@
-use super::{api, vercel_schemas::Fixture};
+use super::{api, vercel_schemas_tests::Fixture};
 use anyhow::Result;
+use api::grantee::Target;
 use reqwest::{Client, RequestBuilder, StatusCode};
 use serde_json::{Value, json};
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 async fn response(request: RequestBuilder, status: StatusCode) -> Result<Value> {
     let got = request.send().await?;
@@ -274,7 +276,7 @@ async fn vercel_grant_reads_explain_effective_access_and_hide_grants_from_narrow
         response(explain(owner).query(&[("claim", "sub=abc")]), StatusCode::BAD_REQUEST).await?["error"]["code"],
         "invalid_request"
     );
-    if let Some(package) = std::env::var_os("BOARD_TEST_VERCEL_PACKAGE") {
+    if let Some(package) = SystemEnv.var_os("BOARD_TEST_VERCEL_PACKAGE") {
         let mount = fixture.mount.clone();
         let token = fixture.auth.owner.clone();
         let package = std::path::PathBuf::from(package).canonicalize()?;
@@ -454,7 +456,7 @@ async fn vercel_grants_write_atomically_with_current_reach_and_lockout_checks() 
         "forbidden"
     );
 
-    if let Some(package) = std::env::var_os("BOARD_TEST_VERCEL_PACKAGE") {
+    if let Some(package) = SystemEnv.var_os("BOARD_TEST_VERCEL_PACKAGE") {
         let package = std::path::PathBuf::from(package).canonicalize()?;
         let mount = fixture.mount.clone();
         let token = fixture.auth.owner.clone();
@@ -597,7 +599,6 @@ async fn vercel_grant_revocation_cannot_unmask_permissions_held_outside_a_delega
             ..Default::default()
         })))
     };
-    use api::grantee::Target;
     mutate(
         "workload-default",
         "*",

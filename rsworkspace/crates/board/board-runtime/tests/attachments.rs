@@ -2,6 +2,9 @@
 #[path = "../src/test_support.rs"]
 mod common;
 
+use board_runtime::attachments::DirectUploadError;
+use tokio::{fs::File, io::AsyncWriteExt};
+
 use std::collections::BTreeSet;
 
 use board_domain::board::{AccessContext, BoardAction, Grant, Grantee, Permission, Principal};
@@ -183,9 +186,6 @@ async fn refuses_unsafe_names_and_out_of_bounds_bytes() -> anyhow::Result<()> {
 
 #[tokio::test]
 async fn direct_upload_publication_survives_restart_and_capabilities_expire() -> anyhow::Result<()> {
-    use board_runtime::attachments::DirectUploadError;
-    use tokio::{fs::File, io::AsyncWriteExt};
-
     let server = common::Server::start().await;
     let store = Store::open(server.jetstream().await).await?;
     let owner = person("owner");

@@ -1,3 +1,4 @@
+use board_domain::thread::ThreadChange::Collaboration;
 use std::{
     borrow::Cow,
     collections::{BTreeMap, VecDeque},
@@ -43,9 +44,10 @@ use super::{
     tasks::assignee_ref,
 };
 
-const PAGE: usize = 200;
-const RECENT_WINDOW: u64 = 2_000;
-const STREAM_DURATION: Duration = Duration::from_secs(55);
+use crate::vercel_reads::constants::{
+    EVENTS_INVALID_CURSOR as INVALID_CURSOR, EVENTS_PAGE as PAGE, EVENTS_RECENT_WINDOW as RECENT_WINDOW,
+    EVENTS_STREAM_DURATION as STREAM_DURATION,
+};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -165,14 +167,12 @@ pub(super) async fn events(
     if sse {
         return Ok(request.sse(first));
     }
-    Ok(Json(json!({ "cursor": request.cursor(first.position), "events": first.events })).into_response())
+    Ok(Json(super::wire::encode(super::wire::EventListResponse {
+        cursor: request.cursor(first.position),
+        events: first.events,
+    })?)
+    .into_response())
 }
-
-const INVALID_CURSOR: ReadError = ReadError(
-    StatusCode::BAD_REQUEST,
-    "invalid_cursor",
-    "cursor does not identify a position on this board",
-);
 
 impl EventRequest {
     pub(super) fn watcher(reads: Arc<Reads>, raw: &str) -> Result<Self, ReadError> {
@@ -234,6 +234,13 @@ impl EventRequest {
         Ok(self.view(caller, record.clone(), false).await?.is_some())
     }
 
+    #[cfg_attr(
+        dylint_lib = "trogon_dylint_lints",
+        allow(
+            serde_json_macro,
+            reason = "Watcher events transform actor fields according to provider-specific identity bindings."
+        )
+    )]
     pub(super) async fn watcher_event(
         &self,
         caller: &Caller,
@@ -253,7 +260,7 @@ impl EventRequest {
         if let Some(rendered) = &mut rendered
             && let Some((native, wire, mut actor)) = project
         {
-            let by = author_ref(&wire, None);
+            let by: Value = author_ref(&wire, None).into();
             if rendered.payload["by"]["actor"] == native {
                 rendered.payload["by"] = by.clone();
             }
@@ -462,6 +469,13 @@ impl EventRequest {
         Sse::new(stream).keep_alive(KeepAlive::default()).into_response()
     }
 
+    #[cfg_attr(
+        dylint_lib = "trogon_dylint_lints",
+        allow(
+            serde_json_macro,
+            reason = "The compatibility event payload depends on the native event variant."
+        )
+    )]
     async fn view(&self, caller: &Caller, record: ScannedEvent, newest: bool) -> Result<Option<EventView>, ReadError> {
         let Some(event) = record.visible else {
             return Ok(None);
@@ -634,6 +648,13 @@ impl EventRequest {
                 .all(|label| label.matches(message) || label.matches(root))
     }
 }
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "The compatibility event payload depends on the thread change variant."
+    )
+)]
 fn thread_payload(
     kind: &str,
     event: &ThreadEvent,
@@ -683,7 +704,6 @@ fn thread_payload(
             json!({ "id": id, "thread": thread, "by": by, "from": null }),
         ),
         "reaction.added" | "reaction.removed" => {
-            use board_domain::thread::ThreadChange::Collaboration;
             let (kind, emoji) = match &event.change {
                 Collaboration(ConversationAction::AddReaction { content, .. }) => ("reaction.added", content),
                 Collaboration(ConversationAction::RemoveReaction { content, .. }) => ("reaction.removed", content),
@@ -735,11 +755,18 @@ fn thread_payload(
     Some((kind, payload))
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "The compatibility task event carries fields specific to each transition."
+    )
+)]
 fn task_payload(event: &ThreadEvent, transition: &TaskEvent, history: &ThreadHistory) -> Option<(&'static str, Value)> {
     let task = event.task.as_ref()?;
     let mut payload = json!({"id": event.message.id, "thread": event.thread_id});
     if !matches!(transition, TaskEvent::Ready | TaskEvent::Expired) {
-        payload["by"] = author_ref(&event.actor, event.actor_profile.as_ref());
+        payload["by"] = author_ref(&event.actor, event.actor_profile.as_ref()).into();
     }
     match transition {
         TaskEvent::Claimed { lease } => {
@@ -783,7 +810,7 @@ fn task_payload(event: &ThreadEvent, transition: &TaskEvent, history: &ThreadHis
 
 fn task_lease_time(millis: u64) -> Option<Value> {
     let time = chrono::DateTime::from_timestamp_millis(i64::try_from(millis).ok()?)?;
-    Some(json!(time.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)))
+    Some(Value::String(time.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)))
 }
 
 fn label_changes<'a>(

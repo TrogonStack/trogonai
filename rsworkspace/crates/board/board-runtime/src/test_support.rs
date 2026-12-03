@@ -6,6 +6,7 @@ use std::time::Duration;
 use async_nats::jetstream;
 use serde::Deserialize;
 use tempfile::TempDir;
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 struct Process {
     child: Child,
@@ -49,7 +50,9 @@ impl Server {
     async fn start_at(storage: TempDir) -> Self {
         let log_path = storage.path().join("startup.log");
         let log = fs::File::create(&log_path).unwrap();
-        let executable = std::env::var_os("BOARD_TEST_NATS_SERVER").unwrap_or_else(|| "nats-server".into());
+        let executable = SystemEnv
+            .var_os("BOARD_TEST_NATS_SERVER")
+            .unwrap_or_else(|| "nats-server".into());
         let child = Command::new(executable)
             .args(["-js", "-a", "127.0.0.1", "-p", "-1", "-sd"])
             .arg(storage.path())

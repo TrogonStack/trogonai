@@ -1,8 +1,9 @@
-use super::{api, vercel_schemas::Fixture};
+use super::{api, vercel_schemas_tests::Fixture};
 use anyhow::{Context, ensure};
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
 use std::path::PathBuf;
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 #[tokio::test]
 async fn vercel_watcher_registration_and_claim_reject_scope_and_wakeups() -> anyhow::Result<()> {
@@ -78,7 +79,8 @@ async fn vercel_watcher_registration_and_claim_reject_scope_and_wakeups() -> any
 #[ignore = "requires BOARD_TEST_VERCEL_PACKAGE pointing to an installed @vercel/board package"]
 async fn stock_vercel_sdk_registers_and_pulls_fenced_watch_matches() -> anyhow::Result<()> {
     let package = PathBuf::from(
-        std::env::var_os("BOARD_TEST_VERCEL_PACKAGE")
+        SystemEnv
+            .var_os("BOARD_TEST_VERCEL_PACKAGE")
             .context("set BOARD_TEST_VERCEL_PACKAGE to the installed @vercel/board directory")?,
     )
     .canonicalize()?;

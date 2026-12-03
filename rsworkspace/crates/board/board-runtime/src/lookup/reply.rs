@@ -1,7 +1,9 @@
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::kv;
+use async_nats::jetstream::message::PublishMessage;
 use board_domain::thread::{ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState};
 use serde::{Deserialize, Serialize};
+use trogon_decider::EventEncode;
 use trogon_decider::{Events, Evolve};
 use trogon_decider_nats::{StreamSubject, subject_current_position};
 use trogon_decider_runtime::{ExecutionResult, ReadFrom, ReadStreamRequest, StreamPosition, StreamRead};
@@ -178,8 +180,6 @@ async fn append_reply(
     expected: StreamPosition,
     id: &str,
 ) -> Result<Outcome> {
-    use async_nats::jetstream::message::PublishMessage;
-    use trogon_decider::EventEncode;
     let index = Box::pin(Lookups::open(store)).await?;
     let occurrence = Box::pin(crate::schedules::occurrence_header(
         store,

@@ -17,6 +17,7 @@ use std::{
     time::Duration,
 };
 use tokio::sync::Mutex;
+use trogon_std::env::{ReadEnv, SystemEnv};
 use ulid::Ulid;
 
 use super::{ACCOUNT, AUDIENCE, AudienceAccount, BearerToken, OidcVerifier, SpiceDb, common, signed_identities};
@@ -208,7 +209,8 @@ async fn vercel_preview_watchers_wake_with_durable_matches_and_current_project_a
     let unavailable = response(register(project_token), StatusCode::NOT_IMPLEMENTED).await?;
     assert_eq!(unavailable["error"]["code"], "no_wake_by_path");
     delivery.enabled.store(true, Ordering::Relaxed);
-    let stock = std::env::var_os("BOARD_TEST_VERCEL_PACKAGE")
+    let stock = SystemEnv
+        .var_os("BOARD_TEST_VERCEL_PACKAGE")
         .map(|package| PathBuf::from(package).canonicalize())
         .transpose()?;
     let saved = if let Some(package) = &stock {

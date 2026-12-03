@@ -13,26 +13,14 @@ use board_runtime::{
     board_schemas::{BoardSchemaError, DataSchema, NewSchema},
 };
 use http::{HeaderMap, StatusCode};
-use serde::{Deserialize, Deserializer};
-use serde_json::{Map, Number, Value, json};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::{Map, Number, Value};
 
 use super::{ReadError, Reads, authenticate_scoped, scope::Scope};
 
-const INVALID_ID: ReadError = ReadError(
-    StatusCode::BAD_REQUEST,
-    "invalid_schema_id",
-    "a schema ID is name@version, such as sandbox@1",
-);
-const INVALID_REQUEST: ReadError = ReadError(
-    StatusCode::BAD_REQUEST,
-    "invalid_request",
-    "invalid schema registration request",
-);
-const UNAVAILABLE: ReadError = ReadError(
-    StatusCode::SERVICE_UNAVAILABLE,
-    "unavailable",
-    "schema registry is unavailable",
-);
+use crate::vercel_reads::constants::{
+    SCHEMAS_INVALID_ID as INVALID_ID, SCHEMAS_INVALID_REQUEST as INVALID_REQUEST, SCHEMAS_UNAVAILABLE as UNAVAILABLE,
+};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -72,17 +60,30 @@ async fn admit(reads: &Reads, caller: &Caller, scope: Option<&Scope>) -> Result<
     Ok(state)
 }
 
-fn view(schema: DataSchema) -> Value {
-    json!({
-        "id": schema.id(),
-        "name": schema.definition.name,
-        "version": schema.definition.version,
-        "description": schema.definition.description,
-        "schema": schema.definition.schema,
-        "builtIn": schema.built_in(),
-        "by": schema.registered_by,
-        "at": schema.registered_at_rfc3339(),
-    })
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SchemaView {
+    id: String,
+    name: String,
+    version: u32,
+    description: Option<String>,
+    schema: Value,
+    built_in: bool,
+    by: Option<String>,
+    at: Option<String>,
+}
+
+fn view(schema: DataSchema) -> SchemaView {
+    SchemaView {
+        id: schema.id(),
+        built_in: schema.built_in(),
+        at: schema.registered_at_rfc3339(),
+        name: schema.definition.name,
+        version: schema.definition.version,
+        description: schema.definition.description,
+        schema: schema.definition.schema,
+        by: schema.registered_by,
+    }
 }
 
 pub(super) async fn list(State(reads): State<Arc<Reads>>, headers: HeaderMap) -> Result<Json<Value>, ReadError> {
@@ -98,7 +99,9 @@ pub(super) async fn list(State(reads): State<Arc<Reads>>, headers: HeaderMap) ->
         .into_iter()
         .map(view)
         .collect::<Vec<_>>();
-    Ok(Json(json!({ "schemas": schemas })))
+    Ok(Json(crate::vercel_reads::wire::encode(
+        crate::vercel_reads::wire::SchemasResponse { schemas },
+    )?))
 }
 
 pub(super) async fn detail(
@@ -116,7 +119,9 @@ pub(super) async fn detail(
         .get(&reads.board, &id)
         .await
         .map_err(schema_error)?;
-    Ok(Json(json!({ "schema": view(schema) })))
+    Ok(Json(crate::vercel_reads::wire::encode(
+        crate::vercel_reads::wire::SchemaResponse { schema: view(schema) },
+    )?))
 }
 
 pub(super) async fn register(
@@ -169,10 +174,10 @@ pub(super) async fn register(
             Some(BoardSchemaError::InvalidId | BoardSchemaError::InvalidDescription) => INVALID_REQUEST,
             _ => schema_error(error),
         })?;
-    Ok(Json(json!({
-        "schema": view(schema.schema),
-        "created": schema.created,
-    })))
+    Ok(Json(super::wire::encode(super::wire::RegisteredSchemaResponse {
+        schema: view(schema.schema),
+        created: schema.created,
+    })?))
 }
 
 fn schema_error(error: anyhow::Error) -> ReadError {

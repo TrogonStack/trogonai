@@ -1,3 +1,15 @@
+use api::change_task_request::Action as ChangeTaskAction;
+use api::grantee::Target as GranteeTarget;
+use api::mutate_board_request::Action as MutateBoardAction;
+use api::write_message_request::Action as WriteMessageAction;
+use board_domain::artifact::ArtifactError;
+use board_domain::issue::IssueError;
+use board_domain::schedule::ScheduleError;
+use board_domain::schedule::{ScheduleSpec, ScheduleStatus, ScheduleTarget};
+use board_domain::watcher::{Target, Watcher};
+use board_runtime::schema::SchemaError;
+use board_runtime::tasks::{PlanNeed, PlanTask};
+use t::TaskCommand as Cmd;
 mod collaboration;
 mod enqueue;
 mod issue_artifacts;
@@ -41,7 +53,6 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
             return ConnectError::new(ErrorCode::FailedPrecondition, e.to_string());
         }
         if let Some(e) = cause.downcast_ref::<board_domain::artifact::ArtifactError>() {
-            use board_domain::artifact::ArtifactError;
             let code = match e {
                 ArtifactError::Invalid(_) => ErrorCode::InvalidArgument,
                 ArtifactError::Missing => ErrorCode::NotFound,
@@ -52,7 +63,6 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
             return ConnectError::new(code, e.to_string());
         }
         if let Some(e) = cause.downcast_ref::<board_domain::issue::IssueError>() {
-            use board_domain::issue::IssueError;
             let code = match e {
                 IssueError::Invalid(_) => ErrorCode::InvalidArgument,
                 IssueError::Missing => ErrorCode::NotFound,
@@ -72,7 +82,6 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
             return invalid(e);
         }
         if let Some(e) = cause.downcast_ref::<board_domain::schedule::ScheduleError>() {
-            use board_domain::schedule::ScheduleError;
             let code = match e {
                 ScheduleError::InvalidTiming => ErrorCode::InvalidArgument,
                 ScheduleError::Exists => ErrorCode::AlreadyExists,
@@ -88,7 +97,6 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
             return denied();
         }
         if let Some(e) = cause.downcast_ref::<board_runtime::schema::SchemaError>() {
-            use board_runtime::schema::SchemaError;
             let code = match e {
                 SchemaError::InvalidReference | SchemaError::InvalidDefinition | SchemaError::BlockMismatch { .. } => {
                     ErrorCode::InvalidArgument
@@ -175,19 +183,18 @@ fn permission_out(value: b::Permission) -> buffa::EnumValue<api::Permission> {
 }
 
 fn grant(g: api::Grant) -> RpcResult<b::Grant> {
-    use api::grantee::Target;
     let grantee = match g
         .grantee
         .into_option()
         .and_then(|g| g.target)
         .ok_or_else(|| invalid("grant target is required"))?
     {
-        Target::Person(id) => b::Grantee::Individual(b::Principal::Person(id.try_into().map_err(invalid)?)),
-        Target::Workload(id) => b::Grantee::Individual(b::Principal::Workload(id.try_into().map_err(invalid)?)),
-        Target::Group(name) => b::Grantee::Group(name),
-        Target::AllPeople(_) => b::Grantee::AllPeople,
-        Target::AllWorkloads(_) => b::Grantee::AllWorkloads,
-        Target::Everyone(_) => b::Grantee::Everyone,
+        GranteeTarget::Person(id) => b::Grantee::Individual(b::Principal::Person(id.try_into().map_err(invalid)?)),
+        GranteeTarget::Workload(id) => b::Grantee::Individual(b::Principal::Workload(id.try_into().map_err(invalid)?)),
+        GranteeTarget::Group(name) => b::Grantee::Group(name),
+        GranteeTarget::AllPeople(_) => b::Grantee::AllPeople,
+        GranteeTarget::AllWorkloads(_) => b::Grantee::AllWorkloads,
+        GranteeTarget::Everyone(_) => b::Grantee::Everyone,
     };
     Ok(b::Grant {
         id: g.id,
@@ -245,20 +252,19 @@ fn take_attachment_ids(content: Option<&mut api::Content>) -> Vec<String> {
 }
 
 fn message_action(mut input: api::write_message_request::Action) -> RpcResult<NativeMessageWrite> {
-    use api::write_message_request::Action;
     let attachment_ids = match &mut input {
-        Action::Post(post) => take_attachment_ids(post.content.as_option_mut()),
-        Action::Reply(reply) => take_attachment_ids(reply.content.as_option_mut()),
-        Action::Edit(edit) => take_attachment_ids(edit.content.as_option_mut()),
+        WriteMessageAction::Post(post) => take_attachment_ids(post.content.as_option_mut()),
+        WriteMessageAction::Reply(reply) => take_attachment_ids(reply.content.as_option_mut()),
+        WriteMessageAction::Edit(edit) => take_attachment_ids(edit.content.as_option_mut()),
         _ => Vec::new(),
     };
     let action = match input {
-        Action::Post(p) => th::ThreadAction::Post {
+        WriteMessageAction::Post(p) => th::ThreadAction::Post {
             channel: p.channel,
             content: content(p.content.into_option())?,
             labels: p.labels.into_iter().collect(),
         },
-        Action::Reply(p) => th::ThreadAction::Reply {
+        WriteMessageAction::Reply(p) => th::ThreadAction::Reply {
             no_sync: Some(false),
             reply_to: None,
             id: p.message_id,
@@ -266,16 +272,16 @@ fn message_action(mut input: api::write_message_request::Action) -> RpcResult<Na
             content: content(p.content.into_option())?,
             labels: p.labels.into_iter().collect(),
         },
-        Action::Edit(p) => th::ThreadAction::Edit {
+        WriteMessageAction::Edit(p) => th::ThreadAction::Edit {
             id: p.message_id,
             if_revision: p.if_revision,
             content: content(p.content.into_option())?,
         },
-        Action::Delete(p) => th::ThreadAction::Delete {
+        WriteMessageAction::Delete(p) => th::ThreadAction::Delete {
             id: p.message_id,
             if_revision: p.if_revision,
         },
-        Action::Labels(p) => th::ThreadAction::Labels {
+        WriteMessageAction::Labels(p) => th::ThreadAction::Labels {
             id: p.message_id,
             changes: p
                 .changes
@@ -298,10 +304,8 @@ fn message_action(mut input: api::write_message_request::Action) -> RpcResult<Na
     Ok(NativeMessageWrite { action, attachment_ids })
 }
 fn task_action(input: api::change_task_request::Action) -> RpcResult<NativeMessageWrite> {
-    use api::change_task_request::Action;
-    use t::TaskCommand as Cmd;
     let command = match input {
-        Action::Create(c) => {
+        ChangeTaskAction::Create(c) => {
             let mut post = c.post.into_option().ok_or_else(|| invalid("task post is required"))?;
             let attachment_ids = take_attachment_ids(post.content.as_option_mut());
             let action = th::ThreadAction::CreateTask {
@@ -313,34 +317,34 @@ fn task_action(input: api::change_task_request::Action) -> RpcResult<NativeMessa
             };
             return Ok(NativeMessageWrite { action, attachment_ids });
         }
-        Action::Claim(c) => Cmd::Claim { lease_ms: c.lease_ms },
-        Action::Renew(c) => Cmd::Renew {
+        ChangeTaskAction::Claim(c) => Cmd::Claim { lease_ms: c.lease_ms },
+        ChangeTaskAction::Renew(c) => Cmd::Renew {
             epoch: c.epoch,
             lease_ms: c.lease_ms,
         },
-        Action::Complete(c) => Cmd::Complete { epoch: c.epoch },
-        Action::AcceptReview(c) => Cmd::FinishReview {
+        ChangeTaskAction::Complete(c) => Cmd::Complete { epoch: c.epoch },
+        ChangeTaskAction::AcceptReview(c) => Cmd::FinishReview {
             epoch: c.epoch,
             accepted: true,
         },
-        Action::CloseReview(c) => Cmd::FinishReview {
+        ChangeTaskAction::CloseReview(c) => Cmd::FinishReview {
             epoch: c.epoch,
             accepted: false,
         },
-        Action::Fail(c) => Cmd::Fail {
+        ChangeTaskAction::Fail(c) => Cmd::Fail {
             epoch: c.epoch,
             reason: c.reason,
         },
-        Action::Release(c) => Cmd::Release { epoch: c.epoch },
-        Action::Block(c) => Cmd::Block {
+        ChangeTaskAction::Release(c) => Cmd::Release { epoch: c.epoch },
+        ChangeTaskAction::Block(c) => Cmd::Block {
             epoch: c.epoch,
             reason: c.reason,
         },
-        Action::Unblock(_) => Cmd::Unblock,
-        Action::Reopen(_) => Cmd::Reopen,
-        Action::Cancel(_) => Cmd::Cancel,
-        Action::Assign(c) => Cmd::Assign { assignee: c.assignee },
-        Action::Needs(c) => Cmd::SetNeeds {
+        ChangeTaskAction::Unblock(_) => Cmd::Unblock,
+        ChangeTaskAction::Reopen(_) => Cmd::Reopen,
+        ChangeTaskAction::Cancel(_) => Cmd::Cancel,
+        ChangeTaskAction::Assign(c) => Cmd::Assign { assignee: c.assignee },
+        ChangeTaskAction::Needs(c) => Cmd::SetNeeds {
             needs: c.needs.into_iter().collect(),
             completed: BTreeSet::new(),
         },
@@ -379,7 +383,6 @@ fn content_out(content: &th::Content) -> RpcResult<api::Content> {
     })
 }
 fn schedule_spec(s: api::ScheduleSpec) -> RpcResult<board_domain::schedule::ScheduleSpec> {
-    use board_domain::schedule::{ScheduleSpec, ScheduleTarget};
     let target = match s.target.ok_or_else(|| invalid("schedule target required"))? {
         api::schedule_spec::Target::Channel(path) => ScheduleTarget::Post {
             channel: path.parse().map_err(invalid)?,
@@ -405,7 +408,6 @@ fn schedule_spec(s: api::ScheduleSpec) -> RpcResult<board_domain::schedule::Sche
     Ok(spec)
 }
 fn schedule_out(view: board_domain::schedule::ScheduleView) -> RpcResult<api::Schedule> {
-    use board_domain::schedule::{ScheduleStatus, ScheduleTarget};
     let s = view.spec;
     let target = match s.target {
         ScheduleTarget::Post { channel } => api::schedule_spec::Target::Channel(channel.into()),
@@ -557,7 +559,6 @@ fn filter_out(f: &EventFilter) -> api::Filter {
     }
 }
 fn watcher(input: api::Watcher, caller: &board_runtime::access::Caller) -> RpcResult<board_domain::watcher::Watcher> {
-    use board_domain::watcher::{Target, Watcher};
     let target = match input.target.ok_or_else(|| invalid("watcher target required"))? {
         api::watcher::Target::NatsSubject(s) => Target::Nats(s),
         api::watcher::Target::HttpUrl(s) => Target::Http(s.parse().map_err(invalid)?),
@@ -572,7 +573,6 @@ fn watcher(input: api::Watcher, caller: &board_runtime::access::Caller) -> RpcRe
     Ok(w)
 }
 fn watcher_out(w: &board_domain::watcher::Watcher) -> api::Watcher {
-    use board_domain::watcher::Target;
     let target = match &w.target {
         Target::Nats(s) => api::watcher::Target::NatsSubject(s.clone()),
         Target::Http(url) => api::watcher::Target::HttpUrl(url.to_string()),
@@ -825,19 +825,18 @@ impl Gateway {
         ctx: RequestContext,
         input: ServiceRequest<'_, api::MutateBoardRequest>,
     ) -> ServiceResult<api::MutateBoardResponse> {
-        use api::mutate_board_request::Action;
         let p = input.to_owned_message();
         let caller = self.caller(&ctx, &p.board_id).await?;
         let action = match p.action.ok_or_else(|| invalid("board action is required"))? {
-            Action::RegisterWatcher(w) => b::BoardAction::RegisterWatcher(Box::new(watcher(*w, &caller)?)),
-            Action::RevokeWatcherId(id) => b::BoardAction::RevokeWatcher { id },
-            Action::CreateName(name) => b::BoardAction::Create { name },
-            Action::CreateChannel(path) => b::BoardAction::CreateChannel {
+            MutateBoardAction::RegisterWatcher(w) => b::BoardAction::RegisterWatcher(Box::new(watcher(*w, &caller)?)),
+            MutateBoardAction::RevokeWatcherId(id) => b::BoardAction::RevokeWatcher { id },
+            MutateBoardAction::CreateName(name) => b::BoardAction::Create { name },
+            MutateBoardAction::CreateChannel(path) => b::BoardAction::CreateChannel {
                 path: path.try_into().map_err(invalid)?,
             },
-            Action::Grant(g) => b::BoardAction::Grant(grant(*g)?),
-            Action::RevokeGrantId(grant_id) => b::BoardAction::Revoke { grant_id },
-            Action::SetConnectorSync(change) => {
+            MutateBoardAction::Grant(g) => b::BoardAction::Grant(grant(*g)?),
+            MutateBoardAction::RevokeGrantId(grant_id) => b::BoardAction::Revoke { grant_id },
+            MutateBoardAction::SetConnectorSync(change) => {
                 let channel = change.channel.parse::<b::ChannelPath>().map_err(invalid)?;
                 let state = self.store.board_state(&p.board_id).await.map_err(service_error)?;
                 if !caller.manages_connector_sync(&state, &channel) {
@@ -1296,7 +1295,6 @@ impl Gateway {
         ctx: RequestContext,
         input: ServiceRequest<'_, api::CreatePlanRequest>,
     ) -> ServiceResult<api::CreatePlanResponse> {
-        use board_runtime::tasks::{PlanNeed, PlanTask};
         let p = input.to_owned_message();
         let caller = self.caller(&ctx, &p.board_id).await?;
         let tasks = p

@@ -3,6 +3,7 @@ use anyhow::{Context, ensure};
 use reqwest::{Client, Response, StatusCode};
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc};
+use trogon_std::env::{ReadEnv, SystemEnv};
 use ulid::Ulid;
 
 pub(super) struct Fixture {
@@ -241,7 +242,8 @@ async fn vercel_schema_routes_apply_current_admission_and_strict_inputs() -> any
 #[ignore = "requires BOARD_TEST_VERCEL_PACKAGE pointing to an installed @vercel/board package"]
 async fn stock_vercel_sdk_lists_and_registers_schemas() -> anyhow::Result<()> {
     let package = PathBuf::from(
-        std::env::var_os("BOARD_TEST_VERCEL_PACKAGE")
+        SystemEnv
+            .var_os("BOARD_TEST_VERCEL_PACKAGE")
             .context("set BOARD_TEST_VERCEL_PACKAGE to the installed @vercel/board directory")?,
     )
     .canonicalize()?;
@@ -270,7 +272,8 @@ async fn stock_vercel_sdk_lists_and_registers_schemas() -> anyhow::Result<()> {
 #[ignore = "requires BOARD_TEST_VERCEL_PACKAGE pointing to an installed @vercel/board package"]
 async fn stock_vercel_embedding_middleware_wraps_remote_handle_writes() -> anyhow::Result<()> {
     let package = PathBuf::from(
-        std::env::var_os("BOARD_TEST_VERCEL_PACKAGE")
+        SystemEnv
+            .var_os("BOARD_TEST_VERCEL_PACKAGE")
             .context("set BOARD_TEST_VERCEL_PACKAGE to the installed @vercel/board directory")?,
     )
     .canonicalize()?;

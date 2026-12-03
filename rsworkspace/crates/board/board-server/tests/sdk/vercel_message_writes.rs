@@ -2,6 +2,7 @@ use super::*;
 use anyhow::{Context, Result};
 use reqwest::{Client, RequestBuilder, StatusCode};
 use serde_json::{Value, json};
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 async fn body(request: RequestBuilder, status: StatusCode) -> Result<Value> {
     let response = request.send().await?;
@@ -331,7 +332,7 @@ async fn vercel_message_writes_guard_the_content_revision_and_reply_target() -> 
     .await?;
     assert_eq!(observer_reply["message"]["by"]["actor"], "observer");
 
-    if let Some(cli) = std::env::var_os("BOARD_TEST_VERCEL_CLIENT") {
+    if let Some(cli) = SystemEnv.var_os("BOARD_TEST_VERCEL_CLIENT") {
         let run = |args: &[&str]| {
             let mut command = tokio::process::Command::new("node");
             command

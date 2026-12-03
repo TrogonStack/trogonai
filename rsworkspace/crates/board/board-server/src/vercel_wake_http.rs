@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, time::Duration};
+use std::collections::BTreeMap;
 
 use anyhow::{Context, Result, ensure};
 use board_domain::board::{is_project_id, project_workload_id};
@@ -11,13 +11,11 @@ use crate::{VercelWakeDelivery, VercelWakeTarget};
 #[cfg(test)]
 mod tests;
 
-const CONTROL_ORIGIN: &str = "https://api.vercel.com";
-const PROTECTION_HEADER: &str = "x-vercel-protection-bypass";
-const WATCHERS_HEADER: &str = "x-board-watchers";
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
-const WAKE_TIMEOUT: Duration = Duration::from_millis(4_500);
-const CONTROL_RESPONSE_LIMIT: usize = 4 * 1024 * 1024;
-const DEPLOYMENT_PAGE_LIMIT: usize = 8;
+mod constants;
+use constants::{
+    CONTROL_ORIGIN, CONTROL_RESPONSE_LIMIT, DEPLOYMENT_PAGE_LIMIT, PROTECTION_HEADER, REQUEST_TIMEOUT, WAKE_TIMEOUT,
+    WATCHERS_HEADER,
+};
 
 pub struct VercelWakeCredential {
     pub team_id: String,

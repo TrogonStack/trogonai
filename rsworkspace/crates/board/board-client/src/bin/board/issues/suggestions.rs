@@ -1,4 +1,5 @@
 use anyhow::Result;
+use api::suggestion_action::Change;
 use board_client::{BoardClient, board::v1 as api};
 use clap::Subcommand;
 use serde_json::Value;
@@ -57,7 +58,6 @@ pub(crate) enum Action {
 }
 impl Action {
     fn wire(self) -> Result<api::SuggestionAction> {
-        use api::suggestion_action::Change;
         Ok(api::SuggestionAction {
             change: Some(match self {
                 Self::SetType { name } => Change::SetType(name),

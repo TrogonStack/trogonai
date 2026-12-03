@@ -7,13 +7,14 @@ use anyhow::{Context, Result};
 use board_runtime::{Store, tasks::TaskQueue};
 use board_server::{Gateway, VercelBindings, VercelHttpWakeDelivery, VercelWakeCredential, auth::TenantAuthority};
 use serde::Deserialize;
+use trogon_std::env::{ReadEnv, SystemEnv};
 
-fn required(name: &str) -> Result<String> {
-    env::var(name).with_context(|| format!("missing {name}"))
+fn required(env: &impl ReadEnv, name: &str) -> Result<String> {
+    env.var(name).with_context(|| format!("missing {name}"))
 }
 
-const VERCEL_WAKE_API_TOKEN: &str = "BOARD_VERCEL_WAKE_API_TOKEN";
-const VERCEL_WAKE_PROJECTS: &str = "BOARD_VERCEL_WAKE_PROJECTS";
+mod constants;
+use constants::{VERCEL_WAKE_API_TOKEN, VERCEL_WAKE_PROJECTS};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -29,8 +30,8 @@ struct WakeConfig {
 }
 
 impl WakeConfig {
-    fn read() -> Result<Option<Self>> {
-        let read = |name: &str| match env::var(name) {
+    fn read(env: &impl ReadEnv) -> Result<Option<Self>> {
+        let read = |name: &str| match env.var(name) {
             Ok(value) => Ok(Some(value)),
             Err(env::VarError::NotPresent) => Ok(None),
             Err(env::VarError::NotUnicode(_)) => anyhow::bail!("invalid {name}"),
@@ -48,7 +49,12 @@ impl WakeConfig {
         }
     }
 
-    fn into_delivery(self, team_id: &str, bindings: &VercelBindings) -> Result<VercelHttpWakeDelivery> {
+    fn into_delivery(
+        self,
+        env: &impl ReadEnv,
+        team_id: &str,
+        bindings: &VercelBindings,
+    ) -> Result<VercelHttpWakeDelivery> {
         let credentials = self
             .projects
             .into_iter()
@@ -60,7 +66,7 @@ impl WakeConfig {
                         .any(|binding| binding.project_id == project.project_id),
                     "{VERCEL_WAKE_PROJECTS} must reference configured Vercel compatibility projects"
                 );
-                let protection_secret = env::var(&project.protection_secret_env).map_err(|_| {
+                let protection_secret = env.var(&project.protection_secret_env).map_err(|_| {
                     anyhow::anyhow!("missing or invalid protectionSecretEnv referenced by {VERCEL_WAKE_PROJECTS}")
                 })?;
                 Ok(VercelWakeCredential {
@@ -77,60 +83,61 @@ impl WakeConfig {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    let env = SystemEnv;
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .init();
-    let metrics = board_server::telemetry::init_metrics()?;
-    let audience = required("BOARD_OIDC_AUDIENCE")?;
+    let metrics = board_server::telemetry::init_metrics_with_env(&env)?;
+    let audience = required(&env, "BOARD_OIDC_AUDIENCE")?;
     let authority = TenantAuthority::discover(
-        &required("BOARD_OIDC_ISSUER")?,
+        &required(&env, "BOARD_OIDC_ISSUER")?,
         &audience,
-        &required("BOARD_TENANT")?,
-        &required("BOARD_SPICEDB_ENDPOINT")?,
-        required("BOARD_SPICEDB_TOKEN")?,
+        &required(&env, "BOARD_TENANT")?,
+        &required(&env, "BOARD_SPICEDB_ENDPOINT")?,
+        required(&env, "BOARD_SPICEDB_TOKEN")?,
     )
     .await?;
-    let authority = match env::var("BOARD_GITHUB_OIDC_AUDIENCE") {
+    let authority = match env.var("BOARD_GITHUB_OIDC_AUDIENCE") {
         Ok(audience) => authority.discover_github(&audience).await?,
         Err(env::VarError::NotPresent) => authority,
         Err(error) => return Err(error.into()),
     };
-    let options = async_nats::ConnectOptions::with_credentials_file(required("BOARD_NATS_CREDS")?).await?;
-    let nc = options.connect(required("BOARD_NATS_URL")?).await?;
+    let options = async_nats::ConnectOptions::with_credentials_file(required(&env, "BOARD_NATS_CREDS")?).await?;
+    let nc = options.connect(required(&env, "BOARD_NATS_URL")?).await?;
     let store = Store::open(async_nats::jetstream::new(nc.clone())).await?;
     store.provision_starter_definitions().await?;
     let queue = TaskQueue::open(&store).await?;
-    let reactors = board_server::reactors::Reactors::open(&store).await?;
+    let reactors = board_server::reactors::Reactors::open_with_env(&store, &env).await?;
     let gateway = Arc::new(Gateway {
         store: store.clone(),
         auth: Arc::new(authority),
     });
     let _micro = gateway.micro(&nc).await?;
-    let wake_config = WakeConfig::read()?;
-    let compat_board = env::var("BOARD_VERCEL_COMPAT_BOARD");
-    let (router, wakes) = match (compat_board.clone(), env::var("BOARD_VERCEL_COMPAT_URL")) {
+    let wake_config = WakeConfig::read(&env)?;
+    let compat_board = env.var("BOARD_VERCEL_COMPAT_BOARD");
+    let (router, wakes) = match (compat_board.clone(), env.var("BOARD_VERCEL_COMPAT_URL")) {
         (Ok(board), Ok(url)) => {
-            let team = match env::var("BOARD_VERCEL_COMPAT_TEAM") {
+            let team = match env.var("BOARD_VERCEL_COMPAT_TEAM") {
                 Ok(team) => Some(team),
                 Err(env::VarError::NotPresent) => None,
                 Err(error) => return Err(error.into()),
             };
-            let apps = match env::var("BOARD_VERCEL_COMPAT_APPS") {
+            let apps = match env.var("BOARD_VERCEL_COMPAT_APPS") {
                 Ok(apps) => serde_json::from_str(&apps).context("invalid BOARD_VERCEL_COMPAT_APPS")?,
                 Err(env::VarError::NotPresent) => Vec::new(),
                 Err(error) => return Err(error.into()),
             };
-            let projects = match env::var("BOARD_VERCEL_COMPAT_PROJECTS") {
+            let projects = match env.var("BOARD_VERCEL_COMPAT_PROJECTS") {
                 Ok(projects) => serde_json::from_str(&projects).context("invalid BOARD_VERCEL_COMPAT_PROJECTS")?,
                 Err(env::VarError::NotPresent) => Vec::new(),
                 Err(error) => return Err(error.into()),
             };
-            let users = match env::var("BOARD_VERCEL_COMPAT_USERS") {
+            let users = match env.var("BOARD_VERCEL_COMPAT_USERS") {
                 Ok(users) => serde_json::from_str(&users).context("invalid BOARD_VERCEL_COMPAT_USERS")?,
                 Err(env::VarError::NotPresent) => Vec::new(),
                 Err(error) => return Err(error.into()),
             };
-            let repositories = match env::var("BOARD_VERCEL_COMPAT_REPOSITORIES") {
+            let repositories = match env.var("BOARD_VERCEL_COMPAT_REPOSITORIES") {
                 Ok(repositories) => {
                     serde_json::from_str(&repositories).context("invalid BOARD_VERCEL_COMPAT_REPOSITORIES")?
                 }
@@ -149,7 +156,7 @@ async fn main() -> Result<()> {
                     let team = team
                         .as_deref()
                         .context("BOARD_VERCEL_COMPAT_TEAM is required for Vercel watcher wakes")?;
-                    let delivery = wake_config.into_delivery(team, &bindings)?;
+                    let delivery = wake_config.into_delivery(&env, team, &bindings)?;
                     let (router, wakes) =
                         gateway.router_with_vercel_wakes(&board, url, &audience, team, bindings, Arc::new(delivery))?;
                     (router, Some(wakes))
@@ -167,7 +174,7 @@ async fn main() -> Result<()> {
             anyhow::bail!("BOARD_VERCEL_COMPAT_BOARD and BOARD_VERCEL_COMPAT_URL must both be set")
         }
     };
-    let addr = env::var("BOARD_LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
+    let addr = env.var("BOARD_LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
     let listener = tokio::net::TcpListener::bind(addr).await?;
     let worker = async {
         let mut clock = tokio::time::interval(Duration::from_secs(1));

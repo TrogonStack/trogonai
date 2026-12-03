@@ -2,6 +2,9 @@
 #[path = "../src/test_support.rs"]
 mod common;
 
+use board_domain::issue::FieldValue;
+use board_domain::issue_catalog::{CatalogEntry, Definition, FieldRule};
+
 use anyhow::Result;
 use board_domain::{
     board::{AccessContext, BoardAction, Grant, Grantee, Permission, Principal},
@@ -19,8 +22,6 @@ const BOARD: &str = "brd-01jd0000000000000000000000";
 struct Scope(Caller);
 #[tokio::test]
 async fn typed_field_suggestions_follow_catalog_changes_and_dismiss_leaves_the_issue_alone() -> Result<()> {
-    use board_domain::issue::FieldValue;
-    use board_domain::issue_catalog::{CatalogEntry, Definition, FieldRule};
     let broker = common::Server::start().await;
     let store = Store::open(broker.jetstream().await).await?;
     let owner = caller("owner");

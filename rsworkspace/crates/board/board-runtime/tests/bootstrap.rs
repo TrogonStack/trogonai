@@ -1,6 +1,9 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 #[path = "../src/test_support.rs"]
 mod common;
+
+use board_domain::board::BoardCommand;
+use board_domain::thread::{ThreadCommand, ThreadState};
 use std::collections::BTreeSet;
 use std::time::Duration;
 
@@ -175,7 +178,6 @@ async fn tenant_permission_bootstraps_the_principal_and_role_changes_cap_existin
 
 #[tokio::test]
 async fn mutations_snapshot_sparse_positions_and_restore_threads_with_the_same_id() {
-    use board_domain::thread::{ThreadCommand, ThreadState};
     let server = common::Server::start().await;
     let js = server.jetstream().await;
     let store = Store::open(js.clone()).await.unwrap();
@@ -244,7 +246,6 @@ async fn mutations_snapshot_sparse_positions_and_restore_threads_with_the_same_i
 
 #[tokio::test]
 async fn read_snapshots_resume_at_the_last_applied_event_across_multiple_pages() {
-    use board_domain::board::BoardCommand;
     let server = common::Server::start().await;
     let js = server.jetstream().await;
     let store = Store::open(js.clone()).await.unwrap();

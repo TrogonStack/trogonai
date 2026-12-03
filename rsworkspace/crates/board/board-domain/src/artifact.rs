@@ -1,3 +1,4 @@
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 pub mod media;
 use crate::issue_form::Upload;
@@ -171,7 +172,6 @@ impl Artifacts {
             .unwrap_or_else(|| self.active.keys().copied().collect())
     }
     pub fn order_token(issue: &str, numbers: &[u64]) -> String {
-        use sha2::{Digest, Sha256};
         let mut digest = Sha256::new();
         digest.update(issue.as_bytes());
         for number in numbers {

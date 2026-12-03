@@ -3,6 +3,7 @@ use anyhow::{Context, Result};
 use board_domain::watcher::Owner;
 use reqwest::{Client, RequestBuilder, StatusCode};
 use serde_json::{Value, json};
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 pub(super) struct ProfileAuthority(pub(super) TestAuthority);
 
@@ -194,7 +195,7 @@ async fn vercel_profiles_preserve_a_verified_principal_and_fixed_handles() -> Re
     }
     let bare = json_response(post("Bare").header("x-board-avatar", avatar), StatusCode::CREATED).await?;
     assert!(bare["message"]["author"]["avatar"].is_null());
-    if let Some(cli) = std::env::var_os("BOARD_TEST_VERCEL_CLIENT") {
+    if let Some(cli) = SystemEnv.var_os("BOARD_TEST_VERCEL_CLIENT") {
         let output = tokio::process::Command::new("node")
             .arg(cli)
             .args([

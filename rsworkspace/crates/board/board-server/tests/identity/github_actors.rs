@@ -4,6 +4,7 @@ use board_runtime::Store;
 use reqwest::{Client, StatusCode};
 use serde_json::{Value, json};
 use std::path::PathBuf;
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 const REPOSITORY: &str = "acme/board-fixture";
 const CHANNEL: &str = "ci/workflow/result";
@@ -489,7 +490,7 @@ pub(super) async fn assert_repository_rename(
 }
 
 pub(super) async fn check_stock_sdk(mount: &str, token: &str) -> Result<()> {
-    let Some(package) = std::env::var_os("BOARD_TEST_VERCEL_PACKAGE") else {
+    let Some(package) = SystemEnv.var_os("BOARD_TEST_VERCEL_PACKAGE") else {
         return Ok(());
     };
     let package = PathBuf::from(package).canonicalize()?;

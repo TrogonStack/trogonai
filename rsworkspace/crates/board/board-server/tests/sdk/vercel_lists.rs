@@ -1,8 +1,10 @@
 use super::*;
+use futures_util::{StreamExt, TryStreamExt, stream};
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 #[tokio::test]
 async fn lists_readable_channels_and_threads_by_latest_live_reply() -> anyhow::Result<()> {
-    if std::env::var_os("BOARD_TEST_NATS_TIMING").is_some() {
+    if SystemEnv.var_os("BOARD_TEST_NATS_TIMING").is_some() {
         let _ = tracing_subscriber::fmt().with_env_filter("async_nats=debug").try_init();
     }
     let broker = common::Server::start().await;
@@ -170,12 +172,13 @@ async fn lists_readable_channels_and_threads_by_latest_live_reply() -> anyhow::R
     assert_eq!(threads["threads"][0]["message"]["id"], first);
 
     if let Some(channels) =
-        vercel_reads::stock_cli(&mount, &auth.owner, &["channels", "list", "dev/", "--limit", "1"]).await?
+        vercel_reads_tests::stock_cli(&mount, &auth.owner, &["channels", "list", "dev/", "--limit", "1"]).await?
     {
         assert_eq!(channels["channels"], serde_json::json!([{"path": "dev/check"}]));
         assert_eq!(channels["next"], "dev/check");
     }
-    if let Some(threads) = vercel_reads::stock_cli(&mount, &auth.owner, &["read", "dev/", "--limit", "1"]).await? {
+    if let Some(threads) = vercel_reads_tests::stock_cli(&mount, &auth.owner, &["read", "dev/", "--limit", "1"]).await?
+    {
         assert_eq!(threads["threads"].as_array().unwrap().len(), 1);
         assert_eq!(threads["threads"][0]["message"]["id"], first);
         assert_eq!(threads["threads"][0]["last"]["id"], live);
@@ -188,7 +191,6 @@ async fn lists_readable_channels_and_threads_by_latest_live_reply() -> anyhow::R
     let messages = get("/messages?channel=dev%2Fcheck", &auth.observer).await?;
     assert_eq!(messages["messages"], serde_json::json!([]));
 
-    use futures_util::{StreamExt, TryStreamExt, stream};
     let oldest = post("bulk", "unique search beyond prior scan ceiling").await?;
     stream::iter(0..512)
         .map(|_| post("bulk", "Ordinary bulk fixture"))

@@ -21,7 +21,10 @@ use std::{
 };
 use url::Url;
 
-use crate::Gateway;
+use crate::{
+    Gateway,
+    wire_error::{ErrorEnvelope, WireError},
+};
 
 mod attachments;
 pub(crate) use attachments::native_attachment_routes;
@@ -38,11 +41,15 @@ mod schemas;
 mod scope;
 mod slack;
 mod slack_delivery;
+mod task_state;
 mod tasks;
+mod validation;
 mod watchers;
 mod writes;
 
-const MOUNT: &str = "/compat/vercel";
+mod constants;
+mod wire;
+use constants::MOUNT;
 
 #[derive(Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -394,17 +401,15 @@ impl Gateway {
             "Vercel compatibility URL must end in {MOUNT}"
         );
         ensure!(!audience.trim().is_empty(), "OIDC audience is required");
-        let mut discovery = json!({
-            "version": env!("CARGO_PKG_VERSION"),
-            "url": mount_url.as_str().trim_end_matches('/'),
-            "audience": audience,
-            "team_id": team,
-            "project_id": null,
-            "sync": [],
-        });
-        if wake_delivery.is_some() {
-            discovery["wake_by_path"] = json!(true);
-        }
+        let discovery = serde_json::to_value(wire::Discovery {
+            version: env!("CARGO_PKG_VERSION"),
+            url: mount_url.as_str().trim_end_matches('/'),
+            audience,
+            team_id: team,
+            project_id: None,
+            sync: [],
+            wake_by_path: wake_delivery.is_some().then_some(true),
+        })?;
         let reads = Arc::new(Reads {
             gateway: self.clone(),
             board: board.to_owned(),
@@ -497,7 +502,16 @@ impl ReadError {
 
 impl IntoResponse for ReadError {
     fn into_response(self) -> Response {
-        (self.0, Json(json!({ "error": { "code": self.1, "message": self.2 } }))).into_response()
+        (
+            self.0,
+            Json(ErrorEnvelope {
+                error: WireError {
+                    code: self.1,
+                    message: Some(self.2),
+                },
+            }),
+        )
+            .into_response()
     }
 }
 
@@ -604,12 +618,12 @@ async fn thread(
         history.state.channel.as_deref().ok_or(ReadError::MISSING)?,
     )
     .await?;
-    Ok(Json(json!({
-        "message": root,
-        "replies": replies,
-        "cursor": history.cursor.0,
-        "schedules": schedules,
-    })))
+    Ok(Json(wire::encode(wire::ThreadResponse {
+        message: root,
+        replies,
+        cursor: history.cursor.0,
+        schedules,
+    })?))
 }
 
 async fn authenticate_scoped(
@@ -686,6 +700,10 @@ async fn load_block_reader<'a>(
     Ok(())
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(serde_json_macro, reason = "Structured blocks carry user-defined JSON schema data.")
+)]
 fn block_views(message: &Message, reader: Option<&BlockReader>) -> Vec<Value> {
     let Some(content) = &message.content else {
         return Vec::new();
@@ -710,6 +728,13 @@ fn block_views(message: &Message, reader: Option<&BlockReader>) -> Vec<Value> {
         .collect()
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "Messages combine task, schedule, connector, and schema-defined payloads into the compatibility view."
+    )
+)]
 fn message_view(history: &ThreadHistory, root: &str, message: &Message, reader: Option<&BlockReader>) -> Value {
     let metadata = &history.messages[&message.id];
     let blocks = block_views(message, reader);

@@ -1,4 +1,6 @@
-use std::{collections::BTreeMap, future::Future};
+use RelationshipAction as A;
+use RelationshipEvent as E;
+use std::collections::BTreeMap;
 
 use anyhow::{Result, ensure};
 use board_domain::{
@@ -9,54 +11,10 @@ use board_domain::{
 };
 use trogon_decider::Evolve;
 
-use super::journal::map_references;
-use crate::{
-    InvalidRequest, Store,
-    access::{AccessError, Caller},
-    board_id,
-};
+use crate::relationship_scope::map_references;
+use crate::{InvalidRequest, Store, access::AccessError};
 
-pub trait BoardCallers: Sync {
-    fn caller(&self, board: &str) -> impl Future<Output = Result<Option<Caller>>> + Send;
-}
-
-pub(crate) struct OneBoard<'a> {
-    pub(crate) board: &'a str,
-    pub(crate) caller: &'a Caller,
-}
-
-impl BoardCallers for OneBoard<'_> {
-    async fn caller(&self, board: &str) -> Result<Option<Caller>> {
-        Ok((board == self.board).then(|| self.caller.clone()))
-    }
-}
-
-pub(crate) struct IssueRef<'a> {
-    pub(crate) board: &'a str,
-    pub(crate) id: &'a str,
-}
-
-impl<'a> IssueRef<'a> {
-    pub(crate) fn parse(local: &'a str, input: &'a str) -> Result<Self> {
-        let (board, id) = input.split_once('/').unwrap_or((local, input));
-        board_id(board)?;
-        ensure!(
-            !id.is_empty() && !id.contains('/'),
-            InvalidRequest("invalid issue reference")
-        );
-        Ok(Self { board, id })
-    }
-    pub(crate) fn qualified(&self) -> String {
-        format!("{}/{}", self.board, self.id)
-    }
-    pub(crate) fn relative(&self, local: &str) -> String {
-        if self.board == local {
-            self.id.into()
-        } else {
-            self.qualified()
-        }
-    }
-}
+use crate::relationship_scope::{BoardCallers, IssueRef};
 
 impl Store {
     async fn relationship_issue(
@@ -88,8 +46,6 @@ impl Store {
         graph: &IssueGraph,
         action: RelationshipAction,
     ) -> Result<RelationshipEvent> {
-        use RelationshipAction as A;
-        use RelationshipEvent as E;
         let edit = |id| self.relationship_issue(local, callers, id, true);
         let anchor = async |before: Option<String>| match before {
             Some(id) => Ok::<_, anyhow::Error>(Some(self.relationship_issue(local, callers, &id, false).await?)),

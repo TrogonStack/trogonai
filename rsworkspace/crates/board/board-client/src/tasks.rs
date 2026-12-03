@@ -1,9 +1,24 @@
 use std::collections::BTreeMap;
+use std::io::Read;
+#[cfg(unix)]
+use std::os::unix::{
+    fs::{MetadataExt, OpenOptionsExt},
+    process::ExitStatusExt,
+};
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail, ensure};
+#[cfg(unix)]
+use nix::{
+    sys::signal::{Signal, killpg},
+    unistd::Pid,
+};
 use serde::Deserialize;
 use tokio::process::{Child, Command};
+#[cfg(unix)]
+use tokio::signal::unix::{SignalKind, signal};
 
 use crate::{BoardClient, board::v1 as api};
 use api::change_task_request::Action;
@@ -158,10 +173,6 @@ async fn claim(
 async fn stop(child: &mut Child) {
     #[cfg(unix)]
     if let Some(id) = child.id() {
-        use nix::{
-            sys::signal::{Signal, killpg},
-            unistd::Pid,
-        };
         let _ = killpg(Pid::from_raw(id as i32), Signal::SIGKILL);
     }
     let _ = child.start_kill();
@@ -170,7 +181,6 @@ async fn stop(child: &mut Child) {
 
 #[cfg(unix)]
 async fn interrupted() -> Result<i32> {
-    use tokio::signal::unix::{SignalKind, signal};
     let mut term = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     tokio::select! {
@@ -219,7 +229,6 @@ pub struct RunOutputs<'a> {
 
 impl RunOutputs<'_> {
     async fn publish(&self, client: &BoardClient, board: &str, id: &str, epoch: u64) -> Result<()> {
-        use std::io::Read;
         let mut outputs = Vec::new();
         let mut remaining = 256 * 1024;
         for path in self.paths {
@@ -236,12 +245,10 @@ impl RunOutputs<'_> {
             open.read(true);
             #[cfg(unix)]
             {
-                use std::os::unix::fs::OpenOptionsExt;
                 open.custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK);
             }
             #[cfg(windows)]
             {
-                use std::os::windows::fs::OpenOptionsExt;
                 open.custom_flags(0x00200000); // FILE_FLAG_OPEN_REPARSE_POINT
             }
             let file = open.open(path).with_context(|| format!("read worker output {name}"))?;
@@ -252,7 +259,6 @@ impl RunOutputs<'_> {
             );
             #[cfg(unix)]
             {
-                use std::os::unix::fs::MetadataExt;
                 ensure!(metadata.nlink() == 1, "worker output must be a single-link file");
             }
             let mut body = String::new();
@@ -366,7 +372,6 @@ pub async fn run_with_outputs(
                 let status = exited?;
                 #[cfg(unix)]
                 {
-                    use std::os::unix::process::ExitStatusExt;
                     break status.code().unwrap_or_else(|| 128 + status.signal().unwrap_or(1));
                 }
                 #[cfg(not(unix))]
@@ -465,26 +470,4 @@ pub async fn run_with_outputs(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn worker_receives_task_id_and_explicitly_removes_parent_bearer() {
-        let command = worker_command("worker", &[], "thread");
-        let env = command
-            .as_std()
-            .get_envs()
-            .collect::<std::collections::BTreeMap<_, _>>();
-        assert!(matches!(env.get(std::ffi::OsStr::new("BOARD_TOKEN")), Some(None)));
-        assert!(matches!(env.get(std::ffi::OsStr::new("BOARD_TASK")),Some(Some(id)) if *id=="thread"));
-    }
-    #[test]
-    fn plan_parser_rejects_unknown_fields_including_nested_references() {
-        assert!(parse_plan(br#"[{"text":"ship","need":[]}]"#).is_err());
-        assert!(parse_plan(br#"[{"text":"ship","needs":[{"key":"work","typo":true}]}]"#).is_err());
-        let rows = parse_plan(
-            br#"[{"key":"work","text":"write"},{"text":"review","needs":[{"key":"work"}],"for":"reviewer"}]"#,
-        )
-        .unwrap();
-        assert_eq!(rows[1].assignee.as_deref(), Some("reviewer"));
-    }
-}
+mod tests;

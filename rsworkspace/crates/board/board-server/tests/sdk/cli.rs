@@ -3,6 +3,7 @@ use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{path::PathBuf, sync::Arc};
 use tokio::process::Command;
+use trogon_std::env::{ReadEnv, SystemEnv};
 use ulid::Ulid;
 
 struct Cli {
@@ -54,7 +55,8 @@ async fn fixture() -> Result<(Cli, common::Server, tokio::task::JoinHandle<std::
     let endpoint = format!("http://{}", listener.local_addr()?);
     let server = tokio::spawn(async move { axum::serve(listener, gateway.router()).await });
     let cli = Cli {
-        path: std::env::var_os("BOARD_TEST_CLI")
+        path: SystemEnv
+            .var_os("BOARD_TEST_CLI")
             .map(PathBuf::from)
             .unwrap_or_else(|| {
                 PathBuf::from(env!("CARGO_MANIFEST_DIR"))

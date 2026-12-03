@@ -5,7 +5,8 @@ cargo_build_script(
     name = "board-server_bs",
     srcs = [
         "build.rs",
-        "//rsworkspace/crates/board/board-client:descriptor.rs",
+        "//rsworkspace/crates/board/board-client:descriptor/constants.rs",
+        "//rsworkspace/crates/board/board-client:descriptor/mod.rs",
     ],
     build_script_env = {"BOARD_PROTO_DESCRIPTOR": "$(execpath //proto:board_descriptor_set)"},
     crate_root = "build.rs",

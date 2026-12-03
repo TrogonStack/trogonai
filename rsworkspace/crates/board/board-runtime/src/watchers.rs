@@ -23,6 +23,14 @@ use tokio::sync::Mutex;
 use trogon_decider::{EventData, EventDecode};
 use trogon_decider_nats::{ensure_bucket, ensure_stream};
 
+#[derive(Serialize)]
+struct DeadLetterPayload<'a> {
+    board: &'a str,
+    watcher: &'a str,
+    cursor: &'a Cursor,
+    attempts: u32,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct DeliveryState {
     after: Cursor,
@@ -267,7 +275,12 @@ impl Watchers {
                         .saturating_add(1);
                     if failures > retry_limit {
                         let dlq = format!("board.v1.watchers.dlq.{id}");
-                        let body = serde_json::json!({"board":board,"watcher":id,"cursor":cursor,"attempts":failures});
+                        let body = DeadLetterPayload {
+                            board,
+                            watcher: id,
+                            cursor: &cursor,
+                            attempts: failures,
+                        };
                         let mut headers = HeaderMap::new();
                         headers.insert("Nats-Msg-Id", format!("{key}.{}", cursor.0).as_str());
                         self.store

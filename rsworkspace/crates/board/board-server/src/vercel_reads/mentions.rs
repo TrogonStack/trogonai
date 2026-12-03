@@ -6,7 +6,7 @@ use std::{
 use board_domain::thread::Content;
 use board_runtime::{access::Caller, thread_history::ThreadHistory};
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::{
     ReadError, Reads, author_parts,
@@ -14,7 +14,7 @@ use super::{
     scope::Scope,
 };
 
-pub(super) const MAX_MESSAGE_TEXT_UTF16: usize = 10_000;
+pub(super) use crate::vercel_reads::constants::MENTIONS_MAX_MESSAGE_TEXT_UTF16 as MAX_MESSAGE_TEXT_UTF16;
 
 #[derive(Clone, Serialize)]
 struct MentionActor {
@@ -34,9 +34,9 @@ struct Mention {
 pub(super) struct SettledMentions(Vec<Mention>);
 
 impl SettledMentions {
-    pub(super) fn add_to(self, response: &mut Value, kept: &str) {
+    pub(super) fn add_to(self, response: &mut Value, kept: &str) -> Result<(), ReadError> {
         if self.0.is_empty() {
-            return;
+            return Ok(());
         }
         let recorded: BTreeSet<_> = tokens(kept)
             .into_iter()
@@ -53,7 +53,8 @@ impl SettledMentions {
                 mention.candidates.push(actor);
             }
         }
-        response["mentions"] = json!(mentions);
+        response["mentions"] = super::wire::encode(mentions)?;
+        Ok(())
     }
 }
 

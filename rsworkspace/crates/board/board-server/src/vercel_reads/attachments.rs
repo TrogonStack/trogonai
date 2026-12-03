@@ -15,24 +15,16 @@ use board_runtime::{
     attachments::{ATTACHMENT_LIMIT, AttachmentError},
 };
 use http::{HeaderMap, StatusCode, header};
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
-use serde_json::{Value, json};
+use percent_encoding::{percent_decode_str, utf8_percent_encode};
+use serde_json::Value;
 use tokio_util::io::ReaderStream;
 
 use super::{ReadError, Reads, authenticate_scoped, scope::Scope};
 
-const INVALID_FILENAME: ReadError = ReadError(
-    StatusCode::BAD_REQUEST,
-    "invalid_request",
-    "x-board-filename must be URI-encoded",
-);
-const MISSING: ReadError = ReadError(StatusCode::NOT_FOUND, "attachment_not_found", "attachment not found");
-const TOO_LARGE: ReadError = ReadError(
-    StatusCode::PAYLOAD_TOO_LARGE,
-    "too_large",
-    "attachments are at most 4 MB",
-);
-const FILENAME_ENCODING: &AsciiSet = &NON_ALPHANUMERIC.remove(b'.').remove(b'-').remove(b'_').remove(b'~');
+use crate::vercel_reads::constants::{
+    ATTACHMENTS_FILENAME_ENCODING as FILENAME_ENCODING, ATTACHMENTS_INVALID_FILENAME as INVALID_FILENAME,
+    ATTACHMENTS_MISSING as MISSING, ATTACHMENTS_TOO_LARGE as TOO_LARGE,
+};
 
 pub(super) async fn upload(
     State(reads): State<Arc<Reads>>,
@@ -106,7 +98,12 @@ async fn upload_for(
         .upload_attachment(board, caller, name.as_deref(), media_type, &bytes)
         .await
         .map_err(attachment_error)?;
-    Ok((StatusCode::CREATED, Json(json!({ "attachment": attachment }))))
+    Ok((
+        StatusCode::CREATED,
+        Json(crate::vercel_reads::wire::encode(
+            crate::vercel_reads::wire::AttachmentResponse { attachment },
+        )?),
+    ))
 }
 
 pub(super) async fn download(
@@ -175,7 +172,7 @@ async fn native_upload(
         .await
     {
         Ok(caller) => caller,
-        Err(error) => return crate::transport::failure(error),
+        Err(error) => return crate::wire_error::failure(error),
     };
     upload_for(&gateway.store, &board, &caller, &parts.headers, body)
         .await
@@ -189,7 +186,7 @@ async fn native_download(
 ) -> Response {
     let caller = match gateway.caller(&connectrpc::RequestContext::new(headers), &board).await {
         Ok(caller) => caller,
-        Err(error) => return crate::transport::failure(error),
+        Err(error) => return crate::wire_error::failure(error),
     };
     download_for(&gateway.store, &board, &caller, &id, None)
         .await

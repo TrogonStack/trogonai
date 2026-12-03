@@ -2,6 +2,8 @@
 #[path = "../src/test_support.rs"]
 mod common;
 
+use board_domain::artifact::{ArtifactKind, ArtifactRequest, NewArtifact};
+
 use board_domain::{
     board::{AccessContext, BoardAction, Permission, Principal},
     issue::{IssueError, NewIssue},
@@ -259,7 +261,6 @@ async fn submitted_artifact_references_require_live_same_channel_evidence() {
             .is_err()
     );
     assert_eq!(store.list_issues(BOARD, &owner).await.unwrap().len(), 2);
-    use board_domain::artifact::{ArtifactKind, ArtifactRequest, NewArtifact};
     for issue in [&visible, &hidden] {
         let created = store
             .mutate_issue_artifact(

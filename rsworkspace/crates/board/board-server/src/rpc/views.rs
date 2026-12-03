@@ -1,8 +1,9 @@
 use super::*;
+use api::IssueInboxScope as Wire;
+use api::multi_select_swimlane::Field;
 use board_runtime::views::{Inbox, SavedView, ViewError, ViewSpec};
 
 fn requested_inbox(value: api::IssueInboxScope) -> Option<Inbox> {
-    use api::IssueInboxScope as Wire;
     match value {
         Wire::Unspecified => None,
         Wire::All => Some(Inbox::All),
@@ -104,7 +105,6 @@ impl Gateway {
             .into_option()
             .map(|options| {
                 if let Some(group) = options.multi_select_swimlane.as_option() {
-                    use api::multi_select_swimlane::Field;
                     let id = match &group.field {
                         Some(Field::BoardFieldId(id) | Field::TenantFieldId(id)) => id,
                         None => return Err(invalid("missing multi-select swimlane field")),

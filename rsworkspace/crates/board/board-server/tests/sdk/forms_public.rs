@@ -1,3 +1,4 @@
+use base64::{Engine, engine::general_purpose::STANDARD};
 use board_client::{BoardClient, board::v1 as api};
 use connectrpc::ErrorCode;
 use serde_json::json;
@@ -48,7 +49,6 @@ pub async fn verify(
         .unwrap()
         .into_owned();
     assert!(visible.forms.contains(&form));
-    use base64::{Engine, engine::general_purpose::STANDARD};
     let file_bytes: Vec<_> = (0..256 * 1024).map(|i| ((i * 17 + i / 53) % 256) as u8).collect();
     let filename = "résumé Ω.html";
     let file = json!({"name":filename, "content":STANDARD.encode(&file_bytes)});

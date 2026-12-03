@@ -16,7 +16,7 @@ use board_runtime::{
 };
 use http::{HeaderMap, StatusCode};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::time::Instant;
 
 use super::{
@@ -121,7 +121,9 @@ pub(in crate::vercel_reads) async fn claim(
             Scan::Changed | Scan::Empty => {
                 let remaining = deadline.saturating_duration_since(Instant::now());
                 if remaining.is_zero() {
-                    return Ok(Json(json!({"task":null})));
+                    return Ok(Json(super::super::wire::encode(super::super::wire::TaskResponse {
+                        task: Option::<Value>::None,
+                    })?));
                 }
                 tokio::time::sleep(pause.min(remaining)).await;
                 pause = (pause * 2).min(Duration::from_secs(1));

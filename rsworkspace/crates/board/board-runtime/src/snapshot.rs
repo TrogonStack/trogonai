@@ -1,5 +1,4 @@
 use std::io;
-use std::num::NonZeroU64;
 use std::sync::{
     Arc,
     atomic::{AtomicU64, Ordering},
@@ -17,7 +16,8 @@ use trogon_std::UuidV7Generator;
 
 use crate::{Store, aggregate::Aggregate};
 
-pub(super) const PAGE: NonZeroU64 = NonZeroU64::new(64).unwrap();
+mod constants;
+pub(super) use constants::PAGE;
 type CommandSnapshots<'a> =
     Snapshots<'a, AggregateSnapshot, FrequencySnapshot, TokioSnapshotTaskScheduler, DiscardAndReplaySnapshotFailure>;
 

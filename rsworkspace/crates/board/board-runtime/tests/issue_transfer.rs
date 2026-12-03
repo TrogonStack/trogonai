@@ -2,6 +2,11 @@
 #[path = "../src/test_support.rs"]
 mod common;
 
+use board_runtime::issues::suggestions::{Action, CloseReason, Command, Proposal, State};
+use board_runtime::issues::transfers::TransferError;
+use board_runtime::issues::work::{LinkRequest, WorkKind};
+use board_runtime::tasks::{ClaimNext, TaskQueue};
+
 use anyhow::Result;
 use board_domain::{
     artifact::{ArtifactKind, ArtifactPatch, ArtifactRequest, NewArtifact},
@@ -69,7 +74,6 @@ async fn boards(store: &Store, caller: &Caller) -> Result<()> {
 
 #[tokio::test]
 async fn deleting_enrolled_issues_clears_ready_and_claimed_work() -> Result<()> {
-    use board_runtime::tasks::{ClaimNext, TaskQueue};
     let broker = common::Server::start().await;
     let store = Store::open(broker.jetstream().await).await?;
     let who = owner();
@@ -359,8 +363,6 @@ async fn a_transfer_preserves_identity_and_artifact_history_and_hides_the_old_co
 
 #[tokio::test]
 async fn enrolled_lease_and_racing_transfer_leave_exactly_one_destination_number() -> Result<()> {
-    use board_runtime::issues::transfers::TransferError;
-    use board_runtime::tasks::{ClaimNext, TaskQueue};
     let broker = common::Server::start().await;
     let js = broker.jetstream().await;
     let store = Store::open(js.clone()).await?;
@@ -432,10 +434,6 @@ async fn enrolled_lease_and_racing_transfer_leave_exactly_one_destination_number
 
 #[tokio::test]
 async fn linked_work_remains_on_the_source_and_aliases_follow_a_return_transfer() -> Result<()> {
-    use board_runtime::issues::{
-        transfers::TransferError,
-        work::{LinkRequest, WorkKind},
-    };
     let broker = common::Server::start().await;
     let store = Store::open(broker.jetstream().await).await?;
     let caller = owner();
@@ -514,7 +512,6 @@ async fn linked_work_remains_on_the_source_and_aliases_follow_a_return_transfer(
 
 #[tokio::test]
 async fn destination_reply_ids_stay_unique_when_posting_races_a_transfer() -> Result<()> {
-    use board_runtime::issues::transfers::TransferError;
     let broker = common::Server::start().await;
     let js = broker.jetstream().await;
     let store = Store::open(js.clone()).await?;
@@ -551,7 +548,6 @@ async fn destination_reply_ids_stay_unique_when_posting_races_a_transfer() -> Re
 
 #[tokio::test]
 async fn triage_history_keeps_duplicate_targets_scoped_and_revalidates_pending_labels() -> Result<()> {
-    use board_runtime::issues::suggestions::{Action, CloseReason, Command, Proposal, State};
     let broker = common::Server::start().await;
     let js = broker.jetstream().await;
     let store = Store::open(js.clone()).await?;

@@ -1,15 +1,11 @@
 use board_domain::thread::ActorProfile;
-use http::{HeaderMap, StatusCode};
+use http::HeaderMap;
 use sfv::{BareItem, Item, Parser, Version};
 use url::Url;
 
 use super::ReadError;
 
-pub(super) const INVALID: ReadError = ReadError(
-    StatusCode::BAD_REQUEST,
-    "invalid_profile",
-    "invalid Vercel profile header",
-);
+pub(super) use crate::vercel_reads::constants::PROFILE_INVALID as INVALID;
 
 pub(super) fn parse(headers: &HeaderMap) -> Result<Option<ActorProfile>, ReadError> {
     let all = headers.get_all("x-board-profile");

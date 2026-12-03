@@ -11,6 +11,7 @@ workspace = true
 doctest = false
 
 [dependencies]
+trogon-std = { workspace = true }
 anyhow = { workspace = true }
 buffa = { workspace = true }
 buffa-types = { workspace = true }

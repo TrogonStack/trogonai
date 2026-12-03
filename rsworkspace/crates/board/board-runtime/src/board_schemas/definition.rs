@@ -2,23 +2,8 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 
-const MAX_BYTES: usize = 32_768;
-const MAX_NODES: usize = 512;
-const MAX_SUBSCHEMAS: usize = 64;
-const MAX_DEPTH: usize = 16;
-
-const TYPES: &[&str] = &["object", "array", "string", "number", "integer", "boolean", "null"];
-const FORMATS: &[&str] = &[
-    "date-time",
-    "date",
-    "time",
-    "email",
-    "uri",
-    "uuid",
-    "hostname",
-    "ipv4",
-    "ipv6",
-];
+mod constants;
+use constants::{FORMATS, MAX_BYTES, MAX_DEPTH, MAX_NODES, MAX_SUBSCHEMAS, TYPES};
 
 #[derive(Clone, Copy)]
 enum Place {

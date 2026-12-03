@@ -1,5 +1,6 @@
 use super::{api, invalid, service_error};
 use crate::Gateway;
+use api::change_issue_relationships_request::Action;
 use board_domain::issue_relationships::{IssueRelationships, RelationshipAction, RelationshipError};
 use connectrpc::{ConnectError, ErrorCode, RequestContext, Response, ServiceRequest, ServiceResult};
 
@@ -99,7 +100,6 @@ impl Gateway {
         ctx: RequestContext,
         input: ServiceRequest<'_, api::ChangeIssueRelationshipsRequest>,
     ) -> ServiceResult<api::IssueRelationships> {
-        use api::change_issue_relationships_request::Action;
         let req = input.to_owned_message();
         self.caller(&ctx, &req.board_id).await?;
         let action = match req.action.ok_or_else(|| invalid("relationship action is required"))? {

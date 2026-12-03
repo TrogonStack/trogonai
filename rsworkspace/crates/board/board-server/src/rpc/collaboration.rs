@@ -1,4 +1,5 @@
 use super::{Gateway, RpcResult, api, event_out, invalid, service_error};
+use api::change_issue_collaboration_request::Action as Wire;
 use board_domain::{
     conversation::ConversationAction as Action,
     thread::{ThreadAction, ThreadError, ThreadState},
@@ -63,7 +64,6 @@ impl Gateway {
         ctx: RequestContext,
         input: ServiceRequest<'_, api::ChangeIssueCollaborationRequest>,
     ) -> ServiceResult<api::IssueCollaboration> {
-        use api::change_issue_collaboration_request::Action as Wire;
         let p = input.to_owned_message();
         let caller = self.caller(&ctx, &p.board_id).await?;
         let (id, _) = Box::pin(self.store.discussion(&p.board_id, &caller, &p.issue_id))

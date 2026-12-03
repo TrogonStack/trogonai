@@ -1,14 +1,15 @@
-use super::{api, vercel_schemas::Fixture};
+use super::{api, vercel_schemas_tests::Fixture};
 use anyhow::{Context, ensure};
+use api::mutate_board_request::Action;
 use std::path::PathBuf;
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 #[tokio::test]
 #[ignore = "requires BOARD_TEST_VERCEL_PACKAGE pointing to an installed @vercel/board package"]
 async fn stock_vercel_sdk_exchanges_slack_posts_and_delivery_receipts() -> anyhow::Result<()> {
-    use api::mutate_board_request::Action;
-
     let package = PathBuf::from(
-        std::env::var_os("BOARD_TEST_VERCEL_PACKAGE")
+        SystemEnv
+            .var_os("BOARD_TEST_VERCEL_PACKAGE")
             .context("set BOARD_TEST_VERCEL_PACKAGE to the installed @vercel/board directory")?,
     )
     .canonicalize()?;

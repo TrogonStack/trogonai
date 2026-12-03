@@ -18,8 +18,8 @@ use board_runtime::{
 };
 use connectrpc::ErrorCode;
 use http::{HeaderMap, StatusCode};
-use serde::{Deserialize, Deserializer, de::DeserializeOwned};
-use serde_json::{Value, json};
+use serde::{Deserialize, de::DeserializeOwned};
+use serde_json::Value;
 use std::sync::Arc;
 
 use super::{
@@ -33,22 +33,10 @@ use super::{
     scope::{Scope, channel_of},
 };
 
-pub(super) const INVALID: ReadError = ReadError(
-    StatusCode::BAD_REQUEST,
-    "invalid_request",
-    "invalid message write parameters",
-);
-pub(super) const FORBIDDEN: ReadError = ReadError(StatusCode::FORBIDDEN, "forbidden", "message write is forbidden");
-const REVISION_CONFLICT: ReadError = ReadError(
-    StatusCode::CONFLICT,
-    "revision_conflict",
-    "message changed since the requested revision",
-);
-const UNSUPPORTED: ReadError = ReadError(
-    StatusCode::NOT_IMPLEMENTED,
-    "not_supported",
-    "external sync is unavailable for this write",
-);
+pub(super) use crate::vercel_reads::constants::{WRITES_FORBIDDEN as FORBIDDEN, WRITES_INVALID as INVALID};
+use crate::vercel_reads::constants::{
+    WRITES_REVISION_CONFLICT as REVISION_CONFLICT, WRITES_UNSUPPORTED as UNSUPPORTED,
+};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -88,10 +76,6 @@ struct DeleteBody {
     revision: Option<u64>,
 }
 
-pub(super) fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(de: D) -> Result<Option<T>, D::Error> {
-    T::deserialize(de).map(Some)
-}
-
 pub(super) fn parse_body<T: DeserializeOwned>(body: &[u8]) -> Result<T, ReadError> {
     serde_json::from_slice(body).map_err(|_| INVALID)
 }
@@ -120,24 +104,7 @@ pub(super) fn parse_content(text: String, has_attachments: bool) -> Result<Conte
     })
 }
 
-pub(super) fn validates_channel(channel: &str) -> bool {
-    channel.len() <= 2048 && channel.split('/').all(|segment| ascii_name(segment, b"_-"))
-}
-
-fn ascii_name(value: &str, punctuation: &[u8]) -> bool {
-    let alphanumeric = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
-    value.bytes().next().is_some_and(alphanumeric) && value.bytes().all(|b| alphanumeric(b) || punctuation.contains(&b))
-}
-
-pub(super) fn validates_labels(labels: &Labels) -> bool {
-    labels.iter().all(|(key, value)| {
-        valid_label_key(key) && value.encode_utf16().count() <= 256 && !value.chars().any(char::is_control)
-    })
-}
-
-pub(super) fn valid_label_key(key: &str) -> bool {
-    key.len() <= 64 && ascii_name(key, b"_.-") && !matches!(key, "constructor" | "prototype")
-}
+pub(super) use super::validation::{present, valid_label_key, validates_channel, validates_labels};
 
 pub(super) fn canonical_client_id(id: String, reads: &Reads, caller: &Caller) -> Result<String, ReadError> {
     if id.is_empty() || id.encode_utf16().count() > 200 || id.contains('\0') || id.starts_with("sync:") {
@@ -308,11 +275,11 @@ pub(super) async fn create(
     load_block_reader(&reads, &mut blocks, [message]).await?;
     let mut view = message_view(&history, &receipt.thread_id, message, blocks.as_ref());
     refresh_message_authors(&reads, &caller, scope.as_ref(), [&mut view]).await?;
-    let mut response = json!({ "message": view });
+    let mut response = crate::vercel_reads::wire::encode(crate::vercel_reads::wire::MessageResponse { message: view })?;
     settled.add_to(
         &mut response,
         message.content.as_ref().map_or("", |content| &content.markdown),
-    );
+    )?;
     Ok((StatusCode::CREATED, Json(response)))
 }
 
@@ -389,7 +356,9 @@ async fn change(
         }
         if message.is_deleted() {
             if content.is_none() {
-                return Ok(Json(json!({"ok":true})));
+                return Ok(Json(crate::vercel_reads::wire::encode(
+                    crate::vercel_reads::wire::OkResponse { ok: true },
+                )?));
             }
             return Err(ReadError(
                 StatusCode::BAD_REQUEST,
@@ -429,9 +398,10 @@ async fn change(
         };
         match Box::pin(store.write_vercel_message(&reads.board, writer, &thread, None, action)).await {
             Ok(_) => {
-                let mut response = json!({"ok": true});
+                let mut response =
+                    crate::vercel_reads::wire::encode(crate::vercel_reads::wire::OkResponse { ok: true })?;
                 if let (Some(mentions), Some(content)) = (mentions, content) {
-                    mentions.add_to(&mut response, &content.markdown);
+                    mentions.add_to(&mut response, &content.markdown)?;
                 }
                 return Ok(Json(response));
             }

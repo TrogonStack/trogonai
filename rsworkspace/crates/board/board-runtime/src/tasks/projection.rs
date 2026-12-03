@@ -1,3 +1,4 @@
+use board_domain::task::TaskEvent;
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result, ensure};
@@ -273,7 +274,6 @@ impl TaskQueue<'_> {
         Ok(())
     }
     async fn reconcile_event(&self, board: &str, event: &ThreadEvent) -> Result<()> {
-        use board_domain::task::TaskEvent;
         let id = &event.thread_id;
         if event.message.id != *id {
             return Ok(());

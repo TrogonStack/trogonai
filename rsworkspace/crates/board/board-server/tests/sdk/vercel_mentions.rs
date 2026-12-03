@@ -1,4 +1,6 @@
 use super::*;
+use board_domain::board::{BoardAction, ChannelPattern, Grant, Grantee};
+use board_domain::thread::{ActorProfile, Content, ThreadAction};
 
 #[tokio::test]
 async fn vercel_writes_settle_visible_mentions_and_leave_code_untouched() -> anyhow::Result<()> {
@@ -96,7 +98,7 @@ async fn vercel_writes_settle_visible_mentions_and_leave_code_untouched() -> any
 
     let stock_target = format!("#{root}");
     if let Some(client) =
-        vercel_reads::stock_cli(&mount, &auth.owner, &["reply", &stock_target, "Stock client @owner"]).await?
+        vercel_reads_tests::stock_cli(&mount, &auth.owner, &["reply", &stock_target, "Stock client @owner"]).await?
     {
         assert_eq!(client["message"]["text"], "Stock client @[owner]");
     }
@@ -107,7 +109,6 @@ async fn vercel_writes_settle_visible_mentions_and_leave_code_untouched() -> any
     assert_eq!(near_limit["mentions"][0]["candidates"][0]["id"], "owner");
 
     let owner = auth.caller(&gateway.store, &board, &auth.owner, None).await?;
-    use board_domain::thread::{ActorProfile, Content, ThreadAction};
     let mut reviewer = owner.clone();
     reviewer.profile = Some("reviewer".into());
     reviewer.profile_details = Some(ActorProfile {
@@ -221,7 +222,6 @@ async fn vercel_writes_settle_visible_mentions_and_leave_code_untouched() -> any
     );
 
     let observer = auth.caller(&gateway.store, &board, &auth.observer, None).await?;
-    use board_domain::board::{BoardAction, ChannelPattern, Grant, Grantee};
     gateway
         .store
         .mutate_board(

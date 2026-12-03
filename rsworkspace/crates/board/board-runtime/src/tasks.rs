@@ -1,5 +1,6 @@
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::{kv, stream::RawMessageErrorKind};
@@ -48,21 +49,7 @@ struct Reservation {
     won: bool,
 }
 
-pub(crate) fn changes_dependencies(action: &ThreadAction) -> bool {
-    matches!(
-        action,
-        ThreadAction::CreateTask { .. }
-            | ThreadAction::StartVercelTask { .. }
-            | ThreadAction::Task {
-                command: TaskCommand::SetNeeds { .. },
-                ..
-            }
-            | ThreadAction::VercelTask {
-                command: VercelTaskCommand::SetNeeds { .. },
-                ..
-            }
-    )
-}
+pub(crate) use crate::dependency_action::changes_dependencies;
 
 #[derive(Serialize, Deserialize)]
 struct GraphIntent {
@@ -76,12 +63,9 @@ pub struct TaskQueue<'a> {
     needs: kv::Store,
 }
 
-pub(crate) fn clock_ms() -> Result<u64> {
-    Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis().try_into()?)
-}
+pub(crate) use crate::clock::clock_ms;
 
 fn channel_key(board: &str, path: &str) -> String {
-    use sha2::{Digest, Sha256};
     format!("{board}.{}", URL_SAFE_NO_PAD.encode(Sha256::digest(path)))
 }
 

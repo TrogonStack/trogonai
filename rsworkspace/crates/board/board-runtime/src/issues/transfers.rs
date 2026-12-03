@@ -2,8 +2,7 @@ use super::*;
 use crate::batch::Append;
 use crate::issue_relationships::BoardCallers;
 use anyhow::{Context, Result, ensure};
-use async_nats::jetstream::{self, stream::RawMessageErrorKind};
-use board_domain::issue_catalog::{Catalog, CatalogKind, Definition};
+use async_nats::jetstream;
 
 #[derive(Debug, thiserror::Error)]
 pub enum TransferError {
@@ -111,52 +110,6 @@ impl Book {
     }
 }
 
-pub(super) fn metadata(issue: &mut Issue, source: &Catalog, target: &Catalog) -> Result<()> {
-    let entry = |catalog: &Catalog, kind: CatalogKind, name: &str| {
-        catalog
-            .entries
-            .values()
-            .find(|e| e.definition.kind() == kind && e.name == name)
-            .map(|e| e.definition.clone())
-    };
-    issue
-        .data
-        .labels
-        .retain(|name| entry(target, CatalogKind::Label, name).is_some());
-    if let Some(name) = &issue.data.milestone {
-        let matched = matches!((entry(source,CatalogKind::Milestone,name),entry(target,CatalogKind::Milestone,name)),
-           (Some(Definition::Milestone{due_on:a,..}),Some(Definition::Milestone{due_on:b,..})) if a==b);
-        if !matched {
-            issue.data.milestone = None;
-        }
-    }
-    if let Some(t) = &issue.data.issue_type
-        && target.managed.contains(&CatalogKind::IssueType)
-        && entry(target, CatalogKind::IssueType, t).is_none()
-    {
-        issue.data.issue_type = None;
-    }
-    if target.managed.contains(&CatalogKind::Field) {
-        issue.data.fields.retain(|name, _| {
-            entry(source, CatalogKind::Field, name) == entry(target, CatalogKind::Field, name)
-                && entry(target, CatalogKind::Field, name).is_some()
-        });
-    }
-    target.validate_issue(&issue.data, None)?;
-    Ok(())
-}
-
-pub(super) async fn last<T: serde::de::DeserializeOwned>(
-    stream: &jetstream::stream::Stream,
-    subject: String,
-) -> Result<Option<T>> {
-    match stream.get_last_raw_message_by_subject(&subject).await {
-        Ok(msg) => Ok(Some(serde_json::from_slice(&msg.payload)?)),
-        Err(e) if e.kind() == RawMessageErrorKind::NoMessageFound => Ok(None),
-        Err(e) => Err(e.into()),
-    }
-}
-
 pub(crate) async fn binding(stream: &jetstream::stream::Stream, board: &str, issue: &str) -> Result<Option<Transfer>> {
     let Some(home): Option<String> = last(stream, format!("board.v1.events.{board}.issue_home.{issue}")).await? else {
         return Ok(None);
@@ -168,24 +121,6 @@ pub(crate) async fn binding(stream: &jetstream::stream::Stream, board: &str, iss
 }
 
 impl Store {
-    pub(crate) async fn issue_storage_home(&self, board: &str, id: &str) -> Result<String> {
-        if let Some(t) = binding(self.stream(), board, id).await? {
-            ensure!(t.receipt.destination.board == board, IssueError::Missing);
-            Ok(t.home)
-        } else {
-            Ok(board.to_owned())
-        }
-    }
-    pub(crate) async fn logical_issue_board(&self, board: &str, id: &str) -> Result<Option<String>> {
-        let route = binding(&self.stream, board, id).await?;
-        let home = route.as_ref().map_or(board, |t| t.home.as_str());
-        if super::deletion::deleted(&self.stream, home, id).await? {
-            return Ok(None);
-        }
-        Ok(Some(
-            route.map_or_else(|| board.to_owned(), |t| t.receipt.destination.board),
-        ))
-    }
     pub(crate) async fn incoming_transfers(&self, board: &str) -> Result<Vec<Transfer>> {
         let head = self.stream.get_info().await?.state.last_sequence;
         let owners: BTreeMap<String, Transfer> = self

@@ -1,4 +1,5 @@
 use anyhow::Result;
+use api::change_issue_collaboration_request::Action;
 use board_client::{BoardClient, board::v1 as api};
 use clap::Subcommand;
 use serde_json::Value;
@@ -52,7 +53,6 @@ pub(crate) enum Operation {
 }
 impl Operation {
     pub(super) async fn run(self, rpc: &BoardClient, board: &str, key: Option<&str>) -> Result<Value> {
-        use api::change_issue_collaboration_request::Action;
         let subscribed = matches!(self, Self::Subscribe { .. });
         let (issue, action) = match self {
             Self::Get { issue } => {

@@ -86,16 +86,6 @@ impl Store {
         Ok(issue)
     }
 
-    pub(super) async fn readable_target(&self, board: &str, callers: &impl BoardCallers, id: &str) -> Result<String> {
-        let target = IssueRef::parse(board, id)?;
-        let owner = self.resolve_issue_location(target.board, callers, target.id).await?;
-        Ok(IssueRef {
-            board: &owner.board,
-            id: &owner.id,
-        }
-        .relative(board))
-    }
-
     pub(super) async fn validate_duplicate_cycle(
         &self,
         head: u64,

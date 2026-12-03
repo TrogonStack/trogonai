@@ -1,4 +1,5 @@
 use super::*;
+use api::IssueInboxScope as Scope;
 use board_domain::board::Principal;
 use board_runtime::access::Caller;
 
@@ -16,7 +17,6 @@ impl Gateway {
         caller: &Caller,
         issue: &Issue,
     ) -> RpcResult<bool> {
-        use api::IssueInboxScope as Scope;
         Ok(match inbox {
             Scope::All | Scope::Unspecified => true,
             Scope::Assigned => issue.data.assignees.contains(&principal_id(caller)),

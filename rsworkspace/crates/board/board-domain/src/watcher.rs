@@ -1,9 +1,8 @@
+pub use crate::watcher_error::WatcherError;
 use crate::{
-    board::{GithubIdentity, Permissions, Principal},
-    filter::EventFilter,
+    event_filter::EventFilter, github_identity::GithubIdentity, permission::Permissions, principal::Principal,
 };
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
 /// A durable identity reference. Group membership and the role cap are resolved at dispatch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,18 +30,6 @@ pub struct Watcher {
     pub filter: EventFilter,
     pub target: Target,
     pub owner: Owner,
-}
-
-#[derive(Debug, Error, PartialEq, Eq)]
-pub enum WatcherError {
-    #[error("invalid watcher id")]
-    Id,
-    #[error("invalid watcher delivery target")]
-    Target,
-    #[error("watcher id already exists")]
-    Exists,
-    #[error("watcher id does not exist")]
-    Missing,
 }
 
 impl Watcher {

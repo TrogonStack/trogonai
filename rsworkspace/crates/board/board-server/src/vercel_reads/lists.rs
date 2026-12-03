@@ -1,3 +1,4 @@
+use super::constants::LISTS_INVALID_CHANNEL_CREATION as INVALID;
 use super::{
     ReadError, Reads, authenticate_scoped, author_parts,
     identity::{actor_ref, refresh_message_authors},
@@ -38,11 +39,6 @@ pub(super) async fn create_channel(
     body: Result<Json<CreateChannelBody>, JsonRejection>,
 ) -> Result<(StatusCode, Json<Value>), ReadError> {
     let (caller, scope) = authenticate_scoped(&reads, headers).await?;
-    const INVALID: ReadError = ReadError(
-        StatusCode::BAD_REQUEST,
-        "invalid_request",
-        "invalid channel creation request",
-    );
     let Json(body) = body.map_err(|_| INVALID)?;
     if !writes::validates_channel(&body.path) {
         return Err(INVALID);
@@ -65,7 +61,13 @@ pub(super) async fn create_channel(
             _ => ReadError::UNAVAILABLE,
         })?;
     let status = if created { StatusCode::CREATED } else { StatusCode::OK };
-    Ok((status, Json(json!({"channel":{"path":body.path},"created":created}))))
+    Ok((
+        status,
+        Json(super::wire::encode(super::wire::CreatedChannelResponse {
+            channel: super::wire::ChannelPathView { path: body.path },
+            created,
+        })?),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -115,11 +117,13 @@ pub(super) async fn channels(
     let channels: Vec<_> = selected
         .iter()
         .take(limit)
-        .map(|path| json!({ "path": path }))
+        .map(|path| super::wire::ChannelPathView { path })
         .collect();
-    Ok(Json(
-        json!({ "channels": channels, "cursor": Store::thread_read_cursor(board, cursor).0, "next": next }),
-    ))
+    Ok(Json(super::wire::encode(super::wire::ChannelListResponse {
+        channels,
+        cursor: Store::thread_read_cursor(board, cursor).0,
+        next,
+    })?))
 }
 
 #[derive(Deserialize)]
@@ -228,7 +232,7 @@ pub(super) async fn threads(
                         .get(&message.id)
                         .and_then(|meta| meta.author_profile.as_ref()),
                     &labels,
-                    super::tasks::state(&history),
+                    super::task_state::state(&history),
                 )
             }) {
                 continue;
@@ -263,14 +267,11 @@ pub(super) async fn threads(
         selected.iter_mut().flat_map(|(_, view)| summary_messages(view)),
     )
     .await?;
-    let mut response = json!({
-        "threads": selected.into_iter().map(|(_, value)| value).collect::<Vec<_>>(),
-        "cursor": Store::thread_read_cursor(board, cursor).0,
-    });
-    if let Some(older) = older {
-        response["older"] = json!(older);
-    }
-    Ok(Json(response))
+    Ok(Json(super::wire::encode(super::wire::ThreadListResponse {
+        threads: selected.into_iter().map(|(_, value)| value).collect::<Vec<_>>(),
+        cursor: Store::thread_read_cursor(board, cursor).0,
+        older,
+    })?))
 }
 
 impl ThreadsQuery {
@@ -417,10 +418,10 @@ pub(super) async fn channel_messages(
         messages.iter_mut().map(|(_, message)| message),
     )
     .await?;
-    Ok(Json(json!({
-        "messages": messages.into_iter().map(|(_, message)| message).collect::<Vec<_>>(),
-        "cursor": Store::thread_read_cursor(board, cursor).0,
-    })))
+    Ok(Json(super::wire::encode(super::wire::MessageListResponse {
+        messages: messages.into_iter().map(|(_, message)| message).collect::<Vec<_>>(),
+        cursor: Store::thread_read_cursor(board, cursor).0,
+    })?))
 }
 
 pub(super) async fn visible_candidates(
@@ -461,6 +462,13 @@ fn invalid_length(value: Option<&str>, max: usize) -> bool {
     value.is_some_and(|value| value.is_empty() || value.len() > max)
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "Thread summaries combine optional last replies and variant-specific message views."
+    )
+)]
 pub(super) fn summary(history: &ThreadHistory, thread: &str, blocks: Option<&BlockReader>) -> Option<(u64, Value)> {
     let root = history.state.messages.get(thread)?;
     let mut live = history

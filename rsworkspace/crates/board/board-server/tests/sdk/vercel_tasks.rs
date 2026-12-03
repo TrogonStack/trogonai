@@ -1,9 +1,15 @@
 use super::*;
+use board_domain::board::{BoardAction, ChannelPattern, Grant, Grantee};
+use board_domain::task::TaskCommand;
+use board_domain::{
+    task::{ClaimTokenHash, VercelTaskCommand},
+    thread::{ThreadAction, ThreadCommand},
+};
 use serde_json::{Value, json};
 
 #[tokio::test]
 async fn vercel_create_and_claim_commits_readiness_and_lease_together() -> anyhow::Result<()> {
-    let fixture = vercel_schemas::Fixture::start().await?;
+    let fixture = vercel_schemas_tests::Fixture::start().await?;
     let http = reqwest::Client::new();
     let task_url = format!("{}/tasks", fixture.mount);
     let post = async |path: &str, body: &Value| {
@@ -71,7 +77,7 @@ async fn vercel_create_and_claim_commits_readiness_and_lease_together() -> anyho
 #[tokio::test]
 async fn vercel_adopted_task_root_edit_holds_work_and_invalidates_its_lease() -> anyhow::Result<()> {
     let broker = common::Server::start().await;
-    let auth = Arc::new(vercel_profiles::ProfileAuthority(TestAuthority {
+    let auth = Arc::new(vercel_profiles_tests::ProfileAuthority(TestAuthority {
         owner: Ulid::new().to_string(),
         observer: Ulid::new().to_string(),
     }));
@@ -154,7 +160,7 @@ async fn vercel_adopted_task_root_edit_holds_work_and_invalidates_its_lease() ->
 
 #[tokio::test]
 async fn vercel_ready_queue_claims_in_order_and_waits_for_release() -> anyhow::Result<()> {
-    let fixture = vercel_schemas::Fixture::start().await?;
+    let fixture = vercel_schemas_tests::Fixture::start().await?;
     let http = reqwest::Client::new();
     let tasks = format!("{}/tasks", fixture.mount);
     let post = async |path: &str, body: Value, scope: Option<&str>| {
@@ -224,7 +230,7 @@ async fn vercel_ready_queue_claims_in_order_and_waits_for_release() -> anyhow::R
 
 #[tokio::test]
 async fn vercel_task_batch_rejects_all_rows_and_replays_ordered_receipts() -> anyhow::Result<()> {
-    let fixture = vercel_schemas::Fixture::start().await?;
+    let fixture = vercel_schemas_tests::Fixture::start().await?;
     let http = reqwest::Client::new();
     let tasks = format!("{}/tasks", fixture.mount);
     let batch = format!("{tasks}/batch");
@@ -307,7 +313,7 @@ async fn vercel_task_batch_rejects_all_rows_and_replays_ordered_receipts() -> an
 
 #[tokio::test]
 async fn vercel_task_dependency_changes_serialize_cycles_and_honor_channel_scopes() -> anyhow::Result<()> {
-    let fixture = vercel_schemas::Fixture::start().await?;
+    let fixture = vercel_schemas_tests::Fixture::start().await?;
     let http = reqwest::Client::new();
     let post = async |path: &str, body: Value| -> anyhow::Result<Value> {
         Ok(http
@@ -363,12 +369,11 @@ async fn vercel_task_dependency_changes_serialize_cycles_and_honor_channel_scope
     Ok(())
 }
 
-async fn seed_expired_vercel_claim(fixture: &vercel_schemas::Fixture, id: &str, token: &str) -> anyhow::Result<()> {
-    use board_domain::{
-        task::{ClaimTokenHash, VercelTaskCommand},
-        thread::{ThreadAction, ThreadCommand},
-    };
-
+async fn seed_expired_vercel_claim(
+    fixture: &vercel_schemas_tests::Fixture,
+    id: &str,
+    token: &str,
+) -> anyhow::Result<()> {
     fixture
         .store
         .thread(
@@ -396,7 +401,7 @@ async fn seed_expired_vercel_claim(fixture: &vercel_schemas::Fixture, id: &str, 
 
 #[tokio::test]
 async fn vercel_task_lease_transitions_match_the_stock_event_contract() -> anyhow::Result<()> {
-    let fixture = vercel_schemas::Fixture::start().await?;
+    let fixture = vercel_schemas_tests::Fixture::start().await?;
     let http = reqwest::Client::new();
     let mount = &fixture.mount;
     let post = async |path: &str, body: Value| -> anyhow::Result<Value> {
@@ -477,7 +482,7 @@ async fn vercel_task_lease_transitions_match_the_stock_event_contract() -> anyho
 
 #[tokio::test]
 async fn vercel_task_replaces_needs_after_expiry_in_one_ordered_append() -> anyhow::Result<()> {
-    let fixture = vercel_schemas::Fixture::start().await?;
+    let fixture = vercel_schemas_tests::Fixture::start().await?;
     let http = reqwest::Client::new();
     let mount = &fixture.mount;
     let post = async |path: &str, body: Value| {
@@ -568,7 +573,7 @@ async fn vercel_task_replaces_needs_after_expiry_in_one_ordered_append() -> anyh
 
 #[tokio::test]
 async fn vercel_task_feed_shows_a_claim_leaving_the_ready_filter_without_a_token() -> anyhow::Result<()> {
-    let fixture = vercel_schemas::Fixture::start().await?;
+    let fixture = vercel_schemas_tests::Fixture::start().await?;
     let http = reqwest::Client::new();
     let mount = &fixture.mount;
     let owner = &fixture.auth.owner;
@@ -615,7 +620,7 @@ async fn vercel_task_feed_shows_a_claim_leaving_the_ready_filter_without_a_token
 #[tokio::test]
 async fn vercel_task_assignment_limits_future_claims_and_preserves_the_current_lease() -> anyhow::Result<()> {
     let broker = common::Server::start().await;
-    let auth = Arc::new(vercel_profiles::ProfileAuthority(TestAuthority {
+    let auth = Arc::new(vercel_profiles_tests::ProfileAuthority(TestAuthority {
         owner: Ulid::new().to_string(),
         observer: Ulid::new().to_string(),
     }));
@@ -704,7 +709,7 @@ async fn vercel_task_assignment_limits_future_claims_and_preserves_the_current_l
 
 #[tokio::test]
 async fn vercel_task_block_clears_the_claim_and_unblocks_ready_work() -> anyhow::Result<()> {
-    let fixture = vercel_schemas::Fixture::start().await?;
+    let fixture = vercel_schemas_tests::Fixture::start().await?;
     let http = reqwest::Client::new();
     let mount = &fixture.mount;
     let owner = &fixture.auth.owner;
@@ -885,7 +890,6 @@ async fn vercel_tasks_attach_to_threads_and_keep_authorized_state() -> anyhow::R
     )
     .await?;
     let other = plain["message"]["id"].as_str().unwrap();
-    use board_domain::board::{BoardAction, ChannelPattern, Grant, Grantee};
     let owner = auth.caller(&gateway.store, &board, &auth.owner, None).await?;
     let observer = auth.caller(&gateway.store, &board, &auth.observer, None).await?;
     gateway
@@ -915,10 +919,10 @@ async fn vercel_tasks_attach_to_threads_and_keep_authorized_state() -> anyhow::R
     assert_eq!(adopted["task"]["task"]["by"], "observer");
 
     if let Some(cli) =
-        vercel_reads::stock_cli(&mount, &auth.owner, &["tasks", "create", "dev/tasks", "Stock task"]).await?
+        vercel_reads_tests::stock_cli(&mount, &auth.owner, &["tasks", "create", "dev/tasks", "Stock task"]).await?
     {
         assert_eq!(cli["task"]["task"]["state"], "ready");
-        let listed = vercel_reads::stock_cli(&mount, &auth.owner, &["tasks", "dev/tasks"])
+        let listed = vercel_reads_tests::stock_cli(&mount, &auth.owner, &["tasks", "dev/tasks"])
             .await?
             .unwrap();
         assert!(
@@ -935,8 +939,6 @@ async fn vercel_tasks_attach_to_threads_and_keep_authorized_state() -> anyhow::R
 
 #[tokio::test]
 async fn vercel_task_claims_require_current_token_and_epoch() -> anyhow::Result<()> {
-    use board_domain::{task::TaskCommand, thread::ThreadAction};
-
     let broker = common::Server::start().await;
     let auth = Arc::new(TestAuthority {
         owner: Ulid::new().to_string(),

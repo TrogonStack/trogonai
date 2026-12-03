@@ -1,4 +1,5 @@
 //! Structured issue templates and validated submissions.
+pub use crate::constants::{MAX_FILE_BYTES, MAX_FILES, MAX_UPLOAD_BYTES};
 use crate::{
     board::ChannelPath,
     issue::{IssueError, IssueStatus, NewIssue},
@@ -79,10 +80,6 @@ pub struct Submission {
     pub answers: BTreeMap<String, Answer>,
 }
 
-pub const MAX_FILES: usize = 8;
-pub const MAX_FILE_BYTES: usize = 256 * 1024;
-pub const MAX_UPLOAD_BYTES: usize = 512 * 1024;
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Upload {
     pub name: String,
@@ -90,17 +87,7 @@ pub struct Upload {
     pub content: Vec<u8>,
 }
 
-mod binary {
-    use base64::{Engine, engine::general_purpose::STANDARD};
-    use serde::{Deserialize, Deserializer, Serializer, de::Error};
-
-    pub fn serialize<S: Serializer>(value: &[u8], s: S) -> Result<S::Ok, S::Error> {
-        s.collect_str(&base64::display::Base64Display::new(value, &STANDARD))
-    }
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
-        STANDARD.decode(String::deserialize(d)?).map_err(D::Error::custom)
-    }
-}
+mod binary;
 
 impl Submission {
     pub fn validate_uploads(&self) -> Result<(), IssueError> {

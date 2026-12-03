@@ -1,4 +1,5 @@
 use super::{Gateway, RpcResult, api, invalid, issues::key, service_error};
+use api::IssueArtifactKind as Wire;
 use board_domain::artifact::{Artifact, ArtifactKind, ArtifactOutcome, ArtifactPatch, ArtifactRequest, NewArtifact};
 use connectrpc::{ConnectError, ErrorCode, RequestContext, Response, ServiceRequest, ServiceResult};
 
@@ -272,7 +273,6 @@ impl Gateway {
         ctx: RequestContext,
         input: ServiceRequest<'_, api::CreateIssueArtifactRequest>,
     ) -> ServiceResult<api::IssueArtifact> {
-        use api::IssueArtifactKind as Wire;
         let p = input.to_owned_message();
         let kind = match p.kind.as_known() {
             Some(Wire::Generic | Wire::Unspecified) => ArtifactKind::Generic,

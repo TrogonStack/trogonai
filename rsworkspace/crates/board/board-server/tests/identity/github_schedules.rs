@@ -8,7 +8,11 @@ pub(super) async fn reconcile(gateway: &board_server::Gateway) -> Result<()> {
     let gateway = gateway.clone();
     tokio::task::spawn_blocking(move || {
         tokio::runtime::Handle::current().block_on(async {
-            let reactors = Box::pin(board_server::reactors::Reactors::open(&gateway.store)).await?;
+            let reactors = Box::pin(board_server::reactors::Reactors::open_with_env(
+                &gateway.store,
+                &trogon_std::env::SystemEnv,
+            ))
+            .await?;
             Box::pin(reactors.reconcile(&gateway)).await
         })
     })

@@ -9,9 +9,7 @@ pub struct CloneSource {
     pub revision: u64,
 }
 
-#[derive(Debug, thiserror::Error)]
-#[error("only open issues can be cloned")]
-pub struct ClosedSource;
+pub use super::{ClosedSource, ClosedSourceError};
 
 #[derive(Clone, Debug, Serialize)]
 pub struct CloneAssignments {
@@ -38,37 +36,7 @@ impl CloneAssignments {
     }
 }
 
-pub(super) fn require_triage(board: &Board, who: &Caller, channel: &ChannelPath, create: bool) -> Result<()> {
-    let rights = board.resolve(&who.access, channel).permissions;
-    ensure!(
-        rights.contains(&Permission::Read)
-            && (rights.contains(&Permission::Label) || rights.contains(&Permission::Manage))
-            && (!create || rights.contains(&Permission::Post)),
-        AccessError::Denied
-    );
-    Ok(())
-}
-
 impl Store {
-    pub(super) async fn authorized_clone_source(
-        &self,
-        board: &str,
-        id: &str,
-        callers: &impl BoardCallers,
-        destination: &Caller,
-    ) -> Result<Issue> {
-        let who = callers.caller(board).await?.ok_or(AccessError::Denied)?;
-        ensure!(
-            who.access.principal == destination.access.principal && who.actor() == destination.actor(),
-            AccessError::Denied
-        );
-        let issue = self.issue_book(board).await?.get(id)?.clone();
-        let board = self.board_state(board).await?;
-        ensure!(can_read(&board, &who.access, &issue.data.channel), IssueError::Missing);
-        require_triage(&board, &who, &issue.data.channel, false)?;
-        Ok(issue)
-    }
-
     pub async fn prepare_issue_clone(
         &self,
         board: &str,
@@ -93,7 +61,7 @@ impl Store {
         };
         issue.data.status = IssueStatus::Backlog;
         if destination != board {
-            transfers::metadata(
+            metadata(
                 &mut issue,
                 &self.issue_book(board).await?.catalog,
                 &self.issue_book(destination).await?.catalog,

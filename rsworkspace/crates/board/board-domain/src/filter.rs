@@ -1,7 +1,8 @@
-use crate::board::{BoardEvent, ChannelPath, ChannelPattern};
-use crate::thread::{Labels, Message, ThreadEvent};
-use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, str::FromStr};
+use crate::board::BoardEvent;
+use crate::channel_path::ChannelPath;
+pub use crate::event_filter::EventFilter;
+use crate::thread::{Message, ThreadEvent};
+use std::str::FromStr;
 
 pub struct LabelFilter {
     key: String,
@@ -10,10 +11,10 @@ pub struct LabelFilter {
 
 #[derive(Debug, thiserror::Error)]
 #[error("invalid label filter key")]
-pub struct InvalidLabelFilter;
+pub struct InvalidLabelFilterError;
 
 impl FromStr for LabelFilter {
-    type Err = InvalidLabelFilter;
+    type Err = InvalidLabelFilterError;
 
     fn from_str(term: &str) -> Result<Self, Self::Err> {
         Self::parse(term, |key| {
@@ -28,16 +29,16 @@ impl FromStr for LabelFilter {
 }
 
 impl LabelFilter {
-    pub fn parse_native(term: &str) -> Result<Self, InvalidLabelFilter> {
+    pub fn parse_native(term: &str) -> Result<Self, InvalidLabelFilterError> {
         Self::parse(term, |key| !key.is_empty() && !key.chars().any(char::is_whitespace))
     }
 
-    fn parse(term: &str, valid_key: impl FnOnce(&str) -> bool) -> Result<Self, InvalidLabelFilter> {
+    fn parse(term: &str, valid_key: impl FnOnce(&str) -> bool) -> Result<Self, InvalidLabelFilterError> {
         let (key, values) = term.split_once('=').map_or((term, None), |(key, values)| {
             (key, Some(values.split('|').map(str::to_owned).collect()))
         });
         if !valid_key(key) {
-            return Err(InvalidLabelFilter);
+            return Err(InvalidLabelFilterError);
         }
         Ok(Self {
             key: key.to_owned(),
@@ -78,20 +79,6 @@ impl LabelFilter {
             self.matches(message) || self.matches(root)
         }
     }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct EventFilter {
-    pub channel: Option<ChannelPattern>,
-    pub thread: Option<String>,
-    pub labels: Labels,
-    pub mention: Option<String>,
-    pub author: Option<String>,
-    pub text: Option<String>,
-    pub kinds: BTreeSet<String>,
-    pub task_states: BTreeSet<String>,
-    pub include_bookkeeping: bool,
 }
 
 impl EventFilter {
@@ -185,3 +172,5 @@ impl EventFilter {
                     .is_some_and(|task| self.task_states.contains(task.status().as_str())))
     }
 }
+
+pub use InvalidLabelFilterError as InvalidLabelFilter;

@@ -2,6 +2,14 @@
 #[path = "../src/test_support.rs"]
 mod common;
 
+use async_nats::jetstream::stream;
+use board_domain::board::{AccessContext, Permission, Principal};
+use board_runtime::{
+    access::Caller,
+    tasks::{PlanNeed, PlanTask},
+};
+use futures_util::TryStreamExt;
+
 use board_domain::{
     board::{BoardAction, BoardCommand},
     task::TaskCommand,
@@ -96,8 +104,6 @@ fn crate_time() -> u64 {
 
 #[tokio::test]
 async fn large_labels_and_long_channel_names_span_ready_pages_without_an_oversized_kv_value() {
-    use async_nats::jetstream::stream;
-    use futures_util::TryStreamExt;
     let server = common::Server::start().await;
     let js = server.jetstream().await;
     js.create_stream(stream::Config {
@@ -165,11 +171,6 @@ async fn large_labels_and_long_channel_names_span_ready_pages_without_an_oversiz
 
 #[tokio::test]
 async fn forward_plan_references_resume_in_original_input_order_and_preflight_invalid_rows() {
-    use board_domain::board::{AccessContext, Permission, Principal};
-    use board_runtime::{
-        access::Caller,
-        tasks::{PlanNeed, PlanTask},
-    };
     let server = common::Server::start().await;
     let js = server.jetstream().await;
     let store = Store::open(js.clone()).await.unwrap();

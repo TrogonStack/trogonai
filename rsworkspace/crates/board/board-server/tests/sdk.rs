@@ -1,71 +1,76 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#[cfg(unix)]
+use board_client::tasks::{RunTarget, create_plan, run};
+use buffa::Message;
+use futures_util::StreamExt;
+use std::time::Duration;
 #[path = "sdk/browser.rs"]
-mod browser;
+mod browser_tests;
 #[path = "sdk/cli.rs"]
-mod cli;
+mod cli_tests;
 #[path = "sdk/cloning.rs"]
-mod cloning;
+mod cloning_tests;
 #[path = "sdk/comments.rs"]
-mod comments;
+mod comments_tests;
 use board_runtime::test_support as common;
 #[path = "sdk/connector_sync_access.rs"]
-mod connector_sync_access;
+mod connector_sync_access_tests;
 #[path = "sdk/discovery.rs"]
-mod discovery;
+mod discovery_tests;
 #[path = "sdk/forms_public.rs"]
-mod forms_public;
-#[path = "sdk/inspector.rs"]
-mod inspector;
+mod forms_public_tests;
 #[path = "sdk/inspector_task_access.rs"]
-mod inspector_task_access;
+mod inspector_task_access_tests;
+#[path = "sdk/inspector.rs"]
+mod inspector_tests;
 #[path = "sdk/issues.rs"]
-mod issue_api;
+mod issue_api_tests;
 #[path = "sdk/message_reactions.rs"]
-mod message_reactions;
+mod message_reactions_tests;
 #[path = "sdk/multi_select.rs"]
-mod multi_select;
+mod multi_select_tests;
 #[path = "sdk/slack_delivery.rs"]
-mod slack_delivery;
+mod slack_delivery_tests;
 #[path = "sdk/slack_inbound.rs"]
-mod slack_inbound;
+mod slack_inbound_tests;
 #[path = "sdk/slack_sdk.rs"]
-mod slack_sdk;
+mod slack_sdk_tests;
 #[path = "sdk/suggestions.rs"]
-mod suggestions;
+mod suggestions_tests;
 #[path = "sdk/tenant_definitions.rs"]
-mod tenant_definitions;
+mod tenant_definitions_tests;
 #[path = "sdk/vercel_attachments.rs"]
-mod vercel_attachments;
+mod vercel_attachments_tests;
 #[path = "sdk/vercel_channels.rs"]
-mod vercel_channels;
+mod vercel_channels_tests;
 #[path = "sdk/vercel_conformance.rs"]
-mod vercel_conformance;
+mod vercel_conformance_tests;
 #[path = "sdk/vercel_events.rs"]
-mod vercel_events;
+mod vercel_events_tests;
 #[path = "sdk/vercel_grants.rs"]
-mod vercel_grants;
+mod vercel_grants_tests;
 #[path = "sdk/vercel_lists.rs"]
-mod vercel_lists;
+mod vercel_lists_tests;
 #[path = "sdk/vercel_mentions.rs"]
-mod vercel_mentions;
+mod vercel_mentions_tests;
 #[path = "sdk/vercel_message_metadata.rs"]
-mod vercel_message_metadata;
+mod vercel_message_metadata_tests;
 #[path = "sdk/vercel_message_writes.rs"]
-mod vercel_message_writes;
+mod vercel_message_writes_tests;
 #[path = "sdk/vercel_profiles.rs"]
-mod vercel_profiles;
+mod vercel_profiles_tests;
 #[path = "sdk/vercel_reads.rs"]
-mod vercel_reads;
+mod vercel_reads_tests;
 #[path = "sdk/vercel_schedules.rs"]
-mod vercel_schedules;
+mod vercel_schedules_tests;
 #[path = "sdk/vercel_schemas.rs"]
-mod vercel_schemas;
+mod vercel_schemas_tests;
 #[path = "sdk/vercel_sync_records.rs"]
-mod vercel_sync_records;
+mod vercel_sync_records_tests;
 #[path = "sdk/vercel_tasks.rs"]
-mod vercel_tasks;
+mod vercel_tasks_tests;
 #[path = "sdk/vercel_watchers.rs"]
-mod vercel_watchers;
+mod vercel_watchers_tests;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -78,7 +83,7 @@ use connectrpc::{ConnectError, ErrorCode, Protocol};
 use ulid::Ulid;
 
 #[path = "sdk/thread_search.rs"]
-mod thread_search;
+mod thread_search_tests;
 
 struct TestAuthority {
     owner: String,
@@ -342,8 +347,8 @@ async fn connect_and_grpc_share_authenticated_jetstream_writes_reads_and_tombsto
     }
     assert_metadata_api(&client, &grpc, &denied, &endpoint, &auth.owner, &board).await;
     assert_schema_and_rest(&client, &grpc, &endpoint, &auth.owner, &board).await;
-    forms_public::verify(&client, &grpc, &denied, &endpoint, &auth.owner, &board, &nats).await;
-    suggestions::verify(&client, &grpc, &denied, &endpoint, &auth.owner, &board).await;
+    forms_public_tests::verify(&client, &grpc, &denied, &endpoint, &auth.owner, &board, &nats).await;
+    suggestions_tests::verify(&client, &grpc, &denied, &endpoint, &auth.owner, &board).await;
     #[cfg(unix)]
     assert_task_run(&client, &board).await;
     server.abort();
@@ -396,9 +401,6 @@ async fn check_stream_transports(
     after: &str,
     expected: &str,
 ) {
-    use buffa::Message;
-    use futures_util::StreamExt;
-    use std::time::Duration;
     let mut headers = async_nats::HeaderMap::new();
     headers.insert("Authorization", format!("Bearer {bearer}").as_str());
     headers.insert("Content-Type", grpc_nats_micro::ContentType::Protobuf.header_value());
@@ -572,7 +574,6 @@ async fn assert_schema_and_rest(
 
 #[cfg(unix)]
 async fn assert_task_run(client: &board_client::BoardClient, board: &str) {
-    use board_client::tasks::{RunTarget, create_plan, run};
     let spec = br#"[{"key":"work","text":"build"},{"text":"check","needs":[{"key":"work"}]}]"#;
     let ids = create_plan(client, board, "worker", "build", spec).await.unwrap();
     assert_eq!(create_plan(client, board, "worker", "build", spec).await.unwrap(), ids);

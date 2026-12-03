@@ -6,127 +6,17 @@ use board_domain::board::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use trogon_decider::{Decider, Decision, Events, WritePrecondition};
-use trogon_decider_runtime::{ConflictRetryLimit, ExecutionResult, Headers};
+use trogon_decider_nats::JetStreamStoreError;
+use trogon_decider_runtime::{ConflictRetryLimit, ExecutionResult};
 
 use crate::{Family, Store};
 
-mod slack_import;
-pub use slack_import::{SlackRootImport, SlackTextEdit};
+pub use crate::slack_request::{SlackRootImport, SlackTextEdit};
 
-pub(crate) const WORKFLOW_REPOSITORY_HEADER: &str = "actor-workflow-repository-id";
+mod constants;
+pub(crate) use constants::WORKFLOW_REPOSITORY_HEADER;
 
-/// Server-side result of identity verification and a tenant membership lookup.
-/// A profile selector must already have passed delegation verification.
-#[derive(Clone, Debug)]
-pub struct Caller {
-    /// Verified credential expiry. Only delegated handles limit durable operations to this deadline.
-    pub credential_until: Option<u64>,
-    pub access: AccessContext,
-    pub can_create_board: bool,
-    pub profile: Option<String>,
-    pub profile_details: Option<board_domain::thread::ActorProfile>,
-}
-
-impl Caller {
-    pub fn manages_connector_sync(&self, board: &Board, channel: &ChannelPath) -> bool {
-        matches!(self.access.principal, Principal::Person(_))
-            && self.profile.is_none()
-            && self.access.delegated_cap.is_none()
-            && board
-                .resolve_board(&self.access)
-                .permissions
-                .contains(&Permission::Manage)
-            && board
-                .resolve(&self.access, channel)
-                .permissions
-                .contains(&Permission::Manage)
-    }
-
-    pub fn can_sync(&self, board: &Board, channel: &ChannelPath, key: &str) -> bool {
-        let Principal::Workload(workload) = &self.access.principal else {
-            return false;
-        };
-        self.profile.is_none()
-            && self.access.delegated_cap.is_none()
-            && board.connector_sync_workload(channel, key) == Some(workload)
-            && board.resolve(&self.access, channel).allows_reply()
-    }
-
-    pub fn owner(&self) -> board_domain::watcher::Owner {
-        board_domain::watcher::Owner {
-            principal: self.access.principal.clone(),
-            github: self.access.github.clone(),
-            profile: self.profile.clone(),
-            delegated_cap: self.access.delegated_cap.clone(),
-            delegated_until: self.access.delegated_cap.as_ref().and(self.credential_until),
-        }
-    }
-    pub fn credential_expires_at(&self) -> Option<chrono::DateTime<chrono::Utc>> {
-        let seconds = self.credential_until?.try_into().ok()?;
-        chrono::DateTime::from_timestamp(seconds, 0)
-    }
-
-    pub fn actor(&self) -> String {
-        actor_id(&self.access.principal, self.profile.as_deref())
-    }
-
-    pub fn workflow_repository_id(&self) -> Option<&str> {
-        match &self.access.principal {
-            Principal::Workload(_) => self
-                .access
-                .github
-                .as_deref()
-                .map(|identity| identity.repository_id.as_str()),
-            Principal::Person(_) => None,
-        }
-    }
-
-    fn actor_headers(&self) -> Result<Headers> {
-        let actor = self.actor();
-        let repository = self.workflow_repository_id().map(|id| (WORKFLOW_REPOSITORY_HEADER, id));
-        Ok(Headers::from_entries(
-            [("actor", actor.as_str())].into_iter().chain(repository),
-        )?)
-    }
-
-    pub fn actor_profile(&self) -> Option<board_domain::thread::ActorProfile> {
-        match self.access.github.as_deref() {
-            Some(identity) => Some(board_domain::thread::ActorProfile::with_workflow(
-                self.profile_details.as_ref(),
-                &identity.repository,
-                &identity.repository_id,
-            )),
-            None => self.profile_details.clone(),
-        }
-    }
-
-    pub fn authored_message(&self, author: &str) -> bool {
-        let actor = self.actor();
-        author == actor
-            || (self.profile.is_none() && author.split_once('+').is_some_and(|(principal, _)| principal == actor))
-    }
-}
-
-pub fn actor_id(principal: &Principal, profile: Option<&str>) -> String {
-    let principal: String = match principal {
-        Principal::Person(id) | Principal::Workload(id) => id.clone().into(),
-    };
-    let principal = principal.replace('%', "%25").replace('+', "%2B");
-    match profile {
-        Some(profile) => format!("{principal}+{profile}"),
-        None => principal,
-    }
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum AccessError {
-    #[error("permission denied")]
-    Denied,
-    #[error("task ownership or channel management is required")]
-    TaskNotOwned,
-    #[error(transparent)]
-    Board(#[from] BoardError),
-}
+pub use crate::caller::{AccessError, Caller, actor_id};
 
 #[derive(Debug, Clone)]
 struct BoardMutation {
@@ -459,7 +349,7 @@ pub struct WriteReceipt {
 }
 
 impl WriteReceipt {
-    fn from_event(board: &str, event: &ThreadEvent, sequence: u64) -> Self {
+    pub(crate) fn from_event(board: &str, event: &ThreadEvent, sequence: u64) -> Self {
         Self {
             thread_id: event.thread_id.clone(),
             message_id: event.message.id.clone(),
@@ -492,65 +382,6 @@ pub fn can_label_message(permissions: &Permissions, locked: bool) -> bool {
 }
 
 impl Store {
-    /// Cache keys include every input to the precedence resolver, including the
-    /// board stream revision and the freshly checked SpiceDB memberships.
-    pub async fn channel_access(
-        &self,
-        board: &str,
-        caller: &AccessContext,
-        channel: &ChannelPath,
-    ) -> Result<board_domain::board::AccessDecision> {
-        use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-        use sha2::{Digest, Sha256};
-        use trogon_decider_nats::{StreamSubject, subject_current_position};
-        crate::board_id(board)?;
-        let subject = StreamSubject::new(format!("board.v1.events.{board}.board.{board}"))?;
-        let position = subject_current_position(self.stream(), &subject)
-            .await?
-            .map(|p| p.as_u64())
-            .unwrap_or_default();
-        let inputs = serde_json::to_vec(&(
-            board,
-            position,
-            channel,
-            &caller.principal,
-            &caller.github,
-            &caller.groups,
-            &caller.role_cap,
-            &caller.delegated_cap,
-        ))?;
-        let key = URL_SAFE_NO_PAD.encode(Sha256::digest(inputs));
-        if let Ok(Some(bytes)) = self.access_cache.get(&key).await
-            && let Ok(decision) = serde_json::from_slice(&bytes)
-        {
-            return Ok(decision);
-        }
-        let decision = self.board_state(board).await?.resolve(caller, channel);
-        // Losing a cache write may add a replay, and cannot grant access.
-        let _ = self.access_cache.put(key, serde_json::to_vec(&decision)?.into()).await;
-        Ok(decision)
-    }
-
-    pub async fn read_thread(&self, board: &str, caller: &Caller, thread: &str) -> Result<ThreadState> {
-        let (state, _) = self.read_thread_with_permissions(board, caller, thread).await?;
-        Ok(state)
-    }
-
-    pub async fn read_thread_with_permissions(
-        &self,
-        board: &str,
-        caller: &Caller,
-        thread: &str,
-    ) -> Result<(ThreadState, Permissions)> {
-        let state = self.thread_state(board, thread).await?;
-        let channel: ChannelPath = state.channel.as_ref().ok_or(ThreadError::NoThread)?.parse()?;
-        let permissions = self.channel_access(board, &caller.access, &channel).await?.permissions;
-        if !permissions.contains(&Permission::Read) {
-            return Err(AccessError::Denied.into());
-        }
-        Ok((state, permissions))
-    }
-
     pub async fn native_task_access(
         &self,
         board: &str,
@@ -688,7 +519,6 @@ impl Store {
         Box::pin(self.apply_message_write(board, caller, thread, key, action, MessageWrite::Vercel(attachments)))
             .await
             .map_err(|error| {
-                use trogon_decider_nats::JetStreamStoreError;
                 if is_mutation
                     && error.chain().any(|cause| {
                         matches!(
@@ -1197,7 +1027,13 @@ impl Store {
             .await
     }
 
-    async fn original_receipt(&self, board: &str, thread: &str, actor: &str, key: &str) -> Result<WriteReceipt> {
+    pub(crate) async fn original_receipt(
+        &self,
+        board: &str,
+        thread: &str,
+        actor: &str,
+        key: &str,
+    ) -> Result<WriteReceipt> {
         let history = self
             .aggregate(board, Family::Thread)?
             .read_stream(ReadStreamRequest {
@@ -1214,26 +1050,5 @@ impl Store {
             }
         }
         anyhow::bail!("stored idempotency receipt is missing")
-    }
-
-    pub(crate) async fn record_channel(&self, board: &str, path: ChannelPath, actor: &str) -> Result<()> {
-        let command = board_domain::board::BoardCommand {
-            board_id: board.into(),
-            action: BoardAction::CreateChannel { path: path.clone() },
-        };
-        let adapter = self.aggregate(board, Family::Board)?;
-        let result = self
-            .snapshot(board)
-            .command(&adapter, &command)
-            .with_headers(Headers::from_entries([("actor", actor)])?)
-            .with_conflict_retry(ConflictRetryLimit::try_new(3)?)
-            .execute()
-            .await;
-        if let Err(error) = result
-            && !self.board_state(board).await?.channels().contains(&path)
-        {
-            return Err(error.into());
-        }
-        Ok(())
     }
 }

@@ -2,6 +2,9 @@
 #[path = "../src/test_support.rs"]
 mod common;
 
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use sha2::{Digest, Sha256};
+
 use board_domain::{
     board::{AccessContext, BoardAction, Permission, Principal},
     thread::{Content, ThreadAction, ThreadError},
@@ -133,8 +136,6 @@ async fn binds_requests_across_threads_and_recovers_server_assigned_ids() {
             .await
             .is_err()
     );
-    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-    use sha2::{Digest, Sha256};
     let slot = URL_SAFE_NO_PAD.encode(Sha256::digest(
         serde_json::to_vec(&(BOARD, owner.actor(), "interrupted")).unwrap(),
     ));

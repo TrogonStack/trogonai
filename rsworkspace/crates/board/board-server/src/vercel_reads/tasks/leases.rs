@@ -17,7 +17,7 @@ use board_runtime::access::{AccessError, Caller};
 use chrono::{DateTime, SecondsFormat, Utc};
 use http::{HeaderMap, StatusCode};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::{
     INVALID_NEEDS, NEEDS_MAX, NOT_A_TASK, Reads, ThreadHistory, channel_of, load_block_reader, lookup_error,
@@ -398,7 +398,11 @@ pub(super) async fn reply(
     load_block_reader(reads, &mut blocks, [message]).await?;
     let mut view = message_view(history, root, message, blocks.as_ref());
     refresh_message_authors(reads, caller, scope, [&mut view]).await?;
-    let mut response = json!({ "task": view });
+    let mut response = super::super::wire::TaskLeaseResponse {
+        task: view,
+        claim: None,
+        until: None,
+    };
     if let Some(lease) = lease {
         let until = i64::try_from(lease.expires_at_ms)
             .ok()
@@ -406,12 +410,16 @@ pub(super) async fn reply(
             .ok_or(ReadError::UNAVAILABLE)?
             .to_rfc3339_opts(SecondsFormat::Millis, true);
         if let Some(token) = token {
-            response["claim"] = json!({ "epoch": lease.epoch, "token": token, "until": until });
+            response.claim = Some(super::super::wire::ClaimResponse {
+                epoch: lease.epoch,
+                token,
+                until,
+            });
         } else if renewing {
-            response["until"] = json!(until);
+            response.until = Some(until);
         }
     }
-    Ok(Json(response))
+    Ok(Json(super::super::wire::encode(response)?))
 }
 
 pub(super) fn task_error(error: TaskError) -> ReadError {

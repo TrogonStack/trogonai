@@ -1,18 +1,23 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+use board_domain::board::{vercel_apps_group, vercel_projects_group};
 use board_runtime::test_support as common;
+use board_server::{
+    VercelAppBinding, VercelBindings, VercelProjectBinding, VercelRepositoryBinding, VercelUserBinding,
+};
+use reqwest::StatusCode;
 
 #[path = "identity/github_actors.rs"]
-mod github_actors;
+mod github_actors_tests;
 #[path = "identity/github_grant_audit.rs"]
-mod github_grant_audit;
+mod github_grant_audit_tests;
 #[path = "identity/github_schedules.rs"]
-mod github_schedules;
+mod github_schedules_tests;
 #[path = "identity/github_tasks.rs"]
-mod github_tasks;
+mod github_tasks_tests;
 #[path = "identity/github_watchers.rs"]
-mod github_watchers;
+mod github_watchers_tests;
 #[path = "identity/vercel_wakes.rs"]
-mod vercel_wakes;
+mod vercel_wakes_tests;
 
 use a2a_auth_callout::{
     AudienceAccount,
@@ -518,7 +523,7 @@ async fn exercise_signed_github_workload() -> Result<()> {
         &workflow.actor(),
     ))
     .await?;
-    Box::pin(github_grant_audit::assert_attribution(
+    Box::pin(github_grant_audit_tests::assert_attribution(
         &graph.client,
         &mount,
         &tokens[0],
@@ -526,14 +531,14 @@ async fn exercise_signed_github_workload() -> Result<()> {
         &response["grant"],
     ))
     .await?;
-    let channel_creator = Box::pin(github_actors::channel_creator(
+    let channel_creator = Box::pin(github_actors_tests::channel_creator(
         &graph.client,
         &mount,
         &tokens[0],
         person,
     ))
     .await?;
-    let schedule_canceller = Box::pin(github_schedules::schedule_canceller(
+    let schedule_canceller = Box::pin(github_schedules_tests::schedule_canceller(
         &graph.client,
         &mount,
         &tokens[0],
@@ -549,7 +554,7 @@ async fn exercise_signed_github_workload() -> Result<()> {
         ),
     );
     let actor = workflow_identity["actor"].as_str().context("workflow actor ID")?;
-    Box::pin(github_actors::assert_views(
+    Box::pin(github_actors_tests::assert_views(
         &graph.client,
         &mount,
         &tokens[0],
@@ -560,7 +565,7 @@ async fn exercise_signed_github_workload() -> Result<()> {
     ))
     .await?;
     let other_actor = authority.caller(&store, &board, &tokens[9], None).await?.actor();
-    Box::pin(github_actors::assert_historical_reaction_removals(
+    Box::pin(github_actors_tests::assert_historical_reaction_removals(
         &graph.client,
         &mount,
         &store,
@@ -569,7 +574,7 @@ async fn exercise_signed_github_workload() -> Result<()> {
         [(&tokens[0], &workflow.actor()), (&tokens[9], &other_actor)],
     ))
     .await?;
-    Box::pin(github_tasks::assert_views(
+    Box::pin(github_tasks_tests::assert_views(
         &graph.client,
         &mount,
         &tokens[0],
@@ -577,7 +582,7 @@ async fn exercise_signed_github_workload() -> Result<()> {
         person,
     ))
     .await?;
-    Box::pin(github_actors::check_stock_sdk(&mount, &tokens[0])).await?;
+    Box::pin(github_actors_tests::check_stock_sdk(&mount, &tokens[0])).await?;
     let grant_id = response["grant"]["id"].as_str().context("workflow grant ID")?;
     let write = async |token: &str| {
         graph
@@ -596,7 +601,7 @@ async fn exercise_signed_github_workload() -> Result<()> {
         assert_eq!(write(token).await?, reqwest::StatusCode::FORBIDDEN);
     }
     assert_eq!(write(&tokens[8]).await?, reqwest::StatusCode::FORBIDDEN);
-    Box::pin(github_actors::assert_repository_rename(
+    Box::pin(github_actors_tests::assert_repository_rename(
         &graph.client,
         &mount,
         person,
@@ -642,13 +647,13 @@ async fn exercise_signed_github_workload() -> Result<()> {
         [board_domain::board::Permission::Read].into()
     );
 
-    let delivered = github_schedules::queue(&graph.client, &mount, &tokens[0], "Scheduled by main").await?;
-    github_schedules::reconcile(&gateway).await?;
-    github_schedules::assert_outcome(&store, &board, &person_caller, &delivered, true).await?;
+    let delivered = github_schedules_tests::queue(&graph.client, &mount, &tokens[0], "Scheduled by main").await?;
+    github_schedules_tests::reconcile(&gateway).await?;
+    github_schedules_tests::assert_outcome(&store, &board, &person_caller, &delivered, true).await?;
 
     let js = broker.jetstream().await;
-    let mut notifications = github_watchers::register(&endpoint, &board, &tokens[0], &js.client()).await?;
-    Box::pin(github_watchers::register_pull(
+    let mut notifications = github_watchers_tests::register(&endpoint, &board, &tokens[0], &js.client()).await?;
+    Box::pin(github_watchers_tests::register_pull(
         &graph.client,
         &mount,
         &tokens[0],
@@ -673,9 +678,9 @@ async fn exercise_signed_github_workload() -> Result<()> {
             .to_owned())
     };
     let visible = publish("Visible under the main branch grant").await?;
-    github_schedules::reconcile(&gateway).await?;
-    github_watchers::assert_delivery(&mut notifications, "Visible under the main branch grant").await?;
-    Box::pin(github_watchers::assert_pull_delivery(
+    github_schedules_tests::reconcile(&gateway).await?;
+    github_watchers_tests::assert_delivery(&mut notifications, "Visible under the main branch grant").await?;
+    Box::pin(github_watchers_tests::assert_pull_delivery(
         &graph.client,
         &mount,
         &tokens[0],
@@ -685,7 +690,7 @@ async fn exercise_signed_github_workload() -> Result<()> {
     .await?;
 
     let revoked =
-        github_schedules::queue(&graph.client, &mount, &tokens[0], "Scheduled before the grant changed").await?;
+        github_schedules_tests::queue(&graph.client, &mount, &tokens[0], "Scheduled before the grant changed").await?;
     publish("Queued before the grant changed").await?;
 
     let updated: Value = graph.client.post(format!("{mount}/grants/{grant_id}/update"))
@@ -730,11 +735,11 @@ async fn exercise_signed_github_workload() -> Result<()> {
         store: reopened,
         auth: authority.clone(),
     };
-    github_schedules::reconcile(&restarted).await?;
-    github_schedules::assert_outcome(&restarted.store, &board, &person_caller, &revoked, false).await?;
-    github_watchers::assert_withheld(&mut notifications).await;
+    github_schedules_tests::reconcile(&restarted).await?;
+    github_schedules_tests::assert_outcome(&restarted.store, &board, &person_caller, &revoked, false).await?;
+    github_watchers_tests::assert_withheld(&mut notifications).await;
     assert!(
-        github_watchers::pull(&graph.client, &mount, &tokens[0])
+        github_watchers_tests::pull(&graph.client, &mount, &tokens[0])
             .await?
             .is_empty()
     );
@@ -753,12 +758,6 @@ async fn exercise_signed_github_workload() -> Result<()> {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn vercel_provider_grants_follow_current_membership_of_signed_workloads() -> Result<()> {
-    use board_domain::board::{vercel_apps_group, vercel_projects_group};
-    use board_server::{
-        VercelAppBinding, VercelBindings, VercelProjectBinding, VercelRepositoryBinding, VercelUserBinding,
-    };
-    use reqwest::StatusCode;
-
     let graph = SpiceDb::start().await?;
     let broker = common::Server::start().await;
     let (verifier, tokens) = signed_identities(&[

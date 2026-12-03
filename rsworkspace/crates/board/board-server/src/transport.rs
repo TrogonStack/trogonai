@@ -1,20 +1,19 @@
-use std::{convert::Infallible, pin::Pin, sync::Arc};
+use crate::wire_error::{ErrorEnvelope, WireError};
+use std::{pin::Pin, sync::Arc};
 
 use axum::{
-    Json,
     body::Body,
     extract::{OriginalUri, State},
     response::{IntoResponse, Response},
-    routing::any,
 };
-use board_client::board::v1::{self as api, BoardService, BoardServiceExt};
+use board_client::board::v1::{self as api, BoardService};
 use buffa::{Message, view::HasMessageView};
 use bytes::Bytes;
 use connectrpc::{ConnectError, ErrorCode, RequestContext, ServiceRequest, ServiceStream};
 use futures_util::{Stream, StreamExt};
 use http::{HeaderMap, Method, StatusCode};
 use serde::{Serialize, de::DeserializeOwned};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::Gateway;
 
@@ -99,15 +98,9 @@ impl Route {
     }
 }
 
-pub(crate) fn failure(error: ConnectError) -> Response {
-    (
-        error.http_status(),
-        Json(json!({"code":error.code.as_str(),"message":error.message})),
-    )
-        .into_response()
-}
+pub(crate) use crate::wire_error::failure;
 
-async fn download_attachment(
+pub(crate) async fn download_attachment(
     State(gateway): State<Arc<Gateway>>,
     axum::extract::Path((board, issue, number)): axum::extract::Path<(String, String, u32)>,
     headers: HeaderMap,
@@ -138,7 +131,7 @@ async fn download_attachment(
         .into_response()
 }
 
-async fn rest(
+pub(crate) async fn rest(
     State(gateway): State<Arc<Gateway>>,
     method: Method,
     OriginalUri(uri): OriginalUri,
@@ -238,164 +231,18 @@ async fn rest(
             let lines = stream.map(|item| {
                 let mut line = match item {
                     Ok(value) => value.to_vec(),
-                    Err(e) => json!({"error":{"code":e.code.as_str(),"message":e.message}})
-                        .to_string()
-                        .into_bytes(),
+                    Err(error) => serde_json::to_vec(&ErrorEnvelope {
+                        error: WireError {
+                            code: error.code.as_str(),
+                            message: error.message.as_deref(),
+                        },
+                    })?,
                 };
                 line.push(b'\n');
-                Ok::<_, Infallible>(Bytes::from(line))
+                Ok::<_, serde_json::Error>(Bytes::from(line))
             });
             ([("content-type", "application/x-ndjson")], Body::from_stream(lines)).into_response()
         }
-    }
-}
-
-impl Gateway {
-    pub fn router(&self) -> axum::Router {
-        let gateway = Arc::new(self.clone());
-        let rpc = gateway.clone().register(connectrpc::Router::new());
-        axum::Router::new()
-            .merge(crate::vercel_reads::native_attachment_routes())
-            .merge(crate::preview::routes())
-            .route(
-                "/board",
-                axum::routing::get(async || axum::response::Html(include_str!("../web/index.html"))),
-            )
-            .route(
-                "/board/inspect",
-                axum::routing::get(async || axum::response::Html(include_str!("../web/inspector.html"))),
-            )
-            .route(
-                "/v1/boards/{board}/threads/{thread}/external",
-                axum::routing::get(crate::inspector_sync::read),
-            )
-            .route(
-                "/board/inspect.css",
-                axum::routing::get(async || ([("content-type", "text/css")], include_str!("../web/inspector.css"))),
-            )
-            .route(
-                "/board/inspect.js",
-                axum::routing::get(async || {
-                    (
-                        [("content-type", "text/javascript")],
-                        include_str!("../web/inspector.js"),
-                    )
-                }),
-            )
-            .route(
-                "/board/inspect-emojis.js",
-                axum::routing::get(async || {
-                    let catalog = json!(board_domain::emoji::catalog().collect::<Vec<_>>());
-                    (
-                        [("content-type", "text/javascript")],
-                        format!("export const reactionCatalog = {catalog};"),
-                    )
-                }),
-            )
-            .route(
-                "/board.css",
-                axum::routing::get(async || ([("content-type", "text/css")], include_str!("../web/board.css"))),
-            )
-            .route(
-                "/board.js",
-                axum::routing::get(async || ([("content-type", "text/javascript")], include_str!("../web/board.js"))),
-            )
-            .route(
-                "/issue-metadata.js",
-                axum::routing::get(async || {
-                    (
-                        [("content-type", "text/javascript")],
-                        include_str!("../web/issue-metadata.js"),
-                    )
-                }),
-            )
-            .route(
-                "/hierarchy.js",
-                axum::routing::get(async || {
-                    (
-                        [("content-type", "text/javascript")],
-                        include_str!("../web/hierarchy.js"),
-                    )
-                }),
-            )
-            .route(
-                "/swimlanes.js",
-                axum::routing::get(async || {
-                    (
-                        [("content-type", "text/javascript")],
-                        include_str!("../web/swimlanes.js"),
-                    )
-                }),
-            )
-            .route(
-                "/tenant-fields.js",
-                axum::routing::get(async || {
-                    (
-                        [("content-type", "text/javascript")],
-                        include_str!("../web/tenant-fields.js"),
-                    )
-                }),
-            )
-            .route(
-                "/suggestions.js",
-                axum::routing::get(async || {
-                    (
-                        [("content-type", "text/javascript")],
-                        include_str!("../web/suggestions.js"),
-                    )
-                }),
-            )
-            .route(
-                "/clone.js",
-                axum::routing::get(async || ([("content-type", "text/javascript")], include_str!("../web/clone.js"))),
-            )
-            .route(
-                "/transfer.js",
-                axum::routing::get(async || {
-                    (
-                        [("content-type", "text/javascript")],
-                        include_str!("../web/transfer.js"),
-                    )
-                }),
-            )
-            .route(
-                "/dashboard.js",
-                axum::routing::get(async || {
-                    (
-                        [("content-type", "text/javascript")],
-                        include_str!("../web/dashboard.js"),
-                    )
-                }),
-            )
-            .route(
-                "/forms.js",
-                axum::routing::get(async || ([("content-type", "text/javascript")], include_str!("../web/forms.js"))),
-            )
-            .route(
-                "/markdown.js",
-                axum::routing::get(async || {
-                    (
-                        [("content-type", "text/javascript")],
-                        include_str!("../web/markdown.js"),
-                    )
-                }),
-            )
-            .route(
-                "/artifacts.js",
-                axum::routing::get(async || {
-                    (
-                        [("content-type", "text/javascript")],
-                        include_str!("../web/artifacts.js"),
-                    )
-                }),
-            )
-            .route(
-                "/v1/boards/{board}/issues/{issue}/attachments/{number}/download",
-                axum::routing::get(download_attachment),
-            )
-            .route("/v1/{*rest}", any(rest))
-            .with_state(gateway)
-            .fallback_service(rpc.into_axum_service())
     }
 }
 

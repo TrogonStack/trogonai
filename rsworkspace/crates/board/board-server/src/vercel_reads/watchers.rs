@@ -38,29 +38,11 @@ use super::{
     identity::{caller_project, refresh_message_authors},
 };
 
-const SCAN_PAGE: usize = 64;
-const SYNC_WATCHER: &str = "@sync";
-const FORBIDDEN: ReadError = ReadError(
-    StatusCode::FORBIDDEN,
-    "forbidden",
-    "the credential cannot operate the principal's watchers",
-);
-const NOT_A_PROJECT: ReadError = ReadError(
-    StatusCode::FORBIDDEN,
-    "not_a_project",
-    "a wake path requires an admitted Vercel project",
-);
-const BAD_WATCHER: ReadError = ReadError(
-    StatusCode::BAD_REQUEST,
-    "bad_watcher",
-    "invalid watcher name or tail filter",
-);
-const INVALID: ReadError = ReadError(StatusCode::BAD_REQUEST, "invalid_request", "invalid watcher request");
-const UNAVAILABLE: ReadError = ReadError(
-    StatusCode::SERVICE_UNAVAILABLE,
-    "unavailable",
-    "watcher queue is unavailable",
-);
+use crate::vercel_reads::constants::{
+    WATCHERS_BAD_WATCHER as BAD_WATCHER, WATCHERS_FORBIDDEN as FORBIDDEN, WATCHERS_INVALID as INVALID,
+    WATCHERS_NOT_A_PROJECT as NOT_A_PROJECT, WATCHERS_SCAN_PAGE as SCAN_PAGE, WATCHERS_SYNC_WATCHER as SYNC_WATCHER,
+    WATCHERS_UNAVAILABLE as UNAVAILABLE,
+};
 
 #[derive(Deserialize)]
 pub(super) struct RegisterBody {
@@ -110,6 +92,13 @@ fn registration_owner(reads: &Reads, registration: &Registration) -> String {
     registration.owner_id()
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "Watcher registrations use caller-provided watch names and optional deployment selectors."
+    )
+)]
 fn registration_view(reads: &Reads, registration: &Registration) -> Value {
     let watch: BTreeMap<_, _> = registration
         .watch
@@ -160,9 +149,14 @@ pub(super) async fn list(State(reads): State<Arc<Reads>>, headers: HeaderMap) ->
             .into_iter()
             .collect()
     };
-    Ok(Json(
-        json!({ "watchers": registrations.iter().map(|registration| registration_view(&reads, registration)).collect::<Vec<_>>() }),
-    ))
+    Ok(Json(crate::vercel_reads::wire::encode(
+        crate::vercel_reads::wire::WatchersResponse {
+            watchers: registrations
+                .iter()
+                .map(|registration| registration_view(&reads, registration))
+                .collect::<Vec<_>>(),
+        },
+    )?))
 }
 
 pub(super) async fn register(
@@ -325,7 +319,9 @@ pub(super) async fn matches(
         let matches = Box::pin(pull(&reads, &caller, limit)).await?;
         let remaining = deadline.saturating_duration_since(Instant::now());
         if !matches.is_empty() || remaining.is_zero() {
-            return Ok(Json(json!({ "matches": matches })));
+            return Ok(Json(crate::vercel_reads::wire::encode(
+                crate::vercel_reads::wire::MatchesResponse { matches },
+            )?));
         }
         tokio::time::sleep(pause.min(remaining)).await;
         pause = (pause * 2).min(Duration::from_secs(1));
@@ -333,6 +329,13 @@ pub(super) async fn matches(
     }
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "Watcher event payloads preserve variant-specific fields from the registered protocol filter."
+    )
+)]
 async fn pull(reads: &Arc<Reads>, caller: &Caller, limit: usize) -> Result<Vec<Value>, ReadError> {
     let store = &reads.gateway.store;
     let board = &reads.board;
@@ -708,7 +711,9 @@ pub(super) async fn ack(
         )
         .await
         .map_err(queue_error)?;
-    Ok(Json(json!({ "ok": true })))
+    Ok(Json(crate::vercel_reads::wire::encode(
+        crate::vercel_reads::wire::OkResponse { ok: true },
+    )?))
 }
 
 fn milliseconds() -> Result<u64, ReadError> {

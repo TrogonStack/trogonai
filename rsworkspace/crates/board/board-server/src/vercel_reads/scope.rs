@@ -1,20 +1,13 @@
+use Permission::{Label, Manage, Post, React, Read};
 use board_domain::board::{ChannelPath, ChannelPattern, GrantScope, Permission, Permissions};
 use board_domain::thread::ThreadState;
 use board_runtime::access::Caller;
-use http::{HeaderMap, StatusCode};
+use http::HeaderMap;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::ReadError;
 
-const INVALID: ReadError = ReadError(StatusCode::BAD_REQUEST, "invalid_scope", "invalid x-board-can scope");
-
-const PERMISSIONS: [Permission; 5] = [
-    Permission::Read,
-    Permission::Post,
-    Permission::React,
-    Permission::Label,
-    Permission::Manage,
-];
+use crate::vercel_reads::constants::{SCOPE_INVALID as INVALID, SCOPE_PERMISSIONS as PERMISSIONS};
 
 struct Rule {
     pattern: ChannelPattern,
@@ -131,7 +124,7 @@ pub(super) fn parse(headers: &HeaderMap) -> Result<Option<Scope>, ReadError> {
     for entry in text.split(';').map(str::trim).filter(|entry| !entry.is_empty()) {
         let (pattern, permissions) = entry.split_once('=').ok_or(INVALID)?;
         let pattern = pattern.trim();
-        if pattern != "*" && !super::writes::validates_channel(pattern.strip_suffix('/').unwrap_or(pattern)) {
+        if pattern != "*" && !super::validation::validates_channel(pattern.strip_suffix('/').unwrap_or(pattern)) {
             return Err(INVALID);
         }
         let rule = Rule {
@@ -149,7 +142,6 @@ pub(super) fn parse(headers: &HeaderMap) -> Result<Option<Scope>, ReadError> {
 }
 
 fn parse_permissions(text: &str) -> Result<Permissions, ReadError> {
-    use Permission::{Label, Manage, Post, React, Read};
     if text == "all" {
         return Ok(PERMISSIONS.into_iter().collect());
     }

@@ -1480,6 +1480,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "trogon-std",
  "ulid",
 ]
 
@@ -1526,6 +1527,7 @@ dependencies = [
  "serde_yaml_ng",
  "tempfile",
  "tokio",
+ "trogon-std",
  "ulid",
 ]
 
@@ -1608,6 +1610,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "trogon-semconv",
+ "trogon-std",
  "trogonai-proto",
  "ulid",
  "url",

@@ -14,9 +14,9 @@ use super::{
 };
 use crate::{Store, access::Caller, board_id, handles::now};
 
-pub const DIRECT_ATTACHMENT_LIMIT: usize = 100 * 1024 * 1024;
-const TICKET_LIFETIME: u64 = 30 * 60;
-const TICKET_BUCKET: &str = "board-attachment-uploads";
+mod constants;
+pub use constants::DIRECT_ATTACHMENT_LIMIT;
+use constants::{TICKET_BUCKET, TICKET_LIFETIME};
 
 pub struct DirectUpload {
     pub id: String,
