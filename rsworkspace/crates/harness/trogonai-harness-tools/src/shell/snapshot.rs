@@ -1,5 +1,7 @@
 //! Formatting one managed shell observation for the model.
 
+use std::ops::Range;
+
 use serde::Serialize;
 use trogonai_harness_terminal::result::ReturnOutcome;
 use trogonai_harness_text::{TerminalSafe, is_model_safe, strip_terminal_controls};
@@ -12,8 +14,9 @@ use crate::result_store::LARGE_RESULT_THRESHOLD_BYTES;
 
 mod constants;
 use constants::{
-    LINE_SHELL_NAMES, LINE_SHELL_PARSE_RETRY_GUIDANCE, OMISSION_MARKER, UNSAVED_OMISSION_MARKER,
-    USAGE_ERROR_RETRY_GUIDANCE, ZSH_PARSE_RETRY_GUIDANCE,
+    FAILURE_CONTEXT_LINES, FAILURE_LINE_INFIXES, FAILURE_LINE_PREFIXES, FAILURE_LINE_SUFFIXES, LINE_SHELL_NAMES,
+    LINE_SHELL_PARSE_RETRY_GUIDANCE, OMISSION_MARKER, UNSAVED_OMISSION_MARKER, USAGE_ERROR_RETRY_GUIDANCE,
+    ZSH_PARSE_RETRY_GUIDANCE,
 };
 
 /// Whether a stop observation should be reported as a tool failure.
@@ -108,12 +111,13 @@ pub fn format_snapshot_with_limit(
     }
 
     let marker = omission_marker(snapshot);
+    let failures = failure_windows(&shown);
     let mut minimum = 0usize;
     let mut maximum = shown.len().min(inline_max_bytes);
     let mut best: Option<String> = None;
     while minimum <= maximum {
         let content_budget = minimum + (maximum - minimum) / 2;
-        let projected = head_tail_raw(&shown, content_budget, marker);
+        let projected = excerpt_raw(&shown, &failures, content_budget, marker);
         let Some(candidate) =
             format_model_safe_snapshot_raw(snapshot, accepted_bytes, &projected, true, inline_max_bytes)?
         else {
@@ -433,6 +437,85 @@ const fn omission_marker(snapshot: &Snapshot) -> &'static str {
     } else {
         UNSAVED_OMISSION_MARKER
     }
+}
+
+/// The start and end of `bytes`, with the failure lines of the middle between
+/// them when the middle has any.
+///
+/// A test run that prints thousands of lines reports its one failure somewhere
+/// in the middle, which a plain head and tail cut away: the model then saw only
+/// `FAILED (failures=1)` and spent several calls searching the saved output
+/// for which test failed and why. The failures get at most a third of the
+/// room; what they leave goes back to the head and tail.
+fn excerpt_raw(bytes: &[u8], failures: &[Range<usize>], max_content_bytes: usize, marker: &str) -> Vec<u8> {
+    if bytes.len() <= max_content_bytes || max_content_bytes <= marker.len() {
+        return head_tail_raw(bytes, max_content_bytes, marker);
+    }
+    let retained = max_content_bytes - marker.len();
+    let head_bytes = retained.div_ceil(2);
+    let middle = head_bytes..bytes.len() - (retained - head_bytes);
+    let budget = (retained / 3).saturating_sub(marker.len());
+    let mut kept: Vec<&[u8]> = Vec::new();
+    let mut kept_bytes = 0usize;
+    for window in failures
+        .iter()
+        .filter(|window| middle.start <= window.start && window.end <= middle.end)
+    {
+        let separator = if kept.is_empty() { 0 } else { marker.len() };
+        if kept_bytes + separator + window.len() > budget {
+            break;
+        }
+        kept_bytes += separator + window.len();
+        kept.push(&bytes[window.clone()]);
+    }
+    if kept.is_empty() {
+        return head_tail_raw(bytes, max_content_bytes, marker);
+    }
+    // The head and tail only shrink, so every window kept here still lies
+    // between them.
+    let rest = retained - marker.len() - kept_bytes;
+    let head_bytes = rest.div_ceil(2);
+    let mut out = Vec::with_capacity(max_content_bytes);
+    out.extend_from_slice(&bytes[..head_bytes]);
+    out.extend_from_slice(marker.as_bytes());
+    out.extend_from_slice(&kept.join(marker.as_bytes()));
+    out.extend_from_slice(marker.as_bytes());
+    out.extend_from_slice(&bytes[bytes.len() - (rest - head_bytes)..]);
+    out
+}
+
+/// The byte ranges of `bytes` that hold a failure line and the lines around
+/// it, merged where they touch, in order. Found once per result: the cut tries
+/// many budgets and only chooses which of these fit.
+fn failure_windows(bytes: &[u8]) -> Vec<Range<usize>> {
+    let mut lines: Vec<Range<usize>> = Vec::new();
+    let mut start = 0usize;
+    for line in bytes.split(|byte| *byte == b'\n') {
+        lines.push(start..start + line.len());
+        start += line.len() + 1;
+    }
+    let mut windows: Vec<Range<usize>> = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        if !is_failure_line(&bytes[line.clone()]) {
+            continue;
+        }
+        let first = &lines[index.saturating_sub(FAILURE_CONTEXT_LINES)];
+        let last = &lines[(index + FAILURE_CONTEXT_LINES).min(lines.len() - 1)];
+        match windows.last_mut() {
+            Some(previous) if first.start <= previous.end + 1 => previous.end = last.end,
+            _ => windows.push(first.start..last.end),
+        }
+    }
+    windows
+}
+
+fn is_failure_line(line: &[u8]) -> bool {
+    let line = trim_ascii_whitespace(line);
+    FAILURE_LINE_PREFIXES.iter().any(|prefix| line.starts_with(prefix))
+        || FAILURE_LINE_SUFFIXES.iter().any(|suffix| line.ends_with(suffix))
+        || FAILURE_LINE_INFIXES
+            .iter()
+            .any(|infix| line.windows(infix.len()).any(|window| window == *infix))
 }
 
 fn head_tail_raw(bytes: &[u8], max_content_bytes: usize, marker: &str) -> Vec<u8> {
