@@ -142,9 +142,9 @@ pub enum BrokerRequest {
         operation: OperationIdentity,
         /// JSON object supplied by the guest.
         arguments_json: String,
-        /// The calling tool call's W3C `traceparent`, for the owner to send
-        /// as the request's `_meta.traceparent` (MCP SEP-414).
-        traceparent: Option<String>,
+        /// What the owner sends in the request's `_meta`: the calling tool
+        /// call's trace context and idempotency key.
+        meta: client::CallMeta,
         /// Bounded event sink. Its cancellation changes when the guest drops.
         events: EventSink<Result<OwnerOperationEvent, client::BrokerError>>,
     },
@@ -283,7 +283,7 @@ impl McpBrokerHandle {
         selection: SelectionId,
         operation: OperationIdentity,
         arguments_json: String,
-        traceparent: Option<String>,
+        meta: client::CallMeta,
     ) -> Result<OperationStream, client::BrokerError> {
         let (events, stream) = byte_bounded_event_channel(
             self.event_capacity,
@@ -296,7 +296,7 @@ impl McpBrokerHandle {
                 selection,
                 operation,
                 arguments_json,
-                traceparent,
+                meta,
                 events,
             })
             .await?

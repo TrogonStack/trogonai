@@ -1,4 +1,4 @@
-package trogonstack:trogonai-mcp@0.1.0;
+package trogonstack:trogonai-mcp@0.2.0;
 
 /// Host callbacks the server may invoke. These are the progress, elicitation,
 /// and client-notification paths `trogonai-mcp` already supports. The guest does not

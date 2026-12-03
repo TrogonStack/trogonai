@@ -34,7 +34,10 @@ async fn operation(
                 accessor,
                 Resource::new_borrow(selected),
                 "{}".to_owned(),
-                None,
+                client::CallMeta {
+                    traceparent: None,
+                    idempotency_key: None,
+                },
             )
             .await
         } else {
