@@ -474,11 +474,16 @@ async fn injected_owner_scenario(scenario: OwnerScenario) -> anyhow::Result<()> 
                 BrokerRequest::Call {
                     selection,
                     arguments_json,
+                    meta,
                     events,
                     ..
                 } => {
                     assert_eq!(selection, SelectionId::new(7));
                     assert_eq!(arguments_json, "{}");
+                    assert!(
+                        meta.idempotency_key.is_some_and(|key| !key.is_empty()),
+                        "a brokered call carries its idempotency key"
+                    );
                     assert_eq!(selects, 2, "a catalog change must drop the stale selection");
                     if retry_watch {
                         assert_eq!(watch_attempts, [1, 2]);

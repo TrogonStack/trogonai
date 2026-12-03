@@ -1,4 +1,4 @@
-package trogonstack:trogonai-mcp@0.1.0;
+package trogonstack:trogonai-mcp@0.2.0;
 
 /// Guest export: an MCP server as a component. Lifecycle and catalog/call
 /// operations only; the host owns the wire.

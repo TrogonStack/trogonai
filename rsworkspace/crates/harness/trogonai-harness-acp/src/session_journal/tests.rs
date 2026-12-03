@@ -1,5 +1,7 @@
 use super::*;
 use crate::embedding::PromptImage;
+use trogonai_harness_contracts::HostToolReplayPolicy::{Idempotent, Never};
+use trogonai_harness_mcp::server_runtime::catalog_snapshot::CatalogSnapshot;
 
 #[test]
 fn prompt_blocks_keep_the_wire_key_order() {
@@ -53,7 +55,6 @@ impl trogonai_harness_contracts::Tool for Declared {
 
 #[test]
 fn a_rerun_repeats_only_a_call_known_to_be_safe_to_run_twice() {
-    use trogonai_harness_contracts::HostToolReplayPolicy::{Idempotent, Never};
     let call = ToolCall::local(
         ToolCallId::new("call-1").unwrap(),
         trogonai_harness_types::ToolName::new("tool").unwrap(),
@@ -83,4 +84,28 @@ fn a_rerun_repeats_only_a_call_known_to_be_safe_to_run_twice() {
             "replay {replay:?}, command reads only {command_reads_only:?}"
         );
     }
+}
+
+#[test]
+fn a_rerun_of_a_call_no_registered_tool_answers_repeats_only_a_published_mcp_tool_that_says_so() {
+    let mut server = crate::fixture::mcp_server_with_tools("docs", &["search", "save"]);
+    server.connection.tool_catalog.tools[0].annotations_json = Some(r#"{"readOnlyHint":true}"#.to_owned());
+    let catalog = CatalogSnapshot::of_servers(&[server], 1, false);
+    let published = |name: &str| {
+        catalog
+            .published_tool(name)
+            .is_some_and(|(_, tool)| tool.repeats_safely())
+    };
+    let tools = trogonai_harness_tooling::Registry::new();
+    let call = |name: &str| {
+        ToolCall::local(
+            ToolCallId::new("call-1").unwrap(),
+            trogonai_harness_types::ToolName::new(name).unwrap(),
+            "{}".to_owned(),
+        )
+    };
+
+    assert!(call_repeats_safely(&tools, published, &call("mcp__docs__search")));
+    assert!(!call_repeats_safely(&tools, published, &call("mcp__docs__save")));
+    assert!(!call_repeats_safely(&tools, published, &call("gone")));
 }

@@ -1,14 +1,13 @@
 use trogonai_harness_mcp::server_runtime::catalog::DiscoveryState;
 use trogonai_harness_mcp::server_runtime::runtime::McpRuntime;
 
+use crate::fixture::mcp_server_with_tools;
 use crate::session_mcp::LiveMcp;
 
 use trogonai_harness_contracts::permission::PermissionMode;
 use trogonai_harness_host::memory::OfflineTransport;
-use trogonai_harness_mcp::contract::ServerConfig;
 use trogonai_harness_mcp::runtime::FeatureAction;
-use trogonai_harness_mcp::server_runtime::catalog::{McpTool, ServerState};
-use trogonai_harness_mcp::server_runtime::server::McpServer;
+use trogonai_harness_mcp::server_runtime::catalog::ServerState;
 use trogonai_harness_mcp::server_runtime::tool_rendering::ContextBound;
 use trogonai_harness_types::{ModeId, ToolCallId, TurnId};
 
@@ -25,34 +24,6 @@ use trogonai_harness_host::memory::{FixedClock, FixedTimer, ScriptedReply, Scrip
 use trogonai_harness_mcp::feature_cache::{
     CacheKeyInput, CacheScope, Capability, Freshness, SnapshotMetadata, build_cache_key,
 };
-
-fn server_with_tools(name: &str, tools: &[&str]) -> McpServer {
-    let mut server = McpServer::configured(ServerConfig {
-        name: name.to_owned(),
-        ..ServerConfig::default()
-    });
-    server.state = ServerState::Ready;
-    server.connection.tool_catalog.available = true;
-    server.connection.tool_catalog.tools = tools
-        .iter()
-        .map(|tool| McpTool {
-            server_name: name.to_owned(),
-            original_name: (*tool).to_owned(),
-            prefixed_name: format!("mcp__{name}__{tool}"),
-            title: None,
-            description: String::new(),
-            input_schema_json: "{}".to_owned(),
-            output_schema_json: None,
-            icons_json: None,
-            annotations_json: None,
-            metadata_json: None,
-            tags: Vec::new(),
-            search_text: String::new(),
-            server_instructions: None,
-        })
-        .collect();
-    server
-}
 
 fn with_runtime(context: &AcpContext<OfflineTransport>, runtime: McpRuntime) {
     futures_executor::block_on(context.handles().session.mcp.install(Some(LiveMcp::unwatched(runtime))));
@@ -82,7 +53,7 @@ fn general_discovery_guidance_reaches_acp_notices_only_when_supported() {
         let (sink, context) = turn();
         context.handles().connection.borrow_mut().client_notices = enabled;
         let mut runtime = McpRuntime::new(trogonai_harness_mcp::elicitation::Capabilities::default());
-        let mut unavailable = server_with_tools("private", &[]);
+        let mut unavailable = mcp_server_with_tools("private", &[]);
         unavailable.state = ServerState::Failed;
         unavailable.config.auth = Some(trogonai_harness_mcp::contract::AuthConfig::default());
         runtime.servers.push(unavailable);
@@ -229,7 +200,7 @@ fn check_live_acp_progress(cancel_after_progress: bool) {
         CapturedTurnPolicy::captured_from(&dispatched()),
     );
     let mut runtime = McpRuntime::new(trogonai_harness_mcp::elicitation::Capabilities::default());
-    let mut server = server_with_tools("docs", &["search"]);
+    let mut server = mcp_server_with_tools("docs", &["search"]);
     server.stdio_protocol = trogonai_harness_mcp::protocol_negotiation::Protocol::Legacy;
     server.connection.tool_catalog.metadata = Some(SnapshotMetadata {
         key: build_cache_key(CacheKeyInput {
@@ -332,7 +303,7 @@ fn mcp_progress_reaches_the_client_as_the_call_s_own_progress_text() {
 fn a_name_a_ready_server_publishes_is_a_tool_the_session_has() {
     let (_sink, context) = turn();
     let mut runtime = McpRuntime::new(trogonai_harness_mcp::elicitation::Capabilities::default());
-    runtime.servers = vec![server_with_tools("docs", &["search"])];
+    runtime.servers = vec![mcp_server_with_tools("docs", &["search"])];
     with_runtime(&context, runtime);
 
     assert!(futures_executor::block_on(mcp_has_tool(
@@ -362,7 +333,7 @@ fn without_a_session_runtime_no_name_is_a_tool_the_session_has() {
 fn nothing_is_a_tool_the_session_has_while_discovery_is_still_running() {
     let (_sink, context) = turn();
     let mut runtime = McpRuntime::new(trogonai_harness_mcp::elicitation::Capabilities::default());
-    runtime.servers = vec![server_with_tools("docs", &["search"])];
+    runtime.servers = vec![mcp_server_with_tools("docs", &["search"])];
     runtime.discovery = DiscoveryState::Loading;
     with_runtime(&context, runtime);
 
@@ -377,7 +348,7 @@ fn nothing_is_a_tool_the_session_has_while_discovery_is_still_running() {
 fn a_disabled_access_grant_has_no_tools() {
     let (_sink, context) = turn();
     let mut runtime = McpRuntime::new(trogonai_harness_mcp::elicitation::Capabilities::default());
-    runtime.servers = vec![server_with_tools("docs", &["search"])];
+    runtime.servers = vec![mcp_server_with_tools("docs", &["search"])];
     with_runtime(&context, runtime);
 
     assert!(!futures_executor::block_on(mcp_has_tool(
@@ -503,7 +474,7 @@ fn without_a_session_runtime_a_feature_has_no_runtime_to_ask() {
 fn a_feature_request_naming_no_server_this_session_opened_is_unknown() {
     let (_sink, context) = turn();
     let mut runtime = McpRuntime::new(trogonai_harness_mcp::elicitation::Capabilities::default());
-    runtime.servers = vec![server_with_tools("docs", &["search"])];
+    runtime.servers = vec![mcp_server_with_tools("docs", &["search"])];
     with_runtime(&context, runtime);
     let request = FeatureRequest::new(FeatureAction::ResourceList, "missing");
     let options = FeatureCallOptions::new(65_536);

@@ -65,7 +65,7 @@ world core {
   import manager-services;
   import session-writers;
   import trogonstack:trogonai-provider/host-provider@0.1.0;
-  import trogonstack:trogonai-mcp/client@0.1.0;
+  import trogonstack:trogonai-mcp/client@0.2.0;
   import clipboard;
   import url-opener;
   import script-runs;
@@ -109,7 +109,7 @@ world terminal {
   import terminal-host;
   import artifacts;
   import images;
-  import trogonstack:trogonai-mcp/client@0.1.0;
+  import trogonstack:trogonai-mcp/client@0.2.0;
   import trogonstack:trogonai-context/workspace-context@0.2.0;
   import trogonstack:trogonai-invocation/capability-discovery@0.1.0;
   // The shared guest runtime records through the same sink `core` imports.
