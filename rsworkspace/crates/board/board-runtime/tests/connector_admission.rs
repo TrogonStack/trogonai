@@ -41,6 +41,20 @@ fn caller(principal: Principal, rights: &[Permission]) -> Caller {
 }
 
 impl Fixture {
+    fn import_request<'a>(&'a self, id: &'a str) -> SlackRootImport<'a> {
+        SlackRootImport {
+            channel: &self.channel,
+            key: KEY,
+            id,
+            external_thread: EXTERNAL_THREAD,
+            actor_profile: "support:user:U0123ABC",
+            display: ActorProfile { name: "Ada".into(), avatar: None, workflow_repository: None, workflow_repository_id: None },
+            content: Content { markdown: "Linked source".into(), ..Default::default() },
+            origin: Some(SlackImportOrigin { channel: EXTERNAL_CHANNEL.into(), thread: EXTERNAL_THREAD.into(), message: "1730000000.000001".into() }),
+            no_sync: false,
+        }
+    }
+
     async fn bind(&self) -> anyhow::Result<()> {
         let key = ConnectorKey::try_from(KEY.to_owned())?;
         let external = ExternalChannel::new(&key, EXTERNAL_CHANNEL.to_owned())?;
@@ -89,19 +103,51 @@ impl Fixture {
     }
 
     async fn import(&self) -> anyhow::Result<String> {
-        let receipt = self.store.import_slack_root(BOARD, &self.connector, SlackRootImport {
-            channel: &self.channel,
-            key: KEY,
-            id: "linked-root",
-            external_thread: EXTERNAL_THREAD,
-            actor_profile: "support:user:U0123ABC",
-            display: ActorProfile { name: "Ada".into(), avatar: None, workflow_repository: None, workflow_repository_id: None },
-            content: Content { markdown: "Linked source".into(), ..Default::default() },
-            origin: Some(SlackImportOrigin { channel: EXTERNAL_CHANNEL.into(), thread: EXTERNAL_THREAD.into(), message: "1730000000.000001".into() }),
-            no_sync: false,
-        }).await?;
+        let receipt = self.store.import_slack_root(BOARD, &self.connector, self.import_request("linked-root")).await?;
         Ok(receipt.message_id)
     }
+}
+
+#[tokio::test]
+async fn an_admitted_import_rechecks_identity_location_and_current_source_rights() -> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    fixture.bind().await?;
+    let admission = fixture.store.admit_connector_source(BOARD, &fixture.connector, KEY, EXTERNAL_CHANNEL, EXTERNAL_THREAD).await?;
+    assert!(fixture.store.import_admitted_slack_root("brd-01jd0000000000000000000001", &fixture.connector, &admission, fixture.import_request("guarded")).await.is_err());
+    let mut other = fixture.connector.clone();
+    other.access.principal = Principal::Workload("other".to_owned().try_into()?);
+    assert!(fixture.store.import_admitted_slack_root(BOARD, &other, &admission, fixture.import_request("guarded")).await.is_err());
+    let mut narrowed = fixture.connector.clone();
+    narrowed.access.role_cap.remove(&Permission::Post);
+    assert!(fixture.store.import_admitted_slack_root(BOARD, &narrowed, &admission, fixture.import_request("guarded")).await.is_err());
+    let wrong: ChannelPath = "support/other".parse()?;
+    let mut request = fixture.import_request("guarded");
+    request.channel = &wrong;
+    assert!(fixture.store.import_admitted_slack_root(BOARD, &fixture.connector, &admission, request).await.is_err());
+    for kind in 0..4 {
+        let mut request = fixture.import_request("guarded");
+        match kind {
+            0 => request.key = "other",
+            1 => request.external_thread = "support:C0123ABC:other",
+            2 => request.origin.as_mut().unwrap().channel = "support:OTHER".into(),
+            _ => request.origin = None,
+        }
+        assert!(fixture.store.import_admitted_slack_root(BOARD, &fixture.connector, &admission, request).await.is_err());
+    }
+    fixture.store.mutate_board(BOARD, &fixture.manager, BoardAction::SetConnectorSync(ConnectorSyncGrant {
+        channel: fixture.channel.clone(), workload_id: "connector".to_owned().try_into()?, key: KEY.into(), enabled: false,
+    })).await?;
+    assert!(fixture.store.import_admitted_slack_root(BOARD, &fixture.connector, &admission, fixture.import_request("guarded")).await.is_err());
+    fixture.store.mutate_board(BOARD, &fixture.manager, BoardAction::SetConnectorSync(ConnectorSyncGrant {
+        channel: fixture.channel.clone(), workload_id: "connector".to_owned().try_into()?, key: KEY.into(), enabled: true,
+    })).await?;
+    assert!(fixture.store.import_admitted_slack_root(BOARD, &fixture.connector, &admission, fixture.import_request("guarded")).await.is_err());
+    fixture.bind().await?;
+    let receipt = fixture.store.import_admitted_slack_root(BOARD, &fixture.connector, &admission, fixture.import_request("guarded")).await?;
+    let replay = fixture.store.import_admitted_slack_root(BOARD, &fixture.connector, &admission, fixture.import_request("guarded")).await?;
+    assert_eq!(receipt.message_id, replay.message_id);
+    assert_eq!(fixture.store.find_slack_root(BOARD, &fixture.connector, EXTERNAL_THREAD, None).await?.unwrap().1, receipt.message_id);
+    Ok(())
 }
 
 #[tokio::test]
