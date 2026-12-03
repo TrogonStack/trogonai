@@ -990,7 +990,9 @@ impl ThreadState {
                         message.sync_import.as_ref().is_some_and(|stored| {
                             stored.key == metadata.key
                                 && stored.origin.as_ref().is_some_and(|stored| {
-                                    stored.thread() == origin.thread() && stored.message() == origin.message()
+                                    stored.subthread().unwrap_or(stored.thread())
+                                        == origin.subthread().unwrap_or(origin.thread())
+                                        && stored.message() == origin.message()
                                 })
                         })
                     }) {

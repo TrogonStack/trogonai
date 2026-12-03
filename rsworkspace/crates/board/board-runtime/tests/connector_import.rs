@@ -1341,7 +1341,38 @@ async fn generic_distinct_subthreads_may_reuse_external_message_ids_without_recl
                 Some("message/one")
             )
             .await?,
-        Some((root.thread_id.clone(), reply.message_id))
+        Some((root.thread_id.clone(), reply.message_id.clone()))
+    );
+    let changed = fixture
+        .store
+        .change_connector_message(
+            BOARD,
+            &fixture.connector,
+            change(ConnectorMutationInput::Edit {
+                content: Content {
+                    markdown: "Latest grouped subthread message".into(),
+                    ..Default::default()
+                },
+                revision: None,
+                mentioned: Default::default(),
+            }),
+        )
+        .await?;
+    assert_eq!(changed.as_deref(), Some(reply.message_id.as_str()));
+    let state = fixture.store.thread_state(BOARD, &root.thread_id).await?;
+    assert!(
+        state
+            .root()
+            .unwrap()
+            .content
+            .as_ref()
+            .unwrap()
+            .markdown
+            .starts_with("hello")
+    );
+    assert_eq!(
+        state.messages[&reply.message_id].content.as_ref().unwrap().markdown,
+        "Latest grouped subthread message"
     );
     let mut duplicate = fixture.post();
     duplicate.id = Some("same-exact-subthread-cannot-be-reclaimed");
