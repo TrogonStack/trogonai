@@ -12,15 +12,10 @@ use std::sync::Arc;
 use trogonai_harness_host::fs::FileSystem;
 use trogonai_harness_text::boundary::prefix_by_bytes;
 
-/// Where the notes live, relative to the workspace root.
-pub const NOTES_PATH: &str = ".memory/NOTES.md";
+mod constants;
 
-/// How much of the notes a turn is shown.
-const NOTES_LIMIT_BYTES: usize = 16 * 1024;
-
-/// What the notes are for, as the agent is told.
-const WHAT_TO_KEEP: &str = "anything from this conversation a later session would need and could not get from \
-the code: the user's rules and preferences, decisions, people, and plans";
+pub use constants::NOTES_PATH;
+use constants::{NOTES_LIMIT_BYTES, WHAT_TO_KEEP};
 
 /// The notes file of one workspace, read through the host that serves it.
 #[derive(Clone)]
