@@ -428,7 +428,7 @@ impl ContextRuleAction {
 }
 
 /// Why an instruction file was left out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ContextRuleOmission {
     /// The host would not say where home is.
     HomeUnavailable,

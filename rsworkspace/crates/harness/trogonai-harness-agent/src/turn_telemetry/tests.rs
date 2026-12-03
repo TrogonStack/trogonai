@@ -315,4 +315,13 @@ fn a_file_left_out_is_reported_once_a_turn_however_many_steps_find_it() {
 
     let records = sink.records();
     assert_eq!(records.len(), 4, "one omission and three loads: {records:?}");
+
+    let capped = ContextRuleReport {
+        action: trogonai_harness_telemetry::ContextRuleAction::Omitted(
+            trogonai_harness_telemetry::ContextRuleOmission::TotalLimit,
+        ),
+        ..omitted
+    };
+    turn.context_rules(&[capped], ContextRuleLoadReason::ToolTarget, TraceContext::new());
+    assert_eq!(sink.records().len(), 5, "a new reason for the same file is reported");
 }

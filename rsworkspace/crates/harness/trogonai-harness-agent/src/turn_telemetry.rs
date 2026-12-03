@@ -18,9 +18,9 @@ use std::time::{Duration, SystemTime};
 
 use trogonai_harness_host::{Clock, Entropy, TraceContext};
 use trogonai_harness_telemetry::{
-    ContextRuleAction, ContextRuleLoadReason, ContextRuleRecord, ModelCallFailure, ModelCallRecord,
-    ModelPurpose as SpanPurpose, NetworkCallKind, NetworkCallRecord, SpanContext, SpanMint, SpanPosition,
-    TelemetryRecord, TelemetryScope, TelemetrySink, ToolCallRecord, ToolKind, ToolOutcome, TraceState,
+    ContextRuleAction, ContextRuleLoadReason, ContextRuleOmission, ContextRuleRecord, ModelCallFailure,
+    ModelCallRecord, ModelPurpose as SpanPurpose, NetworkCallKind, NetworkCallRecord, SpanContext, SpanMint,
+    SpanPosition, TelemetryRecord, TelemetryScope, TelemetrySink, ToolCallRecord, ToolKind, ToolOutcome, TraceState,
     TurnFinishedRecord, TurnOutcome, TurnStartedRecord,
 };
 use trogonai_harness_types::web::{ToolNetworkCall, ToolNetworkCallKind};
@@ -217,8 +217,8 @@ pub struct TurnTelemetry {
     /// Each finished call and its span, so a request it sent that is written
     /// down after it ended still hangs under it.
     reported: Mutex<HashMap<ToolCallId, SpanContext>>,
-    /// The instruction files already reported left out this turn.
-    omitted_rules: Mutex<HashSet<String>>,
+    /// The instruction files already reported left out this turn, and why.
+    omitted_rules: Mutex<HashSet<(String, ContextRuleOmission)>>,
 }
 
 /// The value behind `lock`, even when a panic elsewhere poisoned it: a span
@@ -401,7 +401,9 @@ impl TurnTelemetry {
         let scope = self.scope(context);
         let mut omitted = held(&self.omitted_rules);
         for report in reports {
-            if matches!(report.action, ContextRuleAction::Omitted(_)) && !omitted.insert(report.source.clone()) {
+            if let ContextRuleAction::Omitted(reason) = report.action
+                && !omitted.insert((report.source.clone(), reason))
+            {
                 continue;
             }
             self.sink.record(TelemetryRecord::ContextRule(ContextRuleRecord {
