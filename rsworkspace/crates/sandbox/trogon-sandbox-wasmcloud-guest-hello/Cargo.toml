@@ -1,0 +1,17 @@
+[package]
+name = "trogon-sandbox-wasmcloud-guest-hello"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Test guest for the wasmCloud sandbox: prints GUEST_VAR, and fails or traps on request"
+
+[lib]
+name = "trogon_sandbox_wasmcloud_guest_hello"
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+wit-bindgen = { workspace = true, features = ["async-spawn", "inter-task-wakeup"] }

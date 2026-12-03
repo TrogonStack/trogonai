@@ -1,4 +1,4 @@
-load("@aspect_rules_js//js:defs.bzl", "js_library")
+load("@aspect_rules_js//js:defs.bzl", "js_binary", "js_library")
 load("@aspect_rules_js//npm:defs.bzl", "npm_package")
 load("@aspect_rules_ts//ts:defs.bzl", "ts_project")
 load("@npm_tsworkspace//:defs.bzl", "npm_link_all_packages")
@@ -77,6 +77,20 @@ js_library(
 
 protoc_gen_es_bin.protoc_gen_es_binary(
     name = "protoc_gen_es",
+)
+
+js_binary(
+    name = "validation_report",
+    entry_point = "//.config/mise:proto_validation_worker",
+    data = [
+        "package.json",
+        ":node_modules/@bufbuild/protobuf",
+        ":node_modules/@bufbuild/protovalidate",
+    ],
+    visibility = [
+        "//proto:__pkg__",
+        "//tests/proto:__pkg__",
+    ],
 )
 
 # Regenerates the key custody bindings the way

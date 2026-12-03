@@ -178,6 +178,12 @@ management desired artifact keep their identities separate.
 
 ## Verification
 
+The [settings combination reference](provider-management-combinations.md) records
+exclusive alternatives, independent dimensions, conditional drafts and the exact
+finite domains exercised by the combination suite. Run
+`mise run check:provider-management` for schema checks, fixtures, combinations
+and binary roundtrips.
+
 TypeScript imports `google.type.Money` from the pinned Buf-generated Google APIs
 SDK. Its schema revision and generator version match the repository's Buf and
 Protobuf-ES pins. The generation templates map Money imports to that dependency;

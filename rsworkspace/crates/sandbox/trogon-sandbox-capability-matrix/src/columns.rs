@@ -48,6 +48,7 @@ pub fn columns() -> Result<Vec<Column>, MatrixError> {
         },
         Column::new("substrate", trogon_sandbox_substrate_worker::PROFILE.clone()),
         Column::new("v8-wasm", trogon_sandbox_v8_wasm_worker::PROFILE.clone()),
+        Column::new("wasmcloud", trogon_sandbox_wasmcloud_worker::PROFILE.clone()),
         Column::new("modal", modal_profile()?),
         Column::new("e2b", trogon_sandbox_e2b_worker::PROFILE.clone()),
         Column::new("vercel", trogon_sandbox_vercel_worker::PROFILE.clone()),

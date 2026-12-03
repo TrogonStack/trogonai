@@ -31,6 +31,7 @@ const PROVIDER_KINDS: ProviderKind[] = [
   'agent37',
   'hyperlight',
   'v8_wasm',
+  'wasmcloud',
   'darwin_vm',
   'kube_virt',
   'azure_container_apps',

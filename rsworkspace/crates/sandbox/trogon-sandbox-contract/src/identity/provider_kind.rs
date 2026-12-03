@@ -22,6 +22,7 @@ pub enum ProviderKind {
     Vercel,
     Space,
     Agent37,
+    Wasmcloud,
     Mock,
 }
 
@@ -84,6 +85,9 @@ impl ProviderKind {
             Self::Proxmox => &[IsolationTier::MicroVm, IsolationTier::FullVm],
             Self::KubeVirt => &[IsolationTier::FullVm],
             Self::Hyperlight | Self::V8Wasm => &[IsolationTier::WasmMicroVm],
+            // In-process Wasm on the operator's host, always leased by explicit provider
+            // target; it advertises no tier for placement.
+            Self::Wasmcloud => &[],
             Self::Mock => &[
                 IsolationTier::Container,
                 IsolationTier::Bwrap,
