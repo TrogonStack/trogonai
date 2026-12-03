@@ -495,3 +495,74 @@ async fn inbox_visibility_is_explicit_and_scoped_by_owner_board_and_key() -> any
     assert!(queue.read_inbox(BOARD, &owner, "fixture", None, 50).await.is_err());
     Ok(())
 }
+
+#[tokio::test]
+async fn inbox_history_accepts_five_hundred_and_exposes_uncapped_borrowed_entries() -> anyhow::Result<()> {
+    let owner = Principal::Workload("connector".to_owned().try_into()?);
+    let access = AccessContext {
+        principal: owner.clone(),
+        github: None,
+        groups: Default::default(),
+        role_cap: Default::default(),
+        delegated_cap: None,
+    };
+    let broker = Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let queue = store.pull_watchers().await?;
+    queue
+        .register_with_sync(
+            BOARD,
+            &access,
+            Default::default(),
+            0,
+            None,
+            ["fixture", "other"]
+                .into_iter()
+                .map(|key| SyncRegistration {
+                    key: key.into(),
+                    platform: "fixture".into(),
+                })
+                .collect(),
+        )
+        .await?;
+    assert!(queue.read_inbox(BOARD, &owner, "fixture", None, 51).await?.is_empty());
+    let mut events = (0..501).map(|index| {
+        let channel = if index % 2 == 0 { "fixture:even" } else { "fixture:odd" };
+        let mut input = event(&index.to_string(), "fixture:thread");
+        input.channel = channel.into();
+        input.event["channel"] = json!(channel);
+        input
+    });
+    loop {
+        let batch: Vec<_> = events.by_ref().take(50).collect();
+        if batch.is_empty() {
+            break;
+        }
+        queue.push_inbox(BOARD, &owner, "fixture", batch, 100).await?;
+    }
+    for limit in [51, 100, 499, 500] {
+        let history = queue.read_inbox(BOARD, &owner, "fixture", None, limit).await?;
+        assert_eq!(history.len(), limit);
+        assert_eq!(history[0].event["message"], "500");
+    }
+    assert!(queue.read_inbox(BOARD, &owner, "fixture", None, 501).await.is_err());
+    let snapshot = queue.snapshot(BOARD, &owner).await?;
+    assert_eq!(snapshot.inbox_history("fixture", None)?.count(), 501);
+    let selected: Vec<_> = snapshot
+        .inbox_history("fixture", Some("fixture:even"))?
+        .take(2)
+        .map(|entry| entry.event["message"].as_str().unwrap())
+        .collect();
+    assert_eq!(selected, ["500", "498"]);
+    assert_eq!(snapshot.inbox_history("other", None)?.count(), 0);
+    assert!(snapshot.inbox_history("missing", None).is_err());
+    queue.register(BOARD, &access, Default::default(), 0).await?;
+    assert!(
+        queue
+            .snapshot(BOARD, &owner)
+            .await?
+            .inbox_history("fixture", None)
+            .is_err()
+    );
+    Ok(())
+}
