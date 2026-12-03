@@ -100,7 +100,9 @@ jobs:
         env:
           CARGO_NET_RETRY: '10'
         with:
-          install_args: bazel go node rust python
+          # The release binaries embed the harness Wasm components, which
+          # Bazel builds with wasm-tools.
+          install_args: bazel go node rust python github:bytecodealliance/wasm-tools
           cache_save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
       # Same remote cache as ci-bazel's verify job; only pushes to main receive
