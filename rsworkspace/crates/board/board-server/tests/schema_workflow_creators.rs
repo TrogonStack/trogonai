@@ -252,7 +252,46 @@ async fn assert_workflow_creator(configured: bool) -> anyhow::Result<()> {
             stored.registered_principal,
             Some(Principal::Workload(SUBJECT.to_owned().try_into()?))
         );
+        let profile = stored.registered_profile.as_ref().context("verified creator profile")?;
+        assert_eq!(profile.workflow_repository_id.as_deref(), Some("123456"));
+        assert_eq!(profile.workflow_repository.as_deref(), Some("acme/schema-fixture"));
+        let reopened = Store::open(fixture._broker.jetstream().await).await?;
+        assert_eq!(reopened.board_schemas.get(&fixture.board, &id).await?, stored);
     }
+    fixture
+        .store
+        .board_schemas
+        .register(
+            &fixture.board,
+            SUBJECT,
+            board_runtime::board_schemas::NewSchema {
+                name: "legacy-workflow".into(),
+                version: 1,
+                description: None,
+                schema: json!({"type":"object"}),
+            },
+        )
+        .await?;
+    let legacy: Value = fixture
+        .http
+        .get(format!("{schemas}/legacy-workflow@1"))
+        .bearer_auth(&fixture.auth.owner)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(
+        legacy["schema"]["by"], SUBJECT,
+        "legacy unknown creators must not acquire a project or workflow identity"
+    );
+    let stored = fixture
+        .store
+        .board_schemas
+        .get(&fixture.board, "legacy-workflow@1")
+        .await?;
+    assert!(stored.registered_principal.is_none());
+    assert!(stored.registered_profile.is_none());
     Ok(())
 }
 

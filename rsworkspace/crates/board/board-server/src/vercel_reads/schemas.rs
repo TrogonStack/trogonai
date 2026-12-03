@@ -81,7 +81,7 @@ fn view(reads: &Reads, schema: DataSchema) -> SchemaView {
     let by = schema
         .registered_by
         .as_deref()
-        .map(|actor| bound_actor_ref(reads, actor, workload, None).into_owned());
+        .map(|actor| bound_actor_ref(reads, actor, workload, schema.registered_profile.as_ref()).into_owned());
     SchemaView {
         id: schema.id(),
         built_in: schema.built_in(),
