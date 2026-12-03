@@ -139,7 +139,10 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         // ladder; this gate needs the matching resolver for the dispatch it
         // actually performs.
         let gate = Arc::new(self.tool_rule_gate(grants));
-        let dispatcher = Dispatcher::new(self.deps.tool_registry.clone(), gate);
+        let dispatcher = Dispatcher::new(self.deps.tool_registry.clone(), gate).with_cancel_deadline(
+            Arc::clone(&self.deps.timer),
+            trogonai_harness_tooling::dispatch::DEFAULT_TOOL_CANCEL_DEADLINE,
+        );
 
         let mut workspace_roots = vec![self.workspace_root.clone()];
         workspace_roots.extend(self.cfg.additional_directories.iter().cloned());

@@ -10742,7 +10742,10 @@ impl trogonai_harness_core::app::AppRuntimeComposition for NativeAppRuntimeCompo
             )
             .with_grants(request.session_grants.clone()),
         );
-        let dispatcher = Dispatcher::new(self.tool_registry.clone(), gate);
+        let dispatcher = Dispatcher::new(self.tool_registry.clone(), gate).with_cancel_deadline(
+            Arc::clone(&self.timer),
+            trogonai_harness_tooling::dispatch::DEFAULT_TOOL_CANCEL_DEADLINE,
+        );
         let context = ToolContext {
             cancel: self.cancel.clone(),
             trace_parent: None,
