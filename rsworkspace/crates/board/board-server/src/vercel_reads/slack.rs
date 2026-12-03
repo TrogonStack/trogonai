@@ -8,10 +8,7 @@ use axum::{
         rejection::{BytesRejection, QueryRejection},
     },
 };
-use board_domain::{
-    board::{ChannelPath, ConnectorSyncGrant},
-    thread::{ActorProfile, Labels, SlackImportOrigin, ThreadError},
-};
+use board_domain::thread::{ActorProfile, SlackImportOrigin, ThreadError};
 use board_runtime::{
     access::{Caller, SlackRootImport, SlackTextEdit},
     pull_watchers::InboxLease,
@@ -20,120 +17,18 @@ use board_runtime::{
 use http::{HeaderMap, StatusCode};
 use serde::Deserialize;
 use serde_json::Value;
-use url::Url;
 
-use super::{ReadError, Reads, authenticate_scoped, writes};
+pub(super) use super::slack_input::timestamp;
+use super::{
+    ReadError, Reads, authenticate_scoped,
+    slack_input::{EditBody, ImportBody, ImportRequest, Source, bounded_text, external_thread},
+    writes,
+};
 
 use crate::vercel_reads::constants::{
     SLACK_FORBIDDEN as FORBIDDEN, SLACK_INVALID as INVALID, SLACK_QUEUE_FULL as QUEUE_FULL,
     SLACK_UNSUPPORTED as UNSUPPORTED,
 };
-
-#[derive(Deserialize)]
-#[serde(tag = "op", rename_all = "lowercase")]
-enum ImportRequest {
-    Post(ImportBody),
-    Edit(EditBody),
-    #[serde(other)]
-    Unsupported,
-}
-
-pub(super) fn legacy_shape(body: &Value) -> bool {
-    match serde_json::from_value::<ImportRequest>(body.clone()) {
-        Ok(ImportRequest::Post(input)) => {
-            input.labels.is_empty()
-                && input
-                    .origin
-                    .as_ref()
-                    .is_none_or(|origin| origin.subthread.is_none() && origin.context.is_none())
-        }
-        Ok(ImportRequest::Edit(_)) => true,
-        _ => false,
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct ImportBody {
-    re: Option<String>,
-    channel: Option<ChannelPath>,
-    from: String,
-    source: Source,
-    id: String,
-    text: String,
-    #[serde(default)]
-    labels: Labels,
-    author: Author,
-    origin: Option<Origin>,
-    #[serde(default)]
-    no_sync: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct EditBody {
-    from: String,
-    author: Author,
-    origin: EditOrigin,
-    source: Option<Source>,
-    text: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct EditOrigin {
-    thread: String,
-    message: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Source {
-    key: String,
-    channel: String,
-    thread: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Author {
-    id: String,
-    handle: String,
-    name: String,
-    avatar: Option<String>,
-    #[serde(rename = "isBot")]
-    _is_bot: bool,
-}
-
-impl Author {
-    fn valid_for(&self, key: &str) -> bool {
-        self.id
-            .strip_prefix(key)
-            .and_then(|id| id.strip_prefix(":user:"))
-            .is_some_and(|id| slack_id(id, b"UWB"))
-            && bounded_text(&self.name, 256)
-            && bounded_text(&self.handle, 256)
-            && self.avatar.as_ref().is_none_or(|avatar| {
-                avatar.len() <= 2048
-                    && Url::parse(avatar).is_ok_and(|url| {
-                        url.scheme() == "https"
-                            && url.host().is_some()
-                            && url.username().is_empty()
-                            && url.password().is_none()
-                    })
-            })
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Origin {
-    channel: String,
-    thread: String,
-    message: String,
-    subthread: Option<String>,
-    context: Option<String>,
-}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -149,35 +44,6 @@ pub(super) async fn connector(reads: &Reads, headers: HeaderMap) -> Result<Calle
         return Err(FORBIDDEN);
     }
     Ok(caller)
-}
-
-fn slack_id(value: &str, prefixes: &[u8]) -> bool {
-    (2..=32).contains(&value.len())
-        && value.as_bytes().first().is_some_and(|byte| prefixes.contains(byte))
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
-}
-
-pub(super) fn timestamp(value: &str) -> bool {
-    value.split_once('.').is_some_and(|(seconds, fraction)| {
-        (1..=16).contains(&seconds.len())
-            && fraction.len() == 6
-            && seconds
-                .bytes()
-                .chain(fraction.bytes())
-                .all(|byte| byte.is_ascii_digit())
-    })
-}
-
-pub(super) fn external_thread(value: &str) -> Option<(&str, &str)> {
-    let (channel, time) = value.rsplit_once(':')?;
-    let (key, id) = channel.split_once(':')?;
-    (ConnectorSyncGrant::valid_key(key) && slack_id(id, b"CG") && timestamp(time)).then_some((key, channel))
-}
-
-fn bounded_text(value: &str, max: usize) -> bool {
-    !value.trim().is_empty() && value.encode_utf16().count() <= max && !value.chars().any(char::is_control)
 }
 
 pub(super) async fn import(

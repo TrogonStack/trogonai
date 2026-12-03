@@ -1,4 +1,6 @@
-use std::{collections::BTreeSet, sync::Arc};
+use std::{collections::BTreeSet, path::PathBuf, sync::Arc, time::Duration};
+
+use anyhow::{Context, ensure};
 
 use board_domain::board::Principal;
 use board_runtime::{Store, access::Caller};
@@ -6,6 +8,7 @@ use board_server::{Gateway, VercelBindings, VercelUserBinding, auth::Authority};
 use connectrpc::ConnectError;
 use reqwest::{Client, RequestBuilder, StatusCode};
 use serde_json::{Value, json};
+use trogon_std::env::{ReadEnv, SystemEnv};
 use ulid::Ulid;
 
 use super::{TestAuthority, common};
@@ -559,11 +562,6 @@ async fn configured_actor_directory_keeps_a_same_id_workload_distinct_from_its_p
 }
 
 async fn run_stock_source_helpers(fixture: Fixture) -> anyhow::Result<()> {
-    use std::{path::PathBuf, time::Duration};
-
-    use anyhow::{Context, ensure};
-    use trogon_std::env::{ReadEnv, SystemEnv};
-
     let hosting = crate::vercel_schemas_tests::hosting_package()?;
     let package = PathBuf::from(
         SystemEnv

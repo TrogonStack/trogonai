@@ -45,6 +45,7 @@ mod schemas;
 mod scope;
 mod slack;
 mod slack_delivery;
+mod slack_input;
 mod task_state;
 mod tasks;
 mod validation;

@@ -9,17 +9,14 @@ use board_runtime::{
     access::Caller,
     connector_delivery::{ConnectorCopyRecord, ConnectorLocationLookup},
 };
-use http::{HeaderMap, StatusCode, header::AUTHORIZATION};
+use http::{HeaderMap, header::AUTHORIZATION};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{ReadError, Reads, authenticate_scoped, lookup_error, provider_sources, scope::Scope, watchers};
-
-const FORBIDDEN: ReadError = ReadError(
-    StatusCode::FORBIDDEN,
-    "forbidden",
-    "provider helper access is forbidden",
-);
+use super::{
+    ReadError, Reads, authenticate_scoped, constants::PROVIDER_THREADS_FORBIDDEN as FORBIDDEN, lookup_error,
+    provider_sources, scope::Scope, watchers,
+};
 
 struct Parties {
     caller: Caller,

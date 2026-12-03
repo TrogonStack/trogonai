@@ -13,14 +13,13 @@ use http::{HeaderMap, StatusCode, header::AUTHORIZATION};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{ReadError, Reads, authenticate_scoped, author_parts, identity, watchers};
-
-const CONNECTOR_AUTHORIZATION: &str = "x-board-connector-authorization";
-const FORBIDDEN: ReadError = ReadError(
-    StatusCode::FORBIDDEN,
-    "forbidden",
-    "provider source access is forbidden",
-);
+use super::{
+    ReadError, Reads, authenticate_scoped, author_parts,
+    constants::{
+        PROVIDER_SOURCES_CONNECTOR_AUTHORIZATION as CONNECTOR_AUTHORIZATION, PROVIDER_SOURCES_FORBIDDEN as FORBIDDEN,
+    },
+    identity, watchers,
+};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -176,7 +175,7 @@ pub(super) async fn access(
         .filter(|binding| binding.workload_id() == workload && binding.key() == key.as_str())
         .collect();
     let slack_source = (platform == "slack")
-        .then(|| super::slack::external_thread(&body.target))
+        .then(|| super::slack_input::external_thread(&body.target))
         .flatten()
         .filter(|(target_key, _)| *target_key == key.as_str())
         .map(|(_, source)| source);

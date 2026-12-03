@@ -12,16 +12,15 @@ use board_runtime::{
 use http::StatusCode;
 use serde_json::Value;
 
-use super::{ReadError, Reads, writes};
+use super::{
+    ReadError, Reads,
+    constants::{
+        CONNECTOR_RECORDS_FORBIDDEN as FORBIDDEN, CONNECTOR_RECORDS_INVALID as INVALID,
+        CONNECTOR_RECORDS_UNSUPPORTED as UNSUPPORTED,
+    },
+    writes,
+};
 use input::ImportInput;
-
-const INVALID: ReadError = ReadError(StatusCode::BAD_REQUEST, "invalid_request", "invalid connector import");
-const FORBIDDEN: ReadError = ReadError(StatusCode::FORBIDDEN, "forbidden", "connector access is required");
-const UNSUPPORTED: ReadError = ReadError(
-    StatusCode::NOT_IMPLEMENTED,
-    "not_supported",
-    "unsupported connector import",
-);
 
 fn input_key(body: &Value) -> Option<&str> {
     body.get("from").and_then(Value::as_str).or_else(|| {
@@ -73,7 +72,7 @@ pub(super) async fn dispatch_key(reads: &Reads, caller: &Caller, body: &Value) -
                     body.get("op").and_then(Value::as_str),
                     Some("delete" | "react" | "labels" | "links")
                 )
-                || !super::slack::legacy_shape(body)
+                || !super::slack_input::legacy_shape(body)
                 || (body.get("op").and_then(Value::as_str) == Some("post")
                     && body.get("origin").is_none_or(Value::is_null)
                     && !legacy_retry) =>
@@ -86,7 +85,7 @@ pub(super) async fn dispatch_key(reads: &Reads, caller: &Caller, body: &Value) -
                 .get("origin")
                 .and_then(|origin| origin.get("thread"))
                 .and_then(Value::as_str)
-                .is_some_and(|thread| super::slack::external_thread(thread).is_some()) =>
+                .is_some_and(|thread| super::slack_input::external_thread(thread).is_some()) =>
         {
             Some(key.into())
         }
