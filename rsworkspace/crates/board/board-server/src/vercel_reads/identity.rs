@@ -333,9 +333,7 @@ async fn actor_directory_for(
         } else {
             found.is_workload.or_else(|| legacy_workload(&state, &found.id))
         };
-        let projected = found
-            .connector
-            .is_none()
+        let projected = (found.connector.is_none() || workload == Some(true))
             .then(|| configured_actor(reads, &found.id, workload, details))
             .flatten();
         let (id, view) = match projected {

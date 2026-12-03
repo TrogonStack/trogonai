@@ -289,7 +289,7 @@ impl ThreadsQuery {
             && self
                 .mentions
                 .as_deref()
-                .is_none_or(|mention| mention_matches(mention, caller, message))
+                .is_none_or(|mention| mention_matches(reads, mention, caller, message, workload))
             && self.text.as_ref().is_none_or(|text| {
                 message
                     .content
@@ -334,11 +334,22 @@ pub(super) fn author_matches(wanted: &str, own_actor: &str, actual: &str, detail
         || wire_principal.eq_ignore_ascii_case(handle)
 }
 
-pub(super) fn mention_matches(wanted: &str, caller: &Caller, message: &Message) -> bool {
-    message
-        .content
-        .as_ref()
-        .is_some_and(|content| super::mentions::matches(&content.markdown, wanted, caller))
+pub(super) fn mention_matches(
+    reads: &Reads,
+    wanted: &str,
+    caller: &Caller,
+    message: &Message,
+    workload: Option<bool>,
+) -> bool {
+    message.content.as_ref().is_some_and(|content| {
+        super::mentions::matches(reads, &content.markdown, wanted, caller)
+            || super::mentions::matches(
+                reads,
+                &super::mentions::imported_text(reads, message, workload),
+                wanted,
+                caller,
+            )
+    })
 }
 
 pub(super) fn parse_label_query<T: DeserializeOwned>(raw: Option<&str>) -> Result<(T, Vec<LabelFilter>), ReadError> {

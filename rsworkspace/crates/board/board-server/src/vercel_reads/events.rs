@@ -572,6 +572,9 @@ impl EventRequest {
                     .map(|(_, view)| view)
                     .or_else(|| actor_view(&event.actor, event.actor_is_workload, actor_profile));
                 if let Some(actor) = actor.as_mut() {
+                    if let Some(connector) = &event.connector_actor {
+                        super::identity::connector_actor_view(actor, connector, &event.actor);
+                    }
                     actor["id"] = json!(bound_actor_ref(
                         &self.reads,
                         &event.actor,
@@ -653,11 +656,18 @@ impl EventRequest {
                         .and_then(|meta| meta.author_profile.as_ref()),
                 )
             })
-            && self
-                .query
-                .mentions
-                .as_deref()
-                .is_none_or(|mention| mention_matches(mention, caller, message))
+            && self.query.mentions.as_deref().is_none_or(|mention| {
+                mention_matches(
+                    &self.reads,
+                    mention,
+                    caller,
+                    message,
+                    history
+                        .messages
+                        .get(&message.id)
+                        .and_then(|metadata| metadata.author_is_workload),
+                )
+            })
             && self.query.from.as_deref().is_none_or(|source| source == "board")
             && self.query.text.as_ref().is_none_or(|text| {
                 message

@@ -1,16 +1,20 @@
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     ops::Range,
 };
 
-use board_domain::thread::Content;
+use board_domain::{
+    board::Principal,
+    thread::{Content, Message},
+};
 use board_runtime::{access::Caller, thread_history::ThreadHistory};
 use serde::Serialize;
 use serde_json::Value;
 
 use super::{
     ReadError, Reads, author_parts,
-    identity::{actor_directory, actor_ref, wire_user_id},
+    identity::{actor_directory, bound_actor_ref, configured_actor, wire_user_id},
     scope::Scope,
 };
 
@@ -94,7 +98,7 @@ pub(super) async fn settle(
         let written = &text[token.span.clone()];
         let index = *seen.entry(key).or_insert_with(|| {
             let index = mentions.len();
-            mentions.push(resolve(written, token.name, &actors, thread));
+            mentions.push(resolve(reads, written, token.name, &actors, thread));
             index
         });
         rewritten.push_str(&text[from..token.span.start]);
@@ -120,7 +124,13 @@ pub(super) async fn settle(
     Ok(SettledMentions(mentions))
 }
 
-fn resolve(written: &str, handle: &str, actors: &[MentionActor], thread: Option<&ThreadHistory>) -> Mention {
+fn resolve(
+    reads: &Reads,
+    written: &str,
+    handle: &str,
+    actors: &[MentionActor],
+    thread: Option<&ThreadHistory>,
+) -> Mention {
     let full: Vec<_> = actors
         .iter()
         .filter(|actor| actor.handle.eq_ignore_ascii_case(handle))
@@ -130,11 +140,13 @@ fn resolve(written: &str, handle: &str, actors: &[MentionActor], thread: Option<
         _ => thread.and_then(|thread| {
             let mut wrote = full.iter().copied().filter(|actor| {
                 thread.state.messages.values().any(|message| {
-                    let details = thread
-                        .messages
-                        .get(&message.id)
-                        .and_then(|meta| meta.author_profile.as_ref());
-                    actor_ref(&message.author, details) == actor.id
+                    let metadata = thread.messages.get(&message.id);
+                    bound_actor_ref(
+                        reads,
+                        &message.author,
+                        metadata.and_then(|metadata| metadata.author_is_workload),
+                        metadata.and_then(|metadata| metadata.author_profile.as_ref()),
+                    ) == actor.id
                 })
             });
             let only = wrote.next()?;
@@ -164,12 +176,54 @@ fn resolve(written: &str, handle: &str, actors: &[MentionActor], thread: Option<
     }
 }
 
-pub(super) fn matches(text: &str, wanted: &str, caller: &Caller) -> bool {
+pub(super) fn imported_text<'a>(reads: &Reads, message: &'a Message, workload: Option<bool>) -> Cow<'a, str> {
+    let text = message.content.as_ref().map_or("", |content| content.markdown.as_str());
+    if workload != Some(true) {
+        return Cow::Borrowed(text);
+    }
+    let mentioned: BTreeMap<_, _> = message
+        .mentioned_profiles()
+        .map(|(id, actor)| (id.as_str(), actor))
+        .collect();
+    if mentioned.is_empty() {
+        return Cow::Borrowed(text);
+    }
+    let mut rewritten = String::new();
+    let mut from = 0;
+    for token in tokens(text).into_iter().filter(|token| token.exact) {
+        if text[..token.span.start].ends_with('\\') {
+            continue;
+        }
+        let Some(actor) = mentioned.get(token.name) else {
+            continue;
+        };
+        let reference = bound_actor_ref(reads, token.name, workload, Some(actor.profile()));
+        if reference == token.name {
+            continue;
+        }
+        rewritten.push_str(&text[from..token.span.start]);
+        rewritten.push_str("@[");
+        rewritten.push_str(&reference);
+        rewritten.push(']');
+        from = token.span.end;
+    }
+    if from == 0 {
+        Cow::Borrowed(text)
+    } else {
+        rewritten.push_str(&text[from..]);
+        Cow::Owned(rewritten)
+    }
+}
+
+pub(super) fn matches(reads: &Reads, text: &str, wanted: &str, caller: &Caller) -> bool {
     let name = wanted.trim_start_matches('@');
     if wanted == "me" {
         let own = caller.actor();
         let details = caller.actor_profile();
-        let reference = actor_ref(&own, details.as_ref());
+        let workload = Some(matches!(caller.access.principal, Principal::Workload(_)));
+        let reference = bound_actor_ref(reads, &own, workload, details.as_ref());
+        let projected_handle = configured_actor(reads, &own, workload, details.as_ref())
+            .and_then(|(_, view)| view["handle"].as_str().map(str::to_owned));
         let (principal, profile) = author_parts(&own);
         let handle = details
             .as_ref()
@@ -181,6 +235,9 @@ pub(super) fn matches(text: &str, wanted: &str, caller: &Caller) -> bool {
                 token.name == own || token.name == reference
             } else {
                 token.name.eq_ignore_ascii_case(&handle)
+                    || projected_handle
+                        .as_ref()
+                        .is_some_and(|handle| token.name.eq_ignore_ascii_case(handle))
             }
         });
     }

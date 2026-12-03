@@ -753,18 +753,17 @@ fn message_view(
     reader: Option<&BlockReader>,
 ) -> Value {
     let metadata = &history.messages[&message.id];
-    let projected = message
-        .slack_origin
-        .is_none()
-        .then(|| {
-            identity::configured_actor(
-                reads,
-                &message.author,
-                metadata.author_is_workload,
-                metadata.author_profile.as_ref(),
-            )
-        })
-        .flatten();
+    let projected = ((message.slack_origin.is_none() && message.sync_import.is_none())
+        || metadata.author_is_workload == Some(true))
+    .then(|| {
+        identity::configured_actor(
+            reads,
+            &message.author,
+            metadata.author_is_workload,
+            metadata.author_profile.as_ref(),
+        )
+    })
+    .flatten();
     let (author, author_view) = match &projected {
         Some((actor, view)) => (actor.as_str(), Some(view.clone())),
         None => (
@@ -807,7 +806,7 @@ fn message_view(
     let mut view = json!({
         "id": message.id,
         "channel": history.state.channel,
-        "text": message.content.as_ref().map_or("", |content| content.markdown.as_str()),
+        "text": mentions::imported_text(reads, message, metadata.author_is_workload),
         "re": (message.id != root).then_some(root),
         "replyTo": message.reply_to,
         "thread": root,
