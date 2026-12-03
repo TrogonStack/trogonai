@@ -106,7 +106,7 @@ jobs:
       # Same remote cache as ci-bazel's verify job; only pushes to main receive
       # the write password.
       - name: Configure Bazel cache
-        run: mise run --skip-tools github:workflows:ci-bazel:cache-config
+        run: mise run --skip-tools github:workflows:ci-cargo:bazel-cache-config
         env:
           SUNNY_GO_CACHE_PASSWORD: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && secrets.SUNNY_GO_CACHE_PASSWORD || '' }}
 
@@ -117,7 +117,7 @@ jobs:
 
       - name: Remove Bazel cache config
         if: ${{ always() }}
-        run: mise run --skip-tools github:workflows:ci-bazel:cache-config-cleanup
+        run: mise run --skip-tools github:workflows:ci-cargo:bazel-cache-config-cleanup
 
   docker-execution:
     name: Docker execution tests

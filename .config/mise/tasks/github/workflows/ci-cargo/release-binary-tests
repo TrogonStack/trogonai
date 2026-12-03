@@ -5,7 +5,7 @@ set -euo pipefail
 # The Cargo-only job runs these tests in the debug profile. Users run the
 # release binary, so raw mode, signals and terminal restore are checked on an
 # optimized build too. Bazel builds them with -c opt, which reuses the remote
-# cache the Bazel job fills (ci-bazel:cache-config writes it to .bazelrc.local).
+# cache the Bazel job fills (ci-cargo:bazel-cache-config writes it to .bazelrc.local).
 # Both targets are tagged manual, so `bazel coverage //...` skips them and they
 # are named here. The fixtures expect the settings they write to come out
 # owner-only under this umask.
