@@ -60,6 +60,10 @@ impl ConnectorOrigin {
         &self.thread
     }
 
+    pub fn subthread(&self) -> Option<&str> {
+        self.subthread.as_deref()
+    }
+
     pub fn message(&self) -> &str {
         &self.message
     }

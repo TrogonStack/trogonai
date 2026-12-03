@@ -787,6 +787,7 @@ impl Store {
             | ThreadAction::ImportConnectorReply { .. }
             | ThreadAction::ImportConnectorChange { .. }
             | ThreadAction::ConnectorLinks { .. }
+            | ThreadAction::RecordConnectorDelivery { .. }
             | ThreadAction::VercelTask { .. }
             | ThreadAction::EditTaskRoot { .. }
             | ThreadAction::StartVercelTask { .. }

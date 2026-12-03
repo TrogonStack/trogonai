@@ -4,6 +4,16 @@ use crate::board::{ChannelPath, ConnectorKey};
 use crate::conversation::ConversationAction;
 pub use crate::thread_error::ThreadError;
 mod connector_actor;
+mod connector_copy;
+mod connector_delivery;
+mod connector_delivery_state;
+mod connector_files;
+mod connector_target;
+pub use connector_copy::ConnectorCopy;
+pub use connector_delivery::{ConnectorDelivery, ConnectorDeliveryAction, ConnectorSyncCause, ConnectorTargetKind};
+pub use connector_delivery_state::ConnectorDeliveryState;
+pub use connector_files::ConnectorFiles;
+pub use connector_target::ConnectorTarget;
 mod connector_origin;
 pub use connector_actor::{ConnectorActor, ConnectorActorError, ConnectorActorInput, ConnectorActorKind};
 mod connector_link;
@@ -210,6 +220,10 @@ pub enum ThreadAction {
         id: String,
         links: Vec<ConnectorLink>,
     },
+    RecordConnectorDelivery {
+        message: String,
+        delivery: ConnectorDelivery,
+    },
     Reply {
         id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -411,6 +425,7 @@ impl ThreadCommand {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ThreadChange {
+    ConnectorDelivery(ConnectorDelivery),
     Collaboration(crate::conversation::ConversationAction),
     Posted,
     Edited,
@@ -425,6 +440,7 @@ pub enum ThreadChange {
 impl ThreadChange {
     pub fn kind(&self) -> &'static str {
         match self {
+            Self::ConnectorDelivery(delivery) => delivery.kind(),
             Self::Collaboration(action) => action.kind(),
             Self::Posted => "message.posted",
             Self::Edited => "message.edited",
@@ -478,6 +494,8 @@ impl ThreadEvent {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ThreadState {
+    #[serde(default, skip_serializing_if = "ConnectorDeliveryState::is_empty")]
+    pub connector_delivery: ConnectorDeliveryState,
     #[serde(default)]
     pub conversation: crate::conversation::Conversation,
     pub thread_id: Option<String>,
@@ -680,6 +698,24 @@ impl ThreadState {
         let mut channel = self.channel.as_deref().unwrap_or("");
         let mut snapshots = Vec::new();
         match &cmd.action {
+            ThreadAction::RecordConnectorDelivery { message, delivery } => {
+                if !cmd.actor_is_workload
+                    || cmd.actor != delivery.owner().as_str().replace('%', "%25").replace('+', "%2B")
+                {
+                    return Err(ThreadError::Invalid("connector receipt owner"));
+                }
+                let message = self
+                    .messages
+                    .get(message)
+                    .filter(|message| !message.is_deleted())
+                    .ok_or(ThreadError::NoMessage)?
+                    .clone();
+                let mut state = self.connector_delivery.clone();
+                if !state.apply(&message.id, delivery)? {
+                    return Err(ThreadError::NoChange);
+                }
+                snapshots.push((ThreadChange::ConnectorDelivery(delivery.clone()), message, None));
+            }
             ThreadAction::Post {
                 channel: path,
                 content,
@@ -1280,6 +1316,10 @@ impl Evolve<ThreadEvent> for ThreadState {
         }
         let is_new = matches!(event.change, ThreadChange::Posted | ThreadChange::TaskCreated);
         match (is_new, self.messages.get(&event.message.id)) {
+            (false, Some(old))
+                if matches!(event.change, ThreadChange::ConnectorDelivery(_))
+                    && old == &event.message
+                    && !old.is_deleted() => {}
             (true, None) if event.message.revision == 1 => self.message_order.push(event.message.id.clone()),
             (false, Some(old))
                 if matches!(event.change, ThreadChange::Linked) && !old.is_deleted() && {
@@ -1303,6 +1343,9 @@ impl Evolve<ThreadEvent> for ThreadState {
             _ => return Err(ThreadError::RevisionConflict),
         }
         match &event.change {
+            ThreadChange::ConnectorDelivery(delivery) => {
+                self.connector_delivery.apply(&event.message.id, delivery)?;
+            }
             ThreadChange::Collaboration(action) => self.conversation.apply(action, &event.actor),
             ThreadChange::Deleted => self.conversation.forget(&event.message.id),
             _ => {}
@@ -1377,6 +1420,10 @@ impl EventDecode for ThreadEvent {
                 | "message.posted"
                 | "message.edited"
                 | "message.linked"
+                | "thread.synced"
+                | "message.synced"
+                | "message.files_synced"
+                | "message.sync_failed"
                 | "message.deleted"
                 | "labels.changed"
                 | "task.created"

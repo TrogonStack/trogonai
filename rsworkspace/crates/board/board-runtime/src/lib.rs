@@ -305,6 +305,7 @@ impl Store {
                     | board_domain::thread::ThreadAction::ImportConnectorReply { .. }
                     | board_domain::thread::ThreadAction::ImportConnectorChange { .. }
                     | board_domain::thread::ThreadAction::ConnectorLinks { .. }
+                    | board_domain::thread::ThreadAction::RecordConnectorDelivery { .. }
             ),
             access::AccessError::Denied
         );
