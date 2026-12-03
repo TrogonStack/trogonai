@@ -12,6 +12,8 @@ pub enum InboxError {
     RawJson(#[source] serde_json::Error),
     #[error("an inbox limit is between 1 and 50")]
     Limit,
+    #[error("an inbox history limit is between 1 and 500")]
+    HistoryLimit,
     #[error("inbox lease entropy unavailable")]
     Entropy(#[source] getrandom::Error),
 }
