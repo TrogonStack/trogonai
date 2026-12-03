@@ -21,7 +21,9 @@ use crate::isolation::limits::PreparedLimits;
 use crate::launch::ExtraBind;
 use crate::lease_launch::MaterializedWorkspace;
 
-const CHECKOUT_FLAG: &str = "--checkout-managed-workspace";
+mod constants;
+
+use constants::CHECKOUT_FLAG;
 
 pub(super) struct WorkspaceSlots {
     pool: SlotPool,

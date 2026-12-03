@@ -24,6 +24,8 @@ use crate::git_safe_directories;
 use crate::isolation::limits::ResourceLimits;
 #[cfg(target_os = "linux")]
 use crate::isolation::relay::RelayEgress;
+#[cfg(target_os = "linux")]
+use crate::isolation::{BubblewrapBackend, limits::ResourceEnforcer};
 use crate::isolation::{IsolationBackend, LaunchedProcess, build_isolation_backend};
 pub use crate::launch::{EgressPolicy, ExtraBind, LaunchSpec};
 pub use crate::lease_launch::{MaterializedWorkspace, materialize_workspace};
@@ -99,8 +101,6 @@ impl SubprocessWorker {
 
     #[cfg(target_os = "linux")]
     pub fn new_with_delegated_cgroup(config: WorkerConfig, root: &Path) -> anyhow::Result<Self> {
-        use crate::isolation::{BubblewrapBackend, limits::ResourceEnforcer};
-
         anyhow::ensure!(
             config.isolation_backend == IsolationBackendKind::Bubblewrap,
             "targeted subprocess intake requires Bubblewrap"

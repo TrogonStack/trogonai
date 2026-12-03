@@ -39,6 +39,10 @@ pub(super) const REMOVE_RETRIES: u32 = 100;
 #[cfg(unix)]
 pub(super) const REMOVE_RETRY_INTERVAL: Duration = Duration::from_millis(10);
 
+/// How long a lease cgroup waits before retrying an unconfirmed removal.
+#[cfg(unix)]
+pub(super) const RELEASE_RETRY_INTERVAL: Duration = Duration::from_millis(100);
+
 #[cfg(unix)]
 /// Files protected wherever they appear, compared ignoring ASCII case.
 pub const DANGEROUS_FILES: [&str; 9] = [

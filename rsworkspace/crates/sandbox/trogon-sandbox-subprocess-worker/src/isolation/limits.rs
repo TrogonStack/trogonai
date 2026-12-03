@@ -18,7 +18,9 @@ use tokio::process::Command;
 
 pub use super::resource_limits::{CpuTimeLimit, MemoryLimit, ProcessLimit, ResourceLimits};
 
-use super::constants::{CGROUP_MOUNT, CPU_PERIOD_MICROS, REMOVE_RETRIES, REMOVE_RETRY_INTERVAL};
+use super::constants::{
+    CGROUP_MOUNT, CPU_PERIOD_MICROS, RELEASE_RETRY_INTERVAL, REMOVE_RETRIES, REMOVE_RETRY_INTERVAL,
+};
 
 #[cfg(any(target_os = "linux", test))]
 mod receipt;
@@ -292,7 +294,7 @@ impl LimitGuard {
     pub async fn release(mut self) {
         while let Err(error) = self.try_release().await {
             tracing::warn!(%error, "lease cgroup removal remains unconfirmed");
-            tokio::time::sleep(crate::constants::TERMINATION_POLL).await;
+            tokio::time::sleep(RELEASE_RETRY_INTERVAL).await;
         }
     }
 
