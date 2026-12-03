@@ -892,6 +892,24 @@ pub struct FailedAttemptAccount {
     transport_diagnosed: bool,
 }
 
+/// How far an attempt's request got: an answer reached the model, and of the failures only an
+/// ambiguous provider failure may have.
+#[must_use]
+pub fn outcome_delivery<T>(outcome: &Result<T, AttemptFailureError>) -> Delivery {
+    outcome
+        .as_ref()
+        .map_or_else(attempt_delivery, |_| Delivery::PossiblySent)
+}
+
+fn attempt_delivery(failure: &AttemptFailureError) -> Delivery {
+    match failure {
+        AttemptFailureError::Provider { error, .. } if Settlement::of(error) == Settlement::Ambiguous => {
+            Delivery::PossiblySent
+        }
+        _ => Delivery::DefinitelyUnsent,
+    }
+}
+
 impl FailedAttemptAccount {
     /// What the attempt following `spent` failed ones comes to.
     ///
@@ -912,12 +930,7 @@ impl FailedAttemptAccount {
             } => Some(*failure),
             _ => None,
         };
-        let delivery = match failure {
-            AttemptFailureError::Provider { error, .. } if Settlement::of(error) == Settlement::Ambiguous => {
-                Delivery::PossiblySent
-            }
-            _ => Delivery::DefinitelyUnsent,
-        };
+        let delivery = attempt_delivery(failure);
         Self {
             consumed_attempts: spent + usize::from(asked),
             cause: network.map_or(carried, |evidence| match evidence.cause {

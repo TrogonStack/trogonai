@@ -20,7 +20,8 @@ use crate::finalization::{
 use crate::gateway_step::UnusableAnswer;
 use crate::lifecycle::TurnCancelledError;
 use crate::loop_state::{
-    CommonStopState, LastWord, SilentSteps, StepOpening, StepRequestInput, TurnLoopState, TurnRecoveryPlan,
+    CommonStopState, LastWord, ParentTurnDeliveryState, SilentSteps, StepOpening, StepRequestInput, TurnLoopState,
+    TurnRecoveryPlan,
 };
 use crate::prompt_context::{GatewayRequestMessages, StepOverlay, step_overlay};
 use crate::recovery::{FailureCause, Strategy};
@@ -61,6 +62,8 @@ pub struct OpenedStep {
     pub overlay: StepOverlay,
     /// The request this step will send.
     pub request: GatewayRequestMessages,
+    /// The child deliveries that request carries.
+    pub parent_delivery: ParentTurnDeliveryState,
 }
 
 /// Opens step `step` of the turn, counting from zero.
@@ -90,6 +93,7 @@ pub async fn open_step(
         return Err(TurnCancelledError);
     }
     let mut overlay = step_overlay(&config.preamble, opening.last_word, surface, parent_turn).await;
+    let parent_delivery = overlay.take_parent_turn_delivery();
     if let Some(guidance) = contract_guidance {
         overlay.append_guidance(guidance);
     }
@@ -149,6 +153,7 @@ pub async fn open_step(
         opening,
         overlay,
         request,
+        parent_delivery,
     })
 }
 

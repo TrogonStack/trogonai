@@ -17,9 +17,9 @@ use trogonai_harness_agent::parallel_execution::ToolRunError;
 use trogonai_harness_agent::prompt_queue::{PermissionSnapshot, PromptRoute, QueuedPrompt};
 use trogonai_harness_agent::runtime_deps::{
     CheckpointNotKept, CommandOutputSink, DiffBlockSink, DiffMarkerStyles, FullDetailRecordPublisher, GrantPropagation,
-    HttpFailureSink, NoticeSink, PermissionFeedbackPublisher, PreparedParentTurnContext, RecoveryCheckpointStore,
-    ReportedUsage, RouteRecoverySink, SessionWriterCheck, SurfaceContext, TextEmission, TextEmitter, ToolExecutor,
-    UsageTally,
+    HttpFailureSink, NoticeSink, ParentTurnDeliveryAck, PermissionFeedbackPublisher, PreparedParentTurnContext,
+    RecoveryCheckpointStore, ReportedUsage, RouteRecoverySink, SessionWriterCheck, SurfaceContext, TextEmission,
+    TextEmitter, ToolExecutor, UsageTally,
 };
 use trogonai_harness_agent::subagent_adapter::Describer;
 use trogonai_harness_agent::tool_batch::OutputPreparation;
@@ -272,6 +272,10 @@ impl<Transport> CapabilityResolver for SharedTurn<Transport> {
 impl<Transport> ParentTurnContext for SharedTurn<Transport> {
     async fn prepare(&self) -> Option<PreparedParentTurnContext> {
         self.detached().prepare().await
+    }
+
+    async fn acknowledge(&self, acknowledgements: &[ParentTurnDeliveryAck]) {
+        self.detached().acknowledge(acknowledgements).await;
     }
 }
 
