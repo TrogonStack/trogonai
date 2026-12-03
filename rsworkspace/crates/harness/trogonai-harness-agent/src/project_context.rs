@@ -514,7 +514,13 @@ fn drop_already_delivered(gathered: &mut StructuredProviderContext, input: &Late
                 .any(|stamp| stamp.source == rule.source && stamp.revision == revision)
         })
         .collect();
-    if !gathered.included.is_empty() && retained.is_empty() && gathered.omissions.is_empty() {
+    // A rule dropped for the total limit is recorded for telemetry only; the
+    // limit marker already told the model, so it is nothing new to deliver.
+    let nothing_new_left_out = gathered
+        .omissions
+        .iter()
+        .all(|omission| omission.reason == OmissionReason::TotalLimit);
+    if !gathered.included.is_empty() && retained.is_empty() && nothing_new_left_out {
         gathered.context.content = None;
         gathered.context.source_stamps.clear();
         gathered.context.delivered_sources.clear();

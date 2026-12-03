@@ -655,4 +655,48 @@ mod rule_reports {
         assert_eq!(paths(&context.rule_reports), [("crates/AGENTS.md", "loaded")]);
         assert_eq!(context.rule_reports[0].scope, Some(ContextRuleScope::Subtree));
     }
+
+    #[test]
+    fn a_rule_dropped_for_the_total_limit_does_not_make_a_later_pass_deliver_again() {
+        let files = MemoryFileSystem::new()
+            .with_directory("/home/dev/repo")
+            .with_file("/home/dev/repo/crates/AGENTS.md", "c".repeat(700))
+            .with_file("/home/dev/repo/crates/lex/AGENTS.md", "l".repeat(700));
+        let mut limits = ContextLimits::default();
+        limits.set(
+            Name::ProjectInstructionsTotalBytes,
+            Resolved {
+                limit: Limit::Bytes(1200),
+                source: LimitSource::CommandLine,
+            },
+        );
+        let provider = provider(files, Some(HOME));
+        let targets = [target("/home/dev/repo/crates/lex/token.rs", TargetEntryKind::File)];
+        let select = |delivered: &[trogonai_harness_types::context_note::ContextSourceStamp]| {
+            block_on(provider.select_applicable_project_context(&LaterContextInput {
+                prior_revisions: &[],
+                delivered_revisions: delivered,
+                turn: crate::context_contract::ContextTurnId::scoped("project-context-test", 4),
+                workspace_root: Path::new(ROOT),
+                access_scope: None,
+                targets: &targets,
+                delivered_sources: &[],
+                evaluated_endpoints: &[],
+                context_limits: &limits,
+            }))
+        };
+
+        let first = select(&[]);
+        assert!(
+            first
+                .rule_reports
+                .iter()
+                .any(|report| report.action == ContextRuleAction::Omitted(ContextRuleOmission::TotalLimit)),
+            "{:?}",
+            first.rule_reports
+        );
+        let again = select(&first.source_stamps);
+
+        assert_eq!(again.content, None, "everything that fit was already shown");
+    }
 }

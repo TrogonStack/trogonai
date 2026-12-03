@@ -108,7 +108,11 @@ impl WitContextProvider {
         };
         if !source_stamps.is_empty()
             && source_stamps.iter().all(|stamp| delivered_revisions.contains(stamp))
-            && batch.omissions.is_empty()
+            // Total-limit drops are recorded for telemetry only.
+            && batch
+                .omissions
+                .iter()
+                .all(|omission| omission.reason == wit::OmissionReason::TotalLimit)
         {
             batch.model_context = None;
             batch.included.clear();
