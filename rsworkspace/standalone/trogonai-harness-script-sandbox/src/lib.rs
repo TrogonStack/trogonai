@@ -27,7 +27,7 @@ mod bindings {
     });
 }
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::future::Future;
 use std::pin::Pin;
 use std::rc::Rc;
@@ -201,16 +201,6 @@ return Object.freeze({ mcp, lsp, console, settle });
 /// read by the model.
 const MAX_MESSAGE_BYTES: usize = 4 * 1024;
 
-/// Most console bytes sent to the host for one run. The host keeps the same
-/// amount (`ScriptConsole::MAX_BYTES`); stopping here as well keeps a program
-/// that prints in a loop from crossing into the host on every iteration.
-const MAX_CONSOLE_BYTES: usize = 4 * 1024;
-
-/// The line sent once when the program prints past [`MAX_CONSOLE_BYTES`]. It
-/// matches the host's (`ScriptConsole::TRUNCATED`), so a bound reached here
-/// and one reached there read the same.
-const CONSOLE_TRUNCATED: &str = "[console output truncated]";
-
 /// The stack frame QuickJS reports for the wrapper's own call of the
 /// program. It names a line the model did not write, so it is dropped.
 const WRAPPER_FRAME: &str = "at <eval> (eval_script:";
@@ -375,10 +365,10 @@ fn install<'js>(ctx: &Ctx<'js>, seed: u64, calls: &Rc<RefCell<OpenCalls>>) -> rq
     let describe_tool = Function::new(ctx.clone(), |ctx: Ctx<'_>, name: String| {
         answered(&ctx, host::describe_tool(&name))
     })?;
-    let console_sent = Cell::new(0_usize);
-    let write_console = Function::new(ctx.clone(), move |line: String| {
-        write_console_line(&console_sent, line);
-    })?;
+    // Every line goes to the host, which keeps how the output began and how
+    // it ended (`ScriptConsoleBuffer`), so the last lines a program printed
+    // reach the model.
+    let write_console = Function::new(ctx.clone(), |line: String| host::write_console(&line))?;
     let build: Function = ctx.eval(PRELUDE)?;
     let globals: rquickjs::Object = build.call((
         start_call,
@@ -398,40 +388,6 @@ fn install<'js>(ctx: &Ctx<'js>, seed: u64, calls: &Rc<RefCell<OpenCalls>>) -> rq
     ctx.globals().set("lsp", lsp)?;
     ctx.globals().set("console", console)?;
     Ok(settle)
-}
-
-/// Sends one printed line to the host while the run is within
-/// [`MAX_CONSOLE_BYTES`], and then, once, the line saying the rest was not
-/// sent. `sent` counts what this run has sent so far.
-///
-/// A line that does not fit is not sent at all, since a line cut short reads
-/// as one the program printed; only a first line is cut, so that a program
-/// whose one line is too long still shows something.
-fn write_console_line(sent: &Cell<usize>, line: String) {
-    let so_far = sent.get();
-    if so_far >= MAX_CONSOLE_BYTES {
-        return;
-    }
-    // Each line costs its bytes and the newline the host ends it with, and
-    // room is kept for the notice line.
-    let cost = line.len() + 1;
-    let room = MAX_CONSOLE_BYTES - CONSOLE_TRUNCATED.len() - 1;
-    if so_far + cost <= room {
-        sent.set(so_far + cost);
-        host::write_console(&line);
-        return;
-    }
-    if so_far == 0 {
-        let mut end = room.saturating_sub(1).min(line.len());
-        while !line.is_char_boundary(end) {
-            end -= 1;
-        }
-        if end > 0 {
-            host::write_console(&line[..end]);
-        }
-    }
-    host::write_console(CONSOLE_TRUNCATED);
-    sent.set(MAX_CONSOLE_BYTES);
 }
 
 /// The low 32 bits of `bits`, exactly representable as a JavaScript number.

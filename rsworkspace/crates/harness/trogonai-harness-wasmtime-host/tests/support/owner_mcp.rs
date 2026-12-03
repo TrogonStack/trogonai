@@ -209,9 +209,17 @@ async fn offline_mcp_resources_cancel_and_drop_repeatedly_without_cancelling_a_s
                     .await
                     .unwrap()
                     .unwrap();
-                let stream = H::call(accessor, Resource::new_borrow(selected.rep()), "{}".into(), None)
-                    .await
-                    .unwrap();
+                let stream = H::call(
+                    accessor,
+                    Resource::new_borrow(selected.rep()),
+                    "{}".into(),
+                    client::CallMeta {
+                        traceparent: None,
+                        idempotency_key: None,
+                    },
+                )
+                .await
+                .unwrap();
                 let call_sink = calls.recv().await.unwrap();
                 assert!(matches!(
                     call_sink.try_send(progress()),
@@ -296,7 +304,15 @@ async fn offline_mcp_operation_stream_drop_cancels_owner_callbacks_at_capacity()
             server: trogonai_harness_wasmtime_host::mcp_events::ServerIdentity::new("offline"),
             request: trogonai_harness_wasmtime_host::mcp_events::RequestIdentity::new(1),
         };
-        let client = broker.call(SelectionId::new(1), operation, "{}".into(), None);
+        let client = broker.call(
+            SelectionId::new(1),
+            operation,
+            "{}".into(),
+            client::CallMeta {
+                traceparent: None,
+                idempotency_key: None,
+            },
+        );
         let native = async {
             let (request, reply) = owner.recv().await.unwrap().into_parts();
             let BrokerRequest::Call { events, .. } = request else {

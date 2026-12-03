@@ -36,7 +36,39 @@ fn a_result_too_large_to_keep_is_named_and_stood_in_for() {
     assert!(model_output.contains("read_tool_result"));
     assert!(memory.was_truncated());
     assert_eq!(memory.output().handle(), Some(handle.as_str()));
-    assert_eq!(memory.output().preview().map(str::len), Some(PREVIEW_BYTES));
+    assert!(
+        memory
+            .output()
+            .preview()
+            .is_some_and(|preview| preview.len() <= PREVIEW_BYTES)
+    );
+}
+
+#[test]
+fn a_stored_result_preview_keeps_the_end_of_the_output() {
+    let text = format!(
+        "{}error: the build failed at the end\n",
+        "x".repeat(LARGE_RESULT_THRESHOLD_BYTES)
+    );
+    let prepared = prepare(true, CALL, TOOL, text.len(), &text, 64 * 1024);
+    let PreparedResult::Stored {
+        model_output, memory, ..
+    } = prepared
+    else {
+        panic!("a large result was kept in the transcript");
+    };
+    let preview = memory.output().preview().expect("a preview");
+    assert!(preview.ends_with("error: the build failed at the end\n"), "{preview}");
+    assert!(preview.contains("bytes omitted from this preview"));
+    assert!(model_output.contains("error: the build failed at the end"));
+}
+
+#[test]
+fn a_result_capped_in_the_transcript_keeps_its_end() {
+    let text = format!("{}FINAL: 2 failed\n", "y".repeat(4096));
+    let capped = capped_inline_output(TOOL, &text, 512);
+    assert!(capped.len() <= 512);
+    assert!(capped.ends_with("FINAL: 2 failed\n"), "{capped}");
 }
 
 #[test]
@@ -109,8 +141,7 @@ fn what_was_cut_is_said_within_the_room_that_was_left() {
     let text = "y".repeat(4096);
     let capped = capped_inline_output(TOOL, &text, 512);
     assert!(capped.len() <= 512);
-    assert!(capped.ends_with(" bytes]\n"));
-    assert!(capped.contains("original 4096 bytes; cap is 512 bytes"));
+    assert!(capped.contains(" of 4096 bytes omitted; cap is 512 bytes]\n"));
 }
 
 #[test]
@@ -132,7 +163,10 @@ fn nothing_is_ever_cut_through_the_middle_of_a_character() {
     let capped = capped_inline_output(TOOL, &text, 512);
     assert!(capped.is_char_boundary(0));
     let preview = preview_text(&text, 501);
-    assert_eq!(preview.len(), 500);
+    assert!(preview.len() <= 501);
+    let kept: String = preview.chars().filter(|c| *c == 'é').collect();
+    assert_eq!(kept.len() % 2, 0);
+    assert!(preview.starts_with('é') && preview.ends_with('é'));
 }
 
 #[test]

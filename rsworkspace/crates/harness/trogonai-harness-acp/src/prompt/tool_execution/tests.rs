@@ -1,14 +1,11 @@
 use trogonai_harness_contracts::permission::PermissionMode;
 use trogonai_harness_host::memory::OfflineTransport;
-use trogonai_harness_mcp::contract::ServerConfig;
-use trogonai_harness_mcp::server_runtime::catalog::{McpTool, ServerState};
 use trogonai_harness_mcp::server_runtime::runtime::McpRuntime;
-use trogonai_harness_mcp::server_runtime::server::McpServer;
 use trogonai_harness_permissions::grant::SessionGrants;
 use trogonai_harness_tooling::command_admission::ToolExecutionAuthority;
 use trogonai_harness_types::ModeId;
 
-use crate::fixture::{Collected, active_session, server_state_writing};
+use crate::fixture::{Collected, active_session, mcp_server_with_tools, server_state_writing};
 use crate::jsonrpc::RequestId;
 use crate::prompt::context::CapturedTurnPolicy;
 use crate::prompt_seam::PromptRequest;
@@ -52,34 +49,6 @@ fn call(name: &str) -> ToolCall {
 
 fn request<'a>(call: ToolCall, session_grants: &'a SessionGrants) -> ToolExecutionRequest<'a> {
     ToolExecutionRequest::new(call, ToolExecutionAuthority::Ordinary, session_grants, &[], 8192)
-}
-
-fn server_with_tools(name: &str, tools: &[&str]) -> McpServer {
-    let mut server = McpServer::configured(ServerConfig {
-        name: name.to_owned(),
-        ..ServerConfig::default()
-    });
-    server.state = ServerState::Ready;
-    server.connection.tool_catalog.available = true;
-    server.connection.tool_catalog.tools = tools
-        .iter()
-        .map(|tool| McpTool {
-            server_name: name.to_owned(),
-            original_name: (*tool).to_owned(),
-            prefixed_name: format!("mcp__{name}__{tool}"),
-            title: None,
-            description: String::new(),
-            input_schema_json: "{}".to_owned(),
-            output_schema_json: None,
-            icons_json: None,
-            annotations_json: None,
-            metadata_json: None,
-            tags: Vec::new(),
-            search_text: String::new(),
-            server_instructions: None,
-        })
-        .collect();
-    server
 }
 
 fn with_runtime(ctx: &AcpContext<OfflineTransport>, runtime: McpRuntime) {
@@ -253,7 +222,7 @@ fn a_dynamic_tool_that_was_never_advertised_is_not_available() {
 fn a_tool_both_advertised_and_held_by_a_ready_server_is_available() {
     let turn = turn();
     let mut runtime = McpRuntime::new(trogonai_harness_mcp::elicitation::Capabilities::default());
-    runtime.servers = vec![server_with_tools("docs", &["search"])];
+    runtime.servers = vec![mcp_server_with_tools("docs", &["search"])];
     with_runtime(&turn, runtime);
     let name = ToolName::new("mcp__docs__search").expect("a tool name");
 
@@ -268,7 +237,7 @@ fn a_tool_both_advertised_and_held_by_a_ready_server_is_available() {
 fn a_tool_a_ready_server_holds_is_not_available_once_nothing_advertises_it() {
     let turn = turn();
     let mut runtime = McpRuntime::new(trogonai_harness_mcp::elicitation::Capabilities::default());
-    runtime.servers = vec![server_with_tools("docs", &["search"])];
+    runtime.servers = vec![mcp_server_with_tools("docs", &["search"])];
     with_runtime(&turn, runtime);
     let name = ToolName::new("mcp__docs__search").expect("a tool name");
 

@@ -1,5 +1,5 @@
 //@ async = true
-package trogonstack:trogonai-mcp@0.1.0;
+package trogonstack:trogonai-mcp@0.2.0;
 
 /// MCP server-component ABI types. Derived from `trogonai-mcp` catalog, call, resource,
 /// prompt, completion, and elicitation types. JSON-RPC framing, stdio/HTTP/SSE

@@ -197,7 +197,7 @@ encode_first_party wit/deps/trogonstack-trogonai-provider-0.1.0 "trogonstack:tro
 encode_first_party wit/deps/trogonstack-trogonai-hook-0.2.0 "trogonstack:trogonai-hook@0.2.0" \
   pure-hook status-hook http-hook
 
-encode_first_party wit/deps/trogonstack-trogonai-mcp-0.1.0 "trogonstack:trogonai-mcp@0.1.0" \
+encode_first_party wit/deps/trogonstack-trogonai-mcp-0.2.0 "trogonstack:trogonai-mcp@0.2.0" \
   mcp-server mcp-client mcp-client-management mcp-server-next
 
 encode_first_party wit/deps/trogonstack-trogonai-context-0.2.0 "trogonstack:trogonai-context@0.2.0" \

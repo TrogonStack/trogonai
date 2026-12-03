@@ -2,19 +2,19 @@
 
 const TYPES: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../wit/deps/trogonstack-trogonai-mcp-0.1.0/types.wit"
+    "/../../../wit/deps/trogonstack-trogonai-mcp-0.2.0/types.wit"
 ));
 const CLIENT: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../wit/deps/trogonstack-trogonai-mcp-0.1.0/client.wit"
+    "/../../../wit/deps/trogonstack-trogonai-mcp-0.2.0/client.wit"
 ));
 const SERVER: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../wit/deps/trogonstack-trogonai-mcp-0.1.0/server-next.wit"
+    "/../../../wit/deps/trogonstack-trogonai-mcp-0.2.0/server-next.wit"
 ));
 const MCP_WORLDS: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../../wit/deps/trogonstack-trogonai-mcp-0.1.0/worlds.wit"
+    "/../../../wit/deps/trogonstack-trogonai-mcp-0.2.0/worlds.wit"
 ));
 const ACTIVE_WORLDS: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../wit/worlds.wit"));
 
@@ -89,7 +89,7 @@ fn selected_tool_binds_advertisement_and_call_to_one_definition() {
         "definition-digest: list<u8>",
         "advertise: async func()",
         "validate: async func(arguments-json: string)",
-        "call: async func(arguments-json: string, traceparent: option<string>)",
+        "call: async func(arguments-json: string, meta: call-meta)",
     ] {
         assert!(CLIENT.contains(field), "missing selected-tool field: {field}");
     }

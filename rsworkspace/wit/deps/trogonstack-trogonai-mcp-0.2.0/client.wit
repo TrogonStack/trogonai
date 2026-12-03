@@ -1,4 +1,4 @@
-package trogonstack:trogonai-mcp@0.1.0;
+package trogonstack:trogonai-mcp@0.2.0;
 
 /// Host-owned broker for configured MCP clients. The host retains transport,
 /// authentication, trust, retry, continuation, and catalog authority.
@@ -122,15 +122,24 @@ interface client {
     rejected(advertisement-payload),
   }
 
+  /// What a tool call's request `_meta` says about the call that made it.
+  record call-meta {
+    /// The calling tool call's W3C trace context, sent as
+    /// `_meta.traceparent` (MCP SEP-414) so a traced server joins the turn's
+    /// trace.
+    traceparent: option<string>,
+    /// A key that stays the same for every attempt at one tool call, sent as
+    /// `_meta["live.trogon/idempotencyKey"]` so a server can recognise a rerun.
+    idempotency-key: option<string>,
+  }
+
   /// One selected definition and its bounded server-instruction snapshot.
   resource selected-tool {
     describe: func() -> selected-tool-info;
     advertise: async func() -> result<advertisement, broker-error>;
     validate: async func(arguments-json: string) -> result<validation, broker-error>;
-    /// Runs the tool. `traceparent` is the calling tool call's W3C trace
-    /// context, which the host sends as the request's `_meta.traceparent`
-    /// (MCP SEP-414) so a traced server joins the turn's trace.
-    call: async func(arguments-json: string, traceparent: option<string>) -> result<stream<result<operation-event, broker-error>>, broker-error>;
+    /// Runs the tool, with `meta` sent in the request's `_meta`.
+    call: async func(arguments-json: string, meta: call-meta) -> result<stream<result<operation-event, broker-error>>, broker-error>;
   }
 
   record search-result {

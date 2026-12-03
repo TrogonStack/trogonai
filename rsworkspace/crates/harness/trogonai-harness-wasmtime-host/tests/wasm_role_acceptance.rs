@@ -1216,7 +1216,7 @@ async fn optional_role_loaders_refuse_http_legacy_mcp_and_unknown_imports() -> a
     for import in [
         "wasi:http/client@0.3.0",
         "wasi:filesystem/types@0.3.0",
-        "trogonstack:trogonai-mcp/host-callbacks@0.1.0",
+        "trogonstack:trogonai-mcp/host-callbacks@0.2.0",
         "unknown:capability/api@0.1.0",
     ] {
         let path = scratch.component(

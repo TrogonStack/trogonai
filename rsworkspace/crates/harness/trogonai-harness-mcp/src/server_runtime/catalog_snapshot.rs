@@ -8,6 +8,8 @@
 //! whether its catalog may be served, whether it offers anything besides
 //! tools, and the names it published.
 
+use serde::Deserialize;
+
 use crate::access_policy::{ServerIdentity, ToolIdentity, View};
 use crate::server_runtime::catalog::{DiscoveryState, ServerState};
 use crate::server_runtime::catalog_identity::server_catalog_available;
@@ -45,6 +47,31 @@ pub struct SnapshotTool {
     pub title: Option<String>,
     /// Annotations the server offered, as the JSON it sent.
     pub annotations_json: Option<String>,
+}
+
+/// The annotations that say whether a call can be made twice.
+///
+/// Both are hints from a server this session does not control, so they are
+/// read only where a person has already asked for the call to run again.
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct RepeatHints {
+    read_only_hint: bool,
+    idempotent_hint: bool,
+}
+
+impl SnapshotTool {
+    /// Whether the server says a second call with the same arguments has no
+    /// further effect: the tool only reads, or it is idempotent.
+    #[must_use]
+    pub fn repeats_safely(&self) -> bool {
+        let hints = self
+            .annotations_json
+            .as_deref()
+            .and_then(|json| serde_json::from_str::<RepeatHints>(json).ok())
+            .unwrap_or_default();
+        hints.read_only_hint || hints.idempotent_hint
+    }
 }
 
 impl SnapshotServer {

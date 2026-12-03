@@ -139,7 +139,7 @@ impl mcp_client::HostSelectedToolWithStore<HostState> for HostData {
         accessor: &Accessor<HostState, Self>,
         resource: Resource<mcp_client::SelectedTool>,
         arguments_json: String,
-        traceparent: Option<String>,
+        meta: mcp_client::CallMeta,
     ) -> impl Future<
         Output = Result<
             wasmtime::component::StreamReader<Result<mcp_client::OperationEvent, mcp_client::BrokerError>>,
@@ -154,12 +154,7 @@ impl mcp_client::HostSelectedToolWithStore<HostState> for HostData {
         async move {
             let ((selection, server, broker), admission) = selected?;
             let stream = broker
-                .call(
-                    selection,
-                    crate::mcp_host::operation(&server),
-                    arguments_json,
-                    traceparent,
-                )
+                .call(selection, crate::mcp_host::operation(&server), arguments_json, meta)
                 .await?;
             accessor.with(|mut access| {
                 wasmtime::component::StreamReader::new(&mut access, OperationProducer::new(stream, broker, admission))

@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use async_nats::Client;
-use tracing::{Instrument, info};
-use trogon_sandbox_broker::snapshot_accounting::SnapshotAccountingStore;
+use tracing::{Instrument, info, warn};
+use trogon_sandbox_broker::snapshot_accounting::{CaptureReservation, SnapshotAccountingStore};
 use trogon_sandbox_broker::snapshot_tag::SnapshotTagStore;
 use trogon_sandbox_contract::{
     LeaseReleased, OciArtifactRef, SnapshotAccountingDisposition, SnapshotKvRecord, SnapshotPolicy, SnapshotPublished,
@@ -47,48 +47,23 @@ impl ReleaseProcessor {
             .await
             .map_err(|reason| ExportError::Permanent(format!("snapshot reservation refused: {reason:?}")))?;
 
-        let receipt = {
-            let span = tracing::info_span!(SPAN_SNAPSHOT_EXPORT, lease_id, correlation_id);
-            async {
-                match self
-                    .accounting
-                    .binding(&reservation)
-                    .await
-                    .map_err(|reason| ExportError::Permanent(format!("snapshot binding unavailable: {reason:?}")))?
-                {
-                    Some(binding) => Ok(SnapshotReceipt {
-                        digest: binding.reference.digest,
-                        bytes: binding.bytes,
-                        artifact_type: binding.reference.artifact_type,
-                    }),
-                    None => {
-                        export_with_retry(
-                            &self.nats,
-                            self.config.dispatch_signer.as_deref(),
-                            event,
-                            default_registry,
-                        )
-                        .await
-                    }
+        let receipt = match self.export_and_bind(event, policy, &reservation, correlation_id).await {
+            Ok(receipt) => receipt,
+            Err(error) => {
+                // Only this call binds the reservation, and it has stopped trying. Left pending, the reservation
+                // would refuse every deletion claim for the tenant. An export the worker finishes later is an
+                // artifact with no catalog record, which the orphan pass removes. Abandoning refuses a reservation
+                // that is already bound, so a bind whose reply was lost is never undone.
+                if let Err(reason) = self.accounting.abandon_unexported(&reservation).await {
+                    warn!(
+                        lease_id,
+                        ?reason,
+                        "snapshot reservation left pending after a failed export"
+                    );
                 }
+                return Err(error);
             }
-            .instrument(span)
-            .await?
         };
-
-        self.accounting
-            .bind(
-                &reservation,
-                OciArtifactRef {
-                    registry: default_registry.to_string(),
-                    repository: policy.target_repository.clone(),
-                    digest: receipt.digest.clone(),
-                    artifact_type: receipt.artifact_type,
-                },
-                &receipt,
-            )
-            .await
-            .map_err(|reason| ExportError::Permanent(format!("snapshot binding refused: {reason:?}")))?;
 
         let env_digest = if self.config.require_scan_pass || self.config.cosign_kms_uri.is_some() {
             let security_config = SecurityConfig {
@@ -167,6 +142,61 @@ impl ReleaseProcessor {
 
         info!(lease_id, digest = %receipt.digest, correlation_id, "snapshot published");
         Ok(ReleaseOutcome { receipt, tag_failure })
+    }
+
+    /// Exports the release's snapshot, unless the reservation is already bound to one, and binds the reservation to it.
+    async fn export_and_bind(
+        &self,
+        event: &LeaseReleased,
+        policy: &SnapshotPolicy,
+        reservation: &CaptureReservation,
+        correlation_id: &str,
+    ) -> Result<SnapshotReceipt, ExportError> {
+        let default_registry = self.config.default_registry.as_str();
+        let receipt = async {
+            match self
+                .accounting
+                .binding(reservation)
+                .await
+                .map_err(|reason| ExportError::Permanent(format!("snapshot binding unavailable: {reason:?}")))?
+            {
+                Some(binding) => Ok(SnapshotReceipt {
+                    digest: binding.reference.digest,
+                    bytes: binding.bytes,
+                    artifact_type: binding.reference.artifact_type,
+                }),
+                None => {
+                    export_with_retry(
+                        &self.nats,
+                        self.config.dispatch_signer.as_deref(),
+                        event,
+                        default_registry,
+                    )
+                    .await
+                }
+            }
+        }
+        .instrument(tracing::info_span!(
+            SPAN_SNAPSHOT_EXPORT,
+            lease_id = event.lease_id.as_str(),
+            correlation_id
+        ))
+        .await?;
+
+        self.accounting
+            .bind(
+                reservation,
+                OciArtifactRef {
+                    registry: default_registry.to_string(),
+                    repository: policy.target_repository.clone(),
+                    digest: receipt.digest.clone(),
+                    artifact_type: receipt.artifact_type,
+                },
+                &receipt,
+            )
+            .await
+            .map_err(|reason| ExportError::Permanent(format!("snapshot binding refused: {reason:?}")))?;
+        Ok(receipt)
     }
 
     async fn move_tag(

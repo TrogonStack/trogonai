@@ -1,4 +1,4 @@
-package trogonstack:trogonai-mcp@0.1.0;
+package trogonstack:trogonai-mcp@0.2.0;
 
 /// Request-scoped host callbacks for a server component.
 interface server-callbacks {

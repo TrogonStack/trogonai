@@ -16,7 +16,7 @@
 
 mod constants;
 pub mod glob;
-pub mod tail;
+pub mod output;
 
 #[cfg(target_arch = "wasm32")]
 mod guest;

@@ -12,7 +12,11 @@ fn long_output_is_clamped_and_annotated() {
     let limit = OutputLimit { max_bytes: 1024 };
     let result = limit.apply("a".repeat(4000));
     assert!(result.was_truncated());
-    assert!(result.text.contains("original 4000 bytes"));
+    assert!(
+        result
+            .text
+            .contains(&format!("{} of 4000 bytes omitted", result.dropped_bytes))
+    );
     assert_eq!(result.dropped_bytes, 4000 - (result.text.len() - notice_len(&result)));
 }
 
@@ -31,9 +35,12 @@ fn the_notice_is_charged_against_the_cap_rather_than_added_to_it() {
 fn truncation_never_splits_a_character() {
     let limit = OutputLimit { max_bytes: 1024 };
     let result = limit.apply("🙂".repeat(1000));
-    let body = result.text.split("\n... [tool result truncated").next().expect("body");
-    assert!(body.chars().all(|character| character == '🙂'));
-    assert_eq!(body.len() % 4, 0, "cut back to a character boundary");
+    let (head, rest) = result.text.split_once("\n... [tool result truncated").expect("notice");
+    let tail = rest.split_once("]\n").expect("notice end").1;
+    for body in [head, tail] {
+        assert!(body.chars().all(|character| character == '🙂'));
+        assert_eq!(body.len() % 4, 0, "cut on a character boundary");
+    }
     assert!(result.text.len() <= 1024);
 }
 
@@ -55,7 +62,7 @@ fn a_caller_written_notice_replaces_the_default_one_without_escaping_the_cap() {
     let limit = OutputLimit { max_bytes: 64 };
     let clamped = limit.apply_with_notice(&"a".repeat(500), "\n[cut]\n");
     assert!(clamped.len() <= 64);
-    assert!(clamped.ends_with("\n[cut]\n"));
+    assert!(clamped.contains("\n[cut]\n"));
     assert!(!clamped.contains("tool result truncated"));
 }
 
@@ -71,12 +78,30 @@ fn a_notice_with_no_room_left_for_an_excerpt_stands_alone() {
     assert_eq!(clamped, "\n[cut]\n");
 }
 
+#[test]
+fn the_end_of_long_output_survives_the_cap() {
+    let output = format!(
+        "running 400 tests\n{}test result: FAILED. 399 passed; 1 failed\n",
+        "test ok\n".repeat(20_000)
+    );
+    let result = OutputLimit::DEFAULT.apply(output);
+    assert!(result.text.len() <= OutputLimit::DEFAULT.max_bytes);
+    assert!(result.text.starts_with("running 400 tests\n"));
+    assert!(
+        result.text.ends_with("test result: FAILED. 399 passed; 1 failed\n"),
+        "the verdict at the end was dropped"
+    );
+}
+
+#[test]
+fn the_end_of_long_text_survives_a_caller_written_notice() {
+    let text = format!("{}error: the last line\n", "a".repeat(500));
+    let clamped = OutputLimit { max_bytes: 64 }.apply_with_notice(&text, "\n[cut]\n");
+    assert!(clamped.ends_with("error: the last line\n"), "{clamped}");
+}
+
 fn notice_len(result: &TruncatedOutput) -> usize {
-    result.text.len()
-        - result
-            .text
-            .split("\n... [tool result truncated")
-            .next()
-            .expect("body")
-            .len()
+    let start = result.text.find("\n... [tool result truncated").expect("notice");
+    let end = result.text[start..].find("]\n").expect("notice end") + start + 2;
+    end - start
 }

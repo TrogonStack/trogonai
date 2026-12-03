@@ -250,11 +250,11 @@ pub(crate) fn validate_role_world(engine: &Engine, component: &Component, role: 
         ),
         ComponentRole::McpServer => (
             &[
-                "trogonstack:trogonai-mcp/types@0.1.0",
-                "trogonstack:trogonai-mcp/client@0.1.0",
-                "trogonstack:trogonai-mcp/server-callbacks@0.1.0",
+                "trogonstack:trogonai-mcp/types@0.2.0",
+                "trogonstack:trogonai-mcp/client@0.2.0",
+                "trogonstack:trogonai-mcp/server-callbacks@0.2.0",
             ],
-            "trogonstack:trogonai-mcp/server-next@0.1.0",
+            "trogonstack:trogonai-mcp/server-next@0.2.0",
         ),
         ComponentRole::LanguageServer => (
             &[

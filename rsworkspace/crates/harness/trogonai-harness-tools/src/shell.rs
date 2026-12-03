@@ -39,7 +39,7 @@ pub use errors::{runtime_failure, unavailable};
 pub use evidence::{ObservedState, ShellContent, ShellEvidence, ShellSessionId};
 pub use fields::{FieldContract, contract, correction as field_correction, elide_known_nulls, is_public_field};
 pub use input::{Action, Input, PUBLIC_FIELD_NAMES, ShellInput, ShellKind};
-pub use model_projection::model_snapshot_content;
+pub use model_projection::{model_snapshot_content, rewrites_output};
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 pub use native::{NewShellTerminalSourceError, ShellTerminalSource, TerminalOwnerSession};
 #[cfg(all(unix, not(target_arch = "wasm32")))]

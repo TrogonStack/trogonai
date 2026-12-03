@@ -47,9 +47,9 @@ use futures_channel::oneshot;
 use futures_util::StreamExt;
 use trogonai_harness_host::cancel::CancelToken;
 use trogonai_harness_host::{
-    DeferrableRun, Deferred, PausedRun, PendingRequest, ScriptConsole, ScriptInputs, ScriptLimits, ScriptRequest,
-    ScriptSandbox, ScriptStartError, ScriptStep, ScriptStopError, SearchDetail, ToolAnswer, ToolRequest, ToolSearch,
-    WaitingOn, WaitingRun,
+    DeferrableRun, Deferred, PausedRun, PendingRequest, ScriptConsole, ScriptConsoleBuffer, ScriptInputs, ScriptLimits,
+    ScriptRequest, ScriptSandbox, ScriptStartError, ScriptStep, ScriptStopError, SearchDetail, ToolAnswer, ToolRequest,
+    ToolSearch, WaitingOn, WaitingRun,
 };
 use wasmtime::component::{Accessor, Component, HasSelf, Linker, ResourceTable};
 use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder, Trap, UpdateDeadline};
@@ -442,23 +442,12 @@ struct Live {
     events: Receiver<Event>,
     deferred: HashMap<u64, oneshot::Sender<ToolAnswer>>,
     next_deferred: u64,
-    console: String,
+    console: ScriptConsoleBuffer,
 }
 
 impl Live {
-    /// Keeps one printed line. Past the bound nothing more is kept: the
-    /// guest stops sending there too, and one that did not cannot make this
-    /// host hold more than the model would be shown.
-    fn print(&mut self, line: &str) {
-        if self.console.len() > ScriptConsole::MAX_BYTES {
-            return;
-        }
-        self.console.push_str(line);
-        self.console.push('\n');
-    }
-
-    fn console(&mut self) -> ScriptConsole {
-        ScriptConsole::new(std::mem::take(&mut self.console))
+    fn console(&self) -> ScriptConsole {
+        self.console.console()
     }
 }
 
@@ -484,7 +473,10 @@ impl Live {
                 Some(Event::Blocked) => {
                     return ScriptStep::Waiting(WaitingRun::new(Box::new(self)));
                 }
-                Some(Event::Console(line)) => self.print(&line),
+                // The guest sends every line; the buffer keeps how the output began
+                // and how it is ending, so this host holds no more than the model
+                // would be shown.
+                Some(Event::Console(line)) => self.console.print(&line),
                 Some(Event::Done(Ok(result))) => {
                     return ScriptStep::Finished {
                         result,
@@ -586,7 +578,7 @@ impl ScriptSandbox for WasmScriptSandbox {
             events: receiver,
             deferred: HashMap::new(),
             next_deferred: 0,
-            console: String::new(),
+            console: ScriptConsoleBuffer::default(),
         };
         Ok(live.next_step().await)
     }

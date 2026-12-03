@@ -27,8 +27,11 @@ use trogonai_harness_host::private_state::PrivateStore;
 use trogonai_harness_host::private_state::memory::MemoryPrivateDir;
 use trogonai_harness_host::{CancelToken, NoEnvironment, NoSecretStore, Tracer};
 use trogonai_harness_mcp::authorization::Authorizer;
+use trogonai_harness_mcp::contract::ServerConfig;
 use trogonai_harness_mcp::credential_store::CredentialStore;
 use trogonai_harness_mcp::features::tools::Limits;
+use trogonai_harness_mcp::server_runtime::catalog::{McpTool, ServerState as McpServerState};
+use trogonai_harness_mcp::server_runtime::server::McpServer;
 use trogonai_harness_permissions::grant::SessionGrants;
 use trogonai_harness_permissions::rule::PermissionRuleSet;
 use trogonai_harness_session::log::Options;
@@ -300,4 +303,34 @@ pub(crate) fn turn_writing_with_distinct_ids(
         handles,
         crate::prompt::context::CapturedTurnPolicy::captured_from(request),
     )
+}
+
+/// A ready MCP server named `name` that published `tools`, each as
+/// `mcp__{name}__{tool}` with an empty schema.
+pub(crate) fn mcp_server_with_tools(name: &str, tools: &[&str]) -> McpServer {
+    let mut server = McpServer::configured(ServerConfig {
+        name: name.to_owned(),
+        ..ServerConfig::default()
+    });
+    server.state = McpServerState::Ready;
+    server.connection.tool_catalog.available = true;
+    server.connection.tool_catalog.tools = tools
+        .iter()
+        .map(|tool| McpTool {
+            server_name: name.to_owned(),
+            original_name: (*tool).to_owned(),
+            prefixed_name: format!("mcp__{name}__{tool}"),
+            title: None,
+            description: String::new(),
+            input_schema_json: "{}".to_owned(),
+            output_schema_json: None,
+            icons_json: None,
+            annotations_json: None,
+            metadata_json: None,
+            tags: Vec::new(),
+            search_text: String::new(),
+            server_instructions: None,
+        })
+        .collect();
+    server
 }
