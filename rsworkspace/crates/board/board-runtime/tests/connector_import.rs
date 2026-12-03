@@ -132,7 +132,7 @@ impl Fixture {
                     channel: Some("generic:room".into()),
                     thread: "generic:room:discussion".into(),
                     message: "message/one".into(),
-                    subthread: Some("generic:subthread".into()),
+                    subthread: Some("generic:room:discussion:subthread".into()),
                     context: Some("external context".into()),
                 }
                 .try_into()
@@ -181,7 +181,10 @@ async fn generic_import_keeps_origin_labels_attachments_and_only_mentioned_actor
     );
     assert_eq!(root.content.as_ref().unwrap().attachments[0].id, attachment.id);
     let stored = serde_json::to_value(root)?;
-    assert_eq!(stored["sync_import"]["origin"]["subthread"], "generic:subthread");
+    assert_eq!(
+        stored["sync_import"]["origin"]["subthread"],
+        "generic:room:discussion:subthread"
+    );
     assert_eq!(stored["sync_import"]["origin"]["context"], "external context");
     let lookups = Lookups::open(&reopened).await?;
     lookups.catch_up(BOARD).await?;

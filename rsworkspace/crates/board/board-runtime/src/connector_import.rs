@@ -38,6 +38,19 @@ pub(crate) fn post_key(id: &str) -> String {
     format!("board.connector.import:{id}")
 }
 
+pub(crate) fn validate_origin_for_import(origin: &ConnectorOrigin) -> Result<()> {
+    ensure!(
+        origin.subthread().is_none_or(|subthread| {
+            subthread == origin.thread()
+                || subthread
+                    .strip_prefix(origin.thread())
+                    .is_some_and(|suffix| suffix.starts_with(':'))
+        }),
+        crate::InvalidRequest("subthread must be in its origin thread")
+    );
+    Ok(())
+}
+
 pub(crate) fn rewrite_mentions(
     caller: &Caller,
     key: &str,
@@ -202,6 +215,7 @@ impl Store {
             crate::InvalidRequest("invalid connector import")
         );
         if let Some(origin) = &input.origin {
+            validate_origin_for_import(origin)?;
             ensure!(
                 origin
                     .thread()

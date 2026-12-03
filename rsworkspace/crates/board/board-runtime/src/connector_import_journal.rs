@@ -63,6 +63,9 @@ impl Store {
                 _ => return Err(AccessError::Denied.into()),
             };
             let channel: ChannelPath = channel.parse()?;
+            if let Some(origin) = &metadata.origin {
+                crate::connector_import::validate_origin_for_import(origin)?;
+            }
             let key = self
                 .authorize_connector(board, caller, &channel, metadata.key.as_str())
                 .await?;

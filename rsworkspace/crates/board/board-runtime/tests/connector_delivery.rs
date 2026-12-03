@@ -926,7 +926,7 @@ async fn copy_and_subthread_aliases_resolve_to_the_canonical_native_message() ->
     let imported = fixture
         .imported_at(
             "delivery:room:primary",
-            Some("delivery:detached-subthread"),
+            Some("delivery:room:primary:subthread"),
             "subthread-import",
         )
         .await?;
@@ -936,7 +936,7 @@ async fn copy_and_subthread_aliases_resolve_to_the_canonical_native_message() ->
             .find_connector_root(
                 BOARD,
                 &fixture.connector,
-                "delivery:detached-subthread",
+                "delivery:room:primary:subthread",
                 Some("external/root")
             )
             .await?,
