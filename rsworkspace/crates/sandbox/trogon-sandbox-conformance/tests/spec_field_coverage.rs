@@ -12,7 +12,11 @@
 //! applies the same rule one level down: every field of the providers crate's `SandboxSpec` must be read by each
 //! engine adapter that consumes it.
 //!
-//! The scan reads the sources of sibling crates, so it runs only under Cargo.
+//! The `findings` modules are skipped: they read measured usage (`window.cpu_seconds`), which shares a field name with
+//! the spec but is not a read of it.
+//!
+//! The scan reads the sources of sibling crates; under Bazel they arrive as the `rust_sources` data of the sandbox
+//! crates, resolved through `CARGO_MANIFEST_DIR`.
 
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -460,7 +464,7 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
         if path.is_dir() {
-            if name != "tests" && name != "benches" && !name.ends_with("_tests") {
+            if name != "tests" && name != "benches" && name != "findings" && !name.ends_with("_tests") {
                 rust_files(&path, out);
             }
         } else if name.ends_with(".rs") && !is_test_file(&name) {

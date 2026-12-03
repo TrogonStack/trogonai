@@ -29,7 +29,7 @@ _RUSTC_FLAGS = ["-Dwarnings"]
 _TARGET_KEYS = {
     "binaries": ["compile_data", "rustc_env", "tags", "test_args"],
     "examples": ["compile_data", "rustc_env", "tags"],
-    "integration_tests": ["args", "compile_data", "data", "rustc_env", "tags", "use_libtest_harness"],
+    "integration_tests": ["args", "compile_data", "data", "rustc_env", "tags", "target_compatible_with", "use_libtest_harness"],
 }
 
 def crate_sources(under):
@@ -205,7 +205,7 @@ def workspace_crate(
         binaries: Maps a binary name to `compile_data`, `rustc_env`, `tags`, and
             `test_args` for its unit test.
         integration_tests: Maps a test name to `args`, `compile_data`, `data`,
-            `rustc_env`, `tags`, and `use_libtest_harness`. Set the latter to False
+            `rustc_env`, `tags`, `target_compatible_with`, and `use_libtest_harness`. Set the latter to False
             for a Cargo test with `harness = false`.
         examples: Maps an example name to `compile_data`, `rustc_env`, and `tags`.
         feature_variants: Maps a variant name to another set of Cargo features.
@@ -388,6 +388,7 @@ def _crate_targets(
             lint_config = lint_config,
             rustc_flags = _RUSTC_FLAGS,
             tags = settings["tags"],
+            target_compatible_with = settings["target_compatible_with"],
             use_libtest_harness = settings["use_libtest_harness"],
             version = version,
             deps = lib_deps + normal_deps + test_deps,

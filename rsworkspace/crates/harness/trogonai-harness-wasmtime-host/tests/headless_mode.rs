@@ -453,7 +453,7 @@ fn last_result(output: &std::process::Output) -> Value {
 }
 
 fn host_binary(args: &[&str]) -> std::process::Output {
-    std::process::Command::new(env!("CARGO_BIN_EXE_trogonai-harness-wasmtime-host"))
+    std::process::Command::new(host_executable())
         .args(args)
         .stdin(std::process::Stdio::null())
         .output()
@@ -568,4 +568,10 @@ fn a_provider_component_that_cannot_load_exits_1_and_says_why() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+/// Bazel bakes the binary in as a path relative to the runfiles root, so it is
+/// made absolute from the starting directory before any child changes its own.
+fn host_executable() -> std::path::PathBuf {
+    std::path::absolute(env!("CARGO_BIN_EXE_trogonai-harness-wasmtime-host")).expect("the host binary path resolves")
 }
