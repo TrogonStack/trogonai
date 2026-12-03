@@ -24,18 +24,11 @@ workspace_crate(
         # This runs the harness component tasks under .config/mise/tasks, outside
         # this package. It passes under `cargo test`.
         "component_provenance": {"tags": ["manual"]},
-        # This starts the host binary from a scratch directory, where its
-        # runfiles-relative path does not resolve. It passes under `cargo test`.
-        "headless_acp_process": {"tags": ["manual"]},
         # Two of these run trogonai-http-tool.wasm whatever the build, and Bazel
         # does not build it (`mise run harness:components` does, with cargo).
         # `mise run github:workflows:ci-cargo:bazel-manual-tests` runs them under
         # cargo after building the components.
         "http_tool": {"tags": ["manual"]},
-        # This keeps its fixtures under the checkout's .trogonai directory, which
-        # the Bazel sandbox does not let a test write. It passes under
-        # `cargo test`.
-        "pipeline_stopped_child": {"tags": ["manual"]},
     },
     unit_test_args = [
         # This looks up the identity of a running process by id, which the Bazel
