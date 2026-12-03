@@ -62,8 +62,13 @@ pub(super) async fn me(State(reads): State<Arc<Reads>>, headers: HeaderMap) -> R
     } else {
         let actor = caller.actor();
         let workload = matches!(caller.access.principal, Principal::Workload(_));
-        let view = actor_view(&actor, Some(workload), details.as_ref()).ok_or(ReadError::UNAVAILABLE)?;
-        let actor = actor_ref(&actor, details.as_ref()).into_owned();
+        let (actor, view) = match configured_user_actor(&reads, &actor, Some(workload), details.as_ref()) {
+            Some(projected) => projected,
+            None => (
+                actor_ref(&actor, details.as_ref()).into_owned(),
+                actor_view(&actor, Some(workload), details.as_ref()).ok_or(ReadError::UNAVAILABLE)?,
+            ),
+        };
         let (principal, _) = author_parts(&actor);
         let principal = principal.into_owned();
         (actor, principal, view)
@@ -102,6 +107,11 @@ pub(super) fn caller_project<'a>(reads: &'a Reads, caller: &Caller) -> Option<&'
 }
 
 pub(super) fn caller_wire_principal(reads: &Reads, caller: &Caller) -> String {
+    if matches!(caller.access.principal, Principal::Person(_))
+        && let Some((actor, _)) = configured_user_actor(reads, &caller.actor(), Some(false), None)
+    {
+        return author_parts(&actor).0.into_owned();
+    }
     if let Some(project) = caller_project(reads, caller)
         && let Some(id) = project_workload_id(&project.project_id, &project.environment)
     {
@@ -111,6 +121,26 @@ pub(super) fn caller_wire_principal(reads: &Reads, caller: &Caller) -> String {
         return format!("github:repo:{id}");
     }
     author_parts(&caller.actor()).0.into_owned()
+}
+
+pub(super) fn configured_user_actor(
+    reads: &Reads,
+    native_actor: &str,
+    workload: Option<bool>,
+    details: Option<&ActorProfile>,
+) -> Option<(String, Value)> {
+    if workload != Some(false) || details.is_some_and(|profile| profile.workflow_repository_id.is_some()) {
+        return None;
+    }
+    let (native, profile) = author_parts(native_actor);
+    let binding = reads.user_by_principal(&native)?;
+    let mut actor = format!("vercel:user:{}", binding.user_id);
+    if let Some(profile) = profile {
+        actor.push('+');
+        actor.push_str(profile);
+    }
+    let view = actor_view(&actor, Some(false), details)?;
+    Some((actor, view))
 }
 
 pub(super) fn configured_project_actor(

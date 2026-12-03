@@ -87,7 +87,8 @@ impl Fixture {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let origin = format!("http://{}", listener.local_addr()?);
         let mount = format!("{origin}/compat/vercel");
-        let router = gateway.router_with_vercel_config(&board, mount.parse()?, "provider-source-fixture", None, bindings)?;
+        let router =
+            gateway.router_with_vercel_config(&board, mount.parse()?, "provider-source-fixture", None, bindings)?;
         let server = tokio::spawn(async move { axum::serve(listener, router).await });
         let fixture = Self {
             _broker: broker,
@@ -318,14 +319,18 @@ async fn stock_source_helpers_use_native_authorization_before_provider_callbacks
 #[tokio::test]
 #[ignore = "requires BOARD_TEST_HOSTING_PACKAGE and BOARD_TEST_VERCEL_PACKAGE"]
 async fn stock_source_helpers_project_a_configured_user_without_changing_the_native_identity() -> anyhow::Result<()> {
-    let fixture = Fixture::start_with_bindings("owner", VercelBindings {
-        users: vec![VercelUserBinding {
-            user_id: "provider-manager".into(),
-            email: None,
-            principal_id: "owner".into(),
-        }],
-        ..Default::default()
-    }).await?;
+    let fixture = Fixture::start_with_bindings(
+        "owner",
+        VercelBindings {
+            users: vec![VercelUserBinding {
+                user_id: "provider-manager".into(),
+                email: None,
+                principal_id: "owner".into(),
+            }],
+            ..Default::default()
+        },
+    )
+    .await?;
     run_stock_source_helpers(fixture).await
 }
 

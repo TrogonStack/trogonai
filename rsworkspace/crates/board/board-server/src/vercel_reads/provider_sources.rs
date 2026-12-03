@@ -40,6 +40,12 @@ struct SourceAccessResponse {
 }
 
 fn reference(reads: &Reads, caller: &Caller) -> Result<(String, String), ReadError> {
+    if matches!(caller.access.principal, Principal::Person(_))
+        && let Some((actor, _)) = identity::configured_user_actor(reads, &caller.actor(), Some(false), None)
+    {
+        let principal = author_parts(&actor).0.into_owned();
+        return Ok((actor, principal));
+    }
     if let Some(project) = identity::caller_project(reads, caller) {
         let principal = project_workload_id(&project.project_id, &project.environment).ok_or(ReadError::UNAVAILABLE)?;
         let workload = Principal::Workload(principal.clone().try_into().map_err(|_| ReadError::UNAVAILABLE)?);
