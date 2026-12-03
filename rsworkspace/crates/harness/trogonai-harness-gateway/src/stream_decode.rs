@@ -20,6 +20,7 @@ use crate::openai_responses_error::OpenaiResponsesProtocolError;
 use crate::responses_stream::StreamFailureKind;
 use crate::retry::AGENT_STREAM_STALL_TIMEOUT;
 use crate::sse::{SseError, SseReader};
+use crate::stream_ended_early::StreamEndedEarly;
 
 /// Masks `credential` in a provider's in-stream error detail.
 ///
@@ -200,13 +201,11 @@ impl ProtocolReducer {
     /// terminal event. Each protocol names itself, so a person reading the
     /// failure knows which wire was cut.
     fn incomplete(&self) -> ChatStreamError {
-        match self {
-            Self::Chat(_) => ReducerError::IncompleteStream.into(),
-            Self::Anthropic(_) => AnthropicReducerError::IncompleteStream.into(),
-            Self::Responses(_) => {
-                OpenaiResponsesProtocolError::Stream(crate::responses_reducer::ReducerError::StreamIncomplete).into()
-            }
-        }
+        ChatStreamError::EndedEarly(match self {
+            Self::Chat(_) => StreamEndedEarly::ChatCompletions,
+            Self::Anthropic(_) => StreamEndedEarly::AnthropicMessages,
+            Self::Responses(_) => StreamEndedEarly::OpenaiResponses,
+        })
     }
 
     /// The usage the provider has reported so far, which a failure after it
@@ -374,7 +373,8 @@ fn failed_turn(error: &ChatStreamError, usage: ProviderUsage) -> Option<Provider
         {
             (Some(FinishReason::ProviderError), None, failure.detail.clone())
         }
-        ChatStreamError::Protocol(ChatCompletionsProtocolError::Reducer(ReducerError::IncompleteStream))
+        ChatStreamError::EndedEarly(_)
+        | ChatStreamError::Protocol(ChatCompletionsProtocolError::Reducer(ReducerError::IncompleteStream))
         | ChatStreamError::AnthropicProtocol(AnthropicMessagesProtocolError::Stream(
             AnthropicReducerError::IncompleteStream,
         ))

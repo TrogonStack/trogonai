@@ -1602,3 +1602,117 @@ fn a_running_call_is_already_answered_as_possibly_executed_in_the_checkpoint_a_c
     assert!(state.recovery_checkpoint.is_none());
     assert!(!format!("{:?}", state.history.turns()).contains(trogonai_harness_session::INTERRUPTED_TOOL_OUTPUT));
 }
+
+/// A configured OpenAI Responses provider over `transport`, as a turn sees it.
+fn configured_responses(transport: Arc<ScriptedTransport>, clock: &FixedClock) -> Arc<dyn StreamProvider> {
+    let spec = trogonai_harness_gateway::ConfiguredProviderSpec {
+        unknown_outcome: trogonai_harness_gateway::UnknownOutcome::Retry,
+        min_request_interval: None,
+        session_header: None,
+        id: "fixture".into(),
+        base_url: "https://fixture.example/v1".into(),
+        auth: trogonai_harness_gateway::ConfiguredAuth::Bearer,
+        protocol: trogonai_harness_gateway::ConfiguredProtocol::OpenaiResponses { list_models: false },
+        reviewer_model: None,
+        binding_identity: [0; 32],
+        model_metadata: vec![],
+    };
+    Arc::new(trogonai_harness_gateway::ConfiguredStreamProvider::new(
+        trogonai_harness_gateway::bundle(&spec),
+        transport,
+        Some(Credential::new("secret").unwrap()),
+        trogonai_harness_gateway::ConfiguredStreamTiming::new(Arc::new(clock.clone()), Arc::new(NeverFires)),
+    ))
+}
+
+/// A route as the runtime configures it for a Responses provider, which never
+/// asks for prompt caching; the test config's default route does. Keeps every
+/// failure its streams ended with.
+struct UncachedRoute {
+    serving: Arc<dyn StreamProvider>,
+    failures: Arc<Mutex<Vec<String>>>,
+}
+
+#[async_trait]
+impl StreamProvider for UncachedRoute {
+    async fn stream(&self, mut request: ProviderRequest) -> Result<EventStream, ProviderError> {
+        request.options.provider.prompt_caching = false;
+        let failures = Arc::clone(&self.failures);
+        let events = self.serving.stream(request).await?;
+        Ok(Box::pin(futures_util::StreamExt::inspect(events, move |event| {
+            if let Err(error) = event {
+                failures.lock().unwrap().push(error.to_string());
+            }
+        })))
+    }
+
+    async fn models(&self) -> Result<Vec<ModelId>, ProviderError> {
+        Ok(Vec::new())
+    }
+}
+
+/// A timer whose waits never end, so no request deadline fires on its own.
+struct NeverFires;
+
+#[async_trait]
+impl trogonai_harness_host::Timer for NeverFires {
+    async fn sleep(&self, _: std::time::Duration) {
+        futures_util::future::pending().await
+    }
+}
+
+#[test]
+fn a_responses_stream_cut_every_time_stops_at_the_attempt_limit_and_names_the_early_end() {
+    const ATTEMPTS: u32 = 3;
+    let rig = Rig::new();
+    let mut config = a_config();
+    config.gateway.max_provider_attempts = ATTEMPTS;
+    let storage = StoredTurn::new(&rig, &config);
+    // The stream opens and the connection closes cleanly, without a terminal event.
+    let cut = b"data: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_cut\",\"status\":\"in_progress\",\"output\":[]}}\n\n";
+    let transport = Arc::new((0..ATTEMPTS).fold(ScriptedTransport::new(), |script, _| {
+        script.answering(
+            ScriptedReply::new(200)
+                .header("content-type", "text/event-stream")
+                .body(cut),
+        )
+    }));
+
+    let route = Arc::new(UncachedRoute {
+        serving: configured_responses(Arc::clone(&transport), &rig.clock),
+        failures: Arc::default(),
+    });
+
+    let _ = run_provider_controls(
+        &rig,
+        &config,
+        &a_named_job(),
+        Arc::clone(&route) as Arc<dyn StreamProvider>,
+        &storage,
+        None,
+        RunControls {
+            surface: &rig.surface,
+            parent: None,
+            usage: None,
+            telemetry: None,
+        },
+    );
+
+    assert_eq!(transport.sent().len(), ATTEMPTS as usize, "{}", rig.traced());
+    transport.assert_consumed();
+    assert!(
+        !rig.ended().contains(&TurnPresentationOutcome::Completed),
+        "{:?}",
+        rig.ended()
+    );
+    let checkpoint = futures_executor::block_on(storage.persisted())
+        .recovery_checkpoint
+        .expect("a turn that ran out of attempts keeps where it stood");
+    assert_eq!(checkpoint.attempts.remaining(), 0);
+    // Each attempt, the last included, failed as a cut connection, not as a
+    // bad answer.
+    assert_eq!(
+        *route.failures.lock().unwrap(),
+        vec!["transport failure: responses stream ended before completion".to_owned(); ATTEMPTS as usize]
+    );
+}

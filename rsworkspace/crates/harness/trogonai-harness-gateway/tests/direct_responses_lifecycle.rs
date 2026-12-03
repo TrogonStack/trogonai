@@ -179,9 +179,12 @@ fn truncated_eof_is_not_success(route: Route) {
         events.as_mut().poll_next(&mut context),
         Poll::Ready(Some(Ok(StreamEvent::Content(_))))
     ));
+    // A body cut before its terminal event may have been served: an
+    // interruption the turn loop may retry, not a malformed answer.
     assert!(matches!(
         events.as_mut().poll_next(&mut context),
-        Poll::Ready(Some(Err(ProviderError::Malformed(_))))
+        Poll::Ready(Some(Err(ProviderError::Transport { message, failure })))
+            if message == "responses stream ended before completion" && !failure.is_retry_safe()
     ));
     assert!(matches!(events.as_mut().poll_next(&mut context), Poll::Ready(None)));
 }

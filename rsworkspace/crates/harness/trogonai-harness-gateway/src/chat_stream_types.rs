@@ -218,6 +218,9 @@ pub enum ChatStreamError {
     /// The HTTP transport failed.
     #[error(transparent)]
     Transport(#[from] HttpError),
+    /// The body ended before the protocol's terminal event.
+    #[error(transparent)]
+    EndedEarly(#[from] crate::stream_ended_early::StreamEndedEarly),
     /// An Anthropic Messages request or response could not be encoded or read.
     #[error(transparent)]
     AnthropicProtocol(#[from] AnthropicMessagesProtocolError),

@@ -200,6 +200,13 @@ fn provider_error(error: ChatStreamError) -> ProviderError {
             NetworkFailureCause::TransportInterrupted,
         ),
         ChatStreamError::Transport(HttpError::InvalidRequest(message)) => ProviderError::BadRequest(message),
+        // A cut connection, not a bad answer: the request may have been served,
+        // so it follows the provider's unknown-outcome policy like any drop.
+        ChatStreamError::EndedEarly(ended) => interrupted(
+            ended.to_string(),
+            Delivery::PossiblySent,
+            NetworkFailureCause::TransportInterrupted,
+        ),
         ChatStreamError::Protocol(crate::chat_completions_protocol::ChatCompletionsProtocolError::Reducer(_))
         | ChatStreamError::Protocol(crate::chat_completions_protocol::ChatCompletionsProtocolError::Stream(_)) => {
             ProviderError::Malformed(error.to_string())

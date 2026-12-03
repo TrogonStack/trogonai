@@ -334,9 +334,16 @@ fn a_stream_that_closes_early_names_its_own_protocol() {
         ),
     ] {
         let (_, outcome) = run(protocol, body);
-        let Err(ProviderError::Malformed(detail)) = outcome else {
+        // A cut connection may have been served, so it is an interruption
+        // the provider's unknown-outcome policy decides on, not a bad answer.
+        let Err(ProviderError::Transport {
+            message: detail,
+            failure,
+        }) = outcome
+        else {
             panic!("{protocol}: expected an incomplete stream, got {outcome:?}");
         };
+        assert!(!failure.is_retry_safe(), "{protocol}: {failure:?}");
         assert_eq!(detail, own, "{protocol}");
         for other in others {
             assert!(!detail.contains(other), "{protocol}: {detail}");

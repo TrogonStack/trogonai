@@ -884,16 +884,26 @@ fn a_stream_that_closes_before_a_terminal_event_does_not_settle() {
         json!({"type": "response.output_text.delta", "output_index": 0, "content_index": 0,
                "item_id": "msg_1", "delta": "partial"}),
     ]);
-    for wire in [wire.clone(), format!("{wire}data: [DONE]\n\n")] {
-        let script = Script::default().answering(200, wire);
-        let turn = run(&spec(), &script, request(opening()));
-
-        assert!(
-            matches!(turn.outcome, Err(ProviderError::Malformed(_))),
-            "{:?}",
-            turn.outcome.err()
-        );
-    }
+    // A cut body may have been served, so it is an interruption the provider's
+    // unknown-outcome policy decides on. A provider that says it is done
+    // without finishing gave a bad answer instead.
+    let cut = run(
+        &spec(),
+        &Script::default().answering(200, wire.clone()),
+        request(opening()),
+    );
+    assert!(
+        matches!(&cut.outcome, Err(ProviderError::Transport { failure, .. }) if !failure.is_retry_safe()),
+        "{:?}",
+        cut.outcome.err()
+    );
+    let done = Script::default().answering(200, format!("{wire}data: [DONE]\n\n"));
+    let unfinished = run(&spec(), &done, request(opening()));
+    assert!(
+        matches!(unfinished.outcome, Err(ProviderError::Malformed(_))),
+        "{:?}",
+        unfinished.outcome.err()
+    );
 }
 
 #[test]

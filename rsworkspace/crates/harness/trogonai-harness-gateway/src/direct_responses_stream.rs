@@ -141,12 +141,22 @@ impl StreamState {
         Ok(false)
     }
 
-    fn finish(&mut self) -> Result<(), ProviderError> {
+    /// Settles the turn once the body has nothing more to give. `terminal`
+    /// says whether the provider closed the stream itself; without it, a body
+    /// that ran dry was cut, not answered wrongly.
+    fn finish(&mut self, terminal: bool) -> Result<(), ProviderError> {
         self.body = None;
         self.finished = true;
-        let completion = mem::take(&mut self.reducer)
-            .finish(&self.cancel, self.limits)
-            .map_err(map_reducer_error)?;
+        let completion =
+            mem::take(&mut self.reducer)
+                .finish(&self.cancel, self.limits)
+                .map_err(|error| match error {
+                    ReducerError::StreamIncomplete if !terminal => transport_error(HttpError::Transport {
+                        message: error.to_string(),
+                        possibly_delivered: true,
+                    }),
+                    error => map_reducer_error(error),
+                })?;
         self.pending.push_back(Ok(StreamEvent::Finished(Box::new(completion))));
         Ok(())
     }
@@ -253,7 +263,7 @@ pub fn decode_responses_stream(
             };
             state.pending.extend(state.collector.drain().into_iter().map(Ok));
             if (terminal || body_exhausted)
-                && let Err(error) = state.finish()
+                && let Err(error) = state.finish(terminal)
             {
                 state.pending.push_back(Err(error));
             }

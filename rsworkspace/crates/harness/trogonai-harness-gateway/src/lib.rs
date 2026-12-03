@@ -60,6 +60,7 @@ mod sse;
 mod stall;
 pub mod stream;
 mod stream_decode;
+mod stream_ended_early;
 pub mod stream_trace;
 mod title_model;
 mod tool_call_ids;
@@ -163,6 +164,7 @@ pub use session_header::{InvalidSessionHeader, InvalidSessionHeaderError, Sessio
 pub use sse::{FixedSource, SseError, SseReadError, SseReader, SseSource};
 pub use stall::StallWindow;
 pub use stream::{MAX_EVENT_LINE_BYTES, StreamDecoder, expected_provider_tool, first_json_string_value};
+pub use stream_ended_early::StreamEndedEarly;
 pub use stream_trace::{SseEventType, StreamDiagnostics, StreamStateAnomaly, finish_reason_label};
 pub use title_model::title_model;
 pub use tool_call_ids::{ToolCallIdError, ToolCallProjection, portable as portable_tool_call_id};
