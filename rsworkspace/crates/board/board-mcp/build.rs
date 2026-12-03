@@ -1,0 +1,64 @@
+#[path = "../board-client/descriptor.rs"]
+mod descriptor;
+
+use anyhow::{Context, Result};
+use heck::ToSnakeCase;
+use prost::Message;
+use prost_types::FileDescriptorSet;
+use std::{env, fs, path::PathBuf};
+
+fn main() -> Result<()> {
+    let out = PathBuf::from(env::var_os("OUT_DIR").context("Cargo output directory")?);
+    let descriptor = descriptor::board_descriptor()?;
+    let set = FileDescriptorSet::decode(fs::read(descriptor)?.as_slice())?;
+    let service = set
+        .file
+        .iter()
+        .flat_map(|f| &f.service)
+        .find(|s| s.name() == "BoardService")
+        .context("missing BoardService descriptor")?;
+    let mut methods = Vec::new();
+    let mut arms = Vec::new();
+    for method in &service.method {
+        // A delegated credential belongs to an SDK transport, never a tool result.
+        if method.name() == "NarrowHandle" {
+            continue;
+        }
+        let call = method.name().to_snake_case();
+        let name = format!("board_{call}");
+        let input = method
+            .input_type()
+            .rsplit_once('.')
+            .context("missing input message name")?
+            .1;
+        let schema = method.input_type().trim_start_matches('.');
+        let help = if method.server_streaming() {
+            "Returns the next event on the feed. Continue from its cursor."
+        } else {
+            method.name()
+        };
+        methods.push(format!("({name:?},{schema:?},{help:?})"));
+        let request = format!("serde_json::from_value::<api::{input}>(args)?");
+        if method.server_streaming() {
+            let event = method
+                .output_type()
+                .rsplit_once('.')
+                .context("missing output message name")?
+                .1;
+            arms.push(format!("{name:?} => {{ let mut stream=self.client.{call}({request}).await?; let item=stream.message::<api::{event}>().await?.context(\"feed ended\")?; Ok(serde_json::to_value(item.to_owned_message())?) }}"));
+        } else {
+            arms.push(format!(
+                "{name:?} => Ok(serde_json::to_value(self.client.{call}({request}).await?.into_owned())?)"
+            ));
+        }
+    }
+    fs::write(
+        out.join("methods.rs"),
+        format!(
+            "const METHODS:&[(&str,&str,&str)]=&[{}]; impl BoardTools {{ async fn invoke(&self, name:&str,args:Value)->Result<Value> {{ match name {{ {}, _=>anyhow::bail!(\"unknown Board tool\") }} }} }}",
+            methods.join(","),
+            arms.join(",")
+        ),
+    )?;
+    Ok(())
+}

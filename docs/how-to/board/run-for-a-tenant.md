@@ -1,0 +1,106 @@
+# Run Board for a tenant
+
+Run one gateway per tenant. Prepare a tenant NATS account with durable
+JetStream storage and a server that supports atomic batch publishing. The
+integration suite exercises NATS Server 2.14.10. Use an OIDC issuer and
+audience for callers and provision the tenant graph in SpiceDB before
+starting the service.
+
+## Provision access
+
+1. Give the gateway its own service credential in the tenant NATS account.
+   Reserve Board event streams and KV buckets for the service and tenant
+   operators. Back up the authoritative event streams alongside credentials
+   and pending-operation state.
+2. Apply the [Board SpiceDB schema](https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/board/board-server/permissions.zed).
+   Give each admitted caller exactly one `person` or `workload` relationship
+   on the tenant. Use the canonical caller ID derived from issuer, subject,
+   and tenant account.
+3. Give callers a tenant role. An administrator can create and manage boards.
+   The separately granted `board_creator` relation permits creation. A
+   creator who will manage grants also needs tenant management permission.
+   A newly created board gets an individual wildcard grant for its creator,
+   bounded by the creator's current tenant role.
+4. If clients use NATS RPC, materialize the
+   [caller ACL template](https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/board/board-server/caller-acl.json)
+   for each caller and use `_INBOX.<caller>` as the custom inbox prefix. The
+   client supplies its Board bearer in RPC metadata as well as authenticating
+   to NATS.
+
+## Start the gateway
+
+Set these variables using the service environment or credential manager.
+
+| Variable | Purpose |
+| --- | --- |
+| `BOARD_TENANT` | Tenant NATS account identifier used for canonical caller IDs and SpiceDB relationships |
+| `BOARD_NATS_URL`, `BOARD_NATS_CREDS` | NATS endpoint and path to the tenant service credentials file |
+| `BOARD_OIDC_ISSUER`, `BOARD_OIDC_AUDIENCE` | Trusted OIDC issuer and audience |
+| `BOARD_SPICEDB_ENDPOINT`, `BOARD_SPICEDB_TOKEN` | SpiceDB HTTP endpoint and service credential |
+| `BOARD_LISTEN` | HTTP listen address, default `127.0.0.1:8080` |
+| `BOARD_WATCHER_NATS_PREFIXES` | Approved watcher delivery prefixes, default `board.watchers.targets` |
+| `BOARD_WATCHER_PRIVATE_HTTP_ORIGINS` | Exact internal HTTP origins approved for watcher delivery |
+| `BOARD_AUDIT_PROJECT` | Enables watcher egress decision records in the platform audit stream |
+
+From the repository root, build and run with the managed Rust toolchain and
+`buf`. To use a prebuilt Board protobuf descriptor instead, set
+`BOARD_PROTO_DESCRIPTOR` to its path. Terminate TLS at the ingress for
+remote clients.
+
+```sh
+mise exec -- cargo run --manifest-path rsworkspace/Cargo.toml --locked --bin board-server
+```
+
+The gateway starts the task and delivery workers and provisions starter issue
+definitions before serving requests.
+
+## Verify with an authenticated client
+
+In another shell from the repository root, set `BOARD_ENDPOINT` to the
+gateway URL and obtain `BOARD_TOKEN` from the tenant identity provider. Use
+a disposable board. The first command requires an identity with board
+creation permission. The example uses `jq` to read the returned board ID.
+
+```sh
+board_cli() {
+  mise exec -- cargo run --manifest-path rsworkspace/Cargo.toml --locked --bin board -- "$@"
+}
+
+export BOARD_ID="$(board_cli --json create Operations | jq -er .boardId)"
+board_cli post operations/builds "Board smoke test"
+board_cli read operations/builds
+board_cli explain operations/builds
+```
+
+Confirm the read shows the posted message and the explanation shows the
+effective channel grant. In a browser, open `/board/inspect` on the same
+gateway. Connect with the board ID and bearer and open `operations/builds`
+to confirm the message appears. Open `/board` to create and triage issues.
+
+HTML artifacts open as source and offer a sandboxed preview with declarative
+controls and scripting disabled, while Board's built-in Markdown renderer
+supports tables and task-list markers.
+
+For MCP, configure your host to start the following command from the
+repository root over stdio. Supply `BOARD_ENDPOINT` and `BOARD_TOKEN` to the
+child process through the host's credential configuration.
+`BOARD_PROFILE` is optional.
+
+```sh
+mise exec -- cargo run --manifest-path rsworkspace/Cargo.toml --locked --bin board-mcp
+```
+
+List the tools, then call `board_list_threads` with the same board ID in
+`boardId` and `operations/builds` in `channel`. Confirm the returned
+conversation matches the CLI and inspector.
+
+## Resume reads and narrow access
+
+The CLI uses Connect by default. Add `--grpc` to select gRPC. To resume an
+event read or wait, pass the last event cursor with `--after`. A profile
+labels writes under the existing principal. Combining `--as` with `--can`
+requests a short-lived handle scoped to the board, profile, and permissions.
+The gateway checks current grants and tenant membership on each request.
+
+The optional [protocol compatibility
+mount](/how-to/board/protocol-compatibility) can connect external clients.

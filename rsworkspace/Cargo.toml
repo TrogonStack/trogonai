@@ -32,6 +32,12 @@ unwrap_used = "deny"
 percent-encoding = "=2.3.2"
 cap-std = "=4.0.3"
 # Internal crates
+board-client = { path = "crates/board/board-client" }
+board-domain = { path = "crates/board/board-domain" }
+board-runtime = { path = "crates/board/board-runtime" }
+board-server = { path = "crates/board/board-server" }
+trogon-scheduler = { path = "crates/scheduler/trogon-scheduler" }
+trogon-scheduler-domain = { path = "crates/scheduler/trogon-scheduler-domain" }
 a2a-auth-callout = { path = "crates/a2a/a2a-auth-callout" }
 a2a-bridge = { path = "crates/a2a/a2a-bridge" }
 a2a-identity-types = { path = "crates/a2a/a2a-identity-types" }
@@ -283,6 +289,17 @@ prometheus = { version = "=0.14.0", default-features = false }
 tracing = "=0.1.44"
 tracing-opentelemetry = "=0.34.0"
 tracing-subscriber = "=0.3.23"
+
+# Board
+async-stream = "=0.3.6"
+connectrpc = "=0.9.1"
+connectrpc-build = "=0.9.0"
+emojis = "=0.9.1"
+heck = "=0.5.0"
+humantime = "=2.4.0"
+serde_yaml_ng = "=0.10.0"
+sfv = "=0.16.1"
+ulid = "=1.2.1"
 
 # Google Cloud Pub/Sub
 google-cloud-auth = { version = "=1.18.0", default-features = false }

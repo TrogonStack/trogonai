@@ -1,0 +1,30 @@
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+cargo_build_script(
+    name = "board-client_bs",
+    srcs = [
+        "build.rs",
+        "descriptor.rs",
+    ],
+    build_script_env = {"BOARD_PROTO_DESCRIPTOR": "$(execpath //proto:board_descriptor_set)"},
+    crate_root = "build.rs",
+    data = ["//proto:board_descriptor_set"],
+    edition = "2024",
+    deps = [
+        "@crates//:connectrpc-build",
+    ],
+)
+
+exports_files(
+    [
+        "descriptor.rs",
+        "openapi.yaml",
+    ],
+    visibility = [
+        "//rsworkspace/crates/board/board-mcp:__pkg__",
+        "//rsworkspace/crates/board/board-server:__pkg__",
+    ],
+)
+
+workspace_crate(build_script = ":board-client_bs")

@@ -1,0 +1,54 @@
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+cargo_build_script(
+    name = "board-server_bs",
+    srcs = [
+        "build.rs",
+        "//rsworkspace/crates/board/board-client:descriptor.rs",
+    ],
+    build_script_env = {"BOARD_PROTO_DESCRIPTOR": "$(execpath //proto:board_descriptor_set)"},
+    crate_root = "build.rs",
+    data = [
+        "//proto:board_descriptor_set",
+        "//rsworkspace/crates/board/board-client:openapi.yaml",
+    ],
+    edition = "2024",
+    deps = [
+        "@crates//:anyhow",
+        "@crates//:heck",
+        "@crates//:prost",
+        "@crates//:prost-types",
+        "@crates//:serde_json",
+        "@crates//:serde_yaml_ng",
+    ],
+)
+
+workspace_crate(
+    build_script = ":board-server_bs",
+    compile_data = ["web/**"],
+    data = [
+        "//rsworkspace/crates/board/board-client:board",
+        "@mise//tools/nats-server",
+    ],
+    env = {
+        "BOARD_TEST_CLI": "$(rootpath //rsworkspace/crates/board/board-client:board)",
+        "BOARD_TEST_NATS_SERVER": "$(rootpath @mise//tools/nats-server)",
+    },
+    integration_tests = {
+        "callout": {"compile_data": ["caller-acl.json"]},
+        "identity": {
+            "compile_data": [
+                "permissions.zed",
+                "tests/identity/*.mjs",
+            ],
+            "tags": ["requires-network"],
+        },
+        "sdk": {
+            "compile_data": ["tests/sdk/*.mjs"],
+            "data": ["tests/sdk/**"],
+            "rustc_env": {"CARGO_MANIFEST_DIR": "{package}"},
+            "tags": ["requires-network"],
+        },
+    },
+)

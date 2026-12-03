@@ -28,6 +28,13 @@ lint:
   # which is what gives a generated client the types it needs to read an error
   # without being told out of band which ones to expect.
   ignore_only:
+    # Preserve the public Board RPC message names and shared resource responses.
+    RPC_REQUEST_STANDARD_NAME:
+      - board/v1/board.proto
+    RPC_RESPONSE_STANDARD_NAME:
+      - board/v1/board.proto
+    RPC_REQUEST_RESPONSE_UNIQUE:
+      - board/v1/board.proto
     IMPORT_USED:
       - trogonai/decider/v1/decider_service.proto
       # The audit import root retains the existing Rust policy-feature types.
