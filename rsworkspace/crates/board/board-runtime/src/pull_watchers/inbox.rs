@@ -169,13 +169,22 @@ impl WatchSnapshot {
 impl PullWatchers {
     pub async fn verify_inbox_lease(
         &self,
-        _board: &str,
-        _owner: &Principal,
-        _key: &str,
-        _proof: InboxLease<'_>,
-        _now: u64,
+        board: &str,
+        owner: &Principal,
+        key: &str,
+        proof: InboxLease<'_>,
+        now: u64,
     ) -> Result<InboxEvent> {
-        Err(PullWatcherError::StaleLease.into())
+        let snapshot = self.snapshot(board, owner).await?;
+        snapshot.require_inbox(key)?;
+        let item = snapshot.state.inbox.pending.get(proof.id)
+            .filter(|item| item.event.key == key)
+            .ok_or(PullWatcherError::NoMatch)?;
+        ensure!(
+            item.lease.as_ref().is_some_and(|lease| lease.key == proof.lease && lease.until_ms > now),
+            PullWatcherError::StaleLease
+        );
+        Ok(item.event.clone())
     }
 
     pub async fn push_inbox(
