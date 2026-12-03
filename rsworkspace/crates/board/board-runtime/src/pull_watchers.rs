@@ -16,6 +16,8 @@ use crate::{Store, board_id};
 
 mod constants;
 mod inbox;
+#[cfg(test)]
+mod tests;
 use constants::{LEASE_MS, MAX_TRIES, PREFIX, RETRIES, STREAM, WAKE_RETRY_MS};
 pub use inbox::{InboxAck, InboxDisposition, InboxError, InboxEvent, InboxMatch, InboxPushInput};
 use inbox::{InboxChange, InboxState};
