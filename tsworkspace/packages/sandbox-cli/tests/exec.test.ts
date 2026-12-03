@@ -55,9 +55,9 @@ describe('sandbox exec', () => {
     const directory = await mkdtemp(join(tmpdir(), 'sandbox-cli-exit-'));
     try {
       const receipt = join(directory, 'exit.json');
-      expect(await runCli(baseArgv(gateway, [
-        'exec', 'lease-1', '--stdio', '--exit-receipt', receipt, '--', '/guest/tool',
-      ]))).toBe(9);
+      expect(
+        await runCli(baseArgv(gateway, ['exec', 'lease-1', '--stdio', '--exit-receipt', receipt, '--', '/guest/tool'])),
+      ).toBe(9);
       expect(JSON.parse(await readFile(receipt, 'utf8'))).toEqual({ exit_code: 9 });
     } finally {
       await rm(directory, { recursive: true, force: true });
