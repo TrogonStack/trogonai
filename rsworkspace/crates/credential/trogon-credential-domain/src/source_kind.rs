@@ -9,6 +9,7 @@ pub enum SourceKind {
     GooglePubSub,
     Incidentio,
     Linear,
+    LiveKit,
     MicrosoftGraph,
     Notion,
     Plaid,
@@ -21,7 +22,7 @@ pub enum SourceKind {
 }
 
 impl SourceKind {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Datadog,
         Self::Discord,
         Self::GitHub,
@@ -29,6 +30,7 @@ impl SourceKind {
         Self::GooglePubSub,
         Self::Incidentio,
         Self::Linear,
+        Self::LiveKit,
         Self::MicrosoftGraph,
         Self::Notion,
         Self::Plaid,
@@ -53,6 +55,7 @@ impl SourceKind {
             Self::GooglePubSub => "google_pubsub",
             Self::Incidentio => "incidentio",
             Self::Linear => "linear",
+            Self::LiveKit => "livekit",
             Self::MicrosoftGraph => "microsoft_graph",
             Self::Notion => "notion",
             Self::Plaid => "plaid",

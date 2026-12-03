@@ -62,6 +62,10 @@ secret_token = "zoom-secret-token"
 client_id = "plaid-client-id"
 secret = "plaid-secret"
 environment = "sandbox"
+
+[sources.livekit.integrations.primary.webhook]
+api_key = "APIkey123"
+api_secret = "livekit-api-secret"
 "#
     .to_string()
 }
@@ -102,7 +106,7 @@ async fn provision_all_sources_creates_all_streams() {
 
     provision(&js, &cfg).await.expect("provision should succeed");
 
-    assert_eq!(js.created_streams().len(), 15);
+    assert_eq!(js.created_streams().len(), 16);
 }
 
 #[tokio::test]
