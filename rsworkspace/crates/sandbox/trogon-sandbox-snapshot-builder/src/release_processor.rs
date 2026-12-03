@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use async_nats::Client;
-use tracing::{Instrument, info, warn};
+use tracing::{Instrument, info};
 use trogon_sandbox_broker::snapshot_accounting::{CaptureReservation, SnapshotAccountingStore};
 use trogon_sandbox_broker::snapshot_tag::SnapshotTagStore;
 use trogon_sandbox_contract::{
@@ -51,14 +51,13 @@ impl ReleaseProcessor {
             Ok(reservation) => reservation,
             // An earlier delivery of this release reserved the capture, and the builder holding it sent no progress
             // for a whole ack wait. Only that builder could bind the reservation, so it is abandoned instead of
-            // refusing every deletion claim for the tenant. The worker export is not repeated.
+            // refusing every deletion claim for the tenant. The worker export is not repeated. When the abandon fails,
+            // the release stays in the stream so the next delivery tries again.
             Err(SnapshotAccountingRefusal::Pending) if redelivered => {
                 self.accounting
                     .abandon_pending(&event.tenant, &event.lease_id, &capture_key)
                     .await
-                    .map_err(|reason| {
-                        ExportError::Permanent(format!("snapshot reservation not abandoned: {reason:?}"))
-                    })?;
+                    .map_err(|reason| ExportError::AbandonDeferred(format!("{reason:?}")))?;
                 return Err(ExportError::Interrupted);
             }
             Err(reason) => {
@@ -74,15 +73,12 @@ impl ReleaseProcessor {
                 // Only this call binds the reservation, and it has stopped trying. Left pending, the reservation
                 // would refuse every deletion claim for the tenant. An export the worker finishes later is an
                 // artifact with no catalog record, which the orphan pass removes. Abandoning refuses a reservation
-                // that is already bound, so a bind whose reply was lost is never undone.
-                if let Err(reason) = self.accounting.abandon_unexported(&reservation).await {
-                    warn!(
-                        lease_id,
-                        ?reason,
-                        "snapshot reservation left pending after a failed export"
-                    );
-                }
-                return Err(error);
+                // that is already bound, so a bind whose reply was lost is never undone. When the abandon fails, the
+                // release stays in the stream and its next delivery abandons the reservation.
+                return Err(match self.accounting.abandon_unexported(&reservation).await {
+                    Ok(()) => error,
+                    Err(reason) => ExportError::AbandonDeferred(format!("{reason:?} after {error}")),
+                });
             }
         };
 
