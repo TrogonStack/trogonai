@@ -1096,7 +1096,7 @@ async fn generic_new_imports_reject_detached_subthreads_without_breaking_retaine
             "accepted detached subthread"
         );
     }
-    for subthread in ["generic:room:discussion", "generic:room:discussion:nested"] {
+    for subthread in ["generic:room:discussion:nested", "generic:room:discussion:other"] {
         let fixture = Fixture::start().await?;
         let mut input = fixture.post();
         input.origin = Some(

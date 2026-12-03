@@ -64,7 +64,11 @@ impl Store {
             };
             let channel: ChannelPath = channel.parse()?;
             if let Some(origin) = &metadata.origin {
-                crate::connector_import::validate_origin_for_import(origin)?;
+                crate::connector_import::validate_origin_for_import(
+                    origin,
+                    &metadata.key,
+                    metadata.from.as_ref().map(|key| key.as_str()),
+                )?;
             }
             let key = self
                 .authorize_connector(board, caller, &channel, metadata.key.as_str())

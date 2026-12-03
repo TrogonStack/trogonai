@@ -178,7 +178,17 @@ impl Store {
                 .any(|target| target.key() == input.key),
             _ => false,
         };
-        ensure!(confirmed.is_some() || own_import || own_copy, AccessError::Denied);
+        let native_callback = matches!(input.target, ConnectorTargetInput::Message(_))
+            && matches!(
+                input.change,
+                ConnectorMutationInput::React { .. }
+                    | ConnectorMutationInput::Labels { .. }
+                    | ConnectorMutationInput::Links { .. }
+            );
+        ensure!(
+            confirmed.is_some() || own_import || own_copy || native_callback,
+            AccessError::Denied
+        );
         Ok(Some(Located {
             thread,
             message: message.id.clone(),

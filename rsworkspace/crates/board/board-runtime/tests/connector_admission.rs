@@ -1309,3 +1309,92 @@ async fn generic_sync_registration_matches_only_current_keys_after_activation() 
     assert!(current.accepts_sync("replacement", 21));
     Ok(())
 }
+
+#[tokio::test]
+async fn generic_native_message_callbacks_require_the_live_source_lease_through_completion() -> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    let source = "support:callback-source";
+    fixture.bind_source(source, &fixture.channel).await?;
+    let item = fixture.queued(source, "support:callback-thread").await?;
+    let intake = fixture
+        .store
+        .admit_connector_intake(
+            BOARD,
+            &fixture.connector,
+            KEY,
+            InboxLease {
+                id: &item.event.id,
+                lease: &item.lease,
+            },
+        )
+        .await?;
+    let native = fixture
+        .store
+        .write_message(
+            BOARD,
+            &fixture.manager,
+            "thr-01jd0000000000000000000002",
+            None,
+            ThreadAction::Post {
+                channel: fixture.channel.as_str().into(),
+                content: Content {
+                    markdown: "Native message for callback".into(),
+                    ..Default::default()
+                },
+                labels: Default::default(),
+            },
+        )
+        .await?;
+    let native_labels = || ConnectorChangeInput {
+        key: KEY,
+        from: None,
+        author: "support:user:callback-author",
+        display: fixture.generic_post(None, None).display,
+        target: ConnectorTargetInput::Message(&native.message_id),
+        change: ConnectorMutationInput::Labels {
+            changes: BTreeMap::from([("callback".into(), Some("active".into()))]),
+            expected: Default::default(),
+        },
+    };
+    assert_eq!(
+        fixture
+            .store
+            .change_admitted_connector_message(BOARD, &fixture.connector, &intake, native_labels())
+            .await?,
+        Some(native.message_id.clone())
+    );
+    assert_eq!(
+        fixture
+            .store
+            .thread_state(BOARD, &native.thread_id)
+            .await?
+            .root()
+            .unwrap()
+            .author,
+        "manager"
+    );
+    fixture
+        .store
+        .pull_watchers()
+        .await?
+        .ack_inbox(
+            BOARD,
+            &fixture.connector.access.principal,
+            KEY,
+            InboxAck {
+                id: &item.event.id,
+                lease: &item.lease,
+                disposition: InboxDisposition::Complete,
+            },
+            u64::try_from(chrono::Utc::now().timestamp_millis())?,
+        )
+        .await?;
+    assert!(
+        fixture
+            .store
+            .change_admitted_connector_message(BOARD, &fixture.connector, &intake, native_labels())
+            .await
+            .is_err()
+    );
+    Ok(())
+}

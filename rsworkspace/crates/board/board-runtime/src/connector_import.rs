@@ -38,13 +38,20 @@ pub(crate) fn post_key(id: &str) -> String {
     format!("board.connector.import:{id}")
 }
 
-pub(crate) fn validate_origin_for_import(origin: &ConnectorOrigin) -> Result<()> {
+pub(crate) fn validate_origin_for_import(
+    origin: &ConnectorOrigin,
+    key: &ConnectorKey,
+    from: Option<&str>,
+) -> Result<()> {
+    ensure!(
+        from == Some(key.as_str()),
+        crate::InvalidRequest("an origin requires its source sync key")
+    );
     ensure!(
         origin.subthread().is_none_or(|subthread| {
-            subthread == origin.thread()
-                || subthread
-                    .strip_prefix(origin.thread())
-                    .is_some_and(|suffix| suffix.starts_with(':'))
+            subthread
+                .strip_prefix(origin.thread())
+                .is_some_and(|suffix| suffix.starts_with(':'))
         }),
         crate::InvalidRequest("subthread must be in its origin thread")
     );
@@ -215,7 +222,7 @@ impl Store {
             crate::InvalidRequest("invalid connector import")
         );
         if let Some(origin) = &input.origin {
-            validate_origin_for_import(origin)?;
+            validate_origin_for_import(origin, &key, input.from)?;
             ensure!(
                 origin
                     .thread()
