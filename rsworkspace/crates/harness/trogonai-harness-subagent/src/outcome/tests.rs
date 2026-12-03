@@ -96,3 +96,81 @@ fn a_status_is_written_the_way_the_thing_it_names_is() {
     assert_eq!(OutcomeStatus::Settled(State::Completed).label(), "completed");
     assert_eq!(OutcomeStatus::WaitTimedOut.label(), "wait_timed_out");
 }
+
+fn refusal_code(outcome: &Outcome) -> Option<(&str, bool)> {
+    match &outcome.report {
+        OutcomeReport::Refused { code, retryable, .. } => Some((code.as_str(), *retryable)),
+        OutcomeReport::Reached { .. } => None,
+    }
+}
+
+#[test]
+fn a_rendered_success_is_shown_exactly_as_the_runtime_wrote_it() {
+    let envelope = concat!(
+        "{\"ok\":true,\"operation_id\":\"op-1\",",
+        "\"child_id\":\"00000000-0000-4000-8000-000000000002\",",
+        "\"status\":\"message_queued\",\"error_code\":null,\"retryable\":false,",
+        "\"requested\":{\"outcome\":\"message_queued\",\"next\":\"wait\"},\"cursor\":null}"
+    );
+    let outcome = Outcome::from_rendered("inv-4", envelope);
+    assert!(outcome.ok());
+    assert_eq!(outcome.operation_id.as_str(), "op-1");
+    assert_eq!(
+        outcome.child_id,
+        Some(SessionId::new("00000000-0000-4000-8000-000000000002").expect("a session id"))
+    );
+    assert_eq!(outcome.render(), envelope, "not wrapped again, not relabelled");
+}
+
+#[test]
+fn a_rendered_success_without_ids_is_reported_under_its_invocation() {
+    let outcome = Outcome::from_rendered("inv-5", r#"{"ok":true}"#);
+    assert!(outcome.ok());
+    assert!(outcome.child_id.is_none());
+    assert_eq!(outcome.operation_id, OperationId::for_invocation("inv-5"));
+}
+
+#[test]
+fn a_rendered_envelope_that_cannot_be_read_is_refused_as_retryable() {
+    assert_eq!(
+        refusal_code(&Outcome::from_rendered("inv-1", "{not json")),
+        Some(("invalid_json", true))
+    );
+    assert_eq!(
+        refusal_code(&Outcome::from_rendered("inv-2", r#"{"child_id":"x"}"#)),
+        Some(("invalid_envelope", true))
+    );
+}
+
+#[test]
+fn a_rendered_refusal_keeps_its_code_retry_flag_and_reason() {
+    assert_eq!(
+        refusal_code(&Outcome::from_rendered("inv-6", r#"{"ok":false}"#)),
+        Some(("host_failure", false))
+    );
+    assert_eq!(
+        refusal_code(&Outcome::from_rendered(
+            "inv-7",
+            r#"{"ok":false,"error_code":"child_busy","retryable":true}"#
+        )),
+        Some(("child_busy", true))
+    );
+    let failed = Outcome::from_rendered(
+        "inv-reason",
+        r#"{"ok":false,"error_code":"child_failed","retryable":false,"result":"Subagent failed: boom."}"#,
+    );
+    assert!(failed.render().contains("Subagent failed: boom."));
+}
+
+#[test]
+fn a_limit_refusal_keeps_its_guidance_through_the_envelope() {
+    let envelope = crate::tool_host::limit_refusal(
+        &OperationId::new("inv-cap").expect("an id"),
+        None,
+        ChildLimit::RunningChildren,
+        1 << 16,
+    );
+    let outcome = Outcome::from_rendered("inv-cap", &envelope);
+    assert_eq!(refusal_code(&outcome), Some(("too_many_running_children", false)));
+    assert!(outcome.render().contains(ChildLimit::RunningChildren.guidance()));
+}
