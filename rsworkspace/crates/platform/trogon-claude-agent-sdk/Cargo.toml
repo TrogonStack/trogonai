@@ -18,6 +18,7 @@ serde = { workspace = true }
 serde_json = { workspace = true, features = ["float_roundtrip", "preserve_order", "raw_value", "unbounded_depth"] }
 indexmap = { version = "=2.14.0", features = ["serde"] }
 thiserror = { workspace = true }
+trogon-std = { workspace = true, features = ["tls"] }
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "process", "rt", "sync", "time"] }
 tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
 tokio-util = { workspace = true, features = ["rt"] }

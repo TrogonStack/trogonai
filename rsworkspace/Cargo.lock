@@ -11513,6 +11513,7 @@ dependencies = [
  "tokio-tungstenite",
  "tokio-util",
  "tracing",
+ "trogon-std",
  "typed-arena",
  "unicode-general-category",
  "unicode-normalization",
