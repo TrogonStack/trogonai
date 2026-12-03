@@ -26,11 +26,8 @@ fn quoted_assignments_reach_the_model_verbatim() {
 fn a_chatty_result_is_capped_and_the_notice_names_the_tool() {
     let output = prepared("grep_files", &"x".repeat(256), 128);
     assert!(output.as_str().len() <= 128);
-    assert!(
-        output
-            .as_str()
-            .contains("... [tool result truncated for grep_files: original 256 bytes; cap is 128 bytes]")
-    );
+    assert!(output.as_str().contains("... [tool result truncated for grep_files: "));
+    assert!(output.as_str().contains(" of 256 bytes omitted; cap is 128 bytes]"));
     assert!(output.was_truncated());
     assert_eq!(output.raw_bytes(), 256);
 }

@@ -11,7 +11,7 @@ use trogonai_harness_host::private_state::PrivateDirHandle;
 use trogonai_harness_host::trace::{TraceContext, Tracer};
 use trogonai_harness_host::{CancelToken, Clock};
 use trogonai_harness_session::child_store::{ManagedChildKind, Mode, SessionChildCapability};
-use trogonai_harness_tools::result_store::{PREVIEW_BYTES, store_large_result};
+use trogonai_harness_tools::result_store::{PREVIEW_BYTES, preview_text, store_large_result};
 use trogonai_harness_types::chat::Message;
 use trogonai_harness_types::{CompactionSourceOpening, ModelId, ToolUsage};
 
@@ -214,7 +214,7 @@ pub async fn promote_message_results(
                     .map_err(|_| ContextCompactionError::CompactionResultStorageUnavailable)?
             }
         };
-        let preview = preview_text(content);
+        let preview = preview_text(content, PREVIEW_BYTES);
         memory = trogonai_harness_types::ToolResultMemory::inline(
             memory.output_bytes(),
             content.len(),
@@ -927,14 +927,6 @@ impl StreamObserver for StreamCapture {
             StreamEvent::Reasoning(_) | StreamEvent::ToolArguments { .. } | StreamEvent::Finished(_) => {}
         }
     }
-}
-
-fn preview_text(content: &str) -> String {
-    if content.len() <= PREVIEW_BYTES {
-        return content.to_owned();
-    }
-    let end = trogonai_harness_text::boundary::backward_boundary(content, PREVIEW_BYTES);
-    content[..end].to_owned()
 }
 
 trait MessageCompactionExt {

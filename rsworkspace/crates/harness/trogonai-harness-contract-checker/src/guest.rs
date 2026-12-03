@@ -9,7 +9,7 @@ use trogonai_harness_types::{ContentHash, ContentHasher};
 
 use crate::constants::{MAX_DEPTH, MAX_DIRECTORY_ENTRIES, MAX_PROTECTED_FILES, READ_CHUNK, SYMLINK_MARKER};
 use crate::glob;
-use crate::tail::Tail;
+use crate::output::CheckOutput;
 
 #[allow(unsafe_code, reason = "wit-bindgen generates the export and import glue")]
 mod bindings;
@@ -252,13 +252,13 @@ async fn run_check(workspace: &wit::Workspace, check: &wit::AcceptanceCheck) -> 
             return wit::CheckOutcome::Unavailable(describe(error));
         }
     };
-    let mut tail = Tail::default();
+    let mut output = CheckOutput::default();
     let ended = {
         let collecting = pin!(async {
             loop {
                 match events.next().await {
                     Some(Ok(process::Event::Stdout(chunk) | process::Event::Stderr(chunk))) => {
-                        tail.push(&chunk.bytes);
+                        output.push(&chunk.bytes);
                     }
                     Some(Ok(process::Event::Exited(status))) => break Some(status),
                     Some(Err(_)) | None => break None,
@@ -278,7 +278,7 @@ async fn run_check(workspace: &wit::Workspace, check: &wit::AcceptanceCheck) -> 
     let status = match ended {
         Ended::TimedOut => {
             running.cancel();
-            return wit::CheckOutcome::TimedOut(tail.finish());
+            return wit::CheckOutcome::TimedOut(output.finish());
         }
         Ended::Exited(Some(status)) => Ok(status),
         Ended::Exited(None) => running.wait().await,
@@ -287,11 +287,11 @@ async fn run_check(workspace: &wit::Workspace, check: &wit::AcceptanceCheck) -> 
         Ok(exec::ExitStatus::Code(0)) => wit::CheckOutcome::Passed,
         Ok(exec::ExitStatus::Code(code)) => wit::CheckOutcome::Failed(wit::FailedCheck {
             code: Some(code),
-            tail: tail.finish(),
+            tail: output.finish(),
         }),
         Ok(exec::ExitStatus::Signal(_)) => wit::CheckOutcome::Failed(wit::FailedCheck {
             code: None,
-            tail: tail.finish(),
+            tail: output.finish(),
         }),
         Err(error) => wit::CheckOutcome::Unavailable(describe(error)),
     }

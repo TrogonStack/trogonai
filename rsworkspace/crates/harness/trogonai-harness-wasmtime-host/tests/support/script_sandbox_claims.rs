@@ -646,8 +646,8 @@ macro_rules! script_sandbox_claims {
 
         #[test]
         $(#[$attr])*
-        fn printing_past_the_bound_keeps_whole_lines_and_says_so() {
-            let program = "for (let i = 0; i < 100000; i++) console.log('line ' + i);\nreturn 'done';";
+        fn printing_past_the_bound_keeps_whole_lines_from_both_ends_and_says_so() {
+            let program = "for (let i = 0; i < 100000; i++) console.log('line ' + i);\nconsole.log('all done');\nreturn 'done';";
             let (result, console) =
                 finished_with_console(run_without_calls(program, ScriptLimits::default()));
             assert_eq!(result, serde_json::json!("done"));
@@ -656,10 +656,19 @@ macro_rules! script_sandbox_claims {
                 "{} bytes",
                 console.len()
             );
-            let mut lines: Vec<&str> = console.lines().collect();
-            assert_eq!(lines.pop(), Some(ScriptConsole::TRUNCATED));
-            for (index, line) in lines.iter().enumerate() {
-                assert_eq!(*line, format!("line {index}"), "every kept line is whole");
+            let lines: Vec<&str> = console.lines().collect();
+            assert_eq!(lines.first(), Some(&"line 0"));
+            assert_eq!(lines.last(), Some(&"all done"), "the last line printed is kept");
+            assert_eq!(
+                lines.iter().filter(|line| line.starts_with("[... ")).count(),
+                1,
+                "one line says what was omitted: {console}"
+            );
+            for line in &lines[..lines.len() - 1] {
+                assert!(
+                    line.starts_with("[... ") || (line.starts_with("line ") && line[5..].parse::<u32>().is_ok()),
+                    "every kept line is whole: {line}"
+                );
             }
         }
 
