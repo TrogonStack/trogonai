@@ -781,13 +781,6 @@ pub(crate) const SCHEMA_HINT_BYTES: usize = 4 * 1024;
 pub(crate) const NO_DISCOVERY: &str =
     "this host cannot answer mcp.servers, mcp.search or mcp.describe yet; call tools by name.";
 
-/// How many reachable tools a call to an unknown name is answered with.
-pub(crate) const NEAREST_TOOLS: usize = 3;
-
-/// Longest unknown name that is searched for, in bytes: past what any tool is
-/// named, a "name" is no guess at one.
-pub(crate) const LONGEST_GUESS_BYTES: usize = 256;
-
 /// What follows a `null` result when the program also printed nothing.
 ///
 /// A program that forgets its `return` ends well and says nothing, which a

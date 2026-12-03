@@ -55,8 +55,7 @@ use crate::tool_admission::same_top_level_argument_shape;
 use crate::tool_runtime::{ToolMachine, dispatch_dynamic, validate_tool_call_with_access};
 
 use crate::constants::{
-    CALLS_ALREADY_RAN, LONGEST_GUESS_BYTES, LSP, NEAREST_TOOLS, NO_DISCOVERY, NO_MCP_RUNTIME, REFUSED_SHAPE_LIMIT,
-    RETURNED_NOTHING, SCHEMA_HINT_BYTES,
+    CALLS_ALREADY_RAN, LSP, NO_DISCOVERY, NO_MCP_RUNTIME, REFUSED_SHAPE_LIMIT, RETURNED_NOTHING, SCHEMA_HINT_BYTES,
 };
 pub use crate::constants::{DEFAULT_CALL_BUDGET, DEFAULT_LOOKUP_BUDGET};
 
@@ -589,7 +588,7 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
         let Some(directory) = self.machine.directory else {
             return format!("{reason} Use an exact name: this host has no search to find one with.");
         };
-        let nearest = self.nearest_tools(directory, name).await;
+        let nearest = trogonai_harness_mcp::runtime::nearest_tools(directory, name, self.access).await;
         if nearest.is_empty() {
             return format!("{reason} Find tools with mcp.search(words).");
         }
@@ -597,31 +596,6 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
             "{reason} Closest tools: {}. Use an exact name, or find others with mcp.search(words).",
             nearest.join(", ")
         )
-    }
-
-    /// The reachable tools `name` most resembles, best first.
-    ///
-    /// A guess is usually the right words joined the wrong way, so it is
-    /// searched for as words. The directory answers within the turn's access,
-    /// so this names nothing a search from the program would not.
-    async fn nearest_tools(&self, directory: &dyn DynamicToolDirectory, name: &str) -> Vec<String> {
-        // Every tool's name starts with `mcp`, so that word tells none apart.
-        // A query with no words, or too long to prepare, matches everything.
-        let words = name
-            .strip_prefix("mcp")
-            .unwrap_or(name)
-            .trim_start_matches(|c: char| !c.is_ascii_alphanumeric());
-        if words.is_empty() || words.len() > LONGEST_GUESS_BYTES {
-            return Vec::new();
-        }
-        let search = DirectorySearch {
-            text: words,
-            server: None,
-            limit: NEAREST_TOOLS,
-            detail: SearchDetail::Name,
-        };
-        let found = directory.search(search, self.access).await.unwrap_or_default();
-        found.into_iter().map(|tool| tool.name).collect()
     }
 
     /// Admits and runs one call the program asked for.

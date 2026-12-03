@@ -68,7 +68,7 @@ pub async fn run_select(
     };
 
     let Ok(selected) = ToolName::new(input.name.clone()) else {
-        return Err(ToolError::Failed(unselectable_tool_message(&input.name)));
+        return Err(ToolError::Failed(unselectable_tool_message(&input.name, &[])));
     };
 
     let answer = catalog
@@ -77,7 +77,9 @@ pub async fn run_select(
         .map_err(|failure| execution_failure(MCP_SELECT_TOOL, &failure))?;
 
     let Some(answer) = answer else {
-        return Err(ToolError::Failed(unselectable_tool_message(&input.name)));
+        let mut nearest = catalog.nearest(&input.name, access).await;
+        nearest.retain(|candidate| candidate != &input.name);
+        return Err(ToolError::Failed(unselectable_tool_message(&input.name, &nearest)));
     };
 
     let payload = match answer {
