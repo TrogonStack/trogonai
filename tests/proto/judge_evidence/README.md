@@ -1,7 +1,8 @@
 # Judge evidence contract fixtures
 
 This suite exercises the run-history clip metadata a judge reads and the
-evidence shapes it records, as ADR#0072 Decision 5 describes:
+evidence shapes it records, as [ADR#0072](../../../docs/adr/0072-agents-improve-through-recorded-candidates.md)
+Decision 5 describes:
 `trogonai.session.sessions.queries.v1alpha1.RunMessage` and `RunToolCall`
 clips, and `trogonai.evaluation.bindings.v1alpha1` `Score` abstentions and
 `Finding` citations.
