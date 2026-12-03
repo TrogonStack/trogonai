@@ -119,6 +119,14 @@ impl InboxState {
 }
 
 impl WatchSnapshot {
+    pub fn inbox_history<'a>(
+        &'a self,
+        _key: &'a str,
+        _channel: Option<&'a str>,
+    ) -> Result<impl Iterator<Item = &'a InboxEvent> + 'a> {
+        Err::<std::iter::Empty<&'a InboxEvent>, _>(crate::InvalidRequest("inbox history view unavailable").into())
+    }
+
     pub fn inbox_event(&self, key: &str, id: &str) -> Option<&InboxEvent> {
         self.state
             .inbox
