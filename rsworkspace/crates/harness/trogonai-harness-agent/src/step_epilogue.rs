@@ -6,13 +6,13 @@ use trogonai_harness_types::{Disposition, Message, ProviderReplay, StepId, TurnI
 
 use crate::assistant_stream::{history_text_for_completed_stream, normalize_assistant_text_for_display};
 use crate::contract_gate::{ActiveContract, ClaimJudgement, ClaimSeams, judge_claim};
-use crate::failure_diagnostic::REPEATED_TERMINAL_VALIDATION_NOTICE;
+use crate::failure_diagnostic::{REPEATED_SCRIPT_REFUSAL_NOTICE, REPEATED_TERMINAL_VALIDATION_NOTICE};
 use crate::finalization::PromptOutcome;
 use crate::lifecycle::{LifecycleContext, StopCheckpoint, dispatch_stop_checkpoint};
 use crate::loop_state::{AnswerHandover, CommonStopState};
 use crate::runtime_deps::{NoticeSink, TextEmission, TextEmitter};
 use crate::telemetry::trace_cancel_observed;
-use crate::tool_admission::TerminalValidationRetryState;
+use crate::tool_admission::{RepeatedValidation, TerminalValidationRetryState};
 use crate::tool_batch::{BatchRecording, ReviewContinuation, StepBatch, TurnSuffix};
 use crate::vision::VisionRoute;
 use crate::vision::pending::{VisionAttempt, transition_pending_images};
@@ -111,7 +111,8 @@ pub fn close_step_suffix(
     Ok(())
 }
 
-/// Ends the turn when the same terminal call was rejected twice.
+/// Ends the turn when the same terminal call, or the same call inside a
+/// code-mode program, was rejected two batches running.
 ///
 /// Answers nothing when the step may go on.
 pub async fn stop_for_repeated_validation(
@@ -119,10 +120,11 @@ pub async fn stop_for_repeated_validation(
     notices: &dyn NoticeSink,
     stop_state: &mut CommonStopState,
 ) -> Option<AssistantEnding> {
-    if !retry.finish_batch() {
-        return None;
-    }
-    notices.push_system(REPEATED_TERMINAL_VALIDATION_NOTICE).await;
+    let notice = match retry.finish_batch()? {
+        RepeatedValidation::TerminalCorrection => REPEATED_TERMINAL_VALIDATION_NOTICE,
+        RepeatedValidation::ScriptCall => REPEATED_SCRIPT_REFUSAL_NOTICE,
+    };
+    notices.push_system(notice).await;
     let assistant_text = stop_state.ended_on_retained();
     stop_state.terminal_materializing = true;
     Some(AssistantEnding {
