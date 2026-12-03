@@ -26,6 +26,23 @@ pub(crate) enum RerunError {
     NotReplaySafe(trogonai_harness_types::ToolName),
 }
 
+/// Whether running `call` a second time is known to be safe.
+///
+/// A call no registered tool answers to is an MCP call, or one to a tool this
+/// session no longer has; `published_mcp_repeats_safely` answers for it from
+/// the session's MCP catalog. The server also gets the call's idempotency key,
+/// but whether it deduplicates on it is up to the server.
+fn call_repeats_safely(
+    tools: &trogonai_harness_tooling::Registry,
+    published_mcp_repeats_safely: impl FnOnce(&str) -> bool,
+    call: &ToolCall,
+) -> bool {
+    match tools.get(&call.name) {
+        Some(tool) => repeats_safely(tool.as_ref(), call),
+        None => published_mcp_repeats_safely(call.name.as_str()),
+    }
+}
+
 /// Whether running `call` to `tool` a second time is known to be safe.
 ///
 /// A tool the embedding executes declares this in its replay policy, and the
@@ -505,12 +522,13 @@ impl SessionJournal {
 
     /// Records an explicit rerun of one possibly executed call.
     ///
-    /// A call that [`repeats_safely`] does not allow is refused before
+    /// A call that [`call_repeats_safely`] does not allow is refused before
     /// anything is recorded, and stays possibly executed.
     pub(crate) async fn rerun(
         &self,
         id: &ToolCallId,
         tools: &trogonai_harness_tooling::Registry,
+        published_mcp_repeats_safely: impl FnOnce(&str) -> bool,
     ) -> Result<ToolCall, RerunError> {
         let mut owner = self.owner.lock().await;
         let journal = owner.as_mut().ok_or(JournalError::Invalid)?;
@@ -523,10 +541,7 @@ impl SessionJournal {
             .and_then(|open| open.ambiguous_calls().find(|call| call.id == *id))
             .cloned()
             .ok_or(JournalError::Invalid)?;
-        if tools
-            .get(&call.name)
-            .is_some_and(|tool| !repeats_safely(tool.as_ref(), &call))
-        {
+        if !call_repeats_safely(tools, published_mcp_repeats_safely, &call) {
             return Err(RerunError::NotReplaySafe(call.name));
         }
         self.append(journal, JournalEvent::ToolRerun(id.clone())).await?;

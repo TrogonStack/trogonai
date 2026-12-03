@@ -1,8 +1,14 @@
 //! A smaller model view of a known shell observation.
 
+use std::path::Path;
+
 use super::ObservedState;
 use serde::{Deserialize, Serialize};
+use trogonai_harness_permissions::command_lex::{tokenize_argv, wrapper_strip_argv};
 use trogonai_harness_text::RewriteRule;
+
+mod constants;
+use constants::{COMMAND_SEPARATORS, TEXT_DISPLAY_PROGRAMS};
 
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -60,13 +66,17 @@ struct ModelSnapshot {
 /// finished: the session keeps what the command printed, and the full output
 /// stays reachable through its handle. The rules are deterministic, so every
 /// request projects the same history to the same bytes.
+///
+/// `rewrite` is [`rewrites_output`] for the call that produced the result.
 #[must_use]
-pub fn model_snapshot_content(canonical: &str) -> Option<String> {
+pub fn model_snapshot_content(canonical: &str, rewrite: bool) -> Option<String> {
     super::ShellEvidence::parse(canonical)?;
     let mut snapshot: ModelSnapshot = serde_json::from_str(canonical).ok()?;
-    let rewritten = trogonai_harness_text::rewrite_command_output(&snapshot.output_delta, &RewriteRule::ALL);
-    if rewritten.is_rewritten() {
-        snapshot.output_delta = rewritten.into_text();
+    if rewrite {
+        let rewritten = trogonai_harness_text::rewrite_command_output(&snapshot.output_delta, &RewriteRule::ALL);
+        if rewritten.is_rewritten() {
+            snapshot.output_delta = rewritten.into_text();
+        }
     }
     if snapshot.session_id.is_none() {
         if snapshot.backend == Some(Backend::Captured) {
@@ -78,6 +88,41 @@ pub fn model_snapshot_content(canonical: &str) -> Option<String> {
     }
     let body = serde_json::to_string(&snapshot).ok()?;
     (body.len() < canonical.len()).then_some(body)
+}
+
+#[derive(Deserialize)]
+struct CommandArgument {
+    command: String,
+}
+
+/// Whether a shell call's output may be rewritten for the model.
+///
+/// The rules are for what a build or test run prints. A command that shows
+/// text already saved, such as `cat test-output.txt`, keeps its output as
+/// printed: the model asked to read that text, and a marker in place of the
+/// lines it needs sends it back to read them again. A command the lexer cannot
+/// read keeps its output too, because its source is unknown. A call with no
+/// command, such as waiting on a running session, is rewritten as before.
+#[must_use]
+pub fn rewrites_output(arguments_json: &str) -> bool {
+    let Ok(CommandArgument { command }) = serde_json::from_str(arguments_json) else {
+        return true;
+    };
+    let Ok(tokens) = tokenize_argv(&command) else {
+        return false;
+    };
+    !tokens
+        .split(|token| !token.quoted && COMMAND_SEPARATORS.contains(&token.raw))
+        .filter(|argv| !argv.is_empty())
+        .any(|argv| {
+            let Some(program) = wrapper_strip_argv(argv).and_then(<[_]>::first) else {
+                return true;
+            };
+            Path::new(&program.value)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| TEXT_DISPLAY_PROGRAMS.contains(&name))
+        })
 }
 
 #[cfg(test)]

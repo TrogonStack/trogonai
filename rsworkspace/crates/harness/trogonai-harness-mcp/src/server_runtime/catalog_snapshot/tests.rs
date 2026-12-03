@@ -131,3 +131,19 @@ fn a_server_off_the_roster_or_not_callable_names_no_tool() {
     assert!(snapshot.published_tool("mcp__docs__search").is_none());
     assert!(snapshot.published_tool("mcp__wiki__page").is_none());
 }
+
+#[test]
+fn a_tool_repeats_safely_only_when_it_says_it_reads_or_is_idempotent() {
+    let tool = |annotations: Option<&str>| SnapshotTool {
+        name: "mcp__s__t".to_owned(),
+        original_name: "t".to_owned(),
+        title: None,
+        annotations_json: annotations.map(str::to_owned),
+    };
+    assert!(!tool(None).repeats_safely());
+    assert!(!tool(Some("{}")).repeats_safely());
+    assert!(!tool(Some(r#"{"destructiveHint":false,"idempotentHint":false}"#)).repeats_safely());
+    assert!(!tool(Some("not json")).repeats_safely());
+    assert!(tool(Some(r#"{"idempotentHint":true}"#)).repeats_safely());
+    assert!(tool(Some(r#"{"readOnlyHint":true,"title":"Look"}"#)).repeats_safely());
+}

@@ -14570,6 +14570,7 @@ name = "trogonai-harness-contract-checker"
 version = "0.0.1"
 dependencies = [
  "futures-util",
+ "trogonai-harness-text",
  "trogonai-harness-types",
  "wit-bindgen 0.63.0",
 ]
@@ -14772,6 +14773,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "trogonai-harness-text",
  "trogonai-harness-types",
 ]
 

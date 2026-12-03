@@ -1185,15 +1185,32 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             hooks.mark_rerun(None);
         }
         let replay_call = match rerun_id {
-            Some(id) => match handles.session.journal.rerun(&id, &active_tools.registry).await {
-                Ok(call) => {
-                    if let Some(hooks) = &handles.hooks {
-                        hooks.mark_rerun(Some(call.id.clone()));
+            Some(id) => {
+                let published_mcp_repeats_safely = |name: &str| {
+                    handles
+                        .session
+                        .mcp
+                        .facts()
+                        .catalog
+                        .as_ref()
+                        .and_then(|catalog| catalog.published_tool(name))
+                        .is_some_and(|(_, tool)| tool.repeats_safely())
+                };
+                match handles
+                    .session
+                    .journal
+                    .rerun(&id, &active_tools.registry, published_mcp_repeats_safely)
+                    .await
+                {
+                    Ok(call) => {
+                        if let Some(hooks) = &handles.hooks {
+                            hooks.mark_rerun(Some(call.id.clone()));
+                        }
+                        Some(call)
                     }
-                    Some(call)
+                    Err(error) => return Ok(internal_error(error.to_string())),
                 }
-                Err(error) => return Ok(internal_error(error.to_string())),
-            },
+            }
             None => None,
         };
         let subagent_host = try_install_subagent_host(&handles);

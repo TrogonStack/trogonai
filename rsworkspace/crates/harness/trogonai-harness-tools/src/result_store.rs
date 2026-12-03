@@ -12,6 +12,7 @@
 //! own, because a surface with nowhere to file a result still has to say what
 //! the model is shown.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -22,7 +23,8 @@ use trogonai_harness_host::private_state::PrivateDirHandle;
 use trogonai_harness_session::child_store::{
     ChildStoreError, ManagedChildKind, ManagedFile, ManagedName, ManagedStat, SessionChildCapability,
 };
-use trogonai_harness_text::{backward_boundary, forward_boundary};
+use trogonai_harness_text::{backward_boundary, clip_head_tail, forward_boundary};
+use trogonai_harness_tooling::OutputLimit;
 use trogonai_harness_types::memory::ToolResultMemory;
 use trogonai_harness_types::{ArtifactHandle, ContentHash, ToolImage};
 
@@ -167,7 +169,7 @@ fn stored_result(
         durable_output,
         PREVIEW_BYTES.min(inline_cap.saturating_sub(framing_bytes)),
     );
-    let model_output = format_stored_result_output(&handle, preview, durable_output.len());
+    let model_output = format_stored_result_output(&handle, &preview, durable_output.len());
     PreparedResult::Stored {
         model_output: trogonai_harness_text::prefix_by_bytes(&model_output, inline_cap).to_owned(),
         memory: ToolResultMemory::inline(output_bytes, durable_output.len(), true).stored(handle.as_str(), preview),
@@ -228,28 +230,21 @@ pub fn format_stored_result_output(handle: &ResultHandle, preview: &str, stored_
 /// told nothing about a missing result will act as though there was none.
 #[must_use]
 pub fn capped_inline_output(tool_name: &str, text: &str, max_bytes: usize) -> String {
-    if text.len() <= max_bytes {
-        return text.to_owned();
-    }
-    let marker = format!(
-        "\n... [tool result truncated for {tool_name}: original {} bytes; cap is {max_bytes} bytes]\n",
-        text.len()
-    );
-    let prefix_cap = max_bytes.saturating_sub(marker.len());
-    let prefix = backward_boundary(text, prefix_cap);
-    if prefix == 0 {
-        return marker;
-    }
-    let mut out = String::with_capacity(prefix + marker.len());
-    out.push_str(&text[..prefix]);
-    out.push_str(&marker);
-    out
+    OutputLimit { max_bytes }.apply_named(tool_name, text).text
 }
 
-/// The head of a result, shown in place of the whole of it.
+/// The two ends of a result, shown in place of the whole of it, with a line
+/// between them saying how much the stored result holds that is not shown.
+///
+/// The end is kept as well as the start because the end of long output is
+/// where its verdict usually is: the final test summary, the error that ended
+/// the run.
 #[must_use]
-pub fn preview_text(text: &str, max_bytes: usize) -> &str {
-    trogonai_harness_text::prefix_by_bytes(text, max_bytes)
+pub fn preview_text(text: &str, max_bytes: usize) -> Cow<'_, str> {
+    clip_head_tail(text, max_bytes, |omitted| {
+        format!("\n[... {omitted} bytes omitted from this preview; read_tool_result reads them ...]\n")
+    })
+    .text
 }
 
 fn safe_handle_part(text: &str) -> String {
@@ -573,7 +568,7 @@ pub async fn search_by_query(
         return Err(ResultStoreError::EmptyQuery);
     }
     let text = read_stored_text(capability, handle).await?;
-    let displayed_query = preview_text(trimmed, PREVIEW_BYTES);
+    let displayed_query = trogonai_harness_text::prefix_by_bytes(trimmed, PREVIEW_BYTES);
     let quoted = serde_json::to_string(displayed_query).expect("a string is always JSON");
     let mut out = String::new();
     writeln!(out, "<tool_result_query handle=\"{}\">", handle.as_str()).expect(WRITE_CANNOT_FAIL);

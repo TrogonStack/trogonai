@@ -674,7 +674,7 @@ async fn duplicate_release_cannot_export_again_while_the_original_receipt_is_pen
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn ambiguous_worker_export_outcome_is_retained_without_replaying_the_effect() -> TestResult {
+async fn ambiguous_worker_export_outcome_is_abandoned_without_replaying_the_effect() -> TestResult {
     let server = JetStreamTestServer::start().await;
     let nats = server.client().await;
     let mut exports = nats.subscribe(worker_snapshot_export(&WorkerId::new(WORKER)?)).await?;
@@ -716,16 +716,26 @@ async fn ambiguous_worker_export_outcome_is_retained_without_replaying_the_effec
         ))
     })
     .await?;
-    let pending = SnapshotAccountingStore::open(js)
-        .await?
+    let accounting = SnapshotAccountingStore::open(js).await?;
+    let pending = accounting
         .pending_captures(&event.tenant)
         .await
         .map_err(|refusal| format!("pending captures were refused: {refusal:?}"))?;
+    let rereserved = accounting
+        .reserve(
+            &event.tenant,
+            &event.lease_id,
+            &format!("release:{}", event.lease_id.as_str()),
+        )
+        .await;
     builder.stop().await?;
-    assert_eq!(
-        pending.len(),
-        1,
-        "unknown effects retain their original host reservation"
+    assert!(
+        pending.is_empty(),
+        "an unknown effect abandons its reservation instead of fencing the tenant's deletions: {pending:?}"
+    );
+    assert!(
+        matches!(rereserved, Err(SnapshotAccountingRefusal::MetadataMismatch)),
+        "the abandoned reservation still refuses a duplicate release: {rereserved:?}"
     );
     assert!(
         !replayed,

@@ -20,6 +20,7 @@ pub mod draft;
 pub mod estimate;
 pub mod excerpt;
 pub mod fold;
+pub mod head_tail;
 pub mod json_comparison;
 pub mod lexical_relevance;
 pub mod loop_notices;
@@ -86,6 +87,7 @@ pub use diff::{
 pub use draft::{CursorMove, Deletion, Draft, InsertOutcome, fits_replacing, fits_within};
 pub use estimate::StreamingEstimator;
 pub use fold::{eq_ignore_case, fold};
+pub use head_tail::{Clipped, HEAD_SHARE, HeadTailBuffer, HeadTailParts, clip_head_tail};
 pub use json_comparison::{serialized_equal, values_equal};
 pub use lexical_relevance::{
     MAX_QUERY_BYTES as LEXICAL_MAX_QUERY_BYTES, MAX_QUERY_TOKENS as LEXICAL_MAX_QUERY_TOKENS,

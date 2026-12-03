@@ -75,7 +75,10 @@ async fn call_events_remain_ordered_and_stream_drop_cancels_the_owner_operation(
                 SelectionId::new(3),
                 operation(),
                 "{}".to_owned(),
-                Some("00-0102030405060708090a0b0c0d0e0f10-0000000000000007-01".to_owned()),
+                client::CallMeta {
+                    traceparent: Some("00-0102030405060708090a0b0c0d0e0f10-0000000000000007-01".to_owned()),
+                    idempotency_key: Some("key-7".to_owned()),
+                },
             )
             .await
             .expect("owner accepted call");
@@ -103,16 +106,17 @@ async fn call_events_remain_ordered_and_stream_drop_cancels_the_owner_operation(
             selection,
             operation: called_operation,
             arguments_json,
-            traceparent,
+            meta,
             events,
         } = request
         else {
             panic!("expected call command");
         };
         assert_eq!(
-            traceparent.as_deref(),
+            meta.traceparent.as_deref(),
             Some("00-0102030405060708090a0b0c0d0e0f10-0000000000000007-01")
         );
+        assert_eq!(meta.idempotency_key.as_deref(), Some("key-7"));
         assert_eq!(selection, SelectionId::new(3));
         assert_eq!(called_operation, operation());
         assert_eq!(arguments_json, "{}");
@@ -218,7 +222,15 @@ async fn byte_budget_call(
     trogonai_harness_wasmtime_host::mcp_broker::OperationStream,
     trogonai_harness_wasmtime_host::mcp_events::EventSink<Result<OwnerOperationEvent, client::BrokerError>>,
 ) {
-    let request = broker.call(SelectionId::new(3), operation(), "{}".to_owned(), None);
+    let request = broker.call(
+        SelectionId::new(3),
+        operation(),
+        "{}".to_owned(),
+        client::CallMeta {
+            traceparent: None,
+            idempotency_key: None,
+        },
+    );
     let reply = async {
         let (request, reply) = owner.recv().await.expect("call command").into_parts();
         let BrokerRequest::Call { events, .. } = request else {

@@ -14,7 +14,7 @@ use trogonai_harness_host::CancelToken;
 use trogonai_harness_host::SearchDetail;
 use trogonai_harness_mcp::call_result::{CallResult, CallStatus};
 use trogonai_harness_mcp::runtime::{
-    Access, DirectorySearch, DirectoryServer, DirectoryTool, DynamicToolAdmission, DynamicToolCaller,
+    Access, CallMeta, DirectorySearch, DirectoryServer, DirectoryTool, DynamicToolAdmission, DynamicToolCaller,
     DynamicToolCatalog, DynamicToolDirectory, RuntimeError, SchemaPayload, SearchResult, SelectedTool,
     ToolSchemaResult, ValidationResult,
 };
@@ -352,7 +352,7 @@ impl WitMcpBroker {
         &self,
         name: &str,
         arguments_json: &str,
-        traceparent: Option<&str>,
+        meta: CallMeta<'_>,
         cancel: &CancelToken,
         progress: &mut dyn for<'a> FnMut(&'a str),
         requests: Option<&dyn EngineRequestObserver>,
@@ -363,7 +363,13 @@ impl WitMcpBroker {
         self.drain_notices(progress);
         let selected = self.take_fresh(name)?;
         let stream = selected
-            .call(arguments_json.to_owned(), traceparent.map(str::to_owned))
+            .call(
+                arguments_json.to_owned(),
+                client::CallMeta {
+                    traceparent: meta.traceparent.map(str::to_owned),
+                    idempotency_key: meta.idempotency_key.map(str::to_owned),
+                },
+            )
             .await
             .map_err(broker_error);
         let mut stream = match stream {
@@ -518,8 +524,24 @@ impl DynamicToolAdmission for WitMcpBroker {
 #[async_trait(?Send)]
 impl DynamicToolCaller for WitMcpBroker {
     async fn call(&self, name: &str, arguments_json: &str) -> Result<Option<CallResult>, RuntimeError> {
-        self.call_inner(name, arguments_json, None, &CancelToken::new(), &mut |_| {}, None)
+        self.call_with_meta(name, arguments_json, Access::Unrestricted, CallMeta::default())
             .await
+    }
+
+    async fn call_with_meta(
+        &self,
+        name: &str,
+        arguments_json: &str,
+        access: Access<'_>,
+        meta: CallMeta<'_>,
+    ) -> Result<Option<CallResult>, RuntimeError> {
+        match access {
+            Access::Unrestricted => {
+                self.call_inner(name, arguments_json, meta, &CancelToken::new(), &mut |_| {}, None)
+                    .await
+            }
+            Access::Disabled | Access::Scoped(_) => self.call_with_access(name, arguments_json, access).await,
+        }
     }
 }
 
@@ -529,14 +551,12 @@ impl AcpMcpBroker for WitMcpBroker {
         &self,
         name: &str,
         arguments_json: &str,
-        meta: trogonai_harness_mcp::runtime::CallMeta<'_>,
+        meta: CallMeta<'_>,
         cancel: &CancelToken,
         progress: &mut dyn for<'a> FnMut(&'a str),
         requests: Option<&dyn EngineRequestObserver>,
     ) -> Result<Option<CallResult>, RuntimeError> {
-        // The broker interface carries only the trace context, so a
-        // host-owned server is not given the call's idempotency key.
-        self.call_inner(name, arguments_json, meta.traceparent, cancel, progress, requests)
+        self.call_inner(name, arguments_json, meta, cancel, progress, requests)
             .await
     }
 
