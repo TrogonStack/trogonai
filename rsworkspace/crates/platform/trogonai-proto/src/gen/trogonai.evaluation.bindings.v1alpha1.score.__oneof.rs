@@ -8,6 +8,7 @@ pub mod score {
     pub enum Value {
         Scalar(f64),
         Vector(::buffa::alloc::boxed::Box<super::super::super::ScoreVector>),
+        Abstained(::buffa::alloc::boxed::Box<super::super::super::Abstention>),
     }
     impl ::buffa::Oneof for Value {}
     impl From<super::super::super::ScoreVector> for Value {
@@ -17,6 +18,16 @@ pub mod score {
     }
     impl From<super::super::super::ScoreVector> for ::core::option::Option<Value> {
         fn from(v: super::super::super::ScoreVector) -> Self {
+            Self::Some(Value::from(v))
+        }
+    }
+    impl From<super::super::super::Abstention> for Value {
+        fn from(v: super::super::super::Abstention) -> Self {
+            Self::Abstained(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::Abstention> for ::core::option::Option<Value> {
+        fn from(v: super::super::super::Abstention) -> Self {
             Self::Some(Value::from(v))
         }
     }
@@ -33,6 +44,9 @@ pub mod score {
                 }
                 Self::Vector(v) => {
                     map.serialize_entry("vector", &**v)?;
+                }
+                Self::Abstained(v) => {
+                    map.serialize_entry("abstained", &**v)?;
                 }
             }
             map.end()
