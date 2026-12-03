@@ -1,10 +1,63 @@
 use super::{api, vercel_schemas_tests::Fixture};
 use board_server::{VercelBindings, VercelUserBinding};
+use board_server::auth::Authority;
 use reqwest::Client;
 use serde_json::{Value, json};
 
 const CHANNEL: &str = "dev/identities";
 const PERSON: &str = "vercel:user:sdk-manager";
+
+#[tokio::test]
+async fn configured_people_remain_consistent_in_schema_creator_views() -> anyhow::Result<()> {
+    let fixture = fixture().await?;
+    let http = Client::new();
+    let registered: Value = http.post(format!("{}/schemas", fixture.mount))
+        .bearer_auth(&fixture.auth.owner)
+        .json(&json!({"name":"bound-creator","version":1,"schema":{"type":"object"}}))
+        .send().await?.error_for_status()?.json().await?;
+    assert_eq!(registered["schema"]["by"], PERSON);
+    let id = registered["schema"]["id"].as_str().unwrap();
+    let stored = fixture.store.board_schemas.get(&fixture.board, id).await?;
+    assert_eq!(stored.registered_by.as_deref(), Some("owner"));
+    let read: Value = http.get(format!("{}/schemas/{id}", fixture.mount))
+        .bearer_auth(&fixture.auth.owner).send().await?.error_for_status()?.json().await?;
+    assert_eq!(read["schema"]["by"], PERSON);
+    let listed: Value = http.get(format!("{}/schemas", fixture.mount))
+        .bearer_auth(&fixture.auth.owner).send().await?.error_for_status()?.json().await?;
+    assert!(listed["schemas"].as_array().unwrap().iter().any(|schema| schema["id"] == id && schema["by"] == PERSON));
+    fixture.store.board_schemas.register(&fixture.board, "owner", board_runtime::board_schemas::NewSchema {
+        name: "legacy-creator".into(), version: 1, description: None, schema: json!({"type":"object"}),
+    }).await?;
+    let legacy: Value = http.get(format!("{}/schemas/legacy-creator@1", fixture.mount))
+        .bearer_auth(&fixture.auth.owner).send().await?.error_for_status()?.json().await?;
+    assert_eq!(legacy["schema"]["by"], "owner");
+    Ok(())
+}
+
+#[tokio::test]
+async fn configured_people_remain_consistent_in_schedule_creator_and_canceller_views() -> anyhow::Result<()> {
+    let fixture = fixture().await?;
+    let http = Client::new();
+    let created: Value = http.post(format!("{}/schedules", fixture.mount))
+        .bearer_auth(&fixture.auth.owner).json(&json!({"channel":CHANNEL,"text":"Bound creator","in":"1h"}))
+        .send().await?.error_for_status()?.json().await?;
+    assert_eq!(created["schedule"]["by"]["actor"], PERSON);
+    assert_eq!(created["schedule"]["author"]["handle"], "sdk-manager");
+    let id = created["schedule"]["id"].as_str().unwrap();
+    let listed: Value = http.get(format!("{}/schedules", fixture.mount))
+        .bearer_auth(&fixture.auth.owner).query(&[("channel",CHANNEL),("by",PERSON)])
+        .send().await?.error_for_status()?.json().await?;
+    assert!(listed["schedules"].as_array().unwrap().iter().any(|schedule| schedule["id"] == id));
+    let canceled: Value = http.post(format!("{}/schedules/{id}/cancel", fixture.mount))
+        .bearer_auth(&fixture.auth.owner).json(&json!({})).send().await?.error_for_status()?.json().await?;
+    assert_eq!(canceled["schedule"]["canceled"]["by"]["actor"], PERSON);
+    let caller = fixture.auth.caller(&fixture.store, &fixture.board, &fixture.auth.owner, None).await?;
+    let native = board_runtime::schedules::Schedules::list_vercel(&fixture.store, &fixture.board, &caller, None, true).await?;
+    let native = native.iter().find(|schedule| schedule.id == id.replacen("sch_", "sch-", 1)).unwrap();
+    assert_eq!(native.owner.principal, board_domain::board::Principal::Person("owner".to_owned().try_into()?));
+    assert_eq!(native.cancellation.as_ref().unwrap().actor, "owner");
+    Ok(())
+}
 
 #[tokio::test]
 async fn configured_people_round_trip_task_assignees() -> anyhow::Result<()> {
