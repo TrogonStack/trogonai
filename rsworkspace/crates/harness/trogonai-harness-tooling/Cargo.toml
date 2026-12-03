@@ -29,7 +29,9 @@ trogonai-harness-workspace = { workspace = true }
 [dev-dependencies]
 criterion = { workspace = true }
 trogonai-harness-host = { workspace = true, features = ["memory"] }
+trogonai-harness-host-native = { workspace = true }
 trogonai-harness-telemetry = { workspace = true }
+tempfile = { workspace = true }
 
 [[bench]]
 name = "registry"
