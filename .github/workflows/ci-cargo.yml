@@ -79,11 +79,10 @@ jobs:
 
   release-binary:
     name: Release binary tests
-    # The heaviest job here: it compiles the whole workspace in release mode.
-    # Trusted runs send it straight to the sunny-go self-hosted runners, where
+    # It builds the binaries with Bazel at -c opt, reusing the sunny-go remote
+    # cache. Trusted runs send it straight to the sunny-go self-hosted runners, where
     # it waits for a slot instead of in the organization's hosted queue, the
-    # bottleneck on the Free plan. The runner image provides the libclang that
-    # rquickjs-sys's bindgen loads.
+    # bottleneck on the Free plan.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
     timeout-minutes: 90
     env:
@@ -96,22 +95,29 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup Rust
-        uses: ./.github/actions/setup-rust
+      - name: Install build tools via mise
+        uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
+        env:
+          CARGO_NET_RETRY: '10'
         with:
-          install-args: rust python buf cargo:cargo-component github:bytecodealliance/wasm-tools github:WebAssembly/wasi-sdk
+          install_args: bazel go node rust python
+          cache_save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
-      - name: Cache dependencies
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          prefix-key: v1-cargo-release
-          workspaces: rsworkspace -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Same remote cache as ci-bazel's verify job; only pushes to main receive
+      # the write password.
+      - name: Configure Bazel cache
+        run: mise run --skip-tools github:workflows:ci-cargo:bazel-cache-config
+        env:
+          SUNNY_GO_CACHE_PASSWORD: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && secrets.SUNNY_GO_CACHE_PASSWORD || '' }}
 
       - name: Run the release binary tests
-        run: mise run github:workflows:ci-cargo:release-binary-tests
+        run: mise run --skip-tools github:workflows:ci-cargo:release-binary-tests
         env:
           RUST_MIN_STACK: '67108864'
+
+      - name: Remove Bazel cache config
+        if: ${{ always() }}
+        run: mise run --skip-tools github:workflows:ci-cargo:bazel-cache-config-cleanup
 
   docker-execution:
     name: Docker execution tests

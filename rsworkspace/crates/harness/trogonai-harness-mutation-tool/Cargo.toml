@@ -24,6 +24,14 @@ copy-file = []
 serde_json = { workspace = true }
 wit-bindgen = { workspace = true, features = ["async-spawn", "inter-task-wakeup"] }
 
+[package.metadata.wasm-guest.artifacts]
+trogonai-write-tool = {}
+trogonai-edit-tool = { features = ["edit"] }
+trogonai-create-folder-tool = { features = ["create-folder"] }
+trogonai-delete-tool = { features = ["delete-file"] }
+trogonai-rename-tool = { features = ["rename-file"] }
+trogonai-copy-tool = { features = ["copy-file"] }
+
 [lints.rust]
 unsafe_code = "deny"
 unexpected_cfgs = { level = "deny", check-cfg = ['cfg(coverage)', 'cfg(coverage_nightly)', 'cfg(dylint_lib, values(any()))'] }

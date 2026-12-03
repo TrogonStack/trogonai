@@ -46,9 +46,13 @@ fn bound_component(path: &Path) -> &'static (wasmtime::Engine, Component) {
     COMPONENT.get_or_init(|| {
         assert_ne!(std::env::var(support::ALLOW_STALE_ENV).ok().as_deref(), Some("1"));
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(3).unwrap();
-        let sources = support::component_source_inputs(root, ARTIFACT)
-            .expect("official bound-world source provenance mapping is required");
-        assert!(sources.contains_key("../.config/mise/tasks/harness/component-durable-bound-embed"));
+        // The Cargo flow records the build task as a source input; a Bazel-built
+        // component is hermetic and has no checkout to map.
+        if !support::built_by_bazel(path) {
+            let sources = support::component_source_inputs(root, ARTIFACT)
+                .expect("official bound-world source provenance mapping is required");
+            assert!(sources.contains_key("../.config/mise/tasks/harness/component-durable-bound-embed"));
+        }
         let engine = engine().unwrap();
         let component = Component::from_file(&engine, path).unwrap();
         (engine, component)

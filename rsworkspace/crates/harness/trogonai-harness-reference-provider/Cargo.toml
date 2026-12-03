@@ -14,6 +14,9 @@ crate-type = ["cdylib"]
 [dependencies]
 wit-bindgen = { workspace = true, features = ["async-spawn", "inter-task-wakeup"] }
 
+[package.metadata.wasm-guest.artifacts]
+trogonai-reference-provider = {}
+
 [lints.rust]
 unsafe_code = "deny"
 unexpected_cfgs = { level = "deny", check-cfg = ['cfg(coverage)', 'cfg(coverage_nightly)', 'cfg(dylint_lib, values(any()))'] }
