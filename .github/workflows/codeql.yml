@@ -5,6 +5,8 @@ on:
     branches: [main]
   pull_request:
     types: [opened, synchronize, reopened]
+  schedule:
+    - cron: '17 6 * * *'
 
 concurrency:
   group: codeql-${{ github.ref }}
@@ -34,7 +36,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        language: [go, javascript-typescript, rust]
+        # Rust is analysed on main and nightly, not on pull requests. A Rust
+        # analysis of this workspace takes 2.5 to 3.5 hours on a hosted runner
+        # and often loses the runner partway, which held every pull request's
+        # required CodeQL result for hours or failed it outright.
+        language: ${{ github.event_name == 'pull_request' && fromJSON('["go","javascript-typescript"]') || fromJSON('["go","javascript-typescript","rust"]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -47,7 +53,9 @@ jobs:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.language == 'go' && 'autobuild' || 'none' }}
           queries: security-and-quality
-          ram: ${{ matrix.language == 'rust' && '12288' || '' }}
+          # The hosted runner has 16 GB. The extractor needs memory beyond this
+          # limit, and at 12 GB the runner itself was starved and lost.
+          ram: ${{ matrix.language == 'rust' && '10240' || '' }}
           threads: ${{ matrix.language == 'rust' && '2' || '' }}
 
       - name: Perform CodeQL analysis

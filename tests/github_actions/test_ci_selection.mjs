@@ -93,11 +93,12 @@ test('selection always runs with conservative fallback defaults', async () => {
 test('CodeQL preserves the baseline configuration set for each selected language', async () => {
   const matrix = workflows.codeql.jobs.analyze.strategy.matrix.language;
   const baseline = ['go', 'javascript-typescript', 'rust'];
-  for (const language of baseline) {
-    const context = { needs: { changes: { outputs: { changes: JSON.stringify([language]) } } } };
-    const actual = Array.isArray(matrix) ? matrix
-      : (await evaluate(matrix, context)).values().map((item) => item.coerceString());
-    assert.deepEqual(actual, baseline, `${language} changes retain every baseline configuration`);
+  for (const [event, expected] of [['push', baseline], ['schedule', baseline], ['pull_request', ['go', 'javascript-typescript']]]) {
+    for (const language of baseline) {
+      const context = { github: { event_name: event }, needs: { changes: { outputs: { changes: JSON.stringify([language]) } } } };
+      const actual = (await evaluate(matrix, context)).values().map((item) => item.coerceString());
+      assert.deepEqual(actual, expected, `${event}: ${language} changes keep the configurations for that event`);
+    }
   }
 });
 
@@ -109,7 +110,6 @@ test('empty CodeQL matrices are skipped and selected build modes are preserved',
   for (const [language, expected] of [['go', 'autobuild'], ['rust', 'none'], ['javascript-typescript', 'none']]) {
     assert.equal((await evaluate(init.with['build-mode'], { matrix: { language } })).coerceString(), expected);
   }
-  assert.deepEqual(job.strategy.matrix.language, ['go', 'javascript-typescript', 'rust']);
 });
 
 function runResult(workflow, step, env) {
