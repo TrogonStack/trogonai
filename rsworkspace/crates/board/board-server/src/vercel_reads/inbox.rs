@@ -125,24 +125,10 @@ async fn own(reads: &Reads, headers: HeaderMap, key: &str) -> Result<Caller, Rea
 
 async fn linked(reads: &Reads, caller: &Caller, key: &str, channel: &str, thread: &str) -> Result<(), ReadError> {
     let store = &reads.gateway.store;
-    let Some((native_thread, _)) = store
-        .find_slack_root(&reads.board, caller, thread, None)
+    store
+        .admit_connector_source(&reads.board, caller, key, channel, thread)
         .await
-        .map_err(queue_error)?
-    else {
-        return Err(FORBIDDEN);
-    };
-    let state = store
-        .thread_state(&reads.board, &native_thread)
-        .await
-        .map_err(queue_error)?;
-    if !state
-        .root()
-        .and_then(|root| root.slack_origin.as_ref())
-        .is_some_and(|origin| origin.key == key && origin.origin.channel == channel && origin.origin.thread == thread)
-    {
-        return Err(FORBIDDEN);
-    }
+        .map_err(super::writes::write_error)?;
     Ok(())
 }
 
