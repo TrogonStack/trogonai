@@ -61,8 +61,9 @@ impl TitleTaskSlot {
 /// Starts background title generation for a fresh persisted ACP session when
 /// every gate is open.
 ///
-/// Provider and spawn failures are intentionally silent so the locally derived title remains
-/// available.
+/// The title model is the route's own, from [`trogonai_harness_gateway::title_model`]; a
+/// configured provider has none and keeps the title taken from its first prompt. Provider and
+/// spawn failures are intentionally silent so that locally derived title remains available.
 pub fn maybe_start_acp_title_task(
     connection: &Connection,
     provider: Arc<dyn StreamProvider>,
@@ -89,14 +90,12 @@ pub fn maybe_start_acp_title_task(
     let Some(excerpt) = prompt_excerpt(prompt_text) else {
         return;
     };
-    let settings = session.settings();
-    let task = spawn_title_task(
-        provider,
-        session.session_id.clone(),
-        settings.model.clone(),
-        excerpt.to_owned(),
-    );
-    drop(settings);
+    let Some(model) =
+        trogonai_harness_gateway::title_model(session.settings().provider).and_then(|model| ModelId::new(model).ok())
+    else {
+        return;
+    };
+    let task = spawn_title_task(provider, session.session_id.clone(), model, excerpt.to_owned());
     *session.title_task.task.borrow_mut() = task;
 }
 

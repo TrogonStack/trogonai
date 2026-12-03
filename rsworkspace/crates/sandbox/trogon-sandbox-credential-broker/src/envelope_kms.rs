@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 
 use crate::constants::NONCE_LEN;
-use crate::{InProcessKey, KmsError, KmsProvider};
+use crate::{InProcessKey, KeyBinding, KmsError, KmsProvider};
 
 /// A root-key provider that delegates to an [`InProcessKey`].
 ///
@@ -19,11 +19,16 @@ impl EnvelopeKms {
 
 #[async_trait]
 impl KmsProvider for EnvelopeKms {
-    async fn encrypt(&self, aad: &[u8], plaintext: &[u8]) -> Result<(Vec<u8>, [u8; NONCE_LEN]), KmsError> {
-        self.inner.encrypt(aad, plaintext).await
+    async fn encrypt(&self, binding: KeyBinding<'_>, plaintext: &[u8]) -> Result<(Vec<u8>, [u8; NONCE_LEN]), KmsError> {
+        self.inner.encrypt(binding, plaintext).await
     }
 
-    async fn decrypt(&self, aad: &[u8], ciphertext: &[u8], nonce: &[u8; NONCE_LEN]) -> Result<Vec<u8>, KmsError> {
-        self.inner.decrypt(aad, ciphertext, nonce).await
+    async fn decrypt(
+        &self,
+        binding: KeyBinding<'_>,
+        ciphertext: &[u8],
+        nonce: &[u8; NONCE_LEN],
+    ) -> Result<Vec<u8>, KmsError> {
+        self.inner.decrypt(binding, ciphertext, nonce).await
     }
 }

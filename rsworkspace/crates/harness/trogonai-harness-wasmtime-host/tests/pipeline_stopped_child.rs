@@ -2,10 +2,9 @@
 
 #![cfg(unix)]
 
-use std::path::PathBuf;
 use std::sync::mpsc;
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use futures_executor::block_on;
 use futures_util::StreamExt as _;
@@ -74,17 +73,8 @@ impl Drop for OwnedStoppedChild {
 
 #[test]
 fn a_stopped_pipeline_child_is_not_reported_as_natural_completion() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(4)
-        .expect("the native crate is inside the product root")
-        .join(".trogonai/analysis/native-pipeline-stop-profiles")
-        .join(format!(
-            "{}-{}",
-            std::process::id(),
-            SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_nanos()
-        ));
-    std::fs::create_dir_all(&root).expect("the isolated fixture is writable");
+    let fixture = tempfile::tempdir().expect("the isolated fixture is writable");
+    let root = fixture.path().to_path_buf();
     let pid_file = root.join("child.pid.internal.trogonai.md");
     let release_file = root.join("release.internal.trogonai.md");
     let force = CancelToken::new();
@@ -136,17 +126,8 @@ fn a_stopped_pipeline_child_is_not_reported_as_natural_completion() {
 
 #[test]
 fn a_stopped_unbounded_captured_process_resumes_and_keeps_its_output() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(4)
-        .expect("the native crate is inside the product root")
-        .join(".trogonai/analysis/native-process-stop-resume-profiles")
-        .join(format!(
-            "{}-{}",
-            std::process::id(),
-            SystemTime::now().duration_since(UNIX_EPOCH).expect("clock").as_nanos()
-        ));
-    std::fs::create_dir_all(&root).expect("the isolated fixture is writable");
+    let fixture = tempfile::tempdir().expect("the isolated fixture is writable");
+    let root = fixture.path().to_path_buf();
     let pid_file = root.join("child.pid.internal.trogonai.md");
     let release_file = root.join("release.internal.trogonai.md");
     let command = Command::new("/bin/sh")

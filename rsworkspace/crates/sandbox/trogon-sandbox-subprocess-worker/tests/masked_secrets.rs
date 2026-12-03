@@ -90,6 +90,10 @@ fn proxy_binary() -> Result<PathBuf, Box<dyn Error>> {
     if let Ok(path) = SystemEnv.var("SANDBOX_EGRESS_PROXYD") {
         return Ok(PathBuf::from(path));
     }
+    // Bazel names the built proxy; Cargo leaves this unset and builds it below.
+    if let Some(path) = option_env!("EGRESS_PROXYD_BIN") {
+        return Ok(support::absolute(path));
+    }
     let exe = std::env::current_exe()?;
     let profile_dir = exe.parent().and_then(Path::parent).ok_or("target profile directory")?;
     let candidate = profile_dir.join("trogon-sandbox-egress-proxyd");
@@ -250,7 +254,9 @@ fn worker(workspace_root: &Path, upstream_ca: &Path) -> Result<SubprocessWorker,
         isolation_backend: IsolationBackendKind::Bubblewrap,
         bwrap_binary_path: None,
         egress_proxy_binary_path: Some(proxy_binary()?),
-        relay_binary_path: Some(PathBuf::from(env!("CARGO_BIN_EXE_trogon-sandbox-subprocess-worker"))),
+        relay_binary_path: Some(support::absolute(env!(
+            "CARGO_BIN_EXE_trogon-sandbox-subprocess-worker"
+        ))),
         fuse: FuseConfig {
             enabled: false,
             mount_s3_binary: PathBuf::from("mount-s3"),

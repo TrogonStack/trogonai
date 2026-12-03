@@ -34,6 +34,9 @@ mod empty_turn_tests;
 #[path = "finish_review_acceptance_tests.rs"]
 mod finish_review_acceptance_tests;
 
+#[path = "script_refusal_retry_acceptance_tests.rs"]
+mod script_refusal_retry_acceptance_tests;
+
 #[path = "loop_tool_results_acceptance_tests.rs"]
 mod loop_tool_results_acceptance_tests;
 

@@ -11,7 +11,9 @@ use trogonai_harness_text::{TerminalSafe, mask_secrets};
 use trogonai_harness_types::{ModelFailureDiagnostic, ProviderCompletion};
 
 use crate::constants::TRIMMED;
-pub use crate::constants::{HTTP_ERROR_DETAIL_MAX_BYTES, REPEATED_TERMINAL_VALIDATION_NOTICE};
+pub use crate::constants::{
+    HTTP_ERROR_DETAIL_MAX_BYTES, REPEATED_SCRIPT_REFUSAL_NOTICE, REPEATED_TERMINAL_VALIDATION_NOTICE,
+};
 
 /// One line about a failure the runtime did not cause, safe to print anywhere.
 ///

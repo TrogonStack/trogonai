@@ -93,6 +93,10 @@ fn proxy_binary() -> Result<PathBuf, Box<dyn std::error::Error>> {
     if let Ok(path) = SystemEnv.var("SANDBOX_EGRESS_PROXYD") {
         return Ok(PathBuf::from(path));
     }
+    // Bazel names the built proxy; Cargo leaves this unset and builds it below.
+    if let Some(path) = option_env!("EGRESS_PROXYD_BIN") {
+        return Ok(support::absolute(path));
+    }
     let exe = std::env::current_exe()?;
     let profile_dir = exe.parent().and_then(Path::parent).ok_or("target profile directory")?;
     let candidate = profile_dir.join("trogon-sandbox-egress-proxyd");
@@ -136,7 +140,7 @@ async fn upstream() -> Result<u16, Box<dyn std::error::Error>> {
 fn relay_egress(proxy: &LeaseProxy) -> RelayEgress {
     RelayEgress {
         proxy_socket: proxy.socket().to_path_buf(),
-        relay_binary: PathBuf::from(env!("CARGO_BIN_EXE_trogon-sandbox-subprocess-worker")),
+        relay_binary: support::absolute(env!("CARGO_BIN_EXE_trogon-sandbox-subprocess-worker")),
     }
 }
 
@@ -429,8 +433,9 @@ async fn denied_writes_are_reported_while_the_payload_runs_behind_the_relay() ->
         Some(fs_policy()?),
     );
     launch.fs_denials = Some(denials);
-    let backend = BubblewrapBackend::new(which::which("bwrap")?)
-        .with_observer(PathBuf::from(env!("CARGO_BIN_EXE_trogon-sandbox-subprocess-worker")));
+    let backend = BubblewrapBackend::new(which::which("bwrap")?).with_observer(support::absolute(env!(
+        "CARGO_BIN_EXE_trogon-sandbox-subprocess-worker"
+    )));
 
     let launched = backend.launch(&launch).await?;
     drop(launch);

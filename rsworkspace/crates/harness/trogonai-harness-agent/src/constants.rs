@@ -386,6 +386,11 @@ pub const HTTP_ERROR_DETAIL_MAX_BYTES: usize = 4096;
 /// What the model is told when invalid terminal calls ended its tool loop.
 pub const REPEATED_TERMINAL_VALIDATION_NOTICE: &str = "Repeated terminal validation failures stopped the tool loop. The invalid terminal calls were not executed and produced no terminal effect.";
 
+/// What the model is told when a code-mode program's repeated invalid calls
+/// ended its tool loop.
+pub const REPEATED_SCRIPT_REFUSAL_NOTICE: &str =
+    "Repeated invalid calls inside mcp_run_script stopped the tool loop. The refused calls were not executed.";
+
 pub(crate) const TOOL_TRACE_SCOPE: &str = "tool";
 
 /// A `format!` into a `String` cannot fail.
@@ -450,6 +455,12 @@ pub const SUMMARIZE_WHAT_YOU_DID: &str = "Summarize what you just did.";
 
 /// How many times one turn sends a final answer back for a review of its changes.
 pub(crate) const FINISH_REVIEW_LIMIT: usize = 3;
+
+/// How many steps a turn takes before its final answer is sent back for a review.
+///
+/// Short tasks have already checked what they changed, so a review there only re-runs passing
+/// checks; long builds are the ones that stop at their first passing smoke test.
+pub(crate) const FINISH_REVIEW_MIN_STEPS: usize = 50;
 
 /// What the model reads when its final answer is sent back for a review.
 pub(crate) const FINISH_REVIEW_GUIDANCE: &str = "Before this run ends, check your work against the original request. Nobody is watching this run, so no one will ask you to continue, and only what you leave behind counts. Re-read the request and every spec or file it points to, and list each requirement, including edge cases and error behavior. Check each one by running it, not by reading code, and check the ones you have not exercised yet first. Treat every failing or surprising result as a bug in your work unless the request itself says otherwise. Fix what is wrong or missing and check it again. When every requirement checks out, give your final answer.";
@@ -752,6 +763,13 @@ It was not automatically replayed, and none of its calls were run again.";
 /// program that needs more is usually looping on something it should filter.
 pub const DEFAULT_CALL_BUDGET: usize = 20;
 
+/// How many times a call with arguments of one shape may fail before the next one like it is
+/// refused, for a dynamic MCP call the model makes and a call a code-mode program makes alike.
+///
+/// A caller that sends a shape twice and is told twice what is wrong with it is not going to
+/// fix it by sending it again.
+pub const REFUSED_SHAPE_LIMIT: usize = 2;
+
 /// Most catalogue lookups one program may make.
 ///
 /// Lookups cost the model nothing, but each one reads every server's catalog;
@@ -767,13 +785,6 @@ pub(crate) const SCHEMA_HINT_BYTES: usize = 4 * 1024;
 /// does not offer that yet.
 pub(crate) const NO_DISCOVERY: &str =
     "this host cannot answer mcp.servers, mcp.search or mcp.describe yet; call tools by name.";
-
-/// How many reachable tools a call to an unknown name is answered with.
-pub(crate) const NEAREST_TOOLS: usize = 3;
-
-/// Longest unknown name that is searched for, in bytes: past what any tool is
-/// named, a "name" is no guess at one.
-pub(crate) const LONGEST_GUESS_BYTES: usize = 256;
 
 /// What follows a `null` result when the program also printed nothing.
 ///

@@ -93,7 +93,12 @@ fn a_name_a_server_chose_is_encoded_before_it_is_read_back() {
              the next model step; call `a&lt;b&gt;` with arguments matching the selected schema.",
     );
     assert_eq!(
-        unselectable_tool_message("a<b>"),
+        unselectable_tool_message("a<b>", &[]),
         "Dynamic MCP tool not found or not allowed: a<b>",
+    );
+    assert_eq!(
+        unselectable_tool_message("b", &["mcp_s_a<b>".to_owned()]),
+        "Dynamic MCP tool not found or not allowed: b. Closest tools you may select: \
+         `mcp_s_a&lt;b&gt;`. Call mcp_select_tool with one of these exact names.",
     );
 }

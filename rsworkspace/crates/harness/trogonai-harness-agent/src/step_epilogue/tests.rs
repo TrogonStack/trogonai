@@ -120,7 +120,7 @@ fn repeated() -> TerminalValidationRetryState {
     let mut state = TerminalValidationRetryState::new();
     state.begin_batch();
     state.observe(&terminal, &body);
-    assert!(!state.finish_batch(), "one batch repeats nothing");
+    assert_eq!(state.finish_batch(), None, "one batch repeats nothing");
     state.begin_batch();
     state.observe(&terminal, &body);
     state
@@ -150,6 +150,7 @@ fn settled(
             recording: &recording,
             text: watching,
             contract: None,
+            finish_review: None,
         },
         stop_state,
         suffix,

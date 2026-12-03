@@ -12,7 +12,9 @@ use trogon_sandbox_darwin_runtime::DarwinRuntime;
 fn image_command(dir: &Path) -> Result<Command> {
     let artifact = dir.join("asset");
     fs::write(&artifact, b"local image test")?;
-    let mut command = Command::new(env!("CARGO_BIN_EXE_trogon-sandbox-darwin-image"));
+    // Bazel bakes the binary in relative to the runfiles root, and the child
+    // changes directory below, so the path is made absolute first.
+    let mut command = Command::new(std::path::absolute(env!("CARGO_BIN_EXE_trogon-sandbox-darwin-image"))?);
     command
         .current_dir(dir)
         .arg("--image")

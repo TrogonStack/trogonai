@@ -236,7 +236,7 @@ fn a_result_over_the_filing_threshold_but_under_the_cap_is_filed_with_a_preview(
         "a result over the filing threshold must be filed, got {} bytes inline",
         told.len()
     );
-    assert!(!told.contains(TAIL), "only a preview of the filed result is shown");
+    assert!(told.contains(TAIL), "the preview keeps the end of the filed result");
     assert!(told.len() < trogonai_harness_types::DurableToolText::OUT_OF_LINE_ABOVE_BYTES);
     assert!(result(&provider.request(4), "tail").contains(TAIL));
 }

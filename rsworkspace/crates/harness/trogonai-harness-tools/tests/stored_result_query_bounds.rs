@@ -73,7 +73,7 @@ fn a_long_matching_line_cannot_exceed_the_query_ceiling() {
     let (context, handle) = stored(&text);
     let output = query(&context, &handle, "needle", READ_MAX_BYTES * 8);
     assert_bounded_frame(&output);
-    assert!(output.contains("1|needle"));
+    assert!(output.contains("1|start_byte=1|needle"));
     assert!(output.contains("query output truncated"));
 }
 
@@ -83,7 +83,7 @@ fn the_default_dispatcher_retains_the_query_closing_frame_and_continuation() {
     let (context, handle) = stored(&text);
     let output = query(&context, &handle, "needle", OutputLimit::DEFAULT.max_bytes);
     assert_bounded_frame(&output);
-    assert!(output.contains("start_byte="));
+    assert!(output.contains("use start_byte="));
 }
 
 #[test]
@@ -93,7 +93,7 @@ fn a_truncated_unicode_line_can_be_resumed_at_its_first_omitted_byte() {
     let output = query(&context, &handle, "needle", READ_MAX_BYTES * 8);
     assert_bounded_frame(&output);
     let start = output
-        .split_once("start_byte=")
+        .split_once("use start_byte=")
         .expect("continuation offset")
         .1
         .split(|character: char| !character.is_ascii_digit())
@@ -102,7 +102,7 @@ fn a_truncated_unicode_line_can_be_resumed_at_its_first_omitted_byte() {
         .parse::<usize>()
         .expect("byte offset");
     assert!(start > 1 && text.is_char_boundary(start - 1));
-    let prefix = output.split_once("1|").expect("matching line").1;
+    let prefix = output.split_once("1|start_byte=1|").expect("matching line").1;
     assert!(prefix.starts_with(&text[..start - 1]));
     let resumed = dispatch(
         &context,
@@ -151,7 +151,7 @@ fn an_uncut_query_preserves_literal_matching_and_line_numbers() {
     assert_eq!(
         output,
         format!(
-            "<tool_result_query handle=\"{handle}\">\nquery: \"\\\"quoted\\\"\"\n2|\"quoted\"\n</tool_result_query>"
+            "<tool_result_query handle=\"{handle}\">\nquery: \"\\\"quoted\\\"\"\n2|start_byte=7|\"quoted\"\n</tool_result_query>"
         )
     );
 }
