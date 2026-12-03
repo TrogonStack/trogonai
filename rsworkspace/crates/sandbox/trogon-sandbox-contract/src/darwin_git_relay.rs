@@ -1,11 +1,6 @@
-use std::net::{Ipv4Addr, SocketAddrV4};
-
 use sha2::{Digest as _, Sha256};
 
 use crate::{GitCredentialOperation, LeaseAttemptIdentity, TenantId};
-
-pub const DARWIN_GIT_FETCH_ENDPOINT: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 1), 8181);
-pub const DARWIN_GIT_PUSH_ENDPOINT: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 1), 8182);
 
 /// Local socket name shared by the broker and the host of the signed Darwin attempt.
 pub fn darwin_git_relay_socket_name(

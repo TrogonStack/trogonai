@@ -19,7 +19,6 @@ mod credential_revoke_request;
 mod credential_rotate_request;
 mod credential_scope;
 mod credential_transform;
-mod darwin_git_relay;
 mod git_credential_operation;
 mod git_repository_url;
 
@@ -41,6 +40,5 @@ pub use credential_revoke_request::CredentialRevokeRequest;
 pub use credential_rotate_request::CredentialRotateRequest;
 pub use credential_scope::CredentialScope;
 pub use credential_transform::CredentialTransform;
-pub use darwin_git_relay::{DARWIN_GIT_FETCH_ENDPOINT, DARWIN_GIT_PUSH_ENDPOINT, darwin_git_relay_socket_name};
 pub use git_credential_operation::GitCredentialOperation;
 pub use git_repository_url::{GitRepositoryUrl, GitRepositoryUrlError};

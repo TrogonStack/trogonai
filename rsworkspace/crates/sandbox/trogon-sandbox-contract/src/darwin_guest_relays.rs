@@ -1,9 +1,7 @@
 use std::net::SocketAddrV4;
 
-use crate::{
-    DARWIN_GIT_FETCH_ENDPOINT, DARWIN_GIT_PUSH_ENDPOINT, DARWIN_MODEL_RELAY_ENDPOINT, GuestArchitecture,
-    GuestExecutionMode, GuestOs, LeaseRequest, NetworkPolicy, ProviderKind,
-};
+use crate::constants::{DARWIN_GIT_FETCH_ENDPOINT, DARWIN_GIT_PUSH_ENDPOINT, DARWIN_MODEL_RELAY_ENDPOINT};
+use crate::{GuestArchitecture, GuestExecutionMode, GuestOs, LeaseRequest, NetworkPolicy, ProviderKind};
 
 /// Exact guest-visible relay ports requested by a native Darwin lease.
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Default)]

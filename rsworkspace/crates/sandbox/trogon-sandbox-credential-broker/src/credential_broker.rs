@@ -123,7 +123,11 @@ impl CredentialBroker {
         self.audit(CredentialAuditEvent::GitIssued {
             tenant: binding.tenant.clone(),
             credential_id,
-            attempt: binding.attempt.clone(),
+            lease_id: binding.attempt.lease_id.clone(),
+            provider: binding.attempt.provider,
+            worker_id: binding.attempt.target.worker_id.clone(),
+            attempt_id: binding.attempt.target.attempt_id.clone(),
+            epoch: binding.attempt.target.epoch,
             repository: binding.repository.clone(),
             operation: binding.operation,
             requester: request.requester,

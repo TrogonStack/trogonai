@@ -232,8 +232,15 @@ async fn git_credential_requires_the_exact_running_attempt_and_authorized_reposi
     ));
     assert!(matches!(
         &audit.events().await[..],
-        [CredentialAuditEvent::GitIssued { attempt, repository, operation: GitCredentialOperation::Fetch, .. }]
-            if attempt == &binding.attempt && repository == &binding.repository
+        [CredentialAuditEvent::GitIssued {
+            lease_id, provider, worker_id, attempt_id, epoch, repository, operation: GitCredentialOperation::Fetch, ..
+        }]
+            if lease_id == &binding.attempt.lease_id
+                && provider == &binding.attempt.provider
+                && worker_id == &binding.attempt.target.worker_id
+                && attempt_id == &binding.attempt.target.attempt_id
+                && epoch == &binding.attempt.target.epoch
+                && repository == &binding.repository
     ));
     Ok(())
 }

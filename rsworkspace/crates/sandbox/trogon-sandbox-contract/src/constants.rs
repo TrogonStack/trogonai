@@ -1,3 +1,5 @@
+use std::net::{Ipv4Addr, SocketAddrV4};
+
 pub(crate) const MAXIMUM_BYTES: usize = 128;
 pub(crate) const DIGEST_PREFIX: &str = "sha256:";
 pub(crate) const DIGEST_HASH_BYTES: usize = 64;
@@ -13,3 +15,10 @@ pub(crate) const GLOB_STAR: u16 = b'*' as u16;
 pub(crate) const GLOB_OPEN: u16 = b'[' as u16;
 pub(crate) const GLOB_CLOSE: u16 = b']' as u16;
 pub(crate) const GLOB_QUESTION: u16 = b'?' as u16;
+
+/// Guest-visible address of the Darwin model relay.
+pub const DARWIN_MODEL_RELAY_ENDPOINT: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 1), 8180);
+/// Guest-visible address of the Darwin Git fetch relay.
+pub const DARWIN_GIT_FETCH_ENDPOINT: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 1), 8181);
+/// Guest-visible address of the Darwin Git push relay.
+pub const DARWIN_GIT_PUSH_ENDPOINT: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 1), 8182);

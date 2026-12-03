@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use crate::{
-    DarwinGuestRelays, DarwinSnapshotId, Digest, GuestGitRelayGrant, GuestModelRelayGrant, NetworkPolicy,
-    OciImageRef, ProviderKind, SandboxImage, SandboxSpec, TenantId, WorkerId, WorkspaceSource,
+    DarwinGuestRelays, DarwinSnapshotId, Digest, GuestGitRelayGrant, GuestModelRelayGrant, NetworkPolicy, OciImageRef,
+    ProviderKind, SandboxImage, SandboxSpec, TenantId, WorkerId, WorkspaceSource,
 };
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
@@ -72,8 +72,14 @@ impl GuestBootProfile {
         if let Some(policy) = spec.network_policy()
             && policy != &NetworkPolicy::DenyAll
         {
-            let Some(relays) = DarwinGuestRelays::from_policy(policy) else { return false; };
-            if (relays.model && !self.model_relay.as_ref().is_some_and(|grant| grant.permits(tenant, policy)))
+            let Some(relays) = DarwinGuestRelays::from_policy(policy) else {
+                return false;
+            };
+            if (relays.model
+                && !self
+                    .model_relay
+                    .as_ref()
+                    .is_some_and(|grant| grant.permits(tenant, policy)))
                 || (relays.wants_git() && !self.git_relay.as_ref().is_some_and(|grant| grant.permits(tenant)))
             {
                 return false;

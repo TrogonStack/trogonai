@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
 
+mod constants;
 #[cfg(all(target_os = "macos", feature = "native"))]
 mod native;
+pub use constants::MAX_INDEX_PREPARATION_BYTES;
 #[cfg(all(target_os = "macos", feature = "native"))]
 pub use native::{IndexPreparationError, seed_index, verify_checkout, witness_checkout, witness_clone};
 
@@ -34,6 +36,3 @@ struct FileStat {
     ctime: i64,
     ctime_ns: u32,
 }
-
-/// Bounds the authenticated worker-to-guest preparation request.
-pub const MAX_INDEX_PREPARATION_BYTES: usize = 512 * 1024;
