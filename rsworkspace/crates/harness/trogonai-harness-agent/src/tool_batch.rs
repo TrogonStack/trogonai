@@ -11,6 +11,7 @@ use trogonai_harness_host::trace::{TraceContext, Tracer};
 use trogonai_harness_host::trace_event;
 use trogonai_harness_tooling::mutation_apply::CommittedFileHandoff;
 use trogonai_harness_tooling::{OutputLimit, Registry, is_provider_search_alias};
+use trogonai_harness_types::ProviderReplay;
 use trogonai_harness_types::chat::{ArgumentIntegrity, Message, ToolCall, ToolStatus};
 use trogonai_harness_types::result::ToolDeferral;
 use trogonai_harness_types::{
@@ -522,6 +523,18 @@ impl<'clock> TurnSuffix<'clock> {
     /// Asks the model to go on, in the words a `Stop` handler gave.
     pub fn append_user_continuation(&mut self, text: &str) {
         self.messages.push(Message::user(text));
+    }
+
+    /// Keeps an answer that would have ended the turn as a step, and asks the
+    /// model to go on from it with `text`.
+    pub fn send_answer_back(&mut self, content: Option<String>, provider_replay: Option<ProviderReplay>, text: &str) {
+        self.messages.push(Message::Assistant {
+            content,
+            tool_calls: Vec::new(),
+            provider_replay,
+            standalone_response: false,
+        });
+        self.append_user_continuation(text);
     }
 
     /// Carries one of the runtime's own lines back to the model with the step's results.
