@@ -129,8 +129,21 @@ pub(super) fn bound_actor_ref<'a>(
     workload: Option<bool>,
     details: Option<&ActorProfile>,
 ) -> Cow<'a, str> {
-    configured_user_actor(reads, actor, workload, details)
+    configured_actor(reads, actor, workload, details)
         .map_or_else(|| actor_ref(actor, details), |(actor, _)| Cow::Owned(actor))
+}
+
+pub(super) fn configured_actor(
+    reads: &Reads,
+    native_actor: &str,
+    workload: Option<bool>,
+    details: Option<&ActorProfile>,
+) -> Option<(String, Value)> {
+    match workload {
+        Some(false) => configured_user_actor(reads, native_actor, workload, details),
+        Some(true) => configured_project_actor(reads, native_actor, details),
+        None => None,
+    }
 }
 
 pub(super) fn configured_user_actor(
@@ -323,7 +336,7 @@ async fn actor_directory_for(
         let projected = found
             .connector
             .is_none()
-            .then(|| configured_user_actor(reads, &found.id, workload, details))
+            .then(|| configured_actor(reads, &found.id, workload, details))
             .flatten();
         let (id, view) = match projected {
             Some((id, view)) => (id, Some(view)),
@@ -345,7 +358,7 @@ async fn actor_directory_for(
     }
     if !observed_own && (native_ids.is_empty() || native_ids.contains(&own.as_str())) {
         let details = caller.actor_profile();
-        let projected = configured_user_actor(reads, &own, Some(own_workload), details.as_ref());
+        let projected = configured_actor(reads, &own, Some(own_workload), details.as_ref());
         let (id, view) = match projected {
             Some((id, view)) => (id, Some(view)),
             None => (
@@ -390,11 +403,20 @@ pub(super) async fn refresh_message_authors<'a>(
             ids.into_iter()
                 .map(|id| {
                     let (principal, profile) = author_parts(id);
-                    principal
+                    let native = principal
                         .strip_prefix("vercel:user:")
                         .and_then(|user| reads.users.iter().find(|binding| binding.user_id == user))
                         .and_then(|binding| binding.principal_id.clone().try_into().ok())
-                        .map_or_else(|| id.to_owned(), |person| actor_id(&Principal::Person(person), profile))
+                        .map(Principal::Person)
+                        .or_else(|| {
+                            reads.projects.iter().find_map(|binding| {
+                                (project_workload_id(&binding.project_id, &binding.environment).as_deref()
+                                    == Some(principal.as_ref()))
+                                .then(|| binding.workload_id.clone().try_into().ok().map(Principal::Workload))
+                                .flatten()
+                            })
+                        });
+                    native.map_or_else(|| id.to_owned(), |native| actor_id(&native, profile))
                 })
                 .collect()
         };

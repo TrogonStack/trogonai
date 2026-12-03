@@ -28,7 +28,7 @@ use ulid::Ulid;
 
 use super::{
     ReadError, Reads, authenticate_scoped,
-    identity::{actor_view, author_ref, bound_actor_ref, configured_user_actor, repository_actor_ref},
+    identity::{actor_view, author_ref, bound_actor_ref, configured_actor, repository_actor_ref},
     lists::bound_author_matches,
     mentions,
     scope::channel_of,
@@ -195,7 +195,7 @@ pub(super) async fn list(
             };
             let details = schedule_profile(&schedule);
             let workload = matches!(schedule.owner.principal, Principal::Workload(_));
-            let shown = configured_user_actor(&reads, &actor, Some(workload), details.as_ref())
+            let shown = configured_actor(&reads, &actor, Some(workload), details.as_ref())
                 .map(|(_, view)| view)
                 .or_else(|| actor_view(&actor, Some(workload), details.as_ref()));
             let matches_handle = shown
@@ -317,7 +317,7 @@ async fn view(reads: &Reads, schedule: &ScheduleView) -> Result<Value, ReadError
         None => None,
     };
     let workload = Some(matches!(schedule.owner.principal, Principal::Workload(_)));
-    let projected = configured_user_actor(reads, &actor, workload, details);
+    let projected = configured_actor(reads, &actor, workload, details);
     let by = bound_actor_ref(reads, &actor, workload, details);
     let author = projected
         .map(|(_, view)| view)

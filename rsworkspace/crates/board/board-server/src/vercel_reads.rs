@@ -757,7 +757,7 @@ fn message_view(
         .slack_origin
         .is_none()
         .then(|| {
-            identity::configured_user_actor(
+            identity::configured_actor(
                 reads,
                 &message.author,
                 metadata.author_is_workload,

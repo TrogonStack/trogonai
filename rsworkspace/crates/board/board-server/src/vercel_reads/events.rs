@@ -36,7 +36,7 @@ use serde_json::{Value, json};
 use super::{
     ReadError, Reads, authenticate_scoped,
     identity::{
-        actor_ref, actor_view, author_ref, bound_actor_ref, configured_project_actor, configured_user_actor,
+        actor_ref, actor_view, author_ref, bound_actor_ref, configured_actor, configured_project_actor,
         refresh_message_authors, repository_actor_ref,
     },
     lists::{bound_author_matches, mention_matches, parse_label_query, visible_history},
@@ -567,8 +567,7 @@ impl EventRequest {
                             .reaction_profile(message, emoji, &event.actor)
                     })
                     .or(event.actor_profile.as_ref());
-                let projected =
-                    configured_user_actor(&self.reads, &event.actor, event.actor_is_workload, actor_profile);
+                let projected = configured_actor(&self.reads, &event.actor, event.actor_is_workload, actor_profile);
                 let mut actor = projected
                     .map(|(_, view)| view)
                     .or_else(|| actor_view(&event.actor, event.actor_is_workload, actor_profile));

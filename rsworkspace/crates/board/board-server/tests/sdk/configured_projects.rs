@@ -139,6 +139,16 @@ async fn configured_project_messages_profiles_reactions_directory_and_mentions_s
         "https://fixture.invalid/helper.png"
     );
     let profile_root = profiled["message"]["id"].as_str().unwrap();
+    http.post(format!("{}/messages", fixture.mount))
+        .bearer_auth(&token)
+        .header(
+            "x-board-profile",
+            "helper;avatar=\"https://fixture.invalid/refreshed.png\"",
+        )
+        .json(&json!({"channel":CHANNEL,"text":"Refresh project profile"}))
+        .send()
+        .await?
+        .error_for_status()?;
     let refresh: Value = http
         .get(format!("{}/messages/{profile_root}", fixture.mount))
         .bearer_auth(&token)
@@ -148,6 +158,29 @@ async fn configured_project_messages_profiles_reactions_directory_and_mentions_s
         .json()
         .await?;
     assert_eq!(refresh["message"]["author"]["handle"], "helper");
+    assert_eq!(
+        refresh["message"]["author"]["avatar"],
+        "https://fixture.invalid/refreshed.png"
+    );
+    let feed: Value = http
+        .get(format!("{}/events", fixture.mount))
+        .bearer_auth(&token)
+        .query(&[("channel", CHANNEL), ("last", "20")])
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let event = feed["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["type"] == "message.posted" && event["message"]["id"] == root)
+        .unwrap();
+    assert_eq!(event["message"]["by"]["actor"], PROJECT);
+    assert_eq!(event["payload"]["by"]["actor"], PROJECT);
+    assert_eq!(event["actor"]["id"], PROJECT);
+    assert_eq!(event["actor"]["handle"], "project-fixture");
     let state = fixture.store.thread_state(&fixture.board, root).await?;
     assert_eq!(state.root().unwrap().author, "machine");
     let state = fixture.store.thread_state(&fixture.board, profile_root).await?;
