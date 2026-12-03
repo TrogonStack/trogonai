@@ -31,7 +31,7 @@ permissions:
 jobs:
   bazel-manual-tests:
     name: Cargo-only tests
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
     permissions:
       actions: write
       contents: read
@@ -43,7 +43,7 @@ jobs:
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
         with:
-          install-args: rust python buf cargo:cargo-component cargo:wasm-tools github:WebAssembly/wasi-sdk
+          install-args: rust python buf cargo:cargo-component github:bytecodealliance/wasm-tools github:WebAssembly/wasi-sdk
 
       - name: Cache dependencies
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
@@ -81,10 +81,8 @@ jobs:
     # The heaviest job here: it compiles the whole workspace in release mode.
     # Trusted runs send it straight to the sunny-go self-hosted runners, where
     # it waits for a slot instead of in the organization's hosted queue, the
-    # bottleneck on the Free plan. The other two jobs stay hosted: the
-    # Cargo-only tests install zsh, fish and tmux with apt, which the runner
-    # image lacks and cannot do without sudo, and the Docker execution tests
-    # need a daemon a slot's rootless one has not been shown to match.
+    # bottleneck on the Free plan. The runner image provides the libclang that
+    # rquickjs-sys's bindgen loads.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
     timeout-minutes: 90
     env:
@@ -100,7 +98,7 @@ jobs:
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
         with:
-          install-args: rust python buf cargo:cargo-component cargo:wasm-tools github:WebAssembly/wasi-sdk
+          install-args: rust python buf cargo:cargo-component github:bytecodealliance/wasm-tools github:WebAssembly/wasi-sdk
 
       - name: Cache dependencies
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2

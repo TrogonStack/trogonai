@@ -3,6 +3,7 @@ import { defineConfig } from "vitepress";
 import {
   readAdrRecords,
   readGlossaryRecords,
+  linkRepositoryFiles,
   readProductAreaRecords,
   toAdrSidebarItem,
   toGlossarySidebarGroups,
@@ -28,6 +29,9 @@ export default async () => {
     cleanUrls: true,
     lastUpdated: true,
     ignoreDeadLinks: false,
+    markdown: {
+      config: (md) => linkRepositoryFiles(md, rootDir, "main"),
+    },
     head: [["link", { rel: "icon", href: `${base}brand/logo@500x500.png` }]],
     themeConfig: {
       logo: "/brand/logo@500x500.png",

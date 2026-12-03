@@ -31,6 +31,9 @@ jobs:
   # one. Fork pull requests stay hosted, because their code must not run on
   # a runner that holds the private cache.
   #
+  # Each slot keeps its own extracted Bazel repositories, so verify's crate
+  # actions never read files another slot's user extracted.
+  #
   # Self-hosted needs all three: a trusted run, a first attempt, and the
   # SELF_HOSTED_RUNNERS repository variable not set to off. A rerun, including
   # the one watch-self-hosted-queue starts, lands on hosted runners, and
@@ -51,7 +54,7 @@ jobs:
           # enough on hosted runners to fail the install without retries.
           CARGO_NET_RETRY: '10'
         with:
-          install_args: bazel buf go kubeconform node rust cargo:wasm-tools github:open-telemetry/weaver github:rhysd/actionlint cargo:protoc-gen-buffa cargo:protoc-gen-buffa-packaging cargo:cargo-deny
+          install_args: bazel buf go kubeconform node rust github:bytecodealliance/wasm-tools github:open-telemetry/weaver github:rhysd/actionlint cargo:protoc-gen-buffa cargo:protoc-gen-buffa-packaging cargo:cargo-deny
           cache_save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
       - name: Free runner disk

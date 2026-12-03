@@ -83,7 +83,12 @@ fn a_rewrite_that_keeps_the_same_mtime_triggers_recompile() {
     assert_eq!(bundle.rules().count(), 1);
 
     fs::write(&path, "false").expect("rewrite cel");
-    filetime::set_file_mtime(&path, filetime::FileTime::from_system_time(original_mtime)).expect("pin mtime");
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .expect("open rule")
+        .set_times(std::fs::FileTimes::new().set_modified(original_mtime))
+        .expect("pin mtime");
 
     bundle.refresh_if_stale().expect("refresh");
     let ctx = cel_interpreter::Context::default();
@@ -327,7 +332,12 @@ fn evaluator_denies_when_refresh_fails() {
     let evaluator = RealTier2CelEvaluator::new(bundle);
 
     fs::write(&rule_path, "(1 + 2").expect("invalid rewrite");
-    filetime::set_file_mtime(&rule_path, filetime::FileTime::from_system_time(original_mtime)).expect("pin mtime");
+    std::fs::File::options()
+        .write(true)
+        .open(&rule_path)
+        .expect("open rule")
+        .set_times(std::fs::FileTimes::new().set_modified(original_mtime))
+        .expect("pin mtime");
 
     let decision = evaluator.evaluate(&sample_ctx("any"));
     assert_eq!(

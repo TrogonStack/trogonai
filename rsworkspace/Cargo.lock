@@ -94,7 +94,6 @@ dependencies = [
  "bytes",
  "cel-interpreter",
  "clap",
- "filetime",
  "futures",
  "nkeys",
  "opentelemetry",
