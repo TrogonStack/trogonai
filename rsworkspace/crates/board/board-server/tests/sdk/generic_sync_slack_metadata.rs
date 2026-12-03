@@ -192,3 +192,46 @@ async fn registered_slack_edits_use_wire_revisions_and_preserve_new_mention_prof
     assert_eq!(connector.import(&input).send().await?.status(), StatusCode::CONFLICT);
     Ok(())
 }
+
+#[tokio::test]
+async fn registered_slack_null_origin_posts_distinguish_fresh_callbacks_from_legacy_retries() -> anyhow::Result<()> {
+    let connector = registered().await?;
+    let plain = plain_post("legacy-slack-null-retry", "1730000000.000001");
+    let imported: Value = connector
+        .import(&plain)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let root = imported["message"].as_str().context("legacy retry root")?;
+    let mut retry = plain.clone();
+    retry["origin"] = Value::Null;
+    let repeated: Value = connector
+        .import(&retry)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(repeated["message"], root);
+    let mut callback = retry;
+    callback["id"] = json!("fresh-slack-null-origin-callback");
+    callback["text"] = json!("Fresh callback with its source key");
+    let written = connector.import(&callback).send().await?;
+    let status = written.status();
+    let written: Value = written.json().await?;
+    assert_eq!(status, StatusCode::OK, "fresh null-origin Slack callback: {written}");
+    let callback = written["message"].as_str().context("fresh callback")?;
+    assert_ne!(callback, root);
+    let read = connector.read(&format!("/messages/{callback}")).await?;
+    assert!(read["message"]["origin"].is_null());
+    assert_eq!(read["message"]["from"], KEY);
+    let state = connector
+        .fixture
+        .store
+        .thread_state(&connector.fixture.board, root)
+        .await?;
+    assert!(state.root().context("old root")?.slack_origin.is_some());
+    Ok(())
+}
