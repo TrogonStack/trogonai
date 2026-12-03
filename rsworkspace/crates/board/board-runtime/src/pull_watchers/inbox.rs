@@ -177,11 +177,17 @@ impl PullWatchers {
     ) -> Result<InboxEvent> {
         let snapshot = self.snapshot(board, owner).await?;
         snapshot.require_inbox(key)?;
-        let item = snapshot.state.inbox.pending.get(proof.id)
+        let item = snapshot
+            .state
+            .inbox
+            .pending
+            .get(proof.id)
             .filter(|item| item.event.key == key)
             .ok_or(PullWatcherError::NoMatch)?;
         ensure!(
-            item.lease.as_ref().is_some_and(|lease| lease.key == proof.lease && lease.until_ms > now),
+            item.lease
+                .as_ref()
+                .is_some_and(|lease| lease.key == proof.lease && lease.until_ms > now),
             PullWatcherError::StaleLease
         );
         Ok(item.event.clone())

@@ -5,7 +5,24 @@ use board_domain::{
 };
 use trogon_decider_nats::StreamSubjectResolver;
 
-use crate::{Family, Store, access::{AccessError, Caller, SlackRootImport, WriteReceipt}};
+use crate::{
+    Family, ResolveError, Store,
+    access::{AccessError, Caller, SlackRootImport, WriteReceipt},
+};
+
+fn admission_error(error: anyhow::Error) -> anyhow::Error {
+    if error.chain().any(|cause| {
+        matches!(cause.downcast_ref::<ResolveError>(), Some(ResolveError::Displaced))
+            || matches!(
+                cause.downcast_ref::<crate::aggregate::ReadError>(),
+                Some(crate::aggregate::ReadError::Resolve(ResolveError::Displaced))
+            )
+    }) {
+        AccessError::Denied.into()
+    } else {
+        error
+    }
+}
 
 pub struct ConnectorAdmission {
     board: String,
@@ -41,9 +58,15 @@ impl Store {
                 }),
             AccessError::Denied
         );
-        let current = self.admit_connector_source(
-            board, caller, request.key, admission.source.as_str(), request.external_thread,
-        ).await?;
+        let current = self
+            .admit_connector_source(
+                board,
+                caller,
+                request.key,
+                admission.source.as_str(),
+                request.external_thread,
+            )
+            .await?;
         ensure!(current.channel == admission.channel, AccessError::Denied);
         self.import_slack_root(board, caller, request).await
     }
@@ -59,16 +82,26 @@ impl Store {
         let Principal::Workload(workload) = &caller.access.principal else {
             return Err(AccessError::Denied.into());
         };
-        ensure!(caller.profile.is_none() && caller.access.delegated_cap.is_none(), AccessError::Denied);
+        ensure!(
+            caller.profile.is_none() && caller.access.delegated_cap.is_none(),
+            AccessError::Denied
+        );
         let connector_key = ConnectorKey::try_from(key.to_owned())?;
         let source = ExternalChannel::new(&connector_key, external_channel.to_owned())?;
         ensure!(
-            external_thread.strip_prefix(source.as_str()).is_some_and(|suffix| suffix.starts_with(':') && suffix.len() > 1),
+            external_thread
+                .strip_prefix(source.as_str())
+                .is_some_and(|suffix| suffix.starts_with(':') && suffix.len() > 1),
             AccessError::Denied
         );
         let thread = crate::slack_import::root_id(caller, external_thread)?;
         let aggregate = self.aggregate(board, Family::Thread)?;
-        let physical = aggregate.0.subject_resolver().resolve_subject_state(&self.stream, &thread).await?;
+        let physical = aggregate
+            .0
+            .subject_resolver()
+            .resolve_subject_state(&self.stream, &thread)
+            .await
+            .map_err(|error| admission_error(error.into()))?;
         let admission = |channel| ConnectorAdmission {
             board: board.into(),
             owner: caller.access.principal.clone(),
@@ -80,14 +113,21 @@ impl Store {
         if physical.current_position.is_none() {
             ensure!(!self.has_issue_reservation(board, &thread).await?, AccessError::Denied);
             let state = self.board_state(board).await?;
-            let channel = state.connector_source_channel(workload, key, external_channel)
+            let channel = state
+                .connector_source_channel(workload, key, external_channel)
                 .filter(|channel| caller.can_sync(&state, channel, key))
                 .ok_or(AccessError::Denied)?
                 .clone();
             return Ok(admission(channel));
         }
-        let state = self.state::<ThreadState, ThreadEvent>(board, Family::Thread, &thread).await?;
-        let root = state.root().filter(|root| !root.is_deleted()).ok_or(AccessError::Denied)?;
+        let state = self
+            .state::<ThreadState, ThreadEvent>(board, Family::Thread, &thread)
+            .await
+            .map_err(admission_error)?;
+        let root = state
+            .root()
+            .filter(|root| !root.is_deleted())
+            .ok_or(AccessError::Denied)?;
         let metadata = root.slack_origin.as_ref().ok_or(AccessError::Denied)?;
         let channel: ChannelPath = state.channel.as_deref().ok_or(AccessError::Denied)?.parse()?;
         ensure!(
