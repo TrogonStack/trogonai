@@ -31,6 +31,8 @@ mod inspector_tests;
 mod issue_api_tests;
 #[path = "sdk/message_reactions.rs"]
 mod message_reactions_tests;
+#[path = "sdk/provider_sources.rs"]
+mod provider_sources_tests;
 #[path = "sdk/multi_select.rs"]
 mod multi_select_tests;
 #[path = "sdk/slack_delivery.rs"]
