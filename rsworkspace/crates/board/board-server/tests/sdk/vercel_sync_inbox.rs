@@ -226,10 +226,7 @@ async fn slack_inbox_rechecks_workload_scope_registration_and_exact_channel_opt_
     Ok(())
 }
 
-#[tokio::test]
-async fn linked_slack_inbox_round_trips_all_normalized_event_variants_and_long_edits() -> anyhow::Result<()> {
-    let inbox = InboxFixture::start().await?;
-    inbox.register().await?;
+fn normalized_events() -> Vec<Value> {
     let author = json!({"id":format!("{KEY}:user:U0123ABC"),"handle":"ada","name":"Ada",
         "avatar":null,"isBot":false});
     let variants = [
@@ -246,7 +243,7 @@ async fn linked_slack_inbox_round_trips_all_normalized_event_variants_and_long_e
             "body":"Lifecycle details","labels":{"status":"open"},"unset":[],"owns":["status"],
             "reply":null,"createRoot":false,"retitled":false,"author":author}),
     ];
-    let events: Vec<_> = variants
+    variants
         .into_iter()
         .enumerate()
         .map(|(index, mut event)| {
@@ -257,7 +254,14 @@ async fn linked_slack_inbox_round_trips_all_normalized_event_variants_and_long_e
             }
             json!({"id":format!("variant-{index}"),"event":event,"raw":{"fixture":index,"preserve":[1,2,3]}})
         })
-        .collect();
+        .collect()
+}
+
+#[tokio::test]
+async fn linked_slack_inbox_round_trips_all_normalized_event_variants_and_long_edits() -> anyhow::Result<()> {
+    let inbox = InboxFixture::start().await?;
+    inbox.register().await?;
+    let events = normalized_events();
     accepted(
         inbox
             .http
@@ -300,7 +304,27 @@ async fn linked_slack_inbox_validates_the_entire_batch_before_persistence() -> a
     invalid_shape["event"]["message"] = json!(false);
     let mut long_id = event();
     long_id["id"] = json!("界".repeat(301));
-    for invalid in [wrong_namespace, invalid_shape, long_id] {
+    let events = normalized_events();
+    let mut invalid_events = vec![wrong_namespace, invalid_shape, long_id];
+    for (index, object, field) in [
+        (0, "/event", "subthread"),
+        (1, "/event", "subthread"),
+        (2, "/event", "subthread"),
+        (3, "/event", "subthread"),
+        (0, "/event", "context"),
+        (4, "/event", "url"),
+        (4, "/event", "reply"),
+        (0, "/event/author", "avatar"),
+    ] {
+        let mut missing = events[index].clone();
+        missing
+            .pointer_mut(object)
+            .and_then(Value::as_object_mut)
+            .context("required nullable field parent")?
+            .remove(field);
+        invalid_events.push(missing);
+    }
+    for invalid in invalid_events {
         let response = inbox
             .http
             .post(&inbox.inbox)
