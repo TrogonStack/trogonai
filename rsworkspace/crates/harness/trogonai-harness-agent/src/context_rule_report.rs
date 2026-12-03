@@ -24,6 +24,9 @@ use crate::project_context::{InstructionScopeMetadata, StructuredProviderContext
 /// One instruction file and what became of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContextRuleReport {
+    /// What the provider calls the file, to tell two reports apart when
+    /// their paths read alike. It stays in the process; only `path` is sent.
+    pub source: String,
     /// The file, relative to the workspace, `~/` for one under home, or
     /// `../` for one above the workspace.
     pub path: String,
@@ -67,6 +70,7 @@ pub fn reports(
                 .map(|cut| u64::try_from(cut.observed_bytes).unwrap_or(u64::MAX));
             let action = ContextRuleAction::shown(bytes, revision, observed_bytes);
             ContextRuleReport {
+                source: rule.source.clone(),
                 path: relative(&rule.source),
                 scope: Some(rule_scope(&rule.scope)),
                 action,
@@ -74,6 +78,7 @@ pub fn reports(
         })
         .collect();
     reports.extend(structured.omissions.iter().map(|omission| ContextRuleReport {
+        source: omission.source.clone(),
         path: relative(&omission.source),
         scope: None,
         action: ContextRuleAction::Omitted(omission_reason(omission.reason)),
@@ -107,13 +112,17 @@ const fn omission_reason(reason: OmissionReason) -> ContextRuleOmission {
 /// `source` without the part of it that names the machine.
 ///
 /// Inside the workspace it is relative to the workspace, and the workspace
-/// itself is `.`; under home it starts with `~/`; above the workspace it
-/// climbs with `../`. Anywhere else only the file name is kept. A source that is not a path is kept as it is.
+/// itself is `.`; home itself is `~`; above the workspace it climbs with
+/// `../`; elsewhere under home it starts with `~/`. Anywhere else only the
+/// file name is kept. A source that is not a path is kept as it is.
 fn relative_path(source: &str, workspace_root: &Path, home: Option<&str>) -> String {
     let path = Path::new(source);
     // A label rather than a path, such as `HOME` when home is unknown.
     if !is_absolute(path) {
         return source.to_owned();
+    }
+    if home.is_some_and(|home| path == Path::new(home)) {
+        return "~".to_owned();
     }
     // Inside the workspace, or in a directory the workspace sits below.
     if path_inside(workspace_root, path) || path.parent().is_some_and(|parent| path_inside(parent, workspace_root)) {

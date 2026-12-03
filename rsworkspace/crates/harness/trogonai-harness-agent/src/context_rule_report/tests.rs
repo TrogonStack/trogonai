@@ -54,3 +54,8 @@ fn a_label_that_is_not_a_path_is_kept() {
 fn the_workspace_itself_is_a_dot() {
     assert_eq!(relative_path(ROOT, Path::new(ROOT), HOME), ".");
 }
+
+#[test]
+fn home_itself_is_a_tilde() {
+    assert_eq!(relative_path("/home/dev", Path::new(ROOT), HOME), "~");
+}

@@ -76,6 +76,21 @@ fn a_signal_endpoint_is_used_exactly_as_given_and_none_turns_a_signal_off() {
 }
 
 #[test]
+fn a_protocol_named_for_a_signal_with_nowhere_to_go_is_ignored() {
+    let environment = on()
+        .with("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "https://traces.example/ingest")
+        .with("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "http/protobuf")
+        .with("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc")
+        .with("OTEL_METRICS_EXPORTER", "none");
+
+    let config = read(&environment)
+        .expect("traces have an endpoint and a protocol")
+        .expect("traces export");
+    assert_eq!(config.traces_endpoint.as_deref(), Some("https://traces.example/ingest"));
+    assert_eq!(config.logs_endpoint, None);
+}
+
+#[test]
 fn a_protocol_other_than_http_protobuf_is_refused() {
     let environment = on()
         .with("OTEL_EXPORTER_OTLP_ENDPOINT", "https://collector.example")

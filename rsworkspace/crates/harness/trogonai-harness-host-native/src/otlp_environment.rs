@@ -195,16 +195,20 @@ fn exporter_config(
         if !exporter.split(',').any(|one| one.trim().eq_ignore_ascii_case("otlp")) {
             return Ok(None);
         }
+        let Some(endpoint) = var(&format!("OTEL_EXPORTER_OTLP_{upper}_ENDPOINT")).or_else(|| {
+            base.as_ref()
+                .map(|base| format!("{}/{path}", base.trim_end_matches('/')))
+        }) else {
+            // A signal with nowhere to go is off, whatever protocol is named.
+            return Ok(None);
+        };
         let protocol = var(&format!("OTEL_EXPORTER_OTLP_{upper}_PROTOCOL")).or_else(|| generic_protocol.clone());
         if let Some(protocol) = protocol
             && protocol != PROTOCOL
         {
             return Err(SelectionError::UnsupportedProtocol { signal: name, protocol });
         }
-        Ok(var(&format!("OTEL_EXPORTER_OTLP_{upper}_ENDPOINT")).or_else(|| {
-            base.as_ref()
-                .map(|base| format!("{}/{path}", base.trim_end_matches('/')))
-        }))
+        Ok(Some(endpoint))
     };
     let traces_endpoint = signal("traces", "v1/traces")?;
     let metrics_endpoint = signal("metrics", "v1/metrics")?;

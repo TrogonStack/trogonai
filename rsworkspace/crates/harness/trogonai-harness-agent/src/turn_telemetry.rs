@@ -401,7 +401,7 @@ impl TurnTelemetry {
         let scope = self.scope(context);
         let mut omitted = held(&self.omitted_rules);
         for report in reports {
-            if matches!(report.action, ContextRuleAction::Omitted(_)) && !omitted.insert(report.path.clone()) {
+            if matches!(report.action, ContextRuleAction::Omitted(_)) && !omitted.insert(report.source.clone()) {
                 continue;
             }
             self.sink.record(TelemetryRecord::ContextRule(ContextRuleRecord {

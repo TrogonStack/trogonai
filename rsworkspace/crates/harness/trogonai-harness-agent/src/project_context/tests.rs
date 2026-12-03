@@ -346,6 +346,15 @@ fn rules_beyond_the_total_limit_keep_the_global_one_and_the_nearest_one() {
     }));
     let context = structured.context;
 
+    assert!(
+        structured
+            .omissions
+            .iter()
+            .any(|omission| omission.source == "/home/dev/repo/AGENTS.md"
+                && omission.reason == OmissionReason::TotalLimit),
+        "the rule left out is recorded, for telemetry: {:?}",
+        structured.omissions
+    );
     let content = context.content.expect("rules were found");
     assert!(content.contains(&"g".repeat(400)), "the global rule stays");
     assert!(content.contains(&"c".repeat(400)), "the nearest rule stays");
@@ -618,6 +627,7 @@ mod rule_reports {
         assert_eq!(
             context.rule_reports[0],
             ContextRuleReport {
+                source: "/home/dev/repo/AGENTS.md".to_owned(),
                 path: "AGENTS.md".to_owned(),
                 scope: None,
                 action: ContextRuleAction::Omitted(ContextRuleOmission::Symlink),

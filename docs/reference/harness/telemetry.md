@@ -113,8 +113,8 @@ the turn.
   tool call touched a path under the file's directory
   (`load_reason=tool_target`). It says what became of the file
   (`action=loaded|truncated|omitted`, with `omission_reason` when it was left
-  out), its `path` (`.` when the omission is about the workspace itself,
-  such as `omission_reason=home_outside_workspace`), `scope` (`global`, `ancestor`, `workspace`, `subtree`),
+  out), its `path` (`.` for the workspace itself and `~` for home itself,
+  as in `omission_reason=home_outside_workspace`), `scope` for a file shown (`global`, `ancestor`, `workspace`, `subtree`),
   `bytes` shown, `observed_bytes` when cut short, and `revision`, the SHA-256
   of what the model saw. Never the file's text.
 

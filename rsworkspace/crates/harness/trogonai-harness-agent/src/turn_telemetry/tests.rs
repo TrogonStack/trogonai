@@ -242,6 +242,7 @@ fn a_request_a_tool_sent_hangs_under_its_call_even_after_the_call_ended() {
 
 fn report(path: &str) -> ContextRuleReport {
     ContextRuleReport {
+        source: format!("/home/dev/repo/{path}"),
         path: path.to_owned(),
         scope: Some(trogonai_harness_telemetry::ContextRuleScope::Subtree),
         action: trogonai_harness_telemetry::ContextRuleAction::Loaded {
@@ -296,6 +297,7 @@ fn a_request_outside_any_turn_reports_no_instruction_files() {
 fn a_file_left_out_is_reported_once_a_turn_however_many_steps_find_it() {
     let (turn, sink) = turn();
     let omitted = ContextRuleReport {
+        source: "/home/dev/repo/crates/AGENTS.md".to_owned(),
         path: "crates/AGENTS.md".to_owned(),
         scope: None,
         action: trogonai_harness_telemetry::ContextRuleAction::Omitted(

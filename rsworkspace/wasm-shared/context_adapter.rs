@@ -164,6 +164,7 @@ fn rule_reports(batch: &wit::InstructionBatch) -> Vec<ContextRuleReport> {
                 .map(|cut| cut.observed_bytes);
             let action = ContextRuleAction::shown(bytes, revision, observed_bytes);
             ContextRuleReport {
+                source: included.source.id.clone(),
                 path: included.source.label.clone(),
                 scope: Some(match included.scope {
                     wit::InstructionScope::Global => ContextRuleScope::Global,
@@ -176,6 +177,7 @@ fn rule_reports(batch: &wit::InstructionBatch) -> Vec<ContextRuleReport> {
         })
         .collect();
     reports.extend(batch.omissions.iter().map(|omission| ContextRuleReport {
+        source: omission.source.id.clone(),
         path: omission.source.label.clone(),
         scope: None,
         action: ContextRuleAction::Omitted(match omission.reason {

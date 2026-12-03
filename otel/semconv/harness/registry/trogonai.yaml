@@ -229,7 +229,7 @@ groups:
         requirement_level: required
       - ref: trogonai.context.rule.scope
         requirement_level:
-          conditionally_required: when the file was found
+          conditionally_required: when the file was loaded or truncated; an omitted file has no scope
       - ref: trogonai.context.rule.omission_reason
         requirement_level:
           conditionally_required: when the action is `omitted`

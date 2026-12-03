@@ -1463,6 +1463,14 @@ fn cap_project_instructions_total(
         }
         write!(omitted_names, "{}", ModelScalar::encode(&rule.source)).expect(WRITE_INTO_STRING_CANNOT_FAIL);
         omitted_count += 1;
+        // The marker and the notice below already tell the model and the
+        // person; this keeps the record for telemetry.
+        if scratch.omissions.len() < RETAINED_OMISSION_COUNT {
+            scratch.omissions.push(ContextOmissionInput {
+                source: rule.source.clone(),
+                reason: OmissionReason::TotalLimit,
+            });
+        }
     }
 
     let mut capped = String::new();
