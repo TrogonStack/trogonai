@@ -414,7 +414,7 @@ fn upstream_v2_reads_the_turn_usage_from_its_draft_usage_member() {
     let SessionUpdate::StateUpdate(StateUpdate::Idle(idle)) = read else {
         panic!("the turn end was read as {read:?}");
     };
-    let mut expected = Usage::new(14, 10, 4);
+    let mut expected = Usage::new(14, 7, 4);
     expected.cached_write_tokens = Some(3);
     assert_eq!(idle.usage.map(|usage| *usage), Some(expected));
 }

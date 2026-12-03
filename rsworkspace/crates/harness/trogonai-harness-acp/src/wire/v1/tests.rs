@@ -463,7 +463,7 @@ fn a_prompt_answer_carries_the_draft_acp_usage_member_clients_read() {
 
     let response: agent_client_protocol_schema::v1::PromptResponse =
         serde_json::from_str(&rendered).expect("the answer parses as an ACP prompt response");
-    let mut expected = agent_client_protocol_schema::v1::Usage::new(14, 10, 4);
+    let mut expected = agent_client_protocol_schema::v1::Usage::new(14, 4, 4);
     expected.thought_tokens = Some(2);
     expected.cached_read_tokens = Some(6);
     assert_eq!(response.usage, Some(expected));

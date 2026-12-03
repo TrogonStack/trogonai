@@ -347,16 +347,22 @@ pub(crate) fn prompt_response(reason: StopReason, usage: Option<ProviderUsage>) 
 /// out the input or output count the draft requires: a missing count is not a
 /// zero.
 ///
-/// The runtime's input count already holds the cached prompt and its output
-/// count the reasoning, so the total is the two added together and the cache
-/// and thought counts are parts of them, as the draft describes.
+/// The draft's total is the sum of its token types, so its `inputTokens` is
+/// the uncached prompt alone, beside the cache counts, as the reference ACP
+/// agents send it. The runtime's input count holds the whole prompt, cached
+/// or not, so the cache counts come off it here and the total is the
+/// runtime's input plus output. Thought tokens stay a part of the output, as
+/// the runtime and those agents both count them.
 pub(super) fn spec_usage_member(usage: ProviderUsage) -> String {
     let (Some(input), Some(output)) = (usage.input_tokens, usage.output_tokens) else {
         return String::new();
     };
+    let uncached = input
+        .saturating_sub(usage.cache_read_tokens.unwrap_or(0))
+        .saturating_sub(usage.cache_write_tokens.unwrap_or(0));
     let counts = counts_object(&[
         ("totalTokens", Some(input.saturating_add(output))),
-        ("inputTokens", Some(input)),
+        ("inputTokens", Some(uncached)),
         ("outputTokens", Some(output)),
         ("thoughtTokens", usage.reasoning_tokens),
         ("cachedReadTokens", usage.cache_read_tokens),
