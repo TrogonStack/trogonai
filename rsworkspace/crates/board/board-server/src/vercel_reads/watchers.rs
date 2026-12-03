@@ -79,7 +79,7 @@ async fn own(reads: &Reads, headers: HeaderMap) -> Result<Caller, ReadError> {
     Ok(caller)
 }
 
-fn registration_owner(reads: &Reads, registration: &Registration) -> String {
+pub(super) fn registration_owner(reads: &Reads, registration: &Registration) -> String {
     if let Some(id) = registration.workflow_repository_id() {
         return format!("github:repo:{id}");
     }
