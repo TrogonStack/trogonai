@@ -46,8 +46,8 @@ use crate::upstream_leg::{AfterDiscard, UpstreamLeg};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use trogon_sandbox_contract::SecretName;
 use trogon_sandbox_contract::{
-    CredentialInjection, CredentialTransform, EgressCredential, HeaderMatcher, HttpMethod, MatchRule, OidcToken,
-    QueryMatcher, RefusedRequest, StringMatcher,
+    CredentialInjection, CredentialTransform, EgressCredential, HeaderMatcher, MatchRule, OidcToken, QueryMatcher,
+    StringMatcher,
 };
 use url::Url;
 
@@ -57,11 +57,8 @@ use crate::egress_record::FlowRecords;
 use crate::framed_head::{AnsweredRequest, FramedAnswer};
 use crate::header_mutator::mutated;
 use crate::header_syntax::is_header_value;
-use crate::request_body::{RequestBody, StreamedBody};
 use crate::request_decision::{RequestAllow, RequestDenial, ResponseHook};
-use crate::request_filter::{
-    RequestChecks, RequestDecision, RequestScheme, RequestView, TargetForms, without_hop_by_hop,
-};
+use crate::request_filter::{RequestChecks, TargetForms, without_hop_by_hop};
 use crate::request_line::{LineEnd, PRI, Preface, RequestLine};
 use crate::response_relay::{self, Connection, HopByHop, Relayed, ResponseScrub};
 use crate::secret_substitution::{Scanner, SubstitutionScope};
@@ -74,11 +71,13 @@ pub(crate) use body_scan::{
     RelayedBody, relay_rechunked_body, relay_rechunked_body_without_trailers, relay_scanned_body,
     relay_scanned_body_without_trailers,
 };
+mod request_check;
 pub(crate) use constants::{
     CLIENT_READ_BYTES, FORWARDED_HOST_HEADER, FORWARDED_PATH_HEADER, FORWARDED_PORT_HEADER, FORWARDED_SCHEME_HEADER,
     REQUEST_HEAD_LIMIT, SANDBOX_OIDC_TOKEN_HEADER,
 };
 use constants::{MAX_CHUNK_EXTENSION_BYTES, MAX_REQUEST_BODY_LINE_BYTES, MAX_REQUEST_TRAILER_BYTES, READY_BYTES_LIMIT};
+use request_check::{Checked, check_request};
 
 /// What became of the tunnel when a request was answered without being
 /// forwarded.
@@ -922,105 +921,6 @@ where
         Ok(None) => Ok(CheckedRead::Closed),
         Err(error) => Err(error),
     }
-}
-
-enum Checked {
-    Forward(Box<ParsedRequest>),
-    Refuse(RefusalError),
-    Deny(RequestDenial),
-}
-
-async fn check_request<S>(
-    mut request: ParsedRequest,
-    stream: &mut S,
-    buf: &mut Vec<u8>,
-    guard: &RequestGuard,
-) -> Checked
-where
-    S: AsyncRead + AsyncWrite + Unpin + Send,
-{
-    let Some(checks) = &guard.checks else {
-        return Checked::Forward(Box::new(request));
-    };
-    let (Ok(host), Ok(method)) = (Host::new(guard.target.host()), HttpMethod::new(&request.method)) else {
-        return Checked::Refuse(RefusalError::RequestDenied);
-    };
-    let chunked = matches!(request_framing(&request.headers), Ok(Framing::Chunked));
-    let continued = AtomicBool::new(false);
-    let query = request.target.split_once('?').map(|(_, query)| query);
-    let decision = match request.pending {
-        Some(pending) => {
-            let source = StreamedBody::new(
-                &mut *stream,
-                &mut *buf,
-                pending.incoming,
-                expects_continue(&request.headers),
-                &continued,
-            );
-            checks
-                .decide(&RequestView {
-                    host: &host,
-                    port: guard.target.port(),
-                    method: &method,
-                    path: &request.path,
-                    query,
-                    sni: guard.client_sni.as_deref(),
-                    headers: &request.headers,
-                    body: Some(RequestBody::streamed(&source)),
-                    scheme: RequestScheme::Https,
-                    forms: Some(&request.forms),
-                })
-                .await
-        }
-        None => {
-            checks
-                .decide(&RequestView {
-                    host: &host,
-                    port: guard.target.port(),
-                    method: &method,
-                    path: &request.path,
-                    query,
-                    sni: guard.client_sni.as_deref(),
-                    headers: &request.headers,
-                    body: Some(RequestBody::new(&request.raw[request.header_block_len..], chunked)),
-                    scheme: RequestScheme::Https,
-                    forms: Some(&request.forms),
-                })
-                .await
-        }
-    };
-    if continued.load(Ordering::SeqCst)
-        && let Some(pending) = request.pending.as_mut()
-    {
-        pending.continued = true;
-    }
-    let reason = match &decision {
-        RequestDecision::DenyWith(denial) => denial.denial_reason().to_string(),
-        _ => RequestDenial::new().denial_reason().to_string(),
-    };
-    let denied = match decision {
-        RequestDecision::Allow => return Checked::Forward(Box::new(request)),
-        RequestDecision::AllowWith(allow) => {
-            return match request.with_allow(&allow) {
-                Ok(edited) => Checked::Forward(Box::new(edited)),
-                Err(refusal) => Checked::Refuse(refusal),
-            };
-        }
-        RequestDecision::DenyWith(denial) => Checked::Deny(denial),
-        _ => Checked::Refuse(RefusalError::RequestDenied),
-    };
-    let port = guard.target.port();
-    let authority = match port {
-        443 => guard.target.host().to_string(),
-        port => format!("{}:{port}", guard.target.host()),
-    };
-    let refused = RefusedRequest::new(
-        &request.method,
-        &format!("https://{authority}{}", request.target),
-        &reason,
-    );
-    checks.report_denied(guard.target.host(), port, refused).await;
-    denied
 }
 
 pub(crate) async fn answer_denial<S>(
@@ -3065,6 +2965,8 @@ where
     }
 }
 
+#[cfg(test)]
+mod check_tests;
 #[cfg(test)]
 mod edge_tests;
 

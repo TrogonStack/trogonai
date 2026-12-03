@@ -324,6 +324,9 @@ reader never mistakes its absence for `allow`. An `IpRange` is CIDR notation; an
 CIDR range, a single address, or an address with a port that allows that destination on that port only. A `DomainPattern` is a host, a
 `*.` wildcard, or `*`, with an optional `Port`; a `Host` is a lowercase DNS name
 or an IP address in WHATWG form, and an IPv4-mapped IPv6 address reads as IPv4.
+A `RequestRuleAction` is `allow`, `deny`, or `allow_up_to` with a `CallLimit`:
+at least one request in a fixed window of 1 to 86400 seconds, written
+`{"allow_up_to": {"maximum": 60, "window_seconds": 3600}}`.
 `HttpMethod`, `HeaderName`, `HeaderValue`, and `PathPrefix` bound and normalize
 what a request rule names, and the matcher DSL and credential injection reuse
 `HttpMethod` and `HeaderName`. A `ForwardUrl` is a URL with no query or

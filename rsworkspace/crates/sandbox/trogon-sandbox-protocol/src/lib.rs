@@ -363,7 +363,8 @@ pub use redispatch_guard::RedispatchGuard;
 pub use registry_handoff::RegistryHandoff;
 pub use reject_unsupported_privileged::reject_unsupported_privileged;
 pub use request_rule_matching::{
-    evaluate_request_rules, header_condition_is_met_by, path_prefix_covers, request_rule_matches, request_rule_selects,
+    evaluate_request_rules, first_matching_request_rule, header_condition_is_met_by, path_prefix_covers,
+    request_rule_matches, request_rule_selects,
 };
 pub use request_site::RequestSite;
 pub use request_summary::RequestSummary;

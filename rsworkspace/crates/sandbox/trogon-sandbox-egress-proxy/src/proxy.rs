@@ -13,12 +13,13 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 use trogon_sandbox_contract::{
-    AddressDenialClass, CredentialTransform, DomainRuleAction, EgressViolationReason, LeaseId, NetworkPolicy,
-    OpaqueTunnelPolicy, RequestForward, SandboxId, TenantId,
+    AddressDenialClass, CredentialTransform, DomainRuleAction, EgressViolationReason, NetworkPolicy,
+    OpaqueTunnelPolicy, RequestForward,
 };
 use trogon_sandbox_contract::{DenyReason, EgressAllowance, EgressCarriage, NetworkOptions};
 use trogon_sandbox_contract::{Host, Port};
 
+use crate::call_counters::CallCounters;
 use crate::credential_source::CredentialSource;
 use crate::decider::Decider;
 use crate::deny_explanation::{deny_explanation, opaque_tunnels, standard_reason};
@@ -26,7 +27,6 @@ use crate::dial::{self, LegAddresses, UpstreamMarking};
 use crate::egress_record::{AllowedDestination, EgressRecorder, FlowRecords};
 use crate::header_mutator::HeaderMutator;
 use crate::live_flows::{FlowFacts, LiveFlows};
-use crate::oidc_signer::OidcSigner;
 use crate::opaque_tunnel::{self, FirstBytes};
 use crate::parent_pool::ParentPool;
 use crate::policy::{Decision, Ruling, allow_rests_on_sni, decide, rule};
@@ -54,34 +54,8 @@ pub use crate::constants::{MAX_SNIFF_BYTES, SNIFF_TIMEOUT};
 pub use crate::denial::Denial;
 pub use crate::proxy_outcome::ProxyOutcome;
 
-/// This running proxy process's own identity, used to mint the `iss`/`sub`/
-/// `tenant_id`/`lease_id` claims of every [`trogon_sandbox_contract::OidcToken`]
-/// minted for a `Forward` domain rule's matched requests. Deliberately
-/// separate from [`RequestForward`] (see that type's doc comment): a
-/// `NetworkPolicy` is author-declared and can be reused across many leases,
-/// while these fields are this specific running process's runtime context.
-pub struct OidcIdentityContext {
-    pub signer: OidcSigner,
-    pub issuer: String,
-    pub subject: SandboxId,
-    pub tenant_id: TenantId,
-    pub lease_id: LeaseId,
-}
-
-impl OidcIdentityContext {
-    /// An identity for a process that was given none, minting under placeholder
-    /// claims. The caller supplies the signer.
-    pub fn unconfigured(signer: OidcSigner, issuer: &str) -> io::Result<Self> {
-        const PLACEHOLDER: &str = "unconfigured";
-        Ok(Self {
-            signer,
-            issuer: issuer.to_string(),
-            subject: SandboxId::new(PLACEHOLDER).map_err(io::Error::other)?,
-            tenant_id: TenantId::new(PLACEHOLDER).map_err(io::Error::other)?,
-            lease_id: LeaseId::new(PLACEHOLDER),
-        })
-    }
-}
+mod oidc_identity_context;
+pub use oidc_identity_context::OidcIdentityContext;
 
 /// Bundles the TLS-intercept dependencies [`handle_connection`] needs on the
 /// `Transform`/`Forward` domain-rule path, so callers building these once per
@@ -111,6 +85,9 @@ pub struct TlsInterceptContext {
     pub parent_pool: ParentPool,
     pub live_flows: Option<Arc<LiveFlows>>,
     pub records: Option<Arc<EgressRecorder>>,
+    /// The counts of the policy's capped request rules, kept for the life of
+    /// the process; see [`CallCounters`].
+    pub call_counters: Arc<CallCounters>,
 }
 
 impl TlsInterceptContext {
@@ -119,6 +96,7 @@ impl TlsInterceptContext {
     pub fn request_checks(&self, policy: &NetworkPolicy) -> Option<RequestChecks> {
         RequestChecks::assembled(
             policy,
+            &self.call_counters,
             self.request_filter.as_ref(),
             self.request_denials.as_ref(),
             self.plaintext_header_set,
@@ -155,6 +133,7 @@ impl TlsInterceptContext {
             parent_pool: ParentPool::default(),
             live_flows: None,
             records: None,
+            call_counters: Arc::default(),
         }
     }
 

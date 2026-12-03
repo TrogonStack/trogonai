@@ -10,13 +10,15 @@
 
 use std::borrow::Cow;
 use std::sync::Arc;
+use std::time::Instant;
 
 use async_trait::async_trait;
 use trogon_sandbox_contract::Host;
-use trogon_sandbox_contract::{HttpMethod, NetworkPolicy, RefusedRequest};
+use trogon_sandbox_contract::{EgressViolationReason, HttpMethod, NetworkPolicy, RefusedRequest};
 use trogon_sandbox_contract::{RequestRule, RequestRuleAction};
-use trogon_sandbox_protocol::{RequestSummary, evaluate_request_rules};
+use trogon_sandbox_protocol::{RequestSummary, first_matching_request_rule};
 
+use crate::call_counters::CallCounters;
 use crate::header_mutator::HeaderMutator;
 use crate::header_syntax::fold_header_name;
 use crate::proxy_headers::without_proxy_headers;
@@ -126,17 +128,20 @@ pub trait RequestFilter: Send + Sync {
 }
 
 /// The `request_rules` of a policy: the first rule that matches decides, and
-/// a request no rule matches is allowed.
+/// a request no rule matches is allowed. A rule that allows up to a call
+/// limit counts in `counters`, which outlive the connection.
 #[derive(Debug, Clone)]
 pub struct PolicyRequestFilter {
     rules: Vec<RequestRule>,
+    counters: Arc<CallCounters>,
 }
 
 impl PolicyRequestFilter {
-    pub fn from_policy(policy: &NetworkPolicy) -> Option<Self> {
+    pub fn from_policy(policy: &NetworkPolicy, counters: &Arc<CallCounters>) -> Option<Self> {
         match policy {
             NetworkPolicy::UserDefined { request_rules, .. } if !request_rules.is_empty() => Some(Self {
                 rules: request_rules.clone(),
+                counters: Arc::clone(counters),
             }),
             _ => None,
         }
@@ -153,9 +158,16 @@ impl RequestFilter for PolicyRequestFilter {
             path: request.path,
             headers: request.headers,
         };
-        match evaluate_request_rules(&self.rules, &summary) {
+        let Some(rule) = first_matching_request_rule(&self.rules, &summary) else {
+            return RequestDecision::Allow;
+        };
+        match rule.action {
             RequestRuleAction::Allow => RequestDecision::Allow,
             RequestRuleAction::Deny => RequestDecision::Deny,
+            RequestRuleAction::AllowUpTo(limit) if self.counters.admit(rule, limit, Instant::now()) => {
+                RequestDecision::Allow
+            }
+            RequestRuleAction::AllowUpTo(limit) => RequestDecision::DenyWith(RequestDenial::call_limit_reached(limit)),
         }
     }
 }
@@ -191,13 +203,13 @@ impl RequestFilter for AllOf {
 /// can be recorded as a violation.
 #[async_trait]
 pub trait DeniedRequestObserver: Send + Sync {
-    async fn request_denied(&self, host: &str, port: u16, request: RefusedRequest);
+    async fn request_denied(&self, host: &str, port: u16, request: RefusedRequest, reason: EgressViolationReason);
 }
 
 #[async_trait]
 impl DeniedRequestObserver for ViolationReporter {
-    async fn request_denied(&self, host: &str, port: u16, request: RefusedRequest) {
-        self.report_request_denied(host, port, request).await;
+    async fn request_denied(&self, host: &str, port: u16, request: RefusedRequest, reason: EgressViolationReason) {
+        self.report_request_denied(host, port, request, reason).await;
     }
 }
 
@@ -224,6 +236,7 @@ impl RequestChecks {
     /// neither exists, so connections nothing applies to are left alone.
     pub(crate) fn assembled(
         policy: &NetworkPolicy,
+        counters: &Arc<CallCounters>,
         custom: Option<&Arc<dyn RequestFilter>>,
         observer: Option<&Arc<dyn DeniedRequestObserver>>,
         plaintext_header_set: bool,
@@ -231,7 +244,7 @@ impl RequestChecks {
         plaintext_header_mutator: Option<&Arc<dyn HeaderMutator>>,
     ) -> Option<Self> {
         let mut filters: Vec<Arc<dyn RequestFilter>> = Vec::new();
-        if let Some(rules) = PolicyRequestFilter::from_policy(policy) {
+        if let Some(rules) = PolicyRequestFilter::from_policy(policy, counters) {
             filters.push(Arc::new(rules));
         }
         if let Some(custom) = custom {
@@ -317,9 +330,15 @@ impl RequestChecks {
         }
     }
 
-    pub(crate) async fn report_denied(&self, host: &str, port: u16, request: RefusedRequest) {
+    pub(crate) async fn report_denied(
+        &self,
+        host: &str,
+        port: u16,
+        request: RefusedRequest,
+        reason: EgressViolationReason,
+    ) {
         if let Some(observer) = &self.observer {
-            observer.request_denied(host, port, request).await;
+            observer.request_denied(host, port, request, reason).await;
         }
     }
 }

@@ -61,6 +61,25 @@ What a record does not promise:
   finished; a request that failed midway lists the ones in its head.
 - Refusals stay on the violation subject and are not recorded here.
 
+## Call limits
+
+A request rule whose action is `allow_up_to` lets through at most `maximum`
+matching requests in each window of `window_seconds`. The window opens with the
+first matching request, and the request past the limit is answered `429` with
+the limit in the body and reported as a `call_limit_reached` violation. Only
+requests the proxy can read are counted: plain HTTP, and HTTPS it terminates. A
+request the rule does not match, or that an earlier rule decides, is not
+counted.
+
+The counts live in the proxy process, which serves one lease:
+
+- A proxy that restarts opens every window afresh, so each restart can let up to
+  one more window of requests through. Keeping the counts in NATS would cost a
+  round trip on every capped request.
+- A rule is counted by what it says, not by its place in the list. A policy
+  replacement that keeps a rule keeps its count; one that changes the rule, its
+  limit included, starts a new count.
+
 The `fuzzing` feature exposes `fuzz_support`, entry points that feed untrusted bytes to the HTTP request
 parsers. It is for fuzz targets and is not meant for production builds.
 
