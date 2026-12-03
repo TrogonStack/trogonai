@@ -6,7 +6,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use super::{Entry, Lease, PullWatcherError, PullWatchers, WatchSnapshot, constants::RETRIES};
+use super::{
+    Entry, Lease, PullWatcherError, PullWatchers, WatchSnapshot,
+    constants::{LEASE_MS, MAX_TRIES, RETRIES},
+};
 
 pub struct InboxPushInput {
     pub platform_id: String,
@@ -216,19 +219,26 @@ impl PullWatchers {
                 .filter(|item| visible.contains(&item.event.id))
                 .take(limit)
             {
+                let attempt = head.attempts + u8::from(head.lease.is_some());
+                if attempt >= MAX_TRIES {
+                    changes.push(InboxChange::Remove(head.event.id.clone()));
+                    continue;
+                }
                 let mut entropy = [0u8; 16];
                 getrandom::fill(&mut entropy).map_err(|_| anyhow::anyhow!("inbox lease entropy unavailable"))?;
                 let token = hex::encode(entropy);
                 leased.push(InboxMatch {
                     event: head.event.clone(),
                     lease: token.clone(),
-                    attempt: head.attempts,
+                    attempt,
                 });
                 changes.push(InboxChange::Set(PendingInbox {
                     lease: Some(Lease {
                         key: token,
-                        until_ms: now.saturating_add(super::constants::LEASE_MS),
+                        until_ms: now.saturating_add(LEASE_MS),
                     }),
+                    attempts: attempt,
+                    retry_at_ms: None,
                     ..head.clone()
                 }));
             }
@@ -247,7 +257,7 @@ impl PullWatchers {
         id: &str,
         token: &str,
         disposition: InboxDisposition,
-        _now: u64,
+        now: u64,
     ) -> Result<()> {
         for _ in 0..RETRIES {
             let snapshot = self.snapshot(board, owner).await?;
@@ -263,14 +273,19 @@ impl PullWatchers {
                 item.lease.as_ref().is_some_and(|lease| lease.key == token),
                 PullWatcherError::StaleLease
             );
-            ensure!(
-                matches!(disposition, InboxDisposition::Complete),
-                "inbox retries are unavailable"
-            );
-            if self
-                .append(&snapshot, Entry::InboxChanged(vec![InboxChange::Remove(id.into())]))
-                .await?
-            {
+            let attempts = item.attempts + 1;
+            let change = if matches!(disposition, InboxDisposition::Retry) && attempts < MAX_TRIES {
+                let delay = (1_000u64 << (attempts - 1)).min(30_000);
+                InboxChange::Set(PendingInbox {
+                    attempts,
+                    lease: None,
+                    retry_at_ms: Some(now.saturating_add(delay)),
+                    ..item.clone()
+                })
+            } else {
+                InboxChange::Remove(id.into())
+            };
+            if self.append(&snapshot, Entry::InboxChanged(vec![change])).await? {
                 return Ok(());
             }
         }
