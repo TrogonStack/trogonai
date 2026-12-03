@@ -136,7 +136,7 @@ jobs:
     # drives a real daemon and has only run on hosted runners, and the
     # subprocess suite needs the user namespaces bubblewrap uses, which a slot
     # has not been shown to allow, so both stay hosted.
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

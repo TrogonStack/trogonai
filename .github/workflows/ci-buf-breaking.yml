@@ -27,7 +27,7 @@ jobs:
     # Trusted runs go straight to the sunny-go self-hosted runners and wait for
     # a slot there instead of in the organization's hosted queue, the
     # bottleneck on the Free plan. Buf comes from mise and needs no sudo. Fork pull requests stay hosted.
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

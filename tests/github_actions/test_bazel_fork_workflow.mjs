@@ -42,15 +42,28 @@ test('Bazel result runs fast validation by default and gates the full suites on 
   ]) {
     const context = { github: { event_name: event, event: { pull_request: { labels: labels.map((name) => ({ name })) } } } };
     context.env = { FULL_BAZEL: evaluate(bazel.env.FULL_BAZEL, context) };
-    // Nothing chooses a runner in front of the jobs: trusted runs go straight
-    // to the self-hosted label and fork pull requests stay hosted.
+    // Nothing chooses a runner in front of the jobs: trusted first attempts go
+    // straight to the self-hosted label, and fork pull requests, reruns and
+    // runs with SELF_HOSTED_RUNNERS=off stay hosted.
     assert.equal(bazel.jobs['choose-runner'], undefined);
     assert.equal(bazel.jobs.verify.needs, undefined);
-    for (const [head, label] of [['example/project', 'sunny-go-trogonstack-linux-x64'], ['contributor/project', 'ubuntu-latest']]) {
-      const placed = { ...context, github: { ...context.github, repository: 'example/project', event: { pull_request: { ...context.github.event.pull_request, head: { repo: { full_name: head } } } } } };
-      const expected = event === 'pull_request' ? label : 'sunny-go-trogonstack-linux-x64';
+    const self = 'sunny-go-trogonstack-linux-x64';
+    for (const [head, attempt, variable, selfHosted] of [
+      ['example/project', 1, 'on', true], ['example/project', 1, undefined, true],
+      ['example/project', 2, 'on', false], ['example/project', 1, 'off', false],
+      ['contributor/project', 1, 'on', false], ['contributor/project', 2, 'off', false],
+    ]) {
+      const placed = {
+        ...context,
+        github: { ...context.github, repository: 'example/project', run_attempt: attempt, event: { pull_request: { ...context.github.event.pull_request, head: { repo: { full_name: head } } } } },
+        vars: variable === undefined ? {} : { SELF_HOSTED_RUNNERS: variable },
+      };
+      const expected = (event === 'pull_request' ? selfHosted : attempt === 1 && variable !== 'off') ? self : 'ubuntu-latest';
       assert.equal(evaluate(bazel.jobs.verify['runs-on'], placed), expected);
       assert.equal(evaluate(gate['runs-on'], placed), expected);
+      // The watcher runs only when verify itself was sent to self-hosted.
+      const watched = evaluate(bazel.jobs['watch-self-hosted-queue'].if, placed);
+      assert.equal(watched, String(mode && expected === self), `${event} ${head} ${attempt} ${variable}`);
     }
     assert.equal(evaluate(bazel.jobs.verify.if, context), String(mode));
     assert.equal(evaluate(fast.if, context), String(!mode));
@@ -64,6 +77,34 @@ test('Bazel result runs fast validation by default and gates the full suites on 
       assert.deepEqual(called.on.push.branches, ['main']);
     }
   }
+});
+
+test('the queue watcher starts beside verify and requeues through a workflow that outlives it', () => {
+  const watcher = bazel.jobs['watch-self-hosted-queue'];
+  assert.equal(watcher.needs, undefined);
+  assert.equal(watcher['runs-on'], 'ubuntu-latest');
+  assert.deepEqual(watcher.permissions, { actions: 'write' });
+  const step = watcher.steps.find((item) => item.uses?.startsWith('TrogonStack/github-actions/actions/runs-on-fallback-watch-queue@'));
+  assert.equal(step.with['job-name'], 'verify');
+  assert.equal(step.with['requeue-workflow'], 'ci-requeue.yml');
+  assert.ok(!bazel.jobs.result.needs.includes('watch-self-hosted-queue'));
+  const requeue = workflows.find((workflow) => workflow.name === 'CI Requeue');
+  assert.deepEqual(requeue.permissions, { actions: 'write' });
+  assert.ok(requeue.jobs.rerun.steps.some((item) => item.with?.['workflow-path'] === '.github/workflows/ci-bazel.yml'));
+});
+
+test('every trusted runner expression falls back to hosted on reruns and when the variable is off', () => {
+  const files = fs.readdirSync(path.join(root, '.github/workflows')).filter((file) => file.endsWith('.yml'));
+  let pinned = 0;
+  for (const file of files) {
+    const text = fs.readFileSync(path.join(root, '.github/workflows', file), 'utf8');
+    for (const line of text.split('\n').filter((item) => item.includes('sunny-go-trogonstack-linux-x64') && item.includes('runs-on:'))) {
+      pinned += 1;
+      assert.match(line, /github\.run_attempt == 1 && vars\.SELF_HOSTED_RUNNERS != 'off'/, `${file}: ${line}`);
+      assert.match(line, /\|\| 'ubuntu-latest' \}\}$/, `${file}: ${line}`);
+    }
+  }
+  assert.ok(pinned > 0);
 });
 
 test('Dylint runs on every pull request and its result gates the fast path too', () => {
