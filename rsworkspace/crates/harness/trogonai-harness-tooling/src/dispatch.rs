@@ -20,8 +20,8 @@ use trogonai_harness_contracts::{
     ReadTracker, Tool, ToolContext, ToolError, ToolObservations, ToolOutcome, ToolSpec,
 };
 use trogonai_harness_types::{
-    DurableToolText, ToolCall, ToolCallId, ToolImage, ToolOutputFragment, ToolReadEvidence, ToolResultMemory, ToolResultObservations,
-    ToolStatus, UnixMillis,
+    DurableToolText, ToolCall, ToolCallId, ToolImage, ToolOutputFragment, ToolReadEvidence, ToolResultMemory,
+    ToolResultObservations, ToolStatus, UnixMillis,
 };
 
 use trogonai_harness_types::ToolName;
