@@ -548,30 +548,48 @@ pub fn is_captured_command_call(call: &ToolCall) -> bool {
     }
 }
 
-/// Retains complete text only after an actual session writer accepts its bytes.
+/// Files a result too large to keep where `read_tool_result` can read it back.
 ///
-/// An unavailable or failed store leaves the original bounded projection intact.
-/// A handle is exposed only after the complete artifact has been written.
+/// The text filed is the tool's complete text when the transcript cut it, and
+/// otherwise the result itself once it is over the out-of-line threshold. A
+/// command's output is already kept by its own replay and a complete skill
+/// stays inline, so neither is filed. Nothing changes unless a session writer
+/// accepts the bytes: a handle is shown only for what was actually written.
 pub async fn retain_durable_tool_text(
     capability: Option<&mut SessionChildCapability>,
     call: &ToolCall,
     execution: &mut ToolExecutionResult,
     limit: OutputLimit,
 ) {
-    let Some(text) = execution.durable_text.take() else {
-        return;
-    };
+    let durable = execution.durable_text.take();
     let Some(capability) = capability else {
         return;
     };
-    let full = ModelText::sanitized(text.as_str()).into_string();
+    if execution.model_content_kind == ModelContentKind::CompleteSkill
+        || execution
+            .tool_result_memory
+            .as_ref()
+            .is_some_and(|memory| memory.command_output_replay().is_some())
+    {
+        return;
+    }
+    let full = match &durable {
+        Some(text) => ModelText::sanitized(text.as_str()).into_string(),
+        None if execution.model_output.len() > trogonai_harness_types::DurableToolText::OUT_OF_LINE_ABOVE_BYTES => {
+            execution.model_output.clone()
+        }
+        None => return,
+    };
+    let prepared = prepare_tool_model_output(true, limit, call, &full);
+    if durable.is_none() && prepared.handle().is_none() {
+        return;
+    }
     if trogonai_harness_tools::result_store::store_large_result(capability, call.id.as_str(), call.name.as_str(), &full)
         .await
         .is_err()
     {
         return;
     }
-    let prepared = prepare_tool_model_output(true, limit, call, &full);
     let memory = merge_tool_result_memory(prepared.memory().clone(), execution.tool_result_memory.as_ref());
     execution.model_output = prepared.model_output().to_owned();
     execution.tool_result_memory = Some(memory);
