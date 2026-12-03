@@ -17,9 +17,9 @@ use trogonai_harness_agent::parallel_execution::ToolRunError;
 use trogonai_harness_agent::prompt_queue::{PermissionSnapshot, PromptRoute, QueuedPrompt};
 use trogonai_harness_agent::runtime_deps::{
     CheckpointNotKept, CommandOutputSink, DiffBlockSink, DiffMarkerStyles, FullDetailRecordPublisher, GrantPropagation,
-    HttpFailureSink, NoticeSink, PermissionFeedbackPublisher, PreparedParentTurnContext, RecoveryCheckpointStore,
-    ReportedUsage, RouteRecoverySink, SessionWriterCheck, SurfaceContext, TextEmission, TextEmitter, ToolExecutor,
-    UsageTally,
+    HttpFailureSink, NoticeSink, ParentTurnDeliveryAck, PermissionFeedbackPublisher, PreparedParentTurnContext,
+    RecoveryCheckpointStore, ReportedUsage, RouteRecoverySink, SessionWriterCheck, SurfaceContext, TextEmission,
+    TextEmitter, ToolExecutor, UsageTally,
 };
 use trogonai_harness_agent::subagent_adapter::Describer;
 use trogonai_harness_agent::tool_batch::OutputPreparation;
@@ -272,6 +272,10 @@ impl<Transport> CapabilityResolver for SharedTurn<Transport> {
 impl<Transport> ParentTurnContext for SharedTurn<Transport> {
     async fn prepare(&self) -> Option<PreparedParentTurnContext> {
         self.detached().prepare().await
+    }
+
+    async fn acknowledge(&self, acknowledgements: &[ParentTurnDeliveryAck]) {
+        self.detached().acknowledge(acknowledgements).await;
     }
 }
 
@@ -673,6 +677,17 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             Ok(id) => id,
             Err(_) => return Ok(internal_error("invalid rerun call identity")),
         };
+        // The calls a resume answers as possibly executed, rather than reruns.
+        let unresolved: Vec<_> = match (&recovered, &journal_state) {
+            (Some(_), Some(state)) => state
+                .open_turn()
+                .into_iter()
+                .flat_map(|open| open.ambiguous_calls())
+                .filter(|call| rerun_id.as_ref() != Some(&call.id))
+                .cloned()
+                .collect(),
+            _ => Vec::new(),
+        };
         if let (Some(checkpoint), Some(id)) = (&mut recovered, &rerun_id) {
             for step in &mut checkpoint.execution.tool_steps {
                 step.tool_calls.retain(|call| call.id != *id);
@@ -948,7 +963,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
                 Ok(active_tools) => active_tools,
                 Err(error) => {
                     parsed.borrow_mut().discard_unretained_snapshots().await;
-                    return Ok(internal_error(format!("Invalid host tool manifest: {error}")));
+                    return Ok(internal_error(format!("This turn's tools are unavailable: {error}")));
                 }
             };
 
@@ -1170,14 +1185,14 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
             hooks.mark_rerun(None);
         }
         let replay_call = match rerun_id {
-            Some(id) => match handles.session.journal.rerun(&id).await {
+            Some(id) => match handles.session.journal.rerun(&id, &active_tools.registry).await {
                 Ok(call) => {
                     if let Some(hooks) = &handles.hooks {
                         hooks.mark_rerun(Some(call.id.clone()));
                     }
                     Some(call)
                 }
-                Err(error) => return Ok(internal_error(format!("portable journal: {error}"))),
+                Err(error) => return Ok(internal_error(error.to_string())),
             },
             None => None,
         };
@@ -1187,6 +1202,14 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
         let mut turn_ctx = AcpContext::new(handles.clone(), captured)
             .with_active_tools(&active_tools)
             .with_turn_id(job.turn_id);
+        // A client that reconnected never saw these calls, so each is
+        // announced before it is marked, or the update has nothing to land on.
+        for call in &unresolved {
+            let acp_id = turn_ctx
+                .send_tool_call_pending(call)
+                .unwrap_or_else(|_| call.id.clone());
+            super::tool_execution::send_tool_call_unknown(&turn_ctx, &acp_id, None, None);
+        }
         turn_ctx.mcp_advertisement = mcp_advertisement;
         turn_ctx
             .refresh_statusline_identity(workspace_root.as_path().to_string_lossy().as_ref())

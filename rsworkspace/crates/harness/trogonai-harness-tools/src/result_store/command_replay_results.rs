@@ -5,7 +5,7 @@ use trogonai_harness_types::{ArtifactHandle, ContentHash};
 use super::{ResultHandle, ResultStoreError, STORED_TEXT_MAX_BYTES};
 
 pub(crate) fn is_command_handle(handle: &str) -> bool {
-    (handle.starts_with("command-replay-") || handle.starts_with("trogonai-command-replay-"))
+    (handle.starts_with(crate::session_replay::NAME_PREFIX) || handle.starts_with("trogonai-command-replay-"))
         && ArtifactHandle::new(handle, SPOOL_SUFFIX).is_ok_and(|handle| handle.digest_hex().is_some())
 }
 

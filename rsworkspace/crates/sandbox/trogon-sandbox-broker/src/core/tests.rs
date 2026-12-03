@@ -18,8 +18,8 @@ use crate::idempotency::InMemoryIdempotencyStore;
 use crate::image_policy::{InMemoryImageAllowList, TenantImagePolicy};
 use crate::limits::{InMemoryTenantLimits, TenantLimit};
 use crate::metrics::BrokerMetrics;
-use crate::quota::AttemptQuotaLimits;
 use crate::quota::InMemoryQuotaStore;
+use crate::quota::QuotaLimits;
 use crate::worker_registry::InMemoryWorkerRegistry;
 
 use trogon_sandbox_contract::{
@@ -172,7 +172,7 @@ impl QuotaStore for CountingQuotaStore {
         tenant: &TenantId,
         cpu: u32,
         ttl: u32,
-        limits: &AttemptQuotaLimits,
+        limits: &QuotaLimits,
     ) -> Result<(), LeaseError> {
         self.count.fetch_add(1, Ordering::SeqCst);
         self.inner.check_and_reserve(tenant, cpu, ttl, limits).await
@@ -186,52 +186,33 @@ impl QuotaStore for CountingQuotaStore {
         self.inner.active_lease_count(tenant).await
     }
 
-    async fn check_active_lease_cap(&self, tenant: &TenantId) -> Result<(), LeaseError> {
-        self.inner.check_active_lease_cap(tenant).await
+    async fn check_active_lease_cap(&self, tenant: &TenantId, limits: &QuotaLimits) -> Result<(), LeaseError> {
+        self.inner.check_active_lease_cap(tenant, limits).await
     }
 
-    async fn increment_active_leases(
-        &self,
-        tenant: &TenantId,
-        limits: &AttemptQuotaLimits,
-    ) -> Result<(), crate::quota::QuotaStoreError> {
-        self.inner.increment_active_leases(tenant, limits).await
+    async fn increment_active_leases(&self, tenant: &TenantId) -> Result<(), crate::quota::QuotaStoreError> {
+        self.inner.increment_active_leases(tenant).await
     }
 
     async fn decrement_active_leases(&self, tenant: &TenantId) -> Result<(), crate::quota::QuotaStoreError> {
         self.inner.decrement_active_leases(tenant).await
     }
 
-    async fn record_snapshot_published(
+    async fn check_prewarm_dispatch(
         &self,
         tenant: &TenantId,
-        bytes: u64,
-        default_snapshot: crate::quota::SnapshotQuota,
+        cpu_seconds: u32,
+        limits: &QuotaLimits,
     ) -> Result<(), LeaseError> {
-        self.inner
-            .record_snapshot_published(tenant, bytes, default_snapshot)
-            .await
-    }
-
-    async fn record_snapshot_deleted(
-        &self,
-        tenant: &TenantId,
-        bytes: u64,
-    ) -> Result<(), crate::quota::QuotaStoreError> {
-        self.inner.record_snapshot_deleted(tenant, bytes).await
-    }
-
-    async fn check_prewarm_dispatch(&self, tenant: &TenantId, cpu_seconds: u32) -> Result<(), LeaseError> {
-        self.inner.check_prewarm_dispatch(tenant, cpu_seconds).await
+        self.inner.check_prewarm_dispatch(tenant, cpu_seconds, limits).await
     }
 
     async fn record_prewarm_dispatch(
         &self,
         tenant: &TenantId,
         cpu_seconds: u32,
-        limits: &AttemptQuotaLimits,
     ) -> Result<(), crate::quota::QuotaStoreError> {
-        self.inner.record_prewarm_dispatch(tenant, cpu_seconds, limits).await
+        self.inner.record_prewarm_dispatch(tenant, cpu_seconds).await
     }
 
     async fn record_prewarm_release(

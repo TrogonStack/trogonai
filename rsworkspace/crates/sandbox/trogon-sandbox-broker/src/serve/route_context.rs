@@ -7,7 +7,7 @@ use trogon_sandbox_contract::{LeaseId, TenantId};
 use crate::active_lease::ActiveLeaseStore;
 use crate::auth::AuthContext;
 use crate::core::BrokerCore;
-use crate::quota::{QuotaStore, SnapshotQuota};
+use crate::quota::QuotaStore;
 use crate::snapshot_tracker::LiveSnapshotStore;
 
 /// Everything a route needs to answer one message.
@@ -19,6 +19,5 @@ pub(crate) struct RouteContext {
     pub(crate) lease_tenants: Arc<RwLock<HashMap<LeaseId, TenantId>>>,
     pub(crate) live_snapshots: Arc<dyn LiveSnapshotStore>,
     pub(crate) quota: Arc<dyn QuotaStore>,
-    pub(crate) default_snapshot_quota: SnapshotQuota,
     pub(crate) active_leases: Arc<dyn ActiveLeaseStore>,
 }

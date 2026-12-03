@@ -61,9 +61,8 @@ async fn handle_request<N: PublishClient + FlushClient, C: ClientHandler + Sync>
     nats: &N,
     ext_method_name: &ExtMethodName,
 ) {
-    let wire_method = ext_method_name.protocol_method();
     let response_id = response_id_from_request_headers(headers);
-    match forward_request(headers, payload, client, ext_method_name, &wire_method).await {
+    match forward_request(headers, payload, client, ext_method_name).await {
         Ok(response) => {
             rpc_reply::publish_success_reply(nats, reply_to, response_id, &response, "ext_method reply").await;
         }
@@ -81,8 +80,7 @@ async fn handle_notification<C: ClientHandler + Sync>(
     client: &C,
     ext_method_name: &ExtMethodName,
 ) {
-    let wire_method = ext_method_name.protocol_method();
-    let params: Arc<RawValue> = match decode_notification_params(&wire_method, headers, payload) {
+    let params: Arc<RawValue> = match decode_notification_params(ext_method_name.protocol_method(), headers, payload) {
         Ok(v) => v,
         Err(e) => {
             warn!(error = %e, "Failed to parse ext notification payload");
@@ -101,10 +99,9 @@ async fn forward_request<C: ClientHandler + Sync>(
     payload: &[u8],
     client: &C,
     ext_method_name: &ExtMethodName,
-    wire_method: &str,
 ) -> Result<ExtResponse, ExtError> {
-    let params: Arc<RawValue> =
-        decode_request_params(wire_method, headers, payload).map_err(|e| ExtError::MalformedJson(e.to_string()))?;
+    let params: Arc<RawValue> = decode_request_params(ext_method_name.protocol_method(), headers, payload)
+        .map_err(|e| ExtError::MalformedJson(e.to_string()))?;
     let request = ExtRequest::new(ext_method_name.as_str(), params);
     client.ext_method(request).await.map_err(ExtError::ClientError)
 }

@@ -720,10 +720,42 @@ fn a_receipt_is_reported_under_its_own_outcome_code() {
             "{\"ok\":true,\"operation_id\":\"q-call\",\"child_id\":",
             "\"01J00000000000000000000001\",\"status\":\"created\",",
             "\"error_code\":null,\"retryable\":false,\"requested\":",
-            "{\"outcome\":\"created\",\"generation\":1,\"event_sequence\":1},",
+            "{\"outcome\":\"created\",\"generation\":1,\"event_sequence\":1,",
+            "\"next\":\"Its reports reach you on their own once this call returns; ",
+            "don't poll with inspect or a shell sleep.\"},",
             "\"cursor\":null}"
         )
     );
+}
+
+#[test]
+fn only_a_create_or_send_receipt_tells_the_model_what_comes_next() {
+    for code in [
+        OutcomeCode::Created,
+        OutcomeCode::MessageQueued,
+        OutcomeCode::RelationshipChanged,
+        OutcomeCode::Configured,
+        OutcomeCode::LifecycleChanged,
+        OutcomeCode::MilestoneEmitted,
+    ] {
+        let json = encode_result(
+            &work("hint-call"),
+            &Ok(Execution::Receipt(receipt_with_code(code))),
+            10_000,
+            false,
+        );
+        let answer: serde_json::Value = serde_json::from_str(&json).expect("the receipt is JSON");
+        assert_eq!(
+            answer["requested"].get("next").and_then(|next| next.as_str()),
+            code.guidance(),
+            "{json}"
+        );
+        assert_eq!(
+            code.guidance().is_some(),
+            matches!(code, OutcomeCode::Created | OutcomeCode::MessageQueued),
+            "{json}"
+        );
+    }
 }
 
 #[test]

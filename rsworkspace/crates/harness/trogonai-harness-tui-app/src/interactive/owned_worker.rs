@@ -65,10 +65,12 @@ impl InteractiveRegistryFactory {
                 Arc::clone(&self.clock),
                 Arc::clone(&self.tracer),
             )))
-            .spilling_replay_to(Arc::new(native_worker::SessionReplayStore::new(
-                Arc::clone(&self.writable),
-                Arc::clone(&self.entropy),
-            )))
+            .spilling_replay_to(Arc::new(
+                trogonai_harness_tools::session_replay::SessionReplayStore::following(
+                    Arc::clone(&self.writable),
+                    Arc::clone(&self.entropy),
+                ),
+            ))
             .terminal_served_by(source);
         if let Some(login_shell) = &self.login_shell {
             shell = shell.login_shell(login_shell);

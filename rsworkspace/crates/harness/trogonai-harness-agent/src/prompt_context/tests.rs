@@ -228,7 +228,7 @@ fn an_overlay_carrying_a_parent_turn_owes_it_an_acknowledgement() {
         },
         Some(prepared("the child finished")),
     ));
-    assert_eq!(overlay.parent_turn_delivery_mut().pending().len(), 1);
+    assert_eq!(overlay.take_parent_turn_delivery().pending().len(), 1);
 }
 
 #[test]
@@ -241,7 +241,7 @@ fn an_overlay_carrying_no_parent_turn_owes_nothing() {
         },
         None,
     ));
-    assert!(overlay.parent_turn_delivery_mut().pending().is_empty());
+    assert!(overlay.take_parent_turn_delivery().pending().is_empty());
 }
 
 #[test]

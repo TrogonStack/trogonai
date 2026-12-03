@@ -45,6 +45,7 @@ const fn outcome_tone(kind: ToolOutcomeKind) -> Tone {
         ToolOutcomeKind::Completed => Tone::Success,
         ToolOutcomeKind::Denied | ToolOutcomeKind::Cancelled | ToolOutcomeKind::Failed => Tone::Danger,
         ToolOutcomeKind::Deferred => Tone::Thinking,
+        ToolOutcomeKind::Unknown => Tone::Warning,
     }
 }
 

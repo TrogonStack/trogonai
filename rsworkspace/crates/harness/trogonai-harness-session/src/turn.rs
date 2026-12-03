@@ -1,6 +1,5 @@
 //! What a stored turn says about itself once it is over.
 
-pub use crate::constants::ABORTED_TOOL_OUTPUT;
 pub use crate::constants::INTERRUPTED_BEFORE_COMPLETION_OUTPUT;
 pub use crate::constants::INTERRUPTED_TOOL_OUTPUT;
 pub use crate::constants::INTERRUPTED_TURN_CONTEXT;
@@ -65,25 +64,23 @@ pub fn answer_interrupted_calls(execution: &mut ExecutionMemory) -> bool {
     answered
 }
 
-/// What the model is shown when a stopped turn had a cancelled command replay.
+/// What the model is shown for the call a stopped turn had in flight, with the
+/// handle of a cancelled command's output when one was kept.
 #[must_use]
 pub fn format_interrupted_tool_output(entry: &InterruptedHistoryTurn) -> String {
-    let Some(presentation) = &entry.cancelled_command else {
-        return ABORTED_TOOL_OUTPUT.to_owned();
-    };
-    let Some(replay) = &presentation.output_replay else {
-        return ABORTED_TOOL_OUTPUT.to_owned();
-    };
-    let CommandOutputReplay::Available(descriptor) = replay else {
-        return ABORTED_TOOL_OUTPUT.to_owned();
-    };
-    if descriptor.handle.len() > MAX_PUBLIC_HANDLE_BYTES {
-        return ABORTED_TOOL_OUTPUT.to_owned();
+    let replay = entry
+        .cancelled_command
+        .as_ref()
+        .and_then(|presentation| presentation.output_replay.as_ref());
+    match replay {
+        Some(CommandOutputReplay::Available(descriptor)) if descriptor.handle.len() <= MAX_PUBLIC_HANDLE_BYTES => {
+            format!(
+                "{INTERRUPTED_TOOL_OUTPUT}{MODEL_HANDLE_PREFIX}{}{MODEL_HANDLE_SUFFIX}",
+                descriptor.handle
+            )
+        }
+        _ => INTERRUPTED_TOOL_OUTPUT.to_owned(),
     }
-    format!(
-        "{ABORTED_TOOL_OUTPUT}{MODEL_HANDLE_PREFIX}{}{MODEL_HANDLE_SUFFIX}",
-        descriptor.handle
-    )
 }
 
 /// How a stored image is named inside the session that stores it.

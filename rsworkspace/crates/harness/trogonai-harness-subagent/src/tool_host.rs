@@ -22,7 +22,7 @@ use trogonai_harness_workspace::worktree::IsolationUnavailableError;
 
 use crate::approval_persistence::DurableError;
 use crate::child_limit::ChildLimit;
-use crate::child_worktree::{ISOLATION_UNAVAILABLE, WorktreeReport, append_worktree, isolation_refusal_reason};
+use crate::child_worktree::{ISOLATION_UNAVAILABLE, WorktreeReport, isolation_refusal_reason};
 use crate::command::{Command, CreateCommand, MessageCommand, RelationshipAction, RelationshipCommand};
 use crate::control_store::{render_configuration, render_event, render_message};
 use crate::create_store::{self, IdentityResolution, RecordError};
@@ -294,16 +294,18 @@ pub fn encode_result_with_worktree(
             OutcomeReport::Reached {
                 status: OutcomeStatus::Reached(receipt.code),
                 requested: {
-                    let requested = format!(
-                        "{{\"outcome\":\"{}\",\"generation\":{},\"event_sequence\":{}}}",
-                        receipt.code.label(),
-                        receipt.generation,
-                        receipt.event_sequence
-                    );
-                    match worktree {
-                        Some(report) => append_worktree(&requested, report),
-                        None => requested,
+                    let mut document = serde_json::json!({
+                        "outcome": receipt.code.label(),
+                        "generation": receipt.generation,
+                        "event_sequence": receipt.event_sequence,
+                    });
+                    if let Some(guidance) = receipt.code.guidance() {
+                        document["next"] = guidance.into();
                     }
+                    if let Some(report) = worktree {
+                        document["worktree"] = report.render();
+                    }
+                    document.to_string()
                 },
                 verbatim: false,
             },

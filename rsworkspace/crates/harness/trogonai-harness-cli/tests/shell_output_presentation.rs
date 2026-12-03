@@ -27,6 +27,14 @@ fn profile_with(label: &str, provider: &Provider) -> Profile {
     profile
 }
 
+/// Lets an `ask` run use every tool without stopping to ask.
+fn allow_every_call(profile: &Profile) {
+    let path = profile.home().join(".trogonai-agent/settings.json");
+    let mut settings: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    settings["permission"] = json!({"*": "allow"});
+    std::fs::write(path, settings.to_string()).unwrap();
+}
+
 fn base_command(profile: &Profile, args: &[&str]) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
     command
@@ -285,6 +293,27 @@ fn titles_of(frames: &[Value], id: &str) -> Vec<String> {
         .collect()
 }
 
+/// What the model was handed back for the call `id`, from the last request that carried it.
+fn tool_result_text(requests: &[Value], id: &str) -> String {
+    requests
+        .iter()
+        .rev()
+        .filter_map(|request| request["messages"].as_array())
+        .flatten()
+        .find(|message| message["role"] == "tool" && message["tool_call_id"] == id)
+        .and_then(|message| message["content"].as_str())
+        .unwrap_or_else(|| panic!("no request carried the result of {id}"))
+        .to_owned()
+}
+
+/// Whether both reads of `seq 1 6000`'s saved output came back with its bytes.
+fn assert_saved_output_reads_back(requests: &[Value]) {
+    let search = tool_result_text(requests, "search");
+    assert!(search.contains("5999"), "{search}");
+    let range = tool_result_text(requests, "range");
+    assert!(range.contains("5\n6\n7\n"), "{range}");
+}
+
 #[test]
 fn reads_of_saved_output_name_the_command_they_read_live_and_on_session_load() {
     let provider = Provider::with_titles_apart(vec![
@@ -321,6 +350,7 @@ fn reads_of_saved_output_name_the_command_they_read_live_and_on_session_load() {
         "{live:?}"
     );
     assert_eq!(titles_of(&live, "range").first().map(String::as_str), Some(range));
+    assert_saved_output_reads_back(&provider.requests());
 
     let mark = client.seen.len();
     let loaded = client.call(
@@ -354,10 +384,7 @@ fn ask_names_the_command_whose_saved_output_a_read_goes_back_for() {
         Reply::Text("done"),
     ]);
     let profile = profile_with("ask-saved-output-rows", &provider);
-    let path = profile.home().join(".trogonai-agent/settings.json");
-    let mut settings: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    settings["permission"] = json!({"*": "allow"});
-    std::fs::write(path, settings.to_string()).unwrap();
+    allow_every_call(&profile);
     let output = base_command(&profile, &["ask", "Page through it."])
         .stdin(Stdio::null())
         .output()
@@ -366,6 +393,34 @@ fn ask_names_the_command_whose_saved_output_a_read_goes_back_for() {
     assert!(output.status.success(), "{stderr}");
     assert!(stderr.contains("Searching seq 1 6000 output for \"5999\""), "{stderr}");
     assert!(stderr.contains("Reading more output from seq 1 6000"), "{stderr}");
+    assert_saved_output_reads_back(&provider.requests());
+}
+
+#[test]
+fn a_clipped_shell_result_in_an_unsaved_ask_run_names_no_saved_output() {
+    let provider = Provider::new(vec![
+        Reply::Shell {
+            id: "source",
+            command: "seq 1 6000",
+        },
+        Reply::Text("done"),
+    ]);
+    let profile = profile_with("ask-unsaved-output", &provider);
+    allow_every_call(&profile);
+    let output = base_command(&profile, &["ask", "--no-save", "Count."])
+        .stdin(Stdio::null())
+        .output()
+        .expect("the actual trogonai binary starts");
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+
+    let result: Value = serde_json::from_str(&tool_result_text(&provider.requests(), "source")).unwrap();
+    assert!(result["full_output_handle"].is_null(), "{result:#}");
+    let shown = result["output_delta"].as_str().expect("the output the model is shown");
+    assert!(
+        shown.contains("bytes omitted; the full output was not saved"),
+        "{shown}"
+    );
+    assert!(shown.contains("6000"), "{shown}");
 }
 
 static PARALLEL_READS: [StoredRead; 2] = [

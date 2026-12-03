@@ -13,45 +13,33 @@ use trogonai_harness_text::DiffEntryPayload;
 use trogonai_harness_text::diff::{FormatStyles, format_persisted_change_payload};
 use trogonai_harness_types::{CommittedFileContent, CommittedFilePresentation, PersistedToolStatus};
 
-#[derive(Clone)]
-struct ReplayOwner {
+struct ArtifactOwner {
     directory: Arc<dyn PrivateDirHandle>,
     display_path: String,
 }
 
-impl ReplayOwner {
-    async fn capability(
-        &self,
-        mode: trogonai_harness_session::child_store::Mode,
-    ) -> Result<SessionChildCapability, trogonai_harness_tooling::command_replay::SpoolError> {
-        SessionChildCapability::init(Arc::clone(&self.directory), self.display_path.clone(), mode)
-            .await
-            .map_err(spool_error)
-    }
-}
-
-fn current_replay_owner(
+fn current_artifact_owner(
     writable: &Mutex<Option<trogonai_harness_session::NativeWritableSession>>,
-) -> Result<ReplayOwner, trogonai_harness_tooling::command_replay::SpoolError> {
+) -> Result<ArtifactOwner, String> {
     let mut writable = writable
         .lock()
-        .map_err(|_| spool_refused("writable session lock poisoned"))?;
+        .map_err(|_| "writable session lock poisoned".to_owned())?;
     let writable = writable
         .as_mut()
-        .ok_or_else(|| spool_refused("session replay requires its writable owner"))?;
+        .ok_or_else(|| "command artifacts require the writable session".to_owned())?;
     let display_path = writable
         .child_capability()
-        .map_err(spool_refused)?
+        .map_err(|error| error.to_string())?
         .display_session_path()
         .to_owned();
-    Ok(ReplayOwner {
+    Ok(ArtifactOwner {
         directory: Arc::clone(writable.store().handle()),
         display_path,
     })
 }
 
 pub(super) struct SessionCommandArtifacts {
-    owner: Result<ReplayOwner, String>,
+    owner: Result<ArtifactOwner, String>,
     clock: Arc<dyn Clock>,
     tracer: Arc<Tracer>,
 }
@@ -63,7 +51,7 @@ impl SessionCommandArtifacts {
         tracer: Arc<Tracer>,
     ) -> Self {
         Self {
-            owner: current_replay_owner(writable).map_err(|error| error.to_string()),
+            owner: current_artifact_owner(writable),
             clock,
             tracer,
         }
@@ -97,203 +85,6 @@ impl trogonai_harness_tooling::command_artifact::CommandArtifacts for SessionCom
             self.tracer.as_ref(),
         );
         Ok(Box::new(artifacts.create_artifact().await?))
-    }
-}
-
-pub(super) struct SessionReplayStore {
-    writable: Arc<Mutex<Option<trogonai_harness_session::NativeWritableSession>>>,
-    entropy: Arc<dyn Entropy>,
-    owners: Mutex<std::collections::HashMap<trogonai_harness_types::ArtifactHandle, ReplayOwner>>,
-}
-
-impl SessionReplayStore {
-    pub(super) fn new(
-        writable: Arc<Mutex<Option<trogonai_harness_session::NativeWritableSession>>>,
-        entropy: Arc<dyn Entropy>,
-    ) -> Self {
-        Self {
-            writable,
-            entropy,
-            owners: Mutex::new(std::collections::HashMap::new()),
-        }
-    }
-
-    fn current_owner(&self) -> Result<ReplayOwner, trogonai_harness_tooling::command_replay::SpoolError> {
-        current_replay_owner(&self.writable)
-    }
-
-    fn owner(
-        &self,
-        handle: &trogonai_harness_types::ArtifactHandle,
-    ) -> Result<ReplayOwner, trogonai_harness_tooling::command_replay::SpoolError> {
-        self.owners
-            .lock()
-            .map_err(|_| spool_refused("replay owner lock poisoned"))?
-            .get(handle)
-            .cloned()
-            .ok_or_else(|| spool_refused("replay descriptor has no captured session owner"))
-    }
-}
-
-fn spool_refused(error: impl ToString) -> trogonai_harness_tooling::command_replay::SpoolError {
-    trogonai_harness_tooling::command_replay::SpoolError::Refused(error.to_string())
-}
-
-fn spool_error(
-    error: trogonai_harness_session::child_store::ChildStoreError,
-) -> trogonai_harness_tooling::command_replay::SpoolError {
-    match error {
-        trogonai_harness_session::child_store::ChildStoreError::AlreadyExists => {
-            trogonai_harness_tooling::command_replay::SpoolError::AlreadyExists
-        }
-        trogonai_harness_session::child_store::ChildStoreError::NotFound => {
-            trogonai_harness_tooling::command_replay::SpoolError::NotFound
-        }
-        error => spool_refused(error),
-    }
-}
-
-fn spool_name(
-    handle: &trogonai_harness_types::ArtifactHandle,
-) -> Result<ManagedName, trogonai_harness_tooling::command_replay::SpoolError> {
-    ManagedName::new(handle.as_str()).map_err(spool_error)
-}
-
-struct SessionReplayFile(trogonai_harness_session::child_store::ManagedFile);
-
-#[async_trait]
-impl trogonai_harness_tooling::command_replay::ReplaySpoolFile for SessionReplayFile {
-    async fn write_all(&mut self, bytes: &[u8]) -> Result<(), trogonai_harness_tooling::command_replay::SpoolError> {
-        self.0.write_all(bytes).await.map_err(spool_error)
-    }
-    async fn sync(&mut self) -> Result<(), trogonai_harness_tooling::command_replay::SpoolError> {
-        self.0.sync().await.map_err(spool_error)
-    }
-    async fn size_bytes(&mut self) -> Result<usize, trogonai_harness_tooling::command_replay::SpoolError> {
-        let size = self.0.handle().stat().await.map_err(spool_refused)?.size;
-        usize::try_from(size).map_err(spool_refused)
-    }
-    async fn read_range(
-        &mut self,
-        offset: usize,
-        len: usize,
-    ) -> Result<Vec<u8>, trogonai_harness_tooling::command_replay::SpoolError> {
-        self.0
-            .read_range(u64::try_from(offset).map_err(spool_refused)?, len)
-            .await
-            .map_err(spool_error)
-    }
-}
-
-#[async_trait]
-impl trogonai_harness_tooling::command_replay::ReplaySpoolStore for SessionReplayStore {
-    async fn create_spool(
-        &self,
-    ) -> Result<
-        (
-            trogonai_harness_types::ArtifactHandle,
-            Box<dyn trogonai_harness_tooling::command_replay::ReplaySpoolFile>,
-        ),
-        trogonai_harness_tooling::command_replay::SpoolError,
-    > {
-        let owner = self.current_owner()?;
-        let mut capability = owner
-            .capability(trogonai_harness_session::child_store::Mode::Writable)
-            .await?;
-        let mut nonce = [0; 16];
-        self.entropy.fill(&mut nonce);
-        let name = format!("command-replay-{}.bin", trogonai_harness_types::hex::encode(&nonce));
-        let handle =
-            trogonai_harness_types::ArtifactHandle::new(name, trogonai_harness_tooling::command_replay::SPOOL_SUFFIX)
-                .map_err(spool_refused)?;
-        let file = capability
-            .create_exclusive_file(ManagedChildKind::CommandArtifacts, &spool_name(&handle)?)
-            .await
-            .map_err(spool_error)?;
-        self.owners
-            .lock()
-            .map_err(|_| spool_refused("replay owner lock poisoned"))?
-            .insert(handle.clone(), owner);
-        Ok((handle, Box::new(SessionReplayFile(file))))
-    }
-    async fn open_spool(
-        &self,
-        handle: &trogonai_harness_types::ArtifactHandle,
-    ) -> Result<
-        Box<dyn trogonai_harness_tooling::command_replay::ReplaySpoolFile>,
-        trogonai_harness_tooling::command_replay::SpoolError,
-    > {
-        let mut capability = self
-            .owner(handle)?
-            .capability(trogonai_harness_session::child_store::Mode::ReadOnly)
-            .await?;
-        let file = capability
-            .open_file_read_only(ManagedChildKind::CommandArtifacts, &spool_name(handle)?)
-            .await
-            .map_err(spool_error)?;
-        Ok(Box::new(SessionReplayFile(file)))
-    }
-    async fn rename(
-        &self,
-        from: &trogonai_harness_types::ArtifactHandle,
-        to: &trogonai_harness_types::ArtifactHandle,
-    ) -> Result<(), trogonai_harness_tooling::command_replay::SpoolError> {
-        let owner = self.owner(from)?;
-        let mut capability = owner
-            .capability(trogonai_harness_session::child_store::Mode::Writable)
-            .await?;
-        let result = capability
-            .rename(ManagedChildKind::CommandArtifacts, &spool_name(from)?, &spool_name(to)?)
-            .await;
-        if result.is_ok()
-            || matches!(
-                result,
-                Err(trogonai_harness_session::child_store::ChildStoreError::CommitIndeterminate)
-            )
-        {
-            let mut owners = self
-                .owners
-                .lock()
-                .map_err(|_| spool_refused("replay owner lock poisoned"))?;
-            owners.insert(to.clone(), owner);
-            if result.is_ok() {
-                owners.remove(from);
-            }
-        }
-        result.map_err(spool_error)
-    }
-    async fn delete(
-        &self,
-        handle: &trogonai_harness_types::ArtifactHandle,
-    ) -> Result<(), trogonai_harness_tooling::command_replay::SpoolError> {
-        let mut capability = self
-            .owner(handle)?
-            .capability(trogonai_harness_session::child_store::Mode::Writable)
-            .await?;
-        capability
-            .delete(ManagedChildKind::CommandArtifacts, &spool_name(handle)?)
-            .await
-            .map_err(spool_error)?;
-        self.owners
-            .lock()
-            .map_err(|_| spool_refused("replay owner lock poisoned"))?
-            .remove(handle);
-        Ok(())
-    }
-    async fn has_indeterminate_entry(&self, handle: &trogonai_harness_types::ArtifactHandle) -> bool {
-        let Ok(owner) = self.owner(handle) else {
-            return false;
-        };
-        let Ok(mut capability) = owner
-            .capability(trogonai_harness_session::child_store::Mode::ReadOnly)
-            .await
-        else {
-            return false;
-        };
-        let Ok(name) = spool_name(handle) else {
-            return false;
-        };
-        capability.stat(ManagedChildKind::CommandArtifacts, &name).await.is_ok()
     }
 }
 

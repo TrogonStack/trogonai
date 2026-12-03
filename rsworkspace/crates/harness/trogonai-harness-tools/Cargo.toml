@@ -37,6 +37,7 @@ trogonai-harness-host-native = { workspace = true }
 trogonai-harness-telemetry = { workspace = true }
 futures-executor = { workspace = true }
 trogonai-harness-host = { workspace = true, features = ["memory"] }
+tempfile = { workspace = true }
 
 [lints.rust]
 unsafe_code = "deny"

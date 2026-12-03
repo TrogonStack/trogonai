@@ -193,12 +193,15 @@ impl BrokerCore {
             }
 
             if ctx.operation.is_none()
-                && let Err(e) = self.quota.check_active_lease_cap(&tenant).await
+                && let Err(e) = self.quota.check_active_lease_cap(&tenant, &self.quota_limits()).await
             {
                 return Err(LeaseResponse::Denied(e));
             }
         } else if ctx.operation.is_none()
-            && let Err(e) = self.quota.check_prewarm_dispatch(&tenant, cpu_seconds).await
+            && let Err(e) = self
+                .quota
+                .check_prewarm_dispatch(&tenant, cpu_seconds, &self.quota_limits())
+                .await
         {
             return Err(LeaseResponse::Denied(e));
         }

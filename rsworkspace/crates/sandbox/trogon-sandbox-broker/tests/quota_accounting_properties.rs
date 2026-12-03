@@ -9,8 +9,7 @@ use std::time::SystemTime;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, TestCaseError};
 use trogon_sandbox_broker::quota::{
-    AttemptQuotaLimits, AttemptQuotaReservation, InMemoryQuotaStore, PrewarmQuota, QuotaRecord, QuotaStore,
-    REFUND_RECEIPT_RETENTION,
+    AttemptQuotaReservation, InMemoryQuotaStore, QuotaLimits, QuotaRecord, QuotaStore, REFUND_RECEIPT_RETENTION,
 };
 use trogon_sandbox_contract::{DispatchAttemptId, LeaseAccounting, LeaseError, TenantId};
 
@@ -114,8 +113,8 @@ impl AttemptModel {
         match accounting {
             LeaseAccounting::Tenant => cpu <= CPU_CAP && wall <= WALL_CAP && count <= ACTIVE_CAP,
             LeaseAccounting::Prewarm => {
-                let caps = PrewarmQuota::default();
-                u64::from(cpu) <= caps.cpu_cap && count <= caps.count_cap
+                let caps = QuotaLimits::built_in();
+                u64::from(cpu) <= caps.prewarm_cpu && count <= caps.prewarm_count
             }
         }
     }
@@ -142,11 +141,12 @@ impl AttemptModel {
 async fn attempts_hold(steps: Vec<AttemptStep>) -> Result<(), TestCaseError> {
     let tenant = TenantId::new("tenant")?;
     let created_at = SystemTime::now();
-    let limits = AttemptQuotaLimits {
+    let limits = QuotaLimits {
         cpu: CPU_CAP,
         wall: WALL_CAP,
         active: ACTIVE_CAP,
         max_lease_lifetime_seconds: 3_600,
+        ..QuotaLimits::built_in()
     };
     let store = InMemoryQuotaStore::new();
     let mut model = AttemptModel::default();
@@ -203,7 +203,7 @@ async fn attempts_hold(steps: Vec<AttemptStep>) -> Result<(), TestCaseError> {
             }
         }
         let record = store.quota_record(&tenant).await?;
-        model.check(&record.unwrap_or_else(|| QuotaRecord::new(CPU_CAP, WALL_CAP)))?;
+        model.check(&record.unwrap_or_default())?;
     }
     Ok(())
 }
@@ -232,14 +232,14 @@ fn cost(lease: usize) -> (u32, u32) {
 }
 
 fn refunds_return_what_was_charged(steps: &[RefundStep]) -> Result<(), TestCaseError> {
-    let mut record = QuotaRecord::new(CPU_CAP, WALL_CAP);
+    let mut record = QuotaRecord::default();
     let mut live = [None::<bool>; LEASES];
     let mut now = 1_000_u64;
     for step in steps {
         match step {
             RefundStep::Charge { lease } if live[*lease].is_none() => {
                 let (cpu, wall) = cost(*lease);
-                if !record.would_exceed(cpu, wall) {
+                if !record.would_exceed(cpu, wall, &QuotaLimits::caps(CPU_CAP, WALL_CAP)) {
                     record.consume(cpu, wall);
                     record.increment_active_leases();
                     live[*lease] = Some(true);
@@ -277,7 +277,7 @@ fn receipt_age() -> impl Strategy<Value = u64> {
 /// Each step lets some time pass and then refunds a lease.
 fn receipts_last_for_the_retention(steps: &[(u64, usize)]) -> Result<(), TestCaseError> {
     let keep = REFUND_RECEIPT_RETENTION.as_secs();
-    let mut record = QuotaRecord::new(CPU_CAP, WALL_CAP);
+    let mut record = QuotaRecord::default();
     let mut refunded_at = HashMap::new();
     let mut now = 1_000_u64;
     for (seconds, lease) in steps {

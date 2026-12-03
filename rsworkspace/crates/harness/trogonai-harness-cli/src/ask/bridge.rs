@@ -892,8 +892,14 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
     ///
     /// A failed [`trogonai_harness_tools::shell::ShellTerminalSource::new`] degrades to "no TTY behind `shell` this run" rather than failing session-store init or the tool's plain `exec`/captured path: every other unavailable-seam branch in [`Self::initialize_session_stores`] (missing home directory, failed persistence) degrades the same way, and a terminal action is no more load-bearing to `trogonai-agent ask`'s primary job than those are.
     pub(crate) async fn register_shell_tool(&mut self, sessions_root: Option<std::path::PathBuf>) {
-        let mut shell_tool =
-            trogonai_harness_tools::shell::ShellTool::new().served_by(Arc::clone(&self.managed_executions));
+        let mut shell_tool = trogonai_harness_tools::shell::ShellTool::new()
+            .served_by(Arc::clone(&self.managed_executions))
+            .spilling_replay_to(Arc::new(
+                trogonai_harness_tools::session_replay::SessionReplayStore::following(
+                    Arc::clone(&self.writable),
+                    Arc::clone(&self.deps.entropy),
+                ),
+            ));
         if let Some(timeout_ms) = self.command_timeout_ms {
             shell_tool = shell_tool.command_timeout_ms(timeout_ms as u64);
         }

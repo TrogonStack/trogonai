@@ -225,7 +225,7 @@ impl BrokerCore {
 
         if !is_prewarm
             && ctx.quota_reservation.is_none()
-            && let Err(e) = self.quota.increment_active_leases(&tenant, &self.quota_limits()).await
+            && let Err(e) = self.quota.increment_active_leases(&tenant).await
         {
             let _ = self.active_leases.delete(&lease_id).await;
             self.refund_initial_quota(initial_quota_reserved, &tenant, cpu_seconds, ttl_seconds, ctx)
@@ -249,10 +249,7 @@ impl BrokerCore {
         }
 
         if is_prewarm && ctx.quota_reservation.is_none() {
-            let _ = self
-                .quota
-                .record_prewarm_dispatch(&tenant, cpu_seconds, &self.quota_limits())
-                .await;
+            let _ = self.quota.record_prewarm_dispatch(&tenant, cpu_seconds).await;
         }
 
         let granted = LeaseGranted {

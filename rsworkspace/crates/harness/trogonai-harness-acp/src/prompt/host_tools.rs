@@ -25,6 +25,17 @@ pub struct ActiveToolSet {
     pub(super) native_mcp: Option<crate::session_mcp::SessionMcp>,
 }
 
+/// Why a turn's tool set could not be put together.
+#[derive(Debug, thiserror::Error)]
+pub enum ActiveToolsError {
+    /// A stored host-tool manifest is malformed.
+    #[error(transparent)]
+    Manifest(#[from] ParseError),
+    /// The launch's workspace tools cannot be rebuilt at the session's root.
+    #[error(transparent)]
+    WorkspaceTools(#[from] trogonai_harness_agent::workspace_tools::WorkspaceToolsUnavailableError),
+}
+
 impl ActiveToolSet {
     /// Host tools replace the built-in registry when the connection carries a
     /// manifest; otherwise the launch's native tool set is used, or none when
@@ -32,17 +43,24 @@ impl ActiveToolSet {
     ///
     /// # Errors
     ///
-    /// Returns [`ParseError`] when a stored host-tool manifest is malformed.
+    /// Returns [`ActiveToolsError`] when a stored host-tool manifest is
+    /// malformed, or when the launch's workspace tools cannot be rebuilt at the
+    /// session's root.
     pub fn for_turn<Transport>(
         handles: &PromptHandles<Transport>,
         subagent_provider: Option<&std::sync::Arc<crate::prompt::subagent_provider::AcpSubagentProvider>>,
-    ) -> Result<Self, ParseError>
+    ) -> Result<Self, ActiveToolsError>
     where
         Transport: trogonai_harness_host::http::HttpTransport + Clone + 'static,
     {
         let connection = handles.connection.borrow();
         let Some(manifest) = connection.host_tools_manifest.as_ref() else {
-            let mut registry = handles.cfg.active_tools().clone();
+            // The launch admitted its file tools to the directory it started
+            // in; a session the client opened elsewhere gets them at its own root.
+            let mut registry = match handles.workspace_root.as_ref() {
+                Some(root) => handles.cfg.active_tools_at(root.as_path())?,
+                None => handles.cfg.active_tools().clone(),
+            };
             let native_mcp =
                 (handles.cfg.allow_native_tools && handles.mcp_broker.is_none() && handles.session.mcp.is_live())
                     .then(|| handles.session.mcp.clone());
@@ -146,6 +164,9 @@ where
 {
     let mut shell_tool =
         trogonai_harness_tools::shell::ShellTool::new().served_by(Arc::clone(&handles.host.managed_executions));
+    if let Some(spool) = session_replay(handles) {
+        shell_tool = shell_tool.spilling_replay_to(Arc::new(spool));
+    }
     if let Some(login_shell) = &handles.host.login_shell {
         shell_tool = shell_tool.login_shell(login_shell);
     }
@@ -194,6 +215,25 @@ where
     if let Err(error) = registry.register(shell_tool) {
         trogonai_harness_host::trace_log!(handles.host.tracer, "acp", "shell tool registration failed err={error}");
     }
+}
+
+/// Where this turn's commands save their output, so a result's
+/// `full_output_handle` is one `read_tool_result` can open.
+///
+/// `None` when the session has no writable log, or a commit holds it right
+/// now; the shell then saves nothing and names no saved output.
+fn session_replay<Transport>(
+    handles: &PromptHandles<Transport>,
+) -> Option<trogonai_harness_tools::session_replay::SessionReplayStore>
+where
+    Transport: trogonai_harness_host::http::HttpTransport + Clone + 'static,
+{
+    let mut writable = handles.session.log.try_lock()?;
+    trogonai_harness_tools::session_replay::SessionReplayStore::in_session(
+        writable.as_mut()?,
+        Arc::clone(&handles.host.entropy),
+    )
+    .ok()
 }
 
 /// Whether this connection dispatches provider-executed host tools.

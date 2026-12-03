@@ -5,6 +5,7 @@ include!("trogonai.evaluation.bindings.v1alpha1.binding.rs");
 include!("trogonai.evaluation.bindings.v1alpha1.bind_rubric.rs");
 include!("trogonai.evaluation.bindings.v1alpha1.claim_check.rs");
 include!("trogonai.evaluation.bindings.v1alpha1.evaluation_result_id.rs");
+include!("trogonai.evaluation.bindings.v1alpha1.evidence.rs");
 include!("trogonai.evaluation.bindings.v1alpha1.finding.rs");
 include!("trogonai.evaluation.bindings.v1alpha1.score.rs");
 include!("trogonai.evaluation.bindings.v1alpha1.evaluation_result_recorded.rs");
@@ -38,6 +39,7 @@ pub mod __buffa {
         include!("trogonai.evaluation.bindings.v1alpha1.bind_rubric.__view.rs");
         include!("trogonai.evaluation.bindings.v1alpha1.claim_check.__view.rs");
         include!("trogonai.evaluation.bindings.v1alpha1.evaluation_result_id.__view.rs");
+        include!("trogonai.evaluation.bindings.v1alpha1.evidence.__view.rs");
         include!("trogonai.evaluation.bindings.v1alpha1.finding.__view.rs");
         include!("trogonai.evaluation.bindings.v1alpha1.score.__view.rs");
         include!(
@@ -54,6 +56,7 @@ pub mod __buffa {
         pub mod oneof {
             #[allow(unused_imports)]
             use super::*;
+            include!("trogonai.evaluation.bindings.v1alpha1.evidence.__view_oneof.rs");
             include!("trogonai.evaluation.bindings.v1alpha1.finding.__view_oneof.rs");
             include!("trogonai.evaluation.bindings.v1alpha1.score.__view_oneof.rs");
             include!("trogonai.evaluation.bindings.v1alpha1.events.__view_oneof.rs");
@@ -62,6 +65,7 @@ pub mod __buffa {
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
+        include!("trogonai.evaluation.bindings.v1alpha1.evidence.__oneof.rs");
         include!("trogonai.evaluation.bindings.v1alpha1.finding.__oneof.rs");
         include!("trogonai.evaluation.bindings.v1alpha1.score.__oneof.rs");
         include!("trogonai.evaluation.bindings.v1alpha1.events.__oneof.rs");
@@ -74,12 +78,16 @@ pub mod __buffa {
         reg.register_json_any(super::__STORAGE_LOCATOR_JSON_ANY);
         reg.register_json_any(super::__CLAIM_CHECK_JSON_ANY);
         reg.register_json_any(super::__EVALUATION_RESULT_ID_JSON_ANY);
+        reg.register_json_any(super::__EVIDENCE_LOCATION_JSON_ANY);
+        reg.register_json_any(super::__EVIDENCE_CITATION_JSON_ANY);
+        reg.register_json_any(super::__EVIDENCE_REQUEST_JSON_ANY);
         reg.register_json_any(super::__FINDING_JSON_ANY);
         reg.register_json_any(super::__FINDING_TARGET_JSON_ANY);
         reg.register_json_any(super::__JUDGE_INPUT_COVERAGE_JSON_ANY);
         reg.register_json_any(super::__CRITERION_SCORE_JSON_ANY);
         reg.register_json_any(super::__SCORE_VECTOR_JSON_ANY);
         reg.register_json_any(super::__SCORE_JSON_ANY);
+        reg.register_json_any(super::__ABSTENTION_JSON_ANY);
         reg.register_json_any(super::__EVALUATION_RESULT_RECORDED_JSON_ANY);
         reg.register_json_any(super::__RUBRIC_BOUND_JSON_ANY);
         reg.register_json_any(super::__RUBRIC_UNBOUND_JSON_ANY);
@@ -104,6 +112,7 @@ pub mod __buffa {
         reg.register_json_any(
             super::__EVALUATION_FINDING_MATCHES_WITHHELD_VOCABULARY_ERROR_JSON_ANY,
         );
+        reg.register_json_any(super::__EVALUATION_CITATION_NOT_FOUND_ERROR_JSON_ANY);
         reg.register_json_any(super::__RECORD_EVALUATION_RESULT_JSON_ANY);
         reg.register_json_any(super::__UNBIND_RUBRIC_JSON_ANY);
     }
@@ -133,6 +142,18 @@ pub use self::__buffa::view::EvaluationResultIdView;
 #[doc(inline)]
 pub use self::__buffa::view::EvaluationResultIdOwnedView;
 #[doc(inline)]
+pub use self::__buffa::view::EvidenceLocationView;
+#[doc(inline)]
+pub use self::__buffa::view::EvidenceLocationOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::EvidenceCitationView;
+#[doc(inline)]
+pub use self::__buffa::view::EvidenceCitationOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::EvidenceRequestView;
+#[doc(inline)]
+pub use self::__buffa::view::EvidenceRequestOwnedView;
+#[doc(inline)]
 pub use self::__buffa::view::FindingView;
 #[doc(inline)]
 pub use self::__buffa::view::FindingOwnedView;
@@ -156,6 +177,10 @@ pub use self::__buffa::view::ScoreVectorOwnedView;
 pub use self::__buffa::view::ScoreView;
 #[doc(inline)]
 pub use self::__buffa::view::ScoreOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::AbstentionView;
+#[doc(inline)]
+pub use self::__buffa::view::AbstentionOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::EvaluationResultRecordedView;
 #[doc(inline)]
@@ -204,6 +229,10 @@ pub use self::__buffa::view::EvaluationFindingOutsideEditableSurfaceErrorOwnedVi
 pub use self::__buffa::view::EvaluationFindingMatchesWithheldVocabularyErrorView;
 #[doc(inline)]
 pub use self::__buffa::view::EvaluationFindingMatchesWithheldVocabularyErrorOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::EvaluationCitationNotFoundErrorView;
+#[doc(inline)]
+pub use self::__buffa::view::EvaluationCitationNotFoundErrorOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::RecordEvaluationResultView;
 #[doc(inline)]

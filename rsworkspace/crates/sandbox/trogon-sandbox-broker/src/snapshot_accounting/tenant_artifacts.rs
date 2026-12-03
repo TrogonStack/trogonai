@@ -9,15 +9,15 @@ use super::live_artifact::LiveArtifact;
 use super::refusal_result::Result;
 use super::snapshot_deletion_claim::SnapshotDeletionClaim;
 use crate::constants::{SNAPSHOT_ACCOUNTING_MAX_RECEIPTS, SNAPSHOT_ACCOUNTING_MAX_RECORD_BYTES};
-use crate::quota::SnapshotQuota;
+use crate::quota::SnapshotUsage;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct TenantArtifacts {
     pub(super) tenant: TenantId,
     pub(super) sequence: u64,
-    pub(super) quota: Option<SnapshotQuota>,
+    pub(super) quota: Option<SnapshotUsage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) unconfirmed_legacy: Option<SnapshotQuota>,
+    pub(super) unconfirmed_legacy: Option<SnapshotUsage>,
     pub(super) captures: BTreeMap<String, CaptureRecord>,
     pub(super) live: HashMap<Digest, LiveArtifact>,
     pub(super) fences: HashMap<Digest, ArtifactFence>,

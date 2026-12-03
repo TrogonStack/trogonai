@@ -33,7 +33,7 @@ fn a_turn_that_only_spoke_is_quoted_as_what_it_said() {
 fn a_turn_that_only_ran_calls_is_quoted_as_the_calls() {
     assert_eq!(
         format_interrupted_assistant_tool_content(&stopped(None, &["read"])),
-        Some("Interrupted by user after completing 1 tool call: read.".to_owned())
+        Some("Interrupted after completing 1 tool call: read.".to_owned())
     );
 }
 
@@ -41,7 +41,7 @@ fn a_turn_that_only_ran_calls_is_quoted_as_the_calls() {
 fn a_turn_that_did_both_is_quoted_as_both() {
     assert_eq!(
         format_interrupted_assistant_tool_content(&stopped(Some("looking now"), &["read"])),
-        Some("looking now\n\nInterrupted by user after completing 1 tool call: read.".to_owned())
+        Some("looking now\n\nInterrupted after completing 1 tool call: read.".to_owned())
     );
 }
 
@@ -65,6 +65,6 @@ fn a_closed_message_keeps_what_was_said_and_notes_it_never_finished() {
 fn a_closed_message_prefers_the_calls_that_finished() {
     assert_eq!(
         format_interrupted_assistant_closed_content(&stopped(Some("looking now"), &["read"])),
-        "looking now\n\nInterrupted by user after completing 1 tool call: read."
+        "looking now\n\nInterrupted after completing 1 tool call: read."
     );
 }

@@ -1385,6 +1385,12 @@ impl<T: HttpTransport + Clone + 'static> SessionRuntime<T> {
     }
 
     /// Explicitly reruns one ambiguous call through current typed admission.
+    ///
+    /// A call to a tool the embedding executes is refused unless that tool
+    /// declares [`HostToolReplayPolicy::Idempotent`]; [`Self::resume`]
+    /// answers such a call as possibly executed instead.
+    ///
+    /// [`HostToolReplayPolicy::Idempotent`]: trogonai_harness_contracts::HostToolReplayPolicy::Idempotent
     pub async fn rerun_tool(
         &self,
         request_id: &str,

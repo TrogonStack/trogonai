@@ -7,10 +7,10 @@ use trogon_sandbox_contract::{
 };
 
 use super::attempt_budget::attempt_error;
-use super::attempt_quota_limits::AttemptQuotaLimits;
+use super::quota_limits::QuotaLimits;
 use super::quota_record::QuotaRecord;
 use super::quota_store_error::QuotaStoreError;
-use super::snapshot_quota::SnapshotQuota;
+use super::snapshot_usage::{SnapshotCaps, SnapshotUsage};
 use crate::snapshot_accounting::{ConfirmedPublication, SnapshotAccountingStore};
 
 #[async_trait]
@@ -19,36 +19,37 @@ pub trait QuotaStore: Send + Sync {
         None
     }
 
-    fn snapshot_defaults(&self) -> SnapshotQuota {
-        SnapshotQuota::default()
+    /// The snapshot caps publications are checked against.
+    fn snapshot_caps(&self) -> SnapshotCaps {
+        SnapshotCaps::default()
     }
     fn snapshot_store(&self) -> Option<Arc<SnapshotAccountingStore>> {
         None
     }
 
-    async fn legacy_snapshot_quota(&self, _tenant: &TenantId) -> Result<Option<SnapshotQuota>, QuotaStoreError> {
+    async fn legacy_snapshot_usage(&self, _tenant: &TenantId) -> Result<Option<SnapshotUsage>, QuotaStoreError> {
         Ok(None)
     }
 
+    /// Charges a published snapshot to its tenant, checked against [`QuotaStore::snapshot_caps`].
     async fn confirm_snapshot_publication(
         &self,
         event: &SnapshotPublished,
-        defaults: SnapshotQuota,
     ) -> Result<ConfirmedPublication, SnapshotAccountingRefusal> {
         let store = self.snapshot_store().ok_or(SnapshotAccountingRefusal::Backend)?;
         let legacy = if store.usage(&event.tenant).await?.is_none() {
-            self.legacy_snapshot_quota(&event.tenant)
+            self.legacy_snapshot_usage(&event.tenant)
                 .await
                 .map_err(|_| SnapshotAccountingRefusal::Backend)?
         } else {
             None
         };
-        store.apply_publication(event, defaults, legacy).await
+        store.apply_publication(event, self.snapshot_caps(), legacy).await
     }
     async fn reserve_attempt(
         &self,
         _reservation: &AttemptQuotaReservation,
-        _limits: &AttemptQuotaLimits,
+        _limits: &QuotaLimits,
     ) -> Result<(), LeaseError> {
         Err(attempt_error("atomic dispatch accounting is unavailable"))
     }
@@ -56,7 +57,7 @@ pub trait QuotaStore: Send + Sync {
     async fn release_attempt(
         &self,
         _reservation: &AttemptQuotaReservation,
-        _limits: &AttemptQuotaLimits,
+        _limits: &QuotaLimits,
     ) -> Result<bool, QuotaStoreError> {
         Err(QuotaStoreError::AttemptAccountingUnavailable)
     }
@@ -65,7 +66,7 @@ pub trait QuotaStore: Send + Sync {
         tenant: &TenantId,
         cpu_seconds: u32,
         ttl_seconds: u32,
-        limits: &AttemptQuotaLimits,
+        limits: &QuotaLimits,
     ) -> Result<(), LeaseError>;
 
     async fn release(&self, tenant: &TenantId, cpu_seconds: u32, ttl_seconds: u32) -> Result<(), QuotaStoreError>;
@@ -76,8 +77,6 @@ pub trait QuotaStore: Send + Sync {
     /// call applied it. Callers pass the same `month_of` on every attempt so a
     /// repeat lands on the record that holds the receipt. The default does not
     /// remember receipts; stores shared between brokers must override it.
-    ///
-    /// Calls that create a missing record, as at a month rollover, give it the caps in `limits`.
     async fn refund_release(
         &self,
         tenant: &TenantId,
@@ -85,7 +84,6 @@ pub trait QuotaStore: Send + Sync {
         _month_of: SystemTime,
         cpu_seconds: u32,
         wall_seconds: u32,
-        _limits: &AttemptQuotaLimits,
     ) -> Result<bool, QuotaStoreError> {
         self.release(tenant, cpu_seconds, wall_seconds).await?;
         self.decrement_active_leases(tenant).await?;
@@ -100,33 +98,20 @@ pub trait QuotaStore: Send + Sync {
 
     async fn active_lease_count(&self, tenant: &TenantId) -> Result<u32, QuotaStoreError>;
 
-    async fn check_active_lease_cap(&self, tenant: &TenantId) -> Result<(), LeaseError>;
+    async fn check_active_lease_cap(&self, tenant: &TenantId, limits: &QuotaLimits) -> Result<(), LeaseError>;
 
-    async fn increment_active_leases(
-        &self,
-        tenant: &TenantId,
-        limits: &AttemptQuotaLimits,
-    ) -> Result<(), QuotaStoreError>;
+    async fn increment_active_leases(&self, tenant: &TenantId) -> Result<(), QuotaStoreError>;
 
     async fn decrement_active_leases(&self, tenant: &TenantId) -> Result<(), QuotaStoreError>;
 
-    async fn record_snapshot_published(
-        &self,
-        tenant: &TenantId,
-        bytes: u64,
-        default_snapshot: SnapshotQuota,
-    ) -> Result<(), LeaseError>;
-
-    async fn record_snapshot_deleted(&self, tenant: &TenantId, bytes: u64) -> Result<(), QuotaStoreError>;
-
-    async fn check_prewarm_dispatch(&self, tenant: &TenantId, cpu_seconds: u32) -> Result<(), LeaseError>;
-
-    async fn record_prewarm_dispatch(
+    async fn check_prewarm_dispatch(
         &self,
         tenant: &TenantId,
         cpu_seconds: u32,
-        limits: &AttemptQuotaLimits,
-    ) -> Result<(), QuotaStoreError>;
+        limits: &QuotaLimits,
+    ) -> Result<(), LeaseError>;
+
+    async fn record_prewarm_dispatch(&self, tenant: &TenantId, cpu_seconds: u32) -> Result<(), QuotaStoreError>;
 
     async fn record_prewarm_release(&self, tenant: &TenantId, cpu_seconds: u32) -> Result<(), QuotaStoreError>;
 }

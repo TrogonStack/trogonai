@@ -14,7 +14,7 @@ use trogonai_harness_permissions::command_effect::TargetOs;
 use trogonai_harness_tooling::ResultCommitToken;
 use trogonai_harness_tooling::command_admission::CommandExecutionAuthority;
 use trogonai_harness_tooling::command_artifact::CommandArtifacts;
-use trogonai_harness_tooling::command_replay::ReplaySpoolStore;
+use trogonai_harness_tooling::command_replay::{ReplaySpoolStore, UnsavedReplay};
 use trogonai_harness_tooling::limits::OutputLimit;
 use trogonai_harness_tooling::managed_execution::Runtime;
 
@@ -42,7 +42,7 @@ pub struct ShellTool {
     output_limit: OutputLimit,
     command_timeout_ms: Option<u64>,
     command_artifacts: Option<Arc<dyn CommandArtifacts>>,
-    replay_capability: Option<Arc<dyn ReplaySpoolStore>>,
+    replay_capability: Arc<dyn ReplaySpoolStore>,
     #[cfg(all(unix, not(target_arch = "wasm32")))]
     terminal: Option<Arc<ShellTerminalSource>>,
 }
@@ -88,7 +88,7 @@ impl ShellTool {
             output_limit: OutputLimit::DEFAULT,
             command_timeout_ms: None,
             command_artifacts: None,
-            replay_capability: None,
+            replay_capability: Arc::new(UnsavedReplay),
             #[cfg(all(unix, not(target_arch = "wasm32")))]
             terminal: None,
         }
@@ -131,9 +131,12 @@ impl ShellTool {
     }
 
     /// The same tool, spooling replay bytes to `spool`.
+    ///
+    /// Without one a command's output is not saved, and its result names no
+    /// saved output to read back.
     #[must_use]
     pub fn spilling_replay_to(mut self, spool: Arc<dyn ReplaySpoolStore>) -> Self {
-        self.replay_capability = Some(spool);
+        self.replay_capability = spool;
         self
     }
 
@@ -166,7 +169,7 @@ impl ShellTool {
             max_tool_result_bytes: self.output_limit.max_bytes,
             command_timeout_ms: self.command_timeout_ms,
             command_artifacts: self.command_artifacts.clone(),
-            replay_capability: self.replay_capability.clone(),
+            replay_capability: Arc::clone(&self.replay_capability),
             cancel_flag: Some(Arc::clone(tool.cancel.as_flag())),
             publish_command_result: true,
             publish_tool_result_memory: true,
@@ -258,14 +261,7 @@ impl Tool for ShellTool {
         let mut result_commit_sink = None;
         let exec = self.execution_context(context, Some(&mut result_commit_sink))?;
         #[cfg(all(unix, not(target_arch = "wasm32")))]
-        let result = call_with_terminal(
-            self.terminal.as_deref(),
-            input,
-            exec,
-            context,
-            self.replay_capability.clone(),
-        )
-        .await;
+        let result = call_with_terminal(self.terminal.as_deref(), input, exec, context).await;
         #[cfg(not(all(unix, not(target_arch = "wasm32"))))]
         let result = call(input, exec, None).await;
         let result = match (result, result_commit_sink.take()) {

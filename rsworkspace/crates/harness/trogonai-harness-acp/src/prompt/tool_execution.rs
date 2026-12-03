@@ -23,6 +23,7 @@ use trogonai_harness_contracts::mutation::is_mutation_tool;
 use trogonai_harness_host::Clock;
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_mcp::runtime::{Access, DynamicToolCaller};
+use trogonai_harness_session::INTERRUPTED_TOOL_OUTPUT;
 use trogonai_harness_tooling::is_provider_search_alias;
 use trogonai_harness_types::{ToolCall, ToolCallId, ToolLifecycleEvent, ToolLifecycleId, ToolName};
 
@@ -149,6 +150,10 @@ pub fn finish_tool_call_execution<Transport>(
             result,
             &prelude.tracer,
         )),
+        Err(ToolRunError::Cancelled) => {
+            send_tool_call_unknown(ctx, &prelude.acp_id, None, None);
+            Err(ToolRunError::Cancelled)
+        }
         Err(error) => {
             let error_text = format_tool_execution_error(&prelude.call.name, &error);
             send_authorized_tool_call_error(ctx, &prelude.acp_id, &error_text);
@@ -218,6 +223,26 @@ fn send_authorized_tool_call_error<Transport>(ctx: &AcpContext<Transport>, acp_i
     let _ = ctx.send_tool_call_error(acp_id, error_text);
 }
 
+/// Reports a call that was stopped after it was dispatched.
+///
+/// It may already have taken effect, so it ends `Unknown` and observers are
+/// given the words the journal and the next request use for it. The client's
+/// card shows what a command printed, when it printed anything.
+pub(super) fn send_tool_call_unknown<Transport>(
+    ctx: &AcpContext<Transport>,
+    acp_id: &ToolCallId,
+    printed: Option<&str>,
+    command_result_json: Option<&str>,
+) {
+    ctx.retain_tool_result(acp_id, INTERRUPTED_TOOL_OUTPUT);
+    let _ = ctx.send_tool_call_error_with_outcome(
+        acp_id,
+        printed.unwrap_or(INTERRUPTED_TOOL_OUTPUT),
+        command_result_json,
+        trogonai_harness_types::ToolOutcomeKind::Unknown,
+    );
+}
+
 /// Completes the transport for a call that ran.
 ///
 /// Awaiting sandbox widening is retired; every result completes immediately.
@@ -246,6 +271,11 @@ fn complete_tool_call_transport<Transport>(
     mut result: ToolExecutionResult,
     tracer: &Tracer,
 ) -> ToolExecutionResult {
+    if result.cancelled {
+        let printed = shell_update_content_text(call.name.as_str(), &result.model_output, tracer);
+        send_tool_call_unknown(ctx, acp_id, printed.as_deref(), result.command_result_json.as_deref());
+        return result;
+    }
     let preview = tool_update_content_text(&result, tracer);
     let output_text = shell_update_content_text(call.name.as_str(), &result.model_output, tracer)
         .unwrap_or_else(|| preview.to_owned());

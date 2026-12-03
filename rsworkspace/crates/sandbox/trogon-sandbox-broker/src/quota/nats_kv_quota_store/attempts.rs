@@ -6,10 +6,10 @@ use super::NatsKvQuotaStore;
 use crate::quota::attempt_budget::{
     attempt_error, attempt_month, release_attempt_budget, reserve_attempt_budget, validate_unseen_attempt,
 };
-use crate::quota::attempt_quota_limits::AttemptQuotaLimits;
 use crate::quota::attempt_quota_receipt::{AttemptQuotaPhase, AttemptQuotaReceipt};
 use crate::quota::pending_attempt_quota::PendingAttemptQuota;
 use crate::quota::quota_keys::{legacy_quota_kv_key_for_month, quota_kv_key_for_month};
+use crate::quota::quota_limits::QuotaLimits;
 use crate::quota::quota_record::QuotaRecord;
 use crate::quota::quota_store_error::QuotaStoreError;
 
@@ -100,7 +100,7 @@ impl NatsKvQuotaStore {
     pub(in crate::quota) async fn transition_attempt(
         &self,
         reservation: &AttemptQuotaReservation,
-        limits: &AttemptQuotaLimits,
+        limits: &QuotaLimits,
         phase: AttemptQuotaPhase,
     ) -> Result<bool, LeaseError> {
         let (year, month) = attempt_month(reservation)?;
@@ -117,7 +117,7 @@ impl NatsKvQuotaStore {
                         .map_err(|error| attempt_error(error.to_string()))?,
                     Some(entry.revision),
                 ),
-                _ => (QuotaRecord::with_limits(limits), None),
+                _ => (QuotaRecord::default(), None),
             };
             if let Some(pending) = &record.pending_attempt {
                 self.settle_attempt(&key, pending)
@@ -151,7 +151,7 @@ impl NatsKvQuotaStore {
                 }
             };
             match phase {
-                AttemptQuotaPhase::Held => reserve_attempt_budget(&mut record, reservation)?,
+                AttemptQuotaPhase::Held => reserve_attempt_budget(&mut record, reservation, limits)?,
                 AttemptQuotaPhase::Released if held => release_attempt_budget(&mut record, reservation)
                     .map_err(|error| attempt_error(error.to_string()))?,
                 AttemptQuotaPhase::Released => {}

@@ -3620,6 +3620,7 @@ fn build_runtime_config<T: HttpTransport + Clone + 'static>(
     config.access_scope = Some(ctx.workspace_access.scope(workspace_root));
     config.authority = RootAuthority::root();
     config.context_limits = ctx.context_limits;
+    config.finish_review = true;
     config
 }
 

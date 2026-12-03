@@ -779,6 +779,7 @@ pub async fn run_with_permission_dispatch(
         cancel: context.cancel().clone(),
         recovery_pause: None,
         review_enabled: false,
+        finish_review: false,
         workspace_root: context.config().workspace_root.clone(),
         access_scope: context.config().access_scope.clone(),
         authority,
