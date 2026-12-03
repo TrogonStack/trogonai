@@ -18,13 +18,11 @@ pub(super) struct Fixture {
 
 impl Fixture {
     pub(super) async fn start() -> anyhow::Result<Self> {
-        let auth = Self::authority();
-        Self::start_with(auth.clone(), auth, Default::default()).await
+        Self::start_with_bindings(Default::default()).await
     }
 
     pub(super) async fn start_with_bindings(bindings: board_server::VercelBindings) -> anyhow::Result<Self> {
-        let auth = Self::authority();
-        Self::start_with(auth.clone(), auth, bindings).await
+        Self::start_with_team(bindings, None).await
     }
 
     pub(super) async fn start_profiled() -> anyhow::Result<Self> {
@@ -32,12 +30,27 @@ impl Fixture {
     }
 
     pub(super) async fn start_profiled_with_bindings(bindings: board_server::VercelBindings) -> anyhow::Result<Self> {
+        Self::start_with_profiled_team(bindings, None).await
+    }
+
+    pub(super) async fn start_with_team(
+        bindings: board_server::VercelBindings,
+        team: Option<&str>,
+    ) -> anyhow::Result<Self> {
+        let auth = Self::authority();
+        Self::start_with(auth.clone(), auth, bindings, team).await
+    }
+
+    pub(super) async fn start_with_profiled_team(
+        bindings: board_server::VercelBindings,
+        team: Option<&str>,
+    ) -> anyhow::Result<Self> {
         let auth = Self::authority();
         let verifier = Arc::new(super::vercel_profiles_tests::ProfileAuthority(TestAuthority {
             owner: auth.owner.clone(),
             observer: auth.observer.clone(),
         }));
-        Self::start_with(auth, verifier, bindings).await
+        Self::start_with(auth, verifier, bindings, team).await
     }
 
     fn authority() -> Arc<TestAuthority> {
@@ -51,6 +64,7 @@ impl Fixture {
         auth: Arc<TestAuthority>,
         verifier: Arc<dyn super::Authority>,
         bindings: board_server::VercelBindings,
+        team: Option<&str>,
     ) -> anyhow::Result<Self> {
         let broker = common::Server::start().await;
         let gateway = Gateway {
@@ -62,7 +76,7 @@ impl Fixture {
         let mount = format!("{endpoint}/compat/vercel");
         let board = format!("brd-{}", Ulid::new().to_string().to_ascii_lowercase());
         let store = gateway.store.clone();
-        let team = (!bindings.projects.is_empty()).then_some("team_mountedconformance");
+        let team = team.or_else(|| (!bindings.projects.is_empty()).then_some("team_mountedconformance"));
         let router = gateway.router_with_vercel_config(&board, mount.parse()?, "test-audience", team, bindings)?;
         let server = tokio::spawn(async move { axum::serve(listener, router).await });
         let fixture = Self {
