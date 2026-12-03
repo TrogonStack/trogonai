@@ -32,6 +32,7 @@ mod events;
 mod grant_writes;
 mod grants;
 mod identity;
+mod inbox;
 mod lists;
 mod mentions;
 mod metadata;
@@ -450,6 +451,9 @@ impl Gateway {
             .route("/schemas", get(schemas::list).post(schemas::register))
             .route("/schemas/{id}", get(schemas::detail))
             .route("/watchers", get(watchers::list).post(watchers::register))
+            .route("/inbox/{key}", get(inbox::history).post(inbox::push))
+            .route("/inbox/{key}/next", get(inbox::next))
+            .route("/inbox/{key}/{id}/ack", post(inbox::ack))
             .route("/sync/imports", post(slack::import))
             .route("/sync/slack/replies", post(slack::enqueue))
             .route("/sync/find", get(slack::find))

@@ -716,7 +716,7 @@ pub(super) async fn ack(
     )?))
 }
 
-fn milliseconds() -> Result<u64, ReadError> {
+pub(super) fn milliseconds() -> Result<u64, ReadError> {
     let since = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| UNAVAILABLE)?;
     since.as_millis().try_into().map_err(|_| UNAVAILABLE)
 }
