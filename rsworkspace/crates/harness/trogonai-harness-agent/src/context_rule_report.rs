@@ -106,9 +106,9 @@ const fn omission_reason(reason: OmissionReason) -> ContextRuleOmission {
 
 /// `source` without the part of it that names the machine.
 ///
-/// Inside the workspace it is relative to the workspace; under home it starts
-/// with `~/`; above the workspace it climbs with `../`. Anywhere else only the
-/// file name is kept. A source that is not a path is kept as it is.
+/// Inside the workspace it is relative to the workspace, and the workspace
+/// itself is `.`; under home it starts with `~/`; above the workspace it
+/// climbs with `../`. Anywhere else only the file name is kept. A source that is not a path is kept as it is.
 fn relative_path(source: &str, workspace_root: &Path, home: Option<&str>) -> String {
     let path = Path::new(source);
     // A label rather than a path, such as `HOME` when home is unknown.
@@ -117,7 +117,9 @@ fn relative_path(source: &str, workspace_root: &Path, home: Option<&str>) -> Str
     }
     // Inside the workspace, or in a directory the workspace sits below.
     if path_inside(workspace_root, path) || path.parent().is_some_and(|parent| path_inside(parent, workspace_root)) {
-        return slashed(&relative(workspace_root, path));
+        let inside = slashed(&relative(workspace_root, path));
+        // The workspace itself, the source of an omission about the workspace.
+        return if inside.is_empty() { ".".to_owned() } else { inside };
     }
     if let Some(home) = home
         && let Ok(under) = path.strip_prefix(home)
