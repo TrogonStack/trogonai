@@ -286,3 +286,25 @@ fn codec_distinguishes_foreign_events_from_corrupt_thread_events() {
     assert!(ThreadEvent::decode(EventData::new(kind, &[])).is_err());
     assert!(ThreadEvent::decode(EventData::new("message.deleted", &bytes)).is_err());
 }
+
+
+#[test]
+fn connector_receipt_replay_rejects_forged_identity_and_content_mutation() {
+    let mut state=ThreadState::default();
+    execute(&mut state,&post()).unwrap();
+    let mut cmd=command(ThreadAction::RecordConnectorDelivery { message:"thr-1".into(), delivery:ConnectorDelivery::new(
+        "connector".to_owned().try_into().unwrap(), "delivery:destination".to_owned().try_into().unwrap(),
+        ConnectorDeliveryAction::Thread { target_kind:ConnectorTargetKind::Channel,cause:ConnectorSyncCause::Config }).unwrap() });
+    cmd.actor="connector".into();
+    cmd.actor_is_workload=true;
+    let event=state.decide(&cmd).unwrap().remove(0);
+    assert!(state.clone().evolve(&event).is_ok());
+    let mut wrong_actor=event.clone(); wrong_actor.actor="another-connector".into();
+    let mut wrong_kind=event.clone(); wrong_kind.actor_is_workload=Some(false);
+    let mut missing_kind=event.clone(); missing_kind.actor_is_workload=None;
+    let mut mutated_message=event.clone(); mutated_message.message.revision+=1;
+    mutated_message.message.content=Some(content("forged content"));
+    for forged in [wrong_actor,wrong_kind,missing_kind,mutated_message] {
+        assert!(state.clone().evolve(&forged).is_err(),"connector bookkeeping must preserve its authenticated owner and original message");
+    }
+}
