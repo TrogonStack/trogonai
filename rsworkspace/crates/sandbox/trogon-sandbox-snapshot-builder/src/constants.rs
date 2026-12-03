@@ -1,6 +1,12 @@
 use std::time::Duration;
 
-pub(crate) const RELEASE_QUEUE_GROUP: &str = "trogon-sandbox-snapshot-builders";
+pub(crate) const RELEASE_CONSUMER: &str = "trogon-sandbox-snapshot-builders";
+/// A release whose builder sends no progress for this long is delivered again. A builder heartbeats a third of it.
+pub(crate) const RELEASE_ACK_WAIT: Duration = Duration::from_secs(30);
+pub(crate) const RELEASE_MAX_ACK_PENDING: i64 = 256;
+/// How long one fetch waits for a release before the builder asks again.
+pub(crate) const RELEASE_FETCH_EXPIRES: Duration = Duration::from_secs(5);
+pub(crate) const RELEASE_FETCH_RETRY_DELAY: Duration = Duration::from_secs(1);
 pub(crate) const TAG_RECOVERY_CONSUMER: &str = "trogon-sandbox-snapshot-tag-recovery";
 pub(crate) const TAG_RECOVERY_RETRY_DELAY: Duration = Duration::from_secs(1);
 pub(crate) const TAG_RECOVERY_ACK_WAIT: Duration = Duration::from_secs(30);
@@ -24,7 +30,6 @@ pub(crate) const TAG_RETRY_BACKOFF: &[Duration] = &[
 
 pub(crate) const KV_CAS_ATTEMPTS: usize = 16;
 pub(crate) const ACCOUNTING_CONFIRM_TIMEOUT: Duration = Duration::from_secs(2);
-pub(crate) const RELEASE_CHANNEL_CAPACITY: usize = 256;
 
 pub(crate) const EXTRACT_FLAG: &str = "--internal-firecracker-scan-extract";
 pub(crate) const EXTRACT_ARGUMENT_COUNT: usize = 5;

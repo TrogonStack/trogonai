@@ -187,6 +187,9 @@ pub const LEASE_REQUEST: &str = "sandbox.lease.request";
 pub const LEASE_FORK_REQUEST: &str = "sandbox.lease.fork";
 /// Wildcard subscription for all per-lease release notifications.
 pub const LEASE_RELEASED_FILTER: &str = "sandbox.lease.released.>";
+/// JetStream stream that keeps lease releases until a snapshot builder takes them, so a release published while no
+/// builder runs is not lost. The `Nats-Msg-Id` of a release dedupes repeats within the stream's duplicate window.
+pub const LEASE_RELEASE_STREAM: &str = "sandbox-lease-releases";
 pub const SNAPSHOT_PUBLISHED: &str = "sandbox.snapshot.published";
 pub const SNAPSHOT_DELETED: &str = "sandbox.snapshot.deleted";
 pub const SNAPSHOT_ACCOUNTING_REQUEST: &str = "sandbox.snapshot.account.published";
