@@ -32,7 +32,7 @@ jobs:
     name: Dylint scope
     # Trusted runs go straight to the sunny-go self-hosted runners and wait for
     # a slot there instead of in the organization's hosted queue, the
-    # bottleneck on the Free plan. It only reads the diff with mise. Fork pull requests stay hosted.
+    # bottleneck on the Free plan. It only reads the diff, with Node from mise. Fork pull requests stay hosted.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
@@ -50,7 +50,9 @@ jobs:
       - name: Install mise
         uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
         with:
-          install: false
+          # The scope script runs on Node, which hosted images ship and the
+          # sunny-go image does not.
+          install_args: node
           cache: false
 
       - name: Choose packages
