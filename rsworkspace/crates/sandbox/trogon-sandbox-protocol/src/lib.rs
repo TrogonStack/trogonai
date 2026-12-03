@@ -35,6 +35,7 @@ mod constants;
 mod context_verified_subscriber;
 mod conventional_aws_pair;
 mod conventional_aws_pairing;
+mod covered_entry;
 mod credential_references;
 mod deny_reason_lookup;
 mod destination_matching;
@@ -237,6 +238,7 @@ pub use conventional_aws_pairing::{
     CONVENTIONAL_AWS_ACCESS_KEY_ID, CONVENTIONAL_AWS_SECRET_ACCESS_KEY, CONVENTIONAL_AWS_SESSION_TOKEN,
     conventional_aws_pair,
 };
+pub use covered_entry::CoveredEntry;
 pub use credential_references::{COMMITTED_POLICY_BUCKET, credential_references};
 pub use deny_reason_lookup::{denied_domain_reason, deny_list_reason, explain_denied_destination};
 pub use destination_matching::{
