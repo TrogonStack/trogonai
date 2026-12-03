@@ -100,6 +100,16 @@ export default async () => {
             ],
           },
           {
+            text: "Board",
+            collapsed: true,
+            items: [
+              { text: "Product Overview", link: "/product/board" },
+              { text: "Architecture", link: "/architecture/board" },
+              { text: "Run Board for a Tenant", link: "/how-to/board/run-for-a-tenant" },
+              { text: "Protocol Compatibility", link: "/how-to/board/protocol-compatibility" },
+            ],
+          },
+          {
             text: "Sandbox",
             collapsed: true,
             items: [

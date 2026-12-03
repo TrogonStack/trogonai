@@ -1,0 +1,253 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#[path = "../src/test_support.rs"]
+mod common;
+
+use board_runtime::{
+    Store,
+    board_schemas::{BoardSchemaError, DataSchema, NewSchema},
+};
+use serde_json::{Value, json};
+
+const STUDIO: &str = "brd-01jd0000000000000000000000";
+const LAB: &str = "brd-01jd0000000000000000000001";
+
+fn schema(name: &str, version: u32) -> NewSchema {
+    NewSchema {
+        name: name.into(),
+        version,
+        description: Some("A sandbox event".into()),
+        schema: json!({
+            "type": "object",
+            "properties": { "id": { "type": "string" }, "action": { "enum": ["open", "closed"] } },
+            "required": ["id"],
+        }),
+    }
+}
+
+async fn ids(store: &Store, board: &str) -> Vec<String> {
+    store
+        .board_schemas
+        .list(board)
+        .await
+        .unwrap()
+        .iter()
+        .map(DataSchema::id)
+        .collect()
+}
+
+#[tokio::test]
+async fn registry_retains_immutable_versions_on_one_board() -> anyhow::Result<()> {
+    let server = common::Server::start().await;
+    let store = Store::open(server.jetstream().await).await?;
+    let registry = &store.board_schemas;
+    assert_eq!(ids(&store, STUDIO).await, ["git-commit@1", "vercel-deployment@1"]);
+    let built_in = registry.get(STUDIO, "git-commit@1").await?;
+    assert!(built_in.built_in());
+    assert!(built_in.registered_at_ms.is_none());
+    assert_eq!(
+        built_in.definition.schema["properties"]["sha"]["pattern"],
+        "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+    );
+    assert!(matches!(
+        registry
+            .register(STUDIO, "alice", schema("git-commit", 2))
+            .await
+            .unwrap_err()
+            .downcast_ref(),
+        Some(BoardSchemaError::Reserved)
+    ));
+
+    store
+        .schemas
+        .register("sandbox@2", json!({ "type": "integer" }))
+        .await?;
+    let original = schema("sandbox", 2);
+    let (first, second) = tokio::join!(
+        registry.register(STUDIO, "alice", original.clone()),
+        registry.register(STUDIO, "bob", original.clone()),
+    );
+    let (first, second) = (first?, second?);
+    assert_ne!(first.created, second.created);
+    assert_eq!(first.schema, second.schema);
+    assert!(first.schema.registered_at_ms.is_some());
+    assert_eq!(
+        first.schema.registered_by.as_deref(),
+        Some(if first.created { "alice" } else { "bob" })
+    );
+    let mut reordered = original.clone();
+    reordered.schema = serde_json::from_str(
+        r#"{"required":["id"],"properties":{"action":{"enum":["open","closed"]},"id":{"type":"string"}},"type":"object"}"#,
+    )?;
+    assert!(!registry.register(STUDIO, "carol", reordered).await?.created);
+
+    let mut another_description = original.clone();
+    another_description.description = None;
+    let mut another_schema = original.clone();
+    another_schema.schema = json!({ "type": "object", "required": ["other"] });
+    for change in [another_description, another_schema] {
+        assert!(matches!(
+            registry
+                .register(STUDIO, "carol", change)
+                .await
+                .unwrap_err()
+                .downcast_ref(),
+            Some(BoardSchemaError::ImmutableDefinition | BoardSchemaError::ImmutableDescription)
+        ));
+    }
+
+    registry.register(STUDIO, "alice", schema("sandbox", 10)).await?;
+    registry.register(STUDIO, "alice", schema("abc.test", 1)).await?;
+    assert_eq!(
+        ids(&store, STUDIO).await,
+        [
+            "git-commit@1",
+            "vercel-deployment@1",
+            "abc.test@1",
+            "sandbox@2",
+            "sandbox@10"
+        ]
+    );
+    assert_eq!(ids(&store, LAB).await, ["git-commit@1", "vercel-deployment@1"]);
+    assert!(matches!(
+        registry.get(LAB, "sandbox@2").await.unwrap_err().downcast_ref(),
+        Some(BoardSchemaError::NotFound)
+    ));
+    assert_eq!(store.schemas.get("sandbox@2").await?, json!({ "type": "integer" }));
+
+    let numeric = NewSchema {
+        schema: json!({"type":"object", "const": [1, 0]}),
+        ..schema("numeric", 1)
+    };
+    let equivalent = NewSchema {
+        schema: json!({"type":"object", "const": [1.0, -0.0]}),
+        ..schema("numeric", 1)
+    };
+    assert!(registry.register(LAB, "alice", numeric).await?.created);
+    assert!(!registry.register(LAB, "alice", equivalent).await?.created);
+
+    let server = server.restart().await;
+    let reopened = Store::open(server.jetstream().await).await?;
+    assert_eq!(reopened.board_schemas.get(STUDIO, "sandbox@2").await?, first.schema);
+    Ok(())
+}
+
+#[tokio::test]
+async fn registry_rejects_unsupported_definitions_and_ids() -> anyhow::Result<()> {
+    let server = common::Server::start().await;
+    let store = Store::open(server.jetstream().await).await?;
+    let registry = &store.board_schemas;
+    for id in [
+        "Sandbox@1",
+        "sandbox@0",
+        "sandbox@01",
+        "sandbox@100000",
+        "sandbox",
+        "sandbox@1\n",
+    ] {
+        assert!(matches!(
+            registry.get(STUDIO, id).await.unwrap_err().downcast_ref(),
+            Some(BoardSchemaError::InvalidId)
+        ));
+    }
+    let mut too_deep = json!(true);
+    for _ in 0..17 {
+        too_deep = json!({ "not": too_deep });
+    }
+    let too_many_objects: serde_json::Map<String, Value> =
+        (0..64).map(|i| (i.to_string(), json!({ "type": "string" }))).collect();
+    for definition in [
+        json!({ "type": "integer" }),
+        json!({"type":"object","properties":{"a":{"$ref":"https://example.invalid/schema"}}}),
+        json!({"type":"object","properties":{"a":{"pattern":"a+"}}}),
+        json!({"type":"object","properties":{"a":{"uniqueItems":true}}}),
+        json!({"type":"object","properties":{"a":{"format":"regex"}}}),
+        json!({"type":"object","properties":{"a":0}}),
+        json!({"type":"object","required":["a","a"]}),
+        json!({"type":"object","minimum":"1"}),
+        json!({"type":"object","const":{"bad\u{0}":true}}),
+        json!({"type":"object","not":too_deep}),
+        json!({"type":"object","const":vec![0;512]}),
+        json!({"type":"object","properties":too_many_objects}),
+        json!({"type":"object","title":"a".repeat(32768)}),
+    ] {
+        let request = NewSchema {
+            schema: definition,
+            ..schema("dialect", 1)
+        };
+        assert!(matches!(
+            registry
+                .register(STUDIO, "alice", request)
+                .await
+                .unwrap_err()
+                .downcast_ref(),
+            Some(BoardSchemaError::InvalidDefinition)
+        ));
+    }
+    let valid = NewSchema {
+        schema: json!({
+            "type": "object",
+            "properties": { "when": { "type": ["string", "null"], "format": "date-time" },
+                "changes": { "type": "array", "items": true, "maxItems": 5 },
+                "tag": {"anyOf":[false, {"enum": [{"$ref":"this is data"}]}]} },
+            "additionalProperties": false,
+        }),
+        ..schema("dialect", 1)
+    };
+    for description in [String::new(), "schema\u{0}name".into(), "💡".repeat(1001)] {
+        let request = NewSchema {
+            description: Some(description),
+            ..valid.clone()
+        };
+        assert!(matches!(
+            registry
+                .register(STUDIO, "alice", request)
+                .await
+                .unwrap_err()
+                .downcast_ref(),
+            Some(BoardSchemaError::InvalidDescription)
+        ));
+    }
+    let valid = NewSchema {
+        description: None,
+        ..valid
+    };
+    assert!(registry.register(STUDIO, "alice", valid).await?.created);
+    Ok(())
+}
+
+#[tokio::test]
+async fn registry_cap_applies_to_each_board_under_concurrent_writes() -> anyhow::Result<()> {
+    let server = common::Server::start().await;
+    let store = Store::open(server.jetstream().await).await?;
+    let registry = &store.board_schemas;
+    for version in 1..500 {
+        assert!(
+            registry
+                .register(STUDIO, "alice", schema("fixture", version))
+                .await?
+                .created
+        );
+    }
+
+    let other_store = Store::open(server.jetstream().await).await?;
+    let (left, right) = tokio::join!(
+        registry.register(STUDIO, "alice", schema("last-a", 1)),
+        other_store.board_schemas.register(STUDIO, "bob", schema("last-b", 1)),
+    );
+    let (winner, rejected) = match (left, right) {
+        (Ok(winner), Err(rejected)) | (Err(rejected), Ok(winner)) => (winner, rejected),
+        other => panic!("expected one registration at the remaining slot, got {other:?}"),
+    };
+    assert!(winner.created);
+    assert!(matches!(rejected.downcast_ref(), Some(BoardSchemaError::TooMany)));
+    assert_eq!(ids(&store, STUDIO).await.len(), 502);
+    assert!(
+        !registry
+            .register(STUDIO, "carol", winner.schema.definition)
+            .await?
+            .created
+    );
+    assert!(registry.register(LAB, "bob", schema("next", 1)).await?.created);
+    assert_eq!(ids(&store, LAB).await.len(), 3);
+    Ok(())
+}

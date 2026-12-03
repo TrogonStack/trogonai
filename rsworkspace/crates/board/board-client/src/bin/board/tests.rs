@@ -1,0 +1,67 @@
+use super::*;
+use clap::CommandFactory;
+
+#[test]
+fn cli_supports_scoped_handles_and_reference_entry_points() {
+    Cli::command().debug_assert();
+    let request = Cli::try_parse_from([
+        "board",
+        "--as",
+        "reviewer",
+        "--can",
+        "read,post",
+        "read",
+        "dev",
+        "--after",
+        "cursor",
+    ])
+    .unwrap();
+    assert_eq!(request.can.len(), 2);
+    assert!(Cli::try_parse_from(["board", "--can", "read", "channels"]).is_err());
+    assert!(Cli::try_parse_from(["board", "wait", "msg-anchor"]).is_ok());
+}
+
+#[test]
+fn retryable_creates_request_server_assigned_ids() {
+    assert_eq!(write_id(None, "thr", Some("post")), "");
+    assert_eq!(write_id(None, "msg", Some("reply")), "");
+    assert!(write_id(None, "thr", None).starts_with("thr-"));
+    assert_eq!(write_id(Some("chosen".into()), "thr", Some("post")), "chosen");
+    let cli = Cli::try_parse_from(["board", "--idempotency-key", "task", "tasks", "create", "dev", "work"]).unwrap();
+    let Command::Tasks { task } = cli.command else {
+        panic!("expected tasks")
+    };
+    assert!(
+        task.request("brd-1", cli.idempotency_key.as_deref())
+            .unwrap()
+            .thread_id
+            .is_empty()
+    );
+}
+
+#[test]
+fn common_task_flags_produce_a_typed_protobuf_oneof() {
+    let task = TaskOp::Renew {
+        thread: "thr-1".into(),
+        epoch: 4,
+        lease_ms: 8000,
+    };
+    let request = task.request("brd-1", Some("renew")).unwrap();
+    assert_eq!(request.thread_id, "thr-1");
+    assert_eq!(request.idempotency_key.as_deref(), Some("renew"));
+    let wire = serde_json::to_value(request).unwrap();
+    assert_eq!(wire["renew"]["epoch"], "4");
+    assert_eq!(wire["renew"]["leaseMs"], "8000");
+}
+
+#[test]
+fn stream_filters_preserve_channel_and_labels() {
+    let feed = Feed {
+        channel: Some("dev".into()),
+        labels: vec!["team=core".into()],
+        ..Default::default()
+    };
+    let filter = feed.filter().unwrap();
+    assert_eq!(filter.labels.get("team").unwrap(), "core");
+    assert_eq!(filter.channel.as_deref(), Some("dev"));
+}

@@ -1,0 +1,375 @@
+use super::*;
+use board_domain::{
+    board::Principal,
+    task::{Task, TaskCommand, TaskStatus, WorkDisposition},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkKind {
+    Execution,
+    Review,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkState {
+    Active,
+    Completed,
+    Accepted,
+    Closed,
+    Failed,
+    Canceled,
+    Superseded,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkedWork {
+    pub issue_id: String,
+    pub task_id: String,
+    pub kind: WorkKind,
+    pub closes_issue: bool,
+    pub assignee: Principal,
+    pub assignee_actor: String,
+    pub state: WorkState,
+    pub requested_by: String,
+    pub issue_revision: u64,
+    pub completed_epoch: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct LinkRequest<'a> {
+    pub issue_id: &'a str,
+    pub task_id: &'a str,
+    pub kind: WorkKind,
+    pub closes_issue: bool,
+    pub if_revision: u64,
+}
+
+fn write_event(issue: &Issue, status: Option<IssueStatus>, actor: &str, mut link: LinkedWork) -> Result<IssueEvent> {
+    let now: u64 = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis().try_into()?;
+    let (updated, kind) = match status {
+        Some(status) if status != issue.data.status => {
+            let next = issue.apply(&[IssueChange::Status(status)], now)?;
+            let kind = if next.is_open() {
+                Kind::StatusChanged
+            } else {
+                Kind::Closed
+            };
+            (next, kind)
+        }
+        _ => {
+            let mut next = issue.clone();
+            next.revision = next
+                .revision
+                .checked_add(1)
+                .ok_or(IssueError::Invalid("issue revision overflow"))?;
+            next.updated_at_ms = now.max(next.updated_at_ms);
+            (next, Kind::Updated)
+        }
+    };
+    link.issue_revision = updated.revision;
+    Ok(IssueEvent {
+        status_change: board_domain::issue_status::StatusChange::capture(Some(issue), &updated),
+        uploads: Vec::new(),
+        issue: updated,
+        kind,
+        actor: actor.to_owned(),
+        work: Some(Box::new(link)),
+        receipt: None,
+        approval: None,
+        duplicate_change: None,
+    })
+}
+
+impl Store {
+    pub async fn list_issue_work(&self, board: &str, caller: &Caller, id: &str) -> Result<Vec<LinkedWork>> {
+        let grants = self.board_state(board).await?;
+        let book = self.issue_book(board).await?;
+        let issue = book.get(id)?;
+        ensure!(
+            can_read(&grants, &caller.access, &issue.data.channel),
+            IssueError::Missing
+        );
+        let mut visible = Vec::new();
+        for link in book.work.values().filter_map(|links| links.get(&issue.id)) {
+            let thread = self.thread_state(board, &link.task_id).await?;
+            if let Some(channel) = thread.channel.as_deref()
+                && thread.root().is_some_and(|r| !r.is_deleted())
+                && can_read(&grants, &caller.access, &channel.parse()?)
+            {
+                visible.push(link.clone());
+            }
+        }
+        Ok(visible)
+    }
+
+    pub async fn link_issue_work<F, Fut>(
+        &self,
+        board: &str,
+        caller: &Caller,
+        request: LinkRequest<'_>,
+        verify: F,
+    ) -> Result<LinkedWork>
+    where
+        F: Fn(ChannelPath, ChannelPath, String) -> Fut + Sync,
+        Fut: std::future::Future<Output = Result<Caller>> + Send,
+    {
+        for _ in 0..10 {
+            let head = self.stream.get_info().await?.state.last_sequence;
+            let grants = self.board_state(board).await?;
+            let book = self.issue_book(board).await?;
+            let issue = book.get(request.issue_id)?;
+            ensure!(
+                can_read(&grants, &caller.access, &issue.data.channel),
+                IssueError::Missing
+            );
+            ensure!(can_edit(&grants, caller, issue), AccessError::Denied);
+            let thread = self.read_thread(board, caller, request.task_id).await?;
+            let task = thread
+                .task
+                .as_ref()
+                .ok_or(IssueError::Invalid("work link requires a task"))?;
+            ensure!(thread.root().is_some_and(|r| !r.is_deleted()), IssueError::Missing);
+            if let Some(link) = book.work.get(request.task_id).and_then(|links| links.get(&issue.id)) {
+                ensure!(
+                    link.closes_issue == request.closes_issue && link.kind == request.kind,
+                    IssueError::RevisionConflict
+                );
+                return Ok(link.clone());
+            }
+            ensure!(issue.revision == request.if_revision, IssueError::RevisionConflict);
+            ensure!(
+                issue.is_open(),
+                IssueError::Invalid("cannot link work to a closed issue")
+            );
+            ensure!(
+                !matches!(
+                    task.status(),
+                    TaskStatus::Completed | TaskStatus::Failed { .. } | TaskStatus::Canceled
+                ),
+                IssueError::Invalid("cannot link terminal work")
+            );
+            let assignee = task
+                .assignee()
+                .ok_or(IssueError::Invalid("linked work requires an assigned task"))?;
+            let task_channel = thread.channel.as_deref().context("task channel missing")?.parse()?;
+            let target = verify(issue.data.channel.clone(), task_channel, assignee.into()).await?;
+            ensure!(
+                target.actor() == assignee
+                    && (!task.workload_only() || matches!(target.access.principal, Principal::Workload(_))),
+                IssueError::Invalid("task assignee identity changed")
+            );
+            let principal = target.access.principal;
+            if matches!(task.status(), TaskStatus::Claimed { .. }) {
+                ensure!(
+                    task.lease_is_workload == Some(matches!(principal, Principal::Workload(_))),
+                    IssueError::Invalid("current claim does not match the linked principal")
+                );
+            }
+            if let Some(links) = book.work.get(request.task_id) {
+                ensure!(
+                    links
+                        .values()
+                        .filter(|link| link.state == WorkState::Active)
+                        .all(|link| link.kind == request.kind && link.assignee == principal),
+                    IssueError::Invalid("task already linked with another role or assignee")
+                );
+            }
+            if self.thread_state(board, &issue.id).await?.conversation.locked {
+                ensure!(
+                    grants
+                        .resolve(&caller.access, &issue.data.channel)
+                        .permissions
+                        .contains(&Permission::Manage),
+                    AccessError::Denied
+                );
+            }
+            let link = LinkedWork {
+                issue_id: issue.id.clone(),
+                task_id: request.task_id.into(),
+                kind: request.kind,
+                closes_issue: request.closes_issue,
+                assignee: principal,
+                assignee_actor: assignee.into(),
+                state: WorkState::Active,
+                requested_by: caller.actor(),
+                issue_revision: issue.revision,
+                completed_epoch: None,
+            };
+            let status = (request.kind == WorkKind::Review).then_some(IssueStatus::InReview);
+            let event = write_event(issue, status, &caller.actor(), link)?;
+            if self
+                .append_board_event_at(
+                    head,
+                    format!("board.v1.events.{board}.issue.issues"),
+                    event.kind(),
+                    &event.actor,
+                    event.encode()?,
+                )
+                .await?
+            {
+                return Ok(*event.work.context("missing work link")?);
+            }
+        }
+        Err(IssueError::RevisionConflict.into())
+    }
+
+    pub(crate) async fn authorize_work_finish(
+        &self,
+        board: &str,
+        caller: &Caller,
+        id: &str,
+        command: &TaskCommand,
+    ) -> Result<()> {
+        let book = self.issue_book(board).await?;
+        let grants = self.board_state(board).await?;
+        let links = book.work.get(id);
+        let review = matches!(command, TaskCommand::FinishReview { .. });
+        if review {
+            ensure!(
+                links.is_some_and(|links| links
+                    .values()
+                    .any(|l| l.kind == WorkKind::Review && l.assignee == caller.access.principal)),
+                AccessError::Denied
+            );
+        }
+        for link in links
+            .into_iter()
+            .flat_map(|links| links.values())
+            .filter(|l| l.state == WorkState::Active)
+        {
+            ensure!(caller.access.principal == link.assignee, AccessError::Denied);
+            let issue = book.get(&link.issue_id)?;
+            let rights = grants.resolve(&caller.access, &issue.data.channel).permissions;
+            ensure!(
+                rights.contains(&Permission::Read) && rights.contains(&Permission::Post),
+                AccessError::Denied
+            );
+            if self.thread_state(board, &issue.id).await?.conversation.locked {
+                ensure!(rights.contains(&Permission::Manage), AccessError::Denied);
+            }
+            ensure!(
+                review == (link.kind == WorkKind::Review),
+                IssueError::Invalid("finish review work with an explicit decision")
+            );
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn linked_task_claims(
+        &self,
+        board: &str,
+        ids: &[String],
+        actor: &str,
+        workload: bool,
+    ) -> Result<BTreeSet<String>> {
+        let book = self.issue_book(board).await?;
+        Ok(ids
+            .iter()
+            .filter(|id| {
+                book.work.get(*id).is_some_and(|items| {
+                    items.values().any(|link| {
+                        link.state == WorkState::Active
+                            && (link.assignee_actor != actor
+                                || matches!(link.assignee, Principal::Workload(_)) != workload)
+                    })
+                })
+            })
+            .cloned()
+            .collect())
+    }
+
+    pub(crate) async fn reconcile_task_work(&self, board: &str, task_id: &str, actor: &str) -> Result<()> {
+        let initial = self.issue_book(board).await?;
+        let Some(links) = initial.work.get(task_id) else {
+            return Ok(());
+        };
+        for link in links.values().filter(|l| l.state == WorkState::Active) {
+            self.reconcile_work_link(board, &link.issue_id, task_id, actor).await?;
+        }
+        Ok(())
+    }
+
+    async fn reconcile_work_link(&self, board: &str, id: &str, task_id: &str, actor: &str) -> Result<()> {
+        for _ in 0..10 {
+            let head = self.stream.get_info().await?.state.last_sequence;
+            let book = self.issue_book(board).await?;
+            let issue = book.get(id)?;
+            let Some(link) = book
+                .work
+                .get(task_id)
+                .and_then(|links| links.get(id))
+                .filter(|l| l.state == WorkState::Active)
+            else {
+                return Ok(());
+            };
+            let thread = self.thread_state(board, task_id).await?;
+            let task = thread.task.as_ref().ok_or(IssueError::Missing)?;
+            let Some((state, resolver, epoch)) =
+                outcome(task, link, thread.root().is_none_or(|root| root.is_deleted()), actor)
+            else {
+                return Ok(());
+            };
+            let mut link = link.clone();
+            link.state = state;
+            link.completed_epoch = epoch;
+            let last_review = link.kind == WorkKind::Review
+                && !book.work.iter().any(|(other, links)| {
+                    other != task_id
+                        && links
+                            .get(id)
+                            .is_some_and(|l| l.kind == WorkKind::Review && l.state == WorkState::Active)
+                });
+            let status = if link.closes_issue && matches!(state, WorkState::Completed | WorkState::Accepted) {
+                Some(IssueStatus::Done)
+            } else if last_review && issue.data.status == IssueStatus::InReview {
+                Some(IssueStatus::InProgress)
+            } else {
+                None
+            };
+            let event = write_event(issue, status, &resolver, link)?;
+            if self
+                .append_board_event_at(
+                    head,
+                    format!("board.v1.events.{board}.issue.issues"),
+                    event.kind(),
+                    &event.actor,
+                    event.encode()?,
+                )
+                .await?
+            {
+                return Ok(());
+            }
+        }
+        Err(IssueError::RevisionConflict.into())
+    }
+}
+
+fn outcome(task: &Task, link: &LinkedWork, deleted: bool, actor: &str) -> Option<(WorkState, String, Option<u64>)> {
+    if deleted || task.assignee() != Some(link.assignee_actor.as_str()) {
+        return Some((WorkState::Superseded, actor.into(), None));
+    }
+    let state = match task.status() {
+        TaskStatus::Failed { .. } => WorkState::Failed,
+        TaskStatus::Canceled => WorkState::Canceled,
+        TaskStatus::Completed => {
+            let proof = task.completion.as_ref()?;
+            if proof.actor != link.assignee_actor
+                || proof.workload != matches!(link.assignee, Principal::Workload(_))
+                || proof.epoch != task.attempts()
+            {
+                return None;
+            }
+            let state = match (link.kind, proof.disposition) {
+                (WorkKind::Execution, WorkDisposition::ExecutionCompleted) => WorkState::Completed,
+                (WorkKind::Review, WorkDisposition::ReviewAccepted) => WorkState::Accepted,
+                (WorkKind::Review, WorkDisposition::ReviewClosed) => WorkState::Closed,
+                _ => return None,
+            };
+            return Some((state, proof.actor.clone(), Some(proof.epoch)));
+        }
+        _ => return None,
+    };
+    let who = task.completion.as_ref().map_or(actor, |proof| proof.actor.as_str());
+    Some((state, who.into(), None))
+}

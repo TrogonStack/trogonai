@@ -23,6 +23,13 @@ contract that other systems consume.
 - Read the [Sandbox client architecture](./architecture/sandbox-foundation.md) to see how a request reaches a worker and how clients release resources.
 - Compare [sandbox providers](./reference/sandbox-providers.md) by runtime and implementation status.
 
+## Board
+
+- Explore the [Board product](./product/board.md).
+- See how Board uses [JetStream and tenant identity](./architecture/board.md).
+- Follow the [tenant setup and authenticated smoke test](./how-to/board/run-for-a-tenant.md).
+- Configure the [protocol compatibility mount](./how-to/board/protocol-compatibility.md).
+
 ## Scheduler
 
 Browse the [scheduler product showcase](./product/scheduler.md) for what a

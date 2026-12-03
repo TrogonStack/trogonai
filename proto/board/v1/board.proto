@@ -1,0 +1,1960 @@
+syntax = "proto3";
+
+package board.v1;
+
+import "google/api/annotations.proto";
+import "google/protobuf/empty.proto";
+import "google/protobuf/struct.proto";
+import "trogon/nats/micro/v1alpha1/options.proto";
+
+service BoardService {
+  option (trogon.nats.micro.v1alpha1.service) = {
+    version: "0.1.0"
+    description: "Board coordination API"
+  };
+  rpc MoveIssueArtifact(MoveIssueArtifactRequest) returns (MovedIssueArtifact) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}:move"
+      body: "*"
+    };
+  }
+  rpc ListTenantIssueDefinitions(ListTenantIssueDefinitionsRequest) returns (TenantIssueDefinitions) {
+    option (google.api.http) = {get: "/v1/issue-definitions"};
+  }
+  rpc InitializeTenantIssueDefinitions(InitializeTenantIssueDefinitionsRequest) returns (TenantIssueDefinitions) {
+    option (google.api.http) = {
+      post: "/v1/issue-definitions:initialize"
+      body: "*"
+    };
+  }
+  rpc SaveTenantIssueDefinition(SaveTenantIssueDefinitionRequest) returns (TenantIssueDefinition) {
+    option (google.api.http) = {
+      put: "/v1/issue-definitions/{id}"
+      body: "*"
+    };
+  }
+  rpc DeleteTenantIssueDefinition(DeleteTenantIssueDefinitionRequest) returns (DeletedIssueMetadata) {
+    option (google.api.http) = {delete: "/v1/issue-definitions/{id}"};
+  }
+  rpc ListArtifactVersions(ListArtifactVersionsRequest) returns (ArtifactVersionPage) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}/versions"};
+  }
+  rpc GetArtifactVersion(GetArtifactVersionRequest) returns (IssueArtifact) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}/versions/{revision}"};
+  }
+  rpc GetArtifactMedia(GetArtifactMediaRequest) returns (IssueFormUpload) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}/versions/{revision}/media/{media_id}"};
+  }
+  rpc RestoreArtifactVersion(RestoreArtifactVersionRequest) returns (IssueArtifact) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}/versions/{revision}:restore"
+      body: "*"
+    };
+  }
+  rpc CreateIssueArtifact(CreateIssueArtifactRequest) returns (IssueArtifact) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/issues/{issue_id}/artifacts"
+      body: "*"
+    };
+  }
+  rpc GetIssueArtifact(GetIssueArtifactRequest) returns (IssueArtifact) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}"};
+  }
+  rpc ListIssueArtifacts(ListIssueArtifactsRequest) returns (IssueArtifactPage) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/artifacts"};
+  }
+  rpc UpdateIssueArtifact(UpdateIssueArtifactRequest) returns (IssueArtifact) {
+    option (google.api.http) = {
+      patch: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}"
+      body: "*"
+    };
+  }
+  rpc DeleteIssueArtifact(DeleteIssueArtifactRequest) returns (DeletedIssueArtifact) {
+    option (google.api.http) = {delete: "/v1/boards/{board_id}/issues/{issue_id}/artifacts/{artifact_number}"};
+  }
+  rpc ListIssueMetadata(ListIssueMetadataRequest) returns (IssueMetadataList) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/metadata"};
+  }
+  rpc GetIssueMetadata(GetIssueMetadataRequest) returns (IssueMetadata) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/metadata/{id}"};
+  }
+  rpc LinkIssueWork(LinkIssueWorkRequest) returns (LinkedIssueWork) {
+    option (google.api.http) = {
+      put: "/v1/boards/{board_id}/issues/{issue_id}/work/{task_id}"
+      body: "*"
+    };
+  }
+  rpc ListIssueWork(ListIssueWorkRequest) returns (IssueWorkList) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/work"};
+  }
+  rpc ProposeIssueSuggestion(ProposeIssueSuggestionRequest) returns (IssueSuggestion) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/issues/{issue_id}/suggestions"
+      body: "*"
+    };
+  }
+  rpc ListIssueSuggestions(ListIssueSuggestionsRequest) returns (IssueSuggestionPage) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/suggestions"};
+  }
+  rpc ApproveIssueSuggestion(ReviewIssueSuggestionRequest) returns (IssueSuggestion) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/issues/{issue_id}/suggestions/{id}:approve"
+      body: "*"
+    };
+  }
+  rpc DismissIssueSuggestion(ReviewIssueSuggestionRequest) returns (IssueSuggestion) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/issues/{issue_id}/suggestions/{id}:dismiss"
+      body: "*"
+    };
+  }
+  rpc ListIssueForms(ListIssueFormsRequest) returns (IssueForms) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/issue-forms"};
+  }
+  rpc GetIssueAttachment(GetIssueAttachmentRequest) returns (IssueFormUpload) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/attachments/{number}"};
+  }
+  rpc GetIssueForm(GetIssueFormRequest) returns (IssueFormDefinition) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/issue-forms/{id}"};
+  }
+  rpc SaveIssueForm(SaveIssueFormRequest) returns (IssueFormDefinition) {
+    option (google.api.http) = {
+      put: "/v1/boards/{board_id}/issue-forms/{id}"
+      body: "*"
+    };
+  }
+  rpc DeleteIssueForm(DeleteIssueFormRequest) returns (DeletedIssueForm) {
+    option (google.api.http) = {delete: "/v1/boards/{board_id}/issue-forms/{id}"};
+  }
+  rpc SubmitIssueForm(SubmitIssueFormRequest) returns (Issue) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/issue-forms/{id}:submit"
+      body: "*"
+    };
+  }
+  rpc SaveIssueMetadata(SaveIssueMetadataRequest) returns (IssueMetadata) {
+    option (google.api.http) = {
+      put: "/v1/boards/{board_id}/metadata/{id}"
+      body: "*"
+    };
+  }
+  rpc DeleteIssueMetadata(DeleteIssueMetadataRequest) returns (DeletedIssueMetadata) {
+    option (google.api.http) = {delete: "/v1/boards/{board_id}/metadata/{id}"};
+  }
+  rpc CreateIssue(CreateIssueRequest) returns (Issue) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/issues"
+      body: "*"
+    };
+  }
+  rpc ListIssueComments(ListIssueCommentsRequest) returns (IssueCommentPage) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/issue-comments"};
+  }
+  rpc GetIssueComment(GetIssueCommentRequest) returns (IssueComment) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/issue-comments/{comment_id}"};
+  }
+  rpc UpdateIssueComment(UpdateIssueCommentRequest) returns (WriteResponse) {
+    option (google.api.http) = {
+      patch: "/v1/boards/{board_id}/issue-comments/{comment_id}"
+      body: "*"
+    };
+  }
+  rpc DeleteIssueComment(DeleteIssueCommentRequest) returns (WriteResponse) {
+    option (google.api.http) = {delete: "/v1/boards/{board_id}/issue-comments/{comment_id}"};
+  }
+  rpc GetBoardEvent(GetBoardEventRequest) returns (Event) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/events/{cursor}"};
+  }
+  rpc ListMilestoneLabels(ListMilestoneLabelsRequest) returns (MilestoneLabels) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/milestones/{milestone}/labels"};
+  }
+  rpc GetIssue(GetIssueRequest) returns (Issue) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}"};
+  }
+  rpc DeleteIssue(DeleteIssueRequest) returns (IssueDeletion) {
+    option (google.api.http) = {delete: "/v1/boards/{board_id}/issues/{issue_id}"};
+  }
+  rpc GetIssueDeletion(GetIssueDeletionRequest) returns (IssueDeletion) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/deletion"};
+  }
+  rpc UpdateIssue(UpdateIssueRequest) returns (Issue) {
+    option (google.api.http) = {
+      patch: "/v1/boards/{board_id}/issues/{issue_id}"
+      body: "*"
+    };
+  }
+  rpc PrepareIssueClone(PrepareIssueCloneRequest) returns (CloneIssueRequest) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/issues/{issue_id}:prepareClone"
+      body: "*"
+    };
+  }
+  rpc CloneIssue(CloneIssueRequest) returns (Issue) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/issues/{issue_id}:clone"
+      body: "*"
+    };
+  }
+  rpc TransferIssue(TransferIssueRequest) returns (IssueTransfer) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/issues/{issue_id}:transfer"
+      body: "*"
+    };
+  }
+  rpc ResolveIssueLocation(ResolveIssueLocationRequest) returns (IssueLocation) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}:location"};
+  }
+  rpc CloseIssue(CloseIssueRequest) returns (Issue) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/issues/{issue_id}:close"
+      body: "*"
+    };
+  }
+  rpc ReopenIssue(ReopenIssueRequest) returns (Issue) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/issues/{issue_id}:reopen"
+      body: "*"
+    };
+  }
+  rpc ListIssues(ListIssuesRequest) returns (IssuePage) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/issues"};
+  }
+  rpc DiscoverIssues(DiscoverIssuesRequest) returns (DiscoveredIssuePage) {
+    option (google.api.http) = {
+      post: "/v1/issues:search"
+      body: "*"
+    };
+  }
+  rpc ListIssueAssignees(ListIssueAssigneesRequest) returns (IssueAssigneePage) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/assignees"};
+  }
+  rpc GetIssueAssignee(GetIssueAssigneeRequest) returns (IssueAssignee) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/assignees/{principal_id}"};
+  }
+  rpc AssignIssue(AssignIssueRequest) returns (Issue) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/issues/{issue_id}:assign"
+      body: "*"
+    };
+  }
+  rpc SearchIssues(SearchIssuesRequest) returns (IssuePage) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/issues:search"
+      body: "*"
+    };
+  }
+  rpc GetRepositoryBoard(GetRepositoryBoardRequest) returns (RepositoryBoard) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/issues:board"
+      body: "*"
+    };
+  }
+  rpc GetIssueRelationships(GetIssueRelationshipsRequest) returns (IssueRelationships) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/relationships"};
+  }
+  rpc ChangeIssueRelationships(ChangeIssueRelationshipsRequest) returns (IssueRelationships) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/issues/{issue_id}/relationships:change"
+      body: "*"
+    };
+  }
+  rpc EnqueueIssue(EnqueueIssueRequest) returns (WriteResponse) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/issues/{issue_id}:enqueue"
+      body: "*"
+    };
+  }
+  rpc ListIssueViews(ListIssueViewsRequest) returns (IssueViews) {
+    option (google.api.http) = {
+      get: "/v1/boards/{board_id}/views"
+      additional_bindings: {get: "/v1/dashboard/views"}
+    };
+  }
+  rpc SaveIssueView(SaveIssueViewRequest) returns (IssueView) {
+    option (google.api.http) = {
+      put: "/v1/boards/{board_id}/views/{scope}/{view_id}"
+      body: "*"
+      additional_bindings: {
+        put: "/v1/dashboard/views/{view_id}"
+        body: "*"
+      }
+    };
+  }
+  rpc DuplicateDashboardView(DuplicateDashboardViewRequest) returns (IssueView) {
+    option (google.api.http) = {
+      post: "/v1/dashboard/views/{source_view_id}:duplicate"
+      body: "*"
+    };
+  }
+  rpc SetIssueViewPin(SetIssueViewPinRequest) returns (IssueView) {
+    option (google.api.http) = {
+      put: "/v1/boards/{board_id}/views/{scope}/{view_id}/pin"
+      body: "*"
+    };
+  }
+  rpc DeleteIssueView(DeleteIssueViewRequest) returns (DeletedIssueView) {
+    option (google.api.http) = {
+      delete: "/v1/boards/{board_id}/views/{scope}/{view_id}"
+      additional_bindings: {delete: "/v1/dashboard/views/{view_id}"}
+    };
+  }
+  rpc GetIssueCollaboration(GetIssueRequest) returns (IssueCollaboration) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/collaboration"};
+  }
+  rpc ChangeIssueCollaboration(ChangeIssueCollaborationRequest) returns (IssueCollaboration) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/issues/{issue_id}/collaboration:change"
+      body: "*"
+    };
+  }
+  rpc SetIssueSubscription(SetIssueSubscriptionRequest) returns (IssueCollaboration) {
+    option (google.api.http) = {
+      put: "/v1/boards/{board_id}/issues/{issue_id}/subscription"
+      body: "*"
+    };
+  }
+  rpc ReadIssueNotifications(ReadIssueNotificationsRequest) returns (ReadEventsResponse) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/issues/{issue_id}/notifications"};
+  }
+  rpc NarrowHandle(NarrowHandleRequest) returns (NarrowHandleResponse) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/handles:narrow"
+      body: "*"
+    };
+  }
+  rpc MutateBoard(MutateBoardRequest) returns (MutateBoardResponse) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}:mutate"
+      body: "*"
+    };
+  }
+  rpc ListActors(ListActorsRequest) returns (ListActorsResponse) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/actors"};
+  }
+  rpc ListWatchers(ListWatchersRequest) returns (ListWatchersResponse) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/watchers"};
+  }
+  rpc RegisterSchema(RegisterSchemaRequest) returns (Schema) {
+    option (google.api.http) = {
+      put: "/v1/schemas/{reference}"
+      body: "*"
+    };
+  }
+  rpc GetSchema(GetSchemaRequest) returns (Schema) {
+    option (google.api.http) = {get: "/v1/schemas/{reference}"};
+  }
+  rpc CreateSchedule(CreateScheduleRequest) returns (Schedule) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/schedules/{schedule_id}"
+      body: "*"
+    };
+  }
+  rpc GetSchedule(GetScheduleRequest) returns (Schedule) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/schedules/{schedule_id}"};
+  }
+  rpc CancelSchedule(CancelScheduleRequest) returns (Schedule) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/schedules/{schedule_id}:cancel"
+      body: "*"
+    };
+  }
+  rpc ListSchedules(ListSchedulesRequest) returns (ListSchedulesResponse) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/schedules"};
+  }
+  rpc GetBoard(GetBoardRequest) returns (Board) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}"};
+  }
+  rpc ExplainAccess(ExplainAccessRequest) returns (AccessDecision) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/access:explain"};
+  }
+  rpc WriteMessage(WriteMessageRequest) returns (WriteResponse) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/threads/{thread_id}/messages:write"
+      body: "*"
+      additional_bindings: {
+        post: "/v1/boards/{board_id}/messages:write"
+        body: "*"
+      }
+    };
+  }
+  rpc ChangeMessageReaction(ChangeMessageReactionRequest) returns (Message) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/threads/{thread_id}/messages/{message_id}/reactions"
+      body: "*"
+    };
+  }
+  rpc ListThreads(ListThreadsRequest) returns (ListThreadsResponse) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/threads"};
+  }
+  rpc GetThread(GetThreadRequest) returns (Thread) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/threads/{thread_id}"};
+  }
+  rpc ListTasks(ListTasksRequest) returns (ListTasksResponse) {
+    option (google.api.http) = {get: "/v1/boards/{board_id}/tasks"};
+  }
+  rpc ChangeTask(ChangeTaskRequest) returns (WriteResponse) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/threads/{thread_id}/task:change"
+      body: "*"
+      additional_bindings: {
+        post: "/v1/boards/{board_id}/tasks:change"
+        body: "*"
+      }
+    };
+  }
+  rpc CompleteTaskWithArtifacts(CompleteTaskWithArtifactsRequest) returns (TaskArtifactReceipt) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/issues/{issue_id}/tasks/{task_id}:completeWithArtifacts"
+      body: "*"
+    };
+  }
+  rpc CreatePlan(CreatePlanRequest) returns (CreatePlanResponse) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/tasks:createPlan"
+      body: "*"
+    };
+  }
+  rpc ClaimNext(ClaimNextRequest) returns (ClaimNextResponse) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/tasks:claimNext"
+      body: "*"
+    };
+  }
+  rpc ReadEvents(ReadEventsRequest) returns (ReadEventsResponse) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/events:read"
+      body: "*"
+    };
+  }
+  rpc Wait(WaitRequest) returns (WaitResponse) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/events:wait"
+      body: "*"
+    };
+  }
+  rpc Tail(TailRequest) returns (stream Event) {
+    option (google.api.http) = {
+      post: "/v1/boards/{board_id}/events:tail"
+      body: "*"
+    };
+  }
+}
+
+enum Permission {
+  PERMISSION_UNSPECIFIED = 0;
+  PERMISSION_READ = 1;
+  PERMISSION_POST = 2;
+  PERMISSION_LABEL = 3;
+  PERMISSION_MANAGE = 4;
+  PERMISSION_REACT = 5;
+}
+message Grantee {
+  oneof target {
+    string person = 1;
+    string workload = 2;
+    string group = 3;
+    google.protobuf.Empty all_people = 4;
+    google.protobuf.Empty all_workloads = 5;
+    google.protobuf.Empty everyone = 6;
+  }
+}
+message Grant {
+  string id = 1;
+  string pattern = 2;
+  Grantee grantee = 3;
+  repeated Permission permissions = 4;
+}
+message SetConnectorSync {
+  string channel = 1;
+  string workload_id = 2;
+  string key = 3;
+  bool enabled = 4;
+}
+message MutateBoardRequest {
+  string board_id = 1;
+  oneof action {
+    string create_name = 2;
+    string create_channel = 3;
+    Grant grant = 4;
+    string revoke_grant_id = 5;
+    Watcher register_watcher = 6;
+    string revoke_watcher_id = 7;
+    SetConnectorSync set_connector_sync = 8;
+  }
+}
+message MutateBoardResponse {
+  string cursor = 1;
+}
+message GetBoardRequest {
+  string board_id = 1;
+  optional bool include_activity = 2;
+}
+message Board {
+  string id = 1;
+  string name = 2;
+  repeated string channels = 3;
+  // Latest visible new-message position by readable channel, included on request.
+  map<string, uint64> channel_activity = 4;
+  // Caller actor ID, included on request.
+  string viewer_actor = 5;
+}
+message ExplainAccessRequest {
+  string board_id = 1;
+  string channel = 2;
+  optional string connector_key = 3;
+}
+message AccessDecision {
+  optional string deciding_pattern = 1;
+  repeated string deciding_grant_ids = 2;
+  repeated Permission permissions = 3;
+  optional bool can_sync = 4;
+}
+
+message Block {
+  string schema = 1;
+  google.protobuf.Value data = 2;
+}
+message MessageAttachment {
+  string id = 1;
+  string name = 2;
+  string media_type = 3;
+  uint64 size = 4;
+}
+message Content {
+  string markdown = 1;
+  repeated Block blocks = 2;
+  // Write requests reference verified uploads by ID.
+  repeated string attachment_ids = 3;
+  // Responses include descriptors for attachments visible to the reader.
+  repeated MessageAttachment attachments = 4;
+}
+message Post {
+  string channel = 1;
+  Content content = 2;
+  map<string, string> labels = 3;
+}
+message Reply {
+  // Omit to allocate a message ID. A keyed retry recovers the same ID.
+  string message_id = 1;
+  optional string after_message_id = 2;
+  Content content = 3;
+  map<string, string> labels = 4;
+}
+message Edit {
+  string message_id = 1;
+  optional uint64 if_revision = 2;
+  Content content = 3;
+}
+message Delete {
+  string message_id = 1;
+  optional uint64 if_revision = 2;
+}
+message LabelChange {
+  string key = 1;
+  oneof condition {
+    google.protobuf.Empty any = 2;
+    google.protobuf.Empty absent = 3;
+    string equals = 4;
+  }
+  optional string value = 5;
+}
+message ChangeLabels {
+  string message_id = 1;
+  repeated LabelChange changes = 2;
+}
+message WriteMessageRequest {
+  string board_id = 1;
+  // On creation, omit to allocate a thread ID. A keyed retry recovers the same ID.
+  string thread_id = 2;
+  optional string idempotency_key = 3;
+  oneof action {
+    Post post = 4;
+    Reply reply = 5;
+    Edit edit = 6;
+    Delete delete = 7;
+    ChangeLabels labels = 8;
+  }
+}
+message WriteResponse {
+  string thread_id = 1;
+  string message_id = 2;
+  uint64 revision = 3;
+  string cursor = 4;
+  Lease lease = 5;
+}
+message ChangeMessageReactionRequest {
+  string board_id = 1;
+  string thread_id = 2;
+  string message_id = 3;
+  string emoji = 4;
+  bool remove = 5;
+  optional string idempotency_key = 6;
+}
+message MessageReaction {
+  string emoji = 1;
+  uint32 count = 2;
+  bool viewer_reacted = 3;
+}
+message Message {
+  string id = 1;
+  string author = 2;
+  uint64 revision = 3;
+  Content content = 4;
+  map<string, string> labels = 5;
+  repeated string mentions = 6;
+  repeated MessageReaction reactions = 7;
+  // Whether the GetThread caller can edit this message.
+  bool can_edit = 8;
+  // Whether the GetThread caller can change labels on this message.
+  bool can_label = 9;
+}
+message Lease {
+  string holder = 1;
+  uint64 epoch = 2;
+  uint64 expires_at_ms = 3;
+}
+message Task {
+  string state = 1;
+  uint64 attempts = 2;
+  optional string assignee = 3;
+  repeated string needs = 4;
+  Lease lease = 5;
+  optional string reason = 6;
+}
+message GetThreadRequest {
+  string board_id = 1;
+  string thread_id = 2;
+  bool include_task_access = 3;
+}
+message TaskLeaseAccess {
+  bool can_claim = 1;
+  // The caller's identity is eligible to renew or release the current native lease.
+  bool can_manage_lease = 2;
+  bool can_assign = 3;
+  bool can_edit_needs = 4;
+  bool can_complete = 5;
+  bool can_block = 6;
+  bool can_unblock = 7;
+  bool can_reopen = 8;
+  bool can_cancel = 9;
+}
+message Thread {
+  string thread_id = 1;
+  string channel = 2;
+  repeated Message messages = 3;
+  Task task = 4;
+  // Current caller's task actions, included on request.
+  TaskLeaseAccess task_access = 5;
+}
+message CreateTask {
+  Post post = 1;
+  repeated string needs = 2;
+  optional string assignee = 3;
+}
+message Claim {
+  uint64 lease_ms = 1;
+}
+message Renew {
+  uint64 epoch = 1;
+  uint64 lease_ms = 2;
+}
+message LeaseEpoch {
+  uint64 epoch = 1;
+}
+message Fail {
+  uint64 epoch = 1;
+  string reason = 2;
+}
+message BlockTask {
+  optional uint64 epoch = 1;
+  string reason = 2;
+}
+message Assign {
+  optional string assignee = 1;
+}
+message ChangeNeeds {
+  repeated string needs = 1;
+}
+message ChangeTaskRequest {
+  string board_id = 1;
+  // On creation, omit to allocate a thread ID. A keyed retry recovers the same ID.
+  string thread_id = 2;
+  optional string idempotency_key = 3;
+  oneof action {
+    CreateTask create = 4;
+    Claim claim = 5;
+    Renew renew = 6;
+    LeaseEpoch complete = 7;
+    Fail fail = 8;
+    LeaseEpoch release = 9;
+    BlockTask block = 10;
+    google.protobuf.Empty unblock = 11;
+    google.protobuf.Empty reopen = 12;
+    google.protobuf.Empty cancel = 13;
+    Assign assign = 14;
+    ChangeNeeds needs = 15;
+    LeaseEpoch accept_review = 16;
+    LeaseEpoch close_review = 17;
+  }
+}
+message TaskArtifactOutput {
+  string name = 1;
+  string body = 2;
+  IssueArtifactKind kind = 3;
+}
+message CompleteTaskWithArtifactsRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  string task_id = 3;
+  uint64 epoch = 4;
+  repeated TaskArtifactOutput outputs = 5;
+}
+message TaskArtifactReceipt {
+  repeated uint64 artifact_numbers = 1;
+}
+message DeleteIssueRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  uint64 if_revision = 3;
+}
+message GetIssueDeletionRequest {
+  string board_id = 1;
+  string issue_id = 2;
+}
+message IssueDeletion {
+  string issue_id = 1;
+  uint64 number = 2;
+  uint64 revision = 3;
+  string deleted_by = 4;
+  uint64 deleted_at_ms = 5;
+}
+message ClaimNextRequest {
+  string board_id = 1;
+  string channel = 2;
+  map<string, string> labels = 3;
+  uint64 lease_ms = 4;
+  uint64 wait_ms = 5;
+  optional string idempotency_key = 6;
+}
+message ClaimNextResponse {
+  WriteResponse claimed = 1;
+  Lease lease = 2;
+}
+
+message Filter {
+  optional string thread_id = 1;
+  optional string channel = 2;
+  bool subtree = 3;
+  map<string, string> labels = 4;
+  optional string mention = 5;
+  optional string author = 6;
+  optional string text = 7;
+  bool include_bookkeeping = 8;
+  repeated string kinds = 9;
+  repeated string task_states = 10;
+}
+message Event {
+  string cursor = 1;
+  string kind = 2;
+  string board_id = 3;
+  optional string thread_id = 4;
+  optional string channel = 5;
+  string actor = 6;
+  Message message = 7;
+  map<string, string> effective_labels = 8;
+  Task task = 9;
+  optional string schedule_id = 10;
+  IssueRelationshipEvent relationship = 11;
+  optional uint64 issue_number = 12;
+  optional uint64 issue_revision = 13;
+  optional uint64 artifact_number = 14;
+  optional uint64 artifact_revision = 15;
+  // Immutable at the event revision. A missing from status denotes creation.
+  IssueStatusChange issue_status_change = 16;
+  // The readable issue's status when this delivery was built.
+  IssueStatusDescriptor current_issue_status = 17;
+  optional string reaction_emoji = 18;
+}
+message IssueStatusDescriptor {
+  // Stable numeric value of IssueStatus. Match a status by ID or by category.
+  uint32 id = 1;
+  string name = 2;
+  string category = 3;
+}
+message PreviousIssueStateReason {
+  optional string from = 1;
+}
+message IssueStatusChange {
+  IssueStatusDescriptor from = 1;
+  IssueStatusDescriptor to = 2;
+  optional string previous_state = 3;
+  // A present empty wrapper represents a change from no prior reason.
+  PreviousIssueStateReason previous_state_reason = 4;
+}
+message ReadEventsRequest {
+  string board_id = 1;
+  optional string after = 2;
+  Filter filter = 3;
+  uint32 limit = 4;
+  // Read the newest visible events in chronological order. Cannot be combined with after.
+  bool recent = 5;
+  // Hydrate and filter current messages in a recent read.
+  RecentMessageFilter message_filter = 6;
+}
+message RecentMessageFilter {
+  optional string text = 1;
+  repeated string label = 2;
+}
+message ReadEventsResponse {
+  repeated Event events = 1;
+  string cursor = 2;
+}
+message WaitRequest {
+  string board_id = 1;
+  optional string after = 2;
+  Filter filter = 3;
+  uint64 timeout_ms = 4;
+  optional string after_message_id = 5;
+}
+message WaitResponse {
+  Event event = 1;
+  string cursor = 2;
+}
+message TailRequest {
+  string board_id = 1;
+  optional string after = 2;
+  Filter filter = 3;
+}
+
+message PlanNeed {
+  oneof reference {
+    string key = 1;
+    string thread_id = 2;
+  }
+}
+message PlanTask {
+  optional string key = 1;
+  string text = 2;
+  map<string, string> labels = 3;
+  repeated PlanNeed needs = 4;
+  optional string assignee = 5;
+}
+message CreatePlanRequest {
+  string board_id = 1;
+  string channel = 2;
+  string idempotency_key = 3;
+  repeated PlanTask tasks = 4;
+}
+message CreatePlanResponse {
+  repeated string thread_ids = 1;
+}
+
+message ListActorsRequest {
+  string board_id = 1;
+  optional string handle = 2;
+  uint32 limit = 3;
+}
+message ListActorsResponse {
+  repeated string actors = 1;
+}
+message Watcher {
+  string id = 1;
+  Filter filter = 2;
+  oneof target {
+    string nats_subject = 3;
+    string http_url = 4;
+  }
+}
+message ListWatchersRequest {
+  string board_id = 1;
+}
+message ListWatchersResponse {
+  repeated Watcher watchers = 1;
+}
+
+message RegisterSchemaRequest {
+  string reference = 1;
+  google.protobuf.Value definition = 2;
+}
+message GetSchemaRequest {
+  string reference = 1;
+}
+message Schema {
+  string reference = 1;
+  google.protobuf.Value definition = 2;
+}
+
+message ScheduleSpec {
+  uint64 first_at_ms = 1;
+  optional uint64 every_ms = 2;
+  optional uint32 times = 3;
+  optional uint64 until_ms = 4;
+  oneof target {
+    string channel = 5;
+    string thread_id = 6;
+  }
+  Content content = 7;
+  map<string, string> labels = 8;
+}
+message Schedule {
+  string id = 1;
+  string channel = 2;
+  string actor = 3;
+  ScheduleSpec spec = 4;
+  uint64 delivered = 5;
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_PENDING = 1;
+    STATE_DELIVERING = 2;
+    STATE_FINISHED = 3;
+    STATE_CANCELED = 4;
+    STATE_ACCESS_REVOKED = 5;
+  }
+  State state = 6;
+  optional uint64 due_at_ms = 7;
+}
+message CreateScheduleRequest {
+  string board_id = 1;
+  string schedule_id = 2;
+  ScheduleSpec spec = 3;
+}
+message GetScheduleRequest {
+  string board_id = 1;
+  string schedule_id = 2;
+}
+message CancelScheduleRequest {
+  string board_id = 1;
+  string schedule_id = 2;
+}
+message ListSchedulesRequest {
+  string board_id = 1;
+  uint32 limit = 2;
+}
+message ListSchedulesResponse {
+  repeated Schedule schedules = 1;
+}
+
+message ListThreadsRequest {
+  string board_id = 1;
+  // Exact channel, a subtree ending in /, or empty or * for all readable channels.
+  string channel = 2;
+  uint32 limit = 3;
+  // Case-insensitive substring in a thread's current Markdown, including replies.
+  optional string text = 4;
+  // Require every term on the same live message or its root. Each term is key, key=value, or key=a|b.
+  repeated string label = 5;
+}
+message ThreadSummary {
+  string thread_id = 1;
+  Message root = 2;
+  uint64 message_count = 3;
+  string channel = 4;
+}
+message ListThreadsResponse {
+  repeated ThreadSummary threads = 1;
+}
+
+message ListTasksRequest {
+  string board_id = 1;
+  // State defaults to open. Use all to include terminal tasks.
+  optional string state = 2;
+  // Exact channel, a subtree ending in /, or empty or * for all readable channels.
+  string channel = 3;
+  repeated string label = 4;
+  // A native task owner actor or me.
+  optional string owner = 5;
+  // A native assignee actor or me.
+  optional string assignee = 6;
+  optional string after = 7;
+  // Defaults to 50, maximum 500.
+  uint32 limit = 8;
+}
+message TaskListEntry {
+  string thread_id = 1;
+  string channel = 2;
+  Message root = 3;
+  Task task = 4;
+  string owner = 5;
+}
+message ListTasksResponse {
+  repeated TaskListEntry tasks = 1;
+  string next = 2;
+}
+
+message NarrowHandleRequest {
+  string board_id = 1;
+  string profile = 2;
+  repeated Permission can = 3;
+  uint32 ttl_seconds = 4;
+}
+message NarrowHandleResponse {
+  string access_token = 1;
+  uint64 expires_at = 2;
+}
+
+// Each repository-scoped issue shares its thread ID with the native Board discussion.
+enum IssueStatus {
+  ISSUE_STATUS_UNSPECIFIED = 0;
+  ISSUE_STATUS_BACKLOG = 1;
+  ISSUE_STATUS_TODO = 2;
+  ISSUE_STATUS_IN_PROGRESS = 3;
+  ISSUE_STATUS_IN_REVIEW = 4;
+  ISSUE_STATUS_DONE = 5;
+  ISSUE_STATUS_NOT_PLANNED = 6;
+  ISSUE_STATUS_DUPLICATE = 7;
+}
+enum IssueState {
+  ISSUE_STATE_UNSPECIFIED = 0;
+  ISSUE_STATE_OPEN = 1;
+  ISSUE_STATE_CLOSED = 2;
+}
+message IssueField {
+  oneof value {
+    string text = 1;
+    double number = 2;
+    string date = 3;
+    string single_select = 4;
+    IssueNames multi_select = 5;
+  }
+}
+message Issue {
+  string id = 1;
+  uint64 number = 2;
+  uint64 revision = 3;
+  string channel = 4;
+  string title = 5;
+  string body = 6;
+  string author = 7;
+  IssueStatus status = 8;
+  IssueState state = 9;
+  optional string state_reason = 10;
+  optional string duplicate_of = 11;
+  repeated string labels = 12;
+  repeated string assignees = 13;
+  optional string milestone = 14;
+  optional string issue_type = 15;
+  map<string, IssueField> fields = 16;
+  uint64 created_at_ms = 17;
+  uint64 updated_at_ms = 18;
+  bool pinned = 19;
+  optional string tenant_type_id = 20;
+  map<string, IssueField> tenant_fields = 21;
+  optional string tenant_type_name = 22;
+  map<string, string> tenant_field_names = 23;
+  repeated IssueAttachment attachments = 24;
+  repeated string pinned_tenant_field_ids = 25;
+  map<string, string> tenant_option_names = 26;
+  // Selected options in catalog display order, including retained retired options.
+  map<string, TenantSelectOptions> tenant_selected_options = 27;
+}
+message CreateIssueRequest {
+  string board_id = 1;
+  string channel = 2;
+  string title = 3;
+  string body = 4;
+  IssueStatus status = 5;
+  repeated string labels = 6;
+  repeated string assignees = 7;
+  optional string milestone = 8;
+  optional string issue_type = 9;
+  map<string, IssueField> fields = 10;
+  optional string idempotency_key = 11;
+  optional string tenant_type_id = 12;
+  map<string, IssueField> tenant_fields = 13;
+}
+message GetIssueRequest {
+  string board_id = 1;
+  // Canonical thread ID or decimal issue number within the selected board.
+  string issue_id = 2;
+}
+message IssueNames {
+  repeated string values = 1;
+}
+message IssuePatch {
+  optional string title = 1;
+  optional string body = 2;
+  optional IssueStatus status = 3;
+  IssueNames labels = 4;
+  IssueNames assignees = 5;
+  oneof milestone_change {
+    string milestone = 6;
+    google.protobuf.Empty clear_milestone = 7;
+  }
+  oneof type_change {
+    string issue_type = 8;
+    google.protobuf.Empty clear_issue_type = 9;
+  }
+  map<string, IssueField> fields = 10;
+  repeated string clear_fields = 11;
+  optional bool pinned = 12;
+  oneof tenant_type_change {
+    string tenant_type_id = 13;
+    google.protobuf.Empty clear_tenant_type = 14;
+  }
+  map<string, IssueField> tenant_fields = 15;
+  repeated string clear_tenant_fields = 16;
+}
+message UpdateIssueRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  IssuePatch patch = 3;
+  optional uint64 if_revision = 4;
+  optional string idempotency_key = 5;
+}
+enum IssueCloseReason {
+  ISSUE_CLOSE_REASON_UNSPECIFIED = 0;
+  ISSUE_CLOSE_REASON_COMPLETED = 1;
+  ISSUE_CLOSE_REASON_NOT_PLANNED = 2;
+  ISSUE_CLOSE_REASON_DUPLICATE = 3;
+}
+message PrepareIssueCloneRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  string destination_board_id = 3;
+  optional string destination_channel = 4;
+}
+
+// An editable proposal. Preparation does not create an issue.
+message CloneIssueRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  uint64 source_revision = 3;
+  CreateIssueRequest draft = 4;
+}
+message TransferIssueRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  string destination_board_id = 3;
+  optional uint64 if_revision = 4;
+  optional string idempotency_key = 5;
+}
+message ResolveIssueLocationRequest {
+  string board_id = 1;
+  string issue_id = 2;
+}
+message IssueLocation {
+  string board_id = 1;
+  string issue_id = 2;
+  uint64 number = 3;
+}
+message IssueTransfer {
+  IssueLocation source = 1;
+  IssueLocation destination = 2;
+  uint64 revision = 3;
+}
+message CloseIssueRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  IssueCloseReason reason = 3;
+  optional string duplicate_of = 4;
+  optional uint64 if_revision = 5;
+  optional string idempotency_key = 6;
+}
+message ReopenIssueRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  IssueStatus status = 3;
+  optional uint64 if_revision = 4;
+  optional string idempotency_key = 5;
+}
+message IssueFilter {
+  IssueState state = 1;
+  repeated IssueStatus statuses = 2;
+  repeated string labels = 3;
+  repeated string assignees = 4;
+  optional string author = 5;
+  optional string milestone = 6;
+  optional string issue_type = 7;
+  optional string channel = 8;
+  map<string, IssueField> fields = 9;
+  optional string tenant_type_id = 10;
+  map<string, IssueField> tenant_fields = 11;
+}
+message ListIssuesRequest {
+  string board_id = 1;
+  // open, closed, or all. Defaults to open.
+  optional string state = 2;
+  optional string label = 3;
+  optional string assignee = 4;
+  optional string author = 5;
+  optional string milestone = 6;
+  optional string issue_type = 7;
+  optional string channel = 8;
+  uint32 page_size = 9;
+  optional string page_token = 10;
+}
+message SearchIssuesRequest {
+  string board_id = 1;
+  string query = 2;
+  IssueFilter filter = 3;
+  uint32 page_size = 4;
+  optional string page_token = 5;
+}
+enum IssueInboxScope {
+  ISSUE_INBOX_SCOPE_UNSPECIFIED = 0;
+  ISSUE_INBOX_SCOPE_ALL = 1;
+  ISSUE_INBOX_SCOPE_ASSIGNED = 2;
+  ISSUE_INBOX_SCOPE_CREATED = 3;
+  ISSUE_INBOX_SCOPE_MENTIONED = 4;
+  ISSUE_INBOX_SCOPE_SUBSCRIBED = 5;
+}
+message DiscoverIssuesRequest {
+  IssueInboxScope inbox = 1;
+  string query = 2;
+  IssueFilter filter = 3;
+  uint32 page_size = 4;
+  optional string page_token = 5;
+}
+message DiscoveredIssue {
+  string board_id = 1;
+  string board_name = 2;
+  Issue issue = 3;
+}
+message DiscoveredIssuePage {
+  repeated DiscoveredIssue issues = 1;
+  optional string next_page_token = 2;
+}
+enum IssueAssigneeKind {
+  ISSUE_ASSIGNEE_KIND_UNSPECIFIED = 0;
+  ISSUE_ASSIGNEE_KIND_PERSON = 1;
+  ISSUE_ASSIGNEE_KIND_WORKLOAD = 2;
+}
+message IssueAssignee {
+  string principal_id = 1;
+  IssueAssigneeKind kind = 2;
+}
+message ListIssueAssigneesRequest {
+  string board_id = 1;
+  string channel = 2;
+  uint32 page_size = 3;
+  optional string after_principal_id = 4;
+}
+message GetIssueAssigneeRequest {
+  string board_id = 1;
+  string channel = 2;
+  string principal_id = 3;
+}
+message IssueAssigneePage {
+  repeated IssueAssignee assignees = 1;
+  optional string next_after_principal_id = 2;
+}
+message AssignIssueRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  string principal_id = 3;
+  bool enqueue = 4;
+  optional uint64 if_revision = 5;
+  optional string idempotency_key = 6;
+}
+message IssueComment {
+  string thread_id = 1;
+  uint64 issue_number = 2;
+  Message message = 3;
+  string created_cursor = 4;
+}
+message ListIssueCommentsRequest {
+  string board_id = 1;
+  uint32 page_size = 2;
+  optional string after = 3;
+}
+message IssueCommentPage {
+  repeated IssueComment comments = 1;
+  optional string next_cursor = 2;
+}
+message GetIssueCommentRequest {
+  string board_id = 1;
+  string comment_id = 2;
+}
+message UpdateIssueCommentRequest {
+  string board_id = 1;
+  string comment_id = 2;
+  Content content = 3;
+  optional uint64 if_revision = 4;
+  optional string idempotency_key = 5;
+}
+message DeleteIssueCommentRequest {
+  string board_id = 1;
+  string comment_id = 2;
+  optional uint64 if_revision = 3;
+  optional string idempotency_key = 4;
+}
+message GetBoardEventRequest {
+  string board_id = 1;
+  string cursor = 2;
+}
+message ListMilestoneLabelsRequest {
+  string board_id = 1;
+  string milestone = 2;
+  uint32 page_size = 3;
+  optional string after_label = 4;
+}
+message MilestoneLabels {
+  repeated string labels = 1;
+  optional string next_after_label = 2;
+}
+message IssuePage {
+  repeated Issue issues = 1;
+  optional string next_page_token = 2;
+}
+message GetRepositoryBoardRequest {
+  string board_id = 1;
+  IssueFilter filter = 2;
+  string query = 3;
+  uint32 page_size = 4;
+  optional string page_token = 5;
+}
+message IssueColumn {
+  IssueStatus status = 1;
+  repeated Issue issues = 2;
+  uint64 total = 3;
+}
+message RepositoryBoard {
+  repeated IssueColumn columns = 1;
+  optional string next_page_token = 2;
+}
+enum IssueArtifactKind {
+  ISSUE_ARTIFACT_KIND_UNSPECIFIED = 0;
+  ISSUE_ARTIFACT_KIND_GENERIC = 1;
+  ISSUE_ARTIFACT_KIND_LINK = 2;
+  ISSUE_ARTIFACT_KIND_PLAN = 3;
+  ISSUE_ARTIFACT_KIND_EMBEDDED_HTML = 4;
+}
+message IssueArtifact {
+  string id = 1;
+  uint64 number = 2;
+  string issue_id = 3;
+  IssueArtifactKind kind = 4;
+  string name = 5;
+  string body = 6;
+  uint64 revision = 7;
+  string creator = 8;
+  string updated_by = 9;
+  uint64 created_at_ms = 10;
+  uint64 updated_at_ms = 11;
+  repeated ArtifactMedia attachments = 12;
+}
+message ArtifactMedia {
+  string id = 1;
+  string name = 2;
+  string content_type = 3;
+  uint32 size = 4;
+}
+message GetArtifactMediaRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  uint64 artifact_number = 3;
+  uint64 revision = 4;
+  string media_id = 5;
+}
+message CreateIssueArtifactRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  IssueArtifactKind kind = 3;
+  string name = 4;
+  string body = 5;
+  optional string idempotency_key = 6;
+  repeated IssueFormUpload attachments = 7;
+}
+message GetIssueArtifactRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  uint64 artifact_number = 3;
+}
+message ListIssueArtifactsRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  uint32 page_size = 3;
+  uint64 after_number = 4;
+  optional string order = 5;
+  optional string if_order = 6;
+}
+message IssueArtifactPage {
+  repeated IssueArtifact artifacts = 1;
+  optional uint64 next_after_number = 2;
+  optional string order_token = 3;
+}
+message UpdateIssueArtifactRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  uint64 artifact_number = 3;
+  optional string name = 4;
+  optional string body = 5;
+  optional uint64 if_revision = 6;
+  optional string idempotency_key = 7;
+  repeated IssueFormUpload attachments = 8;
+}
+message DeleteIssueArtifactRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  uint64 artifact_number = 3;
+  optional uint64 if_revision = 4;
+  optional string idempotency_key = 5;
+}
+message DeletedIssueArtifact {
+  uint64 number = 1;
+  uint64 revision = 2;
+}
+message GetIssueRelationshipsRequest {
+  string board_id = 1;
+  string issue_id = 2;
+}
+message SetParent {
+  string parent = 1;
+  optional string before = 2;
+}
+message ReorderChild {
+  string child = 1;
+  optional string before = 2;
+}
+message BlockedBy {
+  string blocker = 1;
+}
+message BlocksIssue {
+  string blocked = 1;
+}
+message RelatedIssue {
+  string issue_id = 1;
+}
+message MarkDuplicate {
+  string canonical = 1;
+}
+message ChangeIssueRelationshipsRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  oneof action {
+    SetParent set_parent = 3;
+    google.protobuf.Empty remove_parent = 4;
+    ReorderChild reorder_child = 5;
+    BlockedBy add_blocked_by = 6;
+    BlockedBy remove_blocked_by = 7;
+    BlocksIssue add_blocks = 8;
+    BlocksIssue remove_blocks = 9;
+    MarkDuplicate mark_duplicate = 10;
+    google.protobuf.Empty unmark_duplicate = 11;
+    RelatedIssue add_related = 12;
+    RelatedIssue remove_related = 13;
+  }
+}
+message IssueProgress {
+  uint32 total = 1;
+  uint32 completed = 2;
+  uint32 percent_completed = 3;
+}
+message HierarchyIssue {
+  string board_id = 1;
+  string issue_id = 2;
+  uint64 number = 3;
+  string title = 4;
+  bool closed = 5;
+}
+message IssueRelationships {
+  // Visible parent and child summaries keyed by the corresponding relationship reference.
+  map<string, HierarchyIssue> hierarchy_issues = 10;
+  string issue_id = 1;
+  optional string parent = 2;
+  repeated string children = 3;
+  repeated string blocked_by = 4;
+  repeated string blocks = 5;
+  optional string duplicate_of = 6;
+  repeated string duplicates = 7;
+  IssueProgress progress = 8;
+  repeated string related = 9;
+}
+
+message ListIssueViewsRequest {
+  string board_id = 1;
+}
+message IssueViews {
+  repeated IssueView views = 1;
+}
+enum RepositorySwimlane {
+  REPOSITORY_SWIMLANE_UNSPECIFIED = 0;
+  REPOSITORY_SWIMLANE_MILESTONE = 1;
+  REPOSITORY_SWIMLANE_ISSUE_TYPE = 2;
+  REPOSITORY_SWIMLANE_CHANNEL = 3;
+}
+message MultiSelectSwimlane {
+  oneof field {
+    string board_field_id = 1;
+    string tenant_field_id = 2;
+  }
+}
+message RepositoryPresentation {
+  repeated IssueStatus hidden_columns = 1;
+  RepositorySwimlane swimlane = 2;
+  // Omission preserves the default visibility of labels.
+  optional bool show_labels = 3;
+  bool show_assignees = 4;
+  bool show_milestone = 5;
+  bool show_issue_type = 6;
+  MultiSelectSwimlane multi_select_swimlane = 7;
+}
+message IssueView {
+  string view_id = 1;
+  string scope = 2;
+  string name = 3;
+  string query = 4;
+  string layout = 5;
+  uint64 revision = 6;
+  IssueFilter filter = 7;
+  IssueInboxScope inbox = 8;
+  RepositoryPresentation presentation = 9;
+  // Pin state belongs to the current reader and profile.
+  bool pinned = 10;
+  optional string description = 11;
+  optional string icon = 12;
+}
+message SaveIssueViewRequest {
+  string board_id = 1;
+  // personal or shared. Shared writes require board management.
+  string scope = 2;
+  string view_id = 3;
+  string name = 4;
+  string query = 5;
+  // list or board
+  string layout = 6;
+  // Zero creates a new view. Editing requires the revision returned by the service.
+  uint64 if_revision = 7;
+  IssueFilter filter = 8;
+  IssueInboxScope inbox = 9;
+  // An omitted presentation preserves an existing view. An empty message resets defaults.
+  RepositoryPresentation presentation = 10;
+  optional string description = 11;
+  optional string icon = 12;
+}
+message DuplicateDashboardViewRequest {
+  string source_view_id = 1;
+  uint64 if_revision = 2;
+  string new_view_id = 3;
+  string name = 4;
+}
+message SetIssueViewPinRequest {
+  string board_id = 1;
+  string scope = 2;
+  string view_id = 3;
+  uint64 if_revision = 4;
+  bool pinned = 5;
+}
+message DeleteIssueViewRequest {
+  string board_id = 1;
+  string scope = 2;
+  string view_id = 3;
+  uint64 if_revision = 4;
+}
+message DeletedIssueView {}
+
+message IssueRelationshipEvent {
+  string issue_id = 1;
+  string related_issue_id = 2;
+  optional string previous_parent = 3;
+  optional string before = 4;
+}
+
+message EnqueueIssueRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  optional string idempotency_key = 3;
+}
+
+message IssueReaction {
+  string message_id = 1;
+  // +1, -1, laugh, hooray, confused, heart, rocket, or eyes.
+  string content = 2;
+}
+message IssueReactionCount {
+  string message_id = 1;
+  string content = 2;
+  uint32 count = 3;
+  bool viewer_reacted = 4;
+}
+message IssueCollaboration {
+  bool locked = 1;
+  optional string lock_reason = 2;
+  repeated string pinned_message_ids = 3;
+  repeated IssueReactionCount reactions = 4;
+  bool subscribed = 5;
+}
+message LockConversation {
+  optional string reason = 1;
+}
+message ChangeIssueCollaborationRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  optional string idempotency_key = 3;
+  oneof action {
+    LockConversation lock = 4;
+    google.protobuf.Empty unlock = 5;
+    string pin_message_id = 6;
+    string unpin_message_id = 7;
+    IssueReaction add_reaction = 8;
+    IssueReaction remove_reaction = 9;
+  }
+}
+message SetIssueSubscriptionRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  bool subscribed = 3;
+}
+message ReadIssueNotificationsRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  optional string after = 3;
+  uint32 limit = 4;
+}
+
+enum MetadataKind {
+  METADATA_KIND_UNSPECIFIED = 0;
+  METADATA_KIND_LABEL = 1;
+  METADATA_KIND_ISSUE_TYPE = 2;
+  METADATA_KIND_MILESTONE = 3;
+  METADATA_KIND_FIELD = 4;
+}
+message MetadataColor {
+  string color = 1;
+}
+message MetadataMilestone {
+  bool closed = 1;
+  optional string due_on = 2;
+}
+message MetadataTextField {
+  optional uint32 max_length = 1;
+}
+message MetadataNumberField {
+  optional double minimum = 1;
+  optional double maximum = 2;
+}
+message MetadataSelectField {
+  repeated string options = 1;
+}
+message IssueMetadata {
+  string id = 1;
+  string name = 2;
+  string description = 3;
+  uint64 revision = 4;
+  oneof definition {
+    MetadataColor label = 5;
+    MetadataColor issue_type = 6;
+    MetadataMilestone milestone = 7;
+    MetadataTextField text_field = 8;
+    MetadataNumberField number_field = 9;
+    google.protobuf.Empty date_field = 10;
+    MetadataSelectField single_select_field = 11;
+    MetadataSelectField multi_select_field = 12;
+  }
+}
+message ListIssueMetadataRequest {
+  string board_id = 1;
+  optional MetadataKind kind = 2;
+}
+message IssueMetadataList {
+  repeated IssueMetadata entries = 1;
+}
+message GetIssueMetadataRequest {
+  string board_id = 1;
+  string id = 2;
+}
+message SaveIssueMetadataRequest {
+  string board_id = 1;
+  string id = 2;
+  uint64 if_revision = 3;
+  IssueMetadata entry = 4;
+}
+message DeleteIssueMetadataRequest {
+  string board_id = 1;
+  string id = 2;
+  uint64 if_revision = 3;
+}
+message DeletedIssueMetadata {
+  string id = 1;
+  uint64 revision = 2;
+}
+
+message LinkedIssueWork {
+  string issue_id = 1;
+  string task_id = 2;
+  string kind = 3;
+  bool closes_issue = 4;
+  string assignee = 5;
+  bool workload = 6;
+  string state = 7;
+  string requested_by = 8;
+  uint64 issue_revision = 9;
+  optional uint64 completed_epoch = 10;
+}
+message LinkIssueWorkRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  string task_id = 3;
+  // execution or review. A review request moves an open issue to In review.
+  string kind = 4;
+  bool closes_issue = 5;
+  uint64 if_revision = 6;
+}
+message ListIssueWorkRequest {
+  string board_id = 1;
+  string issue_id = 2;
+}
+message IssueWorkList {
+  repeated LinkedIssueWork items = 1;
+}
+
+message SuggestedField {
+  string name = 1;
+  IssueField value = 2;
+}
+message SuggestionAction {
+  oneof change {
+    string set_type = 1;
+    string add_label = 2;
+    SuggestedField add_field = 3;
+    string add_assignee = 4;
+    // completed or not_planned.
+    string close_issue = 5;
+    string close_as_duplicate = 6;
+  }
+}
+message IssueSuggestion {
+  string id = 1;
+  string issue_id = 2;
+  SuggestionAction action = 3;
+  string state = 4;
+  optional string confidence = 5;
+  optional string rationale = 6;
+  string actor_id = 7;
+  uint64 created_at_ms = 8;
+  optional string resolved_by = 9;
+  optional uint64 resolved_at_ms = 10;
+  optional uint64 issue_event_revision = 11;
+}
+message ProposeIssueSuggestionRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  SuggestionAction action = 3;
+  optional string rationale = 4;
+  optional string confidence = 5;
+  optional string idempotency_key = 6;
+}
+message ListIssueSuggestionsRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  // pending (default), applied, approved, dismissed, replaced, invalidated or all.
+  optional string state = 3;
+  optional string action = 4;
+}
+message IssueSuggestionPage {
+  repeated IssueSuggestion suggestions = 1;
+}
+message ReviewIssueSuggestionRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  string id = 3;
+  optional string idempotency_key = 4;
+}
+
+message TenantSelectOption {
+  string id = 1;
+  string name = 2;
+  string description = 3;
+  string color = 4;
+  bool retired = 5;
+}
+message TenantSelectOptions {
+  repeated TenantSelectOption options = 1;
+}
+message TenantIssueFieldDefinition {
+  // restricted by default; public is available to anyone authorized to read the issue.
+  string visibility = 1;
+  repeated string pinned_type_ids = 2;
+  bool pin_untyped = 3;
+  oneof kind {
+    google.protobuf.Empty text = 4;
+    google.protobuf.Empty number = 5;
+    google.protobuf.Empty date = 6;
+    TenantSelectOptions single_select = 7;
+    TenantSelectOptions multi_select = 8;
+  }
+}
+message TenantIssueDefinition {
+  string id = 1;
+  string name = 2;
+  string description = 3;
+  uint64 revision = 4;
+  bool retired = 5;
+  oneof definition {
+    MetadataColor issue_type = 6;
+    TenantIssueFieldDefinition field = 7;
+  }
+}
+message ListTenantIssueDefinitionsRequest {
+  bool include_retired = 1;
+  // Supply a board and channel to discover definitions through a scoped credential.
+  optional string board_id = 2;
+  optional string channel = 3;
+}
+message TenantIssueDefinitions {
+  repeated TenantIssueDefinition entries = 1;
+}
+message InitializeTenantIssueDefinitionsRequest {}
+message SaveTenantIssueDefinitionRequest {
+  string id = 1;
+  uint64 if_revision = 2;
+  TenantIssueDefinition definition = 3;
+}
+message DeleteTenantIssueDefinitionRequest {
+  string id = 1;
+  uint64 if_revision = 2;
+}
+
+message IssueFormChoices {
+  repeated string values = 1;
+}
+message IssueFormMultiSelect {
+  repeated string options = 1;
+  repeated string required_options = 2;
+}
+message IssueFormArtifactRef {
+  string issue_id = 1;
+  uint64 number = 2;
+}
+message IssueFormArtifactRefs {
+  repeated IssueFormArtifactRef values = 1;
+}
+message IssueAttachment {
+  uint32 number = 1;
+  string name = 2;
+  uint32 size = 3;
+}
+message GetIssueAttachmentRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  uint32 number = 3;
+}
+message IssueFormUpload {
+  string name = 1;
+  bytes content = 2;
+}
+message IssueFormUploads {
+  repeated IssueFormUpload values = 1;
+}
+message IssueFormAnswer {
+  oneof value {
+    string text = 1;
+    string choice = 2;
+    IssueFormChoices choices = 3;
+    IssueFormArtifactRefs artifacts = 4;
+    IssueFormUploads uploads = 5;
+  }
+}
+message IssueFormQuestion {
+  string id = 1;
+  string label = 2;
+  string description = 3;
+  bool required = 4;
+  IssueFormAnswer default_answer = 5;
+  oneof input {
+    google.protobuf.Empty text = 6;
+    google.protobuf.Empty textarea = 7;
+    IssueFormChoices select = 8;
+    IssueFormMultiSelect multi_select = 9;
+    google.protobuf.Empty artifacts = 10;
+    google.protobuf.Empty upload = 11;
+  }
+}
+message IssueFormElement {
+  oneof element {
+    string instructions = 1;
+    IssueFormQuestion question = 2;
+  }
+}
+message IssueFormDefinition {
+  string id = 1;
+  uint64 revision = 2;
+  string name = 3;
+  string description = 4;
+  string channel = 5;
+  string default_title = 6;
+  string body = 7;
+  repeated string labels = 8;
+  repeated string assignees = 9;
+  optional string issue_type = 10;
+  optional string milestone = 11;
+  repeated IssueFormElement elements = 12;
+}
+message ListIssueFormsRequest {
+  string board_id = 1;
+}
+message IssueForms {
+  repeated IssueFormDefinition forms = 1;
+}
+message GetIssueFormRequest {
+  string board_id = 1;
+  string id = 2;
+}
+message SaveIssueFormRequest {
+  string board_id = 1;
+  string id = 2;
+  uint64 if_revision = 3;
+  IssueFormDefinition form = 4;
+}
+message DeleteIssueFormRequest {
+  string board_id = 1;
+  string id = 2;
+  uint64 if_revision = 3;
+}
+message DeletedIssueForm {
+  string id = 1;
+  uint64 revision = 2;
+}
+message SubmitIssueFormRequest {
+  string board_id = 1;
+  string id = 2;
+  uint64 form_revision = 3;
+  optional string title = 4;
+  map<string, IssueFormAnswer> answers = 5;
+  optional string idempotency_key = 6;
+}
+
+message ListArtifactVersionsRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  uint64 artifact_number = 3;
+  uint64 after_revision = 4;
+  uint32 page_size = 5;
+}
+message ArtifactVersionSummary {
+  uint64 revision = 1;
+  string name = 2;
+  string author = 3;
+  uint64 updated_at_ms = 4;
+}
+message ArtifactVersionPage {
+  repeated ArtifactVersionSummary versions = 1;
+  optional uint64 next_after_revision = 2;
+}
+message GetArtifactVersionRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  uint64 artifact_number = 3;
+  uint64 revision = 4;
+}
+message RestoreArtifactVersionRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  uint64 artifact_number = 3;
+  uint64 revision = 4;
+  uint64 if_revision = 5;
+  optional string idempotency_key = 6;
+}
+
+message MoveIssueArtifactRequest {
+  string board_id = 1;
+  string issue_id = 2;
+  uint64 artifact_number = 3;
+  optional uint64 before_number = 4;
+  string if_order = 5;
+  optional string idempotency_key = 6;
+}
+message MovedIssueArtifact {
+  uint64 artifact_number = 1;
+  string order_token = 2;
+}

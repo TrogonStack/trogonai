@@ -83,7 +83,7 @@ jobs:
         if: ${{ needs.scope.outputs.packages != '' }}
         uses: ./.github/actions/setup-rust
         with:
-          install-args: rust python cargo:cargo-dylint cargo:dylint-link
+          install-args: rust python buf cargo:cargo-dylint cargo:dylint-link
           dylint-toolchain-dir: rsworkspace/dylints/trogonai_dylint
 
       - name: Cache dependencies
