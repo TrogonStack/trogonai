@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
 use async_nats::jetstream;
-use async_nats::{Client, Request, RequestErrorKind, Subscriber};
+use async_nats::{Client, Subscriber};
 use bytes::Bytes;
 use futures::StreamExt;
 use prometheus::Registry;
@@ -111,26 +111,6 @@ async fn start_builder(server: &JetStreamTestServer, metrics: SnapshotBuilderMet
     Ok(RunningBuilder::start(
         SnapshotBuilder::connect(fixture_config(server), metrics).await?,
     ))
-}
-
-/// Waits until a builder listens on `subject`, which a probe that nobody answers can tell from no listener at all.
-async fn wait_for_release_subscription(nats: &Client, subject: &str) -> TestResult {
-    tokio::time::timeout(Duration::from_secs(5), async {
-        loop {
-            let request = Request::new()
-                .payload(Bytes::from_static(b"{}"))
-                .timeout(Some(Duration::from_millis(50)));
-            match nats.send_request(subject.to_string(), request).await {
-                Err(error) if error.kind() == RequestErrorKind::TimedOut => return Ok(()),
-                Err(error) if error.kind() == RequestErrorKind::NoResponders => {
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
-                other => return Err(format!("unexpected release subscription probe result: {other:?}")),
-            }
-        }
-    })
-    .await?
-    .map_err(Into::into)
 }
 
 fn fixture_receipt(hex: char) -> Boxed<SnapshotReceipt> {
@@ -324,7 +304,6 @@ async fn recovery_scenario() -> TestResult {
         policy.retention = Some(retention);
     }
     let released_at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_234);
-    wait_for_release_subscription(&nats, &lease_released(&event.lease_id)).await?;
     publish_release(&nats, &event).await?;
     let (publication, _) = next_publication(&mut published).await?;
     assert_eq!(publication.digest, receipt.digest);
@@ -385,7 +364,6 @@ async fn one_release_is_exported_and_published_once_across_two_builders() -> Tes
     let event = fixture_release("one-release", 100, None)?;
     // A malformed release is dropped by the builder that receives it, so a queue group that has both members
     // answers none of the probes; the probe only proves a member is listening.
-    wait_for_release_subscription(&nats, &lease_released(&event.lease_id)).await?;
     tokio::time::sleep(Duration::from_millis(300)).await;
     publish_release(&nats, &event).await?;
     let (publication, _) = next_publication(&mut publications).await?;
@@ -445,7 +423,6 @@ async fn newer_identical_snapshot_advances_tag_order_and_retention_without_repla
     let capture = capture_store(&js).await?;
     let tags = tag_store(&js).await?;
     let tag = latest_tag(&first.tenant)?;
-    wait_for_release_subscription(&nats, &lease_released(&first.lease_id)).await?;
     let mut identical_publication = None;
     for event in [&first, &identical] {
         publish_release(&nats, event).await?;
@@ -512,8 +489,6 @@ async fn billing_outage_scenario() -> TestResult {
     nats.flush().await?;
     let mut builder = start_builder(&server, fresh_metrics()?).await?;
     let event = fixture_release("billing-outage", 100, Some("latest"))?;
-    let subject = lease_released(&event.lease_id);
-    wait_for_release_subscription(&nats, &subject).await?;
     publish_release(&nats, &event).await?;
     let (published, _) = next_publication(&mut publications).await?;
     let capture = capture_store(&js).await?;
@@ -644,7 +619,6 @@ async fn duplicate_release_cannot_export_again_while_the_original_receipt_is_pen
     let mut builder = RunningBuilder::start(SnapshotBuilder::connect(config, fresh_metrics()?).await?);
     let event = fixture_release("duplicate-pending-export", 100, None)?;
     let subject = lease_released(&event.lease_id);
-    wait_for_release_subscription(&nats, &subject).await?;
     let payload = Bytes::from(serde_json::to_vec(&event)?);
     nats.publish(subject.clone(), payload.clone()).await?;
     let first = tokio::time::timeout(Duration::from_secs(3), exports.next())
@@ -681,8 +655,6 @@ async fn ambiguous_worker_export_outcome_is_abandoned_without_replaying_the_effe
     nats.flush().await?;
     let mut builder = start_builder(&server, fresh_metrics()?).await?;
     let event = fixture_release("ambiguous-export", 100, None)?;
-    let subject = lease_released(&event.lease_id);
-    wait_for_release_subscription(&nats, &subject).await?;
     publish_release(&nats, &event).await?;
     let first = tokio::time::timeout(Duration::from_secs(3), exports.next())
         .await?
@@ -761,7 +733,6 @@ async fn a_release_records_its_snapshot_digest_and_publishes_it() -> TestResult 
     let parent = Digest::new(format!("sha256:{}", "b".repeat(64)))?;
     let mut event = fixture_release("records-and-publishes", 100, None)?;
     event.restored_from = Some(parent.clone());
-    wait_for_release_subscription(&nats, &lease_released(&event.lease_id)).await?;
     publish_release(&nats, &event).await?;
 
     let (published, _) = next_publication(&mut publications).await?;
@@ -805,7 +776,6 @@ async fn a_release_with_an_out_of_range_retention_is_dropped_without_export() ->
     let mut payload = serde_json::to_value(&refused)?;
     payload["snapshot_out"]["retention"] = serde_json::json!({ "max_tags": 0, "max_age_days": 7 });
     let accepted = fixture_release("in-range-retention", 200, Some("latest"))?;
-    wait_for_release_subscription(&nats, &lease_released(&refused.lease_id)).await?;
 
     // One builder reads its releases in order, so the in-range release arrives after the refused one was handled.
     nats.publish(lease_released(&refused.lease_id), serde_json::to_vec(&payload)?.into())

@@ -6,8 +6,8 @@ use tracing::{Instrument, info, warn};
 use trogon_sandbox_broker::snapshot_accounting::{CaptureReservation, SnapshotAccountingStore};
 use trogon_sandbox_broker::snapshot_tag::SnapshotTagStore;
 use trogon_sandbox_contract::{
-    LeaseReleased, OciArtifactRef, SnapshotAccountingDisposition, SnapshotKvRecord, SnapshotPolicy, SnapshotPublished,
-    SnapshotPublishedTag, SnapshotReceipt,
+    LeaseReleased, OciArtifactRef, SnapshotAccountingDisposition, SnapshotAccountingRefusal, SnapshotKvRecord,
+    SnapshotPolicy, SnapshotPublished, SnapshotPublishedTag, SnapshotReceipt,
 };
 
 use crate::accounting_confirmation::confirm_accounting;
@@ -37,15 +37,36 @@ impl ReleaseProcessor {
         event: &LeaseReleased,
         policy: &SnapshotPolicy,
         observed_at: SystemTime,
+        redelivered: bool,
     ) -> Result<ReleaseOutcome, ExportError> {
         let lease_id = event.lease_id.as_str();
         let correlation_id = event.correlation_id.as_ref().map_or("unknown", |id| id.as_str());
         let default_registry = self.config.default_registry.as_str();
-        let reservation = self
+        let capture_key = format!("release:{lease_id}");
+        let reservation = match self
             .accounting
-            .reserve(&event.tenant, &event.lease_id, &format!("release:{lease_id}"))
+            .reserve(&event.tenant, &event.lease_id, &capture_key)
             .await
-            .map_err(|reason| ExportError::Permanent(format!("snapshot reservation refused: {reason:?}")))?;
+        {
+            Ok(reservation) => reservation,
+            // An earlier delivery of this release reserved the capture, and the builder holding it sent no progress
+            // for a whole ack wait. Only that builder could bind the reservation, so it is abandoned instead of
+            // refusing every deletion claim for the tenant. The worker export is not repeated.
+            Err(SnapshotAccountingRefusal::Pending) if redelivered => {
+                self.accounting
+                    .abandon_pending(&event.tenant, &event.lease_id, &capture_key)
+                    .await
+                    .map_err(|reason| {
+                        ExportError::Permanent(format!("snapshot reservation not abandoned: {reason:?}"))
+                    })?;
+                return Err(ExportError::Interrupted);
+            }
+            Err(reason) => {
+                return Err(ExportError::Permanent(format!(
+                    "snapshot reservation refused: {reason:?}"
+                )));
+            }
+        };
 
         let receipt = match self.export_and_bind(event, policy, &reservation, correlation_id).await {
             Ok(receipt) => receipt,

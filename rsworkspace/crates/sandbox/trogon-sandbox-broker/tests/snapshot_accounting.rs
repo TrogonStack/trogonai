@@ -718,3 +718,52 @@ async fn accounting_cannot_restamp_a_generation_with_an_unstaged_tag_or_correlat
     assert!(quota.quota_record(&staged.tenant).await?.is_none());
     Ok(())
 }
+
+#[tokio::test]
+async fn a_pending_capture_is_abandoned_by_key_but_a_bound_one_is_not() -> Result<(), Box<dyn std::error::Error>> {
+    use trogon_sandbox_contract::SnapshotAccountingRefusal::{MetadataMismatch, Pending};
+
+    let quota = InMemoryQuotaStore::new();
+    let first = registered(&quota, publication()?).await?;
+    let store = quota.snapshot_store().ok_or("no snapshot store")?;
+    let lease = LeaseId::new("stopped-exporter");
+    store
+        .reserve(&first.tenant, &lease, "release:stopped-exporter")
+        .await
+        .accepted()?;
+    assert!(matches!(
+        store.claim_delete(&first.tenant, &first.digest).await,
+        Err(Pending)
+    ));
+
+    assert!(matches!(
+        store
+            .abandon_pending(
+                &first.tenant,
+                &LeaseId::new("another-lease"),
+                "release:stopped-exporter"
+            )
+            .await,
+        Err(MetadataMismatch)
+    ));
+    store
+        .abandon_pending(&first.tenant, &lease, "release:stopped-exporter")
+        .await
+        .accepted()?;
+    store
+        .abandon_pending(&first.tenant, &lease, "release:stopped-exporter")
+        .await
+        .accepted()?;
+    assert!(store.pending_captures(&first.tenant).await.accepted()?.is_empty());
+    assert!(matches!(
+        store.reserve(&first.tenant, &lease, "release:stopped-exporter").await,
+        Err(MetadataMismatch)
+    ));
+
+    let bound_key = format!("{}:{}:{GENERATION_A}", first.lease_id.as_str(), first.digest);
+    assert!(matches!(
+        store.abandon_pending(&first.tenant, &first.lease_id, &bound_key).await,
+        Err(MetadataMismatch)
+    ));
+    Ok(())
+}
