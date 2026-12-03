@@ -517,7 +517,7 @@ pub(super) fn view(history: &ThreadHistory) -> Option<Value> {
         _ => None,
     };
     let blocked = match task.status() {
-        TaskStatus::Blocked { reason } => Some(json!({"reason": reason, "kind": task.block_kind()})),
+        TaskStatus::Blocked { reason } => Some(json!({"kind": task.block_kind(), "reason": reason})),
         _ => None,
     };
     Some(json!({
