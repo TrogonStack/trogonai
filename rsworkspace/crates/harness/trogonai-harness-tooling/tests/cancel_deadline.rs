@@ -13,6 +13,8 @@ use trogonai_harness_contracts::{
 };
 use trogonai_harness_host::memory::{MemoryFileSystem, memory_host};
 use trogonai_harness_host::{CancelToken, Timer};
+#[cfg(unix)]
+use trogonai_harness_host::ProcessSpawn as _;
 use trogonai_harness_tooling::{Dispatcher, Registry};
 use trogonai_harness_types::{SessionId, ToolCall, ToolCallId, ToolName, ToolStatus};
 
@@ -148,7 +150,6 @@ impl Tool for Sleeper {
     }
 
     async fn call(&self, _arguments: Value, _context: &ToolContext) -> Result<ToolOutcome, ToolError> {
-        use trogonai_harness_host::ProcessSpawn as _;
         let script = format!("echo $$ > '{}'; exec sleep 1000", self.pid_file.display());
         let command = trogonai_harness_host::Command::new("sh").arg("-c").arg(script);
         let _ = trogonai_harness_host_native::NativeProcessSpawn::new()
