@@ -132,11 +132,11 @@ def kill_group(process: subprocess.Popen) -> None:
 
 
 def build(crate: str) -> Run:
-    return cargo(["test", "-p", crate, "--all-features", "--all-targets", "--no-run"])
+    return cargo(["test", "-p", crate, "--all-features", "--tests", "--no-run"])
 
 
 def test(crate: str, test_filter: str, timeout: float) -> Run:
-    return cargo(["test", "-p", crate, "--all-features", "--all-targets", "--", test_filter], timeout)
+    return cargo(["test", "-p", crate, "--all-features", "--tests", "--", test_filter], timeout)
 
 
 def tests_with(output: str, outcome: str) -> list[str]:
