@@ -225,3 +225,94 @@ async fn slack_inbox_rechecks_workload_scope_registration_and_exact_channel_opt_
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn linked_slack_inbox_round_trips_all_normalized_event_variants_and_long_edits() -> anyhow::Result<()> {
+    let inbox = InboxFixture::start().await?;
+    inbox.register().await?;
+    let author = json!({"id":format!("{KEY}:user:U0123ABC"),"handle":"ada","name":"Ada",
+        "avatar":null,"isBot":false});
+    let variants = [
+        json!({"kind":"message","message":"1730000000.000002","isRoot":false,
+            "text":"New reply","context":null,"author":author,
+            "files":[{"type":"file","name":"fixture.txt","mimeType":"text/plain","size":3,
+                "fetchMetadata":{"file":"fixture-file"}}],"links":[],"mentioned":[author]}),
+        json!({"kind":"edited","message":"1730000000.000002","text":"long edit ".repeat(2_000),
+            "author":author,"links":[],"linksOnly":false,"mentioned":[author]}),
+        json!({"kind":"deleted","message":"1730000000.000002"}),
+        json!({"kind":"reaction","message":"1730000000.000002","emoji":"thumbsup",
+            "added":true,"author":author}),
+        json!({"kind":"lifecycle","type":"opened","title":"Fixture","url":null,
+            "body":"Lifecycle details","labels":{"status":"open"},"unset":[],"owns":["status"],
+            "reply":null,"createRoot":false,"retitled":false,"author":author}),
+    ];
+    let events: Vec<_> = variants
+        .into_iter()
+        .enumerate()
+        .map(|(index, mut event)| {
+            event["channel"] = json!(EXTERNAL_CHANNEL);
+            event["thread"] = json!(EXTERNAL_THREAD);
+            if event["kind"] != "lifecycle" {
+                event["subthread"] = Value::Null;
+            }
+            json!({"id":format!("variant-{index}"),"event":event,"raw":{"fixture":index,"preserve":[1,2,3]}})
+        })
+        .collect();
+    accepted(
+        inbox
+            .http
+            .post(&inbox.inbox)
+            .bearer_auth(&inbox.machine)
+            .json(&json!({"events":events}))
+            .send()
+            .await?,
+    )
+    .await?;
+    for expected in &events {
+        let leased = accepted(inbox.next().bearer_auth(&inbox.machine).send().await?).await?;
+        let items = leased.as_array().context("normalized event lease array")?;
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0]["event"], expected["event"]);
+        assert_eq!(items[0]["raw"], expected["raw"]);
+        accepted(inbox.ack(&items[0])?.bearer_auth(&inbox.machine).send().await?).await?;
+    }
+    assert_eq!(
+        accepted(inbox.next().bearer_auth(&inbox.machine).send().await?).await?,
+        json!([])
+    );
+    let history = accepted(inbox.history().bearer_auth(&inbox.machine).send().await?).await?;
+    let history = history.as_array().context("normalized event history")?;
+    assert_eq!(history.len(), events.len());
+    for (actual, expected) in history.iter().zip(events.iter().rev()) {
+        assert_eq!(actual["event"], expected["event"]);
+        assert_eq!(actual["raw"], expected["raw"]);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn linked_slack_inbox_validates_the_entire_batch_before_persistence() -> anyhow::Result<()> {
+    let inbox = InboxFixture::start().await?;
+    inbox.register().await?;
+    let mut wrong_namespace = event();
+    wrong_namespace["event"]["thread"] = json!("another:C0123ABC:1730000000.000001");
+    let mut invalid_shape = event();
+    invalid_shape["event"]["message"] = json!(false);
+    let mut long_id = event();
+    long_id["id"] = json!("界".repeat(301));
+    for invalid in [wrong_namespace, invalid_shape, long_id] {
+        let response = inbox
+            .http
+            .post(&inbox.inbox)
+            .bearer_auth(&inbox.machine)
+            .json(&json!({"events":[event(),invalid]}))
+            .send()
+            .await?;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(
+            accepted(inbox.history().bearer_auth(&inbox.machine).send().await?).await?,
+            json!([])
+        );
+    }
+    Ok(())
+}
