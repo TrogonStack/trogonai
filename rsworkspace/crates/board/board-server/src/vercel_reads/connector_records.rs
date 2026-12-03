@@ -50,6 +50,21 @@ pub(super) async fn dispatch_key(reads: &Reads, caller: &Caller, body: &Value) -
     let registered = snapshot
         .registration()
         .and_then(|registration| registration.sync().iter().find(|entry| entry.key == key));
+    let legacy_retry = if registered.is_some_and(|entry| entry.platform == "slack")
+        && body.get("op").and_then(Value::as_str) == Some("post")
+        && body.get("origin").is_none_or(Value::is_null)
+        && let Some(id) = body.get("id").and_then(Value::as_str)
+    {
+        reads
+            .gateway
+            .store
+            .find_legacy_connector_post(&reads.board, caller, key, id)
+            .await
+            .map_err(import_error)?
+            .is_some()
+    } else {
+        false
+    };
     Ok(match registered {
         Some(entry)
             if entry.platform != "slack"
@@ -57,7 +72,11 @@ pub(super) async fn dispatch_key(reads: &Reads, caller: &Caller, body: &Value) -
                 || matches!(
                     body.get("op").and_then(Value::as_str),
                     Some("delete" | "react" | "labels" | "links")
-                ) =>
+                )
+                || !super::slack::legacy_shape(body)
+                || (body.get("op").and_then(Value::as_str) == Some("post")
+                    && body.get("origin").is_none_or(Value::is_null)
+                    && !legacy_retry) =>
         {
             Some(key.into())
         }

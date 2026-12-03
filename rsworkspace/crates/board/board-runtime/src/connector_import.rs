@@ -313,12 +313,14 @@ impl Store {
                     .connector_claimed_thread(board, caller, key.as_str(), origin.thread())
                     .await?;
                 let own_import = caller.authored_message(&root.author)
-                    && root.sync_import.as_ref().is_some_and(|metadata| {
+                    && (root.sync_import.as_ref().is_some_and(|metadata| {
                         metadata.key == key
                             && metadata.origin.as_ref().is_some_and(|linked| {
                                 linked.thread() == origin.thread() || linked.subthread() == Some(origin.thread())
                             })
-                    });
+                    }) || root.slack_origin.as_ref().is_some_and(|metadata| {
+                        metadata.key == key.as_str() && metadata.origin.thread == origin.thread()
+                    }));
                 ensure!(
                     claimed.as_deref() == Some(thread.as_str()) || (claimed.is_none() && own_import),
                     AccessError::Denied

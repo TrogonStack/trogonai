@@ -330,13 +330,10 @@ impl Lookups {
                             connector,
                         )
                     } else {
-                        let (actor, details) = imported
-                            .and_then(|metadata| {
-                                metadata
-                                    .mentioned
-                                    .iter()
-                                    .find(|(actor, _)| row_key == event_actor_key(actor))
-                            })
+                        let (actor, details) = event
+                            .message
+                            .mentioned_profiles()
+                            .find(|(actor, _)| row_key == event_actor_key(actor))
                             .context("actor index points to the wrong event")?;
                         (
                             actor.clone(),

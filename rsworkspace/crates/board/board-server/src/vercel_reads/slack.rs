@@ -38,6 +38,20 @@ enum ImportRequest {
     Unsupported,
 }
 
+pub(super) fn legacy_shape(body: &Value) -> bool {
+    match serde_json::from_value::<ImportRequest>(body.clone()) {
+        Ok(ImportRequest::Post(input)) => {
+            input.labels.is_empty()
+                && input
+                    .origin
+                    .as_ref()
+                    .is_none_or(|origin| origin.subthread.is_none() && origin.context.is_none())
+        }
+        Ok(ImportRequest::Edit(_)) => true,
+        _ => false,
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ImportBody {

@@ -87,6 +87,8 @@ pub struct Message {
     pub slack_origin: Option<SlackImportMetadata>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sync_import: Option<ConnectorImportMetadata>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mentioned_actors: BTreeMap<String, ConnectorActor>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<ConnectorLink>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -98,6 +100,15 @@ pub struct Message {
 }
 
 impl Message {
+    pub fn mentioned_profiles(&self) -> impl Iterator<Item = (&String, &ConnectorActor)> {
+        self.mentioned_actors.iter().chain(
+            self.sync_import
+                .iter()
+                .flat_map(|metadata| metadata.mentioned.iter())
+                .filter(|(actor, _)| !self.mentioned_actors.contains_key(*actor)),
+        )
+    }
+
     pub fn connector_links(&self) -> &[ConnectorLink] {
         if self.links.is_empty() {
             self.sync_import.as_ref().map_or(&[], |metadata| &metadata.links)
@@ -542,6 +553,7 @@ fn new_message(id: &str, actor: &str, content: &Content, labels: &Labels) -> Res
         no_sync: None,
         slack_origin: None,
         sync_import: None,
+        mentioned_actors: BTreeMap::new(),
         links: Vec::new(),
         id: id.into(),
         author: actor.into(),
@@ -699,6 +711,8 @@ impl ThreadState {
                 event.connector_actor = Some(author.clone());
                 if let Some(metadata) = &mut event.message.sync_import {
                     metadata.mentioned.extend(mentioned.clone());
+                } else {
+                    event.message.mentioned_actors.extend(mentioned.clone());
                 }
             }
             return Ok(events);
@@ -969,6 +983,10 @@ impl ThreadState {
                         .and_then(|metadata| metadata.origin.as_ref());
                     let imported = linked.is_some_and(|linked| {
                         linked.thread() == origin.thread() || linked.subthread() == Some(origin.thread())
+                    }) || root.slack_origin.as_ref().is_some_and(|stored| {
+                        stored.key == metadata.key.as_str()
+                            && stored.origin.thread == origin.thread()
+                            && root.author.split_once('+').map(|(owner, _)| owner) == owner_actor
                     });
                     let copied = owner_actor
                         .map(|owner| owner.replace("%2B", "+").replace("%25", "%"))
@@ -994,6 +1012,10 @@ impl ThreadState {
                                         == origin.subthread().unwrap_or(origin.thread())
                                         && stored.message() == origin.message()
                                 })
+                        }) || message.slack_origin.as_ref().is_some_and(|stored| {
+                            stored.key == metadata.key.as_str()
+                                && stored.origin.thread == origin.subthread().unwrap_or(origin.thread())
+                                && stored.origin.message == origin.message()
                         })
                     }) {
                         return Err(ThreadError::MessageExists);

@@ -4,6 +4,37 @@ use board_domain::thread::ThreadError;
 use crate::{Store, access::Caller, connector_import::post_key};
 
 impl Store {
+    pub async fn find_legacy_connector_post(
+        &self,
+        board: &str,
+        caller: &Caller,
+        key: &str,
+        id: &str,
+    ) -> Result<Option<(String, String)>> {
+        self.authorize_connector_owner(board, caller, key).await?;
+        let binding = format!("board.slack.import.{key}:{id}");
+        if !self.has_owned_request_binding(board, caller, &binding).await? {
+            return Ok(None);
+        }
+        let (history, message) = self
+            .read_owned_bound_post(board, caller, &binding)
+            .await?
+            .ok_or(ThreadError::KeyConflict)?;
+        let stored = history.state.messages.get(&message).ok_or(ThreadError::KeyConflict)?;
+        ensure!(
+            stored.slack_origin.as_ref().is_some_and(|origin| origin.key == key),
+            ThreadError::KeyConflict
+        );
+        let channel = history
+            .state
+            .channel
+            .as_deref()
+            .context(ThreadError::NoThread)?
+            .parse()?;
+        self.authorize_connector(board, caller, &channel, key).await?;
+        Ok(Some((history.state.thread_id.context(ThreadError::NoThread)?, message)))
+    }
+
     pub async fn find_connector_root(
         &self,
         board: &str,

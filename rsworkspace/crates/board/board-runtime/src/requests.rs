@@ -67,6 +67,14 @@ fn request_slot(board: &str, owner: &str, key: &str) -> Result<String> {
 }
 
 impl Store {
+    pub(crate) async fn has_owned_request_binding(&self, board: &str, caller: &Caller, key: &str) -> Result<bool> {
+        let Some(value) = self.requests.get(request_slot(board, &caller.actor(), key)?).await? else {
+            return Ok(false);
+        };
+        let _: Binding = serde_json::from_slice(&value)?;
+        Ok(true)
+    }
+
     pub(crate) async fn read_owned_bound_post(
         &self,
         board: &str,
