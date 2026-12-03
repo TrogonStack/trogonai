@@ -8,6 +8,11 @@ use trogon_decider_nats::StreamSubjectResolver;
 use crate::{Family, Store, access::{AccessError, Caller, SlackRootImport, WriteReceipt}};
 
 pub struct ConnectorAdmission {
+    board: String,
+    owner: Principal,
+    key: ConnectorKey,
+    source: ExternalChannel,
+    external_thread: String,
     channel: ChannelPath,
 }
 
@@ -20,12 +25,27 @@ impl ConnectorAdmission {
 impl Store {
     pub async fn import_admitted_slack_root(
         &self,
-        _board: &str,
-        _caller: &Caller,
-        _admission: &ConnectorAdmission,
-        _request: SlackRootImport<'_>,
+        board: &str,
+        caller: &Caller,
+        admission: &ConnectorAdmission,
+        request: SlackRootImport<'_>,
     ) -> Result<WriteReceipt> {
-        Err(AccessError::Denied.into())
+        ensure!(
+            admission.board == board
+                && admission.owner == caller.access.principal
+                && admission.key.as_str() == request.key
+                && admission.external_thread == request.external_thread
+                && admission.channel == *request.channel
+                && request.origin.as_ref().is_some_and(|origin| {
+                    origin.channel == admission.source.as_str() && origin.thread == admission.external_thread
+                }),
+            AccessError::Denied
+        );
+        let current = self.admit_connector_source(
+            board, caller, request.key, admission.source.as_str(), request.external_thread,
+        ).await?;
+        ensure!(current.channel == admission.channel, AccessError::Denied);
+        self.import_slack_root(board, caller, request).await
     }
 
     pub async fn admit_connector_source(
@@ -49,6 +69,14 @@ impl Store {
         let thread = crate::slack_import::root_id(caller, external_thread)?;
         let aggregate = self.aggregate(board, Family::Thread)?;
         let physical = aggregate.0.subject_resolver().resolve_subject_state(&self.stream, &thread).await?;
+        let admission = |channel| ConnectorAdmission {
+            board: board.into(),
+            owner: caller.access.principal.clone(),
+            key: connector_key.clone(),
+            source: source.clone(),
+            external_thread: external_thread.into(),
+            channel,
+        };
         if physical.current_position.is_none() {
             ensure!(!self.has_issue_reservation(board, &thread).await?, AccessError::Denied);
             let state = self.board_state(board).await?;
@@ -56,7 +84,7 @@ impl Store {
                 .filter(|channel| caller.can_sync(&state, channel, key))
                 .ok_or(AccessError::Denied)?
                 .clone();
-            return Ok(ConnectorAdmission { channel });
+            return Ok(admission(channel));
         }
         let state = self.state::<ThreadState, ThreadEvent>(board, Family::Thread, &thread).await?;
         let root = state.root().filter(|root| !root.is_deleted()).ok_or(AccessError::Denied)?;
@@ -70,6 +98,6 @@ impl Store {
                 && caller.can_sync(&self.board_state(board).await?, &channel, key),
             AccessError::Denied
         );
-        Ok(ConnectorAdmission { channel })
+        Ok(admission(channel))
     }
 }
