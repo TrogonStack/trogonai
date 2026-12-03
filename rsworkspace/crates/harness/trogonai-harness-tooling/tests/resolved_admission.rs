@@ -473,3 +473,18 @@ fn a_search_that_reaches_outside_the_workspace_is_refused_outright() {
 
     assert_eq!(outcome.denial_reason(), Some(DenialReason::PolicyDenied));
 }
+
+#[test]
+fn a_command_in_a_directory_that_is_not_there_tells_the_model_which_directory() {
+    let outcome = settled(
+        &Setup::default(),
+        "run_command",
+        &serde_json::json!({ "command": "pwd", "cwd": "/tmp/calqtest" }),
+    )
+    .expect("a directory the model named wrong is the model's to fix, not a failure to decide");
+
+    let PermissionOutcome::Refused { tool_failure, .. } = outcome else {
+        panic!("a command with nowhere to run cannot be admitted");
+    };
+    assert_eq!(tool_failure.as_deref(), Some("Path not found: /tmp/calqtest"));
+}
