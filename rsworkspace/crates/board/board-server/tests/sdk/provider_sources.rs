@@ -37,10 +37,16 @@ impl Authority for SourceAuthority {
         let profiled = token.strip_suffix(".profile");
         let token = profiled.unwrap_or(token);
         let delegated = token.strip_suffix(".delegated");
-        let mut caller = self.0.caller(store, board, delegated.unwrap_or(token), None).await?;
+        let token = delegated.unwrap_or(token);
+        let workload = token.strip_suffix(".workload");
+        let mut caller = self.0.caller(store, board, workload.unwrap_or(token), None).await?;
         if matches!(&caller.access.principal, Principal::Person(id) if id.as_str() == "owner") {
             caller.access.principal =
                 Principal::Person(self.1.to_owned().try_into().expect("valid fixture manager identity"));
+        }
+        if workload.is_some() {
+            caller.access.principal = Principal::Workload("owner".to_owned().try_into().expect("valid fixture workload"));
+            caller.can_create_board = false;
         }
         caller.profile = profile
             .map(str::to_owned)
@@ -332,6 +338,57 @@ async fn stock_source_helpers_project_a_configured_user_without_changing_the_nat
     )
     .await?;
     run_stock_source_helpers(fixture).await
+}
+
+#[tokio::test]
+async fn configured_user_aliases_keep_message_views_and_native_storage_consistent() -> anyhow::Result<()> {
+    let fixture = Fixture::start_with_bindings("owner", VercelBindings {
+        users: vec![VercelUserBinding {
+            user_id: "provider-manager".into(), email: None, principal_id: "owner".into(),
+        }],
+        ..Default::default()
+    }).await?;
+    fixture.mutate(json!({"grant":{
+        "id":"alias-writer", "pattern":CHANNEL, "grantee":{"person":"owner"},
+        "permissions":["PERMISSION_READ","PERMISSION_POST","PERMISSION_LABEL","PERMISSION_REACT","PERMISSION_MANAGE"]
+    }})).await?;
+    let mut ids = Vec::new();
+    for profile in [None, Some("helper")] {
+        let mut request = fixture.http.post(format!("{}/messages", fixture.mount))
+            .bearer_auth(&fixture.auth.0.owner)
+            .json(&json!({"channel":CHANNEL,"text":"Bound identity"}));
+        if let Some(profile) = profile { request = request.header("x-board-profile", profile); }
+        let created: Value = request.send().await?.error_for_status()?.json().await?;
+        let id = created["message"]["id"].as_str().unwrap().to_owned();
+        let native: Value = fixture.http
+            .get(format!("{}/threads/{id}", fixture.native.strip_suffix(":mutate").unwrap()))
+            .bearer_auth(&fixture.auth.0.owner).send().await?.error_for_status()?.json().await?;
+        let native_actor = profile.map_or_else(|| "owner".to_owned(), |profile| format!("owner+{profile}"));
+        assert_eq!(native["messages"][0]["author"], native_actor);
+        let actor = profile.map_or_else(|| "vercel:user:provider-manager".to_owned(), |profile| format!("vercel:user:provider-manager+{profile}"));
+        assert_eq!(created["message"]["by"]["actor"], actor);
+        assert_eq!(created["message"]["by"]["principal"], "vercel:user:provider-manager");
+        let read: Value = fixture.http.get(format!("{}/messages/{id}", fixture.mount))
+            .bearer_auth(&fixture.auth.0.owner).send().await?.error_for_status()?.json().await?;
+        assert_eq!(read["message"]["by"]["actor"], actor);
+        ids.push((id, actor));
+    }
+    let timeline: Value = fixture.http.get(format!("{}/messages", fixture.mount))
+        .bearer_auth(&fixture.auth.0.owner).query(&[("channel", CHANNEL)]).send().await?.error_for_status()?.json().await?;
+    for (id, actor) in &ids {
+        let message = timeline["messages"].as_array().unwrap().iter().find(|message| message["id"] == *id).unwrap();
+        assert_eq!(message["by"]["actor"], *actor);
+    }
+    let actors: Value = fixture.http.get(format!("{}/actors", fixture.mount))
+        .bearer_auth(&fixture.auth.0.owner).send().await?.error_for_status()?.json().await?;
+    for (_, actor) in ids {
+        assert!(actors["actors"].as_array().unwrap().iter().any(|found| found["id"] == actor));
+    }
+    let workload: Value = fixture.http.get(format!("{}/me", fixture.mount))
+        .bearer_auth(format!("{}.workload", fixture.auth.0.owner)).send().await?.error_for_status()?.json().await?;
+    assert_eq!(workload["principal"], "owner");
+    assert_eq!(workload["kind"], "deployment");
+    Ok(())
 }
 
 async fn run_stock_source_helpers(fixture: Fixture) -> anyhow::Result<()> {
