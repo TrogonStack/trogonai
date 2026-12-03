@@ -130,6 +130,9 @@ def workspace_compile_fail_tests(name, fixtures, compile_data = [], dependency_o
 
 def _files(entries):
     """Resolves `compile_data` and `data` entries to globs and labels."""
+    if type(entries) == "select":
+        # A configurable list holds labels only; the caller concatenates it.
+        return entries
     labels = [entry for entry in entries if entry.startswith(("//", ":", "@"))]
     patterns = [entry for entry in entries if entry not in labels]
     return labels + (native.glob(patterns) if patterns else [])
