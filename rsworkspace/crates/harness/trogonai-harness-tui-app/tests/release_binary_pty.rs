@@ -5460,7 +5460,7 @@ impl trogonai_harness_host::HostLauncher for OwnedTerminalHostLauncher {
             command.args([
                 "-p",
                 &terminal_acceptance::sandbox_policy(&self.home),
-                terminal_acceptance::agent_binary(),
+                &terminal_acceptance::agent_binary(),
             ]);
             command
         };
