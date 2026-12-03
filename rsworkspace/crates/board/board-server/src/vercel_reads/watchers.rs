@@ -15,6 +15,7 @@ use axum::{
 };
 use board_domain::{
     board::{ChannelPath, ConnectorSyncGrant, Permission, Principal, project_workload_id},
+    conversation::ConversationAction,
     thread::{ThreadChange, ThreadEvent},
     watcher::Owner,
 };
@@ -25,7 +26,6 @@ use board_runtime::{
     pull_watchers::{
         ClaimCheck, MatchSource, PullWatcherError, Registration, SyncRegistration, VercelWakeTarget, WatchSnapshot,
     },
-    slack_delivery::exportable_slack_reply,
 };
 use http::{HeaderMap, StatusCode};
 use serde::Deserialize;
@@ -442,7 +442,7 @@ async fn visible_match(
         let Some(FeedPayload::Thread(event)) = record.visible.as_ref().map(|event| &event.event) else {
             return Ok(None);
         };
-        if event.thread_id != source.thread || !slack_reply(reads, caller, registration, record.position, event).await?
+        if event.thread_id != source.thread || !sync_change(reads, caller, registration, record.position, event).await?
         {
             return Ok(None);
         }
@@ -598,7 +598,7 @@ async fn scan(
             continue;
         };
         if let Some(active) = snapshot.registration()
-            && slack_reply(reads, caller, active, record.position, event).await?
+            && sync_change(reads, caller, active, record.position, event).await?
         {
             candidates.push(MatchSource {
                 position: record.position,
@@ -630,7 +630,7 @@ async fn scan(
     Ok((through, candidates))
 }
 
-async fn slack_reply(
+async fn sync_change(
     reads: &Reads,
     caller: &Caller,
     registration: &Registration,
@@ -639,9 +639,18 @@ async fn slack_reply(
 ) -> Result<bool, ReadError> {
     if registration.sync().is_empty()
         || registration.owner() != &caller.access.principal
-        || !matches!(event.change, ThreadChange::Posted)
-        || event.message.id == event.thread_id
-        || !exportable_slack_reply(&event.message)
+        || !matches!(
+            event.change,
+            ThreadChange::Posted
+                | ThreadChange::Edited
+                | ThreadChange::Deleted
+                | ThreadChange::Linked
+                | ThreadChange::LabelsChanged
+                | ThreadChange::Collaboration(
+                    ConversationAction::AddReaction { .. } | ConversationAction::RemoveReaction { .. }
+                )
+        )
+        || event.message.no_sync != Some(false)
     {
         return Ok(false);
     }
@@ -653,24 +662,33 @@ async fn slack_reply(
     let Some(root) = state.root() else {
         return Ok(false);
     };
-    let Some(origin) = &root.slack_origin else {
-        return Ok(false);
-    };
-    if root.is_deleted()
+    if (root.is_deleted() && !matches!(event.change, ThreadChange::Deleted))
         || root.no_sync != Some(false)
-        || !caller.authored_message(&root.author)
-        || !registration.accepts_sync(&origin.key, position)
         || state.channel.as_deref() != Some(event.channel.as_str())
-        || !state
-            .messages
-            .get(&event.message.id)
-            .is_some_and(exportable_slack_reply)
+        || !state.messages.get(&event.message.id).is_some_and(|message| {
+            message.no_sync == Some(false) && (!message.is_deleted() || matches!(event.change, ThreadChange::Deleted))
+        })
     {
         return Ok(false);
     }
     let channel: ChannelPath = event.channel.parse().map_err(|_| UNAVAILABLE)?;
     let board = store.board_state(&reads.board).await.map_err(queue_error)?;
-    Ok(caller.can_sync(&board, &channel, &origin.key))
+    Ok(registration.sync().iter().any(|entry| {
+        registration.accepts_sync(&entry.key, position)
+            && caller.can_sync(&board, &channel, &entry.key)
+            && event.sync_from.as_ref().is_none_or(|from| from.as_str() != entry.key)
+            && (!matches!(event.change, ThreadChange::Posted)
+                || (event
+                    .message
+                    .sync_import
+                    .as_ref()
+                    .is_none_or(|metadata| metadata.from.as_ref().is_none_or(|from| from.as_str() != entry.key))
+                    && event
+                        .message
+                        .slack_origin
+                        .as_ref()
+                        .is_none_or(|metadata| metadata.key != entry.key)))
+    }))
 }
 
 fn compile(reads: &Arc<Reads>, expression: &str) -> Result<EventRequest, ReadError> {

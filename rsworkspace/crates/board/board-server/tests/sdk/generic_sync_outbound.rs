@@ -31,7 +31,10 @@ async fn generic_sync_matches_native_roots_and_changes_with_current_authority_an
     imported["noSync"] = json!(false);
     connector.import(&imported).send().await?.error_for_status()?;
     let posted = post("Board-started root", false).await?;
-    assert_eq!(posted["message"]["noSync"],false,"ordinary root posts must retain their explicit sync eligibility");
+    assert_eq!(
+        posted["message"]["noSync"], false,
+        "ordinary root posts must retain their explicit sync eligibility"
+    );
     let root = posted["message"]["id"].as_str().context("native root")?;
     let matches = connector.read("/watchers/matches?wait=0").await?;
     let items = matches["matches"].as_array().context("matches")?;
