@@ -54,6 +54,14 @@ impl ReleaseDelivery {
             warn!(%error, "lease release acknowledgement failed; it will be delivered again");
         }
     }
+
+    /// Leaves the release in the stream, to be delivered again after `delay`.
+    pub(crate) async fn retry_later(self, delay: Duration) {
+        self.heartbeat.abort();
+        if let Err(error) = self.message.double_ack_with(AckKind::Nak(Some(delay))).await {
+            warn!(%error, "lease release not returned to the stream; it will be delivered after its ack wait");
+        }
+    }
 }
 
 impl Drop for ReleaseDelivery {

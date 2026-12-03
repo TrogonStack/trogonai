@@ -7,6 +7,8 @@ pub(crate) const RELEASE_MAX_ACK_PENDING: i64 = 256;
 /// How long one fetch waits for a release before the builder asks again.
 pub(crate) const RELEASE_FETCH_EXPIRES: Duration = Duration::from_secs(5);
 pub(crate) const RELEASE_FETCH_RETRY_DELAY: Duration = Duration::from_secs(1);
+/// How long a release that could not be settled waits in the stream before it is delivered again.
+pub(crate) const RELEASE_REDELIVERY_DELAY: Duration = Duration::from_secs(5);
 pub(crate) const TAG_RECOVERY_CONSUMER: &str = "trogon-sandbox-snapshot-tag-recovery";
 pub(crate) const TAG_RECOVERY_RETRY_DELAY: Duration = Duration::from_secs(1);
 pub(crate) const TAG_RECOVERY_ACK_WAIT: Duration = Duration::from_secs(30);
