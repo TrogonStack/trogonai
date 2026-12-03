@@ -7,6 +7,7 @@ Run `mise run check:rust` (see the root `AGENTS.md`), then these from `rsworkspa
 1. `cargo clippy -p <crate> --all-targets --all-features -- -D warnings` for every crate you changed
 2. `cargo test -p <crate> --all-features` for every crate you changed
 3. `mise run github:workflows:ci-harness:wasm-build` for any change to a host-independent crate
+4. For a fix, show that its new test fails without the fix: undo the line that connects the fix, run the test, then restore the line. Name the test. A test that still passes without the fix does not prove it.
 
 ## Rules that are not negotiable
 
