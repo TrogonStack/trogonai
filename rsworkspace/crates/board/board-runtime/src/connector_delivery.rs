@@ -201,12 +201,116 @@ pub(crate) struct ConnectorLocation<'a> {
 }
 
 impl Store {
-    pub async fn connector_retained_delivery(&self, _board: &str, _caller: &Caller, _id: &str) -> Result<ConnectorDeliverySnapshot> {
-        Err(ConnectorDeliveryError::Unavailable.into())
+    pub async fn connector_retained_delivery(
+        &self,
+        board: &str,
+        caller: &Caller,
+        id: &str,
+    ) -> Result<ConnectorDeliverySnapshot> {
+        for _ in 0..16 {
+            let head = self.stream().get_info().await?.state.last_sequence;
+            let (root, state, channel, keys) = Box::pin(self.retained_delivery_state(board, caller, id)).await?;
+            let link = Self::delivery_view(caller, &root, &state, channel, &keys)?;
+            let copies = Self::delivery_copies(caller, &state, id, &keys)?;
+            let undelivered = state
+                .connector_delivery
+                .failures(owner(caller)?, id)
+                .into_iter()
+                .filter(|(target, _)| keys.iter().any(|key| key.as_str() == target.key()))
+                .map(|(target, error)| (target.into(), error))
+                .collect();
+            if self.stream().get_info().await?.state.last_sequence == head {
+                return Ok(ConnectorDeliverySnapshot {
+                    link,
+                    message: id.into(),
+                    copies,
+                    undelivered,
+                });
+            }
+        }
+        Err(ThreadError::RevisionConflict.into())
     }
 
-    pub async fn connector_retained_location(&self, _board: &str, _caller: &Caller, _external_thread: &str, _external_message: Option<&str>) -> Result<Option<(String,String)>> {
-        Err(ConnectorDeliveryError::Unavailable.into())
+    pub async fn connector_retained_location(
+        &self,
+        board: &str,
+        caller: &Caller,
+        external_thread: &str,
+        external_message: Option<&str>,
+    ) -> Result<Option<(String, String)>> {
+        for _ in 0..16 {
+            let head = self.stream().get_info().await?.state.last_sequence;
+            let located = Box::pin(self.retained_location(board, caller, external_thread, external_message)).await?;
+            if self.stream().get_info().await?.state.last_sequence == head {
+                return Ok(located);
+            }
+        }
+        Err(ThreadError::RevisionConflict.into())
+    }
+
+    async fn retained_location(
+        &self,
+        board: &str,
+        caller: &Caller,
+        external_thread: &str,
+        external_message: Option<&str>,
+    ) -> Result<Option<(String, String)>> {
+        let target: ConnectorTarget = external_thread.to_owned().try_into()?;
+        let key = self.authorize_connector_owner(board, caller, target.key()).await?;
+        let claimed = self
+            .connector_claimed_thread(board, caller, key.as_str(), external_thread)
+            .await?;
+        let root = match &claimed {
+            Some(root) => root.clone(),
+            None => crate::slack_import::root_id(caller, external_thread)?,
+        };
+        let state = Box::pin(self.thread_state(board, &root)).await?;
+        let Some(primary) = state.root() else {
+            ensure!(claimed.is_none(), ConnectorDeliveryError::Unavailable);
+            return Ok(None);
+        };
+        let channel = state.channel.as_deref().context(ThreadError::NoThread)?.parse()?;
+        self.authorize_connector(board, caller, &channel, key.as_str()).await?;
+        let matching = |message: &board_domain::thread::Message, external_message: Option<&str>| {
+            caller.authored_message(&message.author)
+                && (message.sync_import.as_ref().is_some_and(|metadata| {
+                    metadata.key == key
+                        && metadata.origin.as_ref().is_some_and(|origin| {
+                            (origin.thread() == external_thread || origin.subthread() == Some(external_thread))
+                                && external_message.is_none_or(|id| origin.message() == id)
+                        })
+                }) || message.slack_origin.as_ref().is_some_and(|metadata| {
+                    metadata.key == key.as_str()
+                        && metadata.origin.thread == external_thread
+                        && external_message.is_none_or(|id| metadata.origin.message == id)
+                }))
+        };
+        if claimed.is_none() && !matching(primary, None) {
+            return Ok(None);
+        }
+        let message = match external_message {
+            None => Some(root.clone()),
+            Some(message) => match self
+                .connector_claimed_message(board, caller, key.as_str(), external_thread, message)
+                .await?
+            {
+                Some((claimed_root, message)) => {
+                    ensure!(
+                        claimed_root == root && state.messages.contains_key(&message),
+                        ConnectorDeliveryError::Unavailable
+                    );
+                    Some(message)
+                }
+                None => state
+                    .messages
+                    .values()
+                    .find(|candidate| matching(candidate, Some(message)))
+                    .map(|message| message.id.clone()),
+            },
+        };
+        Ok(message
+            .filter(|message| state.messages.contains_key(message))
+            .map(|message| (root, message)))
     }
 
     async fn inverse_claim(
@@ -298,6 +402,21 @@ impl Store {
         caller: &Caller,
         id: &str,
     ) -> Result<(String, ThreadState, ChannelPath, Vec<ConnectorKey>)> {
+        let found = Box::pin(self.retained_delivery_state(board, caller, id)).await?;
+        ensure!(
+            found.1.root().is_some_and(|root| !root.is_deleted())
+                && found.1.messages.get(id).is_some_and(|message| !message.is_deleted()),
+            ThreadError::NoMessage
+        );
+        Ok(found)
+    }
+
+    async fn retained_delivery_state(
+        &self,
+        board: &str,
+        caller: &Caller,
+        id: &str,
+    ) -> Result<(String, ThreadState, ChannelPath, Vec<ConnectorKey>)> {
         owner(caller)?;
         ensure!(
             crate::valid_id(id, "thr-") || crate::valid_id(id, "msg-"),
@@ -306,8 +425,7 @@ impl Store {
         let root = self.resolve_thread_id(board, &caller.access, id).await?;
         let state = self.read_thread(board, caller, &root).await?;
         ensure!(
-            state.root().is_some_and(|root| !root.is_deleted())
-                && state.messages.get(id).is_some_and(|message| !message.is_deleted()),
+            state.root().is_some() && state.messages.contains_key(id),
             ThreadError::NoMessage
         );
         let channel: ChannelPath = state.channel.as_deref().context(ThreadError::NoThread)?.parse()?;
