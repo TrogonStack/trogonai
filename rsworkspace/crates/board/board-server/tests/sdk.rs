@@ -67,10 +67,10 @@ mod vercel_reads_tests;
 mod vercel_schedules_tests;
 #[path = "sdk/vercel_schemas.rs"]
 mod vercel_schemas_tests;
-#[path = "sdk/vercel_sync_records.rs"]
-mod vercel_sync_records_tests;
 #[path = "sdk/vercel_sync_inbox.rs"]
 mod vercel_sync_inbox_tests;
+#[path = "sdk/vercel_sync_records.rs"]
+mod vercel_sync_records_tests;
 #[path = "sdk/vercel_tasks.rs"]
 mod vercel_tasks_tests;
 #[path = "sdk/vercel_watchers.rs"]
