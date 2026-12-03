@@ -11,3 +11,5 @@ mod operation_store_tests;
 mod quota_store_tests;
 #[path = "store_parity_support/runner.rs"]
 mod runner;
+#[path = "snapshot_registration_support/mod.rs"]
+mod snapshot_registration_support;

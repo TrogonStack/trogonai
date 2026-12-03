@@ -6,11 +6,16 @@ use async_nats::jetstream;
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseError;
 use trogon_sandbox_broker::quota::{
-    AttemptQuotaReservation, InMemoryQuotaStore, NatsKvQuotaStore, QuotaLimits, QuotaRecord, QuotaStore,
+    AttemptQuotaReservation, InMemoryQuotaStore, NatsKvQuotaStore, QuotaLimits, QuotaRecord, QuotaStore, SnapshotCaps,
+    SnapshotUsage,
 };
-use trogon_sandbox_contract::{DispatchAttemptId, LeaseAccounting, LeaseError, LeaseId, TenantId};
+use trogon_sandbox_contract::{
+    DispatchAttemptId, LeaseAccounting, LeaseError, LeaseId, SnapshotAccountingDisposition, SnapshotAccountingRefusal,
+    SnapshotAccountingResponse, SnapshotPublished, TenantId,
+};
 
 use crate::runner;
+use crate::snapshot_registration_support::registered;
 
 /// `a:b` and `a_b` shared a key in the legacy layout.
 const TENANTS: [&str; 2] = ["a:b", "a_b"];
@@ -23,8 +28,9 @@ struct Attempt {
     accounting: LeaseAccounting,
 }
 
-/// The snapshot counters are left out: nothing in the broker changes them any more, and reading a record that has
-/// them quarantines the tenant in buckets every case shares.
+/// The quota record's legacy snapshot counters are left out: nothing in the broker changes them any more, and reading
+/// a record that has them quarantines the tenant in buckets every case shares. Snapshots are charged to the snapshot
+/// accounting store instead, through `PublishSnapshot`, which registers and publishes a new snapshot of that size.
 #[derive(Debug, Clone)]
 enum Step {
     CheckAndReserve { cpu: u32, wall: u32, limits: QuotaLimits },
@@ -38,22 +44,35 @@ enum Step {
     CheckPrewarmDispatch { cpu: u32, limits: QuotaLimits },
     RecordPrewarmDispatch { cpu: u32 },
     RecordPrewarmRelease { cpu: u32 },
+    PublishSnapshot { bytes: u64, limits: QuotaLimits },
 }
 
-/// The configured caps, as (cpu, wall, active, prewarm count, prewarm cpu).
-const CAPS: [(u32, u32, u32, u32, u64); 2] = [(10, 20, 2, 1, 10), (15, 15, 3, 2, 20)];
+/// The configured caps.
+const CAPS: [QuotaLimits; 2] = [
+    QuotaLimits {
+        cpu: 10,
+        wall: 20,
+        active: 2,
+        prewarm_count: 1,
+        prewarm_cpu: 10,
+        snapshot: SnapshotCaps { count: 2, bytes: 1_000 },
+        max_lease_lifetime_seconds: 3_600,
+    },
+    QuotaLimits {
+        cpu: 15,
+        wall: 15,
+        active: 3,
+        prewarm_count: 2,
+        prewarm_cpu: 20,
+        snapshot: SnapshotCaps { count: 3, bytes: 1_500 },
+        max_lease_lifetime_seconds: 3_600,
+    },
+];
 
 /// Limits differ between checks, as when the configuration changes mid-month: records hold only usage, so every
 /// check must be decided by the caps it is given.
 fn limits() -> impl Strategy<Value = QuotaLimits> {
-    proptest::sample::select(&CAPS[..]).prop_map(|(cpu, wall, active, prewarm_count, prewarm_cpu)| QuotaLimits {
-        cpu,
-        wall,
-        active,
-        prewarm_count,
-        prewarm_cpu,
-        max_lease_lifetime_seconds: 3_600,
-    })
+    proptest::sample::select(&CAPS[..])
 }
 
 fn attempt() -> impl Strategy<Value = Attempt> {
@@ -82,6 +101,9 @@ fn step() -> impl Strategy<Value = Step> {
         1 => (cost.clone(), limits()).prop_map(|(cpu, limits)| Step::CheckPrewarmDispatch { cpu, limits }),
         1 => cost.clone().prop_map(|cpu| Step::RecordPrewarmDispatch { cpu }),
         1 => cost.prop_map(|cpu| Step::RecordPrewarmRelease { cpu }),
+        // Mostly small, so the count cap is reached as often as the bytes cap.
+        4 => (prop_oneof![3 => Just(100_u64), 1 => Just(400), 1 => Just(1_200)], limits())
+            .prop_map(|(bytes, limits)| Step::PublishSnapshot { bytes, limits }),
     ]
 }
 
@@ -92,6 +114,8 @@ enum Answer {
     Applied(bool),
     Refused(std::mem::Discriminant<LeaseError>),
     Failed,
+    /// The disposition, not the response: the generation in it is minted by each store.
+    Snapshot(Result<SnapshotAccountingDisposition, SnapshotAccountingRefusal>),
 }
 
 fn admitted(outcome: Result<(), LeaseError>) -> Answer {
@@ -124,9 +148,53 @@ fn reservation(
     })
 }
 
+/// Registers snapshot `index` of `tenant` with `store`, as the snapshot builder does before it publishes.
+async fn registered_snapshot(
+    store: &dyn QuotaStore,
+    tenant: &TenantId,
+    index: usize,
+    bytes: u64,
+) -> Result<SnapshotPublished, TestCaseError> {
+    let event = serde_json::from_value(serde_json::json!({
+        "lease_id": format!("snapshot-lease-{index}"), "digest": format!("sha256:{index:064x}"),
+        "artifact_type": "sandbox_rootfs_v1", "tenant": tenant, "bytes": bytes,
+        "generation": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    }))?;
+    registered(store, event)
+        .await
+        .map_err(|error| TestCaseError::fail(error.to_string()))
+}
+
+async fn snapshot_usage(store: &dyn QuotaStore, tenant: &TenantId) -> Result<Option<SnapshotUsage>, TestCaseError> {
+    let accounting = store
+        .snapshot_store()
+        .ok_or_else(|| TestCaseError::fail("no snapshot store"))?;
+    accounting
+        .usage(tenant)
+        .await
+        .map_err(|refusal| TestCaseError::fail(format!("usage: {refusal:?}")))
+}
+
+async fn publish(store: &dyn QuotaStore, event: &SnapshotPublished, caps: SnapshotCaps) -> Answer {
+    Answer::Snapshot(
+        match store
+            .confirm_snapshot_publication(event, caps)
+            .await
+            .map(|confirmed| confirmed.response)
+        {
+            Ok(SnapshotAccountingResponse::Committed { disposition, .. }) => Ok(disposition),
+            Ok(SnapshotAccountingResponse::Refused { reason }) | Err(reason) => Err(reason),
+        },
+    )
+}
+
+/// Applies `step`, the `index`th of its case. A snapshot is charged to `snapshot_tenant`, which no other case shares,
+/// because snapshot accounting lives in one bucket for the whole server.
 async fn apply(
     store: &dyn QuotaStore,
     tenant: &TenantId,
+    snapshot_tenant: &TenantId,
+    index: usize,
     step: &Step,
     at: SystemTime,
 ) -> Result<Answer, TestCaseError> {
@@ -155,15 +223,26 @@ async fn apply(
         }
         Step::RecordPrewarmDispatch { cpu } => recorded(store.record_prewarm_dispatch(tenant, *cpu).await),
         Step::RecordPrewarmRelease { cpu } => recorded(store.record_prewarm_release(tenant, *cpu).await),
+        Step::PublishSnapshot { bytes, limits } => {
+            let event = registered_snapshot(store, snapshot_tenant, index, *bytes).await?;
+            publish(store, &event, limits.snapshot).await
+        }
     })
 }
 
-/// Whether a check against the usage in `before` should refuse, judged only by the caps the step carries. `None` for
-/// steps that do not check a cap, and for attempts, whose receipts decide as much as the caps.
-fn refused_by_caps(step: &Step, before: Option<&QuotaRecord>) -> Option<bool> {
+/// Whether a check against the usage in `before` and `snapshots` should refuse, judged only by the caps the step
+/// carries. `None` for steps that do not check a cap, and for attempts, whose receipts decide as much as the caps.
+fn refused_by_caps(step: &Step, before: Option<&QuotaRecord>, snapshots: Option<&SnapshotUsage>) -> Option<bool> {
     let empty = QuotaRecord::default();
     let used = before.unwrap_or(&empty);
     match step {
+        Step::PublishSnapshot { bytes, limits } => {
+            let held = snapshots.cloned().unwrap_or_default();
+            Some(
+                held.count_used.saturating_add(1) > limits.snapshot.count
+                    || held.bytes_used.saturating_add(*bytes) > limits.snapshot.bytes,
+            )
+        }
         Step::CheckAndReserve { cpu, wall, limits } => Some(
             used.cpu_seconds_used.saturating_add(*cpu) > limits.cpu
                 || used.wall_seconds_used.saturating_add(*wall) > limits.wall,
@@ -209,18 +288,35 @@ async fn agree(jetstream: jetstream::Context, bucket: String, steps: Vec<(usize,
         .iter()
         .map(|tenant| TenantId::new(*tenant))
         .collect::<Result<Vec<_>, _>>()?;
-    for (tenant, step) in &steps {
-        let before = memory.quota_record(&tenants[*tenant]).await?;
-        let from_memory = apply(&memory, &tenants[*tenant], step, at).await?;
-        let from_nats = apply(&nats, &tenants[*tenant], step, at).await?;
+    // One tenant for every snapshot in the case, so publications accumulate up to the caps.
+    let snapshot_tenant = &TenantId::new(&bucket)?;
+    for (index, (tenant, step)) in steps.iter().enumerate() {
+        let tenant = &tenants[*tenant];
+        let publishes = matches!(step, Step::PublishSnapshot { .. });
+        let before = memory.quota_record(tenant).await?;
+        let snapshots = if publishes {
+            snapshot_usage(&memory, snapshot_tenant).await?
+        } else {
+            None
+        };
+        let from_memory = apply(&memory, tenant, snapshot_tenant, index, step, at).await?;
+        let from_nats = apply(&nats, tenant, snapshot_tenant, index, step, at).await?;
         prop_assert_eq!(&from_memory, &from_nats, "answers (memory, nats) to {:?}", step);
-        if let Some(refused) = refused_by_caps(step, before.as_ref()) {
+        if publishes {
+            let (from_memory, from_nats) = tokio::try_join!(
+                snapshot_usage(&memory, snapshot_tenant),
+                snapshot_usage(&nats, snapshot_tenant)
+            )?;
+            prop_assert_eq!(from_memory, from_nats, "snapshot usage (memory, nats) after {:?}", step);
+        }
+        if let Some(refused) = refused_by_caps(step, before.as_ref(), snapshots.as_ref()) {
             prop_assert_eq!(
                 refused,
-                from_memory != Answer::Done,
-                "{:?} against {:?} was not decided by the caps it carried",
+                !matches!(from_memory, Answer::Done | Answer::Snapshot(Ok(_))),
+                "{:?} against {:?} and {:?} was not decided by the caps it carried",
                 step,
-                before
+                before,
+                snapshots
             );
         }
         for tenant in &tenants {

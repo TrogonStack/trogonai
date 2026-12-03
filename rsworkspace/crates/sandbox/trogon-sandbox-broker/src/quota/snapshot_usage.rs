@@ -15,7 +15,7 @@ impl SnapshotUsage {
     }
 }
 
-/// The snapshot caps the broker is configured with. Never stored.
+/// The snapshot caps a publication is checked against, read from the broker's configuration. Never stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SnapshotCaps {
     pub count: u64,
