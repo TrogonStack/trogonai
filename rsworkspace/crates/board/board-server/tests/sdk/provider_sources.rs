@@ -15,6 +15,9 @@ const CHANNEL: &str = "support/provider";
 const EXTERNAL: &str = "provider-source:C0123ABC";
 const AUTHORIZATION: &str = "x-board-connector-authorization";
 
+#[path = "provider_source_opaque.rs"]
+mod opaque_tests;
+
 struct SourceAuthority(TestAuthority, &'static str);
 
 #[async_trait::async_trait]
