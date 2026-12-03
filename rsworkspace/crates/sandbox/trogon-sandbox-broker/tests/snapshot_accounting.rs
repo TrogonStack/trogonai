@@ -13,9 +13,10 @@ use trogon_sandbox_broker::snapshot_tracker::{
     InMemoryLiveSnapshotStore, LiveSnapshotStore, NatsKvLiveSnapshotStore, SnapshotLiveError, handle_snapshot_deleted,
     handle_snapshot_published,
 };
-use trogon_sandbox_contract::{Digest, LeaseId, LiveSnapshotEntry, SnapshotDeleted, SnapshotPublished, TenantId};
+use trogon_sandbox_contract::{
+    Digest, LeaseId, LiveSnapshotEntry, SnapshotAccountingRefusal, SnapshotDeleted, SnapshotPublished, TenantId,
+};
 
-#[path = "snapshot_registration_support/mod.rs"]
 mod snapshot_registration_support;
 #[path = "../src/test_support.rs"]
 mod test_support;
@@ -495,7 +496,7 @@ async fn an_unregistered_generation_is_not_publication_authority() -> Result<(),
     assert!(matches!(
         response,
         trogon_sandbox_contract::SnapshotAccountingResponse::Refused {
-            reason: trogon_sandbox_contract::SnapshotAccountingRefusal::UnknownGeneration,
+            reason: SnapshotAccountingRefusal::UnknownGeneration,
         }
     ));
     assert!(quota.quota_record(&publication()?.tenant).await?.is_none());
@@ -544,7 +545,7 @@ async fn unbound_capture_and_registry_deletion_claims_exclude_each_other() -> Re
         .accepted()?;
     assert!(matches!(
         store.claim_delete(&first.tenant, &first.digest).await,
-        Err(trogon_sandbox_contract::SnapshotAccountingRefusal::Pending)
+        Err(SnapshotAccountingRefusal::Pending)
     ));
     store.abandon_unexported(&unbound).await.accepted()?;
     let claim = store
@@ -556,11 +557,11 @@ async fn unbound_capture_and_registry_deletion_claims_exclude_each_other() -> Re
         store
             .reserve(&first.tenant, &first.lease_id, "concurrent-new-capture")
             .await,
-        Err(trogon_sandbox_contract::SnapshotAccountingRefusal::Pending)
+        Err(SnapshotAccountingRefusal::Pending)
     ));
     assert!(matches!(
         store.claim_delete(&first.tenant, &first.digest).await,
-        Err(trogon_sandbox_contract::SnapshotAccountingRefusal::Pending)
+        Err(SnapshotAccountingRefusal::Pending)
     ));
     store.complete_delete(&claim).await.accepted()?;
     assert!(
@@ -685,7 +686,7 @@ async fn accounting_cannot_restamp_a_generation_with_an_unstaged_tag_or_correlat
             matches!(
                 response,
                 trogon_sandbox_contract::SnapshotAccountingResponse::Refused {
-                    reason: trogon_sandbox_contract::SnapshotAccountingRefusal::MetadataMismatch,
+                    reason: SnapshotAccountingRefusal::MetadataMismatch,
                 }
             ),
             "only the host-staged complete publication intent can confirm accounting: {response:?}"
@@ -697,8 +698,6 @@ async fn accounting_cannot_restamp_a_generation_with_an_unstaged_tag_or_correlat
 
 #[tokio::test]
 async fn a_pending_capture_is_abandoned_by_key_but_a_bound_one_is_not() -> Result<(), Box<dyn std::error::Error>> {
-    use trogon_sandbox_contract::SnapshotAccountingRefusal::{MetadataMismatch, Pending};
-
     let quota = InMemoryQuotaStore::new();
     let first = registered(&quota, publication()?).await?;
     let store = quota.snapshot_store().ok_or("no snapshot store")?;
@@ -709,7 +708,7 @@ async fn a_pending_capture_is_abandoned_by_key_but_a_bound_one_is_not() -> Resul
         .accepted()?;
     assert!(matches!(
         store.claim_delete(&first.tenant, &first.digest).await,
-        Err(Pending)
+        Err(SnapshotAccountingRefusal::Pending)
     ));
 
     assert!(matches!(
@@ -720,7 +719,7 @@ async fn a_pending_capture_is_abandoned_by_key_but_a_bound_one_is_not() -> Resul
                 "release:stopped-exporter"
             )
             .await,
-        Err(MetadataMismatch)
+        Err(SnapshotAccountingRefusal::MetadataMismatch)
     ));
     store
         .abandon_pending(&first.tenant, &lease, "release:stopped-exporter")
@@ -733,13 +732,13 @@ async fn a_pending_capture_is_abandoned_by_key_but_a_bound_one_is_not() -> Resul
     assert!(store.pending_captures(&first.tenant).await.accepted()?.is_empty());
     assert!(matches!(
         store.reserve(&first.tenant, &lease, "release:stopped-exporter").await,
-        Err(MetadataMismatch)
+        Err(SnapshotAccountingRefusal::MetadataMismatch)
     ));
 
     let bound_key = format!("{}:{}:{GENERATION_A}", first.lease_id.as_str(), first.digest);
     assert!(matches!(
         store.abandon_pending(&first.tenant, &first.lease_id, &bound_key).await,
-        Err(MetadataMismatch)
+        Err(SnapshotAccountingRefusal::MetadataMismatch)
     ));
     Ok(())
 }
