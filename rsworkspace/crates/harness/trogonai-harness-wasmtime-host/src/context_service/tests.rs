@@ -332,9 +332,11 @@ async fn host_adapter_keeps_global_home_link_authority_out_of_project_rules() {
     assert_eq!(host.included.len(), 1);
     assert_eq!(host.included[0].source.label, "profile/AGENTS.md");
     assert!(matches!(host.included[0].scope, wit::InstructionScope::Global));
-    assert!(host.omissions.iter().any(|omission| {
-        omission.source.label == "/home/dev/repo/AGENTS.md" && omission.reason == wit::OmissionReason::Symlink
-    }));
+    assert!(
+        host.omissions.iter().any(|omission| {
+            omission.source.label == "AGENTS.md" && omission.reason == wit::OmissionReason::Symlink
+        })
+    );
     assert!(!text.contains("/home/dev/dotfiles/rules.md"));
 
     let escaped = MemoryFileSystem::new()
@@ -344,8 +346,7 @@ async fn host_adapter_keeps_global_home_link_authority_out_of_project_rules() {
     let (_, host) = compare(escaped, "/home/dev/repo", Some("/home/dev"), ContextLimits::default()).await;
     assert!(host.included.is_empty());
     assert!(host.omissions.iter().any(|omission| {
-        omission.source.label == "/home/dev/.trogonai-agent/AGENTS.md"
-            && omission.reason == wit::OmissionReason::Symlink
+        omission.source.label == "~/.trogonai-agent/AGENTS.md" && omission.reason == wit::OmissionReason::Symlink
     }));
     assert!(
         !host

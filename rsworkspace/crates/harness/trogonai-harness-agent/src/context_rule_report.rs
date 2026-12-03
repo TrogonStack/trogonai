@@ -12,7 +12,7 @@
 //! absolute path names whoever's machine it is and telemetry leaves the
 //! machine.
 
-use std::path::Path;
+use std::path::{Component, Path};
 
 use trogonai_harness_types::path::{is_absolute, path_inside, relative};
 
@@ -114,12 +114,21 @@ const fn omission_reason(reason: OmissionReason) -> ContextRuleOmission {
 /// Inside the workspace it is relative to the workspace, and the workspace
 /// itself is `.`; home itself is `~`; above the workspace it climbs with
 /// `../`; elsewhere under home it starts with `~/`. Anywhere else only the
-/// file name is kept. A source that is not a path is kept as it is.
-fn relative_path(source: &str, workspace_root: &Path, home: Option<&str>) -> String {
+/// file name is kept, and so it is for a relative path or one that climbs
+/// with `..`, whose place cannot be told without the file system. A label
+/// that is not a path, such as `HOME`, is kept as it is.
+#[must_use]
+pub fn relative_path(source: &str, workspace_root: &Path, home: Option<&str>) -> String {
     let path = Path::new(source);
-    // A label rather than a path, such as `HOME` when home is unknown.
-    if !is_absolute(path) {
+    if !source.contains(['/', '\\']) {
         return source.to_owned();
+    }
+    if !is_absolute(path)
+        || path
+            .components()
+            .any(|component| matches!(component, Component::ParentDir | Component::CurDir))
+    {
+        return file_name(path);
     }
     if home.is_some_and(|home| path == Path::new(home)) {
         return "~".to_owned();
@@ -135,6 +144,10 @@ fn relative_path(source: &str, workspace_root: &Path, home: Option<&str>) -> Str
     {
         return format!("~/{}", slashed(under));
     }
+    file_name(path)
+}
+
+fn file_name(path: &Path) -> String {
     path.file_name()
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
 }

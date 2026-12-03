@@ -56,6 +56,19 @@ fn the_workspace_itself_is_a_dot() {
 }
 
 #[test]
+fn a_relative_or_climbing_path_keeps_only_its_name() {
+    assert_eq!(
+        relative_path("../../secret/AGENTS.md", Path::new(ROOT), HOME),
+        "AGENTS.md"
+    );
+    assert_eq!(
+        relative_path("/home/dev/repo/../../../srv/AGENTS.md", Path::new(ROOT), HOME),
+        "AGENTS.md"
+    );
+    assert_eq!(relative_path("crates/lex.rs", Path::new(ROOT), HOME), "lex.rs");
+}
+
+#[test]
 fn home_itself_is_a_tilde() {
     assert_eq!(relative_path("/home/dev", Path::new(ROOT), HOME), "~");
 }

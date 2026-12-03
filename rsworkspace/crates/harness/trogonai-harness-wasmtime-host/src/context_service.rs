@@ -16,6 +16,7 @@ use trogonai_harness_host::{Environment, Host};
 use trogonai_harness_workspace::{GitReader, HeadRef, WorktreeState};
 
 use crate::core::trogonstack::trogonai_context::workspace_context as wit;
+use trogonai_harness_agent::context_rule_report::relative_path;
 use trogonai_harness_agent::project_context::InstructionScopeMetadata;
 
 mod constants;
@@ -376,6 +377,7 @@ impl ContextService {
                 .iter()
                 .map(|omission| {
                     omission_to_wit(
+                        active,
                         omission,
                         if selection.upstream_omissions.contains(&omission.source) {
                             wit::DiagnosticOrigin::Upstream
@@ -710,7 +712,11 @@ fn source_id(source: &str) -> String {
     trogonai_harness_types::hex::encode(&digest.finalize())
 }
 
-fn omission_to_wit(omission: &ContextOmissionInput, origin: wit::DiagnosticOrigin) -> wit::InstructionOmission {
+fn omission_to_wit(
+    active: &ActiveContextService,
+    omission: &ContextOmissionInput,
+    origin: wit::DiagnosticOrigin,
+) -> wit::InstructionOmission {
     let reason = match omission.reason {
         OmissionReason::HomeUnavailable => wit::OmissionReason::HomeUnavailable,
         OmissionReason::HomeOutsideWorkspace => wit::OmissionReason::WorkspaceOutsideHome,
@@ -728,7 +734,13 @@ fn omission_to_wit(omission: &ContextOmissionInput, origin: wit::DiagnosticOrigi
     wit::InstructionOmission {
         source: wit::InstructionSource {
             id: trogonai_harness_types::hex::encode(&digest.finalize()),
-            label: bounded_label(&omission.source),
+            // The same label telemetry sends: the guest has no use for the
+            // machine's layout, and a path it was not given cannot leak.
+            label: bounded_label(&relative_path(
+                &omission.source,
+                &active.workspace_root,
+                Some(active.workspace.home.as_str()).filter(|home| !home.is_empty()),
+            )),
         },
         reason,
         origin,

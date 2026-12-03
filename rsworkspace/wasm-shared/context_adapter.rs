@@ -130,7 +130,7 @@ impl WitContextProvider {
                 acknowledged: false,
             },
         );
-        let rule_reports = rule_reports(&batch);
+        let rule_reports = rule_reports(&batch, delivered_revisions);
         ProviderContext {
             unavailable_sources,
             source_stamps,
@@ -149,11 +149,21 @@ impl WitContextProvider {
 }
 
 /// What became of each instruction file in `batch`, named by the host's safe
-/// label, never a native path.
-fn rule_reports(batch: &wit::InstructionBatch) -> Vec<ContextRuleReport> {
+/// label, never a native path. A file the turn was already shown at this
+/// revision is not reported again.
+fn rule_reports(
+    batch: &wit::InstructionBatch,
+    delivered_revisions: &[trogonai_harness_types::context_note::ContextSourceStamp],
+) -> Vec<ContextRuleReport> {
     let mut reports: Vec<ContextRuleReport> = batch
         .included
         .iter()
+        .filter(|included| {
+            !delivered_revisions.iter().any(|stamp| {
+                stamp.source == included.source.id
+                    && stamp.revision.as_bytes()[..] == included.content_revision.value[..]
+            })
+        })
         .map(|included| {
             let bytes = included.span.end_byte.saturating_sub(included.span.start_byte);
             let revision = trogonai_harness_types::hex::encode(&included.content_revision.value);
@@ -452,3 +462,7 @@ fn unavailable_turn_fragment(workspace_root: &Path, clock: &dyn Clock) -> String
         trogonai_harness_agent::turn_context::today_utc(clock),
     )
 }
+
+#[cfg(test)]
+#[path = "context_adapter_tests.rs"]
+mod tests;
