@@ -154,9 +154,14 @@ pub fn relative_path(source: &str, workspace_root: &Path, home: Option<&str>) ->
 }
 
 /// The last part of `source`, split at either separator, so a Windows path
-/// named on another system keeps only its name too.
+/// named on another system keeps only its name too. A trailing separator,
+/// as on a directory, is skipped.
 fn file_name(source: &str) -> String {
-    source.rsplit(['/', '\\']).next().unwrap_or_default().to_owned()
+    source
+        .rsplit(['/', '\\'])
+        .find(|part| !part.is_empty())
+        .unwrap_or_default()
+        .to_owned()
 }
 
 fn slashed(path: &Path) -> String {
