@@ -11,8 +11,10 @@ use super::{
     constants::{INBOX_BATCH_MAX, LEASE_MS, MAX_TRIES, RETRIES},
 };
 
+mod inbox_ack;
 mod inbox_error;
 mod inbox_push;
+pub use inbox_ack::InboxAck;
 pub use inbox_error::InboxError;
 use inbox_push::InboxPush;
 
@@ -58,7 +60,7 @@ pub(super) struct PendingInbox {
 
 #[derive(Clone, Deserialize, Serialize)]
 pub(super) enum InboxChange {
-    Set(PendingInbox),
+    Set(Box<PendingInbox>),
     Remove(String),
 }
 
@@ -92,7 +94,7 @@ impl InboxState {
         for change in changes {
             match change {
                 InboxChange::Set(item) => {
-                    self.pending.insert(item.event.id.clone(), item);
+                    self.pending.insert(item.event.id.clone(), *item);
                 }
                 InboxChange::Remove(id) => {
                     self.pending.remove(&id);
@@ -244,7 +246,7 @@ impl PullWatchers {
                     lease: token.clone(),
                     attempt,
                 });
-                changes.push(InboxChange::Set(PendingInbox {
+                changes.push(InboxChange::Set(Box::new(PendingInbox {
                     lease: Some(Lease {
                         key: token,
                         until_ms: now.saturating_add(LEASE_MS),
@@ -252,7 +254,7 @@ impl PullWatchers {
                     attempts: attempt,
                     retry_at_ms: None,
                     ..head.clone()
-                }));
+                })));
             }
             if changes.is_empty() || self.append(&snapshot, Entry::InboxChanged(changes)).await? {
                 return Ok(leased);
@@ -266,9 +268,7 @@ impl PullWatchers {
         board: &str,
         owner: &Principal,
         key: &str,
-        id: &str,
-        token: &str,
-        disposition: InboxDisposition,
+        ack: InboxAck<'_>,
         now: u64,
     ) -> Result<()> {
         for _ in 0..RETRIES {
@@ -278,24 +278,24 @@ impl PullWatchers {
                 .state
                 .inbox
                 .pending
-                .get(id)
+                .get(ack.id)
                 .filter(|item| item.event.key == key)
                 .ok_or(PullWatcherError::NoMatch)?;
             ensure!(
-                item.lease.as_ref().is_some_and(|lease| lease.key == token),
+                item.lease.as_ref().is_some_and(|lease| lease.key == ack.lease),
                 PullWatcherError::StaleLease
             );
             let attempts = item.attempts + 1;
-            let change = if matches!(disposition, InboxDisposition::Retry) && attempts < MAX_TRIES {
+            let change = if matches!(ack.disposition, InboxDisposition::Retry) && attempts < MAX_TRIES {
                 let delay = (1_000u64 << (attempts - 1)).min(30_000);
-                InboxChange::Set(PendingInbox {
+                InboxChange::Set(Box::new(PendingInbox {
                     attempts,
                     lease: None,
                     retry_at_ms: Some(now.saturating_add(delay)),
                     ..item.clone()
-                })
+                }))
             } else {
-                InboxChange::Remove(id.into())
+                InboxChange::Remove(ack.id.into())
             };
             if self.append(&snapshot, Entry::InboxChanged(vec![change])).await? {
                 return Ok(());

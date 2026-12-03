@@ -17,8 +17,8 @@ use crate::{Store, board_id};
 mod constants;
 mod inbox;
 use constants::{LEASE_MS, MAX_TRIES, PREFIX, RETRIES, STREAM, WAKE_RETRY_MS};
+pub use inbox::{InboxAck, InboxDisposition, InboxError, InboxEvent, InboxMatch, InboxPushInput};
 use inbox::{InboxChange, InboxState};
-pub use inbox::{InboxDisposition, InboxError, InboxEvent, InboxMatch, InboxPushInput};
 
 pub type WatchDefinitions = BTreeMap<String, String>;
 

@@ -4,7 +4,7 @@
 use board_domain::board::{AccessContext, Principal};
 use board_runtime::{
     Store,
-    pull_watchers::{InboxDisposition, InboxPushInput, SyncRegistration},
+    pull_watchers::{InboxAck, InboxDisposition, InboxPushInput, SyncRegistration},
     test_support::Server,
 };
 use serde_json::json;
@@ -74,13 +74,19 @@ async fn inbox_deduplication_and_thread_order_survive_restart() -> anyhow::Resul
                 BOARD,
                 &owner,
                 "fixture",
-                &item.event.id,
-                &item.lease,
-                InboxDisposition::Complete,
+                InboxAck {
+                    id: &item.event.id,
+                    lease: &item.lease,
+                    disposition: InboxDisposition::Complete,
+                },
                 101,
             )
             .await?;
     }
+    drop(store);
+    let broker = broker.restart().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let queue = store.pull_watchers().await?;
     queue
         .push_inbox(BOARD, &owner, "fixture", vec![event("one", "fixture:thread")], 102)
         .await?;
@@ -169,9 +175,11 @@ async fn competing_inbox_workers_preserve_lanes_and_fence_retried_leases_after_r
             BOARD,
             &owner,
             "fixture",
-            &first.event.id,
-            &first.lease,
-            InboxDisposition::Complete,
+            InboxAck {
+                id: &first.event.id,
+                lease: &first.lease,
+                disposition: InboxDisposition::Complete,
+            },
             expired,
         )
         .await
@@ -185,9 +193,11 @@ async fn competing_inbox_workers_preserve_lanes_and_fence_retried_leases_after_r
             BOARD,
             &owner,
             "fixture",
-            &retry.event.id,
-            &retry.lease,
-            InboxDisposition::Retry,
+            InboxAck {
+                id: &retry.event.id,
+                lease: &retry.lease,
+                disposition: InboxDisposition::Retry,
+            },
             expired,
         )
         .await?;
@@ -210,9 +220,11 @@ async fn competing_inbox_workers_preserve_lanes_and_fence_retried_leases_after_r
                 BOARD,
                 &owner,
                 "fixture",
-                &item.event.id,
-                &item.lease,
-                InboxDisposition::Retry,
+                InboxAck {
+                    id: &item.event.id,
+                    lease: &item.lease,
+                    disposition: InboxDisposition::Retry,
+                },
                 at,
             )
             .await?;
@@ -441,9 +453,11 @@ async fn inbox_visibility_is_explicit_and_scoped_by_owner_board_and_key() -> any
                 BOARD,
                 &owner,
                 "other",
-                &item.event.id,
-                &item.lease,
-                InboxDisposition::Complete,
+                InboxAck {
+                    id: &item.event.id,
+                    lease: &item.lease,
+                    disposition: InboxDisposition::Complete
+                },
                 100
             )
             .await
@@ -454,9 +468,11 @@ async fn inbox_visibility_is_explicit_and_scoped_by_owner_board_and_key() -> any
             BOARD,
             &owner,
             "fixture",
-            &item.event.id,
-            &item.lease,
-            InboxDisposition::Complete,
+            InboxAck {
+                id: &item.event.id,
+                lease: &item.lease,
+                disposition: InboxDisposition::Complete,
+            },
             100,
         )
         .await?;
