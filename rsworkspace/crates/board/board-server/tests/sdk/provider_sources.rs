@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 use ulid::Ulid;
 
 use super::{TestAuthority, common};
+#[path = "provider_threads.rs"]
+mod thread_tests;
 
 const KEY: &str = "provider-source";
 const CHANNEL: &str = "support/provider";
