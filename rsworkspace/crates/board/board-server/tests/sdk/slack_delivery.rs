@@ -129,9 +129,12 @@ async fn board_reply_delivers_once_to_the_linked_mock_slack_thread() -> anyhow::
         assert_eq!(item["event"]["message"]["re"], root);
         assert_eq!(
             matches.len(),
-            1,
-            "Slack-origin and Board-only replies must stay out of the sync queue"
+            3,
+            "all message changes reach the queue before the sync engine suppresses delivery"
         );
+        assert!(matches.iter().filter(|matched|matched["event"]["message"]["id"]!=id).all(|matched|
+            matched["event"]["payload"]["noSync"]==true || matched["event"]["payload"]["from"]==key),
+            "the engine must have the noSync and source metadata needed to suppress other deliveries");
         let linked = get(&format!("/sync/threads/{root}")).await?;
         assert_eq!(linked["root"], root);
         assert_eq!(linked["targets"], json!([target]));
