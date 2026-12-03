@@ -116,15 +116,8 @@ async fn assert_no_worker_quota(provider: ProviderKind, expected_reservations: u
         default_drive_store(),
         default_named_leases(),
         BrokerConfig {
-            default_cpu_cap: 3600,
-            default_wall_cap: 7200,
-            enforce_image_allowlist: false,
             enforce_worker_registry: true,
-            default_max_cpu_per_request: 3600,
-            default_max_memory_mib_per_request: 8192,
-            default_active_lease_cap: 50,
-            snapshot_registry: "snapshots.trogon.internal".to_string(),
-            provider_dispatch_timeout: Duration::from_secs(600),
+            ..default_config()
         },
         BrokerMetrics::new()?,
     );

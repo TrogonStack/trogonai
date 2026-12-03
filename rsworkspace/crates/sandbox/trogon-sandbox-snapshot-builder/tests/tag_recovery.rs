@@ -13,7 +13,7 @@ use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use trogon_nats::test_support::JetStreamTestServer;
-use trogon_sandbox_broker::quota::{NatsKvQuotaStore, QuotaStore};
+use trogon_sandbox_broker::quota::{NatsKvQuotaStore, QuotaStore, SnapshotCaps};
 use trogon_sandbox_broker::snapshot_accounting::{SNAPSHOT_PUBLICATION_STREAM, SnapshotAccountingStore};
 use trogon_sandbox_broker::snapshot_capture_status::{NatsKvSnapshotCaptureStatusStore, SnapshotCaptureStatusStore};
 use trogon_sandbox_broker::snapshot_tag::{InMemorySnapshotTagAuditor, NatsKvSnapshotTagStore, SnapshotTagStore};
@@ -204,7 +204,7 @@ async fn real_accounting_fixture(nats: Client) -> Boxed<AccountingFixture> {
             let Ok(event) = serde_json::from_slice::<SnapshotPublished>(&request.payload) else {
                 continue;
             };
-            let response = account_snapshot_published(live.as_ref(), &quota, &event).await;
+            let response = account_snapshot_published(live.as_ref(), &quota, &event, SnapshotCaps::default()).await;
             let (Some(reply), Ok(payload)) = (request.reply, serde_json::to_vec(&response)) else {
                 continue;
             };
@@ -569,7 +569,7 @@ async fn billing_outage_scenario() -> TestResult {
     tokio::time::sleep(Duration::from_millis(2_100)).await;
     let quota = NatsKvQuotaStore::new(js.clone(), "snapshot-outage-quota").await?;
     let live = InMemoryLiveSnapshotStore::new();
-    handle_snapshot_published(live.as_ref(), &quota, requested.clone()).await;
+    handle_snapshot_published(live.as_ref(), &quota, requested.clone(), SnapshotCaps::default()).await;
     let reopened = NatsKvQuotaStore::new(js.clone(), "snapshot-outage-quota").await?;
     let budget = reopened
         .quota_record(&requested.tenant)
@@ -588,7 +588,7 @@ async fn billing_outage_scenario() -> TestResult {
     assert_eq!(artifact.tenant, requested.tenant);
     assert_eq!(artifact.lease_id, requested.lease_id);
     assert_eq!(artifact.artifact_type, requested.artifact_type);
-    let confirmed = account_snapshot_published(live.as_ref(), &reopened, &requested).await;
+    let confirmed = account_snapshot_published(live.as_ref(), &reopened, &requested, SnapshotCaps::default()).await;
     assert!(matches!(confirmed, SnapshotAccountingResponse::Committed { .. }));
     let confirmation = Bytes::from(serde_json::to_vec(&confirmed)?);
     nats.publish(
