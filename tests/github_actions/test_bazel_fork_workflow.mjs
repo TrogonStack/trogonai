@@ -42,7 +42,10 @@ test('Bazel result runs fast validation by default and gates the full suites on 
   ]) {
     const context = { github: { event_name: event, event: { pull_request: { labels: labels.map((name) => ({ name })) } } } };
     context.env = { FULL_BAZEL: evaluate(bazel.env.FULL_BAZEL, context) };
-    assert.equal(evaluate(bazel.jobs['choose-runner'].if, context), String(mode));
+    // Every run chooses a runner, for the one job that does its Bazel work.
+    assert.equal(bazel.jobs['choose-runner'].if, undefined);
+    assert.equal(evaluate(bazel.jobs['choose-runner'].with['self-hosted-job-names'], context), mode ? 'verify' : 'result');
+    assert.equal(evaluate(bazel.jobs.verify.if, context), String(mode));
     assert.equal(evaluate(fast.if, context), String(!mode));
     assert.equal(evaluate(full.if, context), String(mode));
     assert.equal(evaluate(bazel['run-name'], context), mode ? 'Full Bazel verification' : 'Bazel PR validation');

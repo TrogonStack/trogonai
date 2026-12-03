@@ -56,10 +56,30 @@ jobs:
         env:
           CI_FULL: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full') }}
 
+  # Only asked for when the pull request has packages to lint. Otherwise the
+  # dylint job below runs no steps, and a runner that looked idle would be
+  # taken by a job that does nothing.
+  choose-runner:
+    name: Choose runner
+    needs: scope
+    if: ${{ needs.scope.outputs.packages != '' }}
+    uses: ./.github/workflows/ci-selection.yml
+    permissions:
+      contents: read
+      pull-requests: read
+      # GitHub checks every job of the called workflow against this, so the
+      # runner job it holds needs id-token even when a run never starts it.
+      id-token: write
+    with:
+      self-hosted-job-names: dylint
+
   dylint:
     name: Dylint
-    needs: scope
-    runs-on: ubuntu-latest
+    needs: [scope, choose-runner]
+    # A skipped or failed choose-runner leaves the job on a hosted runner
+    # instead of skipping it, so this check always reports.
+    if: ${{ !cancelled() && needs.scope.result == 'success' }}
+    runs-on: ${{ fromJSON(needs.choose-runner.outputs.runs-on-by-job || '{}').dylint || fromJSON('["ubuntu-latest"]') }}
     permissions:
       actions: write
       contents: read

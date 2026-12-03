@@ -22,14 +22,17 @@ env:
   FULL_BAZEL: &full-bazel ${{ github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'ci:full') }}
 
 jobs:
-  # Full runs send verify to an idle self-hosted runner when one is free and to a hosted
-  # runner otherwise. The selection lives in ci-selection.yml because the Baton
-  # key is only readable from that workflow file.
+  # Every run sends the job that does its Bazel work to an idle self-hosted
+  # runner when one is free and to a hosted runner otherwise: verify on full
+  # runs, and the result job's package and workflow validation on the rest.
+  # Only one of the two runs, so only one is listed, or a runner that looked
+  # idle would be assigned to a job that never starts. The selection lives in
+  # ci-selection.yml because the Baton key is only readable from that
+  # workflow file. Fork pull requests get no token there and stay hosted.
   choose-runner:
-    if: *full-bazel
     uses: ./.github/workflows/ci-selection.yml
     with:
-      self-hosted-job-names: verify
+      self-hosted-job-names: ${{ (github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'ci:full')) && 'verify' || 'result' }}
     permissions:
       contents: read
       id-token: write
@@ -37,6 +40,9 @@ jobs:
 
   verify:
     needs: choose-runner
+    # choose-runner runs on every run now, so a pull request without ci:full
+    # has to skip verify here rather than through its skipped dependency.
+    if: *full-bazel
     runs-on: ${{ fromJSON(needs.choose-runner.outputs.runs-on-by-job).verify }}
     steps:
       - name: Checkout
@@ -150,9 +156,10 @@ jobs:
         run: mise run --skip-tools github:workflows:ci-bazel:cache-config-cleanup
 
   # Nothing reserves the self-hosted runner choose-runner saw idle, so verify
-  # can wait behind another run, or for up to 24 hours if every self-hosted
-  # runner goes offline. Past the limit this cancels the run and has
-  # ci-requeue.yml run it again, which chooses runners afresh.
+  # (or, on a run without ci:full, the result job) can wait behind another run,
+  # or for up to 24 hours if every self-hosted runner goes offline. Past the
+  # limit this cancels the run and has ci-requeue.yml run it again, which
+  # chooses runners afresh.
   watch-self-hosted-queue:
     needs: choose-runner
     if: ${{ needs.choose-runner.outputs.self-hosted-count != '0' }}
@@ -164,9 +171,10 @@ jobs:
       - name: Watch verify's queue
         uses: TrogonStack/github-actions/actions/runs-on-fallback-watch-queue@5a31768301365e9980bb9e5f020155b694a8148c # runs-on-fallback-watch-queue@v0.0.1
         with:
-          job-name: verify
+          job-name: ${{ env.FULL_BAZEL == 'true' && 'verify' || 'Bazel result' }}
           # A verify takes about 16 minutes, so a job that lost its runner to
-          # another run usually gets one back sooner than this.
+          # another run usually gets one back sooner than this. The validation
+          # is shorter still.
           queue-limit-seconds: '1200'
           max-run-attempts: '3'
           requeue-workflow: ci-requeue.yml
@@ -304,6 +312,10 @@ jobs:
     permissions:
       actions: write
       contents: read
+      pull-requests: read
+      # The called workflow picks its own runner through ci-selection.yml, and
+      # GitHub checks that job's permissions against this caller's.
+      id-token: write
 
   # Dylint runs on every pull request, scoped to the Rust packages it changes
   # unless ci:full selects the whole workspace.
@@ -313,10 +325,16 @@ jobs:
     permissions:
       actions: write
       contents: read
+      pull-requests: read
+      id-token: write
 
   sandbox-conformance:
     if: *full-pr
     uses: ./.github/workflows/ci-sandbox-conformance.yml
+    permissions:
+      contents: read
+      pull-requests: read
+      id-token: write
 
   sandbox-windows:
     if: *full-pr
@@ -325,6 +343,10 @@ jobs:
   sandbox-ratchets:
     if: *full-pr
     uses: ./.github/workflows/ci-sandbox-ratchets.yml
+    permissions:
+      contents: read
+      pull-requests: read
+      id-token: write
 
   result:
     # Branch rules require this job instead of verify, because a job named
@@ -332,7 +354,13 @@ jobs:
     name: Bazel result
     needs: [choose-runner, verify, coverage, fork-coverage, cargo, dylint, sandbox-conformance, sandbox-windows, sandbox-ratchets]
     if: ${{ always() }}
-    runs-on: ubuntu-latest
+    # Only a run without ci:full lists this job, because there it loads every
+    # Bazel package and runs actionlint, while on a full run it only reads the
+    # other jobs' results and a self-hosted slot would be wasted on it. It is
+    # also the required check, and always() runs it after a failed
+    # choose-runner too, so a missing selection falls back to hosted instead of
+    # leaving the check unreported.
+    runs-on: ${{ fromJSON(needs.choose-runner.outputs.runs-on-by-job || '{}').result || fromJSON('["ubuntu-latest"]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -346,6 +374,14 @@ jobs:
           install_args: bazel rust go node github:rhysd/actionlint
           cache: ${{ env.FULL_BAZEL != 'true' }}
           cache_save: false
+
+      # On a self-hosted runner the validation reads the bazel-remote cache
+      # instead of building actionlint cold. No password is passed, so it can
+      # only read. Hosted runners skip it: they cannot reach the cache, and the
+      # config would only point Bazel at empty disk cache directories.
+      - name: Configure Bazel cache
+        if: ${{ env.FULL_BAZEL != 'true' && runner.environment == 'self-hosted' }}
+        run: mise run --skip-tools github:workflows:ci-bazel:cache-config
 
       - name: Validate Bazel packages and workflows
         if: ${{ env.FULL_BAZEL != 'true' }}
@@ -372,3 +408,9 @@ jobs:
           SELECTED: 'true'
           JOB_RESULTS: ${{ needs.dylint.result }}
         run: mise run --skip-tools github:workflows:ci-bazel:result
+
+      # Self-hosted workspaces outlive the job, and nothing in this config is a
+      # secret here, but a stale file would steer the next job's Bazel.
+      - name: Remove Bazel cache config
+        if: ${{ always() && env.FULL_BAZEL != 'true' && runner.environment == 'self-hosted' }}
+        run: mise run --skip-tools github:workflows:ci-bazel:cache-config-cleanup
