@@ -164,6 +164,10 @@ jobs:
 
       # Self-hosted workspaces outlive the job, and the file holds the write credential on
       # pushes to main. It is deleted even when the job fails or is cancelled.
+      - name: Report Bazel cache health
+        if: ${{ always() }}
+        run: mise run --skip-tools github:workflows:ci-bazel:cache-report
+
       - name: Remove Bazel cache config
         if: ${{ always() }}
         run: mise run --skip-tools github:workflows:ci-bazel:cache-config-cleanup

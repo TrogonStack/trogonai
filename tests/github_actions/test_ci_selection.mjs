@@ -177,6 +177,7 @@ test('selection starts with approved actions and the repo-owned CLI', () => {
 // Python tasks keep the language they were written in; their parsing logic has
 // no reasonable bash equivalent.
 const pythonTasks = new Set([
+  '.config/mise/tasks/github/workflows/ci-bazel/cache-report',
   '.config/mise/tasks/github/workflows/ci-bazel/coverage-report',
   '.config/mise/tasks/github/workflows/ci-bazel/coverage-context',
   '.config/mise/tasks/github/workflows/ci-bazel/coverage-fork',

@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+#MISE description="Report how much each Bazel command in this job got from the remote cache"
+"""Summarize the remote cache for every Bazel command this job recorded.
+
+The Bazel tasks write a build event file and a copy of the console output per
+command to $RUNNER_TEMP/bazel-cache-health. Process counts come from the build
+event file's BuildMetrics. The circuit breaker shows up only on the console,
+as "Remote Cache: Call not executed due to a high failure rate", and once it
+trips Bazel 9 leaves the cache off for the rest of the command, so a trip is
+an error annotation even when the build itself passes.
+
+On a push to main the job fills the cache that pull requests read, so a remote
+hit rate under half of the processes that ran outside Bazel itself is a warning
+there. Pull requests legitimately miss on whatever they changed.
+
+The report never fails the job: a missing or unreadable file is reported and
+skipped.
+"""
+
+import json
+import os
+import sys
+from pathlib import Path
+
+BREAKER = "Call not executed due to a high failure rate"
+MAIN_MIN_HIT_RATE = 0.5
+
+
+def runner_counts(bep: Path) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    with bep.open(encoding="utf-8") as events:
+        for line in events:
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            summary = event.get("buildMetrics", {}).get("actionSummary", {})
+            for runner in summary.get("runnerCount", []):
+                counts[runner.get("name", "")] = int(runner.get("count", 0))
+    return counts
+
+
+def breaker_tripped(log: Path) -> bool:
+    if not log.is_file():
+        return False
+    with log.open(encoding="utf-8", errors="replace") as lines:
+        return any(BREAKER in line for line in lines)
+
+
+def report(directory: Path, remote: bool, main_push: bool) -> list[str]:
+    rows = []
+    commands = sorted({path.name.split(".", 1)[0] for path in directory.glob("*.*")}) if directory.is_dir() else []
+    if not commands:
+        return ["No Bazel command in this job recorded cache metrics."]
+    rows.append("| Command | Processes | Remote cache hits | Hit rate | Circuit breaker |")
+    rows.append("| --- | ---: | ---: | ---: | --- |")
+    for command in commands:
+        bep = directory / f"{command}.bep.json"
+        tripped = breaker_tripped(directory / f"{command}.log")
+        try:
+            counts = runner_counts(bep)
+        except OSError as error:
+            print(f"::warning::{command}: could not read {bep.name}: {error}")
+            counts = {}
+        total = counts.pop("total", None)
+        if total is None:
+            total = sum(counts.values())
+        hits = counts.get("remote cache hit", 0)
+        outside = total - counts.get("internal", 0)
+        rate = hits / outside if outside > 0 else None
+        shown = f"{rate:.0%}" if rate is not None else "n/a"
+        state = "tripped" if tripped else "closed"
+        rows.append(f"| `{command}` | {total} | {hits} | {shown} | {state} |")
+        if not remote:
+            continue
+        if tripped:
+            print(
+                f"::error title=Bazel remote cache turned off::{command}: Bazel stopped calling the remote "
+                "cache after too many failed calls, so the rest of the command ran without it."
+            )
+        if main_push and rate is not None and rate < MAIN_MIN_HIT_RATE:
+            print(
+                f"::warning title=Low Bazel remote cache hit rate::{command}: {hits} of {outside} processes "
+                f"({shown}) came from the remote cache on a push to main."
+            )
+    if not remote:
+        rows.append("")
+        rows.append("This runner has no remote cache, so these jobs read the GitHub Actions disk cache instead.")
+    return rows
+
+
+def main() -> int:
+    directory = Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "bazel-cache-health"
+    remote = bool(os.environ.get("SUNNY_GO_BAZEL_CACHE"))
+    main_push = os.environ.get("GITHUB_EVENT_NAME") == "push" and os.environ.get("GITHUB_REF") == "refs/heads/main"
+    try:
+        rows = report(directory, remote, main_push)
+    except Exception as error:  # noqa: BLE001 - the report must never fail the job
+        print(f"::warning::Bazel cache report failed: {error}")
+        return 0
+    text = "\n".join(["### Bazel remote cache", "", *rows, ""])
+    print(text)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as out:
+            out.write(text + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

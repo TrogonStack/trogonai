@@ -123,6 +123,10 @@ jobs:
         env:
           RUST_MIN_STACK: '67108864'
 
+      - name: Report Bazel cache health
+        if: ${{ always() }}
+        run: mise run --skip-tools github:workflows:ci-cargo:bazel-cache-report
+
       - name: Remove Bazel cache config
         if: ${{ always() }}
         run: mise run --skip-tools github:workflows:ci-cargo:bazel-cache-config-cleanup
