@@ -228,3 +228,254 @@ async fn competing_inbox_workers_preserve_lanes_and_fence_retried_leases_after_r
     assert_eq!(queue.read_inbox(BOARD, &owner, "fixture", None, 50).await?.len(), 3);
     Ok(())
 }
+
+#[tokio::test]
+async fn malformed_inbox_batch_is_refused_atomically_before_deduplication() -> anyhow::Result<()> {
+    let owner = Principal::Workload("connector".to_owned().try_into()?);
+    let access = AccessContext {
+        principal: owner.clone(),
+        github: None,
+        groups: Default::default(),
+        role_cap: Default::default(),
+        delegated_cap: None,
+    };
+    let broker = Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let queue = store.pull_watchers().await?;
+    queue
+        .register_with_sync(
+            BOARD,
+            &access,
+            Default::default(),
+            0,
+            None,
+            vec![SyncRegistration {
+                key: "fixture".into(),
+                platform: "fixture".into(),
+            }],
+        )
+        .await?;
+    let mut invalids = Vec::new();
+    invalids.push(event("", "fixture:thread"));
+    invalids.push(event(&"x".repeat(301), "fixture:thread"));
+    let mut invalid = event("other-channel", "fixture:thread");
+    invalid.channel = "other:channel".into();
+    invalid.event["channel"] = json!("other:channel");
+    invalids.push(invalid);
+    let mut invalid = event("mismatched", "fixture:thread");
+    invalid.event["thread"] = json!("fixture:different");
+    invalids.push(invalid);
+    let mut invalid = event("other-subthread", "fixture:thread");
+    invalid.event["subthread"] = json!("other:thread");
+    invalids.push(invalid);
+    let mut invalid = event("broken-raw", "fixture:thread");
+    invalid.raw_json = Some("{".into());
+    invalids.push(invalid);
+    for invalid in invalids {
+        assert!(
+            queue
+                .push_inbox(
+                    BOARD,
+                    &owner,
+                    "fixture",
+                    vec![event("valid", "fixture:thread"), invalid],
+                    100
+                )
+                .await
+                .is_err()
+        );
+        assert!(queue.read_inbox(BOARD, &owner, "fixture", None, 50).await?.is_empty());
+    }
+    assert!(
+        queue
+            .push_inbox(BOARD, &owner, "fixture", Vec::new(), 100)
+            .await
+            .is_err()
+    );
+    assert!(
+        queue
+            .push_inbox(
+                BOARD,
+                &owner,
+                "fixture",
+                (0..51).map(|i| event(&i.to_string(), "fixture:thread")).collect(),
+                100
+            )
+            .await
+            .is_err()
+    );
+    assert!(queue.pull_inbox(BOARD, &owner, "fixture", 0, 100).await.is_err());
+    assert!(queue.pull_inbox(BOARD, &owner, "fixture", 51, 100).await.is_err());
+    queue
+        .push_inbox(
+            BOARD,
+            &owner,
+            "fixture",
+            vec![event("duplicate", "fixture:thread")],
+            100,
+        )
+        .await?;
+    let mut invalid_duplicate = event("duplicate", "fixture:thread");
+    invalid_duplicate.event["subthread"] = json!("other:thread");
+    assert!(
+        queue
+            .push_inbox(
+                BOARD,
+                &owner,
+                "fixture",
+                vec![event("new", "fixture:thread"), invalid_duplicate],
+                100
+            )
+            .await
+            .is_err()
+    );
+    drop(store);
+    let broker = broker.restart().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    assert_eq!(
+        store
+            .pull_watchers()
+            .await?
+            .read_inbox(BOARD, &owner, "fixture", None, 50)
+            .await?
+            .len(),
+        1
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn inbox_visibility_is_explicit_and_scoped_by_owner_board_and_key() -> anyhow::Result<()> {
+    let owner = Principal::Workload("connector".to_owned().try_into()?);
+    let stranger = Principal::Workload("stranger".to_owned().try_into()?);
+    let access = AccessContext {
+        principal: owner.clone(),
+        github: None,
+        groups: Default::default(),
+        role_cap: Default::default(),
+        delegated_cap: None,
+    };
+    let broker = Server::start().await;
+    let store = Store::open(broker.jetstream().await).await?;
+    let worker = Store::open(broker.jetstream().await).await?;
+    let queue = store.pull_watchers().await?;
+    let second = worker.pull_watchers().await?;
+    queue
+        .register_with_sync(
+            BOARD,
+            &access,
+            Default::default(),
+            0,
+            None,
+            ["fixture", "other"]
+                .into_iter()
+                .map(|key| SyncRegistration {
+                    key: key.into(),
+                    platform: "fixture".into(),
+                })
+                .collect(),
+        )
+        .await?;
+    assert!(
+        queue
+            .push_inbox(
+                BOARD,
+                &stranger,
+                "fixture",
+                vec![event("secret", "fixture:thread")],
+                100
+            )
+            .await
+            .is_err()
+    );
+    queue
+        .push_inbox(
+            BOARD,
+            &owner,
+            "fixture",
+            vec![
+                event("one", "fixture:thread"),
+                event("two", "fixture:thread"),
+                event("three", "fixture:other"),
+            ],
+            100,
+        )
+        .await?;
+    let snapshot = queue.snapshot(BOARD, &owner).await?;
+    let candidates = snapshot.inbox_claimable("fixture", 100);
+    assert_eq!(candidates.len(), 2);
+    let head = candidates.iter().find(|item| item.event["message"] == "one").unwrap();
+    assert!(snapshot.inbox_event("other", &head.id).is_none());
+    assert!(
+        queue
+            .snapshot(BOARD, &stranger)
+            .await?
+            .inbox_event("fixture", &head.id)
+            .is_none()
+    );
+    assert!(
+        queue
+            .snapshot("brd-01jd0000000000000000000001", &owner)
+            .await?
+            .inbox_event("fixture", &head.id)
+            .is_none()
+    );
+    assert!(
+        queue
+            .pull_inbox_visible(BOARD, &owner, "fixture", 50, 100, &[])
+            .await?
+            .is_empty()
+    );
+    let allowed = vec![head.id.clone()];
+    let (left, right) = tokio::join!(
+        queue.pull_inbox_visible(BOARD, &owner, "fixture", 50, 100, &allowed),
+        second.pull_inbox_visible(BOARD, &owner, "fixture", 50, 100, &allowed)
+    );
+    let leased: Vec<_> = left?.into_iter().chain(right?).collect();
+    assert_eq!(leased.len(), 1);
+    let item = &leased[0];
+    assert_eq!(item.event.id, head.id);
+    assert!(
+        queue
+            .ack_inbox(
+                BOARD,
+                &owner,
+                "other",
+                &item.event.id,
+                &item.lease,
+                InboxDisposition::Complete,
+                100
+            )
+            .await
+            .is_err()
+    );
+    queue
+        .ack_inbox(
+            BOARD,
+            &owner,
+            "fixture",
+            &item.event.id,
+            &item.lease,
+            InboxDisposition::Complete,
+            100,
+        )
+        .await?;
+    assert!(
+        queue
+            .pull_inbox_visible(BOARD, &owner, "fixture", 50, 100, &allowed)
+            .await?
+            .is_empty()
+    );
+    assert_eq!(
+        queue
+            .snapshot(BOARD, &owner)
+            .await?
+            .inbox_claimable("fixture", 100)
+            .len(),
+        2
+    );
+    queue.register(BOARD, &access, Default::default(), 0).await?;
+    assert!(queue.pull_inbox(BOARD, &owner, "fixture", 50, 100).await.is_err());
+    assert!(queue.read_inbox(BOARD, &owner, "fixture", None, 50).await.is_err());
+    Ok(())
+}
