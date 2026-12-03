@@ -14,6 +14,8 @@ mod delivery_tests;
 mod handle_tests;
 #[path = "generic_sync_intake.rs"]
 mod intake_tests;
+#[path = "generic_sync_outbound.rs"]
+mod outbound_tests;
 
 const CHANNEL: &str = "support/generic-sync";
 const KEY: &str = "generic-records";
