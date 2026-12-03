@@ -1218,3 +1218,54 @@ fn leaner_shell_projection_retains_session_and_uncertain_output_facts() {
     );
     assert_eq!(history[1].content(), Some(canonical.as_str()));
 }
+
+fn shell_turn(id: &str, command: &str, output: &str) -> [Message; 2] {
+    let call_id = trogonai_harness_types::ToolCallId::new(id).expect("call id");
+    let canonical = serde_json::json!({
+        "session_id": null, "state": "completed", "backend": "captured", "persistence": "process",
+        "output_truncated": false, "output_incomplete": false, "output_terminal_safe": true,
+        "full_output_handle": null, "exit_code": 0, "signal": null, "termination_indeterminate": false,
+        "duration_ms": 10, "accepted_bytes": null, "error": null, "retry_guidance": null, "output_delta": output,
+    })
+    .to_string();
+    [
+        Message::Assistant {
+            content: None,
+            tool_calls: vec![trogonai_harness_types::ToolCall::local(
+                call_id.clone(),
+                ToolName::new("shell").expect("tool name"),
+                serde_json::json!({"action": "run", "command": command}).to_string(),
+            )],
+            provider_replay: None,
+            standalone_response: false,
+        },
+        Message::ToolResult {
+            tool_call_id: call_id,
+            tool_name: ToolName::new("shell").expect("tool name"),
+            content: canonical,
+            status: trogonai_harness_types::ToolStatus::Success,
+            memory: None,
+            created_at: None,
+        },
+    ]
+}
+
+#[test]
+fn shell_results_are_rewritten_by_what_their_own_command_did() {
+    let log = "test_a ... ok\ntest_b ... ok\ntest_c ... ok\ntest_d ... ok\n";
+    let mut messages: Vec<Message> = shell_turn("run", "pytest -v", log)
+        .into_iter()
+        .chain(shell_turn("read", "cat out.txt", log))
+        .collect();
+
+    project_model_shell_results(&mut messages);
+
+    let output = |index: usize| {
+        let Message::ToolResult { content, .. } = &messages[index] else {
+            panic!("tool result");
+        };
+        serde_json::from_str::<serde_json::Value>(content).expect("json")["output_delta"].clone()
+    };
+    assert!(output(1).as_str().unwrap().contains("passing tests omitted"));
+    assert_eq!(output(3), log);
+}
