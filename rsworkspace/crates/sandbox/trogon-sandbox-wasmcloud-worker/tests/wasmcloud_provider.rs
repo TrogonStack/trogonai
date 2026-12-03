@@ -8,63 +8,13 @@ mod support;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use trogon_sandbox_contract::{
-    CancelIntent, DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseId, LifecycleEvent, OutputStream,
-    ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload, ProviderKind, SandboxPhase, TenantId,
-};
+use trogon_sandbox_contract::{LeaseId, LifecycleEvent, OutputStream, ProviderCleanupResponse, SandboxPhase, TenantId};
 use trogon_sandbox_protocol::Provider;
 use trogon_sandbox_wasmcloud_worker::{WasmcloudDispatchError, WasmcloudLeaseError, WorkloadName, WorkloadState};
 
-use support::{Gate, NAMESPACE, RigBuilder, Script, TestResult, request};
-
-fn ok() -> Script {
-    Script::Ok {
-        stdout: "hello\nworld",
-        stderr: "warn\n",
-    }
-}
-
-/// The error a failed lease carried, so tests match variants instead of messages.
-fn lease_error(error: trogon_sandbox_protocol::ProviderError) -> Result<Box<WasmcloudLeaseError>, String> {
-    match error {
-        trogon_sandbox_protocol::ProviderError::Backend(source) => source
-            .downcast::<trogon_sandbox_wasmcloud_worker::WasmcloudDispatchError>()
-            .map_err(|_| "not a dispatch error".to_string())
-            .and_then(|error| match *error {
-                trogon_sandbox_wasmcloud_worker::WasmcloudDispatchError::Lease(lease) => Ok(Box::new(lease)),
-                other => Err(other.to_string()),
-            }),
-        other => Err(other.to_string()),
-    }
-}
-
-fn payload(
-    rig: &support::Rig,
-    lease: &str,
-    attempt: &str,
-) -> Result<ProviderDispatchPayload, Box<dyn std::error::Error>> {
-    Ok(ProviderDispatchPayload {
-        lease_id: LeaseId::new(lease),
-        request: request()?,
-        correlation_id: None,
-        resolved_drives: Vec::new(),
-        target: Some(DispatchTarget {
-            worker_id: rig.provider.dispatch_ledger().worker_id().clone(),
-            attempt_id: DispatchAttemptId::new(attempt.to_string())?,
-            epoch: None,
-        }),
-    })
-}
-
-async fn settled(rig: &support::Rig) {
-    for _ in 0..200 {
-        if rig.provider.occupied().await == 0 {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
-    panic!("the provider never settled");
-}
+use support::{
+    Gate, NAMESPACE, RigBuilder, Script, TestResult, cleanup_for, lease_error, ok, payload, request, settled,
+};
 
 #[tokio::test]
 async fn a_lease_runs_the_guest_once_and_reports_the_lifecycle() -> TestResult {
@@ -647,17 +597,6 @@ async fn a_host_that_cannot_list_reconciles_from_the_ledger() -> TestResult {
     assert_eq!(restarted.provider.occupied().await, 0);
     assert!(host.names().is_empty());
     Ok(())
-}
-
-fn cleanup_for(payload: &ProviderDispatchPayload) -> ProviderCleanupRequest {
-    ProviderCleanupRequest {
-        identity: LeaseAttemptIdentity {
-            lease_id: payload.lease_id.clone(),
-            provider: ProviderKind::Wasmcloud,
-            target: payload.target.clone().expect("target"),
-        },
-        intent: CancelIntent::Release,
-    }
 }
 
 #[tokio::test]

@@ -11,14 +11,17 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::json;
 use tokio::sync::Notify;
-use trogon_sandbox_contract::{LeaseRequest, LifecycleEvent, OciImageRef, ProviderKind};
+use trogon_sandbox_contract::{
+    CancelIntent, DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseId, LeaseRequest, LifecycleEvent,
+    OciImageRef, ProviderCleanupRequest, ProviderDispatchPayload, ProviderKind,
+};
 use trogon_sandbox_protocol::{AttemptLedger, LifecycleEmitter};
 use trogon_sandbox_wasmcloud_worker::{
     CappedGuest, ComposeError, ComposedComponent, FetchedGuest, GuestComposer, GuestSource, GuestSourceError,
     HostControl, HostControlError, HostIncarnation, ImagePublisher, ImageRetireError, ImageRetireOutcome, ImageRetirer,
     InvokeError, PublishError, PublishTarget, PublishedImage, RunExit, RunInvoker, RunOutcome, WasmcloudConfig,
-    WasmcloudPorts, WasmcloudProvider, WorkloadEntry, WorkloadOwnership, WorkloadRenderInput, WorkloadState,
-    WorkloadStatus,
+    WasmcloudLeaseError, WasmcloudPorts, WasmcloudProvider, WorkloadEntry, WorkloadOwnership, WorkloadRenderInput,
+    WorkloadState, WorkloadStatus,
 };
 
 pub type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -539,4 +542,62 @@ pub fn request() -> Result<LeaseRequest, serde_json::Error> {
         "ttl_seconds": 60,
         "idempotency_key": "key-1",
     }))
+}
+
+// Shared by the lease tests that drive the provider directly.
+
+pub fn ok() -> Script {
+    Script::Ok {
+        stdout: "hello\nworld",
+        stderr: "warn\n",
+    }
+}
+
+/// The error a failed lease carried, so tests match variants instead of messages.
+pub fn lease_error(error: trogon_sandbox_protocol::ProviderError) -> Result<Box<WasmcloudLeaseError>, String> {
+    match error {
+        trogon_sandbox_protocol::ProviderError::Backend(source) => source
+            .downcast::<trogon_sandbox_wasmcloud_worker::WasmcloudDispatchError>()
+            .map_err(|_| "not a dispatch error".to_string())
+            .and_then(|error| match *error {
+                trogon_sandbox_wasmcloud_worker::WasmcloudDispatchError::Lease(lease) => Ok(Box::new(lease)),
+                other => Err(other.to_string()),
+            }),
+        other => Err(other.to_string()),
+    }
+}
+
+pub fn payload(rig: &Rig, lease: &str, attempt: &str) -> Result<ProviderDispatchPayload, Box<dyn std::error::Error>> {
+    Ok(ProviderDispatchPayload {
+        lease_id: LeaseId::new(lease),
+        request: request()?,
+        correlation_id: None,
+        resolved_drives: Vec::new(),
+        target: Some(DispatchTarget {
+            worker_id: rig.provider.dispatch_ledger().worker_id().clone(),
+            attempt_id: DispatchAttemptId::new(attempt.to_string())?,
+            epoch: None,
+        }),
+    })
+}
+
+pub async fn settled(rig: &Rig) {
+    for _ in 0..200 {
+        if rig.provider.occupied().await == 0 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the provider never settled");
+}
+
+pub fn cleanup_for(payload: &ProviderDispatchPayload) -> ProviderCleanupRequest {
+    ProviderCleanupRequest {
+        identity: LeaseAttemptIdentity {
+            lease_id: payload.lease_id.clone(),
+            provider: ProviderKind::Wasmcloud,
+            target: payload.target.clone().expect("target"),
+        },
+        intent: CancelIntent::Release,
+    }
 }
