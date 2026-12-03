@@ -1,6 +1,7 @@
 pub use crate::constants::GRANT_RECIPIENT_LIMIT;
 use crate::watcher::{Watcher, WatcherError};
 pub use crate::{
+    ConnectorKey, ConnectorSourceBinding, ConnectorSourceChange, ExternalChannel,
     board_error::BoardError,
     channel_path::ChannelPath,
     channel_pattern::ChannelPattern,
@@ -266,6 +267,7 @@ pub enum BoardEvent {
     GrantBundleCreated { grant: GrantBundle, at: i64 },
     GrantBundleUpdated { grant: GrantBundle, at: i64 },
     ConnectorSyncChanged(ConnectorSyncGrant),
+    ConnectorSourceChanged(ConnectorSourceChange),
     Revoked { grant_id: String },
     WatcherRegistered(Box<Watcher>),
     WatcherRevoked { id: String },
@@ -280,6 +282,7 @@ impl BoardEvent {
             Self::GrantBundleUpdated { .. } => "grant.updated",
             Self::Revoked { .. } => "grant.revoked",
             Self::ConnectorSyncChanged(_) => "connector.sync_changed",
+            Self::ConnectorSourceChanged(_) => "connector.source_changed",
             Self::WatcherRegistered(_) => "watcher.registered",
             Self::WatcherRevoked { .. } => "watcher.revoked",
         }
@@ -313,6 +316,7 @@ impl trogon_decider::EventDecode for BoardEvent {
                 | "grant.updated"
                 | "grant.revoked"
                 | "connector.sync_changed"
+                | "connector.source_changed"
                 | "watcher.registered"
                 | "watcher.revoked"
         ) {
@@ -334,6 +338,7 @@ pub enum BoardAction {
     CreateChannel { path: ChannelPath },
     Grant(Grant),
     SetConnectorSync(ConnectorSyncGrant),
+    SetConnectorSource(ConnectorSourceChange),
     Revoke { grant_id: String },
     RegisterWatcher(Box<Watcher>),
     RevokeWatcher { id: String },
@@ -393,6 +398,19 @@ impl Board {
 
     pub fn connector_sync_workload(&self, channel: &ChannelPath, key: &str) -> Option<&PrincipalId> {
         self.connector_sync.get(channel)?.get(key)
+    }
+
+    pub fn connector_source_channel(
+        &self,
+        _workload: &PrincipalId,
+        _key: &str,
+        _external_channel: &str,
+    ) -> Option<&ChannelPath> {
+        None
+    }
+
+    pub fn connector_sources(&self) -> impl Iterator<Item = &ConnectorSourceBinding> {
+        std::iter::empty()
     }
 
     pub fn grants(&self) -> impl Iterator<Item = &Grant> {
@@ -482,6 +500,7 @@ impl Board {
                 }
                 Ok(BoardEvent::ConnectorSyncChanged(change.clone()))
             }
+            BoardAction::SetConnectorSource(_) => Err(BoardError::ConnectorSourceOptInMissing),
             BoardAction::RegisterWatcher(watcher) => {
                 watcher.validate()?;
                 if self.watchers.contains_key(&watcher.id) {
@@ -525,6 +544,7 @@ impl Board {
                     }
                 }
             }
+            BoardEvent::ConnectorSourceChanged(_) => {}
             BoardEvent::WatcherRegistered(watcher) => {
                 self.watchers.insert(watcher.id.clone(), (**watcher).clone());
             }

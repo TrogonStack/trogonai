@@ -49,3 +49,217 @@ fn connector_source_values_enforce_exact_canonical_namespaces_and_utf16_limits()
     let github = ConnectorKey::try_from("github".to_owned()).unwrap();
     assert!(ExternalChannel::new(&github, "github:acme/repo".into()).is_ok());
 }
+
+use board_domain::{
+    ConnectorSourceBinding, ConnectorSourceChange,
+    board::{Board, BoardAction, BoardError, BoardEvent, ConnectorSyncGrant},
+};
+use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode};
+
+fn apply(board: &mut Board, action: BoardAction) {
+    let event = board.decide(&action).unwrap();
+    let decoded = BoardEvent::decode(EventData::new(event.kind(), &event.encode().unwrap())).unwrap();
+    let EventDecodeOutcome::Decoded(event) = decoded else {
+        panic!("expected decoded source audit event");
+    };
+    board.apply(&event);
+}
+
+fn board() -> Board {
+    let mut board = Board::default();
+    apply(
+        &mut board,
+        BoardAction::Create {
+            name: "Engineering".into(),
+        },
+    );
+    for path in ["support/a", "support/b"] {
+        apply(
+            &mut board,
+            BoardAction::CreateChannel {
+                path: path.parse().unwrap(),
+            },
+        );
+    }
+    board
+}
+
+fn opt_in(board: &mut Board, channel: &str, workload: &str, key: &str, enabled: bool) {
+    apply(
+        board,
+        BoardAction::SetConnectorSync(ConnectorSyncGrant {
+            channel: channel.parse().unwrap(),
+            workload_id: workload.to_owned().try_into().unwrap(),
+            key: key.into(),
+            enabled,
+        }),
+    );
+}
+
+fn binding(channel: &str, workload: &str, external: &str) -> ConnectorSourceBinding {
+    ConnectorSourceBinding::new(
+        channel.parse().unwrap(),
+        workload.to_owned().try_into().unwrap(),
+        external.to_owned().try_into().unwrap(),
+    )
+}
+
+fn bind(board: &mut Board, binding: ConnectorSourceBinding) {
+    apply(
+        board,
+        BoardAction::SetConnectorSource(ConnectorSourceChange::Bind(binding)),
+    );
+}
+
+#[test]
+fn connector_binding_uniqueness_requires_exact_opt_in_and_explicit_unbind() {
+    let mut board = board();
+    let source = binding("support/a", "worker", "slack:C123");
+    assert!(matches!(
+        board.decide(&BoardAction::SetConnectorSource(ConnectorSourceChange::Bind(
+            source.clone()
+        ))),
+        Err(BoardError::ConnectorSourceOptInMissing)
+    ));
+    opt_in(&mut board, "support/a", "worker", "slack", true);
+    bind(&mut board, source.clone());
+    let workload = "worker".to_owned().try_into().unwrap();
+    assert_eq!(
+        board.connector_source_channel(&workload, "slack", "slack:C123"),
+        Some(source.channel())
+    );
+    assert_eq!(board.connector_sources().collect::<Vec<_>>(), [&source]);
+    bind(&mut board, source.clone());
+    assert_eq!(board.connector_sources().count(), 1);
+    opt_in(&mut board, "support/b", "worker", "slack", true);
+    let conflicting = binding("support/b", "worker", "slack:C123");
+    for change in [
+        ConnectorSourceChange::Bind(conflicting.clone()),
+        ConnectorSourceChange::Unbind(conflicting.clone()),
+    ] {
+        assert!(matches!(
+            board.decide(&BoardAction::SetConnectorSource(change)),
+            Err(BoardError::ConnectorSourceConflict)
+        ));
+    }
+    assert_eq!(board.connector_sources().collect::<Vec<_>>(), [&source]);
+    apply(
+        &mut board,
+        BoardAction::SetConnectorSource(ConnectorSourceChange::Unbind(source.clone())),
+    );
+    apply(
+        &mut board,
+        BoardAction::SetConnectorSource(ConnectorSourceChange::Unbind(source)),
+    );
+    assert!(
+        board
+            .connector_source_channel(&workload, "slack", "slack:C123")
+            .is_none()
+    );
+    bind(&mut board, conflicting.clone());
+    assert_eq!(
+        board.connector_source_channel(&workload, "slack", "slack:C123"),
+        Some(conflicting.channel())
+    );
+}
+
+#[test]
+fn disabling_opt_in_atomically_clears_only_matching_sources_and_replay_retains_the_rest() {
+    let mut board = board();
+    opt_in(&mut board, "support/a", "worker", "slack", true);
+    opt_in(&mut board, "support/b", "worker", "slack", true);
+    opt_in(&mut board, "support/a", "other", "other", true);
+    let removed = binding("support/a", "worker", "slack:C123");
+    let retained = binding("support/b", "worker", "slack:C456");
+    let other = binding("support/a", "other", "other:C123");
+    for source in [&removed, &retained, &other] {
+        bind(&mut board, source.clone());
+    }
+    let encoded = serde_json::to_string(&board).unwrap();
+    let mut restored: Board = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(restored, board);
+    opt_in(&mut restored, "support/a", "worker", "slack", false);
+    assert_eq!(restored.connector_sources().count(), 2);
+    let worker = "worker".to_owned().try_into().unwrap();
+    assert!(
+        restored
+            .connector_source_channel(&worker, "slack", "slack:C123")
+            .is_none()
+    );
+    assert!(
+        restored
+            .connector_source_channel(&worker, "wrong", "slack:C456")
+            .is_none()
+    );
+    assert!(
+        restored
+            .connector_source_channel(&"other".to_owned().try_into().unwrap(), "slack", "slack:C456")
+            .is_none()
+    );
+    assert_eq!(
+        restored.connector_source_channel(&worker, "slack", "slack:C456"),
+        Some(retained.channel())
+    );
+    assert_eq!(
+        restored.connector_source_channel(&"other".to_owned().try_into().unwrap(), "other", "other:C123"),
+        Some(other.channel())
+    );
+    opt_in(&mut restored, "support/a", "worker", "slack", true);
+    assert!(
+        restored
+            .connector_source_channel(&worker, "slack", "slack:C123")
+            .is_none()
+    );
+}
+
+#[test]
+fn legacy_empty_source_snapshots_and_event_bytes_remain_unchanged() {
+    let fixture = r#"{"name":"Engineering","channels":[],"grants":{},"grant_bundles":{},"watchers":{}}"#;
+    let board: Board = serde_json::from_str(fixture).unwrap();
+    assert_eq!(serde_json::to_string(&board).unwrap(), fixture);
+    assert_eq!(board.connector_sources().count(), 0);
+    let event =
+        r#"{"ConnectorSyncChanged":{"channel":"support/a","workload_id":"worker","key":"slack","enabled":true}}"#;
+    let decoded = BoardEvent::decode(EventData::new("connector.sync_changed", event.as_bytes())).unwrap();
+    let EventDecodeOutcome::Decoded(decoded) = decoded else {
+        panic!("expected legacy opt-in event")
+    };
+    assert_eq!(decoded.encode().unwrap(), event.as_bytes());
+    let audit = BoardEvent::ConnectorSourceChanged(ConnectorSourceChange::Bind(binding(
+        "support/a",
+        "worker",
+        "slack:C123",
+    )));
+    assert_eq!(audit.kind(), "connector.source_changed");
+    let decoded = BoardEvent::decode(EventData::new(audit.kind(), &audit.encode().unwrap())).unwrap();
+    assert!(matches!(decoded,EventDecodeOutcome::Decoded(ref value) if value==&audit));
+    assert!(BoardEvent::decode(EventData::new("connector.sync_changed", &audit.encode().unwrap())).is_err());
+}
+
+#[test]
+fn bindings_refuse_missing_channels_and_mismatched_workload_or_key_opt_ins() {
+    let mut board = board();
+    let missing = binding("support/missing", "worker", "slack:C123");
+    assert!(matches!(
+        board.decide(&BoardAction::SetConnectorSource(ConnectorSourceChange::Bind(missing))),
+        Err(BoardError::ConnectorSyncChannelMissing)
+    ));
+    opt_in(&mut board, "support/a", "worker", "slack", true);
+    for invalid in [
+        binding("support/a", "other", "slack:C123"),
+        binding("support/a", "worker", "other:C123"),
+    ] {
+        assert!(matches!(
+            board.decide(&BoardAction::SetConnectorSource(ConnectorSourceChange::Bind(invalid))),
+            Err(BoardError::ConnectorSourceOptInMissing)
+        ));
+    }
+    let source = binding("support/a", "worker", "slack:C123");
+    bind(&mut board, source.clone());
+    let foreign = binding("support/a", "other", "slack:C123");
+    apply(
+        &mut board,
+        BoardAction::SetConnectorSource(ConnectorSourceChange::Unbind(foreign)),
+    );
+    assert_eq!(board.connector_sources().collect::<Vec<_>>(), [&source]);
+}
