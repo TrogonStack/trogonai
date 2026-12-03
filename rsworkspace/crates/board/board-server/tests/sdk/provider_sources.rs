@@ -534,6 +534,7 @@ async fn run_stock_source_helpers(fixture: Fixture) -> anyhow::Result<()> {
             .env("BOARD_PROVIDER_TEST_URL", &fixture.mount)
             .env("BOARD_PROVIDER_TEST_MUTATE", &fixture.native)
             .env("BOARD_PROVIDER_TEST_MANAGER", &fixture.auth.0.owner)
+            .env("BOARD_PROVIDER_TEST_NATIVE_USER", fixture.auth.1)
             .env("BOARD_PROVIDER_TEST_CONNECTOR", fixture.auth.0.machine_credential())
             .env_remove("BOARD_URL")
             .env_remove("BOARD_TOKEN")
