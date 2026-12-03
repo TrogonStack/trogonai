@@ -31,7 +31,7 @@ permissions:
 jobs:
   bazel-manual-tests:
     name: Cargo-only tests
-    runs-on: ubuntu-latest
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
     permissions:
       actions: write
       contents: read
@@ -79,14 +79,11 @@ jobs:
   release-binary:
     name: Release binary tests
     # The heaviest job here: it compiles the whole workspace in release mode.
-    # This stays hosted: rquickjs-sys builds QuickJS bindings with bindgen and
-    # needs libclang, which the sunny-go runner image does not ship. The
-    # Cargo-only tests also install zsh, fish and tmux with apt, which the
-    # runner image lacks and cannot do without sudo, and the Docker execution
-    # tests need a daemon a slot's rootless one has not been shown to match.
-    # Route back to the self-hosted runners once the image provisions
-    # libclang; see FOLLOWUP.internal.trogonai.md.
-    runs-on: ubuntu-latest
+    # Trusted runs send it straight to the sunny-go self-hosted runners, where
+    # it waits for a slot instead of in the organization's hosted queue, the
+    # bottleneck on the Free plan. The runner image provides the libclang that
+    # rquickjs-sys's bindgen loads.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
     timeout-minutes: 90
     env:
       # Keep the tests off the network upgrade check and the OS keychain the

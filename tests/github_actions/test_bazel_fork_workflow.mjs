@@ -42,10 +42,9 @@ test('Bazel result runs fast validation by default and gates the full suites on 
   ]) {
     const context = { github: { event_name: event, event: { pull_request: { labels: labels.map((name) => ({ name })) } } } };
     context.env = { FULL_BAZEL: evaluate(bazel.env.FULL_BAZEL, context) };
-    // Nothing chooses a runner in front of the jobs: the result job's trusted
-    // first attempts go straight to the self-hosted label, and fork pull
-    // requests, reruns and runs with SELF_HOSTED_RUNNERS=off stay hosted.
-    // verify stays hosted until the shared repository cache is readable.
+    // Nothing chooses a runner in front of the jobs: trusted first attempts go
+    // straight to the self-hosted label, and fork pull requests, reruns and
+    // runs with SELF_HOSTED_RUNNERS=off stay hosted.
     assert.equal(bazel.jobs['choose-runner'], undefined);
     assert.equal(bazel.jobs.verify.needs, undefined);
     const self = 'sunny-go-trogonstack-linux-x64';
@@ -60,8 +59,11 @@ test('Bazel result runs fast validation by default and gates the full suites on 
         vars: variable === undefined ? {} : { SELF_HOSTED_RUNNERS: variable },
       };
       const expected = (event === 'pull_request' ? selfHosted : attempt === 1 && variable !== 'off') ? self : 'ubuntu-latest';
-      assert.equal(evaluate(bazel.jobs.verify['runs-on'], placed), 'ubuntu-latest');
+      assert.equal(evaluate(bazel.jobs.verify['runs-on'], placed), expected);
       assert.equal(evaluate(gate['runs-on'], placed), expected);
+      // The watcher runs only when verify itself was sent to self-hosted.
+      const watched = evaluate(bazel.jobs['watch-self-hosted-queue'].if, placed);
+      assert.equal(watched, String(mode && expected === self), `${event} ${head} ${attempt} ${variable}`);
     }
     assert.equal(evaluate(bazel.jobs.verify.if, context), String(mode));
     assert.equal(evaluate(fast.if, context), String(!mode));
@@ -77,10 +79,18 @@ test('Bazel result runs fast validation by default and gates the full suites on 
   }
 });
 
-test('verify stays hosted until the shared self-hosted repository cache is readable', () => {
-  assert.equal(bazel.jobs.verify['runs-on'], 'ubuntu-latest');
-  assert.equal(bazel.jobs['watch-self-hosted-queue'], undefined);
+test('the queue watcher starts beside verify and requeues through a workflow that outlives it', () => {
+  const watcher = bazel.jobs['watch-self-hosted-queue'];
+  assert.equal(watcher.needs, undefined);
+  assert.equal(watcher['runs-on'], 'ubuntu-latest');
+  assert.deepEqual(watcher.permissions, { actions: 'write' });
+  const step = watcher.steps.find((item) => item.uses?.startsWith('TrogonStack/github-actions/actions/runs-on-fallback-watch-queue@'));
+  assert.equal(step.with['job-name'], 'verify');
+  assert.equal(step.with['requeue-workflow'], 'ci-requeue.yml');
   assert.ok(!bazel.jobs.result.needs.includes('watch-self-hosted-queue'));
+  const requeue = workflows.find((workflow) => workflow.name === 'CI Requeue');
+  assert.deepEqual(requeue.permissions, { actions: 'write' });
+  assert.ok(requeue.jobs.rerun.steps.some((item) => item.with?.['workflow-path'] === '.github/workflows/ci-bazel.yml'));
 });
 
 test('every trusted runner expression falls back to hosted on reruns and when the variable is off', () => {
