@@ -6,6 +6,8 @@ use super::vercel_schemas_tests::Fixture;
 
 #[path = "generic_sync_conformance.rs"]
 mod conformance_tests;
+#[path = "generic_sync_handles.rs"]
+mod handle_tests;
 
 const CHANNEL: &str = "support/generic-sync";
 const KEY: &str = "generic-records";
