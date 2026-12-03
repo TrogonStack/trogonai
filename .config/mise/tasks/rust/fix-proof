@@ -18,9 +18,9 @@ Exit codes:
     0  PROVEN        the tests pass with the fix and fail without it
     1  NOT PROVEN    the tests still pass without the fix
     2  usage error, or the tests fail even with the fix
-    3  INCONCLUSIVE  without the fix the crate does not compile or the
-                     tests time out, so the failure says nothing about the
-                     behaviour the fix changes
+    3  INCONCLUSIVE  without the fix the crate does not compile, the tests
+                     time out, or the run fails with no test failing, so the
+                     failure says nothing about the behaviour the fix changes
 
 Set FIX_PROOF_TIMEOUT (seconds, default 600) to change how long the test
 run may take once it is built.
@@ -121,15 +121,15 @@ def cargo(args: list[str], timeout: float | None = None) -> Run:
 
 
 def build(crate: str) -> Run:
-    return cargo(["test", "-p", crate, "--all-features", "--no-run"])
+    return cargo(["test", "-p", crate, "--all-features", "--all-targets", "--no-run"])
 
 
 def test(crate: str, test_filter: str, timeout: float) -> Run:
-    return cargo(["test", "-p", crate, "--all-features", "--", test_filter], timeout)
+    return cargo(["test", "-p", crate, "--all-features", "--all-targets", "--", test_filter], timeout)
 
 
 def tests_with(output: str, outcome: str) -> list[str]:
-    return re.findall(rf"^test (\S+) \.\.\. {outcome}$", output, re.MULTILINE)
+    return re.findall(rf"^test (.+?) \.\.\. {outcome}$", output, re.MULTILINE)
 
 
 def compile_errors(output: str) -> str:
@@ -186,7 +186,8 @@ def prove(crate: str, test_filter: str, targets: list[Target], timeout: float) -
     print(f"fix-proof: {len(passed)} test(s) pass with the fix")
 
     originals = {target.path: target.path.read_bytes() for target in targets}
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
+    for stop in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(stop, lambda signum, _: sys.exit(128 + signum))
     try:
         for target in targets:
             comment_out(target)
@@ -220,9 +221,15 @@ def prove(crate: str, test_filter: str, targets: list[Target], timeout: float) -
         )
         return INCONCLUSIVE
     failed = tests_with(without_fix.output, "FAILED")
-    if without_fix.code == 0 or not failed:
+    if without_fix.code == 0:
         report("NOT PROVEN: the tests still pass without the fix", "Still passing:\n  " + "\n  ".join(passed))
         return NOT_PROVEN
+    if not failed:
+        report(
+            "INCONCLUSIVE: the test run failed without the fix, but no test reported a failure",
+            "The run aborted or crashed before a test could fail:\n\n" + without_fix.output[-2000:],
+        )
+        return INCONCLUSIVE
     report(
         f"PROVEN: {len(failed)} of {len(passed)} test(s) fail without the fix",
         "Failing without the fix:\n  " + "\n  ".join(failed) + "\n\n" + panics(without_fix.output),
