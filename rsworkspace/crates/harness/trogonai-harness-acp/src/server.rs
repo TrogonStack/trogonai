@@ -733,12 +733,22 @@ pub(crate) async fn handle_kernel_steer<Transport>(
         };
         if let Err(error) = active.journal.accept(input).await {
             active.cancel_token.cancel();
-            return write_error(state, msg, -32021, format!("portable journal: {error}"));
+            return write_error(
+                state,
+                msg,
+                journal_error_code(&error),
+                format!("portable journal: {error}"),
+            );
         }
     } else if active.steering.would_queue(&message_id)
         && let Err(error) = crate::prompt::recovery_checkpoint::keep_steer(active, &state.host, text).await
     {
-        return write_error(state, msg, -32021, format!("steer not saved: {error}"));
+        return write_error(
+            state,
+            msg,
+            error_code::REOPEN_REQUIRED,
+            format!("steer not saved: {error}"),
+        );
     }
     match active.steering.admit(operation_id, message_id, text.to_owned()) {
         SteerAdmission::Queued { index } => write_response(state, msg, &responses::queued(index)),
@@ -3076,7 +3086,12 @@ pub(crate) async fn start_prompt<Transport: 'static>(
             if let Some(operation) = &operation {
                 handles.session.execution_policy.release(&operation.id).await;
             }
-            return write_error(state, msg, -32021, format!("portable journal: {error}"));
+            return write_error(
+                state,
+                msg,
+                journal_error_code(&error),
+                format!("portable journal: {error}"),
+            );
         }
     }
     handles.session.cancel_flag.store(false, Ordering::SeqCst);
@@ -3142,10 +3157,21 @@ pub(crate) async fn start_prompt<Transport: 'static>(
     Ok(())
 }
 
+/// The code for a journal write that failed: a write the store may have kept
+/// is told apart from one it refused, because only a refused one is safe to
+/// send again.
+const fn journal_error_code(error: &trogonai_harness_agent::portable_journal::JournalError) -> i64 {
+    if error.outcome_unknown() {
+        error_code::OUTCOME_UNKNOWN
+    } else {
+        error_code::REOPEN_REQUIRED
+    }
+}
+
 const fn execution_policy_error_code(disposition: ExecutionPolicyDisposition) -> i64 {
     match disposition {
         ExecutionPolicyDisposition::Retry => -32020,
-        ExecutionPolicyDisposition::Reopen => -32021,
+        ExecutionPolicyDisposition::Reopen => error_code::REOPEN_REQUIRED,
         ExecutionPolicyDisposition::Fatal => error_code::INTERNAL_ERROR,
     }
 }
