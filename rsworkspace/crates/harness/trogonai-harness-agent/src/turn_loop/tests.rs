@@ -103,6 +103,16 @@ fn opened(
     tracer: &Tracer,
     suffix: &[Message],
 ) -> Result<OpenedStep, TurnCancelledError> {
+    opened_with_time(config, state, tracer, suffix, None)
+}
+
+fn opened_with_time(
+    config: &RuntimeConfig,
+    state: &mut TurnLoopState,
+    tracer: &Tracer,
+    suffix: &[Message],
+    time_guidance: Option<String>,
+) -> Result<OpenedStep, TurnCancelledError> {
     let machine = Machine;
     let prompt = Message::user("rename the file");
     block_on(open_step(
@@ -111,6 +121,7 @@ fn opened(
             tracer,
             surface: &machine,
             contract_guidance: None,
+            time_guidance,
         },
         state,
         TurnId::new(1),
@@ -239,6 +250,25 @@ fn a_step_lays_out_its_request_with_the_prompt_where_it_says_it_is() {
     );
     assert_eq!(state.last_gateway_message_count, messages.len());
     assert_eq!(state.current_step_index, 1);
+}
+
+#[test]
+fn a_step_of_a_timed_run_carries_what_it_is_told_about_its_time() {
+    let config = a_config(CancelToken::new());
+    let job = a_job();
+    let mut state = a_state(&config, &job);
+    let tracer = Tracer::disabled();
+    let told = crate::run_clock::RunClock::new(std::time::Duration::ZERO, std::time::Duration::from_secs(3600))
+        .guidance(std::time::Duration::from_secs(50 * 60));
+
+    let step = opened_with_time(&config, &mut state, &tracer, &[], Some(told.clone())).expect("a turn nobody stopped");
+
+    assert!(
+        step.request.messages().iter().any(|message| matches!(message,
+            Message::User { content, .. } | Message::ToolResult { content, .. } if content.contains(&told)
+        )),
+        "the request never carried the time note"
+    );
 }
 
 #[test]

@@ -51,6 +51,8 @@ pub struct StepOpeningSeams<'a> {
     pub surface: &'a dyn SurfaceContext,
     /// What the model is reminded of about its task contract, when it has one.
     pub contract_guidance: Option<String>,
+    /// What the model is told about the run's time, when the run has a limit.
+    pub time_guidance: Option<String>,
 }
 
 /// A step that opened, and everything settled the moment it did.
@@ -86,6 +88,7 @@ pub async fn open_step(
         tracer,
         surface,
         contract_guidance,
+        time_guidance,
     } = seams;
     let opening = state.begin_step(config, turn, step, input.within_turn_suffix, tracer);
     if config.cancel.is_cancelled() {
@@ -94,7 +97,7 @@ pub async fn open_step(
     }
     let mut overlay = step_overlay(&config.preamble, opening.last_word, surface, parent_turn).await;
     let parent_delivery = overlay.take_parent_turn_delivery();
-    if let Some(guidance) = contract_guidance {
+    for guidance in [contract_guidance, time_guidance].into_iter().flatten() {
         overlay.append_guidance(guidance);
     }
     let captured = input.within_turn_suffix.iter().rev().find_map(|message| match message {
