@@ -55,3 +55,47 @@ async fn stock_sdk_backfills_a_new_target_and_preserves_no_sync_delivery_suppres
     assert_eq!(report["remaining"], 0);
     Ok(())
 }
+
+#[tokio::test]
+async fn registered_slack_connectors_can_apply_rich_operations_to_legacy_imports() -> anyhow::Result<()> {
+    let connector = Connector::start().await?;
+    connector
+        .register(&connector.token, KEY, "slack")
+        .send()
+        .await?
+        .error_for_status()?;
+    let source = format!("{KEY}:C0123ABC");
+    let thread = format!("{source}:1730000000.000001");
+    let author = serde_json::json!({"id":format!("{KEY}:user:U0123ABC"),"handle":"author","name":"Slack author","avatar":null,"isBot":false});
+    let root = connector.import(&serde_json::json!({
+        "op":"post","from":KEY,"channel":CHANNEL,"id":"legacy-slack-rich-root","text":"Existing Slack root","noSync":false,
+        "author":author,"source":{"key":KEY,"channel":source,"thread":thread},
+        "origin":{"channel":source,"thread":thread,"message":"1730000000.000001","subthread":null,"context":null}
+    })).send().await?;
+    let status = root.status();
+    let root: Value = root.json().await?;
+    assert_eq!(status, reqwest::StatusCode::OK, "valid legacy Slack root: {root}");
+    let mut outcomes = Vec::new();
+    for mut body in [
+        serde_json::json!({"op":"react","emoji":"thumbsup","remove":false}),
+        serde_json::json!({"op":"labels","set":{"provider":"rich"},"unset":[],"if":{}}),
+        serde_json::json!({"op":"links","links":[{"url":"https://example.invalid/slack","message":null,"snapshot":null,"unavailable":null}]}),
+        serde_json::json!({"op":"delete"}),
+    ] {
+        body["from"] = serde_json::json!(KEY);
+        body["author"] = author.clone();
+        body["origin"] = serde_json::json!({"thread":thread,"message":"1730000000.000001"});
+        let changed = connector.import(&body).send().await?;
+        let status = changed.status();
+        let changed: Value = changed.json().await?;
+        if status == reqwest::StatusCode::OK {
+            assert_eq!(changed["message"], root["message"]);
+        }
+        outcomes.push((body["op"].as_str().unwrap().to_owned(), status.as_u16(), changed));
+    }
+    assert!(
+        outcomes.iter().all(|(_, status, _)| *status == 200),
+        "registered Slack mutation outcomes: {outcomes:?}"
+    );
+    Ok(())
+}
