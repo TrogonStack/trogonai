@@ -7,7 +7,7 @@ use board_domain::{
     board::{AccessContext, BoardAction, ChannelPath, ChannelPattern, ConnectorKey, ConnectorSourceBinding, ConnectorSourceChange, ConnectorSyncGrant, ExternalChannel, Grant, Grantee, Permission, Principal},
     thread::{ActorProfile, Content, SlackImportOrigin, ThreadAction},
 };
-use board_runtime::{Store, access::{Caller, SlackRootImport}, test_support::Server};
+use board_runtime::{Store, access::{AccessError, Caller, SlackRootImport}, issues::deletion::DeletedIssue, test_support::Server};
 
 const BOARD: &str = "brd-01jd0000000000000000000000";
 const CHANNEL: &str = "support/slack";
@@ -41,6 +41,18 @@ fn caller(principal: Principal, rights: &[Permission]) -> Caller {
 }
 
 impl Fixture {
+    async fn root_location(&self) -> anyhow::Result<String> {
+        self.import().await?;
+        Ok(self.store.find_slack_root(BOARD, &self.connector, EXTERNAL_THREAD, None).await?.unwrap().0)
+    }
+
+    fn tombstone(&self, thread: &str) -> DeletedIssue {
+        DeletedIssue {
+            id: thread.into(), number: 1, revision: 2, channel: self.channel.clone(),
+            actor: self.manager.actor(), principal: self.manager.access.principal.clone(), deleted_at_ms: 1,
+        }
+    }
+
     fn import_request<'a>(&'a self, id: &'a str) -> SlackRootImport<'a> {
         SlackRootImport {
             channel: &self.channel,
@@ -106,6 +118,48 @@ impl Fixture {
         let receipt = self.store.import_slack_root(BOARD, &self.connector, self.import_request("linked-root")).await?;
         Ok(receipt.message_id)
     }
+}
+
+#[tokio::test]
+async fn retained_deletion_and_transfer_locations_are_denied_without_source_fallback() -> anyhow::Result<()> {
+    for transferred in [false, true] {
+        let fixture = Fixture::start().await?;
+        fixture.bind().await?;
+        let thread = fixture.root_location().await?;
+        let js = fixture.broker.jetstream().await;
+        if transferred {
+            js.publish(format!("board.v1.events.{BOARD}.issue_home.{thread}"), serde_json::to_vec(BOARD)?.into()).await?.await?;
+            let transfer = serde_json::json!({
+                "receipt": {"source": {"board": BOARD, "id": thread, "number": 1}, "destination": {"board": "brd-01jd0000000000000000000001", "id": thread, "number": 1}, "revision": 2},
+                "home": BOARD, "home_number": 1, "channel": fixture.channel, "actor": "manager", "key": "retained-transfer", "expected": null,
+            });
+            js.publish(format!("board.v1.events.{BOARD}.issue_owner.{thread}"), serde_json::to_vec(&transfer)?.into()).await?.await?;
+        } else {
+            js.publish(format!("board.v1.events.{BOARD}.issue_deleted.{thread}"), serde_json::to_vec(&fixture.tombstone(&thread))?.into()).await?.await?;
+        }
+        let denied = fixture.store.admit_connector_source(BOARD, &fixture.connector, KEY, EXTERNAL_CHANNEL, EXTERNAL_THREAD).await.err().unwrap();
+        assert!(matches!(denied.downcast_ref(), Some(AccessError::Denied)), "retained unavailable roots must be a denial, never a new-source candidate");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_issue_ledger_reservation_is_not_physical_absence() -> anyhow::Result<()> {
+    let discovery = Fixture::start().await?;
+    let thread = discovery.root_location().await?;
+    let fixture = Fixture::start().await?;
+    fixture.bind().await?;
+    let mut headers = async_nats::HeaderMap::new();
+    headers.insert("Nats-Msg-Id", "019d0000-0000-7000-8000-000000000001");
+    headers.insert("Trogon-Event-Type", "issue.deleted");
+    headers.insert("Trogon-Header-actor", "manager");
+    fixture.broker.jetstream().await.publish_with_headers(
+        format!("board.v1.events.{BOARD}.issue.issues"), headers,
+        serde_json::to_vec(&fixture.tombstone(&thread))?.into(),
+    ).await?.await?;
+    let denied = fixture.store.admit_connector_source(BOARD, &fixture.connector, KEY, EXTERNAL_CHANNEL, EXTERNAL_THREAD).await.err().unwrap();
+    assert!(matches!(denied.downcast_ref(), Some(AccessError::Denied)), "{denied:#}");
+    Ok(())
 }
 
 #[tokio::test]
