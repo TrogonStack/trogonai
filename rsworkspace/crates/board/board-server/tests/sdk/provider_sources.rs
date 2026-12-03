@@ -83,6 +83,14 @@ impl Fixture {
     }
 
     async fn start_with_bindings(owner_id: &'static str, bindings: VercelBindings) -> anyhow::Result<Self> {
+        Self::start_with_manager_pattern(owner_id, bindings, CHANNEL).await
+    }
+
+    async fn start_with_manager_pattern(
+        owner_id: &'static str,
+        bindings: VercelBindings,
+        manager_pattern: &str,
+    ) -> anyhow::Result<Self> {
         let broker = common::Server::start().await;
         let auth = Arc::new(SourceAuthority(
             TestAuthority {
@@ -126,9 +134,12 @@ impl Fixture {
         ] {
             fixture
                 .mutate(json!({"grant":{
-                    "id":id,"pattern":CHANNEL,"grantee":grantee,"permissions":permissions
+                    "id":id,"pattern":if id=="source-owner" {manager_pattern}else{CHANNEL},"grantee":grantee,"permissions":permissions
                 }}))
                 .await?;
+        }
+        if manager_pattern != CHANNEL {
+            fixture.mutate(json!({"grant":{"id":"source-owner-exact","pattern":CHANNEL,"grantee":{"person":owner_id},"permissions":["PERMISSION_READ","PERMISSION_MANAGE"]}})).await?;
         }
         fixture.opt_in(true).await?;
         fixture.bind(EXTERNAL).await?;
@@ -151,7 +162,7 @@ impl Fixture {
             .json(&body)
             .send()
             .await?;
-        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.status(), StatusCode::OK, "fixture mutation: {body}");
         Ok(())
     }
 

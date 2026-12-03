@@ -62,6 +62,40 @@ impl Fixture {
 }
 
 #[tokio::test]
+async fn helper_linked_stops_at_the_first_recorded_location_before_user_visibility() -> anyhow::Result<()> {
+    let fixture = Fixture::start_with_manager_pattern("owner", Default::default(), "*").await?;
+    let (_, reply, visible) = fixture.copied_messages().await?;
+    let hidden_channel = "support/helper-hidden";
+    fixture.mutate(json!({"createChannel":hidden_channel})).await?;
+    fixture.mutate(json!({"grant":{"id":"helper-hidden-owner","pattern":hidden_channel,"grantee":{"person":"owner"},"permissions":["PERMISSION_READ","PERMISSION_MANAGE"]}})).await?;
+    fixture.mutate(json!({"grant":{"id":"helper-hidden-worker","pattern":hidden_channel,"grantee":{"workload":"machine"},"permissions":["PERMISSION_READ","PERMISSION_POST"]}})).await?;
+    fixture
+        .mutate(json!({"setConnectorSync":{"channel":hidden_channel,"workloadId":"machine","key":KEY,"enabled":true}}))
+        .await?;
+    fixture.mutate(json!({"grant":{"id":"helper-visible-observer","pattern":CHANNEL,"grantee":{"person":"observer"},"permissions":["PERMISSION_READ"]}})).await?;
+    let (_, _, hidden) = fixture.copied_at(hidden_channel, &format!("{KEY}:hidden-room")).await?;
+    let send = async |first: &str| {
+        fixture.http.post(format!("{}/helpers/linked",fixture.mount)).bearer_auth(&fixture.auth.0.observer)
+            .header(AUTHORIZATION,format!("Bearer {}",fixture.auth.0.machine_credential()))
+            .json(&json!({"locations":[{"key":KEY,"thread":first,"message":"reply"},{"key":KEY,"thread":visible,"message":"reply"}]}))
+            .send().await
+    };
+    assert_eq!(
+        send(&hidden).await?.status(),
+        StatusCode::NOT_FOUND,
+        "a hidden first recorded location must not fall through to the visible second one"
+    );
+    let response = send(&format!("{KEY}:absent-location")).await?;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "an absent location permits a visible recorded fallback"
+    );
+    assert_eq!(response.json::<Value>().await?["message"], reply);
+    Ok(())
+}
+
+#[tokio::test]
 async fn helper_thread_proves_scoped_read_typing_and_both_native_identities() -> anyhow::Result<()> {
     let fixture = Fixture::start().await?;
     let (root, reply, external) = fixture.copied_messages().await?;
