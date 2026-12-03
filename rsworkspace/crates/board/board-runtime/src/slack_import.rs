@@ -12,7 +12,7 @@ use crate::{
 
 use crate::slack_request::{SlackRootImport, SlackTextEdit};
 
-fn root_id(caller: &Caller, external_thread: &str) -> Result<String> {
+pub(crate) fn root_id(caller: &Caller, external_thread: &str) -> Result<String> {
     let Principal::Workload(workload) = &caller.access.principal else {
         return Err(AccessError::Denied.into());
     };
