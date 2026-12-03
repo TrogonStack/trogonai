@@ -238,7 +238,7 @@ pub(super) async fn threads(
                 continue;
             }
             load_block_reader(&reads, &mut blocks, history.state.messages.values()).await?;
-            if let Some((position, view)) = summary(&history, &thread, blocks.as_ref())
+            if let Some((position, view)) = summary(&reads, &history, &thread, blocks.as_ref())
                 && after.is_none_or(|after| position > after)
                 && before.is_none_or(|before| position < before)
             {
@@ -398,7 +398,10 @@ pub(super) async fn channel_messages(
                 if after.is_none_or(|after| position > after) {
                     let message = &history.state.messages[id];
                     load_block_reader(&reads, &mut blocks, [message]).await?;
-                    messages.push((position, message_view(&history, &thread, message, blocks.as_ref())));
+                    messages.push((
+                        position,
+                        message_view(&reads, &history, &thread, message, blocks.as_ref()),
+                    ));
                 }
             }
         }
@@ -469,7 +472,12 @@ fn invalid_length(value: Option<&str>, max: usize) -> bool {
         reason = "Thread summaries combine optional last replies and variant-specific message views."
     )
 )]
-pub(super) fn summary(history: &ThreadHistory, thread: &str, blocks: Option<&BlockReader>) -> Option<(u64, Value)> {
+pub(super) fn summary(
+    reads: &Reads,
+    history: &ThreadHistory,
+    thread: &str,
+    blocks: Option<&BlockReader>,
+) -> Option<(u64, Value)> {
     let root = history.state.messages.get(thread)?;
     let mut live = history
         .state
@@ -484,9 +492,9 @@ pub(super) fn summary(history: &ThreadHistory, thread: &str, blocks: Option<&Blo
     Some((
         position,
         json!({
-            "message": message_view(history, thread, root, blocks),
+            "message": message_view(reads, history, thread, root, blocks),
             "replies": replies,
-            "last": last.map(|message| message_view(history, thread, message, blocks)),
+            "last": last.map(|message| message_view(reads, history, thread, message, blocks)),
         }),
     ))
 }

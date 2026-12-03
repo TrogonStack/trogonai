@@ -411,7 +411,7 @@ pub(super) async fn list(
             continue;
         }
         load_block_reader(&reads, &mut blocks, history.state.messages.values()).await?;
-        if let Some((activity, view)) = summary(&history, &thread, blocks.as_ref()) {
+        if let Some((activity, view)) = summary(&reads, &history, &thread, blocks.as_ref()) {
             let position = if latest {
                 activity.max(history.messages[&root.id].version)
             } else {

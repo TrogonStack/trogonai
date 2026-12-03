@@ -549,7 +549,7 @@ impl EventRequest {
                 }
                 let mut blocks = None;
                 load_block_reader(&self.reads, &mut blocks, [message]).await?;
-                let rendered = message_view(&history, &event.thread_id, message, blocks.as_ref());
+                let rendered = message_view(&self.reads, &history, &event.thread_id, message, blocks.as_ref());
                 let actor_profile = historical_reaction
                     .and_then(|(message, emoji)| {
                         previous_history

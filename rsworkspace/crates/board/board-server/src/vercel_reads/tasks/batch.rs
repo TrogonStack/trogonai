@@ -270,7 +270,7 @@ async fn view(
             .map_err(lookup_error)?;
         let root = history.state.root().ok_or(NOT_A_TASK)?;
         load_block_reader(reads, &mut blocks, [root]).await?;
-        tasks.push(message_view(&history, &thread, root, blocks.as_ref()));
+        tasks.push(message_view(reads, &history, &thread, root, blocks.as_ref()));
     }
     refresh_message_authors(reads, caller, scope, &mut tasks).await?;
     Ok(Json(super::super::wire::encode(

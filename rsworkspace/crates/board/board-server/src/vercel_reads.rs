@@ -608,9 +608,9 @@ async fn thread(
     )
     .await?;
     let mut replies: Vec<_> = replies
-        .map(|reply| message_view(&history, &thread, reply, blocks.as_ref()))
+        .map(|reply| message_view(&reads, &history, &thread, reply, blocks.as_ref()))
         .collect();
-    let mut root = message_view(&history, &thread, root_message, blocks.as_ref());
+    let mut root = message_view(&reads, &history, &thread, root_message, blocks.as_ref());
     identity::refresh_message_authors(
         &reads,
         &caller,
@@ -742,8 +742,37 @@ fn block_views(message: &Message, reader: Option<&BlockReader>) -> Vec<Value> {
         reason = "Messages combine task, schedule, connector, and schema-defined payloads into the compatibility view."
     )
 )]
-fn message_view(history: &ThreadHistory, root: &str, message: &Message, reader: Option<&BlockReader>) -> Value {
+fn message_view(
+    reads: &Reads,
+    history: &ThreadHistory,
+    root: &str,
+    message: &Message,
+    reader: Option<&BlockReader>,
+) -> Value {
     let metadata = &history.messages[&message.id];
+    let projected = message
+        .slack_origin
+        .is_none()
+        .then(|| {
+            identity::configured_user_actor(
+                reads,
+                &message.author,
+                metadata.author_is_workload,
+                metadata.author_profile.as_ref(),
+            )
+        })
+        .flatten();
+    let (author, author_view) = match &projected {
+        Some((actor, view)) => (actor.as_str(), Some(view.clone())),
+        None => (
+            message.author.as_str(),
+            identity::actor_view(
+                &message.author,
+                metadata.author_is_workload,
+                metadata.author_profile.as_ref(),
+            ),
+        ),
+    };
     let blocks = block_views(message, reader);
     let label_view = if message.is_deleted() {
         json!({})
@@ -774,7 +803,7 @@ fn message_view(history: &ThreadHistory, root: &str, message: &Message, reader: 
         "thread": root,
         "labels": label_view,
         "reactions": reactions,
-        "by": identity::author_ref(&message.author, metadata.author_profile.as_ref()),
+        "by": identity::author_ref(author, metadata.author_profile.as_ref()),
         "noSync": message.no_sync.unwrap_or_else(|| metadata.schedule.as_ref().is_none_or(|schedule| schedule.no_sync)),
         "origin": null,
         "from": null,
@@ -786,7 +815,7 @@ fn message_view(history: &ThreadHistory, root: &str, message: &Message, reader: 
         "links": if message.is_deleted() { &[][..] } else { message.connector_links() },
         "version": metadata.version,
         "revision": metadata.revision,
-        "author": identity::actor_view(&message.author, metadata.author_is_workload, metadata.author_profile.as_ref()),
+        "author": author_view,
         "blocks": blocks,
     });
     if !message.is_deleted()

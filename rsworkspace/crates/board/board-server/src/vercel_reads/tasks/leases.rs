@@ -396,7 +396,7 @@ pub(super) async fn reply(
     let message = history.state.root().ok_or(NOT_A_TASK)?;
     let mut blocks = None;
     load_block_reader(reads, &mut blocks, [message]).await?;
-    let mut view = message_view(history, root, message, blocks.as_ref());
+    let mut view = message_view(reads, history, root, message, blocks.as_ref());
     refresh_message_authors(reads, caller, scope, [&mut view]).await?;
     let mut response = super::super::wire::TaskLeaseResponse {
         task: view,

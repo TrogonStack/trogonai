@@ -310,7 +310,19 @@ async fn actor_directory_for(
         } else {
             found.is_workload.or_else(|| legacy_workload(&state, &found.id))
         };
-        if let Some(mut view) = actor_view(&found.id, workload, details) {
+        let projected = found
+            .connector
+            .is_none()
+            .then(|| configured_user_actor(reads, &found.id, workload, details))
+            .flatten();
+        let (id, view) = match projected {
+            Some((id, view)) => (id, Some(view)),
+            None => (
+                actor_ref(&found.id, details).into_owned(),
+                actor_view(&found.id, workload, details),
+            ),
+        };
+        if let Some(mut view) = view {
             if let Some(connector) = &found.connector {
                 connector_actor_view(&mut view, connector, &found.id);
             }
@@ -318,15 +330,21 @@ async fn actor_directory_for(
                 observed_own = true;
                 view["verified"] = json!(true);
             }
-            let id = actor_ref(&found.id, details).into_owned();
             directory.insert(id, found.id, Some(found.position), view);
         }
     }
     if !observed_own && (native_ids.is_empty() || native_ids.contains(&own.as_str())) {
         let details = caller.actor_profile();
-        if let Some(mut view) = actor_view(&own, Some(own_workload), details.as_ref()) {
+        let projected = configured_user_actor(reads, &own, Some(own_workload), details.as_ref());
+        let (id, view) = match projected {
+            Some((id, view)) => (id, Some(view)),
+            None => (
+                actor_ref(&own, details.as_ref()).into_owned(),
+                actor_view(&own, Some(own_workload), details.as_ref()),
+            ),
+        };
+        if let Some(mut view) = view {
             view["verified"] = json!(true);
-            let id = actor_ref(&own, details.as_ref()).into_owned();
             directory.insert(id, own, None, view);
         }
     }
@@ -359,8 +377,18 @@ pub(super) async fn refresh_message_authors<'a>(
         let native_ids = if ids.iter().any(|id| id.starts_with("github:repo:")) {
             Vec::new()
         } else {
-            ids.into_iter().collect()
+            ids.into_iter()
+                .map(|id| {
+                    let (principal, profile) = author_parts(id);
+                    principal
+                        .strip_prefix("vercel:user:")
+                        .and_then(|user| reads.users.iter().find(|binding| binding.user_id == user))
+                        .and_then(|binding| binding.principal_id.clone().try_into().ok())
+                        .map_or_else(|| id.to_owned(), |person| actor_id(&Principal::Person(person), profile))
+                })
+                .collect()
         };
+        let native_ids: Vec<_> = native_ids.iter().map(String::as_str).collect();
         actor_directory_for(reads, caller, scope, &native_ids).await?
     };
     for message in messages {

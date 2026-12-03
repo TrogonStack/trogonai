@@ -79,7 +79,7 @@ pub(super) async fn posted(
     let message = history.state.messages.get(&message_id).ok_or(POST_MISSING)?;
     let mut blocks = None;
     load_block_reader(&reads, &mut blocks, [message]).await?;
-    let mut view = message_view(&history, root, message, blocks.as_ref());
+    let mut view = message_view(&reads, &history, root, message, blocks.as_ref());
     refresh_message_authors(&reads, &caller, scope.as_ref(), [&mut view]).await?;
     Ok(Json(crate::vercel_reads::wire::encode(
         crate::vercel_reads::wire::MessageResponse { message: view },
