@@ -162,7 +162,10 @@ async fn synthetic_root_origin_requires_exact_live_inbox_identity() -> anyhow::R
     let mut input = body();
     input["channel"] = json!(CHANNEL);
     input["origin"]["message"] = json!("root:another-inbox-event");
-    assert_eq!(bridge.proven(&input, &proof)?.send().await?.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        bridge.proven(&input, &proof)?.send().await?.status(),
+        StatusCode::BAD_REQUEST
+    );
     input["origin"]["message"] = json!(format!("root:{}", proof["id"].as_str().context("proof ID")?));
     assert_eq!(bridge.import(&input).send().await?.status(), StatusCode::BAD_REQUEST);
     assert_eq!(bridge.proven(&input, &proof)?.send().await?.status(), StatusCode::OK);

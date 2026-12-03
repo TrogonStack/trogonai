@@ -192,7 +192,7 @@ pub(super) async fn enqueue(
     if input.channel.is_some() || !input.labels.is_empty() {
         return Err(INVALID);
     }
-    let origin = import_origin(&input)?.ok_or(INVALID)?;
+    let origin = import_origin(&input, None)?.ok_or(INVALID)?;
     let thread = input.re.ok_or(INVALID)?;
     reads
         .gateway
@@ -227,7 +227,7 @@ pub(super) async fn enqueue(
     Ok(StatusCode::ACCEPTED)
 }
 
-fn import_origin(input: &ImportBody) -> Result<Option<SlackImportOrigin>, ReadError> {
+fn import_origin(input: &ImportBody, root_inbox: Option<&str>) -> Result<Option<SlackImportOrigin>, ReadError> {
     if input.source.key != input.from
         || external_thread(&input.source.thread) != Some((input.from.as_str(), input.source.channel.as_str()))
         || !input.author.valid_for(&input.from)
@@ -241,7 +241,8 @@ fn import_origin(input: &ImportBody) -> Result<Option<SlackImportOrigin>, ReadEr
         .map(|origin| {
             if origin.channel != input.source.channel
                 || origin.thread != input.source.thread
-                || !timestamp(&origin.message)
+                || (!timestamp(&origin.message)
+                    && !root_inbox.is_some_and(|id| origin.message.strip_prefix("root:") == Some(id)))
                 || origin.subthread.is_some()
                 || origin.context.is_some()
             {
@@ -289,7 +290,11 @@ async fn post(
     if !input.labels.is_empty() {
         return Err(UNSUPPORTED);
     }
-    let origin = import_origin(&input)?;
+    let root_inbox = match input.re.as_ref() {
+        None => proof.as_ref().map(|proof| proof.id),
+        Some(_) => None,
+    };
+    let origin = import_origin(&input, root_inbox)?;
     let request = SlackRootImport {
         channel: &channel,
         key: &input.from,
