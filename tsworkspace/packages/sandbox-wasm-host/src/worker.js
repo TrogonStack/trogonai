@@ -35,6 +35,7 @@ function schedule(delay) {
   timer = setTimeout(step, delay);
 }
 
+// codeql[js/missing-origin-check] Only the owning BrowserMachine can message this private dedicated worker; window messages do not reach its parent port.
 self.onmessage = async ({ data }) => {
   try {
     switch (data.kind) {

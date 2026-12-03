@@ -387,3 +387,32 @@ async fn nats_index_recovery_does_not_overwrite_undecodable_current_metadata() -
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn nats_unchanged_comparison_does_not_advance_the_index_revision() -> TestResult {
+    let server = crate::test_support::LocalNats::start().await;
+    let js = jetstream::new(server.client.clone());
+    let bucket = "ACTIVE_LEASE_NOOP_CAS_TEST";
+    let store = NatsKvActiveLeaseStore::new(js.clone(), bucket).await?;
+    let kv = js.get_key_value(bucket).await?;
+    let record = sample_record("lease-noop-cas-nats", "t", SystemTime::now())?;
+    store.put(&record).await?;
+    let before = kv
+        .entry(record.lease_id.as_str())
+        .await?
+        .ok_or("missing index entry")?
+        .revision;
+    assert!(store.replace_if_unchanged(&record, &record).await?);
+    let after = kv
+        .entry(record.lease_id.as_str())
+        .await?
+        .ok_or("missing index entry")?
+        .revision;
+    assert_eq!(after, before, "an unchanged sweep rewrote its index entry");
+    let mut next = record.clone();
+    next.cpu_seconds_consumed = 7;
+    store.put(&next).await?;
+    assert!(!store.replace_if_unchanged(&record, &record).await?);
+    assert_eq!(store.get(&record.lease_id).await?, Some(next));
+    Ok(())
+}

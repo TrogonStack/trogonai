@@ -165,6 +165,9 @@ impl ActiveLeaseStore for NatsKvActiveLeaseStore {
         if &current != expected {
             return Ok(false);
         }
+        if expected == record {
+            return Ok(true);
+        }
         // The revision pins the comparison above to the write.
         match self
             .kv

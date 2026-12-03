@@ -86,6 +86,7 @@ export class GuestNetwork {
   }
 
   #openRelay(url) {
+    // codeql[js/client-side-request-forgery] The caller explicitly grants this relay endpoint through the private dedicated worker; guest destinations require separate exact grants.
     const ws = new WebSocket(url);
     ws.binaryType = 'arraybuffer';
     this.#socket = ws;

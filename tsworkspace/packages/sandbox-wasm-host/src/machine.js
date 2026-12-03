@@ -41,6 +41,7 @@ export class CoreMachine {
       resolveAsset(assets.module).then((blob) => blob.arrayBuffer()),
       prepareDisk(assets.disk),
     ]);
+    // codeql[js/code-injection] Caller-selected Wasm runs in the private dedicated worker; these bytes are not evaluated as JavaScript.
     const [module, digest] = await Promise.all([WebAssembly.compile(moduleBytes), sha256(moduleBytes)]);
     let api;
     const imports = {

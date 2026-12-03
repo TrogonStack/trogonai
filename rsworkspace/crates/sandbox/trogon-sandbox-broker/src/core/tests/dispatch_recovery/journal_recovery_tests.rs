@@ -425,3 +425,5 @@ async fn nats_ordinary_retry_restores_missing_index_without_redispatch() -> Test
 }
 
 mod expiry_tests;
+
+mod sweeper_tests;
