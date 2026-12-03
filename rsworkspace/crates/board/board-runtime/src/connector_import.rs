@@ -347,9 +347,9 @@ impl Store {
         self.authorize_connector(board, caller, input.channel, key.as_str())
             .await?;
         let result = if reply.is_some() {
-            Box::pin(crate::lookup::Lookups::reply(self, board, &command)).await
+            Box::pin(crate::lookup::Lookups::connector_reply(self, board, caller, &command, None)).await
         } else {
-            self.append_thread(board, &command, None).await
+            self.append_connector_import(board, caller, &command, None).await
         };
         match result {
             Ok(result) => Ok(WriteReceipt::from_event(

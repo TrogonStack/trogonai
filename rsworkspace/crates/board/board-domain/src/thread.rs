@@ -1314,6 +1314,22 @@ impl Evolve<ThreadEvent> for ThreadState {
         } else if self.thread_id.as_ref() != Some(&event.thread_id) || self.channel.as_ref() != Some(&event.channel) {
             return Err(ThreadError::Invalid("event stream"));
         }
+        if let ThreadChange::ConnectorDelivery(delivery) = &event.change
+            && (event.actor_is_workload != Some(true)
+                || event.actor != delivery.owner().as_str().replace('%', "%25").replace('+', "%2B")
+                || self.root().is_none_or(Message::is_deleted)
+                || self
+                    .messages
+                    .get(&event.message.id)
+                    .is_none_or(|saved| saved != &event.message || saved.is_deleted())
+                || event.task.is_some()
+                || event.receipt.is_some()
+                || event.sync_from.is_some()
+                || event.connector_actor.is_some()
+                || self.root().is_none_or(|root| root.labels != event.root_labels))
+        {
+            return Err(ThreadError::Invalid("connector receipt event"));
+        }
         let is_new = matches!(event.change, ThreadChange::Posted | ThreadChange::TaskCreated);
         match (is_new, self.messages.get(&event.message.id)) {
             (false, Some(old))

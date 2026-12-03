@@ -24,6 +24,7 @@ pub mod collaboration;
 pub mod connector_admission;
 pub mod connector_change;
 pub mod connector_delivery;
+mod connector_import_journal;
 pub mod connector_import;
 mod connector_lookup;
 pub mod feed;

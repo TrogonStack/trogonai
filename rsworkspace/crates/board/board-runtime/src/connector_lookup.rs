@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use board_domain::thread::ThreadError;
 
 use crate::{Store, access::Caller, connector_import::post_key};
@@ -11,6 +11,40 @@ impl Store {
         external_thread: &str,
         external_message: Option<&str>,
     ) -> Result<Option<(String, String)>> {
+        let target: board_domain::thread::ConnectorTarget = external_thread.to_owned().try_into()?;
+        self.authorize_connector_owner(board, caller, target.key()).await?;
+        if let Some(thread) = self
+            .connector_claimed_thread(board, caller, target.key(), external_thread)
+            .await?
+        {
+            let state = self.read_thread(board, caller, &thread).await?;
+            let Some(root) = state.root().filter(|root| !root.is_deleted()) else {
+                return Ok(None);
+            };
+            let channel = state.channel.as_deref().context(ThreadError::NoThread)?.parse()?;
+            self.authorize_connector(board, caller, &channel, target.key()).await?;
+            let message = match external_message {
+                None => root.id.clone(),
+                Some(message) => {
+                    let Some((claimed_root, message)) = self
+                        .connector_claimed_message(board, caller, target.key(), external_thread, message)
+                        .await?
+                    else {
+                        return Ok(None);
+                    };
+                    ensure!(
+                        claimed_root == thread,
+                        crate::connector_delivery::ConnectorDeliveryError::Unavailable
+                    );
+                    message
+                }
+            };
+            return Ok(state
+                .messages
+                .get(&message)
+                .filter(|message| !message.is_deleted())
+                .map(|_| (thread, message)));
+        }
         let thread = crate::slack_import::root_id(caller, external_thread)?;
         let state = self.thread_state(board, &thread).await?;
         let Some(root) = state

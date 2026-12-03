@@ -185,6 +185,14 @@ fn delivery(caller: &Caller, input: ConnectorReceiptInput) -> Result<(String, Co
     ))
 }
 
+pub(crate) struct ConnectorLocation<'a> {
+    pub key: &'a ConnectorKey,
+    pub thread: &'a ConnectorTarget,
+    pub external_message: Option<&'a str>,
+    pub root: &'a str,
+    pub message: Option<&'a str>,
+}
+
 impl Store {
     async fn inverse_claim(
         &self,
@@ -204,8 +212,12 @@ impl Store {
         let claim: InverseClaim = serde_json::from_slice(&raw.payload)?;
         ensure!(
             raw.headers
-                .get("Trogon-Event-Type")
-                .is_some_and(|kind| kind.as_str() == "connector.location_claimed")
+                .get("Trogon-Header-actor")
+                .is_some_and(|actor| caller.authored_message(actor.as_str()))
+                && raw
+                    .headers
+                    .get("Trogon-Event-Type")
+                    .is_some_and(|kind| kind.as_str() == "connector.location_claimed")
                 && claim.board == board
                 && claim.owner == *owner
                 && claim.key == *key
@@ -235,6 +247,34 @@ impl Store {
             .inverse_claim(board, caller, &key, &target, None)
             .await?
             .map(|claim| claim.root))
+    }
+
+    pub(crate) async fn connector_claimed_message(
+        &self,
+        board: &str,
+        caller: &Caller,
+        key: &str,
+        external_thread: &str,
+        external_message: &str,
+    ) -> Result<Option<(String, String)>> {
+        let key: ConnectorKey = key.to_owned().try_into()?;
+        let target: ConnectorTarget = external_thread.to_owned().try_into()?;
+        ensure!(target.key() == key.as_str(), AccessError::Denied);
+        let Some(claim) = self
+            .inverse_claim(board, caller, &key, &target, Some(external_message))
+            .await?
+        else {
+            return Ok(None);
+        };
+        let thread = self
+            .inverse_claim(board, caller, &key, &target, None)
+            .await?
+            .ok_or(ConnectorDeliveryError::Unavailable)?;
+        ensure!(thread.root == claim.root, ConnectorDeliveryError::Unavailable);
+        Ok(Some((
+            claim.root,
+            claim.message.ok_or(ConnectorDeliveryError::Unavailable)?,
+        )))
     }
 
     async fn delivery_state(
@@ -405,17 +445,20 @@ impl Store {
         Ok(result)
     }
 
-    async fn claim_for_delivery(
+    pub(crate) async fn claim_for_delivery(
         &self,
         board: &str,
         caller: &Caller,
-        key: &ConnectorKey,
-        external: &ConnectorTarget,
-        external_message: Option<&str>,
-        root: &str,
-        message: Option<&str>,
+        location: ConnectorLocation<'_>,
         batch: &mut Vec<Append>,
     ) -> Result<()> {
+        let ConnectorLocation {
+            key,
+            thread: external,
+            external_message,
+            root,
+            message,
+        } = location;
         if let Some(claim) = self
             .inverse_claim(board, caller, key, external, external_message)
             .await?
@@ -529,20 +572,44 @@ impl Store {
                     target_kind: ConnectorTargetKind::Thread,
                     ..
                 } => {
-                    self.claim_for_delivery(board, caller, &key, delivery.target(), None, &root, None, &mut batch)
-                        .await?
-                }
-                ConnectorDeliveryAction::Message { external, .. } => {
-                    self.claim_for_delivery(board, caller, &key, external.thread(), None, &root, None, &mut batch)
-                        .await?;
                     self.claim_for_delivery(
                         board,
                         caller,
-                        &key,
-                        external.thread(),
-                        Some(external.message()),
-                        &root,
-                        Some(&id),
+                        ConnectorLocation {
+                            key: &key,
+                            thread: delivery.target(),
+                            external_message: None,
+                            root: &root,
+                            message: None,
+                        },
+                        &mut batch,
+                    )
+                    .await?
+                }
+                ConnectorDeliveryAction::Message { external, .. } => {
+                    self.claim_for_delivery(
+                        board,
+                        caller,
+                        ConnectorLocation {
+                            key: &key,
+                            thread: external.thread(),
+                            external_message: None,
+                            root: &root,
+                            message: None,
+                        },
+                        &mut batch,
+                    )
+                    .await?;
+                    self.claim_for_delivery(
+                        board,
+                        caller,
+                        ConnectorLocation {
+                            key: &key,
+                            thread: external.thread(),
+                            external_message: Some(external.message()),
+                            root: &root,
+                            message: Some(&id),
+                        },
                         &mut batch,
                     )
                     .await?;
