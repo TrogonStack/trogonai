@@ -321,3 +321,110 @@ async fn configured_project_schema_and_schedule_creators_use_typed_workload_bind
     assert_eq!(canceled["schedule"]["canceled"]["by"]["actor"], PROJECT);
     Ok(())
 }
+
+#[tokio::test]
+async fn configured_project_exact_mentions_match_the_current_caller_filter() -> anyhow::Result<()> {
+    let fixture = fixture().await?;
+    let http = Client::new();
+    let token = fixture.auth.machine_credential();
+    for profile in [None, Some("helper")] {
+        let actor = profile.map_or_else(|| PROJECT.to_owned(), |profile| format!("{PROJECT}+{profile}"));
+        let posted: Value = http
+            .post(format!("{}/messages", fixture.mount))
+            .bearer_auth(&token)
+            .json(&json!({"channel":CHANNEL,"text":format!("Notify @[{actor}]")}))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        let mut query = http
+            .get(format!("{}/threads", fixture.mount))
+            .bearer_auth(&token)
+            .query(&[("channel", CHANNEL), ("mentions", "me")]);
+        if let Some(profile) = profile {
+            query = query.header("x-board-profile", profile);
+        }
+        let found: Value = query.send().await?.error_for_status()?.json().await?;
+        assert!(
+            found["threads"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|thread| thread["message"]["id"] == posted["message"]["id"]),
+            "canonical current actor mentions must match me"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn configured_project_ambiguous_handle_mentions_prefer_the_only_thread_author() -> anyhow::Result<()> {
+    let fixture = Fixture::start_with_profiled_team(
+        VercelBindings {
+            projects: vec![VercelProjectBinding {
+                project_id: "prj_nativealias".into(),
+                name: Some("shared-handle".into()),
+                environment: "preview".into(),
+                workload_id: "machine".into(),
+            }],
+            users: vec![VercelUserBinding {
+                user_id: "shared-handle".into(),
+                email: None,
+                principal_id: "observer".into(),
+            }],
+            ..Default::default()
+        },
+        Some("team_projectalias"),
+    )
+    .await?;
+    for (id, grantee) in [
+        ("tie-project", api::grantee::Target::Workload("machine".into())),
+        ("tie-person", api::grantee::Target::Person("observer".into())),
+    ] {
+        fixture
+            .mutate(api::mutate_board_request::Action::Grant(Box::new(api::Grant {
+                id: id.into(),
+                pattern: CHANNEL.into(),
+                grantee: buffa::MessageField::some(api::Grantee {
+                    target: Some(grantee),
+                    ..Default::default()
+                }),
+                permissions: [api::Permission::Read, api::Permission::Post]
+                    .into_iter()
+                    .map(Into::into)
+                    .collect(),
+                ..Default::default()
+            })))
+            .await?;
+    }
+    let http = Client::new();
+    let token = fixture.auth.machine_credential();
+    let root: Value = http
+        .post(format!("{}/messages", fixture.mount))
+        .bearer_auth(&token)
+        .json(&json!({"channel":CHANNEL,"text":"Only project participates here"}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    http.post(format!("{}/messages", fixture.mount))
+        .bearer_auth(&fixture.auth.observer)
+        .json(&json!({"channel":CHANNEL,"text":"Same handle elsewhere"}))
+        .send()
+        .await?
+        .error_for_status()?;
+    let reply: Value = http
+        .post(format!("{}/messages", fixture.mount))
+        .bearer_auth(&token)
+        .json(&json!({"re":root["message"]["id"],"text":"Ask @shared-handle"}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(reply["message"]["text"], format!("Ask @[{PROJECT}]"));
+    assert_eq!(reply["mentions"][0]["actor"]["id"], PROJECT);
+    Ok(())
+}

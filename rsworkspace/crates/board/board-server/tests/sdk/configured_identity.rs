@@ -542,3 +542,36 @@ async fn configured_people_remain_consistent_in_event_payloads_and_actors() -> a
     assert_eq!(event["actor"]["id"], PERSON);
     Ok(())
 }
+
+#[tokio::test]
+async fn configured_person_exact_mentions_match_the_current_caller_filter() -> anyhow::Result<()> {
+    let fixture = fixture().await?;
+    let http = Client::new();
+    let posted: Value = http
+        .post(format!("{}/messages", fixture.mount))
+        .bearer_auth(&fixture.auth.owner)
+        .json(&json!({"channel":CHANNEL,"text":format!("Notify @[{PERSON}]")}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let found: Value = http
+        .get(format!("{}/threads", fixture.mount))
+        .bearer_auth(&fixture.auth.owner)
+        .query(&[("channel", CHANNEL), ("mentions", "me")])
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert!(
+        found["threads"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|thread| thread["message"]["id"] == posted["message"]["id"]),
+        "canonical person mentions must match me"
+    );
+    Ok(())
+}

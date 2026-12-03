@@ -3,6 +3,8 @@ use reqwest::{Client, RequestBuilder, StatusCode};
 use serde_json::{Value, json};
 
 use super::vercel_schemas_tests::Fixture;
+#[path = "generic_sync_aliases.rs"]
+mod alias_tests;
 #[path = "generic_sync_backfill.rs"]
 mod backfill_tests;
 #[path = "generic_sync_slack_metadata.rs"]
