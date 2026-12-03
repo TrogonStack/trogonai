@@ -23,6 +23,27 @@ network policy of a settings file, and exits with the command's status.
   profile readable to sandboxed commands except for credential stores.
   `windows-uninstall` removes them. Both take `--help`.
 
+## Effective grants
+
+With `--debug`, the command's direct access is printed before the command
+starts, one `Grant:` line each. This is access no policy decision is made
+about while it runs, so it shows up nowhere else:
+
+- every writable root, including the runtime's default write paths, with the
+  `denyWrite` entries inside it;
+- reads, which are open apart from the `denyRead` entries;
+- the guest workspace mount, under `--guest-view`;
+- `allowedDomains` entries and opaque tunnels, which pass through uninspected,
+  and addresses allowed by address;
+- protections that are weaker than the default, such as every Unix socket or
+  local port binding.
+
+```
+[SandboxDebug] Grant: write: /work except /work/.git
+[SandboxDebug] Grant: read: every path except /Users/me/.ssh
+[SandboxDebug] Grant: network: api.example.com, not inspected
+```
+
 ## Unknown settings keys
 
 A settings file that holds a key the schema does not define is refused, and
