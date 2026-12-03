@@ -1,9 +1,10 @@
 use super::*;
 use crate::air::Record;
 
-mod control;
-mod intrinsics;
-mod validation;
+mod config;
+mod control_tests;
+mod intrinsics_tests;
+mod validation_tests;
 
 fn function(records: &[(u64, &[u64])]) -> Block {
     Block {

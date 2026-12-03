@@ -1,18 +1,5 @@
 use crate::{Fault, Machine, cpu::WaitKind};
 
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Timer {
-    pub compare: u64,
-    pub control: u8,
-}
-
-impl Timer {
-    fn status(&self, counter: u64) -> u64 {
-        let expired = self.control & 1 != 0 && counter >= self.compare;
-        u64::from(self.control) | (u64::from(expired) << 2)
-    }
-}
-
 impl Machine {
     pub(crate) fn interrupt_register(&mut self, op: u32, rt: usize) -> bool {
         if op & (1 << 21) == 0 {
@@ -109,16 +96,4 @@ impl Machine {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::Timer;
-
-    #[test]
-    fn timer_status_compares_the_unsigned_counter_even_while_masked() {
-        let timer = Timer {
-            compare: u64::MAX,
-            control: 3,
-        };
-        assert_eq!(timer.status(0), 3);
-        assert_eq!(timer.status(u64::MAX), 7);
-    }
-}
+mod tests;

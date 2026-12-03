@@ -1,3 +1,5 @@
+use trogon_std::env::{ReadEnv, SystemEnv};
+
 use trogon_sandbox_arm64_core::{Fault, Machine};
 
 const DATA: u64 = 0x4000_2000;
@@ -197,7 +199,11 @@ impl From<Fault> for CorpusError {
 #[test]
 #[ignore = "operator-requested complete native/Wasm scalar conversion state capture"]
 fn collect_simd_scalar_integer_to_float_states() -> Result<(), CorpusError> {
-    let directory = std::path::PathBuf::from(std::env::var_os("ARM64_SIMD_SCALAR_CORPUS").ok_or(CorpusError::Fixture)?);
+    let directory = std::path::PathBuf::from(
+        SystemEnv
+            .var_os("ARM64_SIMD_SCALAR_CORPUS")
+            .ok_or(CorpusError::Fixture)?,
+    );
     std::fs::create_dir(&directory)?;
     let mut manifest = String::new();
     let mut count = 0;
@@ -248,8 +254,16 @@ fn collect_simd_scalar_integer_to_float_states() -> Result<(), CorpusError> {
 #[test]
 #[ignore = "operator-provided independent native ARM64 scalar conversion records"]
 fn scalar_conversions_match_native_hardware_records() -> Result<(), CorpusError> {
-    let input = std::fs::read(std::env::var_os("ARM64_SIMD_SCALAR_HW_INPUT").ok_or(CorpusError::Fixture)?)?;
-    let expected = std::fs::read(std::env::var_os("ARM64_SIMD_SCALAR_HW_EXPECTED").ok_or(CorpusError::Fixture)?)?;
+    let input = std::fs::read(
+        SystemEnv
+            .var_os("ARM64_SIMD_SCALAR_HW_INPUT")
+            .ok_or(CorpusError::Fixture)?,
+    )?;
+    let expected = std::fs::read(
+        SystemEnv
+            .var_os("ARM64_SIMD_SCALAR_HW_EXPECTED")
+            .ok_or(CorpusError::Fixture)?,
+    )?;
     if input.len() != 393_216 * 40 || expected.len() != 393_216 * 80 {
         return Err(CorpusError::Fixture);
     }
@@ -271,7 +285,7 @@ fn scalar_conversions_match_native_hardware_records() -> Result<(), CorpusError>
         assert_eq!(bytes, expected, "hardware scalar conversion case {index}, op={op:08x}");
         actual.extend(bytes);
     }
-    if let Some(path) = std::env::var_os("ARM64_SIMD_SCALAR_HW_ACTUAL") {
+    if let Some(path) = SystemEnv.var_os("ARM64_SIMD_SCALAR_HW_ACTUAL") {
         std::fs::write(path, actual)?;
     }
     eprintln!(

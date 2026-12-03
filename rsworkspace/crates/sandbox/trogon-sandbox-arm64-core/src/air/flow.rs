@@ -1,4 +1,6 @@
 mod graph;
+mod shader_binding;
+mod shader_envelope;
 mod state;
 mod triangle;
 mod triangle_arm;
@@ -10,6 +12,8 @@ use super::{
     ir::{Type, Value},
     metadata::Argument,
 };
+use shader_binding::ShaderBinding;
+use shader_envelope::ShaderEnvelope;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use triangle::Triangle;
@@ -308,7 +312,11 @@ pub(super) fn emit(
             "@group(0) @binding({binding}) var<storage, {access}> buf{binding}: array<{scalar}>;"
         )
         .map_err(write_failed)?;
-        bindings.push(serde_json::json!({ "group": 0, "binding": binding, "readOnly": buffer.read_only }));
+        bindings.push(ShaderBinding {
+            group: 0,
+            binding,
+            read_only: buffer.read_only,
+        });
     }
     let mut shared_words = 0u32;
     for region in &used_bindings {
@@ -366,8 +374,12 @@ pub(super) fn emit(
         }
     }
     out.push_str("default: { return; }\n}\n}\n}\n");
-    serde_json::to_vec(&serde_json::json!({"wgsl": out, "entryPoint": "main", "bindings": bindings}))
-        .map_err(|_| AirError::Invalid)
+    serde_json::to_vec(&ShaderEnvelope {
+        wgsl: out,
+        entry_point: "main",
+        bindings,
+    })
+    .map_err(|_| AirError::Invalid)
 }
 
 #[cfg(test)]

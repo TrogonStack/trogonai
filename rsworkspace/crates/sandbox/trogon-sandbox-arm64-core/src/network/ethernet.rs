@@ -1,8 +1,10 @@
+mod constants;
+
+pub(super) use constants::QUEUE_LIMIT;
+
 use smoltcp::phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken};
 use smoltcp::time::Instant;
 use std::collections::VecDeque;
-
-pub(super) const QUEUE_LIMIT: usize = 64;
 
 #[derive(Default)]
 pub(super) struct Ethernet {

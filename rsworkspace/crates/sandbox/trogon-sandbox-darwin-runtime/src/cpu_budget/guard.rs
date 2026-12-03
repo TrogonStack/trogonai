@@ -1,4 +1,4 @@
-use super::CpuStop;
+use super::CpuStopError as CpuStop;
 use anyhow::Result;
 use std::future::Future;
 use tokio::sync::watch;

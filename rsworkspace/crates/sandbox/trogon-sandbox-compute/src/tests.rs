@@ -1,8 +1,14 @@
+#[cfg(unix)]
+use std::os::unix::ffi::OsStringExt as _;
+
+use std::ffi::OsString;
+use trogon_std::env::{ReadEnv, SystemEnv};
+use wgpu::Backends;
+
 use super::*;
 
 #[test]
 fn explicit_native_backend_selection_never_widens_or_accepts_unsupported_backends() -> Result<(), DeviceError> {
-    use wgpu::Backends;
     let native = Backends::METAL | Backends::VULKAN | Backends::DX12;
     assert_eq!(selected_backends(None, native)?, native);
     assert_eq!(selected_backends(None, Backends::VULKAN)?, Backends::VULKAN);
@@ -116,7 +122,7 @@ fn transform(@builtin(global_invocation_id) id: vec3<u32>) {
 #[test]
 #[ignore = "requires exact translated tiled firmware WGSL and a native hardware compute adapter"]
 fn native_adapter_executes_exact_tiled_firmware_shader() -> Result<(), Box<dyn std::error::Error>> {
-    let path = std::env::var_os("SANDBOX_COMPUTE_TILED_WGSL").ok_or("missing translated tiled firmware WGSL")?;
+    let path = tiled_firmware_path(&SystemEnv).ok_or("missing translated tiled firmware WGSL")?;
     let shader = std::fs::read_to_string(path)?;
     let device = Device::open()?;
     eprintln!(
@@ -158,6 +164,63 @@ fn native_adapter_executes_exact_tiled_firmware_shader() -> Result<(), Box<dyn s
             actual, expected,
             "tiled output index={index}, actual={actual:#010x}, expected={expected:#010x}"
         );
+    }
+    Ok(())
+}
+
+fn tiled_firmware_path(environment: &impl ReadEnv) -> Option<OsString> {
+    environment.var_os("SANDBOX_COMPUTE_TILED_WGSL")
+}
+
+struct FixtureEnvironment(Option<OsString>);
+impl ReadEnv for FixtureEnvironment {
+    fn var(&self, key: &str) -> Result<String, std::env::VarError> {
+        self.var_os(key)
+            .ok_or(std::env::VarError::NotPresent)?
+            .into_string()
+            .map_err(std::env::VarError::NotUnicode)
+    }
+    fn var_os(&self, key: &str) -> Option<OsString> {
+        assert_eq!(key, "SANDBOX_COMPUTE_TILED_WGSL");
+        self.0.clone()
+    }
+}
+
+#[test]
+fn firmware_fixture_environment_keeps_missing_empty_and_non_unicode_paths_distinct() {
+    for path in [None, Some(OsString::new()), Some(OsString::from("firmware.wgsl"))] {
+        assert_eq!(tiled_firmware_path(&FixtureEnvironment(path.clone())), path);
+    }
+    #[cfg(unix)]
+    {
+        let path = OsString::from_vec(b"firmware-\xff.wgsl".to_vec());
+        assert_eq!(tiled_firmware_path(&FixtureEnvironment(Some(path.clone()))), Some(path));
+    }
+}
+
+#[test]
+#[ignore = "requires a hardware Metal, Vulkan or DX12 compute adapter"]
+fn native_adapter_delivers_every_mapping_callback_before_any_result_is_consumed() -> Result<(), DeviceError> {
+    let device = Device::open()?;
+    let count = device.limits().max_bindings;
+    let mut source = (0..count)
+        .map(|index| format!("@group(0) @binding({index}) var<storage, read_write> output{index}: array<u32>;\n"))
+        .collect::<String>();
+    source.push_str("@compute @workgroup_size(1) fn complete() {\n");
+    for index in 0..count {
+        source.push_str(&format!("output{index}[0] = {}u;\n", index + 1));
+    }
+    source.push('}');
+    let mut bindings = (0..count)
+        .map(|index| Binding {
+            index,
+            read_only: false,
+            bytes: vec![0; 4],
+        })
+        .collect::<Vec<_>>();
+    device.run(&source, "complete", &mut bindings, [1, 1, 1])?;
+    for (index, binding) in bindings.iter().enumerate() {
+        assert_eq!(binding.bytes, (index as u32 + 1).to_le_bytes());
     }
     Ok(())
 }

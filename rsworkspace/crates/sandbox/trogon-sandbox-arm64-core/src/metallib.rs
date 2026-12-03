@@ -1,57 +1,32 @@
+mod constants;
+
+use constants::{COMPUTE, HEADER_BYTES, RAW_MAGIC, WRAPPER_MAGIC};
+
 use std::collections::BTreeSet;
 
-const HEADER_BYTES: usize = 88;
-const COMPUTE: u8 = 2;
-const RAW_MAGIC: &[u8; 4] = b"BC\xc0\xde";
-const WRAPPER_MAGIC: &[u8; 4] = b"\xde\xc0\x17\x0b";
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum MetalLibraryError {
+    #[error("invalid Metal library header")]
     InvalidHeader,
+    #[error("invalid Metal library section range")]
     InvalidSection,
+    #[error("invalid Metal function directory")]
     InvalidFunctionDirectory,
+    #[error("invalid Metal function tag {:?}", std::str::from_utf8(.0).unwrap_or("?"))]
     InvalidTag([u8; 4]),
+    #[error("missing Metal function tag {:?}", std::str::from_utf8(.0).unwrap_or("?"))]
     MissingTag([u8; 4]),
+    #[error("invalid Metal function name")]
     InvalidName,
+    #[error("duplicate Metal compute kernel name")]
     DuplicateKernel,
+    #[error("invalid Metal function bitcode range")]
     InvalidBitcodeRange,
+    #[error("invalid LLVM bitstream header or alignment")]
     InvalidBitcode,
+    #[error("unsupported LLVM bitcode wrapper version {0}")]
     UnsupportedBitcodeWrapper(u32),
 }
-
-impl std::fmt::Display for MetalLibraryError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let description = match self {
-            Self::InvalidHeader => "invalid Metal library header",
-            Self::InvalidSection => "invalid Metal library section range",
-            Self::InvalidFunctionDirectory => "invalid Metal function directory",
-            Self::InvalidTag(tag) => {
-                return write!(
-                    f,
-                    "invalid Metal function tag {:?}",
-                    std::str::from_utf8(tag).unwrap_or("?")
-                );
-            }
-            Self::MissingTag(tag) => {
-                return write!(
-                    f,
-                    "missing Metal function tag {:?}",
-                    std::str::from_utf8(tag).unwrap_or("?")
-                );
-            }
-            Self::InvalidName => "invalid Metal function name",
-            Self::DuplicateKernel => "duplicate Metal compute kernel name",
-            Self::InvalidBitcodeRange => "invalid Metal function bitcode range",
-            Self::InvalidBitcode => "invalid LLVM bitstream header or alignment",
-            Self::UnsupportedBitcodeWrapper(version) => {
-                return write!(f, "unsupported LLVM bitcode wrapper version {version}");
-            }
-        };
-        f.write_str(description)
-    }
-}
-
-impl std::error::Error for MetalLibraryError {}
 
 #[derive(Debug)]
 pub struct ComputeKernel<'a> {
@@ -260,153 +235,4 @@ impl<'a> MetalLibrary<'a> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn tag(record: &mut Vec<u8>, key: &[u8; 4], data: &[u8]) {
-        record.extend(key);
-        record.extend((data.len() as u16).to_le_bytes());
-        record.extend(data);
-    }
-
-    fn function(name: &[u8], stage: u8, offset: u64, size: Option<u64>) -> Vec<u8> {
-        let mut record = vec![0; 4];
-        tag(&mut record, b"NAME", name);
-        tag(&mut record, b"TYPE", &[stage]);
-        let mut triple = [0u8; 24];
-        triple[16..].copy_from_slice(&offset.to_le_bytes());
-        tag(&mut record, b"OFFT", &triple);
-        if let Some(size) = size {
-            tag(&mut record, b"MDSZ", &size.to_le_bytes());
-        }
-        tag(&mut record, b"VERS", &[2, 0, 9, 0, 4, 0, 1, 0]);
-        record.extend(b"ENDT");
-        let len = record.len() as u32;
-        record[..4].copy_from_slice(&len.to_le_bytes());
-        record
-    }
-
-    fn library(records: &[Vec<u8>], modules: &[u8]) -> Vec<u8> {
-        let records_len = records.iter().map(Vec::len).sum::<usize>();
-        let mut file = vec![0; HEADER_BYTES];
-        file[..4].copy_from_slice(b"MTLB");
-        file[4..10].copy_from_slice(&[1, 128, 2, 0, 9, 0]);
-        file.extend((records.len() as u32).to_le_bytes());
-        for record in records {
-            file.extend(record);
-        }
-        file.extend(b"ENDT");
-        let start = file.len();
-        file.extend(modules);
-        let len = file.len();
-        for (at, value) in [
-            (16, len),
-            (24, HEADER_BYTES),
-            (32, records_len),
-            (40, start),
-            (56, start),
-            (72, start),
-            (80, modules.len()),
-        ] {
-            file[at..at + 8].copy_from_slice(&(value as u64).to_le_bytes());
-        }
-        file
-    }
-
-    fn wrapper(raw: &[u8]) -> Vec<u8> {
-        let mut m = WRAPPER_MAGIC.to_vec();
-        for v in [0, 20, raw.len() as u32, u32::MAX] {
-            m.extend(v.to_le_bytes());
-        }
-        m.extend(raw);
-        m.extend([0; 4]);
-        m
-    }
-
-    #[test]
-    fn lists_only_compute_entries_and_borrows_each_raw_stream() -> Result<(), MetalLibraryError> {
-        let raw = b"BC\xc0\xde\x01\x02\x03\x04";
-        let second = b"BC\xc0\xde\x05\x06\x07\x08";
-        let mut data = wrapper(raw);
-        let offset = data.len();
-        data.extend(second);
-        let file = library(
-            &[
-                function(b"vertex\0", 0, 0, Some(offset as u64)),
-                function(b"scale\0", COMPUTE, offset as u64, None),
-                function(b"bias\0", COMPUTE, 0, Some(offset as u64)),
-            ],
-            &data,
-        );
-        let library = MetalLibrary::parse(&file)?;
-        assert_eq!(
-            library.kernels().iter().map(ComputeKernel::name).collect::<Vec<_>>(),
-            ["scale", "bias"]
-        );
-        assert!(library.kernel("vertex").is_none());
-        assert_eq!(
-            library.kernel("bias").ok_or(MetalLibraryError::InvalidName)?.bitcode(),
-            raw
-        );
-        let kernel = library.kernel("scale").ok_or(MetalLibraryError::InvalidName)?;
-        assert_eq!(kernel.bitcode(), second);
-        assert_eq!(kernel.bitcode().as_ptr(), file[file.len() - second.len()..].as_ptr());
-        Ok(())
-    }
-
-    #[test]
-    fn bitcode_cannot_extend_into_a_neighboring_module() {
-        let raw = b"BC\xc0\xde\0\0\0\0";
-        let mut data = wrapper(raw);
-        let next = data.len() as u64;
-        data.extend(raw);
-        let functions = [
-            function(b"a\0", COMPUTE, 0, None),
-            function(b"b\0", COMPUTE, next, None),
-        ];
-        data[12..16].copy_from_slice(&20u32.to_le_bytes());
-        assert_eq!(
-            MetalLibrary::parse(&library(&functions, &data)).err(),
-            Some(MetalLibraryError::InvalidBitcodeRange)
-        );
-        let bad_size = [
-            function(b"a\0", COMPUTE, 0, Some(next + 1)),
-            function(b"b\0", COMPUTE, next, None),
-        ];
-        assert_eq!(
-            MetalLibrary::parse(&library(&bad_size, &data)).err(),
-            Some(MetalLibraryError::InvalidBitcodeRange)
-        );
-    }
-
-    #[test]
-    fn rejects_malformed_names_bounds_and_tag_lengths() {
-        let raw = b"BC\xc0\xde\0\0\0\0";
-        let record = function(b"ok\0", COMPUTE, 0, Some(8));
-        let valid = library(std::slice::from_ref(&record), raw);
-        for cut in 0..valid.len() {
-            assert!(MetalLibrary::parse(&valid[..cut]).is_err());
-        }
-        let mut overlap = valid.clone();
-        overlap[72..80].copy_from_slice(&88u64.to_le_bytes());
-        assert_eq!(
-            MetalLibrary::parse(&overlap).err(),
-            Some(MetalLibraryError::InvalidSection)
-        );
-        let mut oversized = valid;
-        oversized[100..102].copy_from_slice(&u16::MAX.to_le_bytes());
-        assert_eq!(
-            MetalLibrary::parse(&oversized).err(),
-            Some(MetalLibraryError::InvalidTag(*b"NAME"))
-        );
-        let repeated = library(&[record.clone(), record], raw);
-        assert_eq!(
-            MetalLibrary::parse(&repeated).err(),
-            Some(MetalLibraryError::DuplicateKernel)
-        );
-        for name in [&b"no-nul"[..], b"x\0y\0", b"\xff\0", b"\0"] {
-            let file = library(&[function(name, COMPUTE, 0, None)], raw);
-            assert_eq!(MetalLibrary::parse(&file).err(), Some(MetalLibraryError::InvalidName));
-        }
-    }
-}
+mod tests;

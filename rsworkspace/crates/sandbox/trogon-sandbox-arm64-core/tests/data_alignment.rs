@@ -1,3 +1,6 @@
+use std::io::Write;
+use trogon_std::env::{ReadEnv, SystemEnv};
+
 use trogon_sandbox_arm64_core::{Fault, Machine};
 
 #[derive(Debug, thiserror::Error)]
@@ -271,7 +274,7 @@ fn prepared(case: &Case) -> Result<Fixture, FixtureError> {
 }
 
 fn finish(fixture: &mut Fixture) -> Result<Captured, FixtureError> {
-    let corpus = std::env::var_os("ARM64_MEMORY_CORPUS").map(std::path::PathBuf::from);
+    let corpus = SystemEnv.var_os("ARM64_MEMORY_CORPUS").map(std::path::PathBuf::from);
     let input = if corpus.is_some() {
         fixture.machine.attach_read_only_disk(4096, 4096, 0, &[0])?;
         fixture.machine.set_network_link(false);
@@ -281,7 +284,6 @@ fn finish(fixture: &mut Fixture) -> Result<Captured, FixtureError> {
     };
     step(&mut fixture.machine, fixture.handler_steps + 2)?;
     if let (Some(directory), Some(input)) = (corpus, input) {
-        use std::io::Write;
         let mut identity = std::collections::hash_map::DefaultHasher::new();
         std::hash::Hasher::write(&mut identity, &input);
         let name = format!("{:016x}", std::hash::Hasher::finish(&identity));

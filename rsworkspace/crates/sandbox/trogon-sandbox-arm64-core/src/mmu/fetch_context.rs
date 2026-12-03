@@ -1,4 +1,4 @@
-use crate::{Machine, privilege::Mode};
+use crate::{Machine, processor_mode::Mode};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct FetchContext {

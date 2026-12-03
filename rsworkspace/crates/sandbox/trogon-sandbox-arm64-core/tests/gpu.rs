@@ -1,3 +1,5 @@
+use trogon_std::env::{ReadEnv, SystemEnv};
+
 use trogon_sandbox_arm64_core::{Fault, GpuConfig, Machine};
 
 fn word(req: &[u8], p: usize) -> Result<u64, Fault> {
@@ -63,7 +65,7 @@ impl BufferHost {
 #[test]
 #[ignore = "requires the assembled virtio-gpu.S buffer-only firmware"]
 fn guest_gpu_completions_reset_and_idle_forks() -> Result<(), Fault> {
-    let path = std::env::var_os("SANDBOX_ARM64_GPU_FIRMWARE").ok_or(Fault::Image)?;
+    let path = SystemEnv.var_os("SANDBOX_ARM64_GPU_FIRMWARE").ok_or(Fault::Image)?;
     let firmware = std::fs::read(path).map_err(|_| Fault::Image)?;
     let mut guest = Machine::boot(&firmware, 2)?;
     guest.attach_read_only_disk(8192, 4096, 0, &[0])?;

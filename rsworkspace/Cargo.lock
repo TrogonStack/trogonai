@@ -12741,9 +12741,11 @@ name = "trogon-sandbox-arm64-core"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "serde",
  "serde_json",
  "smoltcp",
  "thiserror 2.0.21",
+ "trogon-std",
 ]
 
 [[package]]
@@ -12872,6 +12874,7 @@ version = "0.1.0"
 dependencies = [
  "pollster",
  "thiserror 2.0.21",
+ "trogon-std",
  "wgpu",
 ]
 
@@ -12994,6 +12997,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "thiserror 2.0.21",
  "tokio",
  "tokio-util",
  "trogon-sandbox-actor-agent",
@@ -13386,6 +13390,8 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

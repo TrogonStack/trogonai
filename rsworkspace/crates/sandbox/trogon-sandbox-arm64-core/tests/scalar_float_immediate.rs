@@ -1,3 +1,5 @@
+use trogon_std::env::{ReadEnv, SystemEnv};
+
 use trogon_sandbox_arm64_core::{Fault, Machine};
 
 const DATA: u64 = 0x4000_2000;
@@ -149,7 +151,7 @@ impl From<Fault> for CorpusError {
 #[test]
 #[ignore = "operator-requested complete native/Wasm FMOV immediate state capture"]
 fn collect_float_immediate_states() -> Result<(), CorpusError> {
-    let directory = std::path::PathBuf::from(std::env::var_os("ARM64_FMOV_CORPUS").ok_or(CorpusError::Fixture)?);
+    let directory = std::path::PathBuf::from(SystemEnv.var_os("ARM64_FMOV_CORPUS").ok_or(CorpusError::Fixture)?);
     std::fs::create_dir(&directory)?;
     let mut manifest = String::new();
     let mut count = 0;
@@ -185,8 +187,8 @@ fn collect_float_immediate_states() -> Result<(), CorpusError> {
 #[test]
 #[ignore = "operator-provided independent native ARM64 FMOV immediate records"]
 fn immediate_moves_match_native_hardware_records() -> Result<(), CorpusError> {
-    let input = std::fs::read(std::env::var_os("ARM64_FMOV_HW_INPUT").ok_or(CorpusError::Fixture)?)?;
-    let expected = std::fs::read(std::env::var_os("ARM64_FMOV_HW_EXPECTED").ok_or(CorpusError::Fixture)?)?;
+    let input = std::fs::read(SystemEnv.var_os("ARM64_FMOV_HW_INPUT").ok_or(CorpusError::Fixture)?)?;
+    let expected = std::fs::read(SystemEnv.var_os("ARM64_FMOV_HW_EXPECTED").ok_or(CorpusError::Fixture)?)?;
     if input.len() != 65_536 * 32 || expected.len() != 65_536 * 72 {
         return Err(CorpusError::Fixture);
     }
@@ -207,7 +209,7 @@ fn immediate_moves_match_native_hardware_records() -> Result<(), CorpusError> {
         assert_eq!(bytes, expected, "FMOV immediate hardware case {index}, op={op:08x}");
         actual.extend(bytes);
     }
-    if let Some(path) = std::env::var_os("ARM64_FMOV_HW_ACTUAL") {
+    if let Some(path) = SystemEnv.var_os("ARM64_FMOV_HW_ACTUAL") {
         std::fs::write(path, actual)?;
     }
     eprintln!("FMOV immediate hardware records: 65,536 cases, zero mismatches");

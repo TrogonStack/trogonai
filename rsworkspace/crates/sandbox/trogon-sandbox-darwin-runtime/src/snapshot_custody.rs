@@ -51,14 +51,9 @@ pub struct ColdDiskSnapshots {
     pub max_bytes_per_tenant: Option<u64>,
 }
 
-#[derive(Debug)]
-pub(crate) struct PublicationPending;
-impl std::fmt::Display for PublicationPending {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("snapshot publication is awaiting receipt handoff")
-    }
-}
-impl std::error::Error for PublicationPending {}
+#[derive(Debug, thiserror::Error)]
+#[error("snapshot publication is awaiting receipt handoff")]
+pub(crate) struct PublicationPendingError;
 
 #[derive(Clone)]
 pub(crate) struct Store {
@@ -187,7 +182,7 @@ impl Store {
             "snapshot conflict or expiry"
         );
         if state.pending.get(&capture.id) == Some(&record.receipt.reference) {
-            return Err(PublicationPending.into());
+            return Err(PublicationPendingError.into());
         }
         Ok(Some(record.receipt))
     }
@@ -228,7 +223,7 @@ impl Store {
                 "snapshot conflict or expiry"
             );
             if state.pending.get(&capture.id) == Some(&record.receipt.reference) {
-                return Err(PublicationPending.into());
+                return Err(PublicationPendingError.into());
             }
             return Ok(Publication::existing(record.receipt));
         }

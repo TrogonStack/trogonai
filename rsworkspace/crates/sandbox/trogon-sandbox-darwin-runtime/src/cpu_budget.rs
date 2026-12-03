@@ -1,3 +1,8 @@
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use crate::constants::SAMPLE_INTERVAL;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use anyhow::Context as _;
+
 mod guard;
 pub(crate) use guard::CaptureBudget;
 #[cfg(target_os = "linux")]
@@ -5,30 +10,19 @@ mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CpuStop {
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum CpuStopError {
+    #[error("guest CPU budget exhausted")]
     Exhausted,
+    #[error("guest CPU accounting unavailable")]
     AccountingLost,
 }
-
-impl std::fmt::Display for CpuStop {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str(match self {
-            Self::Exhausted => "guest CPU budget exhausted",
-            Self::AccountingLost => "guest CPU accounting unavailable",
-        })
-    }
-}
-impl std::error::Error for CpuStop {}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-const SAMPLE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(250);
 
 pub(crate) async fn supervise(
     backend: crate::preflight::Backend,
     child: std::sync::Arc<tokio::sync::Mutex<tokio::process::Child>>,
     budget: std::time::Duration,
-    outcome: tokio::sync::watch::Sender<Option<CpuStop>>,
+    outcome: tokio::sync::watch::Sender<Option<CpuStopError>>,
 ) -> anyhow::Result<Option<tokio::task::JoinHandle<()>>> {
     if backend != crate::preflight::Backend::Wasmtime {
         return Ok(None);
@@ -40,7 +34,6 @@ pub(crate) async fn supervise(
     }
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        use anyhow::Context as _;
         let pid = child
             .lock()
             .await
@@ -61,8 +54,8 @@ pub(crate) async fn supervise(
                         tokio::time::sleep(SAMPLE_INTERVAL).await;
                         continue;
                     }
-                    Ok(_) => CpuStop::Exhausted,
-                    Err(_) => CpuStop::AccountingLost,
+                    Ok(_) => CpuStopError::Exhausted,
+                    Err(_) => CpuStopError::AccountingLost,
                 };
                 outcome.send_replace(Some(reason));
                 let mut engine = child.lock().await;
@@ -72,3 +65,6 @@ pub(crate) async fn supervise(
         })))
     }
 }
+
+#[cfg(test)]
+mod tests;

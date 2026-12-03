@@ -1,3 +1,5 @@
+use trogon_std::env::{ReadEnv, SystemEnv};
+
 use std::error::Error;
 
 use trogon_sandbox_arm64_core::Machine;
@@ -5,8 +7,16 @@ use trogon_sandbox_arm64_core::Machine;
 #[test]
 #[ignore = "requires operator-provided batched firmware and hardware result records"]
 fn scalar_sqrt_full_hardware_corpus_matches_architectural_results() -> Result<(), Box<dyn Error>> {
-    let image = std::fs::read(std::env::var_os("SANDBOX_FSQRT_FIRMWARE").ok_or("missing FSQRT firmware")?)?;
-    let expected = std::fs::read(std::env::var_os("SANDBOX_FSQRT_EXPECTED").ok_or("missing FSQRT hardware records")?)?;
+    let image = std::fs::read(
+        SystemEnv
+            .var_os("SANDBOX_FSQRT_FIRMWARE")
+            .ok_or("missing FSQRT firmware")?,
+    )?;
+    let expected = std::fs::read(
+        SystemEnv
+            .var_os("SANDBOX_FSQRT_EXPECTED")
+            .ok_or("missing FSQRT hardware records")?,
+    )?;
     assert_eq!(expected.len(), 120_768 * 16);
     let mut machine = Machine::boot(&image, 8).map_err(|error| format!("boot: {error:?}"))?;
     let mut output = Vec::new();

@@ -9,3 +9,6 @@ pub(crate) const LEASE_PREFIX: &str = "guest-";
 pub(crate) const NOFOLLOW: libc::c_int = libc::O_NOFOLLOW_ANY;
 #[cfg(not(target_os = "macos"))]
 pub(crate) const NOFOLLOW: libc::c_int = libc::O_NOFOLLOW;
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) const SAMPLE_INTERVAL: Duration = Duration::from_millis(250);

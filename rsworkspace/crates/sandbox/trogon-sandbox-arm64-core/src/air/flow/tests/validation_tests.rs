@@ -1,4 +1,5 @@
 use super::*;
+use crate::air::ir::Coordinate;
 
 #[test]
 fn phi_fast_math_tail_rejects_non_float_unknown_flags_and_missing_incoming_values() {
@@ -86,7 +87,6 @@ fn backedge_phi_swap_reads_old_values_before_writing_either_destination() -> Res
 
 #[test]
 fn tiled_barriers_require_a_uniform_branch_and_workgroup_memory_scope() {
-    use crate::air::ir::Coordinate;
     let types = [
         Type::Int(32),
         Type::Void,
@@ -225,5 +225,24 @@ fn entry_layout_contains_only_referenced_storage_bindings() -> Result<()> {
     let shader = envelope["wgsl"].as_str().ok_or(AirError::Invalid)?;
     assert!(shader.contains("@binding(4)"));
     assert!(!shader.contains("@binding(7)"));
+    Ok(())
+}
+
+#[test]
+fn shader_envelope_preserves_json_field_names_and_order() -> Result<()> {
+    let envelope = ShaderEnvelope {
+        wgsl: String::from("shader\n"),
+        entry_point: "main",
+        bindings: vec![ShaderBinding {
+            group: 0,
+            binding: 4,
+            read_only: true,
+        }],
+    };
+    let bytes = serde_json::to_vec(&envelope).map_err(|_| AirError::Invalid)?;
+    assert_eq!(
+        bytes,
+        br#"{"wgsl":"shader\n","entryPoint":"main","bindings":[{"group":0,"binding":4,"readOnly":true}]}"#
+    );
     Ok(())
 }

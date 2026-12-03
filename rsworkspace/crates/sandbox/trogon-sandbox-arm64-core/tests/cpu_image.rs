@@ -4,13 +4,13 @@ mod common;
 use trogon_sandbox_arm64_core::{Fault, Machine};
 
 #[path = "cpu_image/features.rs"]
-mod features;
+mod features_tests;
 #[path = "cpu_image/floating.rs"]
-mod floating;
+mod floating_tests;
 #[path = "cpu_image/integer_simd.rs"]
-mod integer_simd;
+mod integer_simd_tests;
 #[path = "cpu_image/system.rs"]
-mod system;
+mod system_tests;
 
 fn image(code: &[u32]) -> Vec<u8> {
     let mut data = vec![0u8; 64];

@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 flate2.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 smoltcp = { version = "=0.13.1", default-features = false, features = ["std", "medium-ethernet", "proto-ipv4", "proto-dhcpv4", "socket-tcp"] }
@@ -20,3 +21,6 @@ smoltcp = { version = "=0.13.1", default-features = false, features = ["std", "m
 [features]
 boot-observation = []
 boot-observation-v2 = ["boot-observation"]
+
+[dev-dependencies]
+trogon-std.workspace = true

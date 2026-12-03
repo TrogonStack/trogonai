@@ -1,3 +1,5 @@
+use trogon_std::env::{ReadEnv, SystemEnv};
+
 use std::error::Error;
 
 use trogon_sandbox_arm64_core::Machine;
@@ -5,10 +7,15 @@ use trogon_sandbox_arm64_core::Machine;
 #[test]
 #[ignore = "requires operator-provided batched firmware and hardware result records"]
 fn scalar_arithmetic_full_hardware_corpus_matches_architectural_results() -> Result<(), Box<dyn Error>> {
-    let image =
-        std::fs::read(std::env::var_os("SANDBOX_FP_ARITHMETIC_FIRMWARE").ok_or("missing FP_ARITHMETIC firmware")?)?;
+    let image = std::fs::read(
+        SystemEnv
+            .var_os("SANDBOX_FP_ARITHMETIC_FIRMWARE")
+            .ok_or("missing FP_ARITHMETIC firmware")?,
+    )?;
     let expected = std::fs::read(
-        std::env::var_os("SANDBOX_FP_ARITHMETIC_EXPECTED").ok_or("missing FP_ARITHMETIC hardware records")?,
+        SystemEnv
+            .var_os("SANDBOX_FP_ARITHMETIC_EXPECTED")
+            .ok_or("missing FP_ARITHMETIC hardware records")?,
     )?;
     assert_eq!(expected.len(), 163_840 * 16);
     let mut machine = Machine::boot(&image, 16).map_err(|error| format!("boot: {error:?}"))?;
@@ -31,7 +38,7 @@ fn scalar_arithmetic_full_hardware_corpus_matches_architectural_results() -> Res
         expected.len(),
         "incomplete or excess architectural results"
     );
-    if let Some(path) = std::env::var_os("SANDBOX_FP_ARITHMETIC_ACTUAL") {
+    if let Some(path) = SystemEnv.var_os("SANDBOX_FP_ARITHMETIC_ACTUAL") {
         std::fs::write(path, &output)?;
     }
     for (index, (actual, expected)) in output

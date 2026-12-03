@@ -1,8 +1,9 @@
+use trogon_sandbox_contract::{GuestArchitecture, GuestExecutionMode, GuestOs, GuestTarget};
+
 use super::*;
 
 #[tokio::test]
 async fn reconnect_preserves_explicit_software_emulation() -> TestResult {
-    use trogon_sandbox_contract::{GuestArchitecture, GuestExecutionMode, GuestOs, GuestTarget};
     let guest = GuestTarget {
         os: GuestOs::Darwin,
         architecture: GuestArchitecture::Arm64,

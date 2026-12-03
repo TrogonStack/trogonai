@@ -1,3 +1,5 @@
+use trogon_std::env::{ReadEnv, SystemEnv};
+
 use std::error::Error;
 
 use trogon_sandbox_arm64_core::Machine;
@@ -5,9 +7,16 @@ use trogon_sandbox_arm64_core::Machine;
 #[test]
 #[ignore = "requires operator-provided batched firmware and hardware result records"]
 fn scalar_compare_full_hardware_corpus_matches_architectural_results() -> Result<(), Box<dyn Error>> {
-    let image = std::fs::read(std::env::var_os("SANDBOX_FP_COMPARE_FIRMWARE").ok_or("missing FP_COMPARE firmware")?)?;
-    let expected =
-        std::fs::read(std::env::var_os("SANDBOX_FP_COMPARE_EXPECTED").ok_or("missing FP_COMPARE hardware records")?)?;
+    let image = std::fs::read(
+        SystemEnv
+            .var_os("SANDBOX_FP_COMPARE_FIRMWARE")
+            .ok_or("missing FP_COMPARE firmware")?,
+    )?;
+    let expected = std::fs::read(
+        SystemEnv
+            .var_os("SANDBOX_FP_COMPARE_EXPECTED")
+            .ok_or("missing FP_COMPARE hardware records")?,
+    )?;
     assert_eq!(expected.len(), 327_680 * 16);
     let mut machine = Machine::boot(&image, 32).map_err(|error| format!("boot: {error:?}"))?;
     let mut output = Vec::new();
@@ -29,7 +38,7 @@ fn scalar_compare_full_hardware_corpus_matches_architectural_results() -> Result
         expected.len(),
         "incomplete or excess architectural results"
     );
-    if let Some(path) = std::env::var_os("SANDBOX_FP_COMPARE_ACTUAL") {
+    if let Some(path) = SystemEnv.var_os("SANDBOX_FP_COMPARE_ACTUAL") {
         std::fs::write(path, &output)?;
     }
     for (index, (actual, expected)) in output

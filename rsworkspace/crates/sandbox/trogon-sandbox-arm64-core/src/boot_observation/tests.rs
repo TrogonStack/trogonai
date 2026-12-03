@@ -1,6 +1,8 @@
 use super::*;
-use crate::{Fault, privilege::Mode};
+use crate::{Fault, processor_mode::Mode};
 use std::collections::BTreeMap;
+use std::io::Write;
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 const THREAD: u64 = 0xffff_fe00_1000_0000;
 const THREAD_RO: u64 = THREAD + 0x10000;
@@ -397,9 +399,9 @@ fn table_budget_reserves_four_walk_slots_before_any_pte_read() -> Result<(), Fau
 #[test]
 #[ignore = "requires an explicit new synthetic fixture output directory"]
 fn emit_synthetic_boot_observation_fixture() -> Result<(), Box<dyn std::error::Error>> {
-    use std::io::Write;
     let output = std::path::PathBuf::from(
-        std::env::var_os("SANDBOX_BOOT_OBSERVATION_SYNTHETIC_OUT")
+        SystemEnv
+            .var_os("SANDBOX_BOOT_OBSERVATION_SYNTHETIC_OUT")
             .ok_or("explicit synthetic output directory required")?,
     );
     let fixture = Fixture::new().map_err(|_| std::io::Error::other("synthetic fixture construction failed"))?;
@@ -636,9 +638,9 @@ fn v2_success_keeps_original_caps_and_base_sampling_then_name_order() -> Result<
 #[test]
 #[ignore = "requires an explicit new synthetic fixture output directory"]
 fn emit_synthetic_boot_observation_v2_fixture() -> Result<(), Box<dyn std::error::Error>> {
-    use std::io::Write;
     let output = std::path::PathBuf::from(
-        std::env::var_os("SANDBOX_BOOT_OBSERVATION_SYNTHETIC_OUT")
+        SystemEnv
+            .var_os("SANDBOX_BOOT_OBSERVATION_SYNTHETIC_OUT")
             .ok_or("explicit synthetic output directory required")?,
     );
     let fixture =

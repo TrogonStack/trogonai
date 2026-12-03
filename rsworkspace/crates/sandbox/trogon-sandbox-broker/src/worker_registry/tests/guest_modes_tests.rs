@@ -1,11 +1,11 @@
+use trogon_sandbox_contract::{
+    GuestAccelerator, GuestArchitecture, GuestExecutionMode, GuestOs, GuestRuntime, GuestTarget,
+};
+
 use super::*;
 
 #[tokio::test]
 async fn guest_selection_requires_a_matching_targeted_worker() -> Result<(), Box<dyn std::error::Error>> {
-    use trogon_sandbox_contract::{
-        GuestAccelerator, GuestArchitecture, GuestExecutionMode, GuestOs, GuestRuntime, GuestTarget,
-    };
-
     let registry = InMemoryWorkerRegistry::new(Duration::from_secs(30));
     let provider = ProviderKind::DarwinVm;
     for (name, mode, tier, protocol) in [
@@ -178,7 +178,6 @@ async fn guest_selection_requires_a_matching_targeted_worker() -> Result<(), Box
 
 #[tokio::test]
 async fn software_emulation_cannot_satisfy_a_hardware_isolation_floor() -> Result<(), Box<dyn std::error::Error>> {
-    use trogon_sandbox_contract::{GuestArchitecture, GuestExecutionMode, GuestOs, GuestTarget};
     let registry = InMemoryWorkerRegistry::new(Duration::from_secs(30));
     let provider = ProviderKind::DarwinVm;
     let target = GuestTarget {

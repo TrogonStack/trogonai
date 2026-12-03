@@ -1,4 +1,4 @@
-use crate::{Fault, Machine, privilege::Mode};
+use crate::{Fault, Machine, processor_mode::Mode};
 
 const MSR_FPCR_X0: u32 = 0xd51b_4400;
 const MSR_FPSR_X0: u32 = 0xd51b_4420;

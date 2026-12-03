@@ -1,9 +1,8 @@
-use crate::{Fault, Machine, UART};
+mod constants;
 
-const RX_IRQ: u16 = 1 << 4;
-const TX_IRQ: u16 = 1 << 5;
-const TIMEOUT_IRQ: u16 = 1 << 6;
-const FIFO_DEPTH: usize = 16;
+use constants::{FIFO_DEPTH, RX_IRQ, TIMEOUT_IRQ, TX_IRQ};
+
+use crate::{Fault, Machine, UART};
 
 pub(crate) struct Uart {
     integer_divisor: u16,

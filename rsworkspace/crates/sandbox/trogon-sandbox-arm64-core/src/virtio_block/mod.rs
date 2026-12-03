@@ -1,3 +1,7 @@
+mod constants;
+
+use constants::{MAX_PRIVATE_SECTORS, MAX_TRANSFER, SECTOR};
+
 #[cfg(any(target_arch = "wasm32", test))]
 mod disk_snapshot;
 mod pci;
@@ -11,9 +15,6 @@ use std::collections::BTreeMap;
 use crate::virtio_pci::Transport;
 use crate::{Fault, rom::Rom};
 
-const SECTOR: usize = 512;
-const MAX_TRANSFER: usize = 2 << 20;
-const MAX_PRIVATE_SECTORS: usize = (128 << 20) / SECTOR;
 #[derive(Default)]
 pub(crate) struct BlockDevice {
     capacity: u64,

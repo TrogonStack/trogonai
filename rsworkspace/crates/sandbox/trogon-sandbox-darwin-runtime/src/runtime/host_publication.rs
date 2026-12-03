@@ -50,7 +50,7 @@ async fn publish_after<Completion: Send + 'static>(
         .await?;
     }
     let (reply, receipt) = tokio::sync::oneshot::channel::<Result<NativeSnapshotReceipt>>();
-    let (commit, decision) = std::sync::mpsc::channel::<tokio::sync::oneshot::Sender<Result<()>>>();
+    let (commit, decision) = std::sync::mpsc::sync_channel::<tokio::sync::oneshot::Sender<Result<()>>>(1);
     let _publisher = tokio::task::spawn_blocking(move || {
         let prepared: Result<_> = (|| {
             let publication = store.publish_owned(capture, &path, policy);

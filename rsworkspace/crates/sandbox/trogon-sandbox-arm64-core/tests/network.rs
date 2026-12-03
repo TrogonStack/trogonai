@@ -1,3 +1,5 @@
+use trogon_std::env::{ReadEnv, SystemEnv};
+
 use trogon_sandbox_arm64_core::{Fault, Machine};
 
 fn output(machine: &mut Machine, expected: &[u8]) -> Result<(), Fault> {
@@ -16,7 +18,7 @@ fn output(machine: &mut Machine, expected: &[u8]) -> Result<(), Fault> {
 #[test]
 #[ignore = "requires the assembled virtio-net.S firmware"]
 fn ethernet_queue_completions_wake_the_guest_and_fork_independently() -> Result<(), Fault> {
-    let path = std::env::var_os("SANDBOX_ARM64_NET_FIRMWARE").ok_or(Fault::Image)?;
+    let path = SystemEnv.var_os("SANDBOX_ARM64_NET_FIRMWARE").ok_or(Fault::Image)?;
     let firmware = std::fs::read(path).map_err(|_| Fault::Image)?;
     let mut guest = Machine::boot(&firmware, 2)?;
     guest.attach_read_only_disk(8192, 4096, 0, &[0])?;

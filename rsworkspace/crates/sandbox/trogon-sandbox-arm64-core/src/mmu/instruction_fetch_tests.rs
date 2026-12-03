@@ -1,5 +1,10 @@
 use super::*;
 use crate::telemetry::instruction_translation::walks;
+use std::{
+    io::Write,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 fn mapped_machine(page_shift: u32) -> Result<Machine, Fault> {
     let mut image = vec![0; 68];
@@ -316,9 +321,7 @@ fn retain_fetch_case(machine: &Machine, address: u64) -> Result<(), ArtifactErro
 }
 
 fn retain_fetch_steps(machine: &Machine, address: u64, steps: usize) -> Result<(), ArtifactError> {
-    use std::io::Write;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    let Some(directory) = std::env::var_os("ARM64_FETCH_MEMO_CORPUS") else {
+    let Some(directory) = SystemEnv.var_os("ARM64_FETCH_MEMO_CORPUS") else {
         return Ok(());
     };
     static NEXT: AtomicUsize = AtomicUsize::new(0);
@@ -347,8 +350,12 @@ fn retain_fetch_steps(machine: &Machine, address: u64, steps: usize) -> Result<(
 #[test]
 #[ignore = "requires operator-provided synthetic16KiB initial and expected states"]
 fn instruction_fetch_memo_synthetic_native_matches_frozen_baseline_state() -> Result<(), ArtifactError> {
-    let initial = std::fs::read(std::env::var_os("ARM64_FETCH_MEMO_INITIAL_STATE").ok_or(Fault::Snapshot)?)?;
-    let expected = std::fs::read(std::env::var_os("ARM64_FETCH_MEMO_EXPECTED").ok_or(Fault::Snapshot)?)?;
+    let initial = std::fs::read(
+        SystemEnv
+            .var_os("ARM64_FETCH_MEMO_INITIAL_STATE")
+            .ok_or(Fault::Snapshot)?,
+    )?;
+    let expected = std::fs::read(SystemEnv.var_os("ARM64_FETCH_MEMO_EXPECTED").ok_or(Fault::Snapshot)?)?;
     let mut machine = Machine::restore(&initial)?;
     machine.attach_read_only_disk(4096, 4096, 0, &[0])?;
     let before = walks();

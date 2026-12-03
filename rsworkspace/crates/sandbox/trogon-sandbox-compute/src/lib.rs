@@ -1,7 +1,10 @@
 pub mod commands;
+mod constants;
 mod shader;
 #[cfg(test)]
 mod tests;
+
+use constants::{GPU_TIMEOUT, MAX_BUFFER_BYTES, MAX_DISPATCH_BYTES, MAX_GROUPS};
 
 use std::{
     borrow::Cow,
@@ -10,13 +13,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
-    time::Duration,
 };
-
-const MAX_BUFFER_BYTES: u32 = 64 << 20;
-const MAX_DISPATCH_BYTES: u64 = 128 << 20;
-const MAX_GROUPS: u64 = 65_536;
-const GPU_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, thiserror::Error)]
 pub enum DeviceError {
@@ -169,7 +166,7 @@ impl Device {
         let (command, readbacks) = self.scoped(|| self.prepare(shader, entry, bindings, groups))?;
         let views = self.scoped(|| {
             let submission = self.queue.submit([command]);
-            let (send, receive) = mpsc::channel();
+            let (send, receive) = mpsc::sync_channel(readbacks.len());
             for (_, buffer) in &readbacks {
                 let send = send.clone();
                 buffer.slice(..).map_async(wgpu::MapMode::Read, move |result| {

@@ -1,3 +1,8 @@
+use testcontainers_modules::testcontainers::core::{
+    error::{TestcontainersError, WaitContainerError},
+    logs::WaitLogError,
+};
+
 #[test]
 fn password_environment_value_is_a_quoted_nats_string_and_preserves_raw_password()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -34,10 +39,6 @@ fn password_environment_value_uses_only_nats_supported_escapes() -> Result<(), B
 
 #[test]
 fn password_environment_value_redacts_raw_and_encoded_startup_logs() -> Result<(), Box<dyn std::error::Error>> {
-    use testcontainers_modules::testcontainers::core::{
-        error::{TestcontainersError, WaitContainerError},
-        logs::WaitLogError,
-    };
     for raw_password in ["public123value", "public\\quote\"\u{1}value"] {
         let value = super::PasswordEnvironmentValue::new(trogon_std::secret_string::SecretString::new(raw_password)?)?;
         let raw = format!(

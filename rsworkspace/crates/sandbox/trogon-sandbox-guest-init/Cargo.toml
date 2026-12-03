@@ -10,6 +10,8 @@ description = "PID 1 for OCI-derived Firecracker guests and the parsing of its k
 workspace = true
 
 [dependencies]
+tracing.workspace = true
+tracing-subscriber.workspace = true
 thiserror = { workspace = true }
 
 # Only the Linux build mounts filesystems; other targets build a stub.

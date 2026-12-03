@@ -1,13 +1,12 @@
+mod constants;
+
+use constants::{FULL, INVALID, MISSING, UNSUPPORTED};
+
 use super::config::GpuConfig;
 use std::{
     collections::{BTreeMap, BTreeSet},
     ops::Range,
 };
-
-const INVALID: i32 = -22;
-const MISSING: i32 = -2;
-const FULL: i32 = -28;
-const UNSUPPORTED: i32 = -95;
 
 #[derive(Clone)]
 pub(super) enum Object {

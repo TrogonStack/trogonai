@@ -1,6 +1,9 @@
+mod constants;
+
+pub(crate) use constants::MAX_QUEUE;
+
 use crate::Fault;
 use std::ops::Range;
-pub(crate) const MAX_QUEUE: u16 = 128;
 
 pub(crate) struct Queue {
     pub size: u16,

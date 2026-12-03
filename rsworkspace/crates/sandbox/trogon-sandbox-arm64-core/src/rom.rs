@@ -1,3 +1,7 @@
+mod constants;
+
+pub use constants::DISK_BASE;
+
 use crate::Fault;
 use std::io::Read;
 
@@ -5,8 +9,6 @@ enum Encoding {
     Raw,
     Deflate,
 }
-
-pub const DISK_BASE: u64 = 0x10_0000_0000;
 
 pub struct Rom {
     pub size: u64,

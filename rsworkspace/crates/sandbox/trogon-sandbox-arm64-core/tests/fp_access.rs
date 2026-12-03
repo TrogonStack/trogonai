@@ -1,3 +1,5 @@
+use trogon_std::env::{ReadEnv, SystemEnv};
+
 #[path = "support/normal.rs"]
 mod common;
 
@@ -353,8 +355,11 @@ impl From<Fault> for CorpusError {
 #[test]
 #[ignore = "operator-requested complete native/Wasm scalar conversion FPEN state capture"]
 fn collect_scalar_conversion_access_states() -> Result<(), CorpusError> {
-    let directory =
-        std::path::PathBuf::from(std::env::var_os("ARM64_SIMD_SCALAR_ACCESS_CORPUS").ok_or(CorpusError::Directory)?);
+    let directory = std::path::PathBuf::from(
+        SystemEnv
+            .var_os("ARM64_SIMD_SCALAR_ACCESS_CORPUS")
+            .ok_or(CorpusError::Directory)?,
+    );
     std::fs::create_dir(&directory)?;
     let mut manifest = String::new();
     let mut count = 0;
@@ -409,8 +414,11 @@ fn every_scalar_float_immediate_decodes_before_fp_access_is_checked() -> Result<
 #[test]
 #[ignore = "operator-requested complete native/Wasm FMOV immediate FPEN state capture"]
 fn collect_float_immediate_access_states() -> Result<(), CorpusError> {
-    let directory =
-        std::path::PathBuf::from(std::env::var_os("ARM64_FMOV_ACCESS_CORPUS").ok_or(CorpusError::Directory)?);
+    let directory = std::path::PathBuf::from(
+        SystemEnv
+            .var_os("ARM64_FMOV_ACCESS_CORPUS")
+            .ok_or(CorpusError::Directory)?,
+    );
     std::fs::create_dir(&directory)?;
     let mut manifest = String::new();
     let mut count = 0;

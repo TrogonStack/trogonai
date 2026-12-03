@@ -12,3 +12,6 @@ workspace = true
 wgpu.workspace = true
 pollster.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+trogon-std.workspace = true

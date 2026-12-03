@@ -1,8 +1,10 @@
+mod constants;
+
+use constants::FIELD_LIMIT;
+
 use super::{AirError, Record};
 use std::collections::BTreeMap;
 use std::sync::Arc;
-
-const FIELD_LIMIT: usize = 1 << 18;
 
 struct Bits<'a> {
     input: &'a [u8],

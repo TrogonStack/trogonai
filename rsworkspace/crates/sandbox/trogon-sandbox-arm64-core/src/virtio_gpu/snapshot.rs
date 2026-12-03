@@ -1,10 +1,13 @@
+mod constants;
+
+use constants::PAGE;
+
 use super::{GpuConfig, GpuDevice};
 use crate::{
     Fault,
     virtio_pci::{GPU, Transport, take},
 };
 
-const PAGE: usize = 4096;
 impl GpuDevice {
     pub fn snapshot(&self) -> Vec<u8> {
         if self.busy() {

@@ -1,4 +1,8 @@
 use crate::{Fault, Machine, UART};
+use crate::{
+    gic::{DISTRIBUTOR, REDISTRIBUTOR},
+    virtio_pci::{BAR_WINDOW, BAR_WINDOW_BYTES, ECAM, ECAM_BYTES},
+};
 use std::io::Read;
 
 #[derive(Default)]
@@ -13,7 +17,6 @@ impl Tree {
     }
 
     fn interrupt_controller(&mut self) {
-        use crate::gic::{DISTRIBUTOR, REDISTRIBUTOR};
         self.node(&format!("interrupt-controller@{DISTRIBUTOR:x}"));
         self.property("compatible", b"arm,gic-v3\0");
         self.property("interrupt-controller", &[]);
@@ -32,7 +35,6 @@ impl Tree {
     }
 
     fn pci_host(&mut self) {
-        use crate::virtio_pci::{BAR_WINDOW, BAR_WINDOW_BYTES, ECAM, ECAM_BYTES};
         self.node(&format!("pcie@{ECAM:x}"));
         self.property("compatible", b"pci-host-ecam-generic\0");
         self.property("device_type", b"pci\0");

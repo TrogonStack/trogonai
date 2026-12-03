@@ -1,10 +1,18 @@
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(target_arch = "wasm32")]
 mod abi;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "abi/mod.rs"]
+mod abi_tests;
+mod access;
 pub mod air;
 #[cfg(any(target_arch = "wasm32", test))]
 mod boot_tree;
+mod comparator;
+mod constants;
 mod cpu;
+mod cpu_state;
 mod debug;
+mod debug_registers;
 mod exclusive;
 mod float;
 mod gic;
@@ -15,21 +23,25 @@ mod mmu;
 mod network;
 #[cfg(test)]
 mod physical_read_tests;
-mod privilege;
+mod processor_mode;
+mod reservation;
 mod rom;
 mod simd;
 mod snapshot;
 #[cfg(test)]
 mod telemetry;
 mod timer;
+mod timer_state;
+mod translation_registers;
 mod uart;
 mod virtio_block;
 mod virtio_gpu;
 mod virtio_net;
 mod virtio_pci;
 mod virtqueue;
+mod wait_kind;
 
-pub use mmu::Access;
+pub use access::Access;
 use std::collections::VecDeque;
 pub use virtio_gpu::GpuConfig;
 
@@ -61,7 +73,7 @@ pub struct Machine {
     uart: uart::Uart,
 }
 
-pub const UART: u64 = 0x0900_0000;
+pub use constants::UART;
 
 impl Machine {
     pub fn attach_read_only_disk(
@@ -289,3 +301,8 @@ pub use virtio_gpu::{ComputeProtocol, ComputeReply};
 
 #[cfg(all(feature = "boot-observation", any(target_arch = "wasm32", test)))]
 mod boot_observation;
+
+#[cfg(all(feature = "boot-observation", any(target_arch = "wasm32", test)))]
+mod observation_policy;
+#[cfg(all(feature = "boot-observation", any(target_arch = "wasm32", test)))]
+mod observation_refusal;

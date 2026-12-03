@@ -1,5 +1,7 @@
+use trogon_std::env::{ReadEnv, SystemEnv};
+
 #[path = "single_structure/access.rs"]
-mod access;
+mod access_tests;
 
 #[path = "support/normal.rs"]
 mod common;
@@ -318,8 +320,11 @@ fn retain_case(
 #[test]
 #[ignore = "operator-requested complete native/Wasm synthetic state capture"]
 fn collect_single_structure_full_states() -> Result<(), CorpusError> {
-    let directory =
-        std::path::PathBuf::from(std::env::var_os("ARM64_SINGLE_STRUCTURE_CORPUS").ok_or(CorpusError::Directory)?);
+    let directory = std::path::PathBuf::from(
+        SystemEnv
+            .var_os("ARM64_SINGLE_STRUCTURE_CORPUS")
+            .ok_or(CorpusError::Directory)?,
+    );
     std::fs::create_dir(&directory)?;
     let mut index = Vec::new();
     for registers in 1..=4 {
@@ -478,7 +483,7 @@ fn collect_single_structure_full_states() -> Result<(), CorpusError> {
             }
         }
     }
-    if std::env::var_os("ARM64_SINGLE_STRUCTURE_ENCODINGS").is_some() {
+    if SystemEnv.var_os("ARM64_SINGLE_STRUCTURE_ENCODINGS").is_some() {
         for op in native_opcodes()? {
             for pattern in 0..3 {
                 retain_case(
@@ -500,7 +505,9 @@ fn collect_single_structure_full_states() -> Result<(), CorpusError> {
 }
 
 fn native_opcodes() -> Result<Vec<u32>, CorpusError> {
-    let path = std::env::var_os("ARM64_SINGLE_STRUCTURE_ENCODINGS").ok_or(CorpusError::OracleFixture)?;
+    let path = SystemEnv
+        .var_os("ARM64_SINGLE_STRUCTURE_ENCODINGS")
+        .ok_or(CorpusError::OracleFixture)?;
     let rows: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
     let opcodes = rows
         .as_array()
@@ -533,7 +540,9 @@ fn native_fixture(op: u32, pattern: u32) -> Result<Fixture, Fault> {
 #[test]
 #[ignore = "requires operator-provided frozen native ARM64 structure records"]
 fn public_machine_matches_native_hardware_structure_records() -> Result<(), CorpusError> {
-    let actual_path = std::env::var_os("ARM64_SINGLE_STRUCTURE_NATIVE").ok_or(CorpusError::OracleFixture)?;
+    let actual_path = SystemEnv
+        .var_os("ARM64_SINGLE_STRUCTURE_NATIVE")
+        .ok_or(CorpusError::OracleFixture)?;
     let opcodes = native_opcodes()?;
     let records = std::fs::read(actual_path)?;
     assert_eq!(opcodes.len(), 216);

@@ -1,3 +1,4 @@
+use crate::float::{Arithmetic, ComparisonMode, Control, RawFloat, RawInteger};
 use crate::{
     Fault, Machine,
     mmu::{DataAccess, DataKind},
@@ -5,7 +6,6 @@ use crate::{
 
 impl Machine {
     pub(crate) fn integer_to_float(&mut self, op: u32) -> Result<(), Fault> {
-        use crate::float::{Control, RawFloat, RawInteger};
         self.cpu.require_simd()?;
         let input = self.cpu.read(((op >> 5) & 31) as usize, false);
         let integer = match (op >> 31 != 0, op & (1 << 16) != 0) {
@@ -26,7 +26,6 @@ impl Machine {
     }
 
     pub(crate) fn simd_scalar_integer_to_float(&mut self, op: u32) -> Result<(), Fault> {
-        use crate::float::{Control, RawFloat, RawInteger};
         self.cpu.require_simd()?;
         let input = self.cpu.vectors[((op >> 5) & 31) as usize];
         let double = op & (1 << 22) != 0;
@@ -76,7 +75,6 @@ impl Machine {
     }
 
     fn compare_scalar_operands(&mut self, op: u32, zero: bool) {
-        use crate::float::{ComparisonMode, Control, RawFloat};
         let raw = |bits: u128| {
             if op & (1 << 22) == 0 {
                 RawFloat::Single(bits as u32)
@@ -101,7 +99,6 @@ impl Machine {
     }
 
     pub(crate) fn scalar_arithmetic(&mut self, op: u32) -> Result<(), Fault> {
-        use crate::float::{Arithmetic, Control, RawFloat};
         self.cpu.require_simd()?;
         let operand = |index| {
             let bits = self.cpu.vectors[index];
@@ -142,7 +139,6 @@ impl Machine {
     }
 
     pub(crate) fn scalar_float_immediate(&mut self, op: u32) -> Result<(), Fault> {
-        use crate::float::RawFloat;
         self.cpu.require_simd()?;
         let immediate = (op >> 13) & 255;
         let sign = immediate >> 7;

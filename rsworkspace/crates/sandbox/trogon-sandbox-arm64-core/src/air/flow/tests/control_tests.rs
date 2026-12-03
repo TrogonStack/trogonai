@@ -1,4 +1,7 @@
+use super::config::ShaderOutputConfig;
 use super::*;
+use crate::air::buffer_address_space::BufferAddressSpace;
+use trogon_std::env::SystemEnv;
 
 fn triangle_fixture(through: TriangleArm) -> Result<Vec<u8>> {
     let types = [
@@ -58,7 +61,7 @@ fn local_triangle_reconverges_before_barrier_and_copies_selected_phi_values() ->
     assert_eq!(entry.matches("block_id = 2u;").count(), 1);
     assert_eq!(entry.matches("continue;").count(), 1);
     assert!(shader.contains("workgroupBarrier();"));
-    if let Some(path) = std::env::var_os("AIR_TRIANGLE_SHADER_OUTPUT") {
+    if let Some(path) = ShaderOutputConfig::from_env(&SystemEnv).triangle {
         std::fs::write(path, &result).map_err(|_| AirError::Invalid)?;
     }
     Ok(())
@@ -75,7 +78,7 @@ fn reverse_triangle_orientation_keeps_direct_and_absorbed_phi_edges_distinct() -
     assert!(yes.contains("let edge10 = 0u;"));
     assert!(no.contains("let edge10 = v9;"));
     assert!(!shader.contains("case 1u:"));
-    if let Some(path) = std::env::var_os("AIR_TRIANGLE_REVERSE_SHADER_OUTPUT") {
+    if let Some(path) = ShaderOutputConfig::from_env(&SystemEnv).reverse_triangle {
         std::fs::write(path, &result).map_err(|_| AirError::Invalid)?;
     }
     Ok(())
@@ -131,7 +134,7 @@ fn chained_triangles_keep_the_shared_join_as_a_dispatch_case() -> Result<()> {
     assert!(!shader.contains("case 1u:"));
     assert!(!shader.contains("case 3u:"));
     assert_eq!(shader.matches("workgroupBarrier();").count(), 1);
-    if let Some(path) = std::env::var_os("AIR_TRIANGLE_CHAIN_SHADER_OUTPUT") {
+    if let Some(path) = ShaderOutputConfig::from_env(&SystemEnv).chain {
         std::fs::write(path, &result).map_err(|_| AirError::Invalid)?;
     }
     Ok(())
@@ -285,7 +288,6 @@ fn triangle_selected_phi_cannot_hide_varying_control_of_a_later_barrier() {
 
 #[test]
 fn constant_space_uniform_loads_control_barriers_without_promoting_device_or_varying_loads() {
-    use crate::air::buffer_address_space::BufferAddressSpace;
     let compile = |space, read_only, metadata_space, body: &Block| {
         let types = [
             Type::Int(32),

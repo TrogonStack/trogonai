@@ -23,4 +23,5 @@ pub use snapshot_custody::recovery::inspect_owned_custody;
 pub use trogon_sandbox_actor_agent::{MAX_APPLICATION_PORTS, reserved_application_port};
 
 mod cpu_budget;
-pub use cpu_budget::CpuStop;
+pub use cpu_budget::CpuStopError;
+pub use cpu_budget::CpuStopError as CpuStop;

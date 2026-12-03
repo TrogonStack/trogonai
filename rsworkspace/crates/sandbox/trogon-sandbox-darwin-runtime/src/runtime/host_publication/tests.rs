@@ -78,7 +78,7 @@ async fn cpu_stop_during_actual_publication_removes_only_the_new_unreturned_gene
     let (task, observed, release, settled) = fixture.start(CaptureBudget::new(Some(receiver)));
     observed.await?;
     ensure!(matches!(fixture.store.existing(&fixture.capture), Err(error)
-        if error.downcast_ref::<crate::snapshot_custody::PublicationPending>().is_some()));
+        if error.downcast_ref::<crate::snapshot_custody::PublicationPendingError>().is_some()));
     outcome.send_replace(Some(CpuStop::Exhausted));
     release.send(())?;
     let error = task.await?.err().context("publication ignored CPU stop")?;
@@ -172,11 +172,11 @@ async fn cancelled_first_publication_refuses_same_name_retry_until_settlement() 
     release.send(())?;
     settled.await?;
     ensure!(
-        matches!(existing_retry, Err(ref error) if error.downcast_ref::<crate::snapshot_custody::PublicationPending>().is_some()),
+        matches!(existing_retry, Err(ref error) if error.downcast_ref::<crate::snapshot_custody::PublicationPendingError>().is_some()),
         "same-name retry returned a receipt which the cancelled publisher subsequently deleted"
     );
     ensure!(
-        matches!(duplicate_retry, Err(ref error) if error.downcast_ref::<crate::snapshot_custody::PublicationPending>().is_some()),
+        matches!(duplicate_retry, Err(ref error) if error.downcast_ref::<crate::snapshot_custody::PublicationPendingError>().is_some()),
         "duplicate publication exposed a generation before its receipt handoff"
     );
     fixture.has_receipt(false)?;

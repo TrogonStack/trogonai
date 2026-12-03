@@ -1,4 +1,4 @@
-#[path = "main/boot_diagnostic.rs"]
+#[path = "main/boot_diagnostic/mod.rs"]
 mod boot_diagnostic;
 
 #[path = "main/constants.rs"]

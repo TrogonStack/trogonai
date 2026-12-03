@@ -1,3 +1,4 @@
+use crate::air::AirError;
 mod metal;
 use crate::{Fault, Machine, network::Network, rom::Rom};
 use std::{cell::RefCell, collections::BTreeMap};
@@ -387,8 +388,6 @@ pub extern "C" fn vm_metal_compile_metallib(
     cn: u32,
     dynamic_bytes: u32,
 ) -> i32 {
-    use crate::air::AirError;
-
     STATE.with_borrow_mut(|s| {
         let result = (|| {
             if dynamic_bytes != 0 || s.input(cp, cn).map_err(|_| AirError::Invalid)? != [0u8; 4] {
