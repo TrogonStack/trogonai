@@ -1163,7 +1163,13 @@ impl EntryDeps {
         ));
         launch
             .with_tool_registry(tool_registry)
-            .with_workspace_tools(workspace_tools)
+            .with_workspace_tools(
+                workspace_tools,
+                // Session roots arrive canonical, so compare against the same
+                // spelling: a symlinked cwd would otherwise rebind once for nothing.
+                std::fs::canonicalize(&self.machine.working_directory)
+                    .unwrap_or_else(|_| self.machine.working_directory.clone()),
+            )
             .with_background_process_provider(
                 if crate::execution_backend::is_docker(self.machine.environment.as_ref()) {
                     Box::new(trogonai_harness_host::background_process::UnavailableProcesses)

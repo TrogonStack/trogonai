@@ -959,7 +959,7 @@ impl<Transport: HttpTransport + Clone + 'static> PromptHandler<Transport> for Ac
                 Ok(active_tools) => active_tools,
                 Err(error) => {
                     parsed.borrow_mut().discard_unretained_snapshots().await;
-                    return Ok(internal_error(format!("Invalid host tool manifest: {error}")));
+                    return Ok(internal_error(format!("This turn's tools are unavailable: {error}")));
                 }
             };
 

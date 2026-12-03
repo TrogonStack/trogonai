@@ -1,6 +1,6 @@
 //! What the process starts from, before anything in it has been resolved.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::context_contract::Registry as ContextRegistry;
@@ -115,9 +115,10 @@ pub struct LaunchConfig<Transport> {
     empty_tool_registry: Registry,
     skill_symlink_authorities: trogonai_harness_skills::SharedSymlinkAuthorities,
     skill_load_log: trogonai_harness_skills::SkillLoadLog,
-    /// How the root-bound tools in [`Self::tool_registry`] are rebuilt for a
-    /// child working in a worktree of its own; `None` where they cannot be.
-    workspace_tools: Option<std::sync::Arc<dyn crate::workspace_tools::WorkspaceTools>>,
+    /// How the root-bound tools in [`Self::tool_registry`] are rebuilt at
+    /// another workspace root, and the root they were admitted to; `None`
+    /// where they cannot be rebuilt.
+    workspace_tools: Option<(std::sync::Arc<dyn crate::workspace_tools::WorkspaceTools>, PathBuf)>,
 }
 
 impl<Transport> LaunchConfig<Transport> {
@@ -330,10 +331,15 @@ impl<Transport> LaunchConfig<Transport> {
     }
 
     /// Gives this launch the way to rebuild its root-bound tools at another
-    /// workspace root.
+    /// workspace root. `admitted_at` is the root the tools in
+    /// [`Self::tool_registry`] are bound to now.
     #[must_use]
-    pub fn with_workspace_tools(mut self, tools: std::sync::Arc<dyn crate::workspace_tools::WorkspaceTools>) -> Self {
-        self.workspace_tools = Some(tools);
+    pub fn with_workspace_tools(
+        mut self,
+        tools: std::sync::Arc<dyn crate::workspace_tools::WorkspaceTools>,
+        admitted_at: PathBuf,
+    ) -> Self {
+        self.workspace_tools = Some((tools, admitted_at));
         self
     }
 
@@ -341,7 +347,27 @@ impl<Transport> LaunchConfig<Transport> {
     /// it can do that at all.
     #[must_use]
     pub fn workspace_tools(&self) -> Option<&dyn crate::workspace_tools::WorkspaceTools> {
-        self.workspace_tools.as_deref()
+        self.workspace_tools.as_ref().map(|(tools, _)| tools.as_ref())
+    }
+
+    /// The tools a session working at `root` may be given: [`Self::active_tools`],
+    /// with the root-bound ones rebuilt at `root` when they were admitted to
+    /// another root. A launch that cannot rebuild them hands them back as they are.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::workspace_tools::WorkspaceToolsUnavailableError`] when the tools
+    /// must move to `root` and cannot be rebuilt there.
+    pub fn active_tools_at(
+        &self,
+        root: &Path,
+    ) -> Result<Registry, crate::workspace_tools::WorkspaceToolsUnavailableError> {
+        match &self.workspace_tools {
+            Some((tools, admitted_at)) => {
+                crate::workspace_tools::registry_for_root(self.active_tools(), admitted_at, root, Some(tools.as_ref()))
+            }
+            None => Ok(self.active_tools().clone()),
+        }
     }
 
     /// The tools a session may actually be given.

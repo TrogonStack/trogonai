@@ -10,6 +10,11 @@ use crate::jsonrpc::Message;
 use crate::prompt_seam::PromptHandles;
 use crate::wire::ProtocolVersion;
 
+use std::path::{Path, PathBuf};
+
+use trogonai_harness_agent::workspace_tools::{WorkspaceTools, WorkspaceToolsUnavailableError};
+use trogonai_harness_workspace::root::WorkspaceRoot;
+
 use super::*;
 
 fn handles_with_manifest(sink: Collected, manifest: serde_json::Value) -> PromptHandles<OfflineTransport> {
@@ -226,4 +231,73 @@ fn tool_call_params_keep_the_wire_key_order() {
         r#"{"sessionId":"s-1","toolCallId":"c-1","name":"lookup","input":{"a":1}}"#,
         params.to_string()
     );
+}
+
+/// Rebinding that records each root it is asked for, and refuses every one
+/// when `refuse` is set.
+#[derive(Default)]
+struct RecordingWorkspaceTools {
+    roots: std::sync::Mutex<Vec<PathBuf>>,
+    refuse: bool,
+}
+
+impl WorkspaceTools for RecordingWorkspaceTools {
+    fn rooted_at(&self, registry: &Registry, root: &Path) -> Result<Registry, WorkspaceToolsUnavailableError> {
+        self.roots.lock().expect("roots").push(root.to_path_buf());
+        if self.refuse {
+            return Err(WorkspaceToolsUnavailableError {
+                root: root.display().to_string(),
+                reason: "refused".to_owned(),
+            });
+        }
+        Ok(registry.clone())
+    }
+}
+
+const LAUNCH_ROOT: &str = "/work/launch";
+
+/// Prompt handles for a session working at `session_root`, on a launch whose
+/// file tools were admitted to [`LAUNCH_ROOT`] and are rebound by `tools`.
+fn handles_at(session_root: &str, tools: Arc<RecordingWorkspaceTools>) -> PromptHandles<OfflineTransport> {
+    let tools: Arc<dyn WorkspaceTools> = tools;
+    let cfg = crate::fixture::launch_config().with_workspace_tools(tools, PathBuf::from(LAUNCH_ROOT));
+    let mut state = crate::server::ServerState::new(cfg, Box::new(Collected::default()), crate::fixture::server_host());
+    state.active_session = Some(active_session());
+    state.connection.borrow_mut().workspace_root = Some(WorkspaceRoot::new(session_root).expect("an absolute root"));
+    state.prompt_handles().expect("a session to run in")
+}
+
+#[test]
+fn a_session_opened_elsewhere_gets_the_file_tools_rebound_at_its_own_root() {
+    let tools = Arc::new(RecordingWorkspaceTools::default());
+    let handles = handles_at("/work/session", Arc::clone(&tools));
+
+    ActiveToolSet::for_turn(&handles, None).expect("active tools");
+
+    assert_eq!(*tools.roots.lock().expect("roots"), [PathBuf::from("/work/session")]);
+}
+
+#[test]
+fn a_session_working_where_the_launch_began_keeps_the_launch_s_tools() {
+    let tools = Arc::new(RecordingWorkspaceTools::default());
+    let handles = handles_at(LAUNCH_ROOT, Arc::clone(&tools));
+
+    ActiveToolSet::for_turn(&handles, None).expect("active tools");
+
+    assert!(tools.roots.lock().expect("roots").is_empty());
+}
+
+#[test]
+fn a_session_whose_root_cannot_be_served_gets_no_turn() {
+    let tools = Arc::new(RecordingWorkspaceTools {
+        refuse: true,
+        ..RecordingWorkspaceTools::default()
+    });
+    let handles = handles_at("/work/session", tools);
+
+    let Err(error) = ActiveToolSet::for_turn(&handles, None) else {
+        panic!("no tools at a root they cannot reach");
+    };
+
+    assert!(matches!(error, ActiveToolsError::WorkspaceTools(_)));
 }
