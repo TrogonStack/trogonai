@@ -2,7 +2,6 @@
 //! worker, and the Rust client SDK, with an independent readonly observer witnessing the native process families.
 #![cfg(unix)]
 
-mod image_support;
 #[path = "composed_named_support/native_support.rs"]
 mod native_support;
 #[path = "composed_named_support/process_support.rs"]
