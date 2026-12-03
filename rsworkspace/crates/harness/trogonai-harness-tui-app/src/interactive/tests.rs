@@ -5278,7 +5278,10 @@ fn native_replay_spools_keep_their_owner_and_refuse_unknown_handles_after_a_sess
             Arc::clone(&runtime.clock_handle),
             Arc::clone(&runtime.tracer),
         );
-        let spool = native_worker::SessionReplayStore::new(Arc::clone(&runtime.writable), Arc::clone(&runtime.entropy));
+        let spool = trogonai_harness_tools::session_replay::SessionReplayStore::following(
+            Arc::clone(&runtime.writable),
+            Arc::clone(&runtime.entropy),
+        );
         let (handle, mut file) = block_on(spool.create_spool()).expect("the admitted owner creates a spool");
         block_on(file.write_all(b"original session bytes")).unwrap();
         block_on(file.sync()).unwrap();
@@ -5360,8 +5363,10 @@ fn native_replay_spools_keep_their_owner_and_refuse_unknown_handles_after_a_sess
             block_on(original_file.read_range(0, 64)).unwrap(),
             b"original session bytes"
         );
-        let foreign_store =
-            native_worker::SessionReplayStore::new(Arc::clone(&runtime.writable), Arc::clone(&runtime.entropy));
+        let foreign_store = trogonai_harness_tools::session_replay::SessionReplayStore::following(
+            Arc::clone(&runtime.writable),
+            Arc::clone(&runtime.entropy),
+        );
         assert!(
             block_on(foreign_store.open_spool(&handle)).is_err(),
             "an unknown descriptor must not bind to a different session's same-named artifact"

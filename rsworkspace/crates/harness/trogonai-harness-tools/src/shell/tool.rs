@@ -27,6 +27,7 @@ use super::input::Action;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 use super::native::{ShellTerminalSource, call_with_terminal};
 use super::schema;
+use super::unsaved_replay::UnsavedReplay;
 use super::validation::validate;
 
 /// The managed shell tool.
@@ -42,7 +43,7 @@ pub struct ShellTool {
     output_limit: OutputLimit,
     command_timeout_ms: Option<u64>,
     command_artifacts: Option<Arc<dyn CommandArtifacts>>,
-    replay_capability: Option<Arc<dyn ReplaySpoolStore>>,
+    replay_capability: Arc<dyn ReplaySpoolStore>,
     #[cfg(all(unix, not(target_arch = "wasm32")))]
     terminal: Option<Arc<ShellTerminalSource>>,
 }
@@ -88,7 +89,7 @@ impl ShellTool {
             output_limit: OutputLimit::DEFAULT,
             command_timeout_ms: None,
             command_artifacts: None,
-            replay_capability: None,
+            replay_capability: Arc::new(UnsavedReplay),
             #[cfg(all(unix, not(target_arch = "wasm32")))]
             terminal: None,
         }
@@ -131,9 +132,12 @@ impl ShellTool {
     }
 
     /// The same tool, spooling replay bytes to `spool`.
+    ///
+    /// Without one a command's output is not saved, and its result names no
+    /// saved output to read back.
     #[must_use]
     pub fn spilling_replay_to(mut self, spool: Arc<dyn ReplaySpoolStore>) -> Self {
-        self.replay_capability = Some(spool);
+        self.replay_capability = spool;
         self
     }
 
@@ -166,7 +170,7 @@ impl ShellTool {
             max_tool_result_bytes: self.output_limit.max_bytes,
             command_timeout_ms: self.command_timeout_ms,
             command_artifacts: self.command_artifacts.clone(),
-            replay_capability: self.replay_capability.clone(),
+            replay_capability: Some(Arc::clone(&self.replay_capability)),
             cancel_flag: Some(Arc::clone(tool.cancel.as_flag())),
             publish_command_result: true,
             publish_tool_result_memory: true,
@@ -263,7 +267,7 @@ impl Tool for ShellTool {
             input,
             exec,
             context,
-            self.replay_capability.clone(),
+            Some(Arc::clone(&self.replay_capability)),
         )
         .await;
         #[cfg(not(all(unix, not(target_arch = "wasm32"))))]

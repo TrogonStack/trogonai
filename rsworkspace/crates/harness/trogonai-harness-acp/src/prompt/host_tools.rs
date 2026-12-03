@@ -164,6 +164,9 @@ where
 {
     let mut shell_tool =
         trogonai_harness_tools::shell::ShellTool::new().served_by(Arc::clone(&handles.host.managed_executions));
+    if let Some(spool) = session_replay(handles) {
+        shell_tool = shell_tool.spilling_replay_to(Arc::new(spool));
+    }
     if let Some(login_shell) = &handles.host.login_shell {
         shell_tool = shell_tool.login_shell(login_shell);
     }
@@ -212,6 +215,25 @@ where
     if let Err(error) = registry.register(shell_tool) {
         trogonai_harness_host::trace_log!(handles.host.tracer, "acp", "shell tool registration failed err={error}");
     }
+}
+
+/// Where this turn's commands save their output, so a result's
+/// `full_output_handle` is one `read_tool_result` can open.
+///
+/// `None` when the session has no writable log, or a commit holds it right
+/// now; the shell then saves nothing and names no saved output.
+fn session_replay<Transport>(
+    handles: &PromptHandles<Transport>,
+) -> Option<trogonai_harness_tools::session_replay::SessionReplayStore>
+where
+    Transport: trogonai_harness_host::http::HttpTransport + Clone + 'static,
+{
+    let mut writable = handles.session.log.try_lock()?;
+    trogonai_harness_tools::session_replay::SessionReplayStore::in_session(
+        writable.as_mut()?,
+        Arc::clone(&handles.host.entropy),
+    )
+    .ok()
 }
 
 /// Whether this connection dispatches provider-executed host tools.
