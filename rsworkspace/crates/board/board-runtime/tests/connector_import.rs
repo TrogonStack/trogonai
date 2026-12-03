@@ -810,3 +810,85 @@ async fn generic_changes_do_not_expand_to_ordinary_messages_or_other_actors_and_
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn generic_wire_revisions_follow_content_changes_through_native_task_updates() -> anyhow::Result<()> {
+    use board_domain::{task::TaskCommand, thread::ThreadAction};
+    let fixture = Fixture::start().await?;
+    let root = fixture
+        .store
+        .import_connector_root(BOARD, &fixture.connector, fixture.post())
+        .await?;
+    let before = fixture
+        .store
+        .read_thread_history(BOARD, &fixture.connector, &root.thread_id)
+        .await?
+        .messages[&root.message_id]
+        .revision;
+    let manager = caller(Principal::Person("manager".to_owned().try_into()?));
+    fixture
+        .store
+        .write_message(BOARD, &manager, &root.thread_id, None, ThreadAction::AttachTask)
+        .await?;
+    fixture
+        .store
+        .write_message(
+            BOARD,
+            &manager,
+            &root.thread_id,
+            None,
+            ThreadAction::Task {
+                command: TaskCommand::Claim { lease_ms: 60_000 },
+                now_ms: 0,
+            },
+        )
+        .await?;
+    let history = fixture
+        .store
+        .read_thread_history(BOARD, &fixture.connector, &root.thread_id)
+        .await?;
+    assert_eq!(history.messages[&root.message_id].revision, before);
+    assert_ne!(history.state.root().unwrap().revision, before);
+    let changed = fixture
+        .store
+        .change_connector_message(
+            BOARD,
+            &fixture.connector,
+            change(ConnectorMutationInput::Edit {
+                content: Content {
+                    markdown: "Edit at the public content revision".into(),
+                    ..Default::default()
+                },
+                revision: Some(before),
+                mentioned: Default::default(),
+            }),
+        )
+        .await?;
+    assert_eq!(changed.as_deref(), Some(root.message_id.as_str()));
+    let after = fixture
+        .store
+        .read_thread_history(BOARD, &fixture.connector, &root.thread_id)
+        .await?
+        .messages[&root.message_id]
+        .revision;
+    assert_ne!(after, before);
+    assert!(
+        fixture
+            .store
+            .change_connector_message(
+                BOARD,
+                &fixture.connector,
+                change(ConnectorMutationInput::Edit {
+                    content: Content {
+                        markdown: "Reject the stale public revision".into(),
+                        ..Default::default()
+                    },
+                    revision: Some(before),
+                    mentioned: Default::default()
+                })
+            )
+            .await
+            .is_err()
+    );
+    Ok(())
+}
