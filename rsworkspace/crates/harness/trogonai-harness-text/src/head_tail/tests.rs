@@ -86,3 +86,24 @@ fn line_safe_moves_both_edges_to_line_ends() {
     let total: usize = (0..100).map(|index| format!("line {index}\n").len()).sum();
     assert_eq!(parts.head.len() + parts.omitted_bytes + parts.tail.len(), total);
 }
+
+#[test]
+fn line_safe_keeps_a_final_line_longer_than_the_tail() {
+    let mut buffer = HeadTailBuffer::new(30);
+    buffer.push(b"first\n");
+    buffer.push(format!("{}FINAL: 3 failed\n", "x".repeat(100)).as_bytes());
+    let parts = buffer.parts().line_safe();
+    assert!(parts.head.starts_with("first\n"));
+    assert!(parts.tail.ends_with("FINAL: 3 failed\n"), "{parts:?}");
+}
+
+#[test]
+fn line_safe_keeps_lines_that_were_cut_exactly_at_their_ends() {
+    let mut buffer = HeadTailBuffer::new(30);
+    buffer.push(b"aaaaaaaaaa");
+    buffer.push(format!("\n{}\n", "x".repeat(100)).as_bytes());
+    buffer.push(b"line one\nverdict:ok\n");
+    let parts = buffer.parts().line_safe();
+    assert_eq!(parts.head, "aaaaaaaaaa");
+    assert_eq!(parts.tail, "line one\nverdict:ok\n");
+}

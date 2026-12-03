@@ -75,6 +75,10 @@ pub struct HeadTailBuffer {
     head: Vec<u8>,
     tail: VecDeque<u8>,
     total_bytes: usize,
+    /// The first byte after the head, once the head is full.
+    after_head: Option<u8>,
+    /// The latest byte dropped from in front of the tail.
+    before_tail: Option<u8>,
 }
 
 impl HeadTailBuffer {
@@ -86,6 +90,8 @@ impl HeadTailBuffer {
             head: Vec::new(),
             tail: VecDeque::new(),
             total_bytes: 0,
+            after_head: None,
+            before_tail: None,
         }
     }
 
@@ -104,11 +110,20 @@ impl HeadTailBuffer {
         let take = self.head_limit().saturating_sub(self.head.len()).min(chunk.len());
         self.head.extend_from_slice(&chunk[..take]);
         chunk = &chunk[take..];
+        if self.after_head.is_none() {
+            self.after_head = chunk.first().copied();
+        }
         let room = self.tail_limit();
-        let chunk = &chunk[chunk.len().saturating_sub(room)..];
-        let overflow = (self.tail.len() + chunk.len()).saturating_sub(room);
+        let skipped = chunk.len().saturating_sub(room);
+        let chunk_kept = &chunk[skipped..];
+        let overflow = (self.tail.len() + chunk_kept.len()).saturating_sub(room);
+        if skipped > 0 {
+            self.before_tail = Some(chunk[skipped - 1]);
+        } else if overflow > 0 {
+            self.before_tail = self.tail.get(overflow - 1).copied();
+        }
         self.tail.drain(..overflow);
-        self.tail.extend(chunk);
+        self.tail.extend(chunk_kept);
     }
 
     fn is_clipped(&self) -> bool {
@@ -133,6 +148,8 @@ impl HeadTailBuffer {
                 head: String::from_utf8_lossy(&whole).into_owned(),
                 omitted_bytes: 0,
                 tail: String::new(),
+                head_ends_a_line: true,
+                tail_starts_a_line: true,
             };
         }
         let head_end = utf8_prefix_end(&self.head);
@@ -141,6 +158,11 @@ impl HeadTailBuffer {
             head: String::from_utf8_lossy(&self.head[..head_end]).into_owned(),
             omitted_bytes: self.total_bytes - head_end - (tail.len() - tail_start),
             tail: String::from_utf8_lossy(&tail[tail_start..]).into_owned(),
+            head_ends_a_line: head_end == self.head.len() && self.after_head == Some(b'\n'),
+            tail_starts_a_line: match tail_start.checked_sub(1) {
+                Some(before) => tail[before] == b'\n',
+                None => self.before_tail == Some(b'\n'),
+            },
         }
     }
 }
@@ -154,24 +176,31 @@ pub struct HeadTailParts {
     pub omitted_bytes: usize,
     /// How the output ended; empty when nothing was dropped.
     pub tail: String,
+    head_ends_a_line: bool,
+    tail_starts_a_line: bool,
 }
 
 impl HeadTailParts {
     /// Moves both edges of the gap to line ends, counting what that drops.
     ///
-    /// A line cut short reads as a line the writer never wrote. An edge with
-    /// no line end to move to stays where it is, so a single long line still
-    /// shows something.
+    /// A line cut short reads as a line the writer never wrote. An edge that
+    /// already falls on a line end stays, and so does one whose move would
+    /// leave nothing: a final line longer than the tail still shows its end.
     #[must_use]
     pub fn line_safe(mut self) -> Self {
         if self.omitted_bytes == 0 {
             return self;
         }
-        if let Some(newline) = self.head.rfind('\n') {
+        if !self.head_ends_a_line
+            && let Some(newline) = self.head.rfind('\n')
+        {
             self.omitted_bytes += self.head.len() - newline - 1;
             self.head.truncate(newline + 1);
         }
-        if let Some(newline) = self.tail.find('\n') {
+        if !self.tail_starts_a_line
+            && let Some(newline) = self.tail.find('\n')
+            && newline + 1 < self.tail.len()
+        {
             self.omitted_bytes += newline + 1;
             self.tail.drain(..=newline);
         }
