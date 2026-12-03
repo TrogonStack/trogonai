@@ -19,4 +19,8 @@ pub use manifest::{WorkspaceShare, digest_boot_file};
 pub use model_relay::ModelRelay;
 pub use runtime::{DarwinLease, DarwinRuntime};
 pub use snapshot_custody::ColdDiskSnapshots;
+pub use snapshot_custody::recovery::inspect_owned_custody;
 pub use trogon_sandbox_actor_agent::{MAX_APPLICATION_PORTS, reserved_application_port};
+
+mod cpu_budget;
+pub use cpu_budget::CpuStop;

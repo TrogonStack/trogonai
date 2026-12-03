@@ -131,12 +131,50 @@ impl BrokerCore {
     }
 
     pub(super) async fn attempt_response(&self, record: LeaseRecord) -> LeaseResponse {
-        if let Err(error) = self.active_leases.put(&record).await {
+        let current = async {
+            match self.active_leases.get(&record.lease_id).await? {
+                Some(current) => Ok(Some(current)),
+                None if record.deadline <= SystemTime::now() => Ok(None),
+                None => self.active_leases.get_or_insert(&record).await.map(Some),
+            }
+        }
+        .await;
+        let current = match current {
+            Ok(Some(current)) => current,
+            Ok(None) => {
+                return LeaseResponse::Denied(LeaseError::LeaseNotRunning {
+                    lease_id: record.lease_id,
+                });
+            }
+            Err(error) => {
+                return LeaseResponse::Denied(LeaseError::Backend {
+                    message: format!("dispatch journal index recovery failed: {error}"),
+                });
+            }
+        };
+        let same_admission = record
+            .dispatch_attempt
+            .as_ref()
+            .zip(current.dispatch_attempt.as_ref())
+            .is_some_and(|(journal, indexed)| journal.required_cpu_time_limit == indexed.required_cpu_time_limit);
+        if !same_assignment(&record, &current) || !same_admission || record.sandbox_id != current.sandbox_id {
             return LeaseResponse::Denied(LeaseError::Backend {
-                message: format!("dispatch journal index recovery failed: {error}"),
+                message: DispatchTransactionError::LeaseChanged.to_string(),
             });
         }
-        if record.status == LeaseStatus::Running {
+        if current.deadline <= SystemTime::now() {
+            return LeaseResponse::Denied(LeaseError::LeaseNotRunning {
+                lease_id: current.lease_id,
+            });
+        }
+        let live = |record: &LeaseRecord| {
+            record.status == LeaseStatus::Running
+                && record.dispatch_attempt.as_ref().is_some_and(|attempt| {
+                    attempt.cleanup_reason.is_none() && attempt.cleanup_started_at.is_none() && !attempt.sandbox_lost
+                })
+        };
+        if live(&record) && live(&current) {
+            let record = current;
             return LeaseResponse::Granted(LeaseGranted {
                 entity_id: record.entity_id.clone(),
                 operation_id: None,
@@ -151,9 +189,10 @@ impl BrokerCore {
         }
         LeaseResponse::Denied(LeaseError::Backend {
             message: format!(
-                "dispatch attempt for lease {} is {:?}; inspect or cancel that lease before retrying",
+                "dispatch attempt for lease {} cannot be replayed (journal: {:?}, active: {:?}); inspect or cancel that lease before retrying",
                 record.lease_id.as_str(),
-                record.status
+                record.status,
+                current.status
             ),
         })
     }

@@ -1,0 +1,40 @@
+[package]
+name = "trogon-sandbox-wasm-machine"
+default-run = "trogon-sandbox-wasm-machine"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Bounded core WebAssembly machine host for sandbox workers"
+
+[lints]
+workspace = true
+
+[dependencies]
+clap = { workspace = true }
+fs2 = { workspace = true }
+flate2.workspace = true
+getrandom = { workspace = true, features = ["std"] }
+hex = { workspace = true }
+serde_json = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+sha2 = { workspace = true }
+tempfile.workspace = true
+thiserror = { workspace = true }
+wasmtime = { workspace = true }
+trogon-sandbox-compute.workspace = true
+tokio = { workspace = true, features = ["rt", "net", "time", "sync", "macros"] }
+tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
+rustls.workspace = true
+futures-util = { workspace = true, features = ["sink"] }
+url.workspace = true
+pollster.workspace = true
+zeroize = { workspace = true }
+
+[target.'cfg(any(target_os = "linux", target_vendor = "apple"))'.dependencies]
+rustix = { workspace = true, features = ["termios"] }
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true
+
+[dev-dependencies]
+wat = { workspace = true }

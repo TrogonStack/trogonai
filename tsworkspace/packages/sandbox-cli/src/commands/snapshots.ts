@@ -1,11 +1,50 @@
-import { digest } from '@trogonai/sandbox-ws-client';
+import { digest, leaseId, Sandbox, SandboxWsError } from '@trogonai/sandbox-ws-client';
 import { Command } from 'commander';
 
 import { connectClient, type GlobalOptions } from '../context.js';
 import { isoFromUnixSeconds, isoFromWireSystemTime, printJson, printTable } from '../output.js';
+import { readNativeSnapshot } from '../snapshot-input.js';
 
 export function registerSnapshotsCommand(program: Command): void {
   const snapshots = program.command('snapshots').description('Inspect published snapshots');
+
+  snapshots
+    .command('create <lease-id>')
+    .description('Capture a sandbox and print its snapshot receipt as JSON')
+    .option('--accept-native', 'accept a provider-native snapshot receipt')
+    .action(async (id: string, opts: { acceptNative?: boolean }, command: Command) => {
+      const global = command.optsWithGlobals() as GlobalOptions;
+      const parsed = leaseId(id);
+      const { client } = await connectClient(global);
+      try {
+        const response = await client.snapshotLease(parsed, opts.acceptNative ? { acceptNative: true } : undefined);
+        if (response.outcome === 'unsupported' || (response.outcome === 'created_native' && !opts.acceptNative)) {
+          throw new SandboxWsError('unsupported', 'snapshot capture is unsupported for the requested format');
+        }
+        printJson(response.receipt);
+      } finally {
+        client.close();
+      }
+    });
+
+  snapshots
+    .command('delete <source>')
+    .description('Delete an OCI snapshot digest or a provider-native receipt/reference JSON file')
+    .action(async (source: string, _opts: unknown, command: Command) => {
+      const global = command.optsWithGlobals() as GlobalOptions;
+      const reference = source.startsWith('sha256:') ? digest(source) : (await readNativeSnapshot(source)).reference;
+      const { client } = await connectClient(global);
+      try {
+        const deleted =
+          typeof reference === 'string'
+            ? await Sandbox.deleteSnapshot(client, reference)
+            : await Sandbox.deleteNativeSnapshot(client, reference);
+        if (global.json) printJson({ deleted });
+        else process.stdout.write(deleted ? 'deleted\n' : 'not found\n');
+      } finally {
+        client.close();
+      }
+    });
 
   snapshots
     .command('list')

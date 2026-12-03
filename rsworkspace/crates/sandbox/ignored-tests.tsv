@@ -4,6 +4,25 @@
 rsworkspace/crates/sandbox/trogon-sandbox-aca-worker/tests/live_pool.rs	a_lease_creates_a_session_in_a_real_pool_and_cancel_deletes_it	requires an Azure Dynamic Sessions pool and a service principal; set SANDBOX_ACA_LIVE_TEST=1 and use --ignored
 rsworkspace/crates/sandbox/trogon-sandbox-admin/tests/operator_commands.rs	substrate_prebuild_builds_a_template_on_a_live_control_plane	needs a live Agent Substrate control plane: set SANDBOX_ADMIN_LIVE_SUBSTRATE_ENDPOINT
 rsworkspace/crates/sandbox/trogon-sandbox-agent37-worker/tests/live.rs	lease_run_and_release_against_the_real_api	needs a real Agent37 account: set TROGON_SANDBOX_AGENT37_LIVE_TEST=1 and AGENT37_API_KEY
+rsworkspace/crates/sandbox/trogon-sandbox-arm64-core/src/boot_observation/tests.rs	emit_synthetic_boot_observation_fixture	requires an explicit new synthetic fixture output directory
+rsworkspace/crates/sandbox/trogon-sandbox-arm64-core/src/boot_observation/tests.rs	emit_synthetic_boot_observation_v2_fixture	requires an explicit new synthetic fixture output directory
+rsworkspace/crates/sandbox/trogon-sandbox-arm64-core/src/mmu/instruction_fetch_tests.rs	instruction_fetch_memo_collects_synthetic_coherence_states	operator-requested synthetic fetch full-state corpus capture
+rsworkspace/crates/sandbox/trogon-sandbox-arm64-core/src/mmu/instruction_fetch_tests.rs	instruction_fetch_memo_synthetic_native_matches_frozen_baseline_state	requires operator-provided synthetic16KiB initial and expected states
+rsworkspace/crates/sandbox/trogon-sandbox-arm64-core/tests/fp_access.rs	collect_float_immediate_access_states	operator-requested complete native/Wasm FMOV immediate FPEN state capture
+rsworkspace/crates/sandbox/trogon-sandbox-arm64-core/tests/fp_access.rs	collect_scalar_conversion_access_states	operator-requested complete native/Wasm scalar conversion FPEN state capture
+rsworkspace/crates/sandbox/trogon-sandbox-arm64-core/tests/gpu.rs	guest_gpu_completions_reset_and_idle_forks	requires the assembled virtio-gpu.S buffer-only firmware
+rsworkspace/crates/sandbox/trogon-sandbox-arm64-core/tests/integer_to_float_hardware.rs	integer_to_float_full_hardware_corpus_matches_architectural_results	requires operator-provided batched firmware and hardware result records
+rsworkspace/crates/sandbox/trogon-sandbox-arm64-core/tests/network.rs	ethernet_queue_completions_wake_the_guest_and_fork_independently	requires the assembled virtio-net.S firmware
+rsworkspace/crates/sandbox/trogon-sandbox-arm64-core/tests/scalar_arithmetic_hardware.rs	scalar_arithmetic_full_hardware_corpus_matches_architectural_results	requires operator-provided batched firmware and hardware result records
+rsworkspace/crates/sandbox/trogon-sandbox-arm64-core/tests/scalar_compare_hardware.rs	scalar_compare_full_hardware_corpus_matches_architectural_results	requires operator-provided batched firmware and hardware result records
+rsworkspace/crates/sandbox/trogon-sandbox-arm64-core/tests/scalar_conditional_hardware.rs	scalar_conditional_full_hardware_corpus_matches_architectural_results	requires operator-provided batched firmware and hardware result records
+rsworkspace/crates/sandbox/trogon-sandbox-arm64-core/tests/scalar_float_immediate.rs	collect_float_immediate_states	operator-requested complete native/Wasm FMOV immediate state capture
+rsworkspace/crates/sandbox/trogon-sandbox-arm64-core/tests/scalar_float_immediate.rs	immediate_moves_match_native_hardware_records	operator-provided independent native ARM64 FMOV immediate records
+rsworkspace/crates/sandbox/trogon-sandbox-arm64-core/tests/scalar_sqrt_hardware.rs	scalar_sqrt_full_hardware_corpus_matches_architectural_results	requires operator-provided batched firmware and hardware result records
+rsworkspace/crates/sandbox/trogon-sandbox-arm64-core/tests/simd_scalar_integer_to_float.rs	collect_simd_scalar_integer_to_float_states	operator-requested complete native/Wasm scalar conversion state capture
+rsworkspace/crates/sandbox/trogon-sandbox-arm64-core/tests/simd_scalar_integer_to_float.rs	scalar_conversions_match_native_hardware_records	operator-provided independent native ARM64 scalar conversion records
+rsworkspace/crates/sandbox/trogon-sandbox-arm64-core/tests/single_structure.rs	collect_single_structure_full_states	operator-requested complete native/Wasm synthetic state capture
+rsworkspace/crates/sandbox/trogon-sandbox-arm64-core/tests/single_structure.rs	public_machine_matches_native_hardware_structure_records	requires operator-provided frozen native ARM64 structure records
 rsworkspace/crates/sandbox/trogon-sandbox-broker/src/drive_store/tests.rs	create_fails_with_already_exists_on_duplicate_id	requires nats-server with JetStream on PATH
 rsworkspace/crates/sandbox/trogon-sandbox-broker/src/drive_store/tests.rs	create_succeeds_and_returns_record_with_correct_size	requires nats-server with JetStream on PATH
 rsworkspace/crates/sandbox/trogon-sandbox-broker/src/drive_store/tests.rs	delete_fails_on_missing_id	requires nats-server with JetStream on PATH
@@ -61,6 +80,8 @@ rsworkspace/crates/sandbox/trogon-sandbox-client/tests/proxmox_stack_smoke.rs	br
 rsworkspace/crates/sandbox/trogon-sandbox-client/tests/proxmox_stack_smoke.rs	broker_proxy_allows_one_destination_denies_another_and_blocks_direct_tcp	requires a real proxy-networked Proxmox worker and explicit reachable HTTP/TCP controls
 rsworkspace/crates/sandbox/trogon-sandbox-client/tests/stack_leak_sweep.rs	no_live_leases_remain_for_the_smoke_tenant	requires a running stack; run it after the other stack lanes
 rsworkspace/crates/sandbox/trogon-sandbox-client/tests/substrate_stack_smoke.rs	lease_lifecycle_via_broker_and_substrate_worker	requires a live Agent Substrate deployment with the substrate worker and SANDBOX_SMOKE_SUBSTRATE_IMAGE
+rsworkspace/crates/sandbox/trogon-sandbox-compute/src/tests.rs	native_adapter_computes_known_answers_and_preserves_read_only_bindings	requires a hardware Metal, Vulkan or DX12 compute adapter
+rsworkspace/crates/sandbox/trogon-sandbox-compute/src/tests.rs	native_adapter_executes_exact_tiled_firmware_shader	requires exact translated tiled firmware WGSL and a native hardware compute adapter
 rsworkspace/crates/sandbox/trogon-sandbox-conformance/tests/conformance.rs	local_docker_worker_conforms	needs a running local docker worker and SANDBOX_CONFORMANCE_NATS_URL, see the module docs
 rsworkspace/crates/sandbox/trogon-sandbox-conformance/tests/conformance.rs	subprocess_worker_conforms	needs a running subprocess worker on Linux or macOS and SANDBOX_CONFORMANCE_NATS_URL, see the module docs
 rsworkspace/crates/sandbox/trogon-sandbox-conformance/tests/owned_runtime.rs	owned_docker_conforms_and_every_native_grant_is_absent	needs SANDBOX_LOCAL_CONFORMANCE=1 and an owned docker worker on SANDBOX_CONFORMANCE_NATS_URL
@@ -156,6 +177,22 @@ rsworkspace/crates/sandbox/trogon-sandbox-vercel-worker/tests/hosted_image_contr
 rsworkspace/crates/sandbox/trogon-sandbox-vercel-worker/tests/hosted_image_contract.rs	hosted_managed_vcr_image_snapshot_restore_and_exact_cleanup	paid hosted Vercel: set SANDBOX_VERCEL_HOSTED_TEST=1 and SANDBOX_VERCEL_PAID_TEST=1 with VERCEL_TOKEN, VERCEL_TEAM_ID and VERCEL_PROJECT_ID
 rsworkspace/crates/sandbox/trogon-sandbox-vercel-worker/tests/hosted_image_contract.rs	hosted_nonpersistent_managed_image_snapshot_restore_and_exact_cleanup	paid hosted Vercel: set SANDBOX_VERCEL_HOSTED_TEST=1 and SANDBOX_VERCEL_PAID_TEST=1 with VERCEL_TOKEN, VERCEL_TEAM_ID and VERCEL_PROJECT_ID
 rsworkspace/crates/sandbox/trogon-sandbox-volumes/tests/s3_roundtrip.rs	s3_backed_volume_round_trips_in_every_mode	requires Docker and the RustFS image; run with --ignored
+rsworkspace/crates/sandbox/trogon-sandbox-wasm-machine/src/fixture_tests.rs	exchange_darwin_checkpoint	invoked by the Chromium Darwin checkpoint exchange
+rsworkspace/crates/sandbox/trogon-sandbox-wasm-machine/src/fixture_tests.rs	first_party_wasmtime_cold_shell_persists_a_file	requires operator-provided Darwin boot assets and the compiled first-party core
+rsworkspace/crates/sandbox/trogon-sandbox-wasm-machine/src/fixture_tests.rs	first_party_wasmtime_restored_state_shell_file_probe	requires an operator-pinned failure checkpoint; restored-state functional probe, not cold acceptance
+rsworkspace/crates/sandbox/trogon-sandbox-wasm-machine/src/fixture_tests.rs	first_party_wasmtime_saved_state_execution_diagnostic	requires an operator-pinned failure checkpoint and its exact core/base disk; execution diagnostics only
+rsworkspace/crates/sandbox/trogon-sandbox-wasm-machine/src/fixture_tests.rs	first_party_wasmtime_saved_state_single_batch_checkpoint	requires an operator-pinned failure checkpoint; captures one fixed restored execution batch
+rsworkspace/crates/sandbox/trogon-sandbox-wasm-machine/src/fixture_tests.rs	restored_guest_uses_one_time_bootstrap_and_reverse_stream	requires SANDBOX_WASM_FIXTURES with a shell-ready ARM64 boot snapshot
+rsworkspace/crates/sandbox/trogon-sandbox-wasm-machine/src/machine/boot_observation_tests.rs	boot_observation_actual_core_synthetic_state_and_fuel_are_unchanged	requires the pinned compiled first-party module and root synthetic fixture
+rsworkspace/crates/sandbox/trogon-sandbox-wasm-machine/src/machine/boot_observation_tests.rs	boot_observation_v2_actual_core_synthetic_state_and_fuel_are_unchanged	requires the pinned compiled first-party module and root synthetic fixture
+rsworkspace/crates/sandbox/trogon-sandbox-wasm-machine/tests/console.rs	native_console_cold_boot_and_checked_restore	requires the compiled Rust ARM64 core and assembled console firmware
+rsworkspace/crates/sandbox/trogon-sandbox-wasm-machine/tests/console.rs	native_console_metal_tiled_dispatch_and_checkpoint	requires the compiled ARM64 core, tiled GPU firmware and a native Metal device
+rsworkspace/crates/sandbox/trogon-sandbox-wasm-machine/tests/machine.rs	actual_wasm_cold_disk_restore_preserves_writes_and_fork_isolation	requires a freshly compiled core and virtio-block.S built with COLD_DISK_RESTORE; synthetic firmware only
+rsworkspace/crates/sandbox/trogon-sandbox-wasm-machine/tests/machine.rs	arm64_guest_uses_virtio_ethernet_for_a_wisp_http_exchange	requires the compiled Rust ARM64 core and freestanding HTTP guest
+rsworkspace/crates/sandbox/trogon-sandbox-wasm-machine/tests/machine.rs	independent_arm64_firmware_runs_and_forks_on_wasmtime	requires the compiled Rust ARM64 core and assembled console firmware
+rsworkspace/crates/sandbox/trogon-sandbox-wasm-machine/tests/portable_checkpoint.rs	exchange_browser_checkpoint	invoked by the Chromium checkpoint exchange fixture
+rsworkspace/crates/sandbox/trogon-sandbox-wasm-machine/tests/windows_terminal.rs	console_modes_worker	worker invoked only inside the parent-owned Windows pseudoconsole
+rsworkspace/crates/sandbox/trogon-sandbox-wasm-machine/tests/windows_terminal.rs	native_windows_console_detaches_restores_and_preserves_console_modes	requires native Windows ConPTY, the pinned ARM64 core and A64 ready console firmware
 rsworkspace/crates/sandbox/trogon-sandbox-wasmcloud-worker/tests/live_desktop.rs	compose_push_apply_invoke_and_delete_on_desktop	requires Cosmonic Desktop
 rsworkspace/crates/sandbox/trogon-sandbox-wasmcloud-worker/tests/live_provider.rs	a_lease_runs_on_desktop_through_the_provider	requires Cosmonic Desktop
 rsworkspace/crates/sandbox/trogon-sandbox-wasmcloud-worker/tests/live_washlet.rs	a_guest_runs_end_to_end_through_the_nats_control	requires wash host and nats-server

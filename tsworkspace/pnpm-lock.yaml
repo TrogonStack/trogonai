@@ -326,6 +326,12 @@ importers:
         specifier: 6.0.3
         version: 6.0.3
 
+  packages/sandbox-wasm-host:
+    devDependencies:
+      ws:
+        specifier: 8.23.0
+        version: 8.23.0
+
   packages/sandbox-ws-client:
     dependencies:
       ws:

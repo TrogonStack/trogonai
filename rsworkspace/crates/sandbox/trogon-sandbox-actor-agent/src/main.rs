@@ -1,3 +1,6 @@
+#[path = "main/boot_diagnostic.rs"]
+mod boot_diagnostic;
+
 #[path = "main/constants.rs"]
 mod constants;
 #[path = "main/find_control_disk/mod.rs"]
@@ -33,11 +36,19 @@ struct Args {
     #[arg(long, env = "SANDBOX_ACTOR_AGENT_ACTOR_ID_PATH", default_value = ACTOR_ID_PATH)]
     actor_id_path: PathBuf,
 
-    #[arg(long, env = "SANDBOX_ACTOR_AGENT_CONTROL_TLS_DIR", conflicts_with_all = ["control_disk", "discover_control_disk", "vsock_port"])]
+    #[arg(long, env = "SANDBOX_ACTOR_AGENT_CONTROL_TLS_DIR", conflicts_with_all = ["control_disk", "discover_control_disk", "vsock_port", "reverse_control"])]
     control_tls_dir: Option<PathBuf>,
-    #[arg(long, env = "SANDBOX_ACTOR_AGENT_CONTROL_DISK", conflicts_with_all = ["control_tls_dir", "discover_control_disk", "vsock_port"])]
+
+    /// Serve authenticated control on guest-initiated connections to the isolated host.
+    #[arg(long, env = "SANDBOX_ACTOR_AGENT_REVERSE_CONTROL", requires = "bootstrap_address", conflicts_with_all = ["control_disk", "control_tls_dir", "discover_control_disk", "vsock_port"])]
+    reverse_control: Option<SocketAddr>,
+
+    /// Fetch one boot identity before accepting work.
+    #[arg(long, env = "SANDBOX_ACTOR_AGENT_BOOTSTRAP_ADDRESS", requires = "reverse_control")]
+    bootstrap_address: Option<SocketAddr>,
+    #[arg(long, env = "SANDBOX_ACTOR_AGENT_CONTROL_DISK", conflicts_with_all = ["control_tls_dir", "discover_control_disk", "vsock_port", "reverse_control"])]
     control_disk: Option<PathBuf>,
-    #[arg(long, env = "SANDBOX_ACTOR_AGENT_DISCOVER_CONTROL_DISK", conflicts_with_all = ["control_tls_dir", "control_disk", "vsock_port"])]
+    #[arg(long, env = "SANDBOX_ACTOR_AGENT_DISCOVER_CONTROL_DISK", conflicts_with_all = ["control_tls_dir", "control_disk", "vsock_port", "reverse_control"])]
     discover_control_disk: bool,
 
     /// Listen on AF_VSOCK (any CID) instead of TCP.
@@ -47,6 +58,8 @@ struct Args {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    let diagnostic = boot_diagnostic::BootDiagnostic::from_env(&SystemEnv);
+    diagnostic.emit(boot_diagnostic::Phase::AsyncEntry, &mut std::io::stderr().lock());
     let args = Args::parse();
 
     tracing_subscriber::fmt()
@@ -64,7 +77,15 @@ async fn main() -> anyhow::Result<()> {
     let state = Arc::new(
         AgentState::new(ActorIdentitySource::new(args.actor_id_path))
             .with_min_worker_protocol_version(minimum)
-            .with_reserved_ports([args.port]),
+            .with_reserved_ports(
+                [
+                    Some(args.port),
+                    args.reverse_control.map(|value| value.port()),
+                    args.bootstrap_address.map(|value| value.port()),
+                ]
+                .into_iter()
+                .flatten(),
+            ),
     );
     let cancel = CancellationToken::new();
     let shutdown = cancel.clone();
@@ -74,6 +95,12 @@ async fn main() -> anyhow::Result<()> {
         }
     });
 
+    if let (Some(address), Some(bootstrap)) = (args.reverse_control, args.bootstrap_address) {
+        diagnostic.emit(boot_diagnostic::Phase::BootstrapEnter, &mut std::io::stderr().lock());
+        let tls = trogon_sandbox_actor_agent::bootstrap_tls(bootstrap).await?;
+        trogon_sandbox_actor_agent::serve_reverse_control(address, control_router(state), tls, cancel).await;
+        return Ok(());
+    }
     let disk = if args.discover_control_disk {
         Some(find_control_disk::find_control_disk()?)
     } else {
@@ -101,3 +128,7 @@ async fn main() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "main/reverse_cli_tests.rs"]
+mod reverse_cli_tests;

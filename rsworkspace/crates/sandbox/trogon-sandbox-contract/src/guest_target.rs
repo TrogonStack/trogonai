@@ -18,6 +18,8 @@ pub enum GuestArchitecture {
 #[serde(rename_all = "snake_case")]
 pub enum GuestExecutionMode {
     Native,
+    Wasm,
+    Emulated,
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Serialize, Deserialize)]
@@ -51,7 +53,11 @@ impl GuestTarget {
     pub fn matches(self, runtime: GuestRuntime) -> bool {
         self.os == runtime.os
             && self.architecture == runtime.architecture
-            && self.execution_mode.is_none_or(|mode| mode == runtime.execution_mode)
+            && self
+                .execution_mode
+                .map_or(runtime.execution_mode != GuestExecutionMode::Emulated, |mode| {
+                    mode == runtime.execution_mode
+                })
             && self.accelerator.is_none_or(|accelerator| {
                 runtime.accelerator == Some(accelerator)
                     && matches!(
@@ -59,5 +65,40 @@ impl GuestTarget {
                         (GuestOs::Darwin, GuestArchitecture::Arm64, GuestExecutionMode::Native)
                     )
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn software_emulation_requires_an_explicit_request() {
+        let soft = GuestRuntime {
+            os: GuestOs::Darwin,
+            architecture: GuestArchitecture::Arm64,
+            execution_mode: GuestExecutionMode::Emulated,
+            accelerator: None,
+        };
+        let mut target = GuestTarget {
+            os: soft.os,
+            architecture: soft.architecture,
+            execution_mode: None,
+            accelerator: None,
+        };
+        for mode in [None, Some(GuestExecutionMode::Native), Some(GuestExecutionMode::Wasm)] {
+            target.execution_mode = mode;
+            assert!(!target.matches(soft));
+        }
+        target.execution_mode = Some(GuestExecutionMode::Emulated);
+        assert!(target.matches(soft));
+        for mode in [GuestExecutionMode::Native, GuestExecutionMode::Wasm] {
+            assert!(!target.matches(GuestRuntime {
+                execution_mode: mode,
+                ..soft
+            }));
+        }
+        target.accelerator = Some(GuestAccelerator::Metal);
+        assert!(!target.matches(soft));
     }
 }

@@ -45,6 +45,15 @@ describe('sandbox domain', () => {
     expect(stdoutSpy).toHaveBeenCalledWith(url + '\n');
   });
 
+  it('prints the signed application URL for a worker behind the broker', async () => {
+    const url = 'https://preview.example.test/v1/preview/lease-1/3000/test/';
+    onRequest(gateway, 'sandbox_get_domain', (frame, socket) => {
+      sendResult(socket, frame.id, { outcome: 'preview_only', url, expires_at: 120 });
+    });
+    expect(await runCli(baseArgv(gateway, ['domain', 'lease-1', '3000']))).toBe(0);
+    expect(stdoutSpy).toHaveBeenCalledWith(url + '\n');
+  });
+
   it('exits nonzero when the port is not exposed', async () => {
     onRequest(gateway, 'sandbox_get_domain', (frame, socket) => {
       sendResult(socket, frame.id, { outcome: 'port_not_exposed' });

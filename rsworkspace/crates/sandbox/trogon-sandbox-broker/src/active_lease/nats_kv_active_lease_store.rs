@@ -39,6 +39,26 @@ impl NatsKvActiveLeaseStore {
 
 #[async_trait]
 impl ActiveLeaseStore for NatsKvActiveLeaseStore {
+    async fn get_or_insert(&self, record: &LeaseRecord) -> Result<LeaseRecord, ActiveLeaseStoreError> {
+        let key = nats_kv_key(&record.lease_id);
+        let payload = Bytes::from(serde_json::to_vec(record)?);
+        for _ in 0..CAS_ATTEMPTS {
+            if let Some(entry) = self.kv.entry(&key).await.map_err(ActiveLeaseStoreError::nats)?
+                && entry.operation == kv::Operation::Put
+            {
+                return Ok(serde_json::from_slice(&entry.value)?);
+            }
+            match self.kv.create(&key, payload.clone()).await {
+                Ok(_) => return Ok(record.clone()),
+                Err(error) if error.kind() == kv::CreateErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(ActiveLeaseStoreError::nats(error)),
+            }
+        }
+        Err(ActiveLeaseStoreError::CasRetriesExhausted {
+            operation: "get_or_insert",
+        })
+    }
+
     async fn put(&self, record: &LeaseRecord) -> Result<(), ActiveLeaseStoreError> {
         let key = nats_kv_key(&record.lease_id);
         let payload = serde_json::to_vec(record)?;

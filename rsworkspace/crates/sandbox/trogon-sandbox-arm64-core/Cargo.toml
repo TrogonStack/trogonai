@@ -1,0 +1,22 @@
+[package]
+name = "trogon-sandbox-arm64-core"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "AArch64 machine interpreter for the browser and managed sandbox hosts"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+flate2.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+smoltcp = { version = "=0.13.1", default-features = false, features = ["std", "medium-ethernet", "proto-ipv4", "proto-dhcpv4", "socket-tcp"] }
+
+[features]
+boot-observation = []
+boot-observation-v2 = ["boot-observation"]

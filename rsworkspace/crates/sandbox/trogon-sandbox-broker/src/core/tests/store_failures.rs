@@ -14,6 +14,9 @@ struct BrokenLeases;
 
 #[async_trait::async_trait]
 impl ActiveLeaseStore for BrokenLeases {
+    async fn get_or_insert(&self, _: &LeaseRecord) -> Result<LeaseRecord, ActiveLeaseStoreError> {
+        Err(unavailable())
+    }
     async fn put(&self, _: &LeaseRecord) -> Result<(), ActiveLeaseStoreError> {
         Err(unavailable())
     }

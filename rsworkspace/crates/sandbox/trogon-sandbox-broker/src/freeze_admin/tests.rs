@@ -131,6 +131,7 @@ async fn a_dispatch_journalled_lease_keeps_its_journal_equal_to_its_record() -> 
     let mut record = stuck("journalled", FREEZE_SETTLE_MAX_ATTEMPTS)?;
     record.worker_id = Some(trogon_sandbox_contract::WorkerId::new("worker-a")?);
     record.dispatch_attempt = Some(trogon_sandbox_contract::LeaseDispatchAttempt {
+        required_cpu_time_limit: Default::default(),
         epoch: None,
         id: trogon_sandbox_contract::DispatchAttemptId::new("attempt-1")?,
         idempotency_key: LeaseRequestKey::new("key")?,
@@ -167,6 +168,7 @@ async fn a_run_that_stopped_between_the_journal_and_the_record_finishes_on_rerun
     let mut record = stuck("half", FREEZE_SETTLE_MAX_ATTEMPTS)?;
     record.worker_id = Some(trogon_sandbox_contract::WorkerId::new("worker-a")?);
     record.dispatch_attempt = Some(trogon_sandbox_contract::LeaseDispatchAttempt {
+        required_cpu_time_limit: Default::default(),
         epoch: None,
         id: trogon_sandbox_contract::DispatchAttemptId::new("attempt-2")?,
         idempotency_key: LeaseRequestKey::new("half-key")?,

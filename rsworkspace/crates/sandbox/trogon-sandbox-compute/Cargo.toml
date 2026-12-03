@@ -1,0 +1,14 @@
+[package]
+name = "trogon-sandbox-compute"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Bounded hardware compute executor for sandbox device hosts"
+
+[lints]
+workspace = true
+
+[dependencies]
+wgpu.workspace = true
+pollster.workspace = true
+thiserror.workspace = true

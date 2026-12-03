@@ -36,6 +36,11 @@ impl BrokerCore {
             name: request.name.clone(),
             worker_id: Some(target.worker_id.clone()),
             dispatch_attempt: Some(LeaseDispatchAttempt {
+                required_cpu_time_limit: request
+                    .required_capabilities
+                    .as_ref()
+                    .map(|requirements| requirements.needs_cpu_time_limit)
+                    .unwrap_or_default(),
                 id: target.attempt_id.clone(),
                 epoch: target.epoch,
                 idempotency_key: key.clone(),
@@ -68,7 +73,7 @@ impl BrokerCore {
                 let _ = self.resolved_digests.clear(&lease_id).await;
                 return match self.idempotency.get_attempt(&record.tenant, &key).await {
                     Ok(Some(existing)) => match self.check_existing_guest(&request, &existing).await {
-                        Ok(()) => self.attempt_response(existing).await,
+                        Ok(()) => self.reuse_attempt_response(&request, existing).await,
                         Err(denied) => denied,
                     },
                     _ => LeaseResponse::Denied(LeaseError::Backend {

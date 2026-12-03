@@ -82,10 +82,12 @@ trogon-sandbox-aca-worker = { path = "crates/sandbox/trogon-sandbox-aca-worker" 
 trogon-sandbox-actor-agent = { path = "crates/sandbox/trogon-sandbox-actor-agent", default-features = false }
 trogon-sandbox-admin = { path = "crates/sandbox/trogon-sandbox-admin" }
 trogon-sandbox-agent37-worker = { path = "crates/sandbox/trogon-sandbox-agent37-worker" }
+trogon-sandbox-arm64-core = { path = "crates/sandbox/trogon-sandbox-arm64-core" }
 trogon-sandbox-auth = { path = "crates/sandbox/trogon-sandbox-auth" }
 trogon-sandbox-broker = { path = "crates/sandbox/trogon-sandbox-broker" }
 trogon-sandbox-capability-matrix = { path = "crates/sandbox/trogon-sandbox-capability-matrix" }
 trogon-sandbox-client = { path = "crates/sandbox/trogon-sandbox-client" }
+trogon-sandbox-compute = { path = "crates/sandbox/trogon-sandbox-compute" }
 trogon-sandbox-conformance = { path = "crates/sandbox/trogon-sandbox-conformance" }
 trogon-sandbox-contract = { path = "crates/sandbox/trogon-sandbox-contract" }
 trogon-sandbox-cosign = { path = "crates/sandbox/trogon-sandbox-cosign" }
@@ -350,6 +352,8 @@ hyperlight-wasm = { git = "https://github.com/yordis/hyperlight-wasm.git", rev =
 djs-embed = { version = "=0.0.0", git = "https://github.com/earendil-works/djs", rev = "dd9480ebcf7193afdf6569bab7826fd187599f3d" }
 toml = "=1.2.0"
 wasmtime = "=49.0.7"
+pollster = "=0.4.0"
+wgpu = { version = "=30.0.2", default-features = false, features = ["std", "dx12", "metal", "vulkan", "wgsl", "naga-ir"] }
 http = "=1.5.0"
 regex = "=1.12.3"
 http-auth = { version = "=0.1.10", default-features = false }
