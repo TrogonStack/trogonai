@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 
 use super::{
     Entry, Lease, PullWatcherError, PullWatchers, WatchSnapshot,
-    constants::{INBOX_BATCH_MAX, LEASE_MS, MAX_TRIES, RETRIES},
+    constants::{INBOX_BATCH_MAX, INBOX_HISTORY_MAX, LEASE_MS, MAX_TRIES, RETRIES},
 };
 
 mod inbox_ack;
@@ -121,10 +121,17 @@ impl InboxState {
 impl WatchSnapshot {
     pub fn inbox_history<'a>(
         &'a self,
-        _key: &'a str,
-        _channel: Option<&'a str>,
+        key: &'a str,
+        channel: Option<&'a str>,
     ) -> Result<impl Iterator<Item = &'a InboxEvent> + 'a> {
-        Err::<std::iter::Empty<&'a InboxEvent>, _>(crate::InvalidRequest("inbox history view unavailable").into())
+        self.require_inbox(key)?;
+        Ok(self
+            .state
+            .inbox
+            .history
+            .iter()
+            .rev()
+            .filter(move |event| event.key == key && channel.is_none_or(|channel| event.channel == channel)))
     }
 
     pub fn inbox_event(&self, key: &str, id: &str) -> Option<&InboxEvent> {
@@ -320,18 +327,8 @@ impl PullWatchers {
         channel: Option<&str>,
         limit: usize,
     ) -> Result<Vec<InboxEvent>> {
-        ensure!((1..=INBOX_BATCH_MAX).contains(&limit), InboxError::Limit);
+        ensure!((1..=INBOX_HISTORY_MAX).contains(&limit), InboxError::HistoryLimit);
         let snapshot = self.snapshot(board, owner).await?;
-        snapshot.require_inbox(key)?;
-        Ok(snapshot
-            .state
-            .inbox
-            .history
-            .iter()
-            .rev()
-            .filter(|event| event.key == key && channel.is_none_or(|channel| event.channel == channel))
-            .take(limit)
-            .cloned()
-            .collect())
+        Ok(snapshot.inbox_history(key, channel)?.take(limit).cloned().collect())
     }
 }
