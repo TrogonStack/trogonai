@@ -32,7 +32,14 @@ fn network(error: reqwest::Error) -> OciError {
     if error.is_timeout() {
         rejected("bounded OCI transport deadline exceeded")
     } else {
-        rejected(format!("bounded OCI transport failed: {}", error.without_url()))
+        let error = error.without_url();
+        let mut message = format!("bounded OCI transport failed: {error}");
+        let mut source = std::error::Error::source(&error);
+        while let Some(cause) = source {
+            message.push_str(&format!(": {cause}"));
+            source = cause.source();
+        }
+        rejected(message)
     }
 }
 
@@ -66,11 +73,17 @@ impl BoundedRegistry {
         credentials: RegistryAuth,
         insecure: &[RegistryHost],
         deadline: Instant,
+        pin_localhost_names: bool,
     ) -> Result<Self, OciError> {
         let registry = RegistryHost::new(reference.resolve_registry())?;
         let scheme = if insecure.contains(&registry) { "http" } else { "https" };
         let base = registry.origin(scheme)?;
-        let http = reqwest::Client::builder()
+        let builder = if pin_localhost_names {
+            crate::loopback::resolve_localhost_names(reqwest::Client::builder(), registry.as_str())
+        } else {
+            reqwest::Client::builder()
+        };
+        let http = builder
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(std::time::Duration::from_secs(10))
             .build()

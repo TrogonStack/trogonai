@@ -22,3 +22,6 @@ pub(super) const MODEL_HANDLE_SUFFIX: &str =
 /// How many bytes a model output must reserve for a replay handle notice.
 pub const MODEL_HANDLE_NOTICE_RESERVE_BYTES: usize =
     MODEL_HANDLE_PREFIX.len() + MAX_PUBLIC_HANDLE_BYTES + MODEL_HANDLE_SUFFIX.len();
+
+/// Why a store with no session behind it refuses to save a command's output.
+pub(super) const UNSAVED_REPLAY: &str = "there is no session to save command output in";

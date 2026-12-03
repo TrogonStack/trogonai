@@ -22,6 +22,14 @@ pub struct FindingView<'a> {
     pub rationale_ref: ::buffa::MessageFieldView<
         super::super::__buffa::view::ClaimCheckView<'a>,
     >,
+    /// Where in the run the finding rests. Each quote is verified against the
+    /// run when the result is recorded.
+    ///
+    /// Field 5: `citations`
+    pub citations: ::buffa::RepeatedView<
+        'a,
+        super::super::__buffa::view::EvidenceCitationView<'a>,
+    >,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
 }
@@ -139,6 +147,26 @@ impl<'a> ::buffa::MessageView<'a> for FindingView<'a> {
                     }
                 }
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                ctx.register_element_memory(
+                    ::core::mem::size_of::<
+                        super::super::__buffa::view::EvidenceCitationView,
+                    >(),
+                )?;
+                view.citations
+                    .push(
+                        <super::super::__buffa::view::EvidenceCitationView as ::buffa::MessageView>::decode_view_ctx(
+                            sub,
+                            __sub_ctx,
+                        )?,
+                    );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -179,6 +207,11 @@ impl<'a> ::buffa::MessageView<'a> for FindingView<'a> {
                 }
                 None => ::buffa::MessageField::none(),
             },
+            citations: self
+                .citations
+                .iter()
+                .map(|v| v.to_owned_from_source(__buffa_src))
+                .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
             ..::core::default::Default::default()
         })
     }
@@ -202,6 +235,14 @@ impl<'a> ::buffa::ViewEncode<'a> for FindingView<'a> {
         if self.rationale_ref.is_set() {
             let __slot = __cache.reserve();
             let inner_size = self.rationale_ref.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        for v in &self.citations {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
             __cache.set(__slot, inner_size);
             size
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
@@ -234,6 +275,14 @@ impl<'a> ::buffa::ViewEncode<'a> for FindingView<'a> {
                 buf,
             );
             self.rationale_ref.write_to(__cache, buf);
+        }
+        for v in &self.citations {
+            ::buffa::types::put_len_delimited_header(
+                5u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
         }
     }
 }
@@ -274,6 +323,9 @@ impl<'__a> ::serde::Serialize for FindingView<'__a> {
             if let ::core::option::Option::Some(__v) = self.rationale_ref.as_option() {
                 __map.serialize_entry("rationaleRef", __v)?;
             }
+        }
+        if !self.citations.is_empty() {
+            __map.serialize_entry("citations", &*self.citations)?;
         }
         __map.end()
     }
@@ -389,6 +441,19 @@ impl FindingOwnedView {
         &self,
     ) -> &::buffa::MessageFieldView<super::super::__buffa::view::ClaimCheckView<'_>> {
         &self.0.reborrow().rationale_ref
+    }
+    /// Where in the run the finding rests. Each quote is verified against the
+    /// run when the result is recorded.
+    ///
+    /// Field 5: `citations`
+    #[must_use]
+    pub fn citations(
+        &self,
+    ) -> &::buffa::RepeatedView<
+        '_,
+        super::super::__buffa::view::EvidenceCitationView<'_>,
+    > {
+        &self.0.reborrow().citations
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<FindingView<'static>>>
@@ -750,10 +815,22 @@ pub struct JudgeInputCoverageView<'a> {
     ///
     /// Field 3: `contract_clamped_count`
     pub contract_clamped_count: u32,
+    /// Fields the judge received clipped and never read in full, because no
+    /// location fetch named them. effective_through alone cannot say this.
+    ///
+    /// Field 4: `clipped_unread_count`
+    pub clipped_unread_count: u32,
+    /// What the judge asked to read after its first pass, in order. A location
+    /// fetch reads that field in full; a search returns windows around its hits.
+    /// Empty means the judge decided from the first read.
+    ///
+    /// Field 5: `fetches`
+    pub fetches: ::buffa::RepeatedView<
+        'a,
+        super::super::__buffa::view::EvidenceRequestView<'a>,
+    >,
     #[doc(hidden)]
     pub __buffa_required_seen_0: u64,
-    #[doc(hidden)]
-    pub __buffa_phantom: ::core::marker::PhantomData<&'a ()>,
 }
 impl<'a> JudgeInputCoverageView<'a> {
     /**Whether required field `effective_through` was present on the wire.
@@ -779,6 +856,14 @@ Distinguishes a field that was absent from one explicitly encoded with its defau
     #[inline]
     pub const fn has_contract_clamped_count(&self) -> bool {
         self.__buffa_required_seen_0 & 4u64 != 0
+    }
+    /**Whether required field `clipped_unread_count` was present on the wire.
+
+Distinguishes a field that was absent from one explicitly encoded with its default value (required scalar fields are stored as bare, non-`Option` types, so the value alone cannot tell the two apart). Presence is recorded only by the wire decoder: a default or hand-built view reports `false`. Encoding is unaffected — required fields are always written.*/
+    #[must_use]
+    #[inline]
+    pub const fn has_clipped_unread_count(&self) -> bool {
+        self.__buffa_required_seen_0 & 8u64 != 0
     }
 }
 impl<'a> ::buffa::MessageView<'a> for JudgeInputCoverageView<'a> {
@@ -835,6 +920,34 @@ impl<'a> ::buffa::MessageView<'a> for JudgeInputCoverageView<'a> {
                 view.contract_clamped_count = ::buffa::types::decode_uint32(&mut cur)?;
                 view.__buffa_required_seen_0 |= 4u64;
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.clipped_unread_count = ::buffa::types::decode_uint32(&mut cur)?;
+                view.__buffa_required_seen_0 |= 8u64;
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                ctx.register_element_memory(
+                    ::core::mem::size_of::<
+                        super::super::__buffa::view::EvidenceRequestView,
+                    >(),
+                )?;
+                view.fetches
+                    .push(
+                        <super::super::__buffa::view::EvidenceRequestView as ::buffa::MessageView>::decode_view_ctx(
+                            sub,
+                            __sub_ctx,
+                        )?,
+                    );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
             }
@@ -858,13 +971,19 @@ impl<'a> ::buffa::MessageView<'a> for JudgeInputCoverageView<'a> {
             effective_through: self.effective_through,
             withheld_count: self.withheld_count,
             contract_clamped_count: self.contract_clamped_count,
+            clipped_unread_count: self.clipped_unread_count,
+            fetches: self
+                .fetches
+                .iter()
+                .map(|v| v.to_owned_from_source(__buffa_src))
+                .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
             ..::core::default::Default::default()
         })
     }
 }
 impl<'a> ::buffa::ViewEncode<'a> for JudgeInputCoverageView<'a> {
     #[allow(clippy::needless_borrow, clippy::let_and_return)]
-    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
@@ -873,12 +992,23 @@ impl<'a> ::buffa::ViewEncode<'a> for JudgeInputCoverageView<'a> {
         size
             += 1u64
                 + ::buffa::types::uint32_encoded_len(self.contract_clamped_count) as u64;
+        size
+            += 1u64
+                + ::buffa::types::uint32_encoded_len(self.clipped_unread_count) as u64;
+        for v in &self.fetches {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     #[allow(clippy::needless_borrow)]
     fn write_to(
         &self,
-        _cache: &mut ::buffa::SizeCache,
+        __cache: &mut ::buffa::SizeCache,
         buf: &mut impl ::buffa::EncodeSink,
     ) {
         #[allow(unused_imports)]
@@ -886,6 +1016,15 @@ impl<'a> ::buffa::ViewEncode<'a> for JudgeInputCoverageView<'a> {
         ::buffa::types::put_uint64_field(1u32, self.effective_through, buf);
         ::buffa::types::put_uint32_field(2u32, self.withheld_count, buf);
         ::buffa::types::put_uint32_field(3u32, self.contract_clamped_count, buf);
+        ::buffa::types::put_uint32_field(4u32, self.clipped_unread_count, buf);
+        for v in &self.fetches {
+            ::buffa::types::put_len_delimited_header(
+                5u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
     }
 }
 /// Serializes this view as protobuf JSON.
@@ -926,6 +1065,16 @@ impl<'__a> ::serde::Serialize for JudgeInputCoverageView<'__a> {
                     "contractClampedCount",
                     &::buffa::json_helpers::ProtoJson(&self.contract_clamped_count),
                 )?;
+        }
+        {
+            __map
+                .serialize_entry(
+                    "clippedUnreadCount",
+                    &::buffa::json_helpers::ProtoJson(&self.clipped_unread_count),
+                )?;
+        }
+        if !self.fetches.is_empty() {
+            __map.serialize_entry("fetches", &*self.fetches)?;
         }
         __map.end()
     }
@@ -1042,6 +1191,28 @@ impl JudgeInputCoverageOwnedView {
     #[must_use]
     pub fn contract_clamped_count(&self) -> u32 {
         self.0.reborrow().contract_clamped_count
+    }
+    /// Fields the judge received clipped and never read in full, because no
+    /// location fetch named them. effective_through alone cannot say this.
+    ///
+    /// Field 4: `clipped_unread_count`
+    #[must_use]
+    pub fn clipped_unread_count(&self) -> u32 {
+        self.0.reborrow().clipped_unread_count
+    }
+    /// What the judge asked to read after its first pass, in order. A location
+    /// fetch reads that field in full; a search returns windows around its hits.
+    /// Empty means the judge decided from the first read.
+    ///
+    /// Field 5: `fetches`
+    #[must_use]
+    pub fn fetches(
+        &self,
+    ) -> &::buffa::RepeatedView<
+        '_,
+        super::super::__buffa::view::EvidenceRequestView<'_>,
+    > {
+        &self.0.reborrow().fetches
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<JudgeInputCoverageView<'static>>>

@@ -1,4 +1,4 @@
-//! Result storage failure cannot turn a bounded result into an unreadable handle.
+//! Filing a result too large to keep never turns it into an unreadable handle.
 
 use futures_executor::block_on;
 use serde_json::{Value, json};
@@ -129,5 +129,92 @@ fn successful_retention_keeps_small_budgets_and_the_written_handle_through_settl
                 "settlement exceeded cap {max_bytes}"
             );
         }
+    });
+}
+
+fn native_call(name: &str) -> ToolCall {
+    ToolCall::local(
+        ToolCallId::new("native").unwrap(),
+        ToolName::new(name).unwrap(),
+        "{}".into(),
+    )
+}
+
+async fn retained(name: &str, output: &str) -> (ToolExecutionResult, SessionChildCapability) {
+    let mut capability = SessionChildCapability::init(MemoryPrivateDir::new(), "/session", Mode::Writable)
+        .await
+        .unwrap();
+    let mut execution = ToolExecutionResult::success(output.to_owned());
+    retain_durable_tool_text(
+        Some(&mut capability),
+        &native_call(name),
+        &mut execution,
+        OutputLimit { max_bytes: 64 * 1024 },
+    )
+    .await;
+    (execution, capability)
+}
+
+#[test]
+fn a_native_result_over_the_threshold_is_filed_and_reads_back_whole() {
+    block_on(async {
+        let full = format!("{}TAIL", "x".repeat(DurableToolText::OUT_OF_LINE_ABOVE_BYTES));
+        let (execution, mut capability) = retained("read_file", &full).await;
+
+        let handle = execution
+            .tool_result_memory
+            .as_ref()
+            .and_then(|memory| memory.output().handle())
+            .expect("filed");
+        assert!(execution.model_output.contains(handle));
+        assert!(execution.model_output.len() < full.len());
+        let restored = read_for_replay(&mut capability, &ResultHandle::parse(handle).unwrap(), full.len())
+            .await
+            .unwrap();
+        assert_eq!(restored, full);
+    });
+}
+
+#[test]
+fn a_native_result_at_the_threshold_stays_inline() {
+    block_on(async {
+        let full = "x".repeat(DurableToolText::OUT_OF_LINE_ABOVE_BYTES);
+        let (execution, _) = retained("read_file", &full).await;
+
+        assert_eq!(execution.model_output, full);
+        assert!(execution.tool_result_memory.is_none());
+    });
+}
+
+#[test]
+fn a_read_back_of_a_filed_result_is_not_filed_again() {
+    block_on(async {
+        let full = "x".repeat(DurableToolText::OUT_OF_LINE_ABOVE_BYTES + 1);
+        let (execution, _) = retained("read_tool_result", &full).await;
+
+        assert_eq!(execution.model_output, full);
+        assert!(execution.tool_result_memory.is_none());
+    });
+}
+
+#[test]
+fn a_complete_skill_keeps_its_whole_body_inline() {
+    block_on(async {
+        let whole = "x".repeat(DurableToolText::OUT_OF_LINE_ABOVE_BYTES + 1);
+        let mut capability = SessionChildCapability::init(MemoryPrivateDir::new(), "/session", Mode::Writable)
+            .await
+            .unwrap();
+        let mut execution = ToolExecutionResult::success(whole.clone());
+        execution.model_content_kind = trogonai_harness_contracts::ModelContentKind::CompleteSkill;
+        retain_durable_tool_text(
+            Some(&mut capability),
+            &native_call("skill"),
+            &mut execution,
+            OutputLimit { max_bytes: 64 * 1024 },
+        )
+        .await;
+
+        assert_eq!(execution.model_output, whole);
+        assert!(execution.tool_result_memory.is_none());
     });
 }

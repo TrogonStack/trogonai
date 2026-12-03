@@ -6,7 +6,7 @@ use async_nats::jetstream;
 use proptest::prelude::*;
 use proptest::test_runner::TestCaseError;
 use trogon_sandbox_broker::quota::{
-    AttemptQuotaLimits, AttemptQuotaReservation, InMemoryQuotaStore, NatsKvQuotaStore, QuotaRecord, QuotaStore,
+    AttemptQuotaReservation, InMemoryQuotaStore, NatsKvQuotaStore, QuotaLimits, QuotaRecord, QuotaStore,
 };
 use trogon_sandbox_contract::{DispatchAttemptId, LeaseAccounting, LeaseError, LeaseId, TenantId};
 
@@ -27,56 +27,31 @@ struct Attempt {
 /// them quarantines the tenant in buckets every case shares.
 #[derive(Debug, Clone)]
 enum Step {
-    CheckAndReserve {
-        cpu: u32,
-        wall: u32,
-        limits: AttemptQuotaLimits,
-    },
-    Release {
-        cpu: u32,
-        wall: u32,
-    },
-    RefundRelease {
-        lease: usize,
-        cpu: u32,
-        wall: u32,
-        limits: AttemptQuotaLimits,
-    },
-    ReserveAttempt {
-        attempt: Attempt,
-        limits: AttemptQuotaLimits,
-    },
-    ReleaseAttempt {
-        attempt: Attempt,
-        limits: AttemptQuotaLimits,
-    },
-    CheckActiveLeaseCap,
-    IncrementActiveLeases {
-        limits: AttemptQuotaLimits,
-    },
+    CheckAndReserve { cpu: u32, wall: u32, limits: QuotaLimits },
+    Release { cpu: u32, wall: u32 },
+    RefundRelease { lease: usize, cpu: u32, wall: u32 },
+    ReserveAttempt { attempt: Attempt, limits: QuotaLimits },
+    ReleaseAttempt { attempt: Attempt, limits: QuotaLimits },
+    CheckActiveLeaseCap { limits: QuotaLimits },
+    IncrementActiveLeases,
     DecrementActiveLeases,
-    CheckPrewarmDispatch {
-        cpu: u32,
-    },
-    RecordPrewarmDispatch {
-        cpu: u32,
-        limits: AttemptQuotaLimits,
-    },
-    RecordPrewarmRelease {
-        cpu: u32,
-    },
+    CheckPrewarmDispatch { cpu: u32, limits: QuotaLimits },
+    RecordPrewarmDispatch { cpu: u32 },
+    RecordPrewarmRelease { cpu: u32 },
 }
 
-/// The configured caps, as (cpu, wall, active).
-const CAPS: [(u32, u32, u32); 2] = [(10, 20, 2), (15, 15, 3)];
+/// The configured caps, as (cpu, wall, active, prewarm count, prewarm cpu).
+const CAPS: [(u32, u32, u32, u32, u64); 2] = [(10, 20, 2, 1, 10), (15, 15, 3, 2, 20)];
 
-/// Limits differ between calls because a tenant's first charge fixes the caps of its record: the two stores must
-/// agree on which call that was.
-fn limits() -> impl Strategy<Value = AttemptQuotaLimits> {
-    proptest::sample::select(&CAPS[..]).prop_map(|(cpu, wall, active)| AttemptQuotaLimits {
+/// Limits differ between checks, as when the configuration changes mid-month: records hold only usage, so every
+/// check must be decided by the caps it is given.
+fn limits() -> impl Strategy<Value = QuotaLimits> {
+    proptest::sample::select(&CAPS[..]).prop_map(|(cpu, wall, active, prewarm_count, prewarm_cpu)| QuotaLimits {
         cpu,
         wall,
         active,
+        prewarm_count,
+        prewarm_cpu,
         max_lease_lifetime_seconds: 3_600,
     })
 }
@@ -98,14 +73,14 @@ fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
         3 => (cost.clone(), cost.clone(), limits()).prop_map(|(cpu, wall, limits)| Step::CheckAndReserve { cpu, wall, limits }),
         1 => (cost.clone(), cost.clone()).prop_map(|(cpu, wall)| Step::Release { cpu, wall }),
-        2 => (0..3_usize, cost.clone(), cost.clone(), limits()).prop_map(|(lease, cpu, wall, limits)| Step::RefundRelease { lease, cpu, wall, limits }),
+        2 => (0..3_usize, cost.clone(), cost.clone()).prop_map(|(lease, cpu, wall)| Step::RefundRelease { lease, cpu, wall }),
         4 => (attempt(), limits()).prop_map(|(attempt, limits)| Step::ReserveAttempt { attempt, limits }),
         4 => (attempt(), limits()).prop_map(|(attempt, limits)| Step::ReleaseAttempt { attempt, limits }),
-        1 => Just(Step::CheckActiveLeaseCap),
-        1 => limits().prop_map(|limits| Step::IncrementActiveLeases { limits }),
+        1 => limits().prop_map(|limits| Step::CheckActiveLeaseCap { limits }),
+        1 => Just(Step::IncrementActiveLeases),
         1 => Just(Step::DecrementActiveLeases),
-        1 => cost.clone().prop_map(|cpu| Step::CheckPrewarmDispatch { cpu }),
-        1 => (cost.clone(), limits()).prop_map(|(cpu, limits)| Step::RecordPrewarmDispatch { cpu, limits }),
+        1 => (cost.clone(), limits()).prop_map(|(cpu, limits)| Step::CheckPrewarmDispatch { cpu, limits }),
+        1 => cost.clone().prop_map(|cpu| Step::RecordPrewarmDispatch { cpu }),
         1 => cost.prop_map(|cpu| Step::RecordPrewarmRelease { cpu }),
     ]
 }
@@ -160,14 +135,9 @@ async fn apply(
             admitted(store.check_and_reserve(tenant, *cpu, *wall, limits).await)
         }
         Step::Release { cpu, wall } => recorded(store.release(tenant, *cpu, *wall).await),
-        Step::RefundRelease {
-            lease,
-            cpu,
-            wall,
-            limits,
-        } => {
+        Step::RefundRelease { lease, cpu, wall } => {
             let lease = LeaseId::new(format!("lease-{lease}"));
-            applied(store.refund_release(tenant, &lease, at, *cpu, *wall, limits).await)
+            applied(store.refund_release(tenant, &lease, at, *cpu, *wall).await)
         }
         Step::ReserveAttempt { attempt, limits } => {
             let reservation = reservation(tenant, attempt, at)?;
@@ -177,23 +147,48 @@ async fn apply(
             let reservation = reservation(tenant, attempt, at)?;
             applied(store.release_attempt(&reservation, limits).await)
         }
-        Step::CheckActiveLeaseCap => admitted(store.check_active_lease_cap(tenant).await),
-        Step::IncrementActiveLeases { limits } => recorded(store.increment_active_leases(tenant, limits).await),
+        Step::CheckActiveLeaseCap { limits } => admitted(store.check_active_lease_cap(tenant, limits).await),
+        Step::IncrementActiveLeases => recorded(store.increment_active_leases(tenant).await),
         Step::DecrementActiveLeases => recorded(store.decrement_active_leases(tenant).await),
-        Step::CheckPrewarmDispatch { cpu } => admitted(store.check_prewarm_dispatch(tenant, *cpu).await),
-        Step::RecordPrewarmDispatch { cpu, limits } => {
-            recorded(store.record_prewarm_dispatch(tenant, *cpu, limits).await)
+        Step::CheckPrewarmDispatch { cpu, limits } => {
+            admitted(store.check_prewarm_dispatch(tenant, *cpu, limits).await)
         }
+        Step::RecordPrewarmDispatch { cpu } => recorded(store.record_prewarm_dispatch(tenant, *cpu).await),
         Step::RecordPrewarmRelease { cpu } => recorded(store.record_prewarm_release(tenant, *cpu).await),
     })
 }
 
-/// Each case starts with empty stores and records are kept per month, so a tenant's first record is what a month
-/// rollover looks like to a store. Whichever call creates it, it must hold configured caps, never the built-in ones.
-fn has_configured_caps(record: &Option<QuotaRecord>) -> bool {
-    record
-        .as_ref()
-        .is_none_or(|record| CAPS.contains(&(record.cap_cpu_seconds, record.cap_wall_seconds, record.active_lease_cap)))
+/// Whether a check against the usage in `before` should refuse, judged only by the caps the step carries. `None` for
+/// steps that do not check a cap, and for attempts, whose receipts decide as much as the caps.
+fn refused_by_caps(step: &Step, before: Option<&QuotaRecord>) -> Option<bool> {
+    let empty = QuotaRecord::default();
+    let used = before.unwrap_or(&empty);
+    match step {
+        Step::CheckAndReserve { cpu, wall, limits } => Some(
+            used.cpu_seconds_used.saturating_add(*cpu) > limits.cpu
+                || used.wall_seconds_used.saturating_add(*wall) > limits.wall,
+        ),
+        Step::CheckActiveLeaseCap { limits } => Some(used.active_leases >= limits.active),
+        Step::CheckPrewarmDispatch { cpu, limits } => Some(
+            used.prewarm.active_count.saturating_add(1) > limits.prewarm_count
+                || used.prewarm.total_cpu_seconds.saturating_add(u64::from(*cpu)) > limits.prewarm_cpu,
+        ),
+        _ => None,
+    }
+}
+
+/// Stored records hold usage only: no field of the encoded record names a cap.
+fn holds_no_caps(record: &serde_json::Value) -> bool {
+    fn walk(value: &serde_json::Value) -> bool {
+        match value {
+            serde_json::Value::Object(fields) => {
+                fields.iter().all(|(name, value)| !name.contains("cap") && walk(value))
+            }
+            serde_json::Value::Array(items) => items.iter().all(walk),
+            _ => true,
+        }
+    }
+    walk(record)
 }
 
 /// A record as JSON without the Unix seconds its refund receipts were written at, which differ between stores.
@@ -215,22 +210,33 @@ async fn agree(jetstream: jetstream::Context, bucket: String, steps: Vec<(usize,
         .map(|tenant| TenantId::new(*tenant))
         .collect::<Result<Vec<_>, _>>()?;
     for (tenant, step) in &steps {
+        let before = memory.quota_record(&tenants[*tenant]).await?;
         let from_memory = apply(&memory, &tenants[*tenant], step, at).await?;
         let from_nats = apply(&nats, &tenants[*tenant], step, at).await?;
-        prop_assert_eq!(from_memory, from_nats, "answers (memory, nats) to {:?}", step);
+        prop_assert_eq!(&from_memory, &from_nats, "answers (memory, nats) to {:?}", step);
+        if let Some(refused) = refused_by_caps(step, before.as_ref()) {
+            prop_assert_eq!(
+                refused,
+                from_memory != Answer::Done,
+                "{:?} against {:?} was not decided by the caps it carried",
+                step,
+                before
+            );
+        }
         for tenant in &tenants {
             let (from_memory, from_nats) = tokio::try_join!(memory.quota_record(tenant), nats.quota_record(tenant))?;
+            let (from_memory, from_nats) = (comparable(from_memory)?, comparable(from_nats)?);
             prop_assert!(
-                has_configured_caps(&from_memory) && has_configured_caps(&from_nats),
-                "records (memory, nats) of {} after {:?} lost the configured caps: {:?}, {:?}",
+                from_memory.iter().chain(&from_nats).all(holds_no_caps),
+                "records (memory, nats) of {} after {:?} hold caps: {:?}, {:?}",
                 tenant.as_str(),
                 step,
                 from_memory,
                 from_nats
             );
             prop_assert_eq!(
-                comparable(from_memory)?,
-                comparable(from_nats)?,
+                from_memory,
+                from_nats,
                 "records (memory, nats) of {} after {:?}",
                 tenant.as_str(),
                 step

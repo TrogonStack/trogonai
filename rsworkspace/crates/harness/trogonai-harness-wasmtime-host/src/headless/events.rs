@@ -64,6 +64,7 @@ fn event(value: wit::Observation) -> Result<SessionEvent, UnreadableEventError> 
                 wit::ToolOutcome::Cancelled => ToolOutcomeKind::Cancelled,
                 wit::ToolOutcome::Failed => ToolOutcomeKind::Failed,
                 wit::ToolOutcome::Deferred => ToolOutcomeKind::Deferred,
+                wit::ToolOutcome::Unknown => ToolOutcomeKind::Unknown,
             },
             result: finished.result,
         },

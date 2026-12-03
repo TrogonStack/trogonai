@@ -24,7 +24,7 @@ use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use trogon_nats::test_support::JetStreamTestServer;
-use trogon_sandbox_broker::quota::{NatsKvQuotaStore, SnapshotQuota};
+use trogon_sandbox_broker::quota::NatsKvQuotaStore;
 use trogon_sandbox_broker::snapshot_tracker::{NatsKvLiveSnapshotStore, account_snapshot_published};
 use trogon_sandbox_contract::{
     ArtifactType, Digest, LeaseId, LeaseReleased, LeaseReleasedReason, OciArtifactRef, SnapshotExportError,
@@ -141,8 +141,7 @@ async fn accounting_fixture(nats: Client) -> Boxed<AccountingFixture> {
             let Ok(event) = serde_json::from_slice::<SnapshotPublished>(&request.payload) else {
                 continue;
             };
-            let response =
-                account_snapshot_published(live.as_ref(), &quota, SnapshotQuota::new(100, 1_000_000), &event).await;
+            let response = account_snapshot_published(live.as_ref(), &quota, &event).await;
             let (Some(reply), Ok(payload)) = (request.reply, serde_json::to_vec(&response)) else {
                 continue;
             };

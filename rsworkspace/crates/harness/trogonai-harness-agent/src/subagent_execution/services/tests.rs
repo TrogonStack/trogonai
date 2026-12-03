@@ -17,8 +17,8 @@ fn every_other_way_a_turn_can_fail_keeps_its_cause() {
         &failed,
         NormalAgentError::AgentExecutionFailed(cause) if matches!(**cause, TurnExecutionError::Unnamed)
     ));
-    assert!(
-        failed.to_string().ends_with(&TurnExecutionError::Unnamed.to_string()),
-        "{failed}"
-    );
+    let source = std::error::Error::source(&failed)
+        .and_then(|source| source.downcast_ref::<Box<TurnExecutionError>>())
+        .map(|source| &**source);
+    assert!(matches!(source, Some(TurnExecutionError::Unnamed)), "{failed:?}");
 }

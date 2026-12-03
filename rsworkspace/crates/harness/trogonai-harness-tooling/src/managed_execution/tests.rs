@@ -10,6 +10,8 @@ use trogonai_harness_host::{ExitStatus, Pipeline, PipelineEvent, PipelineEvents,
 use trogonai_harness_types::ArtifactHandle;
 
 use crate::command_artifact::{ArtifactError, ArtifactFiles, CommandArtifact};
+use crate::command_replay::memory_store::MemoryStore;
+use crate::command_replay::{SPOOL_SUFFIX, UnsavedReplay};
 
 use super::*;
 use crate::command_admission::{AdmissionFingerprint, CommandExecutionAuthority, ShellAuthorizationSource};
@@ -28,7 +30,7 @@ fn tty(execution_id: &str, state: SnapshotState) -> TtyUpdate {
         max_output_bytes: 64,
         published_running: true,
         capacity_reserved: false,
-        replay_capability: None,
+        replay_capability: Arc::new(UnsavedReplay),
     }
 }
 
@@ -121,6 +123,7 @@ fn cancelled_unpublished_runs_release_capacity_before_the_next_admission() {
             fingerprint: AdmissionFingerprint::new(&context),
             source: ShellAuthorizationSource::Yolo,
         };
+        let replay = Arc::new(MemoryStore::default());
         for index in 0..=contract::MAX_LIVE_ENTRIES {
             let caller = CancelToken::new();
             let cancellation = caller.clone();
@@ -137,7 +140,7 @@ fn cancelled_unpublished_runs_release_capacity_before_the_next_admission() {
                         cancellation.cancel();
                         Ok(())
                     })),
-                    replay_capability: None,
+                    replay_capability: Arc::new(Arc::clone(&replay)),
                     artifacts: None,
                     yield_time_ms: 1000,
                     cancel_flag: Some(Arc::clone(caller.as_flag())),
@@ -150,15 +153,7 @@ fn cancelled_unpublished_runs_release_capacity_before_the_next_admission() {
         }
         assert_eq!(started.load(Ordering::SeqCst), contract::MAX_LIVE_ENTRIES + 1);
         assert!(runtime.list().is_empty());
-        assert!(
-            runtime
-                .replay_store()
-                .state
-                .lock()
-                .expect("replay store")
-                .files
-                .is_empty()
-        );
+        assert!(replay.names().is_empty(), "a cancelled run leaves no spool behind");
         let next = runtime
             .start_captured(StartCapturedInput {
                 execution_id: "after-cancellations".to_owned(),
@@ -169,7 +164,7 @@ fn cancelled_unpublished_runs_release_capacity_before_the_next_admission() {
                 max_output_bytes: 4096,
                 timeout_ms: None,
                 on_output_chunk: None,
-                replay_capability: None,
+                replay_capability: Arc::new(UnsavedReplay),
                 artifacts: None,
                 yield_time_ms: 0,
                 cancel_flag: None,
@@ -216,6 +211,59 @@ fn a_cancelled_delivery_replays_the_same_suffix() {
             .await
             .expect("the suffix can be reserved again");
         assert_eq!(second.snapshot.output_delta, b"abc");
+    });
+}
+
+#[test]
+fn retried_deliveries_of_a_chatty_run_stay_within_its_allowance() {
+    block_on(async {
+        let runtime = runtime();
+        let first = runtime
+            .register_tty(tty("tty-retry", SnapshotState::Running))
+            .await
+            .expect("TTY is admitted");
+        let mut open = first.reservation_id;
+        for round in 0..200 {
+            let mut update = tty("tty-retry", SnapshotState::Running);
+            update.output = format!("line {round:04} of chatter\n").into_bytes();
+            // A delivery still open refuses the next one without disturbing it.
+            assert_eq!(
+                runtime.update_tty(update).await.map(|_| ()),
+                Err(ManagedExecutionError::ExecutionBusy)
+            );
+            runtime.cancel_delivery("tty-retry", open).expect("owner cancels");
+            let retried = runtime
+                .update_tty(tty("tty-retry", SnapshotState::Running))
+                .await
+                .expect("the delivery can be retried");
+            assert!(retried.snapshot.output_delta.len() <= 64 + 64, "round {round}");
+            open = retried.reservation_id;
+        }
+        let last = runtime
+            .update_tty(tty("tty-retry", SnapshotState::Running))
+            .await
+            .map(|_| ());
+        assert_eq!(last, Err(ManagedExecutionError::ExecutionBusy));
+        runtime
+            .commit_delivery("tty-retry", open)
+            .expect("the retried delivery commits");
+    });
+}
+
+#[test]
+fn a_delivery_retried_after_a_cancel_includes_output_that_arrived_since() {
+    block_on(async {
+        let runtime = runtime();
+        let mut update = tty("tty-late", SnapshotState::Running);
+        update.output = b"started\n".to_vec();
+        let first = runtime.register_tty(update).await.expect("TTY is admitted");
+        runtime
+            .cancel_delivery("tty-late", first.reservation_id)
+            .expect("owner cancels");
+        let mut update = tty("tty-late", SnapshotState::Completed(CommandStatus::ExitCode(0)));
+        update.output = b"done\n".to_vec();
+        let last = runtime.update_tty(update).await.expect("the run's end is observed");
+        assert_eq!(last.snapshot.output_delta, b"started\ndone\n");
     });
 }
 
@@ -393,7 +441,7 @@ fn a_captured_run_publishes_terminal_state_only_after_its_output_event() {
                 max_output_bytes: 64,
                 timeout_ms: Some(1_000),
                 on_output_chunk: None,
-                replay_capability: None,
+                replay_capability: Arc::new(UnsavedReplay),
                 artifacts: None,
                 yield_time_ms: 0,
                 cancel_flag: None,
@@ -491,7 +539,7 @@ fn a_shell_run_given_somewhere_to_spill_writes_output_past_its_allowance_there()
                 max_output_bytes: 2,
                 timeout_ms: None,
                 on_output_chunk: None,
-                replay_capability: None,
+                replay_capability: Arc::new(UnsavedReplay),
                 artifacts: Some(kept as Arc<dyn CommandArtifacts>),
                 yield_time_ms: 0,
                 cancel_flag: None,
@@ -507,7 +555,7 @@ fn a_shell_run_given_somewhere_to_spill_writes_output_past_its_allowance_there()
 }
 
 #[test]
-fn a_run_given_a_session_store_spools_its_replay_there_and_not_in_the_runtime() {
+fn a_run_spools_its_replay_in_the_store_it_is_given() {
     block_on(async {
         let spawn = Arc::new(ScriptedPipeline::answering(vec![
             PipelineEvent::Wrote {
@@ -527,7 +575,7 @@ fn a_run_given_a_session_store_spools_its_replay_there_and_not_in_the_runtime() 
             Arc::new(FixedTimer::on(clock)),
             TargetOs::Linux,
         );
-        let session = Arc::new(ReplayStore::default());
+        let session = Arc::new(MemoryStore::default());
         let context = CommandContext::new("printf spilled", "/tmp", false, TargetOs::Linux)
             .with_environment(CommandEnvironment::Legacy);
         let authority = CommandExecutionAuthority::ShellAllowed {
@@ -544,7 +592,7 @@ fn a_run_given_a_session_store_spools_its_replay_there_and_not_in_the_runtime() 
                 max_output_bytes: 2,
                 timeout_ms: None,
                 on_output_chunk: None,
-                replay_capability: Some(Arc::new(Arc::clone(&session)) as Arc<dyn ReplaySpoolStore>),
+                replay_capability: Arc::new(Arc::clone(&session)),
                 artifacts: None,
                 yield_time_ms: 0,
                 cancel_flag: None,
@@ -561,13 +609,8 @@ fn a_run_given_a_session_store_spools_its_replay_there_and_not_in_the_runtime() 
             .expect("output past the allowance is spooled");
         let handle = ArtifactHandle::new(spool, SPOOL_SUFFIX).expect("the handle is named");
         assert!(
-            ReplaySpoolStore::open_spool(&session, &handle).await.is_ok(),
+            session.open_spool(&handle).await.is_ok(),
             "the session's own store holds the replay"
-        );
-        let ephemeral = runtime.replay_store();
-        assert!(
-            ReplaySpoolStore::open_spool(&ephemeral, &handle).await.is_err(),
-            "the runtime's ephemeral store was never written to"
         );
     });
 }
@@ -598,7 +641,7 @@ fn an_authority_granted_for_another_command_does_not_start_this_one() {
                 max_output_bytes: 64,
                 timeout_ms: None,
                 on_output_chunk: None,
-                replay_capability: None,
+                replay_capability: Arc::new(UnsavedReplay),
                 artifacts: None,
                 yield_time_ms: 0,
                 cancel_flag: None,
@@ -635,7 +678,7 @@ fn a_forced_stop_reports_a_run_lost_once_its_settle_window_closes() {
                 max_output_bytes: 4096,
                 timeout_ms: None,
                 on_output_chunk: None,
-                replay_capability: None,
+                replay_capability: Arc::new(UnsavedReplay),
                 artifacts: None,
                 yield_time_ms: 10,
                 cancel_flag: None,

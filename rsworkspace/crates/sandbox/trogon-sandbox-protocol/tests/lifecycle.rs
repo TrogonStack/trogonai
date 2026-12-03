@@ -74,6 +74,7 @@ fn restore_snapshot_is_only_advertised_by_snapshot_restoring_providers() {
         ProviderKind::KubeVirt,
         ProviderKind::AzureContainerApps,
         ProviderKind::V8Wasm,
+        ProviderKind::Wasmcloud,
         ProviderKind::Proxmox,
         ProviderKind::Fly,
         ProviderKind::Mock,
@@ -96,6 +97,10 @@ fn restore_snapshot_is_only_advertised_by_snapshot_restoring_providers() {
     assert!(phases_supported_by(ProviderKind::Hyperlight).contains(&SandboxPhase::Snapshotting));
     assert_eq!(phases_supported_by(ProviderKind::Mock), &[SandboxPhase::Allocate]);
     assert_eq!(phases_supported_by(ProviderKind::V8Wasm).len(), 4);
+    assert_eq!(
+        phases_supported_by(ProviderKind::Wasmcloud),
+        phases_supported_by(ProviderKind::V8Wasm)
+    );
 }
 
 #[test]

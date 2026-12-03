@@ -9,7 +9,7 @@ use trogonai_harness_tooling::command_output::Stream;
 
 fn captured(directory: Arc<dyn PrivateDirHandle>) -> SessionCommandArtifacts {
     SessionCommandArtifacts {
-        owner: Ok(ReplayOwner {
+        owner: Ok(ArtifactOwner {
             directory,
             display_path: "/original".into(),
         }),

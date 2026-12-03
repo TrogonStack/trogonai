@@ -17,6 +17,7 @@ export const providerKindSchema = z.enum([
   'proxmox',
   'hyperlight',
   'v8_wasm',
+  'wasmcloud',
   'darwin_vm',
   'kube_virt',
   'azure_container_apps',

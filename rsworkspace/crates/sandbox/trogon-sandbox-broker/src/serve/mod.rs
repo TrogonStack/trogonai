@@ -41,7 +41,6 @@ use self::router::Router;
 use crate::cli::Cli;
 use crate::digest_pinning::run_digest_pin_watcher;
 use crate::metrics::BrokerMetrics;
-use crate::quota::SnapshotQuota;
 
 pub use constants::SERVICE_NAME;
 pub use serve_error::ServeError;
@@ -100,7 +99,6 @@ pub async fn run(cli: Cli, env: &impl ReadEnv, shutdown: CancellationToken) -> R
         lease_tenants: Arc::default(),
         live_snapshots: Arc::clone(&services.live_snapshots),
         quota: Arc::clone(&services.leases.quota),
-        default_snapshot_quota: SnapshotQuota::new(cli.default_snapshot_count_cap, cli.default_snapshot_bytes_cap),
         active_leases: Arc::clone(&services.leases.active_leases),
     });
     let router = Router::new(Arc::clone(&context), tasks.clone(), background.clone());

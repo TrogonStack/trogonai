@@ -3,7 +3,9 @@ use tracing::instrument;
 use trogon_sandbox_contract::OciArtifactRef;
 
 use crate::constants::ERROR_BODY_SNIPPET_CHARS;
+use crate::loopback::resolve_localhost_names;
 use crate::references::digest_reference;
+use crate::registry_route::RegistryRoute;
 use crate::{OciClient, OciError};
 
 impl OciClient {
@@ -12,23 +14,23 @@ impl OciClient {
     pub async fn delete_artifact(&self, target: &OciArtifactRef) -> Result<(), OciError> {
         let reference = digest_reference(target)?;
         let registry = reference.resolve_registry();
-        let scheme = if self.is_insecure(registry) { "http" } else { "https" };
+        let route = self.route(registry);
         let url = format!(
-            "{scheme}://{registry}/v2/{}/manifests/{}",
+            "{}://{registry}/v2/{}/manifests/{}",
+            route.scheme(),
             reference.repository(),
             target.digest
         );
-        let request = apply_registry_auth(self.http.delete(&url), &self.auth().auth_for(target)?);
+        let http = if route == RegistryRoute::LoopbackHttp {
+            resolve_localhost_names(reqwest::Client::builder(), registry)
+                .build()
+                .map_err(request_error)?
+        } else {
+            self.http.clone()
+        };
+        let request = apply_registry_auth(http.delete(&url), &self.registry_auth(registry)?);
 
-        let response = request.send().await.map_err(|error| {
-            if error.is_timeout() || error.is_connect() {
-                OciError::Network(oci_client::errors::OciDistributionError::IoError(
-                    std::io::Error::other(error.without_url().to_string()),
-                ))
-            } else {
-                OciError::RegistryRejected(format!("delete request failed: {}", error.without_url()))
-            }
-        })?;
+        let response = request.send().await.map_err(request_error)?;
 
         let status = response.status();
         if status.is_success() {
@@ -41,6 +43,16 @@ impl OciClient {
             target.digest,
             status.as_u16()
         )))
+    }
+}
+
+fn request_error(error: reqwest::Error) -> OciError {
+    if error.is_timeout() || error.is_connect() {
+        OciError::Network(oci_client::errors::OciDistributionError::IoError(
+            std::io::Error::other(error.without_url().to_string()),
+        ))
+    } else {
+        OciError::RegistryRejected(format!("delete request failed: {}", error.without_url()))
     }
 }
 

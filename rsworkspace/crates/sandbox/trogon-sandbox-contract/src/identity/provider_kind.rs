@@ -23,6 +23,7 @@ pub enum ProviderKind {
     Space,
     Agent37,
     Instabox,
+    Wasmcloud,
     Mock,
 }
 
@@ -87,6 +88,9 @@ impl ProviderKind {
             Self::Instabox => &[IsolationTier::MicroVm],
             Self::KubeVirt => &[IsolationTier::FullVm],
             Self::Hyperlight | Self::V8Wasm => &[IsolationTier::WasmMicroVm],
+            // In-process Wasm on the operator's host, always leased by explicit provider
+            // target; it advertises no tier for placement.
+            Self::Wasmcloud => &[],
             Self::Mock => &[
                 IsolationTier::Container,
                 IsolationTier::Bwrap,

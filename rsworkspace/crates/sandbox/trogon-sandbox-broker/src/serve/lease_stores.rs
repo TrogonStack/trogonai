@@ -9,7 +9,7 @@ use crate::active_lease::{ActiveLeaseStore, NatsKvActiveLeaseStore};
 use crate::cli::{Cli, IdempotencyBackend, QuotaBackend};
 use crate::command_launch::{CommandLaunchStore, InMemoryCommandLaunchStore, NatsKvCommandLaunchStore};
 use crate::idempotency::{IdempotencyStore, InMemoryIdempotencyStore, NatsKvIdempotencyStore};
-use crate::quota::{InMemoryQuotaStore, NatsKvQuotaStore, QuotaStore, SnapshotQuota};
+use crate::quota::{InMemoryQuotaStore, NatsKvQuotaStore, QuotaStore, SnapshotCaps};
 
 /// The stores that track what each lease costs and which leases are live.
 pub(super) struct LeaseStores {
@@ -35,17 +35,20 @@ impl LeaseStores {
 }
 
 async fn open_quota(cli: &Cli, jetstream: &jetstream::Context) -> Result<Arc<dyn QuotaStore>, ServeError> {
-    let defaults = SnapshotQuota::new(cli.default_snapshot_count_cap, cli.default_snapshot_bytes_cap);
+    let caps = SnapshotCaps {
+        count: cli.default_snapshot_count_cap,
+        bytes: cli.default_snapshot_bytes_cap,
+    };
     Ok(match cli.quota_backend {
         QuotaBackend::NatsKv => Arc::new(
             NatsKvQuotaStore::new(jetstream.clone(), &cli.quota_bucket)
                 .await
                 .map_err(ServeError::opening("quota store"))?
-                .with_snapshot_defaults(defaults),
+                .with_snapshot_caps(caps),
         ),
         QuotaBackend::InMemory => {
             warn!("quota backend is in-memory; spend will be lost on restart");
-            Arc::new(InMemoryQuotaStore::new().with_snapshot_defaults(defaults))
+            Arc::new(InMemoryQuotaStore::new().with_snapshot_caps(caps))
         }
     })
 }

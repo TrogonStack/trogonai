@@ -278,7 +278,13 @@ impl CallJudgement<'_> {
         name: &ToolName,
         arguments: &serde_json::Value,
     ) -> Result<CallTarget, CallTargetError> {
-        let context = run_command_context(self.registry, name, arguments, self.command).await?;
+        let context = run_command_context(self.registry, name, arguments, self.command)
+            .await
+            .map_err(|error| match error {
+                // A directory to run in that the model named wrong is a path like any other.
+                RunCommandError::Resolve(failure) => CallTargetError::Target(failure.into()),
+                other => CallTargetError::Command(other),
+            })?;
         let identity = crate::run_command::command_permission_identity(&context);
         Ok(CallTarget::new(format!(
             "{}::{}",

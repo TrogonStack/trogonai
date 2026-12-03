@@ -307,6 +307,7 @@ impl BrokerCore {
                 | trogon_sandbox_contract::ProviderKind::Space
                 | trogon_sandbox_contract::ProviderKind::Agent37
                 | trogon_sandbox_contract::ProviderKind::Instabox
+                | trogon_sandbox_contract::ProviderKind::Wasmcloud
         ) && let WorkspaceSource::HostMount { .. } = &req.spec.workspace()
         {
             self.refund_initial_quota(initial_quota_reserved, &tenant, cpu_seconds, ttl_seconds, ctx)

@@ -102,6 +102,7 @@ use trogonai_harness_host::journal::{JournalCursor, JournalLoad, JournalStore, J
 use trogonai_harness_permissions::session_state::{
     ConfirmedDecision, ConfirmedRuleEvent, DisplayIdentity, RuleIdentity, RuleKey, RuleKind, SetRule,
 };
+use trogonai_harness_types::Message as TranscriptMessage;
 use trogonai_harness_types::{FinishReason, ProviderCompletion, ToolCall, ToolCallId, ToolName};
 
 struct Model {
@@ -235,6 +236,9 @@ struct Effect {
     hold_call: Mutex<Option<ToolCallId>>,
     fence_after_effect: std::sync::atomic::AtomicBool,
     image: Mutex<Option<trogonai_harness_types::ToolImage>>,
+    replay: Mutex<Option<trogonai_harness_contracts::HostToolReplayPolicy>>,
+    /// When set, calls run a command, and the flag says whether it only reads.
+    command_reads_only: Mutex<Option<bool>>,
 }
 
 impl Effect {
@@ -253,6 +257,8 @@ impl Effect {
             hold_call: Mutex::new(None),
             fence_after_effect: std::sync::atomic::AtomicBool::new(false),
             image: Mutex::new(None),
+            replay: Mutex::new(None),
+            command_reads_only: Mutex::new(None),
         })
     }
 }
@@ -261,6 +267,23 @@ impl Effect {
 impl Tool for Effect {
     fn spec(&self) -> &ToolSpec {
         &self.spec
+    }
+    fn host_execution_policy(&self) -> Option<trogonai_harness_contracts::HostToolExecutionPolicy> {
+        let replay = (*self.replay.lock().unwrap())?;
+        Some(
+            trogonai_harness_contracts::HostToolExecutionPolicy::new(
+                trogonai_harness_contracts::HostToolEffect::Write,
+                trogonai_harness_contracts::HostToolConcurrency::Serial,
+                replay,
+            )
+            .unwrap(),
+        )
+    }
+    fn uses_command_authority(&self, _: &serde_json::Value) -> bool {
+        self.command_reads_only.lock().unwrap().is_some()
+    }
+    fn call_reads_only(&self, _: &serde_json::Value) -> bool {
+        *self.command_reads_only.lock().unwrap() == Some(true)
     }
     async fn call(&self, _: serde_json::Value, context: &ToolContext) -> Result<ToolOutcome, ToolError> {
         let durable = Journal::open(self.store.clone(), journal_id()).await.unwrap();
@@ -497,6 +520,91 @@ fn an_explicit_rerun_preserves_identity_and_obeys_the_current_permission_rules()
     }
 }
 
+/// A restarted session whose only call, to `effect`, may have run, with
+/// `effect` then left as `configure` makes it.
+///
+/// The configuration comes after the first run because a call that runs a
+/// command is carried out by the command host rather than by the fixture.
+fn restored_after_an_ambiguous_effect(
+    configure: impl FnOnce(&Effect),
+) -> (
+    SessionRuntime<trogonai_harness_host::memory::OfflineTransport>,
+    Arc<Effect>,
+) {
+    let store = IntentStore::new(false);
+    let effect = Effect::new(store.clone());
+    effect.hold_result.store(true, Ordering::SeqCst);
+    let runtime = production_runtime(Model::new([Some(vec![effect_call()])]), effect.clone());
+    block_on(runtime.attach_journal(store.clone(), journal_id())).unwrap();
+    let (_, task) = block_on(runtime.prompt("one", "run effect", &[]));
+    poll_once(&mut task.unwrap());
+    drop(runtime);
+    effect.hold_result.store(false, Ordering::SeqCst);
+    let restored = production_runtime(Model::new([Some(Vec::new())]), effect.clone());
+    block_on(restored.attach_journal(store, journal_id())).unwrap();
+    configure(&effect);
+    (restored, effect)
+}
+
+/// The rerun was refused, the tool did not run again, and the call is still
+/// possibly executed.
+fn assert_rerun_refused(restored: &SessionRuntime<trogonai_harness_host::memory::OfflineTransport>, effect: &Effect) {
+    let result = restored.result("rerun");
+    assert_eq!(result.disposition, Disposition::Rejected, "{result:?}");
+    assert!(
+        result
+            .message
+            .as_deref()
+            .is_some_and(|message| message.contains("resume the turn")),
+        "{result:?}"
+    );
+    assert_eq!(effect.calls.load(Ordering::SeqCst), 1);
+    let state = block_on(restored.journal_state()).unwrap();
+    assert_eq!(state.open_turn().unwrap().ambiguous_calls().count(), 1);
+}
+
+#[test]
+fn an_explicit_rerun_of_a_tool_that_never_replays_is_refused_and_stays_ambiguous() {
+    let (restored, effect) = restored_after_an_ambiguous_effect(|effect| {
+        *effect.replay.lock().unwrap() = Some(trogonai_harness_contracts::HostToolReplayPolicy::Never);
+    });
+
+    let (_, task) = block_on(restored.rerun_tool("rerun", &effect_call().id));
+    if let Some(task) = task {
+        block_on(task);
+    }
+
+    assert_rerun_refused(&restored, &effect);
+}
+
+#[test]
+fn an_explicit_rerun_of_an_idempotent_tool_runs_it_again() {
+    let (restored, effect) = restored_after_an_ambiguous_effect(|effect| {
+        *effect.replay.lock().unwrap() = Some(trogonai_harness_contracts::HostToolReplayPolicy::Idempotent);
+    });
+
+    let (_, task) = block_on(restored.rerun_tool("rerun", &effect_call().id));
+    block_on(task.unwrap());
+
+    assert_eq!(restored.result("rerun").disposition, Disposition::Accepted);
+    assert_eq!(effect.calls.load(Ordering::SeqCst), 2);
+    assert_eq!(block_on(restored.journal_state()).unwrap().history().len(), 1);
+}
+
+#[test]
+fn an_explicit_rerun_of_a_command_that_may_change_state_is_refused_and_stays_ambiguous() {
+    let (restored, effect) = restored_after_an_ambiguous_effect(|effect| {
+        *effect.command_reads_only.lock().unwrap() = Some(false);
+    });
+
+    let (_, task) = block_on(restored.rerun_tool("rerun", &effect_call().id));
+    if let Some(task) = task {
+        block_on(task);
+    }
+
+    assert_rerun_refused(&restored, &effect);
+}
+
 #[test]
 fn a_fence_between_serial_effects_prevents_the_next_effect() {
     let store = IntentStore::new(false);
@@ -595,8 +703,6 @@ impl Tool for StopsOnCancel {
 
 #[test]
 fn cancelling_a_running_effect_shows_the_next_request_its_call_once_as_possibly_executed() {
-    use trogonai_harness_types::Message;
-
     let store = IntentStore::new(false);
     let effect = Effect::new(store.clone());
     let model = Model::new([Some(vec![effect_call()]), Some(Vec::new())]);
@@ -623,7 +729,7 @@ fn cancelling_a_running_effect_shows_the_next_request_its_call_once_as_possibly_
     let calls = messages
         .iter()
         .flat_map(|message| match message {
-            Message::Assistant { tool_calls, .. } => tool_calls.as_slice(),
+            TranscriptMessage::Assistant { tool_calls, .. } => tool_calls.as_slice(),
             _ => &[],
         })
         .filter(|call| call.id == id)
@@ -631,7 +737,7 @@ fn cancelling_a_running_effect_shows_the_next_request_its_call_once_as_possibly_
     let answers: Vec<_> = messages
         .iter()
         .filter_map(|message| match message {
-            Message::ToolResult {
+            TranscriptMessage::ToolResult {
                 tool_call_id, content, ..
             } if *tool_call_id == id => Some(content.as_str()),
             _ => None,
@@ -643,6 +749,108 @@ fn cancelling_a_running_effect_shows_the_next_request_its_call_once_as_possibly_
         [trogonai_harness_session::INTERRUPTED_TOOL_OUTPUT],
         "{messages:#?}"
     );
+}
+
+/// What observers were told, in order.
+#[derive(Default)]
+struct Observed(RefCell<Vec<SessionEvent>>);
+
+impl SessionObserver for Observed {
+    fn observe(&self, _: &SessionId, _: TurnId, event: SessionEvent) {
+        self.0.borrow_mut().push(event);
+    }
+}
+
+impl Observed {
+    fn finished(&self, id: &ToolCallId) -> Vec<(trogonai_harness_types::ToolOutcomeKind, Option<String>)> {
+        self.0
+            .borrow()
+            .iter()
+            .filter_map(|event| match event {
+                SessionEvent::ToolFinished {
+                    call_id,
+                    outcome,
+                    result,
+                } if call_id == id => Some((*outcome, result.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn cancelling_a_running_effect_tells_observers_its_outcome_is_unknown() {
+    let store = IntentStore::new(false);
+    let effect = Effect::new(store.clone());
+    let runtime = production_runtime(Model::new([Some(vec![effect_call()])]), effect.clone());
+    {
+        let mut state = block_on(runtime.state.lock());
+        let cfg = Rc::get_mut(&mut state.cfg).unwrap();
+        cfg.tool_registry = trogonai_harness_tooling::Registry::new()
+            .with(Arc::new(StopsOnCancel(effect.spec.clone())))
+            .unwrap();
+    }
+    let observed = Rc::new(Observed::default());
+    block_on(runtime.observe(observed.clone()));
+    block_on(runtime.attach_journal(store, journal_id())).unwrap();
+    let (_, task) = block_on(runtime.prompt("one", "run effect", &[]));
+    let mut task = task.unwrap();
+    poll_once(&mut task);
+    block_on(runtime.cancel("stop"));
+    block_on(task);
+
+    assert_eq!(
+        observed.finished(&effect_call().id),
+        [(
+            trogonai_harness_types::ToolOutcomeKind::Unknown,
+            Some(trogonai_harness_session::INTERRUPTED_TOOL_OUTPUT.to_owned())
+        )]
+    );
+}
+
+#[test]
+fn resuming_after_a_restart_tells_observers_the_unresolved_call_is_unknown_before_the_model_runs() {
+    let store = IntentStore::new(false);
+    let effect = Effect::new(store.clone());
+    effect.hold_result.store(true, Ordering::SeqCst);
+    let runtime = production_runtime(Model::new([Some(vec![effect_call()])]), effect.clone());
+    block_on(runtime.attach_journal(store.clone(), journal_id())).unwrap();
+    let (_, task) = block_on(runtime.prompt("one", "run effect", &[]));
+    let mut task = task.unwrap();
+    poll_once(&mut task);
+    drop(task);
+    drop(runtime);
+
+    let restored = production_runtime(Model::new([Some(Vec::new())]), effect);
+    let observed = Rc::new(Observed::default());
+    block_on(restored.observe(observed.clone()));
+    block_on(restored.attach_journal(store, journal_id())).unwrap();
+    let (_, task) = block_on(restored.resume("resume"));
+    block_on(task.unwrap());
+
+    assert_eq!(
+        observed.finished(&effect_call().id),
+        [(
+            trogonai_harness_types::ToolOutcomeKind::Unknown,
+            Some(trogonai_harness_session::INTERRUPTED_TOOL_OUTPUT.to_owned())
+        )]
+    );
+    let events = observed.0.borrow();
+    let finished = events
+        .iter()
+        .position(|event| matches!(event, SessionEvent::ToolFinished { .. }))
+        .unwrap();
+    // The restarted client never saw the call, so it is announced first.
+    let started = events
+        .iter()
+        .position(|event| matches!(event, SessionEvent::ToolStarted { call_id, .. } if *call_id == effect_call().id))
+        .expect("the unresolved call is announced");
+    assert!(started < finished, "{events:#?}");
+    let model = events
+        .iter()
+        .position(|event| matches!(event, SessionEvent::TokenUsage { .. }))
+        .unwrap();
+    assert!(finished < model, "{events:#?}");
 }
 
 #[test]

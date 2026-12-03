@@ -22,10 +22,11 @@ pub(super) const KNOWN_MULTIWORD_LABELS: &[&[u8]] = &[
     b"Timed out",
 ];
 
-pub(super) const CANONICAL_STATUS_MARKERS: [&[u8]; 5] = [
+pub(super) const CANONICAL_STATUS_MARKERS: [&[u8]; 6] = [
     "\u{25cf}".as_bytes(),
     "\u{25aa}".as_bytes(),
     "\u{25a0}".as_bytes(),
     "\u{2298}".as_bytes(),
     "\u{21bb}".as_bytes(),
+    "\u{25cc}".as_bytes(),
 ];

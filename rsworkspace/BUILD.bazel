@@ -6,12 +6,15 @@ exports_files([
     "rustfmt.toml",
 ])
 
-# The WIT packages the harness guests generate their bindings from. Every guest
+# The WIT packages the harness and sandbox guests generate their bindings from. Every guest
 # reads them at `../../../wit` from its own directory.
 filegroup(
     name = "wit",
     srcs = glob(["wit/**"]),
-    visibility = ["//rsworkspace/crates/harness:__subpackages__"],
+    visibility = [
+        "//rsworkspace/crates/harness:__subpackages__",
+        "//rsworkspace/crates/sandbox:__subpackages__",
+    ],
 )
 
 # Code the harness guests include with `#[path]`, because it runs against each

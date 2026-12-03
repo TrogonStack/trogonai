@@ -20,3 +20,5 @@ pub(super) const DENIED_GLYPH: &str = "\u{2298}";
 pub(super) const CANCELLED_GLYPH: &str = "\u{25aa}";
 
 pub(super) const DEFERRED_GLYPH: &str = "\u{21bb}";
+
+pub(super) const UNKNOWN_GLYPH: &str = "\u{25cc}";

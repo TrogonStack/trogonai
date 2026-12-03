@@ -7,6 +7,9 @@ mod hardness_context_acceptance_tests;
 #[path = "loop_recovery_acceptance_tests.rs"]
 mod loop_recovery_acceptance_tests;
 
+#[path = "parent_turn_delivery_acceptance_tests.rs"]
+mod parent_turn_delivery_acceptance_tests;
+
 #[path = "telemetry_acceptance_tests.rs"]
 mod telemetry_acceptance_tests;
 
@@ -27,6 +30,9 @@ mod file_task_acceptance_tests;
 
 #[path = "empty_turn_tests.rs"]
 mod empty_turn_tests;
+
+#[path = "finish_review_acceptance_tests.rs"]
+mod finish_review_acceptance_tests;
 
 #[path = "loop_tool_results_acceptance_tests.rs"]
 mod loop_tool_results_acceptance_tests;
@@ -284,6 +290,12 @@ fn a_job() -> QueuedPrompt {
 fn a_named_job() -> QueuedPrompt {
     let mut job = a_job();
     job.turn_id = TurnId::new(1);
+    job
+}
+
+fn yolo_job() -> QueuedPrompt {
+    let mut job = a_named_job();
+    job.permission.mode = trogonai_harness_contracts::permission::PermissionMode::Yolo;
     job
 }
 

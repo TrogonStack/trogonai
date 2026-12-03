@@ -13,13 +13,7 @@ use crate::snapshot_tracker::{account_snapshot_published, handle_snapshot_delete
 
 /// Charges a published snapshot to its tenant and, once it is live, tells the entity shadow.
 async fn account(context: &RouteContext, event: &SnapshotPublished) -> SnapshotAccountingResponse {
-    let response = account_snapshot_published(
-        context.live_snapshots.as_ref(),
-        context.quota.as_ref(),
-        context.default_snapshot_quota.clone(),
-        event,
-    )
-    .await;
+    let response = account_snapshot_published(context.live_snapshots.as_ref(), context.quota.as_ref(), event).await;
     if matches!(
         response,
         SnapshotAccountingResponse::Committed {

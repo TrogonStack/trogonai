@@ -108,8 +108,10 @@ rust|rust-session)
   fi
   ;;
 contracts)
-  # CHECK_ARGS: RUNNER
+  # CHECK_ARGS: RUNNER VALIDATION_REPORT
   runner="$PWD/${check_args[0]}"
+  export PROTO_VALIDATION_REPORT="$PWD/${check_args[1]}"
+  export BAZEL_BINDIR=.
   exec "$runner" "$ws/tests/proto/validate.py" --buf "$buf"
   ;;
 typescript)

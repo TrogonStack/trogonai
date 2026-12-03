@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use super::{evict_snapshot, sweep_once};
-use crate::quota::{QuotaStore, SnapshotQuota};
+use crate::quota::QuotaStore;
 use crate::snapshot_tag::SnapshotTagStore;
 use bytes::Bytes;
 use trogon_sandbox_contract::{Digest, RetentionPolicy, TenantId};
@@ -337,8 +337,7 @@ async fn retained_registry_artifact_does_not_publish_a_deletion_or_refund() -> R
         .accepted()?;
     accounting.seal(&reservation).await.accepted()?;
     let publication = accounting.publication(&reservation).await.accepted()?;
-    crate::snapshot_tracker::handle_snapshot_published(live.as_ref(), &quota, SnapshotQuota::default(), publication)
-        .await;
+    crate::snapshot_tracker::handle_snapshot_published(live.as_ref(), &quota, publication).await;
     let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let config = RetentionSweepConfig {
         tenants: vec![tenant.clone()],

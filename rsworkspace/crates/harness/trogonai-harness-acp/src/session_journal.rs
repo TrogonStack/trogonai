@@ -15,6 +15,33 @@ use trogonai_harness_host::journal::{JournalId, JournalStore};
 use trogonai_harness_session::RecoveryCheckpoint;
 use trogonai_harness_types::{ToolCall, ToolCallId};
 
+/// Why an explicit rerun was not recorded.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum RerunError {
+    /// The journal could not find or record the rerun.
+    #[error("portable journal: {0}")]
+    Journal(#[from] JournalError),
+    /// Running the call twice is not known to be safe.
+    #[error("a call to `{0}` is not known to be safe to run twice; resume the turn instead")]
+    NotReplaySafe(trogonai_harness_types::ToolName),
+}
+
+/// Whether running `call` to `tool` a second time is known to be safe.
+///
+/// A tool the embedding executes declares this in its replay policy, and the
+/// default is that it is not; its runtime refuses a second start only while it
+/// remembers the first, which a restart forgets. Of the tools the harness runs
+/// itself, only a command that reads repeats: a command can change anything,
+/// and nothing can recognise it run again. Other built-in calls are left to
+/// whoever asked for the rerun.
+fn repeats_safely(tool: &dyn trogonai_harness_contracts::Tool, call: &ToolCall) -> bool {
+    if let Some(policy) = tool.host_execution_policy() {
+        return policy.replay() == trogonai_harness_contracts::HostToolReplayPolicy::Idempotent;
+    }
+    let arguments = serde_json::from_str(&call.arguments_json).unwrap_or(Value::Null);
+    !tool.uses_command_authority(&arguments) || tool.call_reads_only(&arguments)
+}
+
 /// Optional serialized owner of a portable session journal.
 #[derive(Clone, Default)]
 pub struct SessionJournal {
@@ -476,7 +503,15 @@ impl SessionJournal {
         }
     }
 
-    pub(crate) async fn rerun(&self, id: &ToolCallId) -> Result<ToolCall, JournalError> {
+    /// Records an explicit rerun of one possibly executed call.
+    ///
+    /// A call that [`repeats_safely`] does not allow is refused before
+    /// anything is recorded, and stays possibly executed.
+    pub(crate) async fn rerun(
+        &self,
+        id: &ToolCallId,
+        tools: &trogonai_harness_tooling::Registry,
+    ) -> Result<ToolCall, RerunError> {
         let mut owner = self.owner.lock().await;
         let journal = owner.as_mut().ok_or(JournalError::Invalid)?;
         if self.authority.borrow().is_some() {
@@ -488,6 +523,12 @@ impl SessionJournal {
             .and_then(|open| open.ambiguous_calls().find(|call| call.id == *id))
             .cloned()
             .ok_or(JournalError::Invalid)?;
+        if tools
+            .get(&call.name)
+            .is_some_and(|tool| !repeats_safely(tool.as_ref(), &call))
+        {
+            return Err(RerunError::NotReplaySafe(call.name));
+        }
         self.append(journal, JournalEvent::ToolRerun(id.clone())).await?;
         Ok(call)
     }

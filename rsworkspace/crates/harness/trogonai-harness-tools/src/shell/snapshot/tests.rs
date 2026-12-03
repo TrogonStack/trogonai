@@ -278,6 +278,30 @@ fn shell_snapshot_keeps_bounded_head_tail_and_control_metadata() {
 }
 
 #[test]
+fn a_clipped_view_points_at_saved_output_only_when_there_is_some() {
+    let output = format!("HEAD_SENTINEL\n{}\nTAIL_SENTINEL", "x".repeat(70 * 1024));
+    let mut observed = snapshot(
+        SnapshotState::Completed(CommandStatus::ExitCode(0)),
+        output.into_bytes(),
+    );
+    let view = |observed: &Snapshot| {
+        let body = format_snapshot(observed, None).expect("a large snapshot formats");
+        let parsed: Value = serde_json::from_str(&body).expect("json");
+        parsed["output_delta"].as_str().expect("projected output").to_owned()
+    };
+
+    let unsaved = view(&observed);
+    assert!(unsaved.contains(UNSAVED_OMISSION_MARKER), "{unsaved}");
+    assert!(!unsaved.contains("full_output_handle"), "{unsaved}");
+    assert!(unsaved.contains("TAIL_SENTINEL"), "{unsaved}");
+
+    observed.output_file = Some("command-replay-large.bin".to_owned());
+    let saved = view(&observed);
+    assert!(saved.contains(OMISSION_MARKER), "{saved}");
+    assert!(saved.contains("TAIL_SENTINEL"), "{saved}");
+}
+
+#[test]
 fn shell_snapshot_projects_hostile_bytes_as_readable_terminal_safe_text() {
     let raw = b"\x1b[31mRED\x1b[0m\rREWRITE\t\x00\xff\nCONTROL_TAIL\n";
     let mut observed = snapshot(SnapshotState::Completed(CommandStatus::ExitCode(0)), raw.to_vec());

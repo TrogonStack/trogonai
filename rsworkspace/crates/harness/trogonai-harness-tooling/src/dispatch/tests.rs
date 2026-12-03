@@ -33,6 +33,15 @@ fn linked_resource_fields_cannot_bypass_the_result_budget() {
     assert!(content.len() <= 64);
 }
 
+#[test]
+fn only_a_result_the_transcript_cuts_carries_its_complete_text() {
+    let limit = OutputLimit { max_bytes: 64 };
+
+    assert!(truncated_text(&"x".repeat(64), limit).is_none());
+    let cut = "x".repeat(65);
+    assert_eq!(truncated_text(&cut, limit).expect("kept").as_str(), cut);
+}
+
 mod admitted_call_tests;
 
 #[test]

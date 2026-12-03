@@ -37,7 +37,7 @@ pub struct ShellExecutionContext<'a> {
     /// Where large command output is spilled.
     pub command_artifacts: Option<Arc<dyn CommandArtifacts>>,
     /// Where replay bytes are spooled for this session.
-    pub replay_capability: Option<Arc<dyn ReplaySpoolStore>>,
+    pub replay_capability: Arc<dyn ReplaySpoolStore>,
     /// Cancellation requested by the caller.
     pub cancel_flag: Option<Arc<AtomicBool>>,
     /// Whether to write a stored command record.

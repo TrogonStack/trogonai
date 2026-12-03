@@ -889,9 +889,9 @@ impl StepOverlay {
         &self.messages
     }
 
-    /// The deliveries carrying this overlay would acknowledge.
-    pub const fn parent_turn_delivery_mut(&mut self) -> &mut ParentTurnDeliveryState {
-        &mut self.parent_turn_delivery
+    /// Hands over the deliveries carrying this overlay would acknowledge.
+    pub fn take_parent_turn_delivery(&mut self) -> ParentTurnDeliveryState {
+        std::mem::take(&mut self.parent_turn_delivery)
     }
 }
 

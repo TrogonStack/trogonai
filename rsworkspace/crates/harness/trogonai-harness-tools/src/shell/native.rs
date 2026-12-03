@@ -32,7 +32,6 @@ use trogonai_harness_terminal::TransportRole;
 use trogonai_harness_terminal::client::{self, ClientHost};
 use trogonai_harness_terminal::store::naming::record_name;
 use trogonai_harness_terminal::text::{AbsolutePath, AuthorityText, NotBoundedText};
-use trogonai_harness_tooling::command_replay::ReplaySpoolStore;
 use trogonai_harness_types::SessionId;
 
 /// The session that owns terminals for a `tty: true` `shell` call right now,
@@ -146,7 +145,6 @@ pub async fn call_with_terminal(
     input: Input,
     exec: ShellExecutionContext<'_>,
     context: &ToolContext,
-    replay_capability: Option<Arc<dyn ReplaySpoolStore>>,
 ) -> Result<ShellCallResult, ShellCallError> {
     let Some(source) = source else {
         return call(input, exec, None).await;
@@ -211,7 +209,6 @@ pub async fn call_with_terminal(
         profile_user: source.profile_user.clone(),
         workspace_root,
         transport_role: source.transport_role,
-        replay_capability,
         entropy: &source.entropy,
         clock: &clock,
         timer: &timer,

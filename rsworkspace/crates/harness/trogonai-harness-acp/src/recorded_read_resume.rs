@@ -119,8 +119,11 @@ impl Profile {
             return Err(JournalError::Invalid);
         }
         let provider = configured.stream_provider.clone().ok_or(JournalError::Invalid)?;
-        let tools = configured
-            .active_tools()
+        // The reads resume where the session works, not where the launch began.
+        let registry = configured
+            .active_tools_at(settings.workspace_root.as_path())
+            .map_err(|_| JournalError::Invalid)?;
+        let tools = registry
             .tools()
             .cloned()
             .map(|tool| {

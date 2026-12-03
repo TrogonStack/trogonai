@@ -144,3 +144,43 @@ fn a_clipped_marker_is_never_split_mid_codepoint() {
     };
     assert_eq!(budget.apply("abcdefgh"), "\u{2026}c");
 }
+
+#[test]
+fn a_byte_prefix_drops_only_a_character_it_cut_short() {
+    let text = "ab\u{e9}\u{20ac}\u{1f600}".as_bytes();
+    // a b | é (2) | € (3) | 😀 (4)
+    for (cut, kept) in [
+        (2, 2),
+        (3, 2),
+        (4, 4),
+        (5, 4),
+        (6, 4),
+        (7, 7),
+        (8, 7),
+        (9, 7),
+        (10, 7),
+        (11, 11),
+    ] {
+        assert_eq!(utf8_prefix_end(&text[..cut]), kept, "cut at {cut}");
+    }
+    assert_eq!(utf8_prefix_end(b""), 0);
+    assert_eq!(
+        utf8_prefix_end(b"\xff\xfe"),
+        2,
+        "bytes that are not UTF-8 are left alone"
+    );
+}
+
+#[test]
+fn a_byte_suffix_starts_after_a_character_it_cut_into() {
+    let text = "\u{1f600}z".as_bytes();
+    for (from, skipped) in [(0, 0), (1, 3), (2, 2), (3, 1), (4, 0)] {
+        assert_eq!(utf8_suffix_start(&text[from..]), skipped, "cut at {from}");
+    }
+    assert_eq!(utf8_suffix_start(b""), 0);
+    assert_eq!(
+        utf8_suffix_start(b"\x80\x80\x80\x80"),
+        3,
+        "at most one character's worth is skipped"
+    );
+}

@@ -35,6 +35,22 @@ impl OutcomeCode {
             Self::MilestoneEmitted => "milestone_emitted",
         }
     }
+
+    /// What the model is told after a receipt with this outcome, when the
+    /// receipt alone would leave it guessing.
+    ///
+    /// Every host runs a child's turn inside the call that started it, and
+    /// what the child reports reaches the parent at its next step unasked, so
+    /// a model that polls after a create or a send only burns steps.
+    #[must_use]
+    pub const fn guidance(self) -> Option<&'static str> {
+        match self {
+            Self::Created | Self::MessageQueued => Some(
+                "Its reports reach you on their own once this call returns; don't poll with inspect or a shell sleep.",
+            ),
+            Self::RelationshipChanged | Self::Configured | Self::LifecycleChanged | Self::MilestoneEmitted => None,
+        }
+    }
 }
 
 /// Who an operation id was issued on behalf of.

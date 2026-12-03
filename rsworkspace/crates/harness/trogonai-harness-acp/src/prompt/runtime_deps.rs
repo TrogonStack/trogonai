@@ -167,14 +167,13 @@ impl<Transport> CapabilityResolver for AcpContext<Transport> {
     }
 }
 
+/// Both methods clone the store handle out of the connection's `RefCell` rather than
+/// borrowing it across the [`Projector`]'s await:
+/// [`trogonai_harness_session::store::SessionStore`] is cheap to clone, and a borrow
+/// handed to an awaited call has to stay live for the whole call
+/// regardless of what that call actually reaches.
 #[async_trait(?Send)]
 impl<Transport> ParentTurnContext for AcpContext<Transport> {
-    /// Clones the store handle out of the connection's `RefCell` rather than
-    /// borrowing it across [`Projector::prepare`]'s await, for the same
-    /// reason [`AcpContext::acknowledge_parent_turn_context`] does:
-    /// [`trogonai_harness_session::store::SessionStore`] is cheap to clone, and a borrow
-    /// handed to an awaited call has to stay live for the whole call
-    /// regardless of what that call actually reaches.
     async fn prepare(&self) -> Option<trogonai_harness_agent::runtime_deps::PreparedParentTurnContext> {
         let handles = self.handles();
         let sessions = handles.connection.borrow().subagent_store.clone()?;
@@ -184,15 +183,8 @@ impl<Transport> ParentTurnContext for AcpContext<Transport> {
             .await?;
         Some(subagent_adapter::parent_turn_context(&prepared))
     }
-}
 
-impl<Transport> AcpContext<Transport> {
-    /// Clones the store handle out of the connection's `RefCell` rather than
-    /// borrowing it across [`Projector::acknowledge`]'s await:
-    /// [`trogonai_harness_session::store::SessionStore`] is cheap to clone, and a borrow
-    /// handed to an awaited call has to stay live for the whole call
-    /// regardless of what that call actually reaches.
-    pub async fn acknowledge_parent_turn_context(&self, acknowledgements: &[ParentTurnDeliveryAck]) {
+    async fn acknowledge(&self, acknowledgements: &[ParentTurnDeliveryAck]) {
         let handles = self.handles();
         let Some(sessions) = handles.connection.borrow().subagent_store.clone() else {
             return;

@@ -9,5 +9,6 @@ pub fn requires_targeted_dispatch(provider: ProviderKind) -> bool {
             | ProviderKind::Fly
             | ProviderKind::Instabox
             | ProviderKind::Proxmox
+            | ProviderKind::Wasmcloud
     )
 }

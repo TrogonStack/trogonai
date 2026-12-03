@@ -54,7 +54,7 @@ enum Location {
 }
 
 /// Credentials stored by `docker login`, keyed by the registry key of the config file.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(crate) struct DockerCredentials {
     by_registry: BTreeMap<String, RegistryCredentials>,
     /// The helper for every registry that has no `credHelpers` entry of its own.

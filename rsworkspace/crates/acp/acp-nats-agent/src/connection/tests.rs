@@ -177,7 +177,7 @@ fn serialize<T: serde::Serialize>(value: &T) -> Vec<u8> {
 
 fn wire_method_for_subject(subject: &str) -> String {
     match parse_agent_subject(subject).expect("valid test subject") {
-        ParsedAgentSubject::Global(method) => method.protocol_method(),
+        ParsedAgentSubject::Global(method) => method.protocol_method().to_string(),
         ParsedAgentSubject::Session { method, .. } => method.protocol_method().to_string(),
     }
 }

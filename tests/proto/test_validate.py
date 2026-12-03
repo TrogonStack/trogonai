@@ -28,6 +28,9 @@ class ValidatorTest(unittest.TestCase):
         cls.addClassCleanup(cls.temporary.cleanup)
         cls.root = Path(cls.temporary.name)
         cls.env = os.environ.copy()
+        cls.reporter = str(Path(cls.env.get(
+            "PROTO_VALIDATION_REPORT", ROOT / ".config/mise/lib/proto-validation.mjs"
+        )).resolve())
         pinned = tomllib.loads((ROOT / ".config/mise/config.toml").read_text())["tools"]["buf"]
         cls.buf = str(Path(os.environ["VALIDATOR_TEST_BUF"]).resolve()) if "VALIDATOR_TEST_BUF" in os.environ else subprocess.check_output(
             ["mise", "which", "buf", "--tool", f"buf@{pinned}"], text=True
@@ -38,7 +41,7 @@ class ValidatorTest(unittest.TestCase):
             subprocess.run(["tar", "-xf", str(Path(os.environ["VALIDATOR_TEST_BUF_CACHE"]).resolve()), "-C", str(cache)], check=True)
             cls.env.update(BUF_CACHE_DIR=str(cache), HTTPS_PROXY="http://127.0.0.1:9",
                            HTTP_PROXY="http://127.0.0.1:9", NO_PROXY="")
-        for name in (".config/mise/config.toml", "tests/proto/validate.py"):
+        for name in (".config/mise/config.toml", "tests/proto/validate.py", "tests/proto/validation_report.py"):
             target = cls.root / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / name, target)
@@ -53,10 +56,9 @@ class ValidatorTest(unittest.TestCase):
 import json, os, pathlib, subprocess, sys
 args = sys.argv[1:]
 payload = sys.stdin.buffer.read() if args[0] == "convert" else None
-actual = args.copy()
-if args[0] == "convert" and "--validate" in args and os.environ.get("BUF_FATAL"):
-    actual[actual.index("--type") + 1] = "missing.Message"
-result = subprocess.run([os.environ["REAL_BUF"], *actual], input=payload, capture_output=True)
+result = subprocess.run([os.environ["REAL_BUF"], *args], input=payload, capture_output=True)
+if args[0] == "convert" and "--validate" in args and result.returncode and os.environ.get("BUF_DISPLAY_DIAGNOSTIC"):
+    result.stderr = os.environ["BUF_DISPLAY_DIAGNOSTIC"].encode()
 entry = {"args": args, "payload": json.loads(payload) if payload else None,
          "returncode": result.returncode, "stderr": result.stderr.decode()}
 pathlib.Path(os.environ["BUF_CALLS"], str(os.getpid()) + ".json").write_text(json.dumps(entry))
@@ -65,30 +67,125 @@ sys.stderr.buffer.write(result.stderr)
 sys.exit(result.returncode)
 ''')
         cls.wrapper.chmod(0o755)
+        cls.report_wrapper = cls.root / "validation-report-wrapper"
+        cls.report_wrapper.write_text(launcher + '''
+import json, os, subprocess, sys
+payload = sys.stdin.buffer.read()
+if os.environ.get("VALIDATOR_FATAL"):
+    cases = json.loads(payload)["cases"]
+    report = {"results": [{"kind": "runtime_error", "stage": "evaluation",
+                           "code": "rule-evaluation-failed", "violations": []} for _ in cases]}
+    sys.stdout.write(json.dumps(report))
+else:
+    result = subprocess.run([os.environ["REAL_VALIDATION_REPORT"]], input=payload, capture_output=True)
+    if result.returncode == 0 and os.environ.get("BUF_DISPLAY_DIAGNOSTIC"):
+        report = json.loads(result.stdout)
+        for item in report["results"]:
+            for violation in item["violations"]:
+                violation["message"] = os.environ["BUF_DISPLAY_DIAGNOSTIC"]
+        result.stdout = json.dumps(report).encode()
+    sys.stdout.buffer.write(result.stdout)
+    sys.stderr.buffer.write(result.stderr)
+    sys.exit(result.returncode)
+''')
+        cls.report_wrapper.chmod(0o755)
 
-    def invoke(self, cases, fatal=False):
+    def invoke(self, cases, fatal=False, display_diagnostic=""):
         self.fixtures.write_text(json.dumps(cases))
         with tempfile.TemporaryDirectory(dir=self.root) as calls:
             result = subprocess.run(
                 [sys.executable, str(self.root / "tests/proto/validate.py"), "--buf", str(self.wrapper)],
                 cwd=self.root, text=True, capture_output=True,
-                env={**self.env, "REAL_BUF": self.buf, "BUF_CALLS": calls, "BUF_FATAL": "1" if fatal else ""},
+                env={**self.env, "REAL_BUF": self.buf, "BUF_CALLS": calls,
+                     "PROTO_VALIDATION_REPORT": str(self.report_wrapper),
+                     "REAL_VALIDATION_REPORT": self.reporter,
+                     "VALIDATOR_FATAL": "1" if fatal else "", "BUF_DISPLAY_DIAGNOSTIC": display_diagnostic},
             )
             recorded = [json.loads(path.read_text()) for path in Path(calls).glob("*.json")]
         return result, recorded
 
-    def test_successful_validation_needs_no_separate_parse(self):
+    def semantic_case(self):
+        return {
+            "name": "structured-condition-environment",
+            "type": "trogonai.model_access.provider_management.v1alpha1.ProviderFederationSetup",
+            "valid": False,
+            "message": {
+                "configuration": {"google": {}},
+                "condition": {
+                    "expression": "claims.allowed",
+                    "environment": "PROVIDER_CONDITION_ENVIRONMENT_ANTHROPIC_CLAIMS",
+                },
+            },
+            "expectedViolations": [
+                {"ruleId": "provider_federation_setup.condition_target", "fieldPath": []}
+            ],
+        }
+
+    def test_wrong_structured_rule_rejects_even_when_display_text_matches(self):
+        case = self.semantic_case()
+        case["expectedViolations"][0]["ruleId"] = "string.min_len"
+        case["violations"] = ["condition environment must match the federation target"]
+        result, _ = self.invoke([case])
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("expected violation", result.stderr)
+
+    def test_wrong_structured_field_path_rejects_even_when_rule_matches(self):
+        case = self.semantic_case()
+        case["expectedViolations"][0]["fieldPath"] = [{"fieldNumber": 4}]
+        result, _ = self.invoke([case])
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("expected violation", result.stderr)
+
+    def test_semantic_validation_does_not_depend_on_display_wording(self):
+        result, _ = self.invoke([self.semantic_case()], display_diagnostic="different human-readable wording")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, "Protobuf contract fixtures: 0 valid, 1 invalid, 0 failures\n")
+
+    def test_template_structured_expectations_identify_negative_cases(self):
+        case = self.semantic_case()
+        group = {
+            "templates": {"condition": {"type": case["type"], "payload": case["message"]}},
+            "cases": [{"name": case["name"], "template": "condition",
+                       "expectedViolations": case["expectedViolations"]}],
+        }
+        result, _ = self.invoke(group)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, "Protobuf contract fixtures: 0 valid, 1 invalid, 0 failures\n")
+
+    def test_field_path_selectors_match_fields_and_not_just_path_length(self):
+        case = {
+            "name": "structured-enum-field",
+            "type": "trogonai.model_access.provider_management.v1alpha1.ProviderEndpointSpecification",
+            "valid": False,
+            "message": {"network": {"pathConvention": 99}},
+            "expectedViolations": [{"ruleId": "enum.defined_only",
+                                    "fieldPath": [{"fieldNumber": 1}, {"fieldNumber": 2}]}],
+        }
+        matched, _ = self.invoke([case])
+        self.assertEqual(matched.returncode, 0, matched.stdout + matched.stderr)
+        case["expectedViolations"][0]["fieldPath"][-1]["fieldNumber"] = 1
+        mismatched, _ = self.invoke([case])
+        self.assertEqual(mismatched.returncode, 1)
+        self.assertIn("expected violation", mismatched.stderr)
+
+    def test_parse_control_and_semantic_validation_are_separate_from_display_checks(self):
         result, calls = self.invoke(self.cases)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "Protobuf contract fixtures: 3 valid, 3 invalid, 0 failures\n")
-        self.assertEqual(sum(call["args"][0] == "build" for call in calls), 1)
+        builds = [call for call in calls if call["args"][0] == "build"]
+        self.assertEqual(len(builds), 2)
+        self.assertEqual(sum(call["args"][1] == str(self.root / "proto") for call in builds), 1)
         for case in self.cases:
             with self.subTest(case=case["name"]):
                 conversions = [call for call in calls if call["args"][0] == "convert" and call["payload"] == case["message"]]
                 validated = [call for call in conversions if "--validate" in call["args"]]
-                self.assertEqual(len(validated), 1)
-                self.assertEqual(validated[0]["returncode"], 0 if case["valid"] else 1)
-                self.assertEqual(len(conversions), 1 if case["valid"] else 2)
+                display_checks = int(not case["valid"] and bool(case.get("violations")))
+                self.assertEqual(len(validated), display_checks)
+                if display_checks:
+                    self.assertEqual(validated[0]["returncode"], 1)
+                parsed = [call for call in conversions if "--validate" not in call["args"]]
+                self.assertEqual(len(parsed), 1)
+                self.assertEqual(parsed[0]["returncode"], 0)
 
     def test_parse_unknown_fields_and_diagnostic_failures_remain_distinct(self):
         valid = next(case for case in self.cases if case["valid"])
@@ -122,26 +219,30 @@ sys.exit(result.returncode)
                         if call["payload"] == item["message"] and ("--validate" in call["args"]) == validate)
 
         expected = [
-            f"cli/valid-rejected: valid payload rejected: {diagnostic(cases[0], True)}",
+            "cli/valid-rejected: valid payload rejected:",
             "cli/invalid-accepted: invalid payload accepted",
             f"cli/wrong-diagnostic: expected {wrong['violations'][0]!r}: {diagnostic(wrong, True)}",
             *[f"cli/{item['name']}: fixture cannot parse: {diagnostic(item, False)}" for item in cases[3:5]],
             "cli/unknown: unknown fixture fields: /discovery/unexpected",
         ]
-        self.assertEqual(result.stderr, "".join(line + "\n" for line in expected))
+        for expected_diagnostic in expected:
+            self.assertIn(expected_diagnostic, result.stderr)
+        self.assertIn('"ruleId":', result.stderr)
+        self.assertIn('"fieldPath":', result.stderr)
         self.assertFalse(any(call["payload"] == unknown["message"] for call in conversions))
 
-    def test_fatal_buf_failure_is_not_a_validation_violation(self):
+    def test_runtime_failure_is_not_a_validation_violation(self):
         invalid = next(case for case in self.cases if not case["valid"])
         result, calls = self.invoke([invalid], fatal=True)
         self.assertEqual(result.returncode, 1)
-        self.assertEqual(result.stdout, "Protobuf contract fixtures: 0 valid, 1 invalid, 1 failures\n")
+        self.assertEqual(result.stdout, "Protobuf contract fixtures: 0 valid, 0 invalid, 1 failures\n")
         conversions = [call for call in calls if call["args"][0] == "convert"]
-        validated = next(call for call in conversions if "--validate" in call["args"])
         parsed = next(call for call in conversions if "--validate" not in call["args"])
-        self.assertNotEqual(validated["returncode"], 0)
         self.assertEqual(parsed["returncode"], 0)
-        self.assertEqual(result.stderr, f"cli/{invalid['name']}: validation did not run: {validated['stderr']}\n")
+        self.assertFalse(any("--validate" in call["args"] for call in conversions))
+        self.assertIn(f"cli/{invalid['name']}: structured validation runtime_error:", result.stderr)
+        self.assertIn('"stage": "evaluation"', result.stderr)
+        self.assertIn('"code": "rule-evaluation-failed"', result.stderr)
 
 
 if __name__ == "__main__":

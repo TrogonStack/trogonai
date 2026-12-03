@@ -22,7 +22,7 @@ interface agent {
   record text-chunk { origin: text-origin, text: string }
   record tool-started { call-id: string, tool-name: string, arguments-json: option<string> }
   record tool-output { call-id: option<string>, text: option<string> }
-  enum tool-outcome { completed, denied, cancelled, failed, deferred }
+  enum tool-outcome { completed, denied, cancelled, failed, deferred, unknown }
   record tool-finished { call-id: string, outcome: tool-outcome, %result: option<string> }
   record permission-requested { request-id: u64, call-id: string, tool-name: string, arguments-json: string }
   enum permission-choice { allow-once, allow-always, reject-once }

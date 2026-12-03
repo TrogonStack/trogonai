@@ -13,12 +13,24 @@ pub struct CriterionScore {
     /// Field 2: `value`
     #[serde(rename = "value", with = "::buffa::json_helpers::double")]
     pub value: f64,
+    /// Where in the run the value rests. The bound rubric says which values are
+    /// favorable, and a reader counts a favorable value with no citation of a
+    /// tool field as not judged; the value itself is still recorded.
+    ///
+    /// Field 3: `citations`
+    #[serde(
+        rename = "citations",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub citations: ::buffa::alloc::vec::Vec<EvidenceCitation>,
 }
 impl ::core::fmt::Debug for CriterionScore {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("CriterionScore")
             .field("criterion", &self.criterion)
             .field("value", &self.value)
+            .field("citations", &self.citations)
             .finish()
     }
 }
@@ -45,23 +57,39 @@ impl ::buffa::Message for CriterionScore {
     /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
     /// points reject, never a silently wrapped size.
     #[allow(clippy::let_and_return)]
-    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
         size += 1u64 + ::buffa::types::string_encoded_len(&self.criterion) as u64;
         size += 1u64 + ::buffa::types::FIXED64_ENCODED_LEN as u64;
+        for v in &self.citations {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
         &self,
-        _cache: &mut ::buffa::SizeCache,
+        __cache: &mut ::buffa::SizeCache,
         buf: &mut impl ::buffa::EncodeSink,
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         ::buffa::types::put_string_field(1u32, &self.criterion, buf);
         ::buffa::types::put_double_field(2u32, self.value, buf);
+        for v in &self.citations {
+            ::buffa::types::put_len_delimited_header(
+                3u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
     }
     fn merge_field(
         &mut self,
@@ -88,6 +116,18 @@ impl ::buffa::Message for CriterionScore {
                 )?;
                 self.value = ::buffa::types::decode_double(buf)?;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let mut elem = ::core::default::Default::default();
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&elem),
+                )?;
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
+                self.citations.push(elem);
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -97,6 +137,7 @@ impl ::buffa::Message for CriterionScore {
     fn clear(&mut self) {
         self.criterion.clear();
         self.value = 0f64;
+        self.citations.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for CriterionScore {
@@ -119,6 +160,8 @@ pub const __CRITERION_SCORE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::b
     from_json: ::buffa::type_registry::any_from_json::<CriterionScore>,
     is_wkt: false,
 };
+/// A vector lists only the criteria the judge decided. A rubric criterion that
+/// is absent was not judged, which is never the same as a low value.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
@@ -242,7 +285,7 @@ pub const __SCORE_VECTOR_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buff
     from_json: ::buffa::type_registry::any_from_json::<ScoreVector>,
     is_wkt: false,
 };
-/// A measurement. Scores exist only in the evaluation streams and must never be
+/// A measurement, or the judge's statement that it could not make one. Scores exist only in the evaluation streams and must never be
 /// readable via agent, proposal, or session queries (ADR#0024).
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize)]
@@ -296,6 +339,14 @@ impl ::buffa::Message for Score {
                         += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
                             + inner as u64;
                 }
+                __buffa::oneof::score::Value::Abstained(x) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
             }
         }
         ::buffa::saturate_size(size)
@@ -315,6 +366,14 @@ impl ::buffa::Message for Score {
                 __buffa::oneof::score::Value::Vector(x) => {
                     ::buffa::types::put_len_delimited_header(
                         2u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                __buffa::oneof::score::Value::Abstained(x) => {
+                    ::buffa::types::put_len_delimited_header(
+                        3u32,
                         u64::from(__cache.consume_next()),
                         buf,
                     );
@@ -360,6 +419,26 @@ impl ::buffa::Message for Score {
                     ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
                     self.value = ::core::option::Option::Some(
                         __buffa::oneof::score::Value::Vector(
+                            ::buffa::alloc::boxed::Box::new(val),
+                        ),
+                    );
+                }
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                if let ::core::option::Option::Some(
+                    __buffa::oneof::score::Value::Abstained(ref mut existing),
+                ) = self.value
+                {
+                    ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
+                } else {
+                    let mut val = ::core::default::Default::default();
+                    ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
+                    self.value = ::core::option::Option::Some(
+                        __buffa::oneof::score::Value::Abstained(
                             ::buffa::alloc::boxed::Box::new(val),
                         ),
                     );
@@ -450,6 +529,30 @@ impl<'de> ::serde::Deserialize<'de> for Score {
                                 );
                             }
                         }
+                        "abstained" => {
+                            let v: ::core::option::Option<Abstention> = map
+                                .next_value_seed(
+                                    ::buffa::json_helpers::NullableDeserializeSeed(
+                                        ::buffa::json_helpers::DefaultDeserializeSeed::<
+                                            Abstention,
+                                        >::new(),
+                                    ),
+                                )?;
+                            if let Some(v) = v {
+                                if __oneof_value.is_some() {
+                                    return Err(
+                                        ::serde::de::Error::custom(
+                                            "multiple oneof fields set for 'value'",
+                                        ),
+                                    );
+                                }
+                                __oneof_value = Some(
+                                    __buffa::oneof::score::Value::Abstained(
+                                        ::buffa::alloc::boxed::Box::new(v),
+                                    ),
+                                );
+                            }
+                        }
                         _ => {
                             map.next_value::<::serde::de::IgnoredAny>()?;
                         }
@@ -491,3 +594,146 @@ pub mod score {
     #[doc(inline)]
     pub use super::__buffa::view::oneof::score::Value as ValueView;
 }
+/// Why a judge did not decide, and the evidence it would still need. The judge
+/// gets one fetch round before it abstains, recorded in JudgeInputCoverage, so
+/// this names what that round did not settle.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct Abstention {
+    /// Field 1: `reason`
+    #[serde(rename = "reason", with = "::buffa::json_helpers::proto_string")]
+    pub reason: ::buffa::alloc::string::String,
+    /// Field 2: `requested_evidence`
+    #[serde(
+        rename = "requestedEvidence",
+        alias = "requested_evidence",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub requested_evidence: ::buffa::alloc::vec::Vec<EvidenceRequest>,
+}
+impl ::core::fmt::Debug for Abstention {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("Abstention")
+            .field("reason", &self.reason)
+            .field("requested_evidence", &self.requested_evidence)
+            .finish()
+    }
+}
+impl Abstention {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.evaluation.bindings.v1alpha1.Abstention";
+}
+::buffa::impl_default_instance!(Abstention);
+impl ::buffa::MessageName for Abstention {
+    const PACKAGE: &'static str = "trogonai.evaluation.bindings.v1alpha1";
+    const NAME: &'static str = "Abstention";
+    const FULL_NAME: &'static str = "trogonai.evaluation.bindings.v1alpha1.Abstention";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.evaluation.bindings.v1alpha1.Abstention";
+}
+impl ::buffa::Message for Abstention {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.reason) as u64;
+        for v in &self.requested_evidence {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        ::buffa::types::put_string_field(1u32, &self.reason, buf);
+        for v in &self.requested_evidence {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.reason, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let mut elem = ::core::default::Default::default();
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&elem),
+                )?;
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
+                self.requested_evidence.push(elem);
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.reason.clear();
+        self.requested_evidence.clear();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for Abstention {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __ABSTENTION_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.evaluation.bindings.v1alpha1.Abstention",
+    to_json: ::buffa::type_registry::any_to_json::<Abstention>,
+    from_json: ::buffa::type_registry::any_from_json::<Abstention>,
+    is_wkt: false,
+};

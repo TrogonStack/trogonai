@@ -25,6 +25,7 @@ fn every_provider_kind_preserves_its_json_spelling() -> Result<(), Box<dyn std::
         (ProviderKind::Space, "space"),
         (ProviderKind::Agent37, "agent37"),
         (ProviderKind::Instabox, "instabox"),
+        (ProviderKind::Wasmcloud, "wasmcloud"),
         (ProviderKind::Mock, "mock"),
     ];
     let mut unique = HashSet::new();
@@ -135,6 +136,22 @@ fn provider_and_tier_mappings_are_bidirectional() {
             .isolation_tiers()
             .contains(&IsolationTier::WasmMicroVm)
     );
+}
+
+#[test]
+fn wasmcloud_advertises_no_isolation_tier_for_placement() {
+    assert!(ProviderKind::Wasmcloud.isolation_tiers().is_empty());
+    for tier in [
+        IsolationTier::Container,
+        IsolationTier::Bwrap,
+        IsolationTier::UserSpaceKernel,
+        IsolationTier::MicroVm,
+        IsolationTier::FullVm,
+        IsolationTier::WasmMicroVm,
+    ] {
+        assert!(!tier.providers_supporting().contains(&ProviderKind::Wasmcloud));
+        assert!(!ProviderKind::Wasmcloud.supports_tier(tier));
+    }
 }
 
 #[test]

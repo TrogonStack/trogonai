@@ -1221,6 +1221,12 @@ fn a_read_of(id: &str, arguments: &str) -> ToolCall {
     call
 }
 
+fn a_command_in(id: &str, cwd: &str) -> ToolCall {
+    let mut call = call(id, "run_command");
+    call.arguments_json = serde_json::json!({"command": "pwd", "cwd": cwd}).to_string();
+    call
+}
+
 #[test]
 fn a_call_on_a_turn_a_host_decides_for_is_asked_about_under_the_reading_taken_for_it() {
     let sink = Rows::default();
@@ -1355,6 +1361,7 @@ fn a_call_the_host_cannot_be_asked_about_reaches_the_model_and_the_step_goes_on(
         &[
             a_read_of("no-path", r#"{"file":"/w/note.txt"}"#),
             a_read_of("no-home", r#"{"path":"~/notes.md"}"#),
+            a_command_in("nowhere", "/tmp/calqtest"),
             a_read("a-call"),
         ],
         StepAdvertisedDynamic::none(),
@@ -1364,7 +1371,7 @@ fn a_call_the_host_cannot_be_asked_about_reaches_the_model_and_the_step_goes_on(
     assert!(matches!(dispatched, StepDispatch::Ran));
     assert_eq!(runner.ran(), vec!["a-call".to_owned()]);
     let ended = ended(&sink);
-    for refused in ["no-path", "no-home"] {
+    for refused in ["no-path", "no-home", "nowhere"] {
         assert!(
             ended
                 .iter()

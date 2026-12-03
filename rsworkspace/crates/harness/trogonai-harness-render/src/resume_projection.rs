@@ -601,6 +601,10 @@ fn lifecycle_marker(kind: ToolOutcomeKind) -> LifecycleMarker {
             style: WARNING_STYLE,
             glyph: "\u{21bb}",
         },
+        ToolOutcomeKind::Unknown => LifecycleMarker {
+            style: WARNING_STYLE,
+            glyph: "\u{25cc}",
+        },
     }
 }
 

@@ -264,6 +264,7 @@ fn observe_tool(summary: &mut Summary, detail: Option<&ToolDetailRecord>) {
         Some(ToolOutcomeKind::Failed) => summary.failed += 1,
         Some(ToolOutcomeKind::Denied) => summary.denied += 1,
         Some(ToolOutcomeKind::Cancelled) => summary.cancelled += 1,
+        Some(ToolOutcomeKind::Unknown) => summary.completion_unreported += 1,
         Some(ToolOutcomeKind::Completed | ToolOutcomeKind::Deferred) | None => {}
     }
 }

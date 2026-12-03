@@ -12,5 +12,10 @@ pub mod score {
                 super::super::super::super::__buffa::view::ScoreVectorView<'a>,
             >,
         ),
+        Abstained(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::AbstentionView<'a>,
+            >,
+        ),
     }
 }

@@ -135,6 +135,7 @@ pub fn provider_token(kind: ProviderKind) -> &'static str {
         ProviderKind::Space => "space",
         ProviderKind::Agent37 => "agent37",
         ProviderKind::Instabox => "instabox",
+        ProviderKind::Wasmcloud => "wasmcloud",
         ProviderKind::Mock => "mock",
     }
 }
@@ -813,6 +814,7 @@ pub fn parse_provider_kind(s: &str) -> Result<ProviderKind, UnknownProviderKindE
         "space" | "perplexity-space" => Ok(ProviderKind::Space),
         "agent37" | "agent-37" => Ok(ProviderKind::Agent37),
         "instabox" => Ok(ProviderKind::Instabox),
+        "wasmcloud" | "wasm-cloud" | "cosmonic" => Ok(ProviderKind::Wasmcloud),
         "mock" => Ok(ProviderKind::Mock),
         other => Err(UnknownProviderKindError::new(other)),
     }

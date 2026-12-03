@@ -78,6 +78,14 @@ class ProviderManagementRoundtripTest(unittest.TestCase):
         )
         cls.validator = importlib.util.module_from_spec(module)
         module.loader.exec_module(cls.validator)
+        report_spec = importlib.util.spec_from_file_location(
+            "proto_validation_report", ROOT / "tests/proto/validation_report.py"
+        )
+        cls.validation_report = importlib.util.module_from_spec(report_spec)
+        report_spec.loader.exec_module(cls.validation_report)
+        cls.binary_descriptor = cls.validation_report.binary_descriptor(
+            cls.buf, cls.descriptor, cls.directory / "contracts.binpb", cls.env
+        )
         descriptor = json.loads(cls.descriptor.read_text())
         cls.messages = cls.validator.descriptor_messages(descriptor)
         cls.implicit_fields = set()
@@ -105,6 +113,11 @@ class ProviderManagementRoundtripTest(unittest.TestCase):
         ]
         if not cls.fixtures:
             raise AssertionError("No valid provider-management fixtures were selected.")
+
+    def validation_results(self, cases):
+        return self.validation_report.validate_cases(
+            self.binary_descriptor, cases, self.env, root=ROOT
+        )
 
     def convert(self, message_type, payload, source, target, validate=False):
         command = [

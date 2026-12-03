@@ -39,12 +39,13 @@ use crate::credential_renewal::{RenewedCredential, RunningCredential, renew_runn
 use crate::failure_diagnostic::{http_failure_diagnostic, provider_completion_diagnostic};
 use crate::finalization::{FinalizationError, PromptFinishTrace, TurnFinalizationGuard};
 use crate::gateway_step::{
-    AttemptFailureError, FailedAttemptAccount, SettledTurn, StreamObserver, TurnAccounting, stream_gateway_completion,
+    AttemptFailureError, FailedAttemptAccount, SettledTurn, StreamObserver, TurnAccounting, outcome_delivery,
+    stream_gateway_completion,
 };
 use crate::interruption::{InterruptedTurn as StoppedTurn, InterruptionRecord};
 use crate::loop_state::{
-    AbandonedToolStart, CommonStopState, CredentialRefreshPolicy, SettledAttempt, StepOpening, StepRequestInput,
-    TurnLoopState,
+    AbandonedToolStart, CommonStopState, CredentialRefreshPolicy, ParentTurnDeliveryState, SettledAttempt, StepOpening,
+    StepRequestInput, TurnLoopState,
 };
 use crate::network_record::{network_outcome_from_failure, network_outcome_from_settled, push_network_record};
 use crate::prompt_context::{
@@ -362,6 +363,25 @@ pub struct AttemptLoopSeams<'a, 'guard, 'trace, 'rows, 'surface, 'acct, 'clock> 
     pub full_detail: Option<&'a dyn FullDetailRecordPublisher>,
     /// Where steering that may cut a reply short is read, when anything steers.
     pub steering: Option<&'a mut dyn SteeringBoundarySource>,
+    /// The child deliveries this step's request carries, when the turn has children.
+    pub parent_delivery: Option<ParentDelivery<'a>>,
+}
+
+/// The child deliveries one step's request carries, and whoever acknowledges them.
+pub struct ParentDelivery<'a> {
+    /// Whoever writes the acknowledgement down.
+    pub parent: &'a dyn crate::turn_execution::ParentTurnContext,
+    /// The deliveries, until one attempt may have shown them to the model.
+    pub state: ParentTurnDeliveryState,
+}
+
+impl ParentDelivery<'_> {
+    /// Acknowledges the deliveries once an attempt carrying them may have reached the model.
+    async fn observe(&mut self, delivery: trogonai_harness_contracts::provider::Delivery) {
+        if let Some(acknowledgements) = self.state.observe_delivery(delivery) {
+            self.parent.acknowledge(acknowledgements).await;
+        }
+    }
 }
 
 /// What the attempt loop is answering, and what it is allowed to send.
@@ -715,6 +735,9 @@ pub async fn run_attempt_loop(
         };
         if let Some(steering) = seams.steering.as_deref_mut() {
             steering.close_model_call();
+        }
+        if let Some(parent_delivery) = seams.parent_delivery.as_mut() {
+            parent_delivery.observe(outcome_delivery(&outcome)).await;
         }
         // A call cancelled before it went out was never sent, so the next
         // request is still the same attempt number.

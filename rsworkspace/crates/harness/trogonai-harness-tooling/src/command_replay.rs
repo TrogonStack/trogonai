@@ -25,6 +25,11 @@ pub use constants::{
 };
 use constants::{MODEL_HANDLE_PREFIX, MODEL_HANDLE_SUFFIX};
 
+#[cfg(test)]
+pub(crate) mod memory_store;
+mod unsaved;
+pub use unsaved::UnsavedReplay;
+
 /// Whether a capture must survive for a later turn or may be dropped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CapturePolicy {

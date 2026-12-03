@@ -116,6 +116,7 @@ pub fn settings_finding(path: &str) -> Finding {
         .into(),
         confidence: 0.75,
         rationale_ref: Default::default(),
+        citations: Vec::new(),
     }
 }
 
@@ -128,6 +129,7 @@ pub fn component_finding(component: PlatformComponent) -> Finding {
         .into(),
         confidence: 0.5,
         rationale_ref: Default::default(),
+        citations: Vec::new(),
     }
 }
 
@@ -225,5 +227,7 @@ pub fn coverage() -> JudgeInputCoverage {
         effective_through: 11,
         withheld_count: 2,
         contract_clamped_count: 1,
+        clipped_unread_count: 0,
+        fetches: Vec::new(),
     }
 }

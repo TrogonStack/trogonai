@@ -415,6 +415,10 @@ const KNOWN_GAPS: &[(&str, &[&str])] = &[
             "retention",
         ],
     ),
+    (
+        "trogon-sandbox-wasmcloud-worker",
+        &["idle_timeout_seconds", "no_ttl", "idle_policy", "retention"],
+    ),
 ];
 
 /// Internal spec fields each engine adapter is known not to read; the same rule as [`KNOWN_GAPS`].
