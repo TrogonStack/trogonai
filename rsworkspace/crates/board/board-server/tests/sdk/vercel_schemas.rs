@@ -22,6 +22,11 @@ impl Fixture {
         Self::start_with(auth.clone(), auth, Default::default()).await
     }
 
+    pub(super) async fn start_with_bindings(bindings: board_server::VercelBindings) -> anyhow::Result<Self> {
+        let auth = Self::authority();
+        Self::start_with(auth.clone(), auth, bindings).await
+    }
+
     pub(super) async fn start_profiled() -> anyhow::Result<Self> {
         Self::start_profiled_with_bindings(Default::default()).await
     }
