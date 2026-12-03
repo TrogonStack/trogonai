@@ -455,6 +455,8 @@ fn pinned_guest_placement_checks_image_resources_and_tenant_workspace() -> TestR
         max_memory_mib: NonZeroU32::new(512).ok_or("zero")?,
         disk_mib: NonZeroU32::new(256),
         shares: vec![share],
+        model_relay: None,
+        git_relay: None,
     };
     let spec = serde_json::json!({
         "image": {"kind":"registry", "reference":image}, "workspace": {"host_mount":{"path":"/fixture","readonly":true}},

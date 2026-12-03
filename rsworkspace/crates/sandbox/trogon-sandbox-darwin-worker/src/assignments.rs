@@ -13,6 +13,9 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_darwin_runtime::{DarwinLease, DarwinRuntime, GuestControl};
 use trogon_sandbox_protocol::{AttemptLedger, AttemptPhase, VerbScope, subjects};
+use trogon_sandbox_workspace_slots::SlotMountGuard;
+
+use crate::workspace_slots::WorkspaceSlots;
 
 pub struct Held {
     pub operations: RwLock<()>,
@@ -23,6 +26,7 @@ pub struct Held {
     deadline: Option<Instant>,
     pub stop: CancellationToken,
     lease: Mutex<Option<DarwinLease>>,
+    _workspace: Option<SlotMountGuard>,
     _capacity: OwnedSemaphorePermit,
 }
 
@@ -57,6 +61,7 @@ pub struct Assignments {
     capacity: Arc<Semaphore>,
     max_leases: NonZeroU16,
     active: Mutex<HashMap<LeaseId, Arc<Held>>>,
+    workspace_slots: Option<WorkspaceSlots>,
     pub shutdown: CancellationToken,
 }
 
@@ -66,6 +71,7 @@ impl Assignments {
         ledger: Arc<AttemptLedger>,
         max_leases: NonZeroU16,
         signer: Option<trogon_sandbox_protocol::terminal_receipt::TerminalSigner>,
+        workspace_slots: Option<WorkspaceSlots>,
     ) -> Arc<Self> {
         Arc::new(Self {
             runtime,
@@ -74,6 +80,7 @@ impl Assignments {
             capacity: Arc::new(Semaphore::new(usize::from(max_leases.get()))),
             max_leases,
             active: Mutex::default(),
+            workspace_slots,
             shutdown: CancellationToken::new(),
         })
     }
@@ -140,6 +147,11 @@ impl Assignments {
                     .clone()
                     .try_acquire_owned()
                     .context("Darwin worker is full")?;
+                let mut workspace = match &self.workspace_slots {
+                    Some(slots) => slots.hold(&dispatch.request).await?,
+                    None => None,
+                };
+                let index = workspace.as_mut().and_then(SlotMountGuard::take_index_witness);
                 let bounded = !dispatch.request.spec.no_ttl().is_unbounded();
                 let deadline =
                     bounded.then(|| Instant::now() + Duration::from_secs(u64::from(dispatch.request.ttl_seconds)));
@@ -150,6 +162,7 @@ impl Assignments {
                         .supports_application_preview()
                         .then(|| dispatch.request.spec.exposed_ports().to_vec()),
                     can_capture: self.runtime.supports_cold_snapshots()
+                        && trogon_sandbox_contract::DarwinGuestRelays::requested_by(&dispatch.request).is_none()
                         && dispatch
                             .request
                             .spec
@@ -161,6 +174,7 @@ impl Assignments {
                     deadline,
                     stop: self.shutdown.child_token(),
                     lease: Mutex::new(None),
+                    _workspace: workspace,
                     _capacity: cap,
                 });
                 let receipt = ProviderLease {
@@ -178,7 +192,7 @@ impl Assignments {
                     );
                     active.insert(identity.lease_id.clone(), held.clone());
                 }
-                let launch = self.runtime.launch_cancellable(&dispatch, &held.stop).await;
+                let launch = self.runtime.launch_workspace(&dispatch, &held.stop, index.as_ref()).await;
                 match launch {
                     Ok(lease) => {
                         *held.lease.lock().await = Some(lease);

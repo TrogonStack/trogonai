@@ -257,6 +257,8 @@ pub const LEASE_REAP_REQUEST: &str = "sandbox.lease.reap";
 pub const LEASE_EXTEND_TIMEOUT_FILTER: &str = "sandbox.lease.extend_timeout.*";
 /// Wildcard subscription for `lease_delete` requests.
 pub const LEASE_DELETE_FILTER: &str = "sandbox.lease.delete.*";
+/// Tenant-scoped delete by managed workspace reservation when the lease ID is unknown.
+pub const LEASE_DELETE_WORKSPACE_RESERVATION_REQUEST: &str = "sandbox.lease.delete_workspace_reservation";
 /// Wildcard subscription for `lease_stop` requests.
 pub const LEASE_STOP_FILTER: &str = "sandbox.lease.stop.*";
 /// Wildcard subscription for `lease_pause` requests.

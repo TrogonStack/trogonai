@@ -15,6 +15,7 @@ pub enum CredentialProvider {
     Modal,
     Azure,
     Docker,
+    Git,
     /// Session tokens for SSH access to a sandbox.
     Ssh,
 }
@@ -28,6 +29,7 @@ impl CredentialProvider {
             Self::Modal => "modal",
             Self::Azure => "azure",
             Self::Docker => "docker",
+            Self::Git => "git",
             Self::Ssh => "ssh",
         }
     }
@@ -44,6 +46,7 @@ impl FromStr for CredentialProvider {
             "modal" => Ok(Self::Modal),
             "azure" => Ok(Self::Azure),
             "docker" => Ok(Self::Docker),
+            "git" => Ok(Self::Git),
             "ssh" => Ok(Self::Ssh),
             _ => Err(CredentialProviderError::Unknown),
         }

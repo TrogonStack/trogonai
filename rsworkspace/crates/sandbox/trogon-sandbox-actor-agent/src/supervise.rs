@@ -4,12 +4,13 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 use tokio::sync::{mpsc, oneshot};
+use tokio::time::Instant;
 use trogon_sandbox_contract::{
     CommandExecution, CommandOutput, CommandOutputChunk, ExecutionId, OutputStream, RunCommandRequest,
     RunCommandResponse, RunCommandStartedResponse, UnixSignal,
 };
 
-use crate::constants::{OUTPUT_READ_CHUNK, OUTPUT_READ_FAILED_EXIT_CODE};
+use crate::constants::{OUTPUT_DELIVERY_TIMEOUT, OUTPUT_READ_CHUNK, OUTPUT_READ_FAILED_EXIT_CODE};
 use crate::execution::{Execution, ExecutionState};
 use crate::output_collector::OutputCollector;
 use crate::spawn_failure::spawn_failure;
@@ -37,13 +38,10 @@ pub(crate) struct Supervised {
 
 async fn emit(frames: &mpsc::Sender<ExecFrame>, frame: ExecFrame) {
     // A caller that stopped listening does not stop the command; the outcome is still recorded for polling.
-    let _ = frames.send(frame).await;
+    let _ = tokio::time::timeout(OUTPUT_DELIVERY_TIMEOUT, frames.send(frame)).await;
 }
 
-/// Runs one command to completion, streaming frames as it goes.
-///
-/// A detached request emits a single `Started` frame and leaves the command running; an attached request emits any
-/// streamed chunks followed by exactly one `Completed` frame.
+/// Owns the child and records its final outcome, even if the output stream disconnects.
 pub(crate) async fn supervise(job: Supervised) {
     let Supervised {
         execution_id,
@@ -80,15 +78,16 @@ pub(crate) async fn supervise(job: Supervised) {
     }
     let _finished_tx = finished_tx;
 
-    // A detached caller's response ends at `Started`, so its sender is released while the command keeps running.
-    let mut frames = Some(frames);
-    let started_sink = if detached { frames.take() } else { None };
-    if let Some(sink) = started_sink {
+    if detached {
         let started = RunCommandStartedResponse {
             execution_id: execution_id.clone(),
             origin: Default::default(),
         };
-        emit(&sink, ExecFrame::Response(RunCommandResponse::Started(started))).await;
+        emit(&frames, ExecFrame::Response(RunCommandResponse::Started(started))).await;
+    }
+    let mut frames = Some(frames);
+    if detached && !streams {
+        frames = None;
     }
 
     let (out_tx, mut out_rx) = mpsc::channel::<ReaderEvent>(64);
@@ -106,12 +105,20 @@ pub(crate) async fn supervise(job: Supervised) {
     let mut readers_done = false;
     let mut timed_out = false;
     let mut read_failures: Vec<String> = Vec::new();
+    let mut pending: Option<(ExecFrame, Instant)> = None;
     let deadline = tokio::time::sleep(Duration::from_secs(u64::from(request.timeout_seconds)));
     tokio::pin!(deadline);
 
-    while !readers_done || exit_code.is_none() {
+    while !readers_done || exit_code.is_none() || pending.is_some() {
+        let delivery_deadline = pending.as_ref().map(|(_, deadline)| *deadline);
         tokio::select! {
-            received = out_rx.recv(), if !readers_done => match received {
+            permit = frame_permit(frames.as_ref(), delivery_deadline), if pending.is_some() => {
+                match (permit, pending.take()) {
+                    (Some(permit), Some((frame, _))) => { permit.send(frame); }
+                    _ => frames = None,
+                }
+            }
+            received = out_rx.recv(), if !readers_done && pending.is_none() => match received {
                 None => readers_done = true,
                 Some(ReaderEvent::Failed(stream, error)) => {
                     // A pipe that cannot be read to the end leaves the capture incomplete, and the child could block
@@ -121,14 +128,14 @@ pub(crate) async fn supervise(job: Supervised) {
                 }
                 Some(ReaderEvent::Data(stream, data)) => {
                     collector.push(stream, &data);
-                    if streams && let Some(sink) = frames.as_ref() {
+                    if streams && frames.is_some() {
                         let chunk = CommandOutputChunk {
                             execution_id: execution_id.clone(),
                             stream,
                             seq: counters.next(stream),
                             data,
                         };
-                        emit(sink, ExecFrame::Chunk(chunk)).await;
+                        pending = Some((ExecFrame::Chunk(chunk), Instant::now() + OUTPUT_DELIVERY_TIMEOUT));
                     }
                 }
             },
@@ -151,6 +158,16 @@ pub(crate) async fn supervise(job: Supervised) {
     if let Some(sink) = frames {
         emit(&sink, ExecFrame::Response(RunCommandResponse::Completed(output))).await;
     }
+}
+
+async fn frame_permit(
+    frames: Option<&mpsc::Sender<ExecFrame>>,
+    deadline: Option<Instant>,
+) -> Option<mpsc::OwnedPermit<ExecFrame>> {
+    tokio::time::timeout_at(deadline?, frames?.clone().reserve_owned())
+        .await
+        .ok()?
+        .ok()
 }
 
 fn stream_name(stream: OutputStream) -> &'static str {

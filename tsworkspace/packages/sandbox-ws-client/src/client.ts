@@ -1712,10 +1712,29 @@ export class SandboxWsClient {
     });
   }
 
-  async deleteLease(leaseId: LeaseId): Promise<DeleteLeaseResponse> {
-    return this.dispatch<DeleteLeaseResponse>('sandbox_delete_lease', {
+  async deleteLease(leaseId: LeaseId, opts: { creationKey?: string } = {}): Promise<DeleteLeaseResponse> {
+    const reply = await this.dispatch<DeleteLeaseResponse>('sandbox_delete_lease', {
       lease_id: leaseId,
+      ...(opts.creationKey === undefined ? {} : { creation_key: opts.creationKey }),
     });
+    if (opts.creationKey !== undefined && (reply.outcome !== 'deleted' || reply.lease_id !== leaseId)) {
+      throw new SandboxWsError('invalid_response', 'invalid workspace deletion receipt', { outcomeUnknown: true });
+    }
+    return reply;
+  }
+
+  async deleteWorkspaceReservation(
+    creationKey: string,
+    workspacePath: string,
+  ): Promise<{ outcome: 'deleted'; lease_id: LeaseId }> {
+    const reply = await this.dispatch<DeleteLeaseResponse>('sandbox_delete_lease', {
+      creation_key: creationKey,
+      workspace_path: workspacePath,
+    });
+    if (reply.outcome !== 'deleted' || typeof reply.lease_id !== 'string' || reply.lease_id.length === 0) {
+      throw new SandboxWsError('invalid_response', 'invalid workspace deletion receipt', { outcomeUnknown: true });
+    }
+    return { outcome: reply.outcome, lease_id: reply.lease_id };
   }
 
   async extendLeaseTimeout(leaseId: LeaseId, additionalSeconds: number): Promise<ExtendLeaseTimeoutResponse> {

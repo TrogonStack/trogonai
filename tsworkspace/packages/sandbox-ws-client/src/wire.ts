@@ -885,9 +885,10 @@ export type WakeLeaseResponse = {
 
 export interface DeleteLeaseRequest {
   lease_id: LeaseId;
+  creation_key?: string;
 }
 
-export type DeleteLeaseResponse = { outcome: 'deleted' };
+export type DeleteLeaseResponse = { outcome: 'deleted'; lease_id?: LeaseId };
 
 export interface ExtendLeaseTimeoutRequest {
   lease_id: LeaseId;

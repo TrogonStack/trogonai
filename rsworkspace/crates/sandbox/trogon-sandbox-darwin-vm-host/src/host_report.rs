@@ -8,5 +8,7 @@ pub(crate) struct HostReport {
     pub(crate) cold_disk_snapshot: bool,
     pub(crate) live_mount: bool,
     pub(crate) metal: bool,
+    pub(crate) model_relay: bool,
+    pub(crate) git_relay: bool,
     pub(crate) memory_restore: bool,
 }

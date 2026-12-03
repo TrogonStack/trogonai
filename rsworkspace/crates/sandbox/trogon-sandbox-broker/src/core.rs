@@ -57,7 +57,7 @@ use crate::digest_pinning::SnapshotPinStore;
 use crate::drive_purge::{DriveDataPurger, NoopDriveDataPurger};
 use crate::drive_store::{ClaimPage, DriveClaim, DriveStore, DriveStoreError};
 use crate::host_import_policy::HostImportPolicy;
-use crate::host_mount_policy::{HostMountAllowList, path_prefix_matches};
+use crate::host_mount_policy::HostMountAllowList;
 use crate::idempotency::IdempotencyStore;
 use crate::image_policy::ImageAllowList;
 use crate::image_readiness::{ImageReadinessChecker, NoopImageReadinessChecker};
@@ -169,6 +169,8 @@ mod entity_hooks;
 mod entity_intent;
 mod entity_reconciler;
 mod files;
+#[cfg(unix)]
+mod git_relay;
 
 mod assignment_epoch;
 mod capability_inference;
@@ -270,6 +272,8 @@ pub struct BrokerCore {
     /// Where each lease's credential policy is committed for the credential
     /// broker's fence; `None` commits nothing.
     committed_policies: Option<Arc<dyn trogon_sandbox_credential_broker::CommittedPolicyWriter>>,
+    #[cfg(unix)]
+    git_relay: Option<Arc<crate::git_relay_service::GitRelayService>>,
     /// Which tenants may use vendor passthrough; denies everyone by default.
     native_policy: Arc<dyn NativePassthroughPolicy>,
     /// Shadow mirror into the persistent entity store; `None` when the mode
@@ -362,6 +366,8 @@ impl BrokerCore {
             pending_purges: Arc::new(InMemoryPendingPurgeStore::new()),
             pending_releases: Arc::new(InMemoryPendingReleaseStore::new()),
             committed_policies: None,
+            #[cfg(unix)]
+            git_relay: None,
             orphan_claim_grace: DEFAULT_ORPHAN_CLAIM_GRACE,
             orphan_claims_seen: Default::default(),
             orphan_claim_scan: Default::default(),

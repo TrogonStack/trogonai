@@ -31,8 +31,14 @@ pub mod entity_store;
 mod entity_store_error;
 pub mod freeze_admin;
 mod generated_ulid;
+pub mod git_http_relay;
+#[cfg(unix)]
+mod git_relay_config;
+#[cfg(unix)]
+mod git_relay_service;
 pub mod hardening_override_policy;
 pub mod host_import_policy;
+mod host_mount_path;
 pub mod host_mount_policy;
 pub mod idempotency;
 pub mod idle;

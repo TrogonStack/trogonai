@@ -1,6 +1,8 @@
 use trogon_std::env::{ReadEnv as _, SystemEnv};
 #[path = "host_mount_fixture.rs"]
 mod host_mount_fixture;
+#[path = "managed_workspace.rs"]
+mod managed_workspace;
 #[path = "nats_role_fixture.rs"]
 pub mod nats_role_fixture;
 #[path = "public_stack_auth.rs"]
@@ -22,7 +24,6 @@ use trogon_sandbox_dev::wait_for_tcp;
 use trogon_sandbox_protocol::tenant_kv_key;
 
 pub async fn run(
-    probe: &Path,
     server: &JetStreamTestServer,
     client: &Client,
     tenant: &TenantId,
@@ -34,6 +35,8 @@ pub async fn run(
         worker,
         terminal_trust_file,
         lifecycle,
+        probe,
+        managed_slots,
     } = fixture;
     let worker_bin_dir = Path::new(env!("CARGO_BIN_EXE_trogon-sandbox-darwin-worker"))
         .parent()
@@ -64,39 +67,43 @@ pub async fn run(
         )
         .await?;
     host_mount_fixture::seed(client, tenant, manifest).await?;
-    let mut gateway = Command::new(bin_dir.join("trogon-sandbox-ws-gateway"));
-    nats_role_fixture::isolate(&mut gateway)?;
-    if nats_role_fixture::enabled()? {
-        gateway.env(
-            "NATS_URL",
-            nats_role_fixture::url(server.address(), nats_role_fixture::Role::Gateway)?.as_str(),
-        );
+    let stdio_cli = SystemEnv
+        .var_os("TROGON_SANDBOX_TEST_MANAGED_WORKSPACE_STDIO_CLI")
+        .map(std::path::PathBuf::from);
+    let needs_gateway = probe.is_some() || (managed_slots.is_some() && stdio_cli.is_some());
+    let mut gateway = if needs_gateway {
+        Some(start_gateway(&bin_dir, &addr.to_string(), server.address(), manifest).await?)
     } else {
-        gateway.arg("--nats-url").arg(nats.as_str());
+        None
+    };
+    if let Some(config) = managed_slots {
+        let sdk = trogon_sandbox_client::SandboxClient::from_client(client.clone())
+            .with_api_key(api_key.expose_secret().to_owned());
+        managed_workspace::Fixture {
+            client,
+            sdk: &sdk,
+            tenant,
+            worker,
+            manifest,
+            config,
+            nats: nats.as_str(),
+            bin_dir: &bin_dir,
+            stdio_cli: stdio_cli.as_deref().map(|module| managed_workspace::Cli {
+                module,
+                gateway: addr,
+                api_key: api_key.expose_secret(),
+            }),
+        }
+        .run()
+        .await?;
     }
-    if manifest["application_preview"] == true {
-        let mut key = [0_u8; 32];
-        getrandom::fill(&mut key)?;
-        let key_spec: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
-        gateway
-            .env("SANDBOX_PREVIEW_SIGNING_KEYS", format!("test={key_spec}"))
-            .env("SANDBOX_PREVIEW_PUBLIC_URL", format!("http://{addr}"))
-            .env("SANDBOX_PREVIEW_TTL_SECONDS", "8");
-    }
-    let mut gateway = gateway
-        .kill_on_drop(true)
-        .env("SANDBOX_METRICS_ADDR", "127.0.0.1:0")
-        .arg("--listen")
-        .arg(addr.to_string())
-        .spawn()
-        .context("build trogon-sandbox-ws-gateway before the public SDK acceptance test")?;
-    wait_for_tcp(
-        "gateway",
-        &addr.to_string(),
-        Duration::from_secs(30),
-        "public SDK acceptance",
-    )
-    .await?;
+    let Some(probe) = probe else {
+        if let Some(gateway) = &mut gateway {
+            gateway.kill().await?;
+        }
+        broker.kill().await?;
+        return Ok(());
+    };
     let mount_fixture =
         SystemEnv.var_os("TROGON_SANDBOX_TEST_HOST_MOUNTS").as_deref() == Some(std::ffi::OsStr::new("1"));
     let heartbeat_subject = trogon_sandbox_protocol::subjects::worker_heartbeat(ProviderKind::DarwinVm, worker);
@@ -162,10 +169,46 @@ pub async fn run(
         }
     };
     let status = tokio::time::timeout(Duration::from_secs(3 * startup_seconds + 180), completion).await??;
-    gateway.kill().await?;
+    gateway.context("missing public SDK test gateway")?.kill().await?;
     broker.kill().await?;
     ensure!(status.success(), "public SDK and CLI acceptance failed");
     Ok(())
+}
+
+async fn start_gateway(
+    bin_dir: &Path,
+    listen: &str,
+    nats_address: &str,
+    manifest: &Value,
+) -> Result<tokio::process::Child> {
+    let mut gateway = Command::new(bin_dir.join("trogon-sandbox-ws-gateway"));
+    nats_role_fixture::isolate(&mut gateway)?;
+    if nats_role_fixture::enabled()? {
+        gateway.env(
+            "NATS_URL",
+            nats_role_fixture::url(nats_address, nats_role_fixture::Role::Gateway)?.as_str(),
+        );
+    } else {
+        gateway.arg("--nats-url").arg(format!("nats://{nats_address}"));
+    }
+    if manifest["application_preview"] == true {
+        let mut key = [0_u8; 32];
+        getrandom::fill(&mut key)?;
+        let key_spec: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
+        gateway
+            .env("SANDBOX_PREVIEW_SIGNING_KEYS", format!("test={key_spec}"))
+            .env("SANDBOX_PREVIEW_PUBLIC_URL", format!("http://{listen}"))
+            .env("SANDBOX_PREVIEW_TTL_SECONDS", "8");
+    }
+    let gateway = gateway
+        .kill_on_drop(true)
+        .env("SANDBOX_METRICS_ADDR", "127.0.0.1:0")
+        .arg("--listen")
+        .arg(listen)
+        .spawn()
+        .context("build trogon-sandbox-ws-gateway before the public SDK acceptance test")?;
+    wait_for_tcp("gateway", listen, Duration::from_secs(30), "public SDK acceptance").await?;
+    Ok(gateway)
 }
 
 pub async fn capture_fixture_custody(server: &JetStreamTestServer) -> Result<()> {

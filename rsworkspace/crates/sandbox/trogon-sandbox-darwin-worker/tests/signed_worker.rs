@@ -129,7 +129,9 @@ async fn ask(
     headers: Option<HeaderMap>,
     timeout: Duration,
 ) -> Result<Value> {
-    let body = nats_transfer::request(client, subject, bytes.into(), headers, timeout).await?;
+    let body = nats_transfer::request(client, subject, bytes.into(), headers, timeout)
+        .await
+        .with_context(|| format!("request to {subject}"))?;
     Ok(serde_json::from_slice(&body)?)
 }
 
@@ -387,6 +389,13 @@ async fn signed_worker() -> Result<()> {
         None => fixture_manifest(dir)?,
     };
     let manifest_json: Value = serde_json::from_reader(File::open(&manifest)?)?;
+    let managed_slots = SystemEnv
+        .var_os("TROGON_SANDBOX_TEST_MANAGED_WORKSPACE_SLOTS_CONFIG")
+        .map(PathBuf::from);
+    ensure!(
+        managed_slots.is_none() || SystemEnv.var_os("TROGON_SANDBOX_TEST_DARWIN_MANIFEST").is_some(),
+        "a managed workspace fixture requires a pinned Darwin manifest"
+    );
     let timeout = Duration::from_secs(
         manifest_json["startup_seconds"]
             .as_u64()
@@ -447,6 +456,13 @@ async fn signed_worker() -> Result<()> {
         )
         .stdin(Stdio::null());
     apply_test_max_leases(&mut worker_command, max_leases);
+    if let Some(config) = &managed_slots {
+        worker_command
+            .arg("--workspace-slots-config")
+            .arg(config)
+            .arg("--workspace-slots-tenant")
+            .arg(scope.tenant.as_str());
+    }
     let mut process = worker_command.spawn()?;
     let advertised = tokio::time::timeout(timeout, heartbeats.next())
         .await?
@@ -524,11 +540,15 @@ async fn signed_worker() -> Result<()> {
         );
     }
     let exec = subjects::provider_run_command(provider, &lease);
-    check_command_scope(&client, &signer, &exec, &scope).await?;
+    check_command_scope(&client, &signer, &exec, &scope)
+        .await
+        .context("legacy signed command checks")?;
     let cleanup = subjects::worker_cleanup(provider, &worker);
     let request = json!({"identity":identity,"intent":"purge"});
     for _ in 0..2 {
-        let response = verb(&client, &signer, &cleanup, &request, &scope).await?;
+        let response = verb(&client, &signer, &cleanup, &request, &scope)
+            .await
+            .context("legacy signed lease cleanup")?;
         ensure!(
             response["outcome"] == "cleaned" && response["identity"] == identity,
             "cleanup not confirmed: {response}"
@@ -567,9 +587,9 @@ async fn signed_worker() -> Result<()> {
             failures.len()
         );
     }
-    if let Some(probe) = SystemEnv.var_os("TROGON_SANDBOX_TEST_SDK_PROBE") {
+    let probe = SystemEnv.var_os("TROGON_SANDBOX_TEST_SDK_PROBE").map(PathBuf::from);
+    if probe.is_some() || managed_slots.is_some() {
         public_stack::run(
-            Path::new(&probe),
             &server,
             &client,
             &scope.tenant,
@@ -589,6 +609,8 @@ async fn signed_worker() -> Result<()> {
                 } else {
                     None
                 },
+                probe: probe.as_deref(),
+                managed_slots: managed_slots.as_deref(),
             },
         )
         .await?;

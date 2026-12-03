@@ -9,6 +9,8 @@ mod constants;
 mod durable_stores;
 mod entity_shadow_setup;
 mod event_routes;
+#[cfg(unix)]
+mod git_relay;
 mod handlers;
 mod lease_route;
 mod lease_routes;
@@ -84,8 +86,16 @@ pub async fn run(cli: Cli, env: &impl ReadEnv, shutdown: CancellationToken) -> R
     startup_warnings::log(&cli);
     let auth = crate::auth_setup::connect(&cli, services.nats.clone()).await?;
     let broker = broker_assembly::assemble(&cli, &services)?;
-    let broker = Arc::new(broker_extensions::attach(broker, &cli, env, &services.jetstream).await?);
+    let broker = broker_extensions::attach(broker, &cli, env, &services.jetstream).await?;
+    #[cfg(unix)]
+    let (broker, git_relay) = git_relay::attach(broker, &cli, env, &services, &background).await?;
+    let broker = Arc::new(broker);
     broker.bind_self();
+    #[cfg(unix)]
+    broker
+        .restore_git_relays()
+        .await
+        .map_err(ServeError::opening("Git relay recovery"))?;
     let recovered = broker.recover_operations().await;
     if recovered > 0 {
         info!(recovered, "re-drove unfinished operations");
@@ -113,6 +123,10 @@ pub async fn run(cli: Cli, env: &impl ReadEnv, shutdown: CancellationToken) -> R
     shutdown.cancelled().await;
     health.begin_shutdown();
     background.cancel();
+    #[cfg(unix)]
+    if let Some(git_relay) = git_relay {
+        git_relay.shutdown();
+    }
     tasks.close();
     tasks.wait().await;
     Ok(())

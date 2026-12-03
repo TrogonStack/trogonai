@@ -4,6 +4,7 @@ mod operations;
 mod profile;
 mod service;
 mod terminals;
+mod workspace_slots;
 
 use std::num::NonZeroU16;
 use std::path::PathBuf;
@@ -11,7 +12,7 @@ use std::sync::Arc;
 
 use anyhow::{Result, ensure};
 use clap::{CommandFactory, Parser};
-use trogon_sandbox_contract::{ProviderKind, WorkerDispatchProtocol, WorkerId};
+use trogon_sandbox_contract::{ProviderKind, TenantId, WorkerDispatchProtocol, WorkerId};
 use trogon_sandbox_darwin_runtime::DarwinRuntime;
 use trogon_sandbox_protocol::{AttemptLedger, announced_dispatch_protocol, nats_connect, register_state_dir};
 
@@ -31,6 +32,20 @@ struct Args {
     terminal_signer_file: Option<PathBuf>,
     #[arg(long, default_value_t = NonZeroU16::MIN)]
     max_leases: NonZeroU16,
+    /// Pool configuration shared with the local workspace slots service.
+    #[arg(
+        long,
+        env = "TROGON_SANDBOX_DARWIN_WORKSPACE_SLOTS_CONFIG",
+        requires = "workspace_slots_tenant"
+    )]
+    workspace_slots_config: Option<PathBuf>,
+    /// Tenant that can mount slots from this pool.
+    #[arg(
+        long,
+        env = "TROGON_SANDBOX_DARWIN_WORKSPACE_SLOTS_TENANT",
+        requires = "workspace_slots_config"
+    )]
+    workspace_slots_tenant: Option<TenantId>,
 }
 
 #[tokio::main]
@@ -62,7 +77,12 @@ async fn main() -> Result<()> {
         .as_deref()
         .map(trogon_sandbox_protocol::terminal_receipt::TerminalSigner::load)
         .transpose()?;
-    let state = assignments::Assignments::new(runtime, ledger, args.max_leases, signer);
+    let slots = match (args.workspace_slots_config, args.workspace_slots_tenant) {
+        (Some(config), Some(tenant)) => Some(workspace_slots::WorkspaceSlots::open(&config, tenant, &runtime)?),
+        (None, None) => None,
+        _ => anyhow::bail!("workspace slots require both a pool configuration and a tenant"),
+    };
+    let state = assignments::Assignments::new(runtime, ledger, args.max_leases, signer, slots);
     state.cleanup_all().await?;
     let client = nats_connect::connect(&args.nats_url).await?;
     service::serve(client, state, shutdown_signal()).await

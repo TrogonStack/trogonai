@@ -24,6 +24,8 @@ use crate::git_safe_directories;
 use crate::isolation::limits::ResourceLimits;
 #[cfg(target_os = "linux")]
 use crate::isolation::relay::RelayEgress;
+#[cfg(target_os = "linux")]
+use crate::isolation::{BubblewrapBackend, limits::ResourceEnforcer};
 use crate::isolation::{IsolationBackend, LaunchedProcess, build_isolation_backend};
 pub use crate::launch::{EgressPolicy, ExtraBind, LaunchSpec};
 pub use crate::lease_launch::{MaterializedWorkspace, materialize_workspace};
@@ -33,6 +35,9 @@ use crate::lease_secrets::{CredentialSources, LeaseSecrets};
 use crate::network_policy_needs::NetworkPolicyNeeds;
 use crate::proxy_env::ProxyEnvironment;
 use crate::tool_proxy_env::{JAVA_TOOL_OPTIONS, ToolProxyEnv};
+
+#[cfg(target_os = "linux")]
+pub mod targeted;
 
 /// A running lease's process and the switch that makes its watcher kill it.
 ///
@@ -44,6 +49,8 @@ struct ActiveLease {
     /// lock for the process's whole life.
     pid: u32,
     authority_id: AuthorityResourceId,
+    #[cfg(target_os = "linux")]
+    assignment: Option<SandboxId>,
     completed: tokio_util::sync::CancellationToken,
     stop: tokio_util::sync::CancellationToken,
 }
@@ -53,6 +60,8 @@ pub struct SubprocessWorker {
     authority_tasks: AuthorityTaskScope,
     config: WorkerConfig,
     backend: Arc<dyn IsolationBackend>,
+    #[cfg(target_os = "linux")]
+    targeted_limits: Option<crate::isolation::limits::ResourceEnforcer>,
     active: Arc<Mutex<BTreeMap<String, ActiveLease>>>,
     fuse_manager: Option<Arc<FuseMountManager>>,
     credentials: Option<Arc<dyn CredentialSources>>,
@@ -82,7 +91,31 @@ impl SubprocessWorker {
                 build_isolation_backend(config.isolation_backend, PathBuf::from("/usr/bin/bwrap"))?
             }
         };
+        Self::with_backend(
+            config,
+            backend,
+            #[cfg(target_os = "linux")]
+            None,
+        )
+    }
 
+    #[cfg(target_os = "linux")]
+    pub fn new_with_delegated_cgroup(config: WorkerConfig, root: &Path) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            config.isolation_backend == IsolationBackendKind::Bubblewrap,
+            "targeted subprocess intake requires Bubblewrap"
+        );
+        let binary = config.resolve_bwrap_path()?;
+        let limits = ResourceEnforcer::in_delegation(root)?;
+        let backend = BubblewrapBackend::with_resource_enforcer(binary, limits.clone());
+        Self::with_backend(config, Arc::new(backend), Some(limits))
+    }
+
+    fn with_backend(
+        config: WorkerConfig,
+        backend: Arc<dyn IsolationBackend>,
+        #[cfg(target_os = "linux")] targeted_limits: Option<crate::isolation::limits::ResourceEnforcer>,
+    ) -> anyhow::Result<Self> {
         let fuse_manager = if config.fuse.enabled {
             let region = Some(config.fuse.region.as_str())
                 .filter(|region| !region.is_empty())
@@ -110,6 +143,8 @@ impl SubprocessWorker {
             authority_tasks: AuthorityTaskScope::default(),
             config,
             backend,
+            #[cfg(target_os = "linux")]
+            targeted_limits,
             active: Arc::new(Mutex::new(BTreeMap::new())),
             fuse_manager,
             credentials: None,
@@ -208,6 +243,21 @@ impl SubprocessWorker {
     }
 
     pub async fn launch_lease(&self, req: &LeaseRequest, lease_id: &LeaseId) -> anyhow::Result<u32> {
+        self.launch(
+            req,
+            lease_id,
+            #[cfg(target_os = "linux")]
+            None,
+        )
+        .await
+    }
+
+    async fn launch(
+        &self,
+        req: &LeaseRequest,
+        lease_id: &LeaseId,
+        #[cfg(target_os = "linux")] assignment: Option<targeted::PreparedAssignment>,
+    ) -> anyhow::Result<u32> {
         let _gate = self.authority_gate(lease_id).lock_owned().await;
         anyhow::ensure!(
             !self.active.lock().await.contains_key(lease_id.as_str()),
@@ -250,7 +300,16 @@ impl SubprocessWorker {
             fence.as_ref(),
         )
         .await?;
-        let mut workspace = materialize_workspace(req, &self.config.workspace_root).await?;
+        #[cfg(target_os = "linux")]
+        let managed = assignment
+            .as_ref()
+            .and_then(targeted::PreparedAssignment::materialize_workspace);
+        #[cfg(not(target_os = "linux"))]
+        let managed = None;
+        let mut workspace = match managed {
+            Some(workspace) => workspace,
+            None => materialize_workspace(req, &self.config.workspace_root).await?,
+        };
         // Held for the life of the lease: dropping it deletes a scratch workspace, which
         // would pull the directory out from under file operations served from the host.
         let scratch = workspace._scratch.take();
@@ -312,6 +371,18 @@ impl SubprocessWorker {
         };
         extra_binds.extend(proxy_environment.as_ref().and_then(ProxyEnvironment::ca_bind));
         extra_binds.extend(secrets.binds().iter().cloned());
+        #[cfg(target_os = "linux")]
+        if let Some(objects) = assignment.as_ref().and_then(targeted::PreparedAssignment::objects_bind) {
+            let destination = Path::new(&objects.sandbox_path);
+            if extra_binds.iter().any(|bind| {
+                let other = Path::new(&bind.sandbox_path);
+                destination.starts_with(other) || other.starts_with(destination)
+            }) {
+                unmount_all(fuse_handles).await;
+                anyhow::bail!("a lease bind overlaps the managed Git object mount");
+            }
+            extra_binds.push(objects);
+        }
 
         git_safe_directories::apply(&mut env, &req.spec.platform().git_safe_directories);
 
@@ -333,8 +404,22 @@ impl SubprocessWorker {
             egress_policy,
             extra_binds,
             user: req.spec.user().map(str::to_owned),
-            limits: ResourceLimits::from_spec(req.spec.cpu_seconds().get(), req.spec.memory_mib().get())
-                .with_vcpu_millis(req.spec.vcpu_millis()),
+            limits: {
+                let limits = lease_limits(req);
+                #[cfg(target_os = "linux")]
+                let limits = limits.sharing_cgroup(
+                    assignment
+                        .as_ref()
+                        .map(|assignment| {
+                            assignment
+                                .owned
+                                .cgroup_path()
+                                .ok_or_else(|| anyhow::anyhow!("assigned subprocess cgroup is unavailable"))
+                        })
+                        .transpose()?,
+                );
+                limits
+            },
             fs_policy,
             platform: req.spec.platform().clone(),
             fs_denials,
@@ -359,8 +444,9 @@ impl SubprocessWorker {
             }
         };
         hold.record(&placeholders);
-        self.workspaces
-            .insert(lease_id, workspace.host_path.clone(), workspace.readonly);
+        let registration = self
+            .workspaces
+            .register(lease_id, workspace.host_path.clone(), workspace.readonly);
         let preview = self
             .port_forwards
             .register_with_preview(lease_id, self.port_reach(&spec, pid))
@@ -391,6 +477,8 @@ impl SubprocessWorker {
             ActiveLease {
                 pid,
                 authority_id: authority_id.clone(),
+                #[cfg(target_os = "linux")]
+                assignment: assignment.as_ref().map(|assignment| assignment.sandbox_id.clone()),
                 completed: completed.clone(),
                 stop: stop.clone(),
             },
@@ -437,13 +525,22 @@ impl SubprocessWorker {
                     tokio::time::sleep(TERMINATION_POLL).await;
                 }
             }
-            workspaces.remove(&lease_id_owned);
-            port_forwards.remove(&lease_id_owned).await;
-            if let Some(terminals) = terminals {
-                terminals.forget_lease(&lease_id_owned).await;
+            tokio::join!(
+                workspaces.retire(&lease_id_owned, &registration),
+                port_forwards.remove(&lease_id_owned),
+                async {
+                    if let Some(terminals) = terminals {
+                        terminals.forget_lease(&lease_id_owned).await;
+                    }
+                },
+            );
+            drop(registration);
+            limits.release().await;
+            #[cfg(target_os = "linux")]
+            if let Some(assignment) = assignment {
+                assignment.stop().await;
             }
             drop(scratch);
-            limits.release().await;
             hold.release();
             unmount_all(fuse_handles).await;
             drop(secrets);
@@ -622,6 +719,11 @@ impl SubprocessWorker {
         let _gate = self.authority_gate(lease_id).lock_owned().await;
         let record = self.active.lock().await.get(lease_id.as_str()).cloned();
         if let Some(record) = record {
+            #[cfg(target_os = "linux")]
+            anyhow::ensure!(
+                record.assignment.is_none(),
+                "assigned subprocess lease requires exact cancellation"
+            );
             record.stop.cancel();
             tokio::time::timeout(CANCEL_CONFIRMATION_TIMEOUT, record.completed.cancelled())
                 .await
@@ -629,6 +731,11 @@ impl SubprocessWorker {
         }
         Ok(())
     }
+}
+
+fn lease_limits(req: &LeaseRequest) -> ResourceLimits {
+    ResourceLimits::from_spec(req.spec.cpu_seconds().get(), req.spec.memory_mib().get())
+        .with_vcpu_millis(req.spec.vcpu_millis())
 }
 
 /// The backend `none` isolates nothing, so a lease that asks for an isolation

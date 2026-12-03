@@ -416,6 +416,24 @@ impl SandboxBackend for MockSandboxBackend {
         Ok(())
     }
 
+    async fn delete_workspace_lease(
+        &self,
+        api_key: &str,
+        tenant: TenantId,
+        lease_id: &LeaseId,
+        _creation_key: &trogon_sandbox_contract::LeaseRequestKey,
+    ) -> Result<(), ClientError> {
+        self.delete_lease(api_key, tenant, lease_id).await
+    }
+
+    async fn delete_workspace_reservation(
+        &self,
+        _api_key: &str,
+        _request: &trogon_sandbox_contract::DeleteWorkspaceReservationRequest,
+    ) -> Result<LeaseId, ClientError> {
+        Ok(LeaseId::new("lease-evidence-1"))
+    }
+
     async fn extend_lease_timeout(
         &self,
         _api_key: &str,

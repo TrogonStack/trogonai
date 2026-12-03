@@ -5,6 +5,13 @@ mod policy;
 mod preflight;
 mod selection;
 
+fn request_key_for_log(req: &LeaseRequest) -> &str {
+    match req.spec.workspace() {
+        WorkspaceSource::HostMount { .. } => "[redacted]",
+        _ => req.idempotency_key.as_str(),
+    }
+}
+
 #[derive(Clone, Copy)]
 struct InitialLeaseQuota {
     reserved: bool,
@@ -13,7 +20,7 @@ struct InitialLeaseQuota {
 }
 
 impl BrokerCore {
-    #[tracing::instrument(skip_all, fields(tenant = %req.tenant, idempotency_key = %req.idempotency_key, correlation_id))]
+    #[tracing::instrument(skip_all, fields(tenant = %req.tenant, idempotency_key = %request_key_for_log(&req), correlation_id))]
     pub async fn handle_lease_request(&self, req: LeaseRequest) -> LeaseResponse {
         if req.operation_id.is_some() && self.operations.is_none() {
             return LeaseResponse::Denied(LeaseError::InvalidSpec { reason: "durable operations are not enabled; the requested operation cannot fall back to an untracked create".into() });
