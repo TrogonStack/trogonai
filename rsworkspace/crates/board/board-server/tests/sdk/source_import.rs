@@ -88,8 +88,15 @@ impl Bridge {
     }
 
     fn proven(&self, body: &Value, proof: &Value) -> anyhow::Result<RequestBuilder> {
+        self.proven_as(body, proof, &self.token)
+    }
+
+    fn proven_as(&self, body: &Value, proof: &Value, token: &str) -> anyhow::Result<RequestBuilder> {
         Ok(self
-            .import(body)
+            .http
+            .post(format!("{}/sync/imports", self.fixture.mount))
+            .bearer_auth(token)
+            .json(body)
             .header("x-board-inbox-id", proof["id"].as_str().context("proof ID")?)
             .header("x-board-inbox-lease", proof["lease"].as_str().context("proof lease")?))
     }
@@ -149,6 +156,20 @@ fn body() -> Value {
 }
 
 #[tokio::test]
+async fn synthetic_root_origin_requires_exact_live_inbox_identity() -> anyhow::Result<()> {
+    let bridge = Bridge::start().await?;
+    let proof = bridge.lease().await?;
+    let mut input = body();
+    input["channel"] = json!(CHANNEL);
+    input["origin"]["message"] = json!("root:another-inbox-event");
+    assert_eq!(bridge.proven(&input, &proof)?.send().await?.status(), StatusCode::BAD_REQUEST);
+    input["origin"]["message"] = json!(format!("root:{}", proof["id"].as_str().context("proof ID")?));
+    assert_eq!(bridge.import(&input).send().await?.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(bridge.proven(&input, &proof)?.send().await?.status(), StatusCode::OK);
+    Ok(())
+}
+
+#[tokio::test]
 async fn partial_or_malformed_inbox_proof_never_falls_back_to_legacy_import() -> anyhow::Result<()> {
     let bridge = Bridge::start().await?;
     let mut input = body();
@@ -189,6 +210,30 @@ async fn leased_first_root_import_requires_exact_proof_source_and_current_canoni
     let proof = bridge.lease().await?;
     let mut input = body();
     input["channel"] = json!(CHANNEL);
+    for token in [
+        &bridge.fixture.auth.owner,
+        &bridge.fixture.auth.project_credential("preview"),
+    ] {
+        assert_eq!(
+            bridge.proven_as(&input, &proof, token)?.send().await?.status(),
+            StatusCode::FORBIDDEN
+        );
+    }
+    assert_eq!(
+        bridge
+            .proven(&input, &proof)?
+            .header("x-board-can", "*=all")
+            .send()
+            .await?
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    input["from"] = json!("other-key");
+    assert_eq!(
+        bridge.proven(&input, &proof)?.send().await?.status(),
+        StatusCode::FORBIDDEN
+    );
+    input["from"] = json!(KEY);
     let mut wrong = proof.clone();
     wrong["lease"] = json!("wrong-lease");
     assert_eq!(
@@ -220,6 +265,10 @@ async fn leased_first_root_import_requires_exact_proof_source_and_current_canoni
         "canonical first-root import: {}",
         response.text().await?
     );
+    let edit = json!({"op":"edit","from":KEY,"author":author(),
+        "origin":{"thread":THREAD,"message":"1730000000.000001"},
+        "source":{"key":KEY,"channel":EXTERNAL,"thread":THREAD},"text":"Changed through live lease"});
+    assert_eq!(bridge.proven(&edit, &proof)?.send().await?.status(), StatusCode::OK);
     bridge
         .http
         .post(format!(
@@ -234,6 +283,10 @@ async fn leased_first_root_import_requires_exact_proof_source_and_current_canoni
         .error_for_status()?;
     assert_eq!(
         bridge.proven(&input, &proof)?.send().await?.status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        bridge.proven(&edit, &proof)?.send().await?.status(),
         StatusCode::FORBIDDEN
     );
     Ok(())
