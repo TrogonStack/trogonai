@@ -93,7 +93,10 @@ async fn generic_platform_registration_keeps_exact_workload_opt_in_and_current_a
             .error_for_status()?
             .json()
             .await?;
-        assert_eq!(registrations["watchers"][0]["sync"], json!([{"key":KEY,"platform":platform}]));
+        assert_eq!(
+            registrations["watchers"][0]["sync"],
+            json!([{"key":KEY,"platform":platform}])
+        );
     }
     for request in [
         connector.register(&connector.fixture.auth.owner, KEY, "github"),
@@ -107,13 +110,21 @@ async fn generic_platform_registration_keeps_exact_workload_opt_in_and_current_a
     }
     for platform in [String::new(), "x".repeat(65)] {
         assert_eq!(
-            connector.register(&connector.token, KEY, &platform).send().await?.status(),
+            connector
+                .register(&connector.token, KEY, &platform)
+                .send()
+                .await?
+                .status(),
             StatusCode::BAD_REQUEST
         );
     }
     connector.opt_in(false).await?;
     assert_eq!(
-        connector.register(&connector.token, KEY, "github").send().await?.status(),
+        connector
+            .register(&connector.token, KEY, "github")
+            .send()
+            .await?
+            .status(),
         StatusCode::FORBIDDEN
     );
     Ok(())

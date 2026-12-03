@@ -241,7 +241,7 @@ pub(super) async fn register(
         _ => return Err(INVALID),
     };
     let sync = body.sync.unwrap_or_default();
-    if sync.iter().any(|entry| entry.platform != "slack") || (!sync.is_empty() && wake.is_some()) {
+    if !sync.is_empty() && wake.is_some() {
         return Err(ReadError(
             StatusCode::NOT_IMPLEMENTED,
             "no_sync",
@@ -268,9 +268,11 @@ pub(super) async fn register(
     }
     let mut sync_keys = BTreeSet::new();
     if sync.len() > 32
-        || sync
-            .iter()
-            .any(|entry| !ConnectorSyncGrant::valid_key(&entry.key) || !sync_keys.insert(&entry.key))
+        || sync.iter().any(|entry| {
+            !ConnectorSyncGrant::valid_key(&entry.key)
+                || !(1..=64).contains(&entry.platform.encode_utf16().count())
+                || !sync_keys.insert(&entry.key)
+        })
     {
         return Err(INVALID);
     }
