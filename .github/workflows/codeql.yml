@@ -7,9 +7,11 @@ on:
     types: [opened, synchronize, reopened]
   schedule:
     - cron: '17 6 * * *'
+  workflow_dispatch:
 
 concurrency:
-  group: codeql-${{ github.ref }}
+  # Keyed by event too, so a merge to main cannot cancel the nightly Rust run.
+  group: codeql-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -36,11 +38,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Rust is analysed on main and nightly, not on pull requests. A Rust
-        # analysis of this workspace takes 2.5 to 3.5 hours on a hosted runner
-        # and often loses the runner partway, which held every pull request's
-        # required CodeQL result for hours or failed it outright.
-        language: ${{ github.event_name == 'pull_request' && fromJSON('["go","javascript-typescript"]') || fromJSON('["go","javascript-typescript","rust"]') }}
+        # Rust is analysed once a night, or on a manual run. A Rust analysis of
+        # this workspace takes 2.5 to 3.5 hours on a hosted runner, so on a pull
+        # request it held the required CodeQL result for hours, and on main the
+        # next merge cancelled it before it could finish.
+        language: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && fromJSON('["go","javascript-typescript","rust"]') || fromJSON('["go","javascript-typescript"]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

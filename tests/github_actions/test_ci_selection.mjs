@@ -93,7 +93,7 @@ test('selection always runs with conservative fallback defaults', async () => {
 test('CodeQL preserves the baseline configuration set for each selected language', async () => {
   const matrix = workflows.codeql.jobs.analyze.strategy.matrix.language;
   const baseline = ['go', 'javascript-typescript', 'rust'];
-  for (const [event, expected] of [['push', baseline], ['schedule', baseline], ['pull_request', ['go', 'javascript-typescript']]]) {
+  for (const [event, expected] of [['schedule', baseline], ['workflow_dispatch', baseline], ['push', ['go', 'javascript-typescript']], ['pull_request', ['go', 'javascript-typescript']]]) {
     for (const language of baseline) {
       const context = { github: { event_name: event }, needs: { changes: { outputs: { changes: JSON.stringify([language]) } } } };
       const actual = (await evaluate(matrix, context)).values().map((item) => item.coerceString());
