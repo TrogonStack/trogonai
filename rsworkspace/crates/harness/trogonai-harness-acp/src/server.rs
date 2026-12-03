@@ -733,12 +733,22 @@ pub(crate) async fn handle_kernel_steer<Transport>(
         };
         if let Err(error) = active.journal.accept(input).await {
             active.cancel_token.cancel();
-            return write_error(state, msg, -32021, format!("portable journal: {error}"));
+            return write_error(
+                state,
+                msg,
+                journal_error_code(&error),
+                format!("portable journal: {error}"),
+            );
         }
     } else if active.steering.would_queue(&message_id)
         && let Err(error) = crate::prompt::recovery_checkpoint::keep_steer(active, &state.host, text).await
     {
-        return write_error(state, msg, -32021, format!("steer not saved: {error}"));
+        return write_error(
+            state,
+            msg,
+            error_code::REOPEN_REQUIRED,
+            format!("steer not saved: {error}"),
+        );
     }
     match active.steering.admit(operation_id, message_id, text.to_owned()) {
         SteerAdmission::Queued { index } => write_response(state, msg, &responses::queued(index)),
@@ -1238,6 +1248,8 @@ pub struct Connection {
     pub running_subagent_limit: trogonai_harness_config::MaxRunningSubagents,
     /// Whether a child may ask for a git worktree of its own.
     pub subagent_worktrees: bool,
+    /// Whether the agent keeps notes for its later sessions in the project.
+    pub project_notes: bool,
     /// How much of a tool's result the model is shown.
     pub max_tool_result_bytes: OutputLimit,
     /// How much context the model is given.
@@ -1335,6 +1347,7 @@ impl Connection {
             subagent_step_limit: trogonai_harness_config::DEFAULT_SUBAGENT_STEPS,
             running_subagent_limit: trogonai_harness_config::DEFAULT_RUNNING_SUBAGENTS,
             subagent_worktrees: true,
+            project_notes: false,
             max_tool_result_bytes: OutputLimit::DEFAULT,
             context_limits: Limits::default(),
             fast_mode: false,
@@ -1700,7 +1713,14 @@ impl<Transport> ServerState<Transport> {
     /// hold the server open once its client has gone. A TTY run's owning
     /// process ends once the process this connection runs in exits, the same
     /// way `trogonai-agent ask` and the TUI end theirs.
+    ///
+    /// The turn is cancelled first: its client is gone, so nothing is left to
+    /// wait for its answer, and a tool still running is given the cancel
+    /// deadline to stop rather than as long as it likes.
     pub async fn shutdown(mut self) {
+        if let Some(session) = &self.active_session {
+            session.cancel_token.cancel();
+        }
         let executions = Arc::clone(&self.host.managed_executions);
         let ((), _) = futures_util::future::join(executions.shutdown(), self.reap_active_prompt()).await;
         if let Err(error) = self.close_active_session().await {
@@ -2186,6 +2206,7 @@ pub(crate) async fn handle_initialize<Transport: HttpTransport + Clone + 'static
         connection.subagent_step_limit = startup.subagent_step_limit;
         connection.running_subagent_limit = startup.running_subagent_limit;
         connection.subagent_worktrees = startup.subagent_worktrees;
+        connection.project_notes = startup.project_notes;
         connection.max_tool_result_bytes = startup.max_tool_result_bytes;
         connection.context_limits = startup.context_limits;
         connection
@@ -3076,7 +3097,12 @@ pub(crate) async fn start_prompt<Transport: 'static>(
             if let Some(operation) = &operation {
                 handles.session.execution_policy.release(&operation.id).await;
             }
-            return write_error(state, msg, -32021, format!("portable journal: {error}"));
+            return write_error(
+                state,
+                msg,
+                journal_error_code(&error),
+                format!("portable journal: {error}"),
+            );
         }
     }
     handles.session.cancel_flag.store(false, Ordering::SeqCst);
@@ -3142,10 +3168,21 @@ pub(crate) async fn start_prompt<Transport: 'static>(
     Ok(())
 }
 
+/// The code for a journal write that failed: a write the store may have kept
+/// is told apart from one it refused, because only a refused one is safe to
+/// send again.
+const fn journal_error_code(error: &trogonai_harness_agent::portable_journal::JournalError) -> i64 {
+    if error.outcome_unknown() {
+        error_code::OUTCOME_UNKNOWN
+    } else {
+        error_code::REOPEN_REQUIRED
+    }
+}
+
 const fn execution_policy_error_code(disposition: ExecutionPolicyDisposition) -> i64 {
     match disposition {
         ExecutionPolicyDisposition::Retry => -32020,
-        ExecutionPolicyDisposition::Reopen => -32021,
+        ExecutionPolicyDisposition::Reopen => error_code::REOPEN_REQUIRED,
         ExecutionPolicyDisposition::Fatal => error_code::INTERNAL_ERROR,
     }
 }

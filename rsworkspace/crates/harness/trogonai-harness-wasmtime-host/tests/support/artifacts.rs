@@ -46,10 +46,25 @@ const PROVENANCE_FILE: &str = "provenance.json";
 
 /// The `trogonai` workspace root this test binary was built from.
 fn workspace() -> &'static Path {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(3)
-        .expect("the host crate lives three levels below the workspace")
+    static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| {
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        // Bazel hands a package-relative manifest directory; resolve it in the
+        // runfiles tree so child processes with another cwd find the artifacts.
+        let manifest = match (
+            manifest.is_relative(),
+            std::env::var_os("TEST_SRCDIR"),
+            std::env::var_os("TEST_WORKSPACE"),
+        ) {
+            (true, Some(srcdir), Some(name)) => PathBuf::from(srcdir).join(name).join(manifest),
+            _ => manifest.to_path_buf(),
+        };
+        manifest
+            .ancestors()
+            .nth(3)
+            .expect("the host crate lives three levels below the workspace")
+            .to_path_buf()
+    })
 }
 
 /// The built artifact named `named`, or `None` if it was never built.
@@ -137,6 +152,16 @@ fn allowing_stale() -> bool {
 }
 
 /// Holds `named` at `path` to the record `mise run harness:components` left beside it.
+/// Whether the provenance record beside `path` says Bazel built it, in which
+/// case the checkout's sources are not part of the test's inputs.
+pub(crate) fn built_by_bazel(path: &Path) -> bool {
+    let record = path.parent().map(|directory| directory.join(PROVENANCE_FILE));
+    record
+        .and_then(|record| std::fs::read_to_string(record).ok())
+        .and_then(|record| serde_json::from_str::<serde_json::Value>(&record).ok())
+        .is_some_and(|record| record["builder"].as_str() == Some("bazel"))
+}
+
 fn verify_provenance(path: &Path, named: &str) {
     verify_provenance_at(path, named, workspace());
 }
@@ -184,7 +209,16 @@ pub(crate) fn verify_provenance_at(path: &Path, named: &str, root: &Path) {
         eprintln!("STALE: {message}");
     }
 
-    if let Some(inputs) = component_source_inputs(root, named) {
+    // Bazel builds a component only from the inputs its action declares, so no
+    // checkout can hold a guest the build did not see; its record carries the
+    // artifact digests and the `wit/` digest, which are checked above.
+    let bazel_built = record["builder"].as_str() == Some("bazel");
+    let source_inputs = if bazel_built {
+        None
+    } else {
+        component_source_inputs(root, named)
+    };
+    if let Some(inputs) = source_inputs {
         let current = serde_json::to_value(inputs).expect("source digests are JSON");
         let recorded = &record["source_inputs"][named];
         if recorded != &current {

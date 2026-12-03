@@ -5,6 +5,9 @@ use trogon_sandbox_observability::ObservabilityArgs;
 use super::{IdempotencyBackend, QuotaBackend};
 use crate::command_logs::CommandLogRetention;
 use crate::committed_policies;
+use crate::constants::{
+    DEFAULT_PREWARM_COUNT_CAP, DEFAULT_PREWARM_CPU_CAP, DEFAULT_SNAPSHOT_BYTES_CAP, DEFAULT_SNAPSHOT_COUNT_CAP,
+};
 use crate::core::BrokerCore;
 use crate::entity_store::SandboxEntityMode;
 
@@ -176,15 +179,19 @@ pub struct Cli {
     #[arg(long, env = "SANDBOX_DEFAULT_ACTIVE_LEASE_CAP", default_value_t = 50)]
     pub default_active_lease_cap: u32,
 
-    #[arg(long, env = "SANDBOX_DEFAULT_SNAPSHOT_COUNT_CAP", default_value_t = 100)]
+    #[arg(long, env = "SANDBOX_DEFAULT_SNAPSHOT_COUNT_CAP", default_value_t = DEFAULT_SNAPSHOT_COUNT_CAP)]
     pub default_snapshot_count_cap: u64,
 
-    #[arg(
-        long,
-        env = "SANDBOX_DEFAULT_SNAPSHOT_BYTES_CAP",
-        default_value_t = 100 * 1024 * 1024 * 1024
-    )]
+    #[arg(long, env = "SANDBOX_DEFAULT_SNAPSHOT_BYTES_CAP", default_value_t = DEFAULT_SNAPSHOT_BYTES_CAP)]
     pub default_snapshot_bytes_cap: u64,
+
+    /// Prewarm leases a tenant may hold at once.
+    #[arg(long, env = "SANDBOX_DEFAULT_PREWARM_COUNT_CAP", default_value_t = DEFAULT_PREWARM_COUNT_CAP)]
+    pub default_prewarm_count_cap: u32,
+
+    /// CPU seconds a tenant's prewarm leases may hold in total.
+    #[arg(long, env = "SANDBOX_DEFAULT_PREWARM_CPU_CAP", default_value_t = DEFAULT_PREWARM_CPU_CAP)]
+    pub default_prewarm_cpu_cap: u64,
 
     #[arg(long, env = "SANDBOX_SNAPSHOT_REGISTRY", default_value = "snapshots.trogon.internal")]
     pub snapshot_registry: String,

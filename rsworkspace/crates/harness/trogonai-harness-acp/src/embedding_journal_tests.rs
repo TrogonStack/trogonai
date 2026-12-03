@@ -15,7 +15,7 @@ fn a_failed_durable_prompt_accepts_no_turn_and_stops_new_work() {
     block_on(runtime.attach_journal(store.clone(), journal_id())).unwrap();
     store.fail_next_append();
     let (receipt, task) = block_on(runtime.prompt("one", "keep this", &[]));
-    assert_eq!(receipt.disposition, Disposition::Rejected);
+    assert_eq!(receipt.disposition, Disposition::Unknown);
     assert!(task.is_none());
     assert!(receipt.message.unwrap().contains("journal"));
     let (receipt, task) = block_on(runtime.prompt("two", "cannot run", &[]));
@@ -56,7 +56,7 @@ fn follow_ups_are_acknowledged_after_append_and_recovered_in_order() {
     store.fail_next_append_after_write();
     assert_eq!(
         block_on(runtime.follow_up("three", "third", &[])).disposition,
-        Disposition::Rejected
+        Disposition::Unknown
     );
     let restored = tests::runtime();
     block_on(restored.attach_journal(store, journal_id())).unwrap();
@@ -651,8 +651,15 @@ fn acp_steering_does_not_acknowledge_a_failed_append() {
         &runtime.handler,
     ))
     .unwrap();
-    let result = runtime.responses.lock().unwrap().remove("acp-guide").unwrap();
-    assert!(result.unwrap_err().contains("journal"));
+    let failure = runtime
+        .responses
+        .lock()
+        .unwrap()
+        .remove("acp-guide")
+        .unwrap()
+        .unwrap_err();
+    assert!(failure.message.contains("journal"));
+    assert_eq!(failure.disposition, Disposition::Unknown);
     assert!(
         !runtime
             .active
@@ -1384,4 +1391,82 @@ fn a_compaction_provider_tool_call_is_refused_without_dispatching_an_effect() {
     assert_eq!(runtime.active.runtime.borrow().context_history_start(), 0);
     assert_eq!(block_on(runtime.journal_state()).unwrap().history(), history);
     assert_eq!(model.requests.lock().unwrap().len(), 3);
+}
+
+#[test]
+fn a_prompt_whose_journal_acknowledgement_is_lost_is_unknown_and_not_written_again() {
+    let runtime = tests::runtime_with_handler(Rc::new(HoldingHandler));
+    let store = Arc::new(MemoryJournalStore::default());
+    block_on(runtime.attach_journal(store.clone(), journal_id())).unwrap();
+    store.fail_next_append_after_write();
+    let (receipt, task) = block_on(runtime.prompt("one", "kept but unconfirmed", &[]));
+    assert!(task.is_none());
+    assert_eq!(receipt.disposition, Disposition::Unknown, "{receipt:?}");
+    let (retry, task) = block_on(runtime.prompt("one", "kept but unconfirmed", &[]));
+    assert!(task.is_none());
+    assert_eq!(retry.disposition, Disposition::Unknown, "{retry:?}");
+    let durable = block_on(Journal::open(store, journal_id())).unwrap();
+    assert_eq!(durable.state().inputs().len(), 1);
+}
+
+#[test]
+fn a_durable_steer_whose_acknowledgement_is_lost_is_unknown() {
+    let store = IntentStore::new(false);
+    let runtime = production_runtime(Model::new([None]), Effect::new(store.clone()));
+    block_on(runtime.attach_journal(store.clone(), journal_id())).unwrap();
+    let (_, task) = block_on(runtime.prompt("one", "continue me", &[]));
+    let mut task = task.unwrap();
+    poll_once(&mut task);
+    store.memory.fail_next_append_after_write();
+    let receipt = block_on(runtime.steer_durable("guide", "kept but unconfirmed", &[]));
+    assert_eq!(receipt.disposition, Disposition::Unknown, "{receipt:?}");
+    let retry = block_on(runtime.steer_durable("guide", "kept but unconfirmed", &[]));
+    assert_eq!(retry.disposition, Disposition::Unknown, "{retry:?}");
+    drop(task);
+    let durable = block_on(Journal::open(store, journal_id())).unwrap();
+    assert_eq!(
+        durable
+            .state()
+            .inputs()
+            .iter()
+            .filter(|input| input.input.id.as_str() == "steer/guide")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn a_follow_up_the_store_refused_is_rejected_and_one_it_may_have_kept_is_unknown() {
+    let fenced = tests::runtime();
+    let store = Arc::new(MemoryJournalStore::default());
+    block_on(fenced.attach_journal(store.clone(), journal_id())).unwrap();
+    store.takeover(&journal_id()).unwrap();
+    assert_eq!(
+        block_on(fenced.follow_up("refused", "not written", &[])).disposition,
+        Disposition::Rejected
+    );
+
+    let runtime = tests::runtime();
+    let store = Arc::new(MemoryJournalStore::default());
+    block_on(runtime.attach_journal(store.clone(), journal_id())).unwrap();
+    store.fail_next_append_after_write();
+    assert_eq!(
+        block_on(runtime.follow_up("unconfirmed", "kept", &[])).disposition,
+        Disposition::Unknown
+    );
+    assert_eq!(
+        block_on(runtime.follow_up("after", "refused before sending", &[])).disposition,
+        Disposition::Rejected
+    );
+}
+
+#[test]
+fn a_prompt_over_an_unresolved_call_after_restart_is_refused_naming_the_call() {
+    let (restored, effect) = restored_after_an_ambiguous_effect(|_| {});
+    let (receipt, task) = block_on(restored.prompt("two", "start something new", &[]));
+    assert!(task.is_none());
+    assert_eq!(receipt.disposition, Disposition::Rejected, "{receipt:?}");
+    let message = receipt.message.unwrap_or_default();
+    assert!(message.contains("unresolved tool call `effect-1`"), "{message}");
+    assert_eq!(effect.calls.load(Ordering::SeqCst), 1);
 }

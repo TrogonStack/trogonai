@@ -51,6 +51,7 @@ trogonai-harness-images = { workspace = true }
 
 [target.'cfg(unix)'.dev-dependencies]
 trogonai-harness-host-native = { workspace = true }
+tempfile = { workspace = true }
 
 [lints.rust]
 unsafe_code = "deny"

@@ -36,12 +36,14 @@ use crate::config::{FilesystemView, PolicyExecConfig, RuntimePolicy};
 use benign::{
     AmbiguousTarget, HandshakeTimeoutMs, HostMatch as HostMatchSetting, RipgrepSettings, SearchDepth, SeccompSettings,
 };
+use fs_lists::{resolve_deciding_list, resolve_list};
 pub use host_paths::HostPaths;
 use host_paths::{ListKind, ResolvedEntry, has_glob_chars, remove_trailing_glob_suffix};
 
 mod benign;
 mod constants;
 mod domain_rules;
+mod fs_lists;
 mod fs_path;
 mod host_paths;
 mod issue_wording;
@@ -842,7 +844,7 @@ impl SandboxSettings {
             enforced,
             &mut warnings,
         )?;
-        let allow_write = resolve_list(
+        let allow_write = resolve_deciding_list(
             &filesystem.allow_write,
             "allowWrite",
             ListKind::Allow,
@@ -851,7 +853,7 @@ impl SandboxSettings {
             enforced,
             &mut warnings,
         )?;
-        let deny_write = resolve_list(
+        let deny_write = resolve_deciding_list(
             &filesystem.deny_write,
             "denyWrite",
             ListKind::Deny,
@@ -1388,64 +1390,6 @@ fn rootless_read_globs(policy: &FsPolicy) -> Vec<String> {
         .into_iter()
         .map(|text| format!("Skipping glob read pattern on Linux, it has no directory to start from: {text}"))
         .collect()
-}
-
-fn resolve_list(
-    list: &[FsEntry],
-    name: &str,
-    kind: ListKind,
-    host: Option<&HostPaths>,
-    drop_globs: bool,
-    enforced: bool,
-    warnings: &mut Vec<String>,
-) -> Result<Vec<FsPathEntry>, SettingsError> {
-    let mut entries = Vec::new();
-    for (index, entry) in list.iter().enumerate() {
-        let mut resolved = entry
-            .resolve(host, kind)
-            .map_err(|err| SettingsError::new(format!("filesystem.{name}[{index}]"), err.to_string()))?;
-        warnings.append(&mut resolved.warnings);
-        if kind == ListKind::Deny {
-            let inert = resolved.entries.iter().find_map(|found| match found {
-                FsPathEntry::Glob { pattern } if pattern.ends_with_separator() => Some(pattern),
-                _ => None,
-            });
-            if let Some(pattern) = inert {
-                if enforced {
-                    return Err(SettingsError::new(
-                        format!("filesystem.{name}[{index}]"),
-                        inert_deny_glob_message(&entry.text, pattern.as_str()),
-                    ));
-                }
-                continue;
-            }
-        }
-        if drop_globs {
-            let before = resolved.entries.len();
-            resolved
-                .entries
-                .retain(|found| matches!(found, FsPathEntry::Literal { .. }));
-            if resolved.entries.is_empty() && before > 0 {
-                warnings.push(format!(
-                    "Skipping glob write pattern on Linux: {}",
-                    remove_trailing_glob_suffix(&entry.text)
-                ));
-            }
-        }
-        for found in resolved.entries {
-            if !entries.contains(&found) {
-                entries.push(found);
-            }
-        }
-    }
-    Ok(entries)
-}
-
-fn inert_deny_glob_message(spelled: &str, pattern: &str) -> String {
-    format!(
-        "Deny glob \"{spelled}\" ends in a separator, so as a pattern it can match no path. Write \"{}\", which is also read as the path of that name where it exists, or add a \"**\" segment to match at any depth.",
-        pattern.trim_end_matches('/'),
-    )
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]

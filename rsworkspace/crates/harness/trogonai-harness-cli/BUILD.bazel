@@ -29,9 +29,27 @@ filegroup(
     visibility = ["//rsworkspace/crates/harness/trogonai-harness-tui-app:__pkg__"],
 )
 
+# An optimized build is the release build, and it carries the tool components
+# the way a release does; every other build leaves them out, as `cargo build`
+# does before `mise run harness:components` has run.
+config_setting(
+    name = "release_build",
+    values = {"compilation_mode": "opt"},
+)
+
+_RELEASE_COMPONENTS = "//rsworkspace/crates/harness:release_tool_components"
+
 cargo_build_script(
     name = "trogonai-harness-cli_bs",
     crate_root = "build.rs",
+    build_script_env = select({
+        ":release_build": {"TROGONAI_AGENT_EMBED_TOOL_COMPONENTS": "$(execpath {})".format(_RELEASE_COMPONENTS)},
+        "//conditions:default": {},
+    }),
+    data = select({
+        ":release_build": [_RELEASE_COMPONENTS],
+        "//conditions:default": [],
+    }),
     srcs = [
         "build.rs",
         "src/constants.rs",
@@ -41,6 +59,10 @@ cargo_build_script(
 
 workspace_crate(
     build_script = ":trogonai-harness-cli_bs",
+    compile_data = select({
+        ":release_build": [_RELEASE_COMPONENTS],
+        "//conditions:default": [],
+    }),
     data = ["tests/fixtures/**"],
     integration_tests = {
         # These run the trogonai-agent binary. Bazel builds it without the file-tool

@@ -95,6 +95,9 @@ pub struct LaunchConfig<Transport> {
     pub context_limit_overrides: Vec<LimitOverride>,
     /// Extra directories a session may reach beyond the workspace root.
     pub additional_directories: Vec<PathBuf>,
+    /// How long a cancelled tool call may keep running before the turn stops
+    /// waiting for it and reports its outcome as unknown.
+    pub tool_cancel_deadline: std::time::Duration,
     /// Whether directories saved from an earlier run are suppressed this run.
     pub saved_directories_suppressed: bool,
     /// Whether a session may open MCP servers an ACP client named.
@@ -183,6 +186,7 @@ impl<Transport> LaunchConfig<Transport> {
             log_file: None,
             context_limit_overrides: Vec::new(),
             additional_directories: Vec::new(),
+            tool_cancel_deadline: trogonai_harness_tooling::dispatch::DEFAULT_TOOL_CANCEL_DEADLINE,
             saved_directories_suppressed: false,
             allow_acp_mcp: true,
             allow_native_tools: true,
@@ -285,6 +289,14 @@ impl<Transport> LaunchConfig<Transport> {
     #[must_use]
     pub fn with_additional_directories(mut self, directories: Vec<PathBuf>) -> Self {
         self.additional_directories = directories;
+        self
+    }
+
+    /// Overrides how long a cancelled tool call may keep running before the
+    /// turn stops waiting for it.
+    #[must_use]
+    pub const fn with_tool_cancel_deadline(mut self, deadline: std::time::Duration) -> Self {
+        self.tool_cancel_deadline = deadline;
         self
     }
 

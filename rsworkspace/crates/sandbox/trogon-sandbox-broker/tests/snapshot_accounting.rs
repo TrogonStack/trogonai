@@ -15,21 +15,15 @@ use trogon_sandbox_broker::snapshot_tracker::{
 };
 use trogon_sandbox_contract::{Digest, LeaseId, LiveSnapshotEntry, SnapshotDeleted, SnapshotPublished, TenantId};
 
+#[path = "snapshot_registration_support/mod.rs"]
+mod snapshot_registration_support;
 #[path = "../src/test_support.rs"]
 mod test_support;
 
+use snapshot_registration_support::{Accepted, registered};
+
 const GENERATION_A: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const GENERATION_B: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
-
-trait Accepted<T> {
-    fn accepted(self) -> Result<T, Box<dyn std::error::Error>>;
-}
-
-impl<T> Accepted<T> for Result<T, trogon_sandbox_contract::SnapshotAccountingRefusal> {
-    fn accepted(self) -> Result<T, Box<dyn std::error::Error>> {
-        self.map_err(|refusal| format!("snapshot accounting refused: {refusal:?}").into())
-    }
-}
 
 fn publication() -> Result<SnapshotPublished, serde_json::Error> {
     serde_json::from_value(serde_json::json!({
@@ -50,46 +44,6 @@ fn deletion(
     }))
 }
 
-async fn registered(
-    quota: &dyn QuotaStore,
-    mut event: SnapshotPublished,
-) -> Result<SnapshotPublished, Box<dyn std::error::Error>> {
-    let store = quota.snapshot_store().ok_or("no snapshot store")?;
-    let capture = store
-        .reserve(
-            &event.tenant,
-            &event.lease_id,
-            &format!(
-                "{}:{}:{}",
-                event.lease_id.as_str(),
-                event.digest,
-                event.generation.as_ref().ok_or("missing generation")?
-            ),
-        )
-        .await
-        .accepted()?;
-    let reference = trogon_sandbox_contract::OciArtifactRef {
-        registry: "registry.example.test".into(),
-        repository: trogon_sandbox_protocol::snapshot_repository_for_tenant(&event.tenant),
-        digest: event.digest.clone(),
-        artifact_type: event.artifact_type,
-    };
-    store
-        .bind(
-            &capture,
-            reference,
-            &trogon_sandbox_contract::SnapshotReceipt {
-                digest: event.digest.clone(),
-                artifact_type: event.artifact_type,
-                bytes: event.bytes,
-            },
-        )
-        .await
-        .accepted()?;
-    event.generation = Some(capture.generation);
-    store.stage_publication(&event).await.accepted()?;
-    Ok(event)
-}
 struct SuccessfulDelete;
 #[async_trait]
 impl trogon_sandbox_broker::snapshot_catalog::ArtifactDeleter for SuccessfulDelete {
@@ -120,17 +74,8 @@ async fn host_deleted(
     Ok(())
 }
 async fn quota_handle(client: async_nats::Client) -> Result<Arc<NatsKvQuotaStore>, Box<dyn std::error::Error>> {
-    capped_quota_handle(client, SnapshotCaps::default()).await
-}
-
-async fn capped_quota_handle(
-    client: async_nats::Client,
-    caps: SnapshotCaps,
-) -> Result<Arc<NatsKvQuotaStore>, Box<dyn std::error::Error>> {
     Ok(Arc::new(
-        NatsKvQuotaStore::new(jetstream::new(client), "snapshot-accounting-proof")
-            .await?
-            .with_snapshot_caps(caps),
+        NatsKvQuotaStore::new(jetstream::new(client), "snapshot-accounting-proof").await?,
     ))
 }
 
@@ -197,7 +142,7 @@ async fn independent_nats_quota_handles_charge_a_concurrent_artifact_once() -> R
         let live = live.clone();
         let event = event.clone();
         tasks.push(tokio::spawn(async move {
-            handle_snapshot_published(live.as_ref(), quota.as_ref(), event).await;
+            handle_snapshot_published(live.as_ref(), quota.as_ref(), event, SnapshotCaps::default()).await;
         }));
     }
     tokio::time::timeout(Duration::from_secs(10), async {
@@ -250,7 +195,13 @@ async fn replay_after_charge_and_before_live_projection_repairs_without_rechargi
     let task_live = blocked.clone();
     let task_event = event.clone();
     let task = tokio::spawn(async move {
-        handle_snapshot_published(task_live.as_ref(), task_quota.as_ref(), task_event).await;
+        handle_snapshot_published(
+            task_live.as_ref(),
+            task_quota.as_ref(),
+            task_event,
+            SnapshotCaps::default(),
+        )
+        .await;
     });
     tokio::time::timeout(Duration::from_secs(5), blocked.entered.notified()).await?;
     let before = original_quota
@@ -263,7 +214,13 @@ async fn replay_after_charge_and_before_live_projection_repairs_without_rechargi
     drop(original_quota);
     let recovered_quota = quota_handle(server.fresh_client().await).await?;
     let recovered_live = InMemoryLiveSnapshotStore::new();
-    handle_snapshot_published(recovered_live.as_ref(), recovered_quota.as_ref(), event.clone()).await;
+    handle_snapshot_published(
+        recovered_live.as_ref(),
+        recovered_quota.as_ref(),
+        event.clone(),
+        SnapshotCaps::default(),
+    )
+    .await;
     let after = recovered_quota
         .quota_record(&event.tenant)
         .await?
@@ -290,7 +247,7 @@ async fn forged_deletion_tenant_cannot_remove_or_refund_another_owner() -> Resul
     other.digest = Digest::new(format!("sha256:{}", "b".repeat(64)))?;
     let other = registered(&quota, other).await?;
     for event in [first.clone(), other.clone()] {
-        handle_snapshot_published(live.as_ref(), &quota, event).await;
+        handle_snapshot_published(live.as_ref(), &quota, event, SnapshotCaps::default()).await;
     }
     handle_snapshot_deleted(
         live.as_ref(),
@@ -325,7 +282,7 @@ async fn deletion_uses_the_stored_charge_instead_of_forged_event_bytes() -> Resu
     other.bytes = 300;
     let other = registered(&quota, other).await?;
     for event in [first.clone(), other] {
-        handle_snapshot_published(live.as_ref(), &quota, event).await;
+        handle_snapshot_published(live.as_ref(), &quota, event, SnapshotCaps::default()).await;
     }
     host_deleted(&quota, live.as_ref(), &first).await?;
     handle_snapshot_deleted(
@@ -352,7 +309,7 @@ async fn deleted_generation_cannot_be_resurrected_by_publication_replay() -> Res
     let live = InMemoryLiveSnapshotStore::new();
     let quota = InMemoryQuotaStore::new();
     let event = registered(&quota, publication()?).await?;
-    handle_snapshot_published(live.as_ref(), &quota, event.clone()).await;
+    handle_snapshot_published(live.as_ref(), &quota, event.clone(), SnapshotCaps::default()).await;
     host_deleted(&quota, live.as_ref(), &event).await?;
     handle_snapshot_deleted(
         live.as_ref(),
@@ -365,7 +322,7 @@ async fn deleted_generation_cannot_be_resurrected_by_publication_replay() -> Res
         )?,
     )
     .await;
-    handle_snapshot_published(live.as_ref(), &quota, event.clone()).await;
+    handle_snapshot_published(live.as_ref(), &quota, event.clone(), SnapshotCaps::default()).await;
     assert!(
         live.get_owned(&event.tenant, &event.digest).await?.is_none(),
         "a deleted generation is terminal despite old publication delivery"
@@ -379,7 +336,7 @@ async fn stale_deletion_cannot_remove_a_new_publication_generation() -> Result<(
     let live = InMemoryLiveSnapshotStore::new();
     let quota = InMemoryQuotaStore::new();
     let first = registered(&quota, publication()?).await?;
-    handle_snapshot_published(live.as_ref(), &quota, first.clone()).await;
+    handle_snapshot_published(live.as_ref(), &quota, first.clone(), SnapshotCaps::default()).await;
     host_deleted(&quota, live.as_ref(), &first).await?;
     let old_delete = deletion(
         &first,
@@ -393,7 +350,7 @@ async fn stale_deletion_cannot_remove_a_new_publication_generation() -> Result<(
     next["lease_id"] = "a-new-capture".into();
     let next: SnapshotPublished = serde_json::from_value(next)?;
     let next = registered(&quota, next).await?;
-    handle_snapshot_published(live.as_ref(), &quota, next.clone()).await;
+    handle_snapshot_published(live.as_ref(), &quota, next.clone(), SnapshotCaps::default()).await;
     handle_snapshot_deleted(live.as_ref(), &quota, old_delete).await;
     assert!(
         live.get_owned(&next.tenant, &next.digest).await?.is_some(),
@@ -413,7 +370,7 @@ async fn missing_generation_does_not_invent_snapshot_authority() -> Result<(), B
     let mut legacy = serde_json::to_value(publication()?)?;
     legacy.as_object_mut().ok_or("not an object")?.remove("generation");
     let legacy: SnapshotPublished = serde_json::from_value(legacy)?;
-    handle_snapshot_published(live.as_ref(), &quota, legacy.clone()).await;
+    handle_snapshot_published(live.as_ref(), &quota, legacy.clone(), SnapshotCaps::default()).await;
     assert!(
         live.get_owned(&legacy.tenant, &legacy.digest).await?.is_none(),
         "legacy decoding alone does not prove publication generation"
@@ -433,7 +390,7 @@ async fn expiring_monthly_budget_does_not_erase_live_snapshot_usage() -> Result<
     let quota = quota_handle(server.client.clone()).await?;
     let live = InMemoryLiveSnapshotStore::new();
     let event = registered(quota.as_ref(), publication()?).await?;
-    handle_snapshot_published(live.as_ref(), quota.as_ref(), event.clone()).await;
+    handle_snapshot_published(live.as_ref(), quota.as_ref(), event.clone(), SnapshotCaps::default()).await;
     let now = Utc::now();
     let key = quota_kv_key_for_month(&event.tenant, now.year(), now.month());
     let mut config = quota.kv.stream.cached_info().config.clone();
@@ -473,7 +430,7 @@ async fn unreceipted_legacy_snapshot_usage_is_quarantined_without_erasing_budget
     let key = quota_kv_key_for_month(&event.tenant, now.year(), now.month());
     quota.kv.put(&key, serde_json::to_vec(&legacy)?.into()).await?;
     let live = InMemoryLiveSnapshotStore::new();
-    handle_snapshot_published(live.as_ref(), quota.as_ref(), event.clone()).await;
+    handle_snapshot_published(live.as_ref(), quota.as_ref(), event.clone(), SnapshotCaps::default()).await;
     assert!(
         live.get_owned(&event.tenant, &event.digest).await?.is_none(),
         "unknown old obligations require reconciliation before new grants"
@@ -489,27 +446,32 @@ async fn snapshot_caps_are_read_when_each_publication_is_checked() -> Result<(),
         count: 1,
         bytes: 1_000_000,
     };
-    let quota = capped_quota_handle(server.client.clone(), one).await?;
+    let quota = quota_handle(server.client.clone()).await?;
     let live = InMemoryLiveSnapshotStore::new();
     let first = registered(quota.as_ref(), publication()?).await?;
-    handle_snapshot_published(live.as_ref(), quota.as_ref(), first.clone()).await;
+    handle_snapshot_published(live.as_ref(), quota.as_ref(), first.clone(), one).await;
     let mut second = publication()?;
     second.lease_id = LeaseId::new("snapshot-accounting-second");
     second.digest = Digest::new(format!("sha256:{}", "b".repeat(64)))?;
     let second = registered(quota.as_ref(), second).await?;
-    handle_snapshot_published(live.as_ref(), quota.as_ref(), second.clone()).await;
+    handle_snapshot_published(live.as_ref(), quota.as_ref(), second.clone(), one).await;
     assert!(
         live.get_owned(&second.tenant, &second.digest).await?.is_none(),
         "a count cap of one refuses the second snapshot"
     );
 
-    let raised = capped_quota_handle(server.fresh_client().await, SnapshotCaps { count: 2, ..one }).await?;
-    handle_snapshot_published(live.as_ref(), raised.as_ref(), second.clone()).await;
+    handle_snapshot_published(
+        live.as_ref(),
+        quota.as_ref(),
+        second.clone(),
+        SnapshotCaps { count: 2, ..one },
+    )
+    .await;
     assert!(
         live.get_owned(&second.tenant, &second.digest).await?.is_some(),
         "a raised cap applies to the next publication without rewriting stored usage"
     );
-    let state = raised
+    let state = quota
         .quota_record(&second.tenant)
         .await?
         .ok_or("missing quota record")?;
@@ -523,9 +485,13 @@ async fn snapshot_caps_are_read_when_each_publication_is_checked() -> Result<(),
 async fn an_unregistered_generation_is_not_publication_authority() -> Result<(), Box<dyn std::error::Error>> {
     let quota = InMemoryQuotaStore::new();
     let live = InMemoryLiveSnapshotStore::new();
-    let response =
-        trogon_sandbox_broker::snapshot_tracker::account_snapshot_published(live.as_ref(), &quota, &publication()?)
-            .await;
+    let response = trogon_sandbox_broker::snapshot_tracker::account_snapshot_published(
+        live.as_ref(),
+        &quota,
+        &publication()?,
+        SnapshotCaps::default(),
+    )
+    .await;
     assert!(matches!(
         response,
         trogon_sandbox_contract::SnapshotAccountingResponse::Refused {
@@ -541,13 +507,18 @@ async fn deletion_fences_bound_captures_even_before_their_handlers_run() -> Resu
     let quota = InMemoryQuotaStore::new();
     let live = InMemoryLiveSnapshotStore::new();
     let first = registered(&quota, publication()?).await?;
-    handle_snapshot_published(live.as_ref(), &quota, first.clone()).await;
+    handle_snapshot_published(live.as_ref(), &quota, first.clone(), SnapshotCaps::default()).await;
     let mut delayed = publication()?;
     delayed.lease_id = LeaseId::new("delayed-capture");
     let delayed = registered(&quota, delayed).await?;
     host_deleted(&quota, live.as_ref(), &first).await?;
-    let response =
-        trogon_sandbox_broker::snapshot_tracker::account_snapshot_published(live.as_ref(), &quota, &delayed).await;
+    let response = trogon_sandbox_broker::snapshot_tracker::account_snapshot_published(
+        live.as_ref(),
+        &quota,
+        &delayed,
+        SnapshotCaps::default(),
+    )
+    .await;
     assert!(matches!(
         response,
         trogon_sandbox_contract::SnapshotAccountingResponse::Committed {
@@ -565,7 +536,7 @@ async fn unbound_capture_and_registry_deletion_claims_exclude_each_other() -> Re
     let quota = InMemoryQuotaStore::new();
     let live = InMemoryLiveSnapshotStore::new();
     let first = registered(&quota, publication()?).await?;
-    handle_snapshot_published(live.as_ref(), &quota, first.clone()).await;
+    handle_snapshot_published(live.as_ref(), &quota, first.clone(), SnapshotCaps::default()).await;
     let store = quota.snapshot_store().ok_or("no snapshot store")?;
     let unbound = store
         .reserve(&first.tenant, &LeaseId::new("unbound"), "unbound")
@@ -617,7 +588,7 @@ async fn staged_publication_recovers_after_process_loss_before_queue_publish() -
     assert_eq!(store.recover_publications().await.accepted()?, 0);
     assert_eq!(stream.info().await?.state.messages, 1);
     let live = InMemoryLiveSnapshotStore::new();
-    handle_snapshot_published(live.as_ref(), reopened.as_ref(), event.clone()).await;
+    handle_snapshot_published(live.as_ref(), reopened.as_ref(), event.clone(), SnapshotCaps::default()).await;
     let budget = reopened
         .quota_record(&event.tenant)
         .await?
@@ -651,7 +622,7 @@ async fn a_pending_deletion_cannot_grant_the_registry_effect_to_a_second_caller(
     let quota = InMemoryQuotaStore::new();
     let live = InMemoryLiveSnapshotStore::new();
     let event = registered(&quota, publication()?).await?;
-    handle_snapshot_published(live.as_ref(), &quota, event.clone()).await;
+    handle_snapshot_published(live.as_ref(), &quota, event.clone(), SnapshotCaps::default()).await;
     let store = quota.snapshot_store().ok_or("no snapshot store")?;
     let registry = Arc::new(HeldRegistryDelete {
         entered: Notify::new(),
@@ -703,8 +674,13 @@ async fn accounting_cannot_restamp_a_generation_with_an_unstaged_tag_or_correlat
     let mut forged_correlation = staged.clone();
     forged_correlation.correlation_id = Some(trogon_sandbox_contract::CorrelationId::new("unstaged-correlation"));
     for event in [forged_tag, forged_correlation] {
-        let response =
-            trogon_sandbox_broker::snapshot_tracker::account_snapshot_published(live.as_ref(), &quota, &event).await;
+        let response = trogon_sandbox_broker::snapshot_tracker::account_snapshot_published(
+            live.as_ref(),
+            &quota,
+            &event,
+            SnapshotCaps::default(),
+        )
+        .await;
         assert!(
             matches!(
                 response,
@@ -716,5 +692,54 @@ async fn accounting_cannot_restamp_a_generation_with_an_unstaged_tag_or_correlat
         );
     }
     assert!(quota.quota_record(&staged.tenant).await?.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_pending_capture_is_abandoned_by_key_but_a_bound_one_is_not() -> Result<(), Box<dyn std::error::Error>> {
+    use trogon_sandbox_contract::SnapshotAccountingRefusal::{MetadataMismatch, Pending};
+
+    let quota = InMemoryQuotaStore::new();
+    let first = registered(&quota, publication()?).await?;
+    let store = quota.snapshot_store().ok_or("no snapshot store")?;
+    let lease = LeaseId::new("stopped-exporter");
+    store
+        .reserve(&first.tenant, &lease, "release:stopped-exporter")
+        .await
+        .accepted()?;
+    assert!(matches!(
+        store.claim_delete(&first.tenant, &first.digest).await,
+        Err(Pending)
+    ));
+
+    assert!(matches!(
+        store
+            .abandon_pending(
+                &first.tenant,
+                &LeaseId::new("another-lease"),
+                "release:stopped-exporter"
+            )
+            .await,
+        Err(MetadataMismatch)
+    ));
+    store
+        .abandon_pending(&first.tenant, &lease, "release:stopped-exporter")
+        .await
+        .accepted()?;
+    store
+        .abandon_pending(&first.tenant, &lease, "release:stopped-exporter")
+        .await
+        .accepted()?;
+    assert!(store.pending_captures(&first.tenant).await.accepted()?.is_empty());
+    assert!(matches!(
+        store.reserve(&first.tenant, &lease, "release:stopped-exporter").await,
+        Err(MetadataMismatch)
+    ));
+
+    let bound_key = format!("{}:{}:{GENERATION_A}", first.lease_id.as_str(), first.digest);
+    assert!(matches!(
+        store.abandon_pending(&first.tenant, &first.lease_id, &bound_key).await,
+        Err(MetadataMismatch)
+    ));
     Ok(())
 }

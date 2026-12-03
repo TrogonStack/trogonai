@@ -81,6 +81,7 @@ pub mod permission_recovery;
 pub mod permission_review;
 pub mod portable_journal;
 pub mod project_context;
+pub mod project_notes;
 pub mod prompt_context;
 pub mod prompt_queue;
 pub mod prompt_recovery;

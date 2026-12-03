@@ -24,7 +24,7 @@ fn stepped(tool: &str) -> ProviderCompletion {
 /// A tool that changes something and runs as an ordinary call, not through the file mutation path.
 const CHANGING_TOOL: &str = "apply_patch_stub";
 
-fn changed() -> ProviderCompletion {
+pub(super) fn changed() -> ProviderCompletion {
     stepped(CHANGING_TOOL)
 }
 
@@ -32,7 +32,7 @@ fn checked() -> ProviderCompletion {
     stepped("read_file")
 }
 
-fn done(text: &str) -> ProviderCompletion {
+pub(super) fn done(text: &str) -> ProviderCompletion {
     answering(Some(text), FinishReason::Stop)
 }
 
@@ -71,7 +71,7 @@ fn reviews(request: &ProviderRequest) -> usize {
         .count()
 }
 
-fn run(config: &RuntimeConfig, answers: Vec<ProviderCompletion>) -> (Rig, Vec<ProviderRequest>) {
+pub(super) fn run(config: &RuntimeConfig, answers: Vec<ProviderCompletion>) -> (Rig, Vec<ProviderRequest>) {
     let mut rig = Rig::new();
     rig.registry = Registry::new();
     for tool in [

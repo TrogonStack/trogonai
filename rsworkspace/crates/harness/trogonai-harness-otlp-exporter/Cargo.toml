@@ -24,6 +24,9 @@ wit-bindgen = { workspace = true, features = ["async-spawn", "inter-task-wakeup"
 opentelemetry-proto = { version = "=0.33.1", default-features = false, features = ["gen-tonic-messages", "trace", "metrics"] }
 prost = { workspace = true }
 
+[package.metadata.wasm-guest.artifacts]
+trogonai-otlp-exporter = {}
+
 [lints.rust]
 unsafe_code = "deny"
 unexpected_cfgs = { level = "deny", check-cfg = ['cfg(coverage)', 'cfg(coverage_nightly)', 'cfg(dylint_lib, values(any()))'] }

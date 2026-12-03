@@ -12,6 +12,7 @@ use std::future::{Future, poll_fn};
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
 
+use trogonai_harness_host::Timer;
 use trogonai_harness_host::claim_guard::{ClaimWait, GuardError, retain_current};
 use trogonai_harness_host::handoff::{HandoffError, HandoffStore, WorkerClaim};
 
@@ -37,10 +38,18 @@ use crate::registry::Registry;
 
 mod constants;
 use constants::MAX_DENIED_QUERY_PREVIEW_BYTES;
-pub use constants::PERMISSION_TRACE_SCOPE;
+pub use constants::{DEFAULT_TOOL_CANCEL_DEADLINE, PERMISSION_TRACE_SCOPE};
 
 fn empty_failure_message(tool: &ToolName) -> String {
     format!("Tool {tool} failed without a message.")
+}
+
+/// What the model is told about a call that outlived its cancel deadline.
+fn abandoned_message(after: std::time::Duration) -> String {
+    format!(
+        "cancelled; the call did not stop within {}s of being cancelled, so it was abandoned and may already have taken effect",
+        after.as_secs()
+    )
 }
 
 /// How one tool call ended, with the message-ready text.
@@ -180,6 +189,23 @@ pub struct Dispatcher {
     reads: Option<Arc<Mutex<ReadTracker>>>,
     worker_claim: Option<(Arc<dyn HandoffStore>, WorkerClaim)>,
     claim_wait: Option<ClaimWait>,
+    cancel_deadline: Option<CancelDeadline>,
+}
+
+/// How long a cancelled call may keep running before the turn stops waiting
+/// for it, and what it waits with.
+#[derive(Clone)]
+struct CancelDeadline {
+    timer: Arc<dyn Timer>,
+    after: std::time::Duration,
+}
+
+/// How a running call stopped being waited on.
+enum Stopped {
+    /// The tool returned, possibly with its own account of a cancellation.
+    Returned(Result<ToolOutcome, ToolError>),
+    /// The call was cancelled and did not return within the deadline.
+    Abandoned,
 }
 
 impl Dispatcher {
@@ -193,7 +219,20 @@ impl Dispatcher {
             reads: None,
             worker_claim: None,
             claim_wait: None,
+            cancel_deadline: None,
         }
+    }
+
+    /// Stops waiting for a cancelled call `after` it was cancelled.
+    ///
+    /// Without one, a call that ignores cancellation holds the turn until it
+    /// returns on its own. With one, the call is dropped at the deadline and
+    /// reported as cancelled: dropping it is what ends the processes it holds,
+    /// and the turn is told it may already have taken effect.
+    #[must_use]
+    pub fn with_cancel_deadline(mut self, timer: Arc<dyn Timer>, after: std::time::Duration) -> Self {
+        self.cancel_deadline = Some(CancelDeadline { timer, after });
+        self
     }
 
     /// Fences tool admission and every execution poll with host worker authority.
@@ -259,7 +298,15 @@ impl Dispatcher {
             reads: self.reads.clone(),
             worker_claim: self.worker_claim.clone(),
             claim_wait: self.claim_wait.clone(),
+            cancel_deadline: self.cancel_deadline.clone(),
         }
+    }
+
+    /// The same dispatcher, admitting calls through `gate` instead.
+    #[must_use]
+    pub fn with_gate(mut self, gate: Arc<dyn PermissionGate>) -> Self {
+        self.gate = gate;
+        self
     }
 
     /// The same dispatcher, admitting `call` because the turn already
@@ -286,6 +333,7 @@ impl Dispatcher {
             reads: self.reads.clone(),
             worker_claim: self.worker_claim.clone(),
             claim_wait: self.claim_wait.clone(),
+            cancel_deadline: self.cancel_deadline.clone(),
         }
     }
 
@@ -559,39 +607,16 @@ impl Dispatcher {
                 .await
                 .and_then(|value| value)
         } else {
-            let mut revoked = self
-                .worker_claim
-                .as_ref()
-                .map(|(store, claim)| Box::pin(store.revoked(claim)));
-            let mut cancelled = Some(Box::pin(context.cancel.cancelled()));
-            let mut started = false;
-            poll_fn(|task| {
-                if self.worker_refusal(name).is_some() {
-                    return Poll::Ready(Err(ToolError::Cancelled));
+            match self.run_admitted(name, context, work.as_mut()).await {
+                Stopped::Returned(outcome) => outcome,
+                Stopped::Abandoned => {
+                    let after = self
+                        .cancel_deadline
+                        .as_ref()
+                        .map_or_else(Default::default, |deadline| deadline.after);
+                    return self.failure(name, ToolStatus::Cancelled, abandoned_message(after));
                 }
-                if cancelled
-                    .as_mut()
-                    .is_some_and(|cancelled| cancelled.as_mut().poll(task).is_ready())
-                {
-                    cancelled = None;
-                    if !started {
-                        return Poll::Ready(Err(ToolError::Cancelled));
-                    }
-                }
-                if let Some(revoked) = &mut revoked {
-                    let _ = revoked.as_mut().poll(task);
-                }
-                if self.worker_refusal(name).is_some() || (!started && context.cancel.is_cancelled()) {
-                    return Poll::Ready(Err(ToolError::Cancelled));
-                }
-                started = true;
-                let outcome = work.as_mut().poll(task);
-                if self.worker_refusal(name).is_some() {
-                    return Poll::Ready(Err(ToolError::Cancelled));
-                }
-                outcome
-            })
-            .await
+            }
         };
         let result = match outcome {
             Ok(outcome) => {
@@ -696,6 +721,61 @@ impl Dispatcher {
         } else {
             self.worker_refusal(name).unwrap_or(result)
         }
+    }
+
+    /// Polls a started call until it returns, or until it outlives the cancel
+    /// deadline.
+    ///
+    /// A cancellation that arrives once the call has started is the tool's to
+    /// answer, so it is still polled: it may report what it got done before it
+    /// stopped. The deadline bounds that answer.
+    async fn run_admitted(
+        &self,
+        name: &ToolName,
+        context: &ToolContext,
+        mut work: std::pin::Pin<&mut (dyn Future<Output = Result<ToolOutcome, ToolError>> + '_)>,
+    ) -> Stopped {
+        let mut revoked = self
+            .worker_claim
+            .as_ref()
+            .map(|(store, claim)| Box::pin(store.revoked(claim)));
+        let mut cancelled = Some(Box::pin(context.cancel.cancelled()));
+        let mut abandon = None;
+        let mut started = false;
+        poll_fn(|task| {
+            if cancelled
+                .as_mut()
+                .is_some_and(|cancelled| cancelled.as_mut().poll(task).is_ready())
+            {
+                cancelled = None;
+                if !started {
+                    return Poll::Ready(Stopped::Returned(Err(ToolError::Cancelled)));
+                }
+                abandon = self
+                    .cancel_deadline
+                    .as_ref()
+                    .map(|deadline| deadline.timer.sleep(deadline.after));
+            }
+            if let Some(revoked) = &mut revoked {
+                let _ = revoked.as_mut().poll(task);
+            }
+            if self.worker_refusal(name).is_some() || (!started && context.cancel.is_cancelled()) {
+                return Poll::Ready(Stopped::Returned(Err(ToolError::Cancelled)));
+            }
+            started = true;
+            let outcome = work.as_mut().poll(task);
+            if self.worker_refusal(name).is_some() {
+                return Poll::Ready(Stopped::Returned(Err(ToolError::Cancelled)));
+            }
+            if let Poll::Ready(outcome) = outcome {
+                return Poll::Ready(Stopped::Returned(outcome));
+            }
+            match &mut abandon {
+                Some(sleep) => sleep.as_mut().poll(task).map(|()| Stopped::Abandoned),
+                None => Poll::Pending,
+            }
+        })
+        .await
     }
 
     async fn retain_work<F: std::future::Future>(

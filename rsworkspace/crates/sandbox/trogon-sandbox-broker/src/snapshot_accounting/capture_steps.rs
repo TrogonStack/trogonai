@@ -125,6 +125,20 @@ impl SnapshotAccountingStore {
         .await
     }
 
+    /// Abandons the unbound capture under `capture_key`, for a caller that knows the exporter holding it stopped
+    /// before binding it. Abandoning a capture that is already abandoned succeeds; a bound one is refused.
+    pub async fn abandon_pending(&self, tenant: &TenantId, lease_id: &LeaseId, capture_key: &str) -> Result<()> {
+        self.mutate(tenant, |row| {
+            let current = row.captures.get_mut(capture_key).ok_or(Refusal::UnknownGeneration)?;
+            if current.reservation.lease_id != *lease_id || current.binding.is_some() {
+                return Err(Refusal::MetadataMismatch);
+            }
+            current.abandoned = true;
+            Ok(())
+        })
+        .await
+    }
+
     pub async fn pending_captures(&self, tenant: &TenantId) -> Result<Vec<CaptureReservation>> {
         Ok(self
             .read(tenant)

@@ -309,6 +309,7 @@ fn startup_state() -> StartupState {
         subagent_step_limit: Default::default(),
         running_subagent_limit: Default::default(),
         subagent_worktrees: true,
+        project_notes: false,
         max_tool_result_bytes: OutputLimit::resolved(Some(131_072)),
         context_limits: trogonai_harness_config::context_limits::Limits::default(),
         context_enabled: false,
