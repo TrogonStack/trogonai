@@ -198,10 +198,11 @@ pub(super) async fn create(
             let settled = mentions::settle(&reads, &caller, scope.as_ref(), &mut content, None).await?;
             (
                 String::new(),
-                ThreadAction::Post {
+                ThreadAction::PostWithSync {
                     channel,
                     content,
                     labels: input.labels,
+                    no_sync: input.no_sync,
                 },
                 authorized_channel,
                 settled,

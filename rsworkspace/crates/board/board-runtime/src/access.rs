@@ -635,6 +635,7 @@ impl Store {
         let is_creation = matches!(
             &action,
             ThreadAction::Post { .. }
+                | ThreadAction::PostWithSync { .. }
                 | ThreadAction::CreateTask { .. }
                 | ThreadAction::StartVercelTask { root: Some(_), .. }
         );
@@ -648,6 +649,7 @@ impl Store {
         };
         let channel: ChannelPath = match &action {
             ThreadAction::Post { channel, .. }
+            | ThreadAction::PostWithSync { channel, .. }
             | ThreadAction::CreateTask { channel, .. }
             | ThreadAction::StartVercelTask {
                 root: Some(VercelTaskRoot { channel, .. }),
@@ -669,6 +671,7 @@ impl Store {
             );
             let permitted = match &action {
                 ThreadAction::Post { labels, .. }
+                | ThreadAction::PostWithSync { labels, .. }
                 | ThreadAction::Reply { labels, .. }
                 | ThreadAction::CreateTask { labels, .. } => {
                     rights.contains(&Permission::Post) && (labels.is_empty() || rights.contains(&Permission::Label))
@@ -765,7 +768,9 @@ impl Store {
                     }
             }
 
-            ThreadAction::Post { .. } | ThreadAction::CreateTask { .. } => rights.contains(&Permission::Post),
+            ThreadAction::Post { .. } | ThreadAction::PostWithSync { .. } | ThreadAction::CreateTask { .. } => {
+                rights.contains(&Permission::Post)
+            }
             ThreadAction::Labels { .. } => can_label_message(&rights, current.conversation.locked),
             ThreadAction::Edit { id, .. } | ThreadAction::Delete { id, .. } => can_edit_message(
                 &rights,
@@ -925,6 +930,7 @@ impl Store {
             None
         };
         if let ThreadAction::Post { content, .. }
+        | ThreadAction::PostWithSync { content, .. }
         | ThreadAction::Reply { content, .. }
         | ThreadAction::CreateTask { content, .. }
         | ThreadAction::StartVercelTask {

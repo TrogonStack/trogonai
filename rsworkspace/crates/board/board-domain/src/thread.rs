@@ -179,6 +179,12 @@ pub enum ThreadAction {
         #[serde(default)]
         labels: Labels,
     },
+    PostWithSync {
+        channel: String,
+        content: Content,
+        labels: Labels,
+        no_sync: bool,
+    },
     ImportSlackRoot {
         channel: String,
         content: Content,
@@ -398,7 +404,9 @@ impl ThreadCommand {
         // A compatibility post ID identifies its writer and destination, even when a retry
         // carries different text or arrives after the thread has moved past its reply anchor.
         let bytes = match &self.action {
-            ThreadAction::Post { channel, .. } => serde_json::to_vec(&("post", &self.actor, channel)),
+            ThreadAction::Post { channel, .. } | ThreadAction::PostWithSync { channel, .. } => {
+                serde_json::to_vec(&("post", &self.actor, channel))
+            }
             ThreadAction::Reply { reply_to, .. } => {
                 serde_json::to_vec(&("reply", &self.actor, &self.thread_id, reply_to))
             }
@@ -721,6 +729,12 @@ impl ThreadState {
                 content,
                 labels,
             }
+            | ThreadAction::PostWithSync {
+                channel: path,
+                content,
+                labels,
+                ..
+            }
             | ThreadAction::CreateTask {
                 channel: path,
                 content,
@@ -734,6 +748,9 @@ impl ThreadState {
                     .map_err(|_| ThreadError::Invalid("channel path"))?;
                 channel = path;
                 let mut root = new_message(&cmd.thread_id, &cmd.actor, content, labels)?;
+                if let ThreadAction::PostWithSync { no_sync, .. } = &cmd.action {
+                    root.no_sync = Some(*no_sync);
+                }
                 if let ThreadAction::CreateTask { needs, assignee, .. } = &cmd.action {
                     if needs.contains(&cmd.thread_id) {
                         return Err(ThreadError::Invalid("self-dependency"));
