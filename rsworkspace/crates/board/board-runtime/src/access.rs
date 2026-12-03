@@ -785,6 +785,8 @@ impl Store {
             | ThreadAction::ImportSlackReply { .. }
             | ThreadAction::ImportConnectorRoot { .. }
             | ThreadAction::ImportConnectorReply { .. }
+            | ThreadAction::ImportConnectorChange { .. }
+            | ThreadAction::ConnectorLinks { .. }
             | ThreadAction::VercelTask { .. }
             | ThreadAction::EditTaskRoot { .. }
             | ThreadAction::StartVercelTask { .. }

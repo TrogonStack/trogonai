@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::board::ChannelPath;
+use crate::board::{ChannelPath, ConnectorKey};
 use crate::conversation::ConversationAction;
 pub use crate::thread_error::ThreadError;
 mod connector_actor;
@@ -77,6 +77,8 @@ pub struct Message {
     pub slack_origin: Option<SlackImportMetadata>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sync_import: Option<ConnectorImportMetadata>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<ConnectorLink>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<String>,
     pub revision: u64,
@@ -86,6 +88,14 @@ pub struct Message {
 }
 
 impl Message {
+    pub fn connector_links(&self) -> &[ConnectorLink] {
+        if self.links.is_empty() {
+            self.sync_import.as_ref().map_or(&[], |metadata| &metadata.links)
+        } else {
+            &self.links
+        }
+    }
+
     pub fn is_deleted(&self) -> bool {
         self.content.is_none()
     }
@@ -188,6 +198,17 @@ pub enum ThreadAction {
         no_sync: bool,
         after: Option<String>,
         reply_to: Option<String>,
+    },
+    ImportConnectorChange {
+        channel: ChannelPath,
+        action: Box<ThreadAction>,
+        from: Option<ConnectorKey>,
+        author: ConnectorActor,
+        mentioned: BTreeMap<String, ConnectorActor>,
+    },
+    ConnectorLinks {
+        id: String,
+        links: Vec<ConnectorLink>,
     },
     Reply {
         id: String,
@@ -393,6 +414,7 @@ pub enum ThreadChange {
     Collaboration(crate::conversation::ConversationAction),
     Posted,
     Edited,
+    Linked,
     Deleted,
     LabelsChanged,
     TaskCreated,
@@ -406,6 +428,7 @@ impl ThreadChange {
             Self::Collaboration(action) => action.kind(),
             Self::Posted => "message.posted",
             Self::Edited => "message.edited",
+            Self::Linked => "message.linked",
             Self::Deleted => "message.deleted",
             Self::LabelsChanged => "labels.changed",
             Self::TaskCreated => "task.created",
@@ -434,6 +457,10 @@ pub struct ThreadEvent {
     pub actor_is_workload: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actor_profile: Option<ActorProfile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sync_from: Option<ConnectorKey>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connector_actor: Option<ConnectorActor>,
     pub change: ThreadChange,
     pub message: Message,
     pub root_labels: Labels,
@@ -489,6 +516,7 @@ fn new_message(id: &str, actor: &str, content: &Content, labels: &Labels) -> Res
         no_sync: None,
         slack_origin: None,
         sync_import: None,
+        links: Vec::new(),
         id: id.into(),
         author: actor.into(),
         reply_to: None,
@@ -615,6 +643,40 @@ impl ThreadState {
         if !cmd.can_write_locked && self.conversation.locked {
             return Err(ThreadError::Locked);
         }
+        if let ThreadAction::ImportConnectorChange {
+            channel,
+            action,
+            from,
+            author,
+            mentioned,
+        } = &cmd.action
+        {
+            if self.channel.as_deref() != Some(channel.as_str())
+                || cmd.idempotency_key.is_some()
+                || !matches!(
+                    action.as_ref(),
+                    ThreadAction::Edit { .. }
+                        | ThreadAction::EditTaskRoot { .. }
+                        | ThreadAction::Delete { .. }
+                        | ThreadAction::React { .. }
+                        | ThreadAction::VercelLabels { .. }
+                        | ThreadAction::ConnectorLinks { .. }
+                )
+            {
+                return Err(ThreadError::Invalid("connector change"));
+            }
+            let mut inner = cmd.clone();
+            inner.action = action.as_ref().clone();
+            let mut events = self.decide(&inner)?;
+            for event in &mut events {
+                event.sync_from.clone_from(from);
+                event.connector_actor = Some(author.clone());
+                if let Some(metadata) = &mut event.message.sync_import {
+                    metadata.mentioned.extend(mentioned.clone());
+                }
+            }
+            return Ok(events);
+        }
         let mut channel = self.channel.as_deref().unwrap_or("");
         let mut snapshots = Vec::new();
         match &cmd.action {
@@ -673,7 +735,9 @@ impl ThreadState {
                 channel = path;
                 let mut root = new_message(&cmd.thread_id, &cmd.actor, content, labels)?;
                 root.no_sync = Some(*no_sync);
-                root.sync_import = Some(metadata.clone());
+                let mut metadata = metadata.clone();
+                root.links = std::mem::take(&mut metadata.links);
+                root.sync_import = Some(metadata);
                 snapshots.push((ThreadChange::Posted, root, None));
             }
             ThreadAction::ImportSlackRoot {
@@ -863,7 +927,9 @@ impl ThreadState {
                 let mut message = new_message(id, &cmd.actor, content, labels)?;
                 message.no_sync = Some(*no_sync);
                 message.reply_to.clone_from(reply_to);
-                message.sync_import = Some(metadata.clone());
+                let mut metadata = metadata.clone();
+                message.links = std::mem::take(&mut metadata.links);
+                message.sync_import = Some(metadata);
                 snapshots.push((ThreadChange::Posted, message, None));
             }
             ThreadAction::ImportSlackReply {
@@ -946,6 +1012,20 @@ impl ThreadState {
                 message.replace_content(content);
                 snapshots.push((ThreadChange::Edited, message, None));
             }
+            ThreadAction::ConnectorLinks { id, links } => {
+                let mut message = self
+                    .messages
+                    .get(id)
+                    .filter(|message| !message.is_deleted())
+                    .ok_or(ThreadError::NoMessage)?
+                    .clone();
+                message.links.clone_from(links);
+                if let Some(metadata) = &mut message.sync_import {
+                    metadata.links.clear();
+                }
+                snapshots.push((ThreadChange::Linked, message, None));
+            }
+            ThreadAction::ImportConnectorChange { .. } => return Err(ThreadError::Invalid("connector change")),
             ThreadAction::EditTaskRoot {
                 id,
                 if_revision,
@@ -1132,6 +1212,16 @@ impl ThreadState {
                     channel: channel.into(),
                     actor: cmd.actor.clone(),
                     actor_profile: cmd.actor_profile.clone(),
+                    sync_from: match &cmd.action {
+                        ThreadAction::ImportConnectorRoot { metadata, .. }
+                        | ThreadAction::ImportConnectorReply { metadata, .. } => metadata.from.clone(),
+                        _ => None,
+                    },
+                    connector_actor: match &cmd.action {
+                        ThreadAction::ImportConnectorRoot { metadata, .. }
+                        | ThreadAction::ImportConnectorReply { metadata, .. } => Some(metadata.author.clone()),
+                        _ => None,
+                    },
                     actor_is_workload: Some(cmd.actor_is_workload),
                     change,
                     message,
@@ -1191,6 +1281,15 @@ impl Evolve<ThreadEvent> for ThreadState {
         let is_new = matches!(event.change, ThreadChange::Posted | ThreadChange::TaskCreated);
         match (is_new, self.messages.get(&event.message.id)) {
             (true, None) if event.message.revision == 1 => self.message_order.push(event.message.id.clone()),
+            (false, Some(old))
+                if matches!(event.change, ThreadChange::Linked) && !old.is_deleted() && {
+                    let mut expected = old.clone();
+                    expected.links.clone_from(&event.message.links);
+                    if let Some(metadata) = &mut expected.sync_import {
+                        metadata.links.clear();
+                    }
+                    expected == event.message
+                } => {}
             (false, Some(old))
                 if matches!(
                     event.change,
@@ -1277,6 +1376,7 @@ impl EventDecode for ThreadEvent {
                 | "reaction.removed"
                 | "message.posted"
                 | "message.edited"
+                | "message.linked"
                 | "message.deleted"
                 | "labels.changed"
                 | "task.created"

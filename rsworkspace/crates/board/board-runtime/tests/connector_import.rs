@@ -61,7 +61,8 @@ impl Fixture {
         let broker = Server::start().await;
         let store = Store::open(broker.jetstream().await).await?;
         let manager = caller(Principal::Person("manager".to_owned().try_into()?));
-        let connector = caller(Principal::Workload("connector".to_owned().try_into()?));
+        let mut connector = caller(Principal::Workload("connector".to_owned().try_into()?));
+        connector.access.role_cap = BTreeSet::from([Permission::Read, Permission::Post]);
         let channel: ChannelPath = "support/generic".parse()?;
         for action in [
             BoardAction::Create {
@@ -575,5 +576,237 @@ async fn generic_origin_link_refresh_preserves_content_revision() -> anyhow::Res
     let stored = serde_json::to_value(state.root().unwrap())?;
     assert_eq!(stored["links"][0]["url"], "https://example.invalid/thread");
     assert_eq!(state.root().unwrap().revision, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn generic_changes_hold_another_owners_claim_and_respect_revision_and_lock_fences() -> anyhow::Result<()> {
+    use board_domain::{
+        conversation::ConversationAction,
+        task::{TaskCommand, TaskStatus},
+        thread::ThreadAction,
+    };
+    let fixture = Fixture::start().await?;
+    let root = fixture
+        .store
+        .import_connector_root(BOARD, &fixture.connector, fixture.post())
+        .await?;
+    let manager = caller(Principal::Person("manager".to_owned().try_into()?));
+    fixture
+        .store
+        .write_message(BOARD, &manager, &root.thread_id, None, ThreadAction::AttachTask)
+        .await?;
+    fixture
+        .store
+        .write_message(
+            BOARD,
+            &manager,
+            &root.thread_id,
+            None,
+            ThreadAction::Task {
+                command: TaskCommand::Claim { lease_ms: 60_000 },
+                now_ms: 0,
+            },
+        )
+        .await?;
+    assert!(matches!(
+        fixture
+            .store
+            .thread_state(BOARD, &root.thread_id)
+            .await?
+            .task
+            .unwrap()
+            .status(),
+        TaskStatus::Claimed { .. }
+    ));
+    fixture
+        .store
+        .change_connector_message(
+            BOARD,
+            &fixture.connector,
+            change(ConnectorMutationInput::Edit {
+                content: Content {
+                    markdown: "Provider edit holds native claim".into(),
+                    ..Default::default()
+                },
+                revision: None,
+                mentioned: Default::default(),
+            }),
+        )
+        .await?;
+    let state = fixture.store.thread_state(BOARD, &root.thread_id).await?;
+    assert!(matches!(
+        state.task.as_ref().unwrap().status(),
+        TaskStatus::Blocked { .. }
+    ));
+    assert!(
+        fixture
+            .store
+            .write_message(
+                BOARD,
+                &manager,
+                &root.thread_id,
+                None,
+                ThreadAction::Task {
+                    command: TaskCommand::Renew {
+                        epoch: 1,
+                        lease_ms: 60_000
+                    },
+                    now_ms: 0
+                }
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        fixture
+            .store
+            .change_connector_message(
+                BOARD,
+                &fixture.connector,
+                change(ConnectorMutationInput::Edit {
+                    content: Content {
+                        markdown: "Stale edit".into(),
+                        ..Default::default()
+                    },
+                    revision: Some(1),
+                    mentioned: Default::default()
+                })
+            )
+            .await
+            .is_err()
+    );
+    fixture
+        .store
+        .write_message(
+            BOARD,
+            &manager,
+            &root.thread_id,
+            None,
+            ThreadAction::Collaborate(ConversationAction::Lock { reason: None }),
+        )
+        .await?;
+    assert!(
+        fixture
+            .store
+            .change_connector_message(
+                BOARD,
+                &fixture.connector,
+                change(ConnectorMutationInput::Edit {
+                    content: Content {
+                        markdown: "Locked edit".into(),
+                        ..Default::default()
+                    },
+                    revision: None,
+                    mentioned: Default::default()
+                })
+            )
+            .await
+            .is_err()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn generic_changes_do_not_expand_to_ordinary_messages_or_other_actors_and_lose_authority_on_revocation()
+-> anyhow::Result<()> {
+    use board_domain::thread::ThreadAction;
+    let fixture = Fixture::start().await?;
+    let root = fixture
+        .store
+        .import_connector_root(BOARD, &fixture.connector, fixture.post())
+        .await?;
+    let mut by_id = change(ConnectorMutationInput::Delete { revision: None });
+    by_id.target = ConnectorTargetInput::Message(&root.message_id);
+    assert!(
+        fixture
+            .store
+            .change_connector_message(BOARD, &fixture.connector, by_id)
+            .await
+            .is_err()
+    );
+    let ordinary = fixture
+        .store
+        .write_message(
+            BOARD,
+            &fixture.connector,
+            "thr-01jd0000000000000000000007",
+            None,
+            ThreadAction::Post {
+                channel: fixture.channel.as_str().into(),
+                content: Content {
+                    markdown: "Native content".into(),
+                    ..Default::default()
+                },
+                labels: Default::default(),
+            },
+        )
+        .await?;
+    let mut forged = change(ConnectorMutationInput::Delete { revision: None });
+    forged.target = ConnectorTargetInput::Message(&ordinary.message_id);
+    assert!(
+        fixture
+            .store
+            .change_connector_message(BOARD, &fixture.connector, forged)
+            .await
+            .is_err()
+    );
+    let mut foreign_actor = change(ConnectorMutationInput::Delete { revision: None });
+    foreign_actor.author = "different:system";
+    assert!(
+        fixture
+            .store
+            .change_connector_message(BOARD, &fixture.connector, foreign_actor)
+            .await
+            .is_err()
+    );
+    let mut delegated = fixture.connector.clone();
+    delegated.access.delegated_cap = Some(delegated.access.role_cap.clone());
+    assert!(
+        fixture
+            .store
+            .change_connector_message(
+                BOARD,
+                &delegated,
+                change(ConnectorMutationInput::Delete { revision: None })
+            )
+            .await
+            .is_err()
+    );
+    fixture
+        .store
+        .pull_watchers()
+        .await?
+        .register_with_sync(BOARD, &fixture.connector.access, Default::default(), 0, None, vec![])
+        .await?;
+    assert!(
+        fixture
+            .store
+            .change_connector_message(
+                BOARD,
+                &fixture.connector,
+                change(ConnectorMutationInput::Delete { revision: None })
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        !fixture
+            .store
+            .thread_state(BOARD, &root.thread_id)
+            .await?
+            .root()
+            .unwrap()
+            .is_deleted()
+    );
+    assert!(
+        !fixture
+            .store
+            .thread_state(BOARD, &ordinary.thread_id)
+            .await?
+            .root()
+            .unwrap()
+            .is_deleted()
+    );
     Ok(())
 }

@@ -10,5 +10,6 @@ pub struct ConnectorImportMetadata {
     pub origin: Option<ConnectorOrigin>,
     pub author: ConnectorActor,
     pub mentioned: BTreeMap<String, ConnectorActor>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<ConnectorLink>,
 }

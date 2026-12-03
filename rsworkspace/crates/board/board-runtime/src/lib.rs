@@ -302,6 +302,8 @@ impl Store {
                     | board_domain::thread::ThreadAction::ImportSlackReply { .. }
                     | board_domain::thread::ThreadAction::ImportConnectorRoot { .. }
                     | board_domain::thread::ThreadAction::ImportConnectorReply { .. }
+                    | board_domain::thread::ThreadAction::ImportConnectorChange { .. }
+                    | board_domain::thread::ThreadAction::ConnectorLinks { .. }
             ),
             access::AccessError::Denied
         );

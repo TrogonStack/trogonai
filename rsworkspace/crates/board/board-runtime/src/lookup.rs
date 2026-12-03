@@ -318,9 +318,11 @@ impl Lookups {
                     };
                     let imported = event.message.sync_import.as_ref();
                     let (actor_id, is_workload, profile, connector) = if row_key == event_actor_key(&event.actor) {
-                        let connector = imported
-                            .filter(|_| event.actor == event.message.author)
-                            .map(|metadata| metadata.author.clone());
+                        let connector = event.connector_actor.clone().or_else(|| {
+                            imported
+                                .filter(|_| event.actor == event.message.author)
+                                .map(|metadata| metadata.author.clone())
+                        });
                         (
                             event.actor.clone(),
                             event.actor_is_workload,

@@ -37,7 +37,7 @@ pub(crate) fn post_key(id: &str) -> String {
     format!("board.connector.import:{id}")
 }
 
-fn rewrite_mentions(
+pub(crate) fn rewrite_mentions(
     caller: &Caller,
     key: &str,
     markdown: &str,
@@ -105,18 +105,19 @@ fn rewrite_mentions(
 }
 
 impl Store {
-    pub(crate) async fn authorize_connector(
+    pub(crate) async fn authorize_connector_owner(
         &self,
         board: &str,
         caller: &Caller,
-        channel: &ChannelPath,
         key: &str,
     ) -> Result<ConnectorKey> {
-        let key: ConnectorKey = key.to_owned().try_into()?;
         ensure!(
-            caller.can_sync(&self.board_state(board).await?, channel, key.as_str()),
+            matches!(caller.access.principal, board_domain::board::Principal::Workload(_))
+                && caller.profile.is_none()
+                && caller.access.delegated_cap.is_none(),
             AccessError::Denied
         );
+        let key: ConnectorKey = key.to_owned().try_into()?;
         let registered = self
             .pull_watchers()
             .await?
@@ -126,6 +127,21 @@ impl Store {
             registered
                 .registration()
                 .is_some_and(|registration| registration.sync().iter().any(|entry| entry.key == key.as_str())),
+            AccessError::Denied
+        );
+        Ok(key)
+    }
+
+    pub(crate) async fn authorize_connector(
+        &self,
+        board: &str,
+        caller: &Caller,
+        channel: &ChannelPath,
+        key: &str,
+    ) -> Result<ConnectorKey> {
+        let key = self.authorize_connector_owner(board, caller, key).await?;
+        ensure!(
+            caller.can_sync(&self.board_state(board).await?, channel, key.as_str()),
             AccessError::Denied
         );
         Ok(key)
