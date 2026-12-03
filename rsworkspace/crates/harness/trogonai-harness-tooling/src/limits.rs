@@ -1,5 +1,6 @@
 //! Output truncation.
 
+use trogonai_harness_text::{Clipped, clip_head_tail};
 use trogonai_harness_types::ToolName;
 
 /// How much tool output the model may see.
@@ -29,8 +30,9 @@ impl OutputLimit {
 
     /// Clamps output, reporting whether anything was dropped.
     ///
-    /// Truncation lands on a UTF-8 boundary, so the result is always valid text
-    /// even when the cut falls inside a multi-byte character.
+    /// Past the cap the first third and the last two thirds are kept, with a
+    /// notice between them saying how much was dropped. Both cuts land on a
+    /// UTF-8 boundary, so the result is always valid text.
     #[must_use]
     pub fn apply(self, output: String) -> TruncatedOutput {
         self.clamp(None, output)
@@ -45,26 +47,29 @@ impl OutputLimit {
         self.clamp(Some(tool.as_str()), output)
     }
 
+    /// Clamps borrowed output, naming in the notice a tool known only by its
+    /// name. Only what is kept is copied.
+    #[must_use]
+    pub fn apply_named(self, tool: &str, output: &str) -> TruncatedOutput {
+        let clipped = self.clip(Some(tool), output);
+        TruncatedOutput {
+            dropped_bytes: clipped.omitted_bytes,
+            text: clipped.text.into_owned(),
+        }
+    }
+
     /// Clamps text against a notice the caller wrote.
     ///
     /// A result the model reads inside a larger envelope needs a notice that
     /// names the envelope, not this tool, and the envelope decides how much room
-    /// is left for the excerpt. The notice is still charged against the cap, and
-    /// a cap with no room for an excerpt still yields the notice alone.
+    /// is left for the excerpt. The notice stands between the two ends that are
+    /// kept and is still charged against the cap, and a cap with no room for an
+    /// excerpt still yields the notice alone.
     #[must_use]
     pub fn apply_with_notice(self, text: &str, notice: &str) -> String {
-        if text.len() <= self.max_bytes {
-            return text.to_owned();
-        }
-        let room = self.max_bytes.saturating_sub(notice.len());
-        let end = trogonai_harness_text::backward_boundary(text, room);
-        if end == 0 {
-            return notice.to_owned();
-        }
-        let mut out = String::with_capacity(end + notice.len());
-        out.push_str(&text[..end]);
-        out.push_str(notice);
-        out
+        clip_head_tail(text, self.max_bytes, |_| notice.to_owned())
+            .text
+            .into_owned()
     }
 
     fn clamp(self, tool: Option<&str>, output: String) -> TruncatedOutput {
@@ -74,34 +79,26 @@ impl OutputLimit {
                 dropped_bytes: 0,
             };
         }
+        let clipped = self.clip(tool, &output);
+        TruncatedOutput {
+            dropped_bytes: clipped.omitted_bytes,
+            text: clipped.text.into_owned(),
+        }
+    }
 
+    fn clip<'t>(self, tool: Option<&str>, output: &'t str) -> Clipped<'t> {
         // The notice is part of what the model receives, so it is charged
-        // against the cap rather than added on top of it. Appending it after
-        // truncating to `max_bytes` would put the caller back over the limit the
-        // cap exists to hold.
-        // Quoting the original size and the cap keeps the notice's length
-        // independent of where the cut lands. Quoting the dropped count instead
-        // would be circular: the count moves the cut, and the cut moves the
-        // count.
-        let notice = match tool {
-            Some(tool) => format!(
-                "\n... [tool result truncated for {tool}: original {} bytes; cap is {} bytes]\n",
-                output.len(),
-                self.max_bytes
-            ),
-            None => format!(
-                "\n... [tool result truncated: original {} bytes; cap is {} bytes]\n",
-                output.len(),
-                self.max_bytes
-            ),
-        };
-        let room = self.max_bytes.saturating_sub(notice.len());
-        let end = trogonai_harness_text::backward_boundary(&output, room);
-        let dropped_bytes = output.len() - end;
-        let mut text = output;
-        text.truncate(end);
-        text.push_str(&notice);
-        TruncatedOutput { text, dropped_bytes }
+        // against the cap rather than added on top of it. It stands where the
+        // middle was dropped: the start of the output says what was asked, and
+        // the end usually says how it went.
+        let original = output.len();
+        let cap = self.max_bytes;
+        let for_tool = tool.map(|tool| format!(" for {tool}")).unwrap_or_default();
+        clip_head_tail(output, cap, |omitted| {
+            format!(
+                "\n... [tool result truncated{for_tool}: {omitted} of {original} bytes omitted; cap is {cap} bytes]\n"
+            )
+        })
     }
 }
 

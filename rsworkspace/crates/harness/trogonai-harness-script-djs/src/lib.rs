@@ -23,7 +23,7 @@ use async_trait::async_trait;
 use djs_embed::{CallId, Error, HostFn, Instance, Limits, Snapshot, Source, Step, Throw, Value};
 use trogonai_harness_host::cancel::CancelToken;
 use trogonai_harness_host::{
-    DeferrableRun, Deferred, PausedRun, PendingRequest, ScriptConsole, ScriptInputs, ScriptLimits, ScriptRequest,
+    DeferrableRun, Deferred, PausedRun, PendingRequest, ScriptConsoleBuffer, ScriptInputs, ScriptLimits, ScriptRequest,
     ScriptSandbox, ScriptStartError, ScriptStep, ScriptStopError, SearchDetail, ToolAnswer, ToolRequest, ToolSearch,
     WaitingOn, WaitingRun,
 };
@@ -102,7 +102,7 @@ impl ScriptSandbox for DjsScriptSandbox {
         let mut run = Run {
             vm,
             cancel,
-            console: String::new(),
+            console: ScriptConsoleBuffer::default(),
             unreported: VecDeque::new(),
             deferred: HashMap::new(),
             next_deferred: 0,
@@ -128,7 +128,7 @@ impl ScriptSandbox for DjsScriptSandbox {
 struct Run {
     vm: Instance,
     cancel: CancelToken,
-    console: String,
+    console: ScriptConsoleBuffer,
     /// Async calls the program made that the core has not been shown yet.
     unreported: VecDeque<CallId>,
     /// Calls the core deferred, by the id it holds.
@@ -146,7 +146,7 @@ impl Run {
     fn end(self, stop: ScriptStopError) -> ScriptStep {
         ScriptStep::Stopped {
             stop,
-            console: ScriptConsole::new(self.console),
+            console: self.console.console(),
         }
     }
 
@@ -207,7 +207,7 @@ impl Run {
         match tagged.split_at_checked(1) {
             Some(("R", json)) => ScriptStep::Finished {
                 result: json.to_owned(),
-                console: ScriptConsole::new(self.console),
+                console: self.console.console(),
             },
             Some(("I", _)) => self.end(ScriptStopError::InvalidResult),
             Some(("T", message)) => self.end(ScriptStopError::Threw(truncate(message.to_owned()))),
@@ -235,9 +235,9 @@ impl Run {
         };
         let request = match fn_id {
             WRITE_CONSOLE => {
-                let keep_printing = self.print(&args.text(0).unwrap_or_default());
+                self.console.print(&args.text(0).unwrap_or_default());
                 // Answering a call the instance just made cannot fail.
-                let _ = self.vm.resolve(id, Ok(Value::Bool(keep_printing)));
+                let _ = self.vm.resolve(id, Ok(Value::Undefined));
                 return Err(Box::new(self));
             }
             LIST_SERVERS => ScriptRequest::ListServers,
@@ -277,37 +277,6 @@ impl Run {
 
     fn vm_host_call_args(&mut self, id: CallId) -> Result<Args, Error> {
         self.vm_host_call(id).map(|(_, args)| args)
-    }
-
-    /// Keeps one printed line within [`ScriptConsole::MAX_BYTES`], and then,
-    /// once, the line saying the rest was not kept. Answers whether the
-    /// program may go on printing.
-    ///
-    /// A line that does not fit is not kept at all, since a line cut short
-    /// reads as one the program printed; only a first line is cut, so that a
-    /// program whose one line is too long still shows something. This is the
-    /// QuickJS component's bound, so the two read the same.
-    fn print(&mut self, line: &str) -> bool {
-        let room = ScriptConsole::MAX_BYTES - ScriptConsole::TRUNCATED.len() - 1;
-        // Each line costs its bytes and the newline that ends it.
-        if self.console.len() + line.len() < room {
-            self.console.push_str(line);
-            self.console.push('\n');
-            return true;
-        }
-        if self.console.is_empty() {
-            let mut end = room.saturating_sub(1).min(line.len());
-            while !line.is_char_boundary(end) {
-                end -= 1;
-            }
-            if end > 0 {
-                self.console.push_str(&line[..end]);
-                self.console.push('\n');
-            }
-        }
-        self.console.push_str(ScriptConsole::TRUNCATED);
-        self.console.push('\n');
-        false
     }
 
     fn deliver(&mut self, call: CallId, answer: ToolAnswer) {

@@ -691,3 +691,47 @@ fn compaction_result_retention_snapshots_uncertain_history_without_changing_cano
 fn count_occurrences(haystack: &str, needle: &str) -> usize {
     haystack.match_indices(needle).count()
 }
+
+#[test]
+fn a_promoted_result_preview_keeps_the_end_of_large_output() {
+    let root = MemoryPrivateDir::new();
+    let mut capability = block_on(SessionChildCapability::init(
+        Arc::clone(&root) as Arc<dyn PrivateDirHandle>,
+        "/tmp/session".to_owned(),
+        Mode::Writable,
+    ))
+    .expect("session store");
+    let content = format!(
+        "{}test result: FAILED. 1 failed\n",
+        "running test ok\n".repeat(PREVIEW_BYTES / 4)
+    );
+    let mut messages = vec![
+        Message::tool_result(
+            ToolCallId::new("call-large").expect("id"),
+            ToolName::new("shell").expect("name"),
+            content.as_str(),
+            ToolStatus::Success,
+        )
+        .remembering(trogonai_harness_types::ToolResultMemory::inline(
+            content.len(),
+            content.len(),
+            true,
+        )),
+    ];
+    let mut storage = ResultStorage::Managed(&mut capability);
+    block_on(promote_message_results(&mut messages, &mut storage, 1)).expect("promote");
+
+    let preview = messages[0]
+        .memory()
+        .expect("memory")
+        .output()
+        .preview()
+        .expect("preview")
+        .to_owned();
+    assert!(preview.len() <= PREVIEW_BYTES);
+    assert!(preview.starts_with("running test ok\n"));
+    assert!(
+        preview.ends_with("test result: FAILED. 1 failed\n"),
+        "the verdict at the end was dropped from the preview"
+    );
+}

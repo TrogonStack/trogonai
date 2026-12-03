@@ -139,11 +139,10 @@ const show = (value) => {
   }
   return String(value);
 };
-// The host answers false once the run has printed all it may, so a program
-// printing in a loop stops crossing into the host.
-let printing = true;
+// Every line crosses into the host, which keeps how the output began and how
+// it ended, so the last lines a program printed are not lost.
 const print = (prefix) => (...values) => {
-  if (printing) printing = writeConsole(prefix + values.map(show).join(" "));
+  writeConsole(prefix + values.map(show).join(" "));
 };
 const console = freeze({
   log: print(""),
