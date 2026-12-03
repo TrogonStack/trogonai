@@ -24,7 +24,7 @@ pub const TROGONAI_CONTEXT_RULE_ACTION_TRUNCATED: &str = "truncated";
 /// `trogonai.context.rule.action`: Not shown.
 pub const TROGONAI_CONTEXT_RULE_ACTION_OMITTED: &str = "omitted";
 
-/// The bytes of an instruction file shown to the model.
+/// The bytes of an instruction file's own text shown to the model, without the markup around it.
 pub const TROGONAI_CONTEXT_RULE_BYTES: &str = "trogonai.context.rule.bytes";
 
 /// Why an instruction file was looked for.

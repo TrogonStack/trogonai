@@ -33,6 +33,7 @@ impl HostContextProvider for EchoProvider {
                 content_revision: [7; 32],
                 start_byte: 0,
                 end_byte: content.len(),
+                included_bytes: content.len(),
             }],
             omissions: vec![ContextOmissionInput {
                 source: "/workspace/missing/AGENTS.md".to_owned(),

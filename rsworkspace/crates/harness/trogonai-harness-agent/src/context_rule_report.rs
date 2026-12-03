@@ -53,7 +53,7 @@ pub fn reports(
         .iter()
         .filter(|rule| shown.is_none_or(|shown| shown.contains(&rule.source)))
         .map(|rule| {
-            let bytes = u64::try_from(rule.end_byte.saturating_sub(rule.start_byte)).unwrap_or(u64::MAX);
+            let bytes = u64::try_from(rule.included_bytes).unwrap_or(u64::MAX);
             let revision = structured
                 .context
                 .source_stamps

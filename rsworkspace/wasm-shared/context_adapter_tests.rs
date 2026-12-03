@@ -17,6 +17,7 @@ fn included(id: &str, label: &str, revision: u8) -> wit::IncludedInstruction {
             start_byte: 0,
             end_byte: 10,
         },
+        included_bytes: 4,
     }
 }
 

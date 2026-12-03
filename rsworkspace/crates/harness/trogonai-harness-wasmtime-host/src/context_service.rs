@@ -647,6 +647,7 @@ fn included_to_wit(
             start_byte: included.start_byte as u64,
             end_byte: included.end_byte as u64,
         },
+        included_bytes: included.included_bytes as u64,
     }
 }
 

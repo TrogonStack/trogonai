@@ -587,7 +587,11 @@ mod rule_reports {
             unreachable!("the project rule was shown whole");
         };
         assert_eq!(revision.len(), 64, "a SHA-256 in hex: {revision}");
-        assert!(*bytes > 0);
+        assert_eq!(
+            *bytes,
+            "Run the tests before pushing.".len() as u64,
+            "the file's text, no markup"
+        );
         assert!(
             context
                 .rule_reports
@@ -610,10 +614,14 @@ mod rule_reports {
             [("AGENTS.md", "truncated"), ("HOME", "omitted")],
             "with no home, the global rules are reported left out"
         );
-        let ContextRuleAction::Truncated { observed_bytes, .. } = &context.rule_reports[0].action else {
+        let ContextRuleAction::Truncated {
+            observed_bytes, bytes, ..
+        } = &context.rule_reports[0].action
+        else {
             unreachable!("the rule was cut");
         };
         assert_eq!(*observed_bytes, 36);
+        assert!(*bytes < *observed_bytes, "only the file's own text counts: {bytes}");
     }
 
     #[test]

@@ -169,7 +169,7 @@ fn rule_reports(
             })
         })
         .map(|included| {
-            let bytes = included.span.end_byte.saturating_sub(included.span.start_byte);
+            let bytes = included.included_bytes;
             let revision = trogonai_harness_types::hex::encode(&included.content_revision.value);
             let observed_bytes = batch
                 .truncations

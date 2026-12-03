@@ -149,6 +149,9 @@ pub struct IncludedInstructionMetadata {
     pub start_byte: usize,
     /// End byte in the exact model-visible selection.
     pub end_byte: usize,
+    /// Bytes of the file's own text in the section, without the markup
+    /// around it.
+    pub included_bytes: usize,
 }
 
 /// One source whose body was bounded before delivery.
@@ -753,6 +756,7 @@ async fn select_project_context(
                 content_revision: Sha256::digest(&text.as_bytes()[rule.start..rule.end]).into(),
                 start_byte: rule.start,
                 end_byte: rule.end,
+                included_bytes: rule.included_bytes,
             })
             .collect()
     });

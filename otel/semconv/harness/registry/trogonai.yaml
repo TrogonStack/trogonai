@@ -196,7 +196,7 @@ groups:
       - id: trogonai.context.rule.bytes
         type: int
         stability: development
-        brief: The bytes of an instruction file shown to the model.
+        brief: The bytes of an instruction file's own text shown to the model, without the markup around it.
         examples: [412]
       - id: trogonai.context.rule.observed_bytes
         type: int
