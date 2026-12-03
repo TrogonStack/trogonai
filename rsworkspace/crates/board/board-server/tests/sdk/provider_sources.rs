@@ -223,7 +223,15 @@ async fn source_access_proves_both_native_identities_and_current_source_admissio
         }}}))
         .send()
         .await?;
-    assert_eq!(ambiguous.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(ambiguous.status(), StatusCode::OK);
+    assert_eq!(
+        fixture
+            .access("provider-source:C0123ABC:1730000000.000001")
+            .send()
+            .await?
+            .status(),
+        StatusCode::FORBIDDEN
+    );
     fixture.opt_in(false).await?;
     assert_eq!(fixture.access(EXTERNAL).send().await?.status(), StatusCode::FORBIDDEN);
     Ok(())
