@@ -2,7 +2,7 @@ use std::{collections::BTreeSet, sync::Arc};
 
 use board_domain::board::Principal;
 use board_runtime::{Store, access::Caller};
-use board_server::{Gateway, auth::Authority};
+use board_server::{Gateway, VercelBindings, VercelUserBinding, auth::Authority};
 use connectrpc::ConnectError;
 use reqwest::{Client, RequestBuilder, StatusCode};
 use serde_json::{Value, json};
@@ -67,6 +67,10 @@ impl Fixture {
     }
 
     async fn start_as(owner_id: &'static str) -> anyhow::Result<Self> {
+        Self::start_with_bindings(owner_id, VercelBindings::default()).await
+    }
+
+    async fn start_with_bindings(owner_id: &'static str, bindings: VercelBindings) -> anyhow::Result<Self> {
         let broker = common::Server::start().await;
         let auth = Arc::new(SourceAuthority(
             TestAuthority {
@@ -83,7 +87,7 @@ impl Fixture {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let origin = format!("http://{}", listener.local_addr()?);
         let mount = format!("{origin}/compat/vercel");
-        let router = gateway.router_with_vercel_reads(&board, mount.parse()?, "provider-source-fixture")?;
+        let router = gateway.router_with_vercel_config(&board, mount.parse()?, "provider-source-fixture", None, bindings)?;
         let server = tokio::spawn(async move { axum::serve(listener, router).await });
         let fixture = Self {
             _broker: broker,
@@ -308,6 +312,24 @@ async fn source_access_rechecks_the_connector_grant_and_global_manager_access() 
 #[tokio::test]
 #[ignore = "requires BOARD_TEST_HOSTING_PACKAGE and BOARD_TEST_VERCEL_PACKAGE"]
 async fn stock_source_helpers_use_native_authorization_before_provider_callbacks() -> anyhow::Result<()> {
+    run_stock_source_helpers(Fixture::start_as("vercel:user:provider-manager").await?).await
+}
+
+#[tokio::test]
+#[ignore = "requires BOARD_TEST_HOSTING_PACKAGE and BOARD_TEST_VERCEL_PACKAGE"]
+async fn stock_source_helpers_project_a_configured_user_without_changing_the_native_identity() -> anyhow::Result<()> {
+    let fixture = Fixture::start_with_bindings("owner", VercelBindings {
+        users: vec![VercelUserBinding {
+            user_id: "provider-manager".into(),
+            email: None,
+            principal_id: "owner".into(),
+        }],
+        ..Default::default()
+    }).await?;
+    run_stock_source_helpers(fixture).await
+}
+
+async fn run_stock_source_helpers(fixture: Fixture) -> anyhow::Result<()> {
     use std::{path::PathBuf, time::Duration};
 
     use anyhow::{Context, ensure};
@@ -323,7 +345,6 @@ async fn stock_source_helpers_use_native_authorization_before_provider_callbacks
             .var_os("BOARD_TEST_VERCEL_PACKAGE")
             .context("set BOARD_TEST_VERCEL_PACKAGE")?,
     );
-    let fixture = Fixture::start_as("vercel:user:provider-manager").await?;
     fixture.bind("provider-source:#support").await?;
     fixture
         .http
