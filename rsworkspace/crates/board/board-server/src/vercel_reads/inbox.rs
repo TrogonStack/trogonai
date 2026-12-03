@@ -1,3 +1,4 @@
+mod constants;
 mod event;
 
 use std::sync::Arc;
@@ -19,18 +20,8 @@ use http::{HeaderMap, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{ReadError, Reads, authenticate_scoped, watchers, wire};
-
-const FORBIDDEN: ReadError = ReadError(
-    StatusCode::FORBIDDEN,
-    "forbidden",
-    "the inbox requires a registered connector with current exact-channel opt-in",
-);
-const MISSING: ReadError = ReadError(
-    StatusCode::NOT_FOUND,
-    "no_item",
-    "no inbox event is waiting for this token",
-);
+use super::{ReadError, Reads, authenticate_scoped, validation::present, watchers, wire};
+use constants::{FORBIDDEN, MISSING};
 
 #[derive(Deserialize)]
 pub(super) struct PushRequest {
@@ -59,6 +50,7 @@ pub(super) struct HistoryQuery {
 #[derive(Deserialize)]
 pub(super) struct AckRequest {
     lease: String,
+    #[serde(default, deserialize_with = "present")]
     error: Option<String>,
 }
 
@@ -154,6 +146,14 @@ async fn linked(reads: &Reads, caller: &Caller, key: &str, channel: &str, thread
     Ok(())
 }
 
+async fn readable(reads: &Reads, caller: &Caller, key: &str, event: &InboxEvent) -> Result<bool, ReadError> {
+    match linked(reads, caller, key, &event.channel, &event.thread).await {
+        Ok(()) => Ok(true),
+        Err(ReadError(StatusCode::FORBIDDEN, _, _)) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 pub(super) async fn push(
     State(reads): State<Arc<Reads>>,
     headers: HeaderMap,
@@ -225,8 +225,9 @@ pub(super) async fn next(
     let now = watchers::milliseconds()?;
     let mut visible = Vec::new();
     for event in snapshot.inbox_claimable(&key, now) {
-        linked(&reads, &caller, &key, &event.channel, &event.thread).await?;
-        visible.push(event.id);
+        if readable(&reads, &caller, &key, &event).await? {
+            visible.push(event.id);
+        }
     }
     let matches = queue
         .pull_inbox_visible(&reads.board, &caller.access.principal, &key, limit, now, &visible)
@@ -296,25 +297,23 @@ pub(super) async fn history(
     if !(1..=500).contains(&limit) {
         return Err(ReadError::INVALID_QUERY);
     }
-    let events = reads
-        .gateway
-        .store
-        .pull_watchers()
-        .await
-        .map_err(queue_error)?
-        .read_inbox(
-            &reads.board,
-            &caller.access.principal,
-            &key,
-            query.channel.as_deref(),
-            limit,
-        )
+    let queue = reads.gateway.store.pull_watchers().await.map_err(queue_error)?;
+    let snapshot = queue
+        .snapshot(&reads.board, &caller.access.principal)
         .await
         .map_err(queue_error)?;
-    for event in &events {
-        linked(&reads, &caller, &key, &event.channel, &event.thread).await?;
+    let mut events = Vec::new();
+    for event in snapshot
+        .inbox_history(&key, query.channel.as_deref())
+        .map_err(queue_error)?
+    {
+        if readable(&reads, &caller, &key, event).await? {
+            events.push(entry_view(event.clone())?);
+            if events.len() >= limit {
+                break;
+            }
+        }
     }
-    let events = events.into_iter().map(entry_view).collect::<Result<Vec<_>, _>>()?;
     Ok(Json(wire::encode(InboxHistoryResponse { events })?))
 }
 
