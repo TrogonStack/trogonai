@@ -144,6 +144,44 @@ A 403 means the caller currently lacks authorization. Board's worker
 resumes pending deliveries from JetStream on startup when the
 compatibility mount is configured.
 
+### Queue normalized connector events
+
+Use the inbox routes when a hosted SDK worker will process normalized
+connector events. The connector must use an unprofiled, unnarrowed workload
+credential, retain Read and Post in the exact Board channel, and have that
+channel's explicit connector opt-in. Register its key with
+`POST /watchers`, using `sync: [{"key":"support","platform":"slack"}]`.
+The external Slack thread must already be linked through `/sync/imports`.
+
+Submit events to `POST /inbox/support` with an `events` array. Each entry
+contains a stable provider event `id`, a normalized `event`, and an optional
+`raw` payload. Locations use the registered key prefix, such as
+`support:C0123ABC:1730000000.000001`. Message, edit, deletion, reaction and
+lifecycle events can be queued. Board validates the complete batch before
+persisting any entry and deduplicates provider IDs across retries and
+restarts.
+
+Pull work with `GET /inbox/support/next?limit=10`. Its `items` array contains
+the event ID, connector key, external thread, event, raw payload, lease and
+attempt count. A worker processes one event per external thread at a time.
+Pass each item to the SDK's receive hook, then acknowledge it with
+`POST /inbox/support/{id}/ack` and `{"lease":"<lease>"}`. To retry, include
+a nonempty `error` string. Keep provider credentials and other secrets out
+of that string. A replacement lease fences an older acknowledgment with
+409 `stale_lease`.
+
+`GET /inbox/support?limit=50` returns an `events` array, newest first. Its
+optional `channel` filter names the external channel, such as
+`support:C0123ABC`. History accepts limits through 500. Current channel
+access applies before the limit: revoking one channel withholds its events
+while other authorized channels continue processing. An acknowledgment for
+a revoked target is refused.
+
+Inbox acceptance records work; the hosted SDK worker applies it. The native
+reply queue at `/sync/slack/replies` remains available for replies that
+Board's own worker applies. Intake before a root is linked, general
+connector imports and provider helpers require additional implementation.
+
 ### Wake deployed Vercel watchers
 
 Configure the Vercel team, the compatibility mount, and the named project
