@@ -1,5 +1,6 @@
 use std::{collections::BTreeSet, sync::Arc};
 
+use board_domain::board::Principal;
 use board_runtime::{Store, access::Caller};
 use board_server::{Gateway, auth::Authority};
 use connectrpc::ConnectError;
@@ -14,7 +15,7 @@ const CHANNEL: &str = "support/provider";
 const EXTERNAL: &str = "provider-source:C0123ABC";
 const AUTHORIZATION: &str = "x-board-connector-authorization";
 
-struct SourceAuthority(TestAuthority);
+struct SourceAuthority(TestAuthority, &'static str);
 
 #[async_trait::async_trait]
 impl Authority for SourceAuthority {
@@ -37,6 +38,10 @@ impl Authority for SourceAuthority {
         let token = profiled.unwrap_or(token);
         let delegated = token.strip_suffix(".delegated");
         let mut caller = self.0.caller(store, board, delegated.unwrap_or(token), None).await?;
+        if matches!(&caller.access.principal, Principal::Person(id) if id.as_str() == "owner") {
+            caller.access.principal =
+                Principal::Person(self.1.to_owned().try_into().expect("valid fixture manager identity"));
+        }
         caller.profile = profile
             .map(str::to_owned)
             .or_else(|| profiled.map(|_| "helper".to_owned()));
@@ -58,11 +63,18 @@ struct Fixture {
 
 impl Fixture {
     async fn start() -> anyhow::Result<Self> {
+        Self::start_as("owner").await
+    }
+
+    async fn start_as(owner_id: &'static str) -> anyhow::Result<Self> {
         let broker = common::Server::start().await;
-        let auth = Arc::new(SourceAuthority(TestAuthority {
-            owner: Ulid::new().to_string(),
-            observer: Ulid::new().to_string(),
-        }));
+        let auth = Arc::new(SourceAuthority(
+            TestAuthority {
+                owner: Ulid::new().to_string(),
+                observer: Ulid::new().to_string(),
+            },
+            owner_id,
+        ));
         let gateway = Gateway {
             store: Store::open(broker.jetstream().await).await?,
             auth: auth.clone(),
@@ -86,7 +98,7 @@ impl Fixture {
         for (id, grantee, permissions) in [
             (
                 "source-owner",
-                json!({"person":"owner"}),
+                json!({"person":owner_id}),
                 vec!["PERMISSION_READ", "PERMISSION_MANAGE"],
             ),
             (
@@ -290,5 +302,62 @@ async fn source_access_rechecks_the_connector_grant_and_global_manager_access() 
         manager_narrowed.access(EXTERNAL).send().await?.status(),
         StatusCode::FORBIDDEN
     );
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires BOARD_TEST_HOSTING_PACKAGE and BOARD_TEST_VERCEL_PACKAGE"]
+async fn stock_source_helpers_use_native_authorization_before_provider_callbacks() -> anyhow::Result<()> {
+    use std::{path::PathBuf, time::Duration};
+
+    use anyhow::{Context, ensure};
+    use trogon_std::env::{ReadEnv, SystemEnv};
+
+    let hosting = PathBuf::from(
+        SystemEnv
+            .var_os("BOARD_TEST_HOSTING_PACKAGE")
+            .context("set BOARD_TEST_HOSTING_PACKAGE")?,
+    );
+    let package = PathBuf::from(
+        SystemEnv
+            .var_os("BOARD_TEST_VERCEL_PACKAGE")
+            .context("set BOARD_TEST_VERCEL_PACKAGE")?,
+    );
+    let fixture = Fixture::start_as("vercel:user:provider-manager").await?;
+    fixture.bind("provider-source:#support").await?;
+    fixture
+        .http
+        .post(format!("{}/watchers", fixture.mount))
+        .bearer_auth(fixture.auth.0.machine_credential())
+        .json(&json!({"watch":{},"sync":[]}))
+        .send()
+        .await?
+        .error_for_status()?;
+    let output = tokio::time::timeout(
+        Duration::from_secs(30),
+        tokio::process::Command::new("node")
+            .args([
+                "--input-type=module",
+                "--eval",
+                include_str!("provider_sources_backend.mjs"),
+            ])
+            .arg(hosting)
+            .arg(package)
+            .env("BOARD_PROVIDER_TEST_URL", &fixture.mount)
+            .env("BOARD_PROVIDER_TEST_MUTATE", &fixture.native)
+            .env("BOARD_PROVIDER_TEST_MANAGER", &fixture.auth.0.owner)
+            .env("BOARD_PROVIDER_TEST_CONNECTOR", fixture.auth.0.machine_credential())
+            .env_remove("BOARD_URL")
+            .env_remove("BOARD_TOKEN")
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .context("stock source helper fixture timed out")??;
+    let stderr = String::from_utf8_lossy(&output.stderr)
+        .replace(&fixture.auth.0.machine_credential(), "[credential]")
+        .replace(&fixture.auth.0.owner, "[credential]")
+        .replace(&fixture.auth.0.observer, "[credential]");
+    ensure!(output.status.success(), "stock source helper fixture failed: {stderr}");
     Ok(())
 }
