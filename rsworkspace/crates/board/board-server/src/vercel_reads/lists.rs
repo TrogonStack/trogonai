@@ -1,7 +1,7 @@
 use super::constants::LISTS_INVALID_CHANNEL_CREATION as INVALID;
 use super::{
     ReadError, Reads, authenticate_scoped, author_parts,
-    identity::{actor_ref, refresh_message_authors},
+    identity::{actor_ref, bound_actor_ref, refresh_message_authors},
     load_block_reader, lookup_error, message_view,
     scope::channel_of,
     writes,
@@ -219,22 +219,12 @@ pub(super) async fn threads(
             {
                 continue;
             }
-            let Some(root) = history.state.root() else {
-                continue;
-            };
-            if !history.state.messages.values().any(|message| {
-                query.matches(
-                    &caller,
-                    root,
-                    message,
-                    history
-                        .messages
-                        .get(&message.id)
-                        .and_then(|meta| meta.author_profile.as_ref()),
-                    &labels,
-                    super::task_state::state(&history),
-                )
-            }) {
+            if !history
+                .state
+                .messages
+                .values()
+                .any(|message| query.matches(&reads, &caller, &history, message, &labels))
+            {
                 continue;
             }
             load_block_reader(&reads, &mut blocks, history.state.messages.values()).await?;
@@ -277,20 +267,25 @@ pub(super) async fn threads(
 impl ThreadsQuery {
     fn matches(
         &self,
+        reads: &Reads,
         caller: &Caller,
-        root: &Message,
+        history: &ThreadHistory,
         message: &Message,
-        details: Option<&ActorProfile>,
         labels: &[LabelFilter],
-        task_state: Option<&str>,
     ) -> bool {
+        let Some(root) = history.state.root() else {
+            return false;
+        };
+        let metadata = history.messages.get(&message.id);
+        let details = metadata.and_then(|metadata| metadata.author_profile.as_ref());
+        let workload = metadata.and_then(|metadata| metadata.author_is_workload);
+        let task_state = super::task_state::state(history);
         self.re
             .as_ref()
             .is_none_or(|target| target == &root.id || target == &message.id)
-            && self
-                .by
-                .as_deref()
-                .is_none_or(|author| author_matches(author, &caller.actor(), &message.author, details))
+            && self.by.as_deref().is_none_or(|author| {
+                bound_author_matches(reads, author, &caller.actor(), &message.author, workload, details)
+            })
             && self
                 .mentions
                 .as_deref()
@@ -305,6 +300,24 @@ impl ThreadsQuery {
                 .iter()
                 .all(|label| label.matches_in_thread(root, message, task_state))
     }
+}
+
+pub(super) fn bound_author_matches(
+    reads: &Reads,
+    wanted: &str,
+    own_actor: &str,
+    actual: &str,
+    workload: Option<bool>,
+    details: Option<&ActorProfile>,
+) -> bool {
+    author_matches(wanted, own_actor, actual, details)
+        || (wanted != "me"
+            && author_matches(
+                wanted,
+                own_actor,
+                &bound_actor_ref(reads, actual, workload, details),
+                details,
+            ))
 }
 
 pub(super) fn author_matches(wanted: &str, own_actor: &str, actual: &str, details: Option<&ActorProfile>) -> bool {

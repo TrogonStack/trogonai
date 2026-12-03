@@ -9,7 +9,7 @@ use axum::{
     },
 };
 use board_domain::{
-    board::{ChannelPath, Permission},
+    board::{ChannelPath, Permission, Principal},
     task::{TaskError, valid_vercel_assignee},
     thread::{Labels, ThreadError},
 };
@@ -137,9 +137,15 @@ pub(in crate::vercel_reads) async fn create(
     let actor = caller.actor();
     let actor_profile = caller.actor_profile();
     for task in input.tasks {
-        let assignee = task
-            .assignee
-            .map(|assignee| native_assignee(&actor, actor_profile.as_ref(), assignee));
+        let assignee = task.assignee.map(|assignee| {
+            native_assignee(
+                &reads,
+                &actor,
+                Some(matches!(caller.access.principal, Principal::Workload(_))),
+                actor_profile.as_ref(),
+                assignee,
+            )
+        });
         if task.needs.len() > NEEDS_MAX {
             return Err(INVALID_NEEDS);
         }

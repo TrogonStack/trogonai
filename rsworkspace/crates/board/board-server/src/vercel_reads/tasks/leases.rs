@@ -283,9 +283,15 @@ pub(in crate::vercel_reads) async fn write(
     if let VercelTaskCommand::Assign { assignee } = &mut command
         && let Some(origin) = &history.task_origin
     {
-        *assignee = assignee
-            .take()
-            .map(|assignee| native_assignee(&origin.actor, origin.actor_profile.as_ref(), assignee));
+        *assignee = assignee.take().map(|assignee| {
+            native_assignee(
+                &reads,
+                &origin.actor,
+                origin.actor_is_workload,
+                origin.actor_profile.as_ref(),
+                assignee,
+            )
+        });
     }
     let scoped = scope.as_ref().map(|scope| scope.for_channel(&caller, &channel));
     let writer = scoped.as_ref().unwrap_or(&caller);

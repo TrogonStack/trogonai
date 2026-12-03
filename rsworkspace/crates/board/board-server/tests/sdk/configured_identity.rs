@@ -11,23 +11,36 @@ async fn configured_people_round_trip_task_assignees() -> anyhow::Result<()> {
     let fixture = fixture().await?;
     let http = Client::new();
     let assignee = format!("{PERSON}+helper");
-    let response = http.post(format!("{}/tasks", fixture.mount))
+    let response = http
+        .post(format!("{}/tasks", fixture.mount))
         .bearer_auth(&fixture.auth.owner)
         .json(&json!({"channel":CHANNEL,"text":"Assigned alias","for":assignee}))
-        .send().await?;
+        .send()
+        .await?;
     assert_eq!(response.status(), reqwest::StatusCode::CREATED);
     let created: Value = response.json().await?;
     let id = created["task"]["id"].as_str().unwrap();
     assert_eq!(created["task"]["task"]["for"], assignee);
     let reviewer = format!("{PERSON}+reviewer");
-    let assigned: Value = http.post(format!("{}/tasks/{id}/assign", fixture.mount))
-        .bearer_auth(&fixture.auth.owner).json(&json!({"for":reviewer}))
-        .send().await?.error_for_status()?.json().await?;
+    let assigned: Value = http
+        .post(format!("{}/tasks/{id}/assign", fixture.mount))
+        .bearer_auth(&fixture.auth.owner)
+        .json(&json!({"for":reviewer}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
     assert_eq!(assigned["task"]["task"]["for"], reviewer);
-    let batch: Value = http.post(format!("{}/tasks/batch", fixture.mount))
+    let batch: Value = http
+        .post(format!("{}/tasks/batch", fixture.mount))
         .bearer_auth(&fixture.auth.owner)
         .json(&json!({"channel":CHANNEL,"tasks":[{"text":"Batch alias","for":assignee}]}))
-        .send().await?.error_for_status()?.json().await?;
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
     assert_eq!(batch["tasks"][0]["task"]["for"], assignee);
     Ok(())
 }
@@ -36,20 +49,51 @@ async fn configured_people_round_trip_task_assignees() -> anyhow::Result<()> {
 async fn configured_people_can_filter_threads_tasks_and_events_by_canonical_author() -> anyhow::Result<()> {
     let fixture = fixture().await?;
     let http = Client::new();
-    let created: Value = http.post(format!("{}/tasks", fixture.mount))
-        .bearer_auth(&fixture.auth.owner).json(&json!({"channel":CHANNEL,"text":"Author filter"}))
-        .send().await?.error_for_status()?.json().await?;
+    let created: Value = http
+        .post(format!("{}/tasks", fixture.mount))
+        .bearer_auth(&fixture.auth.owner)
+        .json(&json!({"channel":CHANNEL,"text":"Author filter"}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
     let id = created["task"]["id"].as_str().unwrap();
     for route in ["threads", "tasks"] {
-        let selected: Value = http.get(format!("{}/{route}", fixture.mount))
-            .bearer_auth(&fixture.auth.owner).query(&[("channel",CHANNEL),("by",PERSON)])
-            .send().await?.error_for_status()?.json().await?;
-        assert!(selected[route].as_array().unwrap().iter().any(|thread| thread["message"]["id"] == id), "{route} did not resolve its canonical author");
+        let selected: Value = http
+            .get(format!("{}/{route}", fixture.mount))
+            .bearer_auth(&fixture.auth.owner)
+            .query(&[("channel", CHANNEL), ("by", PERSON)])
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        assert!(
+            selected[route]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|thread| thread["message"]["id"] == id),
+            "{route} did not resolve its canonical author"
+        );
     }
-    let feed: Value = http.get(format!("{}/events", fixture.mount))
-        .bearer_auth(&fixture.auth.owner).query(&[("channel",CHANNEL),("by",PERSON),("last","10")])
-        .send().await?.error_for_status()?.json().await?;
-    assert!(feed["events"].as_array().unwrap().iter().any(|event| event["message"]["id"] == id));
+    let feed: Value = http
+        .get(format!("{}/events", fixture.mount))
+        .bearer_auth(&fixture.auth.owner)
+        .query(&[("channel", CHANNEL), ("by", PERSON), ("last", "10")])
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert!(
+        feed["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|event| event["message"]["id"] == id)
+    );
     Ok(())
 }
 

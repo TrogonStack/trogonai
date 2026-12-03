@@ -39,7 +39,7 @@ use super::{
         actor_ref, actor_view, author_ref, bound_actor_ref, configured_project_actor, configured_user_actor,
         refresh_message_authors, repository_actor_ref,
     },
-    lists::{author_matches, mention_matches, parse_label_query, visible_history},
+    lists::{bound_author_matches, mention_matches, parse_label_query, visible_history},
     load_block_reader, lookup_error, message_view,
     scope::{Scope, channel_of},
     tasks::assignee_ref,
@@ -639,10 +639,15 @@ impl EventRequest {
             .as_ref()
             .is_none_or(|id| id == &root.id || id == &message.id)
             && self.query.by.as_deref().is_none_or(|by| {
-                author_matches(
+                bound_author_matches(
+                    &self.reads,
                     by,
                     &own,
                     &message.author,
+                    history
+                        .messages
+                        .get(&message.id)
+                        .and_then(|meta| meta.author_is_workload),
                     history
                         .messages
                         .get(&message.id)
@@ -702,7 +707,7 @@ fn thread_payload(
                     "id": event.message.id, "thread": event.thread_id,
                     "needs": task.needs(),
                     "for": task.assignee().map(|assignee| {
-                        assignee_ref(&event.actor, event.actor_profile.as_ref(), assignee)
+                        assignee_ref(reads, &event.actor, event.actor_is_workload, event.actor_profile.as_ref(), assignee)
                     }),
                     "by": author_ref(&bound_actor_ref(reads, &event.actor, event.actor_is_workload, actor_profile), actor_profile),
                 }),
@@ -847,7 +852,13 @@ fn task_payload(
         TaskEvent::Assigned { assignee } => {
             payload["for"] = json!(assignee.as_deref().map(|assignee| {
                 history.task_origin.as_ref().map_or(Cow::Borrowed(assignee), |origin| {
-                    assignee_ref(&origin.actor, origin.actor_profile.as_ref(), assignee)
+                    assignee_ref(
+                        reads,
+                        &origin.actor,
+                        origin.actor_is_workload,
+                        origin.actor_profile.as_ref(),
+                        assignee,
+                    )
                 })
             }));
         }

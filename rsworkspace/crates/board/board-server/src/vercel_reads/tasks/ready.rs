@@ -25,7 +25,7 @@ use super::{
     lookup_error, state, visible_candidates, visible_history,
 };
 use crate::vercel_reads::{
-    identity::actor_ref,
+    identity::bound_actor_ref,
     scope::Scope,
     writes::{FORBIDDEN, INVALID, authenticate_write, parse_body, validates_channel, validates_labels, write_error},
 };
@@ -211,7 +211,12 @@ impl Queue {
             }
             let (owner, _) = author_parts(&origin.actor);
             let assigned = task.assignee() == Some(actor.as_str()) && owner == principal;
-            let public_actor = actor_ref(&origin.actor, origin.actor_profile.as_ref());
+            let public_actor = bound_actor_ref(
+                reads,
+                &origin.actor,
+                origin.actor_is_workload,
+                origin.actor_profile.as_ref(),
+            );
             let (public_owner, _) = author_parts(&public_actor);
             if assigned
                 || (task.assignee().is_none()
