@@ -50,7 +50,7 @@ a validation runtime to an execution service.
 ## Configuration coverage
 
 Fixture names below identify cases in
-[`tests/proto/provider_management/fixtures`](../../tests/proto/provider_management/fixtures).
+[`tests/proto/provider_management/fixtures`](https://github.com/TrogonStack/trogonai/tree/main/tests/proto/provider_management/fixtures).
 They use synthetic identities and reserved example domains. Provider-native
 model identifiers retain their observed spelling, including aliases, namespaces,
 case and revision punctuation.
