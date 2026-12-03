@@ -8,6 +8,8 @@ use super::vercel_schemas_tests::Fixture;
 mod change_tests;
 #[path = "generic_sync_conformance.rs"]
 mod conformance_tests;
+#[path = "generic_sync_delivery.rs"]
+mod delivery_tests;
 #[path = "generic_sync_handles.rs"]
 mod handle_tests;
 
