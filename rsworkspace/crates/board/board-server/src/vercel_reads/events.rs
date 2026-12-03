@@ -691,17 +691,17 @@ fn thread_payload(
             json!({
                 "channel": view["channel"], "text": view["text"], "re": view["re"],
                 "replyTo": view["replyTo"], "thread": thread, "labels": view["labels"],
-                "noSync": view["noSync"], "by": by, "origin": null, "from": null,
-                "attachments": view["attachments"], "links": [],
+                "noSync": view["noSync"], "by": by, "origin": view["origin"], "from": view["from"],
+                "attachments": view["attachments"], "links": view["links"],
             }),
         ),
         "message.edited" => (
             "message.edited",
-            json!({ "id": id, "thread": thread, "text": view["text"], "by": by, "from": null }),
+            json!({ "id": id, "thread": thread, "text": view["text"], "by": by, "from": event.sync_from }),
         ),
         "message.deleted" => (
             "message.deleted",
-            json!({ "id": id, "thread": thread, "by": by, "from": null }),
+            json!({ "id": id, "thread": thread, "by": by, "from": event.sync_from }),
         ),
         "reaction.added" | "reaction.removed" => {
             let (kind, emoji) = match &event.change {
@@ -734,7 +734,7 @@ fn thread_payload(
             }
             (
                 kind,
-                json!({ "id": id, "thread": thread, "emoji": emoji, "by": by, "from": null }),
+                json!({ "id": id, "thread": thread, "emoji": emoji, "by": by, "from": event.sync_from }),
             )
         }
         "labels.changed" if !event.message.is_deleted() => {
@@ -744,6 +744,10 @@ fn thread_payload(
                 json!({ "id": id, "thread": thread, "set": set, "unset": unset, "by": by }),
             )
         }
+        "message.linked" if !event.message.is_deleted() => (
+            "message.linked",
+            json!({ "id": id, "thread": thread, "links": view["links"], "by": by, "from": event.sync_from }),
+        ),
         _ => return None,
     };
     let (kind, mut payload) = result;

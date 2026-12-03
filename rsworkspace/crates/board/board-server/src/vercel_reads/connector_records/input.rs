@@ -6,6 +6,7 @@ use board_domain::{
     },
 };
 use serde::Deserialize;
+use std::collections::BTreeMap;
 
 use super::{INVALID, ReadError, writes};
 
@@ -29,8 +30,79 @@ impl<T> Nullable<T> {
 #[serde(tag = "op", rename_all = "lowercase")]
 pub(super) enum ImportInput {
     Post(Box<PostInput>),
+    Edit(Box<EditInput>),
+    Delete(Box<DeleteInput>),
+    React(Box<ReactInput>),
+    Labels(Box<LabelsInput>),
+    Links(Box<LinksInput>),
     #[serde(other)]
     Unsupported,
+}
+
+#[derive(Deserialize)]
+pub(super) struct ChangedInput {
+    pub from: Nullable<String>,
+    pub author: AuthorInput,
+    #[serde(default, deserialize_with = "writes::present")]
+    pub origin: Option<ChangeOriginInput>,
+    #[serde(default, deserialize_with = "writes::present")]
+    pub message: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct ChangeOriginInput {
+    pub thread: String,
+    #[serde(default, deserialize_with = "writes::present")]
+    pub message: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct EditInput {
+    #[serde(flatten)]
+    pub changed: ChangedInput,
+    pub text: String,
+    #[serde(default, deserialize_with = "writes::present")]
+    pub source: Option<SourceInput>,
+    #[serde(default, deserialize_with = "writes::present")]
+    pub revision: Option<u64>,
+    #[serde(default)]
+    pub mentioned: Vec<AuthorInput>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct DeleteInput {
+    #[serde(flatten)]
+    pub changed: ChangedInput,
+    #[serde(default, deserialize_with = "writes::present")]
+    pub revision: Option<u64>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct ReactInput {
+    #[serde(flatten)]
+    pub changed: ChangedInput,
+    pub emoji: board_domain::emoji::Emoji,
+    #[serde(default)]
+    pub remove: bool,
+}
+
+#[derive(Deserialize)]
+pub(super) struct LabelsInput {
+    #[serde(flatten)]
+    pub changed: ChangedInput,
+    #[serde(default)]
+    pub set: Labels,
+    #[serde(default)]
+    pub unset: Vec<String>,
+    #[serde(default, rename = "if")]
+    pub expected: BTreeMap<String, Option<String>>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct LinksInput {
+    #[serde(flatten)]
+    pub changed: ChangedInput,
+    pub links: Vec<ConnectorLink>,
 }
 
 #[derive(Deserialize)]

@@ -1,3 +1,4 @@
+mod changes;
 mod input;
 
 use std::collections::BTreeMap;
@@ -72,8 +73,33 @@ pub(super) async fn import(
     if caller.profile.is_some() || caller.access.delegated_cap.is_some() || proof.is_some() {
         return Err(FORBIDDEN);
     }
+    let store = &reads.gateway.store;
+    let state = store
+        .board_state(&reads.board)
+        .await
+        .map_err(|_| ReadError::UNAVAILABLE)?;
+    let queue = store.pull_watchers().await.map_err(|_| ReadError::UNAVAILABLE)?;
+    let registration = queue
+        .snapshot(&reads.board, &caller.access.principal)
+        .await
+        .map_err(|_| ReadError::UNAVAILABLE)?;
+    if !registration
+        .registration()
+        .is_some_and(|registration| registration.sync().iter().any(|entry| entry.key == key))
+        || !state
+            .channels()
+            .iter()
+            .any(|channel| caller.can_sync(&state, channel, key))
+    {
+        return Err(FORBIDDEN);
+    }
     match serde_json::from_slice(body).map_err(|_| INVALID)? {
         ImportInput::Post(input) => Box::pin(post(reads, caller, key, *input)).await,
+        ImportInput::Edit(input) => Box::pin(changes::edit(reads, caller, key, *input)).await,
+        ImportInput::Delete(input) => Box::pin(changes::delete(reads, caller, key, *input)).await,
+        ImportInput::React(input) => Box::pin(changes::react(reads, caller, key, *input)).await,
+        ImportInput::Labels(input) => Box::pin(changes::labels(reads, caller, key, *input)).await,
+        ImportInput::Links(input) => Box::pin(changes::links(reads, caller, key, *input)).await,
         ImportInput::Unsupported => Err(UNSUPPORTED),
     }
 }
@@ -160,6 +186,24 @@ async fn post(reads: &Reads, caller: &Caller, key: &str, input: input::PostInput
 }
 
 pub(super) fn import_error(error: anyhow::Error) -> ReadError {
+    for cause in error.chain() {
+        match cause.downcast_ref::<ThreadError>() {
+            Some(ThreadError::RevisionConflict) => {
+                return ReadError(StatusCode::CONFLICT, "revision_conflict", "the message changed");
+            }
+            Some(ThreadError::LabelConflict(_)) => {
+                return ReadError(
+                    StatusCode::CONFLICT,
+                    "label_conflict",
+                    "labels differ from the requested condition",
+                );
+            }
+            Some(ThreadError::Deleted) => {
+                return ReadError(StatusCode::BAD_REQUEST, "message_deleted", "message was deleted");
+            }
+            _ => (),
+        }
+    }
     if error.chain().any(|cause| {
         matches!(
             cause.downcast_ref::<ThreadError>(),
