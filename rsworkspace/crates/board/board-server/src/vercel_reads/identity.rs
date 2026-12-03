@@ -306,7 +306,7 @@ async fn actor_directory_for(
     let mut directory = ActorDirectory::default();
     for found in observations {
         let details = found.profile.as_ref();
-        let is_own = found.id == own;
+        let is_own = found.id == own && found.is_workload.is_none_or(|workload| workload == own_workload);
         if is_own
             && own_workflow
             && details

@@ -11,6 +11,7 @@ use std::{
 
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::{Context as JetStream, context::PublishErrorKind, message::PublishMessage, stream};
+use board_domain::board::Principal;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::OnceCell;
@@ -40,6 +41,7 @@ pub struct NewSchema {
 pub struct DataSchema {
     pub definition: NewSchema,
     pub registered_by: Option<String>,
+    pub registered_principal: Option<Principal>,
     pub registered_at_ms: Option<u64>,
 }
 
@@ -91,6 +93,8 @@ pub enum BoardSchemaError {
 struct RegisteredSchema {
     definition: NewSchema,
     actor: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    principal: Option<Principal>,
     at_ms: u64,
 }
 
@@ -99,6 +103,7 @@ impl From<RegisteredSchema> for DataSchema {
         Self {
             definition: record.definition,
             registered_by: Some(record.actor),
+            registered_principal: record.principal,
             registered_at_ms: Some(record.at_ms),
         }
     }
@@ -181,6 +186,26 @@ impl BoardSchemas {
     }
 
     pub async fn register(&self, board: &str, actor: &str, definition: NewSchema) -> Result<SchemaRegistration> {
+        self.register_with_principal(board, actor, None, definition).await
+    }
+
+    pub async fn register_as(
+        &self,
+        board: &str,
+        caller: &crate::access::Caller,
+        definition: NewSchema,
+    ) -> Result<SchemaRegistration> {
+        self.register_with_principal(board, &caller.actor(), Some(&caller.access.principal), definition)
+            .await
+    }
+
+    async fn register_with_principal(
+        &self,
+        board: &str,
+        actor: &str,
+        principal: Option<&Principal>,
+        definition: NewSchema,
+    ) -> Result<SchemaRegistration> {
         let subject = board_subject(board)?;
         ensure!(!actor.is_empty(), crate::InvalidRequest("invalid schema actor"));
         ensure!(
@@ -230,6 +255,7 @@ impl BoardSchemas {
             let record = RegisteredSchema {
                 definition: definition.clone(),
                 actor: actor.to_owned(),
+                principal: principal.cloned(),
                 at_ms: u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?,
             };
             let publish = PublishMessage::build()
@@ -370,6 +396,7 @@ fn built_ins() -> Result<[DataSchema; 2]> {
             schema,
         },
         registered_by: None,
+        registered_principal: None,
         registered_at_ms: None,
     }))
 }

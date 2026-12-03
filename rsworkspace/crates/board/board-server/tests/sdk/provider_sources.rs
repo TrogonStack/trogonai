@@ -498,31 +498,63 @@ async fn configured_user_aliases_keep_message_views_and_native_storage_consisten
 
 #[tokio::test]
 async fn configured_actor_directory_keeps_a_same_id_workload_distinct_from_its_person_viewer() -> anyhow::Result<()> {
-    let fixture = Fixture::start_with_bindings("owner", VercelBindings {
-        users: vec![VercelUserBinding {
-            user_id: "provider-manager".into(), email: None, principal_id: "owner".into(),
-        }], ..Default::default()
-    }).await?;
+    let fixture = Fixture::start_with_bindings(
+        "owner",
+        VercelBindings {
+            users: vec![VercelUserBinding {
+                user_id: "provider-manager".into(),
+                email: None,
+                principal_id: "owner".into(),
+            }],
+            ..Default::default()
+        },
+    )
+    .await?;
     for (id, grantee) in [
         ("directory-person", json!({"person":"owner"})),
         ("directory-workload", json!({"workload":"owner"})),
     ] {
-        fixture.mutate(json!({"grant":{
-            "id":id,"pattern":CHANNEL,"grantee":grantee,
-            "permissions":["PERMISSION_READ","PERMISSION_POST"]
-        }})).await?;
+        fixture
+            .mutate(json!({"grant":{
+                "id":id,"pattern":CHANNEL,"grantee":grantee,
+                "permissions":["PERMISSION_READ","PERMISSION_POST"]
+            }}))
+            .await?;
     }
-    for token in [fixture.auth.0.owner.clone(), format!("{}.workload", fixture.auth.0.owner)] {
-        fixture.http.post(format!("{}/messages", fixture.mount)).bearer_auth(token)
+    for token in [
+        fixture.auth.0.owner.clone(),
+        format!("{}.workload", fixture.auth.0.owner),
+    ] {
+        fixture
+            .http
+            .post(format!("{}/messages", fixture.mount))
+            .bearer_auth(token)
             .json(&json!({"channel":CHANNEL,"text":"Typed directory identity"}))
-            .send().await?.error_for_status()?;
+            .send()
+            .await?
+            .error_for_status()?;
     }
-    let directory: Value = fixture.http.get(format!("{}/actors", fixture.mount))
-        .bearer_auth(&fixture.auth.0.owner).send().await?.error_for_status()?.json().await?;
+    let directory: Value = fixture
+        .http
+        .get(format!("{}/actors", fixture.mount))
+        .bearer_auth(&fixture.auth.0.owner)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
     let actors = directory["actors"].as_array().unwrap();
-    assert!(actors.iter().any(|actor| actor["id"] == "owner" && actor["kind"] == "deployment"),
-        "a known workload observation must not become the person viewer");
-    assert!(actors.iter().any(|actor| actor["id"] == "vercel:user:provider-manager" && actor["kind"] == "person"));
+    assert!(
+        actors
+            .iter()
+            .any(|actor| actor["id"] == "owner" && actor["kind"] == "deployment"),
+        "a known workload observation must not become the person viewer"
+    );
+    assert!(
+        actors
+            .iter()
+            .any(|actor| actor["id"] == "vercel:user:provider-manager" && actor["kind"] == "person")
+    );
     Ok(())
 }
 

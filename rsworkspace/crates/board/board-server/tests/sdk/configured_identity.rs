@@ -1,6 +1,6 @@
 use super::{api, vercel_schemas_tests::Fixture};
-use board_server::{VercelBindings, VercelUserBinding};
 use board_server::auth::Authority;
+use board_server::{VercelBindings, VercelUserBinding};
 use reqwest::Client;
 use serde_json::{Value, json};
 
@@ -8,28 +8,146 @@ const CHANNEL: &str = "dev/identities";
 const PERSON: &str = "vercel:user:sdk-manager";
 
 #[tokio::test]
+async fn configured_user_bindings_preserve_workload_schema_and_schedule_creators() -> anyhow::Result<()> {
+    let fixture = fixture().await?;
+    for (id, pattern, grantee) in [
+        (
+            "workload-creator-access",
+            "*",
+            api::grantee::Target::Workload("machine".into()),
+        ),
+        (
+            "workload-creator-channel",
+            CHANNEL,
+            api::grantee::Target::Workload("machine".into()),
+        ),
+        (
+            "creator-channel-manager",
+            CHANNEL,
+            api::grantee::Target::Person("owner".into()),
+        ),
+    ] {
+        fixture
+            .mutate(api::mutate_board_request::Action::Grant(Box::new(api::Grant {
+                id: id.into(),
+                pattern: pattern.into(),
+                grantee: buffa::MessageField::some(api::Grantee {
+                    target: Some(grantee),
+                    ..Default::default()
+                }),
+                permissions: [api::Permission::Read, api::Permission::Post, api::Permission::Manage]
+                    .into_iter()
+                    .map(Into::into)
+                    .collect(),
+                ..Default::default()
+            })))
+            .await?;
+    }
+    let http = Client::new();
+    let schema: Value = http
+        .post(format!("{}/schemas", fixture.mount))
+        .bearer_auth(fixture.auth.machine_credential())
+        .json(&json!({"name":"workload-creator","version":1,"schema":{"type":"object"}}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(schema["schema"]["by"], "machine");
+    for (token, canceller) in [
+        (fixture.auth.machine_credential(), "machine"),
+        (fixture.auth.owner.clone(), PERSON),
+    ] {
+        let created: Value = http
+            .post(format!("{}/schedules", fixture.mount))
+            .bearer_auth(fixture.auth.machine_credential())
+            .json(&json!({"channel":CHANNEL,"text":"Workload creator","in":"1h"}))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        assert_eq!(created["schedule"]["by"]["actor"], "machine");
+        assert_eq!(created["schedule"]["author"]["kind"], "deployment");
+        let id = created["schedule"]["id"].as_str().unwrap();
+        let canceled: Value = http
+            .post(format!("{}/schedules/{id}/cancel", fixture.mount))
+            .bearer_auth(token)
+            .json(&json!({}))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        assert_eq!(canceled["schedule"]["canceled"]["by"]["actor"], canceller);
+        assert_eq!(canceled["schedule"]["author"]["kind"], "deployment");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn configured_people_remain_consistent_in_schema_creator_views() -> anyhow::Result<()> {
     let fixture = fixture().await?;
     let http = Client::new();
-    let registered: Value = http.post(format!("{}/schemas", fixture.mount))
+    let registered: Value = http
+        .post(format!("{}/schemas", fixture.mount))
         .bearer_auth(&fixture.auth.owner)
         .json(&json!({"name":"bound-creator","version":1,"schema":{"type":"object"}}))
-        .send().await?.error_for_status()?.json().await?;
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
     assert_eq!(registered["schema"]["by"], PERSON);
     let id = registered["schema"]["id"].as_str().unwrap();
     let stored = fixture.store.board_schemas.get(&fixture.board, id).await?;
     assert_eq!(stored.registered_by.as_deref(), Some("owner"));
-    let read: Value = http.get(format!("{}/schemas/{id}", fixture.mount))
-        .bearer_auth(&fixture.auth.owner).send().await?.error_for_status()?.json().await?;
+    let read: Value = http
+        .get(format!("{}/schemas/{id}", fixture.mount))
+        .bearer_auth(&fixture.auth.owner)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
     assert_eq!(read["schema"]["by"], PERSON);
-    let listed: Value = http.get(format!("{}/schemas", fixture.mount))
-        .bearer_auth(&fixture.auth.owner).send().await?.error_for_status()?.json().await?;
-    assert!(listed["schemas"].as_array().unwrap().iter().any(|schema| schema["id"] == id && schema["by"] == PERSON));
-    fixture.store.board_schemas.register(&fixture.board, "owner", board_runtime::board_schemas::NewSchema {
-        name: "legacy-creator".into(), version: 1, description: None, schema: json!({"type":"object"}),
-    }).await?;
-    let legacy: Value = http.get(format!("{}/schemas/legacy-creator@1", fixture.mount))
-        .bearer_auth(&fixture.auth.owner).send().await?.error_for_status()?.json().await?;
+    let listed: Value = http
+        .get(format!("{}/schemas", fixture.mount))
+        .bearer_auth(&fixture.auth.owner)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert!(
+        listed["schemas"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|schema| schema["id"] == id && schema["by"] == PERSON)
+    );
+    fixture
+        .store
+        .board_schemas
+        .register(
+            &fixture.board,
+            "owner",
+            board_runtime::board_schemas::NewSchema {
+                name: "legacy-creator".into(),
+                version: 1,
+                description: None,
+                schema: json!({"type":"object"}),
+            },
+        )
+        .await?;
+    let legacy: Value = http
+        .get(format!("{}/schemas/legacy-creator@1", fixture.mount))
+        .bearer_auth(&fixture.auth.owner)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
     assert_eq!(legacy["schema"]["by"], "owner");
     Ok(())
 }
@@ -38,23 +156,58 @@ async fn configured_people_remain_consistent_in_schema_creator_views() -> anyhow
 async fn configured_people_remain_consistent_in_schedule_creator_and_canceller_views() -> anyhow::Result<()> {
     let fixture = fixture().await?;
     let http = Client::new();
-    let created: Value = http.post(format!("{}/schedules", fixture.mount))
-        .bearer_auth(&fixture.auth.owner).json(&json!({"channel":CHANNEL,"text":"Bound creator","in":"1h"}))
-        .send().await?.error_for_status()?.json().await?;
+    let created: Value = http
+        .post(format!("{}/schedules", fixture.mount))
+        .bearer_auth(&fixture.auth.owner)
+        .json(&json!({"channel":CHANNEL,"text":"Bound creator","in":"1h"}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
     assert_eq!(created["schedule"]["by"]["actor"], PERSON);
     assert_eq!(created["schedule"]["author"]["handle"], "sdk-manager");
     let id = created["schedule"]["id"].as_str().unwrap();
-    let listed: Value = http.get(format!("{}/schedules", fixture.mount))
-        .bearer_auth(&fixture.auth.owner).query(&[("channel",CHANNEL),("by",PERSON)])
-        .send().await?.error_for_status()?.json().await?;
-    assert!(listed["schedules"].as_array().unwrap().iter().any(|schedule| schedule["id"] == id));
-    let canceled: Value = http.post(format!("{}/schedules/{id}/cancel", fixture.mount))
-        .bearer_auth(&fixture.auth.owner).json(&json!({})).send().await?.error_for_status()?.json().await?;
+    let listed: Value = http
+        .get(format!("{}/schedules", fixture.mount))
+        .bearer_auth(&fixture.auth.owner)
+        .query(&[("channel", CHANNEL), ("by", PERSON)])
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert!(
+        listed["schedules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|schedule| schedule["id"] == id)
+    );
+    let canceled: Value = http
+        .post(format!("{}/schedules/{id}/cancel", fixture.mount))
+        .bearer_auth(&fixture.auth.owner)
+        .json(&json!({}))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
     assert_eq!(canceled["schedule"]["canceled"]["by"]["actor"], PERSON);
-    let caller = fixture.auth.caller(&fixture.store, &fixture.board, &fixture.auth.owner, None).await?;
-    let native = board_runtime::schedules::Schedules::list_vercel(&fixture.store, &fixture.board, &caller, None, true).await?;
-    let native = native.iter().find(|schedule| schedule.id == id.replacen("sch_", "sch-", 1)).unwrap();
-    assert_eq!(native.owner.principal, board_domain::board::Principal::Person("owner".to_owned().try_into()?));
+    let caller = fixture
+        .auth
+        .caller(&fixture.store, &fixture.board, &fixture.auth.owner, None)
+        .await?;
+    let native =
+        board_runtime::schedules::Schedules::list_vercel(&fixture.store, &fixture.board, &caller, None, true).await?;
+    let native = native
+        .iter()
+        .find(|schedule| schedule.id == id.replacen("sch_", "sch-", 1))
+        .unwrap();
+    assert_eq!(
+        native.owner.principal,
+        board_domain::board::Principal::Person("owner".to_owned().try_into()?)
+    );
     assert_eq!(native.cancellation.as_ref().unwrap().actor, "owner");
     Ok(())
 }
