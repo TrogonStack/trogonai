@@ -20,7 +20,7 @@ use trogonai_harness_contracts::{
     ReadTracker, Tool, ToolContext, ToolError, ToolObservations, ToolOutcome, ToolSpec,
 };
 use trogonai_harness_types::{
-    ToolCall, ToolCallId, ToolImage, ToolOutputFragment, ToolReadEvidence, ToolResultMemory, ToolResultObservations,
+    DurableToolText, ToolCall, ToolCallId, ToolImage, ToolOutputFragment, ToolReadEvidence, ToolResultMemory, ToolResultObservations,
     ToolStatus, UnixMillis,
 };
 
@@ -610,6 +610,7 @@ impl Dispatcher {
                     observations,
                     artifacts,
                 } = outcome;
+                let durable_text = durable_text.or_else(|| truncated_text(&content, self.limit));
                 let (content, output_fragments) = retain_output_fragments(content, output_fragments, self.limit);
                 let mut output = ModelOutput::prepare(name, &content, self.limit);
                 if is_error && output.as_str().trim().is_empty() {
@@ -815,6 +816,14 @@ impl Dispatcher {
             names.join(", ")
         }
     }
+}
+
+/// The complete text of a result the transcript is about to cut, so a session
+/// with somewhere to file it can keep the rest readable.
+fn truncated_text(content: &str, limit: OutputLimit) -> Option<DurableToolText> {
+    (content.len() > limit.max_bytes)
+        .then(|| DurableToolText::new(content.to_owned()).ok())
+        .flatten()
 }
 
 fn retain_output_fragments(
