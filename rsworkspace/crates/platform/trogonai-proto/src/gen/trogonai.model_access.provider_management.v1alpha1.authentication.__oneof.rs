@@ -77,6 +77,9 @@ pub mod provider_authentication_specification {
                 super::super::super::ProviderFederationConfiguration,
             >,
         ),
+        ManagedOauth2(
+            ::buffa::alloc::boxed::Box<super::super::super::ManagedOAuth2Authentication>,
+        ),
     }
     impl ::buffa::Oneof for Method {}
     impl From<super::super::super::SubscriptionAuthentication> for Method {
@@ -134,6 +137,17 @@ pub mod provider_authentication_specification {
             Self::Some(Method::from(v))
         }
     }
+    impl From<super::super::super::ManagedOAuth2Authentication> for Method {
+        fn from(v: super::super::super::ManagedOAuth2Authentication) -> Self {
+            Self::ManagedOauth2(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::ManagedOAuth2Authentication>
+    for ::core::option::Option<Method> {
+        fn from(v: super::super::super::ManagedOAuth2Authentication) -> Self {
+            Self::Some(Method::from(v))
+        }
+    }
     impl ::serde::Serialize for Method {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -156,6 +170,9 @@ pub mod provider_authentication_specification {
                 }
                 Self::Federation(v) => {
                     map.serialize_entry("federation", &**v)?;
+                }
+                Self::ManagedOauth2(v) => {
+                    map.serialize_entry("managedOauth2", &**v)?;
                 }
             }
             map.end()

@@ -58,6 +58,95 @@ class ProviderManagementCombinationsTest(unittest.TestCase):
     def fixture(self, name):
         return deepcopy(self.fixtures[name])
 
+    def test_managed_oauth2_authentication_and_capability_preserve_typed_values(self):
+        for name in (
+            "managed-oauth2-draft-connection-absent",
+            "managed-oauth2-pinned-connection-bearer",
+            "managed-oauth2-pinned-connection-header",
+        ):
+            with self.subTest(case=name):
+                self.roundtrip_payload("ProviderAuthenticationSpecification", self.fixture(name))
+        self.roundtrip_payload(
+            "ProviderManagementSupport", self.fixture("managed-oauth2-capability-advertised")
+        )
+
+    def test_managed_oauth2_unknown_token_properties_do_not_parse(self):
+        rejected = json.loads(
+            (roundtrip.ROOT / "tests/proto/provider_management/rejected-json.json").read_text()
+        )
+        cases = [case for case in rejected if "unknownFields" in case]
+        self.assertEqual(len(cases), 2)
+        requests = []
+        for case in cases:
+            self.assertEqual(
+                self.codec.validator.unknown_fields(
+                    case["message"], case["type"], self.codec.messages
+                ),
+                case["unknownFields"],
+            )
+            control = deepcopy(case["message"])
+            for path in case["unknownFields"]:
+                control["managedOauth2"].pop(path.rsplit("/", 1)[-1])
+            requests.extend(
+                [
+                    {"type": case["type"], "payload": case["message"]},
+                    {"type": case["type"], "payload": control},
+                ]
+            )
+        self.assertEqual(
+            [result["kind"] for result in self.codec.validation_results(requests)],
+            ["parse_error", "valid", "parse_error", "valid"],
+        )
+
+    def test_managed_oauth2_requires_presentation_and_complete_present_reference(self):
+        message_type = PACKAGE + "ProviderAuthenticationSpecification"
+        control = self.fixture("managed-oauth2-pinned-connection-bearer")
+        self.codec.convert(message_type, json.dumps(control).encode(), "json", "bin")
+        managed = self.codec.messages[PACKAGE + "ManagedOAuth2Authentication"]
+        presentation = next(field for field in managed["field"] if field["name"] == "presentation")
+        self.assertEqual(
+            presentation["options"]["features"]["fieldPresence"], "LEGACY_REQUIRED"
+        )
+        removals = (
+            ("presentation",),
+            ("connectionRef", "connectionId"),
+            ("connectionRef", "configurationDigest"),
+            ("connectionRef", "connectorReleaseRef"),
+            ("connectionRef", "resourceParent"),
+            ("connectionRef", "connectorReleaseRef", "releaseId"),
+            ("connectionRef", "connectorReleaseRef", "definitionDigest"),
+            ("connectionRef", "connectorReleaseRef", "resourceParent"),
+            ("connectionRef", "resourceParent", "projectId"),
+        )
+        invalid = []
+        for path in removals:
+            payload = deepcopy(control)
+            location = payload["managedOauth2"]
+            for field in path[:-1]:
+                location = location[field]
+            del location[path[-1]]
+            invalid.append((path, payload))
+        empty_reference = deepcopy(control)
+        empty_reference["managedOauth2"]["connectionRef"] = {}
+        invalid.append((("connectionRef",), empty_reference))
+        for path, payload in invalid:
+            with self.subTest(missing=path):
+                result = subprocess.run(
+                    [
+                        self.codec.buf,
+                        "convert",
+                        str(self.codec.descriptor),
+                        "--type",
+                        message_type,
+                        "--from=-#format=json",
+                        "--to=-#format=bin",
+                    ],
+                    input=json.dumps(payload).encode(),
+                    capture_output=True,
+                    env=self.codec.env,
+                )
+                self.assertNotEqual(result.returncode, 0)
+
     def boundaries(self):
         anthropic = self.fixture("federation-anthropic-complete-target")["federation"]
         google = self.fixture("federation-google-complete-authored-audience-url")["federation"]
@@ -92,6 +181,9 @@ class ProviderManagementCombinationsTest(unittest.TestCase):
                     ],
                     "noAuthentication": {},
                     "federation": anthropic,
+                    "managedOauth2": self.fixture("managed-oauth2-pinned-connection-bearer")[
+                        "managedOauth2"
+                    ],
                 },
             ),
             OneofBoundary(
@@ -277,7 +369,7 @@ class ProviderManagementCombinationsTest(unittest.TestCase):
                     )
                     self.assertNotEqual(result.returncode, 0)
                     checked += 1
-        self.assertEqual(checked, 44)
+        self.assertEqual(checked, 54)
 
     def test_empty_required_choices_reject_but_serving_state_may_be_unset(self):
         required = []
@@ -385,7 +477,7 @@ class ProviderManagementCombinationsTest(unittest.TestCase):
                     },
                 }
 
-        self.assert_configurations(configurations(), 2880)
+        self.assert_configurations(configurations(), 3456)
 
     def test_every_api_format_subset_coexists_with_each_output_limit_choice(self):
         def configurations():
