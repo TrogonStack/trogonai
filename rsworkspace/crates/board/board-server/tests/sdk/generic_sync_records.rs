@@ -12,6 +12,8 @@ mod conformance_tests;
 mod delivery_tests;
 #[path = "generic_sync_handles.rs"]
 mod handle_tests;
+#[path = "generic_sync_intake.rs"]
+mod intake_tests;
 
 const CHANNEL: &str = "support/generic-sync";
 const KEY: &str = "generic-records";
