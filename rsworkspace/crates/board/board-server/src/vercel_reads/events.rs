@@ -19,7 +19,7 @@ use board_domain::{
     conversation::ConversationAction,
     filter::LabelFilter,
     task::TaskEvent,
-    thread::{ActorProfile, Labels, Message, ThreadChange, ThreadEvent},
+    thread::{ActorProfile, ConnectorDeliveryAction, Labels, Message, ThreadChange, ThreadEvent},
 };
 use board_runtime::{
     Store,
@@ -231,7 +231,7 @@ impl EventRequest {
         {
             return Ok(false);
         }
-        Ok(self.view(caller, record.clone(), false).await?.is_some())
+        Ok(self.view(caller, record.clone(), false, false).await?.is_some())
     }
 
     #[cfg_attr(
@@ -256,7 +256,7 @@ impl EventRequest {
             let (wire, view) = configured_project_actor(&self.reads, &event.actor, event.actor_profile.as_ref())?;
             Some((event.actor.clone(), wire, view))
         });
-        let mut rendered = self.view(caller, record, false).await?;
+        let mut rendered = self.view(caller, record, false, true).await?;
         if let Some(rendered) = &mut rendered
             && let Some((native, wire, mut actor)) = project
         {
@@ -365,7 +365,7 @@ impl EventRequest {
                 if after > through {
                     break;
                 }
-                if let Some(event) = self.view(caller, record, true).await? {
+                if let Some(event) = self.view(caller, record, true, false).await? {
                     if events.len() == limit {
                         events.pop_front();
                     }
@@ -385,7 +385,7 @@ impl EventRequest {
         };
         for record in records {
             page.position = record.position;
-            if let Some(event) = self.view(caller, record, false).await? {
+            if let Some(event) = self.view(caller, record, false, false).await? {
                 page.events.push(event);
             }
         }
@@ -419,7 +419,7 @@ impl EventRequest {
                 Err(_) => return Ok(page),
             };
             page.position = record.position;
-            if let Some(event) = self.view(caller, record, false).await? {
+            if let Some(event) = self.view(caller, record, false, false).await? {
                 page.events.push(event);
                 let (current, _) = authenticate_scoped(&self.reads, self.headers.clone()).await?;
                 return self.with_current_authors(&current, page).await;
@@ -476,7 +476,16 @@ impl EventRequest {
             reason = "The compatibility event payload depends on the native event variant."
         )
     )]
-    async fn view(&self, caller: &Caller, record: ScannedEvent, newest: bool) -> Result<Option<EventView>, ReadError> {
+    async fn view(
+        &self,
+        caller: &Caller,
+        record: ScannedEvent,
+        newest: bool,
+        include_sync_targets: bool,
+    ) -> Result<Option<EventView>, ReadError> {
+        if record.kind == "thread.synced" && !include_sync_targets {
+            return Ok(None);
+        }
         let Some(event) = record.visible else {
             return Ok(None);
         };
@@ -664,6 +673,15 @@ fn thread_payload(
     newest: bool,
     previous: Option<&Labels>,
 ) -> Option<(&'static str, Value)> {
+    if let ThreadChange::ConnectorDelivery(delivery) = &event.change {
+        return match delivery.action() {
+            ConnectorDeliveryAction::Thread { target_kind, cause } => Some((
+                "thread.synced",
+                json!({"thread":event.thread_id,"target":delivery.target(),"kind":target_kind,"cause":cause,"by":author_ref(&event.actor,actor_profile)}),
+            )),
+            _ => None,
+        };
+    }
     match &event.change {
         ThreadChange::Task(task) => return task_payload(event, task, history),
         ThreadChange::TaskAttached => {

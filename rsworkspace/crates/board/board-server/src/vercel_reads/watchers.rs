@@ -16,7 +16,7 @@ use axum::{
 use board_domain::{
     board::{ChannelPath, ConnectorSyncGrant, Permission, Principal, project_workload_id},
     conversation::ConversationAction,
-    thread::{ThreadChange, ThreadEvent},
+    thread::{ConnectorDeliveryAction, ThreadChange, ThreadEvent},
     watcher::Owner,
 };
 use board_runtime::{
@@ -644,16 +644,26 @@ async fn sync_change(
             ThreadChange::Posted
                 | ThreadChange::Edited
                 | ThreadChange::Deleted
-                | ThreadChange::Linked
                 | ThreadChange::LabelsChanged
                 | ThreadChange::Collaboration(
                     ConversationAction::AddReaction { .. } | ConversationAction::RemoveReaction { .. }
                 )
+                | ThreadChange::ConnectorDelivery(_)
         )
-        || event.message.no_sync != Some(false)
     {
         return Ok(false);
     }
+    let delivery = match &event.change {
+        ThreadChange::ConnectorDelivery(delivery) => {
+            if !matches!(delivery.action(), ConnectorDeliveryAction::Thread { .. })
+                || !matches!(&caller.access.principal,Principal::Workload(owner) if owner==delivery.owner())
+            {
+                return Ok(false);
+            }
+            Some(delivery)
+        }
+        _ => None,
+    };
     let store = &reads.gateway.store;
     let state = store
         .thread_state(&reads.board, &event.thread_id)
@@ -663,11 +673,11 @@ async fn sync_change(
         return Ok(false);
     };
     if (root.is_deleted() && !matches!(event.change, ThreadChange::Deleted))
-        || root.no_sync != Some(false)
         || state.channel.as_deref() != Some(event.channel.as_str())
-        || !state.messages.get(&event.message.id).is_some_and(|message| {
-            message.no_sync == Some(false) && (!message.is_deleted() || matches!(event.change, ThreadChange::Deleted))
-        })
+        || !state
+            .messages
+            .get(&event.message.id)
+            .is_some_and(|message| !message.is_deleted() || matches!(event.change, ThreadChange::Deleted))
     {
         return Ok(false);
     }
@@ -676,18 +686,7 @@ async fn sync_change(
     Ok(registration.sync().iter().any(|entry| {
         registration.accepts_sync(&entry.key, position)
             && caller.can_sync(&board, &channel, &entry.key)
-            && event.sync_from.as_ref().is_none_or(|from| from.as_str() != entry.key)
-            && (!matches!(event.change, ThreadChange::Posted)
-                || (event
-                    .message
-                    .sync_import
-                    .as_ref()
-                    .is_none_or(|metadata| metadata.from.as_ref().is_none_or(|from| from.as_str() != entry.key))
-                    && event
-                        .message
-                        .slack_origin
-                        .as_ref()
-                        .is_none_or(|metadata| metadata.key != entry.key)))
+            && delivery.is_none_or(|delivery| delivery.key() == entry.key)
     }))
 }
 
