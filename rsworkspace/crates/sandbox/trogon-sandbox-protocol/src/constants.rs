@@ -342,6 +342,8 @@ pub const EGRESS_DECIDE_FILTER: &str = "sandbox.egress.decide.*";
 pub const EGRESS_REQUEST_DECIDE_FILTER: &str = "sandbox.egress.request.*";
 /// Wildcard subscription for `egress_violation` events.
 pub const EGRESS_VIOLATION_FILTER: &str = "sandbox.egress.violation.*";
+/// Wildcard subscription for `egress_record` events.
+pub const EGRESS_RECORD_FILTER: &str = "sandbox.egress.record.*";
 /// Wildcard subscription for `fs_violation` events.
 pub const FS_VIOLATION_FILTER: &str = "sandbox.fs.violation.*";
 /// Subject prefix of the credential audit events. The JetStream stream that

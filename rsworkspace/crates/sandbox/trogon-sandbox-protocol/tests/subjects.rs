@@ -78,6 +78,7 @@ fn lease_subjects_embed_the_lease_id() {
         (egress_decide(&l), "sandbox.egress.decide.01JTEST"),
         (egress_request_decide(&l), "sandbox.egress.request.01JTEST"),
         (egress_violation(&l), "sandbox.egress.violation.01JTEST"),
+        (egress_record(&l), "sandbox.egress.record.01JTEST"),
         (fs_violation(&l), "sandbox.fs.violation.01JTEST"),
         (lease_released(&l), "sandbox.lease.released.01JTEST"),
         (evidence_subject(&l), "sandbox.evidence.01JTEST.>"),
@@ -237,6 +238,7 @@ fn every_lease_filter_matches_its_subject_shape() -> TestResult {
         (egress_decide(&l), EGRESS_DECIDE_FILTER),
         (egress_request_decide(&l), EGRESS_REQUEST_DECIDE_FILTER),
         (egress_violation(&l), EGRESS_VIOLATION_FILTER),
+        (egress_record(&l), EGRESS_RECORD_FILTER),
         (fs_violation(&l), FS_VIOLATION_FILTER),
         (lease_released(&l), LEASE_RELEASED_FILTER),
     ];

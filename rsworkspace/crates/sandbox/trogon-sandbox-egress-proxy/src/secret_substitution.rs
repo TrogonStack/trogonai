@@ -129,8 +129,14 @@ impl SecretSubstitution {
         let host = Host::new(target.host()).ok()?;
         let site = request.map(|(method, path)| RequestSite { method, path });
         let mut forward = Vec::new();
-        for (sentinel, real) in self.registry.pairs_for_request(&host, target.port(), site) {
-            forward.push((sentinel.as_str().as_bytes(), Action::Replace(real.clone())));
+        for (name, sentinel, real) in self.registry.bindings_for_request(&host, target.port(), site) {
+            forward.push((
+                sentinel.as_str().as_bytes(),
+                Action::Replace {
+                    name: name.clone(),
+                    real: real.clone(),
+                },
+            ));
         }
         for (name, sentinel) in self.registry.pairs_off_request(&host, target.port(), site) {
             forward.push((sentinel.as_str().as_bytes(), Action::Flag(name.clone())));
@@ -172,7 +178,7 @@ impl fmt::Debug for SecretSubstitution {
 
 #[derive(Clone)]
 enum Action {
-    Replace(RealValue),
+    Replace { name: SecretName, real: RealValue },
     Flag(SecretName),
     Scrub(Sentinel),
 }
@@ -190,7 +196,7 @@ impl Rules {
     fn build(entries: Vec<(&[u8], Action)>) -> Option<Self> {
         let max_len = entries.iter().map(|(pattern, _)| pattern.len()).max()?;
         let length_matched = entries.iter().all(|(pattern, action)| match action {
-            Action::Replace(real) => real.expose().len() == pattern.len(),
+            Action::Replace { real, .. } => real.expose().len() == pattern.len(),
             Action::Flag(_) | Action::Scrub(_) => true,
         });
         let automaton = AhoCorasick::builder()
@@ -336,6 +342,7 @@ pub(crate) struct Scanner<'a> {
     rules: &'a Rules,
     carry: Vec<u8>,
     flagged: BTreeSet<SecretName>,
+    substituted: BTreeSet<SecretName>,
     replaced: usize,
 }
 
@@ -345,6 +352,7 @@ impl<'a> Scanner<'a> {
             rules,
             carry: Vec::new(),
             flagged: BTreeSet::new(),
+            substituted: BTreeSet::new(),
             replaced: 0,
         }
     }
@@ -357,8 +365,9 @@ impl<'a> Scanner<'a> {
         for found in self.rules.automaton.find_iter(&work) {
             out.extend_from_slice(&work[pos..found.start()]);
             match &self.rules.actions[found.pattern().as_usize()] {
-                Action::Replace(real) => {
+                Action::Replace { name, real } => {
                     out.extend_from_slice(real.expose().as_bytes());
+                    self.substituted.insert(name.clone());
                     self.replaced += 1;
                 }
                 Action::Scrub(sentinel) => {
@@ -388,6 +397,11 @@ impl<'a> Scanner<'a> {
 
     pub(crate) fn take_flagged(&mut self) -> BTreeSet<SecretName> {
         std::mem::take(&mut self.flagged)
+    }
+
+    /// The bindings whose sentinel this scanner swapped for the real value.
+    pub(crate) fn take_substituted(&mut self) -> BTreeSet<SecretName> {
+        std::mem::take(&mut self.substituted)
     }
 }
 

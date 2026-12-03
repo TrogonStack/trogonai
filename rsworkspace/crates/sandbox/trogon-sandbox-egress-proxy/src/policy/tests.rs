@@ -12,6 +12,16 @@ fn domain_rule(domain: &str) -> Result<DomainRule, Box<dyn std::error::Error>> {
     })
 }
 
+/// What `rule` says about a destination the pass-through rule for `domain` allows.
+fn passes(domain: &str) -> Result<Ruling, Box<dyn std::error::Error>> {
+    Ok(Ruling::Allow(
+        Some(DomainRuleAction::PassThrough),
+        Box::new(EgressAllowance::DomainRule {
+            domain: domain.parse()?,
+        }),
+    ))
+}
+
 fn ip4(s: &str) -> Result<IpAddr, Box<dyn std::error::Error>> {
     Ok(IpAddr::V4(s.parse::<Ipv4Addr>()?))
 }
@@ -664,7 +674,7 @@ fn rule_separates_a_forbidden_destination_from_an_unlisted_one() -> Result<(), B
     assert_eq!(rule(&policy, Some("unknown.test"), ip4("10.1.1.1")?, 443), Ruling::Deny);
     assert_eq!(
         rule(&policy, Some("allowed.test"), public, 443),
-        Ruling::Allow(Some(DomainRuleAction::PassThrough))
+        passes("allowed.test")?
     );
     Ok(())
 }
@@ -682,7 +692,10 @@ fn rule_treats_a_malformed_sni_as_a_final_deny() -> Result<(), Box<dyn std::erro
 #[test]
 fn rule_covers_the_trivial_policies() -> Result<(), Box<dyn std::error::Error>> {
     let public = ip4("203.0.113.5")?;
-    assert_eq!(rule(&NetworkPolicy::AllowAll, None, public, 1), Ruling::Allow(None));
+    assert_eq!(
+        rule(&NetworkPolicy::AllowAll, None, public, 1),
+        Ruling::Allow(None, Box::new(EgressAllowance::AllowAll))
+    );
     assert_eq!(rule(&NetworkPolicy::DenyAll, None, public, 1), Ruling::Deny);
     Ok(())
 }
@@ -693,12 +706,17 @@ fn rule_host_leaves_an_unlisted_name_unlisted_and_denies_the_denied() -> Result<
     let host = |name: &str| Host::new(name);
     assert_eq!(rule_host(&policy, &host("other.test")?, 443), Ruling::Unlisted);
     assert_eq!(rule_host(&policy, &host("blocked.test")?, 443), Ruling::Deny);
-    assert_eq!(
-        rule_host(&policy, &host("allowed.test")?, 443),
-        Ruling::Allow(Some(DomainRuleAction::PassThrough))
-    );
+    assert_eq!(rule_host(&policy, &host("allowed.test")?, 443), passes("allowed.test")?);
     assert_eq!(rule_host(&policy, &host("198.51.100.1")?, 443), Ruling::Unlisted);
-    assert_eq!(rule_host(&policy, &host("203.0.113.9")?, 443), Ruling::Allow(None));
+    assert_eq!(
+        rule_host(&policy, &host("203.0.113.9")?, 443),
+        Ruling::Allow(
+            None,
+            Box::new(EgressAllowance::AllowRange {
+                range: AllowRange::new("203.0.113.0/24")?,
+            })
+        )
+    );
     Ok(())
 }
 
@@ -746,14 +764,11 @@ fn amended_adds_an_exact_pass_through_rule_that_then_matches() -> Result<(), Box
     let policy = user_defined(&["allowed.test"], &[], &[], &[])?;
     let host = Host::new("new.test")?;
     let next = amended(&policy, &host, port(443)?, Decision::Allow).ok_or("expected a value")?;
-    assert_eq!(
-        rule_host(&next, &host, 443),
-        Ruling::Allow(Some(DomainRuleAction::PassThrough))
-    );
+    assert_eq!(rule_host(&next, &host, 443), passes("new.test:443")?);
     assert_eq!(rule_host(&next, &host, 8443), Ruling::Unlisted);
     assert_eq!(
         rule_host(&next, &Host::new("allowed.test")?, 443),
-        Ruling::Allow(Some(DomainRuleAction::PassThrough))
+        passes("allowed.test")?
     );
     Ok(())
 }
@@ -828,5 +843,24 @@ fn only_allow_is_an_allow_and_only_a_closed_policy_refuses_every_address() -> Re
     let addr = ip4("203.0.113.9")?;
     assert!(refuses_address(&NetworkPolicy::DenyAll, addr, 443));
     assert!(!refuses_address(&NetworkPolicy::AllowAll, addr, 443));
+    Ok(())
+}
+
+#[test]
+fn an_allow_names_the_first_rule_then_the_range_that_let_it_through() -> Result<(), Box<dyn std::error::Error>> {
+    let policy = user_defined(&["*.example.com", "api.example.com"], &[], &["10.0.0.0/8"], &[])?;
+    assert_eq!(
+        rule(&policy, Some("api.example.com"), ip4("10.0.0.5")?, 443),
+        passes("*.example.com")?
+    );
+    assert_eq!(
+        rule(&policy, Some("other.test"), ip4("10.0.0.5")?, 443),
+        Ruling::Allow(
+            None,
+            Box::new(EgressAllowance::AllowRange {
+                range: AllowRange::new("10.0.0.0/8")?,
+            })
+        )
+    );
     Ok(())
 }

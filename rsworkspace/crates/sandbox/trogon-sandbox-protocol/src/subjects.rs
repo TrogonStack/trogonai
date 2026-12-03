@@ -5,8 +5,8 @@ use trogon_sandbox_contract::{
 pub use crate::constants::{
     CAPABILITY_LIST_REQUEST, CREDENTIAL_AUDIT_STREAM, CREDENTIAL_TOKEN_BUCKET, DELETE_NAMED_SANDBOX_REQUEST,
     DRIVE_CREATE_REQUEST, DRIVE_DELETE_REQUEST, DRIVE_KV_BUCKET, DRIVE_LIST_REQUEST, EGRESS_DECIDE_FILTER,
-    EGRESS_REQUEST_DECIDE_FILTER, EGRESS_VIOLATION_FILTER, ENTITY_DELETE_REQUEST, ENTITY_EVENT_STREAM,
-    ENTITY_EVENT_SUBJECT_PREFIX, ENTITY_GET_REQUEST, ENTITY_KV_BUCKET, ENTITY_LIST_REQUEST,
+    EGRESS_RECORD_FILTER, EGRESS_REQUEST_DECIDE_FILTER, EGRESS_VIOLATION_FILTER, ENTITY_DELETE_REQUEST,
+    ENTITY_EVENT_STREAM, ENTITY_EVENT_SUBJECT_PREFIX, ENTITY_GET_REQUEST, ENTITY_KV_BUCKET, ENTITY_LIST_REQUEST,
     ENTITY_NAME_INDEX_KV_BUCKET, FS_VIOLATION_FILTER, LEASE_CANCEL_COMMAND_LAUNCH_FILTER, LEASE_CANCEL_FILTER,
     LEASE_CHECKPOINT_REQUEST, LEASE_CREATE_GROUP_FILTER, LEASE_CREATE_USER_FILTER, LEASE_DELETE_FILTER,
     LEASE_DELETE_WORKSPACE_RESERVATION_REQUEST, LEASE_EXTEND_TIMEOUT_FILTER, LEASE_FILE_OP_FILTER, LEASE_FORK_REQUEST,
@@ -432,6 +432,15 @@ pub fn egress_request_decide(lease: &LeaseId) -> String {
 /// take every lease with [`EGRESS_VIOLATION_FILTER`].
 pub fn egress_violation(lease: &LeaseId) -> String {
     format!("sandbox.egress.violation.{}", lease.as_str())
+}
+
+/// Published by a lease's egress proxy once per connection and per read request it
+/// let through (see [`trogon_sandbox_contract::EgressRecord`]). Shaped
+/// `sandbox.egress.record.{lease_id}`, apart from [`egress_violation`] so
+/// violation subscribers and their rate limits are untouched, and taken for
+/// every lease with [`EGRESS_RECORD_FILTER`].
+pub fn egress_record(lease: &LeaseId) -> String {
+    format!("sandbox.egress.record.{}", lease.as_str())
 }
 
 /// Published by a lease's worker once per refused filesystem operation, subject

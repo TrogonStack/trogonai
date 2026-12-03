@@ -265,7 +265,7 @@ async fn a_request_body_is_flushed_upstream_once_relayed() -> Result<(), Box<dyn
     let mut upstream = HoldsUntilFlushed::default();
     let sent = Arc::clone(&upstream.sent);
     let relayed = relay_body_only(&mut server, &mut buf, &mut upstream, &parsed, None).await?;
-    assert_eq!(relayed, body.len() as u64);
+    assert_eq!(relayed.sent, body.len() as u64);
     assert_eq!(locked(&sent)?.len(), body.len());
     Ok(())
 }

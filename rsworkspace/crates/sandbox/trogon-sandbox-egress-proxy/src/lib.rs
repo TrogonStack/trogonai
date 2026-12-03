@@ -36,6 +36,7 @@ mod deny_explanation;
 pub mod deny_header_style;
 pub mod dial;
 mod early_answer;
+pub mod egress_record;
 mod fold_mapped;
 mod framed_head;
 mod framing;
@@ -123,6 +124,7 @@ pub use decider::{
     Decider, DeciderLimits, DeciderTransport, DeciderTransportError, Judgment, LivePolicyAmender, NatsDeciderTransport,
     NatsPolicyPublisher, PolicyAmender, PolicyPublisher,
 };
+pub use egress_record::{EgressRecorder, default_record_rate_limit};
 pub use header_mutator::HeaderMutator;
 pub use http_intercept::{
     BodyLimit, CompiledMatchRules, HostMismatchError, HttpInterceptError, InvalidMatchRuleError, RefusalError,

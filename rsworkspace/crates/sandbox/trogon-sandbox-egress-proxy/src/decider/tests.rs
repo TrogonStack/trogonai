@@ -462,7 +462,12 @@ async fn the_live_amender_updates_the_served_policy_and_publishes_it() -> TestRe
     let served = live.read().await.clone();
     assert_eq!(
         crate::policy::rule_host(&served, &host("api.example.com")?, 443),
-        crate::policy::Ruling::Allow(Some(trogon_sandbox_contract::DomainRuleAction::PassThrough))
+        crate::policy::Ruling::Allow(
+            Some(trogon_sandbox_contract::DomainRuleAction::PassThrough),
+            Box::new(trogon_sandbox_contract::EgressAllowance::DomainRule {
+                domain: "api.example.com:443".parse()?,
+            })
+        )
     );
     publisher.done.notified().await;
     assert_eq!(locked(&publisher.published).as_slice(), [served]);

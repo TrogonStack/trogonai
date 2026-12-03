@@ -1239,149 +1239,6 @@ fn root_store_from_pem(pem: &str) -> Result<rustls::RootCertStore, Box<dyn std::
 }
 
 #[tokio::test]
-async fn transform_matched_sni_connection_injects_credential_into_upstream_request() -> TestResult {
-    install_default_crypto_provider();
-    let hostname = "api.example.com";
-
-    let upstream_ca = build_test_upstream_ca_and_leaf(hostname)?;
-    let upstream_server_config = Arc::new(
-        rustls::ServerConfig::builder()
-            .with_no_client_auth()
-            .with_single_cert(vec![upstream_ca.cert.clone()], upstream_ca.key)?,
-    );
-    let upstream_acceptor = tokio_rustls::TlsAcceptor::from(upstream_server_config);
-
-    let upstream_listener = TcpListener::bind("127.0.0.1:0").await?;
-    let upstream_addr = upstream_listener.local_addr()?;
-
-    let upstream_task = tokio::spawn(async move {
-        let (tcp, _) = upstream_listener.accept().await?;
-        let mut tls = upstream_acceptor.accept(tcp).await?;
-
-        let mut buf = Vec::new();
-        let mut chunk = [0u8; 4096];
-        loop {
-            let n = tls.read(&mut chunk).await?;
-            if n == 0 {
-                break;
-            }
-            buf.extend_from_slice(&chunk[..n]);
-            if buf.windows(4).any(|w| w == b"\r\n\r\n") {
-                break;
-            }
-        }
-
-        let body = b"ok";
-        let response = format!(
-            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            body.len()
-        );
-        tls.write_all(response.as_bytes()).await?;
-        tls.write_all(body).await?;
-        tls.shutdown().await?;
-
-        Ok::<_, TaskError>(buf)
-    });
-
-    let ca = SandboxCa::generate(PermittedDomains::for_tests(&["*.example.com"]))?;
-    let sandbox_root_pem = ca.root_cert_pem();
-    let upstream_tls_config = Arc::new(
-        rustls::ClientConfig::builder()
-            .with_root_certificates(root_store_from_pem(&upstream_ca.pem)?)
-            .with_no_client_auth(),
-    );
-    let credential_source = Arc::new(
-        crate::credential_source::tests::FakeCredentialSource::new().with_token("test-secret", "s3cr3t-token"),
-    );
-    let tls_intercept = TlsInterceptContext::new(
-        ca,
-        upstream_tls_config,
-        credential_source,
-        test_oidc_identity_context()?,
-    )
-    .with_marking(UpstreamMarking::NotNeeded)
-    .with_deadlines(crate::tls_intercept::tests::patient_deadlines());
-
-    let proxy_listener = TcpListener::bind("127.0.0.1:0").await?;
-    let proxy_addr = proxy_listener.local_addr()?;
-
-    let policy = NetworkPolicy::UserDefined {
-        rules: vec![trogon_sandbox_contract::DomainRule {
-            domain: "*.example.com".parse()?,
-            action: trogon_sandbox_contract::DomainRuleAction::Transform(test_credential_transform(vec![])?),
-        }],
-        allow_ranges: vec![],
-        deny_ranges: vec![],
-        denied_domains: vec![],
-        opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Allow,
-        request_rules: vec![],
-    };
-    let proxy_task = tokio::spawn(async move {
-        let (client, _) = proxy_listener.accept().await?;
-        io::Result::Ok(
-            handle_connection(
-                client,
-                &policy,
-                upstream_addr.ip(),
-                upstream_addr.port(),
-                &test_resolver(),
-                &tls_intercept,
-            )
-            .await,
-        )
-    });
-
-    let mut root_store = rustls::RootCertStore::empty();
-    let mut reader = std::io::Cursor::new(sandbox_root_pem.into_bytes());
-    for cert in rustls_pemfile::certs(&mut reader) {
-        root_store.add(cert?)?;
-    }
-    let client_config = Arc::new(
-        rustls::ClientConfig::builder()
-            .with_root_certificates(root_store)
-            .with_no_client_auth(),
-    );
-    let connector = tokio_rustls::TlsConnector::from(client_config);
-
-    let tcp = TcpStream::connect(proxy_addr).await?;
-    let server_name = rustls::pki_types::ServerName::try_from(hostname)?;
-    let mut client_tls = connector.connect(server_name, tcp).await?;
-
-    tokio::io::AsyncWriteExt::write_all(
-        &mut client_tls,
-        format!(
-            "GET /v2/repo/manifests/latest HTTP/1.1\r\nHost: api.example.com:{}\r\n\r\n",
-            upstream_addr.port()
-        )
-        .as_bytes(),
-    )
-    .await?;
-
-    let response = read_fixed_http_response(&mut client_tls).await?;
-    assert!(
-        response.starts_with(b"HTTP/1.1 200 OK"),
-        "expected 200 response, got {response:?}"
-    );
-    client_tls.shutdown().await?;
-
-    let outcome = proxy_task.await??;
-    match outcome {
-        ProxyOutcome::Completed { .. } => {}
-        other => return Err(format!("expected Completed outcome, got {other:?}").into()),
-    }
-
-    let received_by_upstream = upstream_task.await??;
-    let received_text = String::from_utf8(received_by_upstream)?;
-    assert!(
-        received_text
-            .to_ascii_lowercase()
-            .contains("authorization: s3cr3t-token"),
-        "expected injected Authorization header in request upstream saw, got: {received_text}"
-    );
-    Ok(())
-}
-
-#[tokio::test]
 async fn transform_matched_rule_with_no_sni_returns_defensive_outcome_without_panicking() -> TestResult {
     let upstream_listener = TcpListener::bind("127.0.0.1:0").await?;
     let upstream_addr = upstream_listener.local_addr()?;
@@ -2063,6 +1920,12 @@ async fn forwarded_with(
             ..TunnelDeadlines::default()
         },
         interception,
+        crate::egress_record::AllowedDestination {
+            host: sni.map(str::to_string),
+            port,
+            dest_ip: Some(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)),
+            allowed_by: trogon_sandbox_contract::EgressAllowance::AllowAll,
+        },
     )
     .await)
 }
@@ -2117,3 +1980,4 @@ async fn a_terminated_flow_that_does_not_start_like_tls_is_refused() -> TestResu
 }
 
 mod exemption_tests;
+mod transform_tests;

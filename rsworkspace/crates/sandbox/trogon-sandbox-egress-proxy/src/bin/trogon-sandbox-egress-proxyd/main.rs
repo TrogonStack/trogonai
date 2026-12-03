@@ -38,6 +38,7 @@ use trogon_sandbox_egress_proxy::server::{
 };
 use trogon_sandbox_egress_proxy::tls_ca::{SandboxCa, install_default_crypto_provider};
 use trogon_sandbox_egress_proxy::violation::{NatsViolationSink, ViolationRateLimit, ViolationReporter};
+use trogon_sandbox_egress_proxy::{EgressRecorder, default_record_rate_limit};
 #[cfg(unix)]
 use trogon_sandbox_protocol::RegistryHandoff;
 use trogon_sandbox_protocol::SentinelRegistry;
@@ -674,18 +675,26 @@ async fn run(config: Config) -> io::Result<()> {
         None => None,
     };
 
-    let violations = match &config.violation_events {
+    let (violations, records) = match &config.violation_events {
         Some(events) => {
             let client = trogon_sandbox_protocol::nats_connect::connect(&events.nats_url)
                 .await
                 .map_err(|err| io::Error::other(format!("failed to connect for violation events: {err}")))?;
-            Some(Arc::new(ViolationReporter::new(
-                events.lease_id.clone(),
-                Arc::new(NatsViolationSink::new(client)),
-                ViolationRateLimit::default(),
-            )))
+            let sink = Arc::new(NatsViolationSink::new(client));
+            (
+                Some(Arc::new(ViolationReporter::new(
+                    events.lease_id.clone(),
+                    sink.clone(),
+                    ViolationRateLimit::default(),
+                ))),
+                Some(Arc::new(EgressRecorder::new(
+                    events.lease_id.clone(),
+                    sink,
+                    default_record_rate_limit(),
+                ))),
+            )
         }
-        None => None,
+        None => (None, None),
     };
 
     if let Some(decider) = decider {
@@ -702,6 +711,9 @@ async fn run(config: Config) -> io::Result<()> {
     }
     if let Some(violations) = violations {
         builder = builder.violations(violations);
+    }
+    if let Some(records) = records {
+        builder = builder.records(records);
     }
 
     spawn_policy_reload_task(config.policy_file.clone(), policy_handle, POLICY_RELOAD_POLL_INTERVAL);

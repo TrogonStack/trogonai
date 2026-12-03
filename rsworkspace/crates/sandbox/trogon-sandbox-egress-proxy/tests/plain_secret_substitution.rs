@@ -6,14 +6,16 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use trogon_sandbox_contract::{AllowRange, NetworkPolicy};
+use trogon_sandbox_contract::{AllowRange, EgressAllowance, EgressCarriage, EgressRecord, LeaseId, NetworkPolicy};
 use trogon_sandbox_contract::{
     DomainPattern, InjectHosts, InjectMethod, InjectMethodSet, InjectPathPrefix, InjectScope, SecretName,
 };
-use trogon_sandbox_egress_proxy::SecretSubstitution;
 use trogon_sandbox_egress_proxy::ingress::{ListenAddress, Listener, ProxyToken};
 use trogon_sandbox_egress_proxy::server::{BoundAddress, ProxyServer, ProxyServerBuilder};
 use trogon_sandbox_egress_proxy::tls_ca::{PermittedDomains, SandboxCa, install_default_crypto_provider};
+use trogon_sandbox_egress_proxy::{
+    EgressRecorder, SecretSubstitution, ViolationPublishError, ViolationSink, default_record_rate_limit,
+};
 use trogon_sandbox_protocol::{RealValue, SentinelRegistry};
 
 const TOKEN: &str = "lease-token-value";
@@ -430,5 +432,70 @@ async fn each_plain_request_on_a_kept_alive_connection_is_scoped_on_its_own() ->
     assert!(!outside.contains("real-secret-value"), "{outside}");
     assert!(capture_at(&captured, 2)?.contains("tok=real-secret-value"));
     server.shutdown(std::time::Duration::from_millis(200)).await?;
+    Ok(())
+}
+
+#[derive(Default)]
+struct RecordSink {
+    payloads: Mutex<Vec<(String, Vec<u8>)>>,
+}
+
+#[async_trait::async_trait]
+impl ViolationSink for RecordSink {
+    async fn publish(&self, subject: String, payload: Vec<u8>) -> Result<(), ViolationPublishError> {
+        self.payloads
+            .lock()
+            .map_err(|_| ViolationPublishError("record lock poisoned".to_string()))?
+            .push((subject, payload));
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_substituted_plain_request_is_recorded_with_its_binding_and_no_secret() -> TestResult {
+    let (registry, sentinel) = registry("127.0.0.1")?;
+    let (port, _captured) = upstream().await?;
+    let sink = Arc::new(RecordSink::default());
+    let recorder = Arc::new(EgressRecorder::new(
+        LeaseId::new("lease-1"),
+        sink.clone(),
+        default_record_rate_limit(),
+    ));
+    let (server, proxy) = start(|b| {
+        b.secrets(SecretSubstitution::new(registry))
+            .plaintext_inject(true)
+            .records(recorder)
+    })
+    .await?;
+
+    let mut body = vec![b'x'; 9 * 1024 * 1024];
+    body.extend_from_slice(sentinel.as_bytes());
+    let tail = format!("Content-Length: {}\r\n", body.len());
+    let reply = exchange(proxy, port, &tail, &body, false).await?;
+    assert!(reply.starts_with("HTTP/1.1 200 "), "{reply}");
+    server.shutdown(std::time::Duration::from_millis(200)).await?;
+
+    let published = sink.payloads.lock().map_err(|_| "record lock poisoned")?.clone();
+    let [(subject, payload)] = published.as_slice() else {
+        return Err(format!("expected one request record, got {}", published.len()).into());
+    };
+    assert_eq!(subject, "sandbox.egress.record.lease-1");
+    let text = String::from_utf8_lossy(payload);
+    assert!(
+        !text.contains(&sentinel) && !text.contains("real-secret-value"),
+        "{text}"
+    );
+    let record: EgressRecord = serde_json::from_slice(payload)?;
+    assert_eq!(record.carried, EgressCarriage::Plain);
+    assert_eq!(
+        record.allowed_by,
+        EgressAllowance::AllowRange {
+            range: AllowRange::new("127.0.0.0/8")?,
+        }
+    );
+    assert_eq!(record.bindings, vec![SecretName::new("api")?]);
+    let request = record.request.ok_or("expected the request")?;
+    assert_eq!((request.method(), request.target()), ("POST", "/submit"));
+    assert_eq!((record.host.as_deref(), record.port), (Some("127.0.0.1"), port));
     Ok(())
 }

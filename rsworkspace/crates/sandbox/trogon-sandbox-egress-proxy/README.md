@@ -14,12 +14,52 @@ it, deny it, or rewrite it.
 - Credentials come from the credential broker through `BrokerCredentialSource`, which wraps
   `trogon-sandbox-credential-client`. AWS requests are re-signed with SigV4 and OIDC tokens are minted for the
   sandbox identity.
-- Refused requests are reported to a `ViolationSink`, and a `Decider` can judge requests the static policy
-  leaves open, over NATS or in process.
+- Refused requests are reported to a `ViolationSink`, allowed ones to an `EgressRecorder` (see below), and a
+  `Decider` can judge requests the static policy leaves open, over NATS or in process.
 - `ProxyServer` embeds the proxy in a process. The `trogon-sandbox-egress-proxyd` binary runs it as a daemon
   configured from the environment.
 
 TLS uses `rustls` with the `aws-lc-rs` provider.
+
+## Records of allowed traffic
+
+Violations say what a sandbox tried and was refused. An `EgressRecorder`
+records what it was let through, as one JSON `EgressRecord` per allowed
+connection and per request the proxy read, on `sandbox.egress.record.{lease_id}`.
+That subject is apart from `sandbox.egress.violation.{lease_id}`, so violation
+subscribers and their rate limits do not change. The daemon publishes records
+whenever it publishes violations.
+
+| Field | Holds |
+| --- | --- |
+| `lease_id` | The lease the proxy serves. |
+| `host`, `port` | The sniffed SNI or proxy target, and the port. `host` is absent when there was none. |
+| `dest_ip` | The address dialed, absent when the proxy did not resolve the name itself. |
+| `allowed_by` | What let the connection through, tagged by `kind`: `domain_rule` with the first matching `domain`, `allow_range` with the `range`, `allow_all`, or `decider`. |
+| `carried` | `spliced` (relayed unread), `terminated` (TLS ended at the proxy) or `plain` (plain HTTP). |
+| `request` | On a request record: the `method` and the `target` with its query and fragment cut off. |
+| `bindings` | The names of the secret bindings whose sentinel was swapped for the real value in the request, including the AWS binding a request was re-signed with. |
+| `credential` | The credential a rule added: `transform` with its `pull_secret_id`, or `oidc_token` for a forward rule. |
+| `dropped_before` | How many records the rate limit dropped since the previous one published. |
+| `at` | When it was recorded, as serde's `SystemTime` (`secs_since_epoch`, `nanos_since_epoch`). |
+
+A spliced or terminated connection gets a connection record when it is carried,
+and each request read on a terminated one gets a request record once its
+exchange ends. Plain HTTP requests are admitted one by one and get only request
+records.
+
+What a record does not promise:
+
+- It never holds a secret value, a sentinel, or a query string. Names only.
+- It is not signed or chained, and delivery is best effort: a record that fails
+  to publish is logged and dropped.
+- Records with no credential share a per-lease limit of 100 every 10 seconds.
+  The rest are counted in the next record's `dropped_before`, not sent. A
+  request that carried a binding or a rule's credential is always recorded.
+- A request record says what was sent, not that the upstream accepted it.
+- Bindings substituted in a streamed body are listed only when the exchange
+  finished; a request that failed midway lists the ones in its head.
+- Refusals stay on the violation subject and are not recorded here.
 
 The `fuzzing` feature exposes `fuzz_support`, entry points that feed untrusted bytes to the HTTP request
 parsers. It is for fuzz targets and is not meant for production builds.
