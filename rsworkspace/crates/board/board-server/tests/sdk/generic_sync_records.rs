@@ -71,6 +71,200 @@ impl Connector {
             .bearer_auth(token)
             .json(&json!({"watch":{},"sync":[{"key":key,"platform":platform}]}))
     }
+
+    fn import(&self, body: &Value) -> RequestBuilder {
+        self.http
+            .post(format!("{}/sync/imports", self.fixture.mount))
+            .bearer_auth(&self.token)
+            .json(body)
+    }
+
+    async fn read(&self, path: &str) -> anyhow::Result<Value> {
+        Ok(self
+            .http
+            .get(format!("{}{path}", self.fixture.mount))
+            .bearer_auth(&self.token)
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?)
+    }
+}
+
+fn author(id: &str, name: &str) -> Value {
+    json!({"id":format!("{KEY}:user:{id}"),"handle":id,"name":name,"avatar":null,"isBot":false})
+}
+
+fn generic_post() -> Value {
+    json!({"op":"post","from":KEY,"channel":CHANNEL,"id":"generic-root-event",
+        "text":format!("Hello @[{KEY}:user:mentioned-person]"),
+        "author":author("author-person", "External author"),
+        "mentioned":[author("mentioned-person", "Mentioned person"),author("unmentioned-person", "Unmentioned person")],
+        "labels":{"source":"generic-provider"},"noSync":true,
+        "origin":{"channel":format!("{KEY}:workspace/project"),"thread":format!("{KEY}:workspace/project:discussion"),
+            "message":"comment/one","subthread":format!("{KEY}:review/discussion"),"context":"grouped parent"}})
+}
+
+#[tokio::test]
+async fn generic_import_retains_provenance_mentions_files_and_platform_lookups() -> anyhow::Result<()> {
+    let connector = Connector::start().await?;
+    connector
+        .register(&connector.token, KEY, "another-provider")
+        .send()
+        .await?
+        .error_for_status()?;
+    let uploaded: Value = connector
+        .http
+        .post(format!("{}/attachments", connector.fixture.mount))
+        .bearer_auth(&connector.token)
+        .header("x-board-filename", "external.txt")
+        .header("content-type", "text/plain")
+        .body("external bytes")
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let attachment = uploaded["attachment"]["id"].as_str().context("uploaded file ID")?;
+    let mut input = generic_post();
+    input["attachments"] = json!([attachment]);
+    input["author"]["avatar"] = json!("http://example.invalid/untrusted-avatar");
+    let response = connector.import(&input).send().await?;
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "a generic platform import uses the stock body without a source field: {}",
+        response.text().await?
+    );
+    let found: Value = connector
+        .http
+        .get(format!("{}/sync/find", connector.fixture.mount))
+        .bearer_auth(&connector.token)
+        .query(&[
+            ("thread", format!("{KEY}:workspace/project:discussion")),
+            ("message", "comment/one".into()),
+        ])
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    let root = found["message"].as_str().context("generic imported message")?;
+    assert_eq!(found["thread"], root);
+    let read = connector.read(&format!("/messages/{root}")).await?;
+    let message = &read["message"];
+    assert_eq!(message["text"], format!("Hello @[machine+{KEY}:user:mentioned-person]"));
+    assert_eq!(message["by"]["actor"], format!("machine+{KEY}:user:author-person"));
+    assert_eq!(message["by"]["principal"], "machine");
+    assert_eq!(message["from"], KEY);
+    assert_eq!(message["origin"], input["origin"]);
+    assert_eq!(message["labels"], input["labels"]);
+    assert_eq!(message["author"]["name"], "External author");
+    assert_eq!(message["author"]["kind"], "external");
+    assert!(message["author"]["avatar"].is_null());
+    assert!(message["author"]["via"].is_object());
+    assert_eq!(message["attachments"][0]["id"], attachment);
+    let actors = connector.read("/actors").await?;
+    let actors = actors["actors"].as_array().context("actor directory")?;
+    assert!(
+        actors
+            .iter()
+            .any(|actor| actor["id"] == format!("machine+{KEY}:user:mentioned-person")
+                && actor["name"] == "Mentioned person")
+    );
+    assert!(
+        !actors
+            .iter()
+            .any(|actor| actor["id"] == format!("machine+{KEY}:user:unmentioned-person"))
+    );
+    let mut retry = input.clone();
+    retry["origin"] = Value::Null;
+    for field in ["labels", "mentioned", "attachments"] {
+        retry.as_object_mut().context("import body")?.remove(field);
+    }
+    let repeated: Value = connector
+        .import(&retry)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(repeated["message"], root);
+    let by_post: Value = connector
+        .http
+        .get(format!("{}/sync/find", connector.fixture.mount))
+        .bearer_auth(&connector.token)
+        .query(&[("post", "generic-root-event")])
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(by_post, found);
+    connector.opt_in(false).await?;
+    assert_eq!(connector.import(&retry).send().await?.status(), StatusCode::FORBIDDEN);
+    Ok(())
+}
+
+#[tokio::test]
+async fn generic_callback_null_provenance_does_not_relax_required_fields_or_caller_authority() -> anyhow::Result<()> {
+    let connector = Connector::start().await?;
+    connector
+        .register(&connector.token, KEY, "another-provider")
+        .send()
+        .await?
+        .error_for_status()?;
+    let mut input = generic_post();
+    input["from"] = Value::Null;
+    input["origin"] = Value::Null;
+    input["id"] = json!("generic-callback-write");
+    let response = connector.import(&input).send().await?;
+    let status = response.status();
+    let body: Value = response.json().await?;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "a callback may write without platform provenance: {body}"
+    );
+    let id = body["message"].as_str().context("callback message")?;
+    let read = connector.read(&format!("/messages/{id}")).await?;
+    assert!(read["message"]["from"].is_null());
+    assert!(read["message"]["origin"].is_null());
+    assert_eq!(read["message"]["by"]["profile"], format!("{KEY}:user:author-person"));
+    for field in ["from", "author"] {
+        let mut malformed = input.clone();
+        malformed.as_object_mut().context("import body")?.remove(field);
+        assert_eq!(
+            connector.import(&malformed).send().await?.status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+    for field in ["subthread", "context"] {
+        let mut malformed = generic_post();
+        malformed["origin"].as_object_mut().context("origin")?.remove(field);
+        assert_eq!(
+            connector.import(&malformed).send().await?.status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
+    for request in [
+        connector.import(&input).header("x-board-can", format!("{CHANNEL}=all")),
+        connector.import(&input).header("x-board-profile", "another-profile"),
+    ] {
+        assert_eq!(request.send().await?.status(), StatusCode::FORBIDDEN);
+    }
+    let mut without_id = input.clone();
+    without_id.as_object_mut().context("import body")?.remove("id");
+    let generated: Value = connector
+        .import(&without_id)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_ne!(generated["message"], id);
+    Ok(())
 }
 
 #[tokio::test]
