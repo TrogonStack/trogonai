@@ -61,6 +61,7 @@ mod stall;
 pub mod stream;
 mod stream_decode;
 pub mod stream_trace;
+mod title_model;
 mod tool_call_ids;
 mod tool_result;
 pub mod trace;
@@ -163,6 +164,7 @@ pub use sse::{FixedSource, SseError, SseReadError, SseReader, SseSource};
 pub use stall::StallWindow;
 pub use stream::{MAX_EVENT_LINE_BYTES, StreamDecoder, expected_provider_tool, first_json_string_value};
 pub use stream_trace::{SseEventType, StreamDiagnostics, StreamStateAnomaly, finish_reason_label};
+pub use title_model::title_model;
 pub use tool_call_ids::{ToolCallIdError, ToolCallProjection, portable as portable_tool_call_id};
 pub use trace::{
     CallOrigin, GatewayDiagnostics, MAX_FAILURE_BYTES, MAX_MODEL_BYTES, MAX_REQUEST_SHAPE_BYTES,

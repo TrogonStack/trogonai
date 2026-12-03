@@ -52,6 +52,7 @@ fn maybe_start_ask_title_task_native<T: HttpTransport + Clone + 'static>(
     if !setting_enabled || !fresh_session {
         return None;
     }
+    let title_model = ModelId::new(trogonai_harness_gateway::title_model(ctx.provider)?).ok()?;
     if ctx
         .session
         .lock()
@@ -69,7 +70,6 @@ fn maybe_start_ask_title_task_native<T: HttpTransport + Clone + 'static>(
     if ctx.credential_source != Some(CredentialSource::HostManaged) && ctx.api_key.is_empty() {
         return None;
     }
-    let title_model = title_model(ctx.provider, &ctx.model)?;
     // The title goes to the provider the session runs on, with that
     // provider's own credential. The launch gateway provider reads whatever
     // credential is active, so it is used only when the session is on the
@@ -94,19 +94,6 @@ fn maybe_start_ask_title_task_native<T: HttpTransport + Clone + 'static>(
     }
 
     spawn_title_task(provider, session_id, title_model, excerpt.to_owned())
-}
-
-/// The model a session on `provider` is titled with: each built-in route's
-/// own fast title model, or, on a configured provider, the session's model,
-/// since that is the one model the provider is known to serve.
-fn title_model(provider: ProviderId, session_model: &str) -> Option<ModelId> {
-    let model = match provider {
-        ProviderId::Gateway => trogonai_harness_gateway::TITLE_MODEL,
-        ProviderId::Codex => trogonai_harness_gateway::CODEX_TITLE_MODEL,
-        ProviderId::Grok => trogonai_harness_gateway::GROK_TITLE_MODEL,
-        ProviderId::Configured(_) => session_model,
-    };
-    ModelId::new(model).ok()
 }
 
 /// Joins a bounded title task and installs the generated title unless the
