@@ -15,7 +15,9 @@ use trogon_decider_nats::{StreamSubject, ensure_stream, subject_current_position
 use crate::{Store, board_id};
 
 mod constants;
+mod inbox;
 use constants::{LEASE_MS, MAX_TRIES, PREFIX, RETRIES, STREAM, WAKE_RETRY_MS};
+pub use inbox::{InboxDisposition, InboxEvent, InboxMatch, InboxPushInput};
 
 pub type WatchDefinitions = BTreeMap<String, String>;
 
