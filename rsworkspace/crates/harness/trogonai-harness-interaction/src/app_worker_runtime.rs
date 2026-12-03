@@ -51,7 +51,10 @@ pub fn batch_contains_interrupted_closure(events: &[CancellationEvent<'_>], id: 
         };
         match lifecycle {
             ToolLifecycleEvent::Terminal(terminal) => {
-                terminal.outcome.kind == ToolOutcomeKind::Cancelled && terminal.id == *id
+                matches!(
+                    terminal.outcome.kind,
+                    ToolOutcomeKind::Cancelled | ToolOutcomeKind::Unknown
+                ) && terminal.id == *id
             }
             ToolLifecycleEvent::TurnFinished(finished) => {
                 finished.outcome == TurnPresentationOutcome::Interrupted && finished.turn == id.turn

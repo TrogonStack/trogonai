@@ -1687,6 +1687,10 @@ impl<'a> KeptAnswer<'a> {
 
 /// Closes the row of the call a person stopped the turn during.
 ///
+/// `label` says how it ended: [`DeniedStatusLabel::Cancelled`] for a call that
+/// never ran, [`DeniedStatusLabel::Unknown`] for one stopped after it was
+/// dispatched, which may already have taken effect.
+///
 /// All three are the step's record here: the ending goes on to persist that record, so a row it
 /// never wrote down would go missing, and a row without its block is drawn outside the run it
 /// was part of.
@@ -1703,8 +1707,9 @@ pub fn settle_stopped_call(
     statuses: &mut ProvisionalToolStatuses,
     start: AuthoritativeStart,
     call: &ToolCall,
+    label: &DeniedStatusLabel,
 ) -> Result<(), LifecycleDeliveryFailedError> {
-    statuses.finish_denied_call(rows, call, start, None, &DeniedStatusLabel::Cancelled)?;
+    statuses.finish_denied_call(rows, call, start, None, label)?;
     Ok(())
 }
 
@@ -1741,7 +1746,13 @@ pub fn settle_stopped_step(
     queued: &[BatchCall<'_>],
 ) -> Result<(), LifecycleDeliveryFailedError> {
     trace_cancel_observed(seams.recording.tracer, seams.recording.trace_context, true);
-    settle_stopped_call(seams.recording.rows, seams.statuses, start, call)?;
+    settle_stopped_call(
+        seams.recording.rows,
+        seams.statuses,
+        start,
+        call,
+        &DeniedStatusLabel::Cancelled,
+    )?;
     finish_pending_parallel_cancelled(seams.statuses, seams.recording.rows, seams.output, queued)?;
     seams.suffix.drain_pending_feedback(seams.batch);
     Ok(())

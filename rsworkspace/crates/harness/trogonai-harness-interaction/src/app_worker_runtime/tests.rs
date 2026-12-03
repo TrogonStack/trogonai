@@ -317,6 +317,23 @@ fn only_a_matching_cancelled_terminal_closes_a_tool_start() {
 }
 
 #[test]
+fn a_terminal_whose_outcome_is_unknown_closes_a_tool_start() {
+    let id = lifecycle_id(7, "call");
+    let unknown = ToolLifecycleEvent::Terminal(FinishedTool {
+        id: id.clone(),
+        outcome: ToolOutcome::new(ToolOutcomeKind::Unknown, "may have executed"),
+        result: None,
+        result_memory: None,
+        command_artifact_handle: None,
+    });
+
+    assert!(batch_contains_interrupted_closure(
+        &[CancellationEvent::ToolLifecycle(&unknown)],
+        &id
+    ));
+}
+
+#[test]
 fn an_interrupted_turn_closes_only_tools_from_that_turn() {
     let closure = interrupted_turn(7);
 
