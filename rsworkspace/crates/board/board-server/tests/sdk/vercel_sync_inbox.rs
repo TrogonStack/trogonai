@@ -340,3 +340,140 @@ async fn linked_slack_inbox_validates_the_entire_batch_before_persistence() -> a
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn linked_slack_inbox_withholds_revoked_channels_without_blocking_authorized_threads() -> anyhow::Result<()> {
+    let inbox = InboxFixture::start().await?;
+    let sibling = "support/slack-inbox-other";
+    let external_channel = format!("{KEY}:C0456DEF");
+    let external_thread = format!("{external_channel}:1730000000.000009");
+    inbox.mutate(json!({"createChannel":sibling})).await?;
+    for (id, grantee, permissions) in [
+        (
+            "inbox-sibling-manager",
+            json!({"person":"owner"}),
+            vec!["PERMISSION_READ", "PERMISSION_POST", "PERMISSION_MANAGE"],
+        ),
+        (
+            "inbox-sibling-connector",
+            json!({"workload":"machine"}),
+            vec!["PERMISSION_READ", "PERMISSION_POST"],
+        ),
+    ] {
+        inbox
+            .mutate(json!({"grant":{
+                "id":id,"pattern":sibling,"grantee":grantee,"permissions":permissions
+            }}))
+            .await?;
+    }
+    let sync = |enabled| {
+        json!({"setConnectorSync":{
+            "channel":sibling,"workloadId":"machine","key":KEY,"enabled":enabled
+        }})
+    };
+    inbox.mutate(sync(true)).await?;
+    inbox
+        .http
+        .post(format!("{}/sync/imports", inbox.fixture.mount))
+        .bearer_auth(&inbox.machine)
+        .json(&json!({
+            "op":"post","channel":sibling,"from":KEY,"id":"inbox-sibling-root",
+            "source":{"key":KEY,"channel":external_channel,"thread":external_thread},
+            "text":"Sibling inbox fixture","noSync":false,
+            "author":{"id":format!("{KEY}:user:U0123ABC"),"handle":"ada","name":"Ada",
+                "avatar":null,"isBot":false},
+            "origin":{"channel":external_channel,"thread":external_thread,
+                "message":"1730000000.000009","subthread":null,"context":null}
+        }))
+        .send()
+        .await?
+        .error_for_status()?;
+    inbox.register().await?;
+    let mut revoked = event();
+    revoked["id"] = json!("sibling-first");
+    revoked["event"]["channel"] = json!(external_channel);
+    revoked["event"]["thread"] = json!(external_thread);
+    let mut newest = revoked.clone();
+    newest["id"] = json!("sibling-newest");
+    newest["event"]["message"] = json!("1730000000.000004");
+    accepted(
+        inbox
+            .http
+            .post(&inbox.inbox)
+            .bearer_auth(&inbox.machine)
+            .json(&json!({"events":[revoked,event(),newest]}))
+            .send()
+            .await?,
+    )
+    .await?;
+    let before = accepted(inbox.http.get(&inbox.inbox).bearer_auth(&inbox.machine).send().await?).await?;
+    let revoked_entry = before["events"]
+        .as_array()
+        .context("all inbox history")?
+        .first()
+        .context("newest sibling event")?;
+    let revoked_ack = json!({"id":revoked_entry["id"],"lease":"wrong-channel-lease"});
+    inbox.mutate(sync(false)).await?;
+    let leased = accepted(inbox.next().bearer_auth(&inbox.machine).send().await?).await?;
+    let leased = leased["items"].as_array().context("authorized inbox lease")?;
+    assert_eq!(leased.len(), 1);
+    assert_eq!(leased[0]["event"], event()["event"]);
+    let history = accepted(
+        inbox
+            .http
+            .get(&inbox.inbox)
+            .bearer_auth(&inbox.machine)
+            .query(&[("limit", "1")])
+            .send()
+            .await?,
+    )
+    .await?;
+    let history = history["events"].as_array().context("authorized inbox history")?;
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0]["event"], event()["event"]);
+    forbidden(
+        inbox
+            .http
+            .post(&inbox.inbox)
+            .bearer_auth(&inbox.machine)
+            .json(&json!({"events":[revoked]})),
+    )
+    .await?;
+    forbidden(inbox.ack(&revoked_ack)?.bearer_auth(&inbox.machine)).await?;
+    accepted(inbox.ack(&leased[0])?.bearer_auth(&inbox.machine).send().await?).await?;
+    let history = accepted(
+        inbox
+            .http
+            .get(&inbox.inbox)
+            .bearer_auth(&inbox.machine)
+            .query(&[("limit", "500")])
+            .send()
+            .await?,
+    )
+    .await?;
+    assert_eq!(history["events"].as_array().context("maximum history limit")?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn linked_slack_inbox_rejects_null_ack_errors_without_settling_the_lease() -> anyhow::Result<()> {
+    let inbox = InboxFixture::start().await?;
+    inbox.register().await?;
+    accepted(inbox.push().bearer_auth(&inbox.machine).send().await?).await?;
+    let leased = accepted(inbox.next().bearer_auth(&inbox.machine).send().await?).await?;
+    let item = leased["items"]
+        .as_array()
+        .and_then(|items| items.first())
+        .context("ack fixture lease")?;
+    let id = item["id"].as_str().context("ack fixture ID")?;
+    let invalid = inbox
+        .http
+        .post(format!("{}/{id}/ack", inbox.inbox))
+        .bearer_auth(&inbox.machine)
+        .json(&json!({"lease":item["lease"],"error":null}))
+        .send()
+        .await?;
+    assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+    accepted(inbox.ack(item)?.bearer_auth(&inbox.machine).send().await?).await?;
+    Ok(())
+}
