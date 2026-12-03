@@ -361,6 +361,8 @@ pub struct Board {
     watchers: BTreeMap<String, Watcher>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     connector_sync: BTreeMap<ChannelPath, BTreeMap<String, PrincipalId>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    connector_sources: BTreeMap<PrincipalId, BTreeMap<ExternalChannel, ConnectorSourceBinding>>,
 }
 
 struct GrantEntry<'a> {
@@ -402,15 +404,19 @@ impl Board {
 
     pub fn connector_source_channel(
         &self,
-        _workload: &PrincipalId,
-        _key: &str,
-        _external_channel: &str,
+        workload: &PrincipalId,
+        key: &str,
+        external_channel: &str,
     ) -> Option<&ChannelPath> {
-        None
+        self.connector_sources
+            .get(workload)?
+            .get(external_channel)
+            .filter(|binding| binding.key() == key)
+            .map(ConnectorSourceBinding::channel)
     }
 
     pub fn connector_sources(&self) -> impl Iterator<Item = &ConnectorSourceBinding> {
-        std::iter::empty()
+        self.connector_sources.values().flat_map(BTreeMap::values)
     }
 
     pub fn grants(&self) -> impl Iterator<Item = &Grant> {
@@ -500,7 +506,28 @@ impl Board {
                 }
                 Ok(BoardEvent::ConnectorSyncChanged(change.clone()))
             }
-            BoardAction::SetConnectorSource(_) => Err(BoardError::ConnectorSourceOptInMissing),
+            BoardAction::SetConnectorSource(change) => {
+                let binding = change.binding();
+                if !self.channels.contains(binding.channel()) {
+                    return Err(BoardError::ConnectorSyncChannelMissing);
+                }
+                if matches!(change, ConnectorSourceChange::Bind(_))
+                    && self.connector_sync_workload(binding.channel(), binding.key()) != Some(binding.workload_id())
+                {
+                    return Err(BoardError::ConnectorSourceOptInMissing);
+                }
+                if self
+                    .connector_source_channel(
+                        binding.workload_id(),
+                        binding.key(),
+                        binding.external_channel().as_str(),
+                    )
+                    .is_some_and(|channel| channel != binding.channel())
+                {
+                    return Err(BoardError::ConnectorSourceConflict);
+                }
+                Ok(BoardEvent::ConnectorSourceChanged(change.clone()))
+            }
             BoardAction::RegisterWatcher(watcher) => {
                 watcher.validate()?;
                 if self.watchers.contains_key(&watcher.id) {
@@ -543,8 +570,36 @@ impl Board {
                         self.connector_sync.remove(&change.channel);
                     }
                 }
+                if !change.enabled
+                    && let Some(sources) = self.connector_sources.get_mut(&change.workload_id)
+                {
+                    sources.retain(|_, binding| binding.channel() != &change.channel || binding.key() != change.key);
+                    if sources.is_empty() {
+                        self.connector_sources.remove(&change.workload_id);
+                    }
+                }
             }
-            BoardEvent::ConnectorSourceChanged(_) => {}
+            BoardEvent::ConnectorSourceChanged(change) => match change {
+                ConnectorSourceChange::Bind(binding) => {
+                    self.connector_sources
+                        .entry(binding.workload_id().clone())
+                        .or_default()
+                        .insert(binding.external_channel().clone(), binding.clone());
+                }
+                ConnectorSourceChange::Unbind(binding) => {
+                    if let Some(sources) = self.connector_sources.get_mut(binding.workload_id()) {
+                        if sources
+                            .get(binding.external_channel())
+                            .is_some_and(|existing| existing.channel() == binding.channel())
+                        {
+                            sources.remove(binding.external_channel());
+                        }
+                        if sources.is_empty() {
+                            self.connector_sources.remove(binding.workload_id());
+                        }
+                    }
+                }
+            },
             BoardEvent::WatcherRegistered(watcher) => {
                 self.watchers.insert(watcher.id.clone(), (**watcher).clone());
             }
