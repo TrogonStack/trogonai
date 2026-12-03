@@ -186,7 +186,12 @@ impl Native {
             .error_for_status()?
             .json()
             .await?;
-        Ok(value["events"].as_array().context("audit events")?.clone())
+        Ok(value
+            .get("events")
+            .map(|events| events.as_array().context("audit events"))
+            .transpose()?
+            .cloned()
+            .unwrap_or_default())
     }
 }
 
@@ -216,7 +221,7 @@ async fn native_source_bindings_are_owned_by_exact_channel_managers_and_clear_wi
     native
         .mutate(owner, change("bind", CHANNEL, "machine", KEY, EXTERNAL), StatusCode::OK)
         .await?;
-    assert_eq!(native.bindings(owner).await?, [binding.clone()]);
+    assert_eq!(native.bindings(owner).await?, std::slice::from_ref(&binding));
     assert!(native.bindings(&native.auth.0.observer).await?.is_empty());
     assert!(native.bindings(&native.auth.0.machine_credential()).await?.is_empty());
     assert!(

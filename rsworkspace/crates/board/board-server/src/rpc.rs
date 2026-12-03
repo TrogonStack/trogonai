@@ -11,6 +11,7 @@ use board_runtime::schema::SchemaError;
 use board_runtime::tasks::{PlanNeed, PlanTask};
 use t::TaskCommand as Cmd;
 mod collaboration;
+mod connector_sources;
 mod enqueue;
 mod issue_artifacts;
 mod issue_catalog;
@@ -128,7 +129,9 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
                 Some(AccessError::Board(
                     error @ (b::BoardError::InvalidConnectorSyncKey
                     | b::BoardError::ConnectorSyncChannelMissing
-                    | b::BoardError::ConnectorSyncConflict),
+                    | b::BoardError::ConnectorSyncConflict
+                    | b::BoardError::ConnectorSourceConflict
+                    | b::BoardError::ConnectorSourceOptInMissing),
                 )) => Some(error),
                 _ => None,
             });
@@ -140,7 +143,9 @@ pub(crate) fn service_error(error: anyhow::Error) -> ConnectError {
                 b::BoardError::BoardExists
                 | b::BoardError::ChannelExists
                 | b::BoardError::GrantExists
-                | b::BoardError::ConnectorSyncConflict => ErrorCode::AlreadyExists,
+                | b::BoardError::ConnectorSyncConflict
+                | b::BoardError::ConnectorSourceConflict => ErrorCode::AlreadyExists,
+                b::BoardError::ConnectorSourceOptInMissing => ErrorCode::FailedPrecondition,
                 _ => ErrorCode::InvalidArgument,
             };
             return ConnectError::new(code, e.to_string());
@@ -836,7 +841,9 @@ impl Gateway {
             },
             MutateBoardAction::Grant(g) => b::BoardAction::Grant(grant(*g)?),
             MutateBoardAction::RevokeGrantId(grant_id) => b::BoardAction::Revoke { grant_id },
-            MutateBoardAction::SetConnectorSource(_) => return Err(denied()),
+            MutateBoardAction::SetConnectorSource(change) => {
+                self.connector_source_change(&p.board_id, &caller, *change).await?
+            }
             MutateBoardAction::SetConnectorSync(change) => {
                 let channel = change.channel.parse::<b::ChannelPath>().map_err(invalid)?;
                 let state = self.store.board_state(&p.board_id).await.map_err(service_error)?;
@@ -1064,6 +1071,7 @@ impl Gateway {
             name: board.name().ok_or_else(|| missing("board not found"))?.into(),
             id,
             channels,
+            connector_sources: connector_sources::visible(&board, &caller.access),
             ..Default::default()
         };
         if request.include_activity.unwrap_or_default() {
