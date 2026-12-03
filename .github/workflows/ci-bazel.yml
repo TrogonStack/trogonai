@@ -22,9 +22,8 @@ env:
   FULL_BAZEL: &full-bazel ${{ github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'ci:full') }}
 
 jobs:
-  # Trusted runs send the job that does their Bazel work straight to the
-  # sunny-go self-hosted runners: verify on full runs, and the result job's
-  # package and workflow validation on the rest. The organization's hosted
+  # Trusted runs send the result job's package and workflow validation
+  # straight to the sunny-go self-hosted runners. The organization's hosted
   # queue is the bottleneck on the Free plan, and a selection job in front
   # would itself wait in that line, so nothing is placed by asking which
   # runner is idle. A job waits for a self-hosted slot instead of a hosted
@@ -32,12 +31,17 @@ jobs:
   # a runner that holds the private cache.
   #
   # Self-hosted needs all three: a trusted run, a first attempt, and the
-  # SELF_HOSTED_RUNNERS repository variable not set to off. A rerun, including
-  # the one watch-self-hosted-queue starts, lands on hosted runners, and
-  # setting the variable to off sends every job there at once.
+  # SELF_HOSTED_RUNNERS repository variable not set to off. A rerun lands on
+  # hosted runners, and setting the variable to off sends every job there at
+  # once.
+  #
+  # verify stays hosted for now: the sunny-go shared Bazel repository cache
+  # holds files the runner user cannot read, so crate actions fail with
+  # Permission denied before a test runs. Route it back once the runner
+  # image makes the shared cache readable; see FOLLOWUP.internal.trogonai.md.
   verify:
     if: *full-bazel
-    runs-on: &trusted-runner ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -148,27 +152,6 @@ jobs:
       - name: Remove Bazel cache config
         if: ${{ always() }}
         run: mise run --skip-tools github:workflows:ci-bazel:cache-config-cleanup
-
-  # Nothing reserves a self-hosted runner for verify, so it can wait behind
-  # another run, or for up to 24 hours if every self-hosted runner goes
-  # offline. Past the limit this cancels the run and has ci-requeue.yml run it
-  # again. The requeued run is attempt 2, so verify falls back to hosted.
-  watch-self-hosted-queue:
-    if: ${{ (github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'ci:full')) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    permissions:
-      actions: write
-    steps:
-      - name: Watch verify's queue
-        uses: TrogonStack/github-actions/actions/runs-on-fallback-watch-queue@5a31768301365e9980bb9e5f020155b694a8148c # runs-on-fallback-watch-queue@v0.0.1
-        with:
-          job-name: verify
-          # A verify takes about 16 minutes, so a job that lost its runner to
-          # another run usually gets one back sooner than this.
-          queue-limit-seconds: '1200'
-          max-run-attempts: '3'
-          requeue-workflow: ci-requeue.yml
 
   # The gate writes to the storage branch and comments on the pull request, so
   # it runs apart from verify, which keeps a read-only token.
@@ -335,7 +318,7 @@ jobs:
     # actionlint, and on a full run it only reads the other jobs' results.
     # Either way it is the required check, so it waits for a self-hosted slot
     # rather than for the hosted queue.
-    runs-on: *trusted-runner
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
