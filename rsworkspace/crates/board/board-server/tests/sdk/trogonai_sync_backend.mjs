@@ -42,8 +42,9 @@ class Provider extends SyncProvider {
 
 let callbacks = 0;
 let result;
+const appURL = 'http://board-sync.fixture.invalid/api/board';
 const { team, backend } = trogonBoard({
-  url: 'http://board-sync.fixture.invalid/api/board',
+  url: appURL,
   basePath: '/api/board',
   gateway: {
     url: settings.url,
@@ -65,6 +66,20 @@ const { team, backend } = trogonBoard({
     }),
   },
 });
+
+const discovery = z.object({
+  url: z.string().url(),
+  audience: z.string(),
+  sync: z.array(z.object({ key: z.string(), platform: z.string() })),
+});
+const publicDiscovery = await team.fetch(new Request(appURL + '/'));
+assert.equal(publicDiscovery.status, 200);
+for (const body of [await team.discovery(), await publicDiscovery.json()]) {
+  const found = discovery.parse(body);
+  assert.equal(found.url, appURL);
+  assert.equal(found.audience, appURL);
+  assert.deepEqual(found.sync, [{ key: settings.key, platform: 'slack' }]);
+}
 
 if (settings.phase === 'revoked') {
   await assert.rejects(backend.runWatchers(), { status: 403, code: 'forbidden' });
