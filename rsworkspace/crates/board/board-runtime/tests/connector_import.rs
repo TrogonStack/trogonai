@@ -1293,3 +1293,64 @@ async fn generic_sync_can_react_label_and_link_native_messages_without_taking_ed
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn generic_distinct_subthreads_may_reuse_external_message_ids_without_reclaiming_exact_locations()
+-> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    let root = fixture
+        .store
+        .import_connector_root(BOARD, &fixture.connector, fixture.post())
+        .await?;
+    let mut reply = fixture.post();
+    reply.id = Some("different-subthread-same-external-message");
+    reply.origin = Some(
+        ConnectorOriginInput {
+            channel: Some("generic:room".into()),
+            thread: "generic:room:discussion".into(),
+            message: "message/one".into(),
+            subthread: Some("generic:room:discussion:other".into()),
+            context: None,
+        }
+        .try_into()?,
+    );
+    let reply = fixture
+        .store
+        .import_connector_reply(BOARD, &fixture.connector, &root.thread_id, reply)
+        .await?;
+    assert_ne!(root.message_id, reply.message_id);
+    assert_eq!(
+        fixture
+            .store
+            .find_connector_root(
+                BOARD,
+                &fixture.connector,
+                "generic:room:discussion",
+                Some("message/one")
+            )
+            .await?,
+        Some((root.thread_id.clone(), reply.message_id.clone()))
+    );
+    assert_eq!(
+        fixture
+            .store
+            .find_connector_root(
+                BOARD,
+                &fixture.connector,
+                "generic:room:discussion:other",
+                Some("message/one")
+            )
+            .await?,
+        Some((root.thread_id.clone(), reply.message_id))
+    );
+    let mut duplicate = fixture.post();
+    duplicate.id = Some("same-exact-subthread-cannot-be-reclaimed");
+    assert!(
+        fixture
+            .store
+            .import_connector_reply(BOARD, &fixture.connector, &root.thread_id, duplicate)
+            .await
+            .is_err()
+    );
+    Ok(())
+}
