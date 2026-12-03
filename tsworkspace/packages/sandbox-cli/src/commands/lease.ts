@@ -3,7 +3,9 @@ import {
   leaseId,
   Sandbox,
   wireSystemTimeToDate,
+  type NetworkPolicy,
   type ProviderKind,
+  type SandboxSpec,
 } from '@trogonai/sandbox-ws-client';
 import { Command } from 'commander';
 
@@ -18,6 +20,7 @@ import {
   summarizeImage,
 } from '../output.js';
 import { parseImageReference, parseKeyValueFlags, validateTagCount } from '../parsing.js';
+import { readWorkspaceReservation, type WorkspaceReservation } from '../workspace-reservation.js';
 
 const PROVIDER_KINDS: ProviderKind[] = [
   'k8s_micro_vm',
@@ -40,6 +43,12 @@ const PROVIDER_KINDS: ProviderKind[] = [
   'mock',
 ];
 
+const DARWIN_RELAY_ENDPOINTS = {
+  model: '192.0.2.1:8180',
+  gitFetch: '192.0.2.1:8181',
+  gitPush: '192.0.2.1:8182',
+} as const;
+
 function assertProviderKind(value: string): asserts value is ProviderKind {
   if (!(PROVIDER_KINDS as string[]).includes(value)) {
     throw new Error(`invalid --provider "${value}": expected one of ${PROVIDER_KINDS.join(', ')}`);
@@ -61,10 +70,32 @@ interface CreateOptions extends GlobalOptions {
   guest?: string;
   executionMode?: string;
   accelerator?: string;
+  workspaceReservation?: string;
+  darwinModelRelay?: boolean;
+  darwinGitFetchRelay?: boolean;
+  darwinGitPushRelay?: boolean;
   /** Commander sets these false for `--no-monitoring` / `--no-snapshots`. */
   monitoring: boolean;
   snapshots: boolean;
   detachJson?: boolean;
+}
+
+function checkManagedWorkspaceOptions(opts: CreateOptions): void {
+  if (opts.name !== undefined) {
+    throw new Error('--workspace-reservation cannot be combined with --name');
+  }
+  if (opts.provider.some((provider) => provider !== 'darwin_vm')) {
+    throw new Error('--workspace-reservation requires the darwin_vm provider');
+  }
+  if (
+    (opts.guest !== undefined && opts.guest !== 'darwin/arm64') ||
+    (opts.executionMode !== undefined && opts.executionMode !== 'native')
+  ) {
+    throw new Error('--workspace-reservation requires a native darwin/arm64 guest');
+  }
+  if (opts.networkPolicy !== undefined && opts.networkPolicy !== 'deny-all') {
+    throw new Error('--workspace-reservation requires --network-policy deny-all');
+  }
 }
 
 export function registerCreateCommand(program: Command): void {
@@ -77,6 +108,9 @@ export function registerCreateCommand(program: Command): void {
     .option('--env <k=v>', 'environment variable (repeatable)', collectFlag, [])
     .option('--timeout <ms>', 'lease TTL in milliseconds')
     .option('--network-policy <policy>', 'allow-all or deny-all')
+    .option('--darwin-model-relay', 'allow only the configured Darwin worker model relay')
+    .option('--darwin-git-fetch-relay', 'allow the managed Darwin workspace Git fetch relay')
+    .option('--darwin-git-push-relay', 'allow the managed Darwin workspace Git push relay')
     .option('--cpu-seconds <n>', 'CPU seconds quota')
     .option(
       '--require-cpu-time-limit',
@@ -84,6 +118,7 @@ export function registerCreateCommand(program: Command): void {
     )
     .option('--memory-mib <n>', 'memory quota in MiB')
     .option('--working-dir <path>', 'default working directory inside the guest')
+    .option('--workspace-reservation <file>', 'mount the workspace from a local Darwin slot reservation JSON file')
     .option('--guest <os/arch>', 'guest platform, e.g. darwin/arm64')
     .option('--execution-mode <mode>', 'guest execution mode (native)')
     .option('--accelerator <kind>', 'guest accelerator (metal)')
@@ -93,13 +128,40 @@ export function registerCreateCommand(program: Command): void {
     .option('--detach-json', 'print the full LeaseGranted JSON')
     .action(async (opts: CreateOptions, command: Command) => {
       const global = command.optsWithGlobals() as GlobalOptions;
-      if (opts.executionMode !== undefined && opts.guest === undefined) {
+      const relayEndpoints = [
+        ...(opts.darwinModelRelay ? [DARWIN_RELAY_ENDPOINTS.model] : []),
+        ...(opts.darwinGitFetchRelay ? [DARWIN_RELAY_ENDPOINTS.gitFetch] : []),
+        ...(opts.darwinGitPushRelay ? [DARWIN_RELAY_ENDPOINTS.gitPush] : []),
+      ];
+      const hasDarwinRelay = relayEndpoints.length > 0;
+      if (hasDarwinRelay && opts.networkPolicy !== undefined) {
+        throw new Error('Darwin relay options cannot be combined with --network-policy');
+      }
+      if ((opts.darwinGitFetchRelay || opts.darwinGitPushRelay) && opts.workspaceReservation === undefined) {
+        throw new Error('Darwin Git relay options require --workspace-reservation');
+      }
+      let reservation: WorkspaceReservation | undefined;
+      if (opts.workspaceReservation !== undefined) {
+        checkManagedWorkspaceOptions(opts);
+        reservation = await readWorkspaceReservation(opts.workspaceReservation);
+      }
+      const guestName = reservation === undefined ? opts.guest : 'darwin/arm64';
+      if (
+        hasDarwinRelay &&
+        (guestName !== 'darwin/arm64' ||
+          (opts.executionMode !== undefined && opts.executionMode !== 'native') ||
+          opts.provider.some((provider) => provider !== 'darwin_vm'))
+      ) {
+        throw new Error('Each Darwin relay option requires a native darwin/arm64 guest on darwin_vm');
+      }
+      const executionMode = reservation === undefined && !hasDarwinRelay ? opts.executionMode : 'native';
+      if (executionMode !== undefined && guestName === undefined) {
         throw new Error('--execution-mode requires --guest');
       }
-      if (opts.accelerator !== undefined && opts.guest === undefined) {
+      if (opts.accelerator !== undefined && guestName === undefined) {
         throw new Error('--accelerator requires --guest');
       }
-      const guestParts = opts.guest?.split('/');
+      const guestParts = guestName?.split('/');
       if (guestParts !== undefined && guestParts.length !== 2) {
         throw new Error('--guest requires os/architecture');
       }
@@ -109,7 +171,7 @@ export function registerCreateCommand(program: Command): void {
           : guestTargetSchema.parse({
               os: guestParts[0],
               architecture: guestParts[1],
-              execution_mode: opts.executionMode,
+              execution_mode: executionMode,
               accelerator: opts.accelerator,
             });
       const { client, tenant } = await connectClient(global);
@@ -123,16 +185,31 @@ export function registerCreateCommand(program: Command): void {
 
         const reference = parseImageReference(opts.image);
         const resolvedEnv = Object.keys(env).length > 0 ? env : {};
+        const networkPolicy: NetworkPolicy | CreateOptions['networkPolicy'] = hasDarwinRelay
+          ? {
+              user_defined: {
+                rules: [],
+                allow_ranges: relayEndpoints,
+                deny_ranges: [],
+                opaque_tunnels: 'allow',
+              },
+            }
+          : reservation
+            ? 'deny-all'
+            : opts.networkPolicy;
 
-        const spec =
-          opts.cpuSeconds !== undefined || opts.memoryMib !== undefined || opts.workingDir !== undefined
+        const spec: SandboxSpec | undefined =
+          reservation !== undefined ||
+          opts.cpuSeconds !== undefined ||
+          opts.memoryMib !== undefined ||
+          opts.workingDir !== undefined
             ? {
-                image: { kind: 'registry' as const, reference },
-                workspace: { empty: {} },
+                image: { kind: 'registry', reference },
+                workspace: reservation ? { host_mount: { path: reservation.path, readonly: false } } : { empty: {} },
                 env: resolvedEnv,
                 cpu_seconds: opts.cpuSeconds !== undefined ? Number(opts.cpuSeconds) : 3600,
                 memory_mib: opts.memoryMib !== undefined ? Number(opts.memoryMib) : 512,
-                working_dir: opts.workingDir,
+                working_dir: opts.workingDir ?? (reservation ? '/workspace' : undefined),
               }
             : undefined;
 
@@ -144,12 +221,18 @@ export function registerCreateCommand(program: Command): void {
           tags: Object.keys(tags).length > 0 ? tags : undefined,
           env: spec ? undefined : Object.keys(env).length > 0 ? env : undefined,
           timeoutMs: opts.timeout !== undefined ? Number(opts.timeout) : undefined,
-          networkPolicy: opts.networkPolicy,
+          networkPolicy,
           guest,
           requiredCapabilities: opts.requireCpuTimeLimit ? { needs_cpu_time_limit: true } : undefined,
-          providerPref: opts.provider.length > 0 ? (opts.provider as ProviderKind[]) : undefined,
+          providerPref:
+            reservation || hasDarwinRelay
+              ? ['darwin_vm']
+              : opts.provider.length > 0
+                ? (opts.provider as ProviderKind[])
+                : undefined,
           monitoring: opts.monitoring,
-          snapshots: opts.snapshots,
+          snapshots: reservation ? false : opts.snapshots,
+          ...(reservation ? { idempotencyKey: reservation.id, persistent: false } : {}),
         });
 
         const granted = {
@@ -255,15 +338,33 @@ export function registerStopCommand(program: Command): void {
 
 export function registerRemoveCommand(program: Command): void {
   program
-    .command('remove <lease-id>')
+    .command('remove [lease-id]')
     .alias('rm')
     .description('Delete a sandbox lease')
-    .action(async (leaseIdArg: string, _opts: unknown, command: Command) => {
+    .option('--workspace-reservation <file>', 'confirm teardown against a local Darwin slot reservation JSON file')
+    .action(async (leaseIdArg: string | undefined, opts: { workspaceReservation?: string }, command: Command) => {
       const global = command.optsWithGlobals() as GlobalOptions;
+      const reservation =
+        opts.workspaceReservation === undefined ? undefined : await readWorkspaceReservation(opts.workspaceReservation);
+      const target = leaseIdArg === undefined ? reservation : { leaseId: leaseId(leaseIdArg) };
+      if (target === undefined) {
+        throw new Error('remove requires a lease ID or --workspace-reservation');
+      }
       const { client } = await connectClient(global);
       try {
-        await client.deleteLease(leaseId(leaseIdArg));
-        process.stdout.write(`removed ${leaseIdArg}\n`);
+        const response =
+          'leaseId' in target
+            ? await client.deleteLease(target.leaseId, reservation && { creationKey: reservation.id })
+            : await client.deleteWorkspaceReservation(target.id, target.path);
+        const confirmedLeaseId = 'leaseId' in target ? target.leaseId : response.lease_id;
+        if (response.outcome !== 'deleted' || confirmedLeaseId === undefined) {
+          throw new Error('sandbox did not confirm the lease was deleted');
+        }
+        if (global.json) {
+          printJson({ lease_id: confirmedLeaseId, outcome: 'deleted' });
+        } else {
+          process.stdout.write(`removed ${confirmedLeaseId}\n`);
+        }
       } finally {
         client.close();
       }

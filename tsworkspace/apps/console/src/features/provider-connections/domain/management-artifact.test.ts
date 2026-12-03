@@ -6,6 +6,7 @@ import {
   DigestSchema,
   OpenAiOutputLimitField,
   ProviderApiFormat,
+  ProviderAuthenticationSpecificationSchema,
   ProviderConfigurationArtifactFailure,
   ProviderConfigurationArtifactSchema,
   ProviderConfigurationFeatureIdSchema,
@@ -15,12 +16,14 @@ import {
   createProviderConfigurationArtifact,
   decodeProviderConfigurationArtifact,
   providerConfigurationBaselineFeature,
+  providerConfigurationManagedOAuth2Feature,
   type ProviderConfigurationArtifact,
 } from '@trogonai/proto';
 import { describe, expect, it, vi } from 'vitest';
 
 const sha256 = async (bytes: Uint8Array) => new Uint8Array(createHash('sha256').update(bytes).digest());
 const reader = { supportedFeatures: new Set([providerConfigurationBaselineFeature]), sha256 };
+const managedOAuth2Feature = providerConfigurationManagedOAuth2Feature;
 
 function specification() {
   return create(ProviderConfigurationSpecificationSchema, {
@@ -59,6 +62,104 @@ async function envelope(bytes: Uint8Array, version = '1'): Promise<ProviderConfi
     requiredFeatures: [{ value: providerConfigurationBaselineFeature }],
   });
 }
+
+function managedOAuth2Specification() {
+  const source = specification();
+  source.authentication = create(ProviderAuthenticationSpecificationSchema, {
+    method: {
+      case: 'managedOauth2',
+      value: { presentation: { presentation: { case: 'bearerToken', value: {} } } },
+    },
+  });
+  return source;
+}
+
+describe('managed OAuth2 feature negotiation', () => {
+  it('commits the managed OAuth2 feature automatically for a selected draft', async () => {
+    const source = managedOAuth2Specification();
+    const artifact = await createProviderConfigurationArtifact(source, sha256);
+    const expected = [providerConfigurationBaselineFeature, 'provider_management.authentication.managed_oauth2.v1'];
+
+    expect(artifact.requiredFeatures.map((feature) => feature.value)).toEqual(expected);
+    const committed = fromBinary(ProviderConfigurationSpecificationSchema, artifact.configurationBytes);
+    expect(committed.requiredFeatures.map((feature) => feature.value)).toEqual(expected);
+    expect(committed.authentication).toEqual(source.authentication);
+    expect(source.requiredFeatures.map((feature) => feature.value)).toEqual([providerConfigurationBaselineFeature]);
+  });
+
+  it('rejects an explicitly supplied feature set that omits managed OAuth2 before hashing', async () => {
+    const hash = vi.fn(sha256);
+    await expect(
+      createProviderConfigurationArtifact(managedOAuth2Specification(), hash, [providerConfigurationBaselineFeature]),
+    ).rejects.toMatchObject({
+      failure: ProviderConfigurationArtifactFailure.RequiredFeaturesMismatch,
+      fieldPath: 'specification.authentication.managed_oauth2',
+    });
+    expect(hash).not.toHaveBeenCalled();
+  });
+
+  it('rejects managed OAuth2 payloads missing their semantic feature even with matching envelope metadata', async () => {
+    const artifact = await envelope(toBinary(ProviderConfigurationSpecificationSchema, managedOAuth2Specification()));
+    await expect(
+      decodeProviderConfigurationArtifact(artifact, {
+        ...reader,
+        supportedFeatures: new Set([providerConfigurationBaselineFeature, managedOAuth2Feature]),
+      }),
+    ).rejects.toMatchObject({
+      failure: ProviderConfigurationArtifactFailure.RequiredFeaturesMismatch,
+      fieldPath: 'specification.authentication.managed_oauth2',
+    });
+  });
+
+  it('rejects a correctly declared managed OAuth2 artifact for a baseline-only reader before hashing', async () => {
+    const artifact = await createProviderConfigurationArtifact(managedOAuth2Specification(), sha256);
+    const verify = vi.fn(sha256);
+    await expect(decodeProviderConfigurationArtifact(artifact, { ...reader, sha256: verify })).rejects.toMatchObject({
+      failure: ProviderConfigurationArtifactFailure.UnsupportedFeature,
+    });
+    expect(verify).not.toHaveBeenCalled();
+  });
+
+  it('preserves explicitly declared feature order for a reader that opts in', async () => {
+    const source = managedOAuth2Specification();
+    source.requiredFeatures = [managedOAuth2Feature, providerConfigurationBaselineFeature].map((value) =>
+      create(ProviderConfigurationFeatureIdSchema, { value }),
+    );
+    const expectedBytes = toBinary(ProviderConfigurationSpecificationSchema, source);
+    const artifact = await createProviderConfigurationArtifact(source, sha256);
+    const decoded = await decodeProviderConfigurationArtifact(artifact, {
+      ...reader,
+      supportedFeatures: new Set([providerConfigurationBaselineFeature, managedOAuth2Feature]),
+    });
+
+    expect(artifact.configurationBytes).toEqual(expectedBytes);
+    expect(decoded).toEqual(source);
+    expect(artifact.requiredFeatures.map((feature) => feature.value)).toEqual([
+      managedOAuth2Feature,
+      providerConfigurationBaselineFeature,
+    ]);
+  });
+
+  it('preserves legacy subscription bytes and baseline-only interpretation', async () => {
+    const source = create(ProviderConfigurationSpecificationSchema, {
+      contractVersion: '1',
+      requiredFeatures: [{ value: providerConfigurationBaselineFeature }],
+      authentication: { method: { case: 'subscription', value: {} } },
+    });
+    const expectedBytes = Uint8Array.from(
+      Buffer.from(
+        '0a013132020a0062260a2470726f76696465725f6d616e6167656d656e742e73706563696669636174696f6e2e7631',
+        'hex',
+      ),
+    );
+    const artifact = await createProviderConfigurationArtifact(source, sha256);
+
+    expect(artifact.configurationBytes).toEqual(expectedBytes);
+    expect(artifact.configurationDigest!.value).toEqual(await sha256(expectedBytes));
+    expect(artifact.requiredFeatures.map((feature) => feature.value)).toEqual([providerConfigurationBaselineFeature]);
+    expect(await decodeProviderConfigurationArtifact(artifact, reader)).toEqual(source);
+  });
+});
 
 describe('provider management artifact compatibility', () => {
   it('retains independent model selection, empty replacements, order and exact endpoint spelling', async () => {

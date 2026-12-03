@@ -29,6 +29,7 @@ server = [
     "dep:hyper-util",
     "dep:hyper",
     "dep:trogon-sandbox-file-ops",
+    "trogon-sandbox-workspace-index/native",
     "dep:tokio-rustls",
     "dep:libc",
     "dep:nix",
@@ -71,6 +72,7 @@ tracing-subscriber = { workspace = true, optional = true, features = ["env-filte
 trogon-sandbox-file-ops = { path = "../trogon-sandbox-file-ops", optional = true }
 trogon-sandbox-contract = { workspace = true }
 trogon-sandbox-protocol = { workspace = true }
+trogon-sandbox-workspace-index = { path = "../trogon-sandbox-workspace-index" }
 trogon-std = { workspace = true }
 uuid = { workspace = true, optional = true }
 

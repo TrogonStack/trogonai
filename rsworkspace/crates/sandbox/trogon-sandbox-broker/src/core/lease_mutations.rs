@@ -56,6 +56,11 @@ impl BrokerCore {
             }
         };
         match self.idempotency.get_attempt(&req.tenant, &request_key).await {
+            Ok(Some(attempt)) if super::lease_delete::is_managed_workspace_lease(&attempt) => {
+                return LeaseResponse::Denied(LeaseError::InvalidSpec {
+                    reason: "fork key is already bound to a host workspace".into(),
+                });
+            }
             Ok(Some(attempt)) => return self.attempt_response(attempt).await,
             Ok(None) => (),
             Err(error) => {
@@ -171,10 +176,7 @@ impl BrokerCore {
 
         // Committed before the record and the worker see the new policy, so a
         // proxy refreshed by the dispatch finds the revision it is stamped with.
-        if let Err(e) = self
-            .amend_credential_policy(&updated.tenant, &updated.lease_id, &updated.spec)
-            .await
-        {
+        if let Err(e) = self.amend_credential_policy(&record, &updated).await {
             warn!(error = ?e, "network policy update denied: credential policy commit failed");
             return NetworkPolicyUpdateResponse::Denied(e);
         }

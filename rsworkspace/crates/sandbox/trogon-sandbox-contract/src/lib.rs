@@ -1,8 +1,12 @@
 //! Validated sandbox identifiers, artifact and image references, drives, provider capability
 //! profiles, lease policies, and operation lifecycle contracts.
 
+mod darwin_git_relay;
+mod darwin_guest_relays;
 mod darwin_snapshot_id;
 mod guest_boot_profile;
+mod guest_git_relay_grant;
+mod guest_model_relay_grant;
 mod guest_preview_request;
 mod guest_preview_response;
 mod guest_target;
@@ -548,8 +552,8 @@ pub use delete_drive_request::DeleteDriveRequest;
 pub use delete_drive_response::DeleteDriveResponse;
 pub use delete_entity_request::DeleteEntityRequest;
 pub use delete_entity_response::DeleteEntityResponse;
-pub use delete_lease_request::DeleteLeaseRequest;
-pub use delete_lease_response::DeleteLeaseResponse;
+pub use delete_lease_request::{DeleteLeasePayload, DeleteLeaseRequest, DeleteWorkspaceReservationRequest};
+pub use delete_lease_response::{DeleteLeaseReply, DeleteLeaseResponse};
 pub use delete_named_sandbox_request::DeleteNamedSandboxRequest;
 pub use delete_named_sandbox_response::DeleteNamedSandboxResponse;
 pub use delete_snapshot_tag_request::DeleteSnapshotTagRequest;
@@ -955,8 +959,13 @@ pub use write_stdin_request::WriteStdinRequest;
 pub use write_stdin_request_error::WriteStdinRequestError;
 pub use write_stdin_response::WriteStdinResponse;
 
+pub use constants::{DARWIN_GIT_FETCH_ENDPOINT, DARWIN_GIT_PUSH_ENDPOINT, DARWIN_MODEL_RELAY_ENDPOINT};
+pub use darwin_git_relay::darwin_git_relay_socket_name;
+pub use darwin_guest_relays::DarwinGuestRelays;
 pub use darwin_snapshot_id::DarwinSnapshotId;
 pub use guest_boot_profile::{GuestBootProfile, GuestWorkspaceGrant};
+pub use guest_git_relay_grant::GuestGitRelayGrant;
+pub use guest_model_relay_grant::GuestModelRelayGrant;
 pub use guest_preview_request::GuestPreviewRequest;
 pub use guest_preview_response::GuestPreviewResponse;
 pub use guest_target::{GuestAccelerator, GuestArchitecture, GuestExecutionMode, GuestOs, GuestRuntime, GuestTarget};

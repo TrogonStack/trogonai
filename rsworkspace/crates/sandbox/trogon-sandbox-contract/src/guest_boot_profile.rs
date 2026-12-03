@@ -5,7 +5,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use crate::{
-    DarwinSnapshotId, Digest, OciImageRef, ProviderKind, SandboxImage, SandboxSpec, TenantId, WorkerId, WorkspaceSource,
+    DarwinGuestRelays, DarwinSnapshotId, Digest, GuestGitRelayGrant, GuestModelRelayGrant, NetworkPolicy, OciImageRef,
+    ProviderKind, SandboxImage, SandboxSpec, TenantId, WorkerId, WorkspaceSource,
 };
 
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
@@ -44,6 +45,10 @@ pub struct GuestBootProfile {
     pub disk_mib: Option<NonZeroU32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shares: Vec<GuestWorkspaceGrant>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_relay: Option<GuestModelRelayGrant>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_relay: Option<GuestGitRelayGrant>,
 }
 
 impl GuestBootProfile {
@@ -52,6 +57,7 @@ impl GuestBootProfile {
             return reference.provider == ProviderKind::DarwinVm
                 && spec.platform().guest.is_none_or(|guest| guest.accelerator.is_none())
                 && DarwinSnapshotId::matches_worker(reference.id.as_str(), worker)
+                && matches!(spec.network_policy(), None | Some(NetworkPolicy::DenyAll))
                 && self.accepts_resources(tenant, spec);
         }
         self.accepts(tenant, spec)
@@ -63,6 +69,22 @@ impl GuestBootProfile {
     }
 
     fn accepts_resources(&self, tenant: &TenantId, spec: &SandboxSpec) -> bool {
+        if let Some(policy) = spec.network_policy()
+            && policy != &NetworkPolicy::DenyAll
+        {
+            let Some(relays) = DarwinGuestRelays::from_policy(policy) else {
+                return false;
+            };
+            if (relays.model
+                && !self
+                    .model_relay
+                    .as_ref()
+                    .is_some_and(|grant| grant.permits(tenant, policy)))
+                || (relays.wants_git() && !self.git_relay.as_ref().is_some_and(|grant| grant.permits(tenant)))
+            {
+                return false;
+            }
+        }
         let cpus = spec.vcpu_millis().unwrap_or(1000);
         if cpus == 0
             || !cpus.is_multiple_of(1000)

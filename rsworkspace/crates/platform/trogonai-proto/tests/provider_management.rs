@@ -2,9 +2,17 @@
 
 use buffa::{HasMessageView, Message, MessageField, MessageView, ViewEncode};
 use trogonai_proto::agents::agents::v1alpha1::Digest;
-use trogonai_proto::model_access::provider_management::v1alpha1::{
-    ProviderConfigurationArtifact, ProviderConfigurationFeatureId, ProviderConfigurationSpecification,
+use trogonai_proto::connections::types::v1alpha1::{
+    ConnectionId, ConnectionRef, ConnectorId, ConnectorReleaseId, ConnectorReleaseParent, ConnectorReleaseRef,
+    Digest as ConnectionDigest, ProjectResourceParent,
 };
+use trogonai_proto::model_access::provider_management::v1alpha1::{
+    BearerCredentialPresentation, CredentialPresentation, ManagedOAuth2Authentication,
+    ProviderAuthenticationSpecification, ProviderConfigurationArtifact, ProviderConfigurationFeatureId,
+    ProviderConfigurationSpecification, credential_presentation::Presentation,
+    provider_authentication_specification::Method,
+};
+use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 
 const BASELINE_FEATURE: &str = "provider_management.specification.v1";
 const CURRENT_CONFIGURATION: &[u8] = b"\x0a\x01\x31\x62\x26\x0a\x24provider_management.specification.v1";
@@ -159,5 +167,84 @@ fn ordered_model_overrides_keep_an_explicitly_empty_replacement() -> Result<(), 
         json["compatibility"]["modelOverrides"][1]["replacementFormats"]["formats"][0],
         "PROVIDER_API_FORMAT_OPENAI_DECISIONS"
     );
+    Ok(())
+}
+
+#[test]
+fn managed_oauth_drafts_and_typed_connection_references_roundtrip_owned_views_and_json()
+-> Result<(), Box<dyn std::error::Error>> {
+    let connection_ref = ConnectionRef {
+        connection_id: MessageField::some(ConnectionId {
+            value: "connection-1".to_owned(),
+        }),
+        configuration_digest: MessageField::some(ConnectionDigest {
+            algorithm: "sha256".to_owned(),
+            value: vec![1; 32],
+        }),
+        connector_release_ref: MessageField::some(ConnectorReleaseRef {
+            release_id: MessageField::some(ConnectorReleaseId {
+                value: "release-1".to_owned(),
+            }),
+            definition_digest: MessageField::some(ConnectionDigest {
+                algorithm: "sha256".to_owned(),
+                value: vec![2; 32],
+            }),
+            resource_parent: MessageField::some(ConnectorReleaseParent {
+                connector_id: MessageField::some(ConnectorId {
+                    value: "example-connector".to_owned(),
+                }),
+            }),
+        }),
+        resource_parent: MessageField::some(ProjectResourceParent {
+            project_id: MessageField::some(ProjectId {
+                value: "custody-project".to_owned(),
+            }),
+        }),
+    };
+
+    for selected_ref in [None, Some(connection_ref)] {
+        let authentication = ManagedOAuth2Authentication {
+            connection_ref: selected_ref.clone().map_or_else(MessageField::none, MessageField::some),
+            presentation: MessageField::some(CredentialPresentation {
+                presentation: Some(Presentation::BearerToken(Box::new(BearerCredentialPresentation {}))),
+            }),
+        };
+        let original = ProviderConfigurationSpecification {
+            contract_version: "1".to_owned(),
+            authentication: MessageField::some(ProviderAuthenticationSpecification {
+                method: Some(Method::ManagedOauth2(Box::new(authentication))),
+            }),
+            required_features: vec![
+                ProviderConfigurationFeatureId {
+                    value: BASELINE_FEATURE.to_owned(),
+                },
+                ProviderConfigurationFeatureId {
+                    value: "provider_management.authentication.managed_oauth2.v1".to_owned(),
+                },
+            ],
+            ..Default::default()
+        };
+
+        let wire = original.try_encode_to_vec()?;
+        let owned = ProviderConfigurationSpecification::decode_from_slice(&wire)?;
+        assert_eq!(owned, original);
+        let view = ProviderConfigurationSpecification::decode_view(&wire)?;
+        assert_eq!(view.to_owned_message()?, original);
+        assert_eq!(view.try_encode_to_vec()?, wire);
+
+        let json = serde_json::to_value(&owned)?;
+        let managed = &json["authentication"]["managedOauth2"];
+        assert!(managed.is_object());
+        assert_eq!(managed.get("connectionRef").is_some(), selected_ref.is_some());
+        if let Some(reference) = selected_ref {
+            assert_eq!(managed["connectionRef"], serde_json::to_value(reference)?);
+        }
+        assert_eq!(managed["presentation"]["bearerToken"], serde_json::json!({}));
+        assert!(json["authentication"].get("passthrough").is_none());
+        assert!(json["authentication"].get("subscription").is_none());
+        let from_json: ProviderConfigurationSpecification = serde_json::from_value(json)?;
+        assert_eq!(from_json, original);
+        assert_eq!(from_json.try_encode_to_vec()?, wire);
+    }
     Ok(())
 }

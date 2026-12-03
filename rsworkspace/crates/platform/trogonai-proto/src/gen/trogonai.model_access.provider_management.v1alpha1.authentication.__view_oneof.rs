@@ -62,5 +62,12 @@ pub mod provider_authentication_specification {
                 >,
             >,
         ),
+        ManagedOauth2(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::ManagedOAuth2AuthenticationView<
+                    'a,
+                >,
+            >,
+        ),
     }
 }

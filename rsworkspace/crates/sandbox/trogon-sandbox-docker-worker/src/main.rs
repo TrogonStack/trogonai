@@ -49,6 +49,30 @@ struct Args {
     )]
     state_dir: PathBuf,
 
+    #[cfg(unix)]
+    #[arg(
+        long,
+        env = "SANDBOX_DOCKER_WORKSPACE_SLOTS_CONFIG",
+        requires = "workspace_slots_tenant"
+    )]
+    workspace_slots_config: Option<PathBuf>,
+
+    #[cfg(unix)]
+    #[arg(
+        long,
+        env = "SANDBOX_DOCKER_WORKSPACE_SLOTS_TENANT",
+        requires = "workspace_slots_config"
+    )]
+    workspace_slots_tenant: Option<trogon_sandbox_contract::TenantId>,
+
+    #[cfg(unix)]
+    #[arg(
+        long,
+        env = "SANDBOX_DOCKER_WORKSPACE_SLOTS_SHARED_OBJECTS",
+        requires = "workspace_slots_config"
+    )]
+    workspace_slots_shared_objects: bool,
+
     #[arg(
         long,
         env = "SANDBOX_DOCKER_PERSIST_ROLLBACK_STATE",
@@ -273,6 +297,39 @@ async fn main() -> anyhow::Result<()> {
         .with_hardening(hardening_from_args(&args))
         .with_default_user(args.default_user.clone());
 
+    let runtime_docker = bollard::Docker::connect_with_defaults()?;
+    #[cfg(unix)]
+    let workspace_slots = match (&args.workspace_slots_config, &args.workspace_slots_tenant) {
+        (Some(config), Some(tenant)) => {
+            anyhow::ensure!(
+                args.owner.is_none(),
+                "Docker workspace slots require the locked owner from --state-dir"
+            );
+            let local_socket = match SystemEnv.var("DOCKER_HOST") {
+                Ok(host) => host.starts_with("unix://"),
+                Err(std::env::VarError::NotPresent) => true,
+                Err(error) => return Err(error.into()),
+            };
+            anyhow::ensure!(local_socket, "Docker workspace slots require a local Unix socket");
+            let ledger = dispatch_ledger
+                .as_ref()
+                .context("Docker workspace slots require targeted dispatch")?;
+            Some(
+                trogon_sandbox_docker_worker::workspace_slots::WorkspaceSlots::open(
+                    config,
+                    &args.state_dir,
+                    tenant.clone(),
+                    owner.clone(),
+                    ledger.worker_id().clone(),
+                    &runtime_docker,
+                )
+                .await?
+                .with_shared_objects(args.workspace_slots_shared_objects),
+            )
+        }
+        _ => None,
+    };
+
     let removed = inner
         .sweep_owned()
         .await
@@ -284,7 +341,6 @@ async fn main() -> anyhow::Result<()> {
     {
         warn!(%error, "could not reclaim previous checkpoint network files");
     }
-    let runtime_docker = bollard::Docker::connect_with_defaults()?;
     let runtime_removed = adapter::command_runtime::CommandRuntime::sweep_owned(&runtime_docker, &owner).await?;
     info!(
         runtime_removed,
@@ -396,6 +452,11 @@ async fn main() -> anyhow::Result<()> {
     if let Some(ledger) = dispatch_ledger {
         provider = provider.with_dispatch_ledger(ledger)?;
     }
+    #[cfg(unix)]
+    if let Some(slots) = workspace_slots {
+        provider = provider.with_workspace_slots(slots);
+        provider.reconcile_workspace_slots(true).await?;
+    }
     if let Some(runtime) = command_runtime {
         provider = provider.with_command_runtime(runtime);
     }
@@ -440,6 +501,24 @@ async fn main() -> anyhow::Result<()> {
 
     spawn_warm_pool_sweeper(Arc::clone(&provider), cancel.clone());
     spawn_warm_pool_refiller(Arc::clone(&provider), cancel.clone());
+    #[cfg(unix)]
+    if args.workspace_slots_config.is_some() {
+        let slot_provider = Arc::clone(&provider);
+        let slot_cancel = cancel.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(5));
+            loop {
+                tokio::select! {
+                    () = slot_cancel.cancelled() => break,
+                    _ = interval.tick() => {
+                        if let Err(error) = slot_provider.reconcile_workspace_slots(false).await {
+                            warn!(%error, "Docker workspace slot reconciliation remains pending");
+                        }
+                    }
+                }
+            }
+        });
+    }
 
     info!("trogon-sandbox-docker-worker starting");
     let cleanup_provider = Arc::clone(&provider);

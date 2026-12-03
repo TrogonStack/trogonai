@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use trogon_sandbox_actor_agent::{ExecFrame, ExecRegistry, LeaseBinding};
 use trogon_sandbox_contract::{
-    CommandOutput, ExecutionId, KillCommandResponse, LeaseError, LeaseId, PollCommandResponse, RunCommandRequest,
-    RunCommandResponse, StdinChunk, StdinSeq, UnixSignal, WriteStdinRequest, WriteStdinResponse,
+    CommandOutput, ExecutionId, KillCommandResponse, LeaseError, LeaseId, OutputStream, PollCommandResponse,
+    RunCommandRequest, RunCommandResponse, StdinChunk, StdinSeq, UnixSignal, WriteStdinRequest, WriteStdinResponse,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -409,6 +409,76 @@ async fn detached_command_answers_immediately_and_is_pollable() -> TestResult {
     assert_eq!(frames.len(), 1, "got {frames:?}");
     let id = started(&frames)?;
     assert_eq!(completed_output(&registry, &id).await?.stdout, b"detached");
+    Ok(())
+}
+
+#[tokio::test]
+async fn detached_stream_delivers_stdout_stderr_and_completion_after_start() -> TestResult {
+    let registry = ExecRegistry::new();
+    let req = request(
+        &[
+            "/bin/sh",
+            "-c",
+            "read line; printf '%s' \"$line\"; printf diagnostic >&2; exit 7",
+        ],
+        json!({"detached":true,"stdin":"interactive","stream_output":true,"output_retention":"stream_only"}),
+    )?;
+    let mut receiver = registry.run(req, binding()).await;
+    let Some(ExecFrame::Response(RunCommandResponse::Started(start))) =
+        tokio::time::timeout(Duration::from_secs(3), receiver.recv()).await?
+    else {
+        return Err("detached stream did not acknowledge launch before receiving input".into());
+    };
+    assert_eq!(
+        registry
+            .write_stdin(&stdin(&start.execution_id, 0, b"reply\n", true)?)
+            .await,
+        WriteStdinResponse::Written { next_seq: next(1) },
+    );
+    let frames = tokio::time::timeout(Duration::from_secs(3), collect(receiver)).await?;
+    let output = completed(&frames)?;
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    for frame in &frames[..frames.len() - 1] {
+        let ExecFrame::Chunk(chunk) = frame else {
+            return Err("unexpected command frame before completion".into());
+        };
+        assert_eq!(chunk.execution_id, start.execution_id);
+        assert_eq!(chunk.seq, 0);
+        match chunk.stream {
+            OutputStream::Stdout => stdout.extend_from_slice(&chunk.data),
+            OutputStream::Stderr => stderr.extend_from_slice(&chunk.data),
+        }
+    }
+    assert_eq!(stdout, b"reply");
+    assert_eq!(stderr, b"diagnostic");
+    assert_eq!(output.exit_code, 7);
+    assert!(output.stdout.is_empty());
+    assert_eq!(completed_output(&registry, &start.execution_id).await?, *output);
+    Ok(())
+}
+
+#[tokio::test]
+async fn unread_detached_output_does_not_prevent_command_deadline_cleanup() -> TestResult {
+    let registry = ExecRegistry::new();
+    let req = request(
+        &["/usr/bin/yes", "buffered"],
+        json!({"detached":true,"stream_output":true,"timeout_seconds":1}),
+    )?;
+    let mut receiver = registry.run(req, binding()).await;
+    let Some(ExecFrame::Response(RunCommandResponse::Started(start))) = receiver.recv().await else {
+        return Err("expected the output producer to start".into());
+    };
+    let result =
+        tokio::time::timeout(Duration::from_secs(8), completed_output(&registry, &start.execution_id)).await??;
+    assert!(result.timed_out.is_timed_out());
+    assert_eq!(result.exit_code, CommandOutput::TIMED_OUT_EXIT_CODE);
+    let frames = collect(receiver).await;
+    assert!(!frames.is_empty());
+    assert!(!matches!(
+        frames.last(),
+        Some(ExecFrame::Response(RunCommandResponse::Completed(_)))
+    ));
     Ok(())
 }
 

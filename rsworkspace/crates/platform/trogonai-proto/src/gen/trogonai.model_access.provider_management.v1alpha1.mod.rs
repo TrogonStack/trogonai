@@ -118,6 +118,7 @@ pub mod __buffa {
         reg.register_json_any(super::__PASSTHROUGH_AUTHENTICATION_JSON_ANY);
         reg.register_json_any(super::__STORED_PROVIDER_CREDENTIAL_JSON_ANY);
         reg.register_json_any(super::__NO_PROVIDER_AUTHENTICATION_JSON_ANY);
+        reg.register_json_any(super::__MANAGED_O_AUTH2AUTHENTICATION_JSON_ANY);
         reg.register_json_any(super::__PROVIDER_AUTHENTICATION_SPECIFICATION_JSON_ANY);
         reg.register_json_any(super::__PROVIDER_API_FORMAT_SET_JSON_ANY);
         reg.register_json_any(super::__PROVIDER_MODEL_GLOB_JSON_ANY);
@@ -262,6 +263,10 @@ pub use self::__buffa::view::StoredProviderCredentialOwnedView;
 pub use self::__buffa::view::NoProviderAuthenticationView;
 #[doc(inline)]
 pub use self::__buffa::view::NoProviderAuthenticationOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ManagedOAuth2AuthenticationView;
+#[doc(inline)]
+pub use self::__buffa::view::ManagedOAuth2AuthenticationOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::ProviderAuthenticationSpecificationView;
 #[doc(inline)]

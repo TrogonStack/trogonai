@@ -8,4 +8,6 @@ pub struct WorkerFixture<'a> {
     pub worker: &'a WorkerId,
     pub terminal_trust_file: &'a Path,
     pub lifecycle: Option<Lifecycle<'a>>,
+    pub probe: Option<&'a Path>,
+    pub managed_slots: Option<&'a Path>,
 }

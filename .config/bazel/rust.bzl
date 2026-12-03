@@ -32,6 +32,21 @@ _TARGET_KEYS = {
     "integration_tests": ["args", "compile_data", "data", "rustc_env", "tags", "use_libtest_harness"],
 }
 
+def crate_sources(under):
+    """Labels of the `rust_sources` of workspace crates, for a test that scans them.
+
+    Args:
+        under: A package path prefix; crates beneath it are selected.
+
+    Returns:
+        The `:rust_sources` labels of the selected crates.
+    """
+    return [
+        "//{}:rust_sources".format(package)
+        for package in sorted(CRATES)
+        if package.startswith(under + "/")
+    ]
+
 def workspace_compile_fail_library(crate_features, dependency_overrides = {}):
     """Isolates a fixture's feature set without reconfiguring its dependency graph.
 
@@ -231,6 +246,14 @@ def workspace_crate(
         name = name + "_lints",
         manifest = "Cargo.toml",
         workspace = "//rsworkspace:Cargo.toml",
+    )
+
+    # A test that scans sibling crates' sources lists `:rust_sources` of each
+    # as data, since a glob cannot cross a package boundary.
+    native.filegroup(
+        name = "rust_sources",
+        srcs = native.glob(["**/*.rs"], allow_empty = True),
+        visibility = ["//rsworkspace:__subpackages__"],
     )
 
     variants = {"": crate["crate_features"]}

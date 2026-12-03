@@ -18,6 +18,7 @@ import {
 
 export const providerConfigurationVersion = '1';
 export const providerConfigurationBaselineFeature = 'provider_management.specification.v1';
+export const providerConfigurationManagedOAuth2Feature = 'provider_management.authentication.managed_oauth2.v1';
 
 export enum ProviderConfigurationArtifactFailure {
   InvalidEnvelope = 'invalid-envelope',
@@ -100,6 +101,23 @@ function requireFeatures(features: readonly string[], supported?: ReadonlySet<st
   }
 }
 
+function authenticationFeatureRequirement(specification: ProviderConfigurationSpecification) {
+  if (specification.authentication?.method.case === 'managedOauth2') {
+    return {
+      feature: providerConfigurationManagedOAuth2Feature,
+      fieldPath: 'specification.authentication.managed_oauth2',
+    };
+  }
+  return undefined;
+}
+
+function requireAuthenticationFeature(specification: ProviderConfigurationSpecification, features: readonly string[]) {
+  const required = authenticationFeatureRequirement(specification);
+  if (required && !features.includes(required.feature)) {
+    reject(ProviderConfigurationArtifactFailure.RequiredFeaturesMismatch, required.fieldPath);
+  }
+}
+
 export async function createProviderConfigurationArtifact(
   specification: ProviderConfigurationSpecification,
   sha256: ConfigurationSha256,
@@ -110,7 +128,12 @@ export async function createProviderConfigurationArtifact(
   }
   const declared = specification.requiredFeatures.map((feature) => feature.value);
   const features = [...(requiredFeatures ?? (declared.length ? declared : [providerConfigurationBaselineFeature]))];
+  const authenticationFeature = authenticationFeatureRequirement(specification);
+  if (requiredFeatures === undefined && authenticationFeature && !features.includes(authenticationFeature.feature)) {
+    features.push(authenticationFeature.feature);
+  }
   requireFeatures(features);
+  requireAuthenticationFeature(specification, features);
   if (declared.some((feature) => !features.includes(feature))) {
     reject(ProviderConfigurationArtifactFailure.RequiredFeaturesMismatch, 'required_features');
   }
@@ -172,6 +195,7 @@ export async function decodeProviderConfigurationArtifact(
   ) {
     reject(ProviderConfigurationArtifactFailure.RequiredFeaturesMismatch, 'required_features');
   }
+  requireAuthenticationFeature(specification, committedFeatures);
   return specification;
 }
 

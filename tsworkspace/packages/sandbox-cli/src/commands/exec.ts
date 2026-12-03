@@ -1,8 +1,11 @@
+import { writeFile } from 'node:fs/promises';
+
 import { leaseId, Sandbox, type UnixSignal } from '@trogonai/sandbox-ws-client';
-import { Command } from 'commander';
+import { Command, Option } from 'commander';
 
 import { connectClient, requireTenant, type GlobalOptions } from '../context.js';
 import { parseImageReference, parseKeyValueFlags, validateTagCount } from '../parsing.js';
+import { execStdio, stdioTimeout } from './exec-stdio.js';
 
 interface ExecOptions extends GlobalOptions {
   cwd?: string;
@@ -11,6 +14,8 @@ interface ExecOptions extends GlobalOptions {
   detached?: boolean;
   timeout?: string;
   stream?: boolean;
+  stdio?: boolean;
+  exitReceipt?: string;
 }
 
 /**
@@ -28,6 +33,10 @@ export function registerExecCommand(program: Command, remoteArgv: string[]): voi
     .option('--user <name>', 'run as this sandbox user')
     .option('--detached', 'print the execution id and return immediately, without waiting for completion')
     .option('--timeout <seconds>', 'command timeout in seconds')
+    .option('--exit-receipt <file>', 'with --stdio, write a JSON receipt after the guest command exits')
+    .addOption(
+      new Option('--stdio', 'bridge stdin and separate live stdout and stderr').conflicts(['detached', 'stream']),
+    )
     .option(
       '--stream',
       'publish incremental stdout/stderr chunks to the evidence stream as the command runs. Only has an ' +
@@ -41,6 +50,24 @@ export function registerExecCommand(program: Command, remoteArgv: string[]): voi
       }
       const [cmd, ...args] = remoteArgv;
       const global = command.optsWithGlobals() as GlobalOptions;
+      const receipt = opts.exitReceipt;
+      if (receipt !== undefined && !opts.stdio) throw new Error('--exit-receipt requires --stdio');
+      if (opts.stdio) {
+        const env = parseKeyValueFlags(opts.env, '--env');
+        process.exitCode = await execStdio(() => connectClient(global), leaseId(leaseIdArg), [cmd, ...args], {
+          cwd: opts.cwd,
+          env: Object.keys(env).length > 0 ? env : undefined,
+          runAsUser: opts.user,
+          timeoutSeconds: stdioTimeout(opts.timeout),
+          ...(receipt === undefined
+            ? {}
+            : {
+                onCompleted: (exitCode: number) =>
+                  writeFile(receipt, JSON.stringify({ exit_code: exitCode }) + '\n', { flag: 'wx', mode: 0o600 }),
+              }),
+        });
+        return;
+      }
       const { client } = await connectClient(global);
       try {
         const env = parseKeyValueFlags(opts.env, '--env');

@@ -6,6 +6,7 @@ use crate::port_forward::{Connector, PortForwardRegistry, Reach};
 use anyhow::Context as _;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use futures::FutureExt as _;
 use serde_json::{Value, json};
 use std::future::Future;
 use std::time::Duration;
@@ -557,7 +558,7 @@ impl IsolationBackend for HeldLaunchBackend {
 }
 
 #[tokio::test]
-async fn a_terminal_launch_finishing_after_lease_forget_is_reaped_without_admission() -> anyhow::Result<()> {
+async fn forgetting_a_lease_drains_a_terminal_launch_before_confirming_teardown() -> anyhow::Result<()> {
     let workspace = tempfile::tempdir()?;
     let terminals =
         SubprocessTerminals::with_replay_bytes(Arc::new(Collect::default()), TerminalReplayRing::DEFAULT_CAPACITY);
@@ -572,14 +573,22 @@ async fn a_terminal_launch_finishing_after_lease_forget_is_reaped_without_admiss
         let terminals = terminals.clone();
         async move { terminals.handle(&request("late-open", "terminal", open(&[]))).await }
     });
-    let started = tokio::time::timeout(Duration::from_secs(5), backend.started.notified()).await;
-    terminals.forget_lease(&lease).await;
+    tokio::time::timeout(Duration::from_secs(5), backend.started.notified()).await?;
+    let mut forgetting = Box::pin(terminals.forget_lease(&lease));
+    let pending = futures::poll!(&mut forgetting).is_pending();
+    let closed_admission = !terminals.holds(&lease);
     backend.release.notify_one();
     let response = tokio::time::timeout(Duration::from_secs(5), opening).await??;
     let admitted = terminals.open_count(&lease);
-    terminals.forget_lease(&lease).await;
-    tokio::time::timeout(Duration::from_secs(5), backend.reaped.notified()).await?;
-    started?;
+    if pending {
+        tokio::time::timeout(Duration::from_secs(5), forgetting).await?;
+    }
+    let reaped = backend.reaped.notified().now_or_never().is_some();
+    anyhow::ensure!(
+        pending && closed_admission,
+        "forget must close admission and wait for the pending launch"
+    );
+    anyhow::ensure!(reaped, "forget returned before the pending child reaper finished");
     anyhow::ensure!(
         admitted == 0
             && matches!(

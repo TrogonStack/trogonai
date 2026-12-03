@@ -1,6 +1,30 @@
 export * from './gen/trogon/hierarchy/v1alpha1/node_pb';
 export { DigestSchema, type Digest } from './gen/trogonai/agents/agents/v1alpha1/digest_pb';
 export { ModelVersionRefSchema, type ModelVersionRef } from './gen/trogonai/agents/agents/v1alpha1/model_selection_pb';
+export {
+  DigestSchema as ConnectionDigestSchema,
+  type Digest as ConnectionDigest,
+} from './gen/trogonai/connections/types/v1alpha1/digest_pb';
+export {
+  ConnectionIdSchema,
+  type ConnectionId,
+  ConnectorIdSchema,
+  type ConnectorId,
+  ConnectorReleaseIdSchema,
+  type ConnectorReleaseId,
+} from './gen/trogonai/connections/types/v1alpha1/identity_pb';
+export {
+  ConnectionRefSchema,
+  type ConnectionRef,
+  ConnectorReleaseRefSchema,
+  type ConnectorReleaseRef,
+} from './gen/trogonai/connections/types/v1alpha1/reference_pb';
+export {
+  ProjectResourceParentSchema,
+  type ProjectResourceParent,
+  ConnectorReleaseParentSchema,
+  type ConnectorReleaseParent,
+} from './gen/trogonai/connections/types/v1alpha1/resource_parent_pb';
 export * from './gen/trogonai/model_access/provider_connections/state/v1alpha1/state_pb';
 export * from './gen/trogonai/model_access/provider_connections/v1alpha1/authentication_pb';
 export * from './gen/trogonai/model_access/provider_connections/v1alpha1/commands_pb';
