@@ -414,10 +414,11 @@ fn project_model_shell_results(messages: &mut [Message]) {
         match message {
             Message::Assistant { tool_calls, .. } => {
                 for call in tool_calls {
+                    let local_shell = call.name.as_str() == "shell"
+                        && matches!(call.provenance, trogonai_harness_types::chat::Provenance::Local);
                     calls.insert(
                         call.id.clone(),
-                        call.name.as_str() == "shell"
-                            && matches!(call.provenance, trogonai_harness_types::chat::Provenance::Local),
+                        local_shell.then(|| trogonai_harness_tools::shell::rewrites_output(&call.arguments_json)),
                     );
                 }
             }
@@ -427,10 +428,9 @@ fn project_model_shell_results(messages: &mut [Message]) {
                 content,
                 ..
             } => {
-                let local_shell = calls.remove(tool_call_id).unwrap_or(false);
-                if local_shell
+                if let Some(rewrite) = calls.remove(tool_call_id).flatten()
                     && tool_name.as_str() == "shell"
-                    && let Some(projected) = trogonai_harness_tools::shell::model_snapshot_content(content)
+                    && let Some(projected) = trogonai_harness_tools::shell::model_snapshot_content(content, rewrite)
                 {
                     *content = projected;
                 }

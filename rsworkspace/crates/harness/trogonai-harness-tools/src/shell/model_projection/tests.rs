@@ -24,9 +24,18 @@ fn canonical(output_delta: &str) -> String {
     .to_string()
 }
 
-fn projected(output_delta: &str) -> Value {
-    let body = model_snapshot_content(&canonical(output_delta)).expect("a known envelope");
+fn run(command: &str) -> String {
+    json!({"action": "run", "command": command}).to_string()
+}
+
+fn projected_for(command: &str, output_delta: &str) -> Value {
+    let body =
+        model_snapshot_content(&canonical(output_delta), rewrites_output(&run(command))).expect("a known envelope");
     serde_json::from_str(&body).expect("the projection is json")
+}
+
+fn projected(output_delta: &str) -> Value {
+    projected_for("cargo test", output_delta)
 }
 
 #[test]
@@ -51,8 +60,65 @@ fn every_request_projects_the_same_observation_to_the_same_bytes() {
     // History is projected again for each request; a projection that
     // drifted would break the provider's prompt-cache prefix.
     let stored = canonical("test a ... ok\ntest b ... ok\ntest c ... ok\n");
-    let first = model_snapshot_content(&stored).expect("a known envelope");
-    let second = model_snapshot_content(&stored).expect("a known envelope");
+    let rewrite = rewrites_output(&run("cargo test"));
+    let first = model_snapshot_content(&stored, rewrite).expect("a known envelope");
+    let second = model_snapshot_content(&stored, rewrite).expect("a known envelope");
     assert_eq!(first, second);
     assert!(first.contains("[3 passing tests omitted]"));
+}
+
+const UNITTEST_VERBOSE: &str = "test_a (t.T.test_a) ... ok\ntest_b (t.T.test_b) ... ok\ntest_c (t.T.test_c) ... ok\ntest_d (t.T.test_d) ... ok\n\nRan 4 tests in 0.001s\n\nOK\n";
+
+#[test]
+fn a_test_run_still_has_its_passing_lines_collapsed() {
+    for command in [
+        "python -m unittest -v",
+        "cd tests && python -m unittest -v",
+        "./run_tests.sh 2>&1 | tee log",
+    ] {
+        let view = projected_for(command, UNITTEST_VERBOSE);
+        assert!(
+            view["output_delta"].as_str().unwrap().contains("passing tests omitted"),
+            "{command}"
+        );
+    }
+}
+
+#[test]
+fn a_saved_log_read_back_keeps_every_passing_line() {
+    // A task that needs the verbose log checks its lines; a marker in their
+    // place made the model read the file again and again.
+    for command in [
+        "cat test-output.txt",
+        "/bin/cat test-output.txt",
+        "python -m unittest -v > out.txt 2>&1; cat out.txt",
+        "tail -n 40 test-output.txt",
+        "grep ok test-output.txt",
+        "env LC_ALL=C sed -n 1,40p test-output.txt",
+    ] {
+        assert_eq!(
+            projected_for(command, UNITTEST_VERBOSE)["output_delta"],
+            UNITTEST_VERBOSE,
+            "{command}"
+        );
+    }
+}
+
+#[test]
+fn a_quoted_separator_or_program_name_is_not_a_display_command() {
+    let view = projected_for("python -m unittest -v -k 'cat | head'", UNITTEST_VERBOSE);
+    assert!(view["output_delta"].as_str().unwrap().contains("passing tests omitted"));
+}
+
+#[test]
+fn a_command_that_cannot_be_read_keeps_its_output_as_printed() {
+    assert_eq!(
+        projected_for("cat 'unclosed", UNITTEST_VERBOSE)["output_delta"],
+        UNITTEST_VERBOSE
+    );
+}
+
+#[test]
+fn a_call_with_no_command_is_rewritten_as_before() {
+    assert!(rewrites_output(r#"{"action":"interact","session_id":"s1"}"#));
 }
