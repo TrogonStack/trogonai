@@ -24,16 +24,20 @@ class Provider extends SyncProvider {
  }
 }
 const {team,backend}=trogonBoard({url:'http://generic-backfill.fixture.invalid/api/board',basePath:'/api/board',gateway:{url:settings.url,credentialFor:()=>null,selfCredential:()=>settings.token,trust:{grants:async()=>[]}},sync:{[settings.key]:new Provider()}});
-await backend.runWatchers();
+async function drain(){
+ for(let pass=0;pass<20;pass++)if(await backend.runWatchers()===0)return;
+ assert.fail('native watcher queues did not become idle');
+}
+await drain();
 const root=await team.post(settings.channel,{text:'Backfill native root',noSync:false});
 await team.reply(root.id,{text:'Prior native reply',noSync:false});
 await team.reply(root.id,{text:'Private noSync reply',noSync:true});
-await backend.runWatchers();
+await drain();
 assert.equal(sent.length,0);
 const attached=await team.sync(root.id,`${settings.key}:room`);
 assert.equal(attached.attached,true);
-await backend.runWatchers();
-assert.equal(sent.length,2,'a target attachment must backfill its existing root and eligible reply');
+await drain();
+assert.equal(sent.length,2,`a target attachment must backfill its existing root and eligible reply: ${JSON.stringify(seen)}`);
 assert.equal(sent[0].kind,'channel');
 assert.ok(sent[0].markdown.includes('Backfill native root'));
 assert.equal(sent[1].kind,'thread');
@@ -41,10 +45,10 @@ assert.ok(sent[1].markdown.includes('Prior native reply'));
 assert.ok(sent.every(post=>!post.markdown.includes('Private noSync reply')));
 const silent=await team.post(settings.channel,{text:'Private noSync root',noSync:true});
 await team.reply(silent.id,{text:'Reply to private root',noSync:false});
-await backend.runWatchers();
+await drain();
 const beforeSilent=sent.length;
 await team.sync(silent.id,`${settings.key}:silent-room`);
-await backend.runWatchers();
+await drain();
 assert.equal(sent.length,beforeSilent,'a noSync root must not deliver when a target is attached');
 const remaining=await team.matches({wait:0});
 assert.deepEqual(remaining,[]);
