@@ -60,7 +60,9 @@ test('Bazel result runs fast validation by default and gates the full suites on 
       };
       const expected = (event === 'pull_request' ? selfHosted : attempt === 1 && variable !== 'off') ? self : 'ubuntu-latest';
       assert.equal(evaluate(bazel.jobs.verify['runs-on'], placed), expected);
-      assert.equal(evaluate(gate['runs-on'], placed), expected);
+      // A full run's result job only reads the other jobs' results, so it
+      // stays hosted and never holds a cancelled run open for a busy slot.
+      assert.equal(evaluate(gate['runs-on'], placed), mode ? 'ubuntu-latest' : expected);
       // The watcher runs only when verify itself was sent to self-hosted.
       const watched = evaluate(bazel.jobs['watch-self-hosted-queue'].if, placed);
       assert.equal(watched, String(mode && expected === self), `${event} ${head} ${attempt} ${variable}`);
