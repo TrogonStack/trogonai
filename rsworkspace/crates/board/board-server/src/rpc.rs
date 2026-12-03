@@ -836,6 +836,7 @@ impl Gateway {
             },
             MutateBoardAction::Grant(g) => b::BoardAction::Grant(grant(*g)?),
             MutateBoardAction::RevokeGrantId(grant_id) => b::BoardAction::Revoke { grant_id },
+            MutateBoardAction::SetConnectorSource(_) => return Err(denied()),
             MutateBoardAction::SetConnectorSync(change) => {
                 let channel = change.channel.parse::<b::ChannelPath>().map_err(invalid)?;
                 let state = self.store.board_state(&p.board_id).await.map_err(service_error)?;
