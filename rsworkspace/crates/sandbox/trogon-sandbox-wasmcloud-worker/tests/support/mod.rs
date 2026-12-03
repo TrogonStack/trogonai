@@ -554,16 +554,21 @@ pub fn ok() -> Script {
 }
 
 /// The error a failed lease carried, so tests match variants instead of messages.
-pub fn lease_error(error: trogon_sandbox_protocol::ProviderError) -> Result<Box<WasmcloudLeaseError>, String> {
+/// Any other failure comes back unchanged as the original provider error.
+pub fn lease_error(
+    error: trogon_sandbox_protocol::ProviderError,
+) -> Result<Box<WasmcloudLeaseError>, trogon_sandbox_protocol::ProviderError> {
+    use trogon_sandbox_protocol::ProviderError;
+    use trogon_sandbox_wasmcloud_worker::WasmcloudDispatchError;
     match error {
-        trogon_sandbox_protocol::ProviderError::Backend(source) => source
-            .downcast::<trogon_sandbox_wasmcloud_worker::WasmcloudDispatchError>()
-            .map_err(|_| "not a dispatch error".to_string())
-            .and_then(|error| match *error {
-                trogon_sandbox_wasmcloud_worker::WasmcloudDispatchError::Lease(lease) => Ok(Box::new(lease)),
-                other => Err(other.to_string()),
-            }),
-        other => Err(other.to_string()),
+        ProviderError::Backend(source) => match source.downcast::<WasmcloudDispatchError>() {
+            Ok(dispatch) => match *dispatch {
+                WasmcloudDispatchError::Lease(lease) => Ok(Box::new(lease)),
+                other => Err(ProviderError::Backend(Box::new(other))),
+            },
+            Err(source) => Err(ProviderError::Backend(source)),
+        },
+        other => Err(other),
     }
 }
 
