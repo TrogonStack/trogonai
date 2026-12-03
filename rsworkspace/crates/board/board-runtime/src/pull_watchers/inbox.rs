@@ -1,9 +1,12 @@
-use anyhow::Result;
+use std::collections::{BTreeMap, BTreeSet};
+
+use anyhow::{Result, ensure};
 use board_domain::board::Principal;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
-use super::PullWatchers;
+use super::{Entry, Lease, PullWatcherError, PullWatchers, WatchSnapshot, constants::RETRIES};
 
 pub struct InboxPushInput {
     pub platform_id: String,
@@ -36,50 +39,263 @@ pub enum InboxDisposition {
     Retry,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
+pub(super) struct PendingInbox {
+    event: InboxEvent,
+    position: usize,
+    attempts: u8,
+    lease: Option<Lease>,
+    retry_at_ms: Option<u64>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub(super) enum InboxChange {
+    Set(PendingInbox),
+    Remove(String),
+}
+
+#[derive(Clone, Default)]
+pub(super) struct InboxState {
+    history: Vec<InboxEvent>,
+    pending: BTreeMap<String, PendingInbox>,
+}
+
+impl InboxState {
+    pub(super) fn receive(&mut self, events: Vec<InboxEvent>) {
+        for event in events {
+            if self.history.iter().any(|previous| previous.id == event.id) {
+                continue;
+            }
+            self.pending.insert(
+                event.id.clone(),
+                PendingInbox {
+                    event: event.clone(),
+                    position: self.history.len(),
+                    attempts: 0,
+                    lease: None,
+                    retry_at_ms: None,
+                },
+            );
+            self.history.push(event);
+        }
+    }
+
+    pub(super) fn change(&mut self, changes: Vec<InboxChange>) {
+        for change in changes {
+            match change {
+                InboxChange::Set(item) => {
+                    self.pending.insert(item.event.id.clone(), item);
+                }
+                InboxChange::Remove(id) => {
+                    self.pending.remove(&id);
+                }
+            }
+        }
+    }
+
+    fn heads(&self, key: &str, now: u64) -> Vec<&PendingInbox> {
+        let mut pending: Vec<_> = self.pending.values().filter(|item| item.event.key == key).collect();
+        pending.sort_unstable_by_key(|item| item.position);
+        let mut threads = BTreeSet::new();
+        pending
+            .into_iter()
+            .filter(|item| {
+                threads.insert(item.event.thread.as_str())
+                    && item.lease.as_ref().is_none_or(|lease| lease.until_ms <= now)
+                    && item.retry_at_ms.is_none_or(|retry| retry <= now)
+            })
+            .collect()
+    }
+}
+
+impl WatchSnapshot {
+    pub fn inbox_event(&self, key: &str, id: &str) -> Option<&InboxEvent> {
+        self.state
+            .inbox
+            .history
+            .iter()
+            .find(|event| event.key == key && event.id == id)
+    }
+
+    pub fn inbox_claimable(&self, key: &str, now: u64) -> Vec<InboxEvent> {
+        self.state
+            .inbox
+            .heads(key, now)
+            .into_iter()
+            .map(|item| item.event.clone())
+            .collect()
+    }
+
+    fn require_inbox(&self, key: &str) -> Result<()> {
+        ensure!(
+            self.registration()
+                .is_some_and(|registration| registration.sync().iter().any(|entry| entry.key == key)),
+            PullWatcherError::NoRegistration
+        );
+        Ok(())
+    }
+}
+
 impl PullWatchers {
     pub async fn push_inbox(
         &self,
-        _board: &str,
-        _owner: &Principal,
-        _key: &str,
-        _events: Vec<InboxPushInput>,
-        _now: u64,
+        board: &str,
+        owner: &Principal,
+        key: &str,
+        events: Vec<InboxPushInput>,
+        now: u64,
     ) -> Result<()> {
-        anyhow::bail!("sync inbox is unavailable")
+        for _ in 0..RETRIES {
+            let snapshot = self.snapshot(board, owner).await?;
+            snapshot.require_inbox(key)?;
+            let mut received = Vec::new();
+            let mut seen = BTreeSet::new();
+            for input in &events {
+                let hash = Sha256::digest(serde_json::to_vec(&(
+                    snapshot.subject.as_str(),
+                    key,
+                    &input.platform_id,
+                ))?);
+                let id = hex::encode(&hash[..16]);
+                if snapshot.inbox_event(key, &id).is_some() || !seen.insert(id.clone()) {
+                    continue;
+                }
+                received.push(InboxEvent {
+                    id,
+                    key: key.into(),
+                    channel: input.channel.clone(),
+                    thread: input.thread.clone(),
+                    event: input.event.clone(),
+                    raw_json: input.raw_json.clone(),
+                    received_at_ms: now,
+                });
+            }
+            if received.is_empty() || self.append(&snapshot, Entry::InboxReceived(received)).await? {
+                return Ok(());
+            }
+        }
+        Err(PullWatcherError::Contended.into())
     }
 
     pub async fn pull_inbox(
         &self,
-        _board: &str,
-        _owner: &Principal,
-        _key: &str,
-        _limit: usize,
-        _now: u64,
+        board: &str,
+        owner: &Principal,
+        key: &str,
+        limit: usize,
+        now: u64,
     ) -> Result<Vec<InboxMatch>> {
-        anyhow::bail!("sync inbox is unavailable")
+        let snapshot = self.snapshot(board, owner).await?;
+        let visible: Vec<_> = snapshot
+            .inbox_claimable(key, now)
+            .into_iter()
+            .map(|event| event.id)
+            .collect();
+        self.pull_inbox_visible(board, owner, key, limit, now, &visible).await
+    }
+
+    pub async fn pull_inbox_visible(
+        &self,
+        board: &str,
+        owner: &Principal,
+        key: &str,
+        limit: usize,
+        now: u64,
+        visible: &[String],
+    ) -> Result<Vec<InboxMatch>> {
+        for _ in 0..RETRIES {
+            let snapshot = self.snapshot(board, owner).await?;
+            snapshot.require_inbox(key)?;
+            let mut changes = Vec::new();
+            let mut leased = Vec::new();
+            for head in snapshot
+                .state
+                .inbox
+                .heads(key, now)
+                .into_iter()
+                .filter(|item| visible.contains(&item.event.id))
+                .take(limit)
+            {
+                let mut entropy = [0u8; 16];
+                getrandom::fill(&mut entropy).map_err(|_| anyhow::anyhow!("inbox lease entropy unavailable"))?;
+                let token = hex::encode(entropy);
+                leased.push(InboxMatch {
+                    event: head.event.clone(),
+                    lease: token.clone(),
+                    attempt: head.attempts,
+                });
+                changes.push(InboxChange::Set(PendingInbox {
+                    lease: Some(Lease {
+                        key: token,
+                        until_ms: now.saturating_add(super::constants::LEASE_MS),
+                    }),
+                    ..head.clone()
+                }));
+            }
+            if changes.is_empty() || self.append(&snapshot, Entry::InboxChanged(changes)).await? {
+                return Ok(leased);
+            }
+        }
+        Err(PullWatcherError::Contended.into())
     }
 
     pub async fn ack_inbox(
         &self,
-        _board: &str,
-        _owner: &Principal,
-        _key: &str,
-        _id: &str,
-        _token: &str,
-        _disposition: InboxDisposition,
+        board: &str,
+        owner: &Principal,
+        key: &str,
+        id: &str,
+        token: &str,
+        disposition: InboxDisposition,
         _now: u64,
     ) -> Result<()> {
-        anyhow::bail!("sync inbox is unavailable")
+        for _ in 0..RETRIES {
+            let snapshot = self.snapshot(board, owner).await?;
+            snapshot.require_inbox(key)?;
+            let item = snapshot
+                .state
+                .inbox
+                .pending
+                .get(id)
+                .filter(|item| item.event.key == key)
+                .ok_or(PullWatcherError::NoMatch)?;
+            ensure!(
+                item.lease.as_ref().is_some_and(|lease| lease.key == token),
+                PullWatcherError::StaleLease
+            );
+            ensure!(
+                matches!(disposition, InboxDisposition::Complete),
+                "inbox retries are unavailable"
+            );
+            if self
+                .append(&snapshot, Entry::InboxChanged(vec![InboxChange::Remove(id.into())]))
+                .await?
+            {
+                return Ok(());
+            }
+        }
+        Err(PullWatcherError::Contended.into())
     }
 
     pub async fn read_inbox(
         &self,
-        _board: &str,
-        _owner: &Principal,
-        _key: &str,
-        _channel: Option<&str>,
-        _limit: usize,
+        board: &str,
+        owner: &Principal,
+        key: &str,
+        channel: Option<&str>,
+        limit: usize,
     ) -> Result<Vec<InboxEvent>> {
-        anyhow::bail!("sync inbox is unavailable")
+        let snapshot = self.snapshot(board, owner).await?;
+        snapshot.require_inbox(key)?;
+        Ok(snapshot
+            .state
+            .inbox
+            .history
+            .iter()
+            .rev()
+            .filter(|event| event.key == key && channel.is_none_or(|channel| event.channel == channel))
+            .take(limit)
+            .cloned()
+            .collect())
     }
 }

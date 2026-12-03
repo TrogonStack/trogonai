@@ -17,6 +17,7 @@ use crate::{Store, board_id};
 mod constants;
 mod inbox;
 use constants::{LEASE_MS, MAX_TRIES, PREFIX, RETRIES, STREAM, WAKE_RETRY_MS};
+use inbox::{InboxChange, InboxState};
 pub use inbox::{InboxDisposition, InboxEvent, InboxMatch, InboxPushInput};
 
 pub type WatchDefinitions = BTreeMap<String, String>;
@@ -157,6 +158,8 @@ enum Entry {
     Scanned { through: u64, matches: Vec<Pending> },
     Changed(Vec<MatchChange>),
     WakeReserved { next_ms: u64 },
+    InboxReceived(Vec<InboxEvent>),
+    InboxChanged(Vec<InboxChange>),
 }
 
 #[derive(Clone, Default)]
@@ -165,6 +168,7 @@ struct State {
     registrations: Vec<Registration>,
     pending: BTreeMap<String, Pending>,
     wake_after_ms: u64,
+    inbox: InboxState,
 }
 
 impl State {
@@ -213,6 +217,8 @@ impl State {
                 }
             }
             Entry::WakeReserved { next_ms } => self.wake_after_ms = next_ms,
+            Entry::InboxReceived(events) => self.inbox.receive(events),
+            Entry::InboxChanged(changes) => self.inbox.change(changes),
         }
     }
 }
