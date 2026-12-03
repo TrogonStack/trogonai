@@ -629,13 +629,6 @@ pub trait DynamicToolCatalog {
     }
 }
 
-/// How many reachable tools a request for an unknown name is answered with.
-pub const NEAREST_TOOLS: usize = 3;
-
-/// Longest unknown name that is searched for, in bytes: past what any tool is
-/// named, a "name" is no guess at one.
-pub const LONGEST_GUESS_BYTES: usize = 256;
-
 /// The reachable tools in `directory` that `name` most resembles, best first.
 ///
 /// A guess is usually the right words joined the wrong way, often a tool's
@@ -649,13 +642,13 @@ pub async fn nearest_tools(directory: &dyn DynamicToolDirectory, name: &str, acc
         .strip_prefix("mcp")
         .unwrap_or(name)
         .trim_start_matches(|c: char| !c.is_ascii_alphanumeric());
-    if words.is_empty() || words.len() > LONGEST_GUESS_BYTES {
+    if words.is_empty() || words.len() > constants::LONGEST_GUESS_BYTES {
         return Vec::new();
     }
     let search = DirectorySearch {
         text: words,
         server: None,
-        limit: NEAREST_TOOLS,
+        limit: constants::NEAREST_TOOLS,
         detail: SearchDetail::Name,
     };
     let found = directory.search(search, access).await.unwrap_or_default();
@@ -856,5 +849,6 @@ pub fn stale_definition_output(name: &str) -> String {
     )
 }
 
+mod constants;
 #[cfg(test)]
 mod tests;
