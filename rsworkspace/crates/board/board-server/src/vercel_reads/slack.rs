@@ -422,6 +422,19 @@ pub(super) async fn find(
     {
         return Err(ReadError::INVALID_QUERY);
     }
+    if let Some((key, _)) = external_thread(&thread) {
+        let queue = store.pull_watchers().await.map_err(|_| ReadError::UNAVAILABLE)?;
+        let snapshot = queue
+            .snapshot(&reads.board, &caller.access.principal)
+            .await
+            .map_err(|_| ReadError::UNAVAILABLE)?;
+        if !snapshot
+            .registration()
+            .is_some_and(|registration| registration.sync().iter().any(|entry| entry.key == key))
+        {
+            return legacy_find(&reads, &caller, &thread, query.message.as_deref()).await;
+        }
+    }
     let generic = store
         .find_connector_root(&reads.board, &caller, &thread, query.message.as_deref())
         .await
@@ -435,16 +448,25 @@ pub(super) async fn find(
             message,
         })?));
     }
-    if query.message.as_deref().is_some_and(|id| !timestamp(id)) {
+    legacy_find(&reads, &caller, &thread, query.message.as_deref()).await
+}
+
+async fn legacy_find(
+    reads: &Reads,
+    caller: &Caller,
+    thread: &str,
+    message: Option<&str>,
+) -> Result<Json<Value>, ReadError> {
+    if message.is_some_and(|id| !timestamp(id)) {
         return Err(ReadError::INVALID_QUERY);
     }
-    let found = store
-        .find_slack_root(&reads.board, &caller, &thread, query.message.as_deref())
+    let found = reads
+        .gateway
+        .store
+        .find_slack_root(&reads.board, caller, thread, message)
         .await
         .map_err(import_error)?;
-    let (thread, message) = found.map_or((None, None), |(thread, message)| {
-        (Some(thread), query.message.as_ref().map(|_| message))
-    });
+    let (thread, message) = found.map_or((None, None), |(thread, found)| (Some(thread), message.map(|_| found)));
     Ok(Json(super::wire::encode(super::wire::FindMessageResponse {
         thread,
         message,

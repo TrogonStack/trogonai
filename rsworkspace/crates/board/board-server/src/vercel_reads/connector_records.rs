@@ -51,7 +51,16 @@ pub(super) async fn dispatch_key(reads: &Reads, caller: &Caller, body: &Value) -
         .registration()
         .and_then(|registration| registration.sync().iter().find(|entry| entry.key == key));
     Ok(match registered {
-        Some(entry) if entry.platform != "slack" || body.get("from").is_some_and(Value::is_null) => Some(key.into()),
+        Some(entry)
+            if entry.platform != "slack"
+                || body.get("from").is_some_and(Value::is_null)
+                || matches!(
+                    body.get("op").and_then(Value::as_str),
+                    Some("delete" | "react" | "labels" | "links")
+                ) =>
+        {
+            Some(key.into())
+        }
         None if body.get("op").and_then(Value::as_str) == Some("post")
             && body.get("source").is_none()
             && !body

@@ -150,6 +150,10 @@ impl Store {
                                 (origin.thread() == *external || origin.subthread() == Some(*external))
                                     && origin.message() == *wanted
                             })
+                    }) || message.slack_origin.as_ref().is_some_and(|metadata| {
+                        metadata.key == input.key
+                            && metadata.origin.thread == *external
+                            && metadata.origin.message == *wanted
                     })
                 }),
                 ConnectorTargetInput::RootOrigin(external) => state.root().filter(|message| {
@@ -158,7 +162,10 @@ impl Store {
                             && metadata.origin.as_ref().is_some_and(|origin| {
                                 origin.thread() == *external || origin.subthread() == Some(*external)
                             })
-                    })
+                    }) || message
+                        .slack_origin
+                        .as_ref()
+                        .is_some_and(|metadata| metadata.key == input.key && metadata.origin.thread == *external)
                 }),
             }
         };
@@ -166,10 +173,14 @@ impl Store {
             return Ok(None);
         };
         let own_import = caller.authored_message(&message.author)
-            && message
+            && (message
                 .sync_import
                 .as_ref()
-                .is_some_and(|metadata| metadata.key.as_str() == input.key);
+                .is_some_and(|metadata| metadata.key.as_str() == input.key)
+                || message
+                    .slack_origin
+                    .as_ref()
+                    .is_some_and(|metadata| metadata.key == input.key));
         let own_copy = match &caller.access.principal {
             board_domain::board::Principal::Workload(owner) => state
                 .connector_delivery
@@ -391,16 +402,18 @@ impl Store {
             };
             self.authorize_connector(board, caller, &located.channel, key.as_str())
                 .await?;
-            let result = if let Some(intake) = intake {
-                let events = match located.state.decide(&command) {
-                    Ok(events) => events,
-                    Err(ThreadError::NoChange) => {
+            let events = match located.state.decide(&command) {
+                Ok(events) => events,
+                Err(ThreadError::NoChange) => {
+                    if let Some(intake) = intake {
                         self.verify_connector_intake_command(board, caller, intake, &command)
                             .await?;
-                        return Ok(Some(located.message));
                     }
-                    Err(error) => return Err(error.into()),
-                };
+                    return Ok(Some(located.message));
+                }
+                Err(error) => return Err(error.into()),
+            };
+            let result = if let Some(intake) = intake {
                 self.verify_connector_intake_command(board, caller, intake, &command)
                     .await?;
                 let aggregate = self.aggregate(board, crate::Family::Thread)?;

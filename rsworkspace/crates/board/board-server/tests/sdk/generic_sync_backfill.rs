@@ -75,6 +75,52 @@ async fn registered_slack_connectors_can_apply_rich_operations_to_legacy_imports
     let status = root.status();
     let root: Value = root.json().await?;
     assert_eq!(status, reqwest::StatusCode::OK, "valid legacy Slack root: {root}");
+    connector.http.post(format!("{}/inbox/{KEY}", connector.fixture.mount)).bearer_auth(&connector.token)
+        .json(&serde_json::json!({"events":[{"id":"legacy-slack-rich-reaction","raw":null,"event":{"kind":"reaction","channel":source,"thread":thread,"subthread":null,"message":"1730000000.000001","emoji":"thumbsup","added":true,"author":author}}]}))
+        .send().await?.error_for_status()?;
+    let pending = connector.read(&format!("/inbox/{KEY}/next")).await?;
+    let item = pending["items"]
+        .as_array()
+        .and_then(|items| items.first())
+        .context("leased Slack reaction")?;
+    let inbox_id = item["id"].as_str().context("inbox id")?;
+    let lease = item["lease"].as_str().context("inbox lease")?;
+    let reaction = serde_json::json!({"op":"react","from":KEY,"author":author,"origin":{"thread":thread,"message":"1730000000.000001"},"emoji":"thumbsup","remove":false});
+    assert_eq!(
+        connector
+            .import(&reaction)
+            .header("x-board-inbox-id", inbox_id)
+            .header("x-board-inbox-lease", "wrong-lease")
+            .send()
+            .await?
+            .status(),
+        reqwest::StatusCode::FORBIDDEN
+    );
+    connector
+        .import(&reaction)
+        .header("x-board-inbox-id", inbox_id)
+        .header("x-board-inbox-lease", lease)
+        .send()
+        .await?
+        .error_for_status()?;
+    connector
+        .http
+        .post(format!("{}/inbox/{KEY}/{inbox_id}/ack", connector.fixture.mount))
+        .bearer_auth(&connector.token)
+        .json(&serde_json::json!({"lease":lease}))
+        .send()
+        .await?
+        .error_for_status()?;
+    assert_eq!(
+        connector
+            .import(&reaction)
+            .header("x-board-inbox-id", inbox_id)
+            .header("x-board-inbox-lease", lease)
+            .send()
+            .await?
+            .status(),
+        reqwest::StatusCode::FORBIDDEN
+    );
     let mut outcomes = Vec::new();
     for mut body in [
         serde_json::json!({"op":"react","emoji":"thumbsup","remove":false}),
@@ -96,6 +142,11 @@ async fn registered_slack_connectors_can_apply_rich_operations_to_legacy_imports
     assert!(
         outcomes.iter().all(|(_, status, _)| *status == 200),
         "registered Slack mutation outcomes: {outcomes:?}"
+    );
+    connector.opt_in(false).await?;
+    assert_eq!(
+        connector.import(&reaction).send().await?.status(),
+        reqwest::StatusCode::FORBIDDEN
     );
     Ok(())
 }
