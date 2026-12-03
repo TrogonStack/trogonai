@@ -26,7 +26,10 @@ permissions:
 jobs:
   install:
     name: pnpm lockfile (${{ matrix.workspace }})
-    runs-on: ubuntu-latest
+    # Trusted runs go straight to the sunny-go self-hosted runners and wait for
+    # a slot there instead of in the organization's hosted queue, the
+    # bottleneck on the Free plan. Node and pnpm install into the job, with no sudo. Fork pull requests stay hosted.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:

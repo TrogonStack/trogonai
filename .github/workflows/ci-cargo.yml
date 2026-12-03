@@ -29,24 +29,6 @@ permissions:
   contents: read
 
 jobs:
-  # The release binary tests compile the whole workspace in release mode, the
-  # heaviest job here, so they take an idle self-hosted runner when one is
-  # free. The other two stay hosted: the Cargo-only tests install zsh, fish and
-  # tmux, which the runner image lacks and which need apt without sudo, and the
-  # Docker execution tests need a daemon the hosted runner provides but a slot's
-  # rootless one has not been shown to match.
-  choose-runner:
-    name: Choose runner
-    uses: ./.github/workflows/ci-selection.yml
-    permissions:
-      contents: read
-      pull-requests: read
-      # GitHub checks every job of the called workflow against this, so the
-      # runner job it holds needs id-token even when a run never starts it.
-      id-token: write
-    with:
-      self-hosted-job-names: release-binary
-
   bazel-manual-tests:
     name: Cargo-only tests
     runs-on: ubuntu-latest
@@ -96,8 +78,14 @@ jobs:
 
   release-binary:
     name: Release binary tests
-    needs: choose-runner
-    runs-on: ${{ fromJSON(needs.choose-runner.outputs.runs-on-by-job).release-binary }}
+    # The heaviest job here: it compiles the whole workspace in release mode.
+    # Trusted runs send it straight to the sunny-go self-hosted runners, where
+    # it waits for a slot instead of in the organization's hosted queue, the
+    # bottleneck on the Free plan. The other two jobs stay hosted: the
+    # Cargo-only tests install zsh, fish and tmux with apt, which the runner
+    # image lacks and cannot do without sudo, and the Docker execution tests
+    # need a daemon a slot's rootless one has not been shown to match.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
     timeout-minutes: 90
     env:
       # Keep the tests off the network upgrade check and the OS keychain the

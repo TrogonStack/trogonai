@@ -30,7 +30,10 @@ jobs:
   # the dylint job then skips its steps instead of installing the toolchain.
   scope:
     name: Dylint scope
-    runs-on: ubuntu-latest
+    # Trusted runs go straight to the sunny-go self-hosted runners and wait for
+    # a slot there instead of in the organization's hosted queue, the
+    # bottleneck on the Free plan. It only reads the diff with mise. Fork pull requests stay hosted.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -56,30 +59,15 @@ jobs:
         env:
           CI_FULL: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full') }}
 
-  # Only asked for when the pull request has packages to lint. Otherwise the
-  # dylint job below runs no steps, and a runner that looked idle would be
-  # taken by a job that does nothing.
-  choose-runner:
-    name: Choose runner
-    needs: scope
-    if: ${{ needs.scope.outputs.packages != '' }}
-    uses: ./.github/workflows/ci-selection.yml
-    permissions:
-      contents: read
-      pull-requests: read
-      # GitHub checks every job of the called workflow against this, so the
-      # runner job it holds needs id-token even when a run never starts it.
-      id-token: write
-    with:
-      self-hosted-job-names: dylint
-
   dylint:
     name: Dylint
-    needs: [scope, choose-runner]
-    # A skipped or failed choose-runner leaves the job on a hosted runner
-    # instead of skipping it, so this check always reports.
-    if: ${{ !cancelled() && needs.scope.result == 'success' }}
-    runs-on: ${{ fromJSON(needs.choose-runner.outputs.runs-on-by-job || '{}').dylint || fromJSON('["ubuntu-latest"]') }}
+    needs: scope
+    # A pull request with packages to lint goes straight to the sunny-go
+    # self-hosted runners and waits for a slot there instead of in the
+    # organization's hosted queue, the bottleneck on the Free plan. One with
+    # nothing to lint runs no steps, so it stays hosted rather than hold a
+    # slot for nothing, and forks always stay hosted.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.scope.outputs.packages != '' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
     permissions:
       actions: write
       contents: read

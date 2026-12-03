@@ -42,9 +42,16 @@ test('Bazel result runs fast validation by default and gates the full suites on 
   ]) {
     const context = { github: { event_name: event, event: { pull_request: { labels: labels.map((name) => ({ name })) } } } };
     context.env = { FULL_BAZEL: evaluate(bazel.env.FULL_BAZEL, context) };
-    // Every run chooses a runner, for the one job that does its Bazel work.
-    assert.equal(bazel.jobs['choose-runner'].if, undefined);
-    assert.equal(evaluate(bazel.jobs['choose-runner'].with['self-hosted-job-names'], context), mode ? 'verify' : 'result');
+    // Nothing chooses a runner in front of the jobs: trusted runs go straight
+    // to the self-hosted label and fork pull requests stay hosted.
+    assert.equal(bazel.jobs['choose-runner'], undefined);
+    assert.equal(bazel.jobs.verify.needs, undefined);
+    for (const [head, label] of [['example/project', 'sunny-go-trogonstack-linux-x64'], ['contributor/project', 'ubuntu-latest']]) {
+      const placed = { ...context, github: { ...context.github, repository: 'example/project', event: { pull_request: { ...context.github.event.pull_request, head: { repo: { full_name: head } } } } } };
+      const expected = event === 'pull_request' ? label : 'sunny-go-trogonstack-linux-x64';
+      assert.equal(evaluate(bazel.jobs.verify['runs-on'], placed), expected);
+      assert.equal(evaluate(gate['runs-on'], placed), expected);
+    }
     assert.equal(evaluate(bazel.jobs.verify.if, context), String(mode));
     assert.equal(evaluate(fast.if, context), String(!mode));
     assert.equal(evaluate(full.if, context), String(mode));
@@ -138,7 +145,7 @@ test('Bazel result requires the selected coverage job and refuses failure or can
     for (const outcome of ['success', 'failure', 'cancelled', 'skipped']) {
       const context = {
         github: { event_name: 'pull_request', repository: 'example/project', event: { pull_request: { head: { repo: { full_name: fork ? 'contributor/project' : 'example/project' } } } } },
-        needs: { ...Object.fromEntries(['choose-runner', ...supplemental].map((id) => [id, { result: 'success' }])),
+        needs: { ...Object.fromEntries([...supplemental].map((id) => [id, { result: 'success' }])),
           verify: { result: 'success' }, coverage: { result: fork ? 'skipped' : outcome }, 'fork-coverage': { result: fork ? outcome : 'skipped' } },
       };
       assert.equal(evaluate(bazel.jobs.coverage.if, context), String(!fork));

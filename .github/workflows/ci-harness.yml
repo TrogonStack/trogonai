@@ -69,29 +69,17 @@ permissions:
   contents: read
 
 jobs:
-  # The Rust build and test jobs take an idle self-hosted runner when one is
-  # free, longest first. The nightly schedule has no Baton token, so it would
-  # always get hosted runners and skips the selection. The layout benchmark
-  # stays hosted: its ceilings are medians and a slot shares its box with
-  # another job, which would move them.
-  choose-runner:
-    name: Choose runner
-    if: ${{ github.event_name != 'schedule' }}
-    uses: ./.github/workflows/ci-selection.yml
-    permissions:
-      contents: read
-      pull-requests: read
-      # GitHub checks every job of the called workflow against this, so the
-      # runner job it holds needs id-token even when a run never starts it.
-      id-token: write
-    with:
-      self-hosted-job-names: wasm tla-traces fuzz-check checks
-
+  # Trusted runs send the Rust build and test jobs straight to the sunny-go
+  # self-hosted runners, where they wait for a slot instead of in the
+  # organization's hosted queue, the bottleneck on the Free plan. Fork pull
+  # requests stay hosted. The layout benchmark stays hosted: its ceilings are
+  # medians and a slot shares its box with another job, which would move them.
+  # The nightly fuzz and advisory jobs stay hosted too, so a long fuzz matrix
+  # never holds the slots pull requests wait on.
   checks:
     name: Spelling, WIT, telemetry, headless build and dependency policy
     if: github.event_name != 'schedule'
-    needs: choose-runner
-    runs-on: ${{ fromJSON(needs.choose-runner.outputs.runs-on-by-job).checks }}
+    runs-on: &trusted-runner ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -121,8 +109,7 @@ jobs:
   wasm:
     name: Host-independent crates on wasm32
     if: github.event_name != 'schedule'
-    needs: choose-runner
-    runs-on: ${{ fromJSON(needs.choose-runner.outputs.runs-on-by-job).wasm }}
+    runs-on: *trusted-runner
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -148,8 +135,7 @@ jobs:
   fuzz-check:
     name: Fuzz seeds and Markdown smoke runs
     if: github.event_name != 'schedule'
-    needs: choose-runner
-    runs-on: ${{ fromJSON(needs.choose-runner.outputs.runs-on-by-job).fuzz-check }}
+    runs-on: *trusted-runner
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -222,8 +208,7 @@ jobs:
   tla-traces:
     name: Journal handoff traces
     if: github.event_name != 'schedule'
-    needs: choose-runner
-    runs-on: ${{ fromJSON(needs.choose-runner.outputs.runs-on-by-job).tla-traces }}
+    runs-on: *trusted-runner
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
