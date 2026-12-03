@@ -257,6 +257,8 @@ impl ParentTurnContext for CancelParent {
         self.0.cancel();
         None
     }
+
+    async fn acknowledge(&self, _: &[crate::runtime_deps::ParentTurnDeliveryAck]) {}
 }
 struct CancelAfterReply(CancelToken);
 #[async_trait(?Send)]

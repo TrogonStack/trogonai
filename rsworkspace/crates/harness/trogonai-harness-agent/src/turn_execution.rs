@@ -49,8 +49,8 @@ use crate::assistant_stream::{
     SemanticPresentationSink, StreamChunkContext, StreamSurfaces, TurnProgressSink, emit_provider_length_notice,
 };
 use crate::attempt_loop::{
-    AnsweredAttempt, AttemptLoopEnd, AttemptLoopError, AttemptLoopSeams, AttemptLoopTurn, TurnCredential,
-    TurnProviders, run_attempt_loop,
+    AnsweredAttempt, AttemptLoopEnd, AttemptLoopError, AttemptLoopSeams, AttemptLoopTurn, ParentDelivery,
+    TurnCredential, TurnProviders, run_attempt_loop,
 };
 use crate::finalization::{
     AssistantTerminal, FailedTurnNotice, FinalizationError, PromptFinishTrace, PromptOutcome, TurnClosing,
@@ -75,8 +75,9 @@ use crate::route_status::{RecoveryLine, terminal_auto_retry};
 use crate::runtime_config::{RuntimeConfig, STEP_LIMIT_WRAP_UP_MARK};
 use crate::runtime_deps::{
     DiffMarkerStyles, FailedCallRecorder, FailedPromptRestorer, FullDetailRecordPublisher, HttpFailureSink, NoticeSink,
-    PreparedParentTurnContext, RecoveryCheckpointStore, RejectedCallRecorder, RouteRecoveryAdvisor, RouteRecoverySink,
-    SessionWriterCheck, SurfaceContext, TextEmitter, ToolActivityRecorder, UsageTally,
+    ParentTurnDeliveryAck, PreparedParentTurnContext, RecoveryCheckpointStore, RejectedCallRecorder,
+    RouteRecoveryAdvisor, RouteRecoverySink, SessionWriterCheck, SurfaceContext, TextEmitter, ToolActivityRecorder,
+    UsageTally,
 };
 use crate::runtime_execution_memory::build_execution_memory;
 use crate::steering_guidance::{
@@ -378,6 +379,10 @@ impl<'a> OpenTurn<'a> {
 pub trait ParentTurnContext {
     /// What a parent turn has for this step, when it has anything.
     async fn prepare(&self) -> Option<PreparedParentTurnContext>;
+
+    /// Writes down that a request carrying these deliveries may have reached the model, so the
+    /// next step and the next turn are not shown them again.
+    async fn acknowledge(&self, acknowledgements: &[ParentTurnDeliveryAck]);
 }
 
 /// Everything one turn is run through, from opening it to closing it.
@@ -1111,6 +1116,10 @@ async fn run_step_loop(
                         .steering
                         .as_deref_mut()
                         .map(|steering| steering as &mut dyn SteeringBoundarySource),
+                    parent_delivery: seams.parent.map(|parent| ParentDelivery {
+                        parent,
+                        state: opened.parent_delivery,
+                    }),
                 },
                 AttemptLoopTurn {
                     config,

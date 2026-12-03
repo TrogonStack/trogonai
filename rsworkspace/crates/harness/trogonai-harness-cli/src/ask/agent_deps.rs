@@ -346,21 +346,6 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
         super::run::cli_permission_prompt_allowed(self.output_mode, self.prompt_permissions, (self.deps.stdin_is_tty)())
     }
 
-    /// Writes down that a parent turn took its children's deliveries in.
-    ///
-    /// Matches `trogonai-harness-acp`'s `acknowledge_parent_turn_context` (`crates/harness/trogonai-harness-acp/src/prompt/runtime_deps.rs`): a plain inherent method rather than a trait member, because nothing upstream of `TurnRunSeams` calls it during a turn's own steps; it answers a delivery only after the caller holding a `PreparedParentTurnContext` decides it is ready to.
-    pub(crate) async fn acknowledge_parent_turn_context(&self, acknowledgements: &[ParentTurnDeliveryAck]) {
-        let Some(subagent_host) = self.subagent_host.as_ref() else {
-            return;
-        };
-        let acknowledgements: Vec<_> = acknowledgements.iter().filter_map(turn_acknowledgement).collect();
-        subagent_host
-            .runtime()
-            .parent_projector()
-            .acknowledge(subagent_host.runtime().session_host(), &acknowledgements)
-            .await;
-    }
-
     /// Writes `text` to the raw assistant stream, closing a pending boundary
     /// with a separator first when one is owed.
     ///
@@ -1650,6 +1635,18 @@ impl<'ctx, T: HttpTransport + Clone + 'static> ParentTurnContext for AskContext<
             .prepare(subagent_host.runtime().session_host(), &parent_id)
             .await?;
         Some(subagent_adapter::parent_turn_context(&prepared))
+    }
+
+    async fn acknowledge(&self, acknowledgements: &[ParentTurnDeliveryAck]) {
+        let Some(subagent_host) = self.subagent_host.as_ref() else {
+            return;
+        };
+        let acknowledgements: Vec<_> = acknowledgements.iter().filter_map(turn_acknowledgement).collect();
+        subagent_host
+            .runtime()
+            .parent_projector()
+            .acknowledge(subagent_host.runtime().session_host(), &acknowledgements)
+            .await;
     }
 }
 

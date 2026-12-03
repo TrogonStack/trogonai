@@ -7,6 +7,9 @@ mod hardness_context_acceptance_tests;
 #[path = "loop_recovery_acceptance_tests.rs"]
 mod loop_recovery_acceptance_tests;
 
+#[path = "parent_turn_delivery_acceptance_tests.rs"]
+mod parent_turn_delivery_acceptance_tests;
+
 #[path = "telemetry_acceptance_tests.rs"]
 mod telemetry_acceptance_tests;
 

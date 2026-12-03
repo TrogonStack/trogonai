@@ -538,25 +538,6 @@ impl<'call, 'session> Context<'call, 'session> {
             .await?;
         Some(parent_turn_context(&prepared))
     }
-
-    /// Tells the projector what the parent turn took in.
-    ///
-    /// The projector and the host both come off this one [`Runtime`], which is
-    /// what makes it unrepresentable to prepare a child's deliveries from one
-    /// store and acknowledge them against another.
-    ///
-    /// An acknowledgement whose names do not parse is dropped rather than acknowledged.
-    /// [`turn_acknowledgement`] answers nothing for one, and acknowledging under a name no
-    /// record holds would mark a delivery read in a session nobody can find again.
-    pub async fn acknowledge_parent_turn_context(&self, acknowledgements: &[ParentTurnDeliveryAck]) {
-        let acknowledgements: Vec<TurnAcknowledgement> =
-            acknowledgements.iter().filter_map(turn_acknowledgement).collect();
-        self.config
-            .host
-            .parent_projector()
-            .acknowledge(self.config.host.session_host(), &acknowledgements)
-            .await;
-    }
 }
 
 /// Reads this child's authority on behalf of the turn's dispatcher.
@@ -694,12 +675,31 @@ impl TurnClosing for Context<'_, '_> {
 /// What a child turn's parent has for it to take in, the seam
 /// [`crate::turn_execution::run_prompt`] calls once per step.
 ///
-/// Delegates straight to [`Context::prepare_parent_turn_context`], which is
+/// Delegates preparing to [`Context::prepare_parent_turn_context`], which is
 /// already exactly this signature.
 #[async_trait(?Send)]
 impl ParentTurnContext for Context<'_, '_> {
     async fn prepare(&self) -> Option<PreparedParentTurnContext> {
         self.prepare_parent_turn_context().await
+    }
+
+    /// Tells the projector what the parent turn took in.
+    ///
+    /// The projector and the host both come off this one [`Runtime`], which is
+    /// what makes it unrepresentable to prepare a child's deliveries from one
+    /// store and acknowledge them against another.
+    ///
+    /// An acknowledgement whose names do not parse is dropped rather than acknowledged.
+    /// [`turn_acknowledgement`] answers nothing for one, and acknowledging under a name no
+    /// record holds would mark a delivery read in a session nobody can find again.
+    async fn acknowledge(&self, acknowledgements: &[ParentTurnDeliveryAck]) {
+        let acknowledgements: Vec<TurnAcknowledgement> =
+            acknowledgements.iter().filter_map(turn_acknowledgement).collect();
+        self.config
+            .host
+            .parent_projector()
+            .acknowledge(self.config.host.session_host(), &acknowledgements)
+            .await;
     }
 }
 

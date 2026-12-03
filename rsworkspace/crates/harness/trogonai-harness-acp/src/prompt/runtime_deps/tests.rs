@@ -136,7 +136,7 @@ fn a_connection_with_no_subagent_store_prepares_no_parent_turn_context() {
 fn acknowledging_with_no_subagent_store_is_a_quiet_no_op() {
     let context = context();
 
-    futures_executor::block_on(context.acknowledge_parent_turn_context(&[]));
+    futures_executor::block_on(ParentTurnContext::acknowledge(&context, &[]));
 }
 
 #[test]
@@ -237,5 +237,5 @@ fn a_connection_with_a_subagent_store_can_acknowledge_parent_turn_context() {
     let context = turn_ctx(handles);
 
     assert!(context.handles().connection.borrow().subagent_store.is_some());
-    futures_executor::block_on(context.acknowledge_parent_turn_context(&[]));
+    futures_executor::block_on(ParentTurnContext::acknowledge(&context, &[]));
 }
