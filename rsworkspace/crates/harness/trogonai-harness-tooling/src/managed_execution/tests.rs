@@ -220,6 +220,59 @@ fn a_cancelled_delivery_replays_the_same_suffix() {
 }
 
 #[test]
+fn retried_deliveries_of_a_chatty_run_stay_within_its_allowance() {
+    block_on(async {
+        let runtime = runtime();
+        let first = runtime
+            .register_tty(tty("tty-retry", SnapshotState::Running))
+            .await
+            .expect("TTY is admitted");
+        let mut open = first.reservation_id;
+        for round in 0..200 {
+            let mut update = tty("tty-retry", SnapshotState::Running);
+            update.output = format!("line {round:04} of chatter\n").into_bytes();
+            // A delivery still open refuses the next one without disturbing it.
+            assert_eq!(
+                runtime.update_tty(update).await.map(|_| ()),
+                Err(ManagedExecutionError::ExecutionBusy)
+            );
+            runtime.cancel_delivery("tty-retry", open).expect("owner cancels");
+            let retried = runtime
+                .update_tty(tty("tty-retry", SnapshotState::Running))
+                .await
+                .expect("the delivery can be retried");
+            assert!(retried.snapshot.output_delta.len() <= 64 + 64, "round {round}");
+            open = retried.reservation_id;
+        }
+        let last = runtime
+            .update_tty(tty("tty-retry", SnapshotState::Running))
+            .await
+            .map(|_| ());
+        assert_eq!(last, Err(ManagedExecutionError::ExecutionBusy));
+        runtime
+            .commit_delivery("tty-retry", open)
+            .expect("the retried delivery commits");
+    });
+}
+
+#[test]
+fn a_delivery_retried_after_a_cancel_includes_output_that_arrived_since() {
+    block_on(async {
+        let runtime = runtime();
+        let mut update = tty("tty-late", SnapshotState::Running);
+        update.output = b"started\n".to_vec();
+        let first = runtime.register_tty(update).await.expect("TTY is admitted");
+        runtime
+            .cancel_delivery("tty-late", first.reservation_id)
+            .expect("owner cancels");
+        let mut update = tty("tty-late", SnapshotState::Completed(CommandStatus::ExitCode(0)));
+        update.output = b"done\n".to_vec();
+        let last = runtime.update_tty(update).await.expect("the run's end is observed");
+        assert_eq!(last.snapshot.output_delta, b"started\ndone\n");
+    });
+}
+
+#[test]
 fn committing_delivery_prevents_the_same_bytes_from_being_delivered_twice() {
     block_on(async {
         let runtime = runtime();

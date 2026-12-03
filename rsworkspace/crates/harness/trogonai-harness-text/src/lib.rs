@@ -58,7 +58,7 @@ pub mod width;
 pub use assistant::sanitize_assistant_text;
 pub use boundary::{
     HeadRounding, HeadTailBudget, backward_boundary, forward_boundary, line_safe_prefix, normalize_line_endings,
-    prefix_by_bytes,
+    prefix_by_bytes, utf8_prefix_end, utf8_suffix_start,
 };
 pub use capability_retrieval::{
     DEFAULT_LIMIT as CAPABILITY_DEFAULT_LIMIT, Document as CapabilityDocument, Domain as CapabilityDomain,

@@ -39,6 +39,8 @@ use crate::managed_execution_contract::{
 
 mod constants;
 use constants::{CAPTURED_STOP_SETTLE_TIMEOUT, POLL_INTERVAL};
+mod retained;
+use retained::RetainedOutput;
 
 type WorkerFuture =
     Pin<Box<dyn Future<Output = Result<crate::command_route::RoutedCommandResult, RoutedRunError>> + Send>>;
@@ -347,7 +349,7 @@ struct EntryData {
     backend_state: BackendState,
     state: State,
     barrier: CompletionBarrier,
-    output: Vec<u8>,
+    output: RetainedOutput,
     capture: Option<Capture>,
     output_handle: Option<String>,
     output_framed_bytes: usize,
@@ -631,7 +633,7 @@ impl Runtime {
                     backend_state: BackendState::Captured,
                     state: State::Starting,
                     barrier: CompletionBarrier::default(),
-                    output: Vec::new(),
+                    output: RetainedOutput::new(input.max_output_bytes),
                     capture: Some(Capture::new(input.max_output_bytes, Some(capture_store))),
                     output_handle: None,
                     output_framed_bytes: 0,
@@ -767,8 +769,8 @@ impl Runtime {
         if !replay.is_empty() {
             capture.append_accepted(Stream::Stdout, replay).await;
         }
-        let mut output = input.output.clone();
-        output.truncate(input.max_output_bytes);
+        let mut output = RetainedOutput::new(input.max_output_bytes);
+        let output_truncated = output.append(&input.output);
         let state = state_from_snapshot(input.state);
         let entry = Arc::new(Entry {
             data: Mutex::new(EntryData {
@@ -791,7 +793,7 @@ impl Runtime {
                 output_framed_bytes: 0,
                 stdout_bytes: replay.len(),
                 stderr_bytes: 0,
-                output_truncated: input.output.len() > input.max_output_bytes,
+                output_truncated,
                 output_incomplete: input.output_incomplete,
                 delivery: DeliveryState::default(),
                 active_waiter: None,
@@ -1057,12 +1059,7 @@ impl Runtime {
     /// Cancels delivery without advancing, so the same suffix can be replayed.
     pub fn cancel_delivery(&self, execution_id: &str, reservation_id: u64) -> Result<(), ManagedExecutionError> {
         let entry = self.entry(execution_id)?;
-        let mut data = entry.lock();
-        data.delivery = data
-            .delivery
-            .cancel(reservation_id)
-            .map_err(|_| ManagedExecutionError::UnknownReservation)?;
-        Ok(())
+        Self::cancel_entry_delivery(&entry, reservation_id)
     }
 
     /// Commits a reservation without requiring its execution identity.
@@ -1074,11 +1071,18 @@ impl Runtime {
     /// Cancels a reservation without requiring its execution identity.
     pub fn cancel_reservation(&self, reservation_id: u64) -> Result<(), ManagedExecutionError> {
         let entry = self.entry_for_reservation(reservation_id)?;
+        Self::cancel_entry_delivery(&entry, reservation_id)
+    }
+
+    /// Releases a reservation and puts the output it was shown back, so the
+    /// next delivery replays it along with whatever arrived since.
+    fn cancel_entry_delivery(entry: &Entry, reservation_id: u64) -> Result<(), ManagedExecutionError> {
         let mut data = entry.lock();
         data.delivery = data
             .delivery
             .cancel(reservation_id)
             .map_err(|_| ManagedExecutionError::UnknownReservation)?;
+        data.output.withdraw();
         Ok(())
     }
 
@@ -1142,7 +1146,8 @@ impl Runtime {
     fn prepare_snapshot_for_entry(&self, entry: &Arc<Entry>) -> Result<PreparedSnapshot, ManagedExecutionError> {
         let reservation_id = self.next_reservation_id();
         let mut data = entry.lock();
-        let observed_end = data.delivery.committed.saturating_add(data.output.len() as u64);
+        let output_delta = data.output.pending().to_vec();
+        let observed_end = data.delivery.committed.saturating_add(output_delta.len() as u64);
         data.delivery = data
             .delivery
             .prepare(reservation_id, observed_end)
@@ -1165,7 +1170,7 @@ impl Runtime {
                 state,
                 backend: data.backend,
                 persistence: data.persistence,
-                output_delta: data.output.clone(),
+                output_delta,
                 output_truncated: data.output_truncated || result.is_some_and(|value| value.truncated),
                 output_incomplete: data.output_incomplete || result.is_some_and(|value| value.output_incomplete),
                 duration_ms: result.and_then(|value| value.duration_ms),
@@ -1197,7 +1202,7 @@ impl Runtime {
             }
             data.published_running |= input.published_running;
             data.stdout_bytes = data.stdout_bytes.saturating_add(replay.len());
-            append_bounded(&mut data, &input.output);
+            data.output_truncated |= data.output.append(&input.output);
             data.output_truncated |= input.output_incomplete;
             data.output_incomplete |= input.output_incomplete;
             if let Some(error) = &input.error_name {
@@ -1236,12 +1241,12 @@ impl Runtime {
             .map_err(|_| ManagedExecutionError::UnknownReservation)?;
         let delivered = usize::try_from(reservation.range.end - reservation.range.start)
             .map_err(|_| ManagedExecutionError::InvalidOutputRange)?;
-        if delivered > data.output.len() {
+        if delivered > data.output.shown() {
             return Err(ManagedExecutionError::InvalidOutputRange);
         }
-        data.output.drain(..delivered);
+        data.output.delivered(delivered);
         data.delivery = next;
-        data.output_truncated = false;
+        data.output_truncated = data.output.is_clipped();
         let terminal = data.state.is_terminal();
         let remove = terminal && !data.published_running;
         if terminal && data.published_running {
@@ -1413,7 +1418,7 @@ impl RunWatcher for EntryWatcher {
                 Stream::Stdout => data.stdout_bytes = data.stdout_bytes.saturating_add(chunk.bytes.len()),
                 Stream::Stderr => data.stderr_bytes = data.stderr_bytes.saturating_add(chunk.bytes.len()),
             }
-            append_bounded(&mut data, &chunk.bytes);
+            data.output_truncated |= data.output.append(&chunk.bytes);
             (data.capture.take(), data.callback.clone())
         };
         if let Some(capture) = capture.as_mut() {
@@ -1486,13 +1491,6 @@ fn evict_oldest_tombstone(data: &mut RuntimeData) {
     if let Some((identity, _)) = eviction_candidates.first() {
         data.entries.remove(identity);
     }
-}
-
-fn append_bounded(data: &mut EntryData, chunk: &[u8]) {
-    let available = data.max_output_bytes.saturating_sub(data.output.len());
-    let retained = available.min(chunk.len());
-    data.output.extend_from_slice(&chunk[..retained]);
-    data.output_truncated |= retained != chunk.len();
 }
 
 fn apply_event(data: &mut EntryData, event: Event) {

@@ -27,6 +27,43 @@ pub fn forward_boundary(text: &str, index: usize) -> usize {
     start
 }
 
+/// How much of `bytes` to keep so it does not end partway through a UTF-8
+/// character.
+///
+/// For a buffer cut off at a byte budget rather than at a character. Bytes that
+/// are not UTF-8 at all are left as they are: only a character that was started
+/// and not finished is dropped.
+#[must_use]
+pub fn utf8_prefix_end(bytes: &[u8]) -> usize {
+    let len = bytes.len();
+    for back in 1..=len.min(4) {
+        let start = len - back;
+        let width = match bytes[start] {
+            0x80..=0xBF => continue,
+            0xC0..=0xDF => 2,
+            0xE0..=0xEF => 3,
+            0xF0..=0xF7 => 4,
+            _ => return len,
+        };
+        return if back < width { start } else { len };
+    }
+    len
+}
+
+/// Where to start in `bytes` so they do not begin partway through a UTF-8
+/// character.
+///
+/// For the last bytes of a stream, whose first byte may be the middle of a
+/// character the window slid past.
+#[must_use]
+pub fn utf8_suffix_start(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .take(3)
+        .take_while(|byte| (0x80..=0xBF).contains(*byte))
+        .count()
+}
+
 /// The longest prefix of `text` that fits in `max_bytes` without splitting a
 /// character.
 #[must_use]

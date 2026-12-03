@@ -88,3 +88,15 @@ fn text_that_already_ends_a_line_is_not_given_a_second_one() {
 
     assert_eq!(snapshot.envelope("stdout"), "<stdout>\ndone\n</stdout>\n");
 }
+
+#[test]
+fn neither_kept_end_is_cut_inside_a_character() {
+    // Seven three-byte characters: the four-byte head and the four-byte tail
+    // each end partway through one.
+    let snapshot = preview(8, &["\u{20ac}".repeat(7).as_str()]);
+
+    assert_eq!(
+        snapshot.envelope("stdout"),
+        "<stdout>\n\u{20ac}\n[... 15 bytes truncated ...]\n\u{20ac}\n</stdout>\n"
+    );
+}
