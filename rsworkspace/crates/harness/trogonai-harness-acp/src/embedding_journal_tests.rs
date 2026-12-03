@@ -1459,3 +1459,14 @@ fn a_follow_up_the_store_refused_is_rejected_and_one_it_may_have_kept_is_unknown
         Disposition::Rejected
     );
 }
+
+#[test]
+fn a_prompt_over_an_unresolved_call_after_restart_is_refused_naming_the_call() {
+    let (restored, effect) = restored_after_an_ambiguous_effect(|_| {});
+    let (receipt, task) = block_on(restored.prompt("two", "start something new", &[]));
+    assert!(task.is_none());
+    assert_eq!(receipt.disposition, Disposition::Rejected, "{receipt:?}");
+    let message = receipt.message.unwrap_or_default();
+    assert!(message.contains("unresolved tool call `effect-1`"), "{message}");
+    assert_eq!(effect.calls.load(Ordering::SeqCst), 1);
+}

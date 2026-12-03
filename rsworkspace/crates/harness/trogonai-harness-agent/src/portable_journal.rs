@@ -358,6 +358,10 @@ pub enum JournalError {
     /// may be durable. The journal must be reopened to learn which.
     #[error("portable journal write was not acknowledged and may have been stored")]
     Unacknowledged,
+    /// The open turn has a tool call with no result, so a new prompt cannot
+    /// start until the turn is resumed or the call is rerun.
+    #[error("open turn has an unresolved tool call `{0}`; resume the turn or rerun the call first")]
+    UnresolvedToolCall(ToolCallId),
     /// The host rejected or failed the operation.
     #[error(transparent)]
     Store(#[from] JournalStoreError),
