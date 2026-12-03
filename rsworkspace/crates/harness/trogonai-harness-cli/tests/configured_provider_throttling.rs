@@ -2,7 +2,8 @@
 //! a throttle reported inside a 200 stream is waited out, and a rate limit that resets hours away pauses the run
 //! after one request instead of spending the prompt's requests on refusals. An in-stream error with no code the
 //! runtime can classify still ends the run unretried, but says what the provider said. A request whose outcome is
-//! unknown is sent again unless the provider says to stop.
+//! unknown is sent again unless the provider says to stop, including a stream whose body ends cleanly before it
+//! says it has finished.
 
 #![cfg(unix)]
 
@@ -84,6 +85,15 @@ impl Reply {
     fn hung_up_after(sent: usize) -> Self {
         Self {
             hang_up_after: Some(sent),
+            ..Self::answer()
+        }
+    }
+
+    /// A whole, correctly framed `body` that stops before the stream says it
+    /// has finished, as a gateway that cuts the stream short sends.
+    fn ending(body: &str) -> Self {
+        Self {
+            body: body.to_owned(),
             ..Self::answer()
         }
     }
@@ -358,6 +368,17 @@ fn unknown_outcomes() -> Vec<(&'static str, Reply)> {
         (
             "finished but unterminated",
             Reply::hung_up_after(body.find("data: [DONE]").unwrap()),
+        ),
+        (
+            "closed before any text",
+            Reply::ending(concat!(
+                "data: {\"id\":\"gen-2\",\"model\":\"some/model:free\",",
+                "\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"},\"finish_reason\":null}]}\n\n"
+            )),
+        ),
+        (
+            "closed after partial text",
+            Reply::ending(&body[..body.find("\n\n").unwrap() + 2]),
         ),
         ("500", Reply::refusal("500 Internal Server Error")),
         ("502", Reply::refusal("502 Bad Gateway")),

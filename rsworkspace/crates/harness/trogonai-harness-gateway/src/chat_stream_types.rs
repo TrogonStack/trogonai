@@ -232,6 +232,25 @@ pub enum ChatStreamError {
     QuotaExhausted,
 }
 
+impl ChatStreamError {
+    /// Whether the body ended before the protocol said the answer was finished.
+    ///
+    /// Each protocol names this its own way; this is the one place that knows
+    /// all three.
+    pub(crate) const fn ended_before_finishing(&self) -> bool {
+        matches!(
+            self,
+            Self::Protocol(ChatCompletionsProtocolError::Reducer(
+                crate::chat_completions_reducer::ReducerError::IncompleteStream
+            )) | Self::AnthropicProtocol(AnthropicMessagesProtocolError::Stream(
+                AnthropicReducerError::IncompleteStream
+            )) | Self::ResponsesProtocol(OpenaiResponsesProtocolError::Stream(
+                crate::responses_reducer::ReducerError::StreamIncomplete
+            ))
+        )
+    }
+}
+
 impl From<crate::anthropic_messages_reducer::AnthropicReducerError> for ChatStreamError {
     fn from(error: crate::anthropic_messages_reducer::AnthropicReducerError) -> Self {
         match error {

@@ -374,13 +374,7 @@ fn failed_turn(error: &ChatStreamError, usage: ProviderUsage) -> Option<Provider
         {
             (Some(FinishReason::ProviderError), None, failure.detail.clone())
         }
-        ChatStreamError::Protocol(ChatCompletionsProtocolError::Reducer(ReducerError::IncompleteStream))
-        | ChatStreamError::AnthropicProtocol(AnthropicMessagesProtocolError::Stream(
-            AnthropicReducerError::IncompleteStream,
-        ))
-        | ChatStreamError::ResponsesProtocol(OpenaiResponsesProtocolError::Stream(
-            crate::responses_reducer::ReducerError::StreamIncomplete,
-        )) => (None, None, error.to_string()),
+        _ if error.ended_before_finishing() => (None, None, error.to_string()),
         _ => return None,
     };
     Some(ProviderCompletion {
