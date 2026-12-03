@@ -251,6 +251,10 @@ pub struct RuntimeConfig {
     /// Whether a final answer that ends tool work goes back to the model for a
     /// check against the request, for a run nobody is watching.
     pub finish_review: bool,
+    /// The notes the agent keeps for later sessions, when it keeps any: each
+    /// turn is shown them and asked to update them before a turn that changed
+    /// files ends.
+    pub project_notes: Option<crate::project_notes::ProjectNotes>,
     /// The project, when the run has one.
     pub workspace_root: Option<WorkspaceRoot>,
     /// The directories this run may reach, when the run is scoped.
@@ -283,6 +287,7 @@ impl RuntimeConfig {
             recovery_pause: None,
             review_enabled: false,
             finish_review: false,
+            project_notes: None,
             workspace_root: None,
             access_scope: None,
             authority: RootAuthority::root(),

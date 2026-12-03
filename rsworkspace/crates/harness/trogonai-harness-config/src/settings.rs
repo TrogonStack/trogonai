@@ -120,6 +120,9 @@ pub struct Settings {
     /// Whether a child may ask for a git worktree of its own. Unset means
     /// offered; `false` takes the choice out of the subagent tool entirely.
     pub subagent_worktrees: Option<bool>,
+    /// Whether the agent keeps notes for its later sessions in the project,
+    /// shown at the start of each turn. Unset means off.
+    pub project_notes: Option<bool>,
     /// How much of a tool result reaches the model.
     pub max_tool_result_bytes: Option<usize>,
     /// What this file said about the limits on text a session did not write.
@@ -286,6 +289,7 @@ impl Settings {
             max_subagent_steps,
             max_running_subagents,
             subagent_worktrees,
+            project_notes,
             max_tool_result_bytes,
             context_limits,
             first_call_tool_choice,
@@ -332,6 +336,7 @@ impl Settings {
         self.max_subagent_steps = max_subagent_steps.or(self.max_subagent_steps);
         self.max_running_subagents = max_running_subagents.or(self.max_running_subagents);
         self.subagent_worktrees = subagent_worktrees.or(self.subagent_worktrees);
+        self.project_notes = project_notes.or(self.project_notes);
         self.max_tool_result_bytes = max_tool_result_bytes.or(self.max_tool_result_bytes);
         self.context_limits.merge(&context_limits);
         self.first_call_tool_choice = first_call_tool_choice.or(self.first_call_tool_choice.take());

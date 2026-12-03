@@ -11,6 +11,7 @@ use crate::failure_diagnostic::{REPEATED_SCRIPT_REFUSAL_NOTICE, REPEATED_TERMINA
 use crate::finalization::PromptOutcome;
 use crate::lifecycle::{LifecycleContext, StopCheckpoint, dispatch_stop_checkpoint};
 use crate::loop_state::{AnswerHandover, CommonStopState, FinishReview};
+use crate::project_notes::{NotesCheck, update_note};
 use crate::runtime_deps::{NoticeSink, TextEmission, TextEmitter};
 use crate::telemetry::trace_cancel_observed;
 use crate::tool_admission::{RepeatedValidation, TerminalValidationRetryState};
@@ -87,6 +88,9 @@ pub struct CompletionSeams<'a, 'turn> {
     /// The reviews the answer may still be sent back for, when the run asks
     /// for them and the step is not a last word.
     pub finish_review: Option<&'a mut FinishReview>,
+    /// The check of the agent's notes, when it keeps any and the step is not a
+    /// last word.
+    pub project_notes: Option<&'a mut NotesCheck>,
 }
 
 /// Leaves the step's own reading matter for the model.
@@ -162,8 +166,10 @@ pub async fn settle_terminal_completion(
         text,
         contract,
         finish_review,
+        project_notes,
     } = seams;
     let finish_review = finish_review.filter(|_| completion.disposition == Disposition::Completed);
+    let project_notes = project_notes.filter(|_| completion.disposition == Disposition::Completed);
     let normalized = normalize_assistant_text_for_display(completion.content);
     let normalized_was_empty = normalized.is_empty();
     let rendered = if normalized_was_empty {
@@ -209,6 +215,7 @@ pub async fn settle_terminal_completion(
             ContractClaim {
                 contract,
                 finish_review,
+                project_notes,
                 cancel,
                 recording,
                 can_continue: completion.can_continue,
@@ -255,6 +262,7 @@ pub async fn settle_terminal_completion(
                 ContractClaim {
                     contract,
                     finish_review,
+                    project_notes,
                     cancel,
                     recording,
                     can_continue: completion.can_continue,
@@ -302,6 +310,7 @@ fn keep_answer_as_step(
 struct ContractClaim<'a, 'turn> {
     contract: Option<&'a ActiveContract>,
     finish_review: Option<&'a mut FinishReview>,
+    project_notes: Option<&'a mut NotesCheck>,
     cancel: &'a CancelToken,
     recording: &'a BatchRecording<'turn>,
     can_continue: bool,
@@ -317,11 +326,13 @@ struct ClaimedAnswer<'a> {
     provider_replay: Option<&'a ProviderReplay>,
 }
 
-/// Ends the turn on `answer` unless the run's task contract, or its finish
-/// review, says otherwise.
+/// Ends the turn on `answer` unless the run's task contract, its finish
+/// review, or the agent's notes say otherwise.
 ///
 /// A run without a contract finishes, unless its finish review sends the answer
-/// back once more for a check against the request. With one, the answer is
+/// back once more for a check against the request. An answer that would finish
+/// goes back once more when the turn changed files but left the agent's notes
+/// as it found them. With a contract, the answer is
 /// a claim: met, it finishes; unmet with room to try again, the answer stays in
 /// history and the report follows it as the next message; unmet without room,
 /// or tampered, the turn finishes unmet with the report after the answer.
@@ -352,7 +363,10 @@ async fn hold_to_contract(
                 "review={}",
                 review.asked()
             );
-            return continue_from_answer(stop_state, suffix, answer, &finish_review_note());
+            return continue_from_answer(stop_state, suffix, answer, &guidance_note(FINISH_REVIEW_GUIDANCE));
+        }
+        if notes_left_behind(claim.project_notes, claim.can_continue, claim.recording).await {
+            return continue_from_answer(stop_state, suffix, answer, &guidance_note(&update_note()));
         }
         return finished(answer.assistant_text, PromptOutcome::Assistant);
     };
@@ -367,7 +381,12 @@ async fn hold_to_contract(
     )
     .await;
     match judgement {
-        ClaimJudgement::Accepted => finished(answer.assistant_text, PromptOutcome::Assistant),
+        ClaimJudgement::Accepted => {
+            if notes_left_behind(claim.project_notes, claim.can_continue, claim.recording).await {
+                return continue_from_answer(stop_state, suffix, answer, &guidance_note(&update_note()));
+            }
+            finished(answer.assistant_text, PromptOutcome::Assistant)
+        }
         ClaimJudgement::Retry { continuation } => continue_from_answer(stop_state, suffix, answer, &continuation),
         ClaimJudgement::Unmet { report } => {
             claim.recording.notices.push_system(&report).await;
@@ -404,12 +423,31 @@ fn steps_before(step: StepId) -> usize {
     usize::try_from(step.get().saturating_sub(1)).unwrap_or(usize::MAX)
 }
 
-/// The note that sends a final answer back for a check against the request.
-fn finish_review_note() -> String {
+/// Whether a finishing answer goes back for the agent's notes, which the turn
+/// changed files without updating.
+async fn notes_left_behind(notes: Option<&mut NotesCheck>, can_continue: bool, recording: &BatchRecording<'_>) -> bool {
+    let Some(notes) = notes.filter(|_| can_continue) else {
+        return false;
+    };
+    if !notes.asks().await {
+        return false;
+    }
+    trace_event!(
+        recording.tracer,
+        AGENT_TRACE_SCOPE,
+        "project_notes_update_requested",
+        recording.trace_context,
+        ""
+    );
+    true
+}
+
+/// The note that sends a final answer back with `text` for the model.
+fn guidance_note(text: &str) -> String {
     ContextNote {
         kind: ContextNoteKind::RuntimeGuidance,
         sources: Vec::new(),
-        text: FINISH_REVIEW_GUIDANCE.to_owned(),
+        text: text.to_owned(),
     }
     .render()
 }

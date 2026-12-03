@@ -59,6 +59,7 @@ fn history_only_recovery_is_refused_before_a_loop_can_be_opened() {
         turn_context: TraceContext::default(),
         stable_prefix: &[],
         history_messages: &[],
+        project_notes: None,
     });
     assert!(
         matches!(result, Err(TurnLoopStartError::NoncontinuableRecovery)),

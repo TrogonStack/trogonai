@@ -40,6 +40,9 @@ mod script_refusal_retry_acceptance_tests;
 #[path = "loop_tool_results_acceptance_tests.rs"]
 mod loop_tool_results_acceptance_tests;
 
+#[path = "project_notes_acceptance_tests.rs"]
+mod project_notes_acceptance_tests;
+
 #[path = "provider_terminal_settlement_tests.rs"]
 mod provider_terminal_settlement_tests;
 
