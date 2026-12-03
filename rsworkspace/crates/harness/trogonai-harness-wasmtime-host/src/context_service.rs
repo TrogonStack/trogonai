@@ -694,16 +694,20 @@ fn bind_prior_stamps(
 }
 
 fn safe_source(active: &ActiveContextService, source: &str) -> wit::InstructionSource {
-    let label = Path::new(source)
-        .strip_prefix(&active.workspace_root)
-        .ok()
-        .map(|path| path.to_string_lossy().into_owned())
-        .filter(|path| !path.is_empty())
-        .unwrap_or_else(|| "profile/AGENTS.md".to_owned());
     wit::InstructionSource {
         id: source_id(source),
-        label: bounded_label(&label),
+        label: safe_label(active, source),
     }
+}
+
+/// `source` as the guest may see it: relative to the workspace, `~/` under
+/// home, `../` above the workspace, or only its name.
+fn safe_label(active: &ActiveContextService, source: &str) -> String {
+    bounded_label(&relative_path(
+        source,
+        &active.workspace_root,
+        Some(active.workspace.home.as_str()).filter(|home| !home.is_empty()),
+    ))
 }
 
 fn source_id(source: &str) -> String {
@@ -735,13 +739,9 @@ fn omission_to_wit(
     wit::InstructionOmission {
         source: wit::InstructionSource {
             id: trogonai_harness_types::hex::encode(&digest.finalize()),
-            // The same label telemetry sends: the guest has no use for the
-            // machine's layout, and a path it was not given cannot leak.
-            label: bounded_label(&relative_path(
-                &omission.source,
-                &active.workspace_root,
-                Some(active.workspace.home.as_str()).filter(|home| !home.is_empty()),
-            )),
+            // The guest has no use for the machine's layout, and a path it
+            // was not given cannot leak.
+            label: safe_label(active, &omission.source),
         },
         reason,
         origin,
