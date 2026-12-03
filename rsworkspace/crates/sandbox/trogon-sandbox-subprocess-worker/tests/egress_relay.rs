@@ -433,8 +433,9 @@ async fn denied_writes_are_reported_while_the_payload_runs_behind_the_relay() ->
         Some(fs_policy()?),
     );
     launch.fs_denials = Some(denials);
-    let backend = BubblewrapBackend::new(which::which("bwrap")?)
-        .with_observer(support::absolute(env!("CARGO_BIN_EXE_trogon-sandbox-subprocess-worker")));
+    let backend = BubblewrapBackend::new(which::which("bwrap")?).with_observer(support::absolute(env!(
+        "CARGO_BIN_EXE_trogon-sandbox-subprocess-worker"
+    )));
 
     let launched = backend.launch(&launch).await?;
     drop(launch);

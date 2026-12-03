@@ -317,7 +317,10 @@ fn spawn_shepherd_with_fixture_socket(
         command.env(DIAGNOSTICS_ENV, path);
     }
     diagnostic("spawn_entry", this_test_name);
-    command.env(terminal_acceptance::AGENT_BINARY_ENV, terminal_acceptance::agent_binary());
+    command.env(
+        terminal_acceptance::AGENT_BINARY_ENV,
+        terminal_acceptance::agent_binary(),
+    );
     command.args([this_test_name, "--exact", "--nocapture"]);
     command.env(CHILD_MARKER_VAR, "1");
     command.env("HOME", home);

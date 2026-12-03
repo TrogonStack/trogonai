@@ -254,7 +254,9 @@ fn worker(workspace_root: &Path, upstream_ca: &Path) -> Result<SubprocessWorker,
         isolation_backend: IsolationBackendKind::Bubblewrap,
         bwrap_binary_path: None,
         egress_proxy_binary_path: Some(proxy_binary()?),
-        relay_binary_path: Some(support::absolute(env!("CARGO_BIN_EXE_trogon-sandbox-subprocess-worker"))),
+        relay_binary_path: Some(support::absolute(env!(
+            "CARGO_BIN_EXE_trogon-sandbox-subprocess-worker"
+        ))),
         fuse: FuseConfig {
             enabled: false,
             mount_s3_binary: PathBuf::from("mount-s3"),
