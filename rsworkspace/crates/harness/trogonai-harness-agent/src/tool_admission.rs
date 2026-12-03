@@ -44,8 +44,8 @@ use crate::tool_contracts::{ToolExecutionResult, ToolExecutionStatus};
 
 pub(crate) use crate::constants::SANDBOX_PERMISSION;
 use crate::constants::{
-    BASH_PERMISSION, MAX_CONSECUTIVE_MALFORMED_ARGUMENT_BATCHES, PERMISSION_TRACE_SCOPE, REPEATED_DYNAMIC_MCP_FAILURE,
-    VISION_TOOL_NAME,
+    BASH_PERMISSION, MAX_CONSECUTIVE_MALFORMED_ARGUMENT_BATCHES, PERMISSION_TRACE_SCOPE, REFUSED_SHAPE_LIMIT,
+    REPEATED_DYNAMIC_MCP_FAILURE, VISION_TOOL_NAME,
 };
 
 /// What one rejected terminal call is remembered as.
@@ -699,7 +699,7 @@ fn has_two_equivalent_dynamic_mcp_failures(messages: &[Message], current_call: &
         }
         if target_completed {
             matching_failures += matching_in_batch;
-            if matching_failures >= 2 {
+            if matching_failures >= REFUSED_SHAPE_LIMIT {
                 return true;
             }
         } else if completed_calls > 0 {
@@ -743,7 +743,7 @@ fn completed_result_status(messages: &[Message], call: &ToolCall) -> Option<Pers
 /// Only the top level, and only the shape: a model that changes a placeholder
 /// string to another placeholder string has changed nothing about why the call
 /// failed, while one that adds a field or changes a field's type has.
-fn same_top_level_argument_shape(left_json: &str, right_json: &str) -> bool {
+pub(crate) fn same_top_level_argument_shape(left_json: &str, right_json: &str) -> bool {
     let (Some(left), Some(right)) = (parse_argument_value(left_json), parse_argument_value(right_json)) else {
         return parse_argument_value(left_json).is_none() && parse_argument_value(right_json).is_none();
     };

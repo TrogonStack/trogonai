@@ -752,6 +752,13 @@ It was not automatically replayed, and none of its calls were run again.";
 /// program that needs more is usually looping on something it should filter.
 pub const DEFAULT_CALL_BUDGET: usize = 20;
 
+/// How many times a call with arguments of one shape may fail before the next one like it is
+/// refused, for a dynamic MCP call the model makes and a call a code-mode program makes alike.
+///
+/// A caller that sends a shape twice and is told twice what is wrong with it is not going to
+/// fix it by sending it again.
+pub const REFUSED_SHAPE_LIMIT: usize = 2;
+
 /// Most catalogue lookups one program may make.
 ///
 /// Lookups cost the model nothing, but each one reads every server's catalog;
