@@ -1,7 +1,9 @@
 # Provider authentication and managed OAuth 2.0
 
 Provider authentication describes where a request's credential comes from and
-who owns its lifecycle. **Passthrough** uses the requesting client's credential.
+who owns its lifecycle. **Subscription** forwards the client's subscription
+credential for a provider-specific offering. **Passthrough** forwards the
+requesting client's credential through the generic credential-forwarding choice.
 **Managed OAuth 2.0** uses an explicitly authorized connected account whose
 refresh material stays in the secrets service.
 
@@ -23,6 +25,7 @@ It does not change those ADRs' status.
 
 | Choice | Credential source | Lifecycle owner |
 | --- | --- | --- |
+| Subscription | The client's credential for the selected subscription offering | The client signs in and refreshes its own tokens |
 | Passthrough | The incoming client's credential | The client signs in and refreshes its own tokens |
 | Managed OAuth 2.0 | An authorized connected account | The secrets service stores and refreshes its token bundle |
 | Stored credential | An opaque secrets-service reference | The existing credential replacement and revocation path |
@@ -37,10 +40,12 @@ access token on every request, when the provider adapter and connection permit
 that use. Support for one provider offering does not establish support for
 another offering or endpoint from the same provider.
 
-New editors should call the client-supplied choice **Passthrough** and author the
-existing `passthrough` arm. Suggested help text is: "Use the credential supplied
-by your client. The client handles sign-in and refresh." This mode does not
-silently fall back to a platform-held credential when the client omits its own.
+Editors retain **Subscription** and **Passthrough** as separate authentication
+choices. Passthrough is the user-facing term for generic credential forwarding
+and authors the `passthrough` arm. Suggested help text is: "Use the credential
+supplied by your client. The client handles sign-in and refresh." This mode does
+not silently fall back to a platform-held credential when the client omits its
+own.
 
 The separate **Managed OAuth 2.0** choice should say: "Connect an account. The
 platform stores its tokens securely and refreshes access automatically." Show
@@ -85,12 +90,12 @@ The separate `ProviderAuthenticationKind` enum advertises capability categories.
 Its managed OAuth value does not select an authored method, authorize a
 connection or prove that a runtime supports it.
 
-The legacy `subscription` message, arm and capability value retain their wire
-identities. They describe client-owned subscription credentials. Readers keep
-accepting these fields; new editors display them as Passthrough and retain the
-provider's endpoint and model defaults. A deliberate user edit can create a new
-configuration using `passthrough`. Viewing an old artifact must not normalize
-its retained bytes or change its digest.
+The existing `subscription` message, arm and capability value remain valid with
+their published wire identities. They describe client-owned subscription
+credentials and preserve the provider-specific authentication choice. Editors
+retain the selected method and the provider's endpoint and model defaults.
+Adding managed OAuth does not require a migration between subscription and
+generic passthrough. Viewing an artifact preserves its exact bytes and digest.
 
 ## Required features protect older readers
 
@@ -216,10 +221,10 @@ activation receipt. Tokens are never editable provider form fields.
 ## Evidence before enabling the method
 
 Contract checks cover the new oneof alternative, drafts, complete typed
-references, required presentation, feature declarations, legacy readability and
-known-value binary roundtrips. Artifact tests cover reader negotiation, omitted
-requirements and unchanged legacy payload bytes. These establish representation
-and safe interpretation only.
+references, required presentation, feature declarations, existing subscription
+and passthrough readability, and known-value binary roundtrips. Artifact tests
+cover reader negotiation, omitted requirements and unchanged existing payload
+bytes. These establish representation and safe interpretation only.
 
 Runtime acceptance must establish owner and provider matching, live model-use
 authorization, safe token storage, persistence across restart, concurrent

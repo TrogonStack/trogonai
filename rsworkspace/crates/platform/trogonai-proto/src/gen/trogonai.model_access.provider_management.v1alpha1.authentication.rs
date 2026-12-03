@@ -1112,8 +1112,8 @@ pub mod credential_presentation {
     #[doc(inline)]
     pub use super::__buffa::view::oneof::credential_presentation::Presentation as PresentationView;
 }
-/// Legacy client credential passthrough, not server-held OAuth credentials.
-/// New authors use PassthroughAuthentication for caller-supplied credentials.
+/// Provider-specific subscription authentication forwards the client's own
+/// subscription credential. The client owns sign-in and refresh.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]

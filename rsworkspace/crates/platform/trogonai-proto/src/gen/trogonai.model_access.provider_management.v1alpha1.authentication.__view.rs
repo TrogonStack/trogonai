@@ -939,8 +939,8 @@ impl ::serde::Serialize for CredentialPresentationOwnedView {
         ::serde::Serialize::serialize(&self.0, __s)
     }
 }
-/// Legacy client credential passthrough, not server-held OAuth credentials.
-/// New authors use PassthroughAuthentication for caller-supplied credentials.
+/// Provider-specific subscription authentication forwards the client's own
+/// subscription credential. The client owns sign-in and refresh.
 #[derive(Clone, Debug, Default)]
 pub struct SubscriptionAuthenticationView<'a> {
     /// Field 1: `presentation`

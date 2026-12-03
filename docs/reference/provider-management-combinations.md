@@ -14,7 +14,7 @@ or establish that a provider implements every authored configuration.
 | Message and choice | Alternatives | Missing choice |
 | --- | --- | --- |
 | `CredentialPresentation.presentation` | Bearer token; API-key header | Invalid when the presentation message is present |
-| `ProviderAuthenticationSpecification.method` | Legacy subscription; passthrough; stored credential; no authentication; federation; managed OAuth 2.0 | Invalid when the authentication message is present |
+| `ProviderAuthenticationSpecification.method` | Subscription; passthrough; stored credential; no authentication; federation; managed OAuth 2.0 | Invalid when the authentication message is present |
 | `ProviderEndpointSpecification.endpoint` | Network URL; deployment reference | Invalid when the endpoint message is present |
 | `ProviderFederationConfiguration.target` | Anthropic; Google | Invalid when the federation message is present |
 | `ProviderPublicJwks.source` | Inline public document; artifact reference | Invalid when the public-key message is present |
@@ -40,11 +40,12 @@ unchosen lab or family, and an empty model-ID draft. A present managed OAuth
 connection reference must retain its complete typed connection and release pins;
 its credential presentation is required even when the reference is absent.
 
-The deprecated subscription field and capability retain their published wire
-identities for legacy data. They describe client credential passthrough. New
-authors use passthrough for caller-supplied credentials and managed OAuth 2.0 for
-a typed connection whose credentials remain in platform custody. Neither the
-reference nor its presentation grants permission to use the connection.
+Subscription remains a valid provider-specific choice using the client's own
+subscription credential. Generic passthrough forwards caller-supplied credentials.
+Both retain their published wire identities and client-owned credential
+lifecycle. Managed OAuth 2.0 adds a typed connection whose credentials remain in
+platform custody. Its reference and presentation do not grant permission to use
+the connection or require changing an existing authentication choice.
 
 Binary protobuf decoding follows standard last-arm-wins semantics when different
 oneof tags occur on the wire. The suite exercises that behavior separately for

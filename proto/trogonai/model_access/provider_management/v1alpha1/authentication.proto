@@ -52,10 +52,9 @@ message CredentialPresentation {
   }
 }
 
-// Legacy client credential passthrough, not server-held OAuth credentials.
-// New authors use PassthroughAuthentication for caller-supplied credentials.
+// Provider-specific subscription authentication forwards the client's own
+// subscription credential. The client owns sign-in and refresh.
 message SubscriptionAuthentication {
-  option deprecated = true;
   CredentialPresentation presentation = 1;
 }
 
@@ -82,7 +81,7 @@ message ManagedOAuth2Authentication {
 
 enum ProviderAuthenticationKind {
   PROVIDER_AUTHENTICATION_KIND_UNSPECIFIED = 0;
-  PROVIDER_AUTHENTICATION_KIND_SUBSCRIPTION = 1 [deprecated = true];
+  PROVIDER_AUTHENTICATION_KIND_SUBSCRIPTION = 1;
   PROVIDER_AUTHENTICATION_KIND_PASSTHROUGH = 2;
   PROVIDER_AUTHENTICATION_KIND_STORED_CREDENTIAL = 3;
   PROVIDER_AUTHENTICATION_KIND_NO_AUTHENTICATION = 4;
@@ -95,7 +94,7 @@ enum ProviderAuthenticationKind {
 message ProviderAuthenticationSpecification {
   oneof method {
     option (buf.validate.oneof).required = true;
-    SubscriptionAuthentication subscription = 1 [deprecated = true];
+    SubscriptionAuthentication subscription = 1;
     PassthroughAuthentication passthrough = 2;
     StoredProviderCredential stored_credential = 3;
     NoProviderAuthentication no_authentication = 4;
