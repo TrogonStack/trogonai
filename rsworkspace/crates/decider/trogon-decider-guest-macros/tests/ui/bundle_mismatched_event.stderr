@@ -34,7 +34,16 @@ note: required by a bound in `Guest::Session`
 74 | |     CreateSchedule {
 75 | |         type_url = CREATE_SCHEDULE_TYPE_URL,
 76 | |         proto = v1::CreateSchedule,
-...  |
+77 | |         module = "scheduler.schedules",
+78 | |         version = "0.1.0",
+79 | |         state_schema_version = SCHEDULES_STATE_SCHEMA_VERSION,
+80 | |     },
+81 | |     WrongEventCommand {
+82 | |         type_url = "type.googleapis.com/trogonai.scheduler.schedules.v1.Wrong",
+83 | |         proto = v1::CreateSchedule,
+84 | |         module = "scheduler.schedules",
+85 | |         version = "0.1.0",
+86 | |         state_schema_version = SCHEDULES_STATE_SCHEMA_VERSION,
 87 | |     },
 88 | | );
    | |_^ required by this bound in `Guest::Session`
@@ -77,7 +86,16 @@ note: required by a bound in `__assert_bundle_shares_state_event`
 74 | |     CreateSchedule {
 75 | |         type_url = CREATE_SCHEDULE_TYPE_URL,
 76 | |         proto = v1::CreateSchedule,
-...  |
+77 | |         module = "scheduler.schedules",
+78 | |         version = "0.1.0",
+79 | |         state_schema_version = SCHEDULES_STATE_SCHEMA_VERSION,
+80 | |     },
+81 | |     WrongEventCommand {
+82 | |         type_url = "type.googleapis.com/trogonai.scheduler.schedules.v1.Wrong",
+83 | |         proto = v1::CreateSchedule,
+84 | |         module = "scheduler.schedules",
+85 | |         version = "0.1.0",
+86 | |         state_schema_version = SCHEDULES_STATE_SCHEMA_VERSION,
 87 | |     },
 88 | | );
    | |_^ required by this bound in `__assert_bundle_shares_state_event`
@@ -119,7 +137,16 @@ note: required by a bound in `_export_constructor_session_cabi`
 74 | |     CreateSchedule {
 75 | |         type_url = CREATE_SCHEDULE_TYPE_URL,
 76 | |         proto = v1::CreateSchedule,
-...  |
+77 | |         module = "scheduler.schedules",
+78 | |         version = "0.1.0",
+79 | |         state_schema_version = SCHEDULES_STATE_SCHEMA_VERSION,
+80 | |     },
+81 | |     WrongEventCommand {
+82 | |         type_url = "type.googleapis.com/trogonai.scheduler.schedules.v1.Wrong",
+83 | |         proto = v1::CreateSchedule,
+84 | |         module = "scheduler.schedules",
+85 | |         version = "0.1.0",
+86 | |         state_schema_version = SCHEDULES_STATE_SCHEMA_VERSION,
 87 | |     },
 88 | | );
    | |_^ required by this bound in `_export_constructor_session_cabi`
@@ -161,7 +188,16 @@ note: required by a bound in `_export_method_session_evolve_cabi`
 74 | |     CreateSchedule {
 75 | |         type_url = CREATE_SCHEDULE_TYPE_URL,
 76 | |         proto = v1::CreateSchedule,
-...  |
+77 | |         module = "scheduler.schedules",
+78 | |         version = "0.1.0",
+79 | |         state_schema_version = SCHEDULES_STATE_SCHEMA_VERSION,
+80 | |     },
+81 | |     WrongEventCommand {
+82 | |         type_url = "type.googleapis.com/trogonai.scheduler.schedules.v1.Wrong",
+83 | |         proto = v1::CreateSchedule,
+84 | |         module = "scheduler.schedules",
+85 | |         version = "0.1.0",
+86 | |         state_schema_version = SCHEDULES_STATE_SCHEMA_VERSION,
 87 | |     },
 88 | | );
    | |_^ required by this bound in `_export_method_session_evolve_cabi`
@@ -203,7 +239,16 @@ note: required by a bound in `__post_return_method_session_evolve`
 74 | |     CreateSchedule {
 75 | |         type_url = CREATE_SCHEDULE_TYPE_URL,
 76 | |         proto = v1::CreateSchedule,
-...  |
+77 | |         module = "scheduler.schedules",
+78 | |         version = "0.1.0",
+79 | |         state_schema_version = SCHEDULES_STATE_SCHEMA_VERSION,
+80 | |     },
+81 | |     WrongEventCommand {
+82 | |         type_url = "type.googleapis.com/trogonai.scheduler.schedules.v1.Wrong",
+83 | |         proto = v1::CreateSchedule,
+84 | |         module = "scheduler.schedules",
+85 | |         version = "0.1.0",
+86 | |         state_schema_version = SCHEDULES_STATE_SCHEMA_VERSION,
 87 | |     },
 88 | | );
    | |_^ required by this bound in `__post_return_method_session_evolve`
@@ -245,7 +290,16 @@ note: required by a bound in `_export_method_session_decide_cabi`
 74 | |     CreateSchedule {
 75 | |         type_url = CREATE_SCHEDULE_TYPE_URL,
 76 | |         proto = v1::CreateSchedule,
-...  |
+77 | |         module = "scheduler.schedules",
+78 | |         version = "0.1.0",
+79 | |         state_schema_version = SCHEDULES_STATE_SCHEMA_VERSION,
+80 | |     },
+81 | |     WrongEventCommand {
+82 | |         type_url = "type.googleapis.com/trogonai.scheduler.schedules.v1.Wrong",
+83 | |         proto = v1::CreateSchedule,
+84 | |         module = "scheduler.schedules",
+85 | |         version = "0.1.0",
+86 | |         state_schema_version = SCHEDULES_STATE_SCHEMA_VERSION,
 87 | |     },
 88 | | );
    | |_^ required by this bound in `_export_method_session_decide_cabi`
@@ -287,7 +341,16 @@ note: required by a bound in `__post_return_method_session_decide`
 74 | |     CreateSchedule {
 75 | |         type_url = CREATE_SCHEDULE_TYPE_URL,
 76 | |         proto = v1::CreateSchedule,
-...  |
+77 | |         module = "scheduler.schedules",
+78 | |         version = "0.1.0",
+79 | |         state_schema_version = SCHEDULES_STATE_SCHEMA_VERSION,
+80 | |     },
+81 | |     WrongEventCommand {
+82 | |         type_url = "type.googleapis.com/trogonai.scheduler.schedules.v1.Wrong",
+83 | |         proto = v1::CreateSchedule,
+84 | |         module = "scheduler.schedules",
+85 | |         version = "0.1.0",
+86 | |         state_schema_version = SCHEDULES_STATE_SCHEMA_VERSION,
 87 | |     },
 88 | | );
    | |_^ required by this bound in `__post_return_method_session_decide`
@@ -329,7 +392,16 @@ note: required by a bound in `_export_method_session_snapshot_cabi`
 74 | |     CreateSchedule {
 75 | |         type_url = CREATE_SCHEDULE_TYPE_URL,
 76 | |         proto = v1::CreateSchedule,
-...  |
+77 | |         module = "scheduler.schedules",
+78 | |         version = "0.1.0",
+79 | |         state_schema_version = SCHEDULES_STATE_SCHEMA_VERSION,
+80 | |     },
+81 | |     WrongEventCommand {
+82 | |         type_url = "type.googleapis.com/trogonai.scheduler.schedules.v1.Wrong",
+83 | |         proto = v1::CreateSchedule,
+84 | |         module = "scheduler.schedules",
+85 | |         version = "0.1.0",
+86 | |         state_schema_version = SCHEDULES_STATE_SCHEMA_VERSION,
 87 | |     },
 88 | | );
    | |_^ required by this bound in `_export_method_session_snapshot_cabi`
@@ -371,7 +443,16 @@ note: required by a bound in `__post_return_method_session_snapshot`
 74 | |     CreateSchedule {
 75 | |         type_url = CREATE_SCHEDULE_TYPE_URL,
 76 | |         proto = v1::CreateSchedule,
-...  |
+77 | |         module = "scheduler.schedules",
+78 | |         version = "0.1.0",
+79 | |         state_schema_version = SCHEDULES_STATE_SCHEMA_VERSION,
+80 | |     },
+81 | |     WrongEventCommand {
+82 | |         type_url = "type.googleapis.com/trogonai.scheduler.schedules.v1.Wrong",
+83 | |         proto = v1::CreateSchedule,
+84 | |         module = "scheduler.schedules",
+85 | |         version = "0.1.0",
+86 | |         state_schema_version = SCHEDULES_STATE_SCHEMA_VERSION,
 87 | |     },
 88 | | );
    | |_^ required by this bound in `__post_return_method_session_snapshot`
@@ -413,7 +494,16 @@ note: required by a bound in `handler::Session::dtor`
 74 | |     CreateSchedule {
 75 | |         type_url = CREATE_SCHEDULE_TYPE_URL,
 76 | |         proto = v1::CreateSchedule,
-...  |
+77 | |         module = "scheduler.schedules",
+78 | |         version = "0.1.0",
+79 | |         state_schema_version = SCHEDULES_STATE_SCHEMA_VERSION,
+80 | |     },
+81 | |     WrongEventCommand {
+82 | |         type_url = "type.googleapis.com/trogonai.scheduler.schedules.v1.Wrong",
+83 | |         proto = v1::CreateSchedule,
+84 | |         module = "scheduler.schedules",
+85 | |         version = "0.1.0",
+86 | |         state_schema_version = SCHEDULES_STATE_SCHEMA_VERSION,
 87 | |     },
 88 | | );
    | |_^ required by this bound in `Session::dtor`
