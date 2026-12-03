@@ -597,6 +597,7 @@ async fn a_client_that_does_not_start_with_a_handshake_record_is_refused() -> Re
         None,
         None,
         Some(&options),
+        None,
     )
     .await;
     assert!(matches!(outcome, Err(TlsInterceptError::ClientHandshake(_))));
@@ -619,6 +620,7 @@ async fn a_target_that_is_not_a_server_name_is_refused() -> Result<(), TestError
         None,
         None,
         patient_deadlines(),
+        None,
         None,
         None,
         None,

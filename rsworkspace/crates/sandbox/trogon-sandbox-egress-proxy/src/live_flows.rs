@@ -133,7 +133,7 @@ impl LiveFlows {
         let sni = facts.sni.as_deref();
         if !facts.decider_allowed {
             match rule(policy, sni, facts.dest_ip, facts.dest_port) {
-                Ruling::Allow(_) => {}
+                Ruling::Allow(..) => {}
                 Ruling::Deny | Ruling::Unlisted => {
                     return Some(EgressViolationReason::PolicyDenied);
                 }

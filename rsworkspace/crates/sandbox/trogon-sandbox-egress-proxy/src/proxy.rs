@@ -5,7 +5,6 @@
 //! to the real destination (`Transform`/`Forward`, see [`TlsInterceptContext`]
 //! and [`crate::tls_intercept`]).
 
-use crate::host_kind::{HostClassification, HostKind};
 use std::io;
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -17,19 +16,20 @@ use trogon_sandbox_contract::{
     AddressDenialClass, CredentialTransform, DomainRuleAction, EgressViolationReason, LeaseId, NetworkPolicy,
     OpaqueTunnelPolicy, RequestForward, SandboxId, TenantId,
 };
-use trogon_sandbox_contract::{DenyReason, NetworkOptions};
+use trogon_sandbox_contract::{DenyReason, EgressAllowance, EgressCarriage, NetworkOptions};
 use trogon_sandbox_contract::{Host, Port};
 
 use crate::credential_source::CredentialSource;
 use crate::decider::Decider;
 use crate::deny_explanation::{deny_explanation, opaque_tunnels, standard_reason};
 use crate::dial::{self, LegAddresses, UpstreamMarking};
+use crate::egress_record::{AllowedDestination, EgressRecorder, FlowRecords};
 use crate::header_mutator::HeaderMutator;
 use crate::live_flows::{FlowFacts, LiveFlows};
 use crate::oidc_signer::OidcSigner;
 use crate::opaque_tunnel::{self, FirstBytes};
 use crate::parent_pool::ParentPool;
-use crate::policy::{Decision, Ruling, address_allowed_exactly, allow_rests_on_sni, decide, rule};
+use crate::policy::{Decision, Ruling, allow_rests_on_sni, decide, rule};
 use crate::postgres::{self, PgHandshakeOutcome, PgProbe};
 use crate::request_filter::{DeniedRequestObserver, RequestChecks, RequestFilter};
 use crate::resolve::{AllowRanges, VettedAddr, VettedEndpoint, VettingResolver};
@@ -41,9 +41,14 @@ use crate::tls_target::TlsTarget;
 use crate::tunnel_deadlines::{SharedQueueBudget, TunnelDeadlines};
 use crate::violation_store::{DenialReason, DenialReasons};
 use trogon_sandbox_protocol::{
-    StandardDenyReason, domain_only_allows_requires_termination, response_strip, tls_exclusions_exclude,
-    tls_exemptions_name_host, unlisted_destinations_refuse,
+    StandardDenyReason, response_strip, tls_exclusions_exclude, unlisted_destinations_refuse,
 };
+
+mod interception;
+#[cfg(test)]
+use interception::exempt_from_interception;
+use interception::names_alone_carry_the_allow;
+pub(crate) use interception::{Interception, interception_for};
 
 pub use crate::constants::{MAX_SNIFF_BYTES, SNIFF_TIMEOUT};
 pub use crate::denial::Denial;
@@ -105,6 +110,7 @@ pub struct TlsInterceptContext {
     pub plaintext_inject: bool,
     pub parent_pool: ParentPool,
     pub live_flows: Option<Arc<LiveFlows>>,
+    pub records: Option<Arc<EgressRecorder>>,
 }
 
 impl TlsInterceptContext {
@@ -148,7 +154,34 @@ impl TlsInterceptContext {
             plaintext_inject: false,
             parent_pool: ParentPool::default(),
             live_flows: None,
+            records: None,
         }
+    }
+
+    /// Records each connection and each read request it lets through; see
+    /// [`EgressRecorder`].
+    pub fn with_records(mut self, records: Arc<EgressRecorder>) -> Self {
+        self.records = Some(records);
+        self
+    }
+
+    /// Records a connection to `destination` carried as `carried`, and says
+    /// where the requests read on it are recorded.
+    pub(crate) async fn record_connection(
+        &self,
+        destination: AllowedDestination,
+        carried: EgressCarriage,
+    ) -> Option<FlowRecords> {
+        let records = self.flow_records(destination, carried)?;
+        records.connection().await;
+        Some(records)
+    }
+
+    /// Where the requests read on a connection to `destination` are recorded,
+    /// with no record of the connection itself.
+    pub(crate) fn flow_records(&self, destination: AllowedDestination, carried: EgressCarriage) -> Option<FlowRecords> {
+        let recorder = self.records.as_ref()?;
+        Some(FlowRecords::new(Arc::clone(recorder), destination, carried))
     }
 
     /// Registers each admitted transparent flow so a policy replacement can
@@ -533,8 +566,8 @@ pub async fn handle_connection(
     };
 
     let mut decider_allowed_name = false;
-    let action = match rule(policy, sni.as_deref(), dest_ip, dest_port) {
-        Ruling::Allow(action) => action,
+    let (action, allowed_by) = match rule(policy, sni.as_deref(), dest_ip, dest_port) {
+        Ruling::Allow(action, allowed_by) => (action, *allowed_by),
         Ruling::Deny => {
             let explanation = [
                 sni.as_deref().and_then(|name| Host::new(name).ok()),
@@ -571,7 +604,7 @@ pub async fn handle_connection(
                 return ProxyOutcome::Denied(Denial::new(sni, reason));
             }
             decider_allowed_name = sni.is_some();
-            None
+            (None, EgressAllowance::Decider)
         }
     };
     let dest: VettedAddr = match vetted {
@@ -594,6 +627,12 @@ pub async fn handle_connection(
     )
     .await;
 
+    let destination = AllowedDestination {
+        host: sni.clone(),
+        port: dest_port,
+        dest_ip: Some(dest_ip),
+        allowed_by,
+    };
     let forwarded = forward_decided(
         client,
         prefix,
@@ -605,6 +644,7 @@ pub async fn handle_connection(
         tls_intercept.request_checks(policy),
         tls_intercept.tunnel_deadlines(),
         interception,
+        destination,
     );
     let Some(flows) = tls_intercept.live_flows.as_ref() else {
         return forwarded.await;
@@ -619,69 +659,6 @@ pub async fn handle_connection(
         outcome = forwarded => outcome,
         reason = guard.cancelled() => ProxyOutcome::Denied(Denial::new(sni, reason)),
     }
-}
-
-/// How an admitted flow is carried given the operator's interception
-/// settings. Runs after normal destination admission and the name binding
-/// check, so nothing here can admit a flow, only change how it is carried.
-pub(crate) async fn interception_for(
-    policy: &NetworkPolicy,
-    tls_intercept: &TlsInterceptContext,
-    resolver: &VettingResolver,
-    sni: Option<&str>,
-    dest_ip: IpAddr,
-    dest_port: u16,
-    rests_on_sni: bool,
-) -> Interception {
-    if exempt_from_interception(tls_intercept, resolver, sni, dest_ip, dest_port).await {
-        return Interception::Exempt;
-    }
-    if names_alone_carry_the_allow(tls_intercept, policy, rests_on_sni, dest_ip, dest_port) {
-        return Interception::Required;
-    }
-    Interception::Default
-}
-
-/// Whether the allow rests on the presented name alone, no address rule backs
-/// it, and the operator requires such flows to be terminated.
-fn names_alone_carry_the_allow(
-    tls_intercept: &TlsInterceptContext,
-    policy: &NetworkPolicy,
-    rests_on_sni: bool,
-    dest_ip: IpAddr,
-    dest_port: u16,
-) -> bool {
-    domain_only_allows_requires_termination(tls_intercept.network_options.domain_only_allows)
-        && rests_on_sni
-        && !address_allowed_exactly(policy, dest_ip, dest_port)
-}
-
-/// Whether the operator's exemption list relays this flow untouched. An
-/// address exemption covers the destination whether or not the client sent a
-/// name. A hostname exemption applies only when the proxy's own lookup of the
-/// presented name, made now, binds it to the destination; otherwise the flow
-/// is carried as if there were no exemption, so an unbound name cannot buy an
-/// uninspected tunnel.
-async fn exempt_from_interception(
-    tls_intercept: &TlsInterceptContext,
-    resolver: &VettingResolver,
-    sni: Option<&str>,
-    dest_ip: IpAddr,
-    dest_port: u16,
-) -> bool {
-    let exemptions = &tls_intercept.network_options.tls_interception_exemptions;
-    if exemptions.is_empty() {
-        return false;
-    }
-    if crate::policy::addresses_contain(exemptions.addresses(), dest_ip) {
-        return true;
-    }
-    let (Some(Ok(name)), Ok(port)) = (sni.map(Host::new), Port::new(dest_port)) else {
-        return false;
-    };
-    matches!(name.kind(), HostKind::Domain(_))
-        && tls_exemptions_name_host(exemptions, &name, dest_port)
-        && resolver.confirm_binding(&name, port, dest_ip).await.is_ok()
 }
 
 /// Refuses a connection whose allow rests on a name the destination does not
@@ -754,18 +731,6 @@ where
     relay(&mut client, &mut upstream).await
 }
 
-/// What the operator's interception settings say about an admitted flow.
-#[derive(Debug, Clone, Copy, Eq, PartialEq)]
-pub(crate) enum Interception {
-    /// Whatever the rules, secrets and options already decide.
-    Default,
-    /// Relay without terminating, whatever else would terminate.
-    Exempt,
-    /// Terminate even where the rules would relay, so the request's `Host`
-    /// is checked: the allow rests on the name alone.
-    Required,
-}
-
 /// Carries out an allowed connection: splices to `upstream`, or
 /// terminates TLS for a `Transform`/`Forward` rule. `prefix` is whatever the
 /// caller already read off `client` and must still reach the peer. Shared by
@@ -783,6 +748,7 @@ pub(crate) async fn forward_decided<S>(
     requests: Option<RequestChecks>,
     deadlines: TunnelDeadlines,
     interception: Interception,
+    destination: AllowedDestination,
 ) -> ProxyOutcome
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
@@ -821,6 +787,9 @@ where
                 Ok(stream) => stream,
                 Err(err) => return ProxyOutcome::UpstreamConnectFailed(err),
             };
+            tls_intercept
+                .record_connection(destination, EgressCarriage::Spliced)
+                .await;
 
             splice_with_prefix(client, upstream, &prefix).await
         }
@@ -838,6 +807,9 @@ where
                     }
                 };
             let client_stream = PrefixedStream::new(client, prefix);
+            let records = tls_intercept
+                .record_connection(destination, EgressCarriage::Terminated)
+                .await;
 
             let credential_injection = match domain_action {
                 Some(DomainAction::Transform(transform)) => Some(CredentialInjectionContext {
@@ -876,6 +848,7 @@ where
                 response_strip(&tls_intercept.network_options),
                 Some(tls_intercept.shared_queue.clone()),
                 Some(&tls_intercept.network_options),
+                records,
             )
             .await
             {

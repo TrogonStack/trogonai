@@ -107,7 +107,7 @@ See [Open an interactive terminal](../../how-to/sandbox/open-an-interactive-term
 | --- | --- | --- |
 | `sandbox.provider.>` (dispatch, cancel, run_command and the other worker verbs) | broker and workers | Talking to a worker directly skips the broker's admission, tenant lookup and quota. Publishing here can act on any lease. |
 | `sandbox.worker.heartbeat.>` and `sandbox.worker.<id>.snapshot.export` | workers, broker, gateway | Heartbeats feed the worker registry; forged ones can steer placement. The gateway's own credential reads them for the dashboard. The export subject returns a disk capture of a lease, so publishing on it belongs to the snapshot builder and broker credentials alone; a worker credential subscribes only to its own `<id>`. |
-| `sandbox.egress.decide.*`, `sandbox.egress.request.*`, `sandbox.egress.violation.*`, `sandbox.fs.violation.*` | egress proxy, workers, decider and audit services | Policy decisions and violation reports for every lease. |
+| `sandbox.egress.decide.*`, `sandbox.egress.request.*`, `sandbox.egress.violation.*`, `sandbox.egress.record.*`, `sandbox.fs.violation.*` | egress proxy, workers, decider and audit services | Policy decisions, violation reports and records of allowed traffic for every lease. |
 | `sandbox.snapshot.published`, `sandbox.snapshot.deleted` | snapshot publishers, broker, gateway | Events for all tenants. A client could forge or read them. |
 | `sandbox.lease.failed.*` | broker | Broker output. |
 | `sandbox.credentials.>` and `sandbox.audit.>` | credential broker, auditors | Credential issue, rotate and revoke, and audit streams. |

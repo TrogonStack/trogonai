@@ -357,6 +357,7 @@ async fn open(setup: Setup) -> TestResult<Tunnel> {
             None,
             Some(shared),
             None,
+            None,
         )
         .await
     });

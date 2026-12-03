@@ -80,7 +80,7 @@ pub(super) const OIDC_SUBJECT_ENV_VAR: &str = "EGRESS_PROXY_OIDC_SUBJECT";
 /// `SandboxCa`'s own leaf-signing key already uses in this process.
 pub(super) const OIDC_SIGNING_KEY_PEM_FILE_ENV_VAR: &str = "EGRESS_PROXY_OIDC_SIGNING_KEY_PEM_FILE";
 
-/// Optional: NATS URL egress violation events are published to. Requires
+/// Optional: NATS URL egress violation events and egress records are published to. Requires
 /// `VIOLATION_LEASE_ID_ENV_VAR`.
 pub(super) const VIOLATION_NATS_URL_ENV_VAR: &str = "EGRESS_PROXY_VIOLATION_NATS_URL";
 

@@ -334,7 +334,13 @@ its `target` and `port` rather than a `DomainPattern`, and `PortAccess` and
 connection verdict, and `RequestDecideRequest` and `RequestDecideResponse` carry
 a per-request one, whose `Debug` shows header names but never values.
 `EgressViolation` and `FsViolation` report a refusal, using a `SecretName` or a
-canonical `LiteralPath`. `GetSandboxDomainRequest`, `NativeHandleRequest`, and
+canonical `LiteralPath`. `EgressRecord` reports a connection or a request the
+egress proxy let through: the `EgressAllowance` that let it (a domain rule's
+pattern, an allow range, allow-all, or the decider), the `EgressCarriage`
+(`spliced`, `terminated` or `plain`), and for a request, a `RecordedRequest`
+whose target is cut like a `RefusedRequest`'s, the `SecretName` of each binding
+substituted in it, and the `EgressCredential` a rule added. None of them carries
+a value. `GetSandboxDomainRequest`, `NativeHandleRequest`, and
 `SshAccessRequest` and their responses are tagged by `outcome`. Every flag on
 these types is a two-variant enum, such as `BodyTruncation`, serialized as a
 JSON boolean. These types describe messages and policy; they do not match a

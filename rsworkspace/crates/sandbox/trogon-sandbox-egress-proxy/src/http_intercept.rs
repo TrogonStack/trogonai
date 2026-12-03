@@ -46,13 +46,14 @@ use crate::upstream_leg::{AfterDiscard, UpstreamLeg};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use trogon_sandbox_contract::SecretName;
 use trogon_sandbox_contract::{
-    CredentialInjection, CredentialTransform, HeaderMatcher, HttpMethod, MatchRule, OidcToken, QueryMatcher,
-    RefusedRequest, StringMatcher,
+    CredentialInjection, CredentialTransform, EgressCredential, HeaderMatcher, HttpMethod, MatchRule, OidcToken,
+    QueryMatcher, RefusedRequest, StringMatcher,
 };
 use url::Url;
 
 use crate::credential_source::CredentialSource;
 use crate::early_answer::{QuietReads, UntilAnswered, UpstreamAfter};
+use crate::egress_record::FlowRecords;
 use crate::framed_head::{AnsweredRequest, FramedAnswer};
 use crate::header_mutator::mutated;
 use crate::header_syntax::is_header_value;
@@ -67,7 +68,12 @@ use crate::secret_substitution::{Scanner, SubstitutionScope};
 use crate::sigv4_resign::{PairRefusal, ResignPlan, Sigv4BodyLimit, Sigv4RefusalError};
 use crate::tunnel_deadlines::TunnelEndError;
 
+mod body_scan;
 mod constants;
+pub(crate) use body_scan::{
+    RelayedBody, relay_rechunked_body, relay_rechunked_body_without_trailers, relay_scanned_body,
+    relay_scanned_body_without_trailers,
+};
 pub(crate) use constants::{
     CLIENT_READ_BYTES, FORWARDED_HOST_HEADER, FORWARDED_PATH_HEADER, FORWARDED_PORT_HEADER, FORWARDED_SCHEME_HEADER,
     REQUEST_HEAD_LIMIT, SANDBOX_OIDC_TOKEN_HEADER,
@@ -160,6 +166,7 @@ pub struct RequestGuard {
     server_name: ClientServerName,
     ambiguous_targets: AmbiguousTargets,
     pub(crate) host_match: HostMatch,
+    records: Option<FlowRecords>,
 }
 
 impl RequestGuard {
@@ -180,7 +187,41 @@ impl RequestGuard {
             server_name: ClientServerName::Absent,
             ambiguous_targets: AmbiguousTargets::Refuse,
             host_match: HostMatch::Required,
+            records: None,
         }
+    }
+
+    pub(crate) fn with_records(mut self, records: Option<FlowRecords>) -> Self {
+        self.records = records;
+        self
+    }
+
+    /// Records `request`, sent upstream as `sent`, once `exchanged` ended,
+    /// with the credential a rule added. The bindings a failed exchange may
+    /// have substituted in a streaming body are not known, so only those in
+    /// `sent` are named then.
+    pub(crate) async fn record(
+        &self,
+        request: &ParsedRequest,
+        sent: &ParsedRequest,
+        exchanged: Option<&Result<Exchanged, HttpInterceptError>>,
+        credential: Option<EgressCredential>,
+    ) {
+        let Some(records) = &self.records else {
+            return;
+        };
+        let streamed = exchanged
+            .and_then(|exchanged| exchanged.as_ref().ok())
+            .map(|exchanged| &exchanged.substituted);
+        records
+            .request(
+                &request.method,
+                &request.target,
+                &sent.substituted,
+                streamed,
+                credential,
+            )
+            .await;
     }
 
     pub fn with_host_match(mut self, host_match: HostMatch) -> Self {
@@ -568,15 +609,20 @@ where
         };
         let to_upstream = prepared.resolve(&request);
 
-        let outgoing = match &injection {
+        let (outgoing, injected) = match &injection {
             Some(injection) if injection.match_rules.matches(&request) => {
                 let token = injection
                     .credential_source
                     .fetch(&injection.transform.credential)
                     .await?;
-                inject(to_upstream, &injection.transform.injection, &token)
+                (
+                    inject(to_upstream, &injection.transform.injection, &token),
+                    Some(EgressCredential::Transform {
+                        pull_secret_id: injection.transform.credential.pull_secret_id.clone(),
+                    }),
+                )
             }
-            _ => to_upstream.raw.clone(),
+            _ => (to_upstream.raw.clone(), None),
         };
 
         let (upstream_stream, stream_use) = match upstream.stream().await {
@@ -605,7 +651,7 @@ where
             continue;
         }
         counts.client_to_upstream += outgoing.len() as u64;
-        let exchanged = match exchange(
+        let exchanged = exchange(
             &mut client,
             &mut client_buf,
             upstream_stream,
@@ -618,8 +664,9 @@ where
             request.answered(),
             stream_use,
         )
-        .await
-        {
+        .await;
+        guard.record(&request, to_upstream, Some(&exchanged), injected).await;
+        let exchanged = match exchanged {
             Ok(exchanged) => exchanged,
             Err(HttpInterceptError::Refused(refusal)) => {
                 answer_refusal(&mut client, request.answered(), refusal).await?;
@@ -667,6 +714,9 @@ pub(crate) struct ParsedRequest {
     /// The connection's substitution scope narrowed to this request's method
     /// and path, so a binding scoped to either is replaced only here.
     substitution: Option<SubstitutionScope>,
+    /// The bindings whose real value this copy of the request carries in
+    /// place of the sentinel, in its head or held body.
+    substituted: BTreeSet<SecretName>,
 }
 
 /// A request body still on the client's connection: `raw` holds the head
@@ -1283,9 +1333,11 @@ fn resign_request(request: &ParsedRequest, plan: &ResignPlan) -> Result<ParsedRe
     let mut headers = request.headers.clone();
     plan.apply(&request.method, &request.target, &mut headers, &payload)
         .map_err(RefusalError::Sigv4)?;
-    request
+    let mut resigned = request
         .with_headers(headers)
-        .ok_or(RefusalError::Unparsed(HeadParseError::HeaderOverflow))
+        .ok_or(RefusalError::Unparsed(HeadParseError::HeaderOverflow))?;
+    resigned.substituted.insert(plan.binding().clone());
+    Ok(resigned)
 }
 
 /// A header value after substitution, or the refusal of one that is no longer
@@ -1312,6 +1364,7 @@ fn substitute_request(
     body_limit: BodyLimit,
 ) -> Result<Substituted, RefusalError> {
     let mut misdirected = BTreeSet::new();
+    let mut substituted = BTreeSet::new();
     let mut replaced = 0;
     let mut downgraded = false;
 
@@ -1328,6 +1381,7 @@ fn substitute_request(
         scanner.finish(&mut out);
         replaced += scanner.replaced();
         misdirected.append(&mut scanner.take_flagged());
+        substituted.append(&mut scanner.take_substituted());
         headers.push((name.clone(), substituted_header(out)?));
     }
 
@@ -1354,6 +1408,7 @@ fn substitute_request(
         };
         replaced += scanner.replaced();
         misdirected.append(&mut scanner.take_flagged());
+        substituted.append(&mut scanner.take_substituted());
         rewritten
     };
 
@@ -1384,6 +1439,7 @@ fn substitute_request(
             raw,
             header_block_len,
             pending: request.pending.map(|pending| PendingBody { scan, ..pending }),
+            substituted,
             ..request.clone()
         }),
         misdirected,
@@ -1406,6 +1462,7 @@ pub(crate) async fn substitute_proxied(
         scanner.feed(value.as_bytes(), &mut out);
         scanner.finish(&mut out);
         misdirected.append(&mut scanner.take_flagged());
+        head.substituted.append(&mut scanner.take_substituted());
         headers.push((
             name.clone(),
             substituted_header(out).map_err(HttpInterceptError::Refused)?,
@@ -1637,6 +1694,7 @@ where
             continued: false,
         }),
         substitution,
+        substituted: BTreeSet::new(),
     }))
 }
 
@@ -1704,6 +1762,9 @@ pub(crate) struct ProxiedHead {
     pub(crate) headers: Vec<(String, String)>,
     pub(crate) framing: Framing,
     pub(crate) forms: TargetForms,
+    /// The bindings whose real value the headers carry in place of the
+    /// sentinel once [`substitute_proxied`] ran.
+    pub(crate) substituted: BTreeSet<SecretName>,
 }
 
 /// Which form of the request-target is forwarded: the one a mode of
@@ -1772,6 +1833,7 @@ pub(crate) fn read_proxied_head(head: &[u8], mode: impl Into<TargetMode>) -> Res
         headers: parts.headers,
         framing: parts.framing,
         forms: parts.target.forms,
+        substituted: BTreeSet::new(),
     })
 }
 
@@ -2203,26 +2265,28 @@ async fn relay_body_only<C, U>(
     upstream: &mut U,
     request: &ParsedRequest,
     scope: Option<&SubstitutionScope>,
-) -> Result<u64, HttpInterceptError>
+) -> Result<RelayedBody, HttpInterceptError>
 where
     C: AsyncRead + Unpin,
     U: AsyncWrite + Unpin,
 {
     let Some(pending) = request.pending else {
-        return Ok(0);
+        return Ok(RelayedBody::default());
     };
-    let sent = match (pending.scan, scope) {
+    let relayed = match (pending.scan, scope) {
         (Some(outgoing), Some(scope)) if !has_opaque_content_encoding(&request.headers) => {
-            relay_scanned_body(client, buf, upstream, pending.incoming, outgoing, scope).await
+            relay_scanned_body(client, buf, upstream, pending.incoming, outgoing, scope).await?
         }
-        (Some(outgoing), _) => relay_rechunked_body(client, buf, upstream, pending.incoming, outgoing).await,
-        _ => relay_request_body(client, buf, upstream, pending.incoming).await,
-    }?;
+        (Some(outgoing), _) => {
+            RelayedBody::unscanned(relay_rechunked_body(client, buf, upstream, pending.incoming, outgoing).await?)
+        }
+        _ => RelayedBody::unscanned(relay_request_body(client, buf, upstream, pending.incoming).await?),
+    };
     // A TLS upstream may keep the last record buffered when the socket was
     // not writable, and nothing else writes to it while the response is
     // awaited, so the upstream would wait on a body that never finishes.
     upstream.flush().await.map_err(HttpInterceptError::UpstreamWrite)?;
-    Ok(sent)
+    Ok(relayed)
 }
 
 /// What is left of a request's body on the client once its exchange is over.
@@ -2236,6 +2300,8 @@ pub(crate) enum ClientBody {
 
 pub(crate) struct Exchanged {
     pub(crate) body_bytes: u64,
+    /// The bindings substituted in the body as it streamed.
+    pub(crate) substituted: BTreeSet<SecretName>,
     pub(crate) relayed: Relayed,
     pub(crate) upstream: UpstreamAfter,
     pub(crate) client_body: ClientBody,
@@ -2304,9 +2370,9 @@ where
         }
     };
     let (relayed, answered_at) = response;
-    let (body_bytes, client_body) = match body {
-        Ok(bytes) => (bytes, ClientBody::Read),
-        Err(HttpInterceptError::UpstreamWrite(_)) => (0, ClientBody::Unread),
+    let (body, client_body) = match body {
+        Ok(body) => (body, ClientBody::Read),
+        Err(HttpInterceptError::UpstreamWrite(_)) => (RelayedBody::default(), ClientBody::Unread),
         Err(error) => return Err(error),
     };
     let upstream = match (client_body, relayed.upstream) {
@@ -2314,7 +2380,8 @@ where
         _ => UpstreamAfter::Spent,
     };
     Ok(Exchanged {
-        body_bytes,
+        body_bytes: body.sent,
+        substituted: body.substituted,
         relayed,
         upstream,
         client_body,
@@ -2400,225 +2467,6 @@ fn loose_framing(head: &[u8], waits_for_continue: bool) -> Option<Framing> {
         }
         _ => None,
     }
-}
-
-/// [`relay_request_body`] passing the body through `scope`'s scanner. A
-/// sentinel split across reads or chunks is still found, since the scanner
-/// holds back the tail that could grow into one. `outgoing` is the framing
-/// the upstream is told about: the body's own, or chunked when its length
-/// can change.
-pub(crate) async fn relay_scanned_body<C, U>(
-    client: &mut C,
-    buf: &mut Vec<u8>,
-    upstream: &mut U,
-    incoming: Framing,
-    outgoing: Framing,
-    scope: &SubstitutionScope,
-) -> Result<u64, HttpInterceptError>
-where
-    C: AsyncRead + Unpin,
-    U: AsyncWrite + Unpin,
-{
-    relay_scanned(client, buf, upstream, incoming, outgoing, scope, Trailers::Forward).await
-}
-
-/// [`relay_scanned_body`] for a body the workload's HTTP stack would frame again, which carries no
-/// trailers.
-pub(crate) async fn relay_scanned_body_without_trailers<C, U>(
-    client: &mut C,
-    buf: &mut Vec<u8>,
-    upstream: &mut U,
-    incoming: Framing,
-    outgoing: Framing,
-    scope: &SubstitutionScope,
-) -> Result<u64, HttpInterceptError>
-where
-    C: AsyncRead + Unpin,
-    U: AsyncWrite + Unpin,
-{
-    relay_scanned(client, buf, upstream, incoming, outgoing, scope, Trailers::Drop).await
-}
-
-async fn relay_scanned<C, U>(
-    client: &mut C,
-    buf: &mut Vec<u8>,
-    upstream: &mut U,
-    incoming: Framing,
-    outgoing: Framing,
-    scope: &SubstitutionScope,
-    trailers: Trailers,
-) -> Result<u64, HttpInterceptError>
-where
-    C: AsyncRead + Unpin,
-    U: AsyncWrite + Unpin,
-{
-    let mut scanner = scope.scanner();
-    let relayed = scan_body(client, buf, upstream, incoming, outgoing, Some(&mut scanner), trailers).await;
-    scope.report(&scanner.take_flagged()).await;
-    relayed
-}
-
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum Trailers {
-    Forward,
-    Drop,
-}
-
-/// [`relay_scanned_body`] without a scanner: the body goes through as it is
-/// and only its framing changes to `outgoing`.
-pub(crate) async fn relay_rechunked_body<C, U>(
-    client: &mut C,
-    buf: &mut Vec<u8>,
-    upstream: &mut U,
-    incoming: Framing,
-    outgoing: Framing,
-) -> Result<u64, HttpInterceptError>
-where
-    C: AsyncRead + Unpin,
-    U: AsyncWrite + Unpin,
-{
-    scan_body(client, buf, upstream, incoming, outgoing, None, Trailers::Forward).await
-}
-
-/// [`relay_rechunked_body`] for a body the workload's HTTP stack would frame again, which carries
-/// no trailers.
-pub(crate) async fn relay_rechunked_body_without_trailers<C, U>(
-    client: &mut C,
-    buf: &mut Vec<u8>,
-    upstream: &mut U,
-    incoming: Framing,
-    outgoing: Framing,
-) -> Result<u64, HttpInterceptError>
-where
-    C: AsyncRead + Unpin,
-    U: AsyncWrite + Unpin,
-{
-    scan_body(client, buf, upstream, incoming, outgoing, None, Trailers::Drop).await
-}
-
-async fn scan_body<C, U>(
-    client: &mut C,
-    buf: &mut Vec<u8>,
-    upstream: &mut U,
-    incoming: Framing,
-    outgoing: Framing,
-    mut scanner: Option<&mut Scanner<'_>>,
-    keep: Trailers,
-) -> Result<u64, HttpInterceptError>
-where
-    C: AsyncRead + Unpin,
-    U: AsyncWrite + Unpin,
-{
-    let chunked_out = outgoing == Framing::Chunked;
-    let mut sent = 0u64;
-    let mut released = Vec::new();
-    let mut trailers = Vec::new();
-    match incoming {
-        Framing::None => return Ok(0),
-        Framing::ContentLength(length) => {
-            let mut remaining = length;
-            while remaining > 0 {
-                let piece = take_piece(client, buf, remaining).await?;
-                remaining -= piece.len();
-                feed(scanner.as_deref_mut(), &piece, &mut released);
-                sent += emit(upstream, &mut released, chunked_out).await?;
-            }
-        }
-        Framing::Chunked => loop {
-            let line_end = find_crlf(client, buf, 0, BodyLine::ChunkSize).await?;
-            let size = read_chunk_line(&buf[..line_end])?;
-            buf.drain(..line_end + 2);
-            if size == 0 {
-                let mut counted = TrailerBytes::default();
-                loop {
-                    let line_end = find_crlf(client, buf, 0, BodyLine::Trailer(counted)).await?;
-                    let empty = line_end == 0;
-                    counted.take(&buf[..line_end])?;
-                    trailers.extend(buf.drain(..line_end + 2));
-                    if empty {
-                        break;
-                    }
-                }
-                break;
-            }
-            let mut remaining = size;
-            while remaining > 0 {
-                let piece = take_piece(client, buf, remaining).await?;
-                remaining -= piece.len();
-                feed(scanner.as_deref_mut(), &piece, &mut released);
-                sent += emit(upstream, &mut released, chunked_out).await?;
-            }
-            fill_to(client, buf, 2).await?;
-            if &buf[..2] != b"\r\n" {
-                return Err(HttpInterceptError::Refused(RefusalError::UnparsedBody(
-                    HeadParseError::ExpectedLfAfterChunkData,
-                )));
-            }
-            buf.drain(..2);
-        },
-    }
-    if let Some(scanner) = scanner {
-        scanner.finish(&mut released);
-    }
-    sent += emit(upstream, &mut released, chunked_out).await?;
-    if chunked_out {
-        let last: &[u8] = if trailers.is_empty() || keep == Trailers::Drop {
-            b"\r\n"
-        } else {
-            &trailers
-        };
-        upstream
-            .write_all(b"0\r\n")
-            .await
-            .map_err(HttpInterceptError::UpstreamWrite)?;
-        upstream
-            .write_all(last)
-            .await
-            .map_err(HttpInterceptError::UpstreamWrite)?;
-        sent += 3 + last.len() as u64;
-    }
-    Ok(sent)
-}
-
-fn feed(scanner: Option<&mut Scanner<'_>>, piece: &[u8], released: &mut Vec<u8>) {
-    match scanner {
-        Some(scanner) => scanner.feed(piece, released),
-        None => released.extend_from_slice(piece),
-    }
-}
-
-async fn take_piece<C>(client: &mut C, buf: &mut Vec<u8>, remaining: usize) -> Result<Vec<u8>, HttpInterceptError>
-where
-    C: AsyncRead + Unpin,
-{
-    if buf.is_empty() {
-        fill_more(client, buf).await?;
-    }
-    let take = buf.len().min(remaining);
-    Ok(buf.drain(..take).collect())
-}
-
-async fn emit<U>(upstream: &mut U, released: &mut Vec<u8>, chunked: bool) -> Result<u64, HttpInterceptError>
-where
-    U: AsyncWrite + Unpin,
-{
-    if released.is_empty() {
-        return Ok(0);
-    }
-    let mut framed = Vec::with_capacity(released.len() + 16);
-    if chunked {
-        framed.extend_from_slice(format!("{:x}\r\n", released.len()).as_bytes());
-        framed.extend_from_slice(released);
-        framed.extend_from_slice(b"\r\n");
-    } else {
-        framed.extend_from_slice(released);
-    }
-    released.clear();
-    upstream
-        .write_all(&framed)
-        .await
-        .map_err(HttpInterceptError::UpstreamWrite)?;
-    Ok(framed.len() as u64)
 }
 
 async fn forward_prefix<U>(buf: &mut Vec<u8>, upstream: &mut U, len: usize) -> Result<u64, HttpInterceptError>

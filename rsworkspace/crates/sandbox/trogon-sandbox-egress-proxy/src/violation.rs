@@ -258,18 +258,35 @@ impl ViolationReporter {
     }
 
     async fn emit(&self, violation: EgressViolation) {
-        let payload = match serde_json::to_vec(&violation) {
-            Ok(payload) => payload,
-            Err(err) => {
-                warn!(error = %err, "failed to serialize egress violation");
-                return;
-            }
-        };
-        if let Err(err) = self.sink.publish(egress_violation(&self.lease_id), payload).await {
-            warn!(error = %err, "failed to publish egress violation");
+        publish_json(
+            self.sink.as_ref(),
+            egress_violation(&self.lease_id),
+            &violation,
+            "egress violation",
+        )
+        .await;
+    }
+}
+
+/// Publishes `event` as JSON on `subject`, logging rather than failing when
+/// it cannot: a lost event never ends the connection it describes.
+pub(crate) async fn publish_json<T: serde::Serialize>(
+    sink: &dyn ViolationSink,
+    subject: String,
+    event: &T,
+    what: &str,
+) {
+    let payload = match serde_json::to_vec(event) {
+        Ok(payload) => payload,
+        Err(err) => {
+            warn!(error = %err, event = what, "failed to serialize egress event");
+            return;
         }
+    };
+    if let Err(err) = sink.publish(subject, payload).await {
+        warn!(error = %err, event = what, "failed to publish egress event");
     }
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
