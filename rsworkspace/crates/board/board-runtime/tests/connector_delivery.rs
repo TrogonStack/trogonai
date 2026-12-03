@@ -54,13 +54,17 @@ impl Fixture {
     }
 
     async fn imported(&self) -> anyhow::Result<String> {
+        self.imported_at("delivery:room:root", None, "delivery-root").await
+    }
+
+    async fn imported_at(&self, thread: &str, subthread: Option<&str>, id: &str) -> anyhow::Result<String> {
         let imported = self.store.import_connector_root(BOARD, &self.connector, ConnectorPostInput {
-            channel: &self.channel, key: KEY, from: Some(KEY), id: Some("delivery-root"),
+            channel: &self.channel, key: KEY, from: Some(KEY), id: Some(id),
             author: "delivery:user:alice", display: ConnectorActorInput { handle: "alice".into(), kind: ConnectorActorKind::Person,
                 profile: ActorProfile { name: "Alice".into(), avatar: None, workflow_repository: None, workflow_repository_id: None } }.try_into()?,
             content: Content { markdown: "external root".into(), ..Default::default() }, labels: BTreeMap::new(), no_sync: false,
-            origin: Some(ConnectorOriginInput { channel: Some("delivery:room".into()), thread: "delivery:room:root".into(),
-                message: "external/root".into(), subthread: None, context: None }.try_into()?),
+            origin: Some(ConnectorOriginInput { channel: Some("delivery:room".into()), thread: thread.into(),
+                message: "external/root".into(), subthread: subthread.map(str::to_owned), context: None }.try_into()?),
             mentioned: BTreeMap::new(), attachments: vec![], links: vec![], reply_to: None, after: None,
         }).await?;
         Ok(imported.thread_id)
@@ -143,5 +147,48 @@ async fn channel_targets_span_roots_but_external_threads_have_one_durable_owner(
     let reopened = Store::open(fixture.broker.jetstream().await).await?;
     let denied = reopened.record_connector_receipt(BOARD, &fixture.connector, receipt(loser)).await.unwrap_err();
     assert!(matches!(denied.downcast_ref::<ConnectorDeliveryError>(), Some(ConnectorDeliveryError::AlreadySynced)));
+    Ok(())
+}
+
+
+#[tokio::test]
+async fn generic_import_cannot_reclaim_an_existing_copy_thread() -> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    let root = fixture.native().await?;
+    let external = "delivery:room:occupied";
+    fixture.attach(&root, external, ConnectorTargetKind::Thread).await?;
+    let imported = fixture.imported_at(external, None, "occupied-import").await;
+    assert!(imported.is_err(), "an import must not create a second native root for an owned external thread");
+    assert_eq!(fixture.store.find_connector_root(BOARD, &fixture.connector, external, None).await?, Some((root.clone(),root)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn copy_and_subthread_aliases_resolve_to_the_canonical_native_message() -> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    let root = fixture.native().await?;
+    let target = "delivery:destination";
+    let external = "delivery:destination:copied";
+    fixture.attach(&root, target, ConnectorTargetKind::Channel).await?;
+    fixture.store.record_connector_receipt(BOARD, &fixture.connector, ConnectorReceiptInput::Message {
+        message: root.clone(), target: target.into(), external: ConnectorCopyInput { thread: external.into(), message: "copied/root".into() },
+        files: ConnectorFilesInput::Unspecified,
+    }).await?;
+    assert_eq!(fixture.store.find_connector_root(BOARD, &fixture.connector, external, Some("copied/root")).await?, Some((root.clone(),root.clone())));
+    let imported = fixture.imported_at("delivery:room:primary",Some("delivery:detached-subthread"),"subthread-import").await?;
+    assert_eq!(fixture.store.find_connector_root(BOARD, &fixture.connector,"delivery:detached-subthread",Some("external/root")).await?, Some((imported.clone(),imported)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn import_and_receipt_share_one_atomic_external_thread_claim() -> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    let root = fixture.native().await?;
+    let external = "delivery:room:racing";
+    let (imported,attached) = tokio::join!(fixture.imported_at(external,None,"racing-import"),fixture.attach(&root,external,ConnectorTargetKind::Thread));
+    assert_eq!(usize::from(imported.is_ok())+usize::from(attached.is_ok()),1,"import and receipt must not both own the same external thread");
+    let expected=imported.unwrap_or(root);
+    let reopened=Store::open(fixture.broker.jetstream().await).await?;
+    assert_eq!(reopened.find_connector_root(BOARD,&fixture.connector,external,None).await?,Some((expected.clone(),expected)));
     Ok(())
 }
