@@ -4,6 +4,9 @@ use serde_json::{Value, json};
 
 use super::vercel_schemas_tests::Fixture;
 
+#[path = "generic_sync_conformance.rs"]
+mod conformance_tests;
+
 const CHANNEL: &str = "support/generic-sync";
 const KEY: &str = "generic-records";
 
