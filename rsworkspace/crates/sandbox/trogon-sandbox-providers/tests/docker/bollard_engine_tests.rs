@@ -89,26 +89,35 @@ async fn create_and_start_resolves_exposed_ports() -> TestResult {
 }
 
 #[tokio::test]
-async fn create_pulls_an_image_the_daemon_does_not_have_and_retries() -> TestResult {
+async fn ensure_image_pulls_an_image_the_daemon_does_not_have() -> TestResult {
     tokio::time::timeout(TIMEOUT, async {
         let (daemon, engine) = engine().await?;
-        let mut spec = run_spec("pulled");
         let image = format!("{}alpine:3", fake_docker::UNPULLED_IMAGE_PREFIX);
-        spec.image = image.clone();
-        let started = engine.create_and_start(spec).await?;
-        assert_eq!(started.container_id, "id-pulled");
-        assert_eq!(daemon.pulled_images(), vec![image]);
-        assert_eq!(daemon.create_requests().len(), 2);
+        engine.ensure_image(&image).await?;
+        assert_eq!(daemon.pulled_images(), vec![image.clone()]);
+        engine.ensure_image(&image).await?;
+        assert_eq!(daemon.pulled_images().len(), 1, "a present image is not pulled again");
         Ok(())
     })
     .await?
 }
 
 #[tokio::test]
-async fn create_does_not_pull_when_the_image_is_present() -> TestResult {
+async fn ensure_image_leaves_a_present_image_alone() -> TestResult {
     tokio::time::timeout(TIMEOUT, async {
         let (daemon, engine) = engine().await?;
-        engine.create_and_start(run_spec("present")).await?;
+        engine.ensure_image("alpine:3").await?;
+        assert!(daemon.pulled_images().is_empty());
+        Ok(())
+    })
+    .await?
+}
+
+#[tokio::test]
+async fn create_never_pulls_on_its_own() -> TestResult {
+    tokio::time::timeout(TIMEOUT, async {
+        let (daemon, engine) = engine().await?;
+        engine.create_and_start(run_spec("plain")).await?;
         assert!(daemon.pulled_images().is_empty());
         Ok(())
     })

@@ -271,6 +271,14 @@ async fn handle(state: Arc<Mutex<State>>, request: Request<Incoming>) -> Respons
     let segments: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
 
     match (&parts.method, segments.as_slice()) {
+        (&Method::GET, ["images", rest @ .., "json"]) if !rest.is_empty() => {
+            let image = rest.join("/");
+            if image.starts_with(UNPULLED_IMAGE_PREFIX) && !lock(&state).pulled.contains(&image) {
+                error_reply(StatusCode::NOT_FOUND, &format!("No such image: {image}"))
+            } else {
+                json_reply(StatusCode::OK, &json!({ "Id": "sha256:present" }))
+            }
+        }
         (&Method::GET, ["version"]) => json_reply(StatusCode::OK, &json!({ "ApiVersion": "1.47" })),
         (&Method::GET, ["info"]) => json_reply(
             StatusCode::OK,
@@ -309,10 +317,6 @@ fn create(state: &Mutex<State>, name: &str, body: &str) -> Response<Full<Bytes>>
         return error_reply(StatusCode::INTERNAL_SERVER_ERROR, "create refused");
     }
     let config: Value = serde_json::from_str(body).unwrap_or(Value::Null);
-    let image = config["Image"].as_str().unwrap_or_default();
-    if image.starts_with(UNPULLED_IMAGE_PREFIX) && !lock(state).pulled.iter().any(|pulled| pulled == image) {
-        return error_reply(StatusCode::NOT_FOUND, &format!("No such image: {image}"));
-    }
     let labels = config["Labels"]
         .as_object()
         .map(|labels| {

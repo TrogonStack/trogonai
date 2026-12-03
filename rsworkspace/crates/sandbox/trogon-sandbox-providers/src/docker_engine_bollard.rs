@@ -28,14 +28,6 @@ fn container_cpus(requested: f32, host_cpus: f32) -> f32 {
     requested.min(host_cpus).max(0.1)
 }
 
-/// Whether Docker refused to create a container because its image is not on the host.
-fn is_missing_image(error: &bollard::errors::Error) -> bool {
-    matches!(
-        error,
-        bollard::errors::Error::DockerResponseServerError { status_code: 404, message } if message.contains("No such image")
-    )
-}
-
 fn host_cpus() -> f32 {
     std::thread::available_parallelism().map_or(1.0, |n| n.get() as f32)
 }
@@ -194,18 +186,6 @@ impl BollardEngine {
     }
 }
 
-impl BollardEngine {
-    /// Pulls `image` through the daemon, which uses its own registry mirror and credentials.
-    async fn pull_image(&self, image: &str) -> Result<(), DockerError> {
-        let options = CreateImageOptionsBuilder::default().from_image(image).build();
-        let mut stream = self.client.create_image(Some(options), None, None);
-        while let Some(progress) = stream.next().await {
-            progress.map_err(DockerError::api("create_image pull"))?;
-        }
-        Ok(())
-    }
-}
-
 mod checkpoint;
 
 #[async_trait]
@@ -245,24 +225,31 @@ impl DockerEngine for BollardEngine {
         })
     }
 
+    async fn ensure_image(&self, image: &str) -> Result<(), DockerError> {
+        match self.client.inspect_image(image).await {
+            Ok(_) => Ok(()),
+            Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => {
+                // The Engine API, unlike `docker run`, never pulls on its own. The daemon pulls through
+                // its own registry mirror and credentials.
+                let options = CreateImageOptionsBuilder::default().from_image(image).build();
+                let mut stream = self.client.create_image(Some(options), None, None);
+                while let Some(progress) = stream.next().await {
+                    progress.map_err(DockerError::api("create_image pull"))?;
+                }
+                Ok(())
+            }
+            Err(error) => Err(DockerError::api("inspect_image")(error)),
+        }
+    }
+
     async fn create_container_stopped(&self, spec: ContainerRunSpec) -> Result<String, DockerError> {
         let options = CreateContainerOptionsBuilder::default().name(&spec.name).build();
 
-        let create = match self
+        let create = self
             .client
-            .create_container(Some(options.clone()), Self::container_config(&spec))
+            .create_container(Some(options), Self::container_config(&spec))
             .await
-        {
-            Err(error) if is_missing_image(&error) => {
-                // The Engine API, unlike `docker run`, never pulls on its own.
-                self.pull_image(&spec.image).await?;
-                self.client
-                    .create_container(Some(options), Self::container_config(&spec))
-                    .await
-                    .map_err(DockerError::api("create_container"))?
-            }
-            result => result.map_err(DockerError::api("create_container"))?,
-        };
+            .map_err(DockerError::api("create_container"))?;
 
         Ok(create.id)
     }
