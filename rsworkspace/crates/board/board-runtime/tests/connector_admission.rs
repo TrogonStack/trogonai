@@ -1259,3 +1259,53 @@ async fn generic_intake_keeps_callback_identity_and_rejects_foreign_source_and_c
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn generic_sync_registration_matches_only_current_keys_after_activation() -> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    let queue = fixture.store.pull_watchers().await?;
+    let registration = queue
+        .register_with_sync(
+            BOARD,
+            &fixture.connector.access,
+            Default::default(),
+            10,
+            None,
+            vec![SyncRegistration {
+                key: KEY.into(),
+                platform: "generic-provider".into(),
+            }],
+        )
+        .await?;
+    assert!(!registration.accepts_sync(KEY, 10));
+    assert!(!registration.accepts_sync("unregistered", 11));
+    assert!(
+        registration.accepts_sync(KEY, 11),
+        "generic registered platforms must accept live sync events"
+    );
+    let other = Principal::Workload("other-owner".to_owned().try_into()?);
+    assert!(queue.snapshot(BOARD, &other).await?.registration().is_none());
+    let replacement = queue
+        .register_with_sync(
+            BOARD,
+            &fixture.connector.access,
+            Default::default(),
+            20,
+            None,
+            vec![SyncRegistration {
+                key: "replacement".into(),
+                platform: "another-provider".into(),
+            }],
+        )
+        .await?;
+    assert!(!replacement.accepts_sync(KEY, 21));
+    assert!(!replacement.accepts_sync("replacement", 20));
+    assert!(replacement.accepts_sync("replacement", 21));
+    let reopened = Store::open(fixture.broker.jetstream().await).await?;
+    let queue = reopened.pull_watchers().await?;
+    let snapshot = queue.snapshot(BOARD, &fixture.connector.access.principal).await?;
+    let current = snapshot.registration().unwrap();
+    assert!(!current.accepts_sync(KEY, 21));
+    assert!(current.accepts_sync("replacement", 21));
+    Ok(())
+}
