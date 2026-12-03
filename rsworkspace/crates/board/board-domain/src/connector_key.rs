@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::constants::CONNECTOR_KEY_MAX;
+
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct ConnectorKey(String);
@@ -17,8 +19,15 @@ impl ConnectorKey {
 impl TryFrom<String> for ConnectorKey {
     type Error = ConnectorKeyError;
 
-    fn try_from(_value: String) -> Result<Self, Self::Error> {
-        Err(ConnectorKeyError)
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        if !(1..=CONNECTOR_KEY_MAX).contains(&value.len())
+            || !value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        {
+            return Err(ConnectorKeyError);
+        }
+        Ok(Self(value))
     }
 }
 
