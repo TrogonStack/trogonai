@@ -32,6 +32,8 @@ pub const FAIL_WAIT: &str = "fail-wait";
 pub const EMPTY_WAIT: &str = "empty-wait";
 pub const NO_STATE: &str = "no-state";
 pub const FAIL_RESTORE: &str = "fail-restore";
+/// Images under this prefix are absent from the daemon until something pulls them.
+pub const UNPULLED_IMAGE_PREFIX: &str = "unpulled/";
 /// The repository name an import fails for.
 pub const FAIL_IMPORT_REPO: &str = "fail-import";
 /// The label key listing fails for.
@@ -65,6 +67,7 @@ struct State {
     containers: BTreeMap<String, Container>,
     requests: Vec<RecordedRequest>,
     checkpoints: Vec<String>,
+    pulled: Vec<String>,
     fail_sidecars: bool,
     fail_sidecar_rules: bool,
     fail_kills: bool,
@@ -185,6 +188,11 @@ impl FakeDocker {
         lock(&self.state).fail_creates = true;
     }
 
+    /// The images pulled so far, in arrival order.
+    pub fn pulled_images(&self) -> Vec<String> {
+        lock(&self.state).pulled.clone()
+    }
+
     /// Bodies of the `containers/create` requests, in arrival order, with the `name` query.
     pub fn create_requests(&self) -> Vec<(String, Value)> {
         self.requests_matching("/containers/create")
@@ -279,6 +287,13 @@ async fn handle(state: Arc<Mutex<State>>, request: Request<Incoming>) -> Respons
         (&Method::POST, ["containers", id, "checkpoints"]) => create_checkpoint(&state, id, &body),
         (&Method::GET, ["containers", id, "checkpoints"]) => list_checkpoints(&state, id),
         (&Method::POST, ["commit"]) => commit(&query_value("container")),
+        (&Method::POST, ["images", "create"]) if !query_value("fromImage").is_empty() => {
+            lock(&state).pulled.push(query_value("fromImage"));
+            reply(
+                StatusCode::OK,
+                "{\"status\":\"Pulling\"}\r\n{\"status\":\"Downloaded\"}\r\n",
+            )
+        }
         (&Method::POST, ["images", "create"]) => import(&query_value("repo")),
         _ => error_reply(StatusCode::NOT_FOUND, "no such route"),
     }
@@ -294,6 +309,10 @@ fn create(state: &Mutex<State>, name: &str, body: &str) -> Response<Full<Bytes>>
         return error_reply(StatusCode::INTERNAL_SERVER_ERROR, "create refused");
     }
     let config: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    let image = config["Image"].as_str().unwrap_or_default();
+    if image.starts_with(UNPULLED_IMAGE_PREFIX) && !lock(state).pulled.iter().any(|pulled| pulled == image) {
+        return error_reply(StatusCode::NOT_FOUND, &format!("No such image: {image}"));
+    }
     let labels = config["Labels"]
         .as_object()
         .map(|labels| {

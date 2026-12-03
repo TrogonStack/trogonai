@@ -211,7 +211,8 @@ pub fn inherit_runtime(command: &mut Command) {
 
 /// Starts an owned JetStream `nats-server` on a random loopback port and connects to it.
 pub async fn nats(children: &mut Vec<Process>, directory: &Path) -> anyhow::Result<(Client, String)> {
-    let mut command = Command::new("nats-server");
+    let mut command =
+        Command::new(std::env::var_os("SANDBOX_TEST_NATS_SERVER").unwrap_or_else(|| "nats-server".into()));
     inherit_runtime(&mut command);
     command
         .args(["-a", "127.0.0.1", "-p", "-1", "-js", "-sd"])

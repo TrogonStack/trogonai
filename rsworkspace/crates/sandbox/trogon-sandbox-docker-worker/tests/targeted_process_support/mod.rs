@@ -189,7 +189,7 @@ pub struct Subscription {
 impl Nats {
     pub async fn start() -> anyhow::Result<Self> {
         let directory = tempfile::tempdir()?;
-        let child = Command::new("nats-server")
+        let child = Command::new(std::env::var_os("SANDBOX_TEST_NATS_SERVER").unwrap_or_else(|| "nats-server".into()))
             .args(["-c", "/dev/stdin"])
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
