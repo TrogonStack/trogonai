@@ -269,7 +269,12 @@ export function linkRepositoryFiles(md: MarkdownRenderer, rootDir: string, ref: 
         if (child.type !== "link_open") continue;
         const href = child.attrGet("href");
         if (!href || /^[a-z][a-z0-9+.-]*:|^[#/]/i.test(href)) continue;
-        const [target, fragment] = href.split("#", 2);
+        const hashAt = href.indexOf("#");
+        const beforeFragment = hashAt === -1 ? href : href.slice(0, hashAt);
+        const fragment = hashAt === -1 ? undefined : href.slice(hashAt + 1);
+        const queryAt = beforeFragment.indexOf("?");
+        const target = queryAt === -1 ? beforeFragment : beforeFragment.slice(0, queryAt);
+        const query = queryAt === -1 ? "" : beforeFragment.slice(queryAt);
         const resolved = path.resolve(rootDir, path.dirname(page), target);
         if (!path.relative(rootDir, resolved).startsWith("..")) continue;
         const repoPath = path.relative(repoRoot, resolved);
@@ -277,7 +282,7 @@ export function linkRepositoryFiles(md: MarkdownRenderer, rootDir: string, ref: 
           throw new Error(`${page}: ${href} does not point at a file in the repository`);
         }
         const kind = fs.statSync(resolved).isDirectory() ? "tree" : "blob";
-        const url = `${repositoryUrl}/${kind}/${ref}/${repoPath.split(path.sep).join("/")}`;
+        const url = `${repositoryUrl}/${kind}/${ref}/${repoPath.split(path.sep).join("/")}${query}`;
         child.attrSet("href", fragment === undefined ? url : `${url}#${fragment}`);
       }
     }
