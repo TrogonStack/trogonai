@@ -279,12 +279,12 @@ pub(crate) async fn publish_json<T: serde::Serialize>(
     let payload = match serde_json::to_vec(event) {
         Ok(payload) => payload,
         Err(err) => {
-            warn!(error = %err, "failed to serialize {what}");
+            warn!(error = %err, event = what, "failed to serialize egress event");
             return;
         }
     };
     if let Err(err) = sink.publish(subject, payload).await {
-        warn!(error = %err, "failed to publish {what}");
+        warn!(error = %err, event = what, "failed to publish egress event");
     }
 }
 
