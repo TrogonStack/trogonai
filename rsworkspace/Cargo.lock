@@ -13963,6 +13963,7 @@ dependencies = [
  "clap",
  "log",
  "opentelemetry",
+ "rcgen",
  "rustls",
  "serde",
  "serde_json",

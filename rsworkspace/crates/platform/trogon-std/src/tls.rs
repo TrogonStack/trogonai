@@ -22,5 +22,10 @@ pub fn install_default_crypto_provider() {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 }
 
+/// Returns the rustls provider used by Trogon TLS clients.
+pub fn post_quantum_preferred_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::aws_lc_rs::default_provider()
+}
+
 #[cfg(test)]
 mod tests;
