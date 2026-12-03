@@ -185,6 +185,7 @@ sh_test(
         "$(rootpath :buf_cache)",
         "contracts",
         "$(rootpath :run_contract_validator)",
+        "$(rootpath //tsworkspace/packages/proto:validation_report)",
         "--",
         "$(rootpaths //.config/mise:config.toml)",
         "$(rootpaths :buf.lock)",
@@ -198,5 +199,6 @@ sh_test(
         "//.config/bazel:buf",
         "//.config/mise:config.toml",
         "//tests/proto:contracts",
+        "//tsworkspace/packages/proto:validation_report",
     ],
 )
