@@ -8,8 +8,13 @@ use sha2::{Digest, Sha256};
 
 use super::{
     Entry, Lease, PullWatcherError, PullWatchers, WatchSnapshot,
-    constants::{LEASE_MS, MAX_TRIES, RETRIES},
+    constants::{INBOX_BATCH_MAX, LEASE_MS, MAX_TRIES, RETRIES},
 };
+
+mod inbox_error;
+mod inbox_push;
+pub use inbox_error::InboxError;
+use inbox_push::InboxPush;
 
 pub struct InboxPushInput {
     pub platform_id: String,
@@ -148,12 +153,18 @@ impl PullWatchers {
         events: Vec<InboxPushInput>,
         now: u64,
     ) -> Result<()> {
+        ensure!((1..=INBOX_BATCH_MAX).contains(&events.len()), InboxError::BatchSize);
+        let events = events
+            .into_iter()
+            .map(|input| InboxPush::new(key, input))
+            .collect::<Result<Vec<_>, _>>()?;
         for _ in 0..RETRIES {
             let snapshot = self.snapshot(board, owner).await?;
             snapshot.require_inbox(key)?;
             let mut received = Vec::new();
             let mut seen = BTreeSet::new();
-            for input in &events {
+            for event in &events {
+                let input = event.input();
                 let hash = Sha256::digest(serde_json::to_vec(&(
                     snapshot.subject.as_str(),
                     key,
@@ -206,6 +217,7 @@ impl PullWatchers {
         now: u64,
         visible: &[String],
     ) -> Result<Vec<InboxMatch>> {
+        ensure!((1..=INBOX_BATCH_MAX).contains(&limit), InboxError::Limit);
         for _ in 0..RETRIES {
             let snapshot = self.snapshot(board, owner).await?;
             snapshot.require_inbox(key)?;
@@ -225,7 +237,7 @@ impl PullWatchers {
                     continue;
                 }
                 let mut entropy = [0u8; 16];
-                getrandom::fill(&mut entropy).map_err(|_| anyhow::anyhow!("inbox lease entropy unavailable"))?;
+                getrandom::fill(&mut entropy).map_err(InboxError::Entropy)?;
                 let token = hex::encode(entropy);
                 leased.push(InboxMatch {
                     event: head.event.clone(),
@@ -300,6 +312,7 @@ impl PullWatchers {
         channel: Option<&str>,
         limit: usize,
     ) -> Result<Vec<InboxEvent>> {
+        ensure!((1..=INBOX_BATCH_MAX).contains(&limit), InboxError::Limit);
         let snapshot = self.snapshot(board, owner).await?;
         snapshot.require_inbox(key)?;
         Ok(snapshot

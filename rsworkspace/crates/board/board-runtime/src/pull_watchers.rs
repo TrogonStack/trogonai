@@ -18,7 +18,7 @@ mod constants;
 mod inbox;
 use constants::{LEASE_MS, MAX_TRIES, PREFIX, RETRIES, STREAM, WAKE_RETRY_MS};
 use inbox::{InboxChange, InboxState};
-pub use inbox::{InboxDisposition, InboxEvent, InboxMatch, InboxPushInput};
+pub use inbox::{InboxDisposition, InboxError, InboxEvent, InboxMatch, InboxPushInput};
 
 pub type WatchDefinitions = BTreeMap<String, String>;
 
