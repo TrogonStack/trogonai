@@ -581,6 +581,13 @@ fn new_issue_id() -> String {
 }
 
 impl Store {
+    pub(crate) async fn has_issue_reservation(&self, board: &str, id: &str) -> Result<bool> {
+        let book = self.issue_book(board).await?;
+        Ok(book.issues.contains_key(id)
+            || book.deleted.contains_key(id)
+            || transfers::binding(&self.stream, board, id).await?.is_some())
+    }
+
     pub(crate) async fn is_issue_conversation(&self, board: &str, id: &str) -> Result<bool> {
         if id.get(14..17) != Some("brd") {
             return Ok(false);

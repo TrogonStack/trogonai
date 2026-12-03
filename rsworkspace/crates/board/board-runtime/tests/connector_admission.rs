@@ -125,7 +125,8 @@ async fn an_exact_manager_binding_admits_only_an_authorized_absent_root() -> any
     }
     let id = fixture.import().await?;
     let (thread, _) = fixture.store.find_slack_root(BOARD, &fixture.connector, EXTERNAL_THREAD, None).await?.unwrap();
-    fixture.store.write_vercel_message(BOARD, &fixture.manager, &thread, None, ThreadAction::Delete { id, if_revision: None }).await?;
+    let author = Caller { profile: Some("support:user:U0123ABC".into()), ..fixture.connector.clone() };
+    fixture.store.write_vercel_message(BOARD, &author, &thread, None, ThreadAction::Delete { id, if_revision: None }).await?;
     assert!(fixture.store.admit_connector_source(BOARD, &fixture.connector, KEY, EXTERNAL_CHANNEL, EXTERNAL_THREAD).await.is_err());
     Ok(())
 }
