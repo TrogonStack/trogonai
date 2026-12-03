@@ -1,18 +1,18 @@
-//! The replay store a shell with no session behind it runs with.
+//! The replay store a run with no session behind it is given.
 
 use async_trait::async_trait;
-use trogonai_harness_tooling::command_replay::{ReplaySpoolFile, ReplaySpoolStore, SpoolError};
 use trogonai_harness_types::ArtifactHandle;
 
-mod constants;
-use constants::UNSAVED_REPLAY;
+use super::constants::UNSAVED_REPLAY;
+use super::{ReplaySpoolFile, ReplaySpoolStore, SpoolError};
 
 /// Saves nothing, so a result never names saved output nothing can read back.
 ///
-/// Without a store of its own, the managed runtime would keep each command's
-/// output in memory under a handle `read_tool_result` cannot open.
+/// A run with no session to keep its output in is handed this store: its
+/// result says the full output was not saved instead of naming a handle that
+/// `read_tool_result` could never open.
 #[derive(Debug, Clone, Copy, Default)]
-pub(super) struct UnsavedReplay;
+pub struct UnsavedReplay;
 
 #[async_trait]
 impl ReplaySpoolStore for UnsavedReplay {

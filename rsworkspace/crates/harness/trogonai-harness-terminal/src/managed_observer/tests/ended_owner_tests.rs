@@ -20,6 +20,7 @@ use crate::client::ClientHost;
 use crate::render::Dimensions;
 use crate::request::StartPersistence;
 use crate::store::durable_session::{CreateInput, ProfileCapacity, StoreError};
+use trogonai_harness_tooling::command_replay::UnsavedReplay;
 
 const OWNING_SESSION: &str = "durable-owner";
 const ENDED_OUTPUT: &[u8] = b"TROGONAI_OWNED_OUTPUT\r\n";
@@ -156,7 +157,7 @@ fn index_asking(filed: &Filed, asked: &SessionId) -> (Result<bool, ObserveError>
         terminal_client: &mut terminal_client,
         managed_runtime: &managed_runtime,
         owner: &mut owner,
-        replay_capability: None,
+        replay_capability: Arc::new(UnsavedReplay),
         profile_user: AuthorityText::new("p").expect("well-formed text"),
         durable_session_id: SessionId::new(OWNING_SESSION).expect("a session id"),
         workspace_root: AbsolutePath::new("/workspace").expect("a workspace root"),
@@ -192,7 +193,7 @@ fn a_lost_native_terminal_is_indexed_lost_with_the_output_it_left() {
         max_output_bytes: 4096,
         published_running: true,
         capacity_reserved: false,
-        replay_capability: None,
+        replay_capability: Arc::new(UnsavedReplay),
     }))
     .expect("the indexed entry answers");
     assert_eq!(prepared.snapshot.state, SnapshotState::Lost);

@@ -14,7 +14,7 @@ use trogonai_harness_permissions::command_effect::TargetOs;
 use trogonai_harness_tooling::ResultCommitToken;
 use trogonai_harness_tooling::command_admission::CommandExecutionAuthority;
 use trogonai_harness_tooling::command_artifact::CommandArtifacts;
-use trogonai_harness_tooling::command_replay::ReplaySpoolStore;
+use trogonai_harness_tooling::command_replay::{ReplaySpoolStore, UnsavedReplay};
 use trogonai_harness_tooling::limits::OutputLimit;
 use trogonai_harness_tooling::managed_execution::Runtime;
 
@@ -27,7 +27,6 @@ use super::input::Action;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 use super::native::{ShellTerminalSource, call_with_terminal};
 use super::schema;
-use super::unsaved_replay::UnsavedReplay;
 use super::validation::validate;
 
 /// The managed shell tool.
@@ -170,7 +169,7 @@ impl ShellTool {
             max_tool_result_bytes: self.output_limit.max_bytes,
             command_timeout_ms: self.command_timeout_ms,
             command_artifacts: self.command_artifacts.clone(),
-            replay_capability: Some(Arc::clone(&self.replay_capability)),
+            replay_capability: Arc::clone(&self.replay_capability),
             cancel_flag: Some(Arc::clone(tool.cancel.as_flag())),
             publish_command_result: true,
             publish_tool_result_memory: true,
@@ -262,14 +261,7 @@ impl Tool for ShellTool {
         let mut result_commit_sink = None;
         let exec = self.execution_context(context, Some(&mut result_commit_sink))?;
         #[cfg(all(unix, not(target_arch = "wasm32")))]
-        let result = call_with_terminal(
-            self.terminal.as_deref(),
-            input,
-            exec,
-            context,
-            Some(Arc::clone(&self.replay_capability)),
-        )
-        .await;
+        let result = call_with_terminal(self.terminal.as_deref(), input, exec, context).await;
         #[cfg(not(all(unix, not(target_arch = "wasm32"))))]
         let result = call(input, exec, None).await;
         let result = match (result, result_commit_sink.take()) {

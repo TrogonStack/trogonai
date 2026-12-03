@@ -23,7 +23,6 @@ mod snapshot;
 mod startup_snapshot;
 mod tool;
 mod tty;
-mod unsaved_replay;
 mod validation;
 
 pub use arguments::{argument_problem, effective_interact_yield_time};
