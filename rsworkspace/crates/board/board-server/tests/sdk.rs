@@ -21,6 +21,8 @@ mod connector_sync_access_tests;
 mod discovery_tests;
 #[path = "sdk/forms_public.rs"]
 mod forms_public_tests;
+#[path = "sdk/generic_sync_records.rs"]
+mod generic_sync_records_tests;
 #[path = "sdk/inspector_task_access.rs"]
 mod inspector_task_access_tests;
 #[path = "sdk/inspector.rs"]
