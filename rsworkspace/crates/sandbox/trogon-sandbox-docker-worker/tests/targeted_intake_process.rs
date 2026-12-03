@@ -1,5 +1,6 @@
 #![cfg(unix)]
 
+mod image_support;
 #[path = "targeted_process_support/authority.rs"]
 mod authority;
 use authority::*;
