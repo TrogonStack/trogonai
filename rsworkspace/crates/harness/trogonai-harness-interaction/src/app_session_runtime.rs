@@ -691,7 +691,12 @@ impl CancelledCommandRuntime {
     /// Records a terminal command event, discarding ordinary or non-command
     /// candidates immediately.
     pub async fn record_terminal(&mut self, terminal: &FinishedTool, captured_command: bool) {
-        if !captured_command || terminal.outcome.kind != ToolOutcomeKind::Cancelled {
+        if !captured_command
+            || !matches!(
+                terminal.outcome.kind,
+                ToolOutcomeKind::Cancelled | ToolOutcomeKind::Unknown
+            )
+        {
             if self
                 .pending
                 .as_ref()

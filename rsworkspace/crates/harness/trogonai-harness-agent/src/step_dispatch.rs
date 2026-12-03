@@ -56,7 +56,7 @@ use crate::tool_batch::{
 use crate::tool_contracts::{LivePermissionRevalidation, ToolExecutionRequest};
 use crate::tool_preparation::{Preparation, PreparationConfig};
 use crate::tool_presentation::{
-    AuthoritativeStart, LifecycleDeliveryFailedError, ProvisionalToolStatuses, StatusRowContext,
+    AuthoritativeStart, DeniedStatusLabel, LifecycleDeliveryFailedError, ProvisionalToolStatuses, StatusRowContext,
     file_mutation_display_path, start_tool_visible_lifecycle,
 };
 use crate::vision::{VisionRoute, append_authorized_vision_attempt_ids};
@@ -993,7 +993,14 @@ async fn dispatch_one_call(
     )
     .await;
     if execution.cancelled || cancel.is_cancelled() {
-        settle_stopped_call(seams.recording.rows, state.statuses, start, call)?;
+        // The call was dispatched, so it may already have taken effect.
+        settle_stopped_call(
+            seams.recording.rows,
+            state.statuses,
+            start,
+            call,
+            &DeniedStatusLabel::Unknown,
+        )?;
         return Ok(SerialCall::Stopped);
     }
     state.selected_dynamic_tools.record(&execution);
