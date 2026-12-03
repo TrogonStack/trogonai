@@ -972,32 +972,141 @@ async fn import_and_receipt_share_one_atomic_external_thread_claim() -> anyhow::
 
 #[tokio::test]
 async fn connector_receipt_kinds_keep_their_first_payload_and_project_in_first_arrival_order() -> anyhow::Result<()> {
-    let fixture=Fixture::start().await?;
-    let root=fixture.native().await?;
-    let target="delivery:first-wins";
-    fixture.attach(&root,target,ConnectorTargetKind::Channel).await?;
-    let failure=|error:&str|ConnectorReceiptInput::Failed {message:root.clone(),target:target.into(),error:error.into()};
-    fixture.store.record_connector_receipt(BOARD,&fixture.connector,failure("first failure")).await?;
-    fixture.store.record_connector_receipt(BOARD,&fixture.connector,failure("changed failure")).await?;
-    let Principal::Workload(owner)=&fixture.connector.access.principal else { unreachable!() };
-    assert_eq!(fixture.store.read_thread(BOARD,&fixture.connector,&root).await?.connector_delivery.failures(owner,&root).values().next().map(String::as_str),Some("first failure"));
-    let success=|files|ConnectorReceiptInput::Message {message:root.clone(),target:target.into(),external:ConnectorCopyInput {thread:"delivery:first-wins:thread".into(),message:"external/first-wins".into()},files};
-    fixture.store.record_connector_receipt(BOARD,&fixture.connector,success(ConnectorFilesInput::Refused)).await?;
-    assert!(fixture.store.read_thread(BOARD,&fixture.connector,&root).await?.connector_delivery.failures(owner,&root).is_empty());
-    fixture.store.record_connector_receipt(BOARD,&fixture.connector,success(ConnectorFilesInput::Sent(vec!["ignored-message-replay".into()]))).await?;
-    let files=|ids|ConnectorReceiptInput::Files {message:root.clone(),target:target.into(),files:ConnectorFilesInput::Sent(ids)};
-    fixture.store.record_connector_receipt(BOARD,&fixture.connector,files(vec!["first-file".into()])).await?;
-    fixture.store.record_connector_receipt(BOARD,&fixture.connector,files(vec!["ignored-files-replay".into()])).await?;
-    fixture.store.record_connector_receipt(BOARD,&fixture.connector,failure("third failure")).await?;
-    let copies=fixture.store.connector_copies(BOARD,&fixture.connector,std::slice::from_ref(&root)).await?;
-    assert_eq!(copies[&root][target].files,Some(Some(vec!["first-file".into()])));
-    assert!(fixture.store.read_thread(BOARD,&fixture.connector,&root).await?.connector_delivery.failures(owner,&root).is_empty());
-    let another=fixture.native().await?;
-    fixture.attach(&another,target,ConnectorTargetKind::Channel).await?;
-    let initial=ConnectorReceiptInput::Message {message:another.clone(),target:target.into(),external:ConnectorCopyInput {thread:"delivery:first-wins:another-thread".into(),message:"external/another".into()},files:ConnectorFilesInput::Unspecified};
-    fixture.store.record_connector_receipt(BOARD,&fixture.connector,initial.clone()).await?;
-    fixture.store.record_connector_receipt(BOARD,&fixture.connector,ConnectorReceiptInput::Failed {message:another.clone(),target:target.into(),error:"failure after success".into()}).await?;
-    fixture.store.record_connector_receipt(BOARD,&fixture.connector,initial).await?;
-    assert_eq!(fixture.store.read_thread(BOARD,&fixture.connector,&another).await?.connector_delivery.failures(owner,&another).values().next().map(String::as_str),Some("failure after success"));
+    let fixture = Fixture::start().await?;
+    let root = fixture.native().await?;
+    let target = "delivery:first-wins";
+    fixture.attach(&root, target, ConnectorTargetKind::Channel).await?;
+    let failure = |error: &str| ConnectorReceiptInput::Failed {
+        message: root.clone(),
+        target: target.into(),
+        error: error.into(),
+    };
+    fixture
+        .store
+        .record_connector_receipt(BOARD, &fixture.connector, failure("first failure"))
+        .await?;
+    fixture
+        .store
+        .record_connector_receipt(BOARD, &fixture.connector, failure("changed failure"))
+        .await?;
+    let Principal::Workload(owner) = &fixture.connector.access.principal else {
+        unreachable!()
+    };
+    assert_eq!(
+        fixture
+            .store
+            .read_thread(BOARD, &fixture.connector, &root)
+            .await?
+            .connector_delivery
+            .failures(owner, &root)
+            .values()
+            .next()
+            .map(String::as_str),
+        Some("first failure")
+    );
+    let success = |files| ConnectorReceiptInput::Message {
+        message: root.clone(),
+        target: target.into(),
+        external: ConnectorCopyInput {
+            thread: "delivery:first-wins:thread".into(),
+            message: "external/first-wins".into(),
+        },
+        files,
+    };
+    fixture
+        .store
+        .record_connector_receipt(BOARD, &fixture.connector, success(ConnectorFilesInput::Refused))
+        .await?;
+    assert!(
+        fixture
+            .store
+            .read_thread(BOARD, &fixture.connector, &root)
+            .await?
+            .connector_delivery
+            .failures(owner, &root)
+            .is_empty()
+    );
+    fixture
+        .store
+        .record_connector_receipt(
+            BOARD,
+            &fixture.connector,
+            success(ConnectorFilesInput::Sent(vec!["ignored-message-replay".into()])),
+        )
+        .await?;
+    let files = |ids| ConnectorReceiptInput::Files {
+        message: root.clone(),
+        target: target.into(),
+        files: ConnectorFilesInput::Sent(ids),
+    };
+    fixture
+        .store
+        .record_connector_receipt(BOARD, &fixture.connector, files(vec!["first-file".into()]))
+        .await?;
+    fixture
+        .store
+        .record_connector_receipt(BOARD, &fixture.connector, files(vec!["ignored-files-replay".into()]))
+        .await?;
+    fixture
+        .store
+        .record_connector_receipt(BOARD, &fixture.connector, failure("third failure"))
+        .await?;
+    let copies = fixture
+        .store
+        .connector_copies(BOARD, &fixture.connector, std::slice::from_ref(&root))
+        .await?;
+    assert_eq!(copies[&root][target].files, Some(Some(vec!["first-file".into()])));
+    assert!(
+        fixture
+            .store
+            .read_thread(BOARD, &fixture.connector, &root)
+            .await?
+            .connector_delivery
+            .failures(owner, &root)
+            .is_empty()
+    );
+    let another = fixture.native().await?;
+    fixture.attach(&another, target, ConnectorTargetKind::Channel).await?;
+    let initial = ConnectorReceiptInput::Message {
+        message: another.clone(),
+        target: target.into(),
+        external: ConnectorCopyInput {
+            thread: "delivery:first-wins:another-thread".into(),
+            message: "external/another".into(),
+        },
+        files: ConnectorFilesInput::Unspecified,
+    };
+    fixture
+        .store
+        .record_connector_receipt(BOARD, &fixture.connector, initial.clone())
+        .await?;
+    fixture
+        .store
+        .record_connector_receipt(
+            BOARD,
+            &fixture.connector,
+            ConnectorReceiptInput::Failed {
+                message: another.clone(),
+                target: target.into(),
+                error: "failure after success".into(),
+            },
+        )
+        .await?;
+    fixture
+        .store
+        .record_connector_receipt(BOARD, &fixture.connector, initial)
+        .await?;
+    assert_eq!(
+        fixture
+            .store
+            .read_thread(BOARD, &fixture.connector, &another)
+            .await?
+            .connector_delivery
+            .failures(owner, &another)
+            .values()
+            .next()
+            .map(String::as_str),
+        Some("failure after success")
+    );
     Ok(())
 }

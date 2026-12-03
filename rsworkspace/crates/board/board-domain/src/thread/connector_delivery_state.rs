@@ -141,7 +141,7 @@ impl ConnectorDeliveryState {
         match delivery.action() {
             ConnectorDeliveryAction::Message { external, files } => {
                 if let Some(saved) = &copy.message_receipt {
-                    if saved != &(external.clone(), files.clone()) {
+                    if &saved.0 != external {
                         return Err(ThreadError::KeyConflict);
                     }
                     return Ok(false);
@@ -162,20 +162,14 @@ impl ConnectorDeliveryState {
                 copy.error = None;
             }
             ConnectorDeliveryAction::Files { files } => {
-                if let Some(saved) = &copy.file_receipt {
-                    if saved != files {
-                        return Err(ThreadError::KeyConflict);
-                    }
+                if copy.file_receipt.is_some() {
                     return Ok(false);
                 }
                 copy.file_receipt = Some(files.clone());
                 copy.files = files.clone();
             }
             ConnectorDeliveryAction::Failed { error } => {
-                if let Some(saved) = &copy.failed_receipt {
-                    if saved != error {
-                        return Err(ThreadError::KeyConflict);
-                    }
+                if copy.failed_receipt.is_some() {
                     return Ok(false);
                 }
                 copy.failed_receipt = Some(error.clone());
