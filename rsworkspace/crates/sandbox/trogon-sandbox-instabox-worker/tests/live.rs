@@ -1,20 +1,29 @@
 mod support;
 
+use std::env::VarError;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use serde_json::json;
 use support::{Boxed, TestResult, request};
-use trogon_sandbox_contract::{LeaseId, RunCommandRequest};
+use trogon_sandbox_contract::{
+    CancelIntent, CommandExecution, DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, LeaseId,
+    OciImageRef, ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload, ProviderKind,
+    RunCommandRequest, SandboxImage, SandboxSpec,
+};
 use trogon_sandbox_instabox_worker::{
     InstaboxApi, InstaboxApiKey, InstaboxConfig, InstaboxConfigParts, InstaboxEndpoint, InstaboxProvider,
     InstaboxTemplate,
 };
-use trogon_sandbox_protocol::Provider;
 use trogon_std::env::{ReadEnv, SystemEnv};
 
 fn variable(name: &str) -> Boxed<String> {
-    Ok(SystemEnv.var(name).map_err(|_| format!("{name} must be set"))?)
+    match SystemEnv.var(name) {
+        Ok(value) => Ok(value),
+        Err(error @ VarError::NotPresent) => {
+            Err(anyhow::Error::new(error).context(format!("{name} must be set")).into())
+        }
+        Err(VarError::NotUnicode(_)) => Err(format!("{name} must contain valid Unicode").into()),
+    }
 }
 
 fn state_dir() -> PathBuf {
@@ -46,20 +55,69 @@ async fn lease_run_and_release_against_the_real_api() -> TestResult {
     }
     let template = variable("TROGON_SANDBOX_INSTABOX_TEMPLATE")?;
     let provider = provider(template.clone())?;
+    if SystemEnv.var("TROGON_SANDBOX_INSTABOX_LIVE_RECOVER_ONLY").as_deref() == Ok("1") {
+        provider.shutdown().await?;
+        return Ok(());
+    }
     // A previous run with this state directory may have been cancelled after
     // creating its machine, so recover before doing anything else.
     provider.recover().await?;
-    if SystemEnv.var("TROGON_SANDBOX_INSTABOX_LIVE_RECOVER_ONLY").as_deref() == Ok("1") {
-        return Ok(());
-    }
-    let mut wire = serde_json::to_value(request()?)?;
-    wire["spec"]["image"]["reference"]["repository"] = json!(template);
+    let mut request = request()?;
+    let mut spec = request.spec.into_parts();
+    spec.image = SandboxImage::Registry {
+        reference: OciImageRef {
+            registry: String::new(),
+            repository: template,
+            tag: None,
+            digest: None,
+        },
+        pull_secret: None,
+    };
+    request.spec = SandboxSpec::new(spec)?;
     let lease = LeaseId::new("live-1");
-    provider.lease(&serde_json::from_value(wire)?, &lease).await?;
-    let run: RunCommandRequest =
-        serde_json::from_value(json!({"lease_id": lease.as_str(), "command": ["echo", "hi"], "timeout_seconds": 30}))?;
+    let target = DispatchTarget {
+        worker_id: provider.dispatch_ledger().worker_id().clone(),
+        attempt_id: DispatchAttemptId::new(uuid::Uuid::new_v4().simple().to_string())?,
+        epoch: Some(LeaseEpoch::FIRST),
+    };
+    provider
+        .lease_dispatch(&ProviderDispatchPayload {
+            lease_id: lease.clone(),
+            request,
+            correlation_id: None,
+            resolved_drives: Vec::new(),
+            target: Some(target.clone()),
+        })
+        .await?;
+    let run = RunCommandRequest {
+        lease_id: lease.clone(),
+        command: vec!["echo".into(), "hi".into()],
+        cwd: None,
+        env: Default::default(),
+        timeout_seconds: 30,
+        stream_output: Default::default(),
+        run_as_user: None,
+        output_retention: Default::default(),
+        max_output_bytes: None,
+        redact_values: Default::default(),
+        launch_key: None,
+        require_launch_cancellation: Default::default(),
+        execution: CommandExecution::Attached,
+    };
     let output = provider.run_command(&run).await;
-    provider.cancel(&lease).await?;
+    let cleanup = provider
+        .cleanup_dispatch(&ProviderCleanupRequest {
+            identity: LeaseAttemptIdentity {
+                lease_id: lease,
+                provider: ProviderKind::Instabox,
+                target,
+            },
+            intent: CancelIntent::Purge,
+        })
+        .await;
+    if let ProviderCleanupResponse::Failed { message, .. } = cleanup {
+        return Err(message.into());
+    }
     assert_eq!(output?.stdout, b"hi\n");
     Ok(())
 }

@@ -85,7 +85,7 @@ pub fn capability_profile(config: &InstaboxConfig) -> ProviderCapabilityProfile 
             cold_restore_p50_ms: 0,
             checkpoint_p50_us: None,
             reset_p50_us: None,
-            max_concurrent_sandboxes: u32::try_from(config.max_leases()).ok(),
+            max_concurrent_sandboxes: Some(config.max_concurrent_leases()),
         },
         resources: ResourceCapability {
             vcpu_millis: ResourceRange::new(MIN_VCPU_MILLIS, MAX_VCPU_MILLIS).ok(),

@@ -11,7 +11,7 @@ data:
   {{- with .Values.template }}
   TROGON_SANDBOX_INSTABOX_TEMPLATE: {{ . | quote }}
   {{- end }}
-  TROGON_SANDBOX_INSTABOX_STATE_DIR: {{ .Values.stateDir | quote }}
+  TROGON_SANDBOX_INSTABOX_STATE_DIR: {{ clean .Values.stateDir | quote }}
   {{- with .Values.workerId }}
   TROGON_SANDBOX_WORKER_ID: {{ . | quote }}
   {{- end }}

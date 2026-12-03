@@ -48,6 +48,13 @@ worker its own directory. On startup, recovery deletes machines that carry the
 worker's ownership metadata instead of adopting them into new leases. A
 graceful shutdown also deletes the machines the worker owns.
 
+For a Helm deployment, set `persistence.existingClaim` to a PVC that supports
+the pod's `fsGroup`. The chart mounts it at `persistence.mountPath`. If you
+override `stateDir`, put it beneath that mount so the worker can create the
+directory and set its permissions. If recovery needs a longer startup budget,
+increase `startupProbe.failureThreshold`. The startup probe runs every five
+seconds.
+
 ## How a lease maps to InstaBox
 
 | Wire field | InstaBox |
@@ -55,6 +62,7 @@ graceful shutdown also deletes the machines the worker owns.
 | `spec.image` | The configured template. Any other image, and snapshot restore, is refused. |
 | `spec.env` | Base environment for commands in the lease. Values are visible inside the machine, so do not put secrets in them. |
 | `spec.vcpu_millis`, `spec.memory_mib` | Fitted to the smallest InstaBox machine size that satisfies both requests. A request larger than every supported size is refused. |
+| `spec.cpu_seconds` | Reserved against the tenant's CPU quota by the broker. InstaBox offers no cumulative CPU time limit, so it refuses leases that require one. |
 | `spec.disk_mib` | Refused. The template and workspace determine the disks. |
 | `spec.working_dir` | Working directory for commands. It must be an absolute path other than `/`. The default is the InstaBox home directory, `/data/home`. |
 | `spec.exposed_ports` | Ports published as InstaBox HTTPS URLs. |

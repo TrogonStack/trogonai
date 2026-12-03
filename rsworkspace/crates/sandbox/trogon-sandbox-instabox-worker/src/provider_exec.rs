@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use serde_json::{Value, json};
+use serde::Serialize;
 use trogon_sandbox_contract::{
     CommandExecution, CommandOutput, CommandTimeoutStatus, OutputTruncation, ReadFileRequest, RunCommandRequest,
     StreamedOutput, WriteFilesRequest,
@@ -16,6 +16,15 @@ use crate::constants::{
     MAX_TIMEOUT_SECONDS,
 };
 use crate::{InstaboxApiError, InstaboxProvider, InstaboxProviderError};
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ExecRequest<'a> {
+    argv: &'a [String],
+    envs: &'a BTreeMap<String, String>,
+    cwd: &'a str,
+    timeout_seconds: u32,
+}
 
 impl InstaboxProvider {
     /// Runs one attached command through InstaBox's native argv exec endpoint.
@@ -50,7 +59,12 @@ impl InstaboxProvider {
             request.command.iter().all(|argument| !argument.contains('\0')),
             InstaboxProviderError::Rejected("command arguments must not contain NUL"),
         )?;
-        let body = exec_body(&request.command, &env, &cwd, request.timeout_seconds);
+        let body = ExecRequest {
+            argv: &request.command,
+            envs: &env,
+            cwd: &cwd,
+            timeout_seconds: request.timeout_seconds,
+        };
         let timeout = Duration::from_secs(u64::from(request.timeout_seconds)) + EXEC_GRACE;
         let output = self.api.exec(&record.machine, &body, timeout).await?;
 
@@ -126,14 +140,15 @@ impl InstaboxProvider {
             InstaboxProviderError::Rejected("file path is empty, too long or contains NUL"),
         )?;
         let path = resolve_exec_cwd(&record.cwd, Some(&request.path));
-        let data = tokio::time::timeout(DEFAULT_TIMEOUT, self.api.read_file(&record.machine, &path))
+        tokio::time::timeout(DEFAULT_TIMEOUT, self.api.read_file(&record.machine, &path))
             .await
-            .map_err(|_| InstaboxProviderError::TimedOut("file read"))??;
-        ensure(
-            data.len() <= MAX_FILE_BYTES,
-            InstaboxProviderError::Rejected("file exceeds the read limit"),
-        )?;
-        Ok(data)
+            .map_err(|_| InstaboxProviderError::TimedOut("file read"))?
+            .map_err(|error| match error {
+                InstaboxApiError::ResponseTooLarge { .. } => {
+                    InstaboxProviderError::Rejected("file exceeds the read limit")
+                }
+                other => other.into(),
+            })
     }
 }
 
@@ -141,13 +156,4 @@ fn valid_env_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     matches!(bytes.next(), Some(b'A'..=b'Z' | b'a'..=b'z' | b'_'))
         && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-}
-
-fn exec_body(command: &[String], env: &BTreeMap<String, String>, cwd: &str, timeout: u32) -> Value {
-    json!({
-        "argv": command,
-        "envs": env,
-        "cwd": cwd,
-        "timeoutSeconds": timeout,
-    })
 }

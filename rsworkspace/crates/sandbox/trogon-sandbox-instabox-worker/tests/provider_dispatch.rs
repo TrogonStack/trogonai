@@ -1,14 +1,15 @@
 mod support;
 
 use support::*;
-use trogon_sandbox_contract::{LeaseId, ProviderKind};
+use trogon_sandbox_contract::{LeaseId, ProviderCleanupResponse, ProviderKind};
+use trogon_sandbox_instabox_worker::InstaboxProviderError;
 use trogon_sandbox_protocol::Provider;
 
 const REFUSED: [(&str, &str); 6] = [
-    ("/spec/privileged", r#""allowed""#),
+    ("/spec/privileged", "true"),
     (
         "/spec/network_policy",
-        r#"{"user_defined": {"rules": [], "allow_ranges": [], "deny_ranges": [], "opaque_tunnels": "deny"}}"#,
+        r#"{"user_defined": {"rules": [], "allow_ranges": [], "deny_ranges": [], "opaque_tunnels": "refuse"}}"#,
     ),
     ("/spec/working_dir", r#""relative""#),
     ("/spec/working_dir", r#""/""#),
@@ -34,7 +35,7 @@ async fn refuses_what_instabox_cannot_honor() -> TestResult {
     let env = Env::start().await?;
     for (index, (pointer, value)) in REFUSED.iter().enumerate() {
         let replacement: serde_json::Value = serde_json::from_str(value)?;
-        let Ok(request) = request_with(|wire| {
+        let request = request_with(|wire| {
             if let Some(slot) = wire.pointer_mut(pointer) {
                 *slot = replacement;
             } else if let Some((parent, key)) = pointer.rsplit_once('/')
@@ -42,14 +43,144 @@ async fn refuses_what_instabox_cannot_honor() -> TestResult {
             {
                 object.insert(key.to_owned(), replacement);
             }
-        }) else {
-            continue;
-        };
+        })
+        .map_err(|error| format!("invalid refusal fixture at {pointer}: {error}"))?;
         let result = env.provider.lease(&request, &LeaseId::new(format!("l{index}"))).await;
         assert_eq!(env.provider.kind(), ProviderKind::Instabox);
         assert!(result.is_err(), "case {index} should be refused");
     }
     assert!(env.fake.machines().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn refuses_a_required_cpu_time_limit_before_creating() -> TestResult {
+    let env = Env::start().await?;
+    let mut request = request_json();
+    request["required_capabilities"]["needs_cpu_time_limit"] = true.into();
+    let payload = dispatch_payload(&env, "lease-1", Some("attempt-1"), request)?;
+    let result = env.provider.lease_dispatch(&payload).await;
+    assert!(matches!(result, Err(InstaboxProviderError::Rejected(_))));
+    assert_eq!(env.fake.count("POST", "/v1/machines"), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn rollback_keeps_a_machine_that_failed_deletion_available_for_cleanup() -> TestResult {
+    let env = Env::start().await?;
+    env.fake.with(|state| {
+        state.fail_create_operation = true;
+        state.delete_status = Some(503);
+    });
+    let payload = dispatch_payload(&env, "lease-1", Some("attempt-1"), request_json())?;
+    assert!(env.provider.lease_dispatch(&payload).await.is_err());
+    assert_eq!(env.fake.machines().len(), 1);
+
+    let env = env.restarted()?;
+    let cleanup = cleanup_request(&env, "lease-1", "attempt-1", "purge")?;
+    assert!(matches!(
+        env.provider.cleanup_dispatch(&cleanup).await,
+        ProviderCleanupResponse::Failed { .. }
+    ));
+    env.fake.with(|state| {
+        state.delete_status = None;
+        state.fail_delete_operation = true;
+    });
+    assert!(matches!(
+        env.provider.cleanup_dispatch(&cleanup).await,
+        ProviderCleanupResponse::Failed { .. }
+    ));
+    env.fake.with(|state| state.fail_delete_operation = false);
+    assert!(matches!(
+        env.provider.cleanup_dispatch(&cleanup).await,
+        ProviderCleanupResponse::Cleaned { .. }
+    ));
+    assert!(env.fake.machines().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn cleanup_retries_a_create_that_became_visible_after_the_error() -> TestResult {
+    let env = Env::start().await?;
+    env.fake.with(|state| state.defer_created_machine = true);
+    let payload = dispatch_payload(&env, "lease-1", Some("attempt-1"), request_json())?;
+    assert!(env.provider.lease_dispatch(&payload).await.is_err());
+    assert!(env.fake.machines().is_empty());
+
+    let env = env.restarted()?;
+    let cleanup = cleanup_request(&env, "lease-1", "attempt-1", "purge")?;
+    assert!(matches!(
+        env.provider.shutdown().await,
+        Err(InstaboxProviderError::Ambiguous)
+    ));
+    assert!(matches!(
+        env.provider.cleanup_dispatch(&cleanup).await,
+        ProviderCleanupResponse::Failed { .. }
+    ));
+
+    env.fake.with(|state| {
+        if let Some(machine) = state.deferred_machine.take() {
+            state.machines.push(machine);
+        }
+    });
+    assert_eq!(env.fake.machines().len(), 1);
+    assert!(matches!(
+        env.provider.cleanup_dispatch(&cleanup).await,
+        ProviderCleanupResponse::Cleaned { .. }
+    ));
+    assert!(env.fake.machines().is_empty());
+    assert_eq!(env.fake.count("POST", "/v1/machines"), 1);
+    let calls = env.fake.calls();
+    let create = calls
+        .iter()
+        .find(|call| call.method == "POST" && call.path == "/v1/machines")
+        .ok_or("missing create call")?;
+    let owner = create.body["metadata"]["trogon_owner"]
+        .as_str()
+        .ok_or("missing owner")?;
+    let name = create.body["name"].as_str().ok_or("missing machine name")?;
+    let owner_filter = format!("trogon_owner:{owner}");
+    let exact_create = [owner_filter.clone(), format!("trogon_name:{name}")];
+    let exact_attempt = [
+        owner_filter,
+        "trogon_dispatch_attempt:attempt-1".to_owned(),
+        "trogon_lease:lease-1".to_owned(),
+    ];
+    assert!(calls.iter().any(|call| call.metadata_filters == exact_create));
+    assert!(calls.iter().any(|call| call.metadata_filters == exact_attempt));
+    Ok(())
+}
+
+#[tokio::test]
+async fn shutdown_checks_durable_machine_ids_missing_from_the_list() -> TestResult {
+    let env = Env::start().await?;
+    let payload = dispatch_payload(&env, "lease-1", Some("attempt-1"), request_json())?;
+    env.provider.lease_dispatch(&payload).await?;
+    let env = env.restarted()?;
+    env.fake.with(|state| state.omit_machines_from_list = true);
+
+    env.provider.shutdown().await?;
+    assert!(env.fake.machines().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn shutdown_refuses_to_delete_a_known_machine_with_a_foreign_owner() -> TestResult {
+    let env = Env::start().await?;
+    let payload = dispatch_payload(&env, "lease-1", Some("attempt-1"), request_json())?;
+    env.provider.lease_dispatch(&payload).await?;
+    let env = env.restarted()?;
+    env.fake.with(|state| {
+        if let Some(machine) = state.machines.first_mut() {
+            machine["metadata"]["trogon_owner"] = "other-worker".into();
+        }
+    });
+
+    assert!(matches!(
+        env.provider.shutdown().await,
+        Err(InstaboxProviderError::Foreign(_))
+    ));
+    assert_eq!(env.fake.machines().len(), 1);
     Ok(())
 }
 

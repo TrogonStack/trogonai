@@ -20,6 +20,8 @@ pub enum InstaboxWorkerError {
     Publish(#[from] PublishError),
     #[error("a message could not be decoded: {0}")]
     Decode(#[from] serde_json::Error),
+    #[error("a response could not be encoded: {0}")]
+    Encode(#[source] serde_json::Error),
     #[error("a dispatch was refused: {0}")]
     Dispatch(#[from] DispatchDecodeError),
     #[error("a file transfer failed: {0}")]

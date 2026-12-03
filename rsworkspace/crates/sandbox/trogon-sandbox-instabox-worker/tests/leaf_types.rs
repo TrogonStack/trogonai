@@ -2,8 +2,8 @@ use std::time::Duration;
 
 use trogon_sandbox_contract::{CapabilitySupport, ProviderKind};
 use trogon_sandbox_instabox_worker::{
-    InstaboxApiKey, InstaboxApiKeyError, InstaboxConfig, InstaboxConfigParts, InstaboxEndpoint, InstaboxEndpointError,
-    InstaboxTemplate, InstaboxTemplateError, MachineId, MachineIdError, capability_profile,
+    ExecResult, InstaboxApiKey, InstaboxApiKeyError, InstaboxConfig, InstaboxConfigParts, InstaboxEndpoint,
+    InstaboxEndpointError, InstaboxTemplate, InstaboxTemplateError, MachineId, MachineIdError, capability_profile,
 };
 
 #[test]
@@ -43,6 +43,21 @@ fn template_and_machine_id_reject_empty() {
     assert!(InstaboxTemplate::new("agent-browser").is_ok());
     assert!(matches!(MachineId::new(""), Err(MachineIdError)));
     assert!(MachineId::new("m_abcdefghijklmnopqrstuvwxyz").is_ok());
+}
+
+#[test]
+fn machine_ids_reject_dot_segments() {
+    assert!(matches!(MachineId::new("."), Err(MachineIdError)));
+    assert!(matches!(MachineId::new(".."), Err(MachineIdError)));
+    assert!(MachineId::new("a.b").is_ok());
+}
+
+#[test]
+fn exec_responses_require_timeout_and_truncation_status() {
+    let without_timeout = r#"{"stdout":"","stderr":"","exitCode":0,"truncated":false}"#;
+    let without_truncation = r#"{"stdout":"","stderr":"","exitCode":0,"timedOut":false}"#;
+    assert!(serde_json::from_str::<ExecResult>(without_timeout).is_err());
+    assert!(serde_json::from_str::<ExecResult>(without_truncation).is_err());
 }
 
 #[test]

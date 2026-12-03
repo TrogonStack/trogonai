@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Stop the worker and the stack and remove everything they created"
+#MISE description="Stop the worker and the stack and remove local Docker state"
 set -euo pipefail
 
 : "${RUNNER_TEMP:?}"
@@ -28,4 +28,4 @@ export SANDBOX_DISPATCH_SIGNING_KEY="${SANDBOX_DISPATCH_SIGNING_KEY:-unused}"
 docker compose -f "$compose_file" logs --no-color || true
 docker compose -f "$compose_file" down --remove-orphans --volumes || true
 
-rm -rf "$RUNNER_TEMP/docker-worker-state" "$RUNNER_TEMP/instabox-worker-state"
+rm -rf "$RUNNER_TEMP/docker-worker-state"

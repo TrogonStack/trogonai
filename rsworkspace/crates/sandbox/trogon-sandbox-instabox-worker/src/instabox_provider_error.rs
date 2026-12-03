@@ -30,12 +30,14 @@ pub enum InstaboxProviderError {
     NotHeld,
     #[error("{0}")]
     Backend(&'static str),
-    #[error("creating the machine failed ({create}) and reclaiming what it may have made failed too")]
+    #[error("the machine could not be allocated ({allocation}) or reclaimed")]
     ReclaimFailed {
-        create: InstaboxApiError,
+        allocation: Box<InstaboxProviderError>,
         #[source]
         recovery: Box<InstaboxProviderError>,
     },
+    #[error("InstaBox returned an unusable public port URL")]
+    PublicPortUrl(#[source] url::ParseError),
     #[error("{0} timed out")]
     TimedOut(&'static str),
     #[error("{0} does not belong to this worker")]

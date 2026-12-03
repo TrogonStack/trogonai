@@ -307,6 +307,7 @@ jobs:
         run: mise run --skip-tools github:workflows:sandbox-live-verification:build
 
       - name: Start the stack and the worker
+        id: start_stack
         env:
           INSTABOX_API_KEY: ${{ secrets.INSTABOX_API_KEY }}
         run: mise run --skip-tools github:workflows:sandbox-live-verification:start-stack
@@ -328,19 +329,16 @@ jobs:
       - name: Run the worker live test
         id: live_test
         env:
-          TROGON_SANDBOX_INSTABOX_LIVE_TEST: '1'
           INSTABOX_API_KEY: ${{ secrets.INSTABOX_API_KEY }}
           TROGON_SANDBOX_INSTABOX_STATE_DIR: ${{ runner.temp }}/instabox-live-state
-        run: mise exec -- cargo test --locked --manifest-path rsworkspace/Cargo.toml -p trogon-sandbox-instabox-worker --test live -- --ignored
+        run: mise run --skip-tools github:workflows:sandbox-live-verification:instabox-live
 
       - name: Recover InstaBox machines
-        if: ${{ always() && steps.live_test.outcome != 'skipped' }}
+        if: ${{ always() && (steps.start_stack.outcome != 'skipped' || steps.live_test.outcome != 'skipped') }}
         env:
-          TROGON_SANDBOX_INSTABOX_LIVE_TEST: '1'
           TROGON_SANDBOX_INSTABOX_LIVE_RECOVER_ONLY: '1'
           INSTABOX_API_KEY: ${{ secrets.INSTABOX_API_KEY }}
-          TROGON_SANDBOX_INSTABOX_STATE_DIR: ${{ runner.temp }}/instabox-live-state
-        run: mise exec -- cargo test --locked --manifest-path rsworkspace/Cargo.toml -p trogon-sandbox-instabox-worker --test live -- --ignored
+        run: mise run --skip-tools github:workflows:sandbox-live-verification:instabox-live
 
   # A scheduled run nobody watches is only useful if its failure reaches a
   # person. On main this opens one issue and then comments on it for each

@@ -4,11 +4,13 @@ use std::path::Path;
 use std::sync::Arc;
 
 use tokio::sync::Mutex;
-use trogon_sandbox_contract::{LeaseId, ProviderCapabilityProfile, ProviderKind, ProviderLease, SandboxId, WorkerId};
+use trogon_sandbox_contract::{
+    LeaseAttemptIdentity, LeaseId, ProviderCapabilityProfile, ProviderKind, ProviderLease, SandboxId, WorkerId,
+};
 use trogon_sandbox_protocol::{AttemptLedger, subjects};
 
 use crate::constants::{LEDGER_FILE, OWNER_FILE, STATE_LOCK_FILE};
-use crate::provider_lease::LeaseRecord;
+use crate::lease_record::LeaseRecord;
 use crate::{AdvertisedCapacity, InstaboxApi, InstaboxConfig, InstaboxProviderError, MachineId};
 
 /// Leases InstaBox machines, one per sandbox, and keeps them recoverable across restarts.
@@ -50,7 +52,10 @@ impl InstaboxProvider {
             .create(true)
             .truncate(false)
             .open(config.state_dir.join(STATE_LOCK_FILE))?;
-        state_lock.try_lock().map_err(|_| InstaboxProviderError::StateLocked)?;
+        state_lock.try_lock().map_err(|error| match error {
+            std::fs::TryLockError::WouldBlock => InstaboxProviderError::StateLocked,
+            std::fs::TryLockError::Error(error) => InstaboxProviderError::State(error),
+        })?;
         let owner = read_owner(&config.state_dir)?;
         let worker_id = WorkerId::new(format!("instabox-{owner}"))?;
         let ledger = Arc::new(AttemptLedger::open(
@@ -90,7 +95,7 @@ impl InstaboxProvider {
 
     /// The lease counts a heartbeat advertises.
     pub async fn advertised_capacity(&self) -> AdvertisedCapacity {
-        let max_concurrent_leases = u32::try_from(self.config.max_leases()).unwrap_or(u32::MAX);
+        let max_concurrent_leases = self.config.max_concurrent_leases();
         let current_leases = u32::try_from(self.current_leases().await).unwrap_or(u32::MAX);
         AdvertisedCapacity {
             max_concurrent_leases,
@@ -123,5 +128,19 @@ impl InstaboxProvider {
             attempt_id: None,
             epoch: None,
         })
+    }
+
+    pub(crate) async fn refuse(
+        &self,
+        identity: Option<&LeaseAttemptIdentity>,
+        error: impl Into<InstaboxProviderError>,
+    ) -> InstaboxProviderError {
+        if let Some(identity) = identity {
+            self.refused
+                .lock()
+                .await
+                .insert(identity.target.attempt_id.as_str().to_owned());
+        }
+        error.into()
     }
 }

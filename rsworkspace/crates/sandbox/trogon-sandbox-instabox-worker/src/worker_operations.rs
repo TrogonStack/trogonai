@@ -4,15 +4,16 @@ use async_nats::{Client, Message};
 use bytes::Bytes;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use trogon_sandbox_contract::{
-    FileOpRequest, GetSandboxDomainRequest, LeaseId, ReadFileRequest, RunCommandRequest, RunCommandResponse,
-    SandboxFreezeResponse, SandboxSuspendRequest, SandboxSuspendResponse, SandboxWakeRequest, SandboxWakeResponse,
-    SnapshotExportError, SnapshotExportOutcome, SuspendLevel, WriteFilesRequest, WriteFilesResponse,
+    FileOpRequest, GetSandboxDomainRequest, LeaseError, LeaseId, ReadFileRequest, RunCommandRequest,
+    RunCommandResponse, SandboxFreezeResponse, SandboxSuspendRequest, SandboxSuspendResponse, SandboxWakeRequest,
+    SandboxWakeResponse, SnapshotExportError, SnapshotExportOutcome, SuspendLevel, WriteFilesRequest,
+    WriteFilesResponse,
 };
 use trogon_sandbox_protocol::{
-    fit_run_command_response, nats_transfer, read_file_response, unsupported_file_op_response,
+    NatsTransferError, fit_run_command_response, nats_transfer, read_file_response, unsupported_file_op_response,
 };
 
-use crate::provider_lease::denial;
+use crate::denial::denial;
 use crate::{InstaboxProvider, InstaboxWorkerError};
 
 #[derive(Deserialize)]
@@ -21,10 +22,9 @@ struct LeaseRef {
 }
 
 #[derive(Serialize)]
-struct DeniedBody {
-    outcome: &'static str,
-    kind: &'static str,
-    reason: String,
+#[serde(rename_all = "snake_case", tag = "outcome")]
+enum OperationRefusal {
+    Denied(LeaseError),
 }
 
 fn decode<T: DeserializeOwned>(payload: &[u8]) -> Result<T, InstaboxWorkerError> {
@@ -32,7 +32,9 @@ fn decode<T: DeserializeOwned>(payload: &[u8]) -> Result<T, InstaboxWorkerError>
 }
 
 fn encode<T: Serialize>(response: &T) -> Result<Bytes, InstaboxWorkerError> {
-    Ok(Bytes::from(serde_json::to_vec(response)?))
+    serde_json::to_vec(response)
+        .map(Bytes::from)
+        .map_err(InstaboxWorkerError::Encode)
 }
 
 fn unsupported_snapshot() -> SnapshotExportOutcome {
@@ -72,12 +74,7 @@ pub(crate) async fn handle(
         Err(error) => {
             // The requester is waiting on this reply, so a request that cannot be served is refused rather than left
             // to time out.
-            refuse(
-                client,
-                reply.as_str(),
-                "the request could not be read or served by the InstaBox worker",
-            )
-            .await;
+            refuse(client, reply.as_str(), &error).await;
             return Err(error);
         }
     }
@@ -86,13 +83,30 @@ pub(crate) async fn handle(
 
 /// Tells the requester its request was refused. Best effort: the request already failed, and that is what is
 /// reported to the caller of `handle`.
-async fn refuse(client: &Client, reply: &str, reason: &'static str) {
-    let body = DeniedBody {
-        outcome: "denied",
-        kind: "invalid_spec",
-        reason: reason.to_owned(),
+async fn refuse(client: &Client, reply: &str, error: &InstaboxWorkerError) {
+    let denial = match error {
+        InstaboxWorkerError::Subject
+        | InstaboxWorkerError::LeaseMismatch
+        | InstaboxWorkerError::Decode(_)
+        | InstaboxWorkerError::Transfer(
+            NatsTransferError::Descriptor(_)
+            | NatsTransferError::UnknownVersion
+            | NatsTransferError::TooLarge { .. }
+            | NatsTransferError::InvalidLength
+            | NatsTransferError::InvalidChunkSize
+            | NatsTransferError::InvalidInbox
+            | NatsTransferError::InvalidChunkLength,
+        ) => LeaseError::InvalidSpec {
+            reason: "the InstaBox worker received a malformed request".to_owned(),
+        },
+        InstaboxWorkerError::Transfer(NatsTransferError::DispatchAuth(_)) => LeaseError::Unauthorized {
+            reason: "the InstaBox worker could not authenticate the reassembled request".to_owned(),
+        },
+        _ => LeaseError::Backend {
+            message: "the InstaBox worker could not receive or serve the request".to_owned(),
+        },
     };
-    let Ok(payload) = encode(&body) else {
+    let Ok(payload) = encode(&OperationRefusal::Denied(denial)) else {
         return;
     };
     if let Err(error) = nats_transfer::respond(client, reply, payload).await {
@@ -175,10 +189,8 @@ async fn respond_to(
             let request: FileOpRequest = decode(payload)?;
             encode(&unsupported_file_op_response("instabox", &request.op))
         }
-        other => encode(&DeniedBody {
-            outcome: "denied",
-            kind: "invalid_spec",
+        other => encode(&OperationRefusal::Denied(LeaseError::InvalidSpec {
             reason: format!("{other} is unavailable on the InstaBox worker"),
-        }),
+        })),
     }
 }

@@ -29,6 +29,7 @@ pub struct Call {
     pub path: String,
     pub body: Value,
     pub idempotency_key: Option<String>,
+    pub metadata_filters: Vec<String>,
 }
 
 /// What the exec endpoint reports.
@@ -72,11 +73,17 @@ pub struct State {
     pub created: usize,
     pub echo_metadata: bool,
     pub public_scheme: &'static str,
+    pub omit_machines_from_list: bool,
     pub create_status: Option<u16>,
+    pub defer_created_machine: bool,
+    pub deferred_machine: Option<Value>,
+    pub fail_create_operation: bool,
     pub delete_status: Option<u16>,
+    pub fail_delete_operation: bool,
     pub suspend_status: Option<u16>,
     pub resume_status: Option<u16>,
     pub resume_processes_preserved: Option<bool>,
+    pub edge_operation_pending: bool,
     pub file_status: Option<u16>,
     pub capture: Capture,
     idempotency: BTreeMap<String, Recorded>,
@@ -93,11 +100,17 @@ impl Default for State {
             created: 0,
             echo_metadata: true,
             public_scheme: "https",
+            omit_machines_from_list: false,
             create_status: None,
+            defer_created_machine: false,
+            deferred_machine: None,
+            fail_create_operation: false,
             delete_status: None,
+            fail_delete_operation: false,
             suspend_status: None,
             resume_status: None,
-            resume_processes_preserved: None,
+            resume_processes_preserved: Some(true),
+            edge_operation_pending: false,
             file_status: None,
             capture: Capture::default(),
             idempotency: BTreeMap::new(),
@@ -180,6 +193,15 @@ fn operation(state: &mut State, machine_id: &str, kind: &str) -> Value {
     operation
 }
 
+fn edge_operation(state: &mut State, id: &str, kind: &str) -> Value {
+    let mut initial = operation(state, id, kind);
+    if state.edge_operation_pending {
+        initial["state"] = json!("queued");
+        initial["machine"] = Value::Null;
+    }
+    initial
+}
+
 fn path_segments(path: &str) -> Vec<&str> {
     path.split('/').collect()
 }
@@ -193,10 +215,26 @@ fn query_value(url: &url::Url, name: &str) -> Option<String> {
         .find_map(|(key, value)| (key == name).then(|| value.into_owned()))
 }
 
-fn route(state: &mut State, method: &str, path: &str, body: &Value) -> (u16, Value) {
+fn route(state: &mut State, method: &str, path: &str, body: &Value, metadata_filters: &[String]) -> (u16, Value) {
     let segments = path_segments(path);
     match (method, segments.as_slice()) {
-        ("GET", ["", "v1", "machines"]) => (200, json!({"machines": state.machines.clone(), "nextCursor": null})),
+        ("GET", ["", "v1", "machines"]) => {
+            let machines = if state.omit_machines_from_list {
+                Vec::new()
+            } else {
+                state
+                    .machines
+                    .iter()
+                    .filter(|machine| {
+                        metadata_filters.iter().all(|term| {
+                            term.split_once(':')
+                                .is_some_and(|(key, value)| machine["metadata"][key] == value)
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            };
+            (200, json!({"machines": machines, "nextCursor": null}))
+        }
         ("POST", ["", "v1", "machines"]) => {
             if let Some(code) = state.create_status {
                 return (
@@ -208,9 +246,19 @@ fn route(state: &mut State, method: &str, path: &str, body: &Value) -> (u16, Val
             let suffix = char::from(b'a' + u8::try_from(state.created - 1).unwrap_or(0) % 26);
             let id = format!("m_aaaaaaaaaaaaaaaaaaaaaaaaa{suffix}");
             let machine = machine_json(state, &id, body);
+            if state.defer_created_machine {
+                state.deferred_machine = Some(machine);
+                return (502, json!({"error": {"code": "unavailable"}}));
+            }
             state.machines.push(machine);
-            let operation = operation(state, &id, "create");
-            (202, operation)
+            let mut created = operation(state, &id, "create");
+            if state.fail_create_operation {
+                created["state"] = json!("failed");
+                if let Some(operation) = state.operations.last_mut() {
+                    *operation = created.clone();
+                }
+            }
+            (202, created)
         }
         ("GET", ["", "v1", "operations", id]) => match find(&mut state.operations, id) {
             Some(operation) => (200, operation.clone()),
@@ -226,6 +274,14 @@ fn route(state: &mut State, method: &str, path: &str, body: &Value) -> (u16, Val
                     code,
                     json!({"error": {"code": "unavailable", "message": "delete refused"}}),
                 );
+            }
+            if state.fail_delete_operation {
+                let mut deleted = operation(state, id, "delete");
+                deleted["state"] = json!("failed");
+                if let Some(operation) = state.operations.last_mut() {
+                    *operation = deleted.clone();
+                }
+                return (202, deleted);
             }
             state.machines.retain(|machine| machine["id"] != *id);
             state.ports.remove(*id);
@@ -245,7 +301,7 @@ fn route(state: &mut State, method: &str, path: &str, body: &Value) -> (u16, Val
             machine["state"] = json!("suspended");
             machine["desiredState"] = json!("suspended");
             machine["runtime"] = json!({"ready": false});
-            let operation = operation(state, id, "suspend");
+            let operation = edge_operation(state, id, "suspend");
             (202, operation)
         }
         ("POST", ["", "v1", "machines", id, action @ ("resume" | "start")]) => {
@@ -264,7 +320,7 @@ fn route(state: &mut State, method: &str, path: &str, body: &Value) -> (u16, Val
                 Some(preserved) => json!({"ready": true, "processesPreserved": preserved}),
                 None => json!({"ready": true}),
             };
-            let operation = operation(state, id, action);
+            let operation = edge_operation(state, id, action);
             (202, operation)
         }
         ("POST", ["", "v1", "machines", id, "exec"]) => {
@@ -348,12 +404,19 @@ impl Respond for Fake {
             .get("idempotency-key")
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned);
+        let metadata_filters = request
+            .url
+            .query_pairs()
+            .filter(|(key, _)| key == "metadata")
+            .map(|(_, term)| term.into_owned())
+            .collect::<Vec<_>>();
         let mut state = guard(&self.0);
         state.calls.push(Call {
             method: method.clone(),
             path: path.clone(),
             body: body.clone(),
             idempotency_key: idempotency_key.clone(),
+            metadata_filters: metadata_filters.clone(),
         });
 
         if let Some(key) = &idempotency_key
@@ -397,7 +460,7 @@ impl Respond for Fake {
             );
         }
 
-        let (status, response) = route(&mut state, &method, &path, &body);
+        let (status, response) = route(&mut state, &method, &path, &body, &metadata_filters);
         if let Some(key) = idempotency_key {
             state.idempotency.insert(
                 key,

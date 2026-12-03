@@ -1,13 +1,33 @@
 use std::collections::BTreeMap;
 
+use reqwest::StatusCode;
+use serde::Serialize;
 use trogon_sandbox_contract::{LeaseAttemptIdentity, Port};
 use url::Url;
 
 use crate::check::ensure;
-use crate::constants::{META_ATTEMPT, META_LEASE, META_NAME, META_OWNER, POLL};
+use crate::constants::{DEFAULT_TIMEOUT, META_ATTEMPT, META_LEASE, META_NAME, META_OWNER, POLL};
 use crate::machine_size::MachineSize;
-use crate::provider_lease::mutation_key;
-use crate::{InstaboxProvider, InstaboxProviderError, Machine, MachineId, MachineState, Operation};
+use crate::mutation_key::mutation_key;
+use crate::{InstaboxApiError, InstaboxProvider, InstaboxProviderError, Machine, MachineId, MachineState, Operation};
+
+fn create_was_rejected(error: &InstaboxApiError) -> bool {
+    matches!(
+        error,
+        InstaboxApiError::UrlPath
+            | InstaboxApiError::InvalidIdempotencyKey
+            | InstaboxApiError::Status {
+                status: StatusCode::BAD_REQUEST
+                    | StatusCode::UNAUTHORIZED
+                    | StatusCode::PAYMENT_REQUIRED
+                    | StatusCode::FORBIDDEN
+                    | StatusCode::NOT_FOUND
+                    | StatusCode::UNPROCESSABLE_ENTITY
+                    | StatusCode::TOO_MANY_REQUESTS,
+                code: Some(_),
+            }
+    )
+}
 
 impl InstaboxProvider {
     pub(crate) fn owns(&self, machine: &Machine) -> bool {
@@ -23,11 +43,37 @@ impl InstaboxProvider {
     }
 
     pub(crate) async fn destroy_owned(&self, id: &MachineId) -> Result<(), InstaboxProviderError> {
-        if self.get_owned(id).await?.is_none() {
-            return Ok(());
+        if self.get_owned(id).await?.is_some() {
+            self.delete_machine(id).await?;
         }
-        self.api.delete(id, mutation_key("delete")).await?;
         Ok(())
+    }
+
+    async fn get_assigned(&self, id: &MachineId) -> Result<Option<Machine>, InstaboxProviderError> {
+        let machine = self.api.get(id).await?;
+        if let Some(machine) = &machine {
+            // A create response or durable receipt identifies the machine even when metadata was not echoed.
+            ensure(
+                machine.metadata(META_OWNER).is_none() || self.owns(machine),
+                InstaboxProviderError::Foreign("the assigned machine"),
+            )?;
+        }
+        Ok(machine)
+    }
+
+    pub(crate) async fn destroy_assigned(&self, id: &MachineId) -> Result<bool, InstaboxProviderError> {
+        let present = self.get_assigned(id).await?.is_some();
+        if present {
+            self.delete_machine(id).await?;
+        }
+        Ok(present)
+    }
+
+    async fn delete_machine(&self, id: &MachineId) -> Result<Option<Operation>, InstaboxProviderError> {
+        let Some(operation) = self.api.delete(id, mutation_key("delete")).await? else {
+            return Ok(None);
+        };
+        Ok(Some(self.api.wait_for(&operation, DEFAULT_TIMEOUT).await?))
     }
 
     pub(crate) async fn record_machine(
@@ -43,17 +89,13 @@ impl InstaboxProvider {
         Ok(())
     }
 
-    async fn wait_for_running(&self, id: &MachineId, require_owner: bool) -> Result<Machine, InstaboxProviderError> {
+    async fn wait_created(&self, id: &MachineId) -> Result<Machine, InstaboxProviderError> {
         tokio::time::timeout(self.config.boot_timeout(), async {
             loop {
                 let Some(machine) = self.api.get(id).await? else {
                     tokio::time::sleep(POLL).await;
                     continue;
                 };
-                ensure(
-                    !require_owner || self.owns(&machine),
-                    InstaboxProviderError::Foreign("the booting machine"),
-                )?;
                 if machine.state == MachineState::Running && machine.runtime.ready {
                     return Ok(machine);
                 }
@@ -65,12 +107,6 @@ impl InstaboxProvider {
         })
         .await
         .map_err(|_| InstaboxProviderError::TimedOut("machine boot"))?
-    }
-
-    /// Waits for a machine this worker just created. Ownership is checked by [`Self::accept_machine`] once the
-    /// machine is up, because the API may not echo metadata on the create response's machine.
-    async fn wait_created(&self, id: &MachineId) -> Result<Machine, InstaboxProviderError> {
-        self.wait_for_running(id, false).await
     }
 
     pub(crate) async fn publish_ports(
@@ -88,8 +124,7 @@ impl InstaboxProvider {
                 published.port == port.get(),
                 InstaboxProviderError::Backend("InstaBox published a different port"),
             )?;
-            let url = Url::parse(&published.url)
-                .map_err(|_| InstaboxProviderError::Backend("InstaBox returned an unusable public port URL"))?;
+            let url = Url::parse(&published.url).map_err(InstaboxProviderError::PublicPortUrl)?;
             ensure(
                 url.scheme() == "https" && url.host_str().is_some(),
                 InstaboxProviderError::Backend("InstaBox did not publish the exposed port over https"),
@@ -106,38 +141,64 @@ impl InstaboxProvider {
     ) -> Result<Machine, InstaboxProviderError> {
         let id = operation.machine_id.clone();
         if let Err(error) = self.api.wait_for(&operation, self.config.boot_timeout()).await {
-            let _ = self.api.delete(&id, mutation_key("delete")).await;
-            return Err(error.into());
+            let create_settled = matches!(error, InstaboxApiError::OperationFailed { .. });
+            return Err(self.rollback_machine(&id, identity, error.into(), create_settled).await);
         }
-        let machine = match self.wait_created(&id).await {
-            Ok(machine) => machine,
-            Err(error) => {
-                let _ = self.api.delete(&id, mutation_key("delete")).await;
-                return Err(error);
-            }
+        let accepted = async {
+            let machine = self.wait_created(&id).await?;
+            ensure(
+                self.owns(&machine),
+                InstaboxProviderError::Foreign("the created machine"),
+            )?;
+            self.record_machine(&id, identity).await?;
+            Ok(machine)
         };
-        if !self.owns(&machine) {
-            // A machine just created under a fresh unique name is deleted rather than leaked when the API does not
-            // echo the ownership metadata back.
-            let _ = self.api.delete(&id, mutation_key("delete")).await;
-            return Err(InstaboxProviderError::Foreign("the created machine"));
+        match accepted.await {
+            Ok(machine) => Ok(machine),
+            Err(error) => Err(self.rollback_machine(&id, identity, error, true).await),
         }
-        if let Err(error) = self.record_machine(&id, identity).await {
-            let _ = self.destroy_owned(&id).await;
-            return Err(error);
-        }
-        Ok(machine)
     }
 
-    /// A timed-out create may have succeeded; reclaims only the machine this attempt named.
-    async fn reclaim(&self, name: &str, identity: Option<&LeaseAttemptIdentity>) -> Result<(), InstaboxProviderError> {
-        for machine in self.api.list().await? {
-            if self.owns(&machine) && machine.metadata(META_NAME) == Some(name) {
-                self.record_machine(&machine.id, identity).await?;
-                self.destroy_owned(&machine.id).await?;
-            }
+    pub(crate) async fn rollback_machine(
+        &self,
+        id: &MachineId,
+        identity: Option<&LeaseAttemptIdentity>,
+        cause: InstaboxProviderError,
+        create_settled: bool,
+    ) -> InstaboxProviderError {
+        let cleanup = async {
+            let observed = self.get_assigned(id).await?;
+            let recording = match &observed {
+                Some(machine) => self.record_machine(&machine.id, identity).await,
+                None => Ok(()),
+            };
+            let deleted = self.delete_machine(id).await?;
+            ensure(
+                deleted.is_some() || observed.is_some() || create_settled,
+                InstaboxProviderError::Ambiguous,
+            )?;
+            recording
+        };
+        match cleanup.await {
+            Ok(()) => self.refuse(identity, cause).await,
+            Err(recovery) => InstaboxProviderError::ReclaimFailed {
+                allocation: Box::new(cause),
+                recovery: Box::new(recovery),
+            },
         }
-        Ok(())
+    }
+
+    async fn reclaim(&self, name: &str, identity: Option<&LeaseAttemptIdentity>) -> Result<(), InstaboxProviderError> {
+        let mut candidates = self
+            .api
+            .list_matching_metadata(&[(META_OWNER, &self.owner), (META_NAME, name)])
+            .await?
+            .into_iter()
+            .filter(|machine| self.owns(machine) && machine.metadata(META_NAME) == Some(name));
+        let machine = candidates.next().ok_or(InstaboxProviderError::Ambiguous)?;
+        ensure(candidates.next().is_none(), InstaboxProviderError::Ambiguous)?;
+        self.record_machine(&machine.id, identity).await?;
+        self.destroy_owned(&machine.id).await
     }
 
     pub(crate) async fn create_machine(
@@ -145,6 +206,17 @@ impl InstaboxProvider {
         size: MachineSize,
         identity: Option<&LeaseAttemptIdentity>,
     ) -> Result<Machine, InstaboxProviderError> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct CreateMachine<'a> {
+            name: &'a str,
+            template_id: &'a str,
+            vcpus: u32,
+            #[serde(rename = "memMiB")]
+            mem_mib: u32,
+            metadata: BTreeMap<String, String>,
+        }
+
         let name = format!("trogon-sandbox-{}", uuid::Uuid::new_v4().simple());
         let mut metadata = BTreeMap::new();
         metadata.insert(META_OWNER.to_owned(), self.owner.clone());
@@ -153,29 +225,24 @@ impl InstaboxProvider {
             metadata.insert(META_ATTEMPT.to_owned(), identity.target.attempt_id.as_str().to_owned());
             metadata.insert(META_LEASE.to_owned(), identity.lease_id.as_str().to_owned());
         }
-        let body = serde_json::json!({
-            "name": name.clone(),
-            "templateId": self.config.template().as_str(),
-            "vcpus": size.vcpus,
-            "memMiB": size.mem_mib,
-            "metadata": metadata,
-        });
-        // A targeted create is retried under one stable key, so InstaBox cannot make two machines for one attempt.
+        let body = CreateMachine {
+            name: &name,
+            template_id: self.config.template().as_str(),
+            vcpus: size.vcpus,
+            mem_mib: size.mem_mib,
+            metadata,
+        };
         let key = identity.map_or_else(
             || mutation_key("create"),
             |identity| format!("instabox-create-{}", identity.target.attempt_id.as_str()),
         );
-        match self.api.create(&body, &key).await {
-            Ok(operation) => match self.accept_machine(operation, identity).await {
-                Ok(machine) => Ok(machine),
-                Err(error) => Err(self.refuse(identity, error).await),
-            },
+        match self.api.create(body, &key).await {
+            Ok(operation) => self.accept_machine(operation, identity).await,
+            Err(error) if create_was_rejected(&error) => Err(self.refuse(identity, error).await),
             Err(error) => match self.reclaim(&name, identity).await {
-                // Nothing was allocated, so the attempt is durably closed instead of leaving cleanup to search for
-                // a machine that was never made.
                 Ok(()) => Err(self.refuse(identity, error).await),
                 Err(recovery) => Err(InstaboxProviderError::ReclaimFailed {
-                    create: error,
+                    allocation: Box::new(error.into()),
                     recovery: Box::new(recovery),
                 }),
             },
@@ -188,7 +255,11 @@ impl InstaboxProvider {
     ) -> Result<MachineId, InstaboxProviderError> {
         let matches: Vec<Machine> = self
             .api
-            .list()
+            .list_matching_metadata(&[
+                (META_OWNER, &self.owner),
+                (META_ATTEMPT, identity.target.attempt_id.as_str()),
+                (META_LEASE, identity.lease_id.as_str()),
+            ])
             .await?
             .into_iter()
             .filter(|machine| {

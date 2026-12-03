@@ -172,6 +172,31 @@ done
 grep -q 'SPICEDB_ENDPOINT: "authz.example:50051"' "${work}/case-external-spicedb.yaml"
 grep -q 'SANDBOX_SPICEDB_TENANT_RESOURCE_TYPE: "custom_tenant"' "${work}/case-custom-tenant.yaml"
 
+echo "== InstaBox recovery state, startup probe, and ConfigMap rollout"
+instabox=trogon-sandbox-instabox-worker
+instabox_case="${work}/case-instabox-worker.yaml"
+instabox_deployment='select(.kind == "Deployment" and .metadata.name == "ci-sandbox-instabox-worker")'
+yq eval --exit-status '
+  select(.kind == "ConfigMap" and .metadata.name == "ci-sandbox-instabox-worker")
+  | .data.TROGON_SANDBOX_INSTABOX_STATE_DIR == "/var/lib/trogon-sandbox-instabox/state"
+' "${instabox_case}" >/dev/null
+yq eval --exit-status "${instabox_deployment}"'
+  | .spec.template.spec.containers[0]
+  | (.volumeMounts[0].mountPath == "/var/lib/trogon-sandbox-instabox"
+    and .startupProbe.periodSeconds == 5 and .startupProbe.failureThreshold == 120)
+' "${instabox_case}" >/dev/null
+instabox_checksum() {
+  yq eval --exit-status "${instabox_deployment}"' | .spec.template.metadata.annotations."checksum/config"' "$1"
+}
+helm template ci "${chart}" -f "${pins}" -f "${chart}/ci/instabox-worker-values.yaml" \
+  --set "${instabox}.template=instabox-updated" --set "${instabox}.startupProbe.failureThreshold=150" > "${work}/instabox-updated.yaml"
+checksum="$(instabox_checksum "${instabox_case}")"
+[[ "${checksum}" =~ ^[0-9a-f]{64}$ ]]
+test "${checksum}" != "$(instabox_checksum "${work}/instabox-updated.yaml")"
+yq eval --exit-status "${instabox_deployment}"'
+  | .spec.template.spec.containers[0].startupProbe.failureThreshold == 150
+' "${work}/instabox-updated.yaml" >/dev/null
+
 echo "== alert rules on"
 cp "${work}/case-alert-rules.yaml" "${work}/rules-on.yaml"
 

@@ -3,7 +3,7 @@ mod support;
 use serde_json::{Value, json};
 use support::*;
 use trogon_sandbox_contract::{
-    CommandOutput, CommandTimeoutStatus, LeaseId, ReadFileRequest, RunCommandRequest, SandboxFileWrite,
+    CommandOutput, CommandTimeoutStatus, LeaseError, LeaseId, ReadFileRequest, RunCommandRequest, SandboxFileWrite,
     WriteFilesRequest,
 };
 use trogon_sandbox_protocol::{Provider, ReadFileError};
@@ -194,5 +194,31 @@ async fn read_file_on_an_unknown_lease_fails() -> TestResult {
     let env = Env::start().await?;
     let request = read_request(&LeaseId::new("missing"), "/work/a.bin")?;
     assert!(env.provider.read_file(&request).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn pause_and_resume_wait_for_queued_operations() -> TestResult {
+    let env = Env::start().await?;
+    let lease = leased(&env).await?;
+    env.fake.with(|state| state.edge_operation_pending = true);
+    env.provider.pause(&lease).await?;
+    assert_eq!(env.fake.count("GET", "/operations/op_2"), 1);
+    env.provider.resume(&lease).await?;
+    assert_eq!(env.fake.count("GET", "/operations/op_3"), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn resume_requires_confirmation_that_processes_were_preserved() -> TestResult {
+    let env = Env::start().await?;
+    let lease = leased(&env).await?;
+    env.provider.pause(&lease).await?;
+    env.fake.with(|state| {
+        state.edge_operation_pending = true;
+        state.resume_processes_preserved = None;
+    });
+    let result = env.provider.resume(&lease).await;
+    assert!(matches!(result, Err(LeaseError::Backend { .. })), "{result:?}");
     Ok(())
 }

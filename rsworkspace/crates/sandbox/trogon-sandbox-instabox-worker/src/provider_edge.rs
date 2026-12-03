@@ -3,9 +3,10 @@ use std::collections::BTreeMap;
 use trogon_sandbox_contract::{GetSandboxDomainResponse, LeaseError, LeaseId, PortAccess};
 use url::Url;
 
-use crate::check::ensure;
-use crate::provider_lease::{denial, mutation_key};
-use crate::{InstaboxProvider, InstaboxProviderError, MachineId};
+use crate::constants::DEFAULT_TIMEOUT;
+use crate::denial::denial;
+use crate::mutation_key::mutation_key;
+use crate::{InstaboxProvider, InstaboxProviderError};
 
 impl InstaboxProvider {
     /// Where an exposed port of the lease can be reached. The URL is the capability and carries no credentials.
@@ -40,34 +41,37 @@ impl InstaboxProvider {
 
     /// Suspends the lease's machine.
     pub async fn pause(&self, lease: &LeaseId) -> Result<(), LeaseError> {
-        let record = self.record(lease).await.map_err(|error| denial(lease, &error))?;
-        self.api
-            .suspend(&record.machine, mutation_key("suspend"))
-            .await
-            .map(|_| ())
-            .map_err(|error| denial(lease, &InstaboxProviderError::from(error)))
+        let result = async {
+            let record = self.record(lease).await?;
+            let operation = self.api.suspend(&record.machine, mutation_key("suspend")).await?;
+            self.api.wait_for(&operation, DEFAULT_TIMEOUT).await?;
+            Ok(())
+        }
+        .await;
+        result.map_err(|error| denial(lease, &error))
     }
 
     /// Resumes the lease's suspended machine.
     pub async fn resume(&self, lease: &LeaseId) -> Result<(), LeaseError> {
-        let record = self.record(lease).await.map_err(|error| denial(lease, &error))?;
-        let operation = self
-            .api
-            .resume(&record.machine, mutation_key("resume"))
-            .await
-            .map_err(|error| denial(lease, &InstaboxProviderError::from(error)))?;
-        if operation
-            .machine
-            .as_ref()
-            .and_then(|machine| machine.runtime.processes_preserved)
-            == Some(false)
-        {
-            return Err(denial(
-                lease,
-                &InstaboxProviderError::Backend("InstaBox resumed the machine without preserving its processes"),
-            ));
+        let result = async {
+            let record = self.record(lease).await?;
+            let operation = self.api.resume(&record.machine, mutation_key("resume")).await?;
+            let completed = self.api.wait_for(&operation, DEFAULT_TIMEOUT).await?;
+            match completed
+                .machine
+                .and_then(|machine| machine.runtime.processes_preserved)
+            {
+                Some(true) => Ok(()),
+                Some(false) => Err(InstaboxProviderError::Backend(
+                    "InstaBox resumed the machine without preserving its processes",
+                )),
+                None => Err(InstaboxProviderError::Backend(
+                    "InstaBox did not report whether the resumed processes were preserved",
+                )),
+            }
         }
-        Ok(())
+        .await;
+        result.map_err(|error| denial(lease, &error))
     }
 
     /// Ends the lease: its machine is deleted. A lease this worker does not hold is already ended.
@@ -76,20 +80,8 @@ impl InstaboxProvider {
         let Ok(record) = self.record(lease).await else {
             return Ok(());
         };
-        self.destroy_for_release(&record.machine).await?;
+        self.destroy_owned(&record.machine).await?;
         self.forget(lease).await;
-        Ok(())
-    }
-
-    async fn destroy_for_release(&self, machine: &MachineId) -> Result<(), InstaboxProviderError> {
-        let Some(current) = self.api.get(machine).await? else {
-            return Ok(());
-        };
-        ensure(
-            current.owned_by(&self.owner),
-            InstaboxProviderError::Foreign("the machine"),
-        )?;
-        self.api.delete(machine, mutation_key("delete")).await?;
         Ok(())
     }
 }

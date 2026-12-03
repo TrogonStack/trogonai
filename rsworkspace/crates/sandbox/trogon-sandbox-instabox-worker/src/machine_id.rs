@@ -10,7 +10,7 @@ pub struct MachineId(String);
 impl MachineId {
     pub fn new(value: impl Into<String>) -> Result<Self, MachineIdError> {
         let value = value.into();
-        let well_formed = !value.is_empty()
+        let well_formed = !matches!(value.as_str(), "" | "." | "..")
             && value.len() <= 64
             && value
                 .bytes()

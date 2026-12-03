@@ -29,6 +29,8 @@ pub enum InstaboxApiError {
     Decode(#[from] serde_json::Error),
     #[error("the InstaBox API response was invalid: {0}")]
     Protocol(&'static str),
+    #[error("the InstaBox API response exceeds {max_bytes} bytes")]
+    ResponseTooLarge { max_bytes: usize },
     #[error("{0} was not found")]
     NotFound(&'static str),
     #[error("the InstaBox operation did not finish within {0:?}")]
@@ -41,6 +43,8 @@ pub enum InstaboxApiError {
     InvalidOperationId,
     #[error("a file path must be absolute, at most 4096 bytes, and contain no NUL")]
     InvalidFilePath,
+    #[error("port access must be public or private")]
+    InvalidPortAccess,
     #[error(transparent)]
     FileNotFound(FileNotFoundError),
 }

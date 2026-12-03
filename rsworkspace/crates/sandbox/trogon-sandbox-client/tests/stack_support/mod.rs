@@ -35,12 +35,10 @@ pub fn env_or(name: &str, default: &str) -> String {
     var(name).unwrap_or_else(|_| default.to_string())
 }
 
-/// A boolean environment flag, or `default` when it is unset or unrecognized.
-fn env_flag(name: &str, default: bool) -> bool {
-    match var(name).as_deref() {
-        Ok("1" | "true") => true,
-        Ok("0" | "false") => false,
-        _ => default,
+fn lease_persistence() -> LeasePersistence {
+    match var("SANDBOX_SMOKE_PERSISTENT").as_deref() {
+        Ok("0" | "false") => LeasePersistence::Ephemeral,
+        _ => LeasePersistence::Persistent,
     }
 }
 
@@ -148,7 +146,7 @@ pub fn lease_request(
         prewarm: LeasePrewarm::Regular,
         tags: SandboxTags::default(),
         name: None,
-        persistent: LeasePersistence::from(env_flag("SANDBOX_SMOKE_PERSISTENT", true)),
+        persistent: lease_persistence(),
         native: None,
         region: None,
         fallback_regions: Vec::new(),

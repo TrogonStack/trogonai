@@ -1,18 +1,23 @@
 use std::time::Duration;
 
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderValue};
-use reqwest::{Method, RequestBuilder, StatusCode};
+use reqwest::{Method, RequestBuilder, Response, StatusCode};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 use trogon_sandbox_protocol::FileNotFoundError;
 use url::Url;
 
-use crate::constants::{CREATE_TIMEOUT, DEFAULT_TIMEOUT, POLL};
+use crate::constants::{CREATE_TIMEOUT, DEFAULT_TIMEOUT, MAX_ERROR_RESPONSE_BYTES, MAX_FILE_BYTES, POLL};
 use crate::{
     ApiErrorCode, ExecResult, InstaboxApiError, InstaboxApiKey, InstaboxEndpoint, Machine, MachineId, Operation,
     OperationState, PublicPort,
 };
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MissingResponse {
+    Allow,
+    Reject,
+}
 
 /// A client for the InstaBox machines API.
 ///
@@ -71,7 +76,8 @@ impl InstaboxApi {
         &self,
         request: RequestBuilder,
         timeout: Duration,
-        missing_ok: bool,
+        missing: MissingResponse,
+        max_bytes: Option<usize>,
     ) -> Result<Option<Vec<u8>>, InstaboxApiError> {
         let response = request
             .timeout(timeout)
@@ -79,32 +85,61 @@ impl InstaboxApi {
             .await
             .map_err(InstaboxApiError::Transport)?;
         let status = response.status();
-        let bytes = response.bytes().await.map_err(InstaboxApiError::Transport)?;
-        if status == StatusCode::NOT_FOUND && missing_ok {
+        if status == StatusCode::NOT_FOUND && missing == MissingResponse::Allow {
             return Ok(None);
         }
         if !status.is_success() {
-            return Err(InstaboxApiError::Status {
-                status,
-                code: ApiErrorCode::parse(&bytes),
-            });
+            let code = match Self::read_bounded(response, MAX_ERROR_RESPONSE_BYTES).await {
+                Ok(bytes) => ApiErrorCode::parse(&bytes),
+                Err(InstaboxApiError::ResponseTooLarge { .. }) => None,
+                Err(error) => return Err(error),
+            };
+            return Err(InstaboxApiError::Status { status, code });
         }
-        Ok(Some(bytes.to_vec()))
+        let bytes = match max_bytes {
+            Some(limit) => Self::read_bounded(response, limit).await?,
+            None => response.bytes().await.map_err(InstaboxApiError::Transport)?.to_vec(),
+        };
+        Ok(Some(bytes))
+    }
+
+    async fn read_bounded(mut response: Response, limit: usize) -> Result<Vec<u8>, InstaboxApiError> {
+        let too_large = || InstaboxApiError::ResponseTooLarge { max_bytes: limit };
+        let capacity = response
+            .content_length()
+            .map(|length| {
+                usize::try_from(length)
+                    .ok()
+                    .filter(|length| *length <= limit)
+                    .ok_or_else(too_large)
+            })
+            .transpose()?
+            .unwrap_or_default();
+        let mut bytes = Vec::with_capacity(capacity);
+        while let Some(chunk) = response.chunk().await.map_err(InstaboxApiError::Transport)? {
+            if chunk.len() > limit - bytes.len() {
+                return Err(too_large());
+            }
+            let length = bytes.len() + chunk.len();
+            if length > bytes.capacity() {
+                let capacity = length.max(bytes.capacity().saturating_mul(2)).min(limit);
+                bytes.reserve_exact(capacity - bytes.len());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(bytes)
     }
 
     async fn json<T: DeserializeOwned>(
         &self,
         request: RequestBuilder,
         timeout: Duration,
-        missing_ok: bool,
+        missing: MissingResponse,
     ) -> Result<Option<T>, InstaboxApiError> {
-        match self.send(request, timeout, missing_ok).await? {
-            Some(bytes) if bytes.is_empty() => Ok(None),
-            Some(bytes) => serde_json::from_slice(&bytes)
-                .map(Some)
-                .map_err(InstaboxApiError::Decode),
-            None => Ok(None),
-        }
+        self.send(request, timeout, missing, None)
+            .await?
+            .map(|bytes| serde_json::from_slice(&bytes).map_err(InstaboxApiError::Decode))
+            .transpose()
     }
 
     fn file_url(&self, id: &MachineId, leaf: &[&str], path: &str) -> Result<Url, InstaboxApiError> {
@@ -121,6 +156,13 @@ impl InstaboxApi {
 
     /// Lists every machine, following InstaBox's cursor pagination.
     pub async fn list(&self) -> Result<Vec<Machine>, InstaboxApiError> {
+        self.list_matching_metadata(&[]).await
+    }
+
+    pub(crate) async fn list_matching_metadata(
+        &self,
+        metadata: &[(&str, &str)],
+    ) -> Result<Vec<Machine>, InstaboxApiError> {
         #[derive(Deserialize)]
         struct MachineList {
             machines: Vec<Machine>,
@@ -135,12 +177,15 @@ impl InstaboxApi {
             {
                 let mut query = url.query_pairs_mut();
                 query.append_pair("limit", "100");
+                for (key, value) in metadata {
+                    query.append_pair("metadata", &format!("{key}:{value}"));
+                }
                 if let Some(cursor) = cursor.as_deref() {
                     query.append_pair("cursor", cursor);
                 }
             }
             let page: MachineList = self
-                .json(self.request(Method::GET, url), DEFAULT_TIMEOUT, true)
+                .json(self.request(Method::GET, url), DEFAULT_TIMEOUT, MissingResponse::Allow)
                 .await?
                 .ok_or(InstaboxApiError::NotFound("the machine list"))?;
             machines.extend(page.machines);
@@ -162,7 +207,8 @@ impl InstaboxApi {
 
     pub async fn get(&self, id: &MachineId) -> Result<Option<Machine>, InstaboxApiError> {
         let url = self.url(&["v1", "machines", id.as_str()])?;
-        self.json(self.request(Method::GET, url), DEFAULT_TIMEOUT, true).await
+        self.json(self.request(Method::GET, url), DEFAULT_TIMEOUT, MissingResponse::Allow)
+            .await
     }
 
     pub async fn get_machine(&self, id: &MachineId) -> Result<Option<Machine>, InstaboxApiError> {
@@ -175,7 +221,7 @@ impl InstaboxApi {
         let url = self.url(&["v1", "machines"])?;
         let request = self.request(Method::POST, url).json(&body);
         let request = Self::with_idempotency(request, key)?;
-        self.json(request, CREATE_TIMEOUT, false)
+        self.json(request, CREATE_TIMEOUT, MissingResponse::Reject)
             .await?
             .ok_or(InstaboxApiError::NotFound("the create operation"))
     }
@@ -194,7 +240,7 @@ impl InstaboxApi {
         let request = self.request(Method::DELETE, url);
         let request = Self::with_idempotency(request, key)?;
         let request = request.header("x-confirm-delete", id.as_str());
-        self.json(request, DEFAULT_TIMEOUT, true).await
+        self.json(request, DEFAULT_TIMEOUT, MissingResponse::Allow).await
     }
 
     pub async fn delete_machine(
@@ -213,7 +259,8 @@ impl InstaboxApi {
         }
         let mut url = self.url(&["v1", "operations", id])?;
         url.query_pairs_mut().append_pair("wait", "25s");
-        self.json(self.request(Method::GET, url), DEFAULT_TIMEOUT, true).await
+        self.json(self.request(Method::GET, url), DEFAULT_TIMEOUT, MissingResponse::Allow)
+            .await
     }
 
     pub async fn operation(&self, id: impl AsRef<str>) -> Result<Operation, InstaboxApiError> {
@@ -260,15 +307,21 @@ impl InstaboxApi {
     }
 
     pub async fn wait_for(&self, operation: &Operation, limit: Duration) -> Result<Operation, InstaboxApiError> {
-        self.wait_operation(&operation.id, limit).await
+        match operation.state {
+            OperationState::Succeeded => Ok(operation.clone()),
+            OperationState::Failed => Err(InstaboxApiError::OperationFailed {
+                code: operation.failure_code(),
+            }),
+            _ => self.wait_operation(&operation.id, limit).await,
+        }
     }
 
     /// Pauses a running machine, keeping its processes.
     pub async fn suspend(&self, id: &MachineId, key: impl AsRef<str>) -> Result<Operation, InstaboxApiError> {
         let url = self.url(&["v1", "machines", id.as_str(), "suspend"])?;
-        let request = self.request(Method::POST, url).json(&json!({}));
+        let request = self.request(Method::POST, url);
         let request = Self::with_idempotency(request, key)?;
-        self.json(request, DEFAULT_TIMEOUT, false)
+        self.json(request, DEFAULT_TIMEOUT, MissingResponse::Reject)
             .await?
             .ok_or(InstaboxApiError::NotFound("the suspend operation"))
     }
@@ -280,9 +333,9 @@ impl InstaboxApi {
     /// Resumes a paused machine.
     pub async fn resume(&self, id: &MachineId, key: impl AsRef<str>) -> Result<Operation, InstaboxApiError> {
         let url = self.url(&["v1", "machines", id.as_str(), "resume"])?;
-        let request = self.request(Method::POST, url).json(&json!({}));
+        let request = self.request(Method::POST, url);
         let request = Self::with_idempotency(request, key)?;
-        self.json(request, DEFAULT_TIMEOUT, false)
+        self.json(request, DEFAULT_TIMEOUT, MissingResponse::Reject)
             .await?
             .ok_or(InstaboxApiError::NotFound("the resume operation"))
     }
@@ -294,9 +347,9 @@ impl InstaboxApi {
     /// Starts a stopped machine, or resumes a paused one.
     pub async fn start(&self, id: &MachineId, key: impl AsRef<str>) -> Result<Operation, InstaboxApiError> {
         let url = self.url(&["v1", "machines", id.as_str(), "start"])?;
-        let request = self.request(Method::POST, url).json(&json!({}));
+        let request = self.request(Method::POST, url);
         let request = Self::with_idempotency(request, key)?;
-        self.json(request, DEFAULT_TIMEOUT, false)
+        self.json(request, DEFAULT_TIMEOUT, MissingResponse::Reject)
             .await?
             .ok_or(InstaboxApiError::NotFound("the start operation"))
     }
@@ -315,7 +368,7 @@ impl InstaboxApi {
         let body = serde_json::to_value(body).map_err(InstaboxApiError::Decode)?;
         let url = self.url(&["v1", "machines", id.as_str(), "exec"])?;
         let request = self.request(Method::POST, url).json(&body);
-        self.json(request, timeout, false)
+        self.json(request, timeout, MissingResponse::Reject)
             .await?
             .ok_or(InstaboxApiError::NotFound("the machine"))
     }
@@ -347,11 +400,19 @@ impl InstaboxApi {
         access: &str,
         key: impl AsRef<str>,
     ) -> Result<PublicPort, InstaboxApiError> {
+        #[derive(Serialize)]
+        struct PublishPort<'a> {
+            port: u16,
+            access: &'a str,
+        }
+
+        if !matches!(access, "public" | "private") {
+            return Err(InstaboxApiError::InvalidPortAccess);
+        }
         let url = self.url(&["v1", "machines", id.as_str(), "ports"])?;
-        let body = json!({ "port": port, "access": access });
-        let request = self.request(Method::POST, url).json(&body);
+        let request = self.request(Method::POST, url).json(&PublishPort { port, access });
         let request = Self::with_idempotency(request, key)?;
-        self.json(request, DEFAULT_TIMEOUT, false)
+        self.json(request, DEFAULT_TIMEOUT, MissingResponse::Reject)
             .await?
             .ok_or(InstaboxApiError::NotFound("the published port"))
     }
@@ -364,7 +425,7 @@ impl InstaboxApi {
 
         let url = self.url(&["v1", "machines", id.as_str(), "ports"])?;
         let list: PortList = self
-            .json(self.request(Method::GET, url), DEFAULT_TIMEOUT, true)
+            .json(self.request(Method::GET, url), DEFAULT_TIMEOUT, MissingResponse::Allow)
             .await?
             .ok_or(InstaboxApiError::NotFound("the machine ports"))?;
         Ok(list.ports)
@@ -384,7 +445,10 @@ impl InstaboxApi {
         let url = self.url(&["v1", "machines", id.as_str(), "ports", &port.to_string()])?;
         let request = self.request(Method::DELETE, url);
         let request = Self::with_idempotency(request, key)?;
-        Ok(self.send(request, DEFAULT_TIMEOUT, true).await?.is_some())
+        Ok(self
+            .send(request, DEFAULT_TIMEOUT, MissingResponse::Allow, None)
+            .await?
+            .is_some())
     }
 
     /// Writes exact bytes through the native file endpoint, creating parent directories as needed.
@@ -403,7 +467,8 @@ impl InstaboxApi {
             .request(Method::PUT, url)
             .header(CONTENT_TYPE, "application/octet-stream")
             .body(content.as_ref().to_vec());
-        self.send(request, CREATE_TIMEOUT, false).await?;
+        self.send(request, CREATE_TIMEOUT, MissingResponse::Reject, None)
+            .await?;
         Ok(())
     }
 
@@ -424,7 +489,7 @@ impl InstaboxApi {
         let request = self
             .request(Method::GET, url)
             .header(ACCEPT, "application/octet-stream");
-        self.send(request, CREATE_TIMEOUT, true)
+        self.send(request, CREATE_TIMEOUT, MissingResponse::Allow, Some(MAX_FILE_BYTES))
             .await?
             .ok_or_else(|| InstaboxApiError::FileNotFound(FileNotFoundError { path: path.to_owned() }))
     }
@@ -433,3 +498,6 @@ impl InstaboxApi {
         self.read_file(id, path).await
     }
 }
+
+#[cfg(test)]
+mod tests;

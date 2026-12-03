@@ -10,6 +10,10 @@ impl ApiErrorCode {
     pub fn parse(body: &[u8]) -> Option<Self> {
         let value: serde_json::Value = serde_json::from_slice(body).ok()?;
         let code = value["error"]["code"].as_str().or_else(|| value["error"].as_str())?;
+        Self::from_code(code)
+    }
+
+    pub(crate) fn from_code(code: &str) -> Option<Self> {
         let well_formed = !code.is_empty()
             && code.len() <= 64
             && code

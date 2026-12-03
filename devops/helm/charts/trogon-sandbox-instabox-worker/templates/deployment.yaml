@@ -5,6 +5,11 @@
 {{- fail "trogon-sandbox-instabox-worker.template is required when the worker is enabled" }}
 {{- end }}
 {{- $claim := required "trogon-sandbox-instabox-worker.persistence.existingClaim is required so pod replacement cannot orphan InstaBox machines" .Values.persistence.existingClaim }}
+{{- $mount := clean .Values.persistence.mountPath }}
+{{- $state := clean .Values.stateDir }}
+{{- if or (not (hasPrefix "/" $mount)) (eq $mount "/") (not (hasPrefix (printf "%s/" $mount) $state)) }}
+{{- fail "InstaBox stateDir must be a private subdirectory of persistence.mountPath" }}
+{{- end }}
 {{- if lt (int .Values.terminationGracePeriodSeconds) 360 }}
 {{- fail "trogon-sandbox-instabox-worker.terminationGracePeriodSeconds must be at least 360 so shutdown can drain and clean up" }}
 {{- end }}
@@ -25,6 +30,8 @@ spec:
       app.kubernetes.io/instance: {{ .Release.Name }}
   template:
     metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
       labels:
         {{- include "trogon-sandbox-instabox-worker.labels" . | nindent 8 }}
         sandbox.trogonai.io/egress-enforcement: {{ .Values.egressEnforcement | quote }}
@@ -63,13 +70,13 @@ spec:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
             - name: state
-              mountPath: {{ .Values.stateDir | quote }}
+              mountPath: {{ $mount | quote }}
           startupProbe:
             httpGet:
               path: /-/liveness
               port: private
             periodSeconds: 5
-            failureThreshold: 30
+            failureThreshold: {{ .Values.startupProbe.failureThreshold }}
           livenessProbe:
             httpGet:
               path: /-/liveness

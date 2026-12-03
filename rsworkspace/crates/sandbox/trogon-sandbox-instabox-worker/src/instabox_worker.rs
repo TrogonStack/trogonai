@@ -137,16 +137,15 @@ impl InstaboxWorker {
 
 async fn heartbeat(provider: &InstaboxProvider) -> WorkerHeartbeat {
     let profile = crate::capability_profile(&provider.config);
-    let max_concurrent_leases = u32::try_from(provider.config.max_leases()).unwrap_or(u32::MAX);
-    let current_leases = u32::try_from(provider.current_leases().await).unwrap_or(u32::MAX);
+    let capacity = provider.advertised_capacity().await;
     WorkerHeartbeat {
         worker_id: provider.dispatch_ledger().worker_id().clone(),
         dispatch_protocol: announced_dispatch_protocol(true),
         native_volume_bindings: Vec::new(),
         provider: ProviderKind::Instabox,
         capacity: WorkerCapacity {
-            max_concurrent_leases,
-            current_leases,
+            max_concurrent_leases: capacity.max_concurrent_leases,
+            current_leases: capacity.current_leases,
             capabilities: WorkerCapabilities::from(&profile),
         },
         emitted_at: SystemTime::now(),

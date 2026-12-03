@@ -57,6 +57,6 @@ pub struct Operation {
 impl Operation {
     pub fn failure_code(&self) -> Option<ApiErrorCode> {
         let code = self.error.as_ref()?.code.as_deref()?;
-        ApiErrorCode::parse(serde_json::json!({"error": {"code": code}}).to_string().as_bytes())
+        ApiErrorCode::from_code(code)
     }
 }

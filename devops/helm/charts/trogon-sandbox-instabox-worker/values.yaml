@@ -14,11 +14,15 @@ apiKeySecret:
 # accepts the identity the worker creates on its first run.
 workerId: ""
 # Durable worker identity, dispatch ledger and exclusive process lock.
-stateDir: /var/lib/trogon-sandbox-instabox
+stateDir: /var/lib/trogon-sandbox-instabox/state
 # Required when the worker is enabled. The claim must retain stateDir across
 # pod replacements: losing the owner identity orphans the machines it created.
 persistence:
   existingClaim: ""
+  mountPath: /var/lib/trogon-sandbox-instabox
+# The startup probe runs every 5 seconds while the worker recovers machines.
+startupProbe:
+  failureThreshold: 120
 # Must exceed the worker's 300 second drain timeout plus the time needed to
 # delete every owned machine during shutdown.
 terminationGracePeriodSeconds: 600

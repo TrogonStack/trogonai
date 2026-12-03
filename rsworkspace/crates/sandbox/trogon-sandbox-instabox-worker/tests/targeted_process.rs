@@ -10,9 +10,9 @@ use support::*;
 use tokio::process::{Child, Command};
 use trogon_nats::test_support::CoreTestServer;
 use trogon_sandbox_contract::{
-    CancelIntent, DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, LeaseId, ProviderCleanupRequest,
-    ProviderCleanupResponse, ProviderDispatchPayload, ProviderDispatchReply, ProviderKind, WorkerAuthorityRequest,
-    WorkerDispatchProtocol, WorkerHeartbeat,
+    CancelIntent, DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, LeaseError, LeaseId,
+    ProviderCleanupRequest, ProviderCleanupResponse, ProviderDispatchPayload, ProviderDispatchReply, ProviderKind,
+    WorkerAuthorityRequest, WorkerDispatchProtocol, WorkerHeartbeat, WriteFilesRequest, WriteFilesResponse,
 };
 use trogon_sandbox_protocol::{
     AUTH_HEADER, DispatchSigner, ENV_FENCE_FILE, ENV_PUBLIC_KEYS, ENV_PUBLIC_KEYS_FILE, ENV_VERIFY_MODE,
@@ -156,6 +156,57 @@ async fn a_worker_that_requires_signatures_announces_targeted_dispatch_and_runs_
         }
     );
     assert!(running.fake.machines().is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn file_transfer_disconnection_is_a_backend_denial() -> TestResult {
+    let signer = DispatchSigner::new("instabox-test", [42; 32]);
+    let running = start(Some(&signer)).await?;
+    let (dispatch, target) = running.granted(&signer).await?;
+    let subject = subjects::provider_write_files(ProviderKind::Instabox, &dispatch.lease_id);
+    let contents = serde_json::to_vec(&WriteFilesRequest {
+        lease_id: dispatch.lease_id.clone(),
+        files: Vec::new(),
+        as_user: None,
+    })?;
+    let scope = VerbScope {
+        tenant: dispatch.request.tenant,
+        lease_id: dispatch.lease_id,
+        worker_id: Some(target.worker_id),
+        attempt_id: Some(target.attempt_id),
+        epoch: target.epoch,
+    };
+    let mut headers = async_nats::HeaderMap::new();
+    headers.insert("Sandbox-Transfer", "chunks-v1");
+    headers.insert(AUTH_HEADER, signer.sign_verb(&subject, &contents, &scope)?);
+
+    let malformed = running
+        .client
+        .request_with_headers(subject.clone(), headers.clone(), bytes::Bytes::from_static(b"{}"))
+        .await?;
+    let malformed: WriteFilesResponse = serde_json::from_slice(&malformed.payload)?;
+    assert!(matches!(
+        malformed,
+        WriteFilesResponse::Denied(LeaseError::InvalidSpec { .. })
+    ));
+
+    let inbox = running.client.new_inbox();
+    let mut sender = running.client.subscribe(inbox.clone()).await?;
+    sender.unsubscribe().await?;
+    running.client.flush().await?;
+    let body = serde_json::to_vec(&serde_json::json!({"inbox": inbox, "length": contents.len(), "chunk_size": 16}))?;
+    headers.insert(AUTH_HEADER, signer.sign_verb(&subject, &contents, &scope)?);
+    let disconnected = running
+        .client
+        .request_with_headers(subject, headers, body.into())
+        .await?;
+    let disconnected: WriteFilesResponse = serde_json::from_slice(&disconnected.payload)?;
+    assert!(matches!(
+        disconnected,
+        WriteFilesResponse::Denied(LeaseError::Backend { .. })
+    ));
+    assert_eq!(running.fake.count("PUT", "/files"), 0);
     Ok(())
 }
 

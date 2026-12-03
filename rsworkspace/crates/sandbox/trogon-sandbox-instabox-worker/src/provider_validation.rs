@@ -13,6 +13,13 @@ impl InstaboxProvider {
         let spec = &request.spec;
         self.check_image(spec.image())?;
         ensure(
+            !request
+                .required_capabilities
+                .as_ref()
+                .is_some_and(|capabilities| capabilities.needs_cpu_time_limit.is_required()),
+            InstaboxProviderError::Rejected("cumulative CPU time limits are unavailable on InstaBox"),
+        )?;
+        ensure(
             spec.privileged() == PrivilegedAccess::Denied,
             InstaboxProviderError::Rejected("privileged access is unavailable on InstaBox"),
         )?;

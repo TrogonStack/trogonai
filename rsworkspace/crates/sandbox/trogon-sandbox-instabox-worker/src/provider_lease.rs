@@ -1,52 +1,36 @@
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use trogon_sandbox_contract::{
-    CancelIntent, LeaseAttemptIdentity, LeaseError, LeaseId, LeaseRequest, ProviderCleanupRequest,
-    ProviderCleanupResponse, ProviderDispatchPayload, ProviderKind, ProviderLease, TenantId,
+    CancelIntent, LeaseAttemptIdentity, LeaseId, LeaseRequest, ProviderCleanupRequest, ProviderCleanupResponse,
+    ProviderDispatchPayload, ProviderKind, ProviderLease, TenantId,
 };
 use trogon_sandbox_protocol::AttemptPhase;
 
 use crate::check::ensure;
-use crate::constants::{META_ATTEMPT, META_LEASE};
+use crate::constants::{META_ATTEMPT, META_LEASE, META_OWNER};
+use crate::lease_record::LeaseRecord;
 use crate::machine_size::MachineSize;
 use crate::{InstaboxProvider, InstaboxProviderError, MachineId};
-
-/// What the worker remembers about one held lease.
-#[derive(Clone)]
-pub(crate) struct LeaseRecord {
-    pub(crate) machine: MachineId,
-    pub(crate) cwd: String,
-    pub(crate) env: BTreeMap<String, String>,
-    pub(crate) public_urls: BTreeMap<u16, String>,
-}
-
-pub(crate) fn mutation_key(action: &str) -> String {
-    format!("instabox-{action}-{}", uuid::Uuid::new_v4().simple())
-}
-
-/// How a failed lease operation is reported to the caller.
-pub(crate) fn denial(lease: &LeaseId, error: &InstaboxProviderError) -> LeaseError {
-    match error {
-        InstaboxProviderError::NotHeld => LeaseError::LeaseNotFound {
-            lease_id: lease.clone(),
-        },
-        InstaboxProviderError::Rejected(reason) => LeaseError::InvalidSpec {
-            reason: (*reason).to_owned(),
-        },
-        other => LeaseError::Backend {
-            message: other.to_string(),
-        },
-    }
-}
 
 impl InstaboxProvider {
     /// Deletes every machine this worker owns. Returns how many were deleted.
     pub async fn recover(&self) -> Result<usize, InstaboxProviderError> {
         let _guard = self.allocation.lock().await;
+        self.recover_machines().await
+    }
+
+    async fn recover_machines(&self) -> Result<usize, InstaboxProviderError> {
+        let states = self.ledger.try_states().await?;
+        let mut assigned = states
+            .iter()
+            .filter(|state| !state.backend_cleaned)
+            .filter_map(|state| state.receipt.as_ref())
+            .map(|receipt| MachineId::new(receipt.sandbox_id.as_str()))
+            .collect::<Result<BTreeSet<_>, _>>()?;
         let mut count = 0;
-        for machine in self.api.list().await? {
+        for machine in self.api.list_matching_metadata(&[(META_OWNER, &self.owner)]).await? {
             if self.owns(&machine) {
-                for state in self.ledger.try_states().await? {
+                for state in &states {
                     if machine.metadata(META_ATTEMPT) == Some(state.identity.target.attempt_id.as_str())
                         && machine.metadata(META_LEASE) == Some(state.identity.lease_id.as_str())
                         && state.phase != AttemptPhase::Cleaned
@@ -55,15 +39,28 @@ impl InstaboxProvider {
                     }
                 }
                 self.destroy_owned(&machine.id).await?;
+                assigned.remove(&machine.id);
                 count += 1;
             }
+        }
+        // A list response alone cannot prove that an assigned machine is gone.
+        for machine in assigned {
+            count += usize::from(self.destroy_assigned(&machine).await?);
         }
         self.active.lock().await.clear();
         Ok(count)
     }
 
     pub async fn shutdown(&self) -> Result<(), InstaboxProviderError> {
-        self.recover().await.map(|_| ())
+        let _guard = self.allocation.lock().await;
+        self.recover_machines().await?;
+        let unresolved = self
+            .ledger
+            .try_states()
+            .await?
+            .into_iter()
+            .any(|state| state.allocation_started && !state.backend_cleaned && state.receipt.is_none());
+        ensure(!unresolved, InstaboxProviderError::Ambiguous)
     }
 
     pub(crate) async fn lease_inner(
@@ -83,8 +80,7 @@ impl InstaboxProvider {
         let public_urls = match self.publish_ports(&machine.id, request.spec.exposed_ports()).await {
             Ok(public_urls) => public_urls,
             Err(error) => {
-                let _ = self.destroy_owned(&machine.id).await;
-                return Err(error);
+                return Err(self.rollback_machine(&machine.id, identity, error, true).await);
             }
         };
         self.active.lock().await.insert(
@@ -196,7 +192,7 @@ impl InstaboxProvider {
                 if let Some(active) = self.active.lock().await.get(&state.identity.lease_id) {
                     ensure(active.machine == id, InstaboxProviderError::DifferentAttempt)?;
                 }
-                self.destroy_owned(&id).await?;
+                self.destroy_assigned(&id).await?;
                 self.active.lock().await.remove(&state.identity.lease_id);
                 Ok::<_, InstaboxProviderError>(())
             })
@@ -205,19 +201,5 @@ impl InstaboxProvider {
 
     pub(crate) async fn forget(&self, lease: &LeaseId) {
         self.active.lock().await.remove(lease);
-    }
-
-    pub(crate) async fn refuse(
-        &self,
-        identity: Option<&LeaseAttemptIdentity>,
-        error: impl Into<InstaboxProviderError>,
-    ) -> InstaboxProviderError {
-        if let Some(identity) = identity {
-            self.refused
-                .lock()
-                .await
-                .insert(identity.target.attempt_id.as_str().to_owned());
-        }
-        error.into()
     }
 }
