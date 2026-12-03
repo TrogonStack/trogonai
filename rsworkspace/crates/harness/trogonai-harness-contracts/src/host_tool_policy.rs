@@ -62,6 +62,7 @@ pub enum HostToolConcurrency {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum HostToolReplayPolicy {
     /// A started call must be inspected before another execution is requested.
+    /// An explicit rerun of a possibly executed call is refused.
     #[default]
     Never,
     /// The embedding promises repeating identical input is safe.
