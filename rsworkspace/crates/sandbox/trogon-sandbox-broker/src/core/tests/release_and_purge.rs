@@ -229,7 +229,7 @@ async fn a_refund_the_reconciler_already_took_is_not_applied_by_the_release() ->
         .await?;
     assert!(
         core.quota
-            .refund_release(&tenant, &lease_id, recorded_at, 30, 40, &AttemptQuotaLimits::built_in())
+            .refund_release(&tenant, &lease_id, recorded_at, 30, 40)
             .await?
     );
     assert_eq!(quota_held(&core, &tenant).await?, (30, 40, 1));
@@ -267,14 +267,7 @@ async fn a_refund_applied_before_the_marker_update_is_not_repeated() -> TestResu
     // marker's `pending_refund`.
     assert!(
         core.quota
-            .refund_release(
-                &tenant,
-                &lease_id,
-                marker.recorded_at,
-                30,
-                40,
-                &AttemptQuotaLimits::built_in()
-            )
+            .refund_release(&tenant, &lease_id, marker.recorded_at, 30, 40)
             .await?
     );
     assert_eq!(quota_held(&core, &tenant).await?, (30, 40, 1));

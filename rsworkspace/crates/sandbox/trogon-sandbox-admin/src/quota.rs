@@ -53,12 +53,7 @@ pub async fn show(
         what: "quota record",
         source,
     })?;
-    console.out(format_args!(
-        "cpu:  {} / {} seconds used",
-        record.cpu_seconds_used, record.cap_cpu_seconds
-    ))?;
-    console.out(format_args!(
-        "wall: {} / {} seconds used",
-        record.wall_seconds_used, record.cap_wall_seconds
-    ))
+    // Records hold usage only; the caps are the broker's configuration.
+    console.out(format_args!("cpu:  {} seconds used", record.cpu_seconds_used))?;
+    console.out(format_args!("wall: {} seconds used", record.wall_seconds_used))
 }

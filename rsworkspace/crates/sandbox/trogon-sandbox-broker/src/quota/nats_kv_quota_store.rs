@@ -9,13 +9,13 @@ use trogon_sandbox_contract::{AttemptQuotaReservation, LeaseError, LeaseId, Tena
 use trogon_sandbox_protocol::parse_tenant_scoped_kv_key;
 
 use super::attempt_budget::month_of;
-use super::attempt_quota_limits::AttemptQuotaLimits;
 use super::attempt_quota_receipt::AttemptQuotaPhase;
 use super::quota_keys::{legacy_quota_kv_key_for_month, nats_kv_keys, quota_kv_key_for_month};
+use super::quota_limits::QuotaLimits;
 use super::quota_record::{QuotaRecord, unix_seconds};
 use super::quota_store::QuotaStore;
 use super::quota_store_error::QuotaStoreError;
-use super::snapshot_quota::SnapshotQuota;
+use super::snapshot_usage::{SnapshotCaps, SnapshotUsage};
 use crate::constants::{LEGACY_SNAPSHOT_INVENTORY_BOUND, MAX_CAS_RETRIES, QUOTA_RETENTION};
 use crate::snapshot_accounting::SnapshotAccountingStore;
 
@@ -25,7 +25,7 @@ pub struct NatsKvQuotaStore {
     pub kv: kv::Store,
     snapshots: Arc<SnapshotAccountingStore>,
     snapshot_live: Arc<crate::snapshot_live::NatsKvLiveSnapshotStore>,
-    snapshot_defaults: SnapshotQuota,
+    snapshot_caps: SnapshotCaps,
     cas_retries: u8,
     settlement_cas_retries: u8,
     legacy_inventory_bound: usize,
@@ -51,15 +51,15 @@ impl NatsKvQuotaStore {
             kv,
             snapshots,
             snapshot_live,
-            snapshot_defaults: SnapshotQuota::default(),
+            snapshot_caps: SnapshotCaps::default(),
             cas_retries: MAX_CAS_RETRIES,
             settlement_cas_retries: MAX_CAS_RETRIES,
             legacy_inventory_bound: LEGACY_SNAPSHOT_INVENTORY_BOUND,
         })
     }
 
-    pub fn with_snapshot_defaults(mut self, defaults: SnapshotQuota) -> Self {
-        self.snapshot_defaults = defaults;
+    pub fn with_snapshot_caps(mut self, caps: SnapshotCaps) -> Self {
+        self.snapshot_caps = caps;
         self
     }
 
@@ -106,19 +106,13 @@ impl NatsKvQuotaStore {
         }
     }
 
-    /// Changes the tenant's record, creating it with the configured caps in `limits` when there is none.
-    async fn mutate_record<F>(
-        &self,
-        tenant: &TenantId,
-        limits: &AttemptQuotaLimits,
-        f: F,
-    ) -> Result<(), QuotaStoreError>
+    /// Changes the tenant's record, creating it when there is none.
+    async fn mutate_record<F>(&self, tenant: &TenantId, f: F) -> Result<(), QuotaStoreError>
     where
         F: FnMut(&mut QuotaRecord),
     {
         let (key, legacy) = nats_kv_keys(tenant);
-        self.mutate_record_at(&key, &legacy, Some(QuotaRecord::with_limits(limits)), f)
-            .await
+        self.mutate_record_at(&key, &legacy, true, f).await
     }
 
     /// Changes the tenant's record if it has one. For changes that only give usage back: a record created for one
@@ -128,18 +122,12 @@ impl NatsKvQuotaStore {
         F: FnMut(&mut QuotaRecord),
     {
         let (key, legacy) = nats_kv_keys(tenant);
-        self.mutate_record_at(&key, &legacy, None, f).await
+        self.mutate_record_at(&key, &legacy, false, f).await
     }
 
-    /// Changes the record at `key`, starting from `absent` when there is none. Without `absent`, a missing record
-    /// stays missing.
-    async fn mutate_record_at<F>(
-        &self,
-        key: &str,
-        legacy: &str,
-        absent: Option<QuotaRecord>,
-        mut f: F,
-    ) -> Result<(), QuotaStoreError>
+    /// Changes the record at `key`, starting from an empty one when there is none and `create` is set. Otherwise a
+    /// missing record stays missing.
+    async fn mutate_record_at<F>(&self, key: &str, legacy: &str, create: bool, mut f: F) -> Result<(), QuotaStoreError>
     where
         F: FnMut(&mut QuotaRecord),
     {
@@ -149,9 +137,10 @@ impl NatsKvQuotaStore {
             match self.entry_seeded(&key, &legacy).await {
                 Err(e) => return Err(e),
                 Ok(None) => {
-                    let Some(mut record) = absent.clone() else {
+                    if !create {
                         return Ok(());
-                    };
+                    }
+                    let mut record = QuotaRecord::default();
                     f(&mut record);
                     let payload = Bytes::from(serde_json::to_vec(&record)?);
                     match self.kv.create(&key, payload).await {
@@ -191,14 +180,14 @@ impl QuotaStore for NatsKvQuotaStore {
         Some(self.snapshot_live.clone())
     }
 
-    fn snapshot_defaults(&self) -> SnapshotQuota {
-        self.snapshot_defaults.clone()
+    fn snapshot_caps(&self) -> SnapshotCaps {
+        self.snapshot_caps
     }
     fn snapshot_store(&self) -> Option<Arc<SnapshotAccountingStore>> {
         Some(self.snapshots.clone())
     }
 
-    async fn legacy_snapshot_quota(&self, tenant: &TenantId) -> Result<Option<SnapshotQuota>, QuotaStoreError> {
+    async fn legacy_snapshot_usage(&self, tenant: &TenantId) -> Result<Option<SnapshotUsage>, QuotaStoreError> {
         if let Some(observed) = self
             .snapshots
             .legacy_observation(tenant)
@@ -208,12 +197,9 @@ impl QuotaStore for NatsKvQuotaStore {
             return Ok(Some(observed));
         }
         let current = self.read_record(tenant).await?.map(|record| record.snapshot);
-        if let Some(quota) = current
-            .as_ref()
-            .filter(|quota| quota.count_used != 0 || quota.bytes_used != 0)
-        {
+        if let Some(usage) = current.as_ref().filter(|usage| !usage.is_empty()) {
             self.snapshots
-                .quarantine_legacy(tenant, quota)
+                .quarantine_legacy(tenant, usage)
                 .await
                 .map_err(QuotaStoreError::LegacyQuarantine)?;
             return Ok(current);
@@ -239,7 +225,7 @@ impl QuotaStore for NatsKvQuotaStore {
                 && entry.operation == kv::Operation::Put
             {
                 let record: QuotaRecord = serde_json::from_slice(&entry.value)?;
-                if record.snapshot.count_used != 0 || record.snapshot.bytes_used != 0 {
+                if !record.snapshot.is_empty() {
                     self.snapshots
                         .quarantine_legacy(tenant, &record.snapshot)
                         .await
@@ -253,7 +239,7 @@ impl QuotaStore for NatsKvQuotaStore {
     async fn reserve_attempt(
         &self,
         reservation: &AttemptQuotaReservation,
-        limits: &AttemptQuotaLimits,
+        limits: &QuotaLimits,
     ) -> Result<(), LeaseError> {
         self.transition_attempt(reservation, limits, AttemptQuotaPhase::Held)
             .await
@@ -263,7 +249,7 @@ impl QuotaStore for NatsKvQuotaStore {
     async fn release_attempt(
         &self,
         reservation: &AttemptQuotaReservation,
-        limits: &AttemptQuotaLimits,
+        limits: &QuotaLimits,
     ) -> Result<bool, QuotaStoreError> {
         self.transition_attempt(reservation, limits, AttemptQuotaPhase::Released)
             .await
@@ -274,59 +260,41 @@ impl QuotaStore for NatsKvQuotaStore {
         tenant: &TenantId,
         cpu_seconds: u32,
         ttl_seconds: u32,
-        limits: &AttemptQuotaLimits,
+        limits: &QuotaLimits,
     ) -> Result<(), LeaseError> {
+        let backend = |message: String| LeaseError::Backend { message };
         let (key, legacy) = nats_kv_keys(tenant);
 
         for _ in 0..self.cas_retries {
-            match self.entry_seeded(&key, &legacy).await {
-                Err(e) => {
-                    return Err(LeaseError::Backend {
-                        message: format!("quota store read error: {e}"),
-                    });
-                }
-                Ok(None) => {
-                    let mut record = QuotaRecord::with_limits(limits);
-                    if record.would_exceed(cpu_seconds, ttl_seconds) {
-                        return Err(LeaseError::QuotaExceeded { tenant: tenant.clone() });
-                    }
-                    record.consume(cpu_seconds, ttl_seconds);
-                    let payload = serde_json::to_vec(&record).map_err(|e| LeaseError::Backend {
-                        message: format!("serialize error: {e}"),
-                    })?;
-                    match self.kv.create(&key, Bytes::from(payload)).await {
-                        Ok(_) => return Ok(()),
-                        Err(e) if e.kind() == kv::CreateErrorKind::AlreadyExists => continue,
-                        Err(e) => {
-                            return Err(LeaseError::Backend {
-                                message: format!("quota store write error: {e}"),
-                            });
-                        }
-                    }
-                }
-                Ok(Some(entry)) => {
-                    let mut record: QuotaRecord =
-                        serde_json::from_slice(&entry.value).map_err(|e| LeaseError::Backend {
-                            message: format!("deserialize error: {e}"),
-                        })?;
-                    if record.would_exceed(cpu_seconds, ttl_seconds) {
-                        return Err(LeaseError::QuotaExceeded { tenant: tenant.clone() });
-                    }
-                    record.consume(cpu_seconds, ttl_seconds);
-                    let payload = serde_json::to_vec(&record).map_err(|e| LeaseError::Backend {
-                        message: format!("serialize error: {e}"),
-                    })?;
-                    match self.kv.update(&key, Bytes::from(payload), entry.revision).await {
-                        Ok(_) => return Ok(()),
-                        Err(e) if e.kind() == kv::UpdateErrorKind::WrongLastRevision => continue,
-                        Err(e) => {
-                            return Err(LeaseError::Backend {
-                                message: format!("quota store write error: {e}"),
-                            });
-                        }
-                    }
-                }
+            let entry = self
+                .entry_seeded(&key, &legacy)
+                .await
+                .map_err(|e| backend(format!("quota store read error: {e}")))?;
+            let (mut record, revision) = match entry {
+                None => (QuotaRecord::default(), None),
+                Some(entry) => (
+                    serde_json::from_slice::<QuotaRecord>(&entry.value)
+                        .map_err(|e| backend(format!("deserialize error: {e}")))?,
+                    Some(entry.revision),
+                ),
+            };
+            if record.would_exceed(cpu_seconds, ttl_seconds, limits) {
+                return Err(LeaseError::QuotaExceeded { tenant: tenant.clone() });
             }
+            record.consume(cpu_seconds, ttl_seconds);
+            let payload =
+                Bytes::from(serde_json::to_vec(&record).map_err(|e| backend(format!("serialize error: {e}")))?);
+            let written = match revision {
+                None => match self.kv.create(&key, payload).await {
+                    Err(e) if e.kind() == kv::CreateErrorKind::AlreadyExists => continue,
+                    written => written.map(drop).map_err(|e| e.to_string()),
+                },
+                Some(revision) => match self.kv.update(&key, payload, revision).await {
+                    Err(e) if e.kind() == kv::UpdateErrorKind::WrongLastRevision => continue,
+                    written => written.map(drop).map_err(|e| e.to_string()),
+                },
+            };
+            return written.map_err(|e| backend(format!("quota store write error: {e}")));
         }
 
         Err(LeaseError::Backend {
@@ -363,13 +331,12 @@ impl QuotaStore for NatsKvQuotaStore {
         month_of_refund: SystemTime,
         cpu_seconds: u32,
         wall_seconds: u32,
-        limits: &AttemptQuotaLimits,
     ) -> Result<bool, QuotaStoreError> {
         let (year, month) = month_of(month_of_refund)?;
         let key = quota_kv_key_for_month(tenant, year, month);
         let legacy = legacy_quota_kv_key_for_month(tenant, year, month);
         let mut applied = false;
-        self.mutate_record_at(&key, &legacy, Some(QuotaRecord::with_limits(limits)), |record| {
+        self.mutate_record_at(&key, &legacy, true, |record| {
             applied = record.refund_release_once(release_id.as_str(), unix_seconds(), cpu_seconds, wall_seconds);
         })
         .await?;
@@ -379,7 +346,7 @@ impl QuotaStore for NatsKvQuotaStore {
     async fn quota_record(&self, tenant: &TenantId) -> Result<Option<QuotaRecord>, QuotaStoreError> {
         let current = self.read_record(tenant).await?;
         if let Some(record) = current.as_ref()
-            && (record.snapshot.count_used != 0 || record.snapshot.bytes_used != 0)
+            && !record.snapshot.is_empty()
         {
             self.snapshots
                 .quarantine_legacy(tenant, &record.snapshot)
@@ -393,15 +360,15 @@ impl QuotaStore for NatsKvQuotaStore {
             .map_err(QuotaStoreError::SnapshotAccounting)?
         {
             Some(snapshot) => {
-                let mut record = current.unwrap_or_else(QuotaRecord::on_demand);
+                let mut record = current.unwrap_or_default();
                 record.snapshot = snapshot;
                 Ok(Some(record))
             }
             None => {
                 if self
-                    .legacy_snapshot_quota(tenant)
+                    .legacy_snapshot_usage(tenant)
                     .await?
-                    .is_some_and(|quota| quota.count_used != 0 || quota.bytes_used != 0)
+                    .is_some_and(|usage| !usage.is_empty())
                 {
                     return Err(QuotaStoreError::LegacyUsageRequiresReconciliation);
                 }
@@ -418,23 +385,20 @@ impl QuotaStore for NatsKvQuotaStore {
             .unwrap_or(0))
     }
 
-    async fn check_active_lease_cap(&self, tenant: &TenantId) -> Result<(), LeaseError> {
-        match self.read_record(tenant).await {
-            Ok(Some(record)) if record.at_active_lease_cap() => Err(LeaseError::TooManyActiveLeases {
+    async fn check_active_lease_cap(&self, tenant: &TenantId, limits: &QuotaLimits) -> Result<(), LeaseError> {
+        // A tenant with no record this month holds nothing, which the caps still judge.
+        match self.read_record(tenant).await.map(Option::unwrap_or_default) {
+            Ok(record) if record.at_active_lease_cap(limits) => Err(LeaseError::TooManyActiveLeases {
                 tenant: tenant.clone(),
-                cap: record.active_lease_cap,
+                cap: limits.active,
             }),
             Ok(_) => Ok(()),
             Err(e) => Err(LeaseError::Backend { message: e.to_string() }),
         }
     }
 
-    async fn increment_active_leases(
-        &self,
-        tenant: &TenantId,
-        limits: &AttemptQuotaLimits,
-    ) -> Result<(), QuotaStoreError> {
-        self.mutate_record(tenant, limits, |record| {
+    async fn increment_active_leases(&self, tenant: &TenantId) -> Result<(), QuotaStoreError> {
+        self.mutate_record(tenant, |record| {
             record.increment_active_leases();
         })
         .await
@@ -447,82 +411,14 @@ impl QuotaStore for NatsKvQuotaStore {
         .await
     }
 
-    async fn record_snapshot_published(
+    async fn check_prewarm_dispatch(
         &self,
         tenant: &TenantId,
-        bytes: u64,
-        default_snapshot: SnapshotQuota,
+        cpu_seconds: u32,
+        limits: &QuotaLimits,
     ) -> Result<(), LeaseError> {
-        let (key, legacy) = nats_kv_keys(tenant);
-        let defaults = default_snapshot;
-
-        for _ in 0..self.cas_retries {
-            match self.entry_seeded(&key, &legacy).await {
-                Err(e) => {
-                    return Err(LeaseError::Backend {
-                        message: format!("quota store read error: {e}"),
-                    });
-                }
-                Ok(None) => {
-                    let mut record = QuotaRecord::on_demand();
-                    record.snapshot = defaults.clone();
-                    if record.snapshot.would_exceed_publish(bytes) {
-                        return Err(LeaseError::SnapshotQuotaExceeded { tenant: tenant.clone() });
-                    }
-                    record.snapshot.record_publish(bytes);
-                    let payload = serde_json::to_vec(&record).map_err(|e| LeaseError::Backend {
-                        message: format!("serialize error: {e}"),
-                    })?;
-                    match self.kv.create(&key, Bytes::from(payload)).await {
-                        Ok(_) => return Ok(()),
-                        Err(e) if e.kind() == kv::CreateErrorKind::AlreadyExists => continue,
-                        Err(e) => {
-                            return Err(LeaseError::Backend {
-                                message: format!("quota store write error: {e}"),
-                            });
-                        }
-                    }
-                }
-                Ok(Some(entry)) => {
-                    let mut record: QuotaRecord =
-                        serde_json::from_slice(&entry.value).map_err(|e| LeaseError::Backend {
-                            message: format!("deserialize error: {e}"),
-                        })?;
-                    if record.snapshot.would_exceed_publish(bytes) {
-                        return Err(LeaseError::SnapshotQuotaExceeded { tenant: tenant.clone() });
-                    }
-                    record.snapshot.record_publish(bytes);
-                    let payload = serde_json::to_vec(&record).map_err(|e| LeaseError::Backend {
-                        message: format!("serialize error: {e}"),
-                    })?;
-                    match self.kv.update(&key, Bytes::from(payload), entry.revision).await {
-                        Ok(_) => return Ok(()),
-                        Err(e) if e.kind() == kv::UpdateErrorKind::WrongLastRevision => continue,
-                        Err(e) => {
-                            return Err(LeaseError::Backend {
-                                message: format!("quota store write error: {e}"),
-                            });
-                        }
-                    }
-                }
-            }
-        }
-
-        Err(LeaseError::Backend {
-            message: "quota store CAS failed after max retries".to_string(),
-        })
-    }
-
-    async fn record_snapshot_deleted(&self, tenant: &TenantId, bytes: u64) -> Result<(), QuotaStoreError> {
-        self.mutate_existing_record(tenant, |record| {
-            record.snapshot.record_delete(bytes);
-        })
-        .await
-    }
-
-    async fn check_prewarm_dispatch(&self, tenant: &TenantId, cpu_seconds: u32) -> Result<(), LeaseError> {
-        match self.read_record(tenant).await {
-            Ok(Some(record)) if record.prewarm.would_exceed_dispatch(cpu_seconds) => {
+        match self.read_record(tenant).await.map(Option::unwrap_or_default) {
+            Ok(record) if record.prewarm.would_exceed_dispatch(cpu_seconds, limits) => {
                 Err(LeaseError::PrewarmQuotaExceeded { tenant: tenant.clone() })
             }
             Ok(_) => Ok(()),
@@ -530,13 +426,8 @@ impl QuotaStore for NatsKvQuotaStore {
         }
     }
 
-    async fn record_prewarm_dispatch(
-        &self,
-        tenant: &TenantId,
-        cpu_seconds: u32,
-        limits: &AttemptQuotaLimits,
-    ) -> Result<(), QuotaStoreError> {
-        self.mutate_record(tenant, limits, |record| {
+    async fn record_prewarm_dispatch(&self, tenant: &TenantId, cpu_seconds: u32) -> Result<(), QuotaStoreError> {
+        self.mutate_record(tenant, |record| {
             record.prewarm.record_dispatch(cpu_seconds);
         })
         .await

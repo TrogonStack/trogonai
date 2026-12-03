@@ -314,7 +314,7 @@ async fn sweeper(
         accounting.seal(&reservation).await.accepted()?;
         let event = accounting.publication(&reservation).await.accepted()?;
         accounting
-            .apply_publication(&event, crate::quota::SnapshotQuota::default(), None)
+            .apply_publication(&event, crate::quota::SnapshotCaps::default(), None)
             .await
             .accepted()?;
     }
