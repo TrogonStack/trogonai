@@ -210,6 +210,14 @@ impl Fixture {
         };
         Ok(vec![
             (subjects::lease_delete(&lease), body(&delete)?),
+            (
+                subjects::LEASE_DELETE_WORKSPACE_RESERVATION_REQUEST.to_owned(),
+                body(&trogon_sandbox_contract::DeleteWorkspaceReservationRequest {
+                    tenant: tenant.clone(),
+                    creation_key: trogon_sandbox_contract::LeaseRequestKey::new("workspace-reservation")?,
+                    workspace_path: "/srv/workspaces/slot".into(),
+                })?,
+            ),
             (subjects::lease_stop(&lease), body(&stop)?),
             (subjects::lease_pause(&lease), body(&pause)?),
             (subjects::lease_resume(&lease), body(&resume)?),

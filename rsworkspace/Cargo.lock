@@ -12168,6 +12168,7 @@ dependencies = [
  "trogon-sandbox-contract",
  "trogon-sandbox-file-ops",
  "trogon-sandbox-protocol",
+ "trogon-sandbox-workspace-index",
  "trogon-std",
  "uuid",
 ]
@@ -12268,10 +12269,12 @@ dependencies = [
  "futures",
  "hex",
  "ipnet",
+ "libc",
  "object_store",
  "prometheus",
  "proptest",
  "regex",
+ "reqwest 0.12.28",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -12287,6 +12290,7 @@ dependencies = [
  "trogon-sandbox-observability",
  "trogon-sandbox-oci",
  "trogon-sandbox-protocol",
+ "trogon-sandbox-workspace-slots",
  "trogon-std",
  "url",
  "uuid",
@@ -12515,12 +12519,14 @@ dependencies = [
  "trogon-nats",
  "trogon-sandbox-actor-agent",
  "trogon-sandbox-auth",
+ "trogon-sandbox-client",
  "trogon-sandbox-conformance",
  "trogon-sandbox-contract",
  "trogon-sandbox-darwin-runtime",
  "trogon-sandbox-dev",
  "trogon-sandbox-observability",
  "trogon-sandbox-protocol",
+ "trogon-sandbox-workspace-slots",
  "trogon-std",
 ]
 
@@ -12652,6 +12658,7 @@ dependencies = [
  "trogon-sandbox-providers",
  "trogon-sandbox-ssh-gateway",
  "trogon-sandbox-volumes",
+ "trogon-sandbox-workspace-slots",
  "trogon-std",
  "uuid",
  "zeroize",
@@ -13425,6 +13432,7 @@ dependencies = [
  "trogon-sandbox-ssh-gateway",
  "trogon-sandbox-volumes",
  "trogon-sandbox-windows-fence",
+ "trogon-sandbox-workspace-slots",
  "trogon-std",
  "uuid",
  "which 8.0.6",
@@ -13647,6 +13655,46 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "trogon-std",
+]
+
+[[package]]
+name = "trogon-sandbox-workspace-index"
+version = "0.1.0"
+dependencies = [
+ "git2",
+ "rustix 1.1.6",
+ "serde",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
+ "trogon-std",
+]
+
+[[package]]
+name = "trogon-sandbox-workspace-slots"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-nats",
+ "clap",
+ "fs2",
+ "futures",
+ "hex",
+ "libc",
+ "rustix 1.1.6",
+ "serde",
+ "serde_json",
+ "sha2 0.11.1",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "trogon-nats",
+ "trogon-sandbox-contract",
+ "trogon-sandbox-protocol",
+ "trogon-sandbox-workspace-index",
+ "trogon-std",
+ "url",
+ "uuid",
 ]
 
 [[package]]

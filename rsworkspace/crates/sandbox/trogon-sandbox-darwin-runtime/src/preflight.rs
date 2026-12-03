@@ -29,6 +29,10 @@ struct HostReport {
     live_mount: bool,
     #[serde(default)]
     metal: bool,
+    #[serde(default)]
+    model_relay: bool,
+    #[serde(default)]
+    git_relay: bool,
     cold_disk_snapshot: bool,
 }
 
@@ -57,6 +61,14 @@ pub(crate) async fn check(manifest: &Manifest) -> Result<Backend> {
         ensure!(
             !manifest.metal || report.metal,
             "host cannot provide the configured Metal device"
+        );
+        ensure!(
+            manifest.model_relay.is_none() || report.model_relay,
+            "host cannot provide the configured model relay"
+        );
+        ensure!(
+            manifest.git_relay.is_none() || report.git_relay,
+            "host cannot provide the configured Git relay"
         );
         ensure!(
             manifest.cold_disk_snapshots.is_none() || report.cold_disk_snapshot,

@@ -147,6 +147,31 @@ fn deriving_from_a_policy_never_lowers_an_explicit_egress_minimum() -> TestResul
 }
 
 #[test]
+fn only_an_explicit_darwin_relay_request_uses_the_exact_guest_gate() -> TestResult {
+    let relay: NetworkPolicy = serde_json::from_value(serde_json::json!({"user_defined": {
+        "rules":[], "allow_ranges":["192.0.2.1:8180"], "deny_ranges":[], "opaque_tunnels":"allow"
+    }}))?;
+    let guest =
+        serde_json::from_value(serde_json::json!({"os":"darwin","architecture":"arm64","execution_mode":"native"}))?;
+    let mut request = edit_request_spec(make_network_policy_request(relay)?, |parts| {
+        parts.platform.guest = Some(guest);
+    })?;
+    request.provider_pref = vec![ProviderKind::DarwinVm];
+    let exact = infer_capability_requirements(&request).ok_or("missing requirements")?;
+    assert!(!exact.needs_cidr_allowlist.is_required());
+    assert_eq!(exact.min_egress_enforcement, Some(EgressEnforcementLevel::Mandatory));
+
+    let generic = cidr_only()?;
+    let broader = edit_request_spec(request.clone(), |parts| parts.network_policy = Some(generic))?;
+    request.provider_pref.push(ProviderKind::LocalDocker);
+    for different in [request, broader] {
+        let inferred = infer_capability_requirements(&different).ok_or("missing requirements")?;
+        assert!(inferred.needs_cidr_allowlist.is_required());
+    }
+    Ok(())
+}
+
+#[test]
 fn an_unenforcing_profile_accepts_requirements_that_ask_for_no_egress_feature() {
     assert!(unenforcing_profile().satisfies(&CapabilityRequirements::default()));
 }

@@ -21,10 +21,12 @@ fn doctor_preserves_the_preflight_schema_and_unsupported_capabilities() -> io::R
             "available",
             "backend",
             "cold_disk_snapshot",
+            "git_relay",
             "guest_arch",
             "live_mount",
             "memory_restore",
-            "metal"
+            "metal",
+            "model_relay"
         ]
     );
     assert_eq!(report["guest_arch"], "arm64");
@@ -34,6 +36,8 @@ fn doctor_preserves_the_preflight_schema_and_unsupported_capabilities() -> io::R
         .ok_or_else(|| io::Error::other("doctor availability must be boolean"))?;
     assert_eq!(report["cold_disk_snapshot"], available);
     assert_eq!(report["live_mount"], available);
+    assert_eq!(report["model_relay"], available);
+    assert_eq!(report["git_relay"], available);
     if !available {
         assert_eq!(report["metal"], false);
     }

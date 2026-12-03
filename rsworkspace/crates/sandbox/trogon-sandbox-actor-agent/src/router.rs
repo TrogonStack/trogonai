@@ -5,8 +5,8 @@ use axum::middleware::from_fn_with_state;
 use axum::routing::{any, get, post};
 
 use crate::handlers::{
-    bind, exec, exec_kill, exec_poll, exec_write_stdin, files_read, files_write, group_membership, groups_create,
-    identity, proxy, readyz, terminal_op, terminal_open, users_create,
+    bind, exec, exec_detached_stream, exec_kill, exec_poll, exec_write_stdin, files_read, files_write,
+    group_membership, groups_create, identity, proxy, readyz, terminal_op, terminal_open, users_create,
 };
 use crate::protocol_admission::admit_protocol;
 use crate::{
@@ -32,8 +32,17 @@ pub fn vsock_router(state: Arc<AgentState>) -> Router {
 
 /// Dedicated worker control surface for an authenticated guest connection.
 pub fn control_router(state: Arc<AgentState>) -> Router {
+    let routes = agent_routes();
+    #[cfg(target_os = "macos")]
+    let routes = routes.route(
+        crate::PREPARE_WORKSPACE_PATH,
+        post(crate::workspace_startup::prepare).layer(axum::extract::DefaultBodyLimit::max(
+            trogon_sandbox_workspace_index::MAX_INDEX_PREPARATION_BYTES,
+        )),
+    );
     request_limits(
-        agent_routes()
+        routes
+            .route(crate::EXEC_DETACHED_STREAM_PATH, post(exec_detached_stream))
             .route(crate::APPLICATION_PORTS_PATH, post(crate::application_http::declare))
             .route(
                 crate::APPLICATION_HTTP_PATH,

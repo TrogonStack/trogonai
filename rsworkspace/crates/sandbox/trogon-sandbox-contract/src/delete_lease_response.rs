@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{LeaseError, OperationId};
+use crate::{LeaseError, LeaseId, OperationId};
 
 /// Outcome of a [`DeleteLeaseRequest`](crate::DeleteLeaseRequest), tagged by `outcome`.
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
@@ -12,4 +12,13 @@ pub enum DeleteLeaseResponse {
         operation_id: Option<OperationId>,
     },
     Denied(LeaseError),
+}
+
+/// Delete wire reply. Only a successful managed workspace delete confirms the exact lease ID.
+#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeleteLeaseReply {
+    #[serde(flatten)]
+    pub response: DeleteLeaseResponse,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirmed_lease_id: Option<LeaseId>,
 }

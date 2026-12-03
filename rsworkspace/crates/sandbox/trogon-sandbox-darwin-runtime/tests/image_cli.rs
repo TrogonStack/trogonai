@@ -74,6 +74,43 @@ async fn native_workspace_grants_require_positive_host_preflight() -> Result<()>
     Ok(())
 }
 
+#[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+#[tokio::test]
+async fn configured_model_relay_requires_a_matching_host_binary() -> Result<()> {
+    for report_support in [None, Some(false), Some(true)] {
+        let dir = tempfile::tempdir()?;
+        let mut command = image_command(dir.path())?;
+        let mut report = json!({
+            "available":true, "backend":"apple_virtualization", "guest_arch":"arm64",
+            "cold_disk_snapshot":false, "live_mount":true
+        });
+        if let Some(value) = report_support {
+            report["model_relay"] = json!(value);
+        }
+        let host = dir.path().join("host");
+        fs::write(&host, format!("#!/bin/sh\necho '{report}'\n"))?;
+        fs::set_permissions(&host, fs::Permissions::from_mode(0o700))?;
+        let output = command
+            .args([
+                "--model-relay-tenant",
+                "test-tenant",
+                "--model-relay-host-port",
+                "18080",
+            ])
+            .output()?;
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let path = dir.path().join("worker.json");
+        let manifest: Value = serde_json::from_slice(&fs::read(&path)?)?;
+        assert_eq!(
+            manifest["model_relay"],
+            json!({"tenant":"test-tenant", "host_port":18080})
+        );
+        let runtime = DarwinRuntime::from_manifest(&path, dir.path()).await?;
+        assert_eq!(runtime.preflight().await.is_ok(), report_support == Some(true));
+    }
+    Ok(())
+}
+
 #[test]
 fn bounded_snapshots_and_tenant_mounts_are_written_without_overwriting_a_manifest() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -118,6 +155,26 @@ fn bounded_snapshots_and_tenant_mounts_are_written_without_overwriting_a_manifes
     );
     assert!(!command.output()?.status.success());
     assert_eq!(fs::read(file)?, original);
+    Ok(())
+}
+
+#[test]
+fn writable_workspace_ancestor_is_refused() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    fs::create_dir_all(dir.path().join("workspaces/project"))?;
+    fs::write(
+        dir.path().join("shares.json"),
+        serde_json::to_vec(&json!([
+            {"tenant":"build", "directory":"workspaces", "writable":true},
+            {"tenant":"review", "directory":"workspaces/project"},
+        ]))?,
+    )?;
+    let output = image_command(dir.path())?
+        .args(["--workspace-shares", "shares.json"])
+        .output()?;
+    assert!(!output.status.success(), "accepted nested workspace grants");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("writable workspace grant contains another grant"));
+    assert!(!dir.path().join("worker.json").exists());
     Ok(())
 }
 

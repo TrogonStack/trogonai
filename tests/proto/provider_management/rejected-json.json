@@ -89,5 +89,35 @@
       "observedAt": "2026-12-02T00:00:00Z"
     },
     "diagnostic": "required field"
+  },
+  {
+    "name": "managed-oauth2-accessToken-not-authorable",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderAuthenticationSpecification",
+    "message": {
+      "managedOauth2": {
+        "presentation": {
+          "bearerToken": {}
+        },
+        "accessToken": ""
+      }
+    },
+    "unknownFields": [
+      "/managedOauth2/accessToken"
+    ]
+  },
+  {
+    "name": "managed-oauth2-refreshToken-not-authorable",
+    "type": "trogonai.model_access.provider_management.v1alpha1.ProviderAuthenticationSpecification",
+    "message": {
+      "managedOauth2": {
+        "presentation": {
+          "bearerToken": {}
+        },
+        "refreshToken": ""
+      }
+    },
+    "unknownFields": [
+      "/managedOauth2/refreshToken"
+    ]
   }
 ]

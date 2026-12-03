@@ -111,6 +111,22 @@ async fn host_mount_under_allowed_prefix_is_granted() -> TestResult {
 }
 
 #[tokio::test]
+async fn host_mount_with_noncanonical_spelling_is_denied() -> TestResult {
+    let core = host_mount_core(CoreParts::new(Arc::new(MockBus {
+        provider_response: mock_provider_response()?,
+    })))
+    .await?;
+
+    let req = make_host_mount_request(vec![ProviderKind::Mock], "/srv/workspaces/acme//repo")?;
+    let response = core.handle_lease_request(req).await;
+    assert!(
+        matches!(response, LeaseResponse::Denied(LeaseError::InvalidSpec { .. })),
+        "expected InvalidSpec, got {response:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn host_mount_outside_allowed_prefix_is_denied() -> TestResult {
     let core = host_mount_core(CoreParts::new(Arc::new(MockBus {
         provider_response: mock_provider_response()?,

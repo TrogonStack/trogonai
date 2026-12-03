@@ -307,6 +307,10 @@ const CLIENT_SUBSCRIPTIONS: &[(&str, ClientVerb)] = &[
     ("TENANT_USAGE_REQUEST", ClientVerb::TenantUsage),
     ("TENANT_LIMITS_REQUEST", ClientVerb::TenantLimits),
     ("LEASE_DELETE_FILTER", ClientVerb::DeleteLease),
+    (
+        "LEASE_DELETE_WORKSPACE_RESERVATION_REQUEST",
+        ClientVerb::DeleteWorkspaceReservation,
+    ),
     ("LEASE_STOP_FILTER", ClientVerb::StopLease),
     ("LEASE_PAUSE_FILTER", ClientVerb::PauseLease),
     ("LEASE_RESUME_FILTER", ClientVerb::ResumeLease),

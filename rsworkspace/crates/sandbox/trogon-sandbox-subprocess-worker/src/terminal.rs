@@ -24,6 +24,7 @@ use nix::unistd::Pid;
 use tokio::io::unix::AsyncFd;
 use tokio::process::Child;
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::{TaskTracker, task_tracker::TaskTrackerToken};
 use tracing::warn;
 use trogon_sandbox_contract::{
     LeaseId, ProviderKind, TerminalError, TerminalId, TerminalOp, TerminalOutput, TerminalRequest, TerminalResponse,
@@ -35,7 +36,7 @@ use trogon_sandbox_protocol::{
 };
 use trogon_std::env::ReadEnv;
 
-use crate::constants::{DEFAULT_SHELL, DEFAULT_TERM, HANGUP_GRACE, INPUT_WRITE_TIMEOUT};
+use crate::constants::{DEFAULT_SHELL, DEFAULT_TERM, HANGUP_GRACE, INPUT_WRITE_TIMEOUT, TERMINATION_POLL};
 use crate::isolation::{IsolationBackend, LaunchedProcess, TerminalStdio};
 use crate::launch::LaunchSpec;
 use crate::placeholders::{PlaceholderHold, PlaceholderLedger};
@@ -72,10 +73,12 @@ struct LeaseTarget {
     spec: LaunchSpec,
     backend: Arc<dyn IsolationBackend>,
     preview: Option<crate::port_forward::LeasePreview>,
+    processes: Arc<TaskTracker>,
 }
 
 struct Terminal {
     lease_id: LeaseId,
+    processes: Arc<TaskTracker>,
     /// The command's process group: it is a session leader, so its pid.
     pgid: Pid,
     master: Arc<AsyncFd<OwnedFd>>,
@@ -134,7 +137,15 @@ impl SubprocessTerminals {
         backend: Arc<dyn IsolationBackend>,
         preview: Option<crate::port_forward::LeasePreview>,
     ) {
-        let replaced = locked(&self.leases).insert(lease_id.clone(), Arc::new(LeaseTarget { spec, backend, preview }));
+        let replaced = locked(&self.leases).insert(
+            lease_id.clone(),
+            Arc::new(LeaseTarget {
+                spec,
+                backend,
+                preview,
+                processes: Arc::new(TaskTracker::new()),
+            }),
+        );
         if let Some(replaced) = replaced
             && let Some(preview) = &replaced.preview
         {
@@ -151,20 +162,27 @@ impl SubprocessTerminals {
     pub async fn forget_lease(&self, lease_id: &LeaseId) {
         let (target, terminals) = {
             let mut leases = locked(&self.leases);
-            let target = leases.remove(lease_id);
+            let Some(target) = leases.remove(lease_id) else {
+                return;
+            };
+            target.processes.close();
             let terminals: Vec<(TerminalId, Arc<Terminal>)> = locked(&self.terminals)
                 .iter()
-                .filter(|(_, t)| t.lease_id == *lease_id)
+                .filter(|(_, terminal)| Arc::ptr_eq(&terminal.processes, &target.processes))
                 .map(|(id, terminal)| (id.clone(), terminal.clone()))
                 .collect();
             (target, terminals)
         };
-        if let Some(preview) = target.as_ref().and_then(|target| target.preview.as_ref()) {
+        if let Some(preview) = &target.preview {
             preview.revoke();
+        }
+        for (_, terminal) in &terminals {
+            terminal.stop.cancel();
         }
         for (id, terminal) in terminals {
             self.finish(&id, &terminal, None).await;
         }
+        target.processes.wait().await;
     }
 
     pub fn open_count(&self, lease_id: &LeaseId) -> usize {
@@ -200,8 +218,19 @@ impl SubprocessTerminals {
             } => {
                 let size = (cols.get(), rows.get());
                 let command: Vec<String> = cmd.iter().map(|arg| arg.as_str().to_owned()).collect();
-                let opened = (command.as_slice(), env, cwd.as_deref());
-                self.open(&req.lease_id, id, size, opened, *resume_from).await
+                let (lease, id, env, cwd, resume_from) =
+                    (lease.clone(), id.clone(), env.clone(), cwd.clone(), *resume_from);
+                let terminals = self.clone();
+                tokio::spawn(async move {
+                    let opened = (command.as_slice(), &env, cwd.as_deref());
+                    terminals.open(&lease, &id, size, opened, resume_from).await
+                })
+                .await
+                .unwrap_or_else(|error| {
+                    TerminalResponse::Failed(TerminalError::SpawnFailed {
+                        reason: error.to_string(),
+                    })
+                })
             }
             TerminalOp::Input { data } => {
                 let bytes = match terminal_input_bytes(data) {
@@ -308,10 +337,14 @@ impl SubprocessTerminals {
         if let Err(reason) = check_open(env, cwd) {
             return TerminalResponse::Failed(TerminalError::InvalidRequest { reason });
         }
-        let Some(target) = locked(&self.leases).get(lease_id).cloned() else {
-            return TerminalResponse::Failed(TerminalError::SpawnFailed {
-                reason: "the worker holds no process for this lease".to_string(),
-            });
+        let (target, process) = {
+            let leases = locked(&self.leases);
+            let Some(target) = leases.get(lease_id) else {
+                return TerminalResponse::Failed(TerminalError::SpawnFailed {
+                    reason: "the worker holds no process for this lease".to_string(),
+                });
+            };
+            (target.clone(), target.processes.token())
         };
         let spawn_failed = |reason: String| TerminalResponse::Failed(TerminalError::SpawnFailed { reason });
 
@@ -343,7 +376,7 @@ impl SubprocessTerminals {
                 Ok(membership) => membership,
                 Err(error) => {
                     let pgid = Pid::from_raw(i32::try_from(launched.pid).unwrap_or(0));
-                    tokio::spawn(reap(launched, pgid, hold, true));
+                    reap_in_background(launched, pgid, hold, process);
                     return spawn_failed(format!("retaining terminal preview authority: {error}"));
                 }
             },
@@ -355,12 +388,13 @@ impl SubprocessTerminals {
             Ok(m) => Arc::new(m),
             Err(e) => {
                 let pgid = Pid::from_raw(i32::try_from(launched.pid).unwrap_or(0));
-                tokio::spawn(reap(launched, pgid, hold, true));
+                reap_in_background(launched, pgid, hold, process);
                 return spawn_failed(format!("watching the pseudo-terminal: {e}"));
             }
         };
         let terminal = Arc::new(Terminal {
             lease_id: lease_id.clone(),
+            processes: target.processes.clone(),
             pgid: Pid::from_raw(i32::try_from(launched.pid).unwrap_or(0)),
             master,
             input: tokio::sync::Mutex::new(()),
@@ -386,10 +420,15 @@ impl SubprocessTerminals {
         if !admitted {
             let pgid = terminal.pgid;
             drop(terminal);
-            tokio::spawn(reap(launched, pgid, hold, true));
+            reap_in_background(launched, pgid, hold, process);
             return spawn_failed("the lease ended while its terminal was starting".into());
         }
-        tokio::spawn(Arc::clone(self).pump(id.clone(), terminal, launched, hold));
+        let terminals = self.clone();
+        let pump_id = id.clone();
+        tokio::spawn(async move {
+            let _process = process;
+            terminals.pump(pump_id, terminal, launched, hold).await;
+        });
         TerminalResponse::Opened {
             terminal_id: id.clone(),
         }
@@ -457,33 +496,54 @@ impl SubprocessTerminals {
     ) {
         let mut buf = vec![0u8; MAX_TERMINAL_OUTPUT_CHUNK_BYTES];
         let closed = loop {
-            let n = tokio::select! {
+            tokio::select! {
+                biased;
                 _ = terminal.stop.cancelled() => break true,
-                n = read_some(&terminal.master, &mut buf) => n,
-            };
-            // EOF, or EIO once no process holds the slave: the command ended.
-            let Ok(n) = n else { break false };
-            if n == 0 {
-                break false;
-            }
-            {
-                let mut seq = terminal.seq.lock().await;
-                let Some(next) = seq.as_mut() else { break true };
-                locked(&terminal.replay).push(*next, &buf[..n]);
-                match terminal_data_frame(*next, &buf[..n]) {
-                    Ok(frame) => publish(self.sink.as_ref(), &id, &frame).await,
-                    Err(error) => warn!(%error, "terminal output could not be encoded"),
-                }
-                *next += 1;
-            }
-            if terminal.activity.due(Instant::now()) {
-                let subject = worker_lease_activity(&terminal.lease_id);
-                self.sink.publish(subject, Bytes::new()).await;
+                closed = self.pump_frame(&id, &terminal, &mut buf) => {
+                    if let Some(closed) = closed {
+                        break closed;
+                    }
+                },
             }
         };
         let code = reap(launched, terminal.pgid, hold, closed).await;
         self.finish(&id, &terminal, code).await;
     }
+
+    async fn pump_frame(&self, id: &TerminalId, terminal: &Terminal, buf: &mut [u8]) -> Option<bool> {
+        // EOF, or EIO once no process holds the slave: the command ended.
+        let Ok(n) = read_some(&terminal.master, buf).await else {
+            return Some(false);
+        };
+        if n == 0 {
+            return Some(false);
+        }
+        {
+            let mut seq = terminal.seq.lock().await;
+            let Some(next) = seq.as_mut() else {
+                return Some(true);
+            };
+            let sequence = *next;
+            *next += 1;
+            locked(&terminal.replay).push(sequence, &buf[..n]);
+            match terminal_data_frame(sequence, &buf[..n]) {
+                Ok(frame) => publish(self.sink.as_ref(), id, &frame).await,
+                Err(error) => warn!(%error, "terminal output could not be encoded"),
+            }
+        }
+        if terminal.activity.due(Instant::now()) {
+            let subject = worker_lease_activity(&terminal.lease_id);
+            self.sink.publish(subject, Bytes::new()).await;
+        }
+        None
+    }
+}
+
+fn reap_in_background(launched: LaunchedProcess, pgid: Pid, hold: PlaceholderHold, process: TaskTrackerToken) {
+    tokio::spawn(async move {
+        let _process = process;
+        reap(launched, pgid, hold, true).await;
+    });
 }
 
 /// Waits for the command to end, hanging it up first when `hang_up`, and
@@ -495,12 +555,14 @@ async fn reap(launched: LaunchedProcess, pgid: Pid, hold: PlaceholderHold, hang_
         monitors,
         ..
     } = launched;
-    if hang_up {
-        signal_group(pgid, Signal::SIGHUP);
-    }
     let mut guard = child.lock().await;
     let code = match guard.as_mut() {
-        Some(proc) => wait_or_kill(proc, pgid, hang_up).await,
+        Some(proc) => {
+            if hang_up && proc.id().is_some() {
+                signal_group(pgid, Signal::SIGHUP);
+            }
+            wait_or_kill(proc, pgid, hang_up).await
+        }
         None => None,
     };
     drop(guard);
@@ -512,16 +574,20 @@ async fn reap(launched: LaunchedProcess, pgid: Pid, hold: PlaceholderHold, hang_
 
 async fn wait_or_kill(proc: &mut Child, pgid: Pid, hung_up: bool) -> Option<i32> {
     let grace = if hung_up { HANGUP_GRACE } else { HANGUP_GRACE * 2 };
-    let status = match tokio::time::timeout(grace, proc.wait()).await {
-        Ok(status) => status,
-        Err(_) => {
-            signal_group(pgid, Signal::SIGKILL);
-            let _ = proc.start_kill();
-            proc.wait().await
+    match tokio::time::timeout(grace, proc.wait()).await {
+        Ok(Ok(status)) => return status.code(),
+        Ok(Err(error)) => warn!(%error, "waiting for terminal process failed"),
+        Err(_) => {}
+    }
+    signal_group(pgid, Signal::SIGKILL);
+    loop {
+        let _ = proc.start_kill();
+        match proc.wait().await {
+            Ok(status) => return status.code(),
+            Err(error) => warn!(%error, "terminal process termination remains unconfirmed"),
         }
-    };
-    // A command killed by a signal has no exit code, as the wire type says.
-    status.ok().and_then(|s| s.code())
+        tokio::time::sleep(TERMINATION_POLL).await;
+    }
 }
 
 /// Signals the command's whole process group. Best effort: a group that

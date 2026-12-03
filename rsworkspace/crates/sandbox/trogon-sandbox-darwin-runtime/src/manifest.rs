@@ -1,15 +1,23 @@
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 use std::fs::File;
 use std::io::Read;
+use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, ensure};
 use aws_lc_rs::digest::{Context as DigestContext, SHA256};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::os::unix::fs::MetadataExt;
 use trogon_sandbox_contract::{
-    Digest, GuestArchitecture, GuestExecutionMode, GuestOs, GuestRuntime, NetworkPolicy, OciImageRef, PlatformOptions,
-    ProviderDispatchPayload, SandboxImage, WorkspaceSource,
+    DarwinGuestRelays, Digest, GitCredentialOperation, GuestArchitecture, GuestExecutionMode, GuestOs, GuestRuntime,
+    HostMountAccess, LeaseAttemptIdentity, NetworkPolicy, OciImageRef, PlatformOptions, ProviderDispatchPayload,
+    ProviderKind, SandboxImage, TenantId, WorkspaceSource,
 };
+
+use crate::git_relay::GitRelay;
+use crate::model_relay::ModelRelay;
+use crate::workspace_directory::WorkspaceDirectory;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -99,16 +107,48 @@ pub struct WorkspaceShare {
     directory: PathBuf,
     #[serde(default)]
     writable: bool,
+    #[serde(skip)]
+    parent: Option<Arc<WorkspaceDirectory>>,
 }
 
 impl WorkspaceShare {
     pub fn load_grants(path: &Path) -> Result<Vec<Self>> {
         let mut grants: Vec<Self> = read_config(path)?;
         let base = path.parent().context("missing grant file directory")?;
-        for grant in &mut grants {
-            grant.resolve_directory(base)?;
-        }
+        Self::resolve_grants(&mut grants, base)?;
         Ok(grants)
+    }
+
+    fn resolve_grants(grants: &mut [Self], base: &Path) -> Result<()> {
+        let mut parents: HashMap<PathBuf, Arc<WorkspaceDirectory>> = HashMap::new();
+        let mut writable = HashSet::new();
+        for grant in grants.iter_mut() {
+            grant.resolve_directory(base)?;
+            let parent = grant
+                .directory
+                .parent()
+                .context("workspace grant requires a directory parent")?;
+            let pinned = match parents.entry(parent.to_owned()) {
+                Entry::Occupied(entry) => Arc::clone(entry.get()),
+                Entry::Vacant(entry) => Arc::clone(entry.insert(Arc::new(WorkspaceDirectory::open(parent)?))),
+            };
+            grant.parent = Some(pinned);
+            if grant.writable {
+                writable.insert(WorkspaceDirectory::open(&grant.directory)?.identity()?);
+            }
+        }
+        if !writable.is_empty() {
+            for grant in grants {
+                for ancestor in grant.directory.ancestors().skip(1) {
+                    let metadata = ancestor.metadata()?;
+                    ensure!(
+                        !writable.contains(&(metadata.dev(), metadata.ino())),
+                        "writable workspace grant contains another grant"
+                    );
+                }
+            }
+        }
+        Ok(())
     }
 
     fn resolve_directory(&mut self, base: &Path) -> Result<()> {
@@ -124,12 +164,23 @@ impl WorkspaceShare {
         ensure!(self.directory.is_dir(), "workspace grant must name a directory");
         Ok(())
     }
+
+    fn lock_directory(&self) -> Result<WorkspaceDirectory> {
+        self.parent
+            .as_ref()
+            .context("workspace grant parent is unverified")?
+            .lock_child(&self.directory)
+            .context("unable to bind workspace to the granted directory")
+    }
 }
 
-pub(crate) struct LaunchResources<'a> {
+pub(crate) struct LaunchResources {
     pub cpus: u32,
     pub metal: bool,
-    pub share: Option<(&'a Path, bool)>,
+    pub share: Option<(WorkspaceDirectory, HostMountAccess)>,
+    pub model_relay_port: Option<NonZeroU16>,
+    pub git_fetch_socket: Option<PathBuf>,
+    pub git_push_socket: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -153,12 +204,38 @@ pub(crate) struct Manifest {
     #[serde(default)]
     pub application_preview: bool,
     #[serde(default)]
+    pub(crate) model_relay: Option<ModelRelay>,
+    #[serde(default)]
+    pub(crate) git_relay: Option<GitRelay>,
+    #[serde(default)]
     pub metal: bool,
     #[serde(skip)]
     disk_capacity_mib: Option<std::num::NonZeroU32>,
 }
 
 impl Manifest {
+    pub(crate) fn verify_workspace_pool(&self, tenant: &TenantId, root: &Path, paths: &[PathBuf]) -> Result<()> {
+        for grant in &self.shares {
+            if grant.directory.starts_with(root) || root.starts_with(&grant.directory) {
+                ensure!(
+                    &grant.tenant == tenant && grant.writable && paths.contains(&grant.directory),
+                    "workspace pool overlaps another manifest grant: {}",
+                    grant.directory.display()
+                );
+            }
+        }
+        for path in paths {
+            ensure!(
+                self.shares
+                    .iter()
+                    .any(|grant| &grant.tenant == tenant && grant.writable && &grant.directory == path),
+                "workspace slot requires an exact writable manifest grant: {}",
+                path.display()
+            );
+        }
+        Ok(())
+    }
+
     pub(crate) fn snapshot_compatibility(&self) -> Result<String> {
         let record = serde_json::to_vec(&(
             "darwin-vz-cold-v1",
@@ -195,9 +272,18 @@ impl Manifest {
             !this.metal || cfg!(all(target_os = "macos", target_arch = "aarch64")),
             "Metal requires Apple Silicon macOS"
         );
-        for grant in &mut this.shares {
-            grant.resolve_directory(parent)?;
+        ensure!(
+            this.model_relay.is_none() || cfg!(all(target_os = "macos", target_arch = "aarch64")),
+            "model relay requires Apple Silicon macOS"
+        );
+        if let Some(relay) = &mut this.git_relay {
+            ensure!(
+                cfg!(all(target_os = "macos", target_arch = "aarch64")),
+                "Git relay requires Apple Silicon macOS"
+            );
+            relay.resolve_root()?;
         }
+        WorkspaceShare::resolve_grants(&mut this.shares, parent)?;
         let bytes = this.disk.path.metadata()?.len();
         if bytes.is_multiple_of(1 << 20) {
             this.disk_capacity_mib = u32::try_from(bytes >> 20).ok().and_then(std::num::NonZeroU32::new);
@@ -222,6 +308,8 @@ impl Manifest {
                     )
                 })
                 .collect(),
+            model_relay: self.model_relay.as_ref().map(ModelRelay::grant),
+            git_relay: self.git_relay.as_ref().map(GitRelay::grant),
         }
     }
 
@@ -234,7 +322,7 @@ impl Manifest {
         }
     }
 
-    pub fn validate(&self, payload: &ProviderDispatchPayload) -> Result<LaunchResources<'_>> {
+    pub fn validate(&self, payload: &ProviderDispatchPayload) -> Result<LaunchResources> {
         for asset in [&self.host, &self.kernel, &self.initrd, &self.disk] {
             asset.check_identity()?;
         }
@@ -254,10 +342,53 @@ impl Manifest {
             ..Default::default()
         };
         ensure!(spec.platform() == &options, "unsupported platform options");
-        ensure!(
-            matches!(spec.network_policy(), None | Some(NetworkPolicy::DenyAll)),
-            "unsupported guest network policy"
-        );
+        let requested_relays = match spec.network_policy() {
+            None | Some(NetworkPolicy::DenyAll) => DarwinGuestRelays::default(),
+            Some(_) if matches!(spec.image(), SandboxImage::Registry { .. }) => {
+                DarwinGuestRelays::requested_by(request).context("unsupported guest network policy")?
+            }
+            Some(_) => anyhow::bail!("unsupported guest network policy"),
+        };
+        let model_relay_port = if requested_relays.model {
+            let policy = spec
+                .network_policy()
+                .context("model relay requires an exact network policy")?;
+            let relay = self
+                .model_relay
+                .as_ref()
+                .filter(|relay| relay.grant().permits(&request.tenant, policy))
+                .context("no model relay grant for this tenant and policy")?;
+            Some(relay.host_port)
+        } else {
+            None
+        };
+        let (git_fetch_socket, git_push_socket) = if requested_relays.wants_git() {
+            ensure!(
+                matches!(spec.workspace(), WorkspaceSource::HostMount { .. }),
+                "Git relay requires an owned workspace"
+            );
+            let relay = self
+                .git_relay
+                .as_ref()
+                .context("no configured Git relay for this worker")?;
+            let identity = LeaseAttemptIdentity {
+                lease_id: payload.lease_id.clone(),
+                provider: ProviderKind::DarwinVm,
+                target: payload.target.clone().context("Git relay requires targeted dispatch")?,
+            };
+            (
+                requested_relays
+                    .git_fetch
+                    .then(|| relay.socket(&request.tenant, &identity, GitCredentialOperation::Fetch))
+                    .transpose()?,
+                requested_relays
+                    .git_push
+                    .then(|| relay.socket(&request.tenant, &identity, GitCredentialOperation::Push))
+                    .transpose()?,
+            )
+        } else {
+            (None, None)
+        };
         let share = match spec.workspace() {
             WorkspaceSource::Empty(_) => None,
             WorkspaceSource::HostMount { path, access } => {
@@ -266,15 +397,11 @@ impl Manifest {
                     .iter()
                     .find(|g| {
                         g.tenant == request.tenant
-                            && g.directory == Path::new(path)
+                            && g.directory.as_os_str() == Path::new(path).as_os_str()
                             && (access.is_read_only() || g.writable)
                     })
                     .context("no workspace grant for this tenant, directory and access")?;
-                ensure!(
-                    grant.directory.canonicalize()? == grant.directory,
-                    "workspace grant path changed"
-                );
-                Some((grant.directory.as_path(), !access.is_read_only()))
+                Some((grant, *access))
             }
             _ => anyhow::bail!("unsupported guest workspace source"),
         };
@@ -324,10 +451,18 @@ impl Manifest {
                 .platform()
                 .guest
                 .is_some_and(|guest| guest.accelerator == Some(trogon_sandbox_contract::GuestAccelerator::Metal)),
-            share,
+            share: match share {
+                Some((grant, access)) => Some((grant.lock_directory()?, access)),
+                None => None,
+            },
+            model_relay_port,
+            git_fetch_socket,
+            git_push_socket,
         })
     }
 }
 
+#[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+mod model_relay_tests;
 #[cfg(all(test, target_os = "macos"))]
 mod snapshot_compatibility_tests;

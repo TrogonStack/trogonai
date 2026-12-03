@@ -2,6 +2,8 @@ use super::*;
 
 pub struct DockerWorkerProvider {
     pub(super) dispatch_ledger: Option<Arc<trogon_sandbox_protocol::AttemptLedger>>,
+    #[cfg(unix)]
+    pub(super) workspace_slots: Option<Arc<crate::workspace_slots::WorkspaceSlots>>,
     pub(super) intake_ready: AtomicBool,
     pub(super) intake_notify: tokio::sync::Notify,
     pub(super) command_runtime: Option<Arc<command_runtime::CommandRuntime>>,
@@ -97,6 +99,8 @@ impl DockerWorkerProvider {
             .context("connect to the Docker socket for exec, file and ssh operations")?;
         Ok(Self {
             dispatch_ledger: None,
+            #[cfg(unix)]
+            workspace_slots: None,
             intake_ready: AtomicBool::new(false),
             intake_notify: tokio::sync::Notify::new(),
             command_runtime: None,
@@ -141,6 +145,25 @@ impl DockerWorkerProvider {
             watch_feeds: Arc::default(),
             rollback_state: RollbackStateStore::disabled(),
         })
+    }
+
+    #[cfg(unix)]
+    pub fn with_workspace_slots(mut self, slots: crate::workspace_slots::WorkspaceSlots) -> Self {
+        self.workspace_slots = Some(Arc::new(slots));
+        self
+    }
+
+    #[cfg(unix)]
+    pub async fn reconcile_workspace_slots(&self, after_startup_sweep: bool) -> anyhow::Result<()> {
+        let Some(slots) = &self.workspace_slots else {
+            return Ok(());
+        };
+        let ledger = self
+            .dispatch_ledger()
+            .context("Docker workspace slots require targeted dispatch")?;
+        slots
+            .reconcile(&self.docker, self.inner.engine().as_ref(), ledger, after_startup_sweep)
+            .await
     }
 
     /// Scopes temporary checkpoint image tags to this worker's owner, so a later

@@ -88,10 +88,10 @@ pub use crate::r#gen::trogonai::secrets;
 #[cfg(feature = "evaluation")]
 pub mod evaluation;
 
-#[cfg(feature = "policy")]
+#[cfg(any(feature = "policy", feature = "model-access"))]
 pub use crate::r#gen::trogonai::connections;
 
-#[cfg(feature = "policy")]
+#[cfg(any(feature = "policy", feature = "model-access"))]
 pub use crate::r#gen::trogonai::projects;
 
 #[cfg(any(feature = "policy", feature = "model-access", feature = "evaluation"))]

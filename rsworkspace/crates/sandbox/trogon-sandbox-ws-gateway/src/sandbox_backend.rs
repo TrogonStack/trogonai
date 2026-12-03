@@ -6,21 +6,22 @@ use serde_json::Value;
 use std::time::SystemTime;
 use tokio_util::sync::CancellationToken;
 use trogon_sandbox_client::ClientError;
+use trogon_sandbox_contract::DeleteWorkspaceReservationRequest;
 use trogon_sandbox_contract::{
     AccountLimits, CancelCommandLaunchRequest, CancelCommandLaunchResponse, CancelOperationRequest,
     CancelOperationResponse, CheckpointId, CreateSandboxGroupResponse, CreateSandboxUserResponse, DeleteEntityResponse,
     DeleteNamedSandboxResponse, DeleteSnapshotTagResponse, Digest, DriveId, DriveRecord, DriveStorage, EntityRef,
     ExecutionId, FileOpRequest, FileOpResponse, GetEntityResponse, GetLeaseByNameResponse, GetSandboxDomainResponse,
     GroupMembershipAction, KillCommandResponse, LeaseError, LeaseGranted, LeaseId, LeaseName, LeaseReleasedReason,
-    LeaseRequest, LeaseUsage, ListEntitiesRequest, ListEntitiesResponse, ListProcessesResponse, NativeHandleResponse,
-    NativeSnapshotAcceptance, NativeSnapshotDeleteResponse, NativeSnapshotRef, NetworkPolicy, OperationCapabilities,
-    OperationId, OperationRecord, PauseLeaseResponse, PollCommandResponse, ProcessName, ReadLogsRequest,
-    ReadLogsResponse, ReadyPorts, ReapLeasesRequest, ReapLeasesResponse, RestartCommandRequest, RestartCommandResponse,
-    ResumeLeaseResponse, RunCommandRequest, SandboxFileWrite, SandboxGroupName, SandboxTags, SandboxUserName,
-    SnapshotDeleteResponse, SnapshotGetResponse, SnapshotLeaseResponse, SnapshotTagHistoryResponse, SnapshotTagName,
-    SnapshotTreeResponse, SshAccessResponse, StdinChunk, StdinEof, StdinSeq, StopCommandRequest, StopCommandResponse,
-    SuspendLeaseResponse, SuspendRequestLevel, TenantId, TenantUsage, TerminalId, TerminalOp, TerminalResponse,
-    UnixSignal, WaitReadyResponse, WaitSandboxReadyResponse, WakeLeaseResponse, WriteStdinResponse,
+    LeaseRequest, LeaseRequestKey, LeaseUsage, ListEntitiesRequest, ListEntitiesResponse, ListProcessesResponse,
+    NativeHandleResponse, NativeSnapshotAcceptance, NativeSnapshotDeleteResponse, NativeSnapshotRef, NetworkPolicy,
+    OperationCapabilities, OperationId, OperationRecord, PauseLeaseResponse, PollCommandResponse, ProcessName,
+    ReadLogsRequest, ReadLogsResponse, ReadyPorts, ReapLeasesRequest, ReapLeasesResponse, RestartCommandRequest,
+    RestartCommandResponse, ResumeLeaseResponse, RunCommandRequest, SandboxFileWrite, SandboxGroupName, SandboxTags,
+    SandboxUserName, SnapshotDeleteResponse, SnapshotGetResponse, SnapshotLeaseResponse, SnapshotTagHistoryResponse,
+    SnapshotTagName, SnapshotTreeResponse, SshAccessResponse, StdinChunk, StdinEof, StdinSeq, StopCommandRequest,
+    StopCommandResponse, SuspendLeaseResponse, SuspendRequestLevel, TenantId, TenantUsage, TerminalId, TerminalOp,
+    TerminalResponse, UnixSignal, WaitReadyResponse, WaitSandboxReadyResponse, WakeLeaseResponse, WriteStdinResponse,
 };
 
 use crate::empty_listing::empty_listing;
@@ -170,6 +171,20 @@ pub trait SandboxBackend: Send + Sync {
 
     /// Permanently deletes `lease_id`, purging any resumable state.
     async fn delete_lease(&self, api_key: &str, tenant: TenantId, lease_id: &LeaseId) -> Result<(), ClientError>;
+
+    async fn delete_workspace_lease(
+        &self,
+        api_key: &str,
+        tenant: TenantId,
+        lease_id: &LeaseId,
+        creation_key: &LeaseRequestKey,
+    ) -> Result<(), ClientError>;
+
+    async fn delete_workspace_reservation(
+        &self,
+        api_key: &str,
+        request: &DeleteWorkspaceReservationRequest,
+    ) -> Result<LeaseId, ClientError>;
 
     /// Extends `lease_id`'s wall-clock deadline by `additional_seconds`.
     async fn extend_lease_timeout(

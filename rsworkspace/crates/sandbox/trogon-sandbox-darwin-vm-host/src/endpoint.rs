@@ -1,19 +1,24 @@
 use std::collections::BTreeMap;
 use std::hash::BuildHasher as _;
 use std::io::{self, ErrorKind, Read, Write};
-use std::net::{Ipv4Addr, Shutdown, SocketAddrV4, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, Shutdown, SocketAddrV4, TcpListener};
 use std::num::NonZeroU16;
 use std::os::unix::net::UnixDatagram;
+use std::path::PathBuf;
 use std::time::Instant as Clock;
 
 use smoltcp::iface::{Config, Interface, PollIngressSingleResult, SocketHandle, SocketSet};
 use smoltcp::socket::tcp;
 use smoltcp::time::Instant;
 use smoltcp::wire::{EthernetAddress, IpCidr};
+use socket2::Socket;
 
 use crate::ethernet::Ethernet;
 
-use crate::constants::{BUFFER_SIZE, MAX_CONNECTIONS};
+use crate::constants::{BUFFER_SIZE, FIRST_CONTROL_PORT, MAX_CONNECTIONS};
+
+mod guest_tcp_relay;
+use guest_tcp_relay::{GuestTcpRelay, RelayDestination};
 
 pub(crate) struct Endpoint {
     network: Ethernet,
@@ -24,16 +29,23 @@ pub(crate) struct Endpoint {
     destination: (Ipv4Addr, u16),
     start: Clock,
     next_port: u16,
+    relays: Vec<GuestTcpRelay>,
 }
 
 struct Client {
-    socket: TcpStream,
+    socket: Socket,
     handle: SocketHandle,
     write_closed: bool,
 }
 
 impl Endpoint {
-    pub(crate) fn new(socket: UnixDatagram, host: Ipv4Addr, guest: Ipv4Addr, port: NonZeroU16) -> io::Result<Self> {
+    pub(crate) fn new(
+        socket: UnixDatagram,
+        host: Ipv4Addr,
+        guest: Ipv4Addr,
+        port: NonZeroU16,
+        model_relay_ports: Option<(NonZeroU16, NonZeroU16)>,
+    ) -> io::Result<Self> {
         if host == guest
             || host.octets()[..3] != guest.octets()[..3]
             || [host, guest].iter().any(|ip| {
@@ -56,16 +68,55 @@ impl Endpoint {
         assign_address(&mut iface, host)?;
         let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))?;
         listener.set_nonblocking(true)?;
+        let mut sockets = SocketSet::new(Vec::new());
+        let mut relays = Vec::new();
+        if let Some((guest_port, host_port)) = model_relay_ports {
+            relays.push(GuestTcpRelay::new(
+                &mut sockets,
+                host,
+                guest,
+                guest_port,
+                RelayDestination::Loopback(host_port),
+            )?);
+        }
         Ok(Self {
             network,
             iface,
-            sockets: SocketSet::new(Vec::new()),
+            sockets,
             clients: BTreeMap::new(),
             listener,
             destination: (guest, port.get()),
             start: Clock::now(),
-            next_port: 49152,
+            next_port: FIRST_CONTROL_PORT,
+            relays,
         })
+    }
+
+    pub(crate) fn attach_unix_relay(
+        &mut self,
+        host: Ipv4Addr,
+        guest_port: NonZeroU16,
+        socket: PathBuf,
+    ) -> io::Result<()> {
+        let guest = self.destination.0;
+        if !socket.is_absolute()
+            || guest_port.get() == self.destination.1
+            || self.relays.iter().any(|relay| relay.guest_port() == guest_port.get())
+        {
+            return Err(io::Error::new(
+                ErrorKind::InvalidInput,
+                "invalid Unix relay path or port",
+            ));
+        }
+        socket2::SockAddr::unix(&socket)?;
+        self.relays.push(GuestTcpRelay::new(
+            &mut self.sockets,
+            host,
+            guest,
+            guest_port,
+            RelayDestination::Unix(socket),
+        )?);
+        Ok(())
     }
 
     #[cfg(target_os = "macos")]
@@ -94,6 +145,9 @@ impl Endpoint {
                 break;
             }
         }
+        for relay in &mut self.relays {
+            relay.poll(&mut self.sockets)?;
+        }
         for _ in self.clients.len()..MAX_CONNECTIONS {
             let tcp = match self.listener.accept() {
                 Ok((tcp, _)) => tcp,
@@ -104,7 +158,7 @@ impl Endpoint {
             tcp.set_nodelay(true)?;
             let local = loop {
                 let candidate = self.next_port;
-                self.next_port = self.next_port.checked_add(1).unwrap_or(49152);
+                self.next_port = self.next_port.checked_add(1).unwrap_or(FIRST_CONTROL_PORT);
                 if !self.clients.contains_key(&candidate) {
                     break candidate;
                 }
@@ -118,7 +172,7 @@ impl Endpoint {
             self.clients.insert(
                 local,
                 Client {
-                    socket: tcp,
+                    socket: tcp.into(),
                     handle: self.sockets.add(outbound),
                     write_closed: false,
                 },

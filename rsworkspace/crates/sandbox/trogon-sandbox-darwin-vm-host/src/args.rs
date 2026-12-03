@@ -42,8 +42,12 @@ pub(crate) struct Args {
     #[arg(long)]
     pub(crate) serial_log: Option<PathBuf>,
     /// Worker-authorized live directory. Mounted by the guest using tag "workspace".
-    #[arg(long)]
+    #[arg(long, requires_all = ["share_device", "share_inode"])]
     pub(crate) share_dir: Option<PathBuf>,
+    #[arg(long, requires = "share_dir")]
+    pub(crate) share_device: Option<u64>,
+    #[arg(long, requires = "share_dir")]
+    pub(crate) share_inode: Option<u64>,
     #[arg(long, requires = "share_dir")]
     pub(crate) share_writable: bool,
     /// Attach the bounded Metal compute device to a compatible operator image.
@@ -57,4 +61,16 @@ pub(crate) struct Args {
     pub(crate) host_ipv4: Ipv4Addr,
     #[arg(long, default_value = "8110")]
     pub(crate) guest_agent_port: NonZeroU16,
+    #[arg(long, requires = "model_relay_host_port", conflicts_with = "snapshot_dir")]
+    pub(crate) model_relay_guest_port: Option<NonZeroU16>,
+    #[arg(long, requires = "model_relay_guest_port")]
+    pub(crate) model_relay_host_port: Option<NonZeroU16>,
+    #[arg(long, requires = "git_fetch_relay_port", conflicts_with = "snapshot_dir")]
+    pub(crate) git_fetch_relay_socket: Option<PathBuf>,
+    #[arg(long, requires = "git_fetch_relay_socket")]
+    pub(crate) git_fetch_relay_port: Option<NonZeroU16>,
+    #[arg(long, requires = "git_push_relay_port", conflicts_with = "snapshot_dir")]
+    pub(crate) git_push_relay_socket: Option<PathBuf>,
+    #[arg(long, requires = "git_push_relay_socket")]
+    pub(crate) git_push_relay_port: Option<NonZeroU16>,
 }

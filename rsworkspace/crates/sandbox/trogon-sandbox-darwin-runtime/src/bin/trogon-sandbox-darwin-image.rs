@@ -1,5 +1,5 @@
 use std::io::Write;
-use std::num::{NonZeroU32, NonZeroU64};
+use std::num::{NonZeroU16, NonZeroU32, NonZeroU64};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, ensure};
@@ -10,8 +10,10 @@ mod image_artifact;
 mod image_manifest;
 use image_artifact::ImageArtifact;
 use image_manifest::ImageManifest;
-use trogon_sandbox_contract::OciImageRef;
-use trogon_sandbox_darwin_runtime::{ColdDiskSnapshots, MAX_MANIFEST_BYTES, WorkspaceShare, digest_boot_file};
+use trogon_sandbox_contract::{OciImageRef, TenantId};
+use trogon_sandbox_darwin_runtime::{
+    ColdDiskSnapshots, GitRelay, MAX_MANIFEST_BYTES, ModelRelay, WorkspaceShare, digest_boot_file,
+};
 
 #[derive(Parser)]
 #[command(about = "Create a worker manifest from local, operator-approved Darwin boot assets")]
@@ -37,6 +39,18 @@ struct Args {
     /// The guest accepts a lease-specific declaration of application HTTP ports.
     #[arg(long)]
     application_preview: bool,
+    /// Tenant that may request the isolated guest model relay.
+    #[arg(long, requires = "model_relay_host_port")]
+    model_relay_tenant: Option<String>,
+    /// Port of the dedicated operator model relay listening on host IPv4 loopback.
+    #[arg(long, requires = "model_relay_tenant")]
+    model_relay_host_port: Option<NonZeroU16>,
+    /// Tenant that may request the broker-owned Git relay.
+    #[arg(long, requires = "git_relay_socket_root")]
+    git_relay_tenant: Option<String>,
+    /// Private directory shared with the broker for per-attempt Unix listeners.
+    #[arg(long, requires = "git_relay_tenant")]
+    git_relay_socket_root: Option<PathBuf>,
     /// Allow callers to request a native Metal compute device on this worker.
     #[arg(long)]
     metal: bool,
@@ -97,6 +111,21 @@ fn main() -> Result<()> {
             .transpose()?,
         structured_file_ops: args.structured_file_ops.then_some(true),
         application_preview: args.application_preview.then_some(true),
+        model_relay: args
+            .model_relay_tenant
+            .zip(args.model_relay_host_port)
+            .map(|(tenant, port)| TenantId::new(tenant).map(|tenant| ModelRelay::new(tenant, port)))
+            .transpose()?,
+        git_relay: args
+            .git_relay_tenant
+            .zip(args.git_relay_socket_root)
+            .map(|(tenant, socket_root)| -> Result<GitRelay> {
+                Ok(GitRelay {
+                    tenant: TenantId::new(tenant)?,
+                    socket_root: socket_root.canonicalize()?,
+                })
+            })
+            .transpose()?,
         metal: args.metal.then_some(true),
         cold_disk_snapshots: cold_snapshots.then_some(ColdDiskSnapshots {
             retention_seconds: args.cold_snapshot_retention_seconds,
