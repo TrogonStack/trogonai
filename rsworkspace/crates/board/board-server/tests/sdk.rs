@@ -15,6 +15,8 @@ mod comments_tests;
 use board_runtime::test_support as common;
 #[path = "sdk/connector_sources.rs"]
 mod connector_sources_tests;
+#[path = "sdk/source_import.rs"]
+mod source_import_tests;
 #[path = "sdk/connector_sync_access.rs"]
 mod connector_sync_access_tests;
 #[path = "sdk/discovery.rs"]
