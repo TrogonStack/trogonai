@@ -1,5 +1,11 @@
 load("//.config/bazel:rust.bzl", "workspace_crate")
 
 workspace_crate(
+    guest_components = {
+        "trogonai-reference-hook-second": {"directory": "test-fixtures", "allow_imports": "^\\s*import trogonstack:trogonai-hook/types@0[.]2[.]0;$"},
+        "trogonai-reference-hook-invalid": {"directory": "test-fixtures", "allow_imports": "^\\s*import trogonstack:trogonai-hook/types@0[.]2[.]0;$"},
+        "trogonai-reference-hook-observer-only": {"directory": "test-fixtures", "allow_imports": "^\\s*import trogonstack:trogonai-hook/types@0[.]2[.]0;$"},
+        "trogonai-reference-hook-status": {"directory": "test-fixtures", "allow_imports": "^\\s*import trogonstack:trogonai-hook/(types|multiplexer)@0[.]2[.]0;$"},
+    },
     compile_data = ["//rsworkspace:wit"],
 )
