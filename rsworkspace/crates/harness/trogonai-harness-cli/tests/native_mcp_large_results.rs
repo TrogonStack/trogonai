@@ -106,6 +106,33 @@ fn result(request: &Value, id: &str) -> String {
         .to_owned()
 }
 
+/// The script that reads the tail of the `large` result back in the same turn,
+/// and the handle its complete envelope is filed under.
+fn tail_read_script(text: &str, id: &'static str) -> (Vec<Reply>, trogonai_harness_tools::result_store::ResultHandle) {
+    let envelope = format!(
+        "{{\"server\":\"bulk\",\"tool\":\"mcp_bulk_large\",\"result\":{}}}",
+        json!({"content":[{"type":"text","text":text}]})
+    );
+    let handle = trogonai_harness_tools::result_store::ResultHandle::for_call("large", "mcp_bulk_large", &envelope);
+    let mut script = replies();
+    script.insert(3, Reply::Tool {
+        id, name: "read_tool_result",
+        arguments: json!({"handle":handle.as_str(), "start_byte":envelope.len().saturating_sub(1024), "byte_count":2048}),
+    });
+    (script, handle)
+}
+
+/// Has the fixture server pad its text to `bytes`.
+fn pad_fixture_to(profile: &terminal_acceptance_tests::Profile, bytes: usize) {
+    let path = profile.home().join(".trogonai-agent/mcp.json");
+    let mut settings: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    settings["mcp"]["bulk"]["args"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!(bytes.to_string()));
+    std::fs::write(path, settings.to_string()).unwrap();
+}
+
 fn assert_capped_result(provider: &terminal_acceptance_tests::Provider) {
     let text = result(&provider.request(3), "large");
     let value: Value = serde_json::from_str(&text).unwrap_or_else(|error| {
@@ -120,17 +147,7 @@ fn assert_capped_result(provider: &terminal_acceptance_tests::Provider) {
 #[test]
 fn large_mcp_text_is_readable_after_a_saved_native_session_reopens() {
     let expected_text = format!("{}\n{TAIL}\n", "x".repeat(1536 * 1024));
-    let envelope = format!(
-        "{{\"server\":\"bulk\",\"tool\":\"mcp_bulk_large\",\"result\":{}}}",
-        json!({"content":[{"type":"text","text":expected_text}]})
-    );
-    let expected_handle =
-        trogonai_harness_tools::result_store::ResultHandle::for_call("large", "mcp_bulk_large", &envelope);
-    let mut script = replies();
-    script.insert(3, terminal_acceptance_tests::Reply::Tool {
-        id: "same-turn-tail", name: "read_tool_result",
-        arguments: json!({"handle":expected_handle.as_str(), "start_byte":envelope.len().saturating_sub(1024), "byte_count":2048}),
-    });
+    let (script, expected_handle) = tail_read_script(&expected_text, "same-turn-tail");
     let provider = terminal_acceptance_tests::Provider::new(script);
     let profile = terminal_acceptance_tests::Profile::new("mcp-large-saved", Some(provider.url()), false);
     configure(&profile);
@@ -192,13 +209,7 @@ fn a_large_mcp_wire_frame_is_refused_without_publishing_a_full_text_handle() {
     let profile = terminal_acceptance_tests::Profile::new("mcp-large-wire", Some(provider.url()), false);
     configure(&profile);
     provider.retain_requests(&profile);
-    let path = profile.home().join(".trogonai-agent/mcp.json");
-    let mut settings: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    settings["mcp"]["bulk"]["args"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!((8 * 1024 * 1024 + 1024).to_string()));
-    std::fs::write(path, settings.to_string()).unwrap();
+    pad_fixture_to(&profile, 8 * 1024 * 1024 + 1024);
     run_ask(&profile, "over-wire", &["--no-save"]);
     let text = result(&provider.request(3), "large");
     assert!(
@@ -207,4 +218,25 @@ fn a_large_mcp_wire_frame_is_refused_without_publishing_a_full_text_handle() {
     );
     assert!(text.len() <= 64 * 1024);
     assert!(!text.contains("handle="));
+}
+
+#[test]
+fn a_result_over_the_filing_threshold_but_under_the_cap_is_filed_with_a_preview() {
+    let pad = trogonai_harness_types::DurableToolText::OUT_OF_LINE_ABOVE_BYTES + 8 * 1024;
+    let (script, expected_handle) = tail_read_script(&format!("{}\n{TAIL}\n", "x".repeat(pad)), "tail");
+    let provider = terminal_acceptance_tests::Provider::new(script);
+    let profile = terminal_acceptance_tests::Profile::new("mcp-threshold-saved", Some(provider.url()), false);
+    configure(&profile);
+    pad_fixture_to(&profile, pad);
+    provider.retain_requests(&profile);
+    run_ask(&profile, "threshold", &[]);
+    let told = result(&provider.request(3), "large");
+    assert!(
+        told.contains(expected_handle.as_str()),
+        "a result over the filing threshold must be filed, got {} bytes inline",
+        told.len()
+    );
+    assert!(!told.contains(TAIL), "only a preview of the filed result is shown");
+    assert!(told.len() < trogonai_harness_types::DurableToolText::OUT_OF_LINE_ABOVE_BYTES);
+    assert!(result(&provider.request(4), "tail").contains(TAIL));
 }
