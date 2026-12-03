@@ -1,8 +1,9 @@
 name: CI Cargo
 
 # Runs the rsworkspace tests that Bazel tags manual or skips: trybuild, nested
-# cargo builds, tests that read files outside their Bazel package, the Wasm
-# host tests that load the built components, the release binary tests, and
+# cargo builds, the Wasm host and harness tests that need components Bazel does
+# not build, tests that spawn a built binary from a scratch directory,
+# tests that need wasm-tools or a Docker daemon, the release binary tests, and
 # the Docker execution tests.
 # Bazel runs everything else.
 on:
