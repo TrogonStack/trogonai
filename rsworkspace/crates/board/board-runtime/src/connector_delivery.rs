@@ -92,6 +92,13 @@ pub struct ConnectorThreadLink {
     pub external: BTreeMap<String, String>,
 }
 
+pub struct ConnectorDeliverySnapshot {
+    pub link: ConnectorThreadLink,
+    pub message: String,
+    pub copies: BTreeMap<String, ConnectorCopyRecord>,
+    pub undelivered: BTreeMap<String, String>,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ConnectorCopyRecord {
     pub thread: String,
@@ -194,6 +201,14 @@ pub(crate) struct ConnectorLocation<'a> {
 }
 
 impl Store {
+    pub async fn connector_retained_delivery(&self, _board: &str, _caller: &Caller, _id: &str) -> Result<ConnectorDeliverySnapshot> {
+        Err(ConnectorDeliveryError::Unavailable.into())
+    }
+
+    pub async fn connector_retained_location(&self, _board: &str, _caller: &Caller, _external_thread: &str, _external_message: Option<&str>) -> Result<Option<(String,String)>> {
+        Err(ConnectorDeliveryError::Unavailable.into())
+    }
+
     async fn inverse_claim(
         &self,
         board: &str,

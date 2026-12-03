@@ -1110,3 +1110,39 @@ async fn connector_receipt_kinds_keep_their_first_payload_and_project_in_first_a
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn retained_helper_views_keep_deleted_copy_locations_without_reviving_imports() -> anyhow::Result<()> {
+    let fixture=Fixture::start().await?;
+    let root=fixture.native().await?;
+    let reply=format!("msg-{}",Ulid::new().to_string().to_ascii_lowercase());
+    fixture.store.write_message(BOARD,&fixture.manager,&root,None,ThreadAction::Reply {id:reply.clone(),content:Content {markdown:"native reply".into(),..Default::default()},labels:BTreeMap::new(),no_sync:None,reply_to:None,after:None}).await?;
+    let target="delivery:retained";
+    let external="delivery:retained:thread";
+    fixture.attach(&root,target,ConnectorTargetKind::Channel).await?;
+    for (native,external_message) in [(&root,"root"),(&reply,"reply")] {
+        fixture.store.record_connector_receipt(BOARD,&fixture.connector,ConnectorReceiptInput::Message {message:native.clone(),target:target.into(),external:ConnectorCopyInput {thread:external.into(),message:external_message.into()},files:ConnectorFilesInput::Unspecified}).await?;
+    }
+    let before=fixture.store.connector_retained_delivery(BOARD,&fixture.connector,&root).await?;
+    assert_eq!(before.link.targets,[target]);
+    for native in [&reply,&root] {
+        fixture.store.write_message(BOARD,&fixture.manager,&root,None,ThreadAction::Delete {id:native.clone(),if_revision:None}).await?;
+    }
+    let reopened=Store::open(fixture.broker.jetstream().await).await?;
+    let retained=reopened.connector_retained_delivery(BOARD,&fixture.connector,&root).await?;
+    assert_eq!(retained.link.targets,[target]);
+    assert_eq!(retained.link.external.get(target).map(String::as_str),Some(external));
+    assert_eq!(retained.copies.get(target).map(|copy|copy.message.as_str()),Some("root"));
+    assert_eq!(reopened.connector_retained_location(BOARD,&fixture.connector,external,None).await?,Some((root.clone(),root.clone())));
+    assert_eq!(reopened.connector_retained_location(BOARD,&fixture.connector,external,Some("root")).await?,Some((root.clone(),root.clone())));
+    assert_eq!(reopened.connector_retained_location(BOARD,&fixture.connector,external,Some("reply")).await?,Some((root.clone(),reply.clone())));
+    assert_eq!(reopened.find_connector_root(BOARD,&fixture.connector,external,Some("reply")).await?,None);
+    assert!(reopened.connector_thread_link(BOARD,&fixture.connector,&root).await.is_err());
+    let tombstones=reopened.read_thread(BOARD,&fixture.manager,&root).await?;
+    assert!(tombstones.messages[&root].is_deleted());
+    assert!(tombstones.messages[&reply].is_deleted());
+    fixture.store.mutate_board(BOARD,&fixture.manager,BoardAction::SetConnectorSync(ConnectorSyncGrant {channel:fixture.channel.clone(),workload_id:"connector".to_owned().try_into()?,key:KEY.into(),enabled:false})).await?;
+    assert!(reopened.connector_retained_delivery(BOARD,&fixture.connector,&root).await.is_err());
+    assert!(reopened.connector_retained_location(BOARD,&fixture.connector,external,Some("reply")).await.is_err());
+    Ok(())
+}
