@@ -1,0 +1,227 @@
+use super::vercel_schemas_tests::Fixture;
+use anyhow::Context;
+use reqwest::{Client, RequestBuilder, Response, StatusCode};
+use serde_json::{Value, json};
+
+const CHANNEL: &str = "support/slack-inbox";
+const KEY: &str = "slack-inbox-fixture";
+const EXTERNAL_CHANNEL: &str = "slack-inbox-fixture:C0123ABC";
+const EXTERNAL_THREAD: &str = "slack-inbox-fixture:C0123ABC:1730000000.000001";
+
+struct InboxFixture {
+    fixture: Fixture,
+    http: Client,
+    machine: String,
+    mutate_url: String,
+    inbox: String,
+}
+
+impl InboxFixture {
+    async fn start() -> anyhow::Result<Self> {
+        let fixture = Fixture::start().await?;
+        let origin = fixture.mount.strip_suffix("/compat/vercel").context("native origin")?;
+        let inbox = Self {
+            machine: fixture.auth.machine_credential(),
+            mutate_url: format!("{origin}/v1/boards/{}:mutate", fixture.board),
+            inbox: format!("{}/inbox/{KEY}", fixture.mount),
+            fixture,
+            http: Client::new(),
+        };
+        inbox.mutate(json!({"createChannel":CHANNEL})).await?;
+        for (id, grantee, permissions) in [
+            (
+                "inbox-manager",
+                json!({"person":"owner"}),
+                vec!["PERMISSION_READ", "PERMISSION_POST", "PERMISSION_MANAGE"],
+            ),
+            (
+                "inbox-connector",
+                json!({"workload":"machine"}),
+                vec!["PERMISSION_READ", "PERMISSION_POST"],
+            ),
+        ] {
+            inbox
+                .mutate(json!({"grant":{
+                    "id":id,"pattern":CHANNEL,"grantee":grantee,"permissions":permissions
+                }}))
+                .await?;
+        }
+        inbox.sync(true).await?;
+        inbox
+            .http
+            .post(format!("{}/sync/imports", inbox.fixture.mount))
+            .bearer_auth(&inbox.machine)
+            .json(&json!({
+                "op":"post","channel":CHANNEL,"from":KEY,"id":"inbox-linked-root",
+                "source":{"key":KEY,"channel":EXTERNAL_CHANNEL,"thread":EXTERNAL_THREAD},
+                "text":"Linked inbox fixture","noSync":false,
+                "author":{"id":format!("{KEY}:user:U0123ABC"),"handle":"ada","name":"Ada",
+                    "avatar":null,"isBot":false},
+                "origin":{"channel":EXTERNAL_CHANNEL,"thread":EXTERNAL_THREAD,
+                    "message":"1730000000.000001","subthread":null,"context":null}
+            }))
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(inbox)
+    }
+
+    async fn mutate(&self, body: Value) -> anyhow::Result<()> {
+        self.http
+            .post(&self.mutate_url)
+            .bearer_auth(&self.fixture.auth.owner)
+            .json(&body)
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(())
+    }
+
+    async fn sync(&self, enabled: bool) -> anyhow::Result<()> {
+        self.mutate(json!({"setConnectorSync":{
+            "channel":CHANNEL,"workloadId":"machine","key":KEY,"enabled":enabled
+        }}))
+        .await
+    }
+
+    async fn register(&self) -> anyhow::Result<()> {
+        self.http
+            .post(format!("{}/watchers", self.fixture.mount))
+            .bearer_auth(&self.machine)
+            .json(&json!({"watch":{},"sync":[{"key":KEY,"platform":"slack"}]}))
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(())
+    }
+
+    fn push(&self) -> RequestBuilder {
+        self.http.post(&self.inbox).json(&json!({"events":[event()]}))
+    }
+
+    fn next(&self) -> RequestBuilder {
+        self.http.get(format!("{}/next", self.inbox)).query(&[("limit", "1")])
+    }
+
+    fn history(&self) -> RequestBuilder {
+        self.http
+            .get(&self.inbox)
+            .query(&[("channel", EXTERNAL_CHANNEL), ("limit", "10")])
+    }
+
+    fn ack(&self, item: &Value) -> anyhow::Result<RequestBuilder> {
+        let id = item["id"].as_str().context("inbox item ID")?;
+        Ok(self
+            .http
+            .post(format!("{}/{id}/ack", self.inbox))
+            .json(&json!({"lease":item["lease"]})))
+    }
+}
+
+fn event() -> Value {
+    json!({"id":"slack-event-one","event":{
+        "kind":"deleted","channel":EXTERNAL_CHANNEL,"thread":EXTERNAL_THREAD,
+        "subthread":null,"message":"1730000000.000002"
+    },"raw":{"event_id":"slack-event-one","fixture":true}})
+}
+
+async fn accepted(response: Response) -> anyhow::Result<Value> {
+    assert_eq!(
+        response.status(),
+        StatusCode::OK,
+        "stock inbox route must accept an opted-in connector"
+    );
+    Ok(response.json().await?)
+}
+
+async fn forbidden(request: RequestBuilder) -> anyhow::Result<()> {
+    let response = request.send().await?;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(response.json::<Value>().await?["error"]["code"], "forbidden");
+    Ok(())
+}
+
+#[tokio::test]
+async fn registered_slack_connector_can_push_lease_ack_and_read_linked_inbox_events() -> anyhow::Result<()> {
+    let inbox = InboxFixture::start().await?;
+    inbox.register().await?;
+    for _ in 0..2 {
+        assert_eq!(
+            accepted(inbox.push().bearer_auth(&inbox.machine).send().await?).await?,
+            json!({"ok":true})
+        );
+    }
+    let leased = accepted(inbox.next().bearer_auth(&inbox.machine).send().await?).await?;
+    let items = leased.as_array().context("stock inbox item array")?;
+    assert_eq!(items.len(), 1);
+    let item = &items[0];
+    assert_eq!(item["key"], KEY);
+    assert_eq!(item["thread"], EXTERNAL_THREAD);
+    assert_eq!(item["attempt"], 0);
+    assert_eq!(item["event"], event()["event"]);
+    assert_eq!(item["raw"], event()["raw"]);
+    assert!(item["lease"].as_str().is_some_and(|lease| !lease.is_empty()));
+    assert_eq!(
+        accepted(inbox.next().bearer_auth(&inbox.machine).send().await?).await?,
+        json!([])
+    );
+    assert_eq!(
+        accepted(inbox.ack(item)?.bearer_auth(&inbox.machine).send().await?).await?,
+        json!({"ok":true})
+    );
+    assert_eq!(
+        accepted(inbox.next().bearer_auth(&inbox.machine).send().await?).await?,
+        json!([])
+    );
+    let history = accepted(inbox.history().bearer_auth(&inbox.machine).send().await?).await?;
+    let entries = history.as_array().context("stock inbox history array")?;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0]["id"], item["id"]);
+    assert_eq!(entries[0]["sync"], KEY);
+    assert_eq!(entries[0]["channel"], EXTERNAL_CHANNEL);
+    assert_eq!(entries[0]["event"], item["event"]);
+    assert_eq!(entries[0]["raw"], item["raw"]);
+    assert!(entries[0]["createdAt"].as_str().is_some_and(|date| date.contains('T')));
+    Ok(())
+}
+
+#[tokio::test]
+async fn slack_inbox_rechecks_workload_scope_registration_and_exact_channel_opt_in() -> anyhow::Result<()> {
+    let inbox = InboxFixture::start().await?;
+    inbox.register().await?;
+    accepted(inbox.push().bearer_auth(&inbox.machine).send().await?).await?;
+    let leased = accepted(inbox.next().bearer_auth(&inbox.machine).send().await?).await?;
+    let item = leased
+        .as_array()
+        .and_then(|items| items.first())
+        .context("leased inbox event")?;
+    for token in [&inbox.fixture.auth.owner, &inbox.fixture.auth.observer] {
+        for request in [inbox.push(), inbox.next(), inbox.history(), inbox.ack(item)?] {
+            forbidden(request.bearer_auth(token)).await?;
+        }
+    }
+    for request in [inbox.push(), inbox.next(), inbox.history(), inbox.ack(item)?] {
+        forbidden(request.bearer_auth(&inbox.machine).header("x-board-can", "*=all")).await?;
+    }
+    inbox.sync(false).await?;
+    for request in [inbox.push(), inbox.next(), inbox.history(), inbox.ack(item)?] {
+        forbidden(request.bearer_auth(&inbox.machine)).await?;
+    }
+    inbox.sync(true).await?;
+    assert_eq!(
+        accepted(inbox.ack(item)?.bearer_auth(&inbox.machine).send().await?).await?,
+        json!({"ok":true})
+    );
+    inbox
+        .http
+        .post(format!("{}/watchers", inbox.fixture.mount))
+        .bearer_auth(&inbox.machine)
+        .json(&json!({"watch":{}}))
+        .send()
+        .await?
+        .error_for_status()?;
+    for request in [inbox.push(), inbox.next(), inbox.history(), inbox.ack(item)?] {
+        forbidden(request.bearer_auth(&inbox.machine)).await?;
+    }
+    Ok(())
+}
