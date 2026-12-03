@@ -1063,3 +1063,69 @@ async fn generic_replies_use_confirmed_native_thread_identity() -> anyhow::Resul
     assert_eq!(state.root().unwrap().author, "manager");
     Ok(())
 }
+
+#[tokio::test]
+async fn generic_new_imports_reject_detached_subthreads_without_breaking_retained_origin_decoding() -> anyhow::Result<()>
+{
+    let retained: board_domain::thread::ConnectorOrigin = serde_json::from_value(serde_json::json!({
+        "channel":"generic:room", "thread":"generic:primary", "message":"existing-message", "subthread":"generic:detached", "context":null
+    }))?;
+    assert_eq!(retained.subthread(), Some("generic:detached"));
+    for subthread in ["generic:detached", "generic:room:discussion-other"] {
+        let fixture = Fixture::start().await?;
+        let mut input = fixture.post();
+        input.origin = Some(
+            ConnectorOriginInput {
+                channel: Some("generic:room".into()),
+                thread: "generic:room:discussion".into(),
+                message: "message/one".into(),
+                subthread: Some(subthread.into()),
+                context: None,
+            }
+            .try_into()?,
+        );
+        assert!(
+            fixture
+                .store
+                .import_connector_root(BOARD, &fixture.connector, input)
+                .await
+                .is_err(),
+            "accepted detached subthread"
+        );
+    }
+    for subthread in ["generic:room:discussion", "generic:room:discussion:nested"] {
+        let fixture = Fixture::start().await?;
+        let mut input = fixture.post();
+        input.origin = Some(
+            ConnectorOriginInput {
+                channel: Some("generic:room".into()),
+                thread: "generic:room:discussion".into(),
+                message: "message/one".into(),
+                subthread: Some(subthread.into()),
+                context: None,
+            }
+            .try_into()?,
+        );
+        let root = fixture
+            .store
+            .import_connector_root(BOARD, &fixture.connector, input)
+            .await?;
+        assert_eq!(
+            fixture
+                .store
+                .thread_state(BOARD, &root.thread_id)
+                .await?
+                .root()
+                .unwrap()
+                .sync_import
+                .as_ref()
+                .unwrap()
+                .origin
+                .as_ref()
+                .unwrap()
+                .subthread(),
+            Some(subthread)
+        );
+    }
+    Ok(())
+}
