@@ -683,3 +683,382 @@ async fn an_existing_authorized_import_retains_its_recorded_channel() -> anyhow:
     );
     Ok(())
 }
+
+use board_domain::thread::{ConnectorActorInput, ConnectorActorKind, ConnectorOriginInput};
+use board_runtime::{
+    connector_change::{ConnectorChangeInput, ConnectorMutationInput, ConnectorTargetInput},
+    connector_import::ConnectorPostInput,
+    pull_watchers::{InboxAck, InboxDisposition, InboxLease, InboxPushInput, SyncRegistration},
+};
+use std::collections::BTreeMap;
+
+impl Fixture {
+    async fn register_generic(&self) -> anyhow::Result<()> {
+        self.store
+            .pull_watchers()
+            .await?
+            .register_with_sync(
+                BOARD,
+                &self.connector.access,
+                Default::default(),
+                0,
+                None,
+                vec![SyncRegistration {
+                    key: KEY.into(),
+                    platform: "generic-provider".into(),
+                }],
+            )
+            .await?;
+        Ok(())
+    }
+
+    async fn bind_source(&self, source: &str, channel: &ChannelPath) -> anyhow::Result<()> {
+        let key: ConnectorKey = KEY.to_owned().try_into()?;
+        let source = ExternalChannel::new(&key, source.to_owned())?;
+        self.store
+            .mutate_board(
+                BOARD,
+                &self.manager,
+                BoardAction::SetConnectorSource(ConnectorSourceChange::Bind(ConnectorSourceBinding::new(
+                    channel.clone(),
+                    "connector".to_owned().try_into()?,
+                    source,
+                ))),
+            )
+            .await?;
+        Ok(())
+    }
+
+    fn generic_post<'a>(&'a self, thread: Option<&str>, id: Option<&'a str>) -> ConnectorPostInput<'a> {
+        let profile = ConnectorActorInput {
+            handle: "provider".into(),
+            kind: ConnectorActorKind::Person,
+            profile: ActorProfile {
+                name: "Generic provider author".into(),
+                avatar: None,
+                workflow_repository: None,
+                workflow_repository_id: None,
+            },
+        }
+        .try_into()
+        .unwrap();
+        ConnectorPostInput {
+            channel: &self.channel,
+            key: KEY,
+            from: thread.map(|_| KEY),
+            id,
+            author: "support:user:external",
+            display: profile,
+            content: Content {
+                markdown: "Generic source intake".into(),
+                ..Default::default()
+            },
+            labels: BTreeMap::new(),
+            no_sync: true,
+            origin: thread.map(|thread| {
+                ConnectorOriginInput {
+                    channel: None,
+                    thread: thread.into(),
+                    message: "opaque-message/1".into(),
+                    subthread: None,
+                    context: None,
+                }
+                .try_into()
+                .unwrap()
+            }),
+            mentioned: BTreeMap::new(),
+            attachments: vec![],
+            links: vec![],
+            reply_to: None,
+            after: None,
+        }
+    }
+
+    async fn queued(&self, channel: &str, thread: &str) -> anyhow::Result<board_runtime::pull_watchers::InboxMatch> {
+        self.register_generic().await?;
+        let now = u64::try_from(chrono::Utc::now().timestamp_millis())?;
+        let queue = self.store.pull_watchers().await?;
+        queue.push_inbox(BOARD, &self.connector.access.principal, KEY, vec![InboxPushInput { platform_id: "opaque-intake".into(), channel: channel.into(), thread: thread.into(), event: serde_json::json!({ "kind": "message", "channel": channel, "thread": thread, "subthread": null, "message": "opaque-message/1", "isRoot": true, "text": "Provider source", "context": null, "author": {"id": "support:user:external", "handle": "provider", "name": "Provider", "avatar": null, "isBot": false} }), raw_json: None }], now).await?;
+        Ok(queue
+            .pull_inbox(BOARD, &self.connector.access.principal, KEY, 1, now)
+            .await?
+            .remove(0))
+    }
+}
+
+#[tokio::test]
+async fn generic_source_bindings_treat_provider_targets_as_exact_opaque_literals() -> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    fixture.register_generic().await?;
+    let source = "support:room: opaque */../literal";
+    fixture.bind_source(source, &fixture.channel).await?;
+    let target = "support:unrelated-thread-42";
+    assert_eq!(
+        fixture
+            .store
+            .admit_connector_source(BOARD, &fixture.connector, KEY, source, target)
+            .await?
+            .channel(),
+        &fixture.channel
+    );
+    assert!(
+        fixture
+            .store
+            .admit_connector_source(
+                BOARD,
+                &fixture.connector,
+                KEY,
+                "support:room: opaque other/../literal",
+                target
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        fixture
+            .store
+            .admit_connector_source(BOARD, &fixture.connector, "other", source, "other:thread")
+            .await
+            .is_err()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn existing_generic_origins_without_channel_use_their_authoritative_native_location() -> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    fixture.register_generic().await?;
+    let thread = "support:unrelated-thread-42";
+    let root = fixture
+        .store
+        .import_connector_root(
+            BOARD,
+            &fixture.connector,
+            fixture.generic_post(Some(thread), Some("generic-source")),
+        )
+        .await?;
+    assert_eq!(
+        fixture
+            .store
+            .admit_connector_source(BOARD, &fixture.connector, KEY, "support:unrelated-room", thread)
+            .await?
+            .channel(),
+        &fixture.channel
+    );
+    let other: ChannelPath = "support/other".parse()?;
+    for action in [
+        BoardAction::CreateChannel { path: other.clone() },
+        BoardAction::Grant(Grant {
+            id: "other-manager".into(),
+            pattern: ChannelPattern::Exact(other.clone()),
+            grantee: Grantee::Individual(fixture.manager.access.principal.clone()),
+            permissions: BTreeSet::from([Permission::Read, Permission::Post, Permission::Manage]),
+        }),
+        BoardAction::Grant(Grant {
+            id: "other-connector".into(),
+            pattern: ChannelPattern::Exact(other.clone()),
+            grantee: Grantee::Individual(fixture.connector.access.principal.clone()),
+            permissions: BTreeSet::from([Permission::Read, Permission::Post]),
+        }),
+        BoardAction::SetConnectorSync(ConnectorSyncGrant {
+            channel: other.clone(),
+            workload_id: "connector".to_owned().try_into()?,
+            key: KEY.into(),
+            enabled: true,
+        }),
+    ] {
+        fixture.store.mutate_board(BOARD, &fixture.manager, action).await?;
+    }
+    fixture.bind_source("support:unrelated-room", &other).await?;
+    assert_eq!(
+        fixture
+            .store
+            .admit_connector_source(BOARD, &fixture.connector, KEY, "support:unrelated-room", thread)
+            .await?
+            .channel(),
+        &fixture.channel
+    );
+    fixture
+        .store
+        .mutate_board(
+            BOARD,
+            &fixture.manager,
+            BoardAction::Revoke {
+                grant_id: "connector".into(),
+            },
+        )
+        .await?;
+    assert!(
+        fixture
+            .store
+            .admit_connector_source(BOARD, &fixture.connector, KEY, "support:unrelated-room", thread)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        fixture
+            .store
+            .admit_connector_source(
+                BOARD,
+                &fixture.connector,
+                KEY,
+                "support:unrelated-room",
+                "support:new-other-thread"
+            )
+            .await?
+            .channel(),
+        &other
+    );
+    assert_eq!(
+        fixture
+            .store
+            .thread_state(BOARD, &root.thread_id)
+            .await?
+            .channel
+            .as_deref(),
+        Some(CHANNEL)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn generic_intake_keeps_null_callback_origins_and_refuses_settled_continuations() -> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    let source = "support:source-room";
+    let thread = "support:independent-thread";
+    fixture.bind_source(source, &fixture.channel).await?;
+    let item = fixture.queued(source, thread).await?;
+    let intake = fixture
+        .store
+        .admit_connector_intake(
+            BOARD,
+            &fixture.connector,
+            KEY,
+            InboxLease {
+                id: &item.event.id,
+                lease: &item.lease,
+            },
+        )
+        .await?;
+    let callback = fixture
+        .store
+        .import_admitted_connector_root(
+            BOARD,
+            &fixture.connector,
+            &intake,
+            fixture.generic_post(None, Some("null-callback")),
+        )
+        .await?;
+    let state = fixture.store.thread_state(BOARD, &callback.thread_id).await?;
+    assert!(state.root().unwrap().sync_import.as_ref().unwrap().origin.is_none());
+    assert!(state.root().unwrap().sync_import.as_ref().unwrap().from.is_none());
+    fixture
+        .store
+        .pull_watchers()
+        .await?
+        .ack_inbox(
+            BOARD,
+            &fixture.connector.access.principal,
+            KEY,
+            InboxAck {
+                id: &item.event.id,
+                lease: &item.lease,
+                disposition: InboxDisposition::Complete,
+            },
+            u64::try_from(chrono::Utc::now().timestamp_millis())?,
+        )
+        .await?;
+    assert!(
+        fixture
+            .store
+            .import_admitted_connector_root(
+                BOARD,
+                &fixture.connector,
+                &intake,
+                fixture.generic_post(None, Some("after-ack"))
+            )
+            .await
+            .is_err()
+    );
+    let change = ConnectorChangeInput {
+        key: KEY,
+        from: None,
+        author: "support:user:external",
+        display: fixture.generic_post(None, None).display,
+        target: ConnectorTargetInput::Message(&callback.message_id),
+        change: ConnectorMutationInput::Delete { revision: None },
+    };
+    assert!(
+        fixture
+            .store
+            .change_admitted_connector_message(BOARD, &fixture.connector, &intake, change)
+            .await
+            .is_err()
+    );
+    assert!(
+        !fixture
+            .store
+            .thread_state(BOARD, &callback.thread_id)
+            .await?
+            .root()
+            .unwrap()
+            .is_deleted()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn generic_intake_materializes_a_first_root_and_reply_on_one_current_lease() -> anyhow::Result<()> {
+    let fixture = Fixture::start().await?;
+    let source = "support:source-room";
+    let thread = "support:independent-thread";
+    fixture.bind_source(source, &fixture.channel).await?;
+    let item = fixture.queued(source, thread).await?;
+    let intake = fixture
+        .store
+        .admit_connector_intake(
+            BOARD,
+            &fixture.connector,
+            KEY,
+            InboxLease {
+                id: &item.event.id,
+                lease: &item.lease,
+            },
+        )
+        .await?;
+    let root = fixture
+        .store
+        .import_admitted_connector_root(
+            BOARD,
+            &fixture.connector,
+            &intake,
+            fixture.generic_post(Some(thread), Some("fetched-root")),
+        )
+        .await?;
+    let mut reply = fixture.generic_post(Some(thread), Some("first-reply"));
+    reply.origin = Some(
+        ConnectorOriginInput {
+            channel: None,
+            thread: thread.into(),
+            message: "opaque-message/2".into(),
+            subthread: None,
+            context: None,
+        }
+        .try_into()?,
+    );
+    let reply = fixture
+        .store
+        .import_admitted_connector_reply(BOARD, &fixture.connector, &intake, &root.thread_id, reply)
+        .await?;
+    assert_ne!(root.message_id, reply.message_id);
+    assert_eq!(
+        fixture
+            .store
+            .thread_state(BOARD, &root.thread_id)
+            .await?
+            .message_order
+            .len(),
+        2
+    );
+    Ok(())
+}

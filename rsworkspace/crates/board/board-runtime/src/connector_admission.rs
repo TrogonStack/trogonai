@@ -8,6 +8,9 @@ use trogon_decider_nats::StreamSubjectResolver;
 use crate::{
     Family, ResolveError, Store,
     access::{AccessError, Caller, SlackRootImport, WriteReceipt},
+    connector_change::ConnectorChangeInput,
+    connector_import::ConnectorPostInput,
+    pull_watchers::{InboxEvent, InboxLease},
 };
 
 fn admission_error(error: anyhow::Error) -> anyhow::Error {
@@ -39,7 +42,72 @@ impl ConnectorAdmission {
     }
 }
 
+pub struct ConnectorIntake {
+    admission: ConnectorAdmission,
+    event: InboxEvent,
+}
+
+impl ConnectorIntake {
+    pub fn channel(&self) -> &ChannelPath {
+        self.admission.channel()
+    }
+    pub fn event(&self) -> &InboxEvent {
+        &self.event
+    }
+}
+
 impl Store {
+    pub(crate) async fn verify_connector_intake_command(
+        &self,
+        _board: &str,
+        _caller: &Caller,
+        _intake: &ConnectorIntake,
+        _command: &board_domain::thread::ThreadCommand,
+    ) -> Result<()> {
+        Err(crate::InvalidRequest("generic inbox source admission is unavailable").into())
+    }
+
+    pub async fn admit_connector_intake(
+        &self,
+        _board: &str,
+        _caller: &Caller,
+        _key: &str,
+        _proof: InboxLease<'_>,
+    ) -> Result<ConnectorIntake> {
+        Err(crate::InvalidRequest("generic inbox source admission is unavailable").into())
+    }
+
+    pub async fn import_admitted_connector_root(
+        &self,
+        _board: &str,
+        _caller: &Caller,
+        _intake: &ConnectorIntake,
+        _request: ConnectorPostInput<'_>,
+    ) -> Result<WriteReceipt> {
+        Err(crate::InvalidRequest("generic inbox source admission is unavailable").into())
+    }
+
+    pub async fn import_admitted_connector_reply(
+        &self,
+        _board: &str,
+        _caller: &Caller,
+        _intake: &ConnectorIntake,
+        _thread: &str,
+        _request: ConnectorPostInput<'_>,
+    ) -> Result<WriteReceipt> {
+        Err(crate::InvalidRequest("generic inbox source admission is unavailable").into())
+    }
+
+    pub async fn change_admitted_connector_message(
+        &self,
+        _board: &str,
+        _caller: &Caller,
+        _intake: &ConnectorIntake,
+        _request: ConnectorChangeInput<'_>,
+    ) -> Result<Option<String>> {
+        Err(crate::InvalidRequest("generic inbox source admission is unavailable").into())
+    }
+
     pub async fn import_admitted_slack_root(
         &self,
         board: &str,
@@ -94,7 +162,13 @@ impl Store {
                 .is_some_and(|suffix| suffix.starts_with(':') && suffix.len() > 1),
             AccessError::Denied
         );
-        let thread = crate::slack_import::root_id(caller, external_thread)?;
+        let claimed = self
+            .connector_claimed_thread(board, caller, key, external_thread)
+            .await?;
+        let thread = match &claimed {
+            Some(thread) => thread.clone(),
+            None => crate::slack_import::root_id(caller, external_thread)?,
+        };
         let aggregate = self.aggregate(board, Family::Thread)?;
         let physical = aggregate
             .0
@@ -111,6 +185,7 @@ impl Store {
             channel,
         };
         if physical.current_position.is_none() {
+            ensure!(claimed.is_none(), AccessError::Denied);
             ensure!(!self.has_issue_reservation(board, &thread).await?, AccessError::Denied);
             let state = self.board_state(board).await?;
             let channel = state
