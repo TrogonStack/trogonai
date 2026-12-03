@@ -274,13 +274,14 @@ pub fn encode_result(
     encode_result_with_worktree(operation_id, result, max_result_bytes, wait_timed_out, None)
 }
 
+/// What a receipt's `requested` document reports about the operation it settled.
 #[derive(serde::Serialize)]
-struct ReceiptRequest<'a> {
-    outcome: &'a str,
+struct ReceiptRequest {
+    outcome: &'static str,
     generation: u64,
     event_sequence: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
-    next: Option<&'a str>,
+    next: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     worktree: Option<Value>,
 }
@@ -311,7 +312,7 @@ pub fn encode_result_with_worktree(
                     next: receipt.code.guidance(),
                     worktree: worktree.map(WorktreeReport::render),
                 })
-                .expect("receipt strings, integers and JSON values always serialize"),
+                .expect("strings, integers and a JSON value always serialize"),
                 verbatim: false,
             },
         ),
