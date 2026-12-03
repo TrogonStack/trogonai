@@ -61,16 +61,27 @@ impl BrokerCore {
         match self.idempotency.begin_attempt(&record.tenant, &key, &record).await {
             Ok(true) => (),
             Ok(false) => {
-                let _ = self.snapshot_pins.unpin(&lease_id).await;
-                let _ = self.resolved_digests.clear(&lease_id).await;
                 return match self.idempotency.get_attempt(&record.tenant, &key).await {
-                    Ok(Some(existing)) => self.attempt_response(existing).await,
+                    Ok(Some(existing)) => {
+                        if existing.worker_id != record.worker_id
+                            || existing.lease_id != lease_id
+                            || existing.dispatch_attempt.as_ref().map(|a| &a.id) != Some(&target.attempt_id)
+                        {
+                            self.release_docker_slot(&record).await;
+                        }
+                        if existing.lease_id != lease_id {
+                            let _ = self.snapshot_pins.unpin(&lease_id).await;
+                            let _ = self.resolved_digests.clear(&lease_id).await;
+                        }
+                        self.attempt_response(existing).await
+                    }
                     _ => LeaseResponse::Denied(LeaseError::Backend {
                         message: "request attempt changed while reserving it; retry".into(),
                     }),
                 };
             }
             Err(error) => {
+                self.release_docker_slot(&record).await;
                 return LeaseResponse::Denied(LeaseError::Backend {
                     message: format!("dispatch journal reservation failed: {error}"),
                 });

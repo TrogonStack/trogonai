@@ -124,6 +124,15 @@ impl WorkerRegistry for NatsWorkerRegistry {
             .then(|| heartbeat.clone())
     }
 
+    async fn full_docker_workers(&self, requirements: Option<&CapabilityRequirements>) -> Vec<WorkerHeartbeat> {
+        full_docker_candidates(
+            self.heartbeats.read().await.values(),
+            &self.fences,
+            self.heartbeat_ttl,
+            requirements,
+        )
+    }
+
     async fn available_for(&self, provider: ProviderKind) -> Vec<WorkerId> {
         self.eligible_for(provider, None)
             .await

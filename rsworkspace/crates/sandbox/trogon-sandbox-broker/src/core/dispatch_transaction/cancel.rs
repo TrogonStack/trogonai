@@ -8,6 +8,7 @@ impl BrokerCore {
         reason: LeaseReleasedReason,
     ) -> Result<(), DispatchTransactionError> {
         let _cancelling = self.attempt_lock(&original.lease_id).lock_owned().await;
+        crate::release_timing::mark("attempt_lock");
         let attempt = original
             .dispatch_attempt
             .as_ref()
@@ -18,6 +19,7 @@ impl BrokerCore {
             .get_attempt(&original.tenant, key)
             .await?
             .unwrap_or_else(|| original.clone());
+        crate::release_timing::mark("attempt_read");
         let same_attempt = record.lease_id == original.lease_id
             && record.worker_id == original.worker_id
             && record.dispatch_attempt.as_ref().is_some_and(|current| {
@@ -65,6 +67,7 @@ impl BrokerCore {
             }
             record = cancelling;
             self.active_leases.put(&record).await?;
+            crate::release_timing::mark("mark_cancelling");
         }
         let identity = trogon_sandbox_contract::LeaseAttemptIdentity {
             lease_id: record.lease_id.clone(),
@@ -92,6 +95,7 @@ impl BrokerCore {
             )
             .await
             .map_err(DispatchTransactionError::bus)?;
+        crate::release_timing::mark("worker_cleanup");
         let receipt: ProviderCleanupResponse = serde_json::from_slice(&reply)?;
         let confirmed = matches!(
             receipt,
@@ -101,11 +105,14 @@ impl BrokerCore {
         if !confirmed {
             return Err(DispatchTransactionError::TeardownUnconfirmed);
         }
+        self.release_docker_slot(&record).await;
+        crate::release_timing::mark("release_slot");
         for mount in record.spec.drives() {
             self.drive_store
                 .release_claim(&mount.drive_id, &record.lease_id)
                 .await?;
         }
+        crate::release_timing::mark("drive_claims");
         let refunded = if already_released {
             false
         } else {
@@ -113,19 +120,24 @@ impl BrokerCore {
                 .release_attempt(&Self::attempt_reservation(&record)?, &self.quota_limits())
                 .await?
         };
+        crate::release_timing::mark("quota_release");
         self.snapshot_pins
             .unpin(&record.lease_id)
             .await
             .map_err(DispatchTransactionError::snapshot_pin)?;
+        crate::release_timing::mark("snapshot_unpin");
         self.resolved_digests.clear(&record.lease_id).await?;
+        crate::release_timing::mark("digest_clear");
         // Every path that ends a targeted lease lands here, including the
         // reconciler's deadline and idle expiry, so its launch keys and
         // unmonitored history go with it.
         self.purge_lease_command_state(&record).await;
+        crate::release_timing::mark("purge_commands");
         if already_released {
             return Ok(());
         }
         self.entity_run_ended(&record, &format!("{reason:?}")).await;
+        crate::release_timing::mark("entity_run_ended");
         let event = LeaseReleased {
             lease_id: record.lease_id.clone(),
             tenant: record.tenant.clone(),
@@ -151,6 +163,7 @@ impl BrokerCore {
             )
             .await
             .map_err(DispatchTransactionError::bus)?;
+        crate::release_timing::mark("publish_released");
         let mut released = record.clone();
         released.status = LeaseStatus::Released;
         let completed = self
@@ -160,8 +173,11 @@ impl BrokerCore {
         if !completed {
             return Err(DispatchTransactionError::CleanupCompletionLost);
         }
+        crate::release_timing::mark("mark_released");
         self.active_leases.put(&released).await?;
+        crate::release_timing::mark("active_put");
         self.revoke_credential_policy(&record.tenant, &record.lease_id).await;
+        crate::release_timing::mark("revoke_policy");
         if refunded && was_running {
             self.metrics.dec_active_leases(record.tenant.as_str());
         }

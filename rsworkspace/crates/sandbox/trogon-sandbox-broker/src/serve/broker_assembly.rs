@@ -13,7 +13,7 @@ use crate::native_policy::StaticThenStoredNativePassthrough;
 /// Builds the broker core from the opened stores and the configured limits.
 pub(super) fn assemble(cli: &Cli, services: &BrokerServices) -> Result<BrokerCore, ServeError> {
     let durable = &services.durable;
-    let broker = BrokerCore::new(
+    let mut broker = BrokerCore::new(
         Arc::clone(&services.bus),
         Arc::clone(&services.leases.quota),
         Arc::clone(&services.leases.idempotency),
@@ -31,6 +31,7 @@ pub(super) fn assemble(cli: &Cli, services: &BrokerServices) -> Result<BrokerCor
         config(cli),
         services.metrics.clone(),
     );
+    broker.docker_slots = services.docker_slots.clone();
     Ok(broker
         .with_max_command_output_bytes(cli.max_command_output_bytes)
         .with_orphan_drive_claim_grace(Duration::from_secs(cli.orphan_drive_claim_grace_secs))

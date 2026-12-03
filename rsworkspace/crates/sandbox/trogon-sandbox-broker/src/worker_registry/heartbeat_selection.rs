@@ -14,13 +14,41 @@ pub(super) fn heartbeat_eligible(
     heartbeat_ttl: Duration,
     requirements: Option<&CapabilityRequirements>,
 ) -> bool {
+    hb.capacity.current_leases < hb.capacity.max_concurrent_leases
+        && heartbeat_matches(hb, provider, now, heartbeat_ttl, requirements)
+}
+
+fn heartbeat_matches(
+    hb: &WorkerHeartbeat,
+    provider: ProviderKind,
+    now: SystemTime,
+    heartbeat_ttl: Duration,
+    requirements: Option<&CapabilityRequirements>,
+) -> bool {
     hb.provider == provider
-        && hb.capacity.current_leases < hb.capacity.max_concurrent_leases
         && now
             .duration_since(hb.emitted_at)
             .map(|d| d <= heartbeat_ttl)
             .unwrap_or(false)
         && requirements.is_none_or(|r| hb.profile.satisfies(r))
+}
+
+pub(super) fn full_docker_candidates<'a>(
+    heartbeats: impl Iterator<Item = &'a WorkerHeartbeat>,
+    fences: &crate::worker_fence::FenceView,
+    ttl: Duration,
+    requirements: Option<&CapabilityRequirements>,
+) -> Vec<WorkerHeartbeat> {
+    let now = SystemTime::now();
+    heartbeats
+        .filter(|hb| {
+            hb.capacity.max_concurrent_leases == 1
+                && hb.capacity.current_leases == 1
+                && fences.admits_placements(hb.provider, &hb.worker_id)
+                && heartbeat_matches(hb, ProviderKind::LocalDocker, now, ttl, requirements)
+        })
+        .cloned()
+        .collect()
 }
 
 pub(super) fn heartbeat_has_cached_digest(hb: &WorkerHeartbeat, digest: &Digest) -> bool {

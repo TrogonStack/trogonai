@@ -29,6 +29,7 @@ pub(super) struct BrokerServices {
     pub(super) leases: LeaseStores,
     pub(super) policies: TenantPolicies,
     pub(super) durable: DurableStores,
+    pub(super) docker_slots: Option<crate::core::docker_slots::DockerSlots>,
     pub(super) worker_registry: Arc<dyn WorkerRegistry>,
     pub(super) snapshot_pins: Arc<dyn SnapshotPinStore>,
     pub(super) live_snapshots: Arc<dyn LiveSnapshotStore>,
@@ -68,7 +69,17 @@ impl BrokerServices {
             .committed_policies
             .writer(&nats, matches!(cli.quota_backend, QuotaBackend::NatsKv))
             .await?;
+        let docker_slots = if cli.docker_slot_wait_ms == 0 {
+            None
+        } else {
+            Some(
+                crate::core::docker_slots::DockerSlots::open(&jetstream, cli)
+                    .await
+                    .map_err(ServeError::opening("Docker worker slot claims"))?,
+            )
+        };
         Ok(Self {
+            docker_slots,
             nats,
             jetstream,
             metrics,

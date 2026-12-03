@@ -44,9 +44,22 @@ impl Exit {
     }
 }
 
-/// Returns how the container ended when it is no longer alive after the
-/// settle window, or `None` when it stayed up.
-async fn exit_reason(handle: &dyn SandboxHandle) -> Option<Exit> {
+/// How long a fresh container in `boot_mode` must stay up before it counts
+/// as alive. An image's own command can finish moments after start, so it is
+/// watched for [`SETTLE_WINDOW`]. A [`BootMode::Bare`] container runs the
+/// keep-alive `sleep infinity`: when that binary is missing the runtime fails
+/// the start call itself, so one status read is enough and the window would
+/// only delay the lease. Late exits are reported by [`report_exit`].
+fn settle_window(boot_mode: BootMode) -> Duration {
+    match boot_mode {
+        BootMode::Bare => Duration::ZERO,
+        BootMode::EntrypointDefault => SETTLE_WINDOW,
+    }
+}
+
+/// Returns how the container ended when it is no longer alive after
+/// `window`, or `None` when it stayed up.
+async fn exit_reason(handle: &dyn SandboxHandle, window: Duration) -> Option<Exit> {
     let mut waited = Duration::ZERO;
     loop {
         match handle.status().await {
@@ -57,7 +70,7 @@ async fn exit_reason(handle: &dyn SandboxHandle) -> Option<Exit> {
                 return Some(Exit::Failed("container was cancelled".to_string()));
             }
         }
-        if waited >= SETTLE_WINDOW {
+        if waited >= window {
             return None;
         }
         tokio::time::sleep(SETTLE_POLL).await;
@@ -138,7 +151,10 @@ where
     E: std::error::Error + Send + Sync + 'static,
 {
     let handle = launch(requested).await.map_err(LaunchGuardError::launch)?;
-    let Some(exit) = exit_reason(handle.as_ref()).await else {
+    crate::lease_timing::mark("docker_start");
+    let exit = exit_reason(handle.as_ref(), settle_window(requested)).await;
+    crate::lease_timing::mark("settle_window");
+    let Some(exit) = exit else {
         return Ok(handle);
     };
     discard(handle.as_ref()).await;
@@ -152,7 +168,7 @@ where
         "image command exited right after start, relaunching with a keep-alive command"
     );
     let handle = launch(BootMode::Bare).await.map_err(LaunchGuardError::launch)?;
-    if let Some(exit) = exit_reason(handle.as_ref()).await {
+    if let Some(exit) = exit_reason(handle.as_ref(), settle_window(BootMode::Bare)).await {
         discard(handle.as_ref()).await;
         return Err(LaunchGuardError::not_running(&exit));
     }

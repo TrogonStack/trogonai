@@ -15,6 +15,7 @@ impl BrokerCore {
     }
 
     pub(super) async fn discard_unstarted(&self, record: &LeaseRecord) -> Result<(), DispatchTransactionError> {
+        self.release_docker_slot(record).await;
         for mount in record.spec.drives() {
             self.drive_store
                 .release_claim(&mount.drive_id, &record.lease_id)

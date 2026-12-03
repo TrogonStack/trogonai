@@ -160,11 +160,15 @@ impl DockerWorkerProvider {
             .context("Docker targeted intake is unavailable")?;
         let receipt = ledger
             .dispatch(&identity, || async {
+                crate::lease_timing::mark("ledger_admit");
                 let _gate = self.authority_gate(&payload.lease_id).lock_owned().await;
+                crate::lease_timing::mark("authority_gate");
                 ensure!(
                     !self.active.lock().await.contains_key(payload.lease_id.as_str()),
                     "Docker lease is already held"
                 );
+                let _slot = self.reserve_lease_slot(&payload.lease_id).await?;
+                crate::lease_timing::mark("reserve_slot");
                 let lifecycle = crate::nats_lifecycle::NatsLifecycleEmitter::new(
                     self.js.clone(),
                     trogon_sandbox_protocol::lifecycle_subject(&payload.lease_id),
@@ -174,9 +178,11 @@ impl DockerWorkerProvider {
                         sandbox_id: SandboxId::new(payload.lease_id.as_str())?,
                     })
                     .await;
+                crate::lease_timing::mark("lifecycle_started");
                 let provision =
                     trogon_sandbox_protocol::PhaseTimer::start(trogon_sandbox_contract::SandboxPhase::Allocate);
                 lifecycle.emit(provision.phase_started()).await;
+                crate::lease_timing::mark("lifecycle_allocate");
                 let receipt = match self
                     .lease_locked_with_assignment(&payload.request, &payload.lease_id, Some(&identity))
                     .await
@@ -193,11 +199,15 @@ impl DockerWorkerProvider {
                         return Err(error);
                     }
                 };
+                crate::lease_timing::mark("lease_tail");
                 self.verify_targeted_native(&payload.lease_id, &receipt).await?;
+                crate::lease_timing::mark("verify_native");
                 lifecycle.emit(provision.complete()).await;
+                crate::lease_timing::mark("lifecycle_complete");
                 Ok(receipt)
             })
             .await?;
+        crate::lease_timing::mark("ledger_record");
         let _gate = self.authority_gate(&payload.lease_id).lock_owned().await;
         ensure!(
             self.active
@@ -216,7 +226,9 @@ impl DockerWorkerProvider {
                 && receipt.epoch == identity.target.epoch,
             "targeted Docker receipt lost its signed assignment"
         );
+        crate::lease_timing::mark("replay_check");
         self.verify_targeted_native(&payload.lease_id, &receipt).await?;
+        crate::lease_timing::mark("reverify_native");
         crate::nats_lifecycle::NatsLifecycleEmitter::new(
             self.js.clone(),
             trogon_sandbox_protocol::lifecycle_subject(&payload.lease_id),
@@ -225,6 +237,7 @@ impl DockerWorkerProvider {
             sandbox_id: receipt.sandbox_id.clone(),
         })
         .await;
+        crate::lease_timing::mark("lifecycle_completed");
         Ok(receipt)
     }
 
@@ -240,11 +253,13 @@ impl DockerWorkerProvider {
         if let Err(error) = self.validate_target_identity(&request.identity) {
             return failed(error);
         }
+        crate::lease_timing::mark("validate_identity");
         let Some(ledger) = self.dispatch_ledger() else {
             return failed(anyhow::anyhow!("Docker targeted cleanup is unavailable"));
         };
-        ledger
+        let response = ledger
             .cleanup(request, |state| async move {
+                crate::lease_timing::mark("ledger_claim");
                 let receipt = state
                     .receipt
                     .context("started Docker allocation has no retained native receipt")?;
@@ -255,6 +270,7 @@ impl DockerWorkerProvider {
                     "Docker cleanup receipt changed its exact assignment"
                 );
                 let _gate = self.authority_gate(&state.identity.lease_id).lock_owned().await;
+                crate::lease_timing::mark("authority_gate");
                 let held = self.active.lock().await.get(state.identity.lease_id.as_str()).cloned();
                 match held {
                     Some(held) => {
@@ -269,6 +285,7 @@ impl DockerWorkerProvider {
                         if let Some(sidecar) = held.sidecar_id {
                             self.inner.engine().remove(&sidecar).await?;
                             self.confirm_container_absence(&sidecar).await?;
+                            crate::lease_timing::mark("sidecar_removal");
                         }
                     }
                     None => {
@@ -282,8 +299,11 @@ impl DockerWorkerProvider {
                     }
                 }
                 self.confirm_container_absence(receipt.sandbox_id.as_str()).await?;
+                crate::lease_timing::mark("final_absence");
                 Ok(())
             })
-            .await
+            .await;
+        crate::lease_timing::mark("ledger_record");
+        response
     }
 }

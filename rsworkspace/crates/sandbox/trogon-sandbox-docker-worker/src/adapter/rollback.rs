@@ -50,6 +50,11 @@ impl DockerWorkerProvider {
                 }
             },
         };
+        // Keep this lease's slot across the old-container teardown and replacement.
+        let _slot = match self.reserve_lease_slot(lease_id).await {
+            Ok(slot) => slot,
+            Err(error) => return backend(error.to_string()),
+        };
         if let Err(e) = self.restore_snapshot_image(snapshot).await {
             return backend(format!(
                 "rollback snapshot is not restorable, sandbox left as it was: {e:#}"

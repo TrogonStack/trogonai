@@ -12,6 +12,7 @@ mod file_ops;
 mod fresh_id;
 mod hardening_overrides;
 mod launch_guard;
+mod lease_timing;
 mod port_forward;
 mod profile;
 #[cfg(test)]

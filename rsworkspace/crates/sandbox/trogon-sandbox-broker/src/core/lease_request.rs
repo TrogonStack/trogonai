@@ -200,6 +200,7 @@ impl BrokerCore {
         expect(telemetry_attribute_literal, reason = "the attribute key is a local literal")
     )]
     pub(super) async fn lease_request_inner(&self, mut req: LeaseRequest, ctx: &mut CreateCtx) -> LeaseResponse {
+        let arrived = tokio::time::Instant::now();
         let correlation_id = generated_correlation_id();
         tracing::Span::current().record("correlation_id", correlation_id.as_str());
 
@@ -246,6 +247,7 @@ impl BrokerCore {
 
         let selection::SelectedLease {
             mut dispatch_req,
+            docker_placement,
             tag_resolved_digest,
             selection,
         } = match self
@@ -267,7 +269,8 @@ impl BrokerCore {
         };
         let snapshot_digest = tag_resolved_digest
             .as_ref()
-            .or_else(|| dispatch_req.spec.image().snapshot_digest());
+            .or_else(|| dispatch_req.spec.image().snapshot_digest())
+            .cloned();
 
         let kind = selection.provider;
         // The worker of the chosen provider gets only its own native options.
@@ -401,7 +404,7 @@ impl BrokerCore {
             return LeaseResponse::Denied(LeaseError::Backend { message: e.to_string() });
         }
 
-        if let Some(digest) = snapshot_digest
+        if let Some(digest) = snapshot_digest.as_ref()
             && let Err(e) = self.snapshot_pins.pin(&lease_id, digest).await
         {
             self.refund_initial_quota(initial_quota_reserved, &tenant, cpu_seconds, ttl_seconds, ctx)
@@ -410,7 +413,7 @@ impl BrokerCore {
             return LeaseResponse::Denied(LeaseError::Backend { message: e.to_string() });
         }
 
-        if let Some(digest) = snapshot_digest
+        if let Some(digest) = snapshot_digest.as_ref()
             && let Err(e) = self.snapshot_last_used.touch(digest, SystemTime::now()).await
         {
             warn!(
@@ -421,21 +424,63 @@ impl BrokerCore {
         }
 
         if let Some(worker_id) = selection.worker_id {
-            let epoch_capable = self
-                .worker_registry
-                .eligible_for(kind, None)
-                .await
-                .iter()
-                .any(|worker| worker.supports_lease_epoch.is_supported() && worker.worker_id == worker_id);
+            let attempt_id = match &ctx.preassigned {
+                Some(chosen) => chosen.attempt_id.clone(),
+                None => match generated_attempt_id() {
+                    Ok(id) => id,
+                    Err(error) => return LeaseResponse::Denied(backend(error.to_string())),
+                },
+            };
+            let (worker_id, epoch_capable) =
+                if let (Some(slots), Some(placement)) = (&self.docker_slots, docker_placement) {
+                    match slots
+                        .assign(
+                            self.worker_registry.as_ref(),
+                            &placement,
+                            snapshot_digest.as_ref(),
+                            selection.locality_hit,
+                            &lease_id,
+                            &attempt_id,
+                            arrived,
+                        )
+                        .await
+                    {
+                        Ok(worker) => (worker.worker_id, worker.supports_lease_epoch.is_supported()),
+                        Err(error) => {
+                            let existing = match self.idempotency.get_attempt(&tenant, &req.idempotency_key).await {
+                                Ok(record) => record,
+                                Err(source) => {
+                                    return LeaseResponse::Denied(backend(format!(
+                                        "dispatch journal lookup failed: {source}"
+                                    )));
+                                }
+                            };
+                            if existing.as_ref().is_none_or(|record| record.lease_id != lease_id) {
+                                if snapshot_digest.is_some() {
+                                    let _ = self.snapshot_pins.unpin(&lease_id).await;
+                                }
+                                if tag_resolved_digest.is_some() {
+                                    let _ = self.resolved_digests.clear(&lease_id).await;
+                                }
+                            }
+                            if let Some(record) = existing {
+                                return self.attempt_response(record).await;
+                            }
+                            return LeaseResponse::Denied(error);
+                        }
+                    }
+                } else {
+                    let epoch_capable = self
+                        .worker_registry
+                        .eligible_for(kind, None)
+                        .await
+                        .iter()
+                        .any(|worker| worker.supports_lease_epoch.is_supported() && worker.worker_id == worker_id);
+                    (worker_id, epoch_capable)
+                };
             let target = trogon_sandbox_contract::DispatchTarget {
                 worker_id,
-                attempt_id: match &ctx.preassigned {
-                    Some(chosen) => chosen.attempt_id.clone(),
-                    None => match generated_attempt_id() {
-                        Ok(attempt_id) => attempt_id,
-                        Err(error) => return LeaseResponse::Denied(backend(error.to_string())),
-                    },
-                },
+                attempt_id,
                 epoch: None,
             };
             return self
@@ -455,7 +500,7 @@ impl BrokerCore {
                 .await;
         }
 
-        let restored_from = snapshot_digest.cloned();
+        let restored_from = snapshot_digest;
         self.dispatch_legacy_lease(
             legacy_dispatch::LegacyLeaseAdmission {
                 req,

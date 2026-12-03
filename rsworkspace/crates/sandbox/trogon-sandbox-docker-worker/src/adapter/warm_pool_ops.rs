@@ -298,7 +298,9 @@ impl DockerWorkerProvider {
             warn!(lease_id = %lease_id, error = %e, "egress sidecar teardown failed");
         }
         self.inner.tear_down(container_id, Some(lifecycle.as_ref())).await?;
+        crate::lease_timing::mark("kill");
         self.confirm_container_absence(container_id).await?;
+        crate::lease_timing::mark("await_removal");
         self.native_custody.lock().await.remove(container_id);
 
         let handles = self

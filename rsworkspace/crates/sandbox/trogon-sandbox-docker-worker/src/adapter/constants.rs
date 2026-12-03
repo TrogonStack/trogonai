@@ -46,7 +46,12 @@ pub(crate) const SIGNAL_EXEC_USER: &str = "0";
 
 pub(crate) const OUTPUT_SETTLE_GRACE: Duration = Duration::from_secs(5);
 
-pub(crate) const CONTAINER_DISPOSAL_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a killed container may take to disappear before its cleanup is
+/// reported unconfirmed. Auto-remove ran past 4 s on a CPU-saturated Docker
+/// VM, so 5 s failed cleanups that would have finished. A targeted cleanup
+/// can wait twice (container, then egress sidecar) after a kill, and the
+/// broker waits 30 s for its reply, so this stays well under half of that.
+pub(crate) const CONTAINER_DISPOSAL_TIMEOUT: Duration = Duration::from_secs(12);
 
 pub(crate) const OP_QUEUED: u8 = 0;
 

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::AtomicU32;
 use std::time::SystemTime;
 
 use tokio_util::sync::CancellationToken;
@@ -37,10 +37,11 @@ pub fn spawn_heartbeat_task(
     worker_id: WorkerId,
     machine_resources: ResourceCapability,
     max_concurrent_leases: u32,
-    current_leases: Arc<AtomicU32>,
+    _in_flight_dispatches: Arc<AtomicU32>,
     provider: Arc<DockerWorkerProvider>,
     cancel: CancellationToken,
 ) {
+    provider.set_lease_limit(max_concurrent_leases);
     tokio::spawn(async move {
         tokio::select! {
             _ = cancel.cancelled() => return,
@@ -52,12 +53,13 @@ pub fn spawn_heartbeat_task(
             tokio::select! {
                 _ = cancel.cancelled() => break,
                 _ = ticker.tick() => {}
+                _ = provider.wait_for_slot_release() => {}
             }
             let mut heartbeat = build_heartbeat(
                 &worker_id,
                 machine_resources,
                 max_concurrent_leases,
-                current_leases.load(Ordering::Relaxed),
+                provider.occupied_lease_slots().await,
                 provider.cached_digests(),
                 provider.warm_pool_population().await,
                 provider.browser_support(),

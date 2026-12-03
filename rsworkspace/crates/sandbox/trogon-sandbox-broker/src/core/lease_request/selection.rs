@@ -1,6 +1,7 @@
 use super::*;
 
 pub(super) struct SelectedLease {
+    pub(super) docker_placement: Option<super::docker_slots::DockerPlacement>,
     pub(super) dispatch_req: LeaseRequest,
     pub(super) tag_resolved_digest: Option<Digest>,
     pub(super) selection: ProviderSelection,
@@ -187,25 +188,37 @@ impl BrokerCore {
             || crate::worker_registry::requires_targeted_dispatch(preferred_provider)
             || targeted_e2b_available
         {
-            match select_provider_in_regions(
-                self.worker_registry.as_ref(),
-                &provider_pref,
-                if self.config.enforce_worker_registry {
-                    required
-                } else {
-                    egress_gate.as_ref()
-                },
-                snapshot_digest,
-                WorkerSelectionConstraints {
-                    native_volume_bindings: &native_bindings,
-                    snapshot_input,
-                    snapshot_output,
-                    native_snapshot_input: native_snapshot_provider.is_some(),
-                },
-                &region_order,
-            )
-            .await
-            {
+            let requirements = if self.config.enforce_worker_registry {
+                required
+            } else {
+                egress_gate.as_ref()
+            };
+            let constraints = WorkerSelectionConstraints {
+                native_volume_bindings: &native_bindings,
+                snapshot_input,
+                snapshot_output,
+                native_snapshot_input: native_snapshot_provider.is_some(),
+                ..Default::default()
+            };
+            let choose = |constraints| {
+                select_provider_in_regions(
+                    self.worker_registry.as_ref(),
+                    &provider_pref,
+                    requirements,
+                    snapshot_digest,
+                    constraints,
+                    &region_order,
+                )
+            };
+            let mut chosen = choose(constraints).await;
+            if chosen.is_err() && self.docker_slots.is_some() && provider_pref == [ProviderKind::LocalDocker] {
+                chosen = choose(WorkerSelectionConstraints {
+                    wait_for_full_docker: true,
+                    ..constraints
+                })
+                .await;
+            }
+            match chosen {
                 Ok((selection, chosen_region)) => {
                     if chosen_region.is_some() {
                         dispatch_req.region = chosen_region;
@@ -263,7 +276,28 @@ impl BrokerCore {
             }
         };
 
+        let docker_placement = (self.docker_slots.is_some()
+            && selection.provider == ProviderKind::LocalDocker
+            && selection.worker_id.is_some())
+        .then(|| {
+            let mut requirements = if self.config.enforce_worker_registry {
+                effective_capabilities
+            } else {
+                egress_gate
+            };
+            if let Some(region) = dispatch_req.region.as_ref() {
+                requirements.get_or_insert_with(Default::default).region = Some(region.clone());
+            }
+            super::docker_slots::DockerPlacement {
+                requirements,
+                native_bindings,
+                snapshot_input,
+                snapshot_output,
+                native_snapshot_input: native_snapshot_provider.is_some(),
+            }
+        });
         Ok(SelectedLease {
+            docker_placement,
             dispatch_req,
             tag_resolved_digest,
             selection,

@@ -23,10 +23,12 @@ impl BrokerCore {
         let record_opt = self.active_leases.get(&lease_id).await?;
 
         let record = record_opt.ok_or_else(|| LeaseReleaseError::NotFound(lease_id.clone()))?;
+        crate::release_timing::mark("authorize_and_lookup");
 
         if let Err(e) = self.usage.finish(&record, SystemTime::now()).await {
             warn!(error = %e, lease_id = %lease_id, "usage final stamp failed");
         }
+        crate::release_timing::mark("usage_finish");
 
         if record.dispatch_attempt.is_some() {
             return Ok(self.cancel_targeted(&record, intent, reason).await?);

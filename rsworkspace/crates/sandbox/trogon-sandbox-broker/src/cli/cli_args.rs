@@ -191,6 +191,10 @@ pub struct Cli {
     #[arg(long, env = "SANDBOX_PROVIDER_DISPATCH_TIMEOUT_SECS", default_value_t = 600)]
     pub provider_dispatch_timeout_secs: u64,
 
+    /// Maximum admission wait for targeted, single-slot Docker workers. Zero disables slot claims.
+    #[arg(long, env = "SANDBOX_DOCKER_SLOT_WAIT_MS", default_value_t = 0)]
+    pub docker_slot_wait_ms: u32,
+
     /// Age past which a drive claim no lease backs is released by the sweeper.
     /// Raised to twice the dispatch timeout when shorter, since a grant claims
     /// its drives before it writes the lease record.

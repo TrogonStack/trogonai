@@ -90,6 +90,7 @@ use trogon_sandbox_contract::{
 mod broker_config;
 mod constants;
 mod dispatch_payload_error;
+pub(crate) mod docker_slots;
 mod helpers;
 mod in_memory_drive_store;
 mod in_memory_snapshot_kv_reader;
@@ -241,6 +242,7 @@ pub struct BrokerCore {
     /// Which tenants may set `platform.container`; denies all until configured.
     hardening_override_policy: crate::hardening_override_policy::HardeningOverridePolicy,
     tenant_limits: Arc<dyn TenantLimits>,
+    pub(crate) docker_slots: Option<docker_slots::DockerSlots>,
     worker_registry: Arc<dyn WorkerRegistry>,
     snapshot_pins: Arc<dyn SnapshotPinStore>,
     tag_store: Arc<dyn SnapshotTagStore>,
@@ -341,6 +343,7 @@ impl BrokerCore {
             host_mount_allowlist,
             host_import_policy,
             tenant_limits,
+            docker_slots: None,
             worker_registry,
             snapshot_pins,
             tag_store,

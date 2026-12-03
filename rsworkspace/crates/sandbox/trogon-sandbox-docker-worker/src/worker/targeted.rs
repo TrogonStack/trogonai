@@ -46,16 +46,21 @@ pub(super) async fn serve(
                 message = dispatch.next() => {
                     let Some(message) = message else { break; };
                     let (client, docker, active, current, worker_id) = (client.clone(), docker.clone(), active.clone(), current.clone(), worker_id.clone());
-                    tokio::spawn(async move {
+                    tokio::spawn(lease_timing::scoped(async move {
                         current.fetch_add(1, Ordering::Relaxed);
+                        let mut timed_lease = None;
                         let result = async {
                             let bytes = trogon_sandbox_protocol::nats_transfer::receive(&client, &message).await.map_err(ProviderError::backend)?;
+                            lease_timing::mark("receive");
                             let payload: ProviderDispatchPayload = trogon_sandbox_protocol::decode_verified(&bytes, Some(&worker_id)).map_err(ProviderError::backend)?;
+                            lease_timing::mark("verify_signature");
+                            timed_lease = Some(payload.lease_id.clone());
                             let receipt = docker.dispatch_targeted(&payload).await.map_err(ProviderError::backend)?;
                             active.lock().await.entry(payload.lease_id.clone()).or_insert_with(CancellationToken::new);
                             Ok::<_, ProviderError>(receipt)
                         }.await;
                         current.fetch_sub(1, Ordering::Relaxed);
+                        let outcome = if result.is_ok() { "granted" } else { "failed" };
                         if let Some(reply) = message.reply {
                             let bytes = match result {
                                 Ok(receipt) => serde_json::to_vec(&receipt),
@@ -63,20 +68,29 @@ pub(super) async fn serve(
                             };
                             if let Ok(bytes) = bytes { let _ = client.publish(reply, bytes.into()).await; }
                         }
-                    });
+                        lease_timing::mark("reply");
+                        if let Some(lease) = timed_lease {
+                            lease_timing::report(lease.as_str(), outcome);
+                        }
+                    }));
                 }
                 verified = cleanup.next() => {
                     let Some(verified) = verified else { break; };
                     let (client, docker, active, grants, terminals) = (client.clone(), docker.clone(), active.clone(), grants.clone(), terminals.clone());
-                    tokio::spawn(async move {
+                    tokio::spawn(lease_timing::scoped(async move {
                         let message = verified.message;
                         let Some(reply) = message.reply.clone() else { return; };
                         let Ok(bytes) = trogon_sandbox_protocol::nats_transfer::receive(&client, &message).await else { return; };
                         let Ok(request) = serde_json::from_slice::<ProviderCleanupRequest>(&bytes) else { return; };
+                        lease_timing::mark("receive");
                         let authority = trogon_sandbox_protocol::cleanup_authority(verified.scope, message.subject.as_str(), &bytes, &request);
                         let response = match authority {
                             Some(authority) => docker.cleanup_targeted(&request, &authority.tenant).await,
                             None => trogon_sandbox_protocol::refused_cleanup(&request),
+                        };
+                        let outcome = match &response {
+                            ProviderCleanupResponse::Cleaned { .. } => "cleaned",
+                            _ => "not_cleaned",
                         };
                         if matches!(response, ProviderCleanupResponse::Cleaned { .. }) {
                             terminals.close_lease(&client, &request.identity.lease_id).await;
@@ -84,7 +98,9 @@ pub(super) async fn serve(
                             grants.forget(&request.identity.lease_id);
                         }
                         if let Ok(bytes) = serde_json::to_vec(&response) { let _ = client.publish(reply, bytes.into()).await; }
-                    });
+                        lease_timing::mark("reply");
+                        lease_timing::report_cleanup(request.identity.lease_id.as_str(), outcome);
+                    }));
                 }
             }
         }

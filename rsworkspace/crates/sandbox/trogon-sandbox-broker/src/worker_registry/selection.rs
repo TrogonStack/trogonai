@@ -51,6 +51,39 @@ pub async fn lacks_snapshot_persistence(
     known
 }
 
+pub(crate) async fn targeted_workers(
+    registry: &dyn WorkerRegistry,
+    provider: ProviderKind,
+    requirements: Option<&CapabilityRequirements>,
+    digest: Option<&Digest>,
+    cached_only: bool,
+    constraints: WorkerSelectionConstraints<'_>,
+) -> Vec<trogon_sandbox_contract::WorkerHeartbeat> {
+    let optional_targeted = prefers_targeted_dispatch(provider);
+    let mut workers = registry.eligible_for(provider, requirements).await;
+    if constraints.wait_for_full_docker && provider == ProviderKind::LocalDocker {
+        workers.extend(registry.full_docker_workers(requirements).await);
+    }
+    workers.retain(|worker| {
+        worker.dispatch_protocol == trogon_sandbox_contract::WorkerDispatchProtocol::TargetedV1
+            && (!optional_targeted || worker.supports_lease_epoch.is_supported())
+            && supports_snapshot_formats(&worker.profile, constraints)
+            && constraints.native_volume_bindings.iter().all(|required| {
+                required.storage.provider == provider && worker.native_volume_bindings.contains(required)
+            })
+            && digest.is_none_or(|digest| {
+                worker.profile.snapshot.can_restore.is_supported()
+                    && (!cached_only || heartbeat_has_cached_digest(worker, digest))
+            })
+    });
+    workers.sort_by(|left, right| {
+        (u64::from(left.capacity.current_leases) * u64::from(right.capacity.max_concurrent_leases))
+            .cmp(&(u64::from(right.capacity.current_leases) * u64::from(left.capacity.max_concurrent_leases)))
+            .then_with(|| left.worker_id.cmp(&right.worker_id))
+    });
+    workers
+}
+
 async fn candidate(
     registry: &dyn WorkerRegistry,
     provider: ProviderKind,
@@ -61,24 +94,7 @@ async fn candidate(
 ) -> Option<ProviderSelection> {
     let optional_targeted = prefers_targeted_dispatch(provider);
     if requires_targeted_dispatch(provider) || optional_targeted {
-        let mut workers = registry.eligible_for(provider, requirements).await;
-        workers.retain(|worker| {
-            worker.dispatch_protocol == trogon_sandbox_contract::WorkerDispatchProtocol::TargetedV1
-                && (!optional_targeted || worker.supports_lease_epoch.is_supported())
-                && supports_snapshot_formats(&worker.profile, constraints)
-                && constraints.native_volume_bindings.iter().all(|required| {
-                    required.storage.provider == provider && worker.native_volume_bindings.contains(required)
-                })
-                && digest.is_none_or(|digest| {
-                    worker.profile.snapshot.can_restore.is_supported()
-                        && (!cached_only || heartbeat_has_cached_digest(worker, digest))
-                })
-        });
-        workers.sort_by(|left, right| {
-            (u64::from(left.capacity.current_leases) * u64::from(right.capacity.max_concurrent_leases))
-                .cmp(&(u64::from(right.capacity.current_leases) * u64::from(left.capacity.max_concurrent_leases)))
-                .then_with(|| left.worker_id.cmp(&right.worker_id))
-        });
+        let workers = targeted_workers(registry, provider, requirements, digest, cached_only, constraints).await;
         let selected = workers.first().map(|worker| ProviderSelection {
             provider,
             locality_hit: cached_only,

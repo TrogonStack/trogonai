@@ -23,17 +23,26 @@ pub(crate) async fn handle(context: Arc<RouteContext>, message: Message) {
     let lease_id = LeaseId::new(message.subject.strip_prefix(LEASE_CANCEL_PREFIX).unwrap_or_default());
     let reason = cancel_reason(&message.payload);
     let broker = &context.broker;
-    let response = cancel_lease_for_client(
-        &context.auth,
-        message.headers.as_ref(),
-        &lease_id,
-        broker.lease_tenant(&lease_id),
-        || broker.handle_cancel(lease_id.clone(), reason),
-    )
+    crate::release_timing::scoped(async {
+        let response = cancel_lease_for_client(
+            &context.auth,
+            message.headers.as_ref(),
+            &lease_id,
+            broker.lease_tenant(&lease_id),
+            || broker.handle_cancel(lease_id.clone(), reason),
+        )
+        .await;
+        let outcome = match response {
+            trogon_sandbox_contract::CancelLeaseResponse::Cancelled => "released",
+            trogon_sandbox_contract::CancelLeaseResponse::Denied(_) => "denied",
+        };
+        if let Some(reply) = message.reply {
+            publish_json(&context.nats, reply, &response).await;
+        }
+        crate::release_timing::mark("reply");
+        crate::release_timing::report(lease_id.as_str(), outcome);
+    })
     .await;
-    if let Some(reply) = message.reply {
-        publish_json(&context.nats, reply, &response).await;
-    }
 }
 
 #[cfg(test)]

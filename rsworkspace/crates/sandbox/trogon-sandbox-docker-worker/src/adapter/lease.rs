@@ -12,6 +12,7 @@ impl DockerWorkerProvider {
             if self.container_is_paused(&active.container_id).await.unwrap_or(false) {
                 self.docker.unpause_container(&active.container_id).await?;
             }
+            crate::lease_timing::mark("pause_check");
             let result = if active.warm_pool_eligible {
                 if let (Some(digest), Some(reference)) =
                     (active.snapshot_digest.clone(), active.snapshot_reference.clone())
@@ -42,11 +43,13 @@ impl DockerWorkerProvider {
                 self.forget_executions(lease_id).await;
                 self.rollback_state.forget(lease_id).await;
                 self.active.lock().await.remove(lease_id.as_str());
+                self.report_slot_release();
                 self.authority_paused
                     .lock()
                     .await
                     .retain(|owned| owned.lease_id() != lease_id || !Self::authority_matches(&active, owned));
             }
+            crate::lease_timing::mark("release_bookkeeping");
             result
         })
     }
@@ -76,6 +79,7 @@ impl DockerWorkerProvider {
             )
             .await?;
         }
+        crate::lease_timing::mark("pull_login");
 
         let restored_image = if let SandboxImage::Snapshot { reference, parent } = req.spec.image() {
             match self.resolve_snapshot(reference).await? {
@@ -89,6 +93,7 @@ impl DockerWorkerProvider {
         } else {
             None
         };
+        crate::lease_timing::mark("resolve_snapshot");
 
         // Warm containers are shaped at refill time, so a lease that asks for
         // its own size cannot be handed one.
@@ -178,6 +183,7 @@ impl DockerWorkerProvider {
         self.cold_start_count.fetch_add(1, Ordering::Relaxed);
 
         let (prepared, _scratch) = self.prepare_lease_request(req, lease_id, restored_image).await?;
+        crate::lease_timing::mark("prepare_request");
 
         let snapshot_meta = match req.spec.image() {
             SandboxImage::Snapshot { reference, .. } => Some((reference.digest.clone(), reference.clone())),
@@ -196,6 +202,7 @@ impl DockerWorkerProvider {
             }
         }
         let runtime_mount = self.prepare_runtime_mount(spec.image.as_str()).await?;
+        crate::lease_timing::mark("runtime_mount");
         let (fuse_handles, fuse_binds) = if req.spec.mounts().is_empty() {
             (vec![], vec![])
         } else {
@@ -204,6 +211,7 @@ impl DockerWorkerProvider {
             (handles, binds)
         };
         spec.extra_binds = fuse_binds;
+        crate::lease_timing::mark("fuse_mounts");
         if let Some(mount) = &runtime_mount {
             spec.extra_binds.push(mount.binding());
         }
@@ -230,6 +238,7 @@ impl DockerWorkerProvider {
             inner.launch(spec)
         })
         .await;
+        crate::lease_timing::mark("launch_tail");
         let handle = match launched {
             Ok(handle) => handle,
             Err(e) => {
@@ -294,15 +303,18 @@ impl DockerWorkerProvider {
             snapshot_digest,
         )
         .await?;
+        crate::lease_timing::mark("register_native");
         let receipt = self
             .retain_allocated_assignment(lease_id, &sandbox_id, assignment)
             .await?;
+        crate::lease_timing::mark("retain_assignment");
         if let Err(error) = self.pin_created_native(lease_id, &registration_id, &sandbox_id).await {
             if let Some(held) = self.active.lock().await.get_mut(lease_id.as_str()) {
                 held.warm_pool_eligible = false;
             }
             return Err(error);
         }
+        crate::lease_timing::mark("pin_native");
         if let (Some(runtime), Some(mount)) = (&self.command_runtime, &runtime_mount)
             && let Err(error) = runtime.verify_mount(&self.docker, &sandbox_id, mount).await
         {
@@ -314,8 +326,10 @@ impl DockerWorkerProvider {
                 .context("retire a container with unverified runtime provenance")?;
             return Err(error);
         }
+        crate::lease_timing::mark("verify_mount");
         self.rollback_state.remember(lease_id, req).await;
         self.record_start_baseline(lease_id, &sandbox_id).await;
+        crate::lease_timing::mark("start_baseline");
         Ok(receipt)
     }
 

@@ -31,6 +31,7 @@ use trogon_sandbox_ssh_gateway::{SshAttachRequest, SshDetachRequest};
 use trogon_std::env::SystemEnv;
 
 use crate::adapter::DockerWorkerProvider;
+use crate::lease_timing;
 use crate::terminal::DockerTerminals;
 
 mod constants;
@@ -640,14 +641,17 @@ async fn handle_lease_inner(
         },
     )
     .await;
+    lease_timing::mark("lifecycle_started");
 
     let task_cancel = CancellationToken::new();
     active.lock().await.insert(lease_id.clone(), task_cancel.clone());
 
     let provision = PhaseTimer::start(SandboxPhase::Allocate);
     publish_lifecycle(js, &lifecycle_subj, &provision.phase_started()).await;
+    lease_timing::mark("lifecycle_allocate");
 
     let result = provider.lease(req_ref, lease_id).await;
+    lease_timing::mark("provider_tail");
 
     let out = match &result {
         Ok(ProviderLease { sandbox_id, .. }) => {
@@ -683,11 +687,27 @@ async fn handle_lease_inner(
         active.lock().await.remove(lease_id);
     }
     drop(task_cancel);
+    lease_timing::mark("lifecycle_finished");
 
     out
 }
 
 async fn handle_lease_msg(
+    msg: async_nats::Message,
+    client: Client,
+    js: jetstream::Context,
+    provider: Arc<dyn Provider>,
+    active: ActiveLeases,
+    grants: Arc<RedispatchGuard>,
+    context: LeaseWorkerContext,
+) -> anyhow::Result<()> {
+    lease_timing::scoped(handle_lease_dispatch(
+        msg, client, js, provider, active, grants, context,
+    ))
+    .await
+}
+
+async fn handle_lease_dispatch(
     msg: async_nats::Message,
     client: Client,
     js: jetstream::Context,
@@ -755,6 +775,7 @@ async fn handle_lease_msg(
         return Ok(());
     }
 
+    lease_timing::mark("intake_verify");
     info!(
         lease_id = %payload.lease_id,
         tenant = %payload.request.tenant,
@@ -779,6 +800,7 @@ async fn handle_lease_msg(
         (result, _) => result,
     };
     current_leases.fetch_sub(1, Ordering::Relaxed);
+    lease_timing::mark("bind_assignment");
 
     if let Some(subj) = reply {
         let body = match &result {
@@ -787,6 +809,11 @@ async fn handle_lease_msg(
         };
         client.publish(subj, body.into()).await?;
     }
+    lease_timing::mark("reply");
+    lease_timing::report(
+        payload.lease_id.as_str(),
+        if result.is_ok() { "granted" } else { "failed" },
+    );
 
     Ok(())
 }

@@ -8,9 +8,15 @@ impl Provider for DockerWorkerProvider {
 
     async fn lease(&self, req: &LeaseRequest, lease_id: &LeaseId) -> Result<ProviderLease, ProviderError> {
         let _gate = self.authority_gate(lease_id).lock_owned().await;
+        crate::lease_timing::mark("authority_gate");
         if self.active.lock().await.contains_key(lease_id.as_str()) {
             return Err(ProviderError::backend("lease assignment is still held or cleaning up"));
         }
+        let _slot = self
+            .reserve_lease_slot(lease_id)
+            .await
+            .map_err(ProviderError::backend)?;
+        crate::lease_timing::mark("reserve_slot");
         self.lease_locked(req, lease_id).await.map_err(into_provider_error)
     }
 

@@ -13,6 +13,10 @@ pub trait WorkerRegistry: Send + Sync {
         None
     }
 
+    async fn full_docker_workers(&self, _requirements: Option<&CapabilityRequirements>) -> Vec<WorkerHeartbeat> {
+        Vec::new()
+    }
+
     async fn available_for(&self, provider: ProviderKind) -> Vec<WorkerId>;
     async fn any_available(&self, provider: ProviderKind) -> bool;
     async fn eligible_for(
@@ -37,6 +41,7 @@ pub trait WorkerRegistry: Send + Sync {
     async fn list_capability_profiles(&self) -> Vec<ProviderCapabilityProfile>;
 }
 
+pub(crate) use selection::targeted_workers;
 mod heartbeat_selection;
 mod in_memory_worker_registry;
 mod nats_worker_registry;

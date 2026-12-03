@@ -801,3 +801,47 @@ async fn providers_moving_to_targeted_dispatch_prefer_a_target_and_keep_legacy_w
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn only_matching_full_targeted_docker_workers_can_queue() -> Result<(), Box<dyn std::error::Error>> {
+    let registry = InMemoryWorkerRegistry::new(Duration::from_secs(30));
+    for (id, region, protocol) in [
+        ("east", "east", WorkerDispatchProtocol::TargetedV1),
+        ("west", "west", WorkerDispatchProtocol::TargetedV1),
+        ("legacy", "west", WorkerDispatchProtocol::Legacy),
+    ] {
+        let mut worker = hb(id, ProviderKind::LocalDocker, 1, 1, Duration::ZERO)?;
+        worker.profile.placement.regions = vec![region.into()];
+        worker.dispatch_protocol = protocol;
+        worker.supports_lease_epoch = CapabilitySupport::Supported;
+        registry.inject(worker).await;
+    }
+    let required = CapabilityRequirements {
+        region: Some("west".into()),
+        ..Default::default()
+    };
+    let candidates = |constraints| {
+        targeted_workers(
+            registry.as_ref(),
+            ProviderKind::LocalDocker,
+            Some(&required),
+            None,
+            false,
+            constraints,
+        )
+    };
+    assert!(candidates(Default::default()).await.is_empty());
+    let waiting = WorkerSelectionConstraints {
+        wait_for_full_docker: true,
+        ..Default::default()
+    };
+    let workers = candidates(waiting).await;
+    assert_eq!(workers.len(), 1);
+    assert_eq!(workers[0].worker_id, WorkerId::new("west")?);
+    registry.fences().replace(&[WorkerFence {
+        provider: ProviderKind::LocalDocker,
+        ..fence("west", WorkerPlacementState::Cordoned)?
+    }]);
+    assert!(candidates(waiting).await.is_empty());
+    Ok(())
+}
