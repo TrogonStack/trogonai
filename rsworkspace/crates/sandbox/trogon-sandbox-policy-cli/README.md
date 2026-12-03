@@ -30,6 +30,19 @@ the error names the key. `--allow-unknown-settings-keys` drops such keys
 instead and prints a warning for each, with `--debug`. It applies to the
 settings file and to control descriptor updates alike.
 
+## Entries that decide nothing
+
+In `filesystem.allowWrite` and `filesystem.denyWrite`, an entry that another
+entry of the same list already covers is refused. That means the same path, a
+path inside a listed directory, or a name a listed pattern matches. The error
+names both entries, for example `"/work/build" decides nothing:
+filesystem.allowWrite.0 ("/work") already covers every path it names`. Entries
+are compared as written, with `~` and relative paths made absolute but no
+symlink followed, so a list that names both `/tmp/x` and `/private/tmp/x` is
+judged the same on every host. The read lists are not checked: a `denyRead`
+entry inside another can still decide, when an `allowRead` entry re-opens the
+outer one.
+
 ## Settings updates on a control descriptor
 
 `--control-fd <fd>` reads settings updates while the command runs. The
