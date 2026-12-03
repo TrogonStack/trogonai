@@ -15,7 +15,6 @@ use trogon_sandbox_broker::snapshot_tracker::{
 };
 use trogon_sandbox_contract::{Digest, LeaseId, LiveSnapshotEntry, SnapshotDeleted, SnapshotPublished, TenantId};
 
-#[path = "snapshot_registration_support/mod.rs"]
 mod snapshot_registration_support;
 #[path = "../src/test_support.rs"]
 mod test_support;
