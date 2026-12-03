@@ -997,6 +997,9 @@ async fn dispatch_one_call(
         return Ok(SerialCall::Stopped);
     }
     state.selected_dynamic_tools.record(&execution);
+    for refusal in &execution.script_refusals {
+        state.validation_retry.observe_script_refusal(refusal);
+    }
     if let Some(images) = state.images.as_mut() {
         append_authorized_vision_attempt_ids(images.settled, call, images.catalog);
     }

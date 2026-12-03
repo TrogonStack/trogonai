@@ -20,6 +20,7 @@
 //! output ceiling cuts the whole text from the end, so what the program
 //! printed and the line of calls always reach the model.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::future::Future;
@@ -50,6 +51,7 @@ use trogonai_harness_types::{ToolCall, ToolCallId, ToolName};
 use crate::portable_journal::{RecordedAnswer, RecordedStep, ScriptAnswer, ScriptRecord, ScriptStart};
 
 use crate::runtime_deps::ToolCallValidation;
+use crate::script_refusal::ScriptRefusal;
 use crate::step_run::CallChange;
 use crate::tool_admission::same_top_level_argument_shape;
 use crate::tool_runtime::{ToolMachine, dispatch_dynamic, validate_tool_call_with_access};
@@ -266,6 +268,8 @@ pub struct ScriptRunTool<'m, 'a> {
     /// Held while the turn's approver judges one of the program's calls.
     /// Calls run side by side, but a person is asked one question at a time.
     approving: Mutex<()>,
+    /// The program's calls refused for what they asked, for the turn to count.
+    refusals: RefCell<Vec<ScriptRefusal>>,
 }
 
 impl<'m, 'a> ScriptRunTool<'m, 'a> {
@@ -277,7 +281,26 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
             machine,
             access,
             approving: Mutex::new(()),
+            refusals: RefCell::new(Vec::new()),
         }
+    }
+
+    /// The program's calls refused for what they asked, for the turn to count
+    /// across programs.
+    #[must_use]
+    pub fn into_refusals(self) -> Vec<ScriptRefusal> {
+        self.refusals.into_inner()
+    }
+
+    /// Keeps the calls `ledger` saw refused for what they asked; the turn
+    /// counts a repeat within one batch once.
+    fn keep_refusals(&self, ledger: &Ledger) {
+        self.refusals.borrow_mut().extend(
+            ledger
+                .refused
+                .iter()
+                .map(|call| ScriptRefusal::new(call.name(), call.arguments_json())),
+        );
     }
 
     /// Whether the machine can admit and run the calls a program asks for.
@@ -343,6 +366,7 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
                     // Calls the program stopped waiting for are dropped here,
                     // which cancels whatever of them was still running.
                     ledger.abandoned = running.len() + held.len();
+                    self.keep_refusals(&ledger);
                     let ceiling = self.machine.dispatcher.limit().max_bytes;
                     let outcome = ToolOutcome::text(ledger.around(&result, &console, ceiling));
                     // A program none of whose calls ran did not do what it was for, whatever
@@ -355,6 +379,7 @@ impl<'m, 'a> ScriptRunTool<'m, 'a> {
                 }
                 ScriptStep::Stopped { stop, console } => {
                     ledger.abandoned = running.len() + held.len();
+                    self.keep_refusals(&ledger);
                     let ceiling = self.machine.dispatcher.limit().max_bytes;
                     return Ok(ToolOutcome::text(ledger.around(&stop.to_string(), &console, ceiling)).as_error());
                 }

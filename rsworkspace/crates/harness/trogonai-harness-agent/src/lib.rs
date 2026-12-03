@@ -109,6 +109,7 @@ pub mod runtime_deps;
 pub mod runtime_execution_memory;
 pub mod runtime_preparation;
 pub mod script_progress;
+pub mod script_refusal;
 pub mod script_run;
 pub mod search_worker;
 pub mod session_events;

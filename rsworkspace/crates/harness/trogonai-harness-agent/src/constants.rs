@@ -386,6 +386,11 @@ pub const HTTP_ERROR_DETAIL_MAX_BYTES: usize = 4096;
 /// What the model is told when invalid terminal calls ended its tool loop.
 pub const REPEATED_TERMINAL_VALIDATION_NOTICE: &str = "Repeated terminal validation failures stopped the tool loop. The invalid terminal calls were not executed and produced no terminal effect.";
 
+/// What the model is told when a code-mode program's repeated invalid calls
+/// ended its tool loop.
+pub const REPEATED_SCRIPT_REFUSAL_NOTICE: &str =
+    "Repeated invalid calls inside mcp_run_script stopped the tool loop. The refused calls were not executed.";
+
 pub(crate) const TOOL_TRACE_SCOPE: &str = "tool";
 
 /// A `format!` into a `String` cannot fail.
