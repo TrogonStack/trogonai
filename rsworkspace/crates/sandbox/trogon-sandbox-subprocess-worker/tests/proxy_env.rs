@@ -46,6 +46,10 @@ fn proxy_binary() -> Result<PathBuf, Box<dyn Error>> {
     if let Ok(path) = SystemEnv.var("SANDBOX_EGRESS_PROXYD") {
         return Ok(PathBuf::from(path));
     }
+    // Bazel names the built proxy; Cargo leaves this unset and builds it below.
+    if let Some(path) = option_env!("EGRESS_PROXYD_BIN") {
+        return Ok(support::absolute(path));
+    }
     let exe = std::env::current_exe()?;
     let profile_dir = exe.parent().and_then(Path::parent).ok_or("target profile directory")?;
     let candidate = profile_dir.join("trogon-sandbox-egress-proxyd");
@@ -122,7 +126,7 @@ async fn the_payload_sees_the_proxy_environment_and_the_ca_read_only() -> TestRe
         workspace_readonly: false,
         egress_policy: EgressPolicy::Relay(RelayEgress {
             proxy_socket: proxy.socket().to_path_buf(),
-            relay_binary: PathBuf::from(env!("CARGO_BIN_EXE_trogon-sandbox-subprocess-worker")),
+            relay_binary: support::absolute(env!("CARGO_BIN_EXE_trogon-sandbox-subprocess-worker")),
         }),
         extra_binds: vec![ca_bind],
         user: None,
