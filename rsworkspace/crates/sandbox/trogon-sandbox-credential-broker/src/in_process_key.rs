@@ -7,7 +7,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 
 use crate::aead_cipher::{aead_decrypt, aead_encrypt};
 use crate::constants::{KEY_LEN, NONCE_LEN};
-use crate::{KmsError, KmsProvider};
+use crate::{KeyBinding, KmsError, KmsProvider};
 
 /// A root key held in process memory.
 ///
@@ -45,11 +45,16 @@ impl fmt::Debug for InProcessKey {
 
 #[async_trait]
 impl KmsProvider for InProcessKey {
-    async fn encrypt(&self, aad: &[u8], plaintext: &[u8]) -> Result<(Vec<u8>, [u8; NONCE_LEN]), KmsError> {
-        aead_encrypt(&self.key, aad, plaintext)
+    async fn encrypt(&self, binding: KeyBinding<'_>, plaintext: &[u8]) -> Result<(Vec<u8>, [u8; NONCE_LEN]), KmsError> {
+        aead_encrypt(&self.key, &binding.aad(), plaintext)
     }
 
-    async fn decrypt(&self, aad: &[u8], ciphertext: &[u8], nonce: &[u8; NONCE_LEN]) -> Result<Vec<u8>, KmsError> {
-        aead_decrypt(&self.key, aad, ciphertext, nonce)
+    async fn decrypt(
+        &self,
+        binding: KeyBinding<'_>,
+        ciphertext: &[u8],
+        nonce: &[u8; NONCE_LEN],
+    ) -> Result<Vec<u8>, KmsError> {
+        aead_decrypt(&self.key, &binding.aad(), ciphertext, nonce)
     }
 }
