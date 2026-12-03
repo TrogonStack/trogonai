@@ -6,6 +6,7 @@ workspace_crate(
         # These start a NATS server in a container through Docker.
         "binary": {"tags": ["requires-network"]},
         "tag_recovery": {"tags": ["requires-network"]},
+        "export_timeout": {"tags": ["requires-network"]},
         "firecracker_scan": {},
     },
 )
