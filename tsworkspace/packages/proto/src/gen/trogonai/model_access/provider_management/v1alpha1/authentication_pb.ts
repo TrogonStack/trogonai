@@ -5,6 +5,8 @@
 import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { enumDesc, fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
 import { file_buf_validate_validate } from "../../../../buf/validate/validate_pb";
+import type { ConnectionRef } from "../../../connections/types/v1alpha1/reference_pb";
+import { file_trogonai_connections_types_v1alpha1_reference } from "../../../connections/types/v1alpha1/reference_pb";
 import type { ProviderFederationConfiguration } from "./federation_pb";
 import { file_trogonai_model_access_provider_management_v1alpha1_federation } from "./federation_pb";
 import type { SecretRef } from "../../../secrets/v1alpha1/secret_ref_pb";
@@ -15,7 +17,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file trogonai/model_access/provider_management/v1alpha1/authentication.proto.
  */
 export const file_trogonai_model_access_provider_management_v1alpha1_authentication: GenFile = /*@__PURE__*/
-  fileDesc("Ckd0cm9nb25haS9tb2RlbF9hY2Nlc3MvcHJvdmlkZXJfbWFuYWdlbWVudC92MWFscGhhMS9hdXRoZW50aWNhdGlvbi5wcm90bxIydHJvZ29uYWkubW9kZWxfYWNjZXNzLnByb3ZpZGVyX21hbmFnZW1lbnQudjFhbHBoYTEiHgocQmVhcmVyQ3JlZGVudGlhbFByZXNlbnRhdGlvbiKFAgoYQXBpS2V5SGVhZGVyUHJlc2VudGF0aW9uEjwKBG5hbWUYASABKAlCLqoBAggDukgmciQQARiAAjIdXlshIyQlJicqKy5eX2B8fjAtOUEtWmEtei1dKyQScwoJcGxhY2VtZW50GAIgASgOMk8udHJvZ29uYWkubW9kZWxfYWNjZXNzLnByb3ZpZGVyX21hbmFnZW1lbnQudjFhbHBoYTEuUHJvdmlkZXJDcmVkZW50aWFsUGxhY2VtZW50Qg+qAQIIA7pIB4IBBBABGAESNgoGcHJlZml4GAMgASgJQia6SCNyIRiAEDIcXlteXHgwMC1ceDA4XHgwYS1ceDFmXHg3Zl0qJCKBAgoWQ3JlZGVudGlhbFByZXNlbnRhdGlvbhJoCgxiZWFyZXJfdG9rZW4YASABKAsyUC50cm9nb25haS5tb2RlbF9hY2Nlc3MucHJvdmlkZXJfbWFuYWdlbWVudC52MWFscGhhMS5CZWFyZXJDcmVkZW50aWFsUHJlc2VudGF0aW9uSAASZgoOYXBpX2tleV9oZWFkZXIYAiABKAsyTC50cm9nb25haS5tb2RlbF9hY2Nlc3MucHJvdmlkZXJfbWFuYWdlbWVudC52MWFscGhhMS5BcGlLZXlIZWFkZXJQcmVzZW50YXRpb25IAEIVCgxwcmVzZW50YXRpb24SBbpIAggBIn4KGlN1YnNjcmlwdGlvbkF1dGhlbnRpY2F0aW9uEmAKDHByZXNlbnRhdGlvbhgBIAEoCzJKLnRyb2dvbmFpLm1vZGVsX2FjY2Vzcy5wcm92aWRlcl9tYW5hZ2VtZW50LnYxYWxwaGExLkNyZWRlbnRpYWxQcmVzZW50YXRpb24ifQoZUGFzc3Rocm91Z2hBdXRoZW50aWNhdGlvbhJgCgxwcmVzZW50YXRpb24YASABKAsySi50cm9nb25haS5tb2RlbF9hY2Nlc3MucHJvdmlkZXJfbWFuYWdlbWVudC52MWFscGhhMS5DcmVkZW50aWFsUHJlc2VudGF0aW9uIr0BChhTdG9yZWRQcm92aWRlckNyZWRlbnRpYWwSOAoKc2VjcmV0X3JlZhgBIAEoCzIkLnRyb2dvbmFpLnNlY3JldHMudjFhbHBoYTEuU2VjcmV0UmVmEmcKDHByZXNlbnRhdGlvbhgCIAEoCzJKLnRyb2dvbmFpLm1vZGVsX2FjY2Vzcy5wcm92aWRlcl9tYW5hZ2VtZW50LnYxYWxwaGExLkNyZWRlbnRpYWxQcmVzZW50YXRpb25CBaoBAggDIhoKGE5vUHJvdmlkZXJBdXRoZW50aWNhdGlvbiLFBAojUHJvdmlkZXJBdXRoZW50aWNhdGlvblNwZWNpZmljYXRpb24SZgoMc3Vic2NyaXB0aW9uGAEgASgLMk4udHJvZ29uYWkubW9kZWxfYWNjZXNzLnByb3ZpZGVyX21hbmFnZW1lbnQudjFhbHBoYTEuU3Vic2NyaXB0aW9uQXV0aGVudGljYXRpb25IABJkCgtwYXNzdGhyb3VnaBgCIAEoCzJNLnRyb2dvbmFpLm1vZGVsX2FjY2Vzcy5wcm92aWRlcl9tYW5hZ2VtZW50LnYxYWxwaGExLlBhc3N0aHJvdWdoQXV0aGVudGljYXRpb25IABJpChFzdG9yZWRfY3JlZGVudGlhbBgDIAEoCzJMLnRyb2dvbmFpLm1vZGVsX2FjY2Vzcy5wcm92aWRlcl9tYW5hZ2VtZW50LnYxYWxwaGExLlN0b3JlZFByb3ZpZGVyQ3JlZGVudGlhbEgAEmkKEW5vX2F1dGhlbnRpY2F0aW9uGAQgASgLMkwudHJvZ29uYWkubW9kZWxfYWNjZXNzLnByb3ZpZGVyX21hbmFnZW1lbnQudjFhbHBoYTEuTm9Qcm92aWRlckF1dGhlbnRpY2F0aW9uSAASaQoKZmVkZXJhdGlvbhgFIAEoCzJTLnRyb2dvbmFpLm1vZGVsX2FjY2Vzcy5wcm92aWRlcl9tYW5hZ2VtZW50LnYxYWxwaGExLlByb3ZpZGVyRmVkZXJhdGlvbkNvbmZpZ3VyYXRpb25IAEIPCgZtZXRob2QSBbpIAggBKnYKG1Byb3ZpZGVyQ3JlZGVudGlhbFBsYWNlbWVudBItCilQUk9WSURFUl9DUkVERU5USUFMX1BMQUNFTUVOVF9VTlNQRUNJRklFRBAAEigKJFBST1ZJREVSX0NSRURFTlRJQUxfUExBQ0VNRU5UX0hFQURFUhABKs0BCiJQcm92aWRlckNyZWRlbnRpYWxQcmVzZW50YXRpb25LaW5kEjUKMVBST1ZJREVSX0NSRURFTlRJQUxfUFJFU0VOVEFUSU9OX0tJTkRfVU5TUEVDSUZJRUQQABI2CjJQUk9WSURFUl9DUkVERU5USUFMX1BSRVNFTlRBVElPTl9LSU5EX0JFQVJFUl9UT0tFThABEjgKNFBST1ZJREVSX0NSRURFTlRJQUxfUFJFU0VOVEFUSU9OX0tJTkRfQVBJX0tFWV9IRUFERVIQAiq8AgoaUHJvdmlkZXJBdXRoZW50aWNhdGlvbktpbmQSLAooUFJPVklERVJfQVVUSEVOVElDQVRJT05fS0lORF9VTlNQRUNJRklFRBAAEi0KKVBST1ZJREVSX0FVVEhFTlRJQ0FUSU9OX0tJTkRfU1VCU0NSSVBUSU9OEAESLAooUFJPVklERVJfQVVUSEVOVElDQVRJT05fS0lORF9QQVNTVEhST1VHSBACEjIKLlBST1ZJREVSX0FVVEhFTlRJQ0FUSU9OX0tJTkRfU1RPUkVEX0NSRURFTlRJQUwQAxIyCi5QUk9WSURFUl9BVVRIRU5USUNBVElPTl9LSU5EX05PX0FVVEhFTlRJQ0FUSU9OEAQSKwonUFJPVklERVJfQVVUSEVOVElDQVRJT05fS0lORF9GRURFUkFUSU9OEAViCGVkaXRpb25zcOkH", [file_buf_validate_validate, file_trogonai_model_access_provider_management_v1alpha1_federation, file_trogonai_secrets_v1alpha1_secret_ref]);
+  fileDesc("Ckd0cm9nb25haS9tb2RlbF9hY2Nlc3MvcHJvdmlkZXJfbWFuYWdlbWVudC92MWFscGhhMS9hdXRoZW50aWNhdGlvbi5wcm90bxIydHJvZ29uYWkubW9kZWxfYWNjZXNzLnByb3ZpZGVyX21hbmFnZW1lbnQudjFhbHBoYTEiHgocQmVhcmVyQ3JlZGVudGlhbFByZXNlbnRhdGlvbiKFAgoYQXBpS2V5SGVhZGVyUHJlc2VudGF0aW9uEjwKBG5hbWUYASABKAlCLqoBAggDukgmciQQARiAAjIdXlshIyQlJicqKy5eX2B8fjAtOUEtWmEtei1dKyQScwoJcGxhY2VtZW50GAIgASgOMk8udHJvZ29uYWkubW9kZWxfYWNjZXNzLnByb3ZpZGVyX21hbmFnZW1lbnQudjFhbHBoYTEuUHJvdmlkZXJDcmVkZW50aWFsUGxhY2VtZW50Qg+qAQIIA7pIB4IBBBABGAESNgoGcHJlZml4GAMgASgJQia6SCNyIRiAEDIcXlteXHgwMC1ceDA4XHgwYS1ceDFmXHg3Zl0qJCKBAgoWQ3JlZGVudGlhbFByZXNlbnRhdGlvbhJoCgxiZWFyZXJfdG9rZW4YASABKAsyUC50cm9nb25haS5tb2RlbF9hY2Nlc3MucHJvdmlkZXJfbWFuYWdlbWVudC52MWFscGhhMS5CZWFyZXJDcmVkZW50aWFsUHJlc2VudGF0aW9uSAASZgoOYXBpX2tleV9oZWFkZXIYAiABKAsyTC50cm9nb25haS5tb2RlbF9hY2Nlc3MucHJvdmlkZXJfbWFuYWdlbWVudC52MWFscGhhMS5BcGlLZXlIZWFkZXJQcmVzZW50YXRpb25IAEIVCgxwcmVzZW50YXRpb24SBbpIAggBIoIBChpTdWJzY3JpcHRpb25BdXRoZW50aWNhdGlvbhJgCgxwcmVzZW50YXRpb24YASABKAsySi50cm9nb25haS5tb2RlbF9hY2Nlc3MucHJvdmlkZXJfbWFuYWdlbWVudC52MWFscGhhMS5DcmVkZW50aWFsUHJlc2VudGF0aW9uOgIYASJ9ChlQYXNzdGhyb3VnaEF1dGhlbnRpY2F0aW9uEmAKDHByZXNlbnRhdGlvbhgBIAEoCzJKLnRyb2dvbmFpLm1vZGVsX2FjY2Vzcy5wcm92aWRlcl9tYW5hZ2VtZW50LnYxYWxwaGExLkNyZWRlbnRpYWxQcmVzZW50YXRpb24ivQEKGFN0b3JlZFByb3ZpZGVyQ3JlZGVudGlhbBI4CgpzZWNyZXRfcmVmGAEgASgLMiQudHJvZ29uYWkuc2VjcmV0cy52MWFscGhhMS5TZWNyZXRSZWYSZwoMcHJlc2VudGF0aW9uGAIgASgLMkoudHJvZ29uYWkubW9kZWxfYWNjZXNzLnByb3ZpZGVyX21hbmFnZW1lbnQudjFhbHBoYTEuQ3JlZGVudGlhbFByZXNlbnRhdGlvbkIFqgECCAMiGgoYTm9Qcm92aWRlckF1dGhlbnRpY2F0aW9uItIBChtNYW5hZ2VkT0F1dGgyQXV0aGVudGljYXRpb24SSgoOY29ubmVjdGlvbl9yZWYYASABKAsyMi50cm9nb25haS5jb25uZWN0aW9ucy50eXBlcy52MWFscGhhMS5Db25uZWN0aW9uUmVmEmcKDHByZXNlbnRhdGlvbhgCIAEoCzJKLnRyb2dvbmFpLm1vZGVsX2FjY2Vzcy5wcm92aWRlcl9tYW5hZ2VtZW50LnYxYWxwaGExLkNyZWRlbnRpYWxQcmVzZW50YXRpb25CBaoBAggDIrQFCiNQcm92aWRlckF1dGhlbnRpY2F0aW9uU3BlY2lmaWNhdGlvbhJqCgxzdWJzY3JpcHRpb24YASABKAsyTi50cm9nb25haS5tb2RlbF9hY2Nlc3MucHJvdmlkZXJfbWFuYWdlbWVudC52MWFscGhhMS5TdWJzY3JpcHRpb25BdXRoZW50aWNhdGlvbkICGAFIABJkCgtwYXNzdGhyb3VnaBgCIAEoCzJNLnRyb2dvbmFpLm1vZGVsX2FjY2Vzcy5wcm92aWRlcl9tYW5hZ2VtZW50LnYxYWxwaGExLlBhc3N0aHJvdWdoQXV0aGVudGljYXRpb25IABJpChFzdG9yZWRfY3JlZGVudGlhbBgDIAEoCzJMLnRyb2dvbmFpLm1vZGVsX2FjY2Vzcy5wcm92aWRlcl9tYW5hZ2VtZW50LnYxYWxwaGExLlN0b3JlZFByb3ZpZGVyQ3JlZGVudGlhbEgAEmkKEW5vX2F1dGhlbnRpY2F0aW9uGAQgASgLMkwudHJvZ29uYWkubW9kZWxfYWNjZXNzLnByb3ZpZGVyX21hbmFnZW1lbnQudjFhbHBoYTEuTm9Qcm92aWRlckF1dGhlbnRpY2F0aW9uSAASaQoKZmVkZXJhdGlvbhgFIAEoCzJTLnRyb2dvbmFpLm1vZGVsX2FjY2Vzcy5wcm92aWRlcl9tYW5hZ2VtZW50LnYxYWxwaGExLlByb3ZpZGVyRmVkZXJhdGlvbkNvbmZpZ3VyYXRpb25IABJpCg5tYW5hZ2VkX29hdXRoMhgGIAEoCzJPLnRyb2dvbmFpLm1vZGVsX2FjY2Vzcy5wcm92aWRlcl9tYW5hZ2VtZW50LnYxYWxwaGExLk1hbmFnZWRPQXV0aDJBdXRoZW50aWNhdGlvbkgAQg8KBm1ldGhvZBIFukgCCAEqdgobUHJvdmlkZXJDcmVkZW50aWFsUGxhY2VtZW50Ei0KKVBST1ZJREVSX0NSRURFTlRJQUxfUExBQ0VNRU5UX1VOU1BFQ0lGSUVEEAASKAokUFJPVklERVJfQ1JFREVOVElBTF9QTEFDRU1FTlRfSEVBREVSEAEqzQEKIlByb3ZpZGVyQ3JlZGVudGlhbFByZXNlbnRhdGlvbktpbmQSNQoxUFJPVklERVJfQ1JFREVOVElBTF9QUkVTRU5UQVRJT05fS0lORF9VTlNQRUNJRklFRBAAEjYKMlBST1ZJREVSX0NSRURFTlRJQUxfUFJFU0VOVEFUSU9OX0tJTkRfQkVBUkVSX1RPS0VOEAESOAo0UFJPVklERVJfQ1JFREVOVElBTF9QUkVTRU5UQVRJT05fS0lORF9BUElfS0VZX0hFQURFUhACKvECChpQcm92aWRlckF1dGhlbnRpY2F0aW9uS2luZBIsCihQUk9WSURFUl9BVVRIRU5USUNBVElPTl9LSU5EX1VOU1BFQ0lGSUVEEAASMQopUFJPVklERVJfQVVUSEVOVElDQVRJT05fS0lORF9TVUJTQ1JJUFRJT04QARoCCAESLAooUFJPVklERVJfQVVUSEVOVElDQVRJT05fS0lORF9QQVNTVEhST1VHSBACEjIKLlBST1ZJREVSX0FVVEhFTlRJQ0FUSU9OX0tJTkRfU1RPUkVEX0NSRURFTlRJQUwQAxIyCi5QUk9WSURFUl9BVVRIRU5USUNBVElPTl9LSU5EX05PX0FVVEhFTlRJQ0FUSU9OEAQSKwonUFJPVklERVJfQVVUSEVOVElDQVRJT05fS0lORF9GRURFUkFUSU9OEAUSLworUFJPVklERVJfQVVUSEVOVElDQVRJT05fS0lORF9NQU5BR0VEX09BVVRIMhAGYghlZGl0aW9uc3DpBw", [file_buf_validate_validate, file_trogonai_connections_types_v1alpha1_reference, file_trogonai_model_access_provider_management_v1alpha1_federation, file_trogonai_secrets_v1alpha1_secret_ref]);
 
 /**
  * @generated from message trogonai.model_access.provider_management.v1alpha1.BearerCredentialPresentation
@@ -90,10 +92,11 @@ export const CredentialPresentationSchema: GenMessage<CredentialPresentation> = 
   messageDesc(file_trogonai_model_access_provider_management_v1alpha1_authentication, 2);
 
 /**
- * The caller is resolved from authenticated execution context, never from an
- * authored identity. Subscription sign-in is not interchangeable with an API key.
+ * Legacy client credential passthrough, not server-held OAuth credentials.
+ * New authors use PassthroughAuthentication for caller-supplied credentials.
  *
  * @generated from message trogonai.model_access.provider_management.v1alpha1.SubscriptionAuthentication
+ * @deprecated
  */
 export type SubscriptionAuthentication = Message<"trogonai.model_access.provider_management.v1alpha1.SubscriptionAuthentication"> & {
   /**
@@ -105,6 +108,7 @@ export type SubscriptionAuthentication = Message<"trogonai.model_access.provider
 /**
  * Describes the message trogonai.model_access.provider_management.v1alpha1.SubscriptionAuthentication.
  * Use `create(SubscriptionAuthenticationSchema)` to create a new message.
+ * @deprecated
  */
 export const SubscriptionAuthenticationSchema: GenMessage<SubscriptionAuthentication> = /*@__PURE__*/
   messageDesc(file_trogonai_model_access_provider_management_v1alpha1_authentication, 3);
@@ -165,6 +169,32 @@ export const NoProviderAuthenticationSchema: GenMessage<NoProviderAuthentication
   messageDesc(file_trogonai_model_access_provider_management_v1alpha1_authentication, 6);
 
 /**
+ * The reference pins connection configuration, not permission to use it.
+ * Draft absence is representable; admission must resolve authorization and
+ * credential custody without placing token material in this specification.
+ *
+ * @generated from message trogonai.model_access.provider_management.v1alpha1.ManagedOAuth2Authentication
+ */
+export type ManagedOAuth2Authentication = Message<"trogonai.model_access.provider_management.v1alpha1.ManagedOAuth2Authentication"> & {
+  /**
+   * @generated from field: trogonai.connections.types.v1alpha1.ConnectionRef connection_ref = 1;
+   */
+  connectionRef?: ConnectionRef | undefined;
+
+  /**
+   * @generated from field: trogonai.model_access.provider_management.v1alpha1.CredentialPresentation presentation = 2 [features.field_presence = LEGACY_REQUIRED];
+   */
+  presentation?: CredentialPresentation | undefined;
+};
+
+/**
+ * Describes the message trogonai.model_access.provider_management.v1alpha1.ManagedOAuth2Authentication.
+ * Use `create(ManagedOAuth2AuthenticationSchema)` to create a new message.
+ */
+export const ManagedOAuth2AuthenticationSchema: GenMessage<ManagedOAuth2Authentication> = /*@__PURE__*/
+  messageDesc(file_trogonai_model_access_provider_management_v1alpha1_authentication, 7);
+
+/**
  * Authoring vocabulary does not widen the existing managed-binding admission
  * contract. Unsupported methods remain explicit rather than becoming fallbacks.
  *
@@ -176,7 +206,8 @@ export type ProviderAuthenticationSpecification = Message<"trogonai.model_access
    */
   method: {
     /**
-     * @generated from field: trogonai.model_access.provider_management.v1alpha1.SubscriptionAuthentication subscription = 1;
+     * @generated from field: trogonai.model_access.provider_management.v1alpha1.SubscriptionAuthentication subscription = 1 [deprecated = true];
+     * @deprecated
      */
     value: SubscriptionAuthentication;
     case: "subscription";
@@ -204,6 +235,12 @@ export type ProviderAuthenticationSpecification = Message<"trogonai.model_access
      */
     value: ProviderFederationConfiguration;
     case: "federation";
+  } | {
+    /**
+     * @generated from field: trogonai.model_access.provider_management.v1alpha1.ManagedOAuth2Authentication managed_oauth2 = 6;
+     */
+    value: ManagedOAuth2Authentication;
+    case: "managedOauth2";
   } | { case: undefined; value?: undefined };
 };
 
@@ -212,7 +249,7 @@ export type ProviderAuthenticationSpecification = Message<"trogonai.model_access
  * Use `create(ProviderAuthenticationSpecificationSchema)` to create a new message.
  */
 export const ProviderAuthenticationSpecificationSchema: GenMessage<ProviderAuthenticationSpecification> = /*@__PURE__*/
-  messageDesc(file_trogonai_model_access_provider_management_v1alpha1_authentication, 7);
+  messageDesc(file_trogonai_model_access_provider_management_v1alpha1_authentication, 8);
 
 /**
  * @generated from enum trogonai.model_access.provider_management.v1alpha1.ProviderCredentialPlacement
@@ -271,7 +308,8 @@ export enum ProviderAuthenticationKind {
   UNSPECIFIED = 0,
 
   /**
-   * @generated from enum value: PROVIDER_AUTHENTICATION_KIND_SUBSCRIPTION = 1;
+   * @generated from enum value: PROVIDER_AUTHENTICATION_KIND_SUBSCRIPTION = 1 [deprecated = true];
+   * @deprecated
    */
   SUBSCRIPTION = 1,
 
@@ -294,6 +332,11 @@ export enum ProviderAuthenticationKind {
    * @generated from enum value: PROVIDER_AUTHENTICATION_KIND_FEDERATION = 5;
    */
   FEDERATION = 5,
+
+  /**
+   * @generated from enum value: PROVIDER_AUTHENTICATION_KIND_MANAGED_OAUTH2 = 6;
+   */
+  MANAGED_OAUTH2 = 6,
 }
 
 /**

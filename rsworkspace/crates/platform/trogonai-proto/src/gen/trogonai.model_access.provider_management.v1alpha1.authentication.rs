@@ -351,6 +351,7 @@ pub enum ProviderAuthenticationKind {
     PROVIDER_AUTHENTICATION_KIND_STORED_CREDENTIAL = 3i32,
     PROVIDER_AUTHENTICATION_KIND_NO_AUTHENTICATION = 4i32,
     PROVIDER_AUTHENTICATION_KIND_FEDERATION = 5i32,
+    PROVIDER_AUTHENTICATION_KIND_MANAGED_OAUTH2 = 6i32,
 }
 impl ProviderAuthenticationKind {
     ///Idiomatic alias for [`Self::PROVIDER_AUTHENTICATION_KIND_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -371,6 +372,9 @@ impl ProviderAuthenticationKind {
     ///Idiomatic alias for [`Self::PROVIDER_AUTHENTICATION_KIND_FEDERATION`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const Federation: Self = Self::PROVIDER_AUTHENTICATION_KIND_FEDERATION;
+    ///Idiomatic alias for [`Self::PROVIDER_AUTHENTICATION_KIND_MANAGED_OAUTH2`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const ManagedOauth2: Self = Self::PROVIDER_AUTHENTICATION_KIND_MANAGED_OAUTH2;
 }
 impl ::core::default::Default for ProviderAuthenticationKind {
     fn default() -> Self {
@@ -499,6 +503,11 @@ impl ::buffa::Enumeration for ProviderAuthenticationKind {
                     Self::PROVIDER_AUTHENTICATION_KIND_FEDERATION,
                 )
             }
+            6i32 => {
+                ::core::option::Option::Some(
+                    Self::PROVIDER_AUTHENTICATION_KIND_MANAGED_OAUTH2,
+                )
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -524,6 +533,9 @@ impl ::buffa::Enumeration for ProviderAuthenticationKind {
             }
             Self::PROVIDER_AUTHENTICATION_KIND_FEDERATION => {
                 "PROVIDER_AUTHENTICATION_KIND_FEDERATION"
+            }
+            Self::PROVIDER_AUTHENTICATION_KIND_MANAGED_OAUTH2 => {
+                "PROVIDER_AUTHENTICATION_KIND_MANAGED_OAUTH2"
             }
         }
     }
@@ -559,6 +571,11 @@ impl ::buffa::Enumeration for ProviderAuthenticationKind {
                     Self::PROVIDER_AUTHENTICATION_KIND_FEDERATION,
                 )
             }
+            "PROVIDER_AUTHENTICATION_KIND_MANAGED_OAUTH2" => {
+                ::core::option::Option::Some(
+                    Self::PROVIDER_AUTHENTICATION_KIND_MANAGED_OAUTH2,
+                )
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -570,6 +587,7 @@ impl ::buffa::Enumeration for ProviderAuthenticationKind {
             Self::PROVIDER_AUTHENTICATION_KIND_STORED_CREDENTIAL,
             Self::PROVIDER_AUTHENTICATION_KIND_NO_AUTHENTICATION,
             Self::PROVIDER_AUTHENTICATION_KIND_FEDERATION,
+            Self::PROVIDER_AUTHENTICATION_KIND_MANAGED_OAUTH2,
         ]
     }
 }
@@ -1094,8 +1112,8 @@ pub mod credential_presentation {
     #[doc(inline)]
     pub use super::__buffa::view::oneof::credential_presentation::Presentation as PresentationView;
 }
-/// The caller is resolved from authenticated execution context, never from an
-/// authored identity. Subscription sign-in is not interchangeable with an API key.
+/// Legacy client credential passthrough, not server-held OAuth credentials.
+/// New authors use PassthroughAuthentication for caller-supplied credentials.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
@@ -1597,6 +1615,171 @@ pub const __NO_PROVIDER_AUTHENTICATION_JSON_ANY: ::buffa::type_registry::JsonAny
     from_json: ::buffa::type_registry::any_from_json::<NoProviderAuthentication>,
     is_wkt: false,
 };
+/// The reference pins connection configuration, not permission to use it.
+/// Draft absence is representable; admission must resolve authorization and
+/// credential custody without placing token material in this specification.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct ManagedOAuth2Authentication {
+    /// Field 1: `connection_ref`
+    #[serde(
+        rename = "connectionRef",
+        alias = "connection_ref",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub connection_ref: ::buffa::MessageField<
+        super::super::super::connections::types::v1alpha1::ConnectionRef,
+        ::buffa::Inline<super::super::super::connections::types::v1alpha1::ConnectionRef>,
+    >,
+    /// Field 2: `presentation`
+    #[serde(rename = "presentation")]
+    pub presentation: ::buffa::MessageField<
+        CredentialPresentation,
+        ::buffa::Inline<CredentialPresentation>,
+    >,
+}
+impl ::core::fmt::Debug for ManagedOAuth2Authentication {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("ManagedOAuth2Authentication")
+            .field("connection_ref", &self.connection_ref)
+            .field("presentation", &self.presentation)
+            .finish()
+    }
+}
+impl ManagedOAuth2Authentication {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.model_access.provider_management.v1alpha1.ManagedOAuth2Authentication";
+}
+::buffa::impl_default_instance!(ManagedOAuth2Authentication);
+impl ::buffa::MessageName for ManagedOAuth2Authentication {
+    const PACKAGE: &'static str = "trogonai.model_access.provider_management.v1alpha1";
+    const NAME: &'static str = "ManagedOAuth2Authentication";
+    const FULL_NAME: &'static str = "trogonai.model_access.provider_management.v1alpha1.ManagedOAuth2Authentication";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.model_access.provider_management.v1alpha1.ManagedOAuth2Authentication";
+}
+impl ::buffa::Message for ManagedOAuth2Authentication {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.connection_ref.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.connection_ref.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.presentation.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.presentation.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.connection_ref.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.connection_ref.write_to(__cache, buf);
+        }
+        if self.presentation.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.presentation.write_to(__cache, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.connection_ref.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.presentation.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.connection_ref = ::buffa::MessageField::none();
+        self.presentation = ::buffa::MessageField::none();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for ManagedOAuth2Authentication {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __MANAGED_O_AUTH2AUTHENTICATION_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.model_access.provider_management.v1alpha1.ManagedOAuth2Authentication",
+    to_json: ::buffa::type_registry::any_to_json::<ManagedOAuth2Authentication>,
+    from_json: ::buffa::type_registry::any_from_json::<ManagedOAuth2Authentication>,
+    is_wkt: false,
+};
 /// Authoring vocabulary does not widen the existing managed-binding admission
 /// contract. Unsupported methods remain explicit rather than becoming fallbacks.
 #[derive(Clone, PartialEq, Default)]
@@ -1694,6 +1877,16 @@ impl ::buffa::Message for ProviderAuthenticationSpecification {
                         += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
                             + inner as u64;
                 }
+                __buffa::oneof::provider_authentication_specification::Method::ManagedOauth2(
+                    x,
+                ) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
             }
         }
         ::buffa::saturate_size(size)
@@ -1752,6 +1945,16 @@ impl ::buffa::Message for ProviderAuthenticationSpecification {
                 ) => {
                     ::buffa::types::put_len_delimited_header(
                         5u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                __buffa::oneof::provider_authentication_specification::Method::ManagedOauth2(
+                    x,
+                ) => {
+                    ::buffa::types::put_len_delimited_header(
+                        6u32,
                         u64::from(__cache.consume_next()),
                         buf,
                     );
@@ -1876,6 +2079,28 @@ impl ::buffa::Message for ProviderAuthenticationSpecification {
                     ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
                     self.method = ::core::option::Option::Some(
                         __buffa::oneof::provider_authentication_specification::Method::Federation(
+                            ::buffa::alloc::boxed::Box::new(val),
+                        ),
+                    );
+                }
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                if let ::core::option::Option::Some(
+                    __buffa::oneof::provider_authentication_specification::Method::ManagedOauth2(
+                        ref mut existing,
+                    ),
+                ) = self.method
+                {
+                    ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
+                } else {
+                    let mut val = ::core::default::Default::default();
+                    ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
+                    self.method = ::core::option::Option::Some(
+                        __buffa::oneof::provider_authentication_specification::Method::ManagedOauth2(
                             ::buffa::alloc::boxed::Box::new(val),
                         ),
                     );
@@ -2031,6 +2256,30 @@ impl<'de> ::serde::Deserialize<'de> for ProviderAuthenticationSpecification {
                                 }
                                 __oneof_method = Some(
                                     __buffa::oneof::provider_authentication_specification::Method::Federation(
+                                        ::buffa::alloc::boxed::Box::new(v),
+                                    ),
+                                );
+                            }
+                        }
+                        "managedOauth2" | "managed_oauth2" => {
+                            let v: ::core::option::Option<ManagedOAuth2Authentication> = map
+                                .next_value_seed(
+                                    ::buffa::json_helpers::NullableDeserializeSeed(
+                                        ::buffa::json_helpers::DefaultDeserializeSeed::<
+                                            ManagedOAuth2Authentication,
+                                        >::new(),
+                                    ),
+                                )?;
+                            if let Some(v) = v {
+                                if __oneof_method.is_some() {
+                                    return Err(
+                                        ::serde::de::Error::custom(
+                                            "multiple oneof fields set for 'method'",
+                                        ),
+                                    );
+                                }
+                                __oneof_method = Some(
+                                    __buffa::oneof::provider_authentication_specification::Method::ManagedOauth2(
                                         ::buffa::alloc::boxed::Box::new(v),
                                     ),
                                 );

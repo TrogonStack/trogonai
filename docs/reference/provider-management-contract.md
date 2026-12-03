@@ -7,8 +7,9 @@ permission to execute a model request. The existing
 `provider_connections.v1alpha1` messages remain the admitted connection and
 credential-binding contract.
 
-The distinction lets a management client display subscription authentication,
-federation setup, discovery rules or an unfinished preset while the execution
+The distinction lets a management client display client credential passthrough,
+managed OAuth authoring, federation setup, discovery rules or an unfinished
+preset while the execution
 boundary continues to require its existing supported, immutable configuration.
 Neither an authoring message nor a successful probe activates a connection.
 
@@ -47,6 +48,34 @@ and [the version-skew rules](../adr/0031-agent-implementation-and-session-plan.m
 Schema constraints are exercised by contract tests; their presence does not add
 a validation runtime to an execution service.
 
+## Authentication ownership
+
+Use **Passthrough** for credentials supplied by the requesting client, including
+subscription access tokens. The client owns sign-in and refresh. Existing
+`subscription` messages retain their wire identities for compatibility and are
+deprecated. Editors should display them as Passthrough and use `passthrough` for
+newly authored client-supplied credentials. Captured legacy preset fixtures keep
+their original subscription fields and offering defaults.
+
+**Managed OAuth 2.0** selects a platform-connected account through
+`ManagedOAuth2Authentication.connection_ref`. It retains a typed connection
+reference and required credential presentation. Missing references remain
+unfinished drafts. Neither an account reference nor a supported capability enum
+grants model access. Raw tokens are excluded from this authoring contract.
+
+Committed managed OAuth configurations require
+`provider_management.authentication.managed_oauth2.v1` in addition to the
+baseline specification feature. Drafts can omit feature declarations. The
+artifact writer derives the requirement for its default declaration and rejects
+an explicit declaration that omits it. Readers enforce both envelope support
+and the decoded method's required declaration.
+
+See [provider authentication and managed OAuth](../architecture/provider-authentication.md)
+for account ownership, consent, token custody, refresh concurrency, interrupted
+rotation recovery and reconnect behavior. That lifecycle describes the target
+integration. The current admitted provider-binding contract does not support
+managed OAuth; no service may activate it based only on these authoring types.
+
 ## Configuration coverage
 
 Fixture names below identify cases in
@@ -73,8 +102,11 @@ case and revision punctuation.
 | Cost basis independent of provider identity | `ProviderPricingBasis.source` | `pricing-basis-catalog-reference`, `preset-test-harness` |
 | Shared credential references | `StoredProviderCredential.secret_ref` | `auth-stored-opaque-reference`, `auth-reference-cannot-be-a-backend-locator` |
 | A key not yet configured | Absent `.secret_ref` with an explicit presentation | `auth-key-not-set-authoring-draft` |
-| Per-user subscription sign-in | `ProviderAuthenticationSpecification.subscription` | `auth-subscription-caller-scoped`, `auth-subscription-preserves-presentation`, `preset-anthropic`, `preset-openai` |
+| Legacy client-owned subscription credentials | `ProviderAuthenticationSpecification.subscription` | `auth-subscription-caller-scoped`, `auth-subscription-preserves-presentation` |
 | Forwarding the caller's credential | `.passthrough` | `auth-passthrough-is-distinct-from-subscription` |
+| Managed OAuth account selection and presentation | `.managed_oauth2` | `managed-oauth2-draft-connection-absent`, `managed-oauth2-pinned-connection-bearer`, `managed-oauth2-pinned-connection-header` |
+| Invalid OAuth connection identities and digests | `ManagedOAuth2Authentication.connection_ref` | `managed-oauth2-connection-id-empty`, `managed-oauth2-configuration-digest-invalid` |
+| Managed OAuth interpretation requirement | `ProviderConfigurationSpecification.required_features` | `managed-oauth2-declared-feature-present`, `managed-oauth2-declared-feature-missing` |
 | No authentication | `.no_authentication` | `auth-no-authentication-explicit`, `preset-test-harness` |
 | Bearer presentation | `CredentialPresentation.bearer_token` | `auth-stored-opaque-reference` |
 | `x-api-key` and `x-goog-api-key` headers | `.api_key_header.name`, `.placement` | `auth-header-x-api-key`, `auth-header-x-goog-api-key` |

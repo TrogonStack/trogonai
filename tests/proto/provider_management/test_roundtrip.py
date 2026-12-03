@@ -231,6 +231,7 @@ class ProviderManagementRoundtripTest(unittest.TestCase):
             for case in json.loads(
                 (ROOT / "tests/proto/provider_management/rejected-json.json").read_text()
             )
+            if "diagnostic" in case
         )
         for message, payload, expected in cases:
             with self.subTest(message=message, payload=payload):

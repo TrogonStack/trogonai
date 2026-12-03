@@ -14,7 +14,7 @@ or establish that a provider implements every authored configuration.
 | Message and choice | Alternatives | Missing choice |
 | --- | --- | --- |
 | `CredentialPresentation.presentation` | Bearer token; API-key header | Invalid when the presentation message is present |
-| `ProviderAuthenticationSpecification.method` | Subscription; passthrough; stored credential; no authentication; federation | Invalid when the authentication message is present |
+| `ProviderAuthenticationSpecification.method` | Legacy subscription; passthrough; stored credential; no authentication; federation; managed OAuth 2.0 | Invalid when the authentication message is present |
 | `ProviderEndpointSpecification.endpoint` | Network URL; deployment reference | Invalid when the endpoint message is present |
 | `ProviderFederationConfiguration.target` | Anthropic; Google | Invalid when the federation message is present |
 | `ProviderPublicJwks.source` | Inline public document; artifact reference | Invalid when the public-key message is present |
@@ -35,7 +35,16 @@ of the missing group. Diagnostic wording does not identify the rejection.
 An absent optional container differs from a present container with no selected
 required choice. Incomplete inputs within a selected alternative remain
 representable: blank endpoint input, an unconfigured key reference, incomplete
-federation identifiers, an unchosen lab or family, and an empty model-ID draft.
+federation identifiers, an unconfigured managed OAuth connection reference, an
+unchosen lab or family, and an empty model-ID draft. A present managed OAuth
+connection reference must retain its complete typed connection and release pins;
+its credential presentation is required even when the reference is absent.
+
+The deprecated subscription field and capability retain their published wire
+identities for legacy data. They describe client credential passthrough. New
+authors use passthrough for caller-supplied credentials and managed OAuth 2.0 for
+a typed connection whose credentials remain in platform custody. Neither the
+reference nor its presentation grants permission to use the connection.
 
 Binary protobuf decoding follows standard last-arm-wins semantics when different
 oneof tags occur on the wire. The suite exercises that behavior separately for
@@ -49,6 +58,7 @@ interpretation and is not part of this contract update.
 | --- | --- |
 | Provider identity and authentication | A preset supplies defaults; its name does not establish execution support or prevent authoring another method |
 | Endpoint and authentication | Independent specification fields; their presence does not approve endpoint access |
+| Managed OAuth connection and presentation | A draft may omit the connection reference; the selected method still requires a credential presentation |
 | Listed models and discovery | Independent fields, including an explicitly empty listed-model wrapper |
 | Discovery match and release policy | Whole-provider, lab and family matches support dynamic or fixed selection; explicit model-ID matches cannot add new releases |
 | Fixed saved models and rule conditions | The saved set and the predicate metadata can coexist |
@@ -70,6 +80,12 @@ selection can remain in authored configuration after Chat Completions is
 unchecked and its control disappears. An empty provider format set can also
 coexist with a model override that enables a format.
 
+When a specification declares required features and selects managed OAuth 2.0,
+its declarations must include
+`provider_management.authentication.managed_oauth2.v1`. Omitting the declarations
+or supplying an empty list remains representable draft state. This shape check
+does not implement an OAuth flow, credential refresh or connection admission.
+
 ## Federation setup consistency
 
 When a setup projection includes its target configuration, its condition and
@@ -87,13 +103,14 @@ guidance whose configuration has not yet been supplied.
 
 | Domain | Cases exercised |
 | --- | --- |
-| Canonical configuration product | 2,880: authentication method × endpoint kind × listed-model presence × discovery mode/presence × default-format presence × override presence × output-limit presence/choice |
+| Canonical configuration product | 3,456: authentication method × endpoint kind × listed-model presence × discovery mode/presence × default-format presence × override presence × output-limit presence/choice |
 | Format subsets and output limits | 4,096: every subset of the ten format identities crossed with output-limit omission and its supported choices |
 | Routing, profile and pricing-reference product | 54 |
-| Oneof alternatives | 21 arm roundtrips; 44 ordered JSON collisions; required-choice omission; binary last-arm-wins behavior for every group |
+| Oneof alternatives | 22 arm roundtrips; 54 ordered JSON collisions; required-choice omission; binary last-arm-wins behavior for every group |
 | Public setup alternatives | Both key sources × both principal selectors × both publication destinations |
 | Conditional drafts and observations | Blank authoring inputs, known-empty collections, false and zero values, both override orders, and serving-state/observation coexistence |
 | Authentication and federation fixtures | Presentation and reference presence; header prefixes; all absent/blank/populated target-ID combinations; issuer presence/schemes; public helper combinations; environment mismatches |
+| Managed OAuth 2.0 fixtures | Optional draft connection; complete typed reference; required presentation; reference-value violations; raw-token property rejection; feature declarations; advertised capability |
 | Selection fixtures | Match/release boundaries, every advanced-condition subset, overlapping allow/exclude metadata, saved fixed sets, draft references and format/pricing coexistence |
 
 Run the repository check:
