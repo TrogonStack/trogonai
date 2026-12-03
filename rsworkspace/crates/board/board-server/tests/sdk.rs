@@ -39,6 +39,8 @@ mod slack_sdk_tests;
 mod suggestions_tests;
 #[path = "sdk/tenant_definitions.rs"]
 mod tenant_definitions_tests;
+#[path = "sdk/trogonai_sync_backend.rs"]
+mod trogonai_sync_backend_tests;
 #[path = "sdk/vercel_attachments.rs"]
 mod vercel_attachments_tests;
 #[path = "sdk/vercel_channels.rs"]
