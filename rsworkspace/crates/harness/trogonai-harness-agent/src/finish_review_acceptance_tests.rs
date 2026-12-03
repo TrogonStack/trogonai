@@ -2,7 +2,7 @@
 
 use super::*;
 
-use crate::constants::{FINISH_REVIEW_LIMIT, FINISH_REVIEW_MIN_STEPS};
+use crate::constants::{FINISH_REVIEW_GUIDANCE, FINISH_REVIEW_LIMIT, FINISH_REVIEW_MIN_STEPS};
 use trogonai_harness_types::{ToolActivityKind, ToolCall, ToolCallId};
 
 /// A step calling `tool` with `arguments`.
@@ -166,5 +166,23 @@ fn a_run_without_finish_review_ends_on_its_first_answer() {
 
     assert_eq!(requests.len(), 2);
     assert!(requests.iter().all(|request| reviews(request) == 0));
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
+}
+
+#[test]
+fn a_run_held_to_a_contract_leaves_the_answer_to_the_contract() {
+    let checker =
+        Arc::new(trogonai_harness_host::ScriptedContractChecker::new().answering(super::contract_tests::passing()));
+    let mut config = super::contract_tests::held_to(3, Arc::clone(&checker));
+    config.finish_review = true;
+    let (rig, requests) = run(&config, after_warm_up([changed(), done("all green")]));
+
+    assert_eq!(
+        requests.len(),
+        WARM_UP + 2,
+        "the met contract ends the turn without a review"
+    );
+    assert!(requests.iter().all(|request| reviews(request) == 0));
+    assert_eq!(checker.evaluations(), 1);
     assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
 }

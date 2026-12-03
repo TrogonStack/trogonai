@@ -150,6 +150,7 @@ fn settled(
             recording: &recording,
             text: watching,
             contract: None,
+            finish_review: None,
         },
         stop_state,
         suffix,
