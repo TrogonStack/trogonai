@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-#MISE description="Show that a fix's tests fail when the lines that connect the fix are commented out"
+#MISE description="Show that a fix's tests fail when the lines that connect the fix are commented out or undone"
 """Show that a fix's tests fail without the fix.
 
 Usage:
-    mise run rust:fix-proof <crate> <test-filter> <file>:<line>[-<end>] [...]
+    mise run rust:fix-proof [--base <rev>] <crate> <test-filter> <file>:<line>[-<end>] [...]
 
 Example:
     mise run rust:fix-proof trogonai-harness-agent \\
@@ -13,6 +13,16 @@ Example:
 The check runs the tests that match <test-filter> with the fix, then
 comments out the given lines and runs them again. It always restores the
 files, and checks that they match the originals byte for byte.
+
+With --base <rev>, it does not comment the lines out. It undoes every
+change since <rev> that touches them, putting back what the lines were
+before (git apply -R on those hunks of `git diff <rev>`). Use it when the
+fix replaced a line, so commenting it out cannot compile:
+
+    mise run rust:fix-proof --base origin/main <crate> <test-filter> <file>:<line>
+
+Point at a line the fix replaced or added. For a line the fix deleted,
+point at the line just before where it was.
 
 Exit codes:
     0  PROVEN        the tests pass with the fix and fail without it
@@ -56,6 +66,16 @@ class Target:
 
 
 @dataclass
+class Undo:
+    """The hunks of `git diff <base>` for one file that touch the given lines."""
+
+    path: Path
+    top: Path
+    patch: str
+    hunks: list[str]
+
+
+@dataclass
 class Run:
     code: int | None
     output: str
@@ -87,7 +107,7 @@ def resolve(raw: str) -> Path | None:
     return None
 
 
-def parse_target(raw: str) -> Target:
+def parse_target(raw: str, commenting: bool = True) -> Target:
     match = re.fullmatch(r"(.+):(\d+)(?:-(\d+))?", raw)
     if not match:
         raise SystemExit(usage(f"'{raw}' is not <file>:<line> or <file>:<line>-<end>"))
@@ -99,14 +119,14 @@ def parse_target(raw: str) -> Target:
     lines = path.read_text().splitlines()
     if not 1 <= start <= end <= len(lines):
         raise SystemExit(usage(f"{raw}: {path.name} has {len(lines)} lines"))
-    if all(not line.strip() or line.lstrip().startswith("//") for line in lines[start - 1 : end]):
+    if commenting and all(not line.strip() or line.lstrip().startswith("//") for line in lines[start - 1 : end]):
         raise SystemExit(usage(f"{raw}: those lines are blank or already comments"))
     return Target(path, start, end)
 
 
 def usage(message: str) -> int:
     print(f"fix-proof: {message}", file=sys.stderr)
-    print("usage: mise run rust:fix-proof <crate> <test-filter> <file>:<line>[-<end>] [...]", file=sys.stderr)
+    print("usage: mise run rust:fix-proof [--base <rev>] <crate> <test-filter> <file>:<line>[-<end>] [...]", file=sys.stderr)
     return USAGE
 
 
@@ -215,6 +235,50 @@ def comment_out(target: Target) -> None:
     target.path.write_text("".join(lines))
 
 
+HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+
+
+def git(top: Path, *args: str, stdin: str | None = None) -> str:
+    result = subprocess.run(["git", "-C", str(top), *args], input=stdin, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise SystemExit(usage(f"git {' '.join(args)}: {result.stderr.strip()}"))
+    return result.stdout
+
+
+def plan_undo(base: str, targets: list[Target]) -> list[Undo]:
+    """Pick, per file, the hunks changed since <base> whose new lines overlap a target."""
+    undos = []
+    for path in dict.fromkeys(target.path for target in targets):
+        top = Path(git(path.parent, "rev-parse", "--show-toplevel").strip())
+        relative = path.relative_to(top).as_posix()
+        diff = git(top, "diff", "-U0", "--no-color", "--no-ext-diff", base, "--", relative)
+        header, hunks = [], []
+        for line in diff.splitlines(keepends=True):
+            if line.startswith("@@"):
+                hunks.append([line])
+            elif hunks:
+                hunks[-1].append(line)
+            else:
+                header.append(line)
+        wanted = [(target.start, target.end) for target in targets if target.path == path]
+        picked = []
+        for hunk in hunks:
+            match = HUNK.match(hunk[0])
+            first, count = int(match.group(1)), int(match.group(2) or 1)
+            last = first + count - 1 if count else first + 1
+            if any(start <= last and first <= end for start, end in wanted):
+                picked.append(hunk)
+        if not picked:
+            raise SystemExit(usage(f"{relative}: the given lines have no change since {base}"))
+        patch = "".join(header) + "".join("".join(hunk) for hunk in picked)
+        undos.append(Undo(path, top, patch, [hunk[0].strip() for hunk in picked]))
+    return undos
+
+
+def undo(change: Undo) -> None:
+    git(change.top, "apply", "-R", "--unidiff-zero", "--whitespace=nowarn", "-", stdin=change.patch)
+
+
 def report(verdict: str, detail: str) -> None:
     print()
     print("================================================================")
@@ -224,7 +288,15 @@ def report(verdict: str, detail: str) -> None:
         print(detail)
 
 
-def prove(crate: str, test_filter: str, targets: list[Target], timeout: float) -> int:
+def prove(
+    crate: str,
+    test_filter: str,
+    targets: list[Target],
+    timeout: float,
+    base: str | None = None,
+    undos: list[Undo] | None = None,
+) -> int:
+    undos = undos or []
     for stop in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(stop, on_stop)
     print(f"fix-proof: building {crate} with the fix")
@@ -247,7 +319,10 @@ def prove(crate: str, test_filter: str, targets: list[Target], timeout: float) -
 
     originals = {target.path: target.path.read_bytes() for target in targets}
     try:
-        for target in targets:
+        for change in undos:
+            undo(change)
+            print(f"fix-proof: undid {len(change.hunks)} change(s) since {base} in {change.path}: {', '.join(change.hunks)}")
+        for target in targets if not base else []:
             comment_out(target)
             print(f"fix-proof: commented out {target.path}:{target.start}-{target.end}")
         stop_if_asked()
@@ -270,8 +345,9 @@ def prove(crate: str, test_filter: str, targets: list[Target], timeout: float) -
     if built.code != 0:
         report(
             "INCONCLUSIVE: the crate does not compile without the fix",
-            "Comment out a line whose removal still compiles, such as the call that\n"
-            "connects the fix, not a definition it needs.\n\n" + compile_errors(built.output),
+            "Pick lines whose removal still compiles, such as the call that connects\n"
+            "the fix, not a definition it needs. If the fix replaced a line, use\n"
+            "--base <rev> to put the old line back.\n\n" + compile_errors(built.output),
         )
         return INCONCLUSIVE
 
@@ -320,10 +396,17 @@ def main(argv: list[str]) -> int:
     if len(argv) < 3 or argv[0] in ("-h", "--help"):
         print(__doc__)
         return USAGE if len(argv) < 3 else PROVEN
+    base = None
+    if argv[0] == "--base":
+        base, argv = argv[1], argv[2:]
+        if len(argv) < 3:
+            return usage("--base needs <rev>, then <crate> <test-filter> <file>:<line>")
     crate, test_filter, *raw_targets = argv
-    targets = [parse_target(raw) for raw in raw_targets]
+    targets = [parse_target(raw, commenting=base is None) for raw in raw_targets]
+    # Plan the undo before any build, so a bad --base or line fails fast.
+    undos = plan_undo(base, targets) if base else []
     timeout = float(os.environ.get("FIX_PROOF_TIMEOUT", "600"))
-    return prove(crate, test_filter, targets, timeout)
+    return prove(crate, test_filter, targets, timeout, base, undos)
 
 
 if __name__ == "__main__":
