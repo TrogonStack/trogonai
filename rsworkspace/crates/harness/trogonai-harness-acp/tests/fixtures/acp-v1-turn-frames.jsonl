@@ -3,7 +3,7 @@
 {"stopReason":"max_tokens"}
 {"stopReason":"max_turn_requests"}
 {"stopReason":"refusal"}
-{"stopReason":"end_turn","_meta":{"trogonai":{"usage":{"inputTokens":10,"outputTokens":4,"cacheWriteTokens":1}}}}
+{"stopReason":"end_turn","usage":{"totalTokens":14,"inputTokens":10,"outputTokens":4,"cachedWriteTokens":1},"_meta":{"trogonai":{"usage":{"inputTokens":10,"outputTokens":4,"cacheWriteTokens":1}}}}
 {"stopReason":"end_turn","_meta":{"trogonai":{"usage":{}}}}
 {"sessionId":"s1","toolCall":{"toolCallId":"c1","title":"Run `ls`","kind":"execute","status":"pending","rawInput":{"command":"ls"}},"options":[{"optionId":"allow_once","name":"Allow once","kind":"allow_once"},{"optionId":"allow_always","name":"Allow for this session","kind":"allow_always"},{"optionId":"reject_once","name":"Reject","kind":"reject_once"}]}
 {"sessionId":"s1","toolCall":{"toolCallId":"c1","title":"Run `ls`","kind":"execute","status":"pending","rawInput":{"command":"ls"},"_meta":{"trogonai":{"toolCall":{"parentToolCallId":"c0"}}}},"options":[{"optionId":"allow_once","name":"Allow once","kind":"allow_once"},{"optionId":"allow_always","name":"Allow for this session","kind":"allow_always"},{"optionId":"reject_once","name":"Reject","kind":"reject_once"}]}

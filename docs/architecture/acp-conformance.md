@@ -130,6 +130,7 @@ A green test suite does not earn a status of `implemented`. `half-wired` exists 
 | `additionalDirectories` (session/new, session/load) | stable (0.13.5) | implemented | round-trip tested through the bridge |
 | Message IDs on chunks | stable (0.13.6) | implemented | 1.4.0 shape, round-trip tested |
 | Session usage updates | stable (0.13.6) | implemented | 1.4.0 shape, round-trip tested |
+| End-of-turn token usage | unstable (`unstable_end_turn_token_usage`) | implemented | The harness writes `usage` on the v1 `session/prompt` answer and on the v2 turn-ending `state_update` when the provider reported both input and output counts; the total is input plus output, with cache and thought counts as parts of them. `_meta.trogonai.usage` still carries every reported count, including a partial report the draft member cannot hold. Read back by the upstream v1 and v2 types in tests. |
 | Session config options | stable | implemented | 1.4.0 shape, `ConfigOptionUpdate` round-trip tested |
 | Boolean config options | stable (1.3.0) | implemented | stabilized shape, round-trip tested |
 | `model_config` option category | stable (1.1.0) | implemented | round-trip tested |
