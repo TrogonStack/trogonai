@@ -22,18 +22,31 @@ async fn stock_workload_report_exercises_every_generic_sync_case() -> anyhow::Re
 }
 
 #[tokio::test]
-#[ignore="requires BOARD_TEST_HOSTING_PACKAGE and BOARD_TEST_VERCEL_PACKAGE"]
-async fn stock_mounted_workload_report_exercises_every_generic_sync_case()->anyhow::Result<()> {
+#[ignore = "requires BOARD_TEST_HOSTING_PACKAGE and BOARD_TEST_VERCEL_PACKAGE"]
+async fn stock_mounted_workload_report_exercises_every_generic_sync_case() -> anyhow::Result<()> {
     run_report(true).await
 }
 
-async fn run_report(mounted:bool)->anyhow::Result<()> {
-    let principal=if mounted {"vercel:project:prj_mountedconformance:production"}else{"machine"};
+async fn run_report(mounted: bool) -> anyhow::Result<()> {
+    let principal = if mounted {
+        "vercel:project:prj_mountedconformance:production"
+    } else {
+        "machine"
+    };
     let connector = if mounted {
-        Connector::start_with_bindings(board_server::VercelBindings {projects:vec![board_server::VercelProjectBinding {
-            project_id:"prj_mountedconformance".into(),name:None,environment:"production".into(),workload_id:"machine".into(),
-        }],..Default::default()}).await?
-    } else {Connector::start().await?};
+        Connector::start_with_bindings(board_server::VercelBindings {
+            projects: vec![board_server::VercelProjectBinding {
+                project_id: "prj_mountedconformance".into(),
+                name: None,
+                environment: "production".into(),
+                workload_id: "machine".into(),
+            }],
+            ..Default::default()
+        })
+        .await?
+    } else {
+        Connector::start().await?
+    };
     connector
         .mutate(json!({"grant":{
             "id":"conformance-worker","pattern":CHANNEL,"grantee":{"workload":"machine"},
@@ -58,12 +71,28 @@ async fn run_report(mounted:bool)->anyhow::Result<()> {
     let queue = board_runtime::tasks::TaskQueue::open(&connector.fixture.store).await?;
     let reconciliation = reconcile(&queue, &connector.fixture.board);
     let process = tokio::task::spawn_blocking(move || {
-        let mut command=std::process::Command::new("node");
-        if mounted {command.arg("--experimental-transform-types");}
-        command.arg(if mounted {concat!(env!("CARGO_MANIFEST_DIR"),"/tests/sdk/generic_sync_mounted_conformance.mjs")}else{concat!(env!("CARGO_MANIFEST_DIR"),"/tests/sdk/generic_sync_conformance.mjs")})
+        let mut command = std::process::Command::new("node");
+        if mounted {
+            command.arg("--experimental-transform-types");
+        }
+        command
+            .arg(if mounted {
+                concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/tests/sdk/generic_sync_mounted_conformance.mjs"
+                )
+            } else {
+                concat!(env!("CARGO_MANIFEST_DIR"), "/tests/sdk/generic_sync_conformance.mjs")
+            })
             .arg(package)
             .args([&mount, CHANNEL, &mutate, principal]);
-        if mounted {command.arg(SystemEnv.var_os("BOARD_TEST_HOSTING_PACKAGE").context("set BOARD_TEST_HOSTING_PACKAGE")?);}
+        if mounted {
+            command.arg(
+                SystemEnv
+                    .var_os("BOARD_TEST_HOSTING_PACKAGE")
+                    .context("set BOARD_TEST_HOSTING_PACKAGE")?,
+            );
+        }
         command
             .env("BOARD_TOKEN", token)
             .env("BOARD_MANAGER_TOKEN", manager)
@@ -117,8 +146,16 @@ async fn run_report(mounted:bool)->anyhow::Result<()> {
         json!({"foreignOwner":foreign_owner.as_u16(),"foreignKey":foreign_key.as_u16(),"optedOut":opted_out.as_u16()});
     println!("{}", serde_json::to_string_pretty(&report)?);
     if mounted {
-        ensure!(report["report"]["ok"]==true,"the full mounted stock contract is incomplete");
-        ensure!(report["mountedChecks"].as_object().is_some_and(|checks|checks.len()==5 && checks.values().all(|value|value==true)),"the mounted provider link and native admission checks are incomplete");
+        ensure!(
+            report["report"]["ok"] == true,
+            "the full mounted stock contract is incomplete"
+        );
+        ensure!(
+            report["mountedChecks"]
+                .as_object()
+                .is_some_and(|checks| checks.len() == 5 && checks.values().all(|value| value == true)),
+            "the mounted provider link and native admission checks are incomplete"
+        );
     }
     ensure!(
         [foreign_owner, foreign_key, opted_out]
