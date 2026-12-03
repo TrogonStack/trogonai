@@ -941,12 +941,32 @@ impl ThreadState {
                     return Err(ThreadError::NoMessage);
                 }
                 if let Some(origin) = &metadata.origin {
+                    let owner_actor = cmd.actor.split_once('+').map(|(owner, _)| owner);
                     let linked = root
                         .sync_import
                         .as_ref()
-                        .and_then(|metadata| metadata.origin.as_ref())
-                        .ok_or(ThreadError::Invalid("connector reply root"))?;
-                    if linked.thread() != origin.thread() {
+                        .filter(|stored| {
+                            stored.key == metadata.key
+                                && root.author.split_once('+').map(|(owner, _)| owner) == owner_actor
+                        })
+                        .and_then(|metadata| metadata.origin.as_ref());
+                    let imported = linked.is_some_and(|linked| {
+                        linked.thread() == origin.thread() || linked.subthread() == Some(origin.thread())
+                    });
+                    let copied = owner_actor
+                        .map(|owner| owner.replace("%2B", "+").replace("%25", "%"))
+                        .and_then(|owner| crate::principal_id::PrincipalId::try_from(owner).ok())
+                        .is_some_and(|owner| {
+                            self.connector_delivery
+                                .external(&owner)
+                                .iter()
+                                .any(|(target, external)| {
+                                    target.key() == metadata.key.as_str()
+                                        && (external.as_str() == origin.thread()
+                                            || Some(external.as_str()) == origin.subthread())
+                                })
+                        });
+                    if !imported && !copied {
                         return Err(ThreadError::Invalid("connector reply source"));
                     }
                     if self.messages.values().any(|message| {

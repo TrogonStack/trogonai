@@ -288,13 +288,18 @@ impl Store {
             );
             ensure!(!current.conversation.locked, ThreadError::Locked);
             if let Some(origin) = &input.origin {
+                let claimed = self
+                    .connector_claimed_thread(board, caller, key.as_str(), origin.thread())
+                    .await?;
+                let own_import = caller.authored_message(&root.author)
+                    && root.sync_import.as_ref().is_some_and(|metadata| {
+                        metadata.key == key
+                            && metadata.origin.as_ref().is_some_and(|linked| {
+                                linked.thread() == origin.thread() || linked.subthread() == Some(origin.thread())
+                            })
+                    });
                 ensure!(
-                    caller.authored_message(&root.author)
-                        && root.sync_import.as_ref().is_some_and(|metadata| metadata.key == key
-                            && metadata
-                                .origin
-                                .as_ref()
-                                .is_some_and(|linked| linked.thread() == origin.thread())),
+                    claimed.as_deref() == Some(thread.as_str()) || (claimed.is_none() && own_import),
                     AccessError::Denied
                 );
             }

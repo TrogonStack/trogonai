@@ -72,23 +72,20 @@ impl Store {
         input: &ConnectorChangeInput<'_>,
     ) -> Result<Option<Located>> {
         let namespace = format!("{}:", input.key);
-        let (thread, wanted) = match &input.target {
-            ConnectorTargetInput::RootOrigin(_) => {
-                return Err(crate::InvalidRequest("connector root origin lookup is unavailable").into());
-            }
+        let mut confirmed = None;
+        let thread = match &input.target {
             ConnectorTargetInput::Message(id) => {
                 ensure!(
                     crate::valid_id(id, "thr-") || crate::valid_id(id, "msg-"),
                     crate::InvalidRequest("invalid connector message")
                 );
-                let thread = match self.resolve_thread_id(board, &caller.access, id).await {
+                match self.resolve_thread_id(board, &caller.access, id).await {
                     Ok(thread) => thread,
                     Err(error) if matches!(error.downcast_ref::<ThreadError>(), Some(ThreadError::NoMessage)) => {
                         return Ok(None);
                     }
                     Err(error) => return Err(error),
-                };
-                (thread, None)
+                }
             }
             ConnectorTargetInput::Origin { thread, message } => {
                 ensure!(
@@ -99,45 +96,89 @@ impl Store {
                         && !message.contains('\0'),
                     crate::InvalidRequest("invalid connector origin")
                 );
-                (crate::slack_import::root_id(caller, thread)?, Some(*message))
+                if let Some((native, message)) = self
+                    .connector_claimed_message(board, caller, input.key, thread, message)
+                    .await?
+                {
+                    confirmed = Some(message);
+                    native
+                } else if let Some(native) = self.connector_claimed_thread(board, caller, input.key, thread).await? {
+                    native
+                } else {
+                    crate::slack_import::root_id(caller, thread)?
+                }
+            }
+            ConnectorTargetInput::RootOrigin(thread) => {
+                ensure!(
+                    thread.strip_prefix(&namespace).is_some_and(|tail| !tail.is_empty())
+                        && (3..=300).contains(&thread.encode_utf16().count())
+                        && !thread.contains('\0'),
+                    crate::InvalidRequest("invalid connector origin")
+                );
+                if let Some(native) = self.connector_claimed_thread(board, caller, input.key, thread).await? {
+                    confirmed = Some(native.clone());
+                    native
+                } else {
+                    crate::slack_import::root_id(caller, thread)?
+                }
             }
         };
         let state = self.thread_state(board, &thread).await?;
         let Some(channel) = state.channel.as_deref() else {
+            ensure!(confirmed.is_none(), AccessError::Denied);
             return Ok(None);
         };
         let channel: ChannelPath = channel.parse()?;
         self.authorize_connector(board, caller, &channel, input.key).await?;
-        let message = match (&input.target, wanted) {
-            (ConnectorTargetInput::Message(id), _) => state.messages.get(*id),
-            (
+        let message = if let Some(id) = &confirmed {
+            Some(
+                state
+                    .messages
+                    .get(id)
+                    .ok_or(crate::connector_delivery::ConnectorDeliveryError::Unavailable)?,
+            )
+        } else {
+            match &input.target {
+                ConnectorTargetInput::Message(id) => state.messages.get(*id),
                 ConnectorTargetInput::Origin {
-                    thread: external_thread,
-                    ..
-                },
-                Some(wanted),
-            ) => state.messages.values().find(|message| {
-                message.sync_import.as_ref().is_some_and(|metadata| {
-                    metadata.key.as_str() == input.key
-                        && metadata
-                            .origin
-                            .as_ref()
-                            .is_some_and(|origin| origin.thread() == *external_thread && origin.message() == wanted)
-                })
-            }),
-            _ => None,
+                    thread: external,
+                    message: wanted,
+                } => state.messages.values().find(|message| {
+                    message.sync_import.as_ref().is_some_and(|metadata| {
+                        metadata.key.as_str() == input.key
+                            && metadata.origin.as_ref().is_some_and(|origin| {
+                                (origin.thread() == *external || origin.subthread() == Some(*external))
+                                    && origin.message() == *wanted
+                            })
+                    })
+                }),
+                ConnectorTargetInput::RootOrigin(external) => state.root().filter(|message| {
+                    message.sync_import.as_ref().is_some_and(|metadata| {
+                        metadata.key.as_str() == input.key
+                            && metadata.origin.as_ref().is_some_and(|origin| {
+                                origin.thread() == *external || origin.subthread() == Some(*external)
+                            })
+                    })
+                }),
+            }
         };
         let Some(message) = message else {
             return Ok(None);
         };
-        ensure!(
-            caller.authored_message(&message.author)
-                && message
-                    .sync_import
-                    .as_ref()
-                    .is_some_and(|metadata| metadata.key.as_str() == input.key),
-            AccessError::Denied
-        );
+        let own_import = caller.authored_message(&message.author)
+            && message
+                .sync_import
+                .as_ref()
+                .is_some_and(|metadata| metadata.key.as_str() == input.key);
+        let own_copy = match &caller.access.principal {
+            board_domain::board::Principal::Workload(owner) => state
+                .connector_delivery
+                .copies(owner, &message.id)
+                .keys()
+                .any(|target| target.key() == input.key),
+            _ => false,
+        };
+        ensure!(confirmed.is_some() || own_import || own_copy, AccessError::Denied);
         Ok(Some(Located {
             thread,
             message: message.id.clone(),

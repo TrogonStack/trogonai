@@ -217,8 +217,12 @@ impl Store {
     ) -> Result<Option<String>> {
         self.refresh_connector_intake(board, caller, intake).await?;
         ensure!(request.key == intake.admission.key.as_str(), AccessError::Denied);
-        if let crate::connector_change::ConnectorTargetInput::Origin { thread, .. } = &request.target {
-            ensure!(intake_thread(intake, thread), AccessError::Denied);
+        match &request.target {
+            crate::connector_change::ConnectorTargetInput::Origin { thread, .. }
+            | crate::connector_change::ConnectorTargetInput::RootOrigin(thread) => {
+                ensure!(intake_thread(intake, thread), AccessError::Denied);
+            }
+            crate::connector_change::ConnectorTargetInput::Message(_) => {}
         }
         Box::pin(self.change_connector_message_scoped(board, caller, request, Some(intake))).await
     }
