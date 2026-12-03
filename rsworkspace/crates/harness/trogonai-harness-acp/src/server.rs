@@ -1700,7 +1700,14 @@ impl<Transport> ServerState<Transport> {
     /// hold the server open once its client has gone. A TTY run's owning
     /// process ends once the process this connection runs in exits, the same
     /// way `trogonai-agent ask` and the TUI end theirs.
+    ///
+    /// The turn is cancelled first: its client is gone, so nothing is left to
+    /// wait for its answer, and a tool still running is given the cancel
+    /// deadline to stop rather than as long as it likes.
     pub async fn shutdown(mut self) {
+        if let Some(session) = &self.active_session {
+            session.cancel_token.cancel();
+        }
         let executions = Arc::clone(&self.host.managed_executions);
         let ((), _) = futures_util::future::join(executions.shutdown(), self.reap_active_prompt()).await;
         if let Err(error) = self.close_active_session().await {
