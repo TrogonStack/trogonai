@@ -116,7 +116,7 @@ fn generic_post() -> Value {
         "mentioned":[author("mentioned-person", "Mentioned person"),author("unmentioned-person", "Unmentioned person")],
         "labels":{"source":"generic-provider"},"noSync":true,
         "origin":{"channel":format!("{KEY}:workspace/project"),"thread":format!("{KEY}:workspace/project:discussion"),
-            "message":"comment/one","subthread":format!("{KEY}:review/discussion"),"context":"grouped parent"}})
+            "message":"comment/one","subthread":format!("{KEY}:workspace/project:discussion:review"),"context":"grouped parent"}})
 }
 
 #[tokio::test]

@@ -5,7 +5,10 @@ use std::collections::BTreeMap;
 
 use axum::Json;
 use board_domain::{board::ConnectorSyncGrant, thread::ThreadError};
-use board_runtime::{access::Caller, connector_import::ConnectorPostInput, pull_watchers::InboxLease};
+use board_runtime::{
+    access::Caller, connector_admission::ConnectorIntake, connector_import::ConnectorPostInput,
+    pull_watchers::InboxLease,
+};
 use http::StatusCode;
 use serde_json::Value;
 
@@ -70,7 +73,7 @@ pub(super) async fn import(
     body: &[u8],
     proof: Option<InboxLease<'_>>,
 ) -> Result<Json<Value>, ReadError> {
-    if caller.profile.is_some() || caller.access.delegated_cap.is_some() || proof.is_some() {
+    if caller.profile.is_some() || caller.access.delegated_cap.is_some() {
         return Err(FORBIDDEN);
     }
     let store = &reads.gateway.store;
@@ -93,18 +96,33 @@ pub(super) async fn import(
     {
         return Err(FORBIDDEN);
     }
+    let intake = match proof {
+        Some(proof) => Some(
+            store
+                .admit_connector_intake(&reads.board, caller, key, proof)
+                .await
+                .map_err(import_error)?,
+        ),
+        None => None,
+    };
     match serde_json::from_slice(body).map_err(|_| INVALID)? {
-        ImportInput::Post(input) => Box::pin(post(reads, caller, key, *input)).await,
-        ImportInput::Edit(input) => Box::pin(changes::edit(reads, caller, key, *input)).await,
-        ImportInput::Delete(input) => Box::pin(changes::delete(reads, caller, key, *input)).await,
-        ImportInput::React(input) => Box::pin(changes::react(reads, caller, key, *input)).await,
-        ImportInput::Labels(input) => Box::pin(changes::labels(reads, caller, key, *input)).await,
-        ImportInput::Links(input) => Box::pin(changes::links(reads, caller, key, *input)).await,
+        ImportInput::Post(input) => Box::pin(post(reads, caller, key, *input, intake.as_ref())).await,
+        ImportInput::Edit(input) => Box::pin(changes::edit(reads, caller, key, *input, intake.as_ref())).await,
+        ImportInput::Delete(input) => Box::pin(changes::delete(reads, caller, key, *input, intake.as_ref())).await,
+        ImportInput::React(input) => Box::pin(changes::react(reads, caller, key, *input, intake.as_ref())).await,
+        ImportInput::Labels(input) => Box::pin(changes::labels(reads, caller, key, *input, intake.as_ref())).await,
+        ImportInput::Links(input) => Box::pin(changes::links(reads, caller, key, *input, intake.as_ref())).await,
         ImportInput::Unsupported => Err(UNSUPPORTED),
     }
 }
 
-async fn post(reads: &Reads, caller: &Caller, key: &str, input: input::PostInput) -> Result<Json<Value>, ReadError> {
+async fn post(
+    reads: &Reads,
+    caller: &Caller,
+    key: &str,
+    input: input::PostInput,
+    intake: Option<&ConnectorIntake>,
+) -> Result<Json<Value>, ReadError> {
     if input.mentioned.len() > 50
         || input.links.len() > 10
         || input.attachments.len() > 10
@@ -113,6 +131,13 @@ async fn post(reads: &Reads, caller: &Caller, key: &str, input: input::PostInput
         return Err(INVALID);
     }
     let origin = input.origin.map(TryInto::try_into).transpose()?;
+    if let Some(intake) = intake
+        && input.source.as_ref().is_some_and(|source| {
+            source.key != key || source.channel != intake.event().channel || source.thread != intake.event().thread
+        })
+    {
+        return Err(FORBIDDEN);
+    }
     if input.source.as_ref().is_some_and(|source| {
         source.key != key
             || !(3..=300).contains(&source.channel.encode_utf16().count())
@@ -171,13 +196,19 @@ async fn post(reads: &Reads, caller: &Caller, key: &str, input: input::PostInput
             .as_deref()
             .filter(|reference| thread.as_deref() != Some(reference)),
     };
-    let receipt = match thread {
-        Some(thread) => {
+    let receipt = match (thread, intake) {
+        (Some(thread), Some(intake)) => {
+            Box::pin(store.import_admitted_connector_reply(&reads.board, caller, intake, &thread, request)).await
+        }
+        (None, Some(intake)) => {
+            Box::pin(store.import_admitted_connector_root(&reads.board, caller, intake, request)).await
+        }
+        (Some(thread), None) => {
             store
                 .import_connector_reply(&reads.board, caller, &thread, request)
                 .await
         }
-        None => store.import_connector_root(&reads.board, caller, request).await,
+        (None, None) => store.import_connector_root(&reads.board, caller, request).await,
     }
     .map_err(import_error)?;
     Ok(Json(super::wire::encode(super::wire::MessageResponse {
