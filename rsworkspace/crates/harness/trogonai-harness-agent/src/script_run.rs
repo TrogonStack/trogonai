@@ -38,9 +38,7 @@ use trogonai_harness_host::{
     Deferred, Host, ScriptConsole, ScriptInputs, ScriptLimits, ScriptRequest, ScriptStep, SearchDetail, ToolAnswer,
     ToolRequest,
 };
-use trogonai_harness_mcp::runtime::{
-    Access, DirectorySearch, DirectoryTool, DynamicToolAdmission, DynamicToolDirectory,
-};
+use trogonai_harness_mcp::runtime::{Access, DirectorySearch, DirectoryTool, DynamicToolAdmission};
 use trogonai_harness_text::prefix_by_bytes;
 use trogonai_harness_tooling::command_admission::{HumanApprovalProvenance, PermissionOutcome, ToolExecutionAuthority};
 use trogonai_harness_tooling::mcp_registry::DynamicMcpTool;
