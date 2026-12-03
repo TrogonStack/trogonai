@@ -192,7 +192,10 @@ impl Assignments {
                     );
                     active.insert(identity.lease_id.clone(), held.clone());
                 }
-                let launch = self.runtime.launch_workspace(&dispatch, &held.stop, index.as_ref()).await;
+                let launch = self
+                    .runtime
+                    .launch_workspace(&dispatch, &held.stop, index.as_ref())
+                    .await;
                 match launch {
                     Ok(lease) => {
                         *held.lease.lock().await = Some(lease);
