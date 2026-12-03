@@ -4,6 +4,8 @@ use serde_json::{Value, json};
 
 use super::vercel_schemas_tests::Fixture;
 
+#[path = "generic_sync_changes.rs"]
+mod change_tests;
 #[path = "generic_sync_conformance.rs"]
 mod conformance_tests;
 #[path = "generic_sync_handles.rs"]
