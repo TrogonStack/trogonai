@@ -395,7 +395,7 @@ windows = { version = "=0.62.2", features = [
   "Win32_UI_WindowsAndMessaging",
   "Win32_System_Registry",
 ] }
-testcontainers-modules = { version = "=0.15.0", features = ["nats"] }
+testcontainers-modules = { version = "=0.15.0", features = ["nats", "watchdog"] }
 tar = { version = "=0.4.46", default-features = false }
 tempfile = "=3.27.0"
 time = "=0.3.55"
