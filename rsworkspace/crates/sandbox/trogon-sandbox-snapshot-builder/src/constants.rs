@@ -34,6 +34,16 @@ pub(crate) const TAG_RETRY_BACKOFF: &[Duration] = &[
     Duration::from_secs(4),
 ];
 
+/// Delays between retries of a repeatable accounting step while the store is unavailable, about 8 seconds in all. An
+/// export's receipt is only in memory until its capture is bound, so binding gives up only after these.
+pub(crate) const ACCOUNTING_RETRY_BACKOFF: &[Duration] = &[
+    Duration::from_millis(250),
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+];
+
 pub(crate) const KV_CAS_ATTEMPTS: usize = 16;
 pub(crate) const ACCOUNTING_CONFIRM_TIMEOUT: Duration = Duration::from_secs(2);
 

@@ -11,10 +11,11 @@ use trogon_sandbox_contract::{
 };
 
 use crate::accounting_confirmation::confirm_accounting;
+use crate::accounting_retry::while_unavailable;
 use crate::auto_tag::auto_tag_with_retry;
 use crate::constants::{
-    SPAN_SNAPSHOT_EXPORT, SPAN_SNAPSHOT_KV_WRITE, SPAN_SNAPSHOT_PUBLISHED, SPAN_SNAPSHOT_SECURITY_PIPELINE,
-    TAG_RETRY_BACKOFF,
+    ACCOUNTING_RETRY_BACKOFF, SPAN_SNAPSHOT_EXPORT, SPAN_SNAPSHOT_KV_WRITE, SPAN_SNAPSHOT_PUBLISHED,
+    SPAN_SNAPSHOT_SECURITY_PIPELINE, TAG_RETRY_BACKOFF,
 };
 use crate::export::export_with_retry;
 use crate::release_outcome::ReleaseOutcome;
@@ -175,11 +176,11 @@ impl ReleaseProcessor {
     ) -> Result<SnapshotReceipt, ExportError> {
         let default_registry = self.config.default_registry.as_str();
         let receipt = async {
-            match self
-                .accounting
-                .binding(reservation)
-                .await
-                .map_err(|reason| ExportError::Permanent(format!("snapshot binding unavailable: {reason:?}")))?
+            match while_unavailable("snapshot binding lookup", ACCOUNTING_RETRY_BACKOFF, || {
+                self.accounting.binding(reservation)
+            })
+            .await
+            .map_err(|reason| ExportError::Permanent(format!("snapshot binding unavailable: {reason:?}")))?
             {
                 Some(binding) => Ok(SnapshotReceipt {
                     digest: binding.reference.digest,
@@ -204,19 +205,19 @@ impl ReleaseProcessor {
         ))
         .await?;
 
-        self.accounting
-            .bind(
-                reservation,
-                OciArtifactRef {
-                    registry: default_registry.to_string(),
-                    repository: policy.target_repository.clone(),
-                    digest: receipt.digest.clone(),
-                    artifact_type: receipt.artifact_type,
-                },
-                &receipt,
-            )
-            .await
-            .map_err(|reason| ExportError::Permanent(format!("snapshot binding refused: {reason:?}")))?;
+        // The receipt is only in memory until the bind lands, so an unavailable store is waited out here rather than
+        // left to a later delivery, which could not resume. Binding the same receipt again is accepted.
+        let reference = OciArtifactRef {
+            registry: default_registry.to_string(),
+            repository: policy.target_repository.clone(),
+            digest: receipt.digest.clone(),
+            artifact_type: receipt.artifact_type,
+        };
+        while_unavailable("snapshot bind", ACCOUNTING_RETRY_BACKOFF, || {
+            self.accounting.bind(reservation, reference.clone(), &receipt)
+        })
+        .await
+        .map_err(|reason| ExportError::Permanent(format!("snapshot binding refused: {reason:?}")))?;
         Ok(receipt)
     }
 
