@@ -23,6 +23,7 @@ use super::limits::ResourceEnforcer;
 use super::mount_plan::{GuestLayout, MountAccess, MountPlan, plan_mounts_with};
 use super::nested;
 use super::observer::{ObserverWiring, WriteMap};
+use super::process_gate::ProcessGate;
 use super::relay::{GUEST_RELAY_BINARY, RelayWiring, open_path};
 use super::seccomp::{SeccompOptions, build_sandbox_filters};
 use super::userns::{NamespaceGuard, can_disable_userns, capability_args, holds_setfcap};
@@ -704,7 +705,6 @@ impl BubblewrapBackend {
             drop_new_session(&mut bwrap_args);
         }
         let mut cmd = Command::new(&self.bwrap_path);
-        cmd.args(&bwrap_args);
         cmd.env_clear();
         for (key, value) in sandbox_env(spec, self.host_view.as_ref()) {
             cmd.env(key, value);
@@ -712,8 +712,16 @@ impl BubblewrapBackend {
 
         let limits = self.limits.prepare(&spec.limits)?;
         limits.install(&mut cmd);
+        let process_gate = limits.rlimit_processes().map(ProcessGate::open).transpose()?;
+        if let Some(gate) = &process_gate {
+            cmd.args(gate.args());
+        }
+        cmd.args(&bwrap_args);
 
         let mut inherited_fds = seccomp_fds.clone();
+        if let Some(gate) = &process_gate {
+            inherited_fds.extend(gate.inherited_fds());
+        }
         if let Some(mounts) = &policy_mounts {
             inherited_fds.extend(mounts.inherited_fds());
         }
@@ -741,8 +749,22 @@ impl BubblewrapBackend {
         if let Some(tty) = tty {
             tty.apply(&mut cmd)?;
         }
-        let child = cmd.spawn()?;
+        let mut child = cmd.spawn()?;
         drop(seccomp_readers);
+        if let Some(gate) = process_gate {
+            // A task of its own, so a launch dropped part-way still sets the
+            // limit before the sandbox runs.
+            let released = tokio::spawn(gate.release())
+                .await
+                .map_err(std::io::Error::other)
+                .and_then(std::convert::identity);
+            if let Err(error) = released {
+                // The sandbox is held without its limit. Bubblewrap takes it
+                // down as it ends, before anything lets it run.
+                child.kill().await?;
+                return Err(error).context("setting the sandbox's process limit");
+            }
+        }
         let placeholders = policy_mounts
             .as_ref()
             .map(|mounts| mounts.plan.placeholders.clone())

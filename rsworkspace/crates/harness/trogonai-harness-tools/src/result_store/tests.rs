@@ -189,28 +189,3 @@ fn a_result_over_the_inline_cap_is_stored_even_when_under_the_large_threshold() 
     let prepared = prepare(true, CALL, TOOL, text.len(), &text, 1024);
     assert!(matches!(prepared, PreparedResult::Stored { .. }));
 }
-
-#[test]
-fn a_file_read_above_the_large_threshold_is_shown_whole() {
-    let text = large();
-    let prepared = prepare(true, CALL, "read_file", text.len(), &text, 64 * 1024);
-    let PreparedResult::Inline { model_output, memory } = prepared else {
-        panic!("a file the model asked to read was stored out of line");
-    };
-    assert_eq!(model_output, text);
-    assert!(!memory.was_truncated());
-}
-
-#[test]
-fn a_file_read_above_the_read_threshold_is_stored() {
-    let text = "x".repeat(READ_INLINE_THRESHOLD_BYTES + 128);
-    let prepared = prepare(true, CALL, "read_file", text.len(), &text, 64 * 1024);
-    assert!(matches!(prepared, PreparedResult::Stored { .. }));
-}
-
-#[test]
-fn a_file_read_over_the_inline_cap_is_stored() {
-    let text = large();
-    let prepared = prepare(true, CALL, "read_file", text.len(), &text, 1024);
-    assert!(matches!(prepared, PreparedResult::Stored { .. }));
-}

@@ -82,3 +82,29 @@ async fn unreachable_registries_fail_without_leaking_the_url() -> TestResult {
     assert!(!unreachable(&error)?.contains(&address), "{error}");
     Ok(())
 }
+
+#[tokio::test]
+async fn a_registry_that_may_answer_later_is_unavailable() -> TestResult {
+    for (code, transient) in [
+        (503, true),
+        (500, true),
+        (429, true),
+        (408, true),
+        (400, false),
+        (409, false),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(code))
+            .mount(&server)
+            .await;
+        let mut transport = registry(&server.address().to_string(), Duration::from_secs(5))?;
+        let error = transport.manifest("latest").await.err().ok_or("must fail")?;
+        assert_eq!(
+            matches!(error, OciError::Unavailable(_)),
+            transient,
+            "HTTP {code}: {error:?}"
+        );
+    }
+    Ok(())
+}

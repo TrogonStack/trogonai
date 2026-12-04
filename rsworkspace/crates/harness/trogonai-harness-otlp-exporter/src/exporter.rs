@@ -146,6 +146,7 @@ impl Exporter {
                     self.metrics.model_call(&call);
                     self.unsent = true;
                     finished.push(spans::model_call(&call));
+                    events.extend(logs::first_output(&call));
                 }
                 Record::ToolCall(call) => {
                     self.metrics.tool_call(&call);
@@ -159,6 +160,7 @@ impl Exporter {
                 Record::ContextRule(rule) => events.push(logs::context_rule(&rule)),
             }
         }
+        logs::distinguish(&mut events);
         // Every send carries the metrics, changed or not: a cumulative series
         // with no new point goes stale in a Prometheus-style backend.
         self.outgoing(&finished, &events, now, true)

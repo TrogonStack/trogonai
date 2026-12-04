@@ -34,8 +34,12 @@ Slack ◀─ chat.postMessage / chat.update ── channel-bridge-slack ◀─�
   shows no error; the reply follows as a message. The bridge answers every
   command under its subject prefix, once between its replicas (a queue
   group), so another responder for that prefix would never be heard.
-- Never edits, deletions or other message subtypes, and never anything a bot
-  posted, its own replies included.
+- **Files** shared in either: the bridge announces each by its file id, and
+  `channel-downloader-slack` fetches it out of band (ADR#0044). A file with no
+  words is still answered. Links to files kept elsewhere, and files Slack
+  has deleted or hidden, are not announced.
+- Never edits, deletions or other message subtypes but a shared file, and
+  never anything a bot posted, its own replies included.
 
 The bot's own user id comes from `auth.test` at boot, so mentions and its own
 messages are recognized from the token alone.
@@ -54,7 +58,8 @@ a bot can show, so there is none.
 
 ## Slack app setup
 
-- Bot token scopes: `chat:write`, `app_mentions:read`, `im:history`.
+- Bot token scopes: `chat:write`, `app_mentions:read`, `im:history`, and
+  `files:read` for the downloader.
 - Event subscriptions: `message.im`, `app_mention`, delivered to the
   trogon-gateway Slack source over HTTP or Socket Mode.
 - Slash command `/new`, with its request URL pointed at the same gateway

@@ -105,6 +105,7 @@ export default async () => {
             collapsed: true,
             items: [
               { text: "Product Overview", link: "/product/board" },
+              { text: "Hand an Issue to a Worker", link: "/get-started/board/first-worker-handoff" },
               { text: "Architecture", link: "/architecture/board" },
               { text: "Run Board for a Tenant", link: "/how-to/board/run-for-a-tenant" },
               { text: "Package and Verify Board", link: "/how-to/board/package-and-verify" },

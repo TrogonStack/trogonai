@@ -1,4 +1,4 @@
-use oci_client::errors::OciDistributionError;
+use oci_client::errors::{OciDistributionError, OciErrorCode};
 use trogon_sandbox_contract::DigestError;
 
 use crate::RegistryHostError;
@@ -28,6 +28,11 @@ pub enum OciError {
     #[error("registry unreachable: {0}")]
     Unreachable(String),
 
+    /// The registry answered that it cannot serve the request now: a server error, a request timeout, or too many
+    /// requests.
+    #[error("registry unavailable: {0}")]
+    Unavailable(String),
+
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
 
@@ -50,6 +55,15 @@ pub enum OciError {
 impl From<OciDistributionError> for OciError {
     fn from(err: OciDistributionError) -> Self {
         match &err {
+            // A 4xx with an error body reaches here without its status code; a rate limit is the one that clears.
+            OciDistributionError::RegistryError { envelope, .. }
+                if envelope
+                    .errors
+                    .iter()
+                    .any(|error| matches!(error.code, OciErrorCode::Toomanyrequests)) =>
+            {
+                Self::Unavailable(err.to_string())
+            }
             OciDistributionError::ImageManifestNotFoundError(_) | OciDistributionError::RegistryError { .. } => {
                 Self::NotFound(err)
             }
@@ -60,7 +74,7 @@ impl From<OciDistributionError> for OciError {
             OciDistributionError::ServerError { code, message, .. } => match *code {
                 404 => Self::NotFound(err),
                 401 | 403 => Self::Unauthorized(err),
-                code => Self::RegistryRejected(format!("HTTP {code}: {message}")),
+                code => Self::from_status(code, format!("HTTP {code}: {message}")),
             },
             OciDistributionError::IoError(_) => Self::Io(std::io::Error::other(err.to_string())),
             _ => Self::Network(err),
@@ -69,12 +83,22 @@ impl From<OciDistributionError> for OciError {
 }
 
 impl OciError {
+    /// The error for a registry answer with HTTP status `code` that is not otherwise handled: `Unavailable` when the
+    /// registry may answer differently later, `RegistryRejected` otherwise.
+    pub(crate) fn from_status(code: u16, message: String) -> Self {
+        if code >= 500 || code == 408 || code == 429 {
+            Self::Unavailable(message)
+        } else {
+            Self::RegistryRejected(message)
+        }
+    }
+
     /// Whether the registry could not be reached: the request failed to connect, was reset, or timed out, so the same
     /// request can succeed later. A response the registry sent, a refusal, or a malformed artifact is not transient.
     pub fn is_transient(&self) -> bool {
         matches!(
             self,
-            Self::Unreachable(_) | Self::Network(OciDistributionError::RequestError(_))
+            Self::Unreachable(_) | Self::Unavailable(_) | Self::Network(OciDistributionError::RequestError(_))
         )
     }
 }
