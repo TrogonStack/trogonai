@@ -213,16 +213,15 @@ impl ViolationReporter {
             .await;
     }
 
-    pub async fn report_request_denied(&self, host: &str, port: u16, request: RefusedRequest) {
-        self.publish_violation(
-            Some(host.to_string()),
-            port,
-            None,
-            EgressViolationReason::RequestDenied,
-            None,
-            Some(request),
-        )
-        .await;
+    pub async fn report_request_denied(
+        &self,
+        host: &str,
+        port: u16,
+        request: RefusedRequest,
+        reason: EgressViolationReason,
+    ) {
+        self.publish_violation(Some(host.to_string()), port, None, reason, None, Some(request))
+            .await;
     }
 
     async fn publish_violation(

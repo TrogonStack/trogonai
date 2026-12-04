@@ -21,6 +21,7 @@ mod body_limit;
 mod body_streaming_tests;
 #[cfg(test)]
 mod bulk_transfers;
+mod call_counters;
 mod chunked_body;
 #[cfg(test)]
 mod chunked_decode_tests;
@@ -117,6 +118,7 @@ mod upstream_stream;
 pub mod violation;
 pub mod violation_store;
 
+pub use call_counters::CallCounters;
 pub use credential_source::{
     BrokerCredentialSource, CredentialSource, CredentialSourceError, SecretLoadError, load_sentinel_registry,
 };

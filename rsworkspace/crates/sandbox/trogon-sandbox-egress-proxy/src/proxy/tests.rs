@@ -166,11 +166,11 @@ fn test_resolver() -> VettingResolver {
 
 fn test_oidc_identity_context() -> Result<OidcIdentityContext, Box<dyn std::error::Error>> {
     Ok(OidcIdentityContext {
-        signer: OidcSigner::generate()?,
+        signer: crate::oidc_signer::OidcSigner::generate()?,
         issuer: "sandbox-egress-proxy-test".to_string(),
-        subject: SandboxId::new("sandbox-test")?,
-        tenant_id: TenantId::new("tenant-test")?,
-        lease_id: LeaseId::new("lease-test".to_string()),
+        subject: trogon_sandbox_contract::SandboxId::new("sandbox-test")?,
+        tenant_id: trogon_sandbox_contract::TenantId::new("tenant-test")?,
+        lease_id: trogon_sandbox_contract::LeaseId::new("lease-test".to_string()),
     })
 }
 
@@ -983,7 +983,7 @@ fn allowing_decider() -> (Arc<Decider>, Arc<AllowingTransport>) {
         asked: std::sync::atomic::AtomicUsize::new(0),
     });
     let decider = Arc::new(Decider::new(
-        LeaseId::new("lease-test".to_string()),
+        trogon_sandbox_contract::LeaseId::new("lease-test".to_string()),
         transport.clone(),
         Arc::new(NoAmend),
         crate::decider::DeciderLimits::default(),
