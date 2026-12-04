@@ -99,3 +99,6 @@ impl ProcessGate {
         std::fs::File::from(block.write).write_all(&[0])
     }
 }
+
+#[cfg(test)]
+mod tests;
