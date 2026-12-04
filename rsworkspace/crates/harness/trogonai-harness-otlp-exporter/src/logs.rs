@@ -6,14 +6,12 @@
 //! backend that joins the two, and the event's attributes are queryable the
 //! way span-event attributes often are not.
 
+use crate::constants::SEVERITY_INFO;
 use crate::conventions as names;
 use crate::model::ContextRule;
 use crate::otlp::{self, Attribute};
 use crate::proto::Writer;
 use crate::spans::scope_attributes;
-
-/// `SeverityNumber.SEVERITY_NUMBER_INFO`.
-const SEVERITY_INFO: u64 = 9;
 
 /// One log record: an event.
 #[derive(Debug, Clone, PartialEq)]
