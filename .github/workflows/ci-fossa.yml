@@ -1,0 +1,77 @@
+name: CI FOSSA
+
+# FOSSA scans every dependency ecosystem in the repository (Cargo, Go modules,
+# npm/pnpm) for license compliance and known vulnerabilities. It is a hosted
+# service, so it cannot run as a Bazel target. The scan uploads dependency
+# metadata, and the API token is push-only: it cannot read the FOSSA account.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+concurrency:
+  group: ci-fossa-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: FOSSA scan (${{ matrix.target }})
+    # Fork pull requests cannot read FOSSA_API_KEY, so they cannot be scanned.
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
+    # GitHub-hosted on purpose: the action runs on Node 24, and the scan sends
+    # dependency metadata to a third-party service, so it stays off the
+    # self-hosted runners that hold the private Bazel cache.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: workspace
+            working-directory: .
+            project: ''
+          # FOSSA does not descend into a Cargo workspace nested under another
+          # one, so the fuzz and script-sandbox graphs need their own scans.
+          # Each project name gives the scan its own FOSSA project, so the
+          # uploads do not replace the workspace's dependency graph.
+          - target: harness-fuzz
+            working-directory: rsworkspace/fuzz/trogonai-harness-fuzz
+            project: trogonai-harness-fuzz
+          - target: script-sandbox
+            working-directory: rsworkspace/standalone/trogonai-harness-script-sandbox
+            project: trogonai-harness-script-sandbox
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Upload the dependency graph
+        uses: fossas/fossa-action@29693cc50323968e039056be419b32989fc5880c # v2.0.0
+        with:
+          api-key: ${{ secrets.FOSSA_API_KEY }}
+          pinned-cli-version: 3.23.0
+          working-directory: ${{ matrix.working-directory }}
+          project: ${{ matrix.project }}
+
+      # The first scans only upload the dependency graph, so the baseline and
+      # the license policy can be reviewed in FOSSA. Until then, a --diff test
+      # would wait for a base revision FOSSA has never seen. Once the baseline
+      # is ready, set the FOSSA_BASELINE_READY repository variable to true:
+      # main then tests the whole project, and pull requests test only the
+      # issues they introduce.
+      - name: Test the license policy
+        if: vars.FOSSA_BASELINE_READY == 'true'
+        uses: fossas/fossa-action@29693cc50323968e039056be419b32989fc5880c # v2.0.0
+        with:
+          api-key: ${{ secrets.FOSSA_API_KEY }}
+          pinned-cli-version: 3.23.0
+          working-directory: ${{ matrix.working-directory }}
+          project: ${{ matrix.project }}
+          run-tests: true
+          # Empty on push, so main tests the whole project. On a pull request,
+          # fail only for issues the change introduces over its base.
+          test-diff-revision: ${{ github.event.pull_request.base.sha }}
