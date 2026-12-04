@@ -38,9 +38,16 @@ jobs:
   # SELF_HOSTED_RUNNERS repository variable not set to off. A rerun, including
   # the one watch-self-hosted-queue starts, lands on hosted runners, and
   # setting the variable to off sends every job there at once.
+  #
+  # Pushes to main ask for sunny-go-trogonstack-main instead of the pool
+  # label. One slot carries that label alone, so no pull request can take it,
+  # and every pool slot carries it as well, so main's verify takes the held
+  # slot when it is free and any pool slot otherwise. Without it, main queued
+  # behind every pull request for a slot: run 47267776820 waited about 35
+  # minutes.
   verify:
     if: *full-bazel
-    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && (github.event_name == 'push' && 'sunny-go-trogonstack-main' || 'sunny-go-trogonstack-linux-x64') || 'ubuntu-latest' }}
     # A full run takes 80 to 95 minutes on a self-hosted runner. Without a
     # limit, one that hangs holds its runner slot for six hours.
     timeout-minutes: 240

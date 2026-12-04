@@ -48,6 +48,9 @@ test('Bazel result runs fast validation by default and gates the full suites on 
     assert.equal(bazel.jobs['choose-runner'], undefined);
     assert.equal(bazel.jobs.verify.needs, undefined);
     const self = 'sunny-go-trogonstack-linux-x64';
+    // Pushes to main ask for the label only the held slot and the pool share,
+    // so no pull request can take the held slot.
+    const main = 'sunny-go-trogonstack-main';
     for (const [head, attempt, variable, selfHosted] of [
       ['example/project', 1, 'on', true], ['example/project', 1, undefined, true],
       ['example/project', 2, 'on', false], ['example/project', 1, 'off', false],
@@ -58,7 +61,7 @@ test('Bazel result runs fast validation by default and gates the full suites on 
         github: { ...context.github, repository: 'example/project', run_attempt: attempt, event: { pull_request: { ...context.github.event.pull_request, head: { repo: { full_name: head } } } } },
         vars: variable === undefined ? {} : { SELF_HOSTED_RUNNERS: variable },
       };
-      const expected = (event === 'pull_request' ? selfHosted : attempt === 1 && variable !== 'off') ? self : 'ubuntu-latest';
+      const expected = (event === 'pull_request' ? selfHosted : attempt === 1 && variable !== 'off') ? (event === 'push' ? main : self) : 'ubuntu-latest';
       assert.equal(evaluate(bazel.jobs.verify['runs-on'], placed), expected);
       // A full run's result job only reads the other jobs' results, so it
       // stays hosted and never holds a cancelled run open for a busy slot.
