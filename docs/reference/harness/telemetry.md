@@ -29,7 +29,7 @@ its work somewhere because a different program was configured to.
 | `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER`, `OTEL_LOGS_EXPORTER` | `none` turns that signal off. |
 | `OTEL_EXPORTER_OTLP_PROTOCOL` (and per-signal) | Only `http/protobuf`, the default. Anything else turns exporting off with a message. |
 | `OTEL_EXPORTER_OTLP_HEADERS` | `key=value,key=value`, percent-decoded; sent with every request. |
-| `OTEL_EXPORTER_OTLP_TIMEOUT` | Milliseconds one export may take, retries included. Default `10000`. |
+| `OTEL_EXPORTER_OTLP_TIMEOUT` | Milliseconds one export may take, retries included. Default `10000`. Traces, logs and metrics go out at the same time, so an endpoint that hangs holds back only its own signal. |
 | `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES` | Resource attributes. `service.name` defaults to `trogonai`. |
 | `OTEL_SDK_DISABLED` | `true` turns exporting off whatever else is set. |
 | `TROGONAI_AGENT_OTLP_EXPORTER_COMPONENT` | Path to an exporter component to use instead of the one the binary carries. |

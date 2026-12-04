@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::pin::pin;
 use std::time::Duration;
 
-use futures_util::future::{Either, join, select};
+use futures_util::future::{Either, join, join3, select};
 
 use crate::constants;
 use crate::exporter::{Config, Endpoint, Exporter, Outgoing};
@@ -85,70 +85,80 @@ fn unix_nanos() -> u64 {
 /// Sends everything `outgoing` holds, trying every request even after one
 /// fails. Returns what was sent, the first failure if there was one, and
 /// whether the collector accepted the metrics.
+///
+/// Each signal goes out at the same time as the others, under the one
+/// deadline, so an endpoint that hangs costs only its own signal: a stalled
+/// `/v1/traces` no longer uses up the time the logs and metrics needed.
 async fn deliver(config: &Config, outgoing: Outgoing) -> (wit::ExportReport, Option<wit::ExportError>, bool) {
     let deadline = monotonic_clock::now().saturating_add(u64::from(config.timeout_millis).saturating_mul(1_000_000));
-    let mut report = wit::ExportReport {
-        spans_sent: 0,
-        spans_rejected: 0,
-        data_points_sent: 0,
-        data_points_rejected: 0,
-        log_records_sent: 0,
-        log_records_rejected: 0,
-        retries: 0,
+    let headers = config.headers.as_slice();
+    let metrics_endpoint = config.metrics_endpoint.as_ref().filter(|_| outgoing.metrics.is_some());
+    let (traces, logs, metrics) = join3(
+        post_all(config.traces_endpoint.as_ref(), headers, outgoing.traces, deadline),
+        post_all(config.logs_endpoint.as_ref(), headers, outgoing.logs, deadline),
+        post_all(
+            metrics_endpoint,
+            headers,
+            outgoing.metrics.into_iter().collect(),
+            deadline,
+        ),
+    )
+    .await;
+    let metrics_accepted = metrics_endpoint.is_some() && metrics.failure.is_none();
+    let report = wit::ExportReport {
+        spans_sent: traces.sent,
+        spans_rejected: traces.rejected,
+        data_points_sent: metrics.sent,
+        data_points_rejected: metrics.rejected,
+        log_records_sent: logs.sent,
+        log_records_rejected: logs.rejected,
+        retries: traces
+            .retries
+            .saturating_add(logs.retries)
+            .saturating_add(metrics.retries),
     };
-    let mut failure = None;
-    let mut metrics_accepted = false;
-    if let Some(endpoint) = &config.traces_endpoint {
-        let (sent, rejected) = post_all(endpoint, config, outgoing.traces, deadline, &mut report, &mut failure).await;
-        report.spans_sent = sent;
-        report.spans_rejected = rejected;
-    }
-    if let Some(endpoint) = &config.logs_endpoint {
-        let (sent, rejected) = post_all(endpoint, config, outgoing.logs, deadline, &mut report, &mut failure).await;
-        report.log_records_sent = sent;
-        report.log_records_rejected = rejected;
-    }
-    if let (Some(endpoint), Some((body, points))) = (&config.metrics_endpoint, outgoing.metrics) {
-        match post(endpoint, &config.headers, body, deadline).await {
-            Ok(posted) => {
-                report.data_points_sent = points;
-                metrics_accepted = true;
-                report.data_points_rejected = posted.rejected;
-                report.retries = report.retries.saturating_add(posted.retries);
-            }
-            Err(error) => {
-                failure.get_or_insert(error);
-            }
-        }
-    }
+    // The first failure taking traces, then logs, then metrics, so the
+    // error a caller sees does not depend on which endpoint answered first.
+    let failure = traces.failure.or(logs.failure).or(metrics.failure);
     (report, failure, metrics_accepted)
 }
 
-/// Posts each body in turn, counting retries and the first failure into
-/// `report` and `failure`, and returns how many items were sent and how many
-/// the collector rejected.
+/// What one signal's requests came to.
+#[derive(Default)]
+struct Delivered {
+    /// Items in the requests the collector accepted.
+    sent: u32,
+    /// Items the collector said it rejected from those requests.
+    rejected: u64,
+    retries: u32,
+    failure: Option<wit::ExportError>,
+}
+
+/// Posts each body in turn, trying every one even after one fails. A signal
+/// with no endpoint sends nothing.
 async fn post_all(
-    endpoint: &Endpoint,
-    config: &Config,
+    endpoint: Option<&Endpoint>,
+    headers: &[(String, String)],
     bodies: Vec<(Vec<u8>, u32)>,
     deadline: u64,
-    report: &mut wit::ExportReport,
-    failure: &mut Option<wit::ExportError>,
-) -> (u32, u64) {
-    let (mut sent, mut rejected) = (0u32, 0u64);
+) -> Delivered {
+    let mut delivered = Delivered::default();
+    let Some(endpoint) = endpoint else {
+        return delivered;
+    };
     for (body, items) in bodies {
-        match post(endpoint, &config.headers, body, deadline).await {
+        match post(endpoint, headers, body, deadline).await {
             Ok(posted) => {
-                sent = sent.saturating_add(items);
-                rejected = rejected.saturating_add(posted.rejected);
-                report.retries = report.retries.saturating_add(posted.retries);
+                delivered.sent = delivered.sent.saturating_add(items);
+                delivered.rejected = delivered.rejected.saturating_add(posted.rejected);
+                delivered.retries = delivered.retries.saturating_add(posted.retries);
             }
             Err(error) => {
-                failure.get_or_insert(error);
+                delivered.failure.get_or_insert(error);
             }
         }
     }
-    (sent, rejected)
+    delivered
 }
 
 /// What one request came to once the collector accepted it.

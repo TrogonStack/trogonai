@@ -5,7 +5,6 @@
 //! component-otlp-exporter`). They are ignored by default for that reason;
 //! run them with `--ignored` after building it.
 
-use std::collections::VecDeque;
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
@@ -37,20 +36,31 @@ struct Received {
     body: Vec<u8>,
 }
 
-/// A loopback collector that answers each request with the next scripted
-/// status, then with `200` once the script runs out.
+/// What the collector does with one request to a path.
+#[derive(Debug, Clone, Copy)]
+enum Answer {
+    /// This status, with these extra header lines.
+    Status(u16, &'static str),
+    /// Read the request and never answer, as a collector that has hung does.
+    Stall,
+}
+
+/// A loopback collector that answers each request to a path with the next
+/// answer scripted for that path, then with `200` once those run out. The
+/// script is per path because the exporter sends the signals at once, so the
+/// order requests arrive in is not fixed.
 struct Collector {
     port: u16,
     received: Arc<Mutex<Vec<Received>>>,
 }
 
 impl Collector {
-    async fn start(script: Vec<(u16, &'static str)>) -> Self {
+    async fn start(script: Vec<(&'static str, Answer)>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let port = listener.local_addr().expect("address").port();
         let received = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&received);
-        let script = Arc::new(Mutex::new(VecDeque::from(script)));
+        let script = Arc::new(Mutex::new(script));
         tokio::spawn(async move {
             loop {
                 let Ok((mut stream, _)) = listener.accept().await else {
@@ -87,13 +97,27 @@ impl Collector {
                         }
                     }
                     let mut words = head.split_whitespace();
+                    let method = words.next().unwrap_or_default().to_owned();
+                    let path = words.next().unwrap_or_default().to_owned();
+                    let answer = {
+                        let mut script = script.lock().expect("script");
+                        script
+                            .iter()
+                            .position(|(scripted, _)| *scripted == path)
+                            .map_or(Answer::Status(200, ""), |at| script.remove(at).1)
+                    };
                     seen.lock().expect("received").push(Received {
-                        method: words.next().unwrap_or_default().to_owned(),
-                        path: words.next().unwrap_or_default().to_owned(),
+                        method,
+                        path,
                         content_type: header("content-type"),
                         body: request[head_end..head_end + length].to_vec(),
                     });
-                    let (status, extra) = script.lock().expect("script").pop_front().unwrap_or((200, ""));
+                    let Answer::Status(status, extra) = answer else {
+                        // Hold the connection open without a word until the
+                        // exporter gives up on it.
+                        let _ = stream.read(&mut chunk).await;
+                        return;
+                    };
                     let response = format!(
                         "HTTP/1.1 {status} Scripted\r\nContent-Type: application/x-protobuf\r\n{extra}Content-Length: 0\r\nConnection: close\r\n\r\n"
                     );
@@ -111,6 +135,14 @@ impl Collector {
 
     fn received(&self) -> Vec<Received> {
         self.received.lock().expect("received").clone()
+    }
+
+    /// The path of every request received, sorted: the exporter sends the
+    /// signals at once, so arrival order is not fixed.
+    fn paths(&self) -> Vec<String> {
+        let mut paths: Vec<String> = self.received().into_iter().map(|request| request.path).collect();
+        paths.sort();
+        paths
     }
 }
 
@@ -248,6 +280,22 @@ fn turn() -> (TurnStartedRecord, Vec<TelemetryRecord>) {
     (started, records)
 }
 
+/// `AGENTS.md`, loaded at the start of the turn `started` opened.
+fn context_rule(started: &TurnStartedRecord) -> TelemetryRecord {
+    TelemetryRecord::ContextRule(ContextRuleRecord {
+        within: started.span.context,
+        scope: scope(),
+        at: started.started_at,
+        path: "AGENTS.md".to_owned(),
+        rule_scope: Some(ContextRuleScope::Workspace),
+        load_reason: ContextRuleLoadReason::TurnStart,
+        action: ContextRuleAction::Loaded {
+            bytes: 30,
+            revision: "ab".repeat(32),
+        },
+    })
+}
+
 fn span_names(body: &[u8]) -> Vec<String> {
     ExportTraceServiceRequest::decode(body)
         .expect("a trace request")
@@ -277,13 +325,18 @@ async fn a_turn_reaches_the_collector_as_two_protobuf_posts() -> Result<(), Box<
             .iter()
             .all(|request| request.method == "POST" && request.content_type == "application/x-protobuf")
     );
-    assert_eq!(received[0].path, "/v1/traces");
+    let posted = |path: &str| {
+        received
+            .iter()
+            .find(|request| request.path == path)
+            .map(|request| request.body.as_slice())
+            .expect("a request to each signal's path")
+    };
     assert_eq!(
-        span_names(&received[0].body),
+        span_names(posted("/v1/traces")),
         ["chat a-model", "execute_tool read_file", "invoke_agent trogonai"]
     );
-    assert_eq!(received[1].path, "/v1/metrics");
-    let metrics = ExportMetricsServiceRequest::decode(received[1].body.as_slice())?;
+    let metrics = ExportMetricsServiceRequest::decode(posted("/v1/metrics"))?;
     let names: Vec<String> = metrics
         .resource_metrics
         .into_iter()
@@ -308,18 +361,7 @@ async fn an_instruction_file_reaches_the_collector_as_a_log_record_under_its_tur
     })
     .await;
     let (started, _) = turn();
-    let rule = TelemetryRecord::ContextRule(ContextRuleRecord {
-        within: started.span.context,
-        scope: scope(),
-        at: started.started_at,
-        path: "AGENTS.md".to_owned(),
-        rule_scope: Some(ContextRuleScope::Workspace),
-        load_reason: ContextRuleLoadReason::TurnStart,
-        action: ContextRuleAction::Loaded {
-            bytes: 30,
-            revision: "ab".repeat(32),
-        },
-    });
+    let rule = context_rule(&started);
 
     let report = exporter.send(&[rule]).await?.expect("the export is accepted");
 
@@ -345,28 +387,51 @@ async fn an_instruction_file_reaches_the_collector_as_a_log_record_under_its_tur
 #[tokio::test]
 #[ignore = "needs target/components/trogonai-otlp-exporter.wasm"]
 async fn an_overloaded_collector_is_asked_again_after_the_wait_it_names() -> Result<(), Box<dyn std::error::Error>> {
-    let collector = Collector::start(vec![(503, "Retry-After: 0\r\n")]).await;
+    let collector = Collector::start(vec![("/v1/traces", Answer::Status(503, "Retry-After: 0\r\n"))]).await;
     let (mut exporter, _ticker) = loaded(&config(&collector)).await;
 
     let report = exporter.send(&turn().1).await?.expect("accepted on the retry");
 
     assert_eq!(report.retries, 1);
-    let paths: Vec<String> = collector.received().into_iter().map(|r| r.path).collect();
-    assert_eq!(paths, ["/v1/traces", "/v1/traces", "/v1/metrics"]);
+    assert_eq!(collector.paths(), ["/v1/metrics", "/v1/traces", "/v1/traces"]);
     Ok(())
 }
 
 #[tokio::test]
 #[ignore = "needs target/components/trogonai-otlp-exporter.wasm"]
 async fn a_refusal_the_specification_calls_final_is_not_sent_again() -> Result<(), Box<dyn std::error::Error>> {
-    let collector = Collector::start(vec![(400, ""), (400, "")]).await;
+    let collector = Collector::start(vec![
+        ("/v1/traces", Answer::Status(400, "")),
+        ("/v1/metrics", Answer::Status(400, "")),
+    ])
+    .await;
     let (mut exporter, _ticker) = loaded(&config(&collector)).await;
 
     let answer = exporter.send(&turn().1).await?;
 
     assert!(matches!(answer, Err(ExportError::Rejected(400))), "{answer:?}");
-    let paths: Vec<String> = collector.received().into_iter().map(|r| r.path).collect();
-    assert_eq!(paths, ["/v1/traces", "/v1/metrics"]);
+    assert_eq!(collector.paths(), ["/v1/metrics", "/v1/traces"]);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs target/components/trogonai-otlp-exporter.wasm"]
+async fn a_hung_traces_endpoint_does_not_keep_logs_or_metrics_from_the_collector()
+-> Result<(), Box<dyn std::error::Error>> {
+    let collector = Collector::start(vec![("/v1/traces", Answer::Stall)]).await;
+    let (mut exporter, _ticker) = loaded(&ExporterConfig {
+        logs_endpoint: Some(collector.url("/v1/logs")),
+        timeout: Duration::from_secs(2),
+        ..config(&collector)
+    })
+    .await;
+    let (started, mut records) = turn();
+    records.push(context_rule(&started));
+
+    let answer = exporter.send(&records).await?;
+
+    assert!(matches!(answer, Err(ExportError::TimedOut)), "{answer:?}");
+    assert_eq!(collector.paths(), ["/v1/logs", "/v1/metrics", "/v1/traces"]);
     Ok(())
 }
 
