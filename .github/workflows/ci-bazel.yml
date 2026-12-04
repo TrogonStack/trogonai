@@ -156,8 +156,17 @@ jobs:
   # another run, or for up to 24 hours if every self-hosted runner goes
   # offline. Past the limit this cancels the run and has ci-requeue.yml run it
   # again. The requeued run is attempt 2, so verify falls back to hosted.
+  #
+  # Pushes to main never fall back. A full verify on a hosted runner has no
+  # remote cache and fills the runner's disk before it finishes: main run
+  # 47235082111 waited past the limit for a slot, was requeued to hosted, and
+  # its tests and lint both failed with "No space left on device" after an
+  # hour and a half. A main run that waits for a self-hosted slot finishes and
+  # fills the cache; one that falls back only spends hosted minutes on a
+  # failure. The runner slots are monitored, and setting SELF_HOSTED_RUNNERS
+  # to off is still the way to send everything hosted.
   watch-self-hosted-queue:
-    if: ${{ (github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'ci:full')) && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' }}
+    if: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full') && github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
