@@ -345,4 +345,6 @@ pub fn domain_matches(pattern: &DomainPattern, host: &Host, port: u16) -> bool {
 }
 
 #[cfg(test)]
+mod amended_tests;
+#[cfg(test)]
 mod tests;
