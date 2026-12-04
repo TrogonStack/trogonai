@@ -160,6 +160,7 @@ impl Exporter {
                 Record::ContextRule(rule) => events.push(logs::context_rule(&rule)),
             }
         }
+        logs::distinguish(&mut events);
         // Every send carries the metrics, changed or not: a cumulative series
         // with no new point goes stale in a Prometheus-style backend.
         self.outgoing(&finished, &events, now, true)

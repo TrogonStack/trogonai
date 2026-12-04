@@ -136,6 +136,34 @@ fn events_written_at_the_same_moment_keep_lines_a_log_backend_tells_apart() {
 }
 
 #[test]
+fn files_named_alike_at_the_same_moment_are_numbered_apart() {
+    let mut outside = rule("loaded");
+    outside.path = "AGENTS.md".to_owned();
+    let mut later = outside.clone();
+    later.at = 2_000;
+    let mut events = vec![
+        context_rule(&outside),
+        context_rule(&outside),
+        context_rule(&rule("loaded")),
+        context_rule(&outside),
+        context_rule(&later),
+    ];
+
+    distinguish(&mut events);
+
+    assert_eq!(
+        events.iter().map(|event| event.body.as_str()).collect::<Vec<_>>(),
+        [
+            "loaded AGENTS.md",
+            "loaded AGENTS.md #2",
+            "loaded crates/parser/AGENTS.md",
+            "loaded AGENTS.md #3",
+            "loaded AGENTS.md"
+        ]
+    );
+}
+
+#[test]
 fn first_output_is_a_log_record_under_its_request() {
     let call = ModelCall {
         span: SpanPosition {

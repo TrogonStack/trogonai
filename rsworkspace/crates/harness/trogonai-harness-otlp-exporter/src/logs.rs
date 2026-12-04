@@ -74,6 +74,21 @@ pub fn context_rule(rule: &ContextRule) -> Event {
     }
 }
 
+/// Numbers the lines of events that would otherwise share a timestamp and a
+/// line, `AGENTS.md`, `AGENTS.md #2`: two files outside the workspace and home
+/// are both named by their file name alone, and a log backend that keys on
+/// timestamp and line would keep only one of them.
+pub fn distinguish(events: &mut [Event]) {
+    let mut seen = std::collections::HashMap::<(u64, String), usize>::new();
+    for event in events {
+        let count = seen.entry((event.at, event.body.clone())).or_insert(0);
+        *count += 1;
+        if *count > 1 {
+            event.body = format!("{} #{count}", event.body);
+        }
+    }
+}
+
 /// The `trogonai.first_output` event for a model request whose first output
 /// arrived, under that request's span.
 #[must_use]

@@ -117,7 +117,9 @@ of these (OTEP 4430); a backend that joins logs to traces shows them beside
 that span. Each has a one-line body for a person reading the log, such as
 `truncated AGENTS.md`. Some log backends collapse records that share a
 timestamp and a body (Loki keeps one per stream, timestamp and line), so the
-bodies of events written at the same moment differ.
+bodies of events written at the same moment differ: two files named
+alike, such as two `AGENTS.md` outside the workspace and home, read
+`AGENTS.md` and `AGENTS.md #2`.
 
 - `trogonai.first_output`: when a model request's first output arrived,
   under that request's `chat` span.
