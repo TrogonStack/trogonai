@@ -250,3 +250,63 @@ async fn a_replaced_policy_keeps_the_count_of_a_rule_it_keeps() -> Result<(), Bo
     );
     Ok(())
 }
+
+/// Denies the first request it sees and allows the rest.
+struct DeniesFirst(std::sync::atomic::AtomicBool);
+
+#[async_trait]
+impl RequestFilter for DeniesFirst {
+    async fn decide(&self, _request: &RequestView<'_>) -> RequestDecision {
+        RequestDecision::from(self.0.swap(true, std::sync::atomic::Ordering::SeqCst))
+    }
+}
+
+#[tokio::test]
+async fn a_capped_request_the_custom_filter_refuses_leaves_the_window_unspent() -> Result<(), Box<dyn std::error::Error>>
+{
+    let host = Host::new("a.test")?;
+    let post = HttpMethod::new("POST")?;
+    let custom: Arc<dyn RequestFilter> = Arc::new(DeniesFirst(Default::default()));
+    let checks = RequestChecks::assembled(
+        &policy(vec![capped(1, "/limited")?]),
+        &Arc::default(),
+        Some(&custom),
+        None,
+        false,
+        None,
+        None,
+    )
+    .ok_or("expected checks")?;
+    let (refused, slot) = checks.decide(&view(&host, &post, "/limited")).await;
+    assert_eq!(refused, RequestDecision::Deny);
+    assert!(slot.is_none());
+    let (allowed, slot) = checks.decide(&view(&host, &post, "/limited")).await;
+    assert_eq!(allowed, RequestDecision::Allow, "the refused request was not counted");
+    slot.ok_or("expected the rule's place")?.commit();
+    let (spent, _) = checks.decide(&view(&host, &post, "/limited")).await;
+    assert!(matches!(spent, RequestDecision::DenyWith(_)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_capped_place_dropped_before_the_request_goes_out_is_given_back() -> Result<(), Box<dyn std::error::Error>> {
+    let host = Host::new("a.test")?;
+    let post = HttpMethod::new("POST")?;
+    let checks = RequestChecks::assembled(
+        &policy(vec![capped(1, "/limited")?]),
+        &Arc::default(),
+        None,
+        None,
+        false,
+        None,
+        None,
+    )
+    .ok_or("expected checks")?;
+    let (allowed, slot) = checks.decide(&view(&host, &post, "/limited")).await;
+    assert_eq!(allowed, RequestDecision::Allow);
+    drop(slot);
+    let (again, slot) = checks.decide(&view(&host, &post, "/limited")).await;
+    assert_eq!(again, RequestDecision::Allow);
+    assert!(slot.is_some());
+    Ok(())
+}

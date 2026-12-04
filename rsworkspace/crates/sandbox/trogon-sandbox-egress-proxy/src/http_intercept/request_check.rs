@@ -36,7 +36,7 @@ where
     let chunked = matches!(request_framing(&request.headers), Ok(Framing::Chunked));
     let continued = AtomicBool::new(false);
     let query = request.target.split_once('?').map(|(_, query)| query);
-    let decision = match request.pending {
+    let (decision, slot) = match request.pending {
         Some(pending) => {
             let source = StreamedBody::new(
                 &mut *stream,
@@ -90,10 +90,20 @@ where
         ),
     };
     let denied = match decision {
-        RequestDecision::Allow => return Checked::Forward(Box::new(request)),
+        RequestDecision::Allow => {
+            if let Some(slot) = slot {
+                slot.commit();
+            }
+            return Checked::Forward(Box::new(request));
+        }
         RequestDecision::AllowWith(allow) => {
             return match request.with_allow(&allow) {
-                Ok(edited) => Checked::Forward(Box::new(edited)),
+                Ok(edited) => {
+                    if let Some(slot) = slot {
+                        slot.commit();
+                    }
+                    Checked::Forward(Box::new(edited))
+                }
                 Err(refusal) => Checked::Refuse(refusal),
             };
         }

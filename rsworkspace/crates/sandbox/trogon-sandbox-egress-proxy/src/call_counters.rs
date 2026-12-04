@@ -12,7 +12,7 @@
 //! changes the rule, its limit included, starts a new count.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use trogon_sandbox_contract::{CallLimit, RequestRule};
@@ -33,10 +33,11 @@ struct Window {
 }
 
 impl CallCounters {
-    /// Counts one request `rule` matched at `now` against `limit`, and says
-    /// whether it fits in the current window. A refused request is not
-    /// counted.
-    pub(crate) fn admit(&self, rule: &RequestRule, limit: CallLimit, now: Instant) -> bool {
+    /// Holds one request's place in `rule`'s current window, or `None` when
+    /// the window is spent. The place counts against the limit while it is
+    /// held, and is given back unless [`CallSlot::commit`] is called, so a
+    /// request a later check refuses does not use up the window.
+    pub(crate) fn reserve(self: &Arc<Self>, rule: &RequestRule, limit: CallLimit, now: Instant) -> Option<CallSlot> {
         let mut windows = self.windows.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if !windows.contains_key(rule) {
             if windows.len() >= MAX_COUNTED_RULES {
@@ -50,9 +51,7 @@ impl CallCounters {
                 },
             );
         }
-        let Some(window) = windows.get_mut(rule) else {
-            return false;
-        };
+        let window = windows.get_mut(rule)?;
         if now >= window.closes {
             *window = Window {
                 closes: now + limit.window(),
@@ -60,10 +59,50 @@ impl CallCounters {
             };
         }
         if window.used >= limit.maximum() {
-            return false;
+            return None;
         }
         window.used += 1;
-        true
+        Some(CallSlot {
+            counters: Arc::clone(self),
+            rule: rule.clone(),
+            closes: window.closes,
+            committed: false,
+        })
+    }
+
+    fn give_back(&self, rule: &RequestRule, closes: Instant) {
+        let mut windows = self.windows.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(window) = windows.get_mut(rule)
+            && window.closes == closes
+        {
+            window.used = window.used.saturating_sub(1);
+        }
+    }
+}
+
+/// A request's place in a capped rule's window, given back when dropped
+/// uncommitted. A window that has since closed is left alone.
+#[derive(Debug)]
+#[must_use = "a slot that is dropped is given back"]
+pub(crate) struct CallSlot {
+    counters: Arc<CallCounters>,
+    rule: RequestRule,
+    closes: Instant,
+    committed: bool,
+}
+
+impl CallSlot {
+    /// Keeps the place: the request was let through.
+    pub(crate) fn commit(mut self) {
+        self.committed = true;
+    }
+}
+
+impl Drop for CallSlot {
+    fn drop(&mut self) {
+        if !self.committed {
+            self.counters.give_back(&self.rule, self.closes);
+        }
     }
 }
 

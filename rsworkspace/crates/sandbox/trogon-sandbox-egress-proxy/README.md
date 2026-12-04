@@ -69,7 +69,11 @@ first matching request, and the request past the limit is answered `429` with
 the limit in the body and reported as a `call_limit_reached` violation. Only
 requests the proxy can read are counted: plain HTTP, and HTTPS it terminates. A
 request the rule does not match, or that an earlier rule decides, is not
-counted.
+counted. Neither is one a later check refuses: the request filter supplied by
+the embedding process, a header edit the request cannot carry, or a header
+mutator that fails. A request counts once every check has let it through, so
+one whose upstream then cannot be reached, or whose secret substitution is
+refused, still counts.
 
 The counts live in the proxy process, which serves one lease:
 

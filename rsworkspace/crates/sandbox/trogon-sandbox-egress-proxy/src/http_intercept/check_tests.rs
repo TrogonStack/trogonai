@@ -35,9 +35,9 @@ fn checked_guard(
         request_rules: vec![rule],
     };
     let observer = Arc::new(CountingObserver(Default::default()));
-    let filter =
-        crate::request_filter::PolicyRequestFilter::from_policy(&policy, &Arc::default()).ok_or("expected a value")?;
-    let checks = RequestChecks::new(Arc::new(filter)).with_observer(observer.clone());
+    let observed: Arc<dyn crate::request_filter::DeniedRequestObserver> = observer.clone();
+    let checks = RequestChecks::assembled(&policy, &Arc::default(), None, Some(&observed), false, None, None)
+        .ok_or("expected checks")?;
     Ok((guard().with_request_checks(Some(checks)), observer))
 }
 
@@ -81,6 +81,25 @@ async fn terminated_requests_are_checked_against_the_request_rules() -> Result<(
     assert!(!allowed);
     assert!(answer.starts_with("HTTP/1.1 403 "), "{answer}");
     assert!(answer.contains("denied by sandbox policy\n"), "{answer}");
+    assert_eq!(observer.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_terminated_request_a_capped_rule_lets_through_spends_its_window() -> Result<(), Box<dyn std::error::Error>> {
+    let rule = trogon_sandbox_contract::RequestRule {
+        action: trogon_sandbox_contract::RequestRuleAction::AllowUpTo(trogon_sandbox_contract::CallLimit::new(
+            1, 3600,
+        )?),
+        ..deny_rule(&["POST"], Some("/upload"))?
+    };
+    let (guard, observer) = checked_guard(rule)?;
+    let post = b"POST /upload HTTP/1.1\r\nHost: api.example.com\r\nContent-Length: 0\r\n\r\n";
+    let (allowed, _) = checked(&guard, post).await?;
+    assert!(allowed);
+    let (allowed, answer) = checked(&guard, post).await?;
+    assert!(!allowed, "the forwarded request was counted");
+    assert!(answer.starts_with("HTTP/1.1 429 "), "{answer}");
     assert_eq!(observer.0.load(std::sync::atomic::Ordering::SeqCst), 1);
     Ok(())
 }

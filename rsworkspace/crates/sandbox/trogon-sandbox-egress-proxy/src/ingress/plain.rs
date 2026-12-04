@@ -379,7 +379,7 @@ impl Ingress {
                 Some((path, query)) => (path, Some(query)),
                 None => (parsed.target.as_str(), None),
             };
-            let verdict = {
+            let (verdict, slot) = {
                 let source = StreamedBody::new(
                     &mut *client,
                     &mut *buffered,
@@ -456,6 +456,9 @@ impl Ingress {
                         return Step::End(denied(target, dest.reported_ip(), EgressViolationReason::RequestDenied));
                     }
                 }
+            }
+            if let Some(slot) = slot {
+                slot.commit();
             }
         }
 
