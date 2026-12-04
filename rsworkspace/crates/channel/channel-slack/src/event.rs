@@ -5,8 +5,25 @@ use serde::Deserialize;
 use trogon_channel::{PlatformUserId, SafeToken};
 
 use crate::constants::FILE_SHARE;
-use crate::files::FileWire;
 use crate::slack_channel_id::SlackChannelId;
+
+/// A file object in a message event. Only the fields a Slack consumer reads.
+#[derive(Deserialize)]
+pub(crate) struct FileWire {
+    pub(crate) id: String,
+    pub(crate) mimetype: Option<String>,
+    pub(crate) size: Option<u64>,
+    /// `hosted` for a file in Slack; `external` for a link to one elsewhere,
+    /// `tombstone` for one deleted, `hidden_by_limit` for one a free
+    /// workspace no longer shows.
+    pub(crate) mode: Option<String>,
+    #[serde(default)]
+    pub(crate) is_external: bool,
+    /// `slack_audio` for an audio clip recorded in Slack.
+    pub(crate) subtype: Option<String>,
+    pub(crate) url_private: Option<String>,
+    pub(crate) url_private_download: Option<String>,
+}
 
 /// The `event_callback` envelope as the gateway stores it: the bytes Slack
 /// sent, over HTTP or Socket Mode alike.

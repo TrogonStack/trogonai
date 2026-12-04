@@ -1,29 +1,10 @@
 #[cfg(test)]
 mod tests;
 
-use serde::Deserialize;
 use trogon_channel::{Attachment, AttachmentKind, MimeType, PlatformRef};
 
 use crate::constants::UNTYPED;
 use crate::event::SlackEvent;
-
-/// A file object in a message event. Only the fields a Slack consumer reads.
-#[derive(Deserialize)]
-pub(crate) struct FileWire {
-    id: String,
-    mimetype: Option<String>,
-    size: Option<u64>,
-    /// `hosted` for a file in Slack; `external` for a link to one elsewhere,
-    /// `tombstone` for one deleted, `hidden_by_limit` for one a free
-    /// workspace no longer shows.
-    mode: Option<String>,
-    #[serde(default)]
-    is_external: bool,
-    /// `slack_audio` for an audio clip recorded in Slack.
-    subtype: Option<String>,
-    url_private: Option<String>,
-    url_private_download: Option<String>,
-}
 
 /// One file in a message: what the bridge announces, and where Slack serves
 /// it.
