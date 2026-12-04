@@ -17,8 +17,9 @@ set -euo pipefail
 # not being configured yet.
 #
 # TS_BAZEL_WRITER_CLIENT_ID and TS_BAZEL_WRITER_AUDIENCE come from the
-# federated identity. tailscale up asks GitHub for the OIDC token itself, which
-# needs `id-token: write` on the job and Tailscale 1.94 or later.
+# federated identity, as secrets of the bazel-writer environment. tailscale up
+# asks GitHub for the OIDC token itself, which needs `id-token: write` on the
+# job and Tailscale 1.94 or later.
 ROOT="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
 host="sunny-go-cache.tail99071.ts.net"
 port=9443
@@ -48,7 +49,7 @@ trap 'give_up "line $LINENO failed"' ERR
 
 client_id="${TS_BAZEL_WRITER_CLIENT_ID:-}"
 audience="${TS_BAZEL_WRITER_AUDIENCE:-}"
-[[ -n $client_id && -n $audience ]] || give_up "the federated identity's client ID or audience repository variable is empty."
+[[ -n $client_id && -n $audience ]] || give_up "the bazel-writer environment's client ID or audience secret is empty."
 [[ -n ${ACTIONS_ID_TOKEN_REQUEST_URL:-} && -n ${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-} ]] ||
   give_up "GitHub offers no OIDC token; the job needs id-token: write."
 

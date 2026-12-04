@@ -51,7 +51,11 @@ jobs:
     # A full run takes 80 to 95 minutes on a self-hosted runner. Without a
     # limit, one that hangs holds its runner slot for six hours.
     timeout-minutes: 240
-    # id-token lets a push to main join the tailnet as a cache writer.
+    # A push to main declares the bazel-writer environment, whose secrets name
+    # the federated identity, and id-token lets it join the tailnet as a cache
+    # writer. Every other run declares none, so a pull request neither deploys
+    # nor waits on the environment's main-only policy.
+    environment: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'bazel-writer' || '' }}
     permissions:
       contents: read
       id-token: write
@@ -77,15 +81,15 @@ jobs:
 
       # Pushes to main write to the sunny-go cache as tag:bazel-writer, through
       # a Tailscale federated identity that trusts this job's OIDC token. While
-      # the identity's repository variables are unset, or when joining fails,
-      # this only warns and the password below stays the way main writes.
+      # the environment's secrets are unset, or when joining fails, this only
+      # warns and the password below stays the way main writes.
       - name: Join tailnet as cache writer
         id: tailnet-writer
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && runner.environment == 'self-hosted' }}
         run: mise run --skip-tools github:workflows:ci-bazel:tailnet-writer
         env:
-          TS_BAZEL_WRITER_CLIENT_ID: ${{ vars.TS_BAZEL_WRITER_CLIENT_ID }}
-          TS_BAZEL_WRITER_AUDIENCE: ${{ vars.TS_BAZEL_WRITER_AUDIENCE }}
+          TS_BAZEL_WRITER_CLIENT_ID: ${{ secrets.TS_BAZEL_WRITER_CLIENT_ID }}
+          TS_BAZEL_WRITER_AUDIENCE: ${{ secrets.TS_BAZEL_WRITER_AUDIENCE }}
 
       # Self-hosted sunny-go runners have a bazel-remote cache on their private
       # network, so they skip the GitHub Actions Bazel caches below. Pushes to

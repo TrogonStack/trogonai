@@ -91,7 +91,11 @@ jobs:
     # bottleneck on the Free plan.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && github.run_attempt == 1 && vars.SELF_HOSTED_RUNNERS != 'off' && 'sunny-go-trogonstack-linux-x64' || 'ubuntu-latest' }}
     timeout-minutes: 90
-    # id-token lets a push to main join the tailnet as a cache writer.
+    # Like ci-bazel's verify job: only a push to main declares the bazel-writer
+    # environment, here and not in a caller, because a called workflow reads an
+    # environment's secrets only in the job that declares it. id-token lets that
+    # push join the tailnet as a cache writer.
+    environment: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'bazel-writer' || '' }}
     permissions:
       contents: read
       id-token: write
@@ -122,8 +126,8 @@ jobs:
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && runner.environment == 'self-hosted' }}
         run: mise run --skip-tools github:workflows:ci-cargo:bazel-tailnet-writer
         env:
-          TS_BAZEL_WRITER_CLIENT_ID: ${{ vars.TS_BAZEL_WRITER_CARGO_CLIENT_ID }}
-          TS_BAZEL_WRITER_AUDIENCE: ${{ vars.TS_BAZEL_WRITER_CARGO_AUDIENCE }}
+          TS_BAZEL_WRITER_CLIENT_ID: ${{ secrets.TS_BAZEL_WRITER_CARGO_CLIENT_ID }}
+          TS_BAZEL_WRITER_AUDIENCE: ${{ secrets.TS_BAZEL_WRITER_CARGO_AUDIENCE }}
 
       # Only pushes to main write, through the tailnet when the step above
       # joined it and with the password otherwise.
