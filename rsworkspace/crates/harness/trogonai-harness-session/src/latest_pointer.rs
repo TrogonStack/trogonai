@@ -357,18 +357,6 @@ impl LatestCache {
         self.prior_ready.clone()
     }
 
-    /// Whether the project's ready pointer already names `session_id`, with no
-    /// first-commit index work still owed.
-    pub(crate) async fn names(&self, session_id: &SessionId, workspace_root: &WorkspaceRoot) -> bool {
-        if !matches!(self.next_index_effect, InitialIndexEffect::Maintain) {
-            return false;
-        }
-        matches!(
-            read_latest_pointer(&self.sessions, workspace_root).await,
-            Ok(Some(pointer)) if pointer.session_id == *session_id
-        )
-    }
-
     /// Takes the boundary and writes the pending pointers.
     ///
     /// Both roots are written, because a session that has moved between

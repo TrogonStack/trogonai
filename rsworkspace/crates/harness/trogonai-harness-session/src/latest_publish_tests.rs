@@ -547,7 +547,7 @@ fn a_turn_after_bookkeeping_brings_the_pointer_up_with_it() {
 }
 
 #[test]
-fn a_bookkeeping_commit_still_takes_the_pointer_back_from_another_session() {
+fn a_bookkeeping_commit_leaves_another_sessions_pointer_until_the_run_settles() {
     let store = Home::new().stored("s2", 150).store();
     let harness = Harness::new();
     let mut session = start_with_latest(&store, &harness);
@@ -558,7 +558,6 @@ fn a_bookkeeping_commit_still_takes_the_pointer_back_from_another_session() {
         &harness.wait(),
     ))
     .expect("another run takes the pointer");
-    assert_eq!(pointed_at(&store).as_deref(), Some("s2"));
 
     append(
         &mut session,
@@ -567,5 +566,11 @@ fn a_bookkeeping_commit_still_takes_the_pointer_back_from_another_session() {
         200,
     );
 
+    assert_eq!(
+        pointed_at(&store).as_deref(),
+        Some("s2"),
+        "a bookkeeping commit does not take the pointer from the session that last changed the listing"
+    );
+    block_on(session.publish_listing_if_behind(&crate::log::Options::default(), &harness.host()));
     assert_ready_latest_matches(&store, &session);
 }

@@ -162,18 +162,10 @@ impl WritableSession {
             _ => self.state.workspace_root.clone(),
         };
         // A tool step writes several bookkeeping frames, and rewriting the index
-        // and the latest pointer for each costs a handful of synced writes. While
-        // the pointer already names this session they wait for the next commit
-        // that changes the listing, or for the run to settle.
-        let defers_listing = keeps_books
-            && match self.commit_lifecycle.as_ref() {
-                Some(lifecycle) => {
-                    lifecycle
-                        .already_names(&self.active_id, &self.state.workspace_root)
-                        .await
-                }
-                None => false,
-            };
+        // and the latest pointer for each costs a handful of synced writes. They
+        // wait for the next commit that changes the listing, or for the run to
+        // settle, so the latest session is the one that last changed it.
+        let defers_listing = keeps_books && self.commit_lifecycle.is_some();
 
         self.state_replacement_pending = true;
         if defers_listing {

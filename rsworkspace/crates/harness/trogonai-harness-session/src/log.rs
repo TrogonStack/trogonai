@@ -1928,14 +1928,6 @@ pub trait CommitLifecycle: Send + Sync {
         Ok(())
     }
 
-    /// Whether what this keeps in step already names `session_id` in
-    /// `workspace_root`, so a commit that only keeps the session's books can
-    /// leave it be. Saying `false` is always safe: the commit then carries it.
-    async fn already_names(&self, session_id: &SessionId, workspace_root: &WorkspaceRoot) -> bool {
-        let _ = (session_id, workspace_root);
-        false
-    }
-
     /// Readies the side effect under this operation's cancellation domain.
     ///
     /// # Errors
