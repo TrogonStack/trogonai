@@ -25,6 +25,20 @@ mise run board:acceptance -- --report "$PWD/.trogonai/board-acceptance.json"
 This source metadata is descriptive, not an
 attestation of a clean release build.
 
+After installing workspace dependencies, run the acceptance package's test
+suite from the repository root:
+
+```sh
+mise exec -- pnpm --dir tsworkspace \
+  --config.verify-deps-before-run=false \
+  --config.offline=true --config.frozen-lockfile=true \
+  exec turbo run test \
+  --filter=@trogonai/board-acceptance --cache=local:rw
+```
+
+Turbo builds `@trogonai/board-hosting` before running these tests. Running
+the package's `test` script directly requires that hosting build to exist.
+
 ## Prepare native artifacts
 
 Use the repository's managed Rust toolchain to build `board-server`, `board`
