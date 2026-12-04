@@ -287,18 +287,21 @@ impl WritableSession {
     /// bookkeeping commits have moved it on since they were last written.
     ///
     /// A run calls this as it settles, so the next resume of the latest session
-    /// finds a pointer that names this session as it now stands. One that cannot
-    /// be written is traced and left behind: a resume then finds the session by
-    /// walking the directories.
+    /// finds a pointer that names this session as it now stands. A catch-up
+    /// that cannot take the boundary is traced and leaves the ready pointer
+    /// behind; one whose publish fails leaves it pending, as any commit whose
+    /// publish fails does. Either way a resume finds the session by walking the
+    /// directories.
     pub async fn publish_listing_if_behind(&mut self, options: &Options, host: &SessionHost<'_>) {
         if !self.listing_behind {
             return;
         }
         let workspace_root = self.state.workspace_root.clone();
-        if let Err(error) = self
-            .prepare_commit_lifecycle(&workspace_root, options, host.cancel)
-            .await
-        {
+        // A run settles after it was cancelled too, and the commits being caught
+        // up have already landed, so the wait for the boundary is bounded by the
+        // commit lock deadline alone rather than by the run's cancellation.
+        let settling = trogonai_harness_host::CancelToken::new();
+        if let Err(error) = self.prepare_commit_lifecycle(&workspace_root, options, &settling).await {
             let error = error.name();
             trace_log!(
                 host.tracer,

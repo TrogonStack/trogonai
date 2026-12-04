@@ -574,3 +574,21 @@ fn a_bookkeeping_commit_leaves_another_sessions_pointer_until_the_run_settles() 
     block_on(session.publish_listing_if_behind(&crate::log::Options::default(), &harness.host()));
     assert_ready_latest_matches(&store, &session);
 }
+
+#[test]
+fn a_cancelled_run_still_catches_the_pointer_up_as_it_settles() {
+    let store = Home::new().store();
+    let harness = Harness::new();
+    let mut session = start_with_latest(&store, &harness);
+    append(
+        &mut session,
+        &harness,
+        crate::event_log::Event::RecoveryCheckpointCleared,
+        200,
+    );
+
+    harness.cancel.cancel();
+    block_on(session.publish_listing_if_behind(&crate::log::Options::default(), &harness.host()));
+
+    assert_ready_latest_matches(&store, &session);
+}
