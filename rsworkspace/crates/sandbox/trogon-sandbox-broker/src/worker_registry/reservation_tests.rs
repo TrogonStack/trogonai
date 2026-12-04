@@ -66,7 +66,7 @@ async fn a_dropped_pick_frees_its_worker_at_once() -> TestResult {
 }
 
 #[tokio::test]
-async fn a_settled_pick_counts_until_a_newer_heartbeat_includes_it() -> TestResult {
+async fn a_settled_pick_counts_until_a_second_newer_heartbeat() -> TestResult {
     let seen = SystemTime::now();
     let registry = InMemoryWorkerRegistry::new(Duration::from_secs(30));
     registry.inject(targeted("worker-a", 0, 2, seen)?).await;
@@ -74,34 +74,65 @@ async fn a_settled_pick_counts_until_a_newer_heartbeat_includes_it() -> TestResu
     let reservations = WorkerReservations::new(Duration::from_secs(600));
     let (first, reservation) = pick(&registry, &reservations).await?;
     assert_eq!(first.as_str(), "worker-a");
-    reservation.settle(seen);
+    reservation.settle(Some(seen));
 
     // The heartbeat the broker held when the dispatch settled predates the
     // lease, so worker-a still counts the pick: 1 of 2, tied with worker-b.
     let scope = reservations.begin_pick().await;
-    let a = targeted("worker-a", 0, 2, seen)?;
-    assert_eq!(scope.load().uncounted(&a), 1);
+    assert_eq!(scope.load().uncounted(&targeted("worker-a", 0, 2, seen)?), 1);
     drop(scope);
 
-    // A heartbeat emitted later reports the lease itself; the pick no longer
-    // adds to it.
-    let later = seen + Duration::from_secs(1);
-    let a = targeted("worker-a", 1, 2, later)?;
-    registry.inject(a.clone()).await;
+    // The first newer heartbeat may have left the worker before the lease
+    // launched and arrived after the reply, so it still counts the pick, even
+    // when a picker looks at it more than once.
+    let next = targeted("worker-a", 0, 2, seen + Duration::from_secs(1))?;
     let scope = reservations.begin_pick().await;
-    assert_eq!(scope.load().uncounted(&a), 0);
+    assert_eq!(scope.load().uncounted(&next), 1);
+    assert_eq!(scope.load().uncounted(&next), 1);
+    drop(scope);
+
+    // A heartbeat emitted after that one reports the lease itself.
+    let after = targeted("worker-a", 1, 2, seen + Duration::from_secs(2))?;
+    let scope = reservations.begin_pick().await;
+    assert_eq!(scope.load().uncounted(&after), 0);
+    assert_eq!(scope.load().uncounted(&next), 0, "the ended pick is gone");
     Ok(())
 }
 
 #[tokio::test]
-async fn an_unanswered_pick_ages_out_after_the_hold() -> TestResult {
+async fn a_pick_settled_without_a_heartbeat_waits_for_two_new_ones() -> TestResult {
+    let reservations = WorkerReservations::new(Duration::from_secs(600));
+    let registry = three_idle_workers().await?;
+    let (worker, reservation) = pick(&registry, &reservations).await?;
+    reservation.settle(None);
+    let (worker, now) = (worker.as_str(), SystemTime::now());
+    let scope = reservations.begin_pick().await;
+    assert_eq!(scope.load().uncounted(&targeted(worker, 0, 4, now)?), 1);
+    let later = now + Duration::from_secs(1);
+    assert_eq!(scope.load().uncounted(&targeted(worker, 1, 4, later)?), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_pick_in_flight_counts_past_the_hold() -> TestResult {
+    let registry = three_idle_workers().await?;
+    let reservations = WorkerReservations::new(Duration::ZERO);
+    let (first, _in_flight) = pick(&registry, &reservations).await?;
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    let (second, _held) = pick(&registry, &reservations).await?;
+    assert_ne!(first, second, "the hold starts when the dispatch settles");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_settled_pick_ages_out_after_the_hold() -> TestResult {
     let registry = three_idle_workers().await?;
     let reservations = WorkerReservations::new(Duration::ZERO);
     let (first, held) = pick(&registry, &reservations).await?;
-    std::mem::forget(held);
+    held.settle(None);
     tokio::time::sleep(Duration::from_millis(5)).await;
     let (second, _held) = pick(&registry, &reservations).await?;
-    assert_eq!(first, second, "a pick older than the hold no longer counts");
+    assert_eq!(first, second, "a settled pick older than the hold no longer counts");
     Ok(())
 }
 

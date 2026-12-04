@@ -1,5 +1,4 @@
 use std::sync::{Arc, Mutex};
-use std::time::SystemTime;
 
 use tokio::sync::MutexGuard as AsyncMutexGuard;
 use trogon_sandbox_contract::{ProviderKind, WorkerId};
@@ -46,8 +45,7 @@ impl<'a> PickScope<'a> {
             HeldReservation {
                 provider,
                 worker,
-                reserved_at: SystemTime::now(),
-                counted_after: None,
+                settled: None,
             },
         );
         WorkerReservation::new(Arc::clone(self.state), id)
