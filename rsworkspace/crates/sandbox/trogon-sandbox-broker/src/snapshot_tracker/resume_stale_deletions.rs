@@ -37,9 +37,13 @@ pub async fn resume_stale_deletions(
     let mut finished = 0;
     for claim in stale {
         let (tenant, digest) = (claim.tenant.clone(), claim.reference.digest.clone());
+        // A claim in the legacy shared repository needs ownership reconciliation first, as removing it directly does.
+        if claim.reference.repository != trogon_sandbox_protocol::snapshot_repository_for_tenant(&tenant) {
+            continue;
+        }
         // Another broker sweeps the same claims; only the one whose takeover lands may delete.
-        // Restamped with the time it is taken over, not when the sweep began: the scan and the deletions before it may have taken
-        // minutes, and a stamp that old would let another broker take it over again while this delete is in flight.
+        // Restamped with the time it is taken over, not when the sweep began: the scan and the deletions before it may
+        // have taken minutes, and a stamp that old would let another broker take it over again while this delete is in flight.
         let claim = match accounting.take_over_deletion(&claim, now + started.elapsed()).await {
             Ok(Some(claim)) => claim,
             Ok(None) => continue,

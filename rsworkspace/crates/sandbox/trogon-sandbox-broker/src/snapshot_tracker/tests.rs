@@ -31,6 +31,15 @@ async fn sample_event(quota: &dyn QuotaStore, bytes: u64) -> Result<SnapshotPubl
     Ok(event)
 }
 async fn register(quota: &dyn QuotaStore, event: &mut SnapshotPublished) -> Result<(), Box<dyn std::error::Error>> {
+    let repository = trogon_sandbox_protocol::snapshot_repository_for_tenant(&event.tenant);
+    register_in(quota, event, repository).await
+}
+
+async fn register_in(
+    quota: &dyn QuotaStore,
+    event: &mut SnapshotPublished,
+    repository: String,
+) -> Result<(), Box<dyn std::error::Error>> {
     let store = quota.snapshot_store().ok_or("snapshot store")?;
     let reservation = store
         .reserve(
@@ -45,7 +54,7 @@ async fn register(quota: &dyn QuotaStore, event: &mut SnapshotPublished) -> Resu
             &reservation,
             OciArtifactRef {
                 registry: "registry.example.com".into(),
-                repository: trogon_sandbox_protocol::snapshot_repository_for_tenant(&event.tenant),
+                repository,
                 digest: event.digest.clone(),
                 artifact_type: event.artifact_type,
             },
@@ -587,5 +596,34 @@ async fn a_holder_whose_deletion_was_taken_over_cannot_release_it() -> Result<()
             .await
             .is_ok()
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stale_deletion_in_the_legacy_shared_repository_is_left_alone() -> Result<(), Box<dyn std::error::Error>> {
+    let live = InMemoryLiveSnapshotStore::new();
+    let quota = InMemoryQuotaStore::new();
+    let mut event = sample_event(&quota, 500).await?;
+    event.tenant = TenantId::new("tenant-b")?;
+    register_in(&quota, &mut event, "snapshots".to_owned()).await?;
+    handle_snapshot_published(live.as_ref(), &quota, event.clone(), SnapshotCaps::default()).await;
+    let store = quota.snapshot_store().ok_or("snapshot store")?;
+    let deleter = FlakyDeleter(AtomicBool::new(false), || {
+        trogon_sandbox_oci::OciError::Unavailable("unused".to_owned())
+    });
+    let removed = remove_accounted_snapshot(&store, live.as_ref(), &deleter, &event.tenant, &event.digest).await;
+    assert!(
+        matches!(removed, Err(SnapshotRemovalError::LegacyRepository)),
+        "{removed:?}"
+    );
+    let stale_after = std::time::Duration::from_secs(600);
+    let later = std::time::SystemTime::now() + stale_after;
+
+    let bus = PublishedSubjects::default();
+    assert_eq!(
+        resume_stale_deletions(&store, live.as_ref(), &deleter, &bus, later, stale_after).await,
+        0
+    );
+    assert!(live.get(&event.digest).await?.is_some());
     Ok(())
 }
