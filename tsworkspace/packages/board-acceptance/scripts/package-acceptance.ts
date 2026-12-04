@@ -1,11 +1,13 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { constants, type Stats } from 'node:fs';
 import {
   chmod,
   cp,
   lstat,
   mkdir,
   mkdtemp,
+  open,
   readFile,
   readdir,
   readlink,
@@ -150,6 +152,28 @@ export function validateNativeBinary(bytes: Uint8Array, target: z.infer<typeof p
   if (!valid) throw new Error('Native binary format does not match the configured target');
 }
 
+async function readRegularFile(path: string, expected?: Stats): Promise<Buffer> {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = await file.stat();
+    if (!info.isFile()) throw new Error('Expected a regular file');
+    if (expected && (info.dev !== expected.dev || info.ino !== expected.ino))
+      throw new Error('File changed during inspection');
+    return await file.readFile();
+  } finally {
+    await file.close();
+  }
+}
+
+async function sourceBytes(path: string): Promise<string | Buffer> {
+  try {
+    return await readRegularFile(path);
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ELOOP') return readlink(path);
+    throw error;
+  }
+}
+
 export async function checksums(
   directory: string,
   root = directory,
@@ -168,7 +192,8 @@ export async function checksums(
       continue;
     }
     if (info.isDirectory()) result.push(...(await checksums(file, root, links)));
-    else if (info.isFile()) result.push({ path: relative(root, file), sha256: hash(await readFile(file)) });
+    else if (info.isFile())
+      result.push({ path: relative(root, file), sha256: hash(await readRegularFile(file, info)) });
     else throw new Error('Bundle contains an unsupported filesystem entry');
   }
   return result;
@@ -183,7 +208,7 @@ async function sourceIdentity(repository: string): Promise<z.infer<typeof packag
   const changesFingerprint = createHash('sha256').update(changes);
   for (const name of untracked) {
     const path = join(repository, name);
-    const bytes = (await lstat(path)).isSymbolicLink() ? await readlink(path) : await readFile(path);
+    const bytes = await sourceBytes(path);
     changesFingerprint.update(JSON.stringify({ path: name, sha256: hash(bytes) }) + '\n');
   }
   return {

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import fs from 'node:fs';
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -62,6 +64,102 @@ test('packaging checks Mach-O architecture and rejects scripts and truncated dat
   assert.throws(() => validateNativeBinary(macho, 'x86_64-apple-darwin'), /does not match/);
   assert.throws(() => validateNativeBinary(Buffer.from('#!/bin/sh\n'), 'aarch64-apple-darwin'), /does not match/);
   assert.throws(() => validateNativeBinary(Buffer.alloc(3), 'aarch64-apple-darwin'), /does not match/);
+});
+
+test('packaging refuses a file replaced by an outside symlink after inspection', async (context) => {
+  const root = await mkdtemp(join(tmpdir(), 'board-package-race-'));
+  const bundle = join(root, 'bundle');
+  const file = join(bundle, 'entry');
+  const outside = join(root, 'outside');
+  const original = fs.promises.lstat;
+  try {
+    await mkdir(bundle);
+    await writeFile(file, 'bundled bytes');
+    await writeFile(outside, 'outside bytes');
+    context.mock.method(fs.promises, 'lstat', async (...args: Parameters<typeof original>) => {
+      const info = await original(...args);
+      if (args[0] === file) {
+        await rename(file, join(root, 'original'));
+        await symlink(outside, file);
+      }
+      return info;
+    });
+    syncBuiltinESMExports();
+    await assert.rejects(checksums(bundle));
+  } finally {
+    context.mock.restoreAll();
+    syncBuiltinESMExports();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('packaging refuses a regular file replaced after inspection', async (context) => {
+  const root = await mkdtemp(join(tmpdir(), 'board-package-replaced-file-'));
+  const file = join(root, 'entry');
+  const original = fs.promises.lstat;
+  try {
+    await writeFile(file, 'original bytes');
+    context.mock.method(fs.promises, 'lstat', async (...args: Parameters<typeof original>) => {
+      const info = await original(...args);
+      if (args[0] === file) {
+        await rename(file, join(root, 'original'));
+        await writeFile(file, 'replacement bytes');
+      }
+      return info;
+    });
+    syncBuiltinESMExports();
+    await assert.rejects(checksums(root), /changed during inspection/);
+  } finally {
+    context.mock.restoreAll();
+    syncBuiltinESMExports();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('packaging refuses a parent replaced with a symlink after file inspection', async (context) => {
+  const root = await mkdtemp(join(tmpdir(), 'board-package-parent-race-'));
+  const bundle = join(root, 'bundle');
+  const parent = join(bundle, 'nested');
+  const file = join(parent, 'entry');
+  const outside = join(root, 'outside');
+  const original = fs.promises.lstat;
+  try {
+    await mkdir(parent, { recursive: true });
+    await mkdir(outside);
+    await writeFile(file, 'bundled bytes');
+    await writeFile(join(outside, 'entry'), 'outside bytes');
+    context.mock.method(fs.promises, 'lstat', async (...args: Parameters<typeof original>) => {
+      const info = await original(...args);
+      if (args[0] === file) {
+        await rename(parent, join(root, 'original'));
+        await symlink(outside, parent);
+      }
+      return info;
+    });
+    syncBuiltinESMExports();
+    await assert.rejects(checksums(bundle), /changed during inspection/);
+  } finally {
+    context.mock.restoreAll();
+    syncBuiltinESMExports();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('packaging records contained symlink text separately from regular file checksums', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'board-package-contained-link-'));
+  try {
+    await writeFile(join(root, 'entry'), 'bundled bytes');
+    await symlink('entry', join(root, 'link'));
+    const links: { path: string; target: string }[] = [];
+    const files = await checksums(root, root, links);
+    assert.deepEqual(
+      files.map(({ path }) => path),
+      ['entry'],
+    );
+    assert.deepEqual(links, [{ path: 'link', target: 'entry' }]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test('packaging preserves existing output and rejects parent symlink escapes', async () => {
