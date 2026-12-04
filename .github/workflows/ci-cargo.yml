@@ -51,7 +51,11 @@ jobs:
         with:
           prefix-key: v1-cargo
           workspaces: rsworkspace -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # A self-hosted run does not save. Each sunny-go runner has its own home
+          # directory, which is part of the key, so one runner's cache missed on
+          # the next and its saves pushed the hosted jobs' caches out of the
+          # repository's 10 GB.
+          save-if: ${{ github.ref == 'refs/heads/main' && runner.environment == 'github-hosted' }}
 
       - name: Build the Wasm components
         run: mise run github:workflows:ci-cargo:wasm-components
