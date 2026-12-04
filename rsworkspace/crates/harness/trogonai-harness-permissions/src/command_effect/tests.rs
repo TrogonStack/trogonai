@@ -332,7 +332,7 @@ fn planner_preserves_quoted_shell_metacharacters_as_literal_argv() {
     ];
     for (command, expected) in cases {
         let direct = expect_direct(command, TargetOs::Linux);
-        assert_eq!(direct.stages[0].argv[2], expected);
+        expect_argv(&["/usr/bin/printf", "--", "%s", expected], &direct.stages[0].argv);
     }
 
     expect_approval(
@@ -560,9 +560,23 @@ fn planner_generated_printf_grammar_accepts_only_exact_productions_and_data_coun
 }
 
 #[test]
+fn planner_printf_data_cannot_be_parsed_as_options() {
+    for target_os in [TargetOs::MacOs, TargetOs::Linux] {
+        for data in ["--help", "--version", "--", "-x"] {
+            let command = build_printf_command("%s", &[data]);
+            let direct = expect_direct(&command, target_os);
+            expect_argv(&["/usr/bin/printf", "--", "%s", data], &direct.stages[0].argv);
+        }
+    }
+}
+
+#[test]
 fn planner_preserves_accepted_printf_argv_exactly() {
     let direct = expect_direct("printf '%s%s' '-x' 'caf\u{e9}'", TargetOs::MacOs);
-    expect_argv(&["/usr/bin/printf", "%s%s", "-x", "caf\u{e9}"], &direct.stages[0].argv);
+    expect_argv(
+        &["/usr/bin/printf", "--", "%s%s", "-x", "caf\u{e9}"],
+        &direct.stages[0].argv,
+    );
 }
 
 #[cfg(unix)]
@@ -617,6 +631,9 @@ fn planner_native_printf_forms_match_shell_visible_execution() {
         r"printf 'hello\n'",
         "printf '%%'",
         "printf '%s' '--help'",
+        "printf '%s' '--version'",
+        "printf '%s' '--'",
+        "printf '%s' '-x'",
         "printf '%s%s' one two",
         "printf '%s' 'caf\u{e9}'",
     ] {

@@ -290,6 +290,10 @@ impl TurnTelemetry {
         } else {
             self.child(mint.child_of(&self.span.context))
         };
+        self.record_model_call(span, call);
+    }
+
+    fn record_model_call(&self, span: SpanPosition, call: FinishedModelCall<'_>) {
         self.sink.record(TelemetryRecord::ModelCall(Box::new(ModelCallRecord {
             span,
             scope: self.scope(call.context),
@@ -331,7 +335,16 @@ impl TurnTelemetry {
     /// starting and ending now. Only the first ending of a call counts: a
     /// refused call can pass more than one refusal on its way out, and it is
     /// still one call.
-    pub(crate) fn tool_finished(&self, call: &ToolCall, outcome: ToolOutcome, context: TraceContext) {
+    ///
+    /// `skill` is the Agent Skill the call loaded, or the resource of one it
+    /// read, for a call that used one.
+    pub(crate) fn tool_finished(
+        &self,
+        call: &ToolCall,
+        outcome: ToolOutcome,
+        skill: Option<&trogonai_harness_types::skill_use::SkillUse>,
+        context: TraceContext,
+    ) {
         let now = self.clock.now();
         let open = {
             let mut reported = held(&self.reported);
@@ -354,22 +367,52 @@ impl TurnTelemetry {
             call_id: call.id.clone(),
             kind: tool_kind(call),
             outcome,
+            skill: skill.cloned(),
         }));
     }
 
     /// Reports one HTTP request the tool call `call` sent on the model's
     /// behalf, as a span under that call's whether or not the call has ended.
+    ///
+    /// A request a model answered and reported usage for, such as a search
+    /// worker's, is also a model request: it is reported as one too, beside
+    /// the network span, so its tokens count with every other model's. A
+    /// search's model is a web-search request; any other is auxiliary.
     pub(crate) fn network_call(&self, call: &ToolCallId, sent: &ToolNetworkCall, context: TraceContext) {
         // One lock at a time: `tool_finished` takes these in the other order.
         let open = held(&self.tools).get(call).map(|open| open.span);
         let parent = open
             .or_else(|| held(&self.reported).get(call).copied())
             .unwrap_or(self.span.context);
+        let mint = SpanMint::new(&*self.entropy);
+        let under_call = |context: SpanContext| SpanPosition {
+            context,
+            parent: Some(parent.span_id),
+        };
+        if let (Some(model), Some(usage)) = (sent.model.as_deref(), sent.usage) {
+            self.record_model_call(
+                under_call(mint.child_of(&parent)),
+                FinishedModelCall {
+                    context,
+                    purpose: match sent.kind {
+                        ToolNetworkCallKind::WebSearch => ModelPurpose::WebSearch,
+                        ToolNetworkCallKind::WebFetch => ModelPurpose::Auxiliary,
+                    },
+                    attempt: NonZeroU32::MIN,
+                    provider: None,
+                    model,
+                    started_at: sent.started_at,
+                    duration: sent.duration,
+                    first_output_at: None,
+                    response_id: None,
+                    usage: Some(usage.into()),
+                    finish_reason: sent.stop_reason.as_deref(),
+                    failure: None,
+                },
+            );
+        }
         self.sink.record(TelemetryRecord::NetworkCall(NetworkCallRecord {
-            span: SpanPosition {
-                context: SpanMint::new(&*self.entropy).child_of(&parent),
-                parent: Some(parent.span_id),
-            },
+            span: under_call(mint.child_of(&parent)),
             scope: self.scope(context),
             started_at: sent.started_at,
             duration: sent.duration,
@@ -479,7 +522,7 @@ impl<'a> ModelCallTelemetry<'a> {
 /// Reports a tool call refused before it ran, when the turn reports anything.
 pub(crate) fn record_refused_call(telemetry: Option<&TurnTelemetry>, call: &ToolCall, context: TraceContext) {
     if let Some(telemetry) = telemetry {
-        telemetry.tool_finished(call, ToolOutcome::Rejected, context);
+        telemetry.tool_finished(call, ToolOutcome::Rejected, None, context);
     }
 }
 
@@ -513,10 +556,8 @@ const fn span_purpose(purpose: ModelPurpose) -> SpanPurpose {
         ModelPurpose::Vision => SpanPurpose::Vision,
         ModelPurpose::Title => SpanPurpose::Title,
         ModelPurpose::PermissionReview => SpanPurpose::PermissionReview,
-        // The telemetry contract has no web-search purpose yet, and a search
-        // worker's request reaches the turn as a tool's network call rather
-        // than through a gateway step, so nothing reports one here today.
-        ModelPurpose::Auxiliary | ModelPurpose::WebSearch => SpanPurpose::Auxiliary,
+        ModelPurpose::WebSearch => SpanPurpose::WebSearch,
+        ModelPurpose::Auxiliary => SpanPurpose::Auxiliary,
     }
 }
 

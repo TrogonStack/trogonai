@@ -38,6 +38,7 @@ wasmtime = { workspace = true, features = [
   "component-model",
   "component-model-async",
   "cranelift",
+  "parallel-compilation",
   "runtime",
   "std",
 ] }

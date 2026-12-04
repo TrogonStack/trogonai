@@ -364,11 +364,11 @@ impl ProxyServerBuilder {
         self
     }
 
-    /// Notes what the lease does with each destination in `activity`, which
-    /// a decider given the same log shows with each question.
-    pub fn activity(mut self, activity: Arc<ActivityLog>) -> Self {
-        self.activity = Some(activity);
-        self
+    /// The log of what the lease does with each destination, to hand to the
+    /// deciders that show it with each question. The server keeps that log
+    /// once this is called, and every call returns the same one.
+    pub fn activity_log(&mut self) -> Arc<ActivityLog> {
+        Arc::clone(self.activity.get_or_insert_with(Default::default))
     }
 
     /// A filter consulted for each HTTP request the proxy can read, in

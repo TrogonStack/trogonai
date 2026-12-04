@@ -291,7 +291,7 @@ fn native_refresh_scenario(mutation: Option<&str>) {
     settings["models"] = json!({"pty":"pty/model"});
     settings["providers"] = json!({"pty":{"protocol":"openai-chat-completions","base_url":format!("{}/v1",fixture.base()),"auth":{"type":"none"},"tool_choice_mode":"send"}});
     std::fs::write(path, settings.to_string()).unwrap();
-    configure(profile.home(), &fixture.base());
+    configure(profile.home(), fixture.base());
     let mut a = Product::start(profile.home(), "first");
     wait_until(|| fixture.frames().iter().any(|frame| frame["method"] == "token"));
     let mut b = Product::start(profile.home(), "second");

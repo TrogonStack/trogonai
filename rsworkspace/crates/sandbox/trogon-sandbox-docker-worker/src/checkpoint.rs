@@ -19,6 +19,7 @@ pub mod encryption;
 pub(crate) mod filesystem;
 pub(crate) mod format;
 pub(crate) mod images;
+pub mod key_inventory;
 pub(crate) use constants::PROCESS_DIR;
 pub use constants::{CHECKPOINT_LAYER_ANNOTATION, CHECKPOINT_NAME_ANNOTATION};
 

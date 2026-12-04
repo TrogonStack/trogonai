@@ -402,62 +402,21 @@ async fn run_returns_early_when_subscribe_fails() {
 }
 
 #[tokio::test]
-async fn run_processes_messages_then_exits_when_stream_ends() {
-    let local = tokio::task::LocalSet::new();
-    local
-        .run_until(async {
-            let nats = MockNatsClient::new();
-            let bridge = make_bridge(nats.clone());
-            let client = Arc::new(MockClient::new());
-
-            let tx = nats.inject_messages();
-            tx.unbounded_send(session_update_msg("sess1", "hi")).unwrap();
-            drop(tx);
-
-            run(nats, client.clone(), bridge).await;
-
-            tokio::task::yield_now().await;
-            assert_eq!(client.notifications.lock().unwrap().len(), 1);
-        })
-        .await;
-}
-
-#[tokio::test]
-async fn dispatch_client_method_dispatches_session_update() {
+async fn run_leaves_core_session_updates_to_the_feed_and_exits_when_the_subscription_ends() {
     let nats = MockNatsClient::new();
-    let client = MockClient::new();
-    let session_id = AcpSessionId::new("sess-1").unwrap();
-
-    let notification = SessionNotification::new(
-        "sess-1",
-        SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::from("hi"))),
-    );
-    let (headers, payload_bytes) =
-        crate::client::test_support::encode_wire_notification("session/update", &notification);
-    let payload = bytes::Bytes::from(payload_bytes);
-
-    let parsed = crate::nats::ParsedClientSubject {
-        session_id,
-        method: ClientMethod::SessionUpdate,
-    };
-
     let bridge = make_bridge(nats.clone());
-    let ctx = DispatchContext {
-        nats: &nats,
-        client: &client,
-        bridge: &bridge,
-    };
-    dispatch_client_method(
-        "acp.v1.session.sess-1.client.session.update",
-        parsed,
-        &headers,
-        payload,
-        None,
-        &ctx,
-    )
-    .await;
+    let client = Arc::new(MockClient::new());
 
-    assert_eq!(client.notifications.lock().unwrap().len(), 1);
+    let tx = nats.inject_messages();
+    tx.unbounded_send(session_update_msg("sess1", "hi")).unwrap();
+    drop(tx);
+
+    run(nats, client.clone(), bridge).await;
+
+    assert!(
+        client.notifications.lock().unwrap().is_empty(),
+        "the core copy of a stored update is not delivered"
+    );
 }
 
 #[tokio::test]
@@ -702,42 +661,6 @@ impl ClientHandler for RpcMockClient {
 }
 
 #[tokio::test]
-async fn dispatch_client_method_dispatches_session_update_with_rpc_mock_client() {
-    let nats = MockNatsClient::new();
-    let client = RpcMockClient;
-    let session_id = AcpSessionId::new("sess-1").unwrap();
-
-    let notification = SessionNotification::new(
-        "sess-1",
-        SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::from("hi"))),
-    );
-    let (headers, payload_bytes) =
-        crate::client::test_support::encode_wire_notification("session/update", &notification);
-    let payload = bytes::Bytes::from(payload_bytes);
-
-    let parsed = crate::nats::ParsedClientSubject {
-        session_id,
-        method: ClientMethod::SessionUpdate,
-    };
-
-    let bridge = make_bridge(nats.clone());
-    let ctx = DispatchContext {
-        nats: &nats,
-        client: &client,
-        bridge: &bridge,
-    };
-    dispatch_client_method(
-        "acp.v1.session.sess-1.client.session.update",
-        parsed,
-        &headers,
-        payload,
-        None,
-        &ctx,
-    )
-    .await;
-}
-
-#[tokio::test]
 async fn dispatch_client_method_dispatches_fs_read_text_file_with_rpc_mock_client() {
     let nats = MockNatsClient::new();
     let client = RpcMockClient;
@@ -972,41 +895,6 @@ async fn dispatch_client_method_dispatches_elicitation_create_method_not_found()
 }
 
 #[tokio::test]
-async fn dispatch_client_method_dispatches_elicitation_complete() {
-    let nats = MockNatsClient::new();
-    let client = MockClient::new();
-    let session_id = AcpSessionId::new("sess-1").unwrap();
-
-    let notification = agent_client_protocol::v1::schema::CompleteElicitationNotification::new("elicitation-1");
-    let (headers, payload_bytes) =
-        crate::client::test_support::encode_wire_notification("elicitation/complete", &notification);
-    let payload = bytes::Bytes::from(payload_bytes);
-
-    let parsed = crate::nats::ParsedClientSubject {
-        session_id,
-        method: ClientMethod::ElicitationComplete,
-    };
-
-    let bridge = make_bridge(nats.clone());
-    let ctx = DispatchContext {
-        nats: &nats,
-        client: &client,
-        bridge: &bridge,
-    };
-    dispatch_client_method(
-        "acp.v1.session.sess-1.client.elicitation.complete",
-        parsed,
-        &headers,
-        payload,
-        None,
-        &ctx,
-    )
-    .await;
-
-    assert!(nats.published_messages().is_empty());
-}
-
-#[tokio::test]
 async fn process_message_invalid_subject_no_reply_does_not_publish() {
     let nats = MockNatsClient::new();
     let bridge = make_bridge(nats.clone());
@@ -1029,22 +917,6 @@ async fn process_message_invalid_subject_with_reply_is_ignored() {
     let msg = make_msg("acp.sess.unknown.method", None, b"{}", Some("_INBOX.reply"));
     process_message(msg, &nats, &client, &bridge, &in_flight, 256).await;
 
-    assert!(nats.published_messages().is_empty());
-}
-
-/// Notifications are not subject to the request limit: dropping one would leave a
-/// gap in the client's transcript, so a full request slot table must not stop it.
-#[tokio::test]
-async fn process_message_delivers_a_notification_while_requests_are_at_the_limit() {
-    let nats = MockNatsClient::new();
-    let bridge = make_bridge(nats.clone());
-    let client = Arc::new(MockClient::new());
-    let in_flight = Arc::new(AtomicUsize::new(1));
-
-    let msg = session_update_msg("sess1", "hi");
-    process_message(msg, &nats, &client, &bridge, &in_flight, 1).await;
-
-    assert_eq!(client.notifications.lock().unwrap().len(), 1);
     assert!(nats.published_messages().is_empty());
 }
 
@@ -1143,7 +1015,7 @@ async fn process_message_backpressure_first_serialize_fails_uses_fallback() {
 }
 
 #[tokio::test]
-async fn process_message_delivers_a_notification_before_returning() {
+async fn process_message_drops_the_core_copy_of_a_session_update() {
     let nats = MockNatsClient::new();
     let bridge = make_bridge(nats.clone());
     let client = Arc::new(MockClient::new());
@@ -1159,7 +1031,8 @@ async fn process_message_delivers_a_notification_before_returning() {
     )
     .await;
 
-    assert_eq!(client.notifications.lock().unwrap().len(), 1);
+    assert!(client.notifications.lock().unwrap().is_empty());
+    assert!(nats.published_messages().is_empty());
 }
 
 fn session_update_msg(session_id: &str, text: &str) -> async_nats::Message {
@@ -1236,8 +1109,11 @@ fn streamed_chunks() -> Vec<String> {
     (0..STREAMED_CHUNKS).map(|i| i.to_string()).collect()
 }
 
-/// Runs the client proxy on its own task, fed by the returned sender.
-fn spawn_streaming_proxy() -> (
+/// Runs the client proxy on its own task. Core messages go in through the
+/// returned sender; the update feed delivers `chunks` from the stream.
+fn spawn_streaming_proxy(
+    chunks: &[String],
+) -> (
     MockNatsClient,
     futures::channel::mpsc::UnboundedSender<async_nats::Message>,
     Arc<StreamingClient>,
@@ -1245,7 +1121,26 @@ fn spawn_streaming_proxy() -> (
 ) {
     let nats = MockNatsClient::new();
     let inbound = nats.inject_messages();
-    let bridge = make_bridge(nats.clone());
+    let js = crate::agent::test_support::MockJs::new();
+    js.consumer_factory
+        .set_info(trogon_nats::jetstream::mocks::mock_stream_info(0, 0));
+    let (consumer, stored) = trogon_nats::jetstream::MockJetStreamConsumer::new();
+    js.consumer_factory.add_consumer(consumer);
+    for (index, text) in chunks.iter().enumerate() {
+        let position = index as u64 + 1;
+        stored
+            .unbounded_send(crate::client::test_support::stored_update(
+                "sess1", position, position, text,
+            ))
+            .unwrap();
+    }
+    let bridge = Arc::new(Bridge::new(
+        nats.clone(),
+        js,
+        SystemClock,
+        &opentelemetry::global::meter("acp-nats-test"),
+        crate::config::Config::for_test("acp"),
+    ));
     let client = Arc::new(StreamingClient::new());
     let proxy = tokio::spawn(run(nats.clone(), client.clone(), bridge));
     (nats, inbound, client, proxy)
@@ -1256,11 +1151,8 @@ fn spawn_streaming_proxy() -> (
 /// chaos run with no faults injected).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn run_delivers_streamed_session_updates_in_publish_order() {
-    let (_nats, inbound, client, proxy) = spawn_streaming_proxy();
     let sent = streamed_chunks();
-    for text in &sent {
-        inbound.unbounded_send(session_update_msg("sess1", text)).unwrap();
-    }
+    let (_nats, _inbound, client, proxy) = spawn_streaming_proxy(&sent);
 
     let received = tokio::time::timeout(Duration::from_secs(10), client.wait_for_chunks(STREAMED_CHUNKS))
         .await
@@ -1275,12 +1167,8 @@ async fn run_delivers_streamed_session_updates_in_publish_order() {
 /// queuing updates behind the prompt would deadlock.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn run_keeps_streaming_updates_while_a_permission_prompt_is_open() {
-    let (nats, inbound, client, proxy) = spawn_streaming_proxy();
     let sent = streamed_chunks();
-    let (before, after) = sent.split_at(STREAMED_CHUNKS / 2);
-    for text in before {
-        inbound.unbounded_send(session_update_msg("sess1", text)).unwrap();
-    }
+    let (nats, inbound, client, proxy) = spawn_streaming_proxy(&sent);
     let tool_call = agent_client_protocol::v1::schema::ToolCallUpdate::new(
         "call-1",
         agent_client_protocol::v1::schema::ToolCallUpdateFields::new(),
@@ -1298,9 +1186,6 @@ async fn run_keeps_streaming_updates_while_a_permission_prompt_is_open() {
             Some("_INBOX.permission"),
         ))
         .unwrap();
-    for text in after {
-        inbound.unbounded_send(session_update_msg("sess1", text)).unwrap();
-    }
 
     let received = tokio::time::timeout(Duration::from_secs(10), client.wait_for_chunks(STREAMED_CHUNKS))
         .await

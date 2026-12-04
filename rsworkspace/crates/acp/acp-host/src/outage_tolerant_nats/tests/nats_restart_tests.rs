@@ -52,7 +52,7 @@ async fn start_bridge(server: &RestartableTestServer, prefix: &AcpPrefix, client
     let nats = connect(server).await;
     let bridge = Arc::new(Bridge::new(
         nats.clone(),
-        (),
+        acp_nats::NatsJetStreamClient::new(async_nats::jetstream::new(nats.clone())),
         SystemClock,
         &opentelemetry::global::meter("acp-host-nats-restart"),
         Config::new(prefix.clone(), NatsConfig::from_url(server.address())),

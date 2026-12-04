@@ -17,4 +17,9 @@ pub struct BrokerConfig {
     /// worker can take far longer than a typical request-reply exchange on a cold
     /// golden-snapshot build, so this needs its own generous budget.
     pub provider_dispatch_timeout: Duration,
+    /// How long a lease request waits for its sandbox to launch before the
+    /// broker answers `LeaseLaunching` and lets the launch finish in the
+    /// background. Applies once a targeted dispatch is journaled, so a repeat
+    /// with the same idempotency key finds the same attempt on any replica.
+    pub lease_acquire_wait: Duration,
 }

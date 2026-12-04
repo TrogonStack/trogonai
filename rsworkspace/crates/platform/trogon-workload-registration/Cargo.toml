@@ -13,7 +13,7 @@ workspace = true
 async-nats = { workspace = true }
 buffa = { workspace = true }
 buffa-types = { workspace = true }
-bs58 = "=0.5.1"
+bs58 = { workspace = true }
 bytes = { workspace = true }
 clap = { workspace = true }
 ed25519-dalek = { workspace = true }

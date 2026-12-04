@@ -189,13 +189,16 @@ pub struct Subscription {
 impl Nats {
     pub async fn start() -> anyhow::Result<Self> {
         let directory = tempfile::tempdir()?;
-        let child = Command::new(std::env::var_os("SANDBOX_TEST_NATS_SERVER").unwrap_or_else(|| "nats-server".into()))
-            .args(["-c", "/dev/stdin"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .context("the actual-worker fixture requires nats-server")?;
+        let child = Command::new(
+            trogon_std::env::ReadEnv::var_os(&trogon_std::env::SystemEnv, "SANDBOX_TEST_NATS_SERVER")
+                .unwrap_or_else(|| "nats-server".into()),
+        )
+        .args(["-c", "/dev/stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .context("the actual-worker fixture requires nats-server")?;
         let mut process = Process(Some(child));
         let child = process.0.as_mut().context("owned NATS process missing")?;
         let ports = directory.path().join(format!("nats-server_{}.ports", child.id()));

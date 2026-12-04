@@ -7,8 +7,12 @@ pub(crate) const RELEASE_MAX_ACK_PENDING: i64 = 256;
 /// How long one fetch waits for a release before the builder asks again.
 pub(crate) const RELEASE_FETCH_EXPIRES: Duration = Duration::from_secs(5);
 pub(crate) const RELEASE_FETCH_RETRY_DELAY: Duration = Duration::from_secs(1);
-/// How long a release that could not be settled waits in the stream before it is delivered again.
+/// How long a release that could not be settled first waits in the stream before it is delivered again. Each further
+/// return doubles the wait, up to `RELEASE_REDELIVERY_MAX_DELAY`.
 pub(crate) const RELEASE_REDELIVERY_DELAY: Duration = Duration::from_secs(5);
+pub(crate) const RELEASE_REDELIVERY_MAX_DELAY: Duration = Duration::from_secs(300);
+/// Deliveries after which a release that still cannot be settled is recorded as failed, about 80 minutes of retries.
+pub(crate) const RELEASE_MAX_DELIVERIES: i64 = 20;
 pub(crate) const TAG_RECOVERY_CONSUMER: &str = "trogon-sandbox-snapshot-tag-recovery";
 pub(crate) const TAG_RECOVERY_RETRY_DELAY: Duration = Duration::from_secs(1);
 pub(crate) const TAG_RECOVERY_ACK_WAIT: Duration = Duration::from_secs(30);
@@ -27,6 +31,16 @@ pub(crate) const TAG_SET_BY: &str = "trogon-sandbox-snapshot-builder";
 pub(crate) const TAG_RETRY_BACKOFF: &[Duration] = &[
     Duration::from_millis(250),
     Duration::from_secs(1),
+    Duration::from_secs(4),
+];
+
+/// Delays between retries of a repeatable accounting step while the store is unavailable, about 8 seconds in all. An
+/// export's receipt is only in memory until its capture is bound, so binding gives up only after these.
+pub(crate) const ACCOUNTING_RETRY_BACKOFF: &[Duration] = &[
+    Duration::from_millis(250),
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
     Duration::from_secs(4),
 ];
 

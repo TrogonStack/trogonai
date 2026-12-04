@@ -123,7 +123,7 @@ enum AckWaitOperation {
 
 #[derive(Debug, thiserror::Error)]
 #[error("shortening COMMANDS ack_wait failed at {operation:?}: {source}")]
-struct AckWaitFailure {
+struct AckWaitError {
     operation: AckWaitOperation,
     #[source]
     source: Box<dyn Error + Send + Sync>,
@@ -139,21 +139,21 @@ async fn shorten_ack_wait(js: &jetstream::Context, prefix: &AcpPrefix) -> TestRe
     let stream = js
         .get_stream(commands_stream_name(prefix))
         .await
-        .map_err(|source| AckWaitFailure {
+        .map_err(|source| AckWaitError {
             operation: AckWaitOperation::OpenStream,
             source: Box::new(source),
         })?;
     let mut config = stream
         .consumer_info(COMMANDS_CONSUMER_DURABLE)
         .await
-        .map_err(|source| AckWaitFailure {
+        .map_err(|source| AckWaitError {
             operation: AckWaitOperation::ReadConsumerConfiguration,
             source: Box::new(source),
         })?
         .config
         .clone();
     config.ack_wait = SHORT_ACK_WAIT;
-    stream.create_consumer(config).await.map_err(|source| AckWaitFailure {
+    stream.create_consumer(config).await.map_err(|source| AckWaitError {
         operation: AckWaitOperation::WriteConsumerConfiguration,
         source: Box::new(source),
     })?;

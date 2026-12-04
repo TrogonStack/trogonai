@@ -28,5 +28,5 @@ impl std::fmt::Display for TerminalOutputSubject {
 impl super::super::markers::ClientRequestable for TerminalOutputSubject {}
 
 impl super::super::stream::StreamAssignment for TerminalOutputSubject {
-    const STREAM: Option<super::super::stream::AcpStream> = Some(super::super::stream::AcpStream::ClientOps);
+    const STREAM: Option<super::super::stream::AcpStream> = None;
 }

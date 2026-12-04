@@ -297,6 +297,8 @@ pub struct ToolExecutionResult {
     pub inner_usage: Option<ToolUsage>,
     /// The dynamic tool this call resolved to.
     pub selected_dynamic_tool: Option<SelectedDynamicTool>,
+    /// The Agent Skill this call loaded, or the resource of one it read.
+    pub skill: Option<trogonai_harness_types::skill_use::SkillUse>,
     /// Dynamic tools this call retired from the turn's advertisement.
     pub retired_dynamic_tool_names: Vec<String>,
     /// What the session should remember about this result.
@@ -344,6 +346,7 @@ impl ToolExecutionResult {
             subagent_completion: None,
             inner_usage: None,
             selected_dynamic_tool: None,
+            skill: None,
             retired_dynamic_tool_names: Vec::new(),
             tool_result_memory: None,
             prepared_result_memory: None,

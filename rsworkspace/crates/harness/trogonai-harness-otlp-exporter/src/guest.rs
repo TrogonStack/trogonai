@@ -381,6 +381,7 @@ const fn purpose_in(purpose: wit::ModelPurpose) -> model::ModelPurpose {
         wit::ModelPurpose::Vision => model::ModelPurpose::Vision,
         wit::ModelPurpose::Title => model::ModelPurpose::Title,
         wit::ModelPurpose::PermissionReview => model::ModelPurpose::PermissionReview,
+        wit::ModelPurpose::WebSearch => model::ModelPurpose::WebSearch,
         wit::ModelPurpose::Auxiliary => model::ModelPurpose::Auxiliary,
     }
 }
@@ -470,6 +471,10 @@ fn record_in(record: wit::TelemetryRecord) -> model::Record {
             call_id: call.call_id,
             kind: kind_in(call.kind),
             outcome: tool_outcome_in(call.outcome),
+            skill: call.skill.map(|skill| model::SkillUse {
+                name: skill.name,
+                resource: skill.resource,
+            }),
         }),
         wit::TelemetryRecord::NetworkCall(call) => model::Record::NetworkCall(model::NetworkCall {
             span: position_in(call.span),

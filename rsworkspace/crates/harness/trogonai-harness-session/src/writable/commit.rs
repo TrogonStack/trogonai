@@ -154,19 +154,26 @@ impl WritableSession {
         options: &Options,
         host: &SessionHost<'_>,
     ) -> Result<CommitPosition, CommitError> {
-        let preserves_pristine_start = matches!(
-            event,
-            Event::UsageCheckpointed(_) | Event::RecoveryCheckpointSet(_) | Event::RecoveryCheckpointCleared
-        );
+        let keeps_books = event.only_keeps_books();
+        let preserves_pristine_start = keeps_books && !matches!(event, Event::ReplyUsageRecorded(_));
         let replacement_was_pending = self.state_replacement_pending;
         let next_workspace_root = match &event {
             Event::WorkspaceRebound(payload) => payload.workspace_root.clone(),
             _ => self.state.workspace_root.clone(),
         };
+        // A tool step writes several bookkeeping frames, and rewriting the index
+        // and the latest pointer for each costs a handful of synced writes. They
+        // wait for the next commit that changes the listing, or for the run to
+        // settle, so the latest session is the one that last changed it.
+        let defers_listing = keeps_books && self.commit_lifecycle.is_some();
 
         self.state_replacement_pending = true;
-        self.prepare_commit_lifecycle(&next_workspace_root, options, host.cancel)
-            .await?;
+        if defers_listing {
+            self.listing_behind = true;
+        } else {
+            self.prepare_commit_lifecycle(&next_workspace_root, options, host.cancel)
+                .await?;
+        }
         let written = append_event_impl(self, event, timestamp, failed_tail, options, host).await;
         if let Err(error) = written {
             self.abort_commit_lifecycle();
@@ -175,7 +182,7 @@ impl WritableSession {
         if !preserves_pristine_start {
             self.freshly_started = false;
         }
-        let lifecycle_published = self.publish_commit_lifecycle(host.tracer).await;
+        let lifecycle_published = defers_listing || self.publish_commit_lifecycle(host.tracer).await;
         if let Err(error) = maintain_canonical_log_after_commit(self, options, host).await {
             self.state_replacement_pending = true;
             return Err(error);
@@ -274,6 +281,36 @@ impl WritableSession {
             .map_err(|_| CommitError::ProjectionsUnwritable)?;
         self.projection_status = ProjectionStatus::Current;
         Ok(())
+    }
+
+    /// Brings the index and the latest pointer up to the session, when
+    /// bookkeeping commits have moved it on since they were last written.
+    ///
+    /// A run calls this as it settles, so the next resume of the latest session
+    /// finds a pointer that names this session as it now stands. A catch-up
+    /// that cannot take the boundary is traced and leaves the ready pointer
+    /// behind; one whose publish fails leaves it pending, as any commit whose
+    /// publish fails does. Either way a resume finds the session by walking the
+    /// directories.
+    pub async fn publish_listing_if_behind(&mut self, options: &Options, host: &SessionHost<'_>) {
+        if !self.listing_behind {
+            return;
+        }
+        let workspace_root = self.state.workspace_root.clone();
+        // A run settles after it was cancelled too, and the commits being caught
+        // up have already landed, so the wait for the boundary is bounded by the
+        // commit lock deadline alone rather than by the run's cancellation.
+        let settling = trogonai_harness_host::CancelToken::new();
+        if let Err(error) = self.prepare_commit_lifecycle(&workspace_root, options, &settling).await {
+            let error = error.name();
+            trace_log!(
+                host.tracer,
+                TRACE_SCOPE,
+                "event=latest_cache_prepare_failed err={error}"
+            );
+            return;
+        }
+        self.publish_commit_lifecycle(host.tracer).await;
     }
 
     /// Puts back whatever was readied for a commit that did not land.

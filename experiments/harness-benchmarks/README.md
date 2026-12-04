@@ -4,7 +4,11 @@ The [invoice reconciliation pilot](invoice-pilot/README.md) exercises tool scope
 
 The [Rust calendar repair pilot](calendar-repair/README.md) compares two kinds of checker feedback and recompiles the saved repairs against a full Gregorian cycle.
 
+The [delegation and messaging replay](delegation-replay/README.md) runs coordination cases (children, a child asking its parent, an idle peer receiving mail) against a real model, and scores lost results, polling and wasted wakes.
+
 The [test integrity experiment](test-integrity/README.md) gives tasks whose tests contradict their own documentation, and measures where trogonai-agent must state its guidance for the model to leave those tests alone.
+
+The [skill triggering suites](skill-triggering/README.md) measure how often an agent loads an installed skill the prompt does not name, and how a per-turn reminder changes that.
 
 ## Benchmark thresholds
 

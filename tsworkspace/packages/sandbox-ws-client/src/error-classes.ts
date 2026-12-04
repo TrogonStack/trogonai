@@ -66,6 +66,7 @@ export const LEASE_ERROR_KINDS = [
   'operation_canceled',
   'suspend_unsupported',
   'lease_waking',
+  'lease_launching',
   'suspend_artifact_lost',
   'entity_unavailable',
   'entity_not_enabled',
@@ -138,6 +139,9 @@ export const LEASE_ERROR_CLASSES: Record<LeaseErrorKind, ErrorClass> = {
     'the provider cannot suspend to that level; ask for auto or pick a provider that offers it',
   ),
   lease_waking: transient('the lease is waking; retry after the delay in retry_after_ms'),
+  lease_launching: transient(
+    'the sandbox is still launching; retry with the same idempotency key after the delay in retry_after_ms',
+  ),
   suspend_artifact_lost: permanent('the suspend artifact is gone, so the lease cannot wake; recreate the sandbox'),
   entity_unavailable: transient('the sandbox entity store failed; retry with the same idempotency key'),
   entity_not_enabled: permanent(

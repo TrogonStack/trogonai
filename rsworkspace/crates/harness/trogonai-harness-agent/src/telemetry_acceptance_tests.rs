@@ -132,6 +132,94 @@ fn a_turn_reports_its_requests_and_its_tool_call_as_children_of_one_span() {
     }));
     assert!(model_calls(&records).iter().all(|call| call.failure.is_none()));
     assert_eq!(tool.outcome, ToolOutcome::Succeeded);
+    assert_eq!(tool.skill, None);
+}
+
+/// Answers every call as a `skill` call that loaded `code-review`.
+struct LoadsSkill;
+
+#[async_trait::async_trait(?Send)]
+impl crate::runtime_deps::ToolExecutor for LoadsSkill {
+    async fn execute(
+        &self,
+        _request: crate::tool_contracts::ToolExecutionRequest<'_>,
+    ) -> Result<crate::tool_contracts::ToolExecutionResult, crate::parallel_execution::ToolRunError> {
+        Ok(crate::tool_contracts::ToolExecutionResult {
+            skill: Some(trogonai_harness_types::skill_use::SkillUse::loaded("code-review")),
+            ..crate::tool_contracts::ToolExecutionResult::success("<skill name=\"code-review\">")
+        })
+    }
+
+    fn format_error(&self, _tool_name: &ToolName, error: &crate::parallel_execution::ToolRunError) -> String {
+        error.label().to_owned()
+    }
+}
+
+#[test]
+fn a_call_that_loaded_a_skill_reports_the_skill_it_loaded() {
+    let rig = Rig::new();
+    let sink = Arc::new(CapturingTelemetrySink::new());
+    let turn = session(&rig, &sink).turn(NonZeroU64::MIN, None);
+    let config = a_config();
+    let storage = StoredTurn::new(&rig, &config);
+    let call = ToolCall::local(
+        ToolCallId::new("call-skill").unwrap(),
+        ToolName::new("skill").unwrap(),
+        r#"{"name":"code-review"}"#.into(),
+    );
+    let provider = ScriptedRecovery::with(vec![
+        vec![Ok(StreamEvent::Finished(Box::new(ProviderCompletion {
+            tool_calls: vec![call],
+            ..answering(None, FinishReason::ToolCalls)
+        })))],
+        terminal("Reviewed."),
+    ]);
+
+    crate::step_dispatch::tests::with_permissive_tools(&config.cancel, |tools| {
+        let tools = ToolDispatchSeams {
+            executor: &LoadsSkill,
+            surfaces: crate::step_dispatch::SerialCallSurfaces {
+                text: tools.surfaces.text,
+                diffs: tools.surfaces.diffs,
+                commands: tools.surfaces.commands,
+                interactive: tools.surfaces.interactive,
+                feedback: tools.surfaces.feedback,
+                committed: tools.surfaces.committed,
+                deferred: tools.surfaces.deferred,
+                language: tools.surfaces.language,
+            },
+            ..*tools
+        };
+        run_recording_with_controls(
+            &rig,
+            &config,
+            &a_named_job(),
+            &provider,
+            &storage,
+            Some(&tools),
+            RunControls {
+                surface: &rig.surface,
+                parent: None,
+                usage: None,
+                telemetry: Some(&turn),
+            },
+        )
+        .unwrap();
+    });
+
+    let records = sink.records();
+    let tool = records
+        .iter()
+        .find_map(|record| match record {
+            TelemetryRecord::ToolCall(call) => Some(call),
+            _ => None,
+        })
+        .expect("the skill call is reported");
+    assert_eq!(tool.tool.as_str(), "skill");
+    assert_eq!(
+        tool.skill,
+        Some(trogonai_harness_types::skill_use::SkillUse::loaded("code-review"))
+    );
 }
 
 #[test]
