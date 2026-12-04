@@ -8,6 +8,9 @@ impl BrokerCore {
     /// image-allowlist, and capability checks as any other lease.
     #[tracing::instrument(skip_all, fields(source_lease_id = %req.source_lease_id))]
     pub async fn handle_fork_request(&self, req: LeaseForkRequest) -> LeaseResponse {
+        // The client's fork timeout covers the checkpoint too, so the acquire
+        // wait counts from here, not from the launch.
+        let until = tokio::time::Instant::now() + self.config.lease_acquire_wait;
         let record = match self.active_leases.get(&req.source_lease_id).await {
             Ok(Some(r)) => r,
             Ok(None) => {
@@ -126,7 +129,7 @@ impl BrokerCore {
 
         // The client repeats a fork with the same key, so it can be answered
         // before a slow launch ends.
-        self.handle_repeatable_lease_request(new_req).await
+        self.lease_request(new_req, Some(until)).await
     }
 
     /// Replaces the `network_policy` of an already-running lease in place. The

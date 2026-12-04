@@ -26,37 +26,34 @@ impl BrokerCore {
     /// launch takes. For callers inside the broker, such as the prewarm
     /// controller, that do not repeat a request.
     pub async fn handle_lease_request(&self, req: LeaseRequest) -> LeaseResponse {
-        self.lease_request(req, false).await
+        self.lease_request(req, None).await
     }
 
     /// Answers a lease request, or `LeaseLaunching` once a launch outlasts
     /// `lease_acquire_wait`; the launch carries on. For callers that repeat the
     /// request with the same key until it is granted, as the client does.
     pub async fn handle_repeatable_lease_request(&self, req: LeaseRequest) -> LeaseResponse {
-        self.lease_request(req, true).await
+        self.lease_request(req, Some(tokio::time::Instant::now() + self.config.lease_acquire_wait))
+            .await
     }
 
+    /// Answers `req`, or `LeaseLaunching` once `until` passes with a targeted
+    /// attempt journaled. `None` waits for the outcome.
     #[tracing::instrument(skip_all, fields(tenant = %req.tenant, idempotency_key = %request_key_for_log(&req), correlation_id))]
-    async fn lease_request(&self, req: LeaseRequest, bounded: bool) -> LeaseResponse {
+    pub(super) async fn lease_request(&self, req: LeaseRequest, until: Option<tokio::time::Instant>) -> LeaseResponse {
         if req.operation_id.is_some() && self.operations.is_none() {
             return LeaseResponse::Denied(LeaseError::InvalidSpec { reason: "durable operations are not enabled; the requested operation cannot fall back to an untracked create".into() });
         }
         if req.operation_id.is_some() && self.operations.is_some() {
-            let response = self.create_operation(req, bounded).await;
+            let response = self.create_operation(req, until).await;
             return self.with_provider_capabilities(response).await;
         }
-        let Some(core) = self
-            .self_handle
-            .get()
-            .and_then(std::sync::Weak::upgrade)
-            .filter(|_| bounded)
-        else {
+        let (Some(until), Some(core)) = (until, self.self_handle.get().and_then(std::sync::Weak::upgrade)) else {
             return self.lease_request_settled(req, CreateCtx::default()).await;
         };
         // The request runs as its own task so a slow launch can finish after
         // the caller is answered. Until a targeted attempt is journaled a
         // repeat would not find it, so the caller waits that long regardless.
-        let until = tokio::time::Instant::now() + self.config.lease_acquire_wait;
         let (journaled, attempt) = tokio::sync::oneshot::channel();
         let ctx = CreateCtx {
             journaled: Some(journaled),

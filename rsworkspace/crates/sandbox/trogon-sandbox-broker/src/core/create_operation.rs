@@ -182,7 +182,11 @@ impl BrokerCore {
 
     /// Records a create as an operation, drives it, and answers with its
     /// outcome. The same operation id again replays the first grant.
-    pub(super) async fn create_operation(&self, mut req: LeaseRequest, bounded: bool) -> LeaseResponse {
+    pub(super) async fn create_operation(
+        &self,
+        mut req: LeaseRequest,
+        until: Option<tokio::time::Instant>,
+    ) -> LeaseResponse {
         let (Some(operations), Some(operation_id)) = (self.operations.clone(), req.operation_id.take()) else {
             return LeaseResponse::Denied(backend("durable operations are not enabled"));
         };
@@ -216,21 +220,16 @@ impl BrokerCore {
             Ok(Begun::Created(_)) => false,
             Ok(Begun::Existing(_)) => true,
         };
-        let outcome = match self
-            .self_handle
-            .get()
-            .and_then(std::sync::Weak::upgrade)
-            .filter(|_| bounded)
-        {
+        let outcome = match until.zip(self.self_handle.get().and_then(std::sync::Weak::upgrade)) {
             // A repeat with the same operation id rejoins the operation, so the
-            // caller is answered after the acquire wait while it runs on.
-            Some(core) => {
+            // caller is answered at `until` while it runs on.
+            Some((until, core)) => {
                 let (tenant, operation_id) = (tenant.clone(), operation_id.clone());
                 let waiting = tokio::spawn(
                     async move { core.await_operation(&operations, &tenant, &operation_id).await }
                         .instrument(tracing::Span::current()),
                 );
-                match tokio::time::timeout(self.config.lease_acquire_wait, waiting).await {
+                match tokio::time::timeout_at(until, waiting).await {
                     Ok(Ok(outcome)) => outcome,
                     Ok(Err(error)) => Err(backend(format!("lease request task failed: {error}"))),
                     Err(_) => return launching(lease_id),

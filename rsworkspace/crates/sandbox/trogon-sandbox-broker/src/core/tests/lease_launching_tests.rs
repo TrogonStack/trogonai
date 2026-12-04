@@ -195,3 +195,39 @@ async fn a_pending_attempt_with_no_journaled_dispatch_is_not_launching() -> Test
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_repeat_during_a_named_launch_keeps_the_name_and_snapshot_pin() -> TestResult {
+    let (core, gate) = bounded_core(Duration::from_millis(50))?;
+    let mut request = make_request(vec![ProviderKind::Fly])?;
+    request.name = Some(LeaseName::new("workspace")?);
+    let LeaseResponse::Denied(LeaseError::LeaseLaunching { lease_id, .. }) =
+        core.handle_repeatable_lease_request(request.clone()).await
+    else {
+        return Err("a slow named launch answers still launching".into());
+    };
+    // The repeat finds the journaled attempt before it claims anything, so
+    // its "still launching" answer releases nothing the launch holds.
+    let repeat = core.handle_repeatable_lease_request(request.clone()).await;
+    assert!(
+        matches!(repeat, LeaseResponse::Denied(LeaseError::LeaseLaunching { .. })),
+        "{repeat:?}"
+    );
+    assert_eq!(
+        core.named_leases.get(&request.tenant, "workspace").await?,
+        Some(lease_id.clone()),
+        "the launching lease keeps its name"
+    );
+
+    gate.add_permits(1);
+    settle_to_running(&core, &lease_id).await?;
+    let LeaseResponse::Granted(granted) = core.handle_repeatable_lease_request(request.clone()).await else {
+        return Err("the repeat after the launch gets the grant".into());
+    };
+    assert_eq!(granted.lease_id, lease_id);
+    assert_eq!(
+        core.named_leases.get(&request.tenant, "workspace").await?,
+        Some(lease_id)
+    );
+    Ok(())
+}
