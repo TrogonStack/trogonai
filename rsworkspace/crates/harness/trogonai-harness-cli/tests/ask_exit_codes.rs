@@ -142,10 +142,11 @@ fn a_run_that_finishes_inside_max_duration_is_not_cut_short() {
 }
 
 fn time_note_sent(provider: &Provider) -> bool {
-    provider
-        .requests()
-        .iter()
-        .any(|request| request.to_string().contains("This run stops at its time limit in about 60 minutes"))
+    provider.requests().iter().any(|request| {
+        request
+            .to_string()
+            .contains("This run stops at its time limit in about 60 minutes")
+    })
 }
 
 #[test]
@@ -166,7 +167,12 @@ fn a_run_without_max_duration_is_told_of_no_limit() {
 
     assert_eq!(code(&output), 0, "stderr={}", String::from_utf8_lossy(&output.stderr));
     assert!(!time_note_sent(&provider));
-    assert!(!provider.requests().iter().any(|request| request.to_string().contains("time limit")));
+    assert!(
+        !provider
+            .requests()
+            .iter()
+            .any(|request| request.to_string().contains("time limit"))
+    );
 }
 
 fn contract_ask(profile: &Profile, args: &[&str]) -> Output {

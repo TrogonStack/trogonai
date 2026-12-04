@@ -949,9 +949,9 @@ async fn run_step_loop(
                     tracer: seams.tracer,
                     surface: seams.surface,
                     contract_guidance: config.contract.current().as_deref().map(crate::contract_gate::guidance),
-                    time_guidance: config.run_clock.and_then(|clock| {
-                        clock.guidance_on_change(&mut state.run_time_told, seams.clock.elapsed())
-                    }),
+                    time_guidance: config
+                        .run_clock
+                        .and_then(|clock| clock.guidance_on_change(&mut state.run_time_told, seams.clock.elapsed())),
                 },
                 state,
                 open.turn_id,
