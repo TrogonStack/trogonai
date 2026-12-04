@@ -3,7 +3,7 @@ use trogon_sandbox_contract::{DomainRule, DomainRuleAction, MatchRule, NetworkPo
 mod constants;
 mod network_policy_validation_error;
 
-use constants::MAX_POLICY_ENTRIES;
+use constants::{MAX_POLICY_ENTRIES, MAX_REQUEST_RULE_CONDITIONS};
 
 pub use network_policy_validation_error::NetworkPolicyValidationError;
 
@@ -15,13 +15,16 @@ pub use network_policy_validation_error::NetworkPolicyValidationError;
 /// or denied domain that can never decide a connection is refused too (see
 /// [`NetworkPolicy::first_shadowed_rule`]): its author meant it to do something.
 /// So is a policy with more than [`MAX_POLICY_ENTRIES`] entries in any of its
-/// lists, which keeps that check, quadratic in the entries, cheap.
+/// lists, or a request rule with more than [`MAX_REQUEST_RULE_CONDITIONS`]
+/// domains, methods or headers, which keeps that check, quadratic in the
+/// entries, cheap.
 pub fn validate_network_policy(policy: &NetworkPolicy) -> Result<(), NetworkPolicyValidationError> {
     let NetworkPolicy::UserDefined {
         rules,
         allow_ranges,
         deny_ranges,
         denied_domains,
+        request_rules,
         ..
     } = policy
     else {
@@ -32,6 +35,7 @@ pub fn validate_network_policy(policy: &NetworkPolicy) -> Result<(), NetworkPoli
         ("allow_ranges", allow_ranges.len()),
         ("deny_ranges", deny_ranges.len()),
         ("denied_domains", denied_domains.len()),
+        ("request_rules", request_rules.len()),
     ] {
         if count > MAX_POLICY_ENTRIES {
             return Err(NetworkPolicyValidationError::TooManyEntries {
@@ -39,6 +43,21 @@ pub fn validate_network_policy(policy: &NetworkPolicy) -> Result<(), NetworkPoli
                 count,
                 max: MAX_POLICY_ENTRIES,
             });
+        }
+    }
+    for rule in request_rules {
+        for (list, count) in [
+            ("request rule domains", rule.domains.len()),
+            ("request rule methods", rule.methods.len()),
+            ("request rule headers", rule.headers.len()),
+        ] {
+            if count > MAX_REQUEST_RULE_CONDITIONS {
+                return Err(NetworkPolicyValidationError::TooManyEntries {
+                    list,
+                    count,
+                    max: MAX_REQUEST_RULE_CONDITIONS,
+                });
+            }
         }
     }
     if let Some(shadowed) = policy.first_shadowed_rule() {

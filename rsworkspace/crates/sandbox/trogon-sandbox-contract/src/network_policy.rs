@@ -44,7 +44,9 @@ impl NetworkPolicy {
     /// - a rule a denied domain covers;
     /// - a rule an earlier rule covers;
     /// - a rule for a single address a deny range holds;
-    /// - an allow range that lies inside a deny range.
+    /// - an allow range that lies inside a deny range;
+    /// - a request rule an earlier request rule matches every request of, since the first matching request rule
+    ///   decides.
     ///
     /// An IPv4-mapped range counts as the IPv4 range it spells (see [`IpRange`]). Other IPv6 forms that carry IPv4
     /// addresses, such as NAT64 or 6to4 ranges, are compared as IPv6, so one inside an IPv4 deny range is not found,
@@ -58,6 +60,7 @@ impl NetworkPolicy {
             allow_ranges,
             deny_ranges,
             denied_domains,
+            request_rules,
             ..
         } = self
         else {
@@ -129,6 +132,14 @@ impl NetworkPolicy {
                     deny,
                     deny_range: denied.clone(),
                 });
+            }
+        }
+        for (covered, rule) in request_rules.iter().enumerate() {
+            if let Some(by) = request_rules[..covered]
+                .iter()
+                .position(|earlier| rule.is_covered_by(earlier))
+            {
+                return Some(ShadowedRule::RequestRule { covered, by });
             }
         }
         None
