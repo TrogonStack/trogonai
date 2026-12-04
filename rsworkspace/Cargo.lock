@@ -12497,8 +12497,10 @@ dependencies = [
  "chrono",
  "clap",
  "futures",
+ "hex",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -12509,10 +12511,13 @@ dependencies = [
  "trogon-sandbox-contract",
  "trogon-sandbox-credential-broker",
  "trogon-sandbox-credential-client",
+ "trogon-sandbox-docker-worker",
  "trogon-sandbox-oci",
  "trogon-sandbox-protocol",
  "trogon-sandbox-substrate-worker",
  "trogon-std",
+ "wiremock",
+ "zeroize",
 ]
 
 [[package]]
