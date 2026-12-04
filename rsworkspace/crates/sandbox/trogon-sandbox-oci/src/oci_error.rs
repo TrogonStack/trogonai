@@ -28,6 +28,10 @@ pub enum OciError {
     #[error("registry unreachable: {0}")]
     Unreachable(String),
 
+    /// A request that changes the registry was sent but got no answer in time, so it may still take effect.
+    #[error("registry did not answer: {0}")]
+    Unanswered(String),
+
     /// The registry answered that it cannot serve the request now: a server error, a request timeout, or too many
     /// requests.
     #[error("registry unavailable: {0}")]
@@ -99,7 +103,10 @@ impl OciError {
     pub fn is_transient(&self) -> bool {
         matches!(
             self,
-            Self::Unreachable(_) | Self::Unavailable(_) | Self::Network(OciDistributionError::RequestError(_))
+            Self::Unreachable(_)
+                | Self::Unanswered(_)
+                | Self::Unavailable(_)
+                | Self::Network(OciDistributionError::RequestError(_))
         )
     }
 }

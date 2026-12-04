@@ -39,15 +39,19 @@ impl OciClient {
         let body = response.text().await.unwrap_or_default();
         let snippet: String = body.chars().take(ERROR_BODY_SNIPPET_CHARS).collect();
         let code = status.as_u16();
-        Err(OciError::from_status(
-            code,
-            format!("delete manifest {} returned HTTP {code}: {snippet}", target.digest),
-        ))
+        let message = format!("delete manifest {} returned HTTP {code}: {snippet}", target.digest);
+        // A gateway that gave up on the registry does not know whether the delete was applied.
+        if matches!(code, 502 | 504) {
+            return Err(OciError::Unanswered(message));
+        }
+        Err(OciError::from_status(code, message))
     }
 }
 
 fn request_error(error: reqwest::Error) -> OciError {
-    if error.is_timeout() || error.is_connect() {
+    if error.is_timeout() {
+        OciError::Unanswered(format!("delete request timed out: {}", error.without_url()))
+    } else if error.is_connect() {
         OciError::Unreachable(format!("delete request failed: {}", error.without_url()))
     } else {
         OciError::RegistryRejected(format!("delete request failed: {}", error.without_url()))

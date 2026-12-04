@@ -198,14 +198,14 @@ async fn removing_another_tenants_snapshot_reads_as_not_found_and_keeps_it() -> 
     Ok(())
 }
 
-/// Fails its first delete, as a registry that briefly answers 503 would, then deletes.
-struct FlakyDeleter(AtomicBool);
+/// Fails its first delete with the given error, then deletes.
+struct FlakyDeleter(AtomicBool, fn() -> trogon_sandbox_oci::OciError);
 
 #[async_trait::async_trait]
 impl crate::snapshot_catalog::ArtifactDeleter for FlakyDeleter {
     async fn delete(&self, _artifact: &OciArtifactRef) -> Result<(), crate::snapshot_catalog::ArtifactDeleteError> {
         if self.0.swap(false, Ordering::SeqCst) {
-            return Err(trogon_sandbox_oci::OciError::Unavailable("HTTP 503".to_owned()).into());
+            return Err((self.1)().into());
         }
         Ok(())
     }
@@ -219,7 +219,9 @@ async fn a_deletion_the_registry_refused_once_finishes_on_retry_and_frees_the_te
     let event = sample_event(&quota, 500).await?;
     handle_snapshot_published(live.as_ref(), &quota, event.clone(), SnapshotCaps::default()).await;
     let store = quota.snapshot_store().ok_or("snapshot store")?;
-    let deleter = FlakyDeleter(AtomicBool::new(true));
+    let deleter = FlakyDeleter(AtomicBool::new(true), || {
+        trogon_sandbox_oci::OciError::Unavailable("HTTP 503".to_owned())
+    });
 
     let first = remove_accounted_snapshot(&store, live.as_ref(), &deleter, &event.tenant, &event.digest).await;
     assert!(matches!(first, Err(SnapshotRemovalError::Delete(_))), "{first:?}");
@@ -234,6 +236,35 @@ async fn a_deletion_the_registry_refused_once_finishes_on_retry_and_frees_the_te
             .reserve(&event.tenant, &LeaseId::new("next"), "next-capture")
             .await
             .is_ok()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_deletion_that_got_no_answer_keeps_its_claim() -> Result<(), Box<dyn std::error::Error>> {
+    let live = InMemoryLiveSnapshotStore::new();
+    let quota = InMemoryQuotaStore::new();
+    let event = sample_event(&quota, 500).await?;
+    handle_snapshot_published(live.as_ref(), &quota, event.clone(), SnapshotCaps::default()).await;
+    let store = quota.snapshot_store().ok_or("snapshot store")?;
+    let deleter = FlakyDeleter(AtomicBool::new(true), || {
+        trogon_sandbox_oci::OciError::Unanswered("timed out".to_owned())
+    });
+
+    let first = remove_accounted_snapshot(&store, live.as_ref(), &deleter, &event.tenant, &event.digest).await;
+    assert!(matches!(first, Err(SnapshotRemovalError::Delete(_))), "{first:?}");
+
+    // The delete may still land, so the digest must not be captured and pushed again meanwhile.
+    let retried = remove_accounted_snapshot(&store, live.as_ref(), &deleter, &event.tenant, &event.digest).await;
+    assert!(
+        matches!(retried, Err(SnapshotRemovalError::ClaimRefused(_))),
+        "{retried:?}"
+    );
+    assert!(
+        store
+            .reserve(&event.tenant, &LeaseId::new("next"), "next-capture")
+            .await
+            .is_err()
     );
     Ok(())
 }
