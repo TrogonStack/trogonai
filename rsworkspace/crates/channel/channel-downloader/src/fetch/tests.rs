@@ -30,6 +30,18 @@ async fn a_body_of_exactly_the_limit_is_read_whole() {
     assert_eq!(bytes, b"abcdefgh");
 }
 
+/// A platform that overstates a file's size does not make the buffer larger
+/// than the limit.
+#[tokio::test]
+async fn an_overstated_size_allocates_no_more_than_the_limit() {
+    let chunks: [Chunk; 1] = [Ok(b"abc")];
+    let bytes = collect(stream::iter(chunks), 1_000_000, 8)
+        .await
+        .expect("within the limit");
+    assert_eq!(bytes, b"abc");
+    assert!(bytes.capacity() <= 8, "{}", bytes.capacity());
+}
+
 /// A body cut short is worth another delivery, and what arrived is not a file.
 #[tokio::test]
 async fn a_body_that_breaks_off_is_transient() {

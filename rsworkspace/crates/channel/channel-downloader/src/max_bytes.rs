@@ -14,6 +14,15 @@ impl MaxBytes {
         Self(bytes)
     }
 
+    /// `mib` mebibytes, for a platform's default. Zero, which no platform
+    /// means, is the smallest limit there is, one byte.
+    pub const fn mebibytes(mib: u64) -> Self {
+        match NonZeroU64::new(mib.saturating_mul(1024 * 1024)) {
+            Some(bytes) => Self(bytes),
+            None => Self(NonZeroU64::MIN),
+        }
+    }
+
     pub fn get(self) -> u64 {
         self.0.get()
     }

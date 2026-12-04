@@ -55,9 +55,9 @@ pub trait FetchFile {
 }
 
 /// Read `body` whole, or stop at the chunk that takes it past `max`. The
-/// `reported` size only sizes the buffer: a platform may leave it out or
-/// understate it, so what arrives is what is counted. A body that breaks off
-/// is transient.
+/// `reported` size only sizes the buffer, and never past `max`, so a platform
+/// that overstates a file cannot make it allocate beyond the limit; what
+/// arrives is what is counted. A body that breaks off is transient.
 pub async fn collect<E: std::error::Error + 'static>(
     body: impl Stream<Item = Result<impl AsRef<[u8]>, E>>,
     reported: u64,
