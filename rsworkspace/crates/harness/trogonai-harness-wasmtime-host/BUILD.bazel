@@ -49,6 +49,7 @@ workspace_crate(
         "failure_modes": {"tags": ["manual"]},
         "guest_journal": {"tags": ["manual"]},
         "guest_queue_crash_acceptance": {"tags": ["manual"]},
+        "headless_acp_process": {"tags": ["manual"]},
         "headless_file_rules": {"tags": ["manual"]},
         "headless_mode": {"tags": ["manual"]},
         "http_tool": {"tags": ["manual"]},
