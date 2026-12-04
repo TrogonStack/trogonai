@@ -3,8 +3,8 @@ use std::error::Error;
 use super::*;
 use trogon_sandbox_contract::{
     AllowRange, CredentialInjection, CredentialProvider, CredentialRequest, CredentialScope, CredentialTransform,
-    ForwardUrl, HeaderMatcher, HeaderName, HttpMethod, IpRange, OpaqueTunnelPolicy, PullSecretId, QueryMatcher,
-    RequestForward,
+    DomainPattern, ForwardUrl, HeaderMatcher, HeaderName, HttpMethod, IpRange, OpaqueTunnelPolicy, PullSecretId,
+    QueryMatcher, RequestForward,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -170,4 +170,41 @@ fn malformed_ranges_and_forward_urls_are_unrepresentable() {
     assert!(IpRange::new("10.0.0.0/999").is_err());
     assert!(ForwardUrl::new("https://x.example.com/?q=1").is_err());
     assert!(ForwardUrl::new("https://x.example.com/#frag").is_err());
+}
+
+#[test]
+fn a_rule_an_earlier_rule_shadows_is_refused_naming_both() -> TestResult {
+    let rule = |domain: &str| -> Result<DomainRule, Box<dyn Error>> {
+        Ok(DomainRule {
+            domain: DomainPattern::new(domain)?,
+            action: DomainRuleAction::PassThrough,
+        })
+    };
+    let policy = policy(vec![rule("*.example.com")?, rule("api.example.com")?], vec![], vec![]);
+    let err = validate_network_policy(&policy).err().ok_or("expected a refusal")?;
+    assert!(matches!(err, NetworkPolicyValidationError::ShadowedRule(_)));
+    let message = err.to_string();
+    assert!(message.contains("rules[1] (\"api.example.com\")"), "{message}");
+    assert!(message.contains("rules[0] (\"*.example.com\")"), "{message}");
+    Ok(())
+}
+
+#[test]
+fn a_policy_with_too_many_rules_is_refused_before_it_is_compared() -> TestResult {
+    let rules = (0..=constants::MAX_POLICY_ENTRIES)
+        .map(|n| {
+            Ok(DomainRule {
+                domain: DomainPattern::new(&format!("host{n}.example.com"))?,
+                action: DomainRuleAction::PassThrough,
+            })
+        })
+        .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
+    let err = validate_network_policy(&policy(rules, vec![], vec![]))
+        .err()
+        .ok_or("expected a refusal")?;
+    assert!(matches!(
+        err,
+        NetworkPolicyValidationError::TooManyEntries { list: "rules", .. }
+    ));
+    Ok(())
 }

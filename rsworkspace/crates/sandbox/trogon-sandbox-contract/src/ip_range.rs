@@ -2,6 +2,7 @@ use std::fmt;
 use std::net::IpAddr;
 use std::str::FromStr;
 
+use ipnet::IpNet;
 use serde::{Deserialize, Serialize};
 
 use crate::IpRangeError;
@@ -44,6 +45,24 @@ impl IpRange {
     /// The number of leading bits the range fixes.
     pub fn prefix_len(&self) -> u8 {
         self.prefix_len
+    }
+
+    /// Whether the range holds `address`. An address of the other family is never held, so an IPv6 address that
+    /// carries an IPv4 one, such as `::ffff:10.0.0.1`, is not inside `10.0.0.0/8`.
+    pub fn contains(&self, address: IpAddr) -> bool {
+        self.net().is_some_and(|net| net.contains(&address))
+    }
+
+    /// Whether every address of this range is also in `other`, which must be of the same family.
+    pub fn is_within(&self, other: &Self) -> bool {
+        match (self.net(), other.net()) {
+            (Some(net), Some(outer)) => outer.contains(&net),
+            _ => false,
+        }
+    }
+
+    fn net(&self) -> Option<IpNet> {
+        IpNet::new(self.address, self.prefix_len).ok()
     }
 }
 
