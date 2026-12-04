@@ -482,3 +482,90 @@ fn a_recovery_leaves_a_pointer_alone_when_it_already_names_another_session() {
         "recovering one session must not take another out of the pointer"
     );
 }
+
+fn append(session: &mut WritableSession, harness: &Harness, event: crate::event_log::Event, at_ms: i64) {
+    block_on(session.append_event(
+        event,
+        UnixMillis::new(at_ms),
+        crate::log::FailedTailDisposition::RetryExpectedTail,
+        &crate::log::Options::default(),
+        &harness.host(),
+    ))
+    .expect("a commit that lands");
+}
+
+#[test]
+fn a_bookkeeping_commit_leaves_the_pointer_until_the_run_settles() {
+    let store = Home::new().store();
+    let harness = Harness::new();
+    let mut session = start_with_latest(&store, &harness);
+
+    append(
+        &mut session,
+        &harness,
+        crate::event_log::Event::RecoveryCheckpointCleared,
+        200,
+    );
+
+    assert_eq!(session.state().updated_at, UnixMillis::new(200));
+    assert!(
+        String::from_utf8(log_bytes(&session))
+            .expect("a text event log")
+            .contains("recovery_checkpoint_cleared"),
+        "the bookkeeping frame is durable in the log"
+    );
+    let pointer = latest_snapshot(&store).expect("a ready latest pointer");
+    assert_eq!(pointer.session_id.as_str(), "s1");
+    assert_eq!(
+        pointer.updated_at,
+        UnixMillis::new(100),
+        "the pointer is left where the last listing commit put it"
+    );
+
+    block_on(session.publish_listing_if_behind(&crate::log::Options::default(), &harness.host()));
+    assert_ready_latest_matches(&store, &session);
+}
+
+#[test]
+fn a_turn_after_bookkeeping_brings_the_pointer_up_with_it() {
+    let store = Home::new().store();
+    let harness = Harness::new();
+    let mut session = start_with_latest(&store, &harness);
+
+    append(
+        &mut session,
+        &harness,
+        crate::event_log::Event::RecoveryCheckpointCleared,
+        200,
+    );
+    let turn = cancelled_turn_event(&session);
+    append(&mut session, &harness, turn, 300);
+
+    assert_ready_latest_matches(&store, &session);
+    block_on(session.publish_listing_if_behind(&crate::log::Options::default(), &harness.host()));
+    assert_ready_latest_matches(&store, &session);
+}
+
+#[test]
+fn a_bookkeeping_commit_still_takes_the_pointer_back_from_another_session() {
+    let store = Home::new().stored("s2", 150).store();
+    let harness = Harness::new();
+    let mut session = start_with_latest(&store, &harness);
+    block_on(publish_latest_pointer(
+        &store,
+        &state("s2", 150),
+        InitialIndexEffect::Maintain,
+        &harness.wait(),
+    ))
+    .expect("another run takes the pointer");
+    assert_eq!(pointed_at(&store).as_deref(), Some("s2"));
+
+    append(
+        &mut session,
+        &harness,
+        crate::event_log::Event::RecoveryCheckpointCleared,
+        200,
+    );
+
+    assert_ready_latest_matches(&store, &session);
+}

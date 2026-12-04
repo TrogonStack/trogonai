@@ -1662,20 +1662,23 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
     }
 
     /// Writes the whole session down once, when a replacement that never
-    /// landed says it has to be.
+    /// landed says it has to be, and otherwise brings the session listing up to
+    /// whatever bookkeeping commits left it behind.
     ///
     /// `clear_recovery_checkpoint` is false there and stays false here: a run that is closing must not throw away the checkpoint a `--continue-recovery` would answer from.
     async fn flush_final_ask_state(&self) {
-        let owes_replacement = self
+        let Some(owes_replacement) = self
             .writable
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
-            .is_some_and(NativeWritableSession::needs_final_state_replacement);
-        if !owes_replacement {
+            .map(NativeWritableSession::needs_final_state_replacement)
+        else {
             return;
-        }
-        if let Err(error) = self.commit_ask_state_replacement(false).await {
+        };
+        if !owes_replacement {
+            self.publish_ask_listing_if_behind().await;
+        } else if let Err(error) = self.commit_ask_state_replacement(false).await {
             self.tracer
                 .log("session", &format!("failed to flush ask session state err={error}"));
         }

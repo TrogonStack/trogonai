@@ -9,6 +9,7 @@ use crate::constants::RECOVERY_ATTEMPTS;
 use std::sync::{Arc, OnceLock};
 
 use trogonai_harness_host::{CancelToken, Clock, Timer};
+use trogonai_harness_types::SessionId;
 
 use crate::durable_state::DurableSessionState;
 use crate::latest_pointer::{
@@ -119,6 +120,10 @@ impl CommitLifecycle for LatestPointerLifecycle {
             let _ = observation.set(self.cache.prior_ready());
         }
         Ok(())
+    }
+
+    async fn already_names(&self, session_id: &SessionId, workspace_root: &WorkspaceRoot) -> bool {
+        self.cache.names(session_id, workspace_root).await
     }
 
     async fn publish(&mut self, state: &DurableSessionState) -> Result<(), CommitLifecycleError> {

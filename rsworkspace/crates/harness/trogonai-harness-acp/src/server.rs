@@ -1831,7 +1831,8 @@ impl<Transport> ServerState<Transport> {
     }
 
     /// Replaces the session's durable state with what the session runtime
-    /// now holds, when a failed tail left the log owing a replacement.
+    /// now holds, when a failed tail left the log owing a replacement, and
+    /// otherwise brings the session listing up to the session.
     ///
     /// The web core's session has no writable log, so it returns at the same
     /// check.
@@ -1848,6 +1849,9 @@ impl<Transport> ServerState<Transport> {
             return Ok(());
         };
         if !writable.needs_final_state_replacement() {
+            writable
+                .publish_listing_if_behind(&self.host.log_options, &self.host.session_host())
+                .await;
             return Ok(());
         }
         let mut current = writable.state().clone();
