@@ -25,5 +25,5 @@ mod serve;
 pub use downloader::{DownloadError, Downloader, Handled, Settled};
 pub use fetch::{FetchError, FetchFile, collect};
 pub use max_bytes::MaxBytes;
-pub use media_message::{MediaMessage, ParseMedia};
+pub use media_message::{MediaFile, MediaMessage, ParseMedia};
 pub use serve::{Platform, serve};

@@ -1,5 +1,27 @@
 use trogon_channel::{Attachment, PlatformUserId, SafeToken};
 
+/// One file a message carries: what the bridge announces, and how to fetch it.
+#[derive(Clone)]
+pub struct MediaFile {
+    /// The attachment as the bridge announces it; its handle names the file's
+    /// record.
+    pub attachment: Attachment,
+    /// What the platform's [`FetchFile`](crate::FetchFile) redeems: the handle
+    /// itself for Telegram, a download URL for platforms that serve files by
+    /// URL. Read only by the fetcher, never stored, logged or debug-printed.
+    pub source: String,
+}
+
+/// The source is left out: a download URL may be signed, opening the file for
+/// whoever holds it.
+impl std::fmt::Debug for MediaFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MediaFile")
+            .field("attachment", &self.attachment)
+            .finish_non_exhaustive()
+    }
+}
+
 /// The files one raw platform message carries, and where they were sent.
 #[derive(Debug, Clone)]
 pub struct MediaMessage {
@@ -11,7 +33,7 @@ pub struct MediaMessage {
     /// bridge may yet open an unlinked chat for them.
     pub sender: Option<PlatformUserId>,
     /// Every file in the message, each fetched and recorded on its own.
-    pub attachments: Vec<Attachment>,
+    pub files: Vec<MediaFile>,
 }
 
 /// A platform's reading of its own raw messages: the only thing the

@@ -7,13 +7,11 @@ use async_nats::jetstream::{AckKind, Message};
 use channel_acp_port::{DeliveryLimit, GroupAdmission, interval_after, one_line};
 use tokio::sync::Semaphore;
 use tracing::{info, warn};
-use trogon_channel::{
-    Attachment, ChannelAccount, ChannelStore, ChannelStoreError, Endpoint, MediaKey, MediaRecord, MediaWrite,
-};
+use trogon_channel::{ChannelAccount, ChannelStore, ChannelStoreError, Endpoint, MediaKey, MediaRecord, MediaWrite};
 use trogon_nats::jetstream::{ClaimResolveError, ClaimResolver, ObjectStoreGet, ObjectStorePut};
 
 use crate::fetch::{FetchError, FetchFile};
-use crate::media_message::{MediaMessage, ParseMedia};
+use crate::media_message::{MediaFile, MediaMessage, ParseMedia};
 
 /// What became of one raw message.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,7 +150,7 @@ where
                 return Ok(Handled::Unreadable);
             }
         };
-        if message.attachments.is_empty() {
+        if message.files.is_empty() {
             return Ok(Handled::NoMedia);
         }
         let endpoint = self.account.endpoint_for(&message.chat);
@@ -171,10 +169,10 @@ where
         // failing does not hold the others back; a redelivery finds those
         // recorded and fetches only what is left. It waits as long as the
         // longest wait any file was asked for.
-        let mut settled = Vec::with_capacity(message.attachments.len());
+        let mut settled = Vec::with_capacity(message.files.len());
         let mut retry: Option<Duration> = None;
-        for attachment in &message.attachments {
-            match self.settle_file(&endpoint, attachment, delivered).await? {
+        for file in &message.files {
+            match self.settle_file(&endpoint, file, delivered).await? {
                 Attempt::Settled(outcome) => settled.push(outcome),
                 Attempt::Retry(after) => retry = retry.max(Some(after)),
             }
@@ -185,12 +183,8 @@ where
         })
     }
 
-    async fn settle_file(
-        &self,
-        endpoint: &Endpoint,
-        attachment: &Attachment,
-        delivered: i64,
-    ) -> Result<Attempt, Failure<S>> {
+    async fn settle_file(&self, endpoint: &Endpoint, file: &MediaFile, delivered: i64) -> Result<Attempt, Failure<S>> {
+        let attachment = &file.attachment;
         let handle = &attachment.platform_ref;
         let key = MediaKey::of(endpoint, handle);
         if self.store.media_recorded(&key).await? {
@@ -205,7 +199,7 @@ where
             };
             failed(one_line(&too_large))
         } else {
-            match self.files.fetch(handle, self.max_bytes).await {
+            match self.files.fetch(file, self.max_bytes).await {
                 Ok(bytes) => {
                     let object_ref = key.to_string();
                     let size = u64::try_from(bytes.len()).unwrap_or(u64::MAX);

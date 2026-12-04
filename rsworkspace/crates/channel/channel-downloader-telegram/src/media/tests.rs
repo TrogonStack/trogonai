@@ -37,9 +37,11 @@ async fn a_file_is_read_with_its_chat_and_its_sender() {
 
     assert_eq!(message.chat, SafeToken::from(-100_i64));
     assert_eq!(message.sender, Some(PlatformUserId::from(42_u64)));
-    let [attachment] = message.attachments.as_slice() else {
-        panic!("{:?}", message.attachments);
+    let [file] = message.files.as_slice() else {
+        panic!("{:?}", message.files);
     };
+    assert_eq!(file.source, "doc-1", "a file_id is redeemed as it is");
+    let attachment = &file.attachment;
     assert_eq!(attachment.kind, AttachmentKind::Document);
     assert_eq!(attachment.platform_ref.as_str(), "doc-1");
     assert_eq!(attachment.size, Some(8));

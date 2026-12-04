@@ -15,8 +15,8 @@ mod fetch;
 mod media;
 
 use {
-    channel_acp_port::{BridgeSettings, non_blank_var},
-    channel_downloader::constants::{MAX_BYTES_VAR, REQUEST_TIMEOUT},
+    channel_acp_port::BridgeSettings,
+    channel_downloader::constants::REQUEST_TIMEOUT,
     channel_downloader::{MaxBytes, Platform, serve},
     channel_telegram::PLATFORM,
     constants::{BOT_API_MAX_BYTES, INBOUND_DURABLE},
@@ -32,12 +32,7 @@ use {
 #[cfg_attr(coverage_nightly, coverage(off))]
 async fn main() -> anyhow::Result<()> {
     let settings = BridgeSettings::from_env(&SystemEnv, &PLATFORM)?;
-    let max_bytes = match non_blank_var(&SystemEnv, MAX_BYTES_VAR) {
-        Some(raw) => raw
-            .parse::<MaxBytes>()
-            .map_err(|e| anyhow::anyhow!("{MAX_BYTES_VAR} must be a positive number of bytes: {e}"))?,
-        None => BOT_API_MAX_BYTES,
-    };
+    let max_bytes = MaxBytes::from_env(&SystemEnv, BOT_API_MAX_BYTES)?;
     trogon_telemetry::init_logger(ServiceName::ChannelDownloaderTelegram, [], &SystemEnv, &SystemFs);
 
     info!(max_bytes = max_bytes.get(), "Telegram media downloader starting");
@@ -49,6 +44,7 @@ async fn main() -> anyhow::Result<()> {
             media: &TelegramMedia,
             files: &files,
             max_bytes,
+            filter_subjects: &[],
         },
     )
     .await;
