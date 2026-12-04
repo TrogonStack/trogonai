@@ -29,11 +29,11 @@ uuid = { workspace = true }
 sha2 = { workspace = true }
 hex = { workspace = true }
 testcontainers-modules = { workspace = true, optional = true }
-rcgen = { version = "=0.14.8", default-features = false, features = ["aws_lc_rs", "pem"], optional = true }
+rcgen = { workspace = true, optional = true }
 tempfile = { workspace = true, optional = true }
 
 [dev-dependencies]
-rcgen = { version = "=0.14.8", default-features = false, features = ["aws_lc_rs", "pem"] }
+rcgen = { workspace = true }
 # Links ring next to aws-lc-rs so tests/tls_handshake.rs always meets the two-provider panic that connect prevents.
 rustls = { workspace = true, features = ["ring"] }
 tempfile = { workspace = true }

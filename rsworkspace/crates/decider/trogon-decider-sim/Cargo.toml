@@ -21,7 +21,7 @@ test-support = ["dep:buffa", "dep:trogon-decider", "dep:trogon-decider-guest-sdk
 
 [dependencies]
 buffa = { workspace = true, optional = true }
-tempfile = "3"
+tempfile = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 trogon-decider = { workspace = true, optional = true }
@@ -40,7 +40,7 @@ trogon-decider-test = { path = "../../../cli/trogon-decider-test" }
 trogon-decider-wit = { workspace = true, features = ["host"] }
 trogon-scheduler-domain = { path = "../../scheduler/trogon-scheduler-domain" }
 wasmtime = { version = "=49.0.7", default-features = false, features = ["anyhow", "component-model", "runtime", "cranelift"] }
-wat = "1"
+wat = { workspace = true }
 
 [[test]]
 name = "schedules"

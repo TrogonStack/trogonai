@@ -30,7 +30,7 @@ url = { workspace = true, optional = true }
 buffa = { workspace = true }
 buffa-types = { workspace = true }
 bytes = { workspace = true }
-chrono = { version = "0.4", features = ["serde"] }
+chrono = { workspace = true, features = ["serde"] }
 chrono-tz = { workspace = true }
 cron = "0.17"
 futures = { workspace = true }
@@ -56,7 +56,7 @@ opentelemetry_sdk = { workspace = true }
 proptest = "1"
 serde_json = { workspace = true }
 sqlx = { workspace = true }
-testcontainers-modules = { version = "0.15", features = ["nats", "postgres"] }
+testcontainers-modules = { workspace = true, features = ["postgres"] }
 time = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
 trogon-decider = { workspace = true, features = ["test-support"] }

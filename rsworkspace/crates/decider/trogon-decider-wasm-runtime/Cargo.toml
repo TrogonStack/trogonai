@@ -34,11 +34,11 @@ wasmtime = { version = "=49.0.7", default-features = false, features = ["anyhow"
 async-nats = { workspace = true, features = ["jetstream", "kv", "server_2_10", "server_2_12"] }
 buffa = { workspace = true }
 buffa-types = { workspace = true }
-chrono = { version = "0.4" }
+chrono = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 trogon-decider-nats = { workspace = true }
 trogon-decider-runtime = { workspace = true, features = ["test-support"] }
 trogon-nats = { workspace = true, features = ["test-support"] }
 trogonai-proto = { path = "../../platform/trogonai-proto", default-features = false, features = ["schedules"] }
 uuid = { workspace = true }
-wat = "1"
+wat = { workspace = true }
