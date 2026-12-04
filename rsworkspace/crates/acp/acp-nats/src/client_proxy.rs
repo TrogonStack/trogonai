@@ -1,8 +1,9 @@
 use crate::acp_prefix::AcpPrefix;
 use crate::client_handler::ClientHandler;
+use crate::constants::{RESUME_BACKOFF_MAX, RESUME_BACKOFF_MIN, STORE_ATTEMPT_TIMEOUT};
 use crate::ext_method_name::ExtMethodName;
-use crate::nats::client_ops;
 use crate::nats::StreamAssignment;
+use crate::nats::client_ops;
 use crate::nats::{FlushClient, PublishClient, RequestClient, headers_with_trace_context};
 use crate::session_id::AcpSessionId;
 use crate::wire::{encode_notification, merge_jsonrpc_headers};
@@ -15,7 +16,6 @@ use agent_client_protocol::v1::schema::{
     WriteTextFileResponse,
 };
 use agent_client_protocol::{Error, ErrorCode, Result};
-use crate::constants::{RESUME_BACKOFF_MAX, RESUME_BACKOFF_MIN, STORE_ATTEMPT_TIMEOUT};
 use async_nats::jetstream::publish::PublishAck;
 use async_nats::jetstream::response::Response;
 use std::time::Duration;
@@ -100,7 +100,10 @@ impl<N: RequestClient + PublishClient + FlushClient> NatsClientProxy<N> {
     ) -> Result<()> {
         let encoded = encode_notification(method, args).map_err(to_acp_error)?;
         let mut headers = merge_jsonrpc_headers(headers_with_trace_context(), encoded.headers);
-        headers.insert(async_nats::header::NATS_MESSAGE_ID, uuid::Uuid::new_v4().to_string().as_str());
+        headers.insert(
+            async_nats::header::NATS_MESSAGE_ID,
+            uuid::Uuid::new_v4().to_string().as_str(),
+        );
         let subject = subject.to_string();
         let deadline = tokio::time::Instant::now() + self.timeout;
         let mut backoff = RESUME_BACKOFF_MIN;

@@ -44,9 +44,7 @@ fn reads_the_consumer_sequence_in_both_layouts() {
     let original = with_reply(Some("$JS.ACK.ACP_CLIENT_OPS.feed.1.42.7.1700000000000000000.0"));
     assert_eq!(consumer_sequence(&original), Some(7));
 
-    let longer = with_reply(Some(
-        "$JS.ACK._.HASH.ACP_CLIENT_OPS.feed.1.42.7.1700000000000000000.0",
-    ));
+    let longer = with_reply(Some("$JS.ACK._.HASH.ACP_CLIENT_OPS.feed.1.42.7.1700000000000000000.0"));
     assert_eq!(consumer_sequence(&longer), Some(7));
 
     assert_eq!(consumer_sequence(&with_reply(None)), None);

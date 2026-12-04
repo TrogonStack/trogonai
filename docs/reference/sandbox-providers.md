@@ -15,6 +15,7 @@ and which capabilities they advertise. [Sandbox product overview](../product/san
 | <span id="daytona">Daytona</span> | A Daytona sandbox started from a named snapshot. | Stopping the guest preserves files and ends processes. The worker can expose preview ports and run detached commands. Checkpoint and snapshot export are unsupported. [Daytona worker guide](../how-to/sandbox/daytona-worker.md) |
 | <span id="e2b">E2B</span> | An E2B sandbox created from a template. | The worker handles commands, files and terminals. Its native snapshots restore through E2B templates. [Worker documentation][e2b] · [Capability profile][e2b-profile] |
 | <span id="fly">Fly.io</span> | A Fly Machine. | Native volume snapshots require a configured workspace volume. A restore uses the snapshot's region and image. [Worker documentation][fly] |
+| <span id="instabox">InstaBox</span> | A Linux VM created from an InstaBox template. | The worker creates one machine per lease and supports foreground commands, file reads and writes, public HTTPS ports and pause/resume. The baseline does not advertise native snapshots, terminals, file watches or general network-policy controls. [Worker guide](../how-to/sandbox/instabox-worker.md) · [Worker source][instabox] |
 | <span id="modal">Modal</span> | A Modal Sandbox created through the Modal Python SDK. | The worker host needs Python, the Modal SDK and access to the Modal account. The bridge implements commands, file uploads, tunnels and filesystem snapshots. [Worker implementation][modal] |
 | <span id="space">SPACE</span> | A Firecracker microVM reached through the SPACE API. | Commands stream through a separate data-plane endpoint. The worker accepts the default egress policy and refuses port exposure and volumes. [Worker documentation][space] |
 | <span id="vercel">Vercel</span> | A Vercel Sandbox microVM for a supported runtime or a Vercel-native snapshot. | Team plan limits apply to CPU and lease duration. Persistence across pause and resume is an explicit option. Snapshots stay with Vercel. [Worker documentation][vercel] |
@@ -58,6 +59,7 @@ running the checks against the intended backend. [Provider conformance suite][co
 [e2b]: https://github.com/TrogonStack/trogonai/tree/main/rsworkspace/crates/sandbox/trogon-sandbox-e2b-worker
 [e2b-profile]: https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/sandbox/trogon-sandbox-e2b-worker/src/profile.rs
 [fly]: https://github.com/TrogonStack/trogonai/tree/main/rsworkspace/crates/sandbox/trogon-sandbox-fly-worker
+[instabox]: https://github.com/TrogonStack/trogonai/tree/main/rsworkspace/crates/sandbox/trogon-sandbox-instabox-worker
 [hyperlight]: https://github.com/TrogonStack/trogonai/tree/main/rsworkspace/crates/sandbox/trogon-sandbox-hyperlight-worker
 [k8s]: https://github.com/TrogonStack/trogonai/tree/main/rsworkspace/crates/sandbox/trogon-sandbox-k8s-worker
 [k8s-profile]: https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/sandbox/trogon-sandbox-k8s-worker/src/profile.rs

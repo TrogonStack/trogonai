@@ -110,3 +110,14 @@ export function parseImageReference(raw: string): OciImageRef {
   }
   return { registry, repository: remainder, tag: 'latest' };
 }
+
+/**
+ * InstaBox names a configured template rather than an OCI image. Keep the
+ * user's value verbatim so it can be matched against the worker's template.
+ */
+export function parseInstaboxTemplate(raw: string): OciImageRef {
+  if (!raw) {
+    throw new Error('invalid InstaBox template: template must not be empty');
+  }
+  return { registry: '', repository: raw };
+}

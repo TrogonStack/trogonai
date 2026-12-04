@@ -65,6 +65,7 @@ jobs:
           - trogon-sandbox-docker-worker
           - trogon-sandbox-egress-proxy
           - trogon-sandbox-hyperlight-worker
+          - trogon-sandbox-instabox-worker
           - trogon-sandbox-k8s-worker
           - trogon-sandbox-kubevirt-worker
           - trogon-sandbox-modal-worker
@@ -176,6 +177,7 @@ jobs:
           - trogon-sandbox-docker-worker
           - trogon-sandbox-egress-proxy
           - trogon-sandbox-hyperlight-worker
+          - trogon-sandbox-instabox-worker
           - trogon-sandbox-k8s-worker
           - trogon-sandbox-kubevirt-worker
           - trogon-sandbox-modal-worker

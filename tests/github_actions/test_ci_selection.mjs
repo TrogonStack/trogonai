@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
@@ -217,4 +218,41 @@ test('workflow and action steps each run one task owned by that workflow or acti
     }
   }
   assert.equal(fs.existsSync(path.join(root, '.config/mise/tasks/github-actions')), false);
+});
+
+test('InstaBox teardown preserves state until each ownership sweep succeeds', (t) => {
+  const runnerTemp = fs.mkdtempSync(path.join(os.tmpdir(), 'instabox-recovery-'));
+  t.after(() => fs.rmSync(runnerTemp, { recursive: true, force: true }));
+  const bin = path.join(runnerTemp, 'bin');
+  fs.mkdirSync(bin);
+  fs.writeFileSync(path.join(bin, 'docker'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'cargo'), [
+    '#!/bin/sh',
+    'state="${TROGON_SANDBOX_INSTABOX_STATE_DIR##*/}"',
+    'echo "$state" >> "$RUNNER_TEMP/recovered"',
+    'test "$state" != instabox-worker-state',
+    '',
+  ].join('\n'), { mode: 0o755 });
+  const stackState = path.join(runnerTemp, 'instabox-worker-state');
+  const liveState = path.join(runnerTemp, 'instabox-live-state');
+  const dockerState = path.join(runnerTemp, 'docker-worker-state');
+  for (const state of [stackState, liveState, dockerState]) fs.mkdirSync(state);
+  for (const state of [stackState, liveState]) fs.writeFileSync(path.join(state, 'owner'), 'fixture');
+
+  const tasks = path.join(root, '.config/mise/tasks/github/workflows/sandbox-live-verification');
+  const env = { PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: runnerTemp };
+  const teardown = spawnSync('bash', [path.join(tasks, 'teardown')], { cwd: root, env, encoding: 'utf8' });
+  assert.equal(teardown.status, 0, teardown.stderr);
+  assert.ok(fs.existsSync(path.join(stackState, 'owner')));
+  assert.equal(fs.existsSync(dockerState), false);
+
+  const recovery = spawnSync('bash', [path.join(tasks, 'instabox-live')], {
+    cwd: root,
+    env: { ...env, TROGON_SANDBOX_INSTABOX_LIVE_RECOVER_ONLY: '1' },
+    encoding: 'utf8',
+  });
+  assert.equal(recovery.status, 1, recovery.stderr);
+  assert.equal(fs.readFileSync(path.join(runnerTemp, 'recovered'), 'utf8'), 'instabox-worker-state\ninstabox-live-state\n');
+  assert.ok(fs.existsSync(path.join(stackState, 'owner')));
+  assert.equal(fs.existsSync(liveState), false);
 });
