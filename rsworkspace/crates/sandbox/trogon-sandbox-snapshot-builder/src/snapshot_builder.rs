@@ -196,7 +196,7 @@ async fn handle_release(
         ))),
         other => other,
     };
-    if matches!(result, Err(ExportError::Deferred(_))) {
+    if matches!(result, Err(ExportError::Deferred(_) | ExportError::AbandonDeferred(_))) {
         delivery.retry_later().await;
     } else {
         let status = capture_status(&result);

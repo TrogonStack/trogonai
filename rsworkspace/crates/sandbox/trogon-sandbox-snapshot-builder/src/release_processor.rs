@@ -64,7 +64,7 @@ impl ReleaseProcessor {
                     Err(SnapshotAccountingRefusal::UnknownGeneration) => {
                         ExportError::Permanent("snapshot reservation refused: Pending".to_string())
                     }
-                    Err(reason) => ExportError::Deferred(format!("unbound snapshot capture not abandoned: {reason:?}")),
+                    Err(reason) => ExportError::AbandonDeferred(format!("{reason:?}")),
                 });
             }
             Err(reason) => return Err(accounting_failure("snapshot reservation refused", reason)),
@@ -80,9 +80,7 @@ impl ReleaseProcessor {
                 // release stays in the stream and its next delivery abandons the reservation.
                 return Err(match self.accounting.abandon_unexported(&reservation).await {
                     Ok(()) => error,
-                    Err(reason) => ExportError::Deferred(format!(
-                        "unbound snapshot capture not abandoned after {error}: {reason:?}"
-                    )),
+                    Err(reason) => ExportError::AbandonDeferred(format!("{reason:?} after {error}")),
                 });
             }
         };
