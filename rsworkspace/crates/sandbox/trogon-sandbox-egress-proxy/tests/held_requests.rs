@@ -19,7 +19,7 @@ use trogon_sandbox_egress_proxy::decider::{DeciderLimits, DeciderTransport, Deci
 use trogon_sandbox_egress_proxy::ingress::{ListenAddress, Listener, ProxyToken};
 use trogon_sandbox_egress_proxy::server::{BoundAddress, ProxyServer};
 use trogon_sandbox_egress_proxy::tls_ca::{PermittedDomains, SandboxCa, install_default_crypto_provider};
-use trogon_sandbox_egress_proxy::{ActivityLog, HeldRequests, HoldLimits, RequestDecider};
+use trogon_sandbox_egress_proxy::{HeldRequests, HoldLimits, RequestDecider};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -133,7 +133,10 @@ async fn upstream(answer: &'static [u8]) -> TestResult<(u16, Captured)> {
 async fn start(untrusted_port: u16) -> TestResult<(ProxyServer, SocketAddr)> {
     install_default_crypto_provider();
     let lease = LeaseId::new("lease-1".to_string());
-    let activity = Arc::new(ActivityLog::new());
+    let listener = Listener::bind(&ListenAddress::parse("127.0.0.1:0")).await?;
+    let mut builder = ProxyServer::builder(policy()?, SandboxCa::generate(PermittedDomains::from_rules(&[])?)?)
+        .explicit(listener, ProxyToken::new(TOKEN)?);
+    let activity = builder.activity_log();
     let held = Arc::new(HeldRequests::new(lease.clone(), HoldLimits::default()));
     let (questions, waiting) = mpsc::unbounded_channel();
     oracle(Arc::clone(&held), waiting, untrusted_port);
@@ -142,14 +145,9 @@ async fn start(untrusted_port: u16) -> TestResult<(ProxyServer, SocketAddr)> {
         Arc::new(HoldingDecider { held: questions }),
         DeciderLimits::default(),
     )
-    .with_activity(Arc::clone(&activity))
+    .with_activity(activity)
     .holding(held);
-    let listener = Listener::bind(&ListenAddress::parse("127.0.0.1:0")).await?;
-    let server = ProxyServer::builder(policy()?, SandboxCa::generate(PermittedDomains::from_rules(&[])?)?)
-        .explicit(listener, ProxyToken::new(TOKEN)?)
-        .activity(activity)
-        .request_filter(Arc::new(decider))
-        .start()?;
+    let server = builder.request_filter(Arc::new(decider)).start()?;
     let addr = match server.explicit_addr() {
         Some(BoundAddress::Tcp(addr)) => *addr,
         other => return Err(format!("{other:?}").into()),

@@ -88,10 +88,10 @@ The counts live in the proxy process, which serves one lease:
 ## What a decider sees, and requests it holds
 
 A decider answers questions one at a time, so on its own it cannot tell an
-upload that follows a read of untrusted content from an ordinary one. Give the
-`ProxyServer` and the decider the same `ActivityLog` and each `DecideRequest`
-and `RequestDecideRequest` carries an `activity` summary of what the lease did
-recently, per destination:
+upload that follows a read of untrusted content from an ordinary one. Hand a
+decider the log `ProxyServerBuilder::activity_log` returns and each
+`DecideRequest` and `RequestDecideRequest` carries an `activity` summary of what
+the lease did recently, per destination:
 
 | Field | Holds |
 | --- | --- |
@@ -104,9 +104,9 @@ recently, per destination:
 
 The summary lists the 32 destinations seen most recently, first to last, and
 counts the rest in `omitted`. The log itself is in memory, keeps at most 256
-destinations and forgets the one seen longest ago. The daemon keeps one for its
-destination decider, and `trogon-sandbox-policy-exec` keeps one for its request
-decider.
+destinations and forgets the one seen longest ago. The daemon keeps one for
+whichever deciders it runs, and `trogon-sandbox-policy-exec` keeps one for its
+request decider.
 
 A `RequestDecider` given `HeldRequests` offers a `hold` ticket with each
 question while it has room:
@@ -132,6 +132,18 @@ A body past the byte limit is refused instead of held. A verdict settles only
 the request it names and cannot change the policy. An upstream connection the
 proxy opened before the request may time out while the request is held; the
 request then fails rather than reaching the upstream.
+
+The daemon runs a request decider, and holds, when its environment asks for
+them. Both use the NATS server and lease of `EGRESS_PROXY_VIOLATION_NATS_URL`
+and `EGRESS_PROXY_LEASE_ID`.
+
+| Variable | Sets |
+| --- | --- |
+| `EGRESS_PROXY_REQUEST_DECIDER_TIMEOUT_MS` | Turns the request decider on, and how long to wait for its answer. |
+| `EGRESS_PROXY_REQUEST_DECIDER_MAX_IN_FLIGHT` | How many requests may await it at once (16 unless set). |
+| `EGRESS_PROXY_HOLD_TIMEOUT_MS` | Turns holds on, and how long a held request waits for its verdict. Needs the request decider. |
+| `EGRESS_PROXY_MAX_HELD` | How many requests may be held at once (8 unless set). |
+| `EGRESS_PROXY_MAX_HELD_BYTES` | How many body bytes the held requests may keep in memory together (8 MiB unless set). |
 
 The `fuzzing` feature exposes `fuzz_support`, entry points that feed untrusted bytes to the HTTP request
 parsers. It is for fuzz targets and is not meant for production builds.

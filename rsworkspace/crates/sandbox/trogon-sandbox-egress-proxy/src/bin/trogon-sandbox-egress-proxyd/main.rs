@@ -38,14 +38,16 @@ use trogon_sandbox_egress_proxy::server::{
 };
 use trogon_sandbox_egress_proxy::tls_ca::{SandboxCa, install_default_crypto_provider};
 use trogon_sandbox_egress_proxy::violation::{NatsViolationSink, ViolationRateLimit, ViolationReporter};
-use trogon_sandbox_egress_proxy::{ActivityLog, EgressRecorder, default_record_rate_limit};
+use trogon_sandbox_egress_proxy::{EgressRecorder, default_record_rate_limit};
 #[cfg(unix)]
 use trogon_sandbox_protocol::RegistryHandoff;
 use trogon_sandbox_protocol::SentinelRegistry;
 use trogon_std::env::{EnumerateEnv as _, ReadEnv as _, SystemEnv};
 
 mod constants;
+mod decider_limits_env;
 mod env_encoding;
+mod request_decider_config;
 use constants::{
     ALLOW_NON_LOOPBACK_LISTEN_ENV_VAR, CA_CERT_FILE_ENV_VAR, CA_KEY_FILE_ENV_VAR, CA_OUT_FILE_ENV_VAR,
     CREDENTIAL_BROKER_LEASE_ID_ENV_VAR, CREDENTIAL_BROKER_NATS_URL_ENV_VAR, CREDENTIAL_BROKER_POLICY_REVISION_ENV_VAR,
@@ -55,6 +57,8 @@ use constants::{
     POLICY_FILE_ENV_VAR, POLICY_RELOAD_POLL_INTERVAL, SECRETS_FD_ENV_VAR, TRANSPARENT_LISTENER_OFF,
     VIOLATION_LEASE_ID_ENV_VAR, VIOLATION_NATS_URL_ENV_VAR,
 };
+use decider_limits_env::decider_limits;
+use request_decider_config::RequestDeciderConfig;
 
 /// Fully resolved startup configuration for the proxy daemon.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +72,7 @@ struct Config {
     oidc_identity: Option<OidcIdentityConfig>,
     violation_events: Option<ViolationEventsConfig>,
     decider: Option<DeciderConfig>,
+    request_decider: Option<RequestDeciderConfig>,
     mux: Option<MuxConfig>,
     secrets_fd: Option<i32>,
     upstream_exemption: UpstreamExemption,
@@ -108,7 +113,6 @@ impl Config {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct DeciderConfig {
-    nats_url: String,
     lease_id: LeaseId,
     limits: DeciderLimits,
 }
@@ -351,38 +355,22 @@ fn load_config(
         }
     };
 
-    let decider = match get_env(DECIDER_TIMEOUT_MS_ENV_VAR) {
+    let decider = match decider_limits(&get_env, DECIDER_TIMEOUT_MS_ENV_VAR, DECIDER_MAX_IN_FLIGHT_ENV_VAR)? {
         None => None,
-        Some(raw_timeout) => {
+        Some(limits) => {
             let Some(events) = &violation_events else {
                 return Err(format!(
                     "{DECIDER_TIMEOUT_MS_ENV_VAR} needs {VIOLATION_NATS_URL_ENV_VAR} and {VIOLATION_LEASE_ID_ENV_VAR}"
                 ));
             };
-            let timeout_ms = raw_timeout
-                .parse::<u64>()
-                .ok()
-                .filter(|ms| *ms > 0)
-                .ok_or_else(|| format!("{DECIDER_TIMEOUT_MS_ENV_VAR} must be a positive number of milliseconds"))?;
-            let defaults = DeciderLimits::default();
-            let max_in_flight = match get_env(DECIDER_MAX_IN_FLIGHT_ENV_VAR) {
-                None => defaults.max_in_flight,
-                Some(raw) => raw
-                    .parse::<usize>()
-                    .ok()
-                    .filter(|n| *n > 0)
-                    .ok_or_else(|| format!("{DECIDER_MAX_IN_FLIGHT_ENV_VAR} must be a positive number"))?,
-            };
             Some(DeciderConfig {
-                nats_url: events.nats_url.clone(),
                 lease_id: events.lease_id.clone(),
-                limits: DeciderLimits {
-                    timeout: Duration::from_millis(timeout_ms),
-                    max_in_flight,
-                },
+                limits,
             })
         }
     };
+
+    let request_decider = RequestDeciderConfig::from_env(&get_env, violation_events.as_ref())?;
 
     let mux = match (get_env(MUX_LISTEN_ADDR_ENV_VAR), get_env(MUX_TOKEN_ENV_VAR)) {
         (Some(listen_addr), Some(token)) => Some(MuxConfig {
@@ -439,6 +427,7 @@ fn load_config(
         oidc_identity,
         violation_events,
         decider,
+        request_decider,
         mux,
         secrets_fd,
         upstream_exemption,
@@ -655,18 +644,29 @@ async fn run(config: Config) -> io::Result<()> {
         .network_options(config.network_options.clone());
     let policy_handle = builder.policy_handle();
 
-    let decider = match &config.decider {
-        Some(decider) => {
-            let client = trogon_sandbox_protocol::nats_connect::connect(&decider.nats_url)
+    // Both deciders share one connection, apart from the violation events', so
+    // a backlog of events cannot hold up a question. Configuring either one
+    // needs the violation events, whose server they ask.
+    let deciders = match (
+        &config.violation_events,
+        config.decider.is_some() || config.request_decider.is_some(),
+    ) {
+        (Some(events), true) => Some(
+            trogon_sandbox_protocol::nats_connect::connect(&events.nats_url)
                 .await
-                .map_err(|err| io::Error::other(format!("failed to connect for decider: {err}")))?;
+                .map_err(|err| io::Error::other(format!("failed to connect for the deciders: {err}")))?,
+        ),
+        _ => None,
+    };
+
+    let decider = match (&config.decider, &deciders) {
+        (Some(decider), Some(client)) => {
+            let client = client.clone();
             let amender = LivePolicyAmender::new(
                 decider.lease_id.clone(),
                 policy_handle.shared(),
                 Arc::new(NatsPolicyPublisher::new(client.clone())),
             );
-            let activity = Arc::new(ActivityLog::new());
-            builder = builder.activity(Arc::clone(&activity));
             Some(Arc::new(
                 Decider::new(
                     decider.lease_id.clone(),
@@ -674,10 +674,10 @@ async fn run(config: Config) -> io::Result<()> {
                     Arc::new(amender),
                     decider.limits,
                 )
-                .with_activity(activity),
+                .with_activity(builder.activity_log()),
             ))
         }
-        None => None,
+        _ => None,
     };
 
     let (violations, records) = match &config.violation_events {
@@ -704,6 +704,10 @@ async fn run(config: Config) -> io::Result<()> {
 
     if let Some(decider) = decider {
         builder = builder.decider(decider);
+    }
+    if let (Some(request_decider), Some(client)) = (&config.request_decider, deciders) {
+        let decider = request_decider.start(client, builder.activity_log()).await?;
+        builder = builder.request_filter(Arc::new(decider));
     }
     if let Some(fd) = config.secrets_fd {
         let registry = read_secret_registry(fd)?;

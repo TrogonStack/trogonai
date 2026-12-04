@@ -522,16 +522,6 @@ async fn run_fails_closed_when_the_process_uid_is_not_the_exempt_uid() -> TestRe
     Ok(())
 }
 
-fn decider_env(extra: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> + use<> {
-    let mut pairs = vec![
-        (POLICY_FILE_ENV_VAR, "/policy.json"),
-        (VIOLATION_NATS_URL_ENV_VAR, "nats://localhost:4222"),
-        (VIOLATION_LEASE_ID_ENV_VAR, "lease-1"),
-    ];
-    pairs.extend_from_slice(extra);
-    env_map(&pairs)
-}
-
 #[test]
 fn a_supplied_ca_needs_both_files() -> TestResult {
     let policy = [("/policy.json", r#""allow_all""#)];
@@ -999,8 +989,10 @@ async fn an_inherited_listening_descriptor_serves_the_explicit_proxy() -> TestRe
 }
 
 mod listen_tests;
+mod request_decider_config_tests;
 mod secret_handoff_and_broker_tests;
 mod violation_and_decider_config_tests;
+use violation_and_decider_config_tests::decider_env;
 
 #[tokio::test]
 async fn nats_endpoints_that_cannot_be_reached_stop_the_proxy() -> TestResult {
