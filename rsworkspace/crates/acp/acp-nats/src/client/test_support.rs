@@ -1,3 +1,4 @@
+use agent_client_protocol::v1::schema::{ContentBlock, ContentChunk, SessionNotification, SessionUpdate};
 use async_nats::header::HeaderMap;
 use jsonrpc_nats::{Message, RequestId, encode};
 
@@ -50,8 +51,6 @@ pub fn stored_update(
     delivered: u64,
     text: &str,
 ) -> Result<trogon_nats::jetstream::MockJsMessage, trogon_nats::mocks::MockError> {
-    use agent_client_protocol::v1::schema::{ContentBlock, ContentChunk, SessionNotification, SessionUpdate};
-
     let notification = SessionNotification::new(
         session_id.to_string(),
         SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::from(text.to_string()))),

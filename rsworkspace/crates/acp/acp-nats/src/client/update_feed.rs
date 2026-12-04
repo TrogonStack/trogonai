@@ -10,7 +10,6 @@ use async_nats::header::HeaderMap;
 
 use async_nats::jetstream::consumer::{AckPolicy, DeliverPolicy, ReplayPolicy, pull};
 use futures::StreamExt;
-use futures::future::BoxFuture;
 use tokio::sync::watch;
 use tracing::{debug, info, warn};
 use trogon_nats::jetstream::{
@@ -20,49 +19,16 @@ use trogon_nats::jetstream::{
 
 use crate::acp_prefix::AcpPrefix;
 use crate::client_handler::ClientHandler;
-use crate::constants::{RESUME_BACKOFF_MAX, RESUME_BACKOFF_MIN, UPDATE_CATCH_UP_TIMEOUT};
+use crate::constants::{RESUME_BACKOFF_MAX, RESUME_BACKOFF_MIN};
 use crate::nats::AcpStream;
 use crate::nats::{ClientMethod, parse_client_subject};
 use crate::session_id::AcpSessionId;
 use crate::telemetry::metrics::Metrics;
-
-type LastStored = Arc<dyn Fn(AcpSessionId) -> BoxFuture<'static, Option<u64>> + Send + Sync>;
-
-/// What a running feed lets the bridge ask: how far it has delivered, and
-/// where the stream's last update for a session is.
-#[derive(Clone)]
-pub(crate) struct UpdateFeedHandle {
-    delivered: watch::Receiver<u64>,
-    last_stored: LastStored,
-}
-
-impl UpdateFeedHandle {
-    /// Waits until the feed has delivered every notification the stream held
-    /// for `session_id` when this was called, or [`UPDATE_CATCH_UP_TIMEOUT`].
-    ///
-    /// The agent stores a turn's updates before it answers the turn, and the
-    /// answer reaches the bridge on another stream, so without this a client
-    /// could see the turn end before its last chunks and put them in the next.
-    pub(crate) async fn caught_up(&self, session_id: &AcpSessionId) {
-        let Some(target) = (self.last_stored)(session_id.clone()).await else {
-            return;
-        };
-        let mut delivered = self.delivered.clone();
-        let wait = delivered.wait_for(|seen| *seen >= target);
-        if tokio::time::timeout(UPDATE_CATCH_UP_TIMEOUT, wait).await.is_err() {
-            warn!(
-                session_id = %session_id,
-                target,
-                delivered = *self.delivered.borrow(),
-                "Answering before every update of the session reached the client"
-            );
-        }
-    }
-}
+use crate::update_feed_handle::{LastStored, UpdateFeedHandle};
 
 /// Why the feed stopped reading, before it starts again.
 #[derive(Debug, thiserror::Error)]
-enum FeedStop {
+enum FeedStopError {
     #[error("open the stream: {0}")]
     Stream(String),
     #[error("read the stream's state: {0}")]
@@ -111,10 +77,7 @@ where
 {
     let (delivered, watching) = watch::channel(0);
     let stream_name = AcpStream::ClientOps.stream_name(&prefix);
-    let handle = UpdateFeedHandle {
-        delivered: watching,
-        last_stored: last_stored(js.clone(), prefix.clone(), stream_name.clone()),
-    };
+    let handle = UpdateFeedHandle::new(watching, last_stored(js.clone(), prefix.clone(), stream_name.clone()));
     let run = async move {
         let mut position = Position { last: None, delivered };
         let mut backoff = RESUME_BACKOFF_MIN;
@@ -178,7 +141,7 @@ async fn read<J, Cl>(
     position: &mut Position,
     client: &Cl,
     metrics: &Metrics,
-) -> Result<Infallible, FeedStop>
+) -> Result<Infallible, FeedStopError>
 where
     J: JetStreamGetStream,
     J::Stream: JetStreamGetStreamInfo,
@@ -188,11 +151,11 @@ where
     let stream = js
         .get_stream(stream_name)
         .await
-        .map_err(|e| FeedStop::Stream(e.to_string()))?;
+        .map_err(|e| FeedStopError::Stream(e.to_string()))?;
     let state = stream
         .get_info()
         .await
-        .map_err(|e| FeedStop::Info(e.to_string()))?
+        .map_err(|e| FeedStopError::Info(e.to_string()))?
         .state;
     match position.last {
         None => position.advance(state.last_sequence),
@@ -208,21 +171,21 @@ where
     let consumer = stream
         .create_consumer(consumer_config(prefix, from))
         .await
-        .map_err(|e| FeedStop::Consumer(e.to_string()))?;
+        .map_err(|e| FeedStopError::Consumer(e.to_string()))?;
     let mut messages = consumer
         .messages()
         .await
-        .map_err(|e| FeedStop::Messages(e.to_string()))?;
+        .map_err(|e| FeedStopError::Messages(e.to_string()))?;
     let no_headers = HeaderMap::new();
     let mut expected = 1;
     while let Some(delivery) = messages.next().await {
-        let delivery = delivery.map_err(|e| FeedStop::Messages(e.to_string()))?;
+        let delivery = delivery.map_err(|e| FeedStopError::Messages(e.to_string()))?;
         let message = delivery.message();
         let (Some(sequence), Some(delivered)) = (stream_sequence(message), consumer_sequence(message)) else {
-            return Err(FeedStop::Unpositioned);
+            return Err(FeedStopError::Unpositioned);
         };
         if delivered != expected {
-            return Err(FeedStop::Gap {
+            return Err(FeedStopError::Gap {
                 expected,
                 got: delivered,
             });
@@ -240,7 +203,7 @@ where
         }
         position.advance(sequence);
     }
-    Err(FeedStop::Ended)
+    Err(FeedStopError::Ended)
 }
 
 /// Every session's updates from `from` on, unacked and held in memory on one
