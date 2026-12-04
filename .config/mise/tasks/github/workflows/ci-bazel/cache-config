@@ -17,16 +17,16 @@ set -euo pipefail
 # two paths, and every other run is read only and never holds a credential:
 #
 # - TAILNET_WRITER_SOCK, set by ci-bazel:tailnet-writer, is a unix socket
-#   that reaches the cache's tailnet port, which accepts writes only from
-#   tag:bazel-writer devices. Bazel speaks TLS through it to that port, so no
-#   credential is written here.
+#   that reaches the cache's tailnet port at TAILNET_WRITER_ENDPOINT, which
+#   accepts writes only from tag:bazel-writer devices. Bazel speaks TLS through
+#   it to that port, so no credential is written here.
 # - Otherwise SUNNY_GO_CACHE_PASSWORD, which the workflow sets on pushes to
 #   main only, goes out as HTTP basic auth to SUNNY_GO_BAZEL_CACHE.
 #
 # Runner workspaces persist across jobs, so the workflow deletes the file
 # when the job ends.
 endpoint="${SUNNY_GO_BAZEL_CACHE:-}"
-writer_endpoint="grpcs://sunny-go-cache.tail99071.ts.net:9443"
+writer_endpoint="${TAILNET_WRITER_ENDPOINT:-}"
 writer_sock="${TAILNET_WRITER_SOCK:-}"
 rc="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}/.bazelrc.local"
 output="${GITHUB_OUTPUT:-/dev/null}"
@@ -41,6 +41,11 @@ fi
 
 if [[ -n $writer_sock && ! -S $writer_sock ]]; then
   echo "::warning::TAILNET_WRITER_SOCK is not a socket, so Bazel does not write through the tailnet."
+  writer_sock=""
+fi
+
+if [[ -n $writer_sock && ! $writer_endpoint =~ ^grpcs://[A-Za-z0-9.-]+:[0-9]+$ ]]; then
+  echo "::warning::TAILNET_WRITER_ENDPOINT is not a grpcs:// endpoint, so Bazel does not write through the tailnet."
   writer_sock=""
 fi
 

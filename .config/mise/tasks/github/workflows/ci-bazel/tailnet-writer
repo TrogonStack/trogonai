@@ -110,9 +110,14 @@ for _ in $(seq 20); do
   sleep 0.5
 done
 [[ -S $bridge ]] || give_up "the bridge did not open its socket within 10 seconds."
-python3 "$ROOT/.config/mise/lib/tailnet_writer_bridge.py" probe "$bridge" "$host" ||
-  give_up "no TLS connection to $host:$port through the tailnet."
+python3 "$ROOT/.config/mise/lib/tailnet_writer_bridge.py" probe "$bridge" "$host" "$port" ||
+  give_up "no working gRPC call to $host:$port through the tailnet."
 
-echo "TAILNET_WRITER_SOCK=$bridge" >>"${GITHUB_ENV:-/dev/null}"
+# This script is the one place that names the cache's tailnet address;
+# cache-config takes both from here.
+{
+  echo "TAILNET_WRITER_SOCK=$bridge"
+  echo "TAILNET_WRITER_ENDPOINT=grpcs://$host:$port"
+} >>"${GITHUB_ENV:-/dev/null}"
 echo "tailnet-writer=true" >>"$output"
 echo "Joined the tailnet as $hostname with tag:bazel-writer."

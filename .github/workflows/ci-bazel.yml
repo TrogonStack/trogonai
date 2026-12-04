@@ -350,8 +350,11 @@ jobs:
   cargo:
     if: &full-pr ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full') }}
     uses: ./.github/workflows/ci-cargo.yml
-    # A called job cannot hold a permission its caller withholds, and the
-    # release binary job asks for id-token. Only its pushes to main use it.
+    # This call runs only on pull requests, but ci-cargo.yml's release binary
+    # job asks for id-token for its own pushes to main, and a called workflow
+    # cannot ask for a permission its caller withholds. The tailnet writer
+    # step is skipped on pull requests, and no federated identity trusts a pull
+    # request's token, so granting it here lets no pull request write.
     permissions:
       actions: write
       contents: read
