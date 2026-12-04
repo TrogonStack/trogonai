@@ -483,3 +483,13 @@ async fn a_record_whose_deletion_finished_elsewhere_is_dropped() -> Result<(), B
     assert_eq!(digests(&catalog.all().await?), vec![digest("b")?]);
     Ok(())
 }
+#[tokio::test]
+async fn a_record_with_nothing_accounted_to_delete_is_kept() -> Result<(), Box<dyn std::error::Error>> {
+    let (s, catalog, _, _) = sweeper(vec![record("t", "l", "b", Some(2), None)?], None, false).await?;
+    // `a` was never captured through accounting, so nothing says it was deleted.
+    catalog.insert(record("t", "l", "a", Some(1), None)?).await;
+
+    s.sweep_once(HashSet::new(), HashSet::new(), at(100)).await;
+    assert_eq!(digests(&catalog.all().await?).len(), 2);
+    Ok(())
+}

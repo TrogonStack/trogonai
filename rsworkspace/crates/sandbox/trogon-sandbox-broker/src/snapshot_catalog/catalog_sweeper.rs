@@ -151,6 +151,9 @@ impl CatalogSweeper {
                 return false;
             }
         };
+        if claim.is_none() && !self.deletion_finished(record).await {
+            return false;
+        }
         if let Err(e) = self.catalog.remove(record).await {
             warn!(
                 tenant = %record.tenant.as_str(),
@@ -164,6 +167,17 @@ impl CatalogSweeper {
         };
         self.publish_deleted(&claim).await;
         true
+    }
+
+    /// Whether accounting holds a completed deletion of the record's snapshot.
+    async fn deletion_finished(&self, record: &SnapshotKvRecord) -> bool {
+        let Some(accounting) = &self.accounting else {
+            return false;
+        };
+        matches!(
+            accounting.projection(&record.tenant, &record.digest).await,
+            Ok(Some((_, _, true)))
+        )
     }
 
     async fn publish_deleted(&self, claim: &crate::snapshot_accounting::SnapshotDeletionClaim) {
