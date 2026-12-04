@@ -16,11 +16,21 @@ suite="$ROOT/experiments/harness-benchmarks/delegation-replay"
 : "${REPLAY_SETTINGS:?REPLAY_SETTINGS names the trogonai-agent settings file}"
 : "${REPLAY_OUT:?REPLAY_OUT names the directory runs are written to}"
 
-mise run harness:components
+# Builds run without the provider key in their environment: a failing
+# compiler wrapper prints its whole environment, and that once put the key in
+# a build log. Only run.py hands the key on, to the agents themselves.
+read -ra pass_env <<<"${REPLAY_PASS_ENV:-AGENTGATEWAY_KEY}"
+pass_env=("${pass_env[@]//,/ }")
+without_key=(env)
+for name in ${pass_env[*]}; do
+  without_key+=(-u "$name")
+done
+
+"${without_key[@]}" mise run harness:components
 cd "$ROOT/rsworkspace"
-cargo build -p trogonai-harness-cli --bin trogonai-agent
-cargo build -p trogon-peer-mcp --bin trogon-peer-mcp
-REPLAY_PEER_BACKEND="$(cargo test -p trogon-peer-mcp --test replay_peer_backend --no-run --message-format=json |
+"${without_key[@]}" cargo build -p trogonai-harness-cli --bin trogonai-agent
+"${without_key[@]}" cargo build -p trogon-peer-mcp --bin trogon-peer-mcp
+REPLAY_PEER_BACKEND="$("${without_key[@]}" cargo test -p trogon-peer-mcp --test replay_peer_backend --no-run --message-format=json |
   python3 -c 'import json, sys
 for line in sys.stdin:
     message = json.loads(line)
