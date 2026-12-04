@@ -28,5 +28,5 @@ impl std::fmt::Display for ElicitationCompleteSubject {
 impl super::super::markers::ClientPublishable for ElicitationCompleteSubject {}
 
 impl super::super::stream::StreamAssignment for ElicitationCompleteSubject {
-    const STREAM: Option<super::super::stream::AcpStream> = None;
+    const STREAM: Option<super::super::stream::AcpStream> = Some(super::super::stream::AcpStream::ClientOps);
 }

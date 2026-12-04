@@ -1,5 +1,6 @@
 use crate::constants::{EXT_SUBJECT_PREFIX, SESSION_AGENT_MARKER, SESSION_CLIENT_MARKER, SESSION_PREFIX};
 use crate::ext_method_name::ExtMethodName;
+use crate::nats::{AcpStream, StreamAssignment, client_ops};
 use crate::session_id::AcpSessionId;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -239,6 +240,26 @@ impl ClientMethod {
             | Self::TerminalRelease
             | Self::TerminalWaitForExit
             | Self::ElicitationCreate => false,
+        }
+    }
+
+    /// The stream that stores this method's messages: the one its subject's
+    /// [`StreamAssignment`] names. A stored method reaches the client from
+    /// that stream, not core NATS.
+    pub fn stream(&self) -> Option<AcpStream> {
+        match self {
+            Self::FsReadTextFile => client_ops::FsReadTextFileSubject::STREAM,
+            Self::FsWriteTextFile => client_ops::FsWriteTextFileSubject::STREAM,
+            Self::SessionRequestPermission => client_ops::SessionRequestPermissionSubject::STREAM,
+            Self::SessionUpdate => client_ops::SessionUpdateSubject::STREAM,
+            Self::TerminalCreate => client_ops::TerminalCreateSubject::STREAM,
+            Self::TerminalKill => client_ops::TerminalKillSubject::STREAM,
+            Self::TerminalOutput => client_ops::TerminalOutputSubject::STREAM,
+            Self::TerminalRelease => client_ops::TerminalReleaseSubject::STREAM,
+            Self::TerminalWaitForExit => client_ops::TerminalWaitForExitSubject::STREAM,
+            Self::ElicitationCreate => client_ops::ElicitationCreateSubject::STREAM,
+            Self::ElicitationComplete => client_ops::ElicitationCompleteSubject::STREAM,
+            Self::Ext(_) => client_ops::ExtSubject::STREAM,
         }
     }
 

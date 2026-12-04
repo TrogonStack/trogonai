@@ -15,7 +15,7 @@ pub const MIN_TIMEOUT_SECS: u64 = 1;
 
 // TODO: replace with Duration::from_days(30) once duration_constructors is stable
 pub const DEFAULT_STREAM_MAX_AGE: Duration = Duration::from_hours(30 * 24);
-/// How long `CLIENT_OPS` keeps a `session/update`. A reader that lost its
+/// How long `CLIENT_OPS` keeps a stored notification. A reader that lost its
 /// connection resumes after the last update it saw, so this bounds the outage
 /// it can resume across, not how long anyone may look back.
 pub const CLIENT_OPS_MAX_AGE: Duration = Duration::from_hours(1);

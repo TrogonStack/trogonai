@@ -6,9 +6,9 @@ pub const ENV_AGENT: &str = "ACP_HOST_AGENT";
 /// The ACP streams the host creates: the ones its agent's traffic cannot do
 /// without. `Bridge::prompt` publishes each prompt into `COMMANDS` and waits on
 /// a consumer of `RESPONSES`; the host's agent side consumes `COMMANDS` and
-/// answers into `RESPONSES`. The agent stores each `session/update` in
-/// `CLIENT_OPS`, which client bridges read, so updates sent while NATS
-/// restarts are not lost.
+/// answers into `RESPONSES`. The agent stores each `session/update` and
+/// `elicitation/complete` in `CLIENT_OPS`, which client bridges read, so
+/// notifications sent while NATS restarts are not lost.
 ///
 /// `GLOBAL` and `GLOBAL_EXT` are deliberately left alone. They capture
 /// subjects that are also used for core request/reply (`initialize`,
