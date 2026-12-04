@@ -34,7 +34,9 @@ use super::{
     set_session_mode, set_session_title, unarchive_session,
 };
 
+use crate::client::update_feed::UpdateFeedHandle;
 use crate::constants::SESSION_READY_DELAY;
+use crate::session_id::AcpSessionId;
 
 pub struct Bridge<N, C: GetElapsed, J> {
     /// Both clients stamp the requesting client's name on what they send; see
@@ -46,6 +48,8 @@ pub struct Bridge<N, C: GetElapsed, J> {
     pub(crate) config: Config,
     pub(crate) metrics: Metrics,
     pub(crate) background_tasks: Mutex<Vec<JoinHandle<()>>>,
+    /// The `session/update` feed [`crate::client::run`] reads, while it runs.
+    pub(crate) update_feed: Mutex<Option<UpdateFeedHandle>>,
 }
 
 impl<N, C: GetElapsed, J> Bridge<N, C, J> {
@@ -59,6 +63,7 @@ impl<N, C: GetElapsed, J> Bridge<N, C, J> {
             config,
             metrics: Metrics::new(meter),
             background_tasks: Mutex::new(Vec::new()),
+            update_feed: Mutex::new(None),
         }
     }
 
@@ -68,6 +73,20 @@ impl<N, C: GetElapsed, J> Bridge<N, C, J> {
 
     pub(crate) fn js(&self) -> &ClientStamped<J> {
         &self.js
+    }
+
+    /// Waits until the client has been handed every `session/update` stored
+    /// for `session_id` so far, when a client proxy is reading them. See
+    /// [`UpdateFeedHandle::caught_up`].
+    pub(crate) async fn updates_caught_up(&self, session_id: &AcpSessionId) {
+        let feed = self
+            .update_feed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(feed) = feed {
+            feed.caught_up(session_id).await;
+        }
     }
 
     pub(crate) fn spawn_background(&self, task: JoinHandle<()>) {
@@ -158,7 +177,7 @@ where
     {
         let subject_str = subject.to_string();
         let req_id = crate::req_id::ReqId::new();
-        js_request::js_request::<ClientStamped<J>, _, Res>(
+        let response = js_request::js_request::<ClientStamped<J>, _, Res>(
             self.js(),
             &subject_str,
             method,
@@ -168,7 +187,11 @@ where
             &req_id,
             self.config.operation_timeout,
         )
-        .await
+        .await?;
+        // A session command may send `session/update`s before it answers (a
+        // load replays the history); the client sees them first.
+        self.updates_caught_up(session_id).await;
+        Ok(response)
     }
 }
 

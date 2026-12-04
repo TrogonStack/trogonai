@@ -235,7 +235,7 @@ impl CoreTestServer {
     }
 }
 
-/// A core NATS server that a test can stop and start again, to see what its
+/// A NATS server that a test can stop and start again, to see what its
 /// clients do while the server is gone and after it is back.
 ///
 /// The server is published on a host port chosen once, so it comes back on the
@@ -246,11 +246,22 @@ pub struct RestartableTestServer(TestServer);
 impl RestartableTestServer {
     /// Starts the pinned NATS image and waits until it accepts client connections.
     pub async fn start() -> Self {
+        Self::start_with(NatsServerCmd::default()).await
+    }
+
+    /// Starts the pinned NATS image with JetStream on. Its store lives in the
+    /// container, so what the streams held is still there after
+    /// [`Self::restart`], as on a production server that restarted.
+    pub async fn start_with_jetstream() -> Self {
+        Self::start_with(NatsServerCmd::default().with_jetstream()).await
+    }
+
+    async fn start_with(command: NatsServerCmd) -> Self {
         let port = std::net::TcpListener::bind(("127.0.0.1", 0))
             .and_then(|listener| listener.local_addr())
             .expect("pick a free host port")
             .port();
-        Self(TestServer::start(image(&NatsServerCmd::default()).with_mapped_port(port, NATS_CLIENT_PORT.tcp())).await)
+        Self(TestServer::start(image(&command).with_mapped_port(port, NATS_CLIENT_PORT.tcp())).await)
     }
 
     /// The `host:port` this server is reachable on, across restarts.

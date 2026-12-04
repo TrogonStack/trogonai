@@ -28,5 +28,5 @@ impl std::fmt::Display for TerminalWaitForExitSubject {
 impl super::super::markers::ClientRequestable for TerminalWaitForExitSubject {}
 
 impl super::super::stream::StreamAssignment for TerminalWaitForExitSubject {
-    const STREAM: Option<super::super::stream::AcpStream> = Some(super::super::stream::AcpStream::ClientOps);
+    const STREAM: Option<super::super::stream::AcpStream> = None;
 }

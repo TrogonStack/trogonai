@@ -1,7 +1,8 @@
 use async_nats::jetstream::stream::{Config, DiscardPolicy, RetentionPolicy, StorageType};
 
 use crate::acp_prefix::AcpPrefix;
-use crate::constants::DEFAULT_STREAM_MAX_AGE;
+use crate::constants::{CLIENT_OPS_MAX_AGE, DEFAULT_STREAM_MAX_AGE};
+use std::time::Duration;
 
 /// The JetStream stream that captures a subject's messages.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,7 +60,12 @@ impl AcpStream {
                 format!("{p}.v1.session.*.agent.ext.ready"),
                 format!("{p}.v1.session.*.agent.cancelled"),
             ],
-            Self::ClientOps => vec![format!("{p}.v1.session.*.client.>")],
+            // Only the client-directed notifications that must survive a NATS
+            // restart. A stream that also captured the client requests
+            // (`session/request_permission`, `fs/*`, `terminal/*`) would answer
+            // each one with its publish acknowledgement before the client could
+            // (ADR#0055: durable subtrees are wildcard-separable).
+            Self::ClientOps => vec![format!("{p}.v1.session.*.client.session.update")],
             Self::Global => vec![
                 format!("{p}.v1.global.agent.initialize"),
                 format!("{p}.v1.global.agent.authenticate"),
@@ -80,13 +86,23 @@ impl AcpStream {
         }
     }
 
+    /// How long a stream keeps what it stores. `CLIENT_OPS` holds every
+    /// streamed chunk of every turn, and only has to outlast an outage for its
+    /// readers to catch up, so it keeps far less than the others.
+    pub fn max_age(&self) -> Duration {
+        match self {
+            Self::ClientOps => CLIENT_OPS_MAX_AGE,
+            Self::Commands | Self::Responses | Self::Global | Self::GlobalExt => DEFAULT_STREAM_MAX_AGE,
+        }
+    }
+
     pub fn config(&self, prefix: &AcpPrefix) -> Config {
         Config {
             name: self.stream_name(prefix),
             subjects: self.subject_patterns(prefix),
             storage: StorageType::File,
             retention: self.retention(),
-            max_age: DEFAULT_STREAM_MAX_AGE,
+            max_age: self.max_age(),
             discard: DiscardPolicy::Old,
             ..Default::default()
         }

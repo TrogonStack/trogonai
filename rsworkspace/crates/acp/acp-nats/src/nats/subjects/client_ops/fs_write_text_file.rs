@@ -28,5 +28,5 @@ impl std::fmt::Display for FsWriteTextFileSubject {
 impl super::super::markers::ClientRequestable for FsWriteTextFileSubject {}
 
 impl super::super::stream::StreamAssignment for FsWriteTextFileSubject {
-    const STREAM: Option<super::super::stream::AcpStream> = Some(super::super::stream::AcpStream::ClientOps);
+    const STREAM: Option<super::super::stream::AcpStream> = None;
 }
