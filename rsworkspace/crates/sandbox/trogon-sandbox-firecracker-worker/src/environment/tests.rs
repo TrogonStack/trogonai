@@ -17,7 +17,30 @@ fn fake_vmm(dir: &Path, version: &str) -> std::io::Result<std::path::PathBuf> {
     let path = dir.join("firecracker");
     std::fs::write(&path, format!("#!/bin/sh\necho 'Firecracker {version}'\n"))?;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+    wait_until_executable(&path)?;
     Ok(path)
+}
+
+/// Returns once `path` can be executed.
+///
+/// The file is closed by the time `std::fs::write` returns, but tests run on parallel threads and
+/// another thread can `fork` while the write handle is still open. The child holds a copy of that
+/// handle until it execs, and until then the kernel refuses to exec the file with ETXTBSY. The
+/// window is short and closes by itself, so wait it out instead of letting the code under test
+/// see it.
+#[cfg(unix)]
+fn wait_until_executable(path: &Path) -> std::io::Result<()> {
+    for _ in 0..200 {
+        match std::process::Command::new(path)
+            .arg("--version")
+            .stdout(std::process::Stdio::null())
+            .status()
+        {
+            Err(error) if error.raw_os_error() == Some(26) => std::thread::sleep(std::time::Duration::from_millis(5)),
+            other => return other.map(|_| ()),
+        }
+    }
+    Err(std::io::Error::other("the fake VMM stayed busy"))
 }
 
 #[cfg(unix)]

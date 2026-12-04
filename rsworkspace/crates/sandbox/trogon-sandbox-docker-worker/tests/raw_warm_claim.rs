@@ -12,6 +12,7 @@ use trogon_sandbox_docker_worker::warm_pool::{WarmContainer, WarmPoolConfig};
 use trogon_sandbox_protocol::Provider;
 use trogon_sandbox_providers::LocalDockerProvider;
 
+mod image_support;
 mod raw_warm_claim_support;
 #[path = "targeted_process_support/snapshot.rs"]
 mod snapshot;
