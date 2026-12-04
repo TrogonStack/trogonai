@@ -27,3 +27,20 @@ pub enum SnapshotKvError {
     #[error("tenant required for shared snapshot metadata")]
     TenantRequired,
 }
+
+impl SnapshotKvError {
+    /// Whether the bucket was unavailable or contended rather than the record refused, so writing it again can
+    /// succeed.
+    pub fn is_transient(&self) -> bool {
+        matches!(
+            self,
+            Self::Bucket(_)
+                | Self::Entry(_)
+                | Self::Create(_)
+                | Self::Update(_)
+                | Self::Listing(_)
+                | Self::Key(_)
+                | Self::RetriesExhausted
+        )
+    }
+}
