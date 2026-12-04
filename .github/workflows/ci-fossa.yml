@@ -86,11 +86,11 @@ jobs:
       # The first scans only upload the dependency graph, so the baseline and
       # the license policy can be reviewed in FOSSA. Until then, a --diff test
       # would wait for a base revision FOSSA has never seen. Once the baseline
-      # is ready, set the FOSSA_BASELINE_READY repository variable to true:
+      # is ready, set the FOSSA_BASELINE_READY repository secret to true:
       # main then tests the whole project, and pull requests test only the
       # issues they introduce.
       - name: Test the license policy
-        if: steps.token.outputs.present == 'true' && vars.FOSSA_BASELINE_READY == 'true'
+        if: steps.token.outputs.present == 'true' && secrets.FOSSA_BASELINE_READY == 'true'
         working-directory: ${{ matrix.working-directory }}
         env:
           FOSSA_API_KEY: ${{ secrets.FOSSA_API_KEY }}

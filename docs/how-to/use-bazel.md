@@ -31,7 +31,7 @@ can upload results but cannot read the FOSSA account. It downloads the pinned
 FOSSA CLI directly because the organization's Actions allowlist does not
 include the FOSSA action. The first scans only upload the dependency graph, so
 the baseline and the license policy can be reviewed in FOSSA. After that
-review, set the `FOSSA_BASELINE_READY` repository variable to `true` to turn
+review, set the `FOSSA_BASELINE_READY` repository secret to `true` to turn
 on policy testing: `main` then tests the whole project, and pull requests test
 only the issues they introduce.
 
