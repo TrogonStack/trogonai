@@ -256,7 +256,8 @@ fn execution_result_from_dispatch(outcome: DispatchOutcome) -> ToolExecutionResu
         memory,
         status_detail,
         observations,
-        ..
+        // Already copied into `memory`, which is where the turn reads them.
+        touched_paths: _,
     } = outcome;
     let mut result = ToolExecutionResult {
         status: match status {
@@ -275,6 +276,7 @@ fn execution_result_from_dispatch(outcome: DispatchOutcome) -> ToolExecutionResu
 
     let mut ends_the_turn = false;
     if let Some(observations) = observations {
+        // No `..`: a report added to `ToolObservations` must be read here.
         let ToolObservations {
             usage,
             web_search,
@@ -284,13 +286,14 @@ fn execution_result_from_dispatch(outcome: DispatchOutcome) -> ToolExecutionResu
             turn_ending,
             command_result_json,
             network_calls,
-            ..
+            model_content_kind,
         } = *observations;
         result.command_result_json = command_result_json;
         result.inner_usage = usage;
         result.web_search_completion = web_search;
         result.web_fetch_completion = web_fetch;
         result.network_calls = network_calls;
+        result.model_content_kind = model_content_kind;
         result.selected_dynamic_tool = selected_dynamic_tool.map(|selected| SelectedDynamicTool {
             name: selected.name.as_str().to_owned(),
             schema_json: selected.schema_json,
