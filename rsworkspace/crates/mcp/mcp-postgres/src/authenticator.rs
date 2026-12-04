@@ -109,10 +109,10 @@ impl Authenticator {
                 !missing && cache.fetched.elapsed() < Duration::from_secs(crate::constants::JWKS_MAX_STALE_SECONDS);
             if throttled {
                 if !stale_usable {
-                    return Err(if missing {
-                        AuthError::Unauthenticated
-                    } else {
+                    return Err(if expired {
                         AuthError::Unavailable
+                    } else {
+                        AuthError::Unauthenticated
                     });
                 }
             } else {
