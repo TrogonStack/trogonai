@@ -949,9 +949,23 @@ async fn run_step_loop(
                     tracer: seams.tracer,
                     surface: seams.surface,
                     contract_guidance: config.contract.current().as_deref().map(crate::contract_gate::guidance),
-                    time_guidance: config
-                        .run_clock
-                        .and_then(|clock| clock.step_guidance(&mut state.run_time_told, seams.clock.elapsed())),
+                    time_guidance: config.run_clock.and_then(|clock| {
+                        let told_before = state.run_time_told;
+                        let note = clock.step_guidance(&mut state.run_time_told, seams.clock.elapsed())?;
+                        // The notes are asked for once, with the wind-down's announcement, not
+                        // with every reminder after it.
+                        let enters_wind_down =
+                            crate::run_clock::RunPhase::entered_wind_down(told_before, state.run_time_told);
+                        let keeps_notes = state
+                            .project_notes
+                            .as_ref()
+                            .is_some_and(crate::project_notes::NotesCheck::writable);
+                        Some(if enters_wind_down && keeps_notes {
+                            crate::project_notes::winding_down(note)
+                        } else {
+                            note
+                        })
+                    }),
                 },
                 state,
                 open.turn_id,
