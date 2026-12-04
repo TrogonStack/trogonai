@@ -146,6 +146,7 @@ impl Exporter {
                     self.metrics.model_call(&call);
                     self.unsent = true;
                     finished.push(spans::model_call(&call));
+                    events.extend(logs::first_output(&call));
                 }
                 Record::ToolCall(call) => {
                     self.metrics.tool_call(&call);

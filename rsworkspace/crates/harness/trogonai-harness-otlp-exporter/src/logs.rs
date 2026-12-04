@@ -8,7 +8,7 @@
 
 use crate::constants::SEVERITY_INFO;
 use crate::conventions as names;
-use crate::model::ContextRule;
+use crate::model::{ContextRule, ModelCall};
 use crate::otlp::{self, Attribute};
 use crate::proto::Writer;
 use crate::spans::scope_attributes;
@@ -26,6 +26,11 @@ pub struct Event {
     pub span_id: [u8; 8],
     /// The W3C trace flags of that span.
     pub flags: u8,
+    /// A one-line summary for a person reading the log. A log backend such
+    /// as Loki takes the body as the line, and drops records that share a
+    /// stream, a timestamp and a line, so events written at the same moment
+    /// need lines that differ.
+    pub body: String,
     /// Its attributes.
     pub attributes: Vec<Attribute>,
 }
@@ -54,22 +59,49 @@ pub fn context_rule(rule: &ContextRule) -> Event {
         attributes.push(Attribute::str(names::TROGONAI_CONTEXT_RULE_REVISION, revision.clone()));
     }
     scope_attributes(&rule.scope, &mut attributes);
+    let body = match rule.omission_reason {
+        Some(reason) => format!("{} {} ({reason})", rule.action, rule.path),
+        None => format!("{} {}", rule.action, rule.path),
+    };
     Event {
         at: rule.at,
         name: names::EVENT_TROGONAI_CONTEXT_RULE,
         trace_id: rule.within.trace_id,
         span_id: rule.within.span_id,
         flags: rule.within.flags,
+        body,
         attributes,
     }
 }
 
-/// `LogRecord`: time 1, severity_number 2, attributes 6, flags 8, trace_id 9,
-/// span_id 10, observed_time 11, event_name 12.
+/// The `trogonai.first_output` event for a model request whose first output
+/// arrived, under that request's span.
+#[must_use]
+pub fn first_output(call: &ModelCall) -> Option<Event> {
+    let at = call.first_output_at?;
+    let mut attributes = Vec::new();
+    scope_attributes(&call.scope, &mut attributes);
+    Some(Event {
+        at,
+        name: names::EVENT_TROGONAI_FIRST_OUTPUT,
+        trace_id: call.span.context.trace_id,
+        span_id: call.span.context.span_id,
+        flags: call.span.context.flags,
+        body: format!("first output from {} (attempt {})", call.requested_model, call.attempt),
+        attributes,
+    })
+}
+
+/// `LogRecord`: time 1, severity_number 2, body 5, attributes 6, flags 8,
+/// trace_id 9, span_id 10, observed_time 11, event_name 12.
 fn log_record(event: &Event) -> Writer {
     let mut message = Writer::new();
     message.fixed64(1, event.at);
     message.varint(2, SEVERITY_INFO);
+    // `AnyValue`: string 1.
+    let mut body = Writer::new();
+    body.string_always(1, &event.body);
+    message.message(5, body);
     otlp::attributes(&mut message, 6, &event.attributes);
     message.fixed32(8, u32::from(event.flags));
     message.bytes(9, &event.trace_id);
