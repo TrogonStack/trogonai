@@ -547,3 +547,45 @@ async fn a_takeover_late_in_a_slow_sweep_is_stamped_when_it_happens() -> Result<
     assert_eq!(stale.len(), 1, "{stale:?}");
     Ok(())
 }
+
+#[tokio::test]
+async fn a_holder_whose_deletion_was_taken_over_cannot_release_it() -> Result<(), Box<dyn std::error::Error>> {
+    let quota = InMemoryQuotaStore::new();
+    let event = sample_event(&quota, 500).await?;
+    handle_snapshot_published(
+        InMemoryLiveSnapshotStore::new().as_ref(),
+        &quota,
+        event.clone(),
+        SnapshotCaps::default(),
+    )
+    .await;
+    let store = quota.snapshot_store().ok_or("snapshot store")?;
+    let claim = store
+        .claim_delete(&event.tenant, &event.digest)
+        .await
+        .accepted()?
+        .ok_or("no claim")?;
+    let later = claim.claimed_at + std::time::Duration::from_secs(600);
+    let taken = store
+        .take_over_deletion(&claim, later)
+        .await
+        .accepted()?
+        .ok_or("not taken")?;
+
+    // The old holder's delete failed late; the broker that took over still holds the claim.
+    store.release_delete(&claim).await.accepted()?;
+    assert!(
+        store
+            .reserve(&event.tenant, &LeaseId::new("next"), "early")
+            .await
+            .is_err()
+    );
+    store.release_delete(&taken).await.accepted()?;
+    assert!(
+        store
+            .reserve(&event.tenant, &LeaseId::new("next"), "after")
+            .await
+            .is_ok()
+    );
+    Ok(())
+}

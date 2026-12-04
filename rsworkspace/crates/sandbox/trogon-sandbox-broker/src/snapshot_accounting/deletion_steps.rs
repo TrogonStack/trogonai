@@ -133,10 +133,12 @@ impl SnapshotAccountingStore {
     }
 
     /// Gives up a deletion claim whose registry delete failed, so the digest can be claimed again and the tenant can
-    /// capture again. The manifest may or may not be gone; the next deletion finds out.
+    /// capture again. The manifest may or may not be gone; the next deletion finds out. Only the claim as its holder
+    /// holds it is released: once another broker has taken it over, the old holder's copy no longer matches.
     pub async fn release_delete(&self, claim: &SnapshotDeletionClaim) -> Result<()> {
         self.mutate(&claim.tenant, |row| {
-            if let Some(fence) = row.fences.get_mut(&claim.reference.digest)
+            if row.deletions.get(&claim.claim_id) == Some(claim)
+                && let Some(fence) = row.fences.get_mut(&claim.reference.digest)
                 && fence.pending_delete.as_deref() == Some(claim.claim_id.as_str())
             {
                 fence.pending_delete = None;
