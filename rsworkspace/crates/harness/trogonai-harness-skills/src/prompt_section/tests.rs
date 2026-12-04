@@ -175,12 +175,12 @@ fn shown_skills_reads_back_what_the_section_shows() {
         shown,
         [
             ShownSkill {
-                name: "deploy",
-                description: "Ship it &amp; tell &lt;ops&gt;"
+                name: "deploy".into(),
+                description: "Ship it & tell <ops>".into()
             },
             ShownSkill {
-                name: "review",
-                description: "review help"
+                name: "review".into(),
+                description: "review help".into()
             },
         ]
     );

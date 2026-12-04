@@ -95,7 +95,7 @@ pub use lexical_relevance::{
     contains_complete_identity, order as lexical_order, score as lexical_score,
 };
 pub use loop_notices::{REPEATED_MALFORMED_ARGUMENTS, REPEATED_SHELL_EXECUTION_FAILURE};
-pub use markup::{ModelBody, ModelScalar};
+pub use markup::{ModelBody, ModelScalar, decode_model_text};
 pub use model_safe::{ModelText, is_model_safe};
 pub use output_rewrite::{AppliedRewrite, RewriteRule, RewrittenOutput, rewrite_command_output};
 pub use picker_path::{

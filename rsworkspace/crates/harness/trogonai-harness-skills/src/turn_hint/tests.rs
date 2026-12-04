@@ -94,3 +94,23 @@ fn the_best_matches_come_first_and_the_list_is_capped() {
         .collect();
     assert_eq!(named, ["four", "two", "one"]);
 }
+
+#[test]
+fn a_plural_of_a_stop_word_is_still_a_stop_word() {
+    let catalog = catalog(&[("helper", "Uses whatever it needs and writes the result.")]);
+
+    assert_eq!(turn_hint(&catalog, "It uses what it needs and writes nothing"), "");
+}
+
+#[test]
+fn escaped_characters_neither_match_nor_show_escaped() {
+    let catalog = catalog(&[
+        ("r&d", "Research & development \"notes\"."),
+        ("other", "Unrelated & \"quoted\" text."),
+    ]);
+    let hint = turn_hint(&catalog, "Draft research notes & \"quotes\"");
+
+    assert!(hint.contains("- r&d: Research & development \"notes\"."), "{hint}");
+    assert!(!hint.contains("other"), "{hint}");
+    assert!(!hint.contains("&amp;"), "{hint}");
+}

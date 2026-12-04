@@ -29,8 +29,8 @@ pub fn turn_hint(catalog_section: &str, request: &str) -> String {
     let mut matches: Vec<(usize, ShownSkill<'_>)> = shown
         .into_iter()
         .filter_map(|skill| {
-            let mut offered = words(skill.name);
-            offered.extend(words(skill.description));
+            let mut offered = words(&skill.name);
+            offered.extend(words(&skill.description));
             let overlap = offered.intersection(&asked).count();
             (overlap > 0).then_some((overlap, skill))
         })
@@ -57,10 +57,16 @@ fn words(text: &str) -> BTreeSet<String> {
     text.split(|character: char| !character.is_alphanumeric())
         .filter(|word| word.len() >= MIN_WORD_BYTES)
         .map(str::to_lowercase)
-        .filter(|word| !STOP_WORDS.contains(&word.as_str()))
-        .map(|word| match word.strip_suffix('s') {
-            Some(stem) if stem.len() >= MIN_WORD_BYTES => stem.to_owned(),
-            _ => word,
+        .filter_map(|word| {
+            let stem = match word.strip_suffix('s') {
+                Some(stem) if stem.len() >= MIN_WORD_BYTES => stem,
+                _ => word.as_str(),
+            };
+            // Checked before and after the plural goes, so "uses" is as common as "use".
+            if STOP_WORDS.contains(&word.as_str()) || STOP_WORDS.contains(&stem) {
+                return None;
+            }
+            Some(stem.to_owned())
         })
         .collect()
 }

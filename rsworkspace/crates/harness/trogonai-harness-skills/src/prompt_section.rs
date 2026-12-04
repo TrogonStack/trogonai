@@ -6,11 +6,12 @@
 //! brings it back. A limit that silently drops a skill is indistinguishable from
 //! a skill that was never installed.
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use trogonai_harness_config::context_limits::{Limits, Name, Resolved};
-use trogonai_harness_text::ModelScalar;
 use trogonai_harness_text::boundary::prefix_by_bytes;
+use trogonai_harness_text::{ModelScalar, decode_model_text};
 
 use crate::WRITE_CANNOT_FAIL;
 use crate::contract::MAX_NAME_BYTES;
@@ -131,12 +132,12 @@ pub fn build_prompt_section(skills: &[Skill], limits: &Limits) -> PromptSection 
     }
 }
 
-/// A skill as a rendered section shows it, still in its encoded form.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A skill as a rendered section shows it, decoded back to plain text.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ShownSkill<'a> {
-    pub(crate) name: &'a str,
+    pub(crate) name: Cow<'a, str>,
     /// The description the model reads, without any cut marker.
-    pub(crate) description: &'a str,
+    pub(crate) description: Cow<'a, str>,
 }
 
 /// The skills a section built by [`build_prompt_section`] shows, in order.
@@ -150,7 +151,10 @@ pub(crate) fn shown_skills(section: &str) -> impl Iterator<Item = ShownSkill<'_>
         let description = description
             .split_once(LIMIT_MARKER_OPEN)
             .map_or(description, |(kept, _)| kept);
-        Some(ShownSkill { name, description })
+        Some(ShownSkill {
+            name: decode_model_text(name),
+            description: decode_model_text(description),
+        })
     })
 }
 
