@@ -126,7 +126,9 @@ pub(crate) async fn sweep_once(
                     )
                     .await
                 {
+                    // The record stays, so the next sweep announces the release again.
                     warn!(lease_id = %lease_id.as_str(), error = %e, "sweeper: failed to publish lease_released");
+                    continue;
                 }
             }
             Err(e) => {

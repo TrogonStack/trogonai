@@ -19,6 +19,7 @@ use trogon_sandbox_broker::host_import_policy::InMemoryHostImportPolicy;
 use trogon_sandbox_broker::host_mount_policy::InMemoryHostMountAllowList;
 use trogon_sandbox_broker::idempotency::InMemoryIdempotencyStore;
 use trogon_sandbox_broker::image_policy::InMemoryImageAllowList;
+use trogon_sandbox_broker::lease_release_stream::ensure_lease_release_stream;
 use trogon_sandbox_broker::limits::InMemoryTenantLimits;
 use trogon_sandbox_broker::metrics::BrokerMetrics;
 use trogon_sandbox_broker::named_lease::InMemoryNamedLeaseStore;
@@ -261,6 +262,8 @@ pub async fn run_entity_checks(
     mode: SandboxEntityMode,
     signer: Option<Arc<DispatchSigner>>,
 ) -> Fallible<Vec<String>> {
+    // The broker binary opens the stream that stores lease releases at startup.
+    ensure_lease_release_stream(&async_nats::jetstream::new(client.clone())).await?;
     let broker = broker(client, mode, signer)?;
     let mut failures = Vec::new();
     let first = match lease(&broker, "first").await {

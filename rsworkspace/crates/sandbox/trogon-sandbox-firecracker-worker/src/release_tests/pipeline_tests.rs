@@ -42,40 +42,29 @@ impl Drop for OwnedProcess {
     }
 }
 
-/// The client URL and monitoring port from a ports file, once the server has fully written it.
+/// The client URL from a ports file, once the server has fully written it.
 /// The server picks its own ports: reserving them here and handing them over races other tests
 /// doing the same, and the loser's client silently connects to the winner's server.
-fn server_ports(ports_file: &std::path::Path) -> Option<(String, u16)> {
+fn server_url(ports_file: &std::path::Path) -> Option<String> {
     let ports: serde_json::Value = serde_json::from_slice(&std::fs::read(ports_file).ok()?).ok()?;
-    let url = ports["nats"][0].as_str()?.to_string();
-    let monitor = ports["monitoring"][0].as_str()?.rsplit(':').next()?.parse().ok()?;
-    Some((url, monitor))
+    Some(ports["nats"][0].as_str()?.to_string())
 }
 
-/// Waits until some client of the server listens on `subject`, read from the monitoring endpoint.
-async fn wait_subscription(monitor: u16, subject: &str) -> anyhow::Result<()> {
+/// Waits until the snapshot builder reads the lease release stream, which it creates when absent.
+async fn wait_release_consumer(client: &async_nats::Client) -> anyhow::Result<()> {
+    let jetstream = async_nats::jetstream::new(client.clone());
     tokio::time::timeout(Duration::from_secs(15), async {
         loop {
-            if let Ok(mut stream) = tokio::net::TcpStream::connect(("127.0.0.1", monitor)).await
-                && stream
-                    .write_all(b"GET /subsz?subs=1 HTTP/1.0\r\nHost: localhost\r\n\r\n")
-                    .await
-                    .is_ok()
+            if let Ok(mut stream) = jetstream.get_stream(subjects::LEASE_RELEASE_STREAM).await
+                && stream.info().await.is_ok_and(|info| info.state.consumer_count > 0)
             {
-                let mut response = vec![];
-                if stream.take(1024 * 1024).read_to_end(&mut response).await.is_ok()
-                    && String::from_utf8_lossy(&response)
-                        .replace("\\u003e", ">")
-                        .contains(subject)
-                {
-                    break;
-                }
+                break;
             }
-            tokio::task::yield_now().await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
     })
     .await
-    .with_context(|| format!("no service subscribed to {subject}"))
+    .context("the snapshot builder never read the lease release stream")
 }
 
 fn broker(
@@ -154,7 +143,7 @@ fn base_image(root: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
 }
 
 /// Starts a JetStream-enabled server on ports of its own choosing and connects to it.
-async fn nats_server(root: &std::path::Path) -> anyhow::Result<(OwnedProcess, String, u16, async_nats::Client)> {
+async fn nats_server(root: &std::path::Path) -> anyhow::Result<(OwnedProcess, String, async_nats::Client)> {
     let mut child = Command::new("nats-server")
         .args(["-c", "/dev/stdin"])
         .stdin(Stdio::piped())
@@ -166,23 +155,23 @@ async fn nats_server(root: &std::path::Path) -> anyhow::Result<(OwnedProcess, St
     let server = OwnedProcess(child);
     writeln!(
         stdin.context("nats-server has no stdin")?,
-        "host: 127.0.0.1\nport: -1\nhttp: 127.0.0.1:-1\nports_file_dir: {:?}\nmax_payload: 65536\njetstream {{ store_dir: {:?} }}",
+        "host: 127.0.0.1\nport: -1\nports_file_dir: {:?}\nmax_payload: 65536\njetstream {{ store_dir: {:?} }}",
         root,
         root.join("nats")
     )?;
-    let (url, monitor, client) = tokio::time::timeout(Duration::from_secs(10), async {
+    let (url, client) = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
-            if let Some((url, monitor)) = server_ports(&ports_file)
+            if let Some(url) = server_url(&ports_file)
                 && let Ok(client) = async_nats::connect(&url).await
             {
-                break (url, monitor, client);
+                break (url, client);
             }
             tokio::task::yield_now().await;
         }
     })
     .await
     .context("nats-server never accepted a client")?;
-    Ok((server, url, monitor, client))
+    Ok((server, url, client))
 }
 
 /// A scanner stand-in that proves the builder handed it the captured disk's package database
@@ -216,7 +205,7 @@ async fn pipeline() -> anyhow::Result<()> {
     let provider = Arc::new(provider_config(root.path(), &registry, |_| {}, launcher.clone()).await?);
     let expected_disk = hash(&tokio::fs::read(base_image(root.path())?).await?);
 
-    let (_nats, url, monitor, client) = nats_server(root.path()).await?;
+    let (_nats, url, client) = nats_server(root.path()).await?;
     let mut heartbeats = client
         .subscribe(subjects::worker_heartbeat_filter(ProviderKind::Firecracker))
         .await?;
@@ -265,7 +254,7 @@ async fn pipeline() -> anyhow::Result<()> {
         builder_command.env("PATH", format!("{}:{path}", tools.display()));
     }
     let _builder = OwnedProcess(builder_command.spawn()?);
-    wait_subscription(monitor, subjects::LEASE_RELEASED_FILTER).await?;
+    wait_release_consumer(&client).await?;
 
     let broker = broker(client.clone(), workers, &registry.address)?;
     let source = granted(broker.handle_lease_request(request()?).await, "initial lease")?;
