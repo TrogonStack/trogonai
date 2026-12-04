@@ -13,15 +13,27 @@ This guide installs the sandbox control plane from the umbrella chart at `devops
 
 ### From the published chart
 
-Every push to `main` publishes the chart as `0.0.0-sha-<commit>`, and its default images are the ones built from that commit:
+The canary workflow publishes images for a commit on `main` with the `canary` and `<main-sha>` tags on a schedule and on manual dispatch. It publishes the chart for that commit as `0.0.0-sha-<main-sha>`, with default images built from the same commit:
 
 ```bash
 kubectl create namespace sandbox --dry-run=client -o yaml | kubectl apply -f -
 
 helm install sandbox oci://ghcr.io/trogonstack/charts/trogonai/trogon-sandbox \
-  --version 0.0.0-sha-<full commit> \
+  --version 0.0.0-sha-<full main commit> \
   --namespace sandbox
 ```
+
+### From a PR preview chart
+
+For an open, same-repository pull request, add the `preview` label. The PR preview workflow builds the pull request head SHA and publishes images tagged `pr-<number>-<sha>` and `pr-<number>`, plus charts versioned `0.0.0-pr-<number>-<sha>`. It runs when the label is added and on later synchronize or reopened events while the label remains:
+
+```bash
+helm install sandbox oci://ghcr.io/trogonstack/charts/trogonai/trogon-sandbox \
+  --version 0.0.0-pr-<number>-<full head commit> \
+  --namespace sandbox
+```
+
+Preview charts default to the images built from the same pull request head SHA. Previews never publish the `canary` image tag or a `0.0.0-sha-<main-sha>` chart version, and they do not set the `canary/published` commit status.
 
 ### From a checkout
 
@@ -29,7 +41,7 @@ The chart in a checkout carries no tag or digest for the images of this reposito
 
 ```bash
 COMMIT=<full commit sha> mise run --skip-tools \
-  github:workflows:canary-container-images:chart-image-pins > /tmp/sandbox-pins.yaml
+  github:workflows:container-artifacts:chart-image-pins > /tmp/sandbox-pins.yaml
 
 helm dependency update devops/helm/charts/trogon-sandbox
 helm lint devops/helm/charts/trogon-sandbox -f /tmp/sandbox-pins.yaml

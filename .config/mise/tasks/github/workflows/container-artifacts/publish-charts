@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Publish every sandbox chart to the OCI registry at version 0.0.0-sha-<commit>, defaulting to that commit's images"
+#MISE description="Publish every sandbox chart to the OCI registry at CHART_VERSION, defaulting to CHART_IMAGE_TAG"
 set -euo pipefail
 # Stamps a copy of devops/helm/charts with the commit, then packages and pushes
 # each chart to oci://<CHART_REGISTRY> and lets Helm append the chart name.
@@ -21,8 +21,9 @@ fi
 cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
 repo_root="$(pwd)"
 registry="${CHART_REGISTRY:-ghcr.io/trogonstack/charts/trogonai}"
-export VERSION="0.0.0-sha-${COMMIT}"
-export COMMIT SOURCE_URL
+export VERSION="${CHART_VERSION:-0.0.0-sha-${COMMIT}}"
+export CHART_IMAGE_TAG="${CHART_IMAGE_TAG:-${COMMIT}}"
+export COMMIT CHART_IMAGE_TAG SOURCE_URL
 
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -51,10 +52,10 @@ for dir in "$charts"/*/; do
         fi
         export DIGEST="$digest"
         yq -i '
-            .serviceImage.tag = strenv(COMMIT) |
+            .serviceImage.tag = strenv(CHART_IMAGE_TAG) |
             .serviceImage.digest = strenv(DIGEST)
         ' "${dir}/values.yaml"
-        yq -i '.appVersion = strenv(COMMIT)' "${dir}/Chart.yaml"
+        yq -i '.appVersion = strenv(CHART_IMAGE_TAG)' "${dir}/Chart.yaml"
     fi
 done
 

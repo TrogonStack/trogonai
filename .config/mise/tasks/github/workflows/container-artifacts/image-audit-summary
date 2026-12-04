@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Append the canary image security audit report to GITHUB_STEP_SUMMARY"
+#MISE description="Append the container image security audit report to GITHUB_STEP_SUMMARY"
 set -euo pipefail
 
 : "${SERVICE:?SERVICE is required}"
