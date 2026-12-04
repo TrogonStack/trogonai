@@ -1,3 +1,5 @@
+use tracing::Instrument;
+
 use super::*;
 
 mod legacy_dispatch;
@@ -10,6 +12,13 @@ fn request_key_for_log(req: &LeaseRequest) -> &str {
         WorkspaceSource::HostMount { .. } => "[redacted]",
         _ => req.idempotency_key.as_str(),
     }
+}
+
+fn strict_cpu_requirement(req: &LeaseRequest) -> Option<CapabilityRequirements> {
+    req.required_capabilities
+        .as_ref()
+        .filter(|requirements| requirements.needs_cpu_time_limit.is_required())
+        .cloned()
 }
 
 fn has_cpu_admission(record: &LeaseRecord) -> bool {
@@ -40,22 +49,65 @@ struct InitialLeaseQuota {
 }
 
 impl BrokerCore {
-    #[tracing::instrument(skip_all, fields(tenant = %req.tenant, idempotency_key = %request_key_for_log(&req), correlation_id))]
+    /// Answers a lease request once it is granted or denied, however long the
+    /// launch takes. For callers inside the broker, such as the prewarm
+    /// controller, that do not repeat a request.
     pub async fn handle_lease_request(&self, req: LeaseRequest) -> LeaseResponse {
+        self.lease_request(req, None).await
+    }
+
+    /// Answers a lease request, or `LeaseLaunching` once a launch outlasts
+    /// `lease_acquire_wait`; the launch carries on. For callers that repeat the
+    /// request with the same key until it is granted, as the client does.
+    pub async fn handle_repeatable_lease_request(&self, req: LeaseRequest) -> LeaseResponse {
+        self.lease_request(req, Some(tokio::time::Instant::now() + self.config.lease_acquire_wait))
+            .await
+    }
+
+    /// Answers `req`, or `LeaseLaunching` once `until` passes with a targeted
+    /// attempt journaled. `None` waits for the outcome.
+    #[tracing::instrument(skip_all, fields(tenant = %req.tenant, idempotency_key = %request_key_for_log(&req), correlation_id))]
+    pub(super) async fn lease_request(&self, req: LeaseRequest, until: Option<tokio::time::Instant>) -> LeaseResponse {
         let tenant = req.tenant.clone();
-        let strict_cpu = req
-            .required_capabilities
-            .as_ref()
-            .filter(|requirements| requirements.needs_cpu_time_limit.is_required())
-            .cloned();
+        let strict_cpu = strict_cpu_requirement(&req);
         if req.operation_id.is_some() && self.operations.is_none() {
             return LeaseResponse::Denied(LeaseError::InvalidSpec { reason: "durable operations are not enabled; the requested operation cannot fall back to an untracked create".into() });
         }
         if req.operation_id.is_some() && self.operations.is_some() {
-            let response = self.create_operation(req).await;
-            return self.with_provider_capabilities(response, &tenant, strict_cpu).await;
+            let response = self.create_operation(req, until).await;
+            return self
+                .with_provider_capabilities_for(response, Some(&tenant), strict_cpu)
+                .await;
         }
-        let mut ctx = CreateCtx::default();
+        let (Some(until), Some(core)) = (until, self.self_handle.get().and_then(std::sync::Weak::upgrade)) else {
+            return self.lease_request_settled(req, CreateCtx::default()).await;
+        };
+        // The request runs as its own task so a slow launch can finish after
+        // the caller is answered. Until a targeted attempt is journaled a
+        // repeat would not find it, so the caller waits that long regardless.
+        let (journaled, attempt) = tokio::sync::oneshot::channel();
+        let ctx = CreateCtx {
+            journaled: Some(journaled),
+            ..CreateCtx::default()
+        };
+        let mut request = tokio::spawn(
+            async move { core.lease_request_settled(req, ctx).await }.instrument(tracing::Span::current()),
+        );
+        let lease_id = tokio::select! {
+            finished = &mut request => return joined(finished),
+            Ok(lease_id) = attempt => lease_id,
+        };
+        match tokio::time::timeout_at(until, &mut request).await {
+            Ok(finished) => joined(finished),
+            Err(_) => launching(lease_id),
+        }
+    }
+
+    /// Runs a plain lease request and the bookkeeping its answer settles: the
+    /// entity's start and, on a denial, the name it claimed.
+    async fn lease_request_settled(&self, req: LeaseRequest, mut ctx: CreateCtx) -> LeaseResponse {
+        let tenant = req.tenant.clone();
+        let strict_cpu = strict_cpu_requirement(&req);
         let response = self.lease_request_inner(req, &mut ctx).await;
         self.entity_finish_start(
             &tenant,
@@ -71,13 +123,18 @@ impl BrokerCore {
         {
             warn!(error = %e, tenant = %tenant, name = %name, lease_id = %lease_id, "failed to release named lease claim after denied request");
         }
-        self.with_provider_capabilities(response, &tenant, strict_cpu).await
+        self.with_provider_capabilities_for(response, Some(&tenant), strict_cpu)
+            .await
     }
 
-    async fn with_provider_capabilities(
+    pub(super) async fn with_provider_capabilities(&self, response: LeaseResponse) -> LeaseResponse {
+        self.with_provider_capabilities_for(response, None, None).await
+    }
+
+    async fn with_provider_capabilities_for(
         &self,
         response: LeaseResponse,
-        tenant: &TenantId,
+        tenant: Option<&TenantId>,
         strict_cpu: Option<CapabilityRequirements>,
     ) -> LeaseResponse {
         match response {
@@ -86,7 +143,7 @@ impl BrokerCore {
                 let mut admitted_with_cpu_limit = false;
                 let selected = match self.active_leases.get(&granted.lease_id).await {
                     Ok(Some(record))
-                        if record.tenant == *tenant
+                        if tenant.is_none_or(|tenant| record.tenant == *tenant)
                             && record.lease_id == granted.lease_id
                             && record.provider == granted.provider
                             && record.sandbox_id == granted.sandbox_id
@@ -508,6 +565,7 @@ impl BrokerCore {
                     deadline,
                     operation: ctx.operation.clone(),
                     reservation,
+                    journaled: ctx.journaled.take(),
                 })
                 .await;
         }

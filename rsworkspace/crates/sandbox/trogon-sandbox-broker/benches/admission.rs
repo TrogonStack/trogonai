@@ -95,6 +95,7 @@ fn broker() -> BenchResult<BrokerCore> {
             default_prewarm_cpu_cap: trogon_sandbox_broker::quota::QuotaLimits::built_in().prewarm_cpu,
             snapshot_registry: "snapshots.trogon.internal".to_string(),
             provider_dispatch_timeout: Duration::from_secs(600),
+            lease_acquire_wait: Duration::from_secs(600),
         },
         BrokerMetrics::new()?,
     ))

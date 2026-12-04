@@ -155,11 +155,13 @@ fn allowing_stale() -> bool {
 /// Whether the provenance record beside `path` says Bazel built it, in which
 /// case the checkout's sources are not part of the test's inputs.
 pub(crate) fn built_by_bazel(path: &Path) -> bool {
-    let record = path.parent().map(|directory| directory.join(PROVENANCE_FILE));
-    record
-        .and_then(|record| std::fs::read_to_string(record).ok())
-        .and_then(|record| serde_json::from_str::<serde_json::Value>(&record).ok())
-        .is_some_and(|record| record["builder"].as_str() == Some("bazel"))
+    record_beside(path).is_some_and(|record| record["builder"].as_str() == Some("bazel"))
+}
+
+/// The provenance record beside `path`, if there is a readable one.
+fn record_beside(path: &Path) -> Option<serde_json::Value> {
+    let record = std::fs::read_to_string(path.parent()?.join(PROVENANCE_FILE)).ok()?;
+    serde_json::from_str(&record).ok()
 }
 
 fn verify_provenance(path: &Path, named: &str) {
@@ -213,12 +215,13 @@ pub(crate) fn verify_provenance_at(path: &Path, named: &str, root: &Path) {
     // checkout can hold a guest the build did not see; its record carries the
     // artifact digests and the `wit/` digest, which are checked above.
     let bazel_built = record["builder"].as_str() == Some("bazel");
-    let source_inputs = if bazel_built {
-        None
-    } else {
-        component_source_inputs(root, named)
-    };
-    if let Some(inputs) = source_inputs {
+    if !bazel_built {
+        let inputs = current_source_inputs(root, &record, named).unwrap_or_else(|| {
+            panic!(
+                "{named} has no source roots and inputs in {}; run `mise run harness:components`",
+                record_path.display()
+            )
+        });
         let current = serde_json::to_value(inputs).expect("source digests are JSON");
         let recorded = &record["source_inputs"][named];
         if recorded != &current {
@@ -257,8 +260,8 @@ pub(crate) fn wit_tree_sha256_at(root: &Path) -> String {
     let mut files = BTreeMap::new();
     collect_files(&root.join("wit"), root, None, &mut files);
     let mut lines = String::new();
-    for (relative, bytes) in files {
-        lines.push_str(&hex(&ContentHash::of(&bytes)));
+    for (relative, digest) in files {
+        lines.push_str(&digest);
         lines.push_str("  ");
         lines.push_str(&relative);
         lines.push('\n');
@@ -266,189 +269,59 @@ pub(crate) fn wit_tree_sha256_at(root: &Path) -> String {
     hex(&ContentHash::of(lines.as_bytes()))
 }
 
-/// The guest crate and build task an artifact is built from, as
-/// `.config/mise/tasks/harness/component-provenance` records them: the guest
-/// directory relative to the workspace and the task path relative to it.
-fn component_guest(named: &str) -> Option<(&'static str, &'static str)> {
-    let (guest, task) = match named {
-        "trogonai-core.wasm" => ("crates/harness/trogonai-harness-core-component", "component-core"),
-        "trogonai-embed.wasm" => ("crates/harness/trogonai-harness-core-component", "component-embed"),
-        "trogonai-term.wasm" => ("crates/harness/trogonai-harness-term", "component-term"),
-        "trogonai-durable-embed.wasm" => (
-            "crates/harness/trogonai-harness-core-component",
-            "component-durable-embed",
-        ),
-        "trogonai-durable-bound-embed.wasm" => (
-            "crates/harness/trogonai-harness-core-component",
-            "component-durable-bound-embed",
-        ),
-        "trogonai-reference-hook-second.wasm"
-        | "trogonai-reference-hook-invalid.wasm"
-        | "trogonai-reference-hook-observer-only.wasm"
-        | "trogonai-reference-hook-status.wasm" => (
-            "crates/harness/trogonai-harness-reference-hook",
-            "component-test-fixtures",
-        ),
-        "trogonai-reference-provider.wasm" => (
-            "crates/harness/trogonai-harness-reference-provider",
-            "component-reference-roles",
-        ),
-        "trogonai-reference-hook.wasm" => (
-            "crates/harness/trogonai-harness-reference-hook",
-            "component-reference-roles",
-        ),
-        "trogonai-reference-mcp-server.wasm" => (
-            "crates/harness/trogonai-harness-reference-mcp-server",
-            "component-reference-roles",
-        ),
-        "trogonai-tool-trap-fixture.wasm" => (
-            "crates/harness/trogonai-harness-tool-trap-fixture",
-            "component-test-fixtures",
-        ),
-        "trogonai-workspace-read-tool.wasm" | "trogonai-list-files-tool.wasm" => (
-            "crates/harness/trogonai-harness-workspace-read-tool",
-            "component-workspace-read-tool",
-        ),
-        "trogonai-grep-tool.wasm" | "trogonai-glob-tool.wasm" => {
-            ("crates/harness/trogonai-harness-search-tool", "component-search-tool")
-        }
-        "trogonai-write-tool.wasm"
-        | "trogonai-edit-tool.wasm"
-        | "trogonai-create-folder-tool.wasm"
-        | "trogonai-delete-tool.wasm"
-        | "trogonai-rename-tool.wasm"
-        | "trogonai-copy-tool.wasm" => (
-            "crates/harness/trogonai-harness-mutation-tool",
-            "component-mutation-tool",
-        ),
-        "trogonai-herdr-hook.wasm" => ("crates/harness/trogonai-harness-herdr-hook", "component-herdr-hook"),
-        "trogonai-http-tool.wasm" => ("crates/harness/trogonai-harness-http-tool", "component-http-tool"),
-        "trogonai-otlp-exporter.wasm" => (
-            "crates/harness/trogonai-harness-otlp-exporter",
-            "component-otlp-exporter",
-        ),
-        "trogonai-desktop-tool.wasm" => ("crates/harness/trogonai-harness-desktop-tool", "component-desktop-tool"),
-        "trogonai-check-tool.wasm" => ("crates/harness/trogonai-harness-check-tool", "component-check-tool"),
-        "trogonai-process-tool.wasm" => ("crates/harness/trogonai-harness-process-tool", "component-process-tool"),
-        "trogonai-pty-tool.wasm" => ("crates/harness/trogonai-harness-pty-tool", "component-pty-tool"),
-        "trogonai-lsp.wasm" => ("crates/harness/trogonai-harness-lsp-component", "component-lsp"),
-        "trogonai-contract-checker.wasm" => (
-            "crates/harness/trogonai-harness-contract-checker",
-            "component-contract-checker",
-        ),
-        "trogonai-contract-approver.wasm" => (
-            "crates/harness/trogonai-harness-reference-contract-approver",
-            "component-contract-approver",
-        ),
-        "trogonai-wasi-p3-proof.wasm" => ("crates/harness/trogonai-harness-wasi-p3-proof", "component-proof"),
-        "trogonai-script-sandbox.wasm" => ("standalone/trogonai-harness-script-sandbox", "component-script-sandbox"),
-        _ => return None,
-    };
-    Some((guest, task))
+/// The source inputs `component-provenance` recorded for `named`, hashed again
+/// from `root`: every file now under each recorded source root (the guest's
+/// path-dependency closure and the shared directories, but not a root's own
+/// `target/`) and every other recorded file that still exists. A file added
+/// under a root, or one changed or removed anywhere, makes this differ from
+/// the record. `None` when the record names no roots or inputs for `named`.
+pub(crate) fn current_source_inputs(
+    root: &Path,
+    record: &serde_json::Value,
+    named: &str,
+) -> Option<BTreeMap<String, String>> {
+    let roots = record["source_roots"][named]
+        .as_array()?
+        .iter()
+        .map(serde_json::Value::as_str)
+        .collect::<Option<Vec<_>>>()?;
+    let recorded = record["source_inputs"][named].as_object()?;
+    Some(hashed_inputs(root, &roots, recorded.keys().map(String::as_str)))
 }
 
-/// The digests `component-provenance` records as `source_inputs` for `named`:
-/// every file of its guest crate, the workspace manifests, the build tasks and
-/// the `.cargo` directory, keyed by path relative to the workspace.
-pub(crate) fn component_source_inputs(root: &Path, named: &str) -> Option<BTreeMap<String, String>> {
-    let (guest, task) = component_guest(named)?;
-    let task = format!("../.config/mise/tasks/harness/{task}");
+/// The digest of every file now under `roots` (but not a root's own
+/// `target/`) and of each of `files` that exists, by path relative to `root`.
+fn hashed_inputs<'a>(root: &Path, roots: &[&str], files: impl Iterator<Item = &'a str>) -> BTreeMap<String, String> {
     let mut inputs = BTreeMap::new();
-    // A standalone guest keeps its build output in its own target/, which is
-    // not a source input.
-    collect_files(
-        &root.join(guest),
-        root,
-        Some(&root.join(guest).join("target")),
-        &mut inputs,
-    );
-    for directory in shared_source_directories(named) {
-        collect_files(&root.join(directory), root, None, &mut inputs);
-    }
-    if named == "trogonai-embed.wasm" {
-        let core_task = "../.config/mise/tasks/harness/component-core";
-        inputs.insert(
-            core_task.to_owned(),
-            std::fs::read(root.join(core_task)).expect("build task is readable"),
-        );
-    }
-    if matches!(
-        named,
-        "trogonai-durable-embed.wasm" | "trogonai-durable-bound-embed.wasm"
-    ) {
-        inputs.insert(
-            "wasm-shared/context_adapter.rs".to_owned(),
-            std::fs::read(root.join("wasm-shared/context_adapter.rs")).expect("adapter source"),
-        );
-    }
-    if matches!(
-        named,
-        "trogonai-core.wasm"
-            | "trogonai-embed.wasm"
-            | "trogonai-durable-embed.wasm"
-            | "trogonai-durable-bound-embed.wasm"
-            | "trogonai-term.wasm"
-    ) {
-        inputs.insert(
-            "wasm-shared/wasi_clock.rs".to_owned(),
-            std::fs::read(root.join("wasm-shared/wasi_clock.rs")).expect("clock source"),
-        );
-    }
-    for relative in [
-        "Cargo.toml",
-        "Cargo.lock",
-        "../.config/mise/tasks/harness/components",
-        "../.config/mise/tasks/harness/components-build",
-        "../.config/mise/tasks/harness/component-provenance",
-        &task,
-    ] {
-        let path = root.join(relative);
-        if path.is_file() {
-            inputs.insert(
-                relative.to_owned(),
-                std::fs::read(path).expect("build input is readable"),
-            );
+    for source_root in roots {
+        let directory = root.join(source_root);
+        if directory.is_dir() {
+            collect_files(&directory, root, Some(&directory.join("target")), &mut inputs);
         }
     }
-    if root.join(".cargo").is_dir() {
-        collect_files(&root.join(".cargo"), root, None, &mut inputs);
+    for relative in files {
+        if !inputs.contains_key(relative)
+            && let Ok(bytes) = std::fs::read(root.join(relative))
+        {
+            inputs.insert(relative.to_owned(), hex(&ContentHash::of(&bytes)));
+        }
     }
-    Some(
-        inputs
-            .into_iter()
-            .map(|(path, bytes)| (path, hex(&ContentHash::of(&bytes))))
-            .collect(),
-    )
+    inputs
 }
 
-/// The directories outside its own crate whose sources an artifact is built
-/// from. The core component is a thin export of the guest runtime, so the
-/// runtime counts for it too.
-pub(crate) fn shared_source_directories(named: &str) -> &'static [&'static str] {
-    match named {
-        "trogonai-core.wasm"
-        | "trogonai-embed.wasm"
-        | "trogonai-durable-embed.wasm"
-        | "trogonai-durable-bound-embed.wasm" => &[
-            "crates/harness/trogonai-harness-guest-runtime",
-            "crates/harness/trogonai-harness-acp",
-            "crates/harness/trogonai-harness-composition",
-        ],
-        "trogonai-term.wasm" => &[
-            "crates/harness/trogonai-harness-guest-runtime",
-            "crates/harness/trogonai-harness-acp",
-            "crates/harness/trogonai-harness-composition",
-            "crates/harness/trogonai-harness-core",
-            "crates/harness/trogonai-harness-tui",
-        ],
-        // The http, desktop and process tools also compile
-        // `trogonai-harness-tool-text`, which `component-provenance` does not
-        // record for them.
-        _ => &[],
-    }
+/// The `source_inputs` `component-provenance` would record now for a guest
+/// built from the source `roots` and the single `files`, for tests that write
+/// their own provenance records.
+pub(crate) fn source_record(root: &Path, roots: &[&str], files: &[&str]) -> BTreeMap<String, String> {
+    hashed_inputs(root, roots, files.iter().copied())
 }
 
-fn collect_files(dir: &Path, root: &Path, skip: Option<&Path>, into: &mut BTreeMap<String, Vec<u8>>) {
+/// The source inputs the provenance record beside `path` holds for `named`.
+pub(crate) fn recorded_source_inputs(path: &Path, named: &str) -> Option<serde_json::Map<String, serde_json::Value>> {
+    record_beside(path)?["source_inputs"][named].as_object().cloned()
+}
+
+fn collect_files(dir: &Path, root: &Path, skip: Option<&Path>, into: &mut BTreeMap<String, String>) {
     for entry in std::fs::read_dir(dir).expect("source directory is readable") {
         let path = entry.expect("a directory entry").path();
         if Some(path.as_path()) == skip {
@@ -464,7 +337,8 @@ fn collect_files(dir: &Path, root: &Path, skip: Option<&Path>, into: &mut BTreeM
                 .map(|component| component.as_os_str().to_string_lossy().into_owned())
                 .collect::<Vec<_>>()
                 .join("/");
-            into.insert(relative, std::fs::read(&path).expect("a source file is readable"));
+            let bytes = std::fs::read(&path).expect("a source file is readable");
+            into.insert(relative, hex(&ContentHash::of(&bytes)));
         }
     }
 }

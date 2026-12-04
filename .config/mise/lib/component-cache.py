@@ -8,11 +8,11 @@ Usage:
 The key digests everything the component builds read from this machine: every
 file of every path package the guest crates (those declaring
 `[package.metadata.wasm-guest]`, and `standalone/*`) depend on through normal
-and build dependencies, followed transitively, the workspace manifests, lockfiles,
-`.cargo/`, `wit/`, `wasm-shared/`, the toolchain pin, the component tasks and
+and build dependencies, followed transitively, the parts of the workspace
+Cargo.toml and Cargo.lock those packages can see, `.cargo/`, `wit/`, `wasm-shared/`, the toolchain pin, the component tasks and
 this file, the rustc, cargo, wasm-tools and wasi-sdk builds, the user's Cargo
 config and the environment variables that change what rustc or the C compiler
-emit. Crates from a registry or git are pinned by the lockfiles.
+emit. Crates from a registry or git are pinned by their lock entries.
 
 `store` checks that claim before writing: every local file rustc's dep-info
 says the builds read must be one the key hashed, and the tree must still hash
@@ -34,8 +34,9 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 
-SCHEMA = 'trogonai-component-cache-v1'
+SCHEMA = 'trogonai-component-cache-v2'
 KEEP_ENTRIES = 24
 REPO = Path(__file__).resolve().parents[3]
 WORKSPACE = REPO / 'rsworkspace'
@@ -46,8 +47,6 @@ MANIFEST = 'cache-manifest.json'
 # build does read still shows up in dep-info, so `store` refuses to cache it.
 NOT_BUILT = {'target', 'tests', 'benches', 'examples', 'fuzz'}
 SHARED_INPUTS = (
-    'rsworkspace/Cargo.toml',
-    'rsworkspace/Cargo.lock',
     'rsworkspace/rust-toolchain.toml',
     'rsworkspace/.cargo',
     'rsworkspace/wit',
@@ -91,7 +90,7 @@ def metadata(manifest):
 
 
 def package_closure():
-    """Every path package the components build from, as directories, and the target directories they build into.
+    """Every path package the components build from, as {directory: package name}, and the target directories they build into.
 
     The roots are the workspace crates that declare `[package.metadata.wasm-guest]`
     (what Bazel builds them from too) and the standalone guests.
@@ -115,17 +114,59 @@ def package_closure():
         for dep in packages[directory]['dependencies']:
             if dep.get('path') and dep['kind'] != 'dev':
                 pending.append(Path(dep['path']))
-    return sorted(seen), targets
+    return {directory: packages[directory]['name'] for directory in sorted(seen)}, targets
 
 
-def input_files():
-    directories, targets = package_closure()
+def input_files(directories):
     files = set(TASKS.glob('component*'))
     for directory in directories:
         files.update(files_under(directory, NOT_BUILT))
     for name in SHARED_INPUTS:
         files.update(files_under(REPO / name))
-    return sorted(files), targets
+    return sorted(files)
+
+
+def workspace_inputs(names):
+    """The parts of the workspace Cargo.toml and Cargo.lock the guests can see.
+
+    Most edits to either add or bump crates no guest builds, and keying on the
+    whole files made each of them a cache miss. A guest build reads the lock
+    entries reachable from its own path packages (the lock's edges cover every
+    target and dev-dependency, so this over-approximates) and the manifest's
+    profiles, lints, patches and `workspace.package`; of
+    `[workspace.dependencies]`, only the entries those packages can name.
+    """
+    lock = tomllib.loads((WORKSPACE / 'Cargo.lock').read_text())
+    by_name = {}
+    for package in lock['package']:
+        by_name.setdefault(package['name'], []).append(package)
+    pending = [package for name in names for package in by_name.get(name, [])]
+    reached, reached_names = set(), set()
+    while pending:
+        package = pending.pop()
+        entry = json.dumps(package, sort_keys=True)
+        if entry in reached:
+            continue
+        reached.add(entry)
+        reached_names.add(package['name'])
+        for dependency in package.get('dependencies', []):
+            # `name`, `name version` or `name version (source)`.
+            name, *version = dependency.split(' ')
+            pending += [p for p in by_name.get(name, []) if not version or p['version'] == version[0]]
+
+    manifest = tomllib.loads((WORKSPACE / 'Cargo.toml').read_text())
+    workspace = manifest['workspace']
+    for key in ('members', 'default-members', 'exclude', 'metadata'):
+        workspace.pop(key, None)
+    workspace['dependencies'] = {
+        key: entry
+        for key, entry in workspace.get('dependencies', {}).items()
+        if key in reached_names or (isinstance(entry, dict) and entry.get('package') in reached_names)
+    }
+    return {
+        'lock': sorted(reached),
+        'manifest': manifest,
+    }
 
 
 def tool_versions():
@@ -155,8 +196,15 @@ def tool_versions():
 
 
 def compute_key():
-    files, targets = input_files()
-    lines = [SCHEMA, json.dumps(tool_versions(), sort_keys=True)]
+    closure, targets = package_closure()
+    files = input_files(closure)
+    # Standalone guests have their own lockfile, hashed with their directory.
+    workspace_names = {name for directory, name in closure.items() if not directory.is_relative_to(WORKSPACE / 'standalone')}
+    lines = [
+        SCHEMA,
+        json.dumps(tool_versions(), sort_keys=True),
+        json.dumps(workspace_inputs(workspace_names), sort_keys=True),
+    ]
     lines += [f'{file_sha256(p)}  {p.relative_to(REPO).as_posix()}' for p in files]
     return sha256('\n'.join(lines).encode()), files, targets
 

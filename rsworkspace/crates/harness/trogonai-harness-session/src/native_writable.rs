@@ -280,6 +280,14 @@ impl NativeWritableSession {
         }
     }
 
+    /// Brings the index and the latest pointer up to the session, when
+    /// bookkeeping commits left them behind.
+    pub async fn publish_listing_if_behind(&mut self, options: &Options, host: &SessionHost<'_>) {
+        if let Self::EventLog(session) = self {
+            session.publish_listing_if_behind(options, host).await;
+        }
+    }
+
     /// Writes what a reader may start from, when the log has grown enough.
     pub async fn write_checkpoint_if_due(
         &mut self,

@@ -146,6 +146,19 @@ pub fn update_note() -> String {
     )
 }
 
+/// `time_note`, the note telling a run near its time limit to wrap up, with
+/// the notes added to what it must leave behind.
+///
+/// The notes are asked for only when the agent answers, and a run its time
+/// limit cuts off never answers, so near the end it is told to save them first.
+#[must_use]
+pub fn winding_down(time_note: String) -> String {
+    format!(
+        "{time_note} Update {NOTES_PATH} now with {WHAT_TO_KEEP} from this session: a later session starts with only \
+         that file, and a run cut off at its limit cannot save it."
+    )
+}
+
 /// Whether a turn has kept its notes up to date.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NotesCheck {
@@ -171,6 +184,13 @@ impl NotesCheck {
     #[must_use]
     pub fn opening_note(&self) -> String {
         opening_note(&self.before)
+    }
+
+    /// Whether the agent may be asked to write the notes: never when they could
+    /// not be read safely, because it was told not to write to them.
+    #[must_use]
+    pub fn writable(&self) -> bool {
+        self.before != Kept::Refused
     }
 
     /// Notes a step that ran tools; `wrote` says whether one changed a file.

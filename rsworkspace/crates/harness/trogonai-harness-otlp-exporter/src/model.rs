@@ -283,6 +283,18 @@ pub struct ToolCall {
     pub kind: ToolKind,
     /// How it ended.
     pub outcome: ToolOutcome,
+    /// The Agent Skill the call loaded, or the resource of one it read.
+    pub skill: Option<SkillUse>,
+}
+
+/// An Agent Skill a tool call used, by name only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillUse {
+    /// The skill's catalog name.
+    pub name: String,
+    /// The skill-relative path of the resource read, for a call that read one
+    /// rather than loading the skill itself.
+    pub resource: Option<String>,
 }
 
 /// What a tool's own request was for.

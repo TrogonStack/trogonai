@@ -72,7 +72,13 @@ fn responses_subjects() {
 #[test]
 fn client_ops_subjects() {
     let config = AcpStream::ClientOps.config(&p("acp"));
-    assert_eq!(config.subjects, vec!["acp.v1.session.*.client.session.update"]);
+    assert_eq!(
+        config.subjects,
+        vec![
+            "acp.v1.session.*.client.session.update",
+            "acp.v1.session.*.client.elicitation.complete",
+        ]
+    );
 }
 
 #[test]

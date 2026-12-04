@@ -36,7 +36,7 @@ trogon-sandbox-observability = { workspace = true }
 trogon-sandbox-protocol = { workspace = true }
 trogon-std = { workspace = true }
 uuid = { workspace = true }
-wasmtime = { workspace = true }
+wasmtime = { workspace = true, features = ["anyhow", "component-model", "cranelift", "parallel-compilation", "runtime", "std"] }
 wasmtime-wasi = { workspace = true }
 
 [dev-dependencies]

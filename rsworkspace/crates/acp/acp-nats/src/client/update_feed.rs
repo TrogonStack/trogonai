@@ -1,6 +1,7 @@
-//! Delivers `session/update` from the `CLIENT_OPS` stream, so updates the agent
+//! Delivers the stored client notifications (`session/update` and
+//! `elicitation/complete`) from the `CLIENT_OPS` stream, so what the agent
 //! sent while NATS restarted, or while this bridge was reconnecting, still
-//! reach the client: once each, in the order the stream stored them.
+//! reaches the client: once each, in the order the stream stored it.
 
 use std::convert::Infallible;
 use std::sync::Arc;
@@ -9,7 +10,6 @@ use async_nats::header::HeaderMap;
 
 use async_nats::jetstream::consumer::{AckPolicy, DeliverPolicy, ReplayPolicy, pull};
 use futures::StreamExt;
-use futures::future::BoxFuture;
 use tokio::sync::watch;
 use tracing::{debug, info, warn};
 use trogon_nats::jetstream::{
@@ -19,49 +19,16 @@ use trogon_nats::jetstream::{
 
 use crate::acp_prefix::AcpPrefix;
 use crate::client_handler::ClientHandler;
-use crate::constants::{RESUME_BACKOFF_MAX, RESUME_BACKOFF_MIN, UPDATE_CATCH_UP_TIMEOUT};
+use crate::constants::{RESUME_BACKOFF_MAX, RESUME_BACKOFF_MIN};
 use crate::nats::AcpStream;
-use crate::nats::client_ops::SessionUpdateSubject;
+use crate::nats::{ClientMethod, parse_client_subject};
 use crate::session_id::AcpSessionId;
 use crate::telemetry::metrics::Metrics;
-
-type LastStored = Arc<dyn Fn(AcpSessionId) -> BoxFuture<'static, Option<u64>> + Send + Sync>;
-
-/// What a running feed lets the bridge ask: how far it has delivered, and
-/// where the stream's last update for a session is.
-#[derive(Clone)]
-pub(crate) struct UpdateFeedHandle {
-    delivered: watch::Receiver<u64>,
-    last_stored: LastStored,
-}
-
-impl UpdateFeedHandle {
-    /// Waits until the feed has delivered every update the stream held for
-    /// `session_id` when this was called, or [`UPDATE_CATCH_UP_TIMEOUT`].
-    ///
-    /// The agent stores a turn's updates before it answers the turn, and the
-    /// answer reaches the bridge on another stream, so without this a client
-    /// could see the turn end before its last chunks and put them in the next.
-    pub(crate) async fn caught_up(&self, session_id: &AcpSessionId) {
-        let Some(target) = (self.last_stored)(session_id.clone()).await else {
-            return;
-        };
-        let mut delivered = self.delivered.clone();
-        let wait = delivered.wait_for(|seen| *seen >= target);
-        if tokio::time::timeout(UPDATE_CATCH_UP_TIMEOUT, wait).await.is_err() {
-            warn!(
-                session_id = %session_id,
-                target,
-                delivered = *self.delivered.borrow(),
-                "Answering before every update of the session reached the client"
-            );
-        }
-    }
-}
+use crate::update_feed_handle::{LastStored, UpdateFeedHandle};
 
 /// Why the feed stopped reading, before it starts again.
 #[derive(Debug, thiserror::Error)]
-enum FeedStop {
+enum FeedStopError {
     #[error("open the stream: {0}")]
     Stream(String),
     #[error("read the stream's state: {0}")]
@@ -110,10 +77,7 @@ where
 {
     let (delivered, watching) = watch::channel(0);
     let stream_name = AcpStream::ClientOps.stream_name(&prefix);
-    let handle = UpdateFeedHandle {
-        delivered: watching,
-        last_stored: last_stored(js.clone(), prefix.clone(), stream_name.clone()),
-    };
+    let handle = UpdateFeedHandle::new(watching, last_stored(js.clone(), prefix.clone(), stream_name.clone()));
     let run = async move {
         let mut position = Position { last: None, delivered };
         let mut backoff = RESUME_BACKOFF_MIN;
@@ -137,26 +101,34 @@ where
     J: JetStreamGetStream,
     J::Stream: JetStreamLastRawMessageBySubject,
 {
+    let patterns = AcpStream::ClientOps.subject_patterns(&prefix);
     Arc::new(move |session_id: AcpSessionId| {
         let js = js.clone();
-        let subject = SessionUpdateSubject::new(&prefix, &session_id).to_string();
         let stream_name = stream_name.clone();
+        // Each stored subject of this session; the stream is filtered by the
+        // same patterns, with the session token as a wildcard.
+        let session_token = format!(".session.{}.", session_id.as_str());
+        let subjects: Vec<String> = patterns
+            .iter()
+            .map(|pattern| pattern.replacen(".session.*.", &session_token, 1))
+            .collect();
         Box::pin(async move {
             let stream = match js.get_stream(&stream_name).await {
                 Ok(stream) => stream,
                 Err(e) => {
-                    warn!(stream = %stream_name, error = %e, "Could not look up the session's last update");
+                    warn!(stream = %stream_name, error = %e, "Could not look up the session's last stored notification");
                     return None;
                 }
             };
-            match stream.get_last_raw_message_by_subject(&subject).await {
-                Ok(message) => Some(message.sequence),
-                Err(e) => {
-                    // Most often the session has sent no update the stream still holds.
-                    debug!(subject = %subject, error = %e, "No stored update to wait for");
-                    None
+            let mut last = None;
+            for subject in &subjects {
+                match stream.get_last_raw_message_by_subject(subject).await {
+                    Ok(message) => last = last.max(Some(message.sequence)),
+                    // Most often the session has sent nothing the stream still holds here.
+                    Err(e) => debug!(subject = %subject, error = %e, "No stored notification to wait for"),
                 }
             }
+            last
         })
     })
 }
@@ -169,7 +141,7 @@ async fn read<J, Cl>(
     position: &mut Position,
     client: &Cl,
     metrics: &Metrics,
-) -> Result<Infallible, FeedStop>
+) -> Result<Infallible, FeedStopError>
 where
     J: JetStreamGetStream,
     J::Stream: JetStreamGetStreamInfo,
@@ -179,11 +151,11 @@ where
     let stream = js
         .get_stream(stream_name)
         .await
-        .map_err(|e| FeedStop::Stream(e.to_string()))?;
+        .map_err(|e| FeedStopError::Stream(e.to_string()))?;
     let state = stream
         .get_info()
         .await
-        .map_err(|e| FeedStop::Info(e.to_string()))?
+        .map_err(|e| FeedStopError::Info(e.to_string()))?
         .state;
     match position.last {
         None => position.advance(state.last_sequence),
@@ -199,31 +171,39 @@ where
     let consumer = stream
         .create_consumer(consumer_config(prefix, from))
         .await
-        .map_err(|e| FeedStop::Consumer(e.to_string()))?;
+        .map_err(|e| FeedStopError::Consumer(e.to_string()))?;
     let mut messages = consumer
         .messages()
         .await
-        .map_err(|e| FeedStop::Messages(e.to_string()))?;
+        .map_err(|e| FeedStopError::Messages(e.to_string()))?;
     let no_headers = HeaderMap::new();
     let mut expected = 1;
     while let Some(delivery) = messages.next().await {
-        let delivery = delivery.map_err(|e| FeedStop::Messages(e.to_string()))?;
+        let delivery = delivery.map_err(|e| FeedStopError::Messages(e.to_string()))?;
         let message = delivery.message();
         let (Some(sequence), Some(delivered)) = (stream_sequence(message), consumer_sequence(message)) else {
-            return Err(FeedStop::Unpositioned);
+            return Err(FeedStopError::Unpositioned);
         };
         if delivered != expected {
-            return Err(FeedStop::Gap {
+            return Err(FeedStopError::Gap {
                 expected,
                 got: delivered,
             });
         }
         expected += 1;
         let headers = message.headers.as_ref().unwrap_or(&no_headers);
-        super::session_update::handle(headers, &message.payload, client, false, metrics).await;
+        match parse_client_subject(&message.subject).map(|parsed| parsed.method) {
+            Some(ClientMethod::SessionUpdate) => {
+                super::session_update::handle(headers, &message.payload, client, false, metrics).await;
+            }
+            Some(ClientMethod::ElicitationComplete) => {
+                super::elicitation_complete::handle(headers, &message.payload, client, false, metrics).await;
+            }
+            _ => warn!(subject = %message.subject, "Skipping a stored message that is not a client notification"),
+        }
         position.advance(sequence);
     }
-    Err(FeedStop::Ended)
+    Err(FeedStopError::Ended)
 }
 
 /// Every session's updates from `from` on, unacked and held in memory on one

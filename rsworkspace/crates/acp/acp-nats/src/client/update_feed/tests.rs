@@ -1,5 +1,6 @@
 use super::*;
-use crate::client::test_support::stored_update;
+use crate::client::test_support::{stored_notification, stored_update};
+use crate::constants::UPDATE_CATCH_UP_TIMEOUT;
 use agent_client_protocol::v1::schema::{ContentBlock, ContentChunk, SessionNotification, SessionUpdate};
 use futures::channel::mpsc::UnboundedSender;
 use std::sync::Mutex;
@@ -48,6 +49,18 @@ impl ClientHandler for Transcript {
             self.chunks.lock().unwrap().push(text.text);
             self.arrived.notify_waiters();
         }
+        Ok(())
+    }
+
+    async fn elicitation_complete(
+        &self,
+        n: agent_client_protocol::v1::schema::CompleteElicitationNotification,
+    ) -> agent_client_protocol::Result<()> {
+        self.chunks
+            .lock()
+            .unwrap()
+            .push(format!("elicitation {}", n.elicitation_id));
+        self.arrived.notify_waiters();
         Ok(())
     }
 
@@ -107,9 +120,7 @@ async fn the_feed_starts_after_what_the_stream_held_and_delivers_in_stored_order
 
     assert_eq!(client.wait_for(3).await, ["11", "12", "13"]);
     assert_eq!(start_positions(&js), [11]);
-    assert_eq!(*handle.delivered.borrow(), 13);
-    let filters = js.consumer_factory.consumer_configs()[0].filter_subjects.clone();
-    assert_eq!(filters, ["acp.v1.session.*.client.session.update"]);
+    assert_eq!(handle.delivered(), 13);
     feed.abort();
 }
 
@@ -156,10 +167,7 @@ async fn a_stream_whose_sequences_restarted_is_read_from_its_first_update() {
 
 fn handle_with_last_stored(last: Option<u64>) -> (UpdateFeedHandle, watch::Sender<u64>) {
     let (delivered, watching) = watch::channel(0);
-    let handle = UpdateFeedHandle {
-        delivered: watching,
-        last_stored: Arc::new(move |_| Box::pin(async move { last })),
-    };
+    let handle = UpdateFeedHandle::new(watching, Arc::new(move |_| Box::pin(async move { last })));
     (handle, delivered)
 }
 
@@ -200,4 +208,69 @@ async fn caught_up_gives_up_on_a_feed_that_stopped_delivering() {
     handle.caught_up(&AcpSessionId::new("s1").unwrap()).await;
 
     assert_eq!(started.elapsed(), UPDATE_CATCH_UP_TIMEOUT);
+}
+
+#[tokio::test]
+async fn an_elicitation_completion_reaches_the_client_in_its_stored_place() {
+    let js = MockJetStreamClient::new();
+    js.consumer_factory.set_info(mock_stream_info(0, 0));
+    let deliveries = add_consumer(&js);
+    deliveries.unbounded_send(stored_update("s1", 1, 1, "before")).unwrap();
+    let completion = agent_client_protocol::v1::schema::CompleteElicitationNotification::new("e1");
+    deliveries
+        .unbounded_send(stored_notification(
+            "s1",
+            "elicitation.complete",
+            "elicitation/complete",
+            &completion,
+            2,
+            2,
+        ))
+        .unwrap();
+    deliveries.unbounded_send(stored_update("s1", 3, 3, "after")).unwrap();
+
+    let (_handle, client, feed) = spawn_feed(&js);
+
+    assert_eq!(client.wait_for(3).await, ["before", "elicitation e1", "after"]);
+    feed.abort();
+}
+
+fn stored_at(sequence: u64) -> async_nats::jetstream::message::StreamMessage {
+    async_nats::jetstream::message::StreamMessage {
+        subject: "stored".into(),
+        sequence,
+        headers: async_nats::HeaderMap::new(),
+        payload: bytes::Bytes::new(),
+        time: time::OffsetDateTime::UNIX_EPOCH,
+    }
+}
+
+#[tokio::test]
+async fn caught_up_waits_for_the_last_notification_of_any_stored_kind() {
+    let js = MockJetStreamClient::new();
+    js.consumer_factory.set_info(mock_stream_info(0, 0));
+    // The session's last update is at 4, and an elicitation completion came after, at 7.
+    js.consumer_factory.add_last_raw_message(stored_at(4));
+    js.consumer_factory.add_last_raw_message(stored_at(7));
+    let (handle, _client, feed) = spawn_feed(&js);
+    let session = AcpSessionId::new("s1").unwrap();
+
+    let watcher = handle.clone();
+    let waiting = tokio::spawn(async move { handle.caught_up(&session).await });
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    assert_eq!(
+        js.consumer_factory.last_raw_message_subjects(),
+        [
+            "acp.v1.session.s1.client.session.update",
+            "acp.v1.session.s1.client.elicitation.complete",
+        ]
+    );
+    assert!(
+        !waiting.is_finished(),
+        "nothing past 0 has been delivered; got {}",
+        watcher.delivered()
+    );
+    feed.abort();
+    waiting.abort();
 }

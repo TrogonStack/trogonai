@@ -132,6 +132,20 @@ interface types {
     call-id: string,
     kind: tool-kind,
     outcome: tool-outcome,
+    /// The Agent Skill the call loaded, or the resource of one it read, for a
+    /// call that used one.
+    skill: option<skill-use>,
+  }
+
+  /// An Agent Skill a tool call used, by name only. Never where it was read
+  /// from: that is a host path.
+  record skill-use {
+    /// The skill's catalog name.
+    name: string,
+    /// The skill-relative path of the resource read, such as
+    /// `references/review_policy.md`, for a call that read one rather than
+    /// loading the skill itself.
+    %resource: option<string>,
   }
 
   /// What a tool's own request was for.

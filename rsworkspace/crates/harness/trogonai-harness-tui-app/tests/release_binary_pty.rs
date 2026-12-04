@@ -951,14 +951,20 @@ fn wait_for_provider_request(
     mut consume: impl FnMut(&[u8]),
 ) {
     let started = Instant::now();
+    // The last output read, so a stalled turn shows what the terminal was asking.
+    let mut recent = Vec::new();
     while provider.request_count() < number && started.elapsed() < CHILD_TIMEOUT {
-        consume(&read_master_for(&terminal.master, Duration::from_millis(20)));
+        let bytes = read_master_for(&terminal.master, Duration::from_millis(20));
+        recent.extend_from_slice(&bytes);
+        recent.drain(..recent.len().saturating_sub(8192));
+        consume(&bytes);
     }
     assert!(
         provider.request_count() >= number,
-        "provider request {number} was not admitted after {:?}: requests={} stderr={}",
+        "provider request {number} was not admitted after {:?}: requests={} screen={} stderr={}",
         started.elapsed(),
         provider.request_count(),
+        String::from_utf8_lossy(&recent),
         terminal.shepherd.stderr_buffer.lock().expect("stderr")
     );
 }
@@ -1860,8 +1866,7 @@ enum ResumeStartup {
 
 fn configure_echo_startup_delay(profile: &terminal_acceptance::Profile) -> PathBuf {
     let wire = profile.home().join("startup-delay-wire.internal.trogonai.md");
-    let fixture =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../trogonai-harness-cli/tests/fixtures/mcp_wire_server.py");
+    let fixture = stale_tool_scenarios::fixture();
     let mcp = serde_json::json!({"mcp":{"startup":{"command":"/usr/bin/python3","args":["-I","-S",fixture,"stdio-echo-startup-delay",wire],"required":true}}});
     std::fs::write(profile.home().join(".trogonai-agent/mcp.json"), mcp.to_string()).unwrap();
     wire
@@ -2979,8 +2984,7 @@ fn configure_mcp_question_fixture_with_mode(
     settings["permission"][format!("mcp_wire_ask_{kind}")] = serde_json::json!("allow");
     std::fs::write(settings_path, settings.to_string()).unwrap();
     let wire = profile.home().join(format!("{kind}-wire.internal.trogonai.md"));
-    let fixture =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../trogonai-harness-cli/tests/fixtures/mcp_wire_server.py");
+    let fixture = stale_tool_scenarios::fixture();
     let mcp = serde_json::json!({"mcp":{"wire":{"command":"/usr/bin/python3","args":["-I","-S",fixture,fixture_mode,wire],"required":true}}});
     std::fs::write(profile.home().join(".trogonai-agent/mcp.json"), mcp.to_string()).unwrap();
     wire
@@ -3152,8 +3156,7 @@ fn standalone_terminal_ask_opens_only_the_explicitly_approved_mcp_url() {
     settings["permission"] = serde_json::json!({"*":"deny","capability_search":"allow","mcp_select_tool":"allow","mcp_wire_ask_url":"allow"});
     std::fs::write(settings_path, settings.to_string()).unwrap();
     let wire = profile.home().join("url-wire.internal.trogonai.md");
-    let fixture =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../trogonai-harness-cli/tests/fixtures/mcp_wire_server.py");
+    let fixture = stale_tool_scenarios::fixture();
     std::fs::write(profile.home().join(".trogonai-agent/mcp.json"), serde_json::json!({"mcp":{"wire":{"command":"/usr/bin/python3","args":["-I","-S",fixture,"stdio-url",wire],"required":true}}}).to_string()).unwrap();
     let launchers = profile.home().join("browser-bin");
     std::fs::create_dir(&launchers).unwrap();
@@ -3292,8 +3295,7 @@ fn assert_native_tui_mcp_abandonment(test: &str, fixture_mode: &str) {
     settings["permission"] = serde_json::json!({"*":"deny","capability_search":"allow","mcp_select_tool":"allow","mcp_wire_ask_abandon":"allow"});
     std::fs::write(settings_path, settings.to_string()).unwrap();
     let wire = profile.home().join("abandon-wire.internal.trogonai.md");
-    let fixture =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../trogonai-harness-cli/tests/fixtures/mcp_wire_server.py");
+    let fixture = stale_tool_scenarios::fixture();
     std::fs::write(profile.home().join(".trogonai-agent/mcp.json"), serde_json::json!({"mcp":{"wire":{"command":"/usr/bin/python3","args":["-I","-S",fixture,fixture_mode,wire],"required":true}}}).to_string()).unwrap();
     let environment = if fixture_mode.ends_with("-cold-initialize") {
         &[("TROGONAI_AGENT_RELEASE_PTY_WATCHDOG_SECONDS", "30")][..]

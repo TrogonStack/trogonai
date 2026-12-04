@@ -438,14 +438,18 @@ fn stream_assignments() {
     assert_eq!(responses::ExtReadySubject::STREAM, Some(AcpStream::Responses));
     assert_eq!(responses::ResponseSubject::STREAM, Some(AcpStream::Responses));
 
-    // Only `session/update` is stored; the requests and the other
-    // notifications stay core, so no stream answers a request first.
+    // Only the client notifications are stored; the requests (and extension
+    // calls, which share a subject with extension notifications) stay core,
+    // so no stream answers a request first.
     assert_eq!(client_ops::SessionUpdateSubject::STREAM, Some(AcpStream::ClientOps));
+    assert_eq!(
+        client_ops::ElicitationCompleteSubject::STREAM,
+        Some(AcpStream::ClientOps)
+    );
     assert_eq!(client_ops::FsReadTextFileSubject::STREAM, None);
     assert_eq!(client_ops::FsWriteTextFileSubject::STREAM, None);
     assert_eq!(client_ops::SessionRequestPermissionSubject::STREAM, None);
     assert_eq!(client_ops::ElicitationCreateSubject::STREAM, None);
-    assert_eq!(client_ops::ElicitationCompleteSubject::STREAM, None);
     assert_eq!(client_ops::TerminalCreateSubject::STREAM, None);
     assert_eq!(client_ops::TerminalKillSubject::STREAM, None);
     assert_eq!(client_ops::TerminalOutputSubject::STREAM, None);

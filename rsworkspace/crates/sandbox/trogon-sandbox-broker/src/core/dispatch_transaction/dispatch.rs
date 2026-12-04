@@ -14,6 +14,7 @@ impl BrokerCore {
             deadline,
             operation,
             reservation: worker_pick,
+            journaled,
         } = admission;
         let key = request.idempotency_key.clone();
         let epoch = epoch_for_assignment(None, &target.worker_id, &target.attempt_id);
@@ -171,6 +172,11 @@ impl BrokerCore {
         };
         let record = self.journal_pending_dispatch(record, &key, &payload).await;
         drop(_admission);
+        if let Some(journaled) = journaled
+            && dispatch_journaled(&record)
+        {
+            let _ = journaled.send(lease_id.clone());
+        }
         let redrive_payload = payload.clone();
         let reply = self
             .request_dispatch_receipt(record.provider, &target.worker_id, payload)

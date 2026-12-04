@@ -1,61 +1,21 @@
-use super::{FetchError, FetchFile, TelegramFetchError, TelegramFiles, bot, collect};
-use futures::stream;
-use std::cell::Cell;
-use std::io::{self, Read as _, Write as _};
+use super::{TelegramFetchError, TelegramFiles, bot};
+use crate::constants::BOT_API_MAX_BYTES;
+use channel_downloader::MediaFile;
+use channel_downloader::{FetchError, FetchFile};
+use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
-use std::sync::Arc;
 use std::time::Duration;
 use teloxide::{ApiError, Bot, DownloadError, RequestError};
-use trogon_channel::PlatformRef;
+use trogon_channel::{Attachment, AttachmentKind, MimeType, PlatformRef};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-type Chunk = Result<&'static [u8], DownloadError>;
-
-/// A body over the limit stops at the chunk that takes it there, whatever its
-/// reported size was; the rest is never read.
-#[tokio::test]
-async fn a_body_over_the_limit_is_read_no_further() {
-    let read = Cell::new(0);
-    let chunks: [Chunk; 4] = [Ok(b"abcd"), Ok(b"efgh"), Ok(b"ijkl"), Ok(b"mnop")];
-    let body = stream::iter(chunks.into_iter().inspect(|_| read.set(read.get() + 1)));
-    let outcome = collect(body, 0, 10).await;
-    assert!(
-        matches!(outcome, Err(FetchError::RanPastLimit { max: 10 })),
-        "{outcome:?}"
-    );
-    assert_eq!(read.get(), 3);
+/// By default the downloader fetches what the public Bot API serves a bot.
+#[test]
+fn the_default_limit_is_the_bot_apis() {
+    assert_eq!(BOT_API_MAX_BYTES.get(), 20 * 1024 * 1024);
 }
 
-/// The limit itself is within the limit.
-#[tokio::test]
-async fn a_body_of_exactly_the_limit_is_read_whole() {
-    let chunks: [Chunk; 2] = [Ok(b"abcd"), Ok(b"efgh")];
-    let bytes = collect(stream::iter(chunks), 2, 8).await.expect("within the limit");
-    assert_eq!(bytes, b"abcdefgh");
-}
-
-/// A body cut short is worth another delivery, and what arrived is not a file.
-#[tokio::test]
-async fn a_body_that_breaks_off_is_transient() {
-    let chunks: [Chunk; 2] = [
-        Ok(b"abcd"),
-        Err(DownloadError::Io(Arc::new(io::Error::from(io::ErrorKind::BrokenPipe)))),
-    ];
-    let outcome = collect(stream::iter(chunks), 8, 8).await;
-    assert!(
-        matches!(
-            outcome,
-            Err(FetchError::Transient {
-                source: TelegramFetchError::Download(DownloadError::Io(_)),
-                retry_after: None
-            })
-        ),
-        "{outcome:?}"
-    );
-}
-
-/// A Bot API answering `getFile` with `status` and `answer`.
 async fn bot_api(status: u16, answer: &str) -> (MockServer, TelegramFiles) {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -67,8 +27,16 @@ async fn bot_api(status: u16, answer: &str) -> (MockServer, TelegramFiles) {
     (server, files)
 }
 
-fn doc() -> PlatformRef {
-    PlatformRef::new("doc").expect("handle")
+fn doc() -> MediaFile {
+    MediaFile {
+        attachment: Attachment {
+            kind: AttachmentKind::Document,
+            mime: MimeType::new("application/pdf").expect("mime"),
+            size: None,
+            platform_ref: PlatformRef::new("doc").expect("handle"),
+        },
+        source: "doc".to_owned(),
+    }
 }
 
 /// The Bot API may leave `file_size` out; the download is bounded all the same.

@@ -864,3 +864,60 @@ fn an_allow_names_the_first_rule_then_the_range_that_let_it_through() -> Result<
     );
     Ok(())
 }
+
+/// Every address allowed on every port, apart from `deny`.
+fn open_but(deny: &[&str]) -> Result<NetworkPolicy, Box<dyn std::error::Error>> {
+    user_defined(&[], &[], &["0.0.0.0/0", "::/0"], deny)
+}
+
+// An IPv6 address or range that spells an IPv4 one is that IPv4 one, for
+// deny ranges as for everything else.
+
+#[test]
+fn a_mapped_destination_is_held_by_an_ipv4_deny_range() -> Result<(), Box<dyn std::error::Error>> {
+    let policy = open_but(&["203.0.113.0/24"])?;
+    for dest in ["203.0.113.5", "::ffff:203.0.113.5"] {
+        assert!(
+            matches!(rule(&policy, None, dest.parse()?, 443), Ruling::Deny),
+            "{dest} got through the deny range"
+        );
+    }
+    assert!(matches!(
+        rule(&policy, None, "::ffff:198.51.100.5".parse()?, 443),
+        Ruling::Allow(..)
+    ));
+    Ok(())
+}
+
+#[test]
+fn an_ipv4_destination_is_held_by_a_mapped_deny_range() -> Result<(), Box<dyn std::error::Error>> {
+    let policy = open_but(&["::ffff:203.0.113.0/120"])?;
+    for dest in ["203.0.113.5", "::ffff:203.0.113.5"] {
+        assert!(
+            matches!(rule(&policy, None, dest.parse()?, 443), Ruling::Deny),
+            "{dest} got through the deny range"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_mapped_deny_range_refuses_a_resolved_ipv4_address() -> Result<(), Box<dyn std::error::Error>> {
+    // The explicit path refuses resolved addresses before dialing; they are
+    // already folded to IPv4 by then.
+    let policy = open_but(&["::ffff:203.0.113.0/120"])?;
+    assert!(refuses_address(&policy, "203.0.113.5".parse()?, 443));
+    assert!(!refuses_address(&policy, "198.51.100.5".parse()?, 443));
+    Ok(())
+}
+
+#[test]
+fn a_wide_ipv6_range_still_holds_only_what_it_spells() -> Result<(), Box<dyn std::error::Error>> {
+    let policy = open_but(&["2001:db8::/32"])?;
+    assert!(matches!(rule(&policy, None, "2001:db8::5".parse()?, 443), Ruling::Deny));
+    assert!(matches!(
+        rule(&policy, None, "203.0.113.5".parse()?, 443),
+        Ruling::Allow(..)
+    ));
+    Ok(())
+}

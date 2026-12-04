@@ -100,6 +100,10 @@ pub const SAFETY_SECTION: &str = "\
 
 /// Proving a change worked before saying it did.
 ///
+/// A rule that only said "verify with a test" sent qwen3.6-35b-a3b hunting with
+/// `find` for tests a log-analysis task never had, five calls in one run, so
+/// the rule says what to do when there is no check to run.
+///
 /// The only section without a trailing newline, because it is the last one
 /// and the prompt does not end in one.
 pub const TOOLS_AND_VERIFICATION_SECTION: &str = "\
@@ -107,9 +111,8 @@ pub const TOOLS_AND_VERIFICATION_SECTION: &str = "\
 
 - Choose the smallest suitable available capability.
 - When several tool calls do not depend on each other, make them together in one step instead of one at a time.
-- After code changes, verify the relevant behavior with direct checks such as formatting, a focused test, build, CLI run, or eval before claiming it works. Broaden when the touched surface is shared, focused proof fails, or the user asks.
-- If the user names a test file, run it directly or infer the closest command from local conventions. When no test is named, inspect only enough changed-file metadata to select the checks.
-- Prefer build, test, typecheck, CLI, or other direct checks appropriate to the change.
+- After code changes, verify the relevant behavior with the narrowest direct check that exists, such as a focused test, build, typecheck, formatter, CLI run, or eval, before claiming it works. Broaden when the touched surface is shared, focused proof fails, or the user asks. If the user names a test file, run it.
+- When the task changed no code, or no test or check covers the change, do not search for one: check the result itself, such as reading back the file you wrote.
 - In the final response, preserve the exact commands, pass or fail status, exit code when available, meaningful output, and any blocker or unverified behavior.";
 
 /// Guidance attached to every user turn rather than to the system prompt.

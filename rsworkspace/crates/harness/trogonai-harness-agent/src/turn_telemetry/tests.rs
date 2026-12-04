@@ -76,7 +76,7 @@ fn a_tool_served_by_an_mcp_server_is_reported_as_one() {
     let mcp = call("searched");
 
     turn.tool_started(&mcp);
-    turn.tool_finished(&mcp, ToolOutcome::Succeeded, TraceContext::new());
+    turn.tool_finished(&mcp, ToolOutcome::Succeeded, None, TraceContext::new());
 
     let TelemetryRecord::ToolCall(record) = &sink.records()[0] else {
         unreachable!("the only record is the call");
@@ -143,7 +143,7 @@ fn the_span_a_tool_call_hands_on_is_the_span_its_record_carries() {
 
     let handed_on = turn.tool_started(&traced);
     assert_eq!(turn.tool_span(&traced.id), Some(handed_on));
-    turn.tool_finished(&traced, ToolOutcome::Succeeded, TraceContext::new());
+    turn.tool_finished(&traced, ToolOutcome::Succeeded, None, TraceContext::new());
 
     let TelemetryRecord::ToolCall(record) = &sink.records()[0] else {
         unreachable!("the only record is the call");
@@ -218,7 +218,7 @@ fn a_request_a_tool_sent_hangs_under_its_call_even_after_the_call_ended() {
     let (turn, sink) = turn();
     let fetch = call("fetch");
     let tool_span = turn.tool_started(&fetch);
-    turn.tool_finished(&fetch, ToolOutcome::Succeeded, TraceContext::new());
+    turn.tool_finished(&fetch, ToolOutcome::Succeeded, None, TraceContext::new());
     let mut sent = ToolNetworkCall::new(
         ToolNetworkCallKind::WebFetch,
         SystemTime::UNIX_EPOCH,

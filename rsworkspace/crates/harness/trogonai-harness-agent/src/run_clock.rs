@@ -4,11 +4,13 @@
 //! passes, and a model that does not know the limit is there plans as if it had
 //! all the time it needs: a long build can be mid-refactor, with nothing
 //! working, when the run stops. The model is told the limit when the run
-//! starts, again at the halfway mark, and once more near the end, when it is
-//! told to stop starting changes and leave what it has working.
+//! starts and again at the halfway mark. In the last quarter it is told on
+//! every step to stop starting changes, run its checks, and leave what it has
+//! working: told once, a model deep in a fix reads past the note and is still
+//! editing when the limit cuts it off.
 //!
 //! Each note stays in the turn's history beside the step it arrived with, so
-//! it is sent only when the run enters a new phase rather than on every step.
+//! before the last quarter it is sent only when the run enters a new phase.
 
 use std::time::Duration;
 
@@ -36,6 +38,15 @@ pub enum RunPhase {
     WindingDown,
 }
 
+impl RunPhase {
+    /// Whether a step moved the run from `before` into the wind-down, as
+    /// opposed to reminding a run already in it.
+    #[must_use]
+    pub fn entered_wind_down(before: Option<Self>, after: Option<Self>) -> bool {
+        before != Some(Self::WindingDown) && after == Some(Self::WindingDown)
+    }
+}
+
 impl RunClock {
     /// A run allowed `limit` from `started`, both on [`trogonai_harness_host::Clock::elapsed`].
     #[must_use]
@@ -59,15 +70,24 @@ impl RunClock {
         }
     }
 
-    /// What the model is told when the clock reads `now`, if the run has
-    /// entered a phase since `told`, which then records it.
-    pub fn guidance_on_change(self, told: &mut Option<RunPhase>, now: Duration) -> Option<String> {
+    /// What the model is told on a step when the clock reads `now`, given the
+    /// phase it was last told about in `told`, which then records this one.
+    ///
+    /// Each phase is announced once. Every later step of the wind-down gets a
+    /// short reminder, because each one stays in history and a run can spend
+    /// a hundred steps there.
+    pub fn step_guidance(self, told: &mut Option<RunPhase>, now: Duration) -> Option<String> {
         let phase = self.phase(now);
-        if *told == Some(phase) {
-            return None;
-        }
+        let entered = *told != Some(phase);
         *told = Some(phase);
-        Some(self.guidance(now))
+        match (entered, phase) {
+            (true, _) => Some(self.guidance(now)),
+            (false, RunPhase::WindingDown) => Some(format!(
+                "Time left in this run: {}. No new changes: run the full test suite and leave it passing.",
+                minutes(self.ends.saturating_sub(now))
+            )),
+            (false, RunPhase::Ahead | RunPhase::Halfway) => None,
+        }
     }
 
     /// What the model is told about its time when the clock reads `now`.
@@ -79,7 +99,7 @@ impl RunClock {
                 "This run stops at its time limit in {remaining}, wherever the work stands then, and nobody can extend it. Pace the work so it is finished, tested and working before then."
             ),
             RunPhase::WindingDown => format!(
-                "Time left in this run: {remaining}. It stops at the limit even in the middle of a change. Do not start new changes or refactors now: make sure what you have runs and passes its checks, leave it in that state, and give your final answer."
+                "Time left in this run: {remaining}. It stops at the limit even in the middle of a change. Do not start new changes or refactors now. Run the project's full test suite, not a quick check; if your latest change made it worse, undo that change. Leave the work passing and give your final answer."
             ),
         }
     }

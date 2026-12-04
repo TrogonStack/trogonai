@@ -90,7 +90,7 @@ async fn session_notification_the_stream_keeps_refusing_fails_at_the_proxy_timeo
         .await
         .expect_err("never stored");
 
-    assert!(error.to_string().contains("stream store failed"), "{error}");
+    assert_eq!(error.code, ErrorCode::INTERNAL_ERROR, "{error}");
     assert!(nats.requested_headers().len() > 1, "it tried again before giving up");
 }
 
@@ -227,18 +227,24 @@ async fn elicitation_create_publishes_to_correct_subject() {
 }
 
 #[tokio::test]
-async fn elicitation_complete_publishes_to_correct_subject() {
+async fn elicitation_complete_is_stored_in_the_stream() {
     let nats = AdvancedMockNatsClient::new();
-    let p = proxy(nats.clone());
+    nats.set_response(
+        "acp.v1.session.s1.client.elicitation.complete",
+        r#"{"stream":"ACP_CLIENT_OPS","seq":3}"#.into(),
+    );
 
-    let result = p
+    proxy(nats.clone())
         .elicitation_complete(CompleteElicitationNotification::new("elicitation-1"))
-        .await;
+        .await
+        .expect("stored");
 
-    assert!(result.is_ok());
-    assert_eq!(
-        nats.published_messages(),
-        vec!["acp.v1.session.s1.client.elicitation.complete"]
+    let requests = nats.requested_headers();
+    assert_eq!(requests.len(), 1);
+    assert!(!message_id(&requests[0]).is_empty());
+    assert!(
+        nats.published_messages().is_empty(),
+        "it is not also published to core NATS"
     );
 }
 

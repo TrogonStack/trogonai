@@ -64,6 +64,23 @@ judged the same on every host. The read lists are not checked: a `denyRead`
 entry inside another can still decide, when an `allowRead` entry re-opens the
 outer one.
 
+The domain lists are checked the same way. An `allowedDomains` entry is
+refused when another one already allows every destination it names, as
+`*.example.com` does for `api.example.com`, or when a `deniedDomains` entry
+refuses all of them. A `deniedDomains` entry is refused when another one
+already refuses everything it names. Neither list is ordered, so of two
+identical entries the later one is refused. An entry only partly covered is
+kept, so `*.example.com` allowed with `admin.example.com` denied still carves
+out `admin`. Domain entries are named by their spelling, for example
+`"api.example.com" decides nothing: "*.example.com" already allows every
+destination it names`. The broker refuses a lease's network policy the same
+way. There `rules` are tried in order, so a rule is refused only when an
+earlier rule, or a denied domain, covers it. Deny ranges are checked before
+anything else, so the broker also refuses an `allow_ranges` entry that lies
+inside a `deny_ranges` entry, and a rule for a single address one holds.
+An IPv4-mapped range such as `::ffff:10.0.0.0/104` counts as the IPv4 range it
+spells; other ranges are compared within their own address family.
+
 ## Settings updates on a control descriptor
 
 `--control-fd <fd>` reads settings updates while the command runs. The

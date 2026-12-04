@@ -498,12 +498,13 @@ async fn authorization_backend_failure_remains_a_backend_outcome() -> TestResult
     let ctx = ctx_with(store, Arc::new(UnavailableAuthorizer), true);
     let headers = headers_with_bearer("backend-outcome-token");
     let owner = tenant("tenant-a")?;
-    let Err(denied) = authorize_tenant(&ctx, Some(&headers), ClientVerb::OperationGet, &owner).await else {
-        return Err("unavailable authorization backend must fail closed".into());
-    };
+    let denied = authorize_tenant(&ctx, Some(&headers), ClientVerb::OperationGet, &owner)
+        .await
+        .err()
+        .ok_or("unavailable authorization backend must fail closed")?;
     let wire: LeaseError = denied.into();
     assert!(matches!(wire, LeaseError::Backend { .. }), "{wire:?}");
-    let Err(denied) = authorize_lease(
+    let denied = authorize_lease(
         &ctx,
         Some(&headers),
         ClientVerb::Cancel,
@@ -511,9 +512,8 @@ async fn authorization_backend_failure_remains_a_backend_outcome() -> TestResult
         async { Some(owner) },
     )
     .await
-    else {
-        return Err("unavailable authorization backend must fail closed".into());
-    };
+    .err()
+    .ok_or("unavailable authorization backend must fail closed")?;
     assert!(matches!(denied, LeaseError::Backend { .. }), "{denied:?}");
     Ok(())
 }

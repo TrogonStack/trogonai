@@ -22,7 +22,7 @@ tempfile.workspace = true
 tracing.workspace = true
 trogon-std.workspace = true
 thiserror = { workspace = true }
-wasmtime = { workspace = true }
+wasmtime = { workspace = true, features = ["cranelift", "runtime", "std"] }
 trogon-sandbox-compute.workspace = true
 tokio = { workspace = true, features = ["rt", "net", "time", "sync", "macros"] }
 tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }

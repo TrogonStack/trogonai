@@ -103,6 +103,7 @@ pub fn broker(
             default_prewarm_cpu_cap: trogon_sandbox_broker::quota::QuotaLimits::built_in().prewarm_cpu,
             snapshot_registry: "snapshots.local".to_owned(),
             provider_dispatch_timeout: Duration::from_secs(10),
+            lease_acquire_wait: Duration::from_secs(10),
         },
         BrokerMetrics::new()?,
     );

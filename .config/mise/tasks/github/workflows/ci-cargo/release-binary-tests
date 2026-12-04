@@ -8,7 +8,8 @@ set -euo pipefail
 # cache the Bazel job fills (ci-cargo:bazel-cache-config writes it to .bazelrc.local).
 # Both targets are tagged manual, so `bazel coverage //...` skips them and they
 # are named here. The fixtures expect the settings they write to come out
-# owner-only under this umask.
+# owner-only under this umask. The terminal scenarios run one at a time and
+# together take longer than Bazel's default 300-second test timeout.
 umask 0022
 root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
 cd "$root"
@@ -18,6 +19,7 @@ bazel test \
   -c opt \
   --keep_going \
   --test_output=errors \
+  --test_timeout=3600 \
   --test_env=RUST_MIN_STACK \
   --test_env=TROGONAI_AGENT_AUTO_UPGRADE \
   --test_env=TROGONAI_AGENT_DISABLE_KEYCHAIN \
