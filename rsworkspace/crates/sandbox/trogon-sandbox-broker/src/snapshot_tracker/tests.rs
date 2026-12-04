@@ -405,7 +405,15 @@ async fn a_stale_deletion_the_registry_could_not_take_yet_stays_pending() -> Res
             .is_err()
     );
     assert_eq!(
-        resume_stale_deletions(&store, live.as_ref(), &deleter, &bus, later + stale_after, stale_after).await,
+        resume_stale_deletions(
+            &store,
+            live.as_ref(),
+            &deleter,
+            &bus,
+            later + 2 * stale_after,
+            stale_after
+        )
+        .await,
         1
     );
     assert!(live.get(&event.digest).await?.is_none());
@@ -491,5 +499,51 @@ async fn a_deletion_claim_stored_without_a_claim_time_reads_as_long_stale() -> R
     stored.as_object_mut().ok_or("not an object")?.remove("claimed_at");
     let read: crate::snapshot_accounting::SnapshotDeletionClaim = serde_json::from_value(stored)?;
     assert_eq!(read.claimed_at, std::time::SystemTime::UNIX_EPOCH);
+    Ok(())
+}
+
+/// Takes two minutes to fail each delete for now.
+struct SlowUnavailableDeleter;
+
+#[async_trait::async_trait]
+impl crate::snapshot_catalog::ArtifactDeleter for SlowUnavailableDeleter {
+    async fn delete(&self, _artifact: &OciArtifactRef) -> Result<(), crate::snapshot_catalog::ArtifactDeleteError> {
+        tokio::time::sleep(std::time::Duration::from_secs(120)).await;
+        Err(trogon_sandbox_oci::OciError::Unavailable("HTTP 503".to_owned()).into())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_takeover_late_in_a_slow_sweep_is_stamped_when_it_happens() -> Result<(), Box<dyn std::error::Error>> {
+    let live = InMemoryLiveSnapshotStore::new();
+    let quota = InMemoryQuotaStore::new();
+    let store = quota.snapshot_store().ok_or("snapshot store")?;
+    let mut claimed_at = Vec::new();
+    for tenant in ["tenant-a", "tenant-b"] {
+        let mut event = sample_event(&quota, 500).await?;
+        if tenant != "tenant-a" {
+            event.tenant = TenantId::new(tenant)?;
+            register(&quota, &mut event).await?;
+        }
+        handle_snapshot_published(live.as_ref(), &quota, event.clone(), SnapshotCaps::default()).await;
+        let claim = store
+            .claim_delete(&event.tenant, &event.digest)
+            .await
+            .accepted()?
+            .ok_or("no claim")?;
+        claimed_at.push(claim.claimed_at);
+    }
+    let stale_after = std::time::Duration::from_secs(600);
+    let later = claimed_at.into_iter().max().ok_or("no claims")? + stale_after;
+    let bus = PublishedSubjects::default();
+
+    resume_stale_deletions(&store, live.as_ref(), &SlowUnavailableDeleter, &bus, later, stale_after).await;
+
+    // The second takeover came two minutes into the sweep, so it is not stale again when the first one is.
+    let stale = store
+        .stale_deletions(later + stale_after, stale_after)
+        .await
+        .accepted()?;
+    assert_eq!(stale.len(), 1, "{stale:?}");
     Ok(())
 }

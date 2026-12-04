@@ -1,5 +1,7 @@
 use std::time::{Duration, SystemTime};
 
+use tokio::time::Instant;
+
 use bytes::Bytes;
 use trogon_sandbox_contract::SnapshotDeleted;
 use trogon_sandbox_protocol::subjects::SNAPSHOT_DELETED;
@@ -31,10 +33,13 @@ pub async fn resume_stale_deletions(
         }
     };
     let mut finished = 0;
+    let started = Instant::now();
     for claim in stale {
         let (tenant, digest) = (claim.tenant.clone(), claim.reference.digest.clone());
         // Another broker sweeps the same claims; only the one whose takeover lands may delete.
-        let claim = match accounting.take_over_deletion(&claim, now).await {
+        // Restamped with the time it is taken over, not when the sweep began: the deletions before it may have taken
+        // minutes, and a stamp that old would let another broker take it over again while this delete is in flight.
+        let claim = match accounting.take_over_deletion(&claim, now + started.elapsed()).await {
             Ok(Some(claim)) => claim,
             Ok(None) => continue,
             Err(refusal) => {
