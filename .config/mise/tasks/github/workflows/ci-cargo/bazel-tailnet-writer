@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Join the tailnet as tag:bazel-writer so bazel-cache-config can write to the sunny-go cache"
+set -euo pipefail
+
+# The release binary job writes to the same remote cache as ci-bazel's verify
+# job, so it joins the tailnet the way the Bazel workflow does.
+exec "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}/.config/mise/tasks/github/workflows/ci-bazel/tailnet-writer"

@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+#MISE description="Join the tailnet as tag:bazel-writer so cache-config can write to the sunny-go cache"
+set -euo pipefail
+
+# The sunny-go cache accepts writes on its tailnet port only from devices
+# tagged tag:bazel-writer. This joins the job to the tailnet with that tag
+# through a Tailscale federated identity, which trusts GitHub's OIDC token
+# for pushes to main, so the job holds no long-lived credential.
+#
+# Slot users have no root, so tailscaled runs in userspace with its state in
+# memory, and Bazel reaches the cache through a unix socket bridge
+# (.config/mise/lib/tailnet_writer_bridge.py). cache-config writes through it
+# when TAILNET_WRITER_SOCK is set.
+#
+# Every failure is a warning and leaves no writer, so cache-config falls back
+# to the password, or to reading only. That includes the federated identity
+# not being configured yet.
+#
+# TS_BAZEL_WRITER_CLIENT_ID and TS_BAZEL_WRITER_AUDIENCE come from the
+# federated identity. tailscale up asks GitHub for the OIDC token itself, which
+# needs `id-token: write` on the job and Tailscale 1.94 or later.
+ROOT="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+host="sunny-go-cache.tail99071.ts.net"
+port=9443
+dir="${RUNNER_TEMP:?}/tailnet-writer"
+output="${GITHUB_OUTPUT:-/dev/null}"
+
+# The version the sunny-go runner image installs, downloaded only when the
+# runner lacks one that knows --audience.
+tailscale_version="1.106.3"
+tailscale_sha256="ac5448a454988d2463aca4676ba90a930d4c810169c1fd691c20c046692435e2"
+
+give_up() {
+  trap - ERR
+  echo "::warning::Not writing to the sunny-go cache through the tailnet: $1"
+  for log in tailscaled bridge; do
+    if [[ -s $dir/$log.log ]]; then
+      echo "::group::$log log"
+      tail -n 40 "$dir/$log.log"
+      echo "::endgroup::"
+    fi
+  done
+  "$ROOT/.config/mise/tasks/github/workflows/ci-bazel/tailnet-writer-cleanup"
+  echo "tailnet-writer=false" >>"$output"
+  exit 0
+}
+trap 'give_up "line $LINENO failed"' ERR
+
+client_id="${TS_BAZEL_WRITER_CLIENT_ID:-}"
+audience="${TS_BAZEL_WRITER_AUDIENCE:-}"
+[[ -n $client_id && -n $audience ]] || give_up "the federated identity's client ID or audience repository variable is empty."
+[[ -n ${ACTIONS_ID_TOKEN_REQUEST_URL:-} && -n ${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-} ]] ||
+  give_up "GitHub offers no OIDC token; the job needs id-token: write."
+
+rm -rf "$dir"
+mkdir -m 0700 "$dir"
+mkdir -m 0700 "$dir/bin" "$dir/state" "$dir/logs"
+
+installed="$(/usr/local/bin/tailscale version 2>/dev/null | head -n 1 || true)"
+if [[ -x /usr/local/bin/tailscaled && -n $installed && $(printf '1.94.0\n%s\n' "$installed" | sort -V | head -n 1) == 1.94.0 ]]; then
+  ln -s /usr/local/bin/tailscale /usr/local/bin/tailscaled "$dir/bin/"
+else
+  [[ $(uname -sm) == "Linux x86_64" ]] || give_up "no Tailscale 1.94 or later on this runner, and the pinned download is for Linux x86_64 only."
+  name="tailscale_${tailscale_version}_amd64"
+  curl -fsSL --retry 5 -o "$dir/$name.tgz" "https://pkgs.tailscale.com/stable/$name.tgz" || give_up "downloading Tailscale $tailscale_version failed."
+  echo "$tailscale_sha256  $dir/$name.tgz" | sha256sum -c --quiet - || give_up "the Tailscale download does not match its pinned checksum."
+  tar -xzf "$dir/$name.tgz" -C "$dir"
+  mv "$dir/$name/tailscale" "$dir/$name/tailscaled" "$dir/bin/"
+  rm -rf "${dir:?}/$name" "$dir/$name.tgz"
+fi
+ts="$dir/bin/tailscale"
+sock="$dir/tailscaled.sock"
+bridge="$dir/bridge.sock"
+
+# --port=0 keeps clear of the runner's own tailscaled on 41641.
+TS_LOGS_DIR="$dir/logs" "$dir/bin/tailscaled" \
+  --tun=userspace-networking --state=mem: --statedir="$dir/state" --socket="$sock" --port=0 \
+  </dev/null >"$dir/tailscaled.log" 2>&1 &
+echo "$!" >"$dir/tailscaled.pid"
+
+for _ in $(seq 60); do
+  [[ -S $sock ]] && break
+  sleep 0.5
+done
+[[ -S $sock ]] || give_up "tailscaled did not open its socket within 30 seconds."
+
+# Run IDs keep each job's device apart in the admin console; ephemeral devices
+# are removed once they log out or go offline.
+hostname="$(printf 'bazel-writer-%s-%s-%s' "${GITHUB_RUN_ID:-local}" "${GITHUB_RUN_ATTEMPT:-1}" "${GITHUB_JOB:-job}" |
+  tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9-' '-' | cut -c 1-63 | sed 's/-*$//')"
+"$ts" --socket="$sock" up \
+  --client-id="${client_id}?ephemeral=true&preauthorized=true" \
+  --audience="$audience" \
+  --advertise-tags=tag:bazel-writer \
+  --accept-dns=false \
+  --hostname="$hostname" \
+  --timeout=90s ||
+  give_up "tailscale up failed."
+
+# Whether the path is direct or relayed through DERP shows how fast uploads
+# can be; a failed ping alone is not fatal, the probe below decides.
+"$ts" --socket="$sock" ping --c=5 --timeout=5s "$host" || true
+
+python3 "$ROOT/.config/mise/lib/tailnet_writer_bridge.py" serve "$bridge" "$ts" "$sock" "$host" "$port" \
+  </dev/null >"$dir/bridge.log" 2>&1 &
+echo "$!" >"$dir/bridge.pid"
+
+for _ in $(seq 20); do
+  [[ -S $bridge ]] && break
+  sleep 0.5
+done
+[[ -S $bridge ]] || give_up "the bridge did not open its socket within 10 seconds."
+python3 "$ROOT/.config/mise/lib/tailnet_writer_bridge.py" probe "$bridge" "$host" ||
+  give_up "no TLS connection to $host:$port through the tailnet."
+
+echo "TAILNET_WRITER_SOCK=$bridge" >>"${GITHUB_ENV:-/dev/null}"
+echo "tailnet-writer=true" >>"$output"
+echo "Joined the tailnet as $hostname with tag:bazel-writer."

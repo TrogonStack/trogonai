@@ -51,6 +51,10 @@ jobs:
     # A full run takes 80 to 95 minutes on a self-hosted runner. Without a
     # limit, one that hangs holds its runner slot for six hours.
     timeout-minutes: 240
+    # id-token lets a push to main join the tailnet as a cache writer.
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -71,9 +75,22 @@ jobs:
         if: ${{ runner.environment == 'github-hosted' }}
         run: mise run --skip-tools github:workflows:ci-bazel:free-disk
 
+      # Pushes to main write to the sunny-go cache as tag:bazel-writer, through
+      # a Tailscale federated identity that trusts this job's OIDC token. While
+      # the identity's repository variables are unset, or when joining fails,
+      # this only warns and the password below stays the way main writes.
+      - name: Join tailnet as cache writer
+        id: tailnet-writer
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && runner.environment == 'self-hosted' }}
+        run: mise run --skip-tools github:workflows:ci-bazel:tailnet-writer
+        env:
+          TS_BAZEL_WRITER_CLIENT_ID: ${{ vars.TS_BAZEL_WRITER_CLIENT_ID }}
+          TS_BAZEL_WRITER_AUDIENCE: ${{ vars.TS_BAZEL_WRITER_AUDIENCE }}
+
       # Self-hosted sunny-go runners have a bazel-remote cache on their private
       # network, so they skip the GitHub Actions Bazel caches below. Pushes to
-      # main are the only runs that receive the write password.
+      # main are the only runs that write, through the tailnet when the step
+      # above joined it and with the password otherwise.
       - name: Configure Bazel cache
         id: cache-config
         run: mise run --skip-tools github:workflows:ci-bazel:cache-config
@@ -167,6 +184,10 @@ jobs:
       - name: Remove Bazel cache config
         if: ${{ always() }}
         run: mise run --skip-tools github:workflows:ci-bazel:cache-config-cleanup
+
+      - name: Leave tailnet
+        if: ${{ always() && steps.tailnet-writer.outcome != 'skipped' }}
+        run: mise run --skip-tools github:workflows:ci-bazel:tailnet-writer-cleanup
 
   # Nothing reserves a self-hosted runner for verify, so it can wait behind
   # another run, or for up to 24 hours if every self-hosted runner goes
@@ -329,9 +350,12 @@ jobs:
   cargo:
     if: &full-pr ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full') }}
     uses: ./.github/workflows/ci-cargo.yml
+    # A called job cannot hold a permission its caller withholds, and the
+    # release binary job asks for id-token. Only its pushes to main use it.
     permissions:
       actions: write
       contents: read
+      id-token: write
 
   # Dylint runs on every pull request, scoped to the Rust packages it changes
   # unless ci:full selects the whole workspace.

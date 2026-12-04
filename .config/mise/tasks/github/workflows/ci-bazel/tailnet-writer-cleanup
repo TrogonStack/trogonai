@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+#MISE description="Leave the tailnet and stop the cache writer's tailscaled and bridge"
+set -uo pipefail
+
+# Runs even when the job fails or is cancelled, so it never fails itself.
+# Logging out removes the ephemeral device at once instead of when it goes
+# offline.
+dir="${RUNNER_TEMP:?}/tailnet-writer"
+[[ -d $dir ]] || exit 0
+
+if [[ -S $dir/tailscaled.sock && -x $dir/bin/tailscale ]]; then
+  timeout 30 "$dir/bin/tailscale" --socket="$dir/tailscaled.sock" logout >/dev/null 2>&1 ||
+    echo "::warning::tailscale logout failed; the ephemeral device goes away once it is offline."
+fi
+
+for name in bridge tailscaled; do
+  pid="$(cat "$dir/$name.pid" 2>/dev/null)"
+  [[ -n $pid ]] || continue
+  pkill -TERM -P "$pid" 2>/dev/null
+  kill -TERM "$pid" 2>/dev/null
+  for _ in $(seq 20); do
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.5
+  done
+  kill -KILL "$pid" 2>/dev/null
+done
+
+rm -rf "$dir"
+exit 0
