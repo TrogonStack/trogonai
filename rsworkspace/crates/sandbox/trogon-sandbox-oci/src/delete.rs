@@ -48,13 +48,16 @@ impl OciClient {
     }
 }
 
+/// Only a request that was never sent is known not to have deleted anything: one that could not be built or could not
+/// connect. Any other failure, a timeout, a reset, or an unreadable answer, leaves the outcome unknown.
 fn request_error(error: reqwest::Error) -> OciError {
-    if error.is_timeout() {
-        OciError::Unanswered(format!("delete request timed out: {}", error.without_url()))
-    } else if error.is_connect() {
-        OciError::Unreachable(format!("delete request failed: {}", error.without_url()))
+    let error = error.without_url();
+    if error.is_builder() {
+        OciError::RegistryRejected(format!("delete request could not be built: {error}"))
+    } else if error.is_connect() && !error.is_timeout() {
+        OciError::Unreachable(format!("delete request failed: {error}"))
     } else {
-        OciError::RegistryRejected(format!("delete request failed: {}", error.without_url()))
+        OciError::Unanswered(format!("delete request got no answer: {error}"))
     }
 }
 

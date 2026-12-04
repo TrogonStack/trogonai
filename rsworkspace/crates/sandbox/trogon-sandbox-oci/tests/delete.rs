@@ -35,7 +35,7 @@ async fn deleting_reports_connection_failures_as_unreachable() -> TestResult {
 }
 
 #[tokio::test]
-async fn deleting_reports_malformed_responses_as_rejections() -> TestResult {
+async fn a_malformed_answer_leaves_a_delete_unanswered() -> TestResult {
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?.to_string();
     tokio::spawn(async move {
@@ -46,7 +46,7 @@ async fn deleting_reports_malformed_responses_as_rejections() -> TestResult {
     let client = support::client_for(&address)?;
     let (artifact, _) = support::artifact(&address, b"x")?;
     let error = client.delete_artifact(&artifact).await.err();
-    assert!(matches!(error, Some(OciError::RegistryRejected(_))), "{error:?}");
+    assert!(matches!(error, Some(OciError::Unanswered(_))), "{error:?}");
     Ok(())
 }
 
