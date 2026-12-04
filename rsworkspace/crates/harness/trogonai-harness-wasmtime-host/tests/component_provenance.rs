@@ -196,6 +196,7 @@ fn core_embed_and_terminal_refuse_changed_shared_source_inputs() {
         std::fs::create_dir_all(&tasks).unwrap();
         for task in [
             "components",
+            "components-build",
             "component-provenance",
             "component-core",
             "component-embed",
@@ -293,6 +294,10 @@ fn bound_durable_provenance_fixture() -> (TempRoot, PathBuf, serde_json::Value) 
         (
             "../.config/mise/tasks/harness/components",
             b"aggregate fixture producer\n",
+        ),
+        (
+            "../.config/mise/tasks/harness/components-build",
+            b"aggregate fixture build\n",
         ),
         (
             "../.config/mise/tasks/harness/component-provenance",

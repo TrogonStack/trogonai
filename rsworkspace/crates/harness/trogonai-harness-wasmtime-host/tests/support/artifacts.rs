@@ -398,6 +398,7 @@ pub(crate) fn component_source_inputs(root: &Path, named: &str) -> Option<BTreeM
         "Cargo.toml",
         "Cargo.lock",
         "../.config/mise/tasks/harness/components",
+        "../.config/mise/tasks/harness/components-build",
         "../.config/mise/tasks/harness/component-provenance",
         &task,
     ] {
