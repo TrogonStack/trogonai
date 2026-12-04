@@ -21,11 +21,11 @@ trogon-identity-types = { workspace = true }
 trogon-nats = { workspace = true }
 trogonai-proto = { workspace = true, features = ["session-contracts"] }
 trogon-proto-preflight = { path = "../../platform/trogon-proto-preflight" }
-zeroize = "=1.8.2"
+zeroize = { workspace = true }
 
 [dev-dependencies]
 trogon-std = { workspace = true }
 buffa-types = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
 trogon-nats = { workspace = true, features = ["test-support"] }
-uuid = { workspace = true, features = ["v4"] }
+uuid = { workspace = true }
