@@ -46,9 +46,9 @@ impl NetworkPolicy {
     /// - a rule for a single address a deny range holds;
     /// - an allow range that lies inside a deny range.
     ///
-    /// Ranges are compared within one address family, so an IPv6 range that carries IPv4 addresses is not found
-    /// inside an IPv4 deny range, though the proxy may refuse it. The check refuses less than the proxy blocks, never
-    /// more.
+    /// An IPv4-mapped range counts as the IPv4 range it spells (see [`IpRange`]). Other IPv6 forms that carry IPv4
+    /// addresses, such as NAT64 or 6to4 ranges, are compared as IPv6, so one inside an IPv4 deny range is not found,
+    /// though the proxy may refuse it. The check refuses less than the proxy blocks, never more.
     ///
     /// Only coverage that holds for every destination counts. A rule that is only partly covered still decides
     /// what the rest of it names.

@@ -78,7 +78,8 @@ way. There `rules` are tried in order, so a rule is refused only when an
 earlier rule, or a denied domain, covers it. Deny ranges are checked before
 anything else, so the broker also refuses an `allow_ranges` entry that lies
 inside a `deny_ranges` entry, and a rule for a single address one holds.
-Ranges are compared within one address family.
+An IPv4-mapped range such as `::ffff:10.0.0.0/104` counts as the IPv4 range it
+spells; other ranges are compared within their own address family.
 
 ## Settings updates on a control descriptor
 
