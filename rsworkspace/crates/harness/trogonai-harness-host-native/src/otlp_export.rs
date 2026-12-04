@@ -900,7 +900,10 @@ pub fn record_out(record: &TelemetryRecord) -> types::TelemetryRecord {
             call_id: call.call_id.as_str().to_owned(),
             kind: kind_out(call.kind),
             outcome: tool_outcome_out(call.outcome),
-            skill: call.skill.clone(),
+            skill: call.skill.as_ref().map(|skill| types::SkillUse {
+                name: skill.name.clone(),
+                resource: skill.resource.clone(),
+            }),
         }),
         TelemetryRecord::NetworkCall(call) => types::TelemetryRecord::NetworkCall(types::NetworkCall {
             span: position_out(&call.span),

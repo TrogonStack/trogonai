@@ -145,7 +145,7 @@ impl crate::runtime_deps::ToolExecutor for LoadsSkill {
         _request: crate::tool_contracts::ToolExecutionRequest<'_>,
     ) -> Result<crate::tool_contracts::ToolExecutionResult, crate::parallel_execution::ToolRunError> {
         Ok(crate::tool_contracts::ToolExecutionResult {
-            loaded_skill: Some("code-review".to_owned()),
+            skill: Some(trogonai_harness_types::skill_use::SkillUse::loaded("code-review")),
             ..crate::tool_contracts::ToolExecutionResult::success("<skill name=\"code-review\">")
         })
     }
@@ -216,7 +216,10 @@ fn a_call_that_loaded_a_skill_reports_the_skill_it_loaded() {
         })
         .expect("the skill call is reported");
     assert_eq!(tool.tool.as_str(), "skill");
-    assert_eq!(tool.skill.as_deref(), Some("code-review"));
+    assert_eq!(
+        tool.skill,
+        Some(trogonai_harness_types::skill_use::SkillUse::loaded("code-review"))
+    );
 }
 
 #[test]

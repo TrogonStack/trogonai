@@ -25,6 +25,7 @@ use trogonai_harness_telemetry::{
     SpanMint, SpanPosition, TelemetryRecord, TelemetryScope, ToolCallRecord, ToolKind, ToolOutcome, TurnFinishedRecord,
     TurnOutcome, TurnStartedRecord,
 };
+use trogonai_harness_types::skill_use::SkillUse;
 use trogonai_harness_types::{ProviderUsage, SessionId, ToolCallId, ToolName};
 
 /// One request the collector received.
@@ -310,7 +311,8 @@ fn span_names(body: &[u8]) -> Vec<String> {
 
 #[tokio::test]
 #[ignore = "needs target/components/trogonai-otlp-exporter.wasm"]
-async fn a_skill_load_reaches_the_collector_named_for_the_skill() -> Result<(), Box<dyn std::error::Error>> {
+async fn a_skill_resource_read_reaches_the_collector_named_for_the_skill_and_the_resource()
+-> Result<(), Box<dyn std::error::Error>> {
     let collector = Collector::start(Vec::new()).await;
     let (mut exporter, _ticker) = loaded(&config(&collector)).await;
     let (started, _) = turn();
@@ -326,7 +328,7 @@ async fn a_skill_load_reaches_the_collector_named_for_the_skill() -> Result<(), 
         call_id: ToolCallId::new("call-skill").unwrap(),
         kind: ToolKind::Builtin,
         outcome: ToolOutcome::Succeeded,
-        skill: Some("code-review".to_owned()),
+        skill: Some(SkillUse::reading("code-review", "references/review_policy.md")),
     });
 
     exporter.send(&[load]).await?.expect("the export is accepted");
@@ -342,19 +344,24 @@ async fn a_skill_load_reaches_the_collector_named_for_the_skill() -> Result<(), 
         .flat_map(|resource| resource.scope_spans)
         .flat_map(|scope| scope.spans)
         .next()
-        .expect("the skill load's span");
-    assert_eq!(span.name, "execute_tool skill code-review");
-    let skill = span
-        .attributes
-        .iter()
-        .find(|pair| pair.key == "gen_ai.skill.name")
-        .and_then(|pair| pair.value.as_ref())
-        .and_then(|value| value.value.clone());
-    assert_eq!(
-        skill,
+        .expect("the skill read's span");
+    assert_eq!(span.name, "execute_tool skill code-review references/review_policy.md");
+    let attribute = |key: &str| {
+        span.attributes
+            .iter()
+            .find(|pair| pair.key == key)
+            .and_then(|pair| pair.value.as_ref())
+            .and_then(|value| value.value.clone())
+    };
+    let text = |value: &str| {
         Some(opentelemetry_proto::tonic::common::v1::any_value::Value::StringValue(
-            "code-review".to_owned()
+            value.to_owned(),
         ))
+    };
+    assert_eq!(attribute("gen_ai.skill.name"), text("code-review"));
+    assert_eq!(
+        attribute("gen_ai.skill.resource.name"),
+        text("references/review_policy.md")
     );
     Ok(())
 }

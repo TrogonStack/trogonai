@@ -200,10 +200,17 @@ pub fn tool_call(call: &ToolCall) -> Span {
     ];
     let mut name = format!("{} {}", names::GEN_AI_OPERATION_NAME_EXECUTE_TOOL, call.tool);
     if let Some(skill) = &call.skill {
-        // A call that loaded a skill is named for it too, as the conventions'
-        // `execute_tool` refinement for skill loads asks.
-        name = format!("{name} {skill}");
-        attributes.push(Attribute::str(names::GEN_AI_SKILL_NAME, skill.clone()));
+        // Named for the skill as the conventions' `load_skill` refinement
+        // asks, and for a resource read also for the resource, as
+        // `read_skill_resource` asks: never for the skill alone.
+        attributes.push(Attribute::str(names::GEN_AI_SKILL_NAME, skill.name.clone()));
+        name = match &skill.resource {
+            Some(resource) => {
+                attributes.push(Attribute::str(names::GEN_AI_SKILL_RESOURCE_NAME, resource.clone()));
+                format!("{name} {} {resource}", skill.name)
+            }
+            None => format!("{name} {}", skill.name),
+        };
     }
     let error = call.outcome.error_type();
     if let Some(error) = error {

@@ -116,13 +116,17 @@ fn tool_call(span: u8, outcome: ToolOutcome) -> Record {
     })
 }
 
-fn skill_load(span: u8) -> Record {
+/// A `skill` call that loaded `code-review`, or read `resource` of it.
+fn skill_call(span: u8, resource: Option<&str>) -> Record {
     let Record::ToolCall(call) = tool_call(span, ToolOutcome::Succeeded) else {
         unreachable!("a tool call");
     };
     Record::ToolCall(ToolCall {
         tool: "skill".to_owned(),
-        skill: Some("code-review".to_owned()),
+        skill: Some(crate::model::SkillUse {
+            name: "code-review".to_owned(),
+            resource: resource.map(str::to_owned),
+        }),
         ..call
     })
 }
@@ -275,7 +279,7 @@ fn a_turn_becomes_one_trace_of_a_root_a_request_and_a_tool_call() {
 fn a_call_that_loaded_a_skill_is_named_for_it_and_carries_its_name() {
     let mut exporter = Exporter::new(config(), 0);
 
-    let outgoing = exporter.take(vec![skill_load(3)], SECOND);
+    let outgoing = exporter.take(vec![skill_call(3, None)], SECOND);
 
     let spans = spans_of(&outgoing);
     assert_eq!(spans.len(), 1);
@@ -284,6 +288,7 @@ fn a_call_that_loaded_a_skill_is_named_for_it_and_carries_its_name() {
         string(&spans[0].attributes, "gen_ai.skill.name").as_deref(),
         Some("code-review")
     );
+    assert_eq!(string(&spans[0].attributes, "gen_ai.skill.resource.name"), None);
     assert_eq!(
         string(&spans[0].attributes, "gen_ai.tool.name").as_deref(),
         Some("skill")
@@ -300,6 +305,28 @@ fn a_call_that_loaded_a_skill_is_named_for_it_and_carries_its_name() {
             .iter()
             .flat_map(|point| &point.attributes)
             .all(|pair| pair.key != "gen_ai.skill.name")
+    );
+}
+
+#[test]
+fn a_read_of_a_skill_resource_is_named_for_the_skill_and_the_resource() {
+    let mut exporter = Exporter::new(config(), 0);
+
+    let outgoing = exporter.take(vec![skill_call(3, Some("references/review_policy.md"))], SECOND);
+
+    let spans = spans_of(&outgoing);
+    assert_eq!(spans.len(), 1);
+    assert_eq!(
+        spans[0].name, "execute_tool skill code-review references/review_policy.md",
+        "the conventions' `read_skill_resource` refinement never names it for the skill alone"
+    );
+    assert_eq!(
+        string(&spans[0].attributes, "gen_ai.skill.name").as_deref(),
+        Some("code-review")
+    );
+    assert_eq!(
+        string(&spans[0].attributes, "gen_ai.skill.resource.name").as_deref(),
+        Some("references/review_policy.md")
     );
 }
 

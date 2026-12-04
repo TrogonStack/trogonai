@@ -171,7 +171,7 @@ pub async fn settle_executed_call(
         telemetry.tool_finished(
             call,
             ran_outcome(succeeded),
-            execution.loaded_skill.as_deref(),
+            execution.skill.as_ref(),
             recording.trace_context,
         );
     }

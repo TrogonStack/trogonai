@@ -198,11 +198,24 @@ fn a_skill_that_loaded_is_named_for_telemetry_by_its_catalog_name() {
     let outcome = call(files, serde_json::json!({"name": "deploy"})).expect("a load");
 
     let observations = outcome.observations.expect("a load reports what it loaded");
-    assert_eq!(observations.loaded_skill.as_deref(), Some("deploy"));
+    assert_eq!(observations.skill, Some(SkillUse::loaded("deploy")));
 }
 
 #[test]
-fn a_read_of_a_skill_resource_is_not_named_as_a_load_of_the_skill() {
+fn a_read_of_its_own_file_by_name_is_a_load_of_the_skill() {
+    let files = MemoryFileSystem::new().with_file(
+        "/work/.trogonai-agent/skills/deploy/SKILL.md",
+        skill_file("deploy", "Ship it"),
+    );
+
+    let outcome = call(files, serde_json::json!({"name": "deploy", "resource": "SKILL.md"})).expect("a load");
+
+    let observations = outcome.observations.expect("a load reports what it loaded");
+    assert_eq!(observations.skill, Some(SkillUse::loaded("deploy")));
+}
+
+#[test]
+fn a_read_of_a_skill_resource_names_the_skill_and_the_resource() {
     let files = MemoryFileSystem::new()
         .with_file(
             "/work/.trogonai-agent/skills/deploy/SKILL.md",
@@ -216,7 +229,12 @@ fn a_read_of_a_skill_resource_is_not_named_as_a_load_of_the_skill() {
     )
     .expect("a read");
 
-    assert_eq!(outcome.observations.and_then(|reports| reports.loaded_skill), None);
+    let observations = outcome.observations.expect("a read reports what it read");
+    assert_eq!(
+        observations.skill,
+        Some(SkillUse::reading("deploy", "docs/runbook.md")),
+        "the resource is the conventions' skill-relative name, not where it was read from",
+    );
 }
 
 #[test]
@@ -226,7 +244,7 @@ fn a_skill_nobody_advertises_names_no_skill() {
     let ToolError::Reported { observations, .. } = error else {
         unreachable!("an unknown skill is a refusal the model reads");
     };
-    assert_eq!(observations.loaded_skill, None);
+    assert_eq!(observations.skill, None);
 }
 
 #[test]

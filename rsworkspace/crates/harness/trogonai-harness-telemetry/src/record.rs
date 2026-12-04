@@ -280,10 +280,10 @@ pub struct ToolCallRecord {
     pub kind: ToolKind,
     /// How it ended.
     pub outcome: ToolOutcome,
-    /// The catalog name of the Agent Skill the call loaded, for a call that
-    /// loaded one. Only the name: where the skill was read from is a path on
-    /// someone's machine and stays there.
-    pub skill: Option<String>,
+    /// The Agent Skill the call loaded, or the resource of one it read, for a
+    /// call that used one. Only names: where the skill was read from is a path
+    /// on someone's machine and stays there.
+    pub skill: Option<trogonai_harness_types::skill_use::SkillUse>,
 }
 
 /// One HTTP request a tool sent on the model's behalf, such as a page fetch.
