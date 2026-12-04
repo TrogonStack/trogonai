@@ -57,6 +57,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install mise
+        uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
+        with:
+          install: false
+
       # A pull request can be opened before the secret exists, so it skips
       # with a warning instead of failing. A push to main fails, because a
       # missing token there would silently stop the baseline from updating.
