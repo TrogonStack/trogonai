@@ -53,15 +53,36 @@ fn the_last_minutes_are_said_the_way_a_person_says_them() {
 }
 
 #[test]
-fn the_model_is_told_once_per_phase_not_on_every_step() {
+fn the_model_is_told_once_per_phase_until_the_wind_down_then_on_every_step() {
     let clock = RunClock::new(Duration::ZERO, HOUR);
     let mut told = None;
     let notes: Vec<u64> = (0..=60)
-        .filter(|&at| clock.guidance_on_change(&mut told, minute(at)).is_some())
+        .filter(|&at| clock.step_guidance(&mut told, minute(at)).is_some())
         .collect();
+    let mut expected = vec![0, 30];
+    expected.extend(45..=60);
     assert_eq!(
-        notes,
-        vec![0, 30, 45],
-        "a note at the start, halfway and the wind-down only"
+        notes, expected,
+        "once at the start and halfway, then every step from the wind-down"
     );
+}
+
+#[test]
+fn after_the_wind_down_is_announced_each_step_gets_a_short_reminder() {
+    let clock = RunClock::new(Duration::ZERO, HOUR);
+    let mut told = Some(RunPhase::Halfway);
+    let first = clock.step_guidance(&mut told, minute(46)).expect("the announcement");
+    let later = clock.step_guidance(&mut told, minute(52)).expect("a reminder");
+    assert!(first.contains("undo that change"), "{first}");
+    assert_eq!(
+        later,
+        "Time left in this run: about 8 minutes. No new changes: run the full test suite and leave it passing."
+    );
+}
+
+#[test]
+fn the_wind_down_asks_for_the_full_test_suite_and_an_undo_of_what_broke_it() {
+    let said = RunClock::new(Duration::ZERO, HOUR).guidance(minute(50));
+    assert!(said.contains("Run the project's full test suite"), "{said}");
+    assert!(said.contains("undo that change"), "{said}");
 }
