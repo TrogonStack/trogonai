@@ -23,8 +23,10 @@ pub struct WorkerReservations {
 }
 
 impl WorkerReservations {
-    /// `hold` bounds how long a pick counts without a heartbeat that includes
-    /// it, for a worker that never answers or stops heartbeating.
+    /// `hold` bounds how long a settled pick counts without a heartbeat that
+    /// includes it, for a worker that stops heartbeating. It starts when the
+    /// dispatch settles; a pick still in flight counts until it settles or is
+    /// dropped.
     pub fn new(hold: Duration) -> Self {
         Self {
             gate: AsyncMutex::new(()),
@@ -36,14 +38,11 @@ impl WorkerReservations {
     pub async fn begin_pick(&self) -> PickScope<'_> {
         let gate = self.gate.lock().await;
         let now = SystemTime::now();
-        let load = {
-            let mut state = lock(&self.state);
-            state.held.retain(|_, held| {
-                now.duration_since(held.reserved_at)
-                    .map_or(true, |age| age <= self.hold)
-            });
-            ReservedLoad::new(state.held.values().cloned().collect())
-        };
-        PickScope::new(gate, &self.state, load)
+        lock(&self.state).held.retain(|_, held| {
+            held.settled
+                .as_ref()
+                .is_none_or(|settled| now.duration_since(settled.at).map_or(true, |age| age <= self.hold))
+        });
+        PickScope::new(gate, &self.state, ReservedLoad::new(Arc::clone(&self.state)))
     }
 }

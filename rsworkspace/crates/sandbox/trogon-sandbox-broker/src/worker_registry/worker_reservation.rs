@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
-use super::reservation_state::ReservationState;
+use super::reservation_state::{HeartbeatWatch, ReservationState, SettledReservation};
 use crate::core::lock::lock;
 
 /// A worker this broker picked for a lease. Dropping it before
@@ -23,15 +23,19 @@ impl WorkerReservation {
         }
     }
 
-    /// The dispatch reached the worker, or may have. The pick keeps counting
-    /// until the worker emits a heartbeat after `newest_heartbeat`, the
-    /// `emitted_at` of the newest one the broker held for it when the dispatch
-    /// ended, or until the hold ages out. Both times come from the worker's
-    /// clock, so clock skew between broker and worker does not matter.
-    pub fn settle(mut self, newest_heartbeat: SystemTime) {
+    /// The dispatch reached the worker, or may have. `newest_heartbeat` is the
+    /// `emitted_at` of the newest heartbeat the broker held for the worker when
+    /// the dispatch ended, if any. The pick keeps counting until a picker sees
+    /// a second heartbeat emitted after it, since the first may have been sent
+    /// before the lease launched and arrived after the reply, or until the hold
+    /// ages out from now.
+    pub fn settle(mut self, newest_heartbeat: Option<SystemTime>) {
         self.settled = true;
         if let Some(held) = lock(&self.state).held.get_mut(&self.id) {
-            held.counted_after = Some(newest_heartbeat);
+            held.settled = Some(SettledReservation {
+                at: SystemTime::now(),
+                watch: HeartbeatWatch::Baseline(newest_heartbeat),
+            });
         }
     }
 }

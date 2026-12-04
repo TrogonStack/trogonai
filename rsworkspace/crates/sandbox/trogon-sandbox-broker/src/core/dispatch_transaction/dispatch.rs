@@ -178,6 +178,12 @@ impl BrokerCore {
                 receipt
             }
             other => {
+                // A worker that refused the attempt never runs it, so its pick ends now. Any other
+                // failure may have reached a worker that launched it, so the pick keeps counting.
+                let refused = other.as_ref().is_err_and(|error| error.is_refusal());
+                if let Some(pick) = worker_pick.filter(|_| !refused) {
+                    self.settle_reservation(pick, provider, &target.worker_id).await;
+                }
                 if let Err(error) = &other
                     && let Some(denial) = error.denial()
                 {
@@ -193,9 +199,6 @@ impl BrokerCore {
                         warn!(lease_id = %lease_id, error = %denial, %cleanup, "provider denied dispatch; exact-attempt cleanup remains pending");
                     }
                     return LeaseResponse::Denied(denial.clone());
-                }
-                if let Some(pick) = worker_pick {
-                    self.settle_reservation(pick, provider, &target.worker_id).await;
                 }
                 // The worker may have launched the attempt even though no usable reply
                 // arrived. Workers dedupe a re-sent attempt id, so keep the payload for the
@@ -226,17 +229,15 @@ impl BrokerCore {
     }
 
     /// The dispatch reached `worker`, or may have: its pick keeps counting
-    /// until a heartbeat newer than the one held now includes the lease. A
-    /// worker with no fresh heartbeat is not picked anyway, so its pick ends.
+    /// until heartbeats newer than the one held now include the lease.
     async fn settle_reservation(
         &self,
         reservation: crate::worker_registry::WorkerReservation,
         provider: ProviderKind,
         worker: &trogon_sandbox_contract::WorkerId,
     ) {
-        if let Some(heartbeat) = self.worker_registry.current_worker(provider, worker).await {
-            reservation.settle(heartbeat.emitted_at);
-        }
+        let newest = self.worker_registry.current_worker(provider, worker).await;
+        reservation.settle(newest.map(|heartbeat| heartbeat.emitted_at));
     }
 
     /// Moves a Pending targeted attempt to Running once the worker's receipt

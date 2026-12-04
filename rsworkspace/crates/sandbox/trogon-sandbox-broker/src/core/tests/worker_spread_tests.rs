@@ -47,3 +47,33 @@ async fn a_burst_of_leases_inside_one_heartbeat_interval_spreads_across_workers(
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_dispatch_left_pending_keeps_counting_toward_its_worker() -> TestResult {
+    // An unrecognized reply is a denial, not a refusal: the worker may have
+    // launched the attempt, so its pick must keep counting.
+    let core = make_core_with_registry(
+        Bytes::from_static(br#"{"unexpected":true}"#),
+        three_idle_fly_workers().await?,
+        false,
+    )?;
+    for index in 0..3 {
+        let mut request = make_request(vec![ProviderKind::Fly])?;
+        request.idempotency_key = LeaseRequestKey::new(format!("pending-{index}"))?;
+        let response = core.handle_lease_request(request).await;
+        assert!(
+            matches!(response, LeaseResponse::Denied(LeaseError::Backend { .. })),
+            "{response:?}"
+        );
+    }
+    let mut workers: Vec<String> = core
+        .active_leases
+        .all()
+        .await?
+        .into_iter()
+        .filter_map(|record| record.worker_id.map(|worker| worker.as_str().to_owned()))
+        .collect();
+    workers.sort();
+    assert_eq!(workers, ["fly-a", "fly-b", "fly-c"]);
+    Ok(())
+}
