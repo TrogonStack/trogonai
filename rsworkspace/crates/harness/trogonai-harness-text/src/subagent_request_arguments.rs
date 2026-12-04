@@ -23,6 +23,15 @@ pub fn normalize_subagent_request_arguments(arguments_json: &str) -> Option<Stri
         return None;
     };
 
+    // A model that mixes the two forms sends the simple one inside the full
+    // one. With nothing else in either wrapper it can only mean the request,
+    // and refusing it got the same call resent, not fixed.
+    if let Some(request) = request_inside_command(object) {
+        let unwrapped = Value::Object(Map::from_iter([("request".to_owned(), request)]));
+        let unwrapped = serde_json::to_string(&unwrapped).ok()?;
+        return normalize_subagent_request_arguments(&unwrapped).or(Some(unwrapped));
+    }
+
     if object.contains_key("request") {
         if object.len() != 1 {
             return None;
@@ -51,6 +60,17 @@ pub fn normalize_subagent_request_arguments(arguments_json: &str) -> Option<Stri
     action.clone_from(&Value::String(canonical.to_owned()));
     let wrapped = Value::Object(Map::from_iter([("request".to_owned(), parsed)]));
     serde_json::to_string(&wrapped).ok()
+}
+
+/// The `request` of `{"command": {"request": ...}}` when nothing else sits in
+/// either object.
+fn request_inside_command(object: &Map<String, Value>) -> Option<Value> {
+    let Some(Value::Object(command)) = object.get("command") else {
+        return None;
+    };
+    (object.len() == 1 && command.len() == 1)
+        .then(|| command.get("request").cloned())
+        .flatten()
 }
 
 /// Returns `None` when the arguments are not JSON or have no `command` object.
