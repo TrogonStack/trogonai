@@ -90,7 +90,7 @@ async fn session_notification_the_stream_keeps_refusing_fails_at_the_proxy_timeo
         .await
         .expect_err("never stored");
 
-    assert!(error.to_string().contains("stream store failed"), "{error}");
+    assert_eq!(error.code, ErrorCode::INTERNAL_ERROR, "{error}");
     assert!(nats.requested_headers().len() > 1, "it tried again before giving up");
 }
 

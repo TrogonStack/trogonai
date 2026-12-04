@@ -34,9 +34,9 @@ use super::{
     set_session_mode, set_session_title, unarchive_session,
 };
 
-use crate::client::update_feed::UpdateFeedHandle;
 use crate::constants::SESSION_READY_DELAY;
 use crate::session_id::AcpSessionId;
+use crate::update_feed_handle::UpdateFeedHandle;
 
 pub struct Bridge<N, C: GetElapsed, J> {
     /// Both clients stamp the requesting client's name on what they send; see

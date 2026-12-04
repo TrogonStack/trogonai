@@ -1,5 +1,6 @@
 use super::*;
 use crate::client::test_support::{stored_notification, stored_update};
+use crate::constants::UPDATE_CATCH_UP_TIMEOUT;
 use agent_client_protocol::v1::schema::{ContentBlock, ContentChunk, SessionNotification, SessionUpdate};
 use futures::channel::mpsc::UnboundedSender;
 use std::sync::Mutex;
@@ -119,7 +120,7 @@ async fn the_feed_starts_after_what_the_stream_held_and_delivers_in_stored_order
 
     assert_eq!(client.wait_for(3).await, ["11", "12", "13"]);
     assert_eq!(start_positions(&js), [11]);
-    assert_eq!(*handle.delivered.borrow(), 13);
+    assert_eq!(handle.delivered(), 13);
     feed.abort();
 }
 
@@ -166,10 +167,7 @@ async fn a_stream_whose_sequences_restarted_is_read_from_its_first_update() {
 
 fn handle_with_last_stored(last: Option<u64>) -> (UpdateFeedHandle, watch::Sender<u64>) {
     let (delivered, watching) = watch::channel(0);
-    let handle = UpdateFeedHandle {
-        delivered: watching,
-        last_stored: Arc::new(move |_| Box::pin(async move { last })),
-    };
+    let handle = UpdateFeedHandle::new(watching, Arc::new(move |_| Box::pin(async move { last })));
     (handle, delivered)
 }
 
@@ -257,7 +255,7 @@ async fn caught_up_waits_for_the_last_notification_of_any_stored_kind() {
     let (handle, _client, feed) = spawn_feed(&js);
     let session = AcpSessionId::new("s1").unwrap();
 
-    let delivered = handle.delivered.clone();
+    let watcher = handle.clone();
     let waiting = tokio::spawn(async move { handle.caught_up(&session).await });
     tokio::time::sleep(Duration::from_millis(50)).await;
 
@@ -271,7 +269,7 @@ async fn caught_up_waits_for_the_last_notification_of_any_stored_kind() {
     assert!(
         !waiting.is_finished(),
         "nothing past 0 has been delivered; got {}",
-        *delivered.borrow()
+        watcher.delivered()
     );
     feed.abort();
     waiting.abort();
