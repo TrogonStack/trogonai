@@ -12,6 +12,10 @@ fn lease_error_samples() -> Vec<(Value, bool)> {
     vec![
         (json!({"kind": "quota_exceeded", "tenant": "t"}), false),
         (json!({"kind": "no_provider_available"}), true),
+        (
+            json!({"kind": "lease_launching", "lease_id": "l", "retry_after_ms": 250}),
+            true,
+        ),
         (json!({"kind": "invalid_spec", "reason": "r"}), false),
         (json!({"kind": "invalid_network_policy", "reason": "r"}), false),
         (json!({"kind": "backend", "message": "m"}), true),
@@ -50,7 +54,12 @@ fn lease_error_samples() -> Vec<(Value, bool)> {
             json!({"kind": "checkpoint_running_unsupported", "provider": "mock"}),
             false,
         ),
+        (json!({"kind": "command_concurrency_limit", "limit": 32}), true),
         (json!({"kind": "checkpoint_running_failed", "reason": "r"}), true),
+        (json!({"kind": "checkpoint_unsupported"}), false),
+        (json!({"kind": "reset_unsupported"}), false),
+        (json!({"kind": "checkpoint_not_found", "checkpoint_id": "c"}), false),
+        (json!({"kind": "checkpoint_limit", "limit": 4}), false),
         (json!({"kind": "snapshots_disabled", "lease_id": "l"}), false),
         (json!({"kind": "lease_not_found", "lease_id": "l"}), false),
         (json!({"kind": "lease_not_running", "lease_id": "l"}), false),
@@ -124,7 +133,37 @@ fn every_lease_error_variant_is_classified_with_a_matching_kind() -> TestResult 
         assert!(!class.hint.is_empty(), "{tag}");
         assert!(seen.insert(tag.clone()), "duplicate sample {tag}");
     }
-    assert_eq!(seen.len(), 42);
+    assert_eq!(seen.len(), 48);
+    Ok(())
+}
+
+/// The TS client carries a fallback copy of the lease error table. This keeps its key set and retryable flags equal
+/// to the Rust classifier.
+#[test]
+fn the_ts_client_table_matches_the_rust_classifier() -> TestResult {
+    let ts = include_str!("../../../../../tsworkspace/packages/sandbox-ws-client/src/error-classes.ts");
+    let block = ts
+        .split("export const LEASE_ERROR_CLASSES")
+        .nth(1)
+        .and_then(|rest| rest.split("\n};").next())
+        .ok_or("LEASE_ERROR_CLASSES block")?;
+    let mut ts_table = std::collections::BTreeMap::new();
+    for line in block.lines() {
+        let Some((kind, rest)) = line.trim().split_once(": ") else {
+            continue;
+        };
+        if rest.starts_with("permanent(") {
+            ts_table.insert(kind.to_string(), false);
+        } else if rest.starts_with("transient(") {
+            ts_table.insert(kind.to_string(), true);
+        }
+    }
+    let mut rust_table = std::collections::BTreeMap::new();
+    for (sample, _) in lease_error_samples() {
+        let error: LeaseError = serde_json::from_value(sample)?;
+        rust_table.insert(error.kind().to_string(), error.class().retryable);
+    }
+    assert_eq!(ts_table, rust_table);
     Ok(())
 }
 
@@ -247,6 +286,7 @@ fn provider_and_lease_accessors_cover_exactly_the_variants_that_name_them() -> T
         "lease_not_running",
         "suspend_unsupported",
         "lease_waking",
+        "lease_launching",
         "suspend_artifact_lost",
         "snapshots_disabled",
     ];

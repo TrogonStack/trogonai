@@ -20,10 +20,42 @@ Broker clients request this provider with `daytona` in `provider_pref`.
 | `SANDBOX_DAYTONA_SNAPSHOT` / `--snapshot` | Snapshot a sandbox starts from when a lease names no image. Default `sandbox-agent:dev`. |
 | `SANDBOX_DAYTONA_HTTP_TIMEOUT_SECS` / `--http-timeout-secs` | Timeout for every Daytona request, in seconds. Default 300, minimum 1. A foreground command holds one request open, so this also bounds how long a command can run. Use a detached command for longer work. |
 | `SANDBOX_DAYTONA_START_TIMEOUT_SECS` / `--start-timeout-secs` | Seconds a sandbox may take to start or stop before the lease fails. Default 300, range 1 to 3600. |
+| `SANDBOX_DAYTONA_COMMAND_SUPERVISOR` / `--command-supervisor` | Worker-host path to the static Linux command supervisor that ordinary detached commands run through. Give it together with its SHA-256 pin. See [Control detached commands](#control-detached-commands). |
+| `SANDBOX_DAYTONA_COMMAND_SUPERVISOR_SHA256` / `--command-supervisor-sha256` | Lowercase hex SHA-256 of that exact artifact. Each flag requires the other, and a missing or invalid artifact or a pin that does not match refuses worker startup. |
 | `SANDBOX_MAX_CONCURRENT_LEASES` / `--max-concurrent-leases` | Capacity announced in the heartbeat. Default 4. |
+| `SANDBOX_DAYTONA_DISPATCH_LEDGER_FILE` / `--dispatch-ledger-file` | Dispatch ledger. Set it to have the worker take dispatches and cleanups addressed to it alone. See [Targeted dispatch](#targeted-dispatch). |
 
 Observability flags such as `--metrics-addr` and `--otlp-endpoint` are shared
 by all workers. See [Observe the sandbox stack](./observability.md).
+
+## Targeted dispatch
+
+With `SANDBOX_DAYTONA_DISPATCH_LEDGER_FILE` set and `SANDBOX_DISPATCH_VERIFY=require`,
+the worker takes its id from the ledger and announces the `TargetedV1` dispatch
+protocol. The broker then sends a Daytona lease to a worker that announces it
+when one has capacity, and to legacy workers otherwise, so a fleet can move over
+one worker at a time. A worker with a ledger whose signatures are not required
+stays on the legacy protocol and logs a warning, since it could not authorize a
+single cleanup.
+
+- Each dispatch attempt is recorded in the ledger. A repeat of an attempt gets
+  its first receipt, and an attempt that was cleaned up is refused.
+- A cancel becomes a cleanup the worker must confirm. The broker keeps the lease
+  as cancelling and retries the cleanup until the worker reports the sandbox
+  deleted, so a delete that fails is retried instead of leaking the sandbox.
+- A cleanup removes the lease's native snapshots that were not kept before it
+  deletes the sandbox, the same as a cancel.
+- A cleanup finds the sandbox by the attempt's receipt and its snapshots through
+  snapshot custody, so it still works after the worker restarts. Until then, the
+  heartbeat counts the sandboxes the ledger holds a receipt for, so a restart
+  does not report their capacity as free.
+- A cleanup runs only when it is signed for exactly the lease, worker, attempt
+  and epoch it names.
+- The worker keeps serving the shared lease subject, so legacy dispatches still
+  reach it during a rollout.
+
+Keep the ledger file on storage that survives a restart, and give each worker
+its own file.
 
 ## Choose an image
 
@@ -72,7 +104,8 @@ approximating it.
 - A user defined policy becomes an allow list. A host rule is accepted only
   when it names an IP literal, which becomes a single address block.
 - Denied domains, request rules and a policy that refuses opaque tunnels are
-  refused.
+  refused. A user defined policy refuses opaque tunnels unless it sets
+  `"opaque_tunnels": "allow"`, so one sent to this worker has to say so.
 
 The profile declares best-effort egress enforcement. Verify enforcement on your
 own account before relying on it for isolation. Changing the policy of a running
@@ -110,6 +143,22 @@ request gets a typed unsupported reply, because Daytona owns its snapshots.
   Each returns a typed unsupported or denied outcome.
 - Ports are previewable, including after create (`supports_port_preview` and
   `supports_expose_after_create`).
+
+## Control detached commands
+
+Signalling an unfinished detached command needs the command supervisor.
+Without `--command-supervisor` and `--command-supervisor-sha256`, a signal
+request for such a command is denied.
+
+1. Build a static Linux ELF supervisor for the guest architecture: x86-64 for a
+   Node `x64` guest, AArch64 for `arm64`. The target is the guest, even when the
+   worker runs on another operating system.
+2. Compute its SHA-256 as 64 lowercase hex digits and start the worker with the
+   artifact path and the digest.
+3. Use a snapshot that runs Linux with Node.js 22.7 or newer. Before releasing
+   a detached command, the worker probes the guest platform and architecture,
+   uploads the supervisor, and refuses the command when the guest does not
+   qualify.
 
 ## Test the worker
 

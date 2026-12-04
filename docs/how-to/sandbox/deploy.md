@@ -1,30 +1,51 @@
 # Deploy the sandbox stack with Helm
 
-This guide installs the sandbox control plane from the umbrella chart at `devops/helm/sandbox`: NATS JetStream, the Zot snapshot store, SpiceDB, the broker, the snapshot builder, the credential broker, the gateways, the dashboard and the workers. It also covers the operator tasks that come after the install.
+This guide installs the sandbox control plane from the umbrella chart at `devops/helm/charts/trogon-sandbox`: NATS JetStream, the Zot snapshot store, SpiceDB, the broker, the snapshot builder, the credential broker, the gateways, the dashboard and the workers. It also covers the operator tasks that come after the install.
 
 ## Prerequisites
 
 - A Kubernetes cluster with a default `StorageClass` for the JetStream and backup volumes.
 - Helm 3.
-- Container images for every enabled `trogon-sandbox-*` binary. The chart names each image after the binary it runs, for example `<imageRegistry>/trogon-sandbox-broker`, and pulls it from `global.imageRegistry` at `global.imageTag`. Build and push the images to the registry that value points at.
+- Container images for every enabled `trogon-sandbox-*` binary. The chart names each image after the binary it runs, for example `<imageRegistry>/trogon-sandbox-broker`, and pulls it from `global.imageRegistry`. Every image renders as `<repository>:<tag>@sha256:<digest>`, and a render without a tag and digest for an enabled image fails. Third-party images come from `ghcr.io/trogonstack/mirrors`, pinned by digest. See [Container Images](../../reference/container-images.md).
 - Optional: a KMS key id for the credential broker (`global.kmsKeyId`).
 
 ## Install
 
-From the repository root:
+### From the published chart
+
+Every push to `main` publishes the chart as `0.0.0-sha-<commit>`, and its default images are the ones built from that commit:
 
 ```bash
-helm lint devops/helm/sandbox
-helm template sandbox ./devops/helm/sandbox --debug > /tmp/sandbox-render.yaml
+kubectl create namespace sandbox --dry-run=client -o yaml | kubectl apply -f -
+
+helm install sandbox oci://ghcr.io/trogonstack/charts/trogonai/trogon-sandbox \
+  --version 0.0.0-sha-<full commit> \
+  --namespace sandbox
+```
+
+### From a checkout
+
+The chart in a checkout carries no tag or digest for the images of this repository, so a render fails until you pin them. Generate a values file that pins every service image to the images built from one commit, then install with it:
+
+```bash
+COMMIT=<full commit sha> mise run --skip-tools \
+  github:workflows:canary-container-images:chart-image-pins > /tmp/sandbox-pins.yaml
+
+helm dependency update devops/helm/charts/trogon-sandbox
+helm lint devops/helm/charts/trogon-sandbox -f /tmp/sandbox-pins.yaml
+helm template sandbox ./devops/helm/charts/trogon-sandbox -f /tmp/sandbox-pins.yaml --debug > /tmp/sandbox-render.yaml
 
 kubectl create namespace sandbox --dry-run=client -o yaml | kubectl apply -f -
 
-helm install sandbox ./devops/helm/sandbox \
+helm install sandbox ./devops/helm/charts/trogon-sandbox \
   --namespace sandbox \
-  --set global.imageTag=<your-tag>
+  -f /tmp/sandbox-pins.yaml
 ```
 
-The chart runs the broker with authorization enforced (`sandbox-broker.insecureDev: false`): bearer authentication, the image allow-list and the worker registry are on, and the broker reads `SPICEDB_ENDPOINT` and `SPICEDB_TOKEN`. The `spicedb` subchart deploys SpiceDB and writes the schema at every start.
+The task needs `oras` and `yq`. To use your own build, set `<chart>.serviceImage.tag` and `<chart>.serviceImage.digest` for each enabled service, and `<chart>.serviceImage.repository` when the image is not under `global.imageRegistry`.
+CI renders the charts with `ci/pinned-images-values.yaml`, which pins every service image to a placeholder digest.
+
+The chart runs the broker with authorization enforced (`trogon-sandbox-broker.insecureDev: false`): bearer authentication, the image allow-list and the worker registry are on, and the broker reads `SPICEDB_ENDPOINT` and `SPICEDB_TOKEN`. The `spicedb` subchart deploys SpiceDB and writes the schema at every start.
 
 ### Create the Secrets first
 
@@ -45,9 +66,9 @@ The dispatch signing material, under `global.dispatchAuth.secretName` (default `
 - Grant access with `spicedb.bootstrapRelationships`, for example `sandbox_tenant:acme#admin@service_account:ci-runner`, or write relationships to SpiceDB yourself.
 - To use an external SpiceDB set `spicedb.enabled=false` and `global.spicedb.endpoint=host:port`.
 - Before upgrading an existing deployment, follow [Migrate sandbox identities](./migrate-sandbox-identities.md).
-- For a local stack without authorization install with `-f devops/helm/sandbox/values-dev.yaml`, which sets `sandbox-broker.insecureDev=true` and skips SpiceDB.
+- For a local stack without authorization install with `-f devops/helm/charts/trogon-sandbox/values.dev.yaml`, which sets `trogon-sandbox-broker.insecureDev=true` and skips SpiceDB.
 
-`devops/helm/sandbox/ci/check-charts.sh` fails if the default render turns authorization off or lacks `SPICEDB_TOKEN`.
+The `mise run github:workflows:ci-sandbox-deploy-checks:check-charts` task fails if the default render turns authorization off or lacks `SPICEDB_TOKEN`.
 
 ### In-cluster endpoints
 
@@ -64,7 +85,7 @@ Release name `sandbox` yields these endpoints:
 Override the URLs when using another release name:
 
 ```bash
-helm install mysandbox ./devops/helm/sandbox \
+helm install mysandbox ./devops/helm/charts/trogon-sandbox \
   --set global.natsUrl=nats://mysandbox-nats:4222 \
   --set global.registryUrl=mysandbox-zot:5000
 ```
@@ -74,10 +95,10 @@ helm install mysandbox ./devops/helm/sandbox \
 The Docker, KubeVirt, Daytona, ACA, Modal and subprocess workers are disabled by default because they need a host socket or cloud credentials. Enable them per provider:
 
 ```bash
-helm upgrade sandbox ./devops/helm/sandbox \
+helm upgrade sandbox ./devops/helm/charts/trogon-sandbox \
   --reuse-values \
-  --set sandbox-docker-worker.enabled=true \
-  --set sandbox-kubevirt-worker.enabled=true
+  --set trogon-sandbox-docker-worker.enabled=true \
+  --set trogon-sandbox-kubevirt-worker.enabled=true
 ```
 
 The subprocess worker chart exposes the egress proxy options under `egressProxy` (`bindingTtlSeconds`, `revalidateIntervalSeconds`, `resweepLiveFlows`, `requireTerminationForNameOnlyAllows`, `tlsExemptHosts`, `tlsExemptAddresses`). All are off by default. See [Egress: name to address attribution](../../architecture/sandbox/egress-dns-binding.md#configuring-the-daemon).
@@ -89,7 +110,7 @@ A Kubernetes worker recovers lease Jobs and claimed warm pods only when their wo
 The chart runs a single-replica Deployment by default and refuses `replicaCount` above 1 with it. To scale out, run the worker as a StatefulSet:
 
 ```yaml
-sandbox-k8s-worker:
+trogon-sandbox-k8s-worker:
   workloadKind: StatefulSet
   replicaCount: 3
   recoverUnlabeledLeases: false
@@ -97,11 +118,37 @@ sandbox-k8s-worker:
 
 Each pod gets its own name, such as `<release>-sandbox-k8s-worker-0`, as `SANDBOX_K8S_WORKER_IDENTITY` through the downward API. Keep the identity stable across restarts and unique among running workers. The same identity appears on resource labels, lease grants, heartbeats and authority queries. An unset identity generates a new value at startup, so a later process cannot automatically recover the earlier process's resources.
 
+To enable signed targeted dispatch on a new StatefulSet, choose a CSI storage class that supports `ReadWriteOncePod` and can reattach a block volume to another eligible node. The worker opens its SQLite ledger in WAL mode, so use a filesystem such as ext4 or XFS on that volume. SQLite documents network filesystems such as NFS as unsupported for WAL. Omit `storageClassName` only when the default class meets these requirements. [SQLite WAL requirements](https://sqlite.org/wal.html#overview)
+
+```yaml
+trogon-sandbox-k8s-worker:
+  workloadKind: StatefulSet
+  replicaCount: 3
+  dispatchStorage:
+    enabled: true
+    size: 1Gi
+    storageClassName: your-csi-class
+```
+
+Each ordinal mounts its own claim at `/var/lib/trogon/dispatch`. It stores the signed-request fence, dispatch attempts and confirmed Kubernetes UIDs there. With `global.dispatchAuth.verify: require` and the broker's public keys configured, the worker advertises targeted dispatch after its subscriptions are ready. The broker can still select a legacy worker during rollout.
+
+The StatefulSet retains claims across scale-down and deletion. Drain an ordinal before retiring it, and preserve its claim when recreating its controller. Kubernetes treats claim templates as immutable, so adding this option to an existing StatefulSet requires a planned controller replacement. Deleting a PVC can also delete its backing volume, depending on the storage class reclaim policy. [StatefulSet storage](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/#stable-storage) · [Persistent volume access modes](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#access-modes)
+
 Before upgrading an installation with unlabeled resources, inventory its live leases and reconcile each resource with its actual owner. Do not relabel or delete a resource because its name resembles a lease. When scaling down, drain the removed ordinal or preserve its identity for later recovery; other replicas leave its leases untouched. Set `recoverUnlabeledLeases` to `false` once no unlabeled leases remain.
 
 `orphanReclaimGraceSecs` (`SANDBOX_K8S_ORPHAN_RECLAIM_GRACE_SECS`) sets how long a no-deadline lease's owning replica must stay absent before another replica reclaims the lease. Unset uses the worker default; `0` turns the reclaim off.
 
 By default an agent whose lease names no user runs as uid 65532, whatever the image's `USER`, so images that default to root start. Set `honorImageUser: true` (`SANDBOX_K8S_HONOR_IMAGE_USER`) to keep the image's own non-root `USER`. An image whose `USER` is root, unset or not a numeric id falls back to uid 65532 with a warning, so the agent never runs as root. A lease that names a user always gets that user.
+
+### Verify cross-node recovery before rollout
+
+Use a disposable cluster with its own kubeconfig and a single-replica worker StatefulSet. Two local VMs with a shared CSI block storage backend can exercise node recovery. Pick two schedulable nodes in the volume's topology. For a zonal disk, both nodes must be in the disk's zone. Record the CSI driver, storage class, filesystem, and worker image digest with the result.
+
+1. Grant a signed targeted lease. Record the worker ID, grant, Job UID, worker Pod UID and node, PVC and PV UIDs, and CSI volume handle.
+2. Set the test StatefulSet's Pod template node selector to the second node's `kubernetes.io/hostname` label. Wait for the replacement Pod to become Ready. Check that its Pod UID changed, the ordinal and volume identities stayed the same, and CSI completed the handoff automatically. For a driver that uses `VolumeAttachment`, also check the destination mount. A successful attachment can precede a failed mount.
+3. Check that the worker reports one occupied slot. Sign the same lease request and target again, preserving the attempt ID and epoch. Verify that replay returns the original grant and Kubernetes still has exactly one Job for the lease with the original UID. Send signed cleanup and check that the original Job, Pod, and any lease-owned Secrets or NetworkPolicies disappear and the occupied slot count returns to zero.
+
+To test abrupt loss of the worker node, keep the control plane, CSI controller, storage backend, NATS, and lease Pod on the surviving node. Grant a fresh lease and record the same identifiers. Power off the worker VM from the hypervisor. Verify there that it is off before applying the `node.kubernetes.io/out-of-service` taint with the `NoExecute` effect. A missed heartbeat alone cannot establish that the old writer has stopped. If step 2 left the Pod template's node selector pointing at the powered-off node, remove it or point it at the survivor: the taint does not lift that constraint, so the replacement Pod would stay Pending. Allow the StatefulSet to schedule on the survivor, then repeat the mount, replay, and cleanup checks above. Report the taint and the time from power-off to readiness so the result describes operator-assisted recovery. [Kubernetes non-graceful node shutdown](https://kubernetes.io/docs/concepts/cluster-administration/node-shutdown/#non-graceful-node-shutdown)
 
 ### Size the warm pool
 
@@ -133,7 +180,7 @@ Keep the state directory (`stateDir`, `SANDBOX_KUBEVIRT_STATE_DIR`) on persisten
 The chart requires an existing persistent volume claim and uses a single replica with the `Recreate` strategy:
 
 ```yaml
-sandbox-kubevirt-worker:
+trogon-sandbox-kubevirt-worker:
   enabled: true
   workerId: sandbox-kubevirt-a
   image: <disk image a lease boots when it names none>
@@ -149,7 +196,7 @@ Drain active leases before upgrading a worker that predates durable custody, bec
 
 ## Fence credential requests with committed policies
 
-The chart values turn the committed-policy fence on: `sandbox-broker` `commitCredentialPolicies`, `sandbox-subprocess-worker` `requireCommittedPolicy` and `sandbox-credential-broker` `fenceMode: required`. The broker needs the `nats-kv` quota backend, which the chart uses by default, to write the shared bucket.
+The chart values turn the committed-policy fence on: `trogon-sandbox-broker` `commitCredentialPolicies`, `trogon-sandbox-subprocess-worker` `requireCommittedPolicy` and `trogon-sandbox-credential-broker` `fenceMode: required`. The broker needs the `nats-kv` quota backend, which the chart uses by default, to write the shared bucket.
 
 On an existing install, upgrade in order: broker first, workers second, credential broker last. Set the worker value to `false` and the credential broker value to `optional` until leases created before the upgrade have ended. A worker that runs outside this chart, such as the Firecracker worker, needs `SANDBOX_REQUIRE_COMMITTED_POLICY=true` in its environment.
 
@@ -199,7 +246,17 @@ Most control-plane binaries are NATS-only and expose no `/healthz`. The chart us
 
 The snapshot builder creates the JetStream stream and durable consumer named `sandbox-snapshot-tag-recovery` before it accepts lease releases. The consumer first requests durable accounting confirmation from a broker on `sandbox.snapshot.account.published`, then retries the tag update with its original release time and retention policy. A refused, malformed, mismatched, unanswered or timed-out confirmation keeps the queued obligation. Recovery never re-exports the snapshot or republishes an event that is already queued.
 
-Builder replicas share the `sandbox-snapshot-builders` release queue group and the same durable consumer, with at most 64 unacknowledged events.
+Builder replicas share the same tag recovery consumer, with at most 64 unacknowledged events.
+
+## Lease releases wait for a builder
+
+The broker creates the `sandbox-lease-releases` stream on `sandbox.lease.released.>` at startup. Snapshot builder replicas all read it through the durable consumer `trogon-sandbox-snapshot-builders`. A release published while no builder runs waits in the stream, for up to seven days, until a builder starts. The broker counts a release as announced only once the stream has stored it, and retries the announcement until then, so a JetStream outage delays releases instead of losing them. The broker's `Nats-Msg-Id` keeps one copy of a release announced twice within two minutes.
+
+A builder heartbeats each release it works on and acknowledges it once its capture status is recorded. A release whose builder stops is delivered again after 30 seconds. If its capture was reserved but never bound to an export, the builder abandons that reservation and records the capture as failed, without asking the worker to export again, so the tenant's snapshot deletions are no longer refused. A capture whose accounting or snapshot metadata store was unavailable goes back to the stream instead of failing, first for 5 seconds and then for twice as long each time up to 5 minutes, and its next delivery picks up from the capture's record without exporting again. A release still unsettled after 20 deliveries, about 80 minutes, is recorded as failed, except one still waiting to abandon a capture reservation, which keeps coming back so the tenant's deletions are not refused.
+
+```bash
+nats --server "$NATS_URL" consumer info sandbox-lease-releases trogon-sandbox-snapshot-builders
+```
 
 With the NATS CLI and a reachable `NATS_URL`, inspect pending work:
 
@@ -232,9 +289,11 @@ Before retrying unresolved work, locate the original worker allocation and recon
 
 A worker asks the broker which of its leases are still assigned to it with a request on `sandbox.worker.authority.<worker_id>`. Workers carry no credential the broker can verify, so the broker only checks that the worker id in the subject equals the one in the body. Scope every worker's NATS user to publish only on its own `sandbox.worker.authority.<worker_id>` subject, never on the `sandbox.worker.authority.>` wildcard, so one worker cannot query another's leases. See [Client NATS permissions](../../reference/sandbox/client-nats-permissions.md) for the permission model.
 
+The same request also reports the leases a worker lost, for example after a restart destroyed what it held. The broker ends such a lease with reason `failed` only when its own record still runs that exact attempt on the asking worker, so this scoping is also what stops one worker from ending another's leases. A worker reports lost leases in every mode, including `off`.
+
 Set `SANDBOX_WORKER_AUTHORITY` to one of:
 
-- `off`: no authority check.
+- `off`: no authority check; lost leases are still reported.
 - `warn` (the default): log and count only. An older broker that does not serve the verb produces one warning and no change to any lease.
 - `enforce`: freeze, then purge, leases the broker does not assign to the worker. An unavailable authority service starts partition fencing after 45 seconds, and the guard purges suspect leases after a further 60 second grace period.
 
@@ -251,7 +310,7 @@ When `global.networkPolicy.enabled=true` (the default):
 
 ## Garbage collection
 
-Zot garbage collection is enabled by default in the Zot subchart (`devops/helm/sandbox/charts/zot/values.yaml`):
+Zot garbage collection is enabled by default in the Zot subchart (`devops/helm/charts/zot/values.yaml`):
 
 | Value | Default | Zot field |
 |-------|---------|-----------|
@@ -277,7 +336,7 @@ The drill script tears down Zot, restores from the latest backup and verifies th
 
 ```bash
 RELEASE=sandbox NAMESPACE=sandbox TEST_REPO=snapshots/acme \
-  ./devops/helm/sandbox/scripts/dr-drill.sh
+  mise run sandbox:dr-drill
 ```
 
 ## Uninstall
@@ -293,4 +352,4 @@ kubectl delete pvc -n sandbox -l app.kubernetes.io/part-of=sandbox-stack
 
 - [Registry RBAC](../../architecture/sandbox/registry-rbac.md)
 - [Alerts](../../reference/sandbox/alerts.md)
-- Chart values: `devops/helm/sandbox/values.yaml`
+- Chart values: `devops/helm/charts/trogon-sandbox/values.yaml`

@@ -1,0 +1,75 @@
+[package]
+name = "trogon-sandbox-wasmcloud-worker"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Runs a lease's WASI program on a wasmCloud host: admits the guest, composes it with the capture runner, publishes it and invokes it"
+
+[lints]
+workspace = true
+
+[lib]
+name = "trogon_sandbox_wasmcloud_worker"
+path = "src/lib.rs"
+
+[[bin]]
+name = "trogon-sandbox-wasmcloud-worker"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+async-nats = { workspace = true, features = ["jetstream"] }
+async-trait = { workspace = true }
+base64 = { workspace = true }
+bytes = { workspace = true }
+clap = { workspace = true, features = ["env"] }
+futures = { workspace = true }
+hex = { workspace = true }
+http = { workspace = true }
+http-body-util = { workspace = true }
+hyper = { workspace = true }
+hyper-util = { workspace = true }
+hyperlocal = { workspace = true }
+oci-client = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["fs", "macros", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-util = { workspace = true, features = ["rt"] }
+tracing = { workspace = true }
+trogon-nats = { workspace = true }
+trogon-sandbox-contract = { workspace = true }
+trogon-sandbox-observability = { workspace = true }
+trogon-sandbox-oci = { workspace = true }
+trogon-sandbox-protocol = { workspace = true }
+trogon-std = { workspace = true }
+uuid = { workspace = true }
+wac-graph = { workspace = true }
+wasm-encoder = { workspace = true }
+wasmparser = { workspace = true, features = ["component-model"] }
+
+[dev-dependencies]
+axum = { workspace = true }
+rusqlite = { workspace = true }
+http-body-util = { workspace = true }
+tempfile = { workspace = true }
+trogon-nats = { workspace = true, features = ["test-support"] }
+trogon-sandbox-conformance = { workspace = true }
+trogon-std = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["fs", "macros", "net", "rt-multi-thread", "time"] }
+wasmtime = { workspace = true, features = [
+  "anyhow",
+  "async",
+  "component-model",
+  "component-model-async",
+  "cranelift",
+  "parallel-compilation",
+  "runtime",
+  "std",
+] }
+wasmtime-wasi = { workspace = true, features = ["p2", "p3"] }
+wasmtime-wasi-http = { workspace = true, features = ["default-send-request", "p3"] }
+wat = { workspace = true }

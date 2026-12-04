@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use trogon_sandbox_contract::{
-    LeaseError, LeaseId, LeaseRequest, ProviderKind, ProviderLease, SandboxId, SandboxPhase,
+    DispatchAttemptId, LeaseError, LeaseId, LeaseRequest, ProviderKind, ProviderLease, SandboxId, SandboxPhase,
 };
 use trogon_sandbox_protocol::{
     AuthorityHost, AuthorityHostError, AuthorityResourceId, HeldLease, Provider, ProviderError, PurgeOutcome,
@@ -10,10 +10,11 @@ use trogon_sandbox_protocol::{
 use crate::active_lease::ActiveLease;
 use crate::base::Base;
 use crate::clone_target::CloneTarget;
-use crate::constants::{LEASE_LABEL, TAG_LABEL_PREFIX, WORKSPACE_MODE, WORKSPACE_PATH};
+use crate::constants::{TAG_LABEL_PREFIX, WORKSPACE_MODE, WORKSPACE_PATH};
 use crate::lifecycle::auto_intervals;
 use crate::native_options::native_params;
 use crate::network::{require_unrestricted_egress, translate_network_policy};
+use crate::owner_labels::owner_labels;
 use crate::profile::PROFILE;
 use crate::settle::settle;
 use crate::{
@@ -26,6 +27,7 @@ impl DaytonaWorkerProvider {
         &self,
         req: &LeaseRequest,
         lease_id: &LeaseId,
+        attempt: Option<&DispatchAttemptId>,
     ) -> Result<(NewSandbox, Option<CloneTarget>), DaytonaProviderError> {
         reject_unsupported_privileged(&req.spec, &PROFILE)?;
         require_unrestricted_egress(req.spec.network_policy())?;
@@ -50,7 +52,7 @@ impl DaytonaWorkerProvider {
             .iter()
             .map(|(k, v)| (format!("{TAG_LABEL_PREFIX}{k}"), v.to_owned()))
             .collect();
-        new.labels.insert(LEASE_LABEL.to_owned(), lease_id.as_str().to_owned());
+        new.labels.extend(owner_labels(lease_id, attempt));
         new.class = native.class;
         new.gpu = native.gpu;
         new.public = native.public;
@@ -109,19 +111,27 @@ impl DaytonaWorkerProvider {
         Ok(())
     }
 
-    async fn launch(&self, req: &LeaseRequest, lease_id: &LeaseId) -> Result<ProviderLease, DaytonaProviderError> {
+    /// Makes and prepares the sandbox for `lease_id`, labelled with the lease and, for a targeted dispatch, its
+    /// `attempt`.
+    pub(crate) async fn launch(
+        &self,
+        req: &LeaseRequest,
+        lease_id: &LeaseId,
+        attempt: Option<&DispatchAttemptId>,
+    ) -> Result<ProviderLease, DaytonaProviderError> {
         let gate = self.lease_gate(lease_id);
         let _held = gate.lock().await;
         if self.active.lock().await.contains_key(lease_id.as_str()) {
             return Err(DaytonaProviderError::AlreadyHeld);
         }
-        let (new, clone) = self.request(req, lease_id)?;
+        let (new, clone) = self.request(req, lease_id, attempt)?;
         let record = self.api.create_sandbox(&new).await?;
         let emitter = self.emitter(lease_id);
         let sandbox_id = match self.prepare(&record, clone.as_ref(), emitter.as_ref()).await {
             Ok(sandbox_id) => sandbox_id,
             Err(error) => {
-                // The sandbox exists and costs money; a failed delete leaves it for the authority sweep to find.
+                // The sandbox exists and costs money. A failed delete leaves it to the attempt's cleanup, which finds
+                // it by its lease and attempt labels.
                 let _ = self.api.delete_sandbox(&record.id).await;
                 return Err(error);
             }
@@ -144,7 +154,7 @@ impl DaytonaWorkerProvider {
 
     /// Deletes every native snapshot still owned by `sandbox`, before the sandbox itself goes. Returns the API to
     /// delete the sandbox with. A worker without snapshot custody has taken no snapshots.
-    async fn clean_native_snapshots(&self, sandbox: &str) -> Result<DaytonaApi, DaytonaProviderError> {
+    pub(crate) async fn clean_native_snapshots(&self, sandbox: &str) -> Result<DaytonaApi, DaytonaProviderError> {
         let Some(custody) = &self.snapshot_custody else {
             return Ok(self.api.clone());
         };
@@ -204,7 +214,7 @@ impl Provider for DaytonaWorkerProvider {
     }
 
     async fn lease(&self, req: &LeaseRequest, lease_id: &LeaseId) -> Result<ProviderLease, ProviderError> {
-        Ok(self.launch(req, lease_id).await?)
+        Ok(self.launch(req, lease_id, None).await?)
     }
 
     async fn cancel(&self, lease_id: &LeaseId) -> Result<(), ProviderError> {
@@ -214,6 +224,10 @@ impl Provider for DaytonaWorkerProvider {
 
 #[async_trait]
 impl AuthorityHost for DaytonaWorkerProvider {
+    fn loss_ledger(&self) -> Option<std::sync::Arc<trogon_sandbox_protocol::AttemptLedger>> {
+        self.dispatch_ledger().cloned()
+    }
+
     async fn held_leases(&self) -> Result<Vec<HeldLease>, AuthorityHostError> {
         self.active
             .lock()

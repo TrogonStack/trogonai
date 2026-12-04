@@ -7,17 +7,20 @@ impl BrokerCore {
             lease_id,
             provider,
             mut target,
-            epoch_capable,
             request,
             mut dispatch,
             drive_records,
             correlation_id,
             deadline,
             operation,
+            reservation: worker_pick,
+            journaled,
         } = admission;
         let key = request.idempotency_key.clone();
         let epoch = epoch_for_assignment(None, &target.worker_id, &target.attempt_id);
-        target.epoch = epoch_capable.then_some(epoch);
+        // The record and the worker's authority guard both hold the lease to this epoch, so the dispatch always
+        // carries it.
+        target.epoch = Some(epoch);
         let record = LeaseRecord {
             entity_id: entity_id.clone(),
             lease_id: lease_id.clone(),
@@ -45,12 +48,14 @@ impl BrokerCore {
                 },
                 cleanup_reason: None,
                 cleanup_started_at: None,
+                sandbox_lost: false,
                 pending_dispatch: None,
             }),
             quota_reservation: None,
             epoch: Some(epoch),
             last_activity_at: None,
             paused_remaining_seconds: None,
+            pause_confirmed_at: None,
             freeze_in_flight: None,
             auto_paused_at: None,
             idle_pause_retry: None,
@@ -64,7 +69,10 @@ impl BrokerCore {
                 let _ = self.snapshot_pins.unpin(&lease_id).await;
                 let _ = self.resolved_digests.clear(&lease_id).await;
                 return match self.idempotency.get_attempt(&record.tenant, &key).await {
-                    Ok(Some(existing)) => self.attempt_response(existing).await,
+                    Ok(Some(existing)) => match self.check_existing_guest(&request, &existing).await {
+                        Ok(()) => self.attempt_response(existing).await,
+                        Err(denied) => denied,
+                    },
                     _ => LeaseResponse::Denied(LeaseError::Backend {
                         message: "request attempt changed while reserving it; retry".into(),
                     }),
@@ -102,7 +110,7 @@ impl BrokerCore {
             };
         }
         let preparation = async {
-            self.commit_credential_policy(&record.tenant, &lease_id, &request.spec)
+            self.commit_targeted_credential_policy(&record, &request)
                 .await
                 .map_err(|denial| DispatchTransactionError::CredentialPolicy {
                     message: format!("{denial:?}"),
@@ -159,6 +167,11 @@ impl BrokerCore {
         };
         let record = self.journal_pending_dispatch(record, &key, &payload).await;
         drop(_admission);
+        if let Some(journaled) = journaled
+            && dispatch_journaled(&record)
+        {
+            let _ = journaled.send(lease_id.clone());
+        }
         let redrive_payload = payload.clone();
         let reply = self
             .request_dispatch_receipt(record.provider, &target.worker_id, payload)
@@ -171,6 +184,12 @@ impl BrokerCore {
                 receipt
             }
             other => {
+                // A worker that refused the attempt never runs it, so its pick ends now. Any other
+                // failure may have reached a worker that launched it, so the pick keeps counting.
+                let refused = other.as_ref().is_err_and(|error| error.is_refusal());
+                if let Some(pick) = worker_pick.filter(|_| !refused) {
+                    self.settle_reservation(pick, provider, &target.worker_id).await;
+                }
                 if let Err(error) = &other
                     && let Some(denial) = error.denial()
                 {
@@ -209,7 +228,22 @@ impl BrokerCore {
                 });
             }
         };
+        if let Some(pick) = worker_pick {
+            self.settle_reservation(pick, provider, &target.worker_id).await;
+        }
         self.commit_dispatch_running(record, receipt).await
+    }
+
+    /// The dispatch reached `worker`, or may have: its pick keeps counting
+    /// until heartbeats newer than the one held now include the lease.
+    async fn settle_reservation(
+        &self,
+        reservation: crate::worker_registry::WorkerReservation,
+        provider: ProviderKind,
+        worker: &trogon_sandbox_contract::WorkerId,
+    ) {
+        let newest = self.worker_registry.current_worker(provider, worker).await;
+        reservation.settle(newest.map(|heartbeat| heartbeat.emitted_at));
     }
 
     /// Moves a Pending targeted attempt to Running once the worker's receipt

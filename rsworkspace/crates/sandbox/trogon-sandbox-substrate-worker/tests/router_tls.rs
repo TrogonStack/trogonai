@@ -19,7 +19,6 @@ use trogon_sandbox_actor_agent::{
 };
 use trogon_sandbox_contract::{LeaseId, TenantId};
 use trogon_sandbox_substrate_worker::{ActorAgent, ActorName, ActorTarget, Atespace, RouterEndpoint, RouterTlsConfig};
-use trogon_std::env::InMemoryEnv;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -236,7 +235,7 @@ impl RouterFixture {
     }
 
     fn agent(&self, config: RouterTlsConfig) -> Result<ActorAgent, Box<dyn std::error::Error>> {
-        Ok(ActorAgent::new(self.endpoint.clone(), target()?, &InMemoryEnv::new()).with_router_tls(config))
+        Ok(ActorAgent::new(self.endpoint.clone(), target()?).with_router_tls(config))
     }
 
     fn peer_certificates(&self) -> Vec<Vec<u8>> {

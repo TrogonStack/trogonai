@@ -12,7 +12,11 @@
 //! applies the same rule one level down: every field of the providers crate's `SandboxSpec` must be read by each
 //! engine adapter that consumes it.
 //!
-//! The scan reads the sources of sibling crates, so it runs only under Cargo.
+//! The `findings` modules are skipped: they read measured usage (`window.cpu_seconds`), which shares a field name with
+//! the spec but is not a read of it.
+//!
+//! The scan reads the sources of sibling crates; under Bazel they arrive as the `rust_sources` data of the sandbox
+//! crates, resolved through `CARGO_MANIFEST_DIR`.
 
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -110,6 +114,29 @@ const KNOWN_GAPS: &[(&str, &[&str])] = &[
             "idle_policy",
             "vcpu_millis",
             "disk_mib",
+            "retention",
+        ],
+    ),
+    (
+        "trogon-sandbox-agent37-worker",
+        &[
+            "cpu_seconds",
+            "snapshot_out",
+            "boot_mode",
+            "wasi_capabilities",
+            "idle_timeout_seconds",
+            "no_ttl",
+            "idle_policy",
+            "retention",
+        ],
+    ),
+    (
+        "trogon-sandbox-darwin-worker",
+        &[
+            "cpu_seconds",
+            "boot_mode",
+            "idle_timeout_seconds",
+            "idle_policy",
             "retention",
         ],
     ),
@@ -379,6 +406,10 @@ const KNOWN_GAPS: &[(&str, &[&str])] = &[
             "retention",
         ],
     ),
+    (
+        "trogon-sandbox-wasmcloud-worker",
+        &["idle_timeout_seconds", "no_ttl", "idle_policy", "retention"],
+    ),
 ];
 
 /// Internal spec fields each engine adapter is known not to read; the same rule as [`KNOWN_GAPS`].
@@ -407,6 +438,9 @@ const PROVIDER_BACKED_WORKERS: [&str; 3] = [
     "trogon-sandbox-daytona-worker",
 ];
 
+/// The worker whose runtime crate reads the wire spec for it.
+const DARWIN_WORKER: &str = "trogon-sandbox-darwin-worker";
+
 fn sandbox_dir() -> Fallible<PathBuf> {
     Ok(Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -430,7 +464,7 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
         if path.is_dir() {
-            if name != "tests" && name != "benches" && !name.ends_with("_tests") {
+            if name != "tests" && name != "benches" && name != "findings" && !name.ends_with("_tests") {
                 rust_files(&path, out);
             }
         } else if name.ends_with(".rs") && !is_test_file(&name) {
@@ -506,6 +540,9 @@ fn worker_files(worker: &str) -> Fallible<Vec<PathBuf>> {
     rust_files(&sandbox_dir()?.join(worker).join("src"), &mut files);
     if PROVIDER_BACKED_WORKERS.contains(&worker) {
         files.push(providers_dir()?.join("lease_spec.rs"));
+    }
+    if worker == DARWIN_WORKER {
+        rust_files(&sandbox_dir()?.join("trogon-sandbox-darwin-runtime/src"), &mut files);
     }
     Ok(files)
 }

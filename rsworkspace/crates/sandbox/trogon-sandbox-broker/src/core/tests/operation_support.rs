@@ -38,6 +38,8 @@ pub(super) struct FreezeWorkerBus {
     pub(super) effective: AtomicU32,
     pub(super) frozen: std::sync::atomic::AtomicBool,
     pub(super) hang_after_acting: std::sync::atomic::AtomicBool,
+    /// Lets a hung reply through.
+    pub(super) release: tokio::sync::Notify,
 }
 
 impl FreezeWorkerBus {
@@ -47,6 +49,7 @@ impl FreezeWorkerBus {
             effective: AtomicU32::new(0),
             frozen: std::sync::atomic::AtomicBool::new(false),
             hang_after_acting: std::sync::atomic::AtomicBool::new(hang_after_acting),
+            release: tokio::sync::Notify::new(),
         })
     }
 }
@@ -59,7 +62,7 @@ impl crate::bus::BrokerBus for FreezeWorkerBus {
             self.effective.fetch_add(1, Ordering::SeqCst);
         }
         if self.hang_after_acting.swap(false, Ordering::SeqCst) {
-            std::future::pending::<()>().await;
+            self.release.notified().await;
         }
         freeze_reply(SandboxFreezeResponse::Done)
     }
@@ -85,7 +88,7 @@ pub(super) fn fresh_core(bus: Arc<dyn crate::bus::BrokerBus>) -> anyhow::Result<
         bus,
         Arc::new(InMemoryActiveLeaseStore::new()),
         Arc::new(crate::operations::InMemoryOperationStore::new()),
-        "broker-a",
+        "broker-a/1",
     )
 }
 
@@ -193,7 +196,7 @@ pub(super) fn restarted(
     bus: Arc<dyn crate::bus::BrokerBus>,
     store: Arc<dyn crate::operations::OperationStore>,
 ) -> anyhow::Result<BrokerCore> {
-    let mut core = durable_core(bus, store, "broker-b")?;
+    let mut core = durable_core(bus, store, "broker-a/2")?;
     core.quota = first.quota.clone();
     core.idempotency = first.idempotency.clone();
     core.active_leases = first.active_leases.clone();

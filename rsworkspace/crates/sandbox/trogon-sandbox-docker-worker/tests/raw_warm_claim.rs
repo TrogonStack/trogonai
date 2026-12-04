@@ -12,6 +12,7 @@ use trogon_sandbox_docker_worker::warm_pool::{WarmContainer, WarmPoolConfig};
 use trogon_sandbox_protocol::Provider;
 use trogon_sandbox_providers::LocalDockerProvider;
 
+mod image_support;
 mod raw_warm_claim_support;
 #[path = "targeted_process_support/snapshot.rs"]
 mod snapshot;
@@ -61,7 +62,7 @@ async fn a_raw_warm_container_cannot_borrow_foreign_or_owner_label_lookalike_nat
         provider = Some(DockerWorkerProvider::new(
             LocalDockerProvider::with_default_engine(IMAGE.into())?.with_owner(owner.clone()),
             IMAGE.into(), async_nats::jetstream::new(nats.client.clone()), nats.url.clone(),
-            "raw-warm-library-worker".into(), adapter::build_oci_client(vec![trogon_sandbox_oci::RegistryHost::new(snapshot.reference.registry.clone())?]),
+            "raw-warm-library-worker".into(), adapter::build_oci_client(vec![trogon_sandbox_oci::RegistryHost::new(snapshot.reference.registry.clone())?])?,
             snapshot.reference.registry.clone(), None, Arc::new(DigestCache::new(4)),
             trogon_sandbox_volumes::VolumeRegion::new("us-east-1").ok(), None,
             WarmPoolConfig { enabled: false, max_pool_size_per_digest: 1, max_total_warm: 1, max_idle_seconds: 600 },

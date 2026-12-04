@@ -2,7 +2,6 @@
 
 use std::convert::Infallible;
 use std::path::PathBuf;
-use std::str::FromStr;
 
 use clap::{Args, Parser, Subcommand};
 use trogon_sandbox_admin::constants::{
@@ -14,8 +13,8 @@ use trogon_sandbox_admin::tenant_policy::{validate_host_mount_prefix, validate_p
 use trogon_sandbox_admin::{AdminError, parse_artifact_type};
 use trogon_sandbox_auth::ApiKeyBucket;
 use trogon_sandbox_contract::{
-    ArtifactType, CredentialId, CredentialProvider, CredentialProviderError, Digest, LeaseId, ProviderKind,
-    ServiceAccountId, SnapshotTagName, TenantId, TokenId, WorkerId,
+    ArtifactType, CredentialId, CredentialProvider, Digest, LeaseId, ProviderKind, ServiceAccountId, SnapshotTagName,
+    TenantId, TokenId, WorkerId,
 };
 use trogon_sandbox_credential_broker::InProcessKey;
 use trogon_sandbox_oci::RegistryHost;
@@ -40,7 +39,7 @@ pub struct Cli {
     pub api_key_bucket: ApiKeyBucket,
 
     /// Base64 of the 32-byte key that seals stored credentials. Needed by `credential set`,
-    /// `list`, `rotate` and `migrate`.
+    /// `list` and `rotate`.
     #[arg(long, env = "SANDBOX_KMS_KEY", hide_env_values = true, global = true)]
     pub kms_key: Option<InProcessKey>,
 
@@ -104,21 +103,6 @@ fn pattern(raw: &str) -> Result<String, AdminError> {
 fn host_mount_prefix(raw: &str) -> Result<String, AdminError> {
     validate_host_mount_prefix(raw)?;
     Ok(raw.to_string())
-}
-
-/// A credential provider, or `all` for every one of them.
-#[derive(Clone, Copy, Debug)]
-pub struct ProviderSelection(pub Option<CredentialProvider>);
-
-impl FromStr for ProviderSelection {
-    type Err = CredentialProviderError;
-
-    fn from_str(raw: &str) -> Result<Self, Self::Err> {
-        if raw == "all" {
-            return Ok(Self(None));
-        }
-        raw.parse().map(|provider| Self(Some(provider)))
-    }
 }
 
 #[derive(Subcommand)]
@@ -390,6 +374,35 @@ pub enum SnapshotCommand {
     Delete(SnapshotDeleteArgs),
     /// Look up whether a lease's snapshot capture succeeded or failed.
     Status(SnapshotStatusArgs),
+    /// List Docker live checkpoints by the key that sealed them.
+    ///
+    /// A checkpoint key can be retired once no checkpoint that is still needed is listed under
+    /// its id. Reads manifests only; no archive is downloaded or opened.
+    CheckpointKeys(SnapshotCheckpointKeysArgs),
+}
+
+#[derive(Args)]
+pub struct SnapshotCheckpointKeysArgs {
+    /// Tenants whose snapshot repositories, current and legacy, to read.
+    #[arg(required_unless_present = "repositories")]
+    pub tenants: Vec<TenantId>,
+    /// A further repository to read. Repeat the flag for more.
+    #[arg(long = "repository")]
+    pub repositories: Vec<String>,
+    #[arg(long, env = "SANDBOX_SNAPSHOT_REGISTRY", default_value = DEFAULT_SNAPSHOT_REGISTRY)]
+    pub registry: RegistryHost,
+    #[arg(long, default_value_t = false)]
+    pub insecure_registry: bool,
+    /// The Docker workers' sealing key, to mark which listed key id it is.
+    #[arg(long, env = "SANDBOX_CHECKPOINT_KEY_FILE")]
+    pub checkpoint_key_file: Option<PathBuf>,
+    /// The Docker workers' decrypt-only keys, to mark which listed key ids they are.
+    #[arg(
+        long = "checkpoint-decrypt-key-file",
+        env = "SANDBOX_CHECKPOINT_DECRYPT_KEY_FILES",
+        value_delimiter = ','
+    )]
+    pub checkpoint_decrypt_key_files: Vec<PathBuf>,
 }
 
 #[derive(Args)]
@@ -416,8 +429,6 @@ pub enum CredentialCommand {
     List(CredentialListArgs),
     Rotate(CredentialRotateArgs),
     RevokeToken(CredentialRevokeTokenArgs),
-    /// Rewrite legacy (no-AAD) credential records in the envelope format.
-    Migrate(CredentialMigrateArgs),
 }
 
 #[derive(Args)]
@@ -452,23 +463,6 @@ pub struct CredentialRevokeTokenArgs {
     pub provider: CredentialProvider,
     #[arg(value_parser = token_id)]
     pub token_id: TokenId,
-}
-
-#[derive(Args)]
-pub struct CredentialMigrateArgs {
-    /// Tenant that owns the legacy records being migrated.
-    #[arg(long)]
-    pub tenant: TenantId,
-    /// Report what would be migrated without writing.
-    #[arg(long)]
-    pub dry_run: bool,
-    /// Migrate only this legacy record. Repeat it to name several. A legacy record names no
-    /// tenant, so when several tenants own legacy records, run the command once per tenant with
-    /// that tenant's ids.
-    #[arg(long = "credential-id", value_parser = credential_id)]
-    pub credential_ids: Vec<CredentialId>,
-    /// A provider name, or `all`.
-    pub provider: ProviderSelection,
 }
 
 #[derive(Subcommand)]

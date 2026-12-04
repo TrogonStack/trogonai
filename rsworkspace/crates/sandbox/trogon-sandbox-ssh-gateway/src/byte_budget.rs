@@ -21,3 +21,6 @@ impl ByteBudget {
         Arc::clone(&self.permits).try_acquire_many_owned(bytes).ok()
     }
 }
+
+#[cfg(test)]
+mod tests;

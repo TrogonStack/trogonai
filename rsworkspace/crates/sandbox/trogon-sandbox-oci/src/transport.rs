@@ -30,9 +30,22 @@ fn rejected(message: impl Into<String>) -> OciError {
 }
 fn network(error: reqwest::Error) -> OciError {
     if error.is_timeout() {
-        rejected("bounded OCI transport deadline exceeded")
+        OciError::Unreachable("bounded OCI transport deadline exceeded".into())
     } else {
-        rejected(format!("bounded OCI transport failed: {}", error.without_url()))
+        let error = error.without_url();
+        let mut message = format!("bounded OCI transport failed: {error}");
+        let mut source = std::error::Error::source(&error);
+        while let Some(cause) = source {
+            message.push_str(&format!(": {cause}"));
+            source = cause.source();
+        }
+        // Only a request that never got a whole answer is unreachable; a client that could not be built, a redirect,
+        // or an undecodable answer fails the same way again.
+        if error.is_connect() || error.is_request() || error.is_body() {
+            OciError::Unreachable(message)
+        } else {
+            rejected(message)
+        }
     }
 }
 
@@ -66,11 +79,17 @@ impl BoundedRegistry {
         credentials: RegistryAuth,
         insecure: &[RegistryHost],
         deadline: Instant,
+        pin_localhost_names: bool,
     ) -> Result<Self, OciError> {
         let registry = RegistryHost::new(reference.resolve_registry())?;
         let scheme = if insecure.contains(&registry) { "http" } else { "https" };
         let base = registry.origin(scheme)?;
-        let http = reqwest::Client::builder()
+        let builder = if pin_localhost_names {
+            crate::loopback::resolve_localhost_names(reqwest::Client::builder(), registry.as_str())
+        } else {
+            reqwest::Client::builder()
+        };
+        let http = builder
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(std::time::Duration::from_secs(10))
             .build()
@@ -90,7 +109,7 @@ impl BoundedRegistry {
         self.deadline
             .checked_duration_since(Instant::now())
             .filter(|value| !value.is_zero())
-            .ok_or_else(|| rejected("bounded OCI transport deadline exceeded"))
+            .ok_or_else(|| OciError::Unreachable("bounded OCI transport deadline exceeded".into()))
     }
 
     fn resource(&self, kind: &str, selector: &str) -> Result<reqwest::Url, OciError> {
@@ -317,11 +336,14 @@ impl BoundedRegistry {
         let mut out = Vec::new();
         for _ in 0..TAGS_MAX_PAGES {
             let response = self.get_scoped(url.clone(), "application/json", false, true).await?;
-            let next = response
-                .headers()
-                .get(reqwest::header::LINK)
-                .and_then(|value| value.to_str().ok())
-                .and_then(next_link_target);
+            let next = match response.headers().get(reqwest::header::LINK) {
+                None => None,
+                Some(value) => next_link_target(
+                    value
+                        .to_str()
+                        .map_err(|_| rejected("invalid registry pagination link"))?,
+                )?,
+            };
             let bytes = bounded_body(response, TAGS_PAGE_LIMIT, "tag list").await?;
             let page: TagList = serde_json::from_slice(&bytes).map_err(|_| rejected("invalid registry tag list"))?;
             out.extend(page.tags.unwrap_or_default());
@@ -415,17 +437,28 @@ impl BoundedRegistry {
     }
 }
 
-/// Target of the `rel="next"` entry of a `Link` header.
-fn next_link_target(header: &str) -> Option<String> {
-    header.split(',').find_map(|entry| {
-        let (target, params) = entry.split_once(';')?;
+/// Target of the `rel="next"` entry of a `Link` header. A next entry that names no `<target>`
+/// is refused: skipping it would end the walk early and pass a partial list off as complete.
+fn next_link_target(header: &str) -> Result<Option<String>, OciError> {
+    for entry in header.split(',') {
+        let Some((target, params)) = entry.split_once(';') else {
+            continue;
+        };
         let is_next = params
             .split(';')
             .filter_map(|p| p.trim().strip_prefix("rel="))
             .any(|rel| rel.trim_matches('"').eq_ignore_ascii_case("next"));
-        let target = target.trim().strip_prefix('<')?.strip_suffix('>')?;
-        is_next.then(|| target.to_string())
-    })
+        if !is_next {
+            continue;
+        }
+        let target = target
+            .trim()
+            .strip_prefix('<')
+            .and_then(|target| target.strip_suffix('>'))
+            .ok_or_else(|| rejected("invalid registry pagination link"))?;
+        return Ok(Some(target.to_string()));
+    }
+    Ok(None)
 }
 
 async fn bounded_body(mut response: reqwest::Response, maximum: u64, kind: &str) -> Result<Vec<u8>, OciError> {

@@ -6,12 +6,13 @@ use crate::port_forward::{Connector, PortForwardRegistry, Reach};
 use anyhow::Context as _;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use futures::FutureExt as _;
 use serde_json::{Value, json};
 use std::future::Future;
 use std::time::Duration;
 use trogon_sandbox_contract::PlatformOptions;
+use trogon_sandbox_protocol::TerminalReplayRing;
 use trogon_sandbox_protocol::{terminal_output_bytes, terminal_output_seq};
-use trogon_std::env::SystemEnv;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -96,7 +97,9 @@ struct Fixture {
 }
 
 fn fixture(leases: &[&str]) -> Result<Fixture, Box<dyn std::error::Error>> {
-    build_fixture(leases, |sink| SubprocessTerminals::new(sink, &SystemEnv))
+    build_fixture(leases, |sink| {
+        SubprocessTerminals::with_replay_bytes(sink, TerminalReplayRing::DEFAULT_CAPACITY)
+    })
 }
 
 fn fixture_with_replay(leases: &[&str], replay_bytes: usize) -> Result<Fixture, Box<dyn std::error::Error>> {
@@ -306,7 +309,7 @@ impl IsolationBackend for FirstReapBackend {
 async fn a_closed_terminals_late_reaper_preserves_the_reopened_id() -> anyhow::Result<()> {
     let workspace = tempfile::tempdir()?;
     let sink = Arc::new(Collect::default());
-    let terminals = SubprocessTerminals::new(sink.clone(), &SystemEnv);
+    let terminals = SubprocessTerminals::with_replay_bytes(sink.clone(), TerminalReplayRing::DEFAULT_CAPACITY);
     let reaped = Arc::new(tokio::sync::Notify::new());
     terminals.register_lease(
         &LeaseId::new("l1"),
@@ -408,7 +411,7 @@ impl std::task::Wake for PauseRevocation {
 async fn forgetting_an_old_lease_registration_preserves_its_same_id_replacement() -> anyhow::Result<()> {
     let workspace = tempfile::tempdir()?;
     let sink = Arc::new(Collect::default());
-    let terminals = SubprocessTerminals::new(sink.clone(), &SystemEnv);
+    let terminals = SubprocessTerminals::with_replay_bytes(sink.clone(), TerminalReplayRing::DEFAULT_CAPACITY);
     let lease = LeaseId::new("reused-lease");
     let unrelated = LeaseId::new("unrelated-lease");
     let forwards = PortForwardRegistry::new();
@@ -555,9 +558,10 @@ impl IsolationBackend for HeldLaunchBackend {
 }
 
 #[tokio::test]
-async fn a_terminal_launch_finishing_after_lease_forget_is_reaped_without_admission() -> anyhow::Result<()> {
+async fn forgetting_a_lease_drains_a_terminal_launch_before_confirming_teardown() -> anyhow::Result<()> {
     let workspace = tempfile::tempdir()?;
-    let terminals = SubprocessTerminals::new(Arc::new(Collect::default()), &SystemEnv);
+    let terminals =
+        SubprocessTerminals::with_replay_bytes(Arc::new(Collect::default()), TerminalReplayRing::DEFAULT_CAPACITY);
     let backend = Arc::new(HeldLaunchBackend {
         started: Arc::new(tokio::sync::Notify::new()),
         release: Arc::new(tokio::sync::Notify::new()),
@@ -569,14 +573,22 @@ async fn a_terminal_launch_finishing_after_lease_forget_is_reaped_without_admiss
         let terminals = terminals.clone();
         async move { terminals.handle(&request("late-open", "terminal", open(&[]))).await }
     });
-    let started = tokio::time::timeout(Duration::from_secs(5), backend.started.notified()).await;
-    terminals.forget_lease(&lease).await;
+    tokio::time::timeout(Duration::from_secs(5), backend.started.notified()).await?;
+    let mut forgetting = Box::pin(terminals.forget_lease(&lease));
+    let pending = futures::poll!(&mut forgetting).is_pending();
+    let closed_admission = !terminals.holds(&lease);
     backend.release.notify_one();
     let response = tokio::time::timeout(Duration::from_secs(5), opening).await??;
     let admitted = terminals.open_count(&lease);
-    terminals.forget_lease(&lease).await;
-    tokio::time::timeout(Duration::from_secs(5), backend.reaped.notified()).await?;
-    started?;
+    if pending {
+        tokio::time::timeout(Duration::from_secs(5), forgetting).await?;
+    }
+    let reaped = backend.reaped.notified().now_or_never().is_some();
+    anyhow::ensure!(
+        pending && closed_admission,
+        "forget must close admission and wait for the pending launch"
+    );
+    anyhow::ensure!(reaped, "forget returned before the pending child reaper finished");
     anyhow::ensure!(
         admitted == 0
             && matches!(

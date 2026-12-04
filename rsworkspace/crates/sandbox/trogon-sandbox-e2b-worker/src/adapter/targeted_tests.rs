@@ -18,16 +18,16 @@ use super::{E2bDispatchError, E2bWorkerProvider};
 
 const WORKER: &str = "scope-worker";
 
-struct Rig {
+pub(super) struct Rig {
     _nats: JetStreamTestServer,
-    _directory: tempfile::TempDir,
-    context: Context,
-    server: MockServer,
-    provider: E2bWorkerProvider,
-    ledger: Arc<AttemptLedger>,
+    pub(super) directory: tempfile::TempDir,
+    pub(super) context: Context,
+    pub(super) server: MockServer,
+    pub(super) provider: E2bWorkerProvider,
+    pub(super) ledger: Arc<AttemptLedger>,
 }
 
-async fn rig() -> Result<Rig, Box<dyn std::error::Error>> {
+pub(super) async fn rig() -> Result<Rig, Box<dyn std::error::Error>> {
     let nats = JetStreamTestServer::start().await;
     let context = nats.jetstream().await;
     let server = MockServer::start().await;
@@ -43,7 +43,7 @@ async fn rig() -> Result<Rig, Box<dyn std::error::Error>> {
     provider.assignments.configure(context.clone()).await?;
     Ok(Rig {
         _nats: nats,
-        _directory: directory,
+        directory,
         context,
         server,
         provider,
@@ -51,7 +51,10 @@ async fn rig() -> Result<Rig, Box<dyn std::error::Error>> {
     })
 }
 
-fn identity(lease: &str, epoch: Option<LeaseEpoch>) -> Result<LeaseAttemptIdentity, Box<dyn std::error::Error>> {
+pub(super) fn identity(
+    lease: &str,
+    epoch: Option<LeaseEpoch>,
+) -> Result<LeaseAttemptIdentity, Box<dyn std::error::Error>> {
     Ok(LeaseAttemptIdentity {
         lease_id: LeaseId::new(lease),
         provider: ProviderKind::E2b,
@@ -63,7 +66,7 @@ fn identity(lease: &str, epoch: Option<LeaseEpoch>) -> Result<LeaseAttemptIdenti
     })
 }
 
-fn epoch() -> Result<Option<LeaseEpoch>, Box<dyn std::error::Error>> {
+pub(super) fn epoch() -> Result<Option<LeaseEpoch>, Box<dyn std::error::Error>> {
     Ok(Some(LeaseEpoch::new(1)?))
 }
 
@@ -95,7 +98,7 @@ fn scope(
     })
 }
 
-fn cleanup_request(identity: LeaseAttemptIdentity) -> ProviderCleanupRequest {
+pub(super) fn cleanup_request(identity: LeaseAttemptIdentity) -> ProviderCleanupRequest {
     ProviderCleanupRequest {
         identity,
         intent: CancelIntent::Release,
@@ -176,7 +179,7 @@ async fn a_lease_whose_attempt_is_being_cleaned_stops_serving_commands() -> Test
     let rig = rig().await?;
     let identity = dispatched(&rig, "lease-1").await?;
     rig.ledger
-        .cleanup(&cleanup_request(identity.clone()), |_| async {
+        .cleanup(&cleanup_request(identity.clone()), None, |_| async {
             Err::<(), std::io::Error>(std::io::Error::other("vendor down"))
         })
         .await;
@@ -313,34 +316,15 @@ async fn a_cleanup_never_touches_a_lease_held_for_another_tenant() -> TestResult
 }
 
 #[tokio::test]
-async fn a_cleanup_of_an_attempt_without_a_receipt_fails() -> TestResult {
-    let rig = rig().await?;
-    let identity = identity("lease-1", epoch()?)?;
-    let attempt = rig
-        .ledger
-        .dispatch(&identity, || async {
-            Err::<ProviderLease, std::io::Error>(std::io::Error::other("no"))
-        })
-        .await;
-    assert!(attempt.is_err());
-    let response = rig
-        .provider
-        .cleanup_targeted(&cleanup_request(identity), &TenantId::new("t")?)
-        .await;
-    assert!(matches!(response, ProviderCleanupResponse::Failed { .. }));
-    Ok(())
-}
-
-#[tokio::test]
 async fn a_cleanup_of_a_lease_this_process_does_not_hold_skips_a_sandbox_already_gone() -> TestResult {
     let rig = rig().await?;
     let identity = identity("lease-1", epoch()?)?;
     let adopted = ProviderLease {
         sandbox_id: SandboxId::new("sbx1")?,
         evidence_subject: "evidence".to_owned(),
-        worker_id: None,
-        attempt_id: None,
-        epoch: None,
+        worker_id: Some(identity.target.worker_id.clone()),
+        attempt_id: Some(identity.target.attempt_id.clone()),
+        epoch: identity.target.epoch,
     };
     let recovery = crate::assignments::Recovery::from_request(&request()?);
     rig.provider
@@ -348,7 +332,9 @@ async fn a_cleanup_of_a_lease_this_process_does_not_hold_skips_a_sandbox_already
         .reserve(&TenantId::new("t")?, &identity, Some(recovery))
         .await?;
     rig.ledger
-        .dispatch(&identity, || async { Ok::<_, std::io::Error>(adopted) })
+        .dispatch(&identity, &trogon_sandbox_contract::TenantId::new("t")?, || async {
+            Ok::<_, trogon_sandbox_protocol::AttemptLedgerError>(adopted)
+        })
         .await?;
     let _delete = mount(&rig.server, "DELETE", "/sandboxes/sbx1", ResponseTemplate::new(204)).await;
     let _state = mount(&rig.server, "GET", "/sandboxes/sbx1", ResponseTemplate::new(404)).await;

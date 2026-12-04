@@ -10,22 +10,25 @@ use super::SecurityError;
 /// worker could match.
 pub(crate) fn signed_annotations(manifest: &Annotations) -> Result<BTreeMap<String, String>, SecurityError> {
     let mut signed = BTreeMap::new();
-    if let Some(value) = manifest.get(EnvDigest::ANNOTATION_KEY) {
-        EnvDigest::new(value.clone()).map_err(|source| SecurityError::MalformedEnvDigest {
-            key: EnvDigest::ANNOTATION_KEY,
-            source,
-        })?;
-        signed.insert(EnvDigest::ANNOTATION_KEY.to_string(), value.clone());
+    if let Some(digest) = manifest_env_digest(manifest)? {
+        signed.insert(EnvDigest::ANNOTATION_KEY.to_string(), digest.as_str().to_string());
     }
     Ok(signed)
 }
 
-/// The environment digest the worker stamped on the manifest, when it is well formed. The broker records it so it
-/// can place a restore without trusting the request.
-pub(crate) fn manifest_env_digest(manifest: &Annotations) -> Option<EnvDigest> {
+/// The environment digest the worker stamped on the manifest, when it stamped one. A malformed value is an error,
+/// never an absent digest: the broker records the digest to place a restore without trusting the request, so a
+/// missing record would silently drop that binding.
+pub(crate) fn manifest_env_digest(manifest: &Annotations) -> Result<Option<EnvDigest>, SecurityError> {
     manifest
         .get(EnvDigest::ANNOTATION_KEY)
-        .and_then(|value| EnvDigest::new(value.clone()).ok())
+        .map(|value| {
+            EnvDigest::new(value.clone()).map_err(|source| SecurityError::MalformedEnvDigest {
+                key: EnvDigest::ANNOTATION_KEY,
+                source,
+            })
+        })
+        .transpose()
 }
 
 #[cfg(test)]

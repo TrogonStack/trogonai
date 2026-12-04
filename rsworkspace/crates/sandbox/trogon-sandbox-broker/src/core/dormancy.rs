@@ -468,6 +468,7 @@ impl BrokerCore {
         subject: String,
         request: &Q,
     ) -> Result<R, LeaseError> {
+        super::operation_fence::ensure_claim_held().await?;
         let body = serde_json::to_vec(request).map(Bytes::from).map_err(backend)?;
         let reply = self.bus.request(&subject, body).await.map_err(backend)?;
         serde_json::from_slice(&reply).map_err(|e| backend(format!("dormancy reply decode failed: {e}")))

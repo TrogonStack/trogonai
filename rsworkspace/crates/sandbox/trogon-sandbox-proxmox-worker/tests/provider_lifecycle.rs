@@ -551,7 +551,7 @@ async fn a_cancellation_before_dispatch_fences_all_backend_creation() -> TestRes
     let env = Env::start().await?;
     let release = cleanup_request(&env, "cancel-first", "attempt-two", "release")?;
     assert!(matches!(
-        env.provider.cleanup_dispatch(&release).await,
+        env.provider.cleanup_dispatch(&release, None).await,
         ProviderCleanupResponse::Cleaned { .. }
     ));
     let dispatch = dispatch_payload(&env, "cancel-first", "attempt-two")?;
@@ -574,12 +574,12 @@ async fn a_targeted_cleanup_refuses_a_running_clone_then_confirms_its_removal() 
     assert!(env.provider.lease_dispatch(&dispatch).await.is_err());
     let release = cleanup_request(&env, "clone-ack", "attempt-three", "release")?;
     assert!(matches!(
-        env.provider.cleanup_dispatch(&release).await,
+        env.provider.cleanup_dispatch(&release, None).await,
         ProviderCleanupResponse::Failed { .. }
     ));
     env.fake.with(|host| host.task_running = false);
     assert!(matches!(
-        env.provider.cleanup_dispatch(&release).await,
+        env.provider.cleanup_dispatch(&release, None).await,
         ProviderCleanupResponse::Cleaned { .. }
     ));
     assert!(!env.fake.clone_exists());
@@ -605,7 +605,7 @@ async fn late_cleanup_spares_the_replacement(reuse_vm_id: bool) -> TestResult {
         assert_ne!(original.sandbox_id, replacement.sandbox_id);
     }
     let purge = cleanup_request(&env, "authority-reused", "old-attempt", "purge")?;
-    let response = env.provider.cleanup_dispatch(&purge).await;
+    let response = env.provider.cleanup_dispatch(&purge, None).await;
     let held = env.provider.holds_lease(&lease).await;
     let present = {
         let id: u32 = replacement.sandbox_id.as_str().parse()?;
@@ -649,7 +649,7 @@ async fn a_targeted_cleanup_releases_the_vm_and_is_repeatable() -> TestResult {
     for intent in ["release", "purge"] {
         let cleanup = cleanup_request(&env, "targeted", "attempt-a", intent)?;
         assert!(matches!(
-            env.provider.cleanup_dispatch(&cleanup).await,
+            env.provider.cleanup_dispatch(&cleanup, None).await,
             ProviderCleanupResponse::Cleaned { .. }
         ));
     }
@@ -689,7 +689,7 @@ async fn a_cleanup_retry_settles_local_state_after_a_confirmed_destroy_whose_jou
     std::fs::rename(journal.with_extension("fault-backup"), &journal)?;
     let mut cleanup = cleanup_request(&env, "bookkeeping", "bookkeeping-attempt", "purge")?;
     cleanup.identity.target.epoch = payload.target.as_ref().and_then(|target| target.epoch);
-    let response = env.provider.cleanup_dispatch(&cleanup).await;
+    let response = env.provider.cleanup_dispatch(&cleanup, None).await;
     assert!(
         matches!(&response, ProviderCleanupResponse::Cleaned { identity, intent: CancelIntent::Purge } if *identity == cleanup.identity),
         "{response:?}"
@@ -731,6 +731,37 @@ async fn recovery_destroys_a_recorded_vm_it_owns() -> TestResult {
     assert_eq!(env.provider.recover().await?, 1);
     assert!(!env.fake.clone_exists());
     assert!(!env.journal("recover-me").exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn recovery_reports_a_destroyed_dispatch_lost_with_its_backend_gone() -> TestResult {
+    let env = Env::start().await?;
+    env.provider
+        .lease_dispatch(&dispatch_payload(&env, "lost-on-restart", "attempt-lost")?)
+        .await?;
+    let env = env.restarted(Duration::from_secs(1))?;
+    assert_eq!(env.provider.recover().await?, 1);
+    let lost = env.provider.dispatch_ledger().lost_leases().await?;
+    assert_eq!(lost.len(), 1);
+    assert_eq!(lost[0].identity.lease_id, lease_id("lost-on-restart"));
+    assert!(lost[0].backend_cleaned);
+    assert!(!env.fake.clone_exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn shutdown_reports_a_destroyed_dispatch_lost_with_its_backend_gone() -> TestResult {
+    let env = Env::start().await?;
+    env.provider
+        .lease_dispatch(&dispatch_payload(&env, "lost-on-shutdown", "attempt-stop")?)
+        .await?;
+    env.provider.shutdown().await?;
+    let lost = env.provider.dispatch_ledger().lost_leases().await?;
+    assert_eq!(lost.len(), 1);
+    assert_eq!(lost[0].identity.lease_id, lease_id("lost-on-shutdown"));
+    assert!(lost[0].backend_cleaned);
+    assert!(!env.fake.clone_exists());
     Ok(())
 }
 

@@ -8,6 +8,9 @@ use crate::{Resources, VercelProjectId};
 /// Body of runtime (`v2`) and image/snapshot (`v3`) sandbox creation.
 #[derive(Debug, Clone, Serialize)]
 pub struct NewSandbox {
+    /// The sandbox's name, unique within the project. Vercel names the sandbox when this is `None`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
     #[serde(rename = "projectId")]
     pub project_id: VercelProjectId,
     /// A built in runtime such as `node24`. Sent instead of `image` and `source`.
@@ -41,6 +44,7 @@ impl NewSandbox {
     /// A sandbox with only the required parts; the rest is set on the public fields.
     pub fn new(project_id: VercelProjectId, timeout_ms: u64, persistent: bool) -> Self {
         Self {
+            name: None,
             project_id,
             runtime: None,
             image: None,

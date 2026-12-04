@@ -3,22 +3,22 @@
 use trogon_sandbox_contract::{
     CancelCommandLaunchRequest, CancelCommandLaunchResponse, CreateSandboxGroupRequest, CreateSandboxGroupResponse,
     CreateSandboxUserRequest, CreateSandboxUserResponse, ExtendLeaseTimeoutRequest, ExtendLeaseTimeoutResponse,
-    GetSandboxDomainRequest, GetSandboxDomainResponse, KillCommandRequest, KillCommandResponse, ListProcessesRequest,
-    ListProcessesResponse, ModifyGroupMembershipRequest, ModifyGroupMembershipResponse, NativeHandleRequest,
-    NativeHandleResponse, NetworkPolicyUpdateRequest, NetworkPolicyUpdateResponse, PollCommandRequest,
-    PollCommandResponse, ReadLogsRequest, ReadLogsResponse, RestartCommandRequest, RestartCommandResponse,
-    RunCommandRequest, RunCommandResponse, SshAccessRequest, SshAccessResponse, StopCommandRequest,
-    StopCommandResponse, TerminalRequest, TerminalResponse, UpdateLeaseTagsRequest, UpdateLeaseTagsResponse,
-    WaitReadyRequest, WaitReadyResponse, WaitSandboxReadyRequest, WaitSandboxReadyResponse, WriteStdinRequest,
-    WriteStdinResponse,
+    GetSandboxDomainRequest, GetSandboxDomainResponse, GuestPreviewRequest, KillCommandRequest, KillCommandResponse,
+    ListProcessesRequest, ListProcessesResponse, ModifyGroupMembershipRequest, ModifyGroupMembershipResponse,
+    NativeHandleRequest, NativeHandleResponse, NetworkPolicyUpdateRequest, NetworkPolicyUpdateResponse,
+    PollCommandRequest, PollCommandResponse, PreviewHttpResult, ReadLogsRequest, ReadLogsResponse,
+    RestartCommandRequest, RestartCommandResponse, RunCommandRequest, RunCommandResponse, SshAccessRequest,
+    SshAccessResponse, StopCommandRequest, StopCommandResponse, TerminalRequest, TerminalResponse,
+    UpdateLeaseTagsRequest, UpdateLeaseTagsResponse, WaitReadyRequest, WaitReadyResponse, WaitSandboxReadyRequest,
+    WaitSandboxReadyResponse, WriteStdinRequest, WriteStdinResponse,
 };
 use trogon_sandbox_protocol::subjects::{
     LEASE_CANCEL_COMMAND_LAUNCH_FILTER, LEASE_CREATE_GROUP_FILTER, LEASE_CREATE_USER_FILTER,
     LEASE_EXTEND_TIMEOUT_FILTER, LEASE_GET_DOMAIN_FILTER, LEASE_KILL_COMMAND_FILTER, LEASE_LIST_PROCESSES_FILTER,
     LEASE_MODIFY_GROUP_MEMBERSHIP_FILTER, LEASE_NATIVE_HANDLE_FILTER, LEASE_NETWORK_POLICY_UPDATE_FILTER,
-    LEASE_POLL_COMMAND_FILTER, LEASE_READ_LOGS_FILTER, LEASE_RESTART_COMMAND_FILTER, LEASE_RUN_COMMAND_FILTER,
-    LEASE_SSH_ACCESS_FILTER, LEASE_STOP_COMMAND_FILTER, LEASE_TAGS_UPDATE_FILTER, LEASE_TERMINAL_FILTER,
-    LEASE_WAIT_READY_FILTER, LEASE_WAIT_SANDBOX_READY_FILTER, LEASE_WRITE_STDIN_FILTER,
+    LEASE_POLL_COMMAND_FILTER, LEASE_PREVIEW_HTTP_FILTER, LEASE_READ_LOGS_FILTER, LEASE_RESTART_COMMAND_FILTER,
+    LEASE_RUN_COMMAND_FILTER, LEASE_SSH_ACCESS_FILTER, LEASE_STOP_COMMAND_FILTER, LEASE_TAGS_UPDATE_FILTER,
+    LEASE_TERMINAL_FILTER, LEASE_WAIT_READY_FILTER, LEASE_WAIT_SANDBOX_READY_FILTER, LEASE_WRITE_STDIN_FILTER,
 };
 
 use super::handlers::command_reply;
@@ -175,6 +175,17 @@ async fn register_commands(router: &Router) -> Result<(), ServeError> {
 }
 
 async fn register_sandbox_access(router: &Router) -> Result<(), ServeError> {
+    router
+        .lease(
+            LEASE_PREVIEW_HTTP_FILTER,
+            LeaseRoute::new(
+                ClientVerb::PreviewHttp,
+                |r: &GuestPreviewRequest| &r.lease_id,
+                PreviewHttpResult::Denied,
+            ),
+            |c, r| async move { c.broker.handle_preview_http(r).await },
+        )
+        .await?;
     router
         .lease(
             LEASE_WAIT_READY_FILTER,

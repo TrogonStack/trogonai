@@ -1,18 +1,25 @@
 use crate::acp_prefix::AcpPrefix;
 use crate::client_handler::ClientHandler;
+use crate::ext_method_name::ExtMethodName;
 use crate::nats::client_ops;
+use crate::nats::StreamAssignment;
 use crate::nats::{FlushClient, PublishClient, RequestClient, headers_with_trace_context};
 use crate::session_id::AcpSessionId;
 use crate::wire::{encode_notification, merge_jsonrpc_headers};
 use agent_client_protocol::v1::schema::{
     CompleteElicitationNotification, CreateElicitationRequest, CreateElicitationResponse, CreateTerminalRequest,
-    CreateTerminalResponse, KillTerminalRequest, KillTerminalResponse, ReadTextFileRequest, ReadTextFileResponse,
-    ReleaseTerminalRequest, ReleaseTerminalResponse, RequestPermissionRequest, RequestPermissionResponse,
-    SessionNotification, TerminalOutputRequest, TerminalOutputResponse, WaitForTerminalExitRequest,
-    WaitForTerminalExitResponse, WriteTextFileRequest, WriteTextFileResponse,
+    CreateTerminalResponse, ExtNotification, ExtRequest, ExtResponse, KillTerminalRequest, KillTerminalResponse,
+    ReadTextFileRequest, ReadTextFileResponse, ReleaseTerminalRequest, ReleaseTerminalResponse,
+    RequestPermissionRequest, RequestPermissionResponse, SessionNotification, TerminalOutputRequest,
+    TerminalOutputResponse, WaitForTerminalExitRequest, WaitForTerminalExitResponse, WriteTextFileRequest,
+    WriteTextFileResponse,
 };
 use agent_client_protocol::{Error, ErrorCode, Result};
+use crate::constants::{RESUME_BACKOFF_MAX, RESUME_BACKOFF_MIN, STORE_ATTEMPT_TIMEOUT};
+use async_nats::jetstream::publish::PublishAck;
+use async_nats::jetstream::response::Response;
 use std::time::Duration;
+use tracing::debug;
 
 pub struct NatsClientProxy<N> {
     nats: N,
@@ -59,12 +66,16 @@ impl<N: RequestClient + PublishClient + FlushClient> NatsClientProxy<N> {
             })
     }
 
-    async fn notify<Req: serde::Serialize>(
-        &self,
-        subject: &impl crate::nats::markers::ClientPublishable,
-        method: &str,
-        args: &Req,
-    ) -> Result<()> {
+    /// Sends a notification: stored in its subject's stream when one captures
+    /// it (see [`Self::store`]), published on core NATS otherwise.
+    async fn notify<S, Req>(&self, subject: &S, method: &str, args: &Req) -> Result<()>
+    where
+        S: crate::nats::markers::ClientPublishable + StreamAssignment,
+        Req: serde::Serialize,
+    {
+        if S::STREAM.is_some() {
+            return self.store(subject, method, args).await;
+        }
         let encoded = encode_notification(method, args).map_err(to_acp_error)?;
         let headers = merge_jsonrpc_headers(headers_with_trace_context(), encoded.headers);
         self.nats
@@ -73,6 +84,62 @@ impl<N: RequestClient + PublishClient + FlushClient> NatsClientProxy<N> {
             .map_err(to_acp_error)?;
         self.nats.flush().await.map_err(to_acp_error)?;
         Ok(())
+    }
+
+    /// Sends a notification into the stream that captures its subject, and
+    /// returns once the stream has stored it, so a reader that was away while
+    /// NATS restarted still gets it. Each try carries the same `Nats-Msg-Id`,
+    /// so a try whose acknowledgement was lost and is sent again is stored
+    /// once (ADR#0055). A try whose acknowledgement does not come within
+    /// [`STORE_ATTEMPT_TIMEOUT`] is sent again, until the proxy's timeout.
+    async fn store<Req: serde::Serialize>(
+        &self,
+        subject: &impl crate::nats::markers::ClientPublishable,
+        method: &str,
+        args: &Req,
+    ) -> Result<()> {
+        let encoded = encode_notification(method, args).map_err(to_acp_error)?;
+        let mut headers = merge_jsonrpc_headers(headers_with_trace_context(), encoded.headers);
+        headers.insert(async_nats::header::NATS_MESSAGE_ID, uuid::Uuid::new_v4().to_string().as_str());
+        let subject = subject.to_string();
+        let deadline = tokio::time::Instant::now() + self.timeout;
+        let mut backoff = RESUME_BACKOFF_MIN;
+        loop {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let failure = match self
+                .nats
+                .request_with_headers_and_timeout(
+                    subject.clone(),
+                    headers.clone(),
+                    encoded.body.clone(),
+                    left.min(STORE_ATTEMPT_TIMEOUT),
+                )
+                .await
+            {
+                Ok(reply) => match serde_json::from_slice::<Response<PublishAck>>(&reply.payload) {
+                    Ok(Response::Ok(_)) => return Ok(()),
+                    Ok(Response::Err { error }) => format!("the stream refused it: {error}"),
+                    Err(e) => format!("unreadable acknowledgement: {e}"),
+                },
+                Err(e) => e.to_string(),
+            };
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if left.is_zero() {
+                return Err(to_acp_error(format!("{method} was not stored on {subject}: {failure}")));
+            }
+            debug!(subject = %subject, error = %failure, "Storing a notification failed; trying again");
+            tokio::time::sleep(backoff.min(left)).await;
+            backoff = (backoff * 2).min(RESUME_BACKOFF_MAX);
+        }
+    }
+
+    /// The subject an extension call goes out on, and the name whose
+    /// [`ExtMethodName::protocol_method`] its body carries. Both come from the one
+    /// stored name, so they always agree.
+    fn ext_route(&self, method: &str) -> Result<(client_ops::ExtSubject, ExtMethodName)> {
+        let name = ExtMethodName::new(method).map_err(|e| Error::invalid_params().data(e.to_string()))?;
+        let subject = client_ops::ExtSubject::new(self.prefix(), self.session_id(), &name);
+        Ok((subject, name))
     }
 }
 
@@ -131,6 +198,18 @@ impl<N: RequestClient + PublishClient + FlushClient + Sync> ClientHandler for Na
     async fn elicitation_complete(&self, args: CompleteElicitationNotification) -> Result<()> {
         let s = client_ops::ElicitationCompleteSubject::new(self.prefix(), self.session_id());
         self.notify(&s, "elicitation/complete", &args).await
+    }
+
+    async fn ext_method(&self, args: ExtRequest) -> Result<ExtResponse> {
+        let (s, name) = self.ext_route(&args.method)?;
+        let result: serde_json::Value = self.request(&s, name.protocol_method(), &&*args.params).await?;
+        let raw = serde_json::value::to_raw_value(&result).map_err(Error::into_internal_error)?;
+        Ok(ExtResponse::new(raw.into()))
+    }
+
+    async fn ext_notification(&self, args: ExtNotification) -> Result<()> {
+        let (s, name) = self.ext_route(&args.method)?;
+        self.notify(&s, name.protocol_method(), &&*args.params).await
     }
 }
 

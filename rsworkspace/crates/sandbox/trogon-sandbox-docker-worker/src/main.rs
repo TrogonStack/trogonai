@@ -4,18 +4,22 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU32;
 use std::time::Duration;
 
 use anyhow::Context as _;
 use async_nats::jetstream;
 use clap::Parser;
+use sha2::{Digest as _, Sha256};
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 use trogon_sandbox_contract::{ProviderKind, WorkerId};
 use trogon_sandbox_cosign::CosignVerifier;
-use trogon_sandbox_docker_worker::heartbeat::{spawn_heartbeat_task, spawn_warm_pool_sweeper};
-use trogon_sandbox_docker_worker::{adapter, browser, digest_cache, resources, warm_pool, worker};
+use trogon_sandbox_docker_worker::heartbeat::{
+    spawn_heartbeat_task, spawn_warm_pool_refiller, spawn_warm_pool_sweeper,
+};
+use trogon_sandbox_docker_worker::{
+    CheckpointKey, CheckpointKeys, CheckpointPolicy, adapter, browser, digest_cache, resources, warm_pool, worker,
+};
 use trogon_sandbox_oci::RegistryHost;
 use trogon_sandbox_providers::ContainerHardening;
 use trogon_sandbox_volumes::{VolumeEndpoint, VolumeRegion};
@@ -44,6 +48,30 @@ struct Args {
         help = "Directory holding this worker's persisted owner id and strict targeted-dispatch ledger. Locked while the worker runs; give each worker sharing a Docker daemon its own directory. An explicit --owner overrides only the container owner identity"
     )]
     state_dir: PathBuf,
+
+    #[cfg(unix)]
+    #[arg(
+        long,
+        env = "SANDBOX_DOCKER_WORKSPACE_SLOTS_CONFIG",
+        requires = "workspace_slots_tenant"
+    )]
+    workspace_slots_config: Option<PathBuf>,
+
+    #[cfg(unix)]
+    #[arg(
+        long,
+        env = "SANDBOX_DOCKER_WORKSPACE_SLOTS_TENANT",
+        requires = "workspace_slots_config"
+    )]
+    workspace_slots_tenant: Option<trogon_sandbox_contract::TenantId>,
+
+    #[cfg(unix)]
+    #[arg(
+        long,
+        env = "SANDBOX_DOCKER_WORKSPACE_SLOTS_SHARED_OBJECTS",
+        requires = "workspace_slots_config"
+    )]
+    workspace_slots_shared_objects: bool,
 
     #[arg(
         long,
@@ -96,6 +124,29 @@ struct Args {
         help = "PEM path for Cosign snapshot verification (required when restoring signed snapshots)"
     )]
     cosign_public_key: Option<std::path::PathBuf>,
+
+    #[arg(
+        long,
+        env = "SANDBOX_CHECKPOINT_KEY_FILE",
+        help = "File holding a 32-byte hex key (for example from `openssl rand -hex 32`) that encrypts every live checkpoint this worker pushes and opens the ones it restores. Workers that restore each other's checkpoints need the same key. Keep the file at mode 0600. Unset: checkpoints are pushed unencrypted"
+    )]
+    checkpoint_key_file: Option<std::path::PathBuf>,
+
+    #[arg(
+        long = "checkpoint-decrypt-key-file",
+        env = "SANDBOX_CHECKPOINT_DECRYPT_KEY_FILES",
+        value_delimiter = ',',
+        help = "Further key files that only open checkpoints, such as the key in use before a rotation. Repeat the flag, or separate paths with commas"
+    )]
+    checkpoint_decrypt_key_files: Vec<std::path::PathBuf>,
+
+    #[arg(
+        long,
+        env = "SANDBOX_REQUIRE_ENCRYPTED_CHECKPOINTS",
+        default_value_t = false,
+        help = "Refuse to restore a checkpoint that is not encrypted. Turn it on once no unencrypted checkpoints remain in use"
+    )]
+    require_encrypted_checkpoints: bool,
 
     #[arg(long, env = "SANDBOX_VOLUME_S3_REGION", default_value = "us-east-1")]
     volume_s3_region: String,
@@ -233,18 +284,63 @@ async fn main() -> anyhow::Result<()> {
     } else {
         None
     };
-    let inner = trogon_sandbox_providers::LocalDockerProvider::with_default_engine(args.egress_proxy_image.clone())?
+    let owner_digest: String = Sha256::digest(owner.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let checkpoint_mount_root = args.state_dir.join(format!("checkpoint-network-{owner_digest}"));
+    let engine =
+        trogon_sandbox_providers::BollardEngine::connect()?.with_checkpoint_mount_root(checkpoint_mount_root.clone());
+    let inner = trogon_sandbox_providers::LocalDockerProvider::new(Arc::new(engine), args.egress_proxy_image.clone())
         .with_owner(owner.clone())
         .with_violation_nats_url(args.nats_url.clone())
         .with_hardening(hardening_from_args(&args))
         .with_default_user(args.default_user.clone());
+
+    let runtime_docker = bollard::Docker::connect_with_defaults()?;
+    #[cfg(unix)]
+    let workspace_slots = match (&args.workspace_slots_config, &args.workspace_slots_tenant) {
+        (Some(config), Some(tenant)) => {
+            anyhow::ensure!(
+                args.owner.is_none(),
+                "Docker workspace slots require the locked owner from --state-dir"
+            );
+            let local_socket = match SystemEnv.var("DOCKER_HOST") {
+                Ok(host) => host.starts_with("unix://"),
+                Err(std::env::VarError::NotPresent) => true,
+                Err(error) => return Err(error.into()),
+            };
+            anyhow::ensure!(local_socket, "Docker workspace slots require a local Unix socket");
+            let ledger = dispatch_ledger
+                .as_ref()
+                .context("Docker workspace slots require targeted dispatch")?;
+            Some(
+                trogon_sandbox_docker_worker::workspace_slots::WorkspaceSlots::open(
+                    config,
+                    &args.state_dir,
+                    tenant.clone(),
+                    owner.clone(),
+                    ledger.worker_id().clone(),
+                    &runtime_docker,
+                )
+                .await?
+                .with_shared_objects(args.workspace_slots_shared_objects),
+            )
+        }
+        _ => None,
+    };
 
     let removed = inner
         .sweep_owned()
         .await
         .context("remove containers left by a previous run")?;
     info!(removed, "removed containers left by a previous run");
-    let runtime_docker = bollard::Docker::connect_with_defaults()?;
+    // The owner sweep has removed every previous restore that referenced these mounts.
+    if let Err(error) = std::fs::remove_dir_all(&checkpoint_mount_root)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        warn!(%error, "could not reclaim previous checkpoint network files");
+    }
     let runtime_removed = adapter::command_runtime::CommandRuntime::sweep_owned(&runtime_docker, &owner).await?;
     info!(
         runtime_removed,
@@ -281,7 +377,8 @@ async fn main() -> anyhow::Result<()> {
             .map(RegistryHost::new)
             .collect::<Result<Vec<_>, _>>()
             .context("parse insecure registry host")?,
-    );
+    )
+    .context("open the OCI client")?;
     let cosign_verifier = args
         .cosign_public_key
         .as_ref()
@@ -293,7 +390,6 @@ async fn main() -> anyhow::Result<()> {
         Some(ledger) => ledger.worker_id().clone(),
         None => WorkerId::new(uuid::Uuid::new_v4().simple().to_string())?,
     };
-    let current_leases = Arc::new(AtomicU32::new(0));
 
     let warm_pool_config = warm_pool::WarmPoolConfig {
         enabled: args.warm_pool_enabled,
@@ -321,8 +417,45 @@ async fn main() -> anyhow::Result<()> {
         warm_pool_config,
     )?
     .with_browser_support(browser_support);
+    provider.scope_checkpoint_images(owner_digest.clone());
+    let checkpoint_key = args
+        .checkpoint_key_file
+        .as_deref()
+        .map(CheckpointKey::load)
+        .transpose()?;
+    let decrypt_keys = args
+        .checkpoint_decrypt_key_files
+        .iter()
+        .map(|path| CheckpointKey::load(path))
+        .collect::<Result<Vec<_>, _>>()?;
+    match &checkpoint_key {
+        Some(key) => info!(key_id = key.id(), "live checkpoints are encrypted"),
+        None => warn!("no --checkpoint-key-file; live checkpoints, which hold sandbox memory, are pushed unencrypted"),
+    }
+    provider.set_checkpoint_keys(CheckpointKeys::new(
+        checkpoint_key,
+        decrypt_keys,
+        if args.require_encrypted_checkpoints {
+            CheckpointPolicy::RequireEncrypted
+        } else {
+            CheckpointPolicy::AllowPlaintext
+        },
+    )?);
+    // The owner sweep above removed every container restored from these images.
+    match provider.sweep_checkpoint_images().await {
+        Ok(removed) => info!(removed, "removed checkpoint images left by a previous run"),
+        Err(error) => warn!(error = %format!("{error:#}"), "could not sweep checkpoint images"),
+    }
+    if let Err(error) = provider.probe_live_checkpoint().await {
+        warn!(error = %format!("{error:#}"), "Docker live checkpoint unavailable");
+    }
     if let Some(ledger) = dispatch_ledger {
         provider = provider.with_dispatch_ledger(ledger)?;
+    }
+    #[cfg(unix)]
+    if let Some(slots) = workspace_slots {
+        provider = provider.with_workspace_slots(slots);
+        provider.reconcile_workspace_slots(true).await?;
     }
     if let Some(runtime) = command_runtime {
         provider = provider.with_command_runtime(runtime);
@@ -335,7 +468,7 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("open rollback state in {}", args.state_dir.display()))?;
         provider = provider.with_rollback_state(store);
     }
-    let provider = Arc::new(provider);
+    let provider = Arc::new(provider.with_lease_limit(args.max_concurrent_leases));
 
     let provider_trait: Arc<dyn trogon_sandbox_protocol::Provider> =
         Arc::clone(&provider) as Arc<dyn trogon_sandbox_protocol::Provider>;
@@ -347,6 +480,9 @@ async fn main() -> anyhow::Result<()> {
             cancel_clone.cancel();
         }
     });
+    let health = args.observability.health();
+    health.started_with_nats(&nats);
+    health.shutdown_when(cancel.clone().cancelled_owned());
 
     let machine_resources = resources(
         args.max_vcpus
@@ -359,25 +495,34 @@ async fn main() -> anyhow::Result<()> {
         worker_id.clone(),
         machine_resources,
         args.max_concurrent_leases,
-        Arc::clone(&current_leases),
         Arc::clone(&provider),
         cancel.clone(),
     );
 
     spawn_warm_pool_sweeper(Arc::clone(&provider), cancel.clone());
+    spawn_warm_pool_refiller(Arc::clone(&provider), cancel.clone());
+    #[cfg(unix)]
+    if args.workspace_slots_config.is_some() {
+        let slot_provider = Arc::clone(&provider);
+        let slot_cancel = cancel.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(5));
+            loop {
+                tokio::select! {
+                    () = slot_cancel.cancelled() => break,
+                    _ = interval.tick() => {
+                        if let Err(error) = slot_provider.reconcile_workspace_slots(false).await {
+                            warn!(%error, "Docker workspace slot reconciliation remains pending");
+                        }
+                    }
+                }
+            }
+        });
+    }
 
     info!("trogon-sandbox-docker-worker starting");
     let cleanup_provider = Arc::clone(&provider);
-    let result = worker::run(
-        nats,
-        js,
-        provider_trait,
-        provider,
-        worker_id.to_string(),
-        cancel,
-        current_leases,
-    )
-    .await;
+    let result = worker::run(nats, js, provider_trait, provider, worker_id.to_string(), cancel).await;
     if let Err(error) = cleanup_provider.shutdown_command_runtime().await {
         warn!(error = %error, "command runtime cleanup requires the next owned-container sweep");
     }

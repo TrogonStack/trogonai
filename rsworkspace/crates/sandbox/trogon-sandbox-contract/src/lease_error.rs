@@ -21,12 +21,15 @@ pub enum LeaseError {
     Backend { message: String },
     #[error("unauthorized: {reason}")]
     Unauthorized { reason: String },
+    /// Boxed so every error that carries a `LeaseError` stays small; serde reads and writes it unchanged.
     #[error("no worker satisfies required capabilities")]
-    NoWorkerSatisfiesCapabilities { requirements: CapabilityRequirements },
+    NoWorkerSatisfiesCapabilities { requirements: Box<CapabilityRequirements> },
     #[error("no worker can restore snapshot {digest}")]
     NoWorkerCanRestoreSnapshot { digest: Digest },
     #[error("too many active leases for tenant {tenant} (cap {cap})")]
     TooManyActiveLeases { tenant: TenantId, cap: u32 },
+    #[error("the guest already has {limit} active commands")]
+    CommandConcurrencyLimit { limit: usize },
     /// The tenant already holds its per-tag cap of live leases for this tag
     /// value (for example one user's share of the tenant).
     #[error("too many active leases for {tag_key}={tag_value} in tenant {tenant} (cap {cap})")]
@@ -58,6 +61,14 @@ pub enum LeaseError {
     /// capture of it is allowed.
     #[error("snapshots are disabled for lease {lease_id}")]
     SnapshotsDisabled { lease_id: LeaseId },
+    #[error("local checkpoints are unsupported on the assigned worker")]
+    CheckpointUnsupported,
+    #[error("in-place reset is unsupported on the assigned worker")]
+    ResetUnsupported,
+    #[error("checkpoint {checkpoint_id} does not exist on this lease")]
+    CheckpointNotFound { checkpoint_id: crate::CheckpointId },
+    #[error("the lease already holds {limit} checkpoints")]
+    CheckpointLimit { limit: usize },
     #[error("checkpoint_running failed: {reason}")]
     CheckpointRunningFailed { reason: String },
     #[error("lease not found: {lease_id}")]
@@ -125,6 +136,11 @@ pub enum LeaseError {
     /// `retry_after_ms`; the wake carries on in the background.
     #[error("lease {lease_id} is waking; retry in {retry_after_ms}ms")]
     LeaseWaking { lease_id: LeaseId, retry_after_ms: u64 },
+    /// The lease's sandbox is still launching. The launch carries on; repeat
+    /// the request with the same idempotency key after `retry_after_ms` to get
+    /// the grant.
+    #[error("lease {lease_id} is still launching; retry in {retry_after_ms}ms")]
+    LeaseLaunching { lease_id: LeaseId, retry_after_ms: u64 },
     /// The artifact a suspended lease needs is gone, so the lease cannot wake.
     #[error("the suspend artifact of lease {lease_id} is lost")]
     SuspendArtifactLost { lease_id: LeaseId },

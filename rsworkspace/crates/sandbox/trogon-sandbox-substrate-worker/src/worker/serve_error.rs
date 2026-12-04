@@ -1,9 +1,10 @@
 use std::path::PathBuf;
 
 use trogon_sandbox_contract::{SubstrateSizeClassError, TokenError};
+use trogon_sandbox_protocol::AttemptLedgerError;
 
 use crate::actor_index::ActorIndexError;
-use crate::adapter::SubstrateError;
+use crate::adapter::{SubstrateDispatchError, SubstrateError};
 use crate::ate_client::ConnectError;
 use crate::config::SubstrateConfigError;
 use crate::router_tls::RouterTlsError;
@@ -36,6 +37,9 @@ pub enum ServeError {
     /// The router TLS material is not usable.
     #[error(transparent)]
     RouterTls(#[from] RouterTlsError),
+    /// The minimum agent protocol override is set but is not an unsigned integer.
+    #[error(transparent)]
+    MinProtocolVersion(#[from] trogon_sandbox_actor_agent::MinProtocolVersionError),
     /// The assembled configuration is not valid.
     #[error(transparent)]
     Config(#[from] SubstrateConfigError),
@@ -62,6 +66,14 @@ pub enum ServeError {
     /// The provider could not be built.
     #[error(transparent)]
     Provider(#[from] SubstrateError),
+
+    /// The dispatch ledger could not be opened.
+    #[error(transparent)]
+    Ledger(#[from] AttemptLedgerError),
+
+    /// The dispatch ledger could not be attached to the provider.
+    #[error(transparent)]
+    Dispatch(#[from] SubstrateDispatchError),
     /// The worker identity was rejected.
     #[error(transparent)]
     WorkerId(#[from] TokenError),

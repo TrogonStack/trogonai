@@ -67,6 +67,9 @@ pub enum ToolError {
     #[error("terminal: a terminal runs whatever is typed into it, which the command policy cannot check")]
     TerminalUnderCommandPolicy,
 
+    #[error("terminal: the output stream failed: {0}")]
+    TerminalOutput(String),
+
     #[error("terminal: no open terminal {0}")]
     TerminalNotOpen(String),
 

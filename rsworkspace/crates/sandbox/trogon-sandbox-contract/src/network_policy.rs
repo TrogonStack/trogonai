@@ -1,8 +1,12 @@
 use serde::{Deserialize, Serialize};
 
-use crate::{AllowRange, DeniedDomain, DomainRule, IpRange, OpaqueTunnelPolicy, RequestRule};
+use crate::{AllowRange, DeniedDomain, DomainRule, IpRange, OpaqueTunnelPolicy, PatternTarget, RequestRule};
 
-/// Egress firewall mode for a sandbox, mirroring Vercel Sandbox's firewall wire shape.
+mod shadowed_rule;
+
+pub use shadowed_rule::ShadowedRule;
+
+/// Egress firewall mode for a sandbox.
 ///
 /// `AllowAll` is unrestricted egress (the provider default). `DenyAll` denies all outbound traffic, including DNS.
 /// `UserDefined` is deny-by-default with explicit allow and deny IP ranges plus per-domain rules; `deny_ranges` and
@@ -21,9 +25,112 @@ pub enum NetworkPolicy {
         deny_ranges: Vec<IpRange>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         denied_domains: Vec<DeniedDomain>,
-        #[serde(default, skip_serializing_if = "OpaqueTunnelPolicy::is_allow")]
+        /// Refused when omitted; always serialized, so an older reader that took omission to mean `Allow` never
+        /// widens a policy written by a newer one.
+        #[serde(default)]
         opaque_tunnels: OpaqueTunnelPolicy,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         request_rules: Vec<RequestRule>,
     },
+}
+
+impl NetworkPolicy {
+    /// The first entry of a user-defined policy that can never decide a connection, if any.
+    ///
+    /// Denied domains are checked first, so a denial wins over every rule. Domain rules are tried in order and the
+    /// first match decides. So these entries decide nothing:
+    ///
+    /// - a denied domain another denied domain already covers (of two that are the same, the later one);
+    /// - a rule a denied domain covers;
+    /// - a rule an earlier rule covers;
+    /// - a rule for a single address a deny range holds;
+    /// - an allow range that lies inside a deny range.
+    ///
+    /// An IPv4-mapped range counts as the IPv4 range it spells (see [`IpRange`]). Other IPv6 forms that carry IPv4
+    /// addresses, such as NAT64 or 6to4 ranges, are compared as IPv6, so one inside an IPv4 deny range is not found,
+    /// though the proxy may refuse it. The check refuses less than the proxy blocks, never more.
+    ///
+    /// Only coverage that holds for every destination counts. A rule that is only partly covered still decides
+    /// what the rest of it names.
+    pub fn first_shadowed_rule(&self) -> Option<ShadowedRule> {
+        let Self::UserDefined {
+            rules,
+            allow_ranges,
+            deny_ranges,
+            denied_domains,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        for (covered, entry) in denied_domains.iter().enumerate() {
+            if let Some((by, other)) = denied_domains.iter().enumerate().find(|&(by, other)| {
+                by != covered
+                    && entry.as_pattern().is_covered_by(other.as_pattern())
+                    && (entry != other || by < covered)
+            }) {
+                return Some(ShadowedRule::DeniedDomain {
+                    covered,
+                    covered_entry: entry.clone(),
+                    by,
+                    by_entry: other.clone(),
+                });
+            }
+        }
+        for (rule, entry) in rules.iter().enumerate() {
+            if let Some((denied, other)) = denied_domains
+                .iter()
+                .enumerate()
+                .find(|(_, other)| entry.domain.is_covered_by(other.as_pattern()))
+            {
+                return Some(ShadowedRule::Denied {
+                    rule,
+                    rule_domain: entry.domain.clone(),
+                    denied,
+                    denied_entry: other.clone(),
+                });
+            }
+            if let PatternTarget::Exact(host) = entry.domain.target()
+                && let Some(address) = host.as_ip()
+                && let Some((deny, range)) = deny_ranges
+                    .iter()
+                    .enumerate()
+                    .find(|(_, range)| range.contains(address))
+            {
+                return Some(ShadowedRule::DeniedAddress {
+                    rule,
+                    rule_domain: entry.domain.clone(),
+                    deny,
+                    deny_range: range.clone(),
+                });
+            }
+            if let Some((by, earlier)) = rules[..rule]
+                .iter()
+                .enumerate()
+                .find(|(_, earlier)| entry.domain.is_covered_by(&earlier.domain))
+            {
+                return Some(ShadowedRule::Rule {
+                    covered: rule,
+                    covered_domain: entry.domain.clone(),
+                    by,
+                    by_domain: earlier.domain.clone(),
+                });
+            }
+        }
+        for (range, allow) in allow_ranges.iter().enumerate() {
+            if let Some((deny, denied)) = deny_ranges
+                .iter()
+                .enumerate()
+                .find(|(_, denied)| allow.cidr().is_within(denied))
+            {
+                return Some(ShadowedRule::AllowRangeDenied {
+                    range,
+                    allow_range: allow.clone(),
+                    deny,
+                    deny_range: denied.clone(),
+                });
+            }
+        }
+        None
+    }
 }

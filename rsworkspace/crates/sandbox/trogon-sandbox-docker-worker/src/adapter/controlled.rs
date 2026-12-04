@@ -45,10 +45,6 @@ impl Drop for PreparationGuard {
     }
 }
 
-#[expect(
-    clippy::result_large_err,
-    reason = "LeaseError is the public contract error and is returned as defined"
-)]
 fn native_identity(ready: &super::supervised_exec::Ready, digest: &str) -> Result<NativeIdentity, LeaseError> {
     Ok(NativeIdentity {
         helper_pid: ready.helper.pid,
@@ -97,10 +93,6 @@ fn custody_error() -> LeaseError {
     }
 }
 
-#[expect(
-    clippy::result_large_err,
-    reason = "LeaseError is the public contract error and is returned as defined"
-)]
 fn require_fresh_assigned_launch(owner: &Owner) -> Result<(), LeaseError> {
     if owner.target.is_some() {
         global_verifier()

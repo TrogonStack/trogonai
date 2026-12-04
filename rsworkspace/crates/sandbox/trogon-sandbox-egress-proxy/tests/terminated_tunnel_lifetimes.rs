@@ -143,7 +143,7 @@ impl Serve {
             allow_ranges: vec![AllowRange::new("127.0.0.0/8")?],
             deny_ranges: vec![],
             denied_domains: vec![],
-            opaque_tunnels: Default::default(),
+            opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Allow,
             request_rules: vec![],
         };
         let options = NetworkOptions {
@@ -319,10 +319,7 @@ async fn status_of(session: &mut ClientTls) -> TestResult<u16> {
     if timeout(STEP, session.read_exact(&mut body)).await.is_err() {
         return Ok(0);
     }
-    Ok(head
-        .split(' ')
-        .nth(1)
-        .map_or(0, |status| status.parse().map_or(0, |code| code)))
+    Ok(head.split(' ').nth(1).map_or(0, |status| status.parse().unwrap_or(0)))
 }
 
 /// Resets `raw` instead of closing it.
@@ -557,7 +554,7 @@ async fn tunnel_end(serve: &Serve, first: &str, later: usize) -> TestResult<(End
                     status = String::from_utf8_lossy(&head)
                         .split(' ')
                         .nth(1)
-                        .map_or(0, |status| status.parse().map_or(0, |code| code));
+                        .map_or(0, |status| status.parse().unwrap_or(0));
                 }
             }
             Ok(Err(error)) if error.kind() == io::ErrorKind::ConnectionReset => {

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Record the harness journal handoff walks and check each against its TLA+ model with everystate"
+set -euo pipefail
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+
+exec .config/mise/tasks/tla/harness-traces

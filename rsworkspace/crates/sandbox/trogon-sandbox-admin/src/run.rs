@@ -21,6 +21,7 @@ use trogon_sandbox_broker::quota::NatsKvQuotaStore;
 use trogon_sandbox_broker::worker_fence::WorkerPlacementState;
 use trogon_sandbox_contract::SnapshotTag;
 use trogon_sandbox_credential_broker::InProcessKey;
+use trogon_sandbox_oci::{OciClient, OciClientConfig};
 
 use crate::cli::{
     ApiKeyCommand, CapabilityCommand, Cli, Command, CredentialCommand, HostMountCommand, ImagePolicyCommand,
@@ -178,6 +179,29 @@ pub async fn run(cli: Cli, nats: Client, console: &mut Console<'_>) -> anyhow::R
                 .await?;
             }
             SnapshotCommand::Status(args) => snapshot::status(js, &args.lease_id, console).await?,
+            SnapshotCommand::CheckpointKeys(args) => {
+                let client = OciClient::new(OciClientConfig {
+                    insecure_registries: if args.insecure_registry {
+                        vec![args.registry.clone()]
+                    } else {
+                        vec![]
+                    },
+                    ..Default::default()
+                })
+                .context("open OCI client")?;
+                snapshot::checkpoint_keys(
+                    &client,
+                    snapshot::CheckpointKeysRequest {
+                        registry: args.registry,
+                        tenants: args.tenants,
+                        repositories: args.repositories,
+                        sealing_key_file: args.checkpoint_key_file,
+                        decrypt_key_files: args.checkpoint_decrypt_key_files,
+                    },
+                    console,
+                )
+                .await?;
+            }
         },
         Command::Substrate(SubstrateCommand::Prebuild(args)) => {
             substrate::prebuild(
@@ -309,15 +333,6 @@ async fn run_credential(
         CredentialCommand::Rotate(args) => {
             let key = require_kms_key(kms_key)?;
             credential::rotate(js, key, args.provider, &args.tenant, &args.credential_id, console).await?;
-        }
-        CredentialCommand::Migrate(args) => {
-            let request = credential::MigrateRequest {
-                tenant: args.tenant,
-                provider: args.provider.0,
-                dry_run: args.dry_run,
-                only: args.credential_ids,
-            };
-            credential::migrate(js, require_kms_key(kms_key)?, request, console).await?;
         }
         CredentialCommand::RevokeToken(args) => {
             credential::revoke_token(nats, args.provider, args.tenant, args.token_id, console).await?;

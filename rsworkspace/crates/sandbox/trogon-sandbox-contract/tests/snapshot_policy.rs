@@ -2,7 +2,7 @@ use serde_json::error::Category::Data;
 use serde_json::json;
 use trogon_sandbox_contract::{
     ArtifactType, EvictedArtifactAction, PrewarmSpec, ProviderKind, RetentionPolicy, RetentionTagLimit,
-    RetentionTagLimitError, SnapshotPolicy,
+    RetentionTagLimitError, SnapshotPolicy, SnapshotTagName,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -21,7 +21,7 @@ fn snapshot_policy_roundtrips_with_every_field() -> TestResult {
             pool_size: 3,
             providers: vec![ProviderKind::LocalDocker, ProviderKind::K8sMicroVm],
         }),
-        tag_name: Some("nightly".to_owned()),
+        tag_name: Some(SnapshotTagName::new("nightly")?),
     };
     let wire = serde_json::to_value(&original)?;
     assert_eq!(
@@ -47,6 +47,18 @@ fn snapshot_policy_omits_and_defaults_absent_fields() -> TestResult {
     assert_eq!(policy.tag_name, None);
     assert_eq!(serde_json::to_value(&policy)?, wire);
     Ok(())
+}
+
+#[test]
+fn snapshot_policy_refuses_an_invalid_tag_name_on_the_wire() {
+    for tag_name in ["", "not a valid tag!", "has/slash"] {
+        let wire = json!({
+            "artifact_type": "sandbox_rootfs_v1",
+            "target_repository": "snapshots/acme",
+            "tag_name": tag_name,
+        });
+        assert!(serde_json::from_value::<SnapshotPolicy>(wire).is_err(), "{tag_name:?}");
+    }
 }
 
 #[test]

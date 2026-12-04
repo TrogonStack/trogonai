@@ -12,6 +12,8 @@ pub enum SdkFeature {
     Users,
     Drives,
     Snapshots,
+    Checkpoint,
+    Reset,
     Fork,
     UpdateNetworkPolicy,
     SandboxDomain,
@@ -32,12 +34,13 @@ pub enum SdkFeature {
     Browser,
     OutputStreaming,
     UsageGauges,
+    CpuTimeLimit,
     NativeAutoStop,
     NativePassthrough,
 }
 
 impl SdkFeature {
-    pub const ALL: [Self; 30] = [
+    pub const ALL: [Self; 33] = [
         Self::PauseResume,
         Self::WriteStdin,
         Self::RestartCommand,
@@ -46,6 +49,8 @@ impl SdkFeature {
         Self::Users,
         Self::Drives,
         Self::Snapshots,
+        Self::Checkpoint,
+        Self::Reset,
         Self::Fork,
         Self::UpdateNetworkPolicy,
         Self::SandboxDomain,
@@ -66,6 +71,7 @@ impl SdkFeature {
         Self::Browser,
         Self::OutputStreaming,
         Self::UsageGauges,
+        Self::CpuTimeLimit,
         Self::NativeAutoStop,
         Self::NativePassthrough,
     ];
@@ -80,6 +86,8 @@ impl SdkFeature {
             Self::Users => "users",
             Self::Drives => "drives",
             Self::Snapshots => "snapshots",
+            Self::Checkpoint => "checkpoint",
+            Self::Reset => "reset",
             Self::Fork => "fork",
             Self::UpdateNetworkPolicy => "update_network_policy",
             Self::SandboxDomain => "sandbox_domain",
@@ -100,6 +108,7 @@ impl SdkFeature {
             Self::Browser => "browser",
             Self::OutputStreaming => "output_streaming",
             Self::UsageGauges => "usage_gauges",
+            Self::CpuTimeLimit => "cpu_time_limit",
             Self::NativeAutoStop => "native_auto_stop",
             Self::NativePassthrough => "native_passthrough",
         }

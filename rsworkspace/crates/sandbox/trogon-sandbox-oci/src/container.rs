@@ -16,6 +16,7 @@ use crate::constants::{
 };
 use crate::descriptor::{descriptor_size, has_foreign_urls};
 use crate::digests::{sha256_digest, verify_sha256};
+use crate::index_platform::IndexPlatform;
 use crate::limited_writer::LimitedWriter;
 use crate::references::image_reference;
 use crate::source_index::{SourceIndex, SourceManifest};
@@ -70,10 +71,11 @@ fn has_foreign_index_urls(raw: &[u8]) -> Result<bool, OciError> {
     }))
 }
 
-/// Follows image indexes down to the linux/amd64 image manifest.
-async fn image_manifest(
+/// Follows image indexes down to the image manifest for `platform`.
+pub(crate) async fn image_manifest(
     transport: &mut BoundedRegistry,
     selector: &str,
+    platform: IndexPlatform,
 ) -> Result<(Vec<u8>, Digest, OciImageManifest), OciError> {
     let mut selector = selector.to_owned();
     let mut expected_size = None;
@@ -99,19 +101,9 @@ async fn image_manifest(
                 if has_foreign_index_urls(&raw)? {
                     return Err(OciError::Config("foreign OCI index URLs are not supported".into()));
                 }
-                let selected = index
-                    .manifests
-                    .iter()
-                    .find(|entry| {
-                        entry.platform.as_ref().is_some_and(|platform| {
-                            platform.os == Os::Linux && platform.architecture == Architecture::Amd64
-                        })
-                    })
-                    .or_else(|| match index.manifests.as_slice() {
-                        [only] if only.platform.is_none() => Some(only),
-                        _ => None,
-                    })
-                    .ok_or_else(|| OciError::Config("no linux/amd64 manifest in OCI index".into()))?;
+                let selected = platform
+                    .select(&index.manifests)
+                    .ok_or_else(|| OciError::Config(format!("no {} manifest in OCI index", platform.describe())))?;
                 if selected.size < 0 || selected.size > MAX_MANIFEST_BYTES {
                     return Err(OciError::Config("OCI selected manifest exceeds byte limit".into()));
                 }
@@ -147,7 +139,7 @@ impl OciClient {
     ) -> Result<ResolvedContainerImage, OciError> {
         RegistryHost::new(&image.registry)?;
         let reference = image_reference(image)?;
-        let auth = self.auth().auth_for_registry(reference.resolve_registry());
+        let auth = self.registry_auth(reference.resolve_registry())?;
         let mut transport = self.transport(&reference, auth, Instant::now() + CONTAINER_DEADLINE)?;
         let selector = image
             .digest
@@ -155,7 +147,7 @@ impl OciClient {
             .map(Digest::as_str)
             .or(image.tag.as_deref())
             .unwrap_or("latest");
-        let (_, digest, manifest) = image_manifest(&mut transport, selector).await?;
+        let (_, digest, manifest) = image_manifest(&mut transport, selector, IndexPlatform::LinuxAmd64).await?;
         let compressed_bytes = manifest_bytes(&manifest, limits)?;
         let mut writer = LimitedWriter {
             inner: Vec::new(),
@@ -225,9 +217,10 @@ impl OciClient {
     ) -> Result<(), OciError> {
         RegistryHost::new(&image.reference().registry)?;
         let reference = image_reference(image.reference())?;
-        let auth = self.auth().auth_for_registry(reference.resolve_registry());
+        let auth = self.registry_auth(reference.resolve_registry())?;
         let mut transport = self.transport(&reference, auth, Instant::now() + CONTAINER_DEADLINE)?;
-        let (_, digest, mut manifest) = image_manifest(&mut transport, image.digest().as_str()).await?;
+        let (_, digest, mut manifest) =
+            image_manifest(&mut transport, image.digest().as_str(), IndexPlatform::LinuxAmd64).await?;
         if &digest != image.digest() {
             return Err(OciError::DigestMismatch {
                 expected: image.digest().to_string(),

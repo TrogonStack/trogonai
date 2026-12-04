@@ -80,69 +80,6 @@ fn base_config() -> Result<Config, String> {
 }
 
 #[test]
-fn listen_flags_parse_and_reject_unknown_arguments() -> TestResult {
-    assert_eq!(flags(&[])?, ListenFlags::default());
-    let parsed = flags(&["--listen", "127.0.0.1:8080", "--listen-any-interface"])?;
-    assert_eq!(parsed.listen.as_deref(), Some("127.0.0.1:8080"));
-    assert!(parsed.any_interface);
-    assert_eq!(flags(&["--listen-fd", "7"])?.listen_fd, Some(7));
-    assert!(flags(&["--listen-fd", "1"]).is_err());
-    assert!(flags(&["--listen-fd", "x"]).is_err());
-    assert!(flags(&["--listen"]).is_err());
-    assert!(flags(&["--nope"]).is_err());
-    assert!(flags(&["--listen-fd", "7", "--listen", "127.0.0.1:1"]).is_err());
-    Ok(())
-}
-
-#[test]
-fn listen_refuses_a_non_loopback_address_unless_any_interface_is_given() -> TestResult {
-    let none = |_: &str| None;
-    for addr in ["0.0.0.0:3128", "192.168.1.5:3128", "[::]:3128", "example.com:80"] {
-        let err = flags(&["--listen", addr])?
-            .apply(base_config()?, none)
-            .err()
-            .ok_or("expected an error")?;
-        assert_eq!(
-            err,
-            format!(
-                "--listen \"{addr}\" is not a loopback address (127.0.0.0/8, [::1] or localhost); pass --listen-any-interface to bind it anyway"
-            )
-        );
-        let config = flags(&["--listen", addr, "--listen-any-interface"])?.apply(base_config()?, none)?;
-        assert_eq!(
-            config.mux.ok_or("expected a value")?.listen_addr,
-            ListenAddress::Tcp(addr.to_string())
-        );
-    }
-    for addr in ["127.0.0.1:0", "127.9.9.9:80", "[::1]:80", "localhost:80"] {
-        flags(&["--listen", addr])?.apply(base_config()?, none)?;
-    }
-    Ok(())
-}
-
-#[test]
-fn listen_fd_adopts_an_inherited_socket() -> TestResult {
-    let config = flags(&["--listen-fd", "9"])?.apply(base_config()?, |_| None)?;
-    assert_eq!(config.mux.ok_or("expected a value")?.inherited_fd, Some(9));
-    Ok(())
-}
-
-#[test]
-fn listen_flags_without_any_proxy_token_are_refused() -> TestResult {
-    let get_env = env_map(&[(POLICY_FILE_ENV_VAR, "/policy.json")]);
-    let config = load_config(get_env, file_map(&[("/policy.json", r#""deny_all""#)]))?;
-    let err = flags(&["--listen", "127.0.0.1:0"])?
-        .apply(config.clone(), |_| None)
-        .err()
-        .ok_or("expected an error")?;
-    assert!(err.contains(MUX_TOKEN_ENV_VAR), "{err}");
-    let with_token = flags(&["--listen", "127.0.0.1:0"])?
-        .apply(config, |key| (key == MUX_TOKEN_ENV_VAR).then(|| "token".to_string()))?;
-    assert!(with_token.mux.is_some());
-    Ok(())
-}
-
-#[test]
 fn transparent_listener_can_be_turned_off_when_the_explicit_proxy_is_configured() -> TestResult {
     let get_env = env_map(&[
         (LISTEN_ADDR_ENV_VAR, TRANSPARENT_LISTENER_OFF),
@@ -209,7 +146,7 @@ fn user_defined_policy_parses() -> TestResult {
 }
 
 #[test]
-fn policy_file_opaque_tunnels_refuse_is_parsed_and_defaults_to_allow() -> TestResult {
+fn policy_file_opaque_tunnels_default_to_refuse_and_allow_is_an_explicit_opt_in() -> TestResult {
     let parse = |json: &str| -> Result<NetworkPolicy, String> {
         let get_env = env_map(&[(POLICY_FILE_ENV_VAR, "/policy.json")]);
         let files = [("/policy.json", json)];
@@ -219,11 +156,10 @@ fn policy_file_opaque_tunnels_refuse_is_parsed_and_defaults_to_allow() -> TestRe
         NetworkPolicy::UserDefined { opaque_tunnels, .. } => opaque_tunnels.refuses(),
         _ => false,
     };
-    let refusing =
-        parse(r#"{"user_defined":{"rules":[],"allow_ranges":[],"deny_ranges":[],"opaque_tunnels":"refuse"}}"#)?;
-    assert!(refuses(&refusing));
-    let default = parse(r#"{"user_defined":{"rules":[],"allow_ranges":[],"deny_ranges":[]}}"#)?;
-    assert!(!refuses(&default));
+    let base = r#"{"user_defined":{"rules":[],"allow_ranges":[],"deny_ranges":[]"#;
+    assert!(refuses(&parse(&format!(r#"{base},"opaque_tunnels":"refuse"}}}}"#))?));
+    assert!(refuses(&parse(&format!("{base}}}}}"))?));
+    assert!(!refuses(&parse(&format!(r#"{base},"opaque_tunnels":"allow"}}}}"#))?));
     Ok(())
 }
 
@@ -356,12 +292,15 @@ fn test_tls_intercept_context() -> Result<Arc<TlsInterceptContext>, TestError> {
         domain: "*.example.com".parse()?,
         action: DomainRuleAction::PassThrough,
     }])?)?;
-    Ok(Arc::new(TlsInterceptContext::new(
-        ca,
-        system_upstream_tls_config(),
-        Arc::new(UnconfiguredCredentialSource),
-        test_oidc_identity_context()?,
-    )))
+    Ok(Arc::new(
+        TlsInterceptContext::new(
+            ca,
+            system_upstream_tls_config(),
+            Arc::new(UnconfiguredCredentialSource),
+            test_oidc_identity_context()?,
+        )
+        .with_marking(dial::UpstreamMarking::NotNeeded),
+    ))
 }
 
 /// Accepts one connection on `proxy_listener` and drives it through the
@@ -498,7 +437,7 @@ async fn hot_reload_applies_updated_policy_without_restart() -> TestResult {
     let updated_policy_file = unique_temp_path("sandbox-egress-policy-hot-reload-test-swap");
     std::fs::write(
         &updated_policy_file,
-        r#"{"user_defined": {"rules": [], "allow_ranges": ["127.0.0.0/8"], "deny_ranges": []}}"#,
+        r#"{"user_defined": {"rules": [], "allow_ranges": ["127.0.0.0/8"], "deny_ranges": [], "opaque_tunnels": "allow"}}"#,
     )?;
     std::fs::rename(&updated_policy_file, &policy_file)?;
 
@@ -584,87 +523,6 @@ async fn run_fails_closed_when_the_process_uid_is_not_the_exempt_uid() -> TestRe
 }
 
 #[test]
-fn violation_events_config_requires_both_vars() -> TestResult {
-    let get_env = env_map(&[
-        (POLICY_FILE_ENV_VAR, "/policy.json"),
-        (VIOLATION_NATS_URL_ENV_VAR, "nats://localhost:4222"),
-    ]);
-    let read_file = file_map(&[("/policy.json", r#""allow_all""#)]);
-    let err = load_config(get_env, read_file).err().ok_or("expected an error")?;
-    assert!(err.contains(VIOLATION_LEASE_ID_ENV_VAR));
-    Ok(())
-}
-
-#[test]
-fn violation_events_config_parses_when_both_vars_set() -> TestResult {
-    let get_env = env_map(&[
-        (POLICY_FILE_ENV_VAR, "/policy.json"),
-        (VIOLATION_NATS_URL_ENV_VAR, "nats://localhost:4222"),
-        (VIOLATION_LEASE_ID_ENV_VAR, "lease-1"),
-    ]);
-    let read_file = file_map(&[("/policy.json", r#""allow_all""#)]);
-    let config = load_config(get_env, read_file)?;
-    assert_eq!(
-        config.violation_events,
-        Some(ViolationEventsConfig {
-            nats_url: "nats://localhost:4222".to_string(),
-            lease_id: LeaseId::new("lease-1"),
-        })
-    );
-    Ok(())
-}
-
-fn decider_env(extra: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> + use<> {
-    let mut pairs = vec![
-        (POLICY_FILE_ENV_VAR, "/policy.json"),
-        (VIOLATION_NATS_URL_ENV_VAR, "nats://localhost:4222"),
-        (VIOLATION_LEASE_ID_ENV_VAR, "lease-1"),
-    ];
-    pairs.extend_from_slice(extra);
-    env_map(&pairs)
-}
-
-#[test]
-fn decider_is_off_unless_a_timeout_is_set() -> TestResult {
-    let read_file = file_map(&[("/policy.json", r#""allow_all""#)]);
-    let config = load_config(decider_env(&[]), read_file)?;
-    assert_eq!(config.decider, None);
-    Ok(())
-}
-
-#[test]
-fn decider_config_reads_timeout_and_defaults_the_cap() -> TestResult {
-    let read_file = file_map(&[("/policy.json", r#""allow_all""#)]);
-    let config = load_config(decider_env(&[(DECIDER_TIMEOUT_MS_ENV_VAR, "1500")]), read_file)?;
-    assert_eq!(
-        config.decider,
-        Some(DeciderConfig {
-            nats_url: "nats://localhost:4222".to_string(),
-            lease_id: LeaseId::new("lease-1"),
-            limits: DeciderLimits {
-                timeout: Duration::from_millis(1500),
-                max_in_flight: DeciderLimits::default().max_in_flight,
-            },
-        })
-    );
-    Ok(())
-}
-
-#[test]
-fn decider_config_reads_the_in_flight_cap() -> TestResult {
-    let read_file = file_map(&[("/policy.json", r#""allow_all""#)]);
-    let config = load_config(
-        decider_env(&[
-            (DECIDER_TIMEOUT_MS_ENV_VAR, "1000"),
-            (DECIDER_MAX_IN_FLIGHT_ENV_VAR, "4"),
-        ]),
-        read_file,
-    )?;
-    assert_eq!(config.decider.ok_or("expected a value")?.limits.max_in_flight, 4);
-    Ok(())
-}
-
-#[test]
 fn a_supplied_ca_needs_both_files() -> TestResult {
     let policy = [("/policy.json", r#""allow_all""#)];
     let both = load_config(
@@ -683,35 +541,6 @@ fn a_supplied_ca_needs_both_files() -> TestResult {
         file_map(&policy),
     );
     assert!(one.err().ok_or("expected an error")?.contains("must be set together"));
-    Ok(())
-}
-
-#[test]
-fn decider_config_rejects_unusable_values() -> TestResult {
-    let cases: [&[(&str, &str)]; 3] = [
-        &[(DECIDER_TIMEOUT_MS_ENV_VAR, "0")],
-        &[(DECIDER_TIMEOUT_MS_ENV_VAR, "soon")],
-        &[
-            (DECIDER_TIMEOUT_MS_ENV_VAR, "1000"),
-            (DECIDER_MAX_IN_FLIGHT_ENV_VAR, "0"),
-        ],
-    ];
-    for extra in cases {
-        let read_file = file_map(&[("/policy.json", r#""allow_all""#)]);
-        assert!(load_config(decider_env(extra), read_file).is_err());
-    }
-    Ok(())
-}
-
-#[test]
-fn decider_config_needs_the_violation_nats_settings() -> TestResult {
-    let get_env = env_map(&[
-        (POLICY_FILE_ENV_VAR, "/policy.json"),
-        (DECIDER_TIMEOUT_MS_ENV_VAR, "1000"),
-    ]);
-    let read_file = file_map(&[("/policy.json", r#""allow_all""#)]);
-    let err = load_config(get_env, read_file).err().ok_or("expected an error")?;
-    assert!(err.contains(VIOLATION_NATS_URL_ENV_VAR));
     Ok(())
 }
 
@@ -793,36 +622,6 @@ fn load_error(extra: &[(&str, &str)]) -> Result<String, TestError> {
     config_with(extra, r#""deny_all""#)
         .err()
         .ok_or_else(|| "expected an error".into())
-}
-
-#[test]
-fn empty_listen_flags_leave_the_config_untouched() -> TestResult {
-    let config = base_config()?;
-    let applied = ListenFlags::default().apply(config.clone(), |_| None)?;
-    assert_eq!(applied, config);
-    Ok(())
-}
-
-#[test]
-fn listen_flags_without_an_address_keep_the_default_explicit_address() -> TestResult {
-    let get_env = env_map(&[(POLICY_FILE_ENV_VAR, "/policy.json")]);
-    let config = load_config(get_env, file_map(&[("/policy.json", r#""deny_all""#)]))?;
-    let applied = flags(&["--listen-any-interface"])?
-        .apply(config, |key| (key == MUX_TOKEN_ENV_VAR).then(|| "token".to_string()))?;
-    assert_eq!(
-        applied.mux.ok_or("expected a value")?.listen_addr,
-        ListenAddress::Tcp(DEFAULT_MUX_LISTEN_ADDR.to_string())
-    );
-    Ok(())
-}
-
-#[test]
-fn a_listen_address_without_a_port_is_checked_as_a_host() -> TestResult {
-    assert!(is_loopback_listen("localhost"));
-    assert!(is_loopback_listen("127.0.0.1"));
-    assert!(is_loopback_listen("[::1]:80"));
-    assert!(!is_loopback_listen("example.com"));
-    Ok(())
 }
 
 #[test]
@@ -971,6 +770,7 @@ async fn serving_exits_with_failure_when_the_proxy_cannot_start() -> TestResult 
     Ok(())
 }
 
+#[cfg(unix)]
 async fn crl_is_served<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(mut stream: S) -> io::Result<bool> {
     stream
         .write_all(b"GET /ca.crl HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
@@ -1188,62 +988,11 @@ async fn an_inherited_listening_descriptor_serves_the_explicit_proxy() -> TestRe
     }
 }
 
-#[cfg(unix)]
-#[tokio::test]
-async fn a_secret_handoff_is_loaded_before_serving() -> TestResult {
-    let wire = RegistryHandoff::from_registry(&SentinelRegistry::new())?;
-    let fd = secret_pipe(wire.expose_wire().as_bytes())?.to_string();
-    serves(&[(SECRETS_FD_ENV_VAR, &fd)], r#""allow_all""#).await
-}
-
-#[tokio::test]
-async fn a_secret_handoff_that_does_not_decode_stops_the_proxy() -> TestResult {
-    let _logs = sink_logs();
-    let fd = secret_pipe(b"not a handoff")?.to_string();
-    let config = config_with(&[(SECRETS_FD_ENV_VAR, &fd)], r#""allow_all""#)?;
-    assert!(run(config).await.is_err());
-    Ok(())
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn a_proxy_with_a_broker_decider_and_violation_reporting_serves() -> TestResult {
-    let server = trogon_nats::test_support::JetStreamTestServer::start().await;
-    let url = format!("nats://{}", server.address());
-    let wire = RegistryHandoff::from_registry(&SentinelRegistry::new())?;
-    let fd = secret_pipe(wire.expose_wire().as_bytes())?.to_string();
-    let policy = policy_json_with_rule("api.example.com", TRANSFORM_ACTION_JSON);
-    serves(
-        &[
-            (CREDENTIAL_BROKER_NATS_URL_ENV_VAR, &url),
-            (CREDENTIAL_BROKER_TENANT_ID_ENV_VAR, "tenant-1"),
-            (VIOLATION_NATS_URL_ENV_VAR, &url),
-            (VIOLATION_LEASE_ID_ENV_VAR, "lease-1"),
-            (DECIDER_TIMEOUT_MS_ENV_VAR, "1000"),
-            (SECRETS_FD_ENV_VAR, &fd),
-        ],
-        &policy,
-    )
-    .await
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn a_fenced_broker_connection_serves() -> TestResult {
-    let server = trogon_nats::test_support::JetStreamTestServer::start().await;
-    let url = format!("nats://{}", server.address());
-    let policy = policy_json_with_rule("api.example.com", TRANSFORM_ACTION_JSON);
-    serves(
-        &[
-            (CREDENTIAL_BROKER_NATS_URL_ENV_VAR, &url),
-            (CREDENTIAL_BROKER_TENANT_ID_ENV_VAR, "tenant-1"),
-            (CREDENTIAL_BROKER_LEASE_ID_ENV_VAR, "lease-1"),
-            (CREDENTIAL_BROKER_POLICY_REVISION_ENV_VAR, "2"),
-        ],
-        &policy,
-    )
-    .await
-}
+mod listen_tests;
+mod request_decider_config_tests;
+mod secret_handoff_and_broker_tests;
+mod violation_and_decider_config_tests;
+use violation_and_decider_config_tests::decider_env;
 
 #[tokio::test]
 async fn nats_endpoints_that_cannot_be_reached_stop_the_proxy() -> TestResult {

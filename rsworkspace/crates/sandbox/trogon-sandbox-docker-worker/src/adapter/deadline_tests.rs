@@ -46,6 +46,12 @@ struct RemoteExecution {
     cleanup_ack_only: AtomicBool,
     resource_present: AtomicBool,
     cleanup_attempts: AtomicUsize,
+    sidecar_running: AtomicBool,
+    /// How many inspections of the killed container are answered before the rest hang.
+    stop_answers: AtomicUsize,
+    end_inspections: CancellationToken,
+    /// Whether the container was still present at each image removal.
+    image_removals: StdMutex<Vec<bool>>,
 }
 
 fn locked<T>(mutex: &StdMutex<T>) -> MutexGuard<'_, T> {
@@ -68,6 +74,7 @@ struct DockerApi {
 impl Drop for DockerApi {
     fn drop(&mut self) {
         self.remote.release.cancel();
+        self.remote.end_inspections.cancel();
         self.stop.cancel();
     }
 }
@@ -96,6 +103,10 @@ impl DockerApi {
             cleanup_ack_only: AtomicBool::new(false),
             resource_present: AtomicBool::new(true),
             cleanup_attempts: AtomicUsize::new(0),
+            sidecar_running: AtomicBool::new(false),
+            stop_answers: AtomicUsize::new(usize::MAX),
+            end_inspections: CancellationToken::new(),
+            image_removals: StdMutex::default(),
         });
         let stop = CancellationToken::new();
         let task = tokio::spawn({
@@ -128,6 +139,7 @@ impl DockerApi {
 
     async fn shutdown(mut self) -> TestResult {
         self.remote.release.cancel();
+        self.remote.end_inspections.cancel();
         self.stop.cancel();
         match self.task.take() {
             Some(task) => task.await?.map_err(|error| -> Box<dyn Error> { error }),
@@ -282,6 +294,15 @@ async fn serve(mut stream: TcpStream, remote: Arc<RemoteExecution>) -> Result<()
         )
         .await
     } else if path.ends_with("/containers/command-fixture/json") {
+        if remote.cleanup_attempts.load(Ordering::SeqCst) > 0
+            && remote
+                .stop_answers
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| left.checked_sub(1))
+                .is_err()
+        {
+            remote.end_inspections.cancelled().await;
+            return Ok(());
+        }
         if remote.resource_present.load(Ordering::SeqCst) {
             json_reply(
                 &mut stream,
@@ -300,12 +321,36 @@ async fn serve(mut stream: TcpStream, remote: Arc<RemoteExecution>) -> Result<()
             )
             .await
         }
+    } else if path.ends_with("/containers/sidecar-fixture/json") {
+        json_reply(
+            &mut stream,
+            "200 OK",
+            serde_json::json!({
+                "Id":"sidecar-fixture",
+                "State":{"Running":remote.sidecar_running.load(Ordering::SeqCst)},
+            }),
+        )
+        .await
+    } else if path.contains("/images/") {
+        let in_use = remote.resource_present.load(Ordering::SeqCst);
+        locked(&remote.image_removals).push(in_use);
+        if in_use {
+            json_reply(
+                &mut stream,
+                "409 Conflict",
+                serde_json::json!({"message":"image is being used by a stopped container"}),
+            )
+            .await
+        } else {
+            json_reply(&mut stream, "200 OK", serde_json::json!([])).await
+        }
     } else {
         Err(format!("unexpected Docker API route: {path}").into())
     }
 }
 
-fn refused(operation: &'static str) -> DockerError {
+/// The error a fixture engine answers an operation it does not serve with.
+pub(super) fn refused(operation: &'static str) -> DockerError {
     DockerError::Api {
         operation,
         source: bollard::errors::Error::DockerResponseServerError {
@@ -358,7 +403,7 @@ impl DockerEngine for CommandEngine {
     async fn create_container_stopped(&self, _: ContainerRunSpec) -> Result<String, DockerError> {
         Err(refused("create"))
     }
-    async fn list_by_label(&self, _: &str, _: &str) -> Result<Vec<String>, DockerError> {
+    async fn list_by_labels(&self, _: &[(&str, &str)]) -> Result<Vec<String>, DockerError> {
         Err(refused("list"))
     }
     async fn remove(&self, _: &str) -> Result<(), DockerError> {
@@ -370,13 +415,21 @@ async fn provider(
     api: &DockerApi,
     client: async_nats::Client,
 ) -> Result<(DockerWorkerProvider, LeaseId), Box<dyn Error>> {
+    provider_with(api, client, Arc::new(CommandEngine(api.remote.clone()))).await
+}
+
+async fn provider_with(
+    api: &DockerApi,
+    client: async_nats::Client,
+    engine: Arc<dyn DockerEngine>,
+) -> Result<(DockerWorkerProvider, LeaseId), Box<dyn Error>> {
     let mut provider = DockerWorkerProvider::new(
-        LocalDockerProvider::new(Arc::new(CommandEngine(api.remote.clone())), "unused".into()),
+        LocalDockerProvider::new(engine, "unused".into()),
         "unused".into(),
         jetstream::new(client),
         "unused".into(),
         "command-fixture".into(),
-        build_oci_client(vec![]),
+        build_oci_client(vec![])?,
         "docker.io".into(),
         None,
         Arc::new(DigestCache::new(8)),
@@ -396,6 +449,7 @@ async fn provider(
             container_id: "command-fixture".into(),
             snapshot_digest: None,
             snapshot_reference: None,
+            checkpoint_image: None,
             memory_mib: 128,
             cpu: 1.0,
             policy_file_path: None,
@@ -839,3 +893,6 @@ async fn accepted_container_kill_retains_custody_until_exact_resource_absence() 
     assert!(forgotten && absent && task.is_finished());
     Ok(())
 }
+
+mod targeted_cleanup_tests;
+mod teardown_tests;

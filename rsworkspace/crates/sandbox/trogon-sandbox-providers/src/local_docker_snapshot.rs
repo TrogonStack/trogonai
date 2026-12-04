@@ -56,10 +56,11 @@ impl LocalDockerProvider {
     ) -> Result<String, DockerError> {
         let container_id = self
             .engine
-            .create_container_stopped(run_spec)
+            .create_checkpoint_target(run_spec)
             .await
             .map_err(|error| error.during("create container for checkpoint restore failed"))?;
-        self.engine
+        if let Err(error) = self
+            .engine
             .start_from_checkpoint(
                 &container_id,
                 &CheckpointRestoreSpec {
@@ -68,11 +69,23 @@ impl LocalDockerProvider {
                 },
             )
             .await
-            .map_err(|error| error.during("docker start --checkpoint failed"))?;
+        {
+            if let Err(cleanup) = self.engine.remove(&container_id).await {
+                tracing::warn!(%container_id, %cleanup, "failed to remove checkpoint restore target");
+            }
+            return Err(error.during("docker start --checkpoint failed"));
+        }
         Ok(container_id)
     }
 }
 
+/// Splits `repo[:tag]`. A colon before the last `/` is a registry port, not a tag separator.
 fn split_image_ref(image_ref: &str) -> (&str, &str) {
-    image_ref.rsplit_once(':').unwrap_or((image_ref, "latest"))
+    match image_ref.rsplit_once(':') {
+        Some((repo, tag)) if !tag.contains('/') => (repo, tag),
+        _ => (image_ref, "latest"),
+    }
 }
+
+#[cfg(test)]
+mod tests;

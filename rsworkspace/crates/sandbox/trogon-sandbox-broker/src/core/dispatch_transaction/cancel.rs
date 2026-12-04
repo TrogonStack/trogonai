@@ -1,6 +1,40 @@
 use super::*;
 
 impl BrokerCore {
+    /// Durably moves `record`, the current journal entry under `key`, to Cancelling for `reason`, leaving the index to
+    /// the caller, which holds the attempt lock. A `sandbox_lost` move stays marked on the attempt, so its release
+    /// announces nothing to capture. A journal that changed meanwhile fails with `CleanupTransitionLost`.
+    pub(in crate::core) async fn journal_cancelling(
+        &self,
+        record: &LeaseRecord,
+        key: &LeaseRequestKey,
+        reason: LeaseReleasedReason,
+        sandbox_lost: bool,
+    ) -> Result<LeaseRecord, DispatchTransactionError> {
+        let mut cancelling = record.clone();
+        cancelling.status = LeaseStatus::Cancelling;
+        let cancelling_attempt = cancelling
+            .dispatch_attempt
+            .as_mut()
+            .ok_or(DispatchTransactionError::MissingAttempt)?;
+        cancelling_attempt.cleanup_reason = Some(reason);
+        cancelling_attempt.sandbox_lost |= sandbox_lost;
+        cancelling_attempt
+            .cleanup_started_at
+            .get_or_insert_with(SystemTime::now);
+        // The journaled dispatch only serves redispatch, which a cancelled
+        // or refused attempt never gets; it can hold the request's spec.
+        cancelling_attempt.pending_dispatch = None;
+        let transitioned = self
+            .idempotency
+            .replace_attempt(&record.tenant, key, record, &cancelling)
+            .await?;
+        if !transitioned {
+            return Err(DispatchTransactionError::CleanupTransitionLost);
+        }
+        Ok(cancelling)
+    }
+
     pub(in crate::core) async fn cancel_targeted(
         &self,
         original: &LeaseRecord,
@@ -18,14 +52,7 @@ impl BrokerCore {
             .get_attempt(&original.tenant, key)
             .await?
             .unwrap_or_else(|| original.clone());
-        let same_attempt = record.lease_id == original.lease_id
-            && record.worker_id == original.worker_id
-            && record.dispatch_attempt.as_ref().is_some_and(|current| {
-                current.id == attempt.id
-                    && current.idempotency_key == attempt.idempotency_key
-                    && current.accounting == attempt.accounting
-            });
-        if !same_attempt {
+        if !super::terminal::same_assignment(original, &record) {
             return Err(DispatchTransactionError::CleanupIdentityChanged);
         }
         let was_running = !record.sandbox_id.is_empty();
@@ -43,27 +70,7 @@ impl BrokerCore {
                     .as_ref()
                     .is_none_or(|current| current.cleanup_started_at.is_none()))
         {
-            let mut cancelling = record.clone();
-            cancelling.status = LeaseStatus::Cancelling;
-            let cancelling_attempt = cancelling
-                .dispatch_attempt
-                .as_mut()
-                .ok_or(DispatchTransactionError::MissingAttempt)?;
-            cancelling_attempt.cleanup_reason = Some(reason);
-            cancelling_attempt
-                .cleanup_started_at
-                .get_or_insert_with(SystemTime::now);
-            // The journaled dispatch only serves redispatch, which a cancelled
-            // or refused attempt never gets; it can hold the request's spec.
-            cancelling_attempt.pending_dispatch = None;
-            let transitioned = self
-                .idempotency
-                .replace_attempt(&record.tenant, key, &record, &cancelling)
-                .await?;
-            if !transitioned {
-                return Err(DispatchTransactionError::CleanupTransitionLost);
-            }
-            record = cancelling;
+            record = self.journal_cancelling(&record, key, reason, false).await?;
             self.active_leases.put(&record).await?;
         }
         let identity = trogon_sandbox_contract::LeaseAttemptIdentity {
@@ -88,7 +95,7 @@ impl BrokerCore {
             .request_with_timeout(
                 &subjects::worker_cleanup(record.provider, &identity.target.worker_id),
                 payload,
-                Duration::from_secs(30),
+                trogon_sandbox_protocol::WORKER_CLEANUP_REPLY_TIMEOUT,
             )
             .await
             .map_err(DispatchTransactionError::bus)?;
@@ -101,6 +108,7 @@ impl BrokerCore {
         if !confirmed {
             return Err(DispatchTransactionError::TeardownUnconfirmed);
         }
+        self.finish_targeted_usage(&record).await?;
         for mount in record.spec.drives() {
             self.drive_store
                 .release_claim(&mount.drive_id, &record.lease_id)
@@ -122,15 +130,23 @@ impl BrokerCore {
         // reconciler's deadline and idle expiry, so its launch keys and
         // unmonitored history go with it.
         self.purge_lease_command_state(&record).await;
+        // Before the early return, so a cancel retried after a failed revoke
+        // or a crash still deletes the released lease's policy.
+        self.try_revoke_credential_policy(&record.tenant, &record.lease_id)
+            .await?;
         if already_released {
             return Ok(());
         }
         self.entity_run_ended(&record, &format!("{reason:?}")).await;
+        let sandbox_lost = record
+            .dispatch_attempt
+            .as_ref()
+            .is_some_and(|attempt| attempt.sandbox_lost);
         let event = LeaseReleased {
             lease_id: record.lease_id.clone(),
             tenant: record.tenant.clone(),
             reason,
-            snapshot_out: if was_running && intent == CancelIntent::Release {
+            snapshot_out: if was_running && intent == CancelIntent::Release && !sandbox_lost {
                 record.spec.snapshot_out().cloned()
             } else {
                 None
@@ -161,10 +177,19 @@ impl BrokerCore {
             return Err(DispatchTransactionError::CleanupCompletionLost);
         }
         self.active_leases.put(&released).await?;
-        self.revoke_credential_policy(&record.tenant, &record.lease_id).await;
         if refunded && was_running {
             self.metrics.dec_active_leases(record.tenant.as_str());
         }
+        Ok(())
+    }
+
+    pub(super) async fn finish_targeted_usage(&self, record: &LeaseRecord) -> Result<(), DispatchTransactionError> {
+        let ended_at = record
+            .dispatch_attempt
+            .as_ref()
+            .and_then(|attempt| attempt.cleanup_started_at)
+            .unwrap_or_else(SystemTime::now);
+        self.usage.finish(record, ended_at).await?;
         Ok(())
     }
 }

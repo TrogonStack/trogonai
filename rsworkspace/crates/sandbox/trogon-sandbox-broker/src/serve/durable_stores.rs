@@ -7,6 +7,7 @@ use crate::core::{
     JetStreamSnapshotTagHistoryReader, NatsKvSnapshotKvReader, SnapshotKvReader, SnapshotTagHistoryReader,
 };
 use crate::drive_store::{DriveStore, NatsKvDriveStore};
+use crate::lease_release_stream::ensure_lease_release_stream;
 use crate::named_lease::{NamedLeaseStore, NatsKvNamedLeaseStore};
 use crate::native_snapshot::{NativeSnapshotStore, NatsKvNativeSnapshotStore};
 use crate::pending_purge::{NatsKvPendingPurgeStore, PendingPurgeStore};
@@ -33,6 +34,9 @@ pub(super) struct DurableStores {
 
 impl DurableStores {
     pub(super) async fn open(jetstream: &jetstream::Context, replicas: usize) -> Result<Self, ServeError> {
+        ensure_lease_release_stream(jetstream)
+            .await
+            .map_err(ServeError::opening("lease release stream"))?;
         let tag_audit = Arc::new(
             JetStreamSnapshotTagAuditor::new(jetstream.clone(), replicas)
                 .await

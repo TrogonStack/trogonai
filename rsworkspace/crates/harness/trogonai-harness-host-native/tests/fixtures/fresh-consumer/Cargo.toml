@@ -1,0 +1,12 @@
+[package]
+name = "trogonai-harness-host-native-fresh-consumer-acceptance"
+version = "0.0.0"
+license = "Apache-2.0"
+edition = "2024"
+rust-version = "1.90"
+publish = false
+
+[workspace]
+
+[dependencies]
+native-host = { package = "trogonai-harness-host-native", path = "../../.." }

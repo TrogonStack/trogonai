@@ -17,7 +17,7 @@ import {
 import type { Violation } from './faults';
 
 export const CONTRACT_VERSION = '1';
-export const BASE_URL_PATTERN = /^https:\/\/[^/?#@]+(\/[^?#]*)?$/;
+export const BASE_URL_PATTERN = /^https:\/\/[^/?#@\x00-\x20\x7f]+(\/[^?#\x00-\x20\x7f]*)?$/;
 const SINT32_MIN = -(2 ** 31);
 const SINT32_MAX = 2 ** 31 - 1;
 

@@ -1,11 +1,12 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, watch};
 use trogon_sandbox_contract::{
     LeaseError, LeaseId, NativeHandle, NativeHandleResponse, NativeSnapshotId, NativeSnapshotReceipt,
     NativeSnapshotRef, ProviderKind, SandboxFreezeResponse, SnapshotExportError, SnapshotExportOutcome, WorkerId,
 };
+use trogon_sandbox_protocol::{AttemptLedger, held_lease_count};
 
 use crate::active_lease::{ActiveLease, route_map};
 use crate::{LeaseSandbox, VercelApi, VercelApiError, VercelExec, VercelPlan, VercelProviderError};
@@ -20,6 +21,8 @@ pub struct VercelWorkerProvider {
     pub(crate) active: Arc<Mutex<HashMap<String, ActiveLease>>>,
     gates: std::sync::Mutex<HashMap<LeaseId, Weak<Mutex<()>>>>,
     pub(crate) worker_id: std::sync::OnceLock<WorkerId>,
+    pub(crate) ledger: std::sync::OnceLock<Arc<AttemptLedger>>,
+    ready: watch::Sender<bool>,
 }
 
 impl VercelWorkerProvider {
@@ -39,7 +42,14 @@ impl VercelWorkerProvider {
             active: Arc::new(Mutex::new(HashMap::new())),
             gates: std::sync::Mutex::new(HashMap::new()),
             worker_id: std::sync::OnceLock::new(),
+            ledger: std::sync::OnceLock::new(),
+            ready: watch::channel(false).0,
         }
+    }
+
+    /// The ledger targeted dispatches are kept in, when the worker keeps one.
+    pub fn dispatch_ledger(&self) -> Option<&Arc<AttemptLedger>> {
+        self.ledger.get()
     }
 
     /// Binds the provider to the worker id it reports in leases. Binding the same id again is fine.
@@ -48,6 +58,17 @@ impl VercelWorkerProvider {
             return Err(VercelProviderError::BoundToAnotherWorker);
         }
         Ok(())
+    }
+
+    /// Marks the worker as serving every subject it announces, so heartbeats may start.
+    pub(crate) fn mark_ready(&self) {
+        self.ready.send_replace(true);
+    }
+
+    /// Waits until the worker serves every subject it announces.
+    pub async fn wait_ready(&self) {
+        let mut ready = self.ready.subscribe();
+        let _ = ready.wait_for(|ready| *ready).await;
     }
 
     pub fn exec(&self) -> &Arc<VercelExec> {
@@ -71,6 +92,12 @@ impl VercelWorkerProvider {
         match self.api.snapshot_session(session_id, None).await {
             Ok(snap) if snap.status == "failed" => SnapshotExportOutcome::Err(SnapshotExportError::Permanent {
                 message: format!("Vercel snapshot {} failed", snap.id),
+            }),
+            Ok(snap) if snap.status != "created" => SnapshotExportOutcome::Err(SnapshotExportError::Permanent {
+                message: format!(
+                    "Vercel snapshot {} reported the unrecognized status {:?}",
+                    snap.id, snap.status
+                ),
             }),
             Ok(snap) => match NativeSnapshotId::new(snap.id) {
                 Ok(id) => SnapshotExportOutcome::Native(NativeSnapshotReceipt {
@@ -219,7 +246,11 @@ impl VercelWorkerProvider {
         }
     }
 
+    /// The leases this worker holds: the ones it serves, and the ones its dispatch ledger still owns a sandbox for,
+    /// such as those a restart lost track of. Each holds a sandbox until its cleanup arrives, so the broker must not
+    /// see the capacity as free. A ledger that cannot be read leaves only the served leases counted.
     pub async fn active_lease_count(&self) -> usize {
-        self.active.lock().await.len()
+        let served: Vec<LeaseId> = self.active.lock().await.keys().map(LeaseId::new).collect();
+        held_lease_count(self.dispatch_ledger().map(AsRef::as_ref), served).await
     }
 }

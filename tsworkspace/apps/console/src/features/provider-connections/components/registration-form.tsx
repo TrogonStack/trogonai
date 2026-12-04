@@ -36,6 +36,7 @@ import {
   selectableOutputLimits,
   selectableProtocols,
 } from '../domain/labels';
+import { endpointHost } from '../domain/view';
 import { applyPreset, presets, type Preset } from '../forms/presets';
 import {
   emptyModelRow,
@@ -81,6 +82,7 @@ interface RegistrationFormProps {
   onSubmit: (draft: RegistrationDraft) => Promise<unknown>;
   submitError?: unknown;
   initialValues?: RegistrationFormValues;
+  initialPreset?: Preset;
 }
 
 function Section({
@@ -162,14 +164,9 @@ function SectionNav() {
 }
 
 function presetHint(preset: Preset): string {
+  if (preset.setupHint) return preset.setupHint;
   const { baseUrl, endpointId } = preset.values;
-  if (baseUrl) {
-    try {
-      return new URL(baseUrl).host;
-    } catch {
-      return baseUrl;
-    }
-  }
+  if (baseUrl) return endpointHost(baseUrl);
   return endpointId ? `local · ${endpointId}` : 'Blank form';
 }
 
@@ -289,9 +286,12 @@ export function RegistrationForm({
   onSubmit,
   submitError,
   initialValues = emptyRegistrationValues,
+  initialPreset,
 }: RegistrationFormProps) {
-  const [presetKey, setPresetKey] = useState('');
-  const [defaultValues, setDefaultValues] = useState(initialValues);
+  const [presetKey, setPresetKey] = useState(initialPreset?.key ?? '');
+  const [defaultValues, setDefaultValues] = useState(() =>
+    initialPreset ? applyPreset(initialValues, initialPreset) : initialValues,
+  );
 
   const form = useForm({
     defaultValues,

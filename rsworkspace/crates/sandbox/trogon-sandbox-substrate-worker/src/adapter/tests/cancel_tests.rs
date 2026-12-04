@@ -1,5 +1,7 @@
 use trogon_sandbox_contract::{ProviderKind, WorkerId};
-use trogon_sandbox_protocol::AuthorityResourceId;
+use trogon_sandbox_protocol::{
+    AuthorityHost, AuthorityHostError, AuthorityResourceId, HeldLease, PurgeOutcome as AuthorityPurgeOutcome,
+};
 
 use super::super::tests_support::{FakeControl, TestResult};
 use super::*;

@@ -30,6 +30,16 @@ impl PreviewState {
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(PREVIEW_CONNECT_TIMEOUT)
             .build()?;
+        let origin = reqwest::Url::parse(public_url).map_err(|_| PreviewConfigError::InvalidPublicUrl)?;
+        if !matches!(origin.scheme(), "http" | "https")
+            || origin.host().is_none()
+            || !origin.username().is_empty()
+            || origin.password().is_some()
+            || origin.query().is_some()
+            || origin.fragment().is_some()
+        {
+            return Err(PreviewConfigError::InvalidPublicUrl);
+        }
         Ok(Self {
             keys,
             public_url: public_url.trim_end_matches('/').to_string(),
@@ -61,10 +71,12 @@ impl PreviewState {
         port: u16,
         response: GetSandboxDomainResponse,
     ) -> Result<GetSandboxDomainResponse, PreviewGrantError> {
-        let GetSandboxDomainResponse::Available { endpoint, access, .. } = response else {
-            return Ok(response);
+        let direct = match response {
+            GetSandboxDomainResponse::Available { endpoint, access, .. } => Some((endpoint, access)),
+            GetSandboxDomainResponse::BrokerRouted => None,
+            other => return Ok(other),
         };
-        let expires_at = now_secs() + self.ttl.as_secs();
+        let expires_at = now_secs()? + self.ttl.as_secs();
         let token = self.keys.issue(&PreviewClaims {
             tenant: session.tenant.clone(),
             lease_id: lease_id.clone(),
@@ -83,11 +95,14 @@ impl PreviewState {
             self.public_url,
             encode_segment(lease_id.as_str()),
         );
-        Ok(GetSandboxDomainResponse::Available {
-            endpoint,
-            url: Some(url),
-            expires_at: Some(expires_at),
-            access,
+        Ok(match direct {
+            Some((endpoint, access)) => GetSandboxDomainResponse::Available {
+                endpoint,
+                url: Some(url),
+                expires_at: Some(expires_at),
+                access,
+            },
+            None => GetSandboxDomainResponse::PreviewOnly { url, expires_at },
         })
     }
 }

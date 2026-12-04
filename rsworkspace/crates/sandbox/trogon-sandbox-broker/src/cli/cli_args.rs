@@ -5,6 +5,9 @@ use trogon_sandbox_observability::ObservabilityArgs;
 use super::{IdempotencyBackend, QuotaBackend};
 use crate::command_logs::CommandLogRetention;
 use crate::committed_policies;
+use crate::constants::{
+    DEFAULT_PREWARM_COUNT_CAP, DEFAULT_PREWARM_CPU_CAP, DEFAULT_SNAPSHOT_BYTES_CAP, DEFAULT_SNAPSHOT_COUNT_CAP,
+};
 use crate::core::BrokerCore;
 use crate::entity_store::SandboxEntityMode;
 
@@ -39,6 +42,10 @@ pub struct Cli {
 
     #[arg(long, env = "SANDBOX_ACTIVE_LEASE_BUCKET", default_value = "sandbox-active-leases")]
     pub active_lease_bucket: String,
+
+    /// Operator-owned deployment identifier and per-worker receipt verification keys.
+    #[arg(long, env = "SANDBOX_TERMINAL_TRUST_FILE")]
+    pub terminal_trust_file: Option<std::path::PathBuf>,
 
     /// Milliseconds between orphan-lease reclamation sweeps.
     ///
@@ -92,6 +99,12 @@ pub struct Cli {
     /// three are enforced, which needs `SPICEDB_ENDPOINT` and `SPICEDB_TOKEN`.
     #[arg(long, env = "SANDBOX_INSECURE_DEV", default_value_t = false)]
     pub insecure_dev: bool,
+
+    /// Development-only: lets the broker start without a dispatch signing key, so lease dispatches
+    /// are sent unsigned. Without it a missing `SANDBOX_DISPATCH_SIGNING_KEY` or
+    /// `SANDBOX_DISPATCH_SIGNING_KEY_FILE` stops the broker at startup.
+    #[arg(long, env = "SANDBOX_ALLOW_UNSIGNED_DISPATCH", default_value_t = false)]
+    pub allow_unsigned_dispatch: bool,
 
     #[arg(long, env = "SANDBOX_AUTHZ_ENFORCE", default_value_t = true)]
     pub authz_enforce: bool,
@@ -166,15 +179,19 @@ pub struct Cli {
     #[arg(long, env = "SANDBOX_DEFAULT_ACTIVE_LEASE_CAP", default_value_t = 50)]
     pub default_active_lease_cap: u32,
 
-    #[arg(long, env = "SANDBOX_DEFAULT_SNAPSHOT_COUNT_CAP", default_value_t = 100)]
+    #[arg(long, env = "SANDBOX_DEFAULT_SNAPSHOT_COUNT_CAP", default_value_t = DEFAULT_SNAPSHOT_COUNT_CAP)]
     pub default_snapshot_count_cap: u64,
 
-    #[arg(
-        long,
-        env = "SANDBOX_DEFAULT_SNAPSHOT_BYTES_CAP",
-        default_value_t = 100 * 1024 * 1024 * 1024
-    )]
+    #[arg(long, env = "SANDBOX_DEFAULT_SNAPSHOT_BYTES_CAP", default_value_t = DEFAULT_SNAPSHOT_BYTES_CAP)]
     pub default_snapshot_bytes_cap: u64,
+
+    /// Prewarm leases a tenant may hold at once.
+    #[arg(long, env = "SANDBOX_DEFAULT_PREWARM_COUNT_CAP", default_value_t = DEFAULT_PREWARM_COUNT_CAP)]
+    pub default_prewarm_count_cap: u32,
+
+    /// CPU seconds a tenant's prewarm leases may hold in total.
+    #[arg(long, env = "SANDBOX_DEFAULT_PREWARM_CPU_CAP", default_value_t = DEFAULT_PREWARM_CPU_CAP)]
+    pub default_prewarm_cpu_cap: u64,
 
     #[arg(long, env = "SANDBOX_SNAPSHOT_REGISTRY", default_value = "snapshots.trogon.internal")]
     pub snapshot_registry: String,
@@ -184,6 +201,14 @@ pub struct Cli {
     /// exchange, so this defaults far above the transport's own default request timeout.
     #[arg(long, env = "SANDBOX_PROVIDER_DISPATCH_TIMEOUT_SECS", default_value_t = 600)]
     pub provider_dispatch_timeout_secs: u64,
+
+    /// How long a lease request waits for a targeted sandbox launch before it
+    /// answers "still launching" with a retry hint. The launch keeps going, and
+    /// the client repeats the request with the same idempotency key.
+    /// Kept under the client's 30 s fork timeout, which also covers the
+    /// fork's checkpoint.
+    #[arg(long, env = "SANDBOX_LEASE_ACQUIRE_WAIT_SECS", default_value_t = 20)]
+    pub lease_acquire_wait_secs: u64,
 
     /// Age past which a drive claim no lease backs is released by the sweeper.
     /// Raised to twice the dispatch timeout when shorter, since a grant claims
@@ -216,6 +241,13 @@ pub struct Cli {
 
     #[arg(long, env = "SANDBOX_JETSTREAM_REPLICAS", default_value_t = 3)]
     pub jetstream_replicas: usize,
+
+    /// Names this broker replica across restarts, so startup recovery takes
+    /// over only the operations an earlier process of this replica held.
+    /// Defaults to `HOSTNAME`; without either, a restart waits for its old
+    /// claims to go stale.
+    #[arg(long, env = "SANDBOX_BROKER_REPLICA_ID")]
+    pub replica_id: Option<String>,
 
     /// How the persistent sandbox entity store is used: `shadow` (default)
     /// mirrors named persistent leases into it without affecting any response,

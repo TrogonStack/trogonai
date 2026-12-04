@@ -9,14 +9,15 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 use trogon_sandbox_contract::WorkerId;
 use trogon_sandbox_protocol::{
-    AuthorityConfig, AuthorityGuard, AuthorityMode, NatsAuthorityOracle, Provider, RedispatchGuard,
-    queue_subscribe_verified, subscribe_verified,
+    AuthorityConfig, AuthorityMode, NatsAuthorityOracle, Provider, RedispatchGuard, queue_subscribe_verified,
+    serve_targeted, subscribe_verified,
 };
 use trogon_sandbox_ssh_gateway::{BridgeLimits, SshStreamBridge};
 use trogon_std::env::SystemEnv;
 
 use crate::cancel_dispatch::handle_cancel_msg;
 use crate::constants as subjects;
+use crate::daytona_targeted_host::DaytonaTargetedHost;
 use crate::lease_dispatch::handle_lease_msg;
 use crate::lease_verbs::serve_lease_verbs;
 use crate::snapshot_export::serve_snapshot_export;
@@ -26,7 +27,8 @@ use crate::{
 };
 
 /// Serves `daytona` over NATS as `worker_id` until `cancel` fires: lease dispatch, cancel, the per-lease verbs and the
-/// authority check that keeps the worker honest about what it holds.
+/// authority check that keeps the worker honest about what it holds. A provider with a dispatch ledger also serves
+/// the dispatches and cleanups addressed to this worker alone.
 pub async fn run(
     client: Client,
     js: jetstream::Context,
@@ -43,18 +45,23 @@ pub async fn run(
         &daytona,
     )))));
     let terminals = Arc::new(DaytonaTerminals::new(shell, client.clone()));
+    let targeted = DaytonaTargetedHost {
+        daytona: Arc::clone(&daytona),
+        terminals: Arc::clone(&terminals),
+    };
+    serve_targeted(&client, targeted, &cancel).await?;
     serve_terminals(&client, &terminals, &cancel);
     let mut leases = queue_subscribe_verified(&client, subjects::LEASE, subjects::LEASE_QUEUE_GROUP).await?;
     let mut cancels = subscribe_verified(&client, subjects::CANCEL).await?;
     let active = Arc::new(Mutex::new(HashMap::new()));
     let grants = Arc::new(RedispatchGuard::new());
-    let authority = AuthorityGuard::new(
+    let authority = daytona.authority_guard(
         authority_config,
         worker_id.clone(),
         Arc::new(NatsAuthorityOracle::new(client.clone(), worker_id.clone())),
-        daytona,
     );
     tokio::spawn(authority.run(cancel.clone()));
+    daytona.mark_ready();
     info!("worker ready");
     loop {
         tokio::select! {

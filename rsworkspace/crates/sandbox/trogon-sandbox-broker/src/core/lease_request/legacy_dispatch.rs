@@ -134,13 +134,21 @@ impl BrokerCore {
         }
 
         let subject = subjects::provider_dispatch(kind);
+        let signed_dispatch = match self.sign_dispatch(dispatch_payload) {
+            Ok(signed) => signed,
+            Err(error) => {
+                // Nothing was sent, so no worker can have launched.
+                self.refund_initial_quota(initial_quota_reserved, &tenant, cpu_seconds, ttl_seconds, ctx)
+                    .await;
+                warn!(%error, provider = ?kind, "lease request denied: dispatch could not be signed");
+                return LeaseResponse::Denied(LeaseError::Backend {
+                    message: format!("dispatch could not be signed: {error}"),
+                });
+            }
+        };
         let provider_reply = match self
             .bus
-            .request_with_timeout(
-                &subject,
-                self.sign_dispatch(dispatch_payload),
-                self.config.provider_dispatch_timeout,
-            )
+            .request_with_timeout(&subject, signed_dispatch, self.config.provider_dispatch_timeout)
             .await
         {
             Ok(r) => r,
@@ -193,6 +201,7 @@ impl BrokerCore {
             quota_reservation: ctx.quota_reservation.clone(),
             last_activity_at: None,
             paused_remaining_seconds: None,
+            pause_confirmed_at: None,
             freeze_in_flight: None,
             auto_paused_at: None,
             idle_pause_retry: None,
@@ -294,7 +303,7 @@ impl BrokerCore {
                 lease_id = %granted.lease_id,
                 kept_lease_id = %earlier.lease_id,
                 tenant = %tenant,
-                idempotency_key = %req.idempotency_key,
+                idempotency_key = %request_key_for_log(&req),
                 "idempotent lease request lost the race; releasing the duplicate lease"
             );
             if let Err(e) = self

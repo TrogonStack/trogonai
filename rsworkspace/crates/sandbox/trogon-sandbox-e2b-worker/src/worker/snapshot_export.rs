@@ -7,7 +7,7 @@ use trogon_sandbox_protocol::{subjects, subscribe_verified};
 
 use crate::worker::E2bWorkerError;
 use crate::worker::constants::SNAPSHOT_EXPORT_UNSUPPORTED;
-use crate::worker::reply::publish_body;
+use trogon_sandbox_protocol::publish_body;
 
 /// Answers snapshot export requests addressed to this worker with a typed unsupported error, so a caller gets a
 /// reason instead of waiting for a timeout.

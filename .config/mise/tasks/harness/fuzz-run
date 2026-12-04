@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+#MISE description="Fuzz one harness target from its committed seeds for FUZZ_SECONDS (default 600) on a nightly toolchain"
+set -euo pipefail
+
+target="${FUZZ_TARGET:?FUZZ_TARGET names the fuzz target}"
+seconds="${FUZZ_SECONDS:-600}"
+toolchain="${FUZZ_TOOLCHAIN:-nightly-2026-10-03}"
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}/rsworkspace/fuzz/trogonai-harness-fuzz"
+
+# cargo-fuzz needs nightly for the sanitizer flags, while mise pins the stable
+# toolchain everything else builds with. mise shims and wrappers reset
+# RUSTUP_TOOLCHAIN to that pin, so the nightly binaries go first on PATH and
+# cargo-fuzz runs from its install path instead of through a shim. Unless told
+# the fuzz directory, cargo-fuzz looks for it as fuzz/ beside the nearest
+# ordinary Cargo package, which here is rsworkspace.
+rustup toolchain install "$toolchain" --profile minimal --no-self-update
+nightly_bin="$(dirname "$(rustup which --toolchain "$toolchain" cargo)")"
+fuzz_command=("$(mise which cargo-fuzz)" fuzz run --fuzz-dir .)
+
+# The Markdown targets build without the protocol hosts, so they need no native
+# component engine, and take longer documents than the protocol targets.
+case "${target}" in
+  markdown_inline | markdown_stream)
+    max_len=16384
+    fuzz_command+=(--no-default-features)
+    ;;
+  *) max_len=4096 ;;
+esac
+
+export RUSTFLAGS="--cap-lints warn"
+
+mkdir -p "corpus/${target}"
+PATH="${nightly_bin}:${PATH}" RUSTUP_TOOLCHAIN="$toolchain" \
+  "${fuzz_command[@]}" "${target}" "corpus/${target}" "seeds/${target}" \
+  -- -max_total_time="${seconds}" -max_len="${max_len}" -timeout=10

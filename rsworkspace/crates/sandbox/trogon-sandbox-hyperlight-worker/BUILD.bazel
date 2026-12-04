@@ -6,5 +6,11 @@ workspace_crate(
         # These start a NATS server in a container through Docker.
         "launch": {"tags": ["requires-network"]},
         "worker": {"tags": ["requires-network"]},
+        # Reads the worker chart's values through CARGO_MANIFEST_DIR/../, relative to
+        # the runfiles root.
+        "chart_egress": {
+            "data": ["//devops/helm/charts:sandbox_chart_values"],
+            "rustc_env": {"CARGO_MANIFEST_DIR": "{package}"},
+        },
     },
 )

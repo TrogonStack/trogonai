@@ -29,9 +29,21 @@ pub fn classify_subject(subject: &str) -> Option<SignedSubject> {
     }
     match tokens.as_slice() {
         [_, _, provider, "worker", worker, "command_readiness", lease @ ..] => {
-            command_readiness(provider, worker, lease)
+            let (worker, lease) = worker_lease(provider, worker, lease)?;
+            Some(SignedSubject::WorkerCommandReadiness {
+                provider: (*provider).to_owned(),
+                worker,
+                lease,
+            })
+        }
+        [_, _, provider, "worker", worker, "checkpoint" | "reset", lease @ ..] => {
+            let (worker, lease) = worker_lease(provider, worker, lease)?;
+            Some(SignedSubject::WorkerCheckpoint { worker, lease })
         }
         [_, _, _, "purge_named"] => Some(SignedSubject::PurgeNamed),
+        [_, _, "darwin_vm", "worker", worker, "terminal_status"] => Some(SignedSubject::TerminalStatus {
+            worker: WorkerId::new(*worker).ok()?,
+        }),
         [_, _, _, "worker", _, "cleanup"] => Some(SignedSubject::Cleanup),
         [_, _, _, verb, lease @ ..]
             if LEASE_VERBS.contains(verb) && !lease.is_empty() && lease.iter().all(|token| !token.is_empty()) =>
@@ -44,7 +56,7 @@ pub fn classify_subject(subject: &str) -> Option<SignedSubject> {
     }
 }
 
-fn command_readiness(provider: &str, worker: &str, lease: &[&str]) -> Option<SignedSubject> {
+fn worker_lease(provider: &str, worker: &str, lease: &[&str]) -> Option<(WorkerId, LeaseId)> {
     let provider_ok = !provider.is_empty()
         && provider
             .bytes()
@@ -58,9 +70,5 @@ fn command_readiness(provider: &str, worker: &str, lease: &[&str]) -> Option<Sig
         })
         && lease.iter().map(|token| token.len()).sum::<usize>() + lease.len() - 1 <= MAX_READINESS_LEASE_LEN;
     let worker = WorkerId::new(worker).ok()?;
-    (provider_ok && lease_ok).then(|| SignedSubject::WorkerCommandReadiness {
-        provider: provider.to_owned(),
-        worker,
-        lease: LeaseId::new(lease.join(".")),
-    })
+    (provider_ok && lease_ok).then(|| (worker, LeaseId::new(lease.join("."))))
 }

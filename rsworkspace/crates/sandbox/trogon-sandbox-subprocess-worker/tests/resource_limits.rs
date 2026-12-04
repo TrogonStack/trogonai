@@ -1,5 +1,7 @@
 #![cfg(target_os = "linux")]
 
+mod support;
+
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::ExitStatus;
@@ -54,7 +56,7 @@ impl Outcome {
 }
 
 fn tools_available() -> bool {
-    which::which("bwrap").is_ok() && which::which("python3").is_ok()
+    which::which("bwrap").is_ok() && support::guest_visible_python().is_some()
 }
 
 fn cgroup_enforcer() -> Option<ResourceEnforcer> {
@@ -71,7 +73,7 @@ async fn run(
     let workspace = tempfile::tempdir()?;
     let backend = BubblewrapBackend::with_resource_enforcer(which::which("bwrap")?, enforcer);
     let spec = LaunchSpec {
-        binary: which::which("python3")?,
+        binary: support::guest_visible_python().ok_or("python3")?,
         args: vec!["-c".to_string(), script.to_string()],
         env: vec![],
         workspace_host_path: workspace.path().to_path_buf(),

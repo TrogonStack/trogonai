@@ -57,6 +57,7 @@ pub async fn prebuild(
         max_concurrent_leases: 0,
         router_tls: None,
         actor_cpu_millicores: resources.cpu_millicores(),
+        min_agent_protocol_version: SubstrateConfig::DEFAULT_MIN_AGENT_PROTOCOL_VERSION,
     };
 
     config

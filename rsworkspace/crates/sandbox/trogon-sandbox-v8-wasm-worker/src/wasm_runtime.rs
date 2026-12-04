@@ -25,7 +25,7 @@ use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder, Trap};
 use wasmtime_wasi::p2::bindings::sync::Command;
 use wasmtime_wasi::p2::pipe::MemoryOutputPipe;
 use wasmtime_wasi::sockets::SocketAddrUse;
-use wasmtime_wasi::{DirPerms, FilePerms, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
+use wasmtime_wasi::{FsPerms, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
 use crate::constants::{BYTES_PER_MIB, CAPTURE_BUFFER_BYTES, TRAP_RETRY};
 use crate::{CapturedOutput, GuestOutcome, WasmRuntimeError};
@@ -125,18 +125,18 @@ fn egress_check(
     }
 }
 
-fn preopen_perms(access: MountAccess) -> (DirPerms, FilePerms) {
+fn preopen_perms(access: MountAccess) -> FsPerms {
     match access {
-        MountAccess::ReadOnly => (DirPerms::READ, FilePerms::READ),
-        MountAccess::ReadWrite => (DirPerms::all(), FilePerms::all()),
+        MountAccess::ReadOnly => FsPerms::ReadOnly,
+        MountAccess::ReadWrite => FsPerms::ReadWrite,
     }
 }
 
 fn apply_capability_grant(builder: &mut WasiCtxBuilder, grant: &WasmCapabilityGrant) -> Result<(), WasmRuntimeError> {
     for preopen in &grant.preopens {
-        let (dir_perms, file_perms) = preopen_perms(preopen.access());
+        let perms = preopen_perms(preopen.access());
         builder
-            .preopened_dir(preopen.host_dir(), preopen.guest_path(), dir_perms, file_perms)
+            .preopened_dir(preopen.host_dir(), preopen.guest_path(), perms)
             .map_err(WasmRuntimeError::setup)?;
     }
 

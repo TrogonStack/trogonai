@@ -35,7 +35,7 @@ async fn release_then_purge_cleans_once_and_discards_later() -> TestResult {
     rig.lease_targeted("lease-1", "attempt-1").await?;
     let release = rig
         .provider
-        .cleanup_dispatch(&cleanup_request(&rig, "lease-1", "attempt-1", "release")?)
+        .cleanup_dispatch(&cleanup_request(&rig, "lease-1", "attempt-1", "release")?, None)
         .await;
     assert!(matches!(
         release,
@@ -54,12 +54,12 @@ async fn release_then_purge_cleans_once_and_discards_later() -> TestResult {
         .count();
     let again = rig
         .provider
-        .cleanup_dispatch(&cleanup_request(&rig, "lease-1", "attempt-1", "release")?)
+        .cleanup_dispatch(&cleanup_request(&rig, "lease-1", "attempt-1", "release")?, None)
         .await;
     assert!(matches!(again, ProviderCleanupResponse::Cleaned { .. }));
     let purge = rig
         .provider
-        .cleanup_dispatch(&cleanup_request(&rig, "lease-1", "attempt-1", "purge")?)
+        .cleanup_dispatch(&cleanup_request(&rig, "lease-1", "attempt-1", "purge")?, None)
         .await;
     assert!(matches!(
         purge,
@@ -95,7 +95,7 @@ async fn cleanup_finds_a_sandbox_whose_create_reply_was_lost() -> TestResult {
     rig.plant("sb-lost", "lease-1", "attempt-1");
     let response = rig
         .provider
-        .cleanup_dispatch(&cleanup_request(&rig, "lease-1", "attempt-1", "release")?)
+        .cleanup_dispatch(&cleanup_request(&rig, "lease-1", "attempt-1", "release")?, None)
         .await;
     assert!(matches!(response, ProviderCleanupResponse::Cleaned { .. }));
     assert!(rig.space.state().sandboxes.is_empty());
@@ -111,14 +111,14 @@ async fn cleanup_cannot_tell_which_sandbox_when_there_is_none_or_many() -> TestR
     assert!(rig.provider.lease_dispatch(&payload).await.is_err());
     let none = rig
         .provider
-        .cleanup_dispatch(&cleanup_request(&rig, "lease-1", "attempt-1", "release")?)
+        .cleanup_dispatch(&cleanup_request(&rig, "lease-1", "attempt-1", "release")?, None)
         .await;
     assert!(failed(&none).contains("ambiguous"));
     rig.plant("sb-a", "lease-1", "attempt-1");
     rig.plant("sb-b", "lease-1", "attempt-1");
     let many = rig
         .provider
-        .cleanup_dispatch(&cleanup_request(&rig, "lease-1", "attempt-1", "release")?)
+        .cleanup_dispatch(&cleanup_request(&rig, "lease-1", "attempt-1", "release")?, None)
         .await;
     assert!(failed(&many).contains("ambiguous"));
     Ok(())
@@ -142,7 +142,7 @@ async fn cleanup_refuses_a_sandbox_the_lease_does_not_own() -> TestResult {
         .await?;
     let response = rig
         .provider
-        .cleanup_dispatch(&cleanup_request(&rig, "lease-1", "attempt-1", "release")?)
+        .cleanup_dispatch(&cleanup_request(&rig, "lease-1", "attempt-1", "release")?, None)
         .await;
     assert!(failed(&response).contains("different backend attempt"));
     Ok(())
@@ -164,7 +164,7 @@ async fn cleanup_refuses_a_receipt_that_is_not_a_safe_id() -> TestResult {
         .await?;
     let response = rig
         .provider
-        .cleanup_dispatch(&cleanup_request(&rig, "lease-1", "attempt-1", "release")?)
+        .cleanup_dispatch(&cleanup_request(&rig, "lease-1", "attempt-1", "release")?, None)
         .await;
     assert!(!failed(&response).is_empty());
     Ok(())
@@ -177,7 +177,7 @@ async fn cleanup_reports_a_sandbox_that_will_not_go() -> TestResult {
     rig.space.state().delete_status = Some(400);
     let response = rig
         .provider
-        .cleanup_dispatch(&cleanup_request(&rig, "lease-1", "attempt-1", "release")?)
+        .cleanup_dispatch(&cleanup_request(&rig, "lease-1", "attempt-1", "release")?, None)
         .await;
     assert!(!failed(&response).is_empty());
     Ok(())
@@ -194,7 +194,7 @@ async fn a_cancel_that_races_a_create_leaves_nothing_behind() -> TestResult {
     tokio::time::sleep(Duration::from_millis(60)).await;
     let response = rig
         .provider
-        .cleanup_dispatch(&cleanup_request(&rig, "lease-1", "attempt-1", "release")?)
+        .cleanup_dispatch(&cleanup_request(&rig, "lease-1", "attempt-1", "release")?, None)
         .await;
     assert!(create.await?.is_err());
     assert!(rig.space.state().sandboxes.is_empty());
@@ -239,7 +239,7 @@ async fn a_cancel_after_the_sandbox_exists_deletes_it() -> TestResult {
     tokio::time::sleep(Duration::from_millis(60)).await;
     let response = rig
         .provider
-        .cleanup_dispatch(&cleanup_request(&rig, "lease-1", "attempt-1", "release")?)
+        .cleanup_dispatch(&cleanup_request(&rig, "lease-1", "attempt-1", "release")?, None)
         .await;
     let created = create.await?;
     assert!(created.is_err());
@@ -302,6 +302,10 @@ async fn recovery_records_the_receipt_of_a_sandbox_from_an_earlier_run() -> Test
             .iter()
             .any(|state| state.receipt.is_some() && state.phase != AttemptPhase::Cleaned)
     );
+    let lost = rig.provider.dispatch_ledger().lost_leases().await?;
+    assert_eq!(lost.len(), 1);
+    assert_eq!(lost[0].identity.lease_id.as_str(), "lease-1");
+    assert!(lost[0].backend_cleaned, "the deleted sandbox is recorded gone");
     Ok(())
 }
 
@@ -311,6 +315,23 @@ async fn recovery_fails_when_spaces_listing_fails() -> TestResult {
     rig.space.state().list_status = Some(400);
     assert!(rig.provider.recover().await.is_err());
     assert!(rig.provider.shutdown().await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn shutdown_reports_a_dispatched_lease_lost_with_its_sandbox_gone() -> TestResult {
+    let rig = Rig::start().await?;
+    let worker = rig.worker();
+    rig.provider
+        .lease_dispatch(&dispatch("lease-1", Some((&worker, "attempt-1")))?)
+        .await?;
+    rig.provider.shutdown().await?;
+    assert!(rig.space.state().sandboxes.is_empty());
+    let lost = rig.provider.dispatch_ledger().lost_leases().await?;
+    assert_eq!(lost.len(), 1);
+    assert_eq!(lost[0].identity.lease_id.as_str(), "lease-1");
+    assert!(lost[0].backend_cleaned);
+    assert!(lost[0].receipt.is_some(), "a lost lease keeps its receipt");
     Ok(())
 }
 
@@ -356,5 +377,71 @@ async fn cancelling_a_create_that_has_a_sandbox_deletes_it() -> TestResult {
     assert!(create.await?.is_err());
     assert!(rig.space.state().sandboxes.is_empty());
     assert_eq!(rig.provider.current_leases().await, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_repeated_targeted_dispatch_returns_the_same_receipt_without_a_second_create() -> TestResult {
+    let rig = Rig::start().await?;
+    let payload = dispatch("lease-1", Some((&rig.worker(), "attempt-1")))?;
+
+    let first = rig.provider.lease_dispatch(&payload).await?;
+    let second = rig.provider.lease_dispatch(&payload).await?;
+
+    assert_eq!(first, second);
+    assert_eq!(rig.space.state().create_bodies.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_targeted_dispatch_after_its_cleanup_is_refused_without_creating() -> TestResult {
+    let rig = Rig::start().await?;
+    let payload = dispatch("lease-1", Some((&rig.worker(), "attempt-1")))?;
+    rig.provider.lease_dispatch(&payload).await?;
+    let release = rig
+        .provider
+        .cleanup_dispatch(&cleanup_request(&rig, "lease-1", "attempt-1", "release")?, None)
+        .await;
+    assert!(
+        matches!(release, ProviderCleanupResponse::Cleaned { .. }),
+        "{release:?}"
+    );
+
+    let again = rig.provider.lease_dispatch(&payload).await;
+
+    assert!(
+        matches!(
+            again,
+            Err(SpaceProviderError::Ledger(
+                trogon_sandbox_protocol::AttemptLedgerError::Cancelled
+            ))
+        ),
+        "{again:?}"
+    );
+    assert_eq!(rig.space.state().create_bodies.len(), 1);
+    assert!(rig.space.state().sandboxes.is_empty());
+    Ok(())
+}
+
+/// The ledger gives a lease id one attempt per worker, so an old attempt can never gain authority over a later
+/// sandbox for the same lease.
+#[tokio::test]
+async fn a_new_attempt_for_a_released_lease_is_refused_without_creating() -> TestResult {
+    let rig = Rig::start().await?;
+    let worker = rig.worker();
+    rig.provider
+        .lease_dispatch(&dispatch("lease-1", Some((&worker, "attempt-1")))?)
+        .await?;
+    rig.provider
+        .cleanup_dispatch(&cleanup_request(&rig, "lease-1", "attempt-1", "release")?, None)
+        .await;
+
+    let second = rig
+        .provider
+        .lease_dispatch(&dispatch("lease-1", Some((&worker, "attempt-2")))?)
+        .await;
+
+    assert!(matches!(second, Err(SpaceProviderError::Ledger(_))), "{second:?}");
+    assert_eq!(rig.space.state().create_bodies.len(), 1);
     Ok(())
 }

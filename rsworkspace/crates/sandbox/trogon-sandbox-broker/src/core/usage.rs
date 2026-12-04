@@ -75,7 +75,11 @@ impl BrokerCore {
             total.paused_seconds = total.paused_seconds.saturating_add(usage.paused_seconds);
             total.suspended_seconds = total.suspended_seconds.saturating_add(usage.suspended_seconds);
         };
-        for record in records.iter().filter(|r| r.tenant == req.tenant) {
+        for record in records
+            .iter()
+            .filter(|r| r.tenant == req.tenant)
+            .filter(|r| !matches!(r.status, LeaseStatus::Released | LeaseStatus::Failed))
+        {
             let entry = by_lease
                 .remove(record.lease_id.as_str())
                 .unwrap_or_else(|| UsageEntry::new(record));
@@ -130,30 +134,18 @@ impl BrokerCore {
                 in_use,
             }
         });
-        let (cpu_used, cpu_cap, wall_used, wall_cap, lease_cap) = match &quota {
-            Some(q) => (
-                q.cpu_seconds_used,
-                q.cap_cpu_seconds,
-                q.wall_seconds_used,
-                q.cap_wall_seconds,
-                q.active_lease_cap,
-            ),
-            None => (
-                0,
-                self.config.default_cpu_cap,
-                0,
-                self.config.default_wall_cap,
-                self.config.default_active_lease_cap,
-            ),
-        };
+        let limits = self.quota_limits();
+        let (cpu_used, wall_used) = quota
+            .as_ref()
+            .map_or((0, 0), |q| (q.cpu_seconds_used, q.wall_seconds_used));
         GetAccountLimitsResponse::Limits {
             limits: AccountLimits {
                 active_leases: live.len() as u32,
-                max_active_leases: lease_cap,
+                max_active_leases: limits.active,
                 cpu_seconds_used: cpu_used,
-                cpu_seconds_cap: cpu_cap,
+                cpu_seconds_cap: limits.cpu,
                 wall_seconds_used: wall_used,
-                wall_seconds_cap: wall_cap,
+                wall_seconds_cap: limits.wall,
                 max_cpu_seconds_per_request: limit
                     .as_ref()
                     .map(|l| l.max_cpu_seconds_per_request)

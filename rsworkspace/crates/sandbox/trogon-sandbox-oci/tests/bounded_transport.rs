@@ -26,7 +26,7 @@ fn client_with_credentials(registry: &str, extra_insecure: &[&str]) -> Result<Oc
         RegistryHost::new(registry)?,
         RegistryCredentials::new("test", SecretString::from("secret")),
     )]);
-    Ok(OciClient::new(config))
+    Ok(OciClient::new(config)?)
 }
 
 async fn refuses_before_eof(token: bool) -> TestResult {

@@ -1,13 +1,20 @@
 //! The lease lifecycle: one microVM per lease, from a rootfs copy to a bound guest agent.
 
+mod checkpoint_error;
 mod constants;
 mod guest_lifecycle;
+mod lease_loss;
+mod resource_cleanup;
 mod retained_snapshots;
+mod targeted_cleanup;
+pub use checkpoint_error::CheckpointError;
+use checkpoint_error::failed;
 use constants::NO_TTL_RESERVATION_SPAN;
 use guest_lifecycle::*;
+pub use lease_loss::LeaseLoss;
+use lease_loss::LossReport;
 
 use std::collections::HashMap;
-use std::fmt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -18,11 +25,11 @@ use tracing::{info, warn};
 use trogon_sandbox_actor_agent::{BindLeaseRequest, GuestEntropySeed};
 use trogon_sandbox_contract::{
     ArtifactType, Digest, LeaseError, LeaseId, LeaseRequest, NetworkPolicy, NetworkPolicyUpdateResponse, ProviderKind,
-    RunCommandRequest, RunCommandResponse, SnapshotExportError,
+    RunCommandRequest, RunCommandResponse,
 };
 use trogon_sandbox_contract::{ProviderLease, SandboxPhase};
 use trogon_sandbox_protocol::ProviderError as ProviderFailure;
-use trogon_sandbox_protocol::{LifecycleEmitter, Provider, run_phase};
+use trogon_sandbox_protocol::{LifecycleEmitter, LostBackend, Provider, run_phase};
 
 use crate::agent::{DiscardChunks, GuestAgent};
 use crate::api::FirecrackerApi;
@@ -49,57 +56,11 @@ impl EmitterFactory {
     }
 }
 
-/// Why a lease this worker granted can no longer be served.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LeaseLoss {
-    /// The VMM exited while the lease was still held.
-    VmExited { status: String },
-    /// A previous run of this worker started the VM, and VMs are not handed over.
-    WorkerRestarted,
-    /// The worker shut down, taking its VMs with it.
-    WorkerStopped,
-}
-
-impl fmt::Display for LeaseLoss {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::VmExited { status } => write!(f, "the microVM stopped unexpectedly ({status})"),
-            Self::WorkerRestarted => write!(f, "the worker restarted and reclaimed the microVM"),
-            Self::WorkerStopped => write!(f, "the worker shut down and stopped the microVM"),
-        }
-    }
-}
-
 /// Told about every lease that ends without being cancelled, so whoever granted it can
 /// release it instead of waiting for its TTL.
 #[async_trait]
 pub trait LeaseLossSink: Send + Sync {
     async fn lost(&self, lease_id: &LeaseId, loss: &LeaseLoss);
-}
-
-/// Why a running lease could not be checkpointed.
-#[derive(Debug, thiserror::Error)]
-pub enum CheckpointError {
-    #[error("this worker does not hold the lease")]
-    NotHeld,
-    #[error("{0}")]
-    Unsupported(String),
-    #[error("checkpointing the microVM failed: {0}")]
-    Failed(String),
-}
-
-impl CheckpointError {
-    pub fn to_wire(&self) -> SnapshotExportError {
-        let message = self.to_string();
-        match self {
-            Self::Unsupported(_) => SnapshotExportError::Unsupported { message },
-            Self::NotHeld | Self::Failed(_) => SnapshotExportError::Permanent { message },
-        }
-    }
-}
-
-fn failed(error: impl fmt::Display) -> CheckpointError {
-    CheckpointError::Failed(error.to_string())
 }
 
 /// What a verb for a lease can reach on this worker.
@@ -127,7 +88,10 @@ struct ActiveVm {
 
 #[derive(Default)]
 struct StartupRecovery {
-    lock: Option<crate::state::StateDirectoryLock>,
+    lock: Option<crate::state::DirectoryLock>,
+    /// Taken before sweeping half-written checkpoints, so a second worker pointed at the
+    /// same snapshot directory fails to start instead of losing a checkpoint mid-write.
+    snapshot_lock: Option<crate::state::DirectoryLock>,
     ready: bool,
 }
 
@@ -159,19 +123,19 @@ pub struct FirecrackerProvider {
 }
 
 impl FirecrackerProvider {
-    pub fn new(config: FirecrackerConfig, launcher: Arc<dyn VmLauncher>) -> Self {
+    pub fn new(config: FirecrackerConfig, launcher: Arc<dyn VmLauncher>) -> Result<Self, trogon_sandbox_oci::OciError> {
         let resources = Arc::new(crate::attempt_resources::AttemptResources::new(
             config.state_dir.as_path().to_path_buf(),
         ));
         let slots = Arc::new(Semaphore::new(config.max_concurrent_leases as usize));
         let warm_pool = Mutex::new(crate::warm_pool::WarmPool::new(config.warm_pool.clone()));
-        let oci = Arc::new(trogon_sandbox_oci::OciClient::new(Default::default()));
+        let oci = Arc::new(trogon_sandbox_oci::OciClient::new(Default::default())?);
         let images = config
             .oci_rootfs
             .clone()
             .map(|config| crate::rootfs::ImageCache::new(config, Arc::clone(&oci)));
         let snapshots = config.snapshots.clone().map(crate::snapshot::SnapshotStore::new);
-        Self {
+        Ok(Self {
             resources,
             snapshots,
             checkpoints: Mutex::new(()),
@@ -191,7 +155,7 @@ impl FirecrackerProvider {
             retained: tokio::sync::OnceCell::new(),
             lease_gates: Default::default(),
             committed_fence: None,
-        }
+        })
     }
 
     pub fn with_lifecycle_stream(mut self, js: async_nats::jetstream::Context) -> Self {
@@ -214,24 +178,6 @@ impl FirecrackerProvider {
         match &self.snapshots {
             Some(store) => store.digests().await,
             None => Vec::new(),
-        }
-    }
-    pub async fn answers_for(&self, lease: &LeaseId) -> bool {
-        self.active.lock().await.contains_key(lease.as_str()) || self.losses.lock().await.contains_key(lease.as_str())
-    }
-    pub async fn access(&self, lease: &LeaseId) -> LeaseAccess {
-        if let Some(loss) = self.losses.lock().await.get(lease.as_str()).cloned() {
-            return LeaseAccess::Lost(loss);
-        }
-        match self.active.lock().await.get(lease.as_str()) {
-            Some(vm) => LeaseAccess::Live(vm.agent.clone()),
-            None => LeaseAccess::NotHeld,
-        }
-    }
-    async fn record_loss(&self, lease: &LeaseId, loss: LeaseLoss) {
-        self.losses.lock().await.insert(lease.as_str().to_owned(), loss.clone());
-        if let Some(sink) = &self.loss_sink {
-            sink.lost(lease, &loss).await;
         }
     }
     async fn recover_network(&self, dir: &VmDir) -> anyhow::Result<()> {
@@ -321,6 +267,10 @@ impl FirecrackerProvider {
 
     pub async fn dispatch_ledger(&self) -> anyhow::Result<&Arc<trogon_sandbox_protocol::AttemptLedger>> {
         self.recover_stale().await?;
+        self.open_dispatch_ledger().await
+    }
+
+    async fn open_dispatch_ledger(&self) -> anyhow::Result<&Arc<trogon_sandbox_protocol::AttemptLedger>> {
         self.dispatch_ledger
             .get_or_try_init(|| async {
                 Ok(Arc::new(trogon_sandbox_protocol::AttemptLedger::open(
@@ -352,149 +302,20 @@ impl FirecrackerProvider {
             target,
         };
         ledger
-            .dispatch(&identity, || async {
-                let receipt = lease_of(payload.lease_id.as_str(), &payload.lease_id)
-                    .map_err(anyhow::Error::into_boxed_dyn_error)?;
-                ledger
-                    .record_backend_receipt(&identity, receipt)
-                    .await
-                    .map_err(Box::<dyn std::error::Error + Send + Sync>::from)?;
-                self.lease_inner_for_attempt(&payload.request, &payload.lease_id, Some(&identity))
-                    .await
-                    .map_err(Box::<dyn std::error::Error + Send + Sync>::from)
+            .dispatch(&identity, &payload.request.tenant, || async {
+                let receipt = lease_of(payload.lease_id.as_str(), &payload.lease_id)?;
+                ledger.record_backend_receipt(&identity, receipt).await?;
+                Ok::<_, anyhow::Error>(
+                    self.lease_inner_for_attempt(&payload.request, &payload.lease_id, Some(&identity))
+                        .await?,
+                )
             })
             .await
-            .map_err(|error| match error {
-                trogon_sandbox_protocol::AttemptLedgerError::Allocation(source) => {
-                    match source.downcast::<ProviderError>() {
-                        Ok(refusal) => anyhow::Error::from(*refusal),
-                        Err(source) => anyhow::Error::from_boxed(source),
-                    }
-                }
-                other => anyhow::Error::from(other),
+            // The heartbeat advertises lease epochs, so the grant carries the epoch it was dispatched under.
+            .map(|mut lease| {
+                lease.epoch = identity.target.epoch;
+                lease
             })
-    }
-
-    pub async fn cleanup_dispatch(
-        &self,
-        request: &trogon_sandbox_contract::ProviderCleanupRequest,
-    ) -> trogon_sandbox_contract::ProviderCleanupResponse {
-        let ledger = match self.dispatch_ledger().await {
-            Ok(ledger) => ledger,
-            Err(error) => {
-                return trogon_sandbox_contract::ProviderCleanupResponse::Failed {
-                    identity: request.identity.clone(),
-                    message: error.to_string(),
-                };
-            }
-        };
-        let response = ledger.cleanup(request, |state| self.cleanup_resource(state)).await;
-        if matches!(
-            response,
-            trogon_sandbox_contract::ProviderCleanupResponse::Cleaned { .. }
-        ) {
-            let keep = if request.intent == trogon_sandbox_contract::CancelIntent::Release {
-                self.has_retained_record(&request.identity.lease_id)
-                    .await
-                    .unwrap_or(true)
-            } else {
-                false
-            };
-            if !keep && let Err(error) = self.resources.forget(&request.identity).await {
-                warn!(%error, "completed VM resource proof remains pending removal");
-            }
-        }
-        response
-    }
-
-    async fn cleanup_resource(&self, state: trogon_sandbox_protocol::CleanupState) -> anyhow::Result<()> {
-        let lease = &state.identity.lease_id;
-        let _gate = self.lease_gates.lock(lease).await;
-        if state.backend_cleaned {
-            let resource = self.resources.read_optional(&state.identity).await?;
-            if state.intent == trogon_sandbox_contract::CancelIntent::Purge
-                && resource.as_ref().is_none_or(|resource| resource.effects_started)
-            {
-                self.purge_retained_locked(lease, resource.as_ref()).await?;
-            }
-            return Ok(());
-        }
-        let resource = self.resources.read(&state.identity).await?;
-        if let Some(receipt) = &state.receipt {
-            anyhow::ensure!(
-                receipt.sandbox_id.as_str() == lease.as_str(),
-                "attempt backend identity mismatch"
-            );
-        }
-        if !resource.effects_started {
-            anyhow::ensure!(
-                !self
-                    .active
-                    .lock()
-                    .await
-                    .get(lease.as_str())
-                    .is_some_and(|vm| vm.resource.as_ref().is_some_and(|held| held.same_resource(&resource))),
-                "no-effect receipt contradicts a live allocation"
-            );
-            self.resources.complete(&resource).await?;
-            return Ok(());
-        }
-        if resource.settled {
-            let mut active = self.active.lock().await;
-            if active
-                .get(lease.as_str())
-                .is_some_and(|vm| vm.resource.as_ref().is_some_and(|held| held.same_resource(&resource)))
-            {
-                anyhow::ensure!(
-                    active[lease.as_str()].process.exit().status().is_some(),
-                    "completed VM still has an unresolved process handle"
-                );
-                active.remove(lease.as_str());
-            }
-            drop(active);
-        } else {
-            let held = self.active.lock().await.get(lease.as_str()).map(|vm| {
-                (
-                    vm.resource.clone(),
-                    vm.dir.clone(),
-                    vm.process.exit().status().is_some(),
-                )
-            });
-            if let Some((current, dir, exited)) = held {
-                anyhow::ensure!(
-                    current.as_ref().is_some_and(|current| current.same_resource(&resource)),
-                    "lease is held by another VM resource incarnation"
-                );
-                if dir.as_path().exists() {
-                    self.resources.confirm_directory(&dir, &resource).await?;
-                } else {
-                    anyhow::ensure!(exited, "VM directory absence does not prove process completion");
-                }
-                match state.intent {
-                    trogon_sandbox_contract::CancelIntent::Release => self.cancel_locked(lease).await?,
-                    trogon_sandbox_contract::CancelIntent::Purge => {
-                        self.purge_retained_locked(lease, Some(&resource)).await?;
-                        self.purge_locked(lease).await?;
-                    }
-                }
-            } else {
-                let dir = self.launcher.vm_dir(&self.config.state_dir, lease)?;
-                self.resources.confirm_directory(&dir, &resource).await?;
-                reap_orphan(&dir).await?;
-                self.recover_network(&dir).await?;
-                self.launcher.cleanup(&dir).await?;
-                dir.remove().await?;
-                self.resources.complete(&resource).await?;
-            }
-        }
-        if state.intent == trogon_sandbox_contract::CancelIntent::Purge {
-            self.purge_retained_locked(lease, Some(&resource)).await?;
-        }
-        anyhow::ensure!(
-            self.resources.read(&state.identity).await?.settled,
-            "VM resource cleanup is not positively settled"
-        );
-        Ok(())
     }
 
     async fn has_retained_record(&self, lease: &LeaseId) -> anyhow::Result<bool> {
@@ -565,7 +386,7 @@ impl FirecrackerProvider {
                 Arc::clone(&self.losses),
                 Arc::clone(&self.launcher),
                 Arc::clone(&self.lease_gates),
-                self.loss_sink.clone(),
+                self.loss_report(),
                 self.lifecycle.clone(),
                 self.resources.clone(),
                 lease,
@@ -613,7 +434,12 @@ impl FirecrackerProvider {
             return Ok(0);
         }
         if startup.lock.is_none() {
-            startup.lock = Some(crate::state::StateDirectoryLock::acquire(&self.config.state_dir).await?);
+            startup.lock = Some(crate::state::DirectoryLock::acquire(self.config.state_dir.as_path()).await?);
+        }
+        if startup.snapshot_lock.is_none()
+            && let Some(snapshots) = &self.config.snapshots
+        {
+            startup.snapshot_lock = Some(crate::state::DirectoryLock::acquire(snapshots.dir.as_path()).await?);
         }
         let dirs = stale_dirs(&self.config.state_dir)
             .await
@@ -659,10 +485,22 @@ impl FirecrackerProvider {
             }
             cleaned += 1;
         }
+        if let Some(snapshots) = &self.snapshots {
+            // A writer that died mid-checkpoint leaves its staging directory behind; nothing
+            // can restore from it, so it would only hold disk until removed.
+            snapshots.discard_unfinished().await;
+        }
         startup.ready = true;
         drop(startup);
+        if !reclaimed.is_empty() {
+            // Opened now so each reclaimed lease is recorded gone and reported to the broker.
+            self.open_dispatch_ledger()
+                .await
+                .map_err(|error| ProviderError::Launch(format!("opening the dispatch ledger: {error}")))?;
+        }
         for lease in reclaimed {
-            self.record_loss(&lease, LeaseLoss::WorkerRestarted).await;
+            self.record_loss(&lease, LeaseLoss::WorkerRestarted, LostBackend::Gone)
+                .await;
         }
         Ok(cleaned)
     }
@@ -670,12 +508,16 @@ impl FirecrackerProvider {
     /// Stops every VM this worker holds. Called on shutdown, since a restarted worker does
     /// not adopt VMs and would only delete their directories.
     pub async fn shutdown(&self) {
-        let held: Vec<String> = self.active.lock().await.keys().cloned().collect();
-        for id in held {
-            if let Err(e) = self.cancel_inner(&LeaseId::new(id.clone())).await {
-                warn!(lease_id = %id, error = %e, "releasing a lease on shutdown failed");
-            }
-            self.record_loss(&LeaseId::new(id), LeaseLoss::WorkerStopped).await;
+        let held: Vec<LeaseId> = self.active.lock().await.keys().cloned().map(LeaseId::new).collect();
+        for lease in held {
+            let backend = match self.cancel_inner(&lease).await {
+                Ok(()) => LostBackend::Gone,
+                Err(e) => {
+                    warn!(lease_id = %lease, error = %e, "releasing a lease on shutdown failed");
+                    LostBackend::Unknown
+                }
+            };
+            self.record_loss(&lease, LeaseLoss::WorkerStopped, backend).await;
         }
     }
 
@@ -840,12 +682,12 @@ impl FirecrackerProvider {
     }
 
     fn watch(&self, lease: LeaseId, generation: u64, exit: VmExit) {
-        let (active, losses, launcher, gates, sink, lifecycle, resources) = (
+        let (active, losses, launcher, gates, report, lifecycle, resources) = (
             self.active.clone(),
             self.losses.clone(),
             self.launcher.clone(),
             self.lease_gates.clone(),
-            self.loss_sink.clone(),
+            self.loss_report(),
             self.lifecycle.clone(),
             self.resources.clone(),
         );
@@ -855,7 +697,7 @@ impl FirecrackerProvider {
                 losses,
                 launcher,
                 gates,
-                sink,
+                report,
                 lifecycle,
                 resources,
                 lease,
@@ -1148,7 +990,7 @@ impl FirecrackerProvider {
                     .map_err(ProviderError::from)?;
             }
             let agent = GuestAgent::new(VsockEndpoint::new(dir.vsock_socket(), self.config.agent_port))
-                .with_env(&trogon_std::env::SystemEnv);
+                .with_min_agent_protocol_version(self.config.min_agent_protocol_version);
             agent
                 .wait_ready(self.config.boot_timeout)
                 .await

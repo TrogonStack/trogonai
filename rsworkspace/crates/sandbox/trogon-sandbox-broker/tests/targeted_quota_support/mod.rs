@@ -1,5 +1,9 @@
 //! Shared body of the targeted quota tests: a real broker process and NATS server,
 //! a synthetic worker that grants no native resource, and signed assigned dispatch.
+#![allow(
+    dead_code,
+    reason = "shared test support; the lost-lease binary ends its lease another way"
+)]
 
 use std::collections::{BTreeMap, HashMap};
 use std::error::Error;
@@ -18,15 +22,16 @@ use trogon_sandbox_broker::default_capability_profile::default_capability_profil
 use trogon_sandbox_broker::image_policy::{NatsKvImageAllowList, TenantImagePolicy};
 use trogon_sandbox_broker::quota::{NatsKvQuotaStore, QuotaRecord, quota_kv_key_for_month};
 use trogon_sandbox_contract::{
-    CancelLeaseResponse, CapabilitySupport, DispatchAuth, IsolationTier, LeaseEpoch, LeaseId, LeasePersistence,
-    LeaseRequest, LeaseRequestKey, LeaseResponse, ListCapabilitiesResponse, OciImageRef, ProviderCleanupRequest,
+    CancelLeaseResponse, CapabilitySupport, DispatchAuth, DispatchTarget, IsolationTier, LeaseAttemptIdentity,
+    LeaseEpoch, LeaseId, LeasePersistence, LeaseReleased, LeaseReleasedReason, LeaseRequest, LeaseRequestKey,
+    LeaseResponse, ListCapabilitiesResponse, LostLeaseAnswer, LostLeaseOutcome, OciImageRef, ProviderCleanupRequest,
     ProviderCleanupResponse, ProviderDispatchPayload, ProviderKind, ProviderLease, SandboxId, SandboxImage,
-    SandboxSpec, SandboxSpecParts, SandboxTags, TenantId, WorkerCapabilities, WorkerCapacity, WorkerDispatchProtocol,
-    WorkerHeartbeat, WorkerId, WorkspaceSource,
+    SandboxSpec, SandboxSpecParts, SandboxTags, TenantId, WorkerAuthorityRequest, WorkerAuthorityResponse,
+    WorkerCapabilities, WorkerCapacity, WorkerDispatchProtocol, WorkerHeartbeat, WorkerId, WorkspaceSource,
 };
 use trogon_sandbox_protocol::subjects::{
-    CAPABILITY_LIST_REQUEST, LEASE_REQUEST, lease_cancel, provider_dispatch, worker_cleanup, worker_dispatch,
-    worker_heartbeat,
+    CAPABILITY_LIST_REQUEST, LEASE_REQUEST, lease_cancel, lease_released, provider_dispatch, worker_authority_check,
+    worker_cleanup, worker_dispatch, worker_heartbeat,
 };
 use trogon_sandbox_protocol::{
     AUTH_FIELD, DispatchSigner, DispatchVerifier, ENV_SIGNING_KEY, ENV_SIGNING_KEY_ID, EnforcementMode, EpochMode,
@@ -46,6 +51,15 @@ const SIGNING_KEY_ID: &str = "quota-proof";
 const TENANT: &str = "assigned-quota-tenant";
 const IMAGE: &str = "base";
 
+/// How the scenario ends the granted lease.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Ending {
+    /// A client cancels it.
+    Cancel,
+    /// The worker reports it lost on its authority check.
+    LostReport,
+}
+
 /// What differs between the providers this scenario runs for.
 pub struct Scenario {
     pub provider: ProviderKind,
@@ -56,12 +70,16 @@ pub struct Scenario {
 }
 
 /// Kills the broker process when the test ends, however it ends.
-struct Broker(Child);
+struct Broker {
+    child: Child,
+    /// The empty home the broker runs with, removed once the broker is gone.
+    _home: tempfile::TempDir,
+}
 
 impl Broker {
     /// How the broker ended, when it has.
     fn exit(&mut self) -> Option<String> {
-        match self.0.try_wait() {
+        match self.child.try_wait() {
             Ok(Some(status)) => Some(status.to_string()),
             Ok(None) => None,
             Err(error) => Some(error.to_string()),
@@ -71,8 +89,8 @@ impl Broker {
 
 impl Drop for Broker {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 
@@ -293,13 +311,10 @@ fn quota_diagnostic(record: Option<&QuotaRecord>) -> String {
     match record {
         None => "record absent".to_string(),
         Some(record) => format!(
-            "cpu {}/{} wall {}/{} active {}/{} pending {}",
+            "cpu {} wall {} active {} pending {}",
             record.cpu_seconds_used,
-            record.cap_cpu_seconds,
             record.wall_seconds_used,
-            record.cap_wall_seconds,
             record.active_leases,
-            record.active_lease_cap,
             record.pending_attempt.is_some(),
         ),
     }
@@ -307,6 +322,75 @@ fn quota_diagnostic(record: Option<&QuotaRecord>) -> String {
 
 fn usage(record: &QuotaRecord) -> (u32, u32, u32) {
     (record.cpu_seconds_used, record.wall_seconds_used, record.active_leases)
+}
+
+async fn ask_authority(client: &Client, request: &WorkerAuthorityRequest) -> Result<WorkerAuthorityResponse, Fault> {
+    let message = client
+        .send_request(
+            worker_authority_check(&request.worker_id),
+            async_nats::Request::new()
+                .payload(serde_json::to_vec(request)?.into())
+                .timeout(Some(WAIT)),
+        )
+        .await?;
+    Ok(serde_json::from_slice(&message.payload)?)
+}
+
+/// Reports the granted lease lost as its worker would, and checks the broker releases it as failed.
+async fn report_lost(
+    client: &Client,
+    scenario: &Scenario,
+    worker: &AssignedWorker,
+    lease: &LeaseId,
+) -> Result<(), Fault> {
+    let native = {
+        let state = worker.state.lock().await;
+        state.grants.first().ok_or("the worker saw no dispatch")?.1.clone()
+    };
+    let worker_id = WorkerId::new(scenario.worker)?;
+    let identity = LeaseAttemptIdentity {
+        lease_id: lease.clone(),
+        provider: scenario.provider,
+        target: DispatchTarget {
+            worker_id: worker_id.clone(),
+            attempt_id: native.attempt_id.ok_or("the grant carries no attempt")?,
+            epoch: native.epoch,
+        },
+    };
+    let mut released = client.subscribe(lease_released(lease)).await?;
+    client.flush().await?;
+    let request = WorkerAuthorityRequest {
+        worker_id,
+        lease_ids: vec![lease.clone()],
+        lost: vec![identity.clone()],
+    };
+    let answer = ask_authority(client, &request).await?;
+    assert_eq!(
+        answer.lost,
+        vec![LostLeaseAnswer {
+            identity: identity.clone(),
+            outcome: LostLeaseOutcome::Releasing,
+        }]
+    );
+    let event = tokio::time::timeout(WAIT, released.next())
+        .await
+        .map_err(|_| "the lost lease was never released")?
+        .ok_or("the release subscription closed")?;
+    let event: LeaseReleased = serde_json::from_slice(&event.payload)?;
+    assert_eq!(event.reason, LeaseReleasedReason::Failed);
+    let again = tokio::time::timeout(WAIT, async {
+        loop {
+            let answer = ask_authority(client, &request).await?;
+            if answer.lost.first().map(|answer| answer.outcome) == Some(LostLeaseOutcome::Ended) {
+                return Ok::<_, Fault>(answer);
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .map_err(|_| "a released lease must answer ended")??;
+    assert!(again.owned.is_empty(), "a released lease is no longer the worker's");
+    Ok(())
 }
 
 async fn cancel(client: &Client, id: &LeaseId) -> Result<CancelLeaseResponse, Fault> {
@@ -373,8 +457,10 @@ fn lease_request(scenario: &Scenario, tenant: &TenantId) -> Result<LeaseRequest,
 }
 
 fn spawn_broker(scenario: &Scenario, nats_url: &str, signing_seed: &str) -> Result<Broker, Fault> {
+    let home = tempfile::tempdir()?;
     let child = Command::new(env!("CARGO_BIN_EXE_trogon-sandbox-broker"))
         .env_clear()
+        .env("HOME", home.path())
         .env("NATS_URL", nats_url)
         .env("SANDBOX_AUTHZ_ENFORCE", "false")
         .env("SANDBOX_ENFORCE_IMAGE_ALLOWLIST", "true")
@@ -394,7 +480,7 @@ fn spawn_broker(scenario: &Scenario, nats_url: &str, signing_seed: &str) -> Resu
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()?;
-    Ok(Broker(child))
+    Ok(Broker { child, _home: home })
 }
 
 /// Waits until the broker lists the worker's provider with the worker's isolation tier.
@@ -453,7 +539,7 @@ async fn wait_for_refund(quota: &NatsKvQuotaStore, tenant: &TenantId) -> Result<
         .map_err(|_| "exact assigned release must refund cpu, wall and active once")?
 }
 
-async fn run_inner(scenario: &'static Scenario) -> Result<(), Fault> {
+async fn run_inner(scenario: &'static Scenario, ending: Ending) -> Result<(), Fault> {
     let server = JetStreamTestServer::start().await;
     let nats_url = format!("nats://{}", server.address());
     let client = server.client().await;
@@ -517,19 +603,17 @@ async fn run_inner(scenario: &'static Scenario) -> Result<(), Fault> {
     }
     let held = held.ok_or("successful quota admission must persist its finite record")?;
     assert_eq!(usage(&held), (CPU_CAP, TTL_SECONDS, 1));
-    assert_eq!((held.cap_cpu_seconds, held.cap_wall_seconds), (CPU_CAP, WALL_CAP));
     assert!(held.pending_attempt.is_none());
 
-    assert_eq!(cancel(&client, &grant.lease_id).await?, CancelLeaseResponse::Cancelled);
+    match ending {
+        Ending::Cancel => assert_eq!(cancel(&client, &grant.lease_id).await?, CancelLeaseResponse::Cancelled),
+        Ending::LostReport => report_lost(&client, scenario, &worker, &grant.lease_id).await?,
+    }
     wait_for_refund(&quota, &tenant).await?;
     let released = quota_record(&quota, &tenant)
         .await?
         .ok_or("the quota record vanished")?;
     assert_eq!(usage(&released), (0, 0, 0));
-    assert_eq!(
-        (released.cap_cpu_seconds, released.cap_wall_seconds),
-        (CPU_CAP, WALL_CAP)
-    );
     let attempt = {
         let state = worker.state.lock().await;
         assert_eq!(
@@ -565,5 +649,13 @@ async fn run_inner(scenario: &'static Scenario) -> Result<(), Fault> {
 
 /// Runs one lease through quota admission, assigned dispatch, release and refund.
 pub async fn run(scenario: &'static Scenario) -> Result<(), Box<dyn Error>> {
-    run_inner(scenario).await.map_err(|error| -> Box<dyn Error> { error })
+    run_ending(scenario, Ending::Cancel).await
+}
+
+/// Runs one lease through quota admission and assigned dispatch, then ends it as `ending` says and checks the
+/// release and refund.
+pub async fn run_ending(scenario: &'static Scenario, ending: Ending) -> Result<(), Box<dyn Error>> {
+    run_inner(scenario, ending)
+        .await
+        .map_err(|error| -> Box<dyn Error> { error })
 }

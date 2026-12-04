@@ -118,7 +118,7 @@ fn build_egress_rules(allow_ranges: &[AllowRange], deny_ranges: &[IpRange]) -> V
             NetworkPolicyEgressRule {
                 to: Some(vec![NetworkPolicyPeer {
                     ip_block: Some(IPBlock {
-                        cidr: allow.cidr().as_str().to_string(),
+                        cidr: allow.cidr().canonical(),
                         except: (!except.is_empty()).then_some(except),
                     }),
                     ..Default::default()
@@ -135,7 +135,7 @@ fn build_egress_rules(allow_ranges: &[AllowRange], deny_ranges: &[IpRange]) -> V
         .collect()
 }
 
-/// Returns the subset of `deny_ranges` (as raw CIDR strings) that are genuinely contained within `allow`. A deny
+/// Returns the subset of `deny_ranges` (as canonical CIDR strings) that are genuinely contained within `allow`. A deny
 /// range that is not a real subset of the allow range (disjoint, overlapping-but-not-contained, or a supernet of
 /// the allow range) is skipped rather than causing an error: this function builds a manifest, not a validator.
 fn except_list_for(allow: &IpRange, deny_ranges: &[IpRange]) -> Vec<String> {
@@ -148,7 +148,7 @@ fn except_list_for(allow: &IpRange, deny_ranges: &[IpRange]) -> Vec<String> {
                 .zip(ip_net(deny))
                 .is_some_and(|(allow_net, deny_net)| allow_net.contains(&deny_net))
         })
-        .map(|deny| deny.as_str().to_string())
+        .map(IpRange::canonical)
         .collect()
 }
 
@@ -214,7 +214,7 @@ pub fn build_egress_sidecar(
         env_var(exempt_uid_key, exempt_uid),
         env_var(
             "EGRESS_PROXY_LISTEN_ADDR",
-            format!("0.0.0.0:{EGRESS_PROXY_LISTEN_PORT}"),
+            format!("127.0.0.1:{EGRESS_PROXY_LISTEN_PORT}"),
         ),
         env_var("EGRESS_PROXY_POLICY_FILE", policy_file_path),
     ];

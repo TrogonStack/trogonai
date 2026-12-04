@@ -20,7 +20,11 @@ fn identified() -> K8sMicroVmConfig {
 }
 
 fn snapshot_image(reference: &trogon_sandbox_contract::OciArtifactRef) -> Result<serde_json::Value, serde_json::Error> {
-    Ok(json!({"kind": "snapshot", "reference": serde_json::to_value(reference)?}))
+    Ok(json!({
+        "kind": "snapshot",
+        "reference": serde_json::to_value(reference)?,
+        "parent": {"registry": "registry.example", "repository": "sessions/python", "tag": "1.0"},
+    }))
 }
 
 #[tokio::test]
@@ -104,6 +108,26 @@ async fn a_snapshot_image_is_restored_from_the_registry() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_snapshot_image_without_a_parent_is_refused_not_given_the_default_image() -> TestResult {
+    let world = World::persisting(identified()).await?;
+    let artifact = seed_snapshot(&world.registry, "snapshots/a", b"rootfs-bytes").await?;
+    let image = json!({"kind": "snapshot", "reference": serde_json::to_value(&artifact)?});
+    let request = lease_request_with(json!({"image": image}))?;
+    let error = world
+        .provider
+        .lease(&request, &lease_id("lease-no-parent"))
+        .await
+        .err()
+        .ok_or("granted")?;
+    assert!(
+        matches!(worker_error(&error), Some(K8sWorkerError::SnapshotWithoutParentImage)),
+        "{error}"
+    );
+    assert_eq!(world.cluster.state().jobs_created, 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn failed_allocations_keep_what_could_not_be_released_until_cancelled() -> TestResult {
     let world = World::start().await?;
     let lease = lease_id("lease-failing");
@@ -111,7 +135,7 @@ async fn failed_allocations_keep_what_could_not_be_released_until_cancelled() ->
     let request = lease_request_with(json!({"image": snapshot_image(&artifact)?}))?;
     {
         let mut state = world.cluster.state();
-        state.fail_creates.push("jobs".into());
+        state.fail_creates.push("secrets".into());
         state.fail_deletes = 100;
     }
     assert!(world.provider.lease(&request, &lease).await.is_err());

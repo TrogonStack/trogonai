@@ -4,17 +4,18 @@ use bytes::Bytes;
 use serde::Serialize;
 use serde_json::json;
 use trogon_sandbox_contract::{
-    ArtifactType, CancelOperationRequest, CreateDriveRequest, DeleteDriveRequest, DeleteEntityRequest,
-    DeleteLeaseRequest, DeleteNamedSandboxRequest, DeleteSnapshotTagRequest, Digest, DriveId, DriveName, DriveStorage,
-    EntityRef, ExecutionId, ExtendLeaseTimeoutRequest, FileOp, FileOpRequest, GetAccountLimitsRequest,
-    GetEntityRequest, GetLeaseByNameRequest, GetLeaseUsageRequest, GetOperationRequest, GetTenantUsageRequest,
-    LeaseForkRequest, LeaseId, LeaseName, ListDrivesRequest, ListEntitiesRequest, ListLeasesRequest,
-    NativeSnapshotDeleteRequest, NativeSnapshotId, NativeSnapshotRef, OciArtifactRef, OperationCapabilitiesRequest,
-    OperationId, PauseLeaseRequest, ProviderKind, ReadFileRequest, ReapLeasesRequest, ReapMode, ResumeLeaseRequest,
-    RollbackLeaseRequest, SandboxFileWrite, SandboxGroupName, SandboxTags, SandboxUserName, SetSnapshotTagRequest,
-    SnapshotDeleteRequest, SnapshotDeleted, SnapshotGetRequest, SnapshotLeaseRequest, SnapshotPublished,
-    SnapshotTagHistoryRequest, SnapshotTagName, SnapshotTreeRequest, StopLeaseRequest, SuspendLeaseRequest, TenantId,
-    WakeLeaseRequest, WorkerAuthorityRequest, WorkerId, WriteFilesRequest,
+    ArtifactType, CancelOperationRequest, CheckpointLeaseRequest, CreateDriveRequest, DeleteDriveRequest,
+    DeleteEntityRequest, DeleteLeaseRequest, DeleteNamedSandboxRequest, DeleteSnapshotTagRequest, Digest, DriveId,
+    DriveName, DriveStorage, EntityRef, ExecutionId, ExtendLeaseTimeoutRequest, FileOp, FileOpRequest,
+    GetAccountLimitsRequest, GetEntityRequest, GetLeaseByNameRequest, GetLeaseUsageRequest, GetOperationRequest,
+    GetTenantUsageRequest, LeaseForkRequest, LeaseId, LeaseName, ListDrivesRequest, ListEntitiesRequest,
+    ListLeasesRequest, NativeSnapshotDeleteRequest, NativeSnapshotId, NativeSnapshotRef, OciArtifactRef,
+    OperationCapabilitiesRequest, OperationId, PauseLeaseRequest, ProviderKind, ReadFileRequest, ReapLeasesRequest,
+    ReapMode, ResetLeaseRequest, ResumeLeaseRequest, RollbackLeaseRequest, SandboxFileWrite, SandboxGroupName,
+    SandboxTags, SandboxUserName, SetSnapshotTagRequest, SnapshotDeleteRequest, SnapshotDeleted, SnapshotGetRequest,
+    SnapshotLeaseRequest, SnapshotPublished, SnapshotTagHistoryRequest, SnapshotTagName, SnapshotTreeRequest,
+    StopLeaseRequest, SuspendLeaseRequest, TenantId, WakeLeaseRequest, WorkerAuthorityRequest, WorkerId,
+    WriteFilesRequest,
 };
 use trogon_sandbox_protocol::subjects::{
     self, CAPABILITY_LIST_REQUEST, DELETE_NAMED_SANDBOX_REQUEST, DRIVE_CREATE_REQUEST, DRIVE_DELETE_REQUEST,
@@ -203,17 +204,40 @@ impl Fixture {
             operation_id: None,
         };
         let snapshot = SnapshotLeaseRequest {
-            tenant,
+            tenant: tenant.clone(),
             lease_id: lease.clone(),
             accept_native: Default::default(),
         };
         Ok(vec![
             (subjects::lease_delete(&lease), body(&delete)?),
+            (
+                subjects::LEASE_DELETE_WORKSPACE_RESERVATION_REQUEST.to_owned(),
+                body(&trogon_sandbox_contract::DeleteWorkspaceReservationRequest {
+                    tenant: tenant.clone(),
+                    creation_key: trogon_sandbox_contract::LeaseRequestKey::new("workspace-reservation")?,
+                    workspace_path: "/srv/workspaces/slot".into(),
+                })?,
+            ),
             (subjects::lease_stop(&lease), body(&stop)?),
             (subjects::lease_pause(&lease), body(&pause)?),
             (subjects::lease_resume(&lease), body(&resume)?),
             (subjects::lease_suspend(&lease), body(&suspend)?),
             (subjects::lease_wake(&lease), body(&wake)?),
+            (
+                subjects::LEASE_CHECKPOINT_REQUEST.to_owned(),
+                body(&CheckpointLeaseRequest {
+                    tenant: tenant.clone(),
+                    lease_id: lease.clone(),
+                })?,
+            ),
+            (
+                subjects::LEASE_RESET_REQUEST.to_owned(),
+                body(&ResetLeaseRequest {
+                    tenant: tenant.clone(),
+                    lease_id: lease.clone(),
+                    checkpoint_id: None,
+                })?,
+            ),
             (subjects::lease_rollback(&lease), body(&rollback)?),
             (subjects::lease_snapshot(&lease), body(&snapshot)?),
         ])
@@ -329,6 +353,7 @@ impl Fixture {
         let authority = WorkerAuthorityRequest {
             worker_id: self.worker.clone(),
             lease_ids: vec![self.lease.clone()],
+            lost: Vec::new(),
         };
         Ok(vec![
             (subjects::lease_cancel(&self.lease), Bytes::new()),
@@ -379,6 +404,7 @@ impl Fixture {
         let foreign = WorkerAuthorityRequest {
             worker_id: WorkerId::new("worker-2")?,
             lease_ids: vec![self.lease.clone()],
+            lost: Vec::new(),
         };
         Ok(vec![
             (TENANT_USAGE_REQUEST.to_owned(), garbage()),

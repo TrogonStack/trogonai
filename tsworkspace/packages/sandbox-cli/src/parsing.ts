@@ -83,12 +83,19 @@ export function parseImageReference(raw: string): OciImageRef {
 
   const atIndex = remainder.indexOf('@');
   if (atIndex >= 0) {
-    const repository = remainder.slice(0, atIndex);
+    const name = remainder.slice(0, atIndex);
+    const colon = name.lastIndexOf(':');
+    const repository = colon < 0 ? name : name.slice(0, colon);
     const digest = remainder.slice(atIndex + 1);
     if (!repository) {
       throw new Error(`invalid image reference "${raw}": missing repository`);
     }
-    return { registry, repository, digest: digest as OciImageRef['digest'] };
+    return {
+      registry,
+      repository,
+      ...(colon < 0 ? {} : { tag: name.slice(colon + 1) }),
+      digest: digest as OciImageRef['digest'],
+    };
   }
 
   const lastColon = remainder.lastIndexOf(':');

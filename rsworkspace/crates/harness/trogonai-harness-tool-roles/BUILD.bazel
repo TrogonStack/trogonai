@@ -1,0 +1,19 @@
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+workspace_crate(
+    # The wasmtime bindgen! macros read the shared WIT tree while compiling.
+    compile_data = [
+        "//rsworkspace:wit",
+        # lib.rs includes the artifact helper from tests/support by path.
+        "tests/support/**/*.rs",
+    ],
+    # The artifact helper reads the built components and the WIT tree from
+    # rsworkspace, relative to the runfiles root.
+    rustc_env = {"CARGO_MANIFEST_DIR": "{package}"},
+    # These run the built tool components. Bazel builds them from the same
+    # sources, with the provenance record the helper checks.
+    unit_test_data = [
+        "//rsworkspace:wit",
+        "//rsworkspace/crates/harness:components",
+    ],
+)

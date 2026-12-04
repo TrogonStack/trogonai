@@ -72,6 +72,7 @@ pub(crate) fn sample_record(id: &str, tenant: &str, deadline: SystemTime) -> Res
         quota_reservation: None,
         last_activity_at: None,
         paused_remaining_seconds: None,
+        pause_confirmed_at: None,
         freeze_in_flight: None,
         auto_paused_at: None,
         idle_pause_retry: None,
@@ -217,6 +218,32 @@ async fn all_returns_all_stored_records() -> TestResult {
     store.put(&second).await?;
 
     assert_eq!(store.all().await?.len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn nats_kv_all_fails_on_a_record_that_does_not_decode() -> TestResult {
+    let server = crate::test_support::LocalNats::start().await;
+    let js = jetstream::new(server.client.clone());
+    let bucket = format!("sandbox-active-leases-test-{}", generated_ulid());
+    let store = NatsKvActiveLeaseStore::new(js.clone(), &bucket).await?;
+    let record = sample_record(
+        "nats-lease-ok",
+        "tenant-x",
+        SystemTime::now() + Duration::from_secs(300),
+    )?;
+    store.put(&record).await?;
+    js.get_key_value(&bucket)
+        .await?
+        .put("damaged", "not json".into())
+        .await?;
+
+    let outcome = store.all().await;
+
+    assert!(
+        matches!(&outcome, Err(ActiveLeaseStoreError::Undecodable { key, .. }) if key == "damaged"),
+        "{outcome:?}"
+    );
     Ok(())
 }
 

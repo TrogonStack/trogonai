@@ -56,11 +56,7 @@ impl LspTransport for SandboxTransport {
 
     async fn poll_exit(&self) -> Result<ExitState, LspError> {
         let response = self.client.poll_command(&self.lease_id, &self.execution_id).await?;
-        Ok(match response {
-            PollCommandResponse::Running => ExitState::Running,
-            PollCommandResponse::Completed(output) => ExitState::Exited(Some(output.exit_code)),
-            PollCommandResponse::NotFound | PollCommandResponse::Denied(_) => ExitState::Exited(None),
-        })
+        Ok(exit_state(response))
     }
 
     async fn kill(&self, signal: Signal) -> Result<(), LspError> {
@@ -74,3 +70,15 @@ impl LspTransport for SandboxTransport {
         Ok(())
     }
 }
+
+pub(crate) fn exit_state(response: PollCommandResponse) -> ExitState {
+    match response {
+        PollCommandResponse::Running => ExitState::Running,
+        PollCommandResponse::Completed(output) => ExitState::Exited(Some(output.exit_code)),
+        PollCommandResponse::NotFound => ExitState::Exited(None),
+        PollCommandResponse::Denied(reason) => ExitState::Denied(Box::new(reason)),
+    }
+}
+
+#[cfg(test)]
+mod tests;

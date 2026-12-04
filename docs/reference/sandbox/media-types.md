@@ -93,7 +93,7 @@ These attach through the OCI `subject` field to a primary snapshot manifest. The
 | `subject` | Required: the digest of the primary snapshot manifest |
 | Allowed referrers | None |
 
-With `SANDBOX_REQUIRE_SCAN_PASS` on (the default), a snapshot that fails the scan is not published.
+With `SANDBOX_REQUIRE_SCAN_PASS` on (the default), a snapshot that fails the scan is not published. A vulnerability with no CVSS score fails the scan unless `SANDBOX_ALLOW_UNSCORED_FINDINGS` is set.
 
 ## Cosign signatures
 
@@ -125,7 +125,7 @@ The second form applies to tenant ids that contain `:` or `/`. See [KV key layou
 
 Runtime lookups use the `sha256:` digest recorded in the `sandbox-broker-kv-snapshot` bucket, never a mutable tag. Tags exist for operator navigation and retention only. Referrer artifacts attach to the primary manifest digest and do not occupy separate top-level repositories.
 
-The bundled Zot registry chart sets the root prefix through `repositoryLayout.conventions.snapshotPrefix` (default `snapshots`) in `devops/helm/sandbox/charts/zot/values.yaml`. Tenant access is limited to pull on the tenant's own repository. See [Tenant-scoped snapshot registry RBAC](../../architecture/sandbox/registry-rbac.md).
+The bundled Zot registry chart sets the root prefix through `repositoryLayout.conventions.snapshotPrefix` (default `snapshots`) in `devops/helm/charts/zot/values.yaml`. Tenant access is limited to pull on the tenant's own repository. See [Tenant-scoped snapshot registry RBAC](../../architecture/sandbox/registry-rbac.md).
 
 ## Providers without a registry snapshot
 

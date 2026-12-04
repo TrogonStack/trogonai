@@ -1,0 +1,20 @@
+package trogonstack:trogonai-telemetry@0.1.0;
+
+/// Host import: where an agent running as a component hands its records.
+///
+/// The agent records and never exports. A component has no thread or socket
+/// of its own to export from, so it gives each finished-operation record to
+/// the host, and the host decides what happens to it: buffer and export it,
+/// or drop it.
+interface sink {
+  use types.{telemetry-record};
+
+  /// Whether the host takes records at all. A guest asks once and records
+  /// nothing when the answer is no, so a host that does not export pays
+  /// nothing for it.
+  enabled: func() -> bool;
+
+  /// Takes one record. Never blocks and never fails: a host that cannot keep
+  /// up drops the record.
+  submit: func(entry: telemetry-record);
+}

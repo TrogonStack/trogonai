@@ -280,13 +280,18 @@ impl GatewayUnaryPublish for AsyncNatsTokenGatewayUnary {
         let client = connect_as_caller(&self.nats, caller_jwt, self.connect_timeout)
             .await
             .map_err(|e| BridgeError::NatsPublish(e.to_string()))?;
-        // request_with_headers itself has no deadline — without this
-        // wrapper a hung gateway responder blocks the inbound HTTPS
-        // request indefinitely and the configured RPC timeout is silently
-        // ignored.
+        // The request carries the configured RPC timeout, because async-nats
+        // would otherwise give up at its own default (10 s) whatever the
+        // configuration says. The outer timeout also bounds sending it.
         tokio::time::timeout(
             self.rpc_timeout.get(),
-            client.request_with_headers(subject.to_owned(), headers, payload),
+            trogon_nats::RequestClient::request_with_headers_and_timeout(
+                &client,
+                subject.to_owned(),
+                headers,
+                payload,
+                self.rpc_timeout.get(),
+            ),
         )
         .await
         .map_err(|_| BridgeError::NatsPublish(format!("gateway RPC exceeded {:?}", self.rpc_timeout.get())))?
@@ -632,15 +637,14 @@ fn sse_from_bootstrap_and_payloads(
 
 fn gateway_req_headers(correlation: ReqId, caller_id: Option<&str>) -> Result<async_nats::HeaderMap, BridgeError> {
     let mut map = async_nats::HeaderMap::new();
-    let value = correlation.as_str();
-    map.insert(REQ_ID_HEADER, async_nats::header::HeaderValue::from(value));
+    map.insert(REQ_ID_HEADER, correlation.as_str());
     // Forward the external caller id (HTTP `x-a2a-caller-id`) onto the
     // NATS request as `X-A2a-Caller-Id` so gateway audits, spans, and
     // caller-scoped routing can see who called even though the bridge
     // itself authenticates with the minted user JWT.
     if let Some(raw) = caller_id {
         let name = async_nats::header::HeaderName::from_static(GATEWAY_CALLER_ID_HEADER);
-        map.insert(name, async_nats::header::HeaderValue::from(raw));
+        map.insert(name, raw);
     }
     Ok(map)
 }
@@ -656,7 +660,7 @@ pub fn gateway_publish_headers(
     let minted = MintedUserJwt::new(caller_jwt.as_str()).map_err(|e| BridgeError::Mint(e.to_string()))?;
     let header_value = CallerJwtHeaderValue::from_minted(&minted);
     let nats_name = async_nats::header::HeaderName::from_static(CALLER_JWT_HEADER_NAME);
-    map.insert(nats_name, async_nats::header::HeaderValue::from(header_value.as_str()));
+    map.insert(nats_name, header_value.as_str());
     Ok(map)
 }
 

@@ -19,9 +19,7 @@ pub async fn authorize_tenant(
         AuthDecision::Allowed { .. } => Ok(()),
         AuthDecision::Denied(reason) => {
             warn!(?verb, "client verb denied");
-            Err(Unauthorized {
-                reason: format!("{reason:?}"),
-            })
+            Err(Unauthorized { reason })
         }
     }
 }
@@ -50,9 +48,7 @@ pub async fn authorize_lease(
         AuthDecision::Allowed { .. } => Ok(()),
         AuthDecision::Denied(reason) => {
             warn!(?verb, lease_id = %lease_id, "client verb denied");
-            Err(LeaseError::Unauthorized {
-                reason: format!("{reason:?}"),
-            })
+            Err(Unauthorized { reason }.into())
         }
     }
 }

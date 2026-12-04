@@ -1,5 +1,5 @@
 use super::*;
-use trogon_sandbox_contract::NativeSnapshotAcceptance;
+use trogon_sandbox_contract::{NativeSnapshotAcceptance, SandboxPauseObservation};
 
 #[tokio::test]
 async fn pause_parks_the_deadline_and_resume_restores_it() -> TestResult {
@@ -451,5 +451,78 @@ fn freeze_settle_backoff_doubles_up_to_its_cap() -> TestResult {
     assert_eq!(freeze_settle_backoff(2), Duration::from_secs(60));
     assert_eq!(freeze_settle_backoff(3), Duration::from_secs(120));
     assert_eq!(freeze_settle_backoff(40), Duration::from_secs(3600));
+    Ok(())
+}
+
+#[tokio::test]
+async fn uncertain_e2b_pause_keeps_its_marker_until_exact_settlement() -> TestResult {
+    let (core, bus) = freeze_probe_core(SandboxFreezeResponse::Denied(LeaseError::Backend {
+        message: "provider reply unavailable".into(),
+    }))?;
+    let tenant = TenantId::new("acme")?;
+    let lease = LeaseId::new("pending-e2b");
+    let mut running = running_source_record(&tenant, &lease)?;
+    running.provider = ProviderKind::E2b;
+    core.active_leases.put(&running).await?;
+    let reply = core
+        .pause_lease_inline(pause_with(&tenant, &lease, "uncertain", 60)?)
+        .await;
+    assert!(matches!(reply, PauseLeaseResponse::Denied(_)));
+    let mut marked = core.active_leases.get(&lease).await?.ok_or("missing lease")?;
+    assert_eq!(marked.status, LeaseStatus::Running);
+    let resume = core
+        .resume_lease_inline(ResumeLeaseRequest {
+            tenant: tenant.clone(),
+            lease_id: lease.clone(),
+            operation_id: None,
+        })
+        .await;
+    assert!(matches!(resume, ResumeLeaseResponse::Denied(_)));
+    marked.freeze_in_flight.as_mut().ok_or("missing marker")?.started_at =
+        SystemTime::now() - FREEZE_IN_FLIGHT_STALE_AFTER;
+    core.active_leases.put(&marked).await?;
+    core.reconcile_stalled_freezes().await;
+    assert_eq!(
+        locked(&bus.subjects)?.as_slice(),
+        &[
+            subjects::provider_pause(ProviderKind::E2b, &lease),
+            subjects::provider_settle_pause(ProviderKind::E2b, &lease),
+        ]
+    );
+    let current = core.active_leases.get(&lease).await?.ok_or("missing lease")?;
+    assert_eq!(current.freeze_in_flight.ok_or("missing marker")?.settle_attempts, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn resume_of_listed_running_e2b_lease_requires_unfenced_worker_confirmation() -> TestResult {
+    for observed in [
+        SandboxPauseObservation::Running,
+        SandboxPauseObservation::Unconfirmed,
+        SandboxPauseObservation::FullSnapshot,
+    ] {
+        let bus = Arc::new(CapturingBus::new(serde_json::to_vec(&observed)?.into()));
+        let core = make_core_with_bus(bus.clone())?;
+        let tenant = TenantId::new("tenant")?;
+        let id = LeaseId::new("running-e2b");
+        let mut running = running_source_record(&tenant, &id)?;
+        running.provider = ProviderKind::E2b;
+        core.active_leases.put(&running).await?;
+        let reply = core
+            .resume_lease_inline(ResumeLeaseRequest {
+                tenant,
+                lease_id: id.clone(),
+                operation_id: None,
+            })
+            .await;
+        assert_eq!(
+            matches!(reply, ResumeLeaseResponse::Resumed { .. }),
+            observed == SandboxPauseObservation::Running
+        );
+        let payload = locked(&bus.last_payload)?.clone().context("native inspection")?;
+        let exact: trogon_sandbox_contract::ExactSandboxFreezeRequest = serde_json::from_slice(&payload)?;
+        assert_eq!(exact.lease_id, id);
+        assert_eq!(exact.sandbox_id.as_str(), running.sandbox_id);
+    }
     Ok(())
 }

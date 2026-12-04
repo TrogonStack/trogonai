@@ -33,6 +33,7 @@ The TypeScript client for the sandbox broker is covered separately in [the sandb
 
 | Page | Use it to |
 |---|---|
+| [Run a native Darwin worker on macOS](../../how-to/sandbox/run-a-darwin-worker.md) | Run ARM64 Darwin guests on Apple Silicon |
 | [Run the Firecracker worker](../../how-to/sandbox/firecracker-worker.md) | Run leases in Firecracker microVMs |
 | [Run the Daytona worker](../../how-to/sandbox/daytona-worker.md) | Run leases on Daytona |
 | [Run the E2B worker](../../how-to/sandbox/e2b-worker.md) | Run leases on E2B |
@@ -40,6 +41,7 @@ The TypeScript client for the sandbox broker is covered separately in [the sandb
 | [Run the SPACE worker](../../how-to/sandbox/space-worker.md) | Run leases on SPACE |
 | [Run the V8 and Wasm worker](../../how-to/sandbox/v8-wasm-worker.md) | Run JavaScript and Wasm guests in process |
 | [Run the Vercel Sandbox worker](../../how-to/sandbox/vercel-worker.md) | Run leases on Vercel Sandbox |
+| [Run the wasmCloud worker](../../how-to/sandbox/wasmcloud-worker.md) | Run Wasm guests on Cosmonic Desktop or a wash host |
 | [Run a sandbox on Agent Substrate v1](../../how-to/sandbox/run-a-substrate-sandbox.md) | Run leases through the Agent Substrate provider |
 | [Use native passthrough and region placement](../../how-to/sandbox/native-passthrough-and-regions.md) | Pass provider-specific options and pin leases to regions |
 
@@ -74,6 +76,7 @@ The TypeScript client for the sandbox broker is covered separately in [the sandb
 | [Isolation tiers and runtimes](../../architecture/sandbox/isolation-runtimes.md) | Which workers isolate leases how, and how to choose one |
 | [Subprocess isolation](../../architecture/sandbox/subprocess-isolation.md) | What bubblewrap and Seatbelt confine for the subprocess worker |
 | [Provider capability profiles](../../architecture/sandbox/capability-profiles.md) | How workers declare what they support and how the broker routes on it |
+| [How the wasmCloud provider works](../../architecture/sandbox/wasmcloud-provider.md) | Composition, limits, trust boundary and best-effort guarantees of the wasmCloud worker |
 | [Exec semantics across workers](../../architecture/sandbox/exec-semantics.md) | How commands run and report results on each worker |
 | [Egress: name to address attribution and TLS interception exemptions](../../architecture/sandbox/egress-dns-binding.md) | How egress rules bind host names to addresses |
 | [Volumes](../../architecture/sandbox/volumes.md) | How mutable workspace storage works and how it differs from snapshots |
@@ -89,6 +92,7 @@ The TypeScript client for the sandbox broker is covered separately in [the sandb
 
 | Page | Lists |
 |---|---|
+| [Native Darwin on macOS](./native-darwin-macos.md) | Capabilities, real-guest acceptance boundaries and remaining qualification |
 | [Provider option matrix](./provider-option-matrix.md) | Where each worker's declared capabilities live, and Docker hardening defaults |
 | [Trogon OCI media types](./media-types.md) | Media types of snapshot artifacts and their layers |
 | [NATS permissions for a client credential](./client-nats-permissions.md) | Subjects a client credential needs |

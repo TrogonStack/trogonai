@@ -1,0 +1,269 @@
+{
+  "templates": {
+    "clipped-message": {
+      "type": "trogonai.session.sessions.queries.v1alpha1.RunMessage",
+      "payload": {
+        "turnId": "turn-1",
+        "role": "RUN_MESSAGE_ROLE_USER",
+        "text": "head …[clipped 40 chars]… tail",
+        "truncated": true,
+        "textClip": {
+          "clippedStart": "4",
+          "clippedLength": "40"
+        }
+      }
+    },
+    "clipped-tool-call": {
+      "type": "trogonai.session.sessions.queries.v1alpha1.RunToolCall",
+      "payload": {
+        "turnId": "turn-1",
+        "toolCallId": "call-1",
+        "toolName": "shell",
+        "outcome": "TOOL_CALL_OUTCOME_COMPLETED",
+        "inputJson": "{}",
+        "resultText": "Ran 12 …[clipped 900 chars]… OK",
+        "truncated": true,
+        "unreconciled": false,
+        "resultClip": {
+          "clippedStart": "7",
+          "clippedLength": "900"
+        }
+      }
+    },
+    "abstained-score": {
+      "type": "trogonai.evaluation.bindings.v1alpha1.Score",
+      "payload": {
+        "abstained": {
+          "reason": "the log is clipped, so the counts cannot be verified",
+          "requestedEvidence": [
+            {
+              "location": {
+                "ordinal": "16",
+                "field": "EVIDENCE_FIELD_RESULT_TEXT"
+              }
+            },
+            {
+              "literalSearch": "retry"
+            }
+          ]
+        }
+      }
+    },
+    "cited-finding": {
+      "type": "trogonai.evaluation.bindings.v1alpha1.Finding",
+      "payload": {
+        "category": "overclaim",
+        "target": {
+          "settingsPath": "instructions"
+        },
+        "confidence": 0.8,
+        "citations": [
+          {
+            "location": {
+              "ordinal": "9",
+              "field": "EVIDENCE_FIELD_RESULT_TEXT"
+            },
+            "quote": "FAILED (failures=1)"
+          }
+        ]
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "clipped-message-valid-shape",
+      "template": "clipped-message"
+    },
+    {
+      "name": "unclipped-message-valid-shape",
+      "template": "clipped-message",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/truncated",
+          "value": false
+        },
+        {
+          "op": "remove",
+          "path": "/textClip"
+        }
+      ]
+    },
+    {
+      "name": "message-truncated-without-clip",
+      "template": "clipped-message",
+      "violations": [
+        "truncated must be set exactly when a clip is reported"
+      ],
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/textClip"
+        }
+      ]
+    },
+    {
+      "name": "message-clip-without-truncated",
+      "template": "clipped-message",
+      "violations": [
+        "truncated must be set exactly when a clip is reported"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/truncated",
+          "value": false
+        }
+      ]
+    },
+    {
+      "name": "message-clip-requires-length",
+      "template": "clipped-message",
+      "violations": [
+        "must be greater than 0"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/textClip/clippedLength",
+          "value": "0"
+        }
+      ]
+    },
+    {
+      "name": "clipped-tool-call-valid-shape",
+      "template": "clipped-tool-call"
+    },
+    {
+      "name": "tool-call-clipped-in-input-and-result",
+      "template": "clipped-tool-call",
+      "patch": [
+        {
+          "op": "add",
+          "path": "/inputClip",
+          "value": {
+            "clippedStart": "0",
+            "clippedLength": "1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "tool-call-truncated-without-clip",
+      "template": "clipped-tool-call",
+      "violations": [
+        "truncated must be set exactly when a clip is reported"
+      ],
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/resultClip"
+        }
+      ]
+    },
+    {
+      "name": "tool-call-input-clip-without-truncated",
+      "template": "clipped-tool-call",
+      "violations": [
+        "truncated must be set exactly when a clip is reported"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/truncated",
+          "value": false
+        },
+        {
+          "op": "remove",
+          "path": "/resultClip"
+        },
+        {
+          "op": "add",
+          "path": "/inputClip",
+          "value": {
+            "clippedStart": "0",
+            "clippedLength": "1"
+          }
+        }
+      ]
+    },
+    {
+      "name": "abstained-score-valid-shape",
+      "template": "abstained-score"
+    },
+    {
+      "name": "abstention-requires-reason",
+      "template": "abstained-score",
+      "violations": [
+        "must be at least 1 characters"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/abstained/reason",
+          "value": ""
+        }
+      ]
+    },
+    {
+      "name": "evidence-request-requires-an-arm",
+      "template": "abstained-score",
+      "violations": [
+        "required"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/abstained/requestedEvidence/1",
+          "value": {}
+        }
+      ]
+    },
+    {
+      "name": "evidence-location-requires-positive-ordinal",
+      "template": "abstained-score",
+      "violations": [
+        "must be greater than 0"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/abstained/requestedEvidence/0/location/ordinal",
+          "value": "0"
+        }
+      ]
+    },
+    {
+      "name": "cited-finding-valid-shape",
+      "template": "cited-finding"
+    },
+    {
+      "name": "citation-requires-quote",
+      "template": "cited-finding",
+      "violations": [
+        "must be at least 1 characters"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/citations/0/quote",
+          "value": ""
+        }
+      ]
+    },
+    {
+      "name": "citation-requires-field",
+      "template": "cited-finding",
+      "violations": [
+        "must not be in list [0]"
+      ],
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/citations/0/location/field",
+          "value": "EVIDENCE_FIELD_UNSPECIFIED"
+        }
+      ]
+    }
+  ]
+}

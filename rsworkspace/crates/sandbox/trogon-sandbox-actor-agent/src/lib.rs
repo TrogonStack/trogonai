@@ -16,6 +16,8 @@ mod actor_identity;
 mod bind_lease_request;
 mod bind_lease_response;
 mod constants;
+mod control_disk;
+pub use control_disk::ControlDisk;
 mod exec_begin;
 mod exec_frame;
 mod guest_call_failure;
@@ -24,6 +26,8 @@ mod guest_entropy_reseed_receipt;
 mod guest_entropy_seed;
 mod guest_protocol_error;
 mod guest_protocol_version;
+mod min_protocol_version_error;
+mod prepare_workspace;
 mod terminal_frame;
 
 #[cfg(feature = "server")]
@@ -32,12 +36,15 @@ mod actor_identity_error;
 mod actor_identity_source;
 #[cfg(feature = "server")]
 mod agent_state;
+mod application_ports;
 #[cfg(feature = "server")]
 mod binding_error;
 #[cfg(feature = "server")]
 mod binding_state;
 #[cfg(feature = "server")]
 mod command_builder;
+#[cfg(feature = "server")]
+mod control_tls;
 #[cfg(feature = "server")]
 mod entropy_reseed_error;
 #[cfg(feature = "server")]
@@ -48,6 +55,15 @@ mod exec_registry;
 mod execution;
 #[cfg(feature = "server")]
 mod files;
+#[cfg(feature = "server")]
+mod guest_file_op;
+pub use application_ports::{ApplicationPorts, reserved_application_port};
+pub use constants::{
+    APPLICATION_HTTP_PATH, APPLICATION_PORTS_PATH, COLD_DISK_FLUSH_PATH, FILE_OP_PATH, MAX_APPLICATION_PORTS,
+    PREPARE_WORKSPACE_PATH,
+};
+#[cfg(feature = "server")]
+mod application_http;
 #[cfg(feature = "server")]
 mod handlers;
 #[cfg(feature = "server")]
@@ -106,6 +122,8 @@ mod terminal_sessions;
 mod unix_signals;
 #[cfg(feature = "server")]
 mod user_provisioning;
+#[cfg(all(target_os = "macos", feature = "server"))]
+mod workspace_startup;
 
 pub use actor_id::ActorId;
 pub use actor_id_error::ActorIdError;
@@ -113,12 +131,12 @@ pub use actor_identity::ActorIdentity;
 pub use bind_lease_request::BindLeaseRequest;
 pub use bind_lease_response::BindLeaseResponse;
 pub use constants::{
-    ACTOR_ID_PATH, AGENT_MIN_PROTOCOL_VERSION_HEADER, AGENT_PROTOCOL_VERSION_HEADER, BIND_PATH, EXEC_KILL_PATH,
-    EXEC_PATH, EXEC_POLL_PATH, EXEC_WRITE_STDIN_PATH, FILES_READ_PATH, FILES_WRITE_PATH, GROUP_MEMBERSHIP_PATH,
-    GROUPS_CREATE_PATH, GUEST_PROTOCOL_VERSION, IDENTITY_PATH, MIN_AGENT_PROTOCOL_VERSION_ENV,
-    MIN_SUPPORTED_AGENT_PROTOCOL_VERSION, MIN_SUPPORTED_WORKER_PROTOCOL_VERSION, MIN_WORKER_PROTOCOL_VERSION_ENV,
-    PROTOCOL_REFUSED_STATUS, READYZ_PATH, RESERVED_PATH_PREFIX, TERMINAL_OP_PATH, TERMINAL_OPEN_PATH,
-    UNIMPLEMENTED_STATUS, USERS_CREATE_PATH, WORKER_PROTOCOL_VERSION_HEADER,
+    ACTOR_ID_PATH, AGENT_MIN_PROTOCOL_VERSION_HEADER, AGENT_PROTOCOL_VERSION_HEADER, BIND_PATH,
+    EXEC_DETACHED_STREAM_PATH, EXEC_KILL_PATH, EXEC_PATH, EXEC_POLL_PATH, EXEC_WRITE_STDIN_PATH, FILES_READ_PATH,
+    FILES_WRITE_PATH, GROUP_MEMBERSHIP_PATH, GROUPS_CREATE_PATH, GUEST_PROTOCOL_VERSION, IDENTITY_PATH,
+    MIN_AGENT_PROTOCOL_VERSION_ENV, MIN_SUPPORTED_AGENT_PROTOCOL_VERSION, MIN_SUPPORTED_WORKER_PROTOCOL_VERSION,
+    MIN_WORKER_PROTOCOL_VERSION_ENV, PROTOCOL_REFUSED_STATUS, READYZ_PATH, RESERVED_PATH_PREFIX, TERMINAL_OP_PATH,
+    TERMINAL_OPEN_PATH, UNIMPLEMENTED_STATUS, USERS_CREATE_PATH, WORKER_PROTOCOL_VERSION_HEADER,
 };
 pub use exec_begin::ExecBegin;
 pub use exec_frame::ExecFrame;
@@ -128,10 +146,12 @@ pub use guest_entropy_reseed_receipt::GuestEntropyReseedReceipt;
 pub use guest_entropy_seed::GuestEntropySeed;
 pub use guest_protocol_error::GuestProtocolError;
 pub use guest_protocol_version::{
-    admit_agent_version, admit_protocol_version, min_protocol_version_from_env, parse_min_protocol_version,
-    parse_protocol_version,
+    admit_agent_version, admit_protocol_version, parse_protocol_version, try_min_protocol_version_from_env,
 };
+pub use min_protocol_version_error::MinProtocolVersionError;
+pub use prepare_workspace::{PrepareWorkspace, PreparedWorkspace, WorkspacePreparationScope};
 pub use terminal_frame::TerminalFrame;
+pub use trogon_sandbox_workspace_index::IndexWitness as WorkspaceIndexWitness;
 
 #[cfg(feature = "server")]
 pub use actor_identity_error::ActorIdentityError;
@@ -143,6 +163,8 @@ pub use agent_state::AgentState;
 pub use binding_error::BindingError;
 #[cfg(feature = "server")]
 pub use binding_state::BindingState;
+#[cfg(feature = "server")]
+pub use control_tls::{ControlTlsError, control_disk_tls, control_tls_config, serve_control_tls};
 #[cfg(feature = "server")]
 pub use entropy_reseed_error::EntropyReseedError;
 #[cfg(feature = "server")]
@@ -158,7 +180,7 @@ pub use lease_binding::LeaseBinding;
 #[cfg(feature = "server")]
 pub use reverse_proxy::ReverseProxy;
 #[cfg(feature = "server")]
-pub use router::router;
+pub use router::{control_router, router, vsock_router};
 #[cfg(feature = "server")]
 pub use serve::{serve, serve_vsock};
 #[cfg(feature = "server")]

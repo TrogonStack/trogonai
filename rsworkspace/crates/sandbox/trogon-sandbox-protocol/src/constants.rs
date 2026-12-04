@@ -3,8 +3,13 @@ use std::time::Duration;
 pub(crate) const MAX_RECEIPT_BYTES: usize = 64 * 1024;
 pub(crate) const HAS_EPOCH_COLUMN: &str =
     "SELECT EXISTS(SELECT 1 FROM pragma_table_info('attempts') WHERE name='epoch')";
+pub(crate) const HAS_TENANT_COLUMN: &str =
+    "SELECT EXISTS(SELECT 1 FROM pragma_table_info('attempts') WHERE name='tenant')";
 pub(crate) const SQLITE_MAGIC: &[u8; 16] = b"SQLite format 3\0";
 pub(crate) const HAS_LEASE: &str = "SELECT EXISTS(SELECT 1 FROM attempts WHERE lease_id=?1)";
+pub(crate) const ATTEMPT_OF_LEASE: &str = "SELECT attempt_id FROM attempts WHERE lease_id=?1";
+pub(crate) const LOST_ATTEMPTS: &str =
+    "SELECT attempt_id FROM attempts WHERE phase=2 AND allocation_started=1 ORDER BY attempt_id";
 /// Verbs the broker sends to the worker holding a lease, as the fourth token of
 /// `sandbox.provider.<provider>.<verb>.<lease>`.
 pub(crate) const LEASE_VERBS: &[&str] = &[
@@ -14,9 +19,12 @@ pub(crate) const LEASE_VERBS: &[&str] = &[
     "network_policy_update",
     "run_command",
     "get_domain",
+    "preview_http",
     "native_handle",
     "ssh_access",
     "pause",
+    "inspect_pause",
+    "settle_pause",
     "resume",
     "rollback",
     "suspend",
@@ -61,6 +69,8 @@ pub const AUTH_HEADER: &str = "Sandbox-Dispatch-Auth";
 pub const ENV_SIGNING_KEY_FILE: &str = "SANDBOX_DISPATCH_SIGNING_KEY_FILE";
 /// Environment variable holding the broker's base64 signing seed.
 pub const ENV_SIGNING_KEY: &str = "SANDBOX_DISPATCH_SIGNING_KEY";
+/// Environment variable that lets a service start without a signing key, so it sends dispatches unsigned.
+pub const ENV_ALLOW_UNSIGNED_DISPATCH: &str = "SANDBOX_ALLOW_UNSIGNED_DISPATCH";
 /// Environment variable naming the signing key.
 pub const ENV_SIGNING_KEY_ID: &str = "SANDBOX_DISPATCH_SIGNING_KEY_ID";
 /// Environment variable holding the signed envelope lifetime in seconds.
@@ -135,6 +145,10 @@ while [ "$pass" -lt 5 ]; do
   sleep 0.1 2>/dev/null || sleep 1
 done
 exit $found"#;
+/// How long the broker waits for a worker's reply to a targeted cleanup. A
+/// worker must finish its cleanup, including any wait for the container to
+/// disappear, inside this window or the broker gives up on the reply.
+pub const WORKER_CLEANUP_REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 /// How often workers publish a heartbeat unless they have a reason to differ.
 pub const DEFAULT_HEARTBEAT_INTERVAL: Duration = Duration::from_secs(10);
 /// The port an omitted port means under `InjectScopeVersion::V2`.
@@ -156,6 +170,9 @@ pub(crate) const METADATA_RESERVE: usize = 1024;
 pub const DEFAULT_TUNNEL_CAP: u32 = 256;
 /// Per-stream retention applied when a request carries no `max_output_bytes`.
 pub const DEFAULT_MAX_OUTPUT_BYTES: usize = 1024 * 1024;
+/// Encoding room a command reply reserves for both streams' truncation markers: a marker is under 64 bytes, and the
+/// number-array encoding costs up to four bytes per byte.
+pub const COMMAND_REPLY_MARKER_ROOM: usize = 2 * 64 * 4;
 /// What replaces every redacted occurrence.
 pub const REDACTION_MARKER: &str = "[REDACTED]";
 /// Shortest registered value, in bytes, that is redacted. Shorter values are dropped when a `RedactionSet` is built.
@@ -170,6 +187,9 @@ pub const LEASE_REQUEST: &str = "sandbox.lease.request";
 pub const LEASE_FORK_REQUEST: &str = "sandbox.lease.fork";
 /// Wildcard subscription for all per-lease release notifications.
 pub const LEASE_RELEASED_FILTER: &str = "sandbox.lease.released.>";
+/// JetStream stream that keeps lease releases until a snapshot builder takes them, so a release published while no
+/// builder runs is not lost. The `Nats-Msg-Id` of a release dedupes repeats within the stream's duplicate window.
+pub const LEASE_RELEASE_STREAM: &str = "sandbox-lease-releases";
 pub const SNAPSHOT_PUBLISHED: &str = "sandbox.snapshot.published";
 pub const SNAPSHOT_DELETED: &str = "sandbox.snapshot.deleted";
 pub const SNAPSHOT_ACCOUNTING_REQUEST: &str = "sandbox.snapshot.account.published";
@@ -240,6 +260,8 @@ pub const LEASE_REAP_REQUEST: &str = "sandbox.lease.reap";
 pub const LEASE_EXTEND_TIMEOUT_FILTER: &str = "sandbox.lease.extend_timeout.*";
 /// Wildcard subscription for `lease_delete` requests.
 pub const LEASE_DELETE_FILTER: &str = "sandbox.lease.delete.*";
+/// Tenant-scoped delete by managed workspace reservation when the lease ID is unknown.
+pub const LEASE_DELETE_WORKSPACE_RESERVATION_REQUEST: &str = "sandbox.lease.delete_workspace_reservation";
 /// Wildcard subscription for `lease_stop` requests.
 pub const LEASE_STOP_FILTER: &str = "sandbox.lease.stop.*";
 /// Wildcard subscription for `lease_pause` requests.
@@ -250,6 +272,12 @@ pub const LEASE_SNAPSHOT_FILTER: &str = "sandbox.lease.snapshot.*";
 pub const LEASE_RESUME_FILTER: &str = "sandbox.lease.resume.*";
 /// Wildcard subscription for `lease_suspend` requests.
 pub const LEASE_SUSPEND_FILTER: &str = "sandbox.lease.suspend.*";
+/// Client request to checkpoint a running lease.
+pub const LEASE_CHECKPOINT_REQUEST: &str = "sandbox.lease.checkpoint.request";
+
+/// Client request to reset a running lease.
+pub const LEASE_RESET_REQUEST: &str = "sandbox.lease.reset.request";
+
 /// Wildcard subscription for `lease_rollback` requests.
 pub const LEASE_ROLLBACK_FILTER: &str = "sandbox.lease.rollback.*";
 /// Wildcard subscription for `lease_wake` requests.
@@ -283,6 +311,7 @@ pub const WORKER_LEASE_ACTIVITY_FILTER: &str = "sandbox.worker.activity.*";
 pub const WORKER_AUTHORITY_FILTER: &str = "sandbox.worker.authority.*";
 /// Wildcard subscription for `lease_get_domain` requests.
 pub const LEASE_GET_DOMAIN_FILTER: &str = "sandbox.lease.get_domain.*";
+pub const LEASE_PREVIEW_HTTP_FILTER: &str = "sandbox.lease.preview_http.*";
 /// Wildcard subscription for `lease_native_handle` requests.
 pub const LEASE_NATIVE_HANDLE_FILTER: &str = "sandbox.lease.native_handle.*";
 /// Wildcard subscription for `lease_ssh_access` requests.
@@ -313,6 +342,10 @@ pub const EGRESS_DECIDE_FILTER: &str = "sandbox.egress.decide.*";
 pub const EGRESS_REQUEST_DECIDE_FILTER: &str = "sandbox.egress.request.*";
 /// Wildcard subscription for `egress_violation` events.
 pub const EGRESS_VIOLATION_FILTER: &str = "sandbox.egress.violation.*";
+/// Wildcard subscription for `egress_record` events.
+pub const EGRESS_RECORD_FILTER: &str = "sandbox.egress.record.*";
+/// Wildcard subscription for `egress_held_verdict` verdicts on every lease.
+pub const EGRESS_HELD_VERDICT_FILTER: &str = "sandbox.egress.held.>";
 /// Wildcard subscription for `fs_violation` events.
 pub const FS_VIOLATION_FILTER: &str = "sandbox.fs.violation.*";
 /// Subject prefix of the credential audit events. The JetStream stream that
@@ -423,6 +456,10 @@ pub const CA_TRUST_ENV_VARS: [&str; 11] = [
 pub const ENV_WORKER_AUTHORITY: &str = "SANDBOX_WORKER_AUTHORITY";
 /// Most lease ids one request may carry; a worker splits larger sets.
 pub const MAX_LEASES_PER_REQUEST: usize = 10_000;
+/// Most lost attempts one authority request may report; a worker reports the rest on later checks.
+pub const MAX_LOST_PER_REQUEST: usize = 64;
+/// How long a worker waits before reporting again an attempt the broker answered is releasing.
+pub(crate) const LOST_REREPORT_AFTER: Duration = Duration::from_secs(120);
 /// Time between authority checks.
 pub const DEFAULT_CHECK_INTERVAL: Duration = Duration::from_secs(15);
 /// Failed checks for this long make every held lease suspect.
@@ -436,3 +473,8 @@ pub const CONFIRMATIONS: u32 = 2;
 /// How long one authority request may take.
 pub(crate) const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 pub(crate) const MAX_LEGACY_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Why a targeted cleanup was refused: its signed scope does not name exactly the assignment it asks to clean up.
+pub const INVALID_CLEANUP_SCOPE: &str = "targeted cleanup requires exact verified assignment authority";
+
+pub(crate) const TERMINAL_RECEIPT_PURPOSE: &str = "trogon.sandbox.worker.terminal_receipt.v1";

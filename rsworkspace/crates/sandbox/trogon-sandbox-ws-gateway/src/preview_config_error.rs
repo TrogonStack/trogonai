@@ -1,6 +1,8 @@
 /// Why the preview configuration was refused.
 #[derive(Debug, thiserror::Error)]
 pub enum PreviewConfigError {
+    #[error("preview public URL must be an HTTP origin or base path without credentials, query, or fragment")]
+    InvalidPublicUrl,
     #[error("no preview signing keys configured")]
     Empty,
     #[error("invalid preview signing key entry: expected `kid=hexkey`")]
@@ -15,6 +17,8 @@ pub enum PreviewConfigError {
     DuplicateKeyId { kid: String },
     #[error("active preview key id `{kid}` is not among the keys")]
     UnknownActiveKey { kid: String },
+    #[error("environment variable `{name}` is not valid Unicode")]
+    NotUnicode { name: &'static str },
     #[error("a public URL is required when preview signing keys are set")]
     MissingPublicUrl,
     #[error("preview http client could not be built: {0}")]

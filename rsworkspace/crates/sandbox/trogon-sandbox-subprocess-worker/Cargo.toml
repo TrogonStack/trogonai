@@ -29,6 +29,7 @@ rand_core = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 tempfile = { workspace = true }
+thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "process", "io-util", "time", "net", "sync"] }
 tokio-util = { workspace = true, features = ["rt"] }
 tracing = { workspace = true }
@@ -44,7 +45,6 @@ uuid = { workspace = true }
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
 nix = { workspace = true, features = ["process", "fs", "ioctl", "user", "signal", "term"] }
-thiserror = { workspace = true }
 trogon-sandbox-volumes = { workspace = true }
 which = { workspace = true }
 
@@ -65,6 +65,7 @@ trogon-sandbox-ssh-gateway = { workspace = true }
 [target.'cfg(target_os = "linux")'.dependencies]
 landlock = { workspace = true }
 seccompiler = { workspace = true }
+trogon-sandbox-workspace-slots = { path = "../trogon-sandbox-workspace-slots" }
 
 [dev-dependencies]
 regex = { workspace = true }

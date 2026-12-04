@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
 
 use async_nats::Client;
 use async_nats::jetstream;
@@ -22,24 +21,24 @@ use trogon_sandbox_contract::{
 use trogon_sandbox_contract::{LifecycleEvent, ProviderLease, SandboxPhase};
 use trogon_sandbox_protocol::RedispatchGuard;
 use trogon_sandbox_protocol::subjects::worker_snapshot_export;
-use trogon_sandbox_protocol::{
-    AuthorityHostError, ProviderError, VerifiedRequest, queue_subscribe_verified, subscribe_verified,
-    subscribe_verified_context,
-};
 use trogon_sandbox_protocol::{PhaseTimer, Provider, lifecycle_subject};
+use trogon_sandbox_protocol::{
+    ProviderError, VerifiedRequest, queue_subscribe_verified, subscribe_verified, subscribe_verified_context,
+};
 use trogon_sandbox_ssh_gateway::{SshAttachRequest, SshDetachRequest};
-use trogon_std::env::SystemEnv;
 
 use crate::adapter::DockerWorkerProvider;
 use crate::terminal::DockerTerminals;
 
 mod constants;
 mod decode_error_reply;
+mod docker_authority_host;
+mod docker_targeted_host;
 mod encode_within;
-mod targeted;
 mod workspace;
 use constants::*;
 use decode_error_reply::DecodeErrorReply;
+use docker_targeted_host::DockerTargetedHost;
 use encode_within::{encode_poll_within, encode_run_within};
 use workspace::*;
 
@@ -47,7 +46,6 @@ type ActiveLeases = Arc<Mutex<HashMap<LeaseId, CancellationToken>>>;
 
 struct LeaseWorkerContext {
     worker_id: trogon_sandbox_contract::WorkerId,
-    current_leases: Arc<AtomicU32>,
     docker_provider: Option<Arc<DockerWorkerProvider>>,
 }
 
@@ -58,7 +56,6 @@ pub async fn run(
     docker_provider: Arc<DockerWorkerProvider>,
     worker_id: String,
     cancel: CancellationToken,
-    current_leases: Arc<AtomicU32>,
 ) -> anyhow::Result<()> {
     let mut lease_sub = queue_subscribe_verified(&client, LEASE_SUBJECT, LEASE_QUEUE).await?;
     let mut cancel_sub = client.subscribe(CANCEL_SUBJECT).await?;
@@ -94,7 +91,7 @@ pub async fn run(
 
     let active: ActiveLeases = Arc::new(Mutex::new(HashMap::new()));
     let grants = Arc::new(RedispatchGuard::new());
-    let terminals = Arc::new(DockerTerminals::default());
+    let terminals = Arc::clone(&docker_provider.terminals);
     let ssh_bridge = trogon_sandbox_ssh_gateway::SshStreamBridge::new(
         Arc::new(DockerSshHost {
             provider: Arc::clone(&docker_provider),
@@ -106,34 +103,16 @@ pub async fn run(
         trogon_sandbox_ssh_gateway::BridgeLimits::default(),
     );
 
-    let authority_mode = trogon_sandbox_protocol::AuthorityMode::from_env(&SystemEnv)?;
-    let authority_guard = trogon_sandbox_protocol::AuthorityGuard::new(
-        trogon_sandbox_protocol::AuthorityConfig::new(authority_mode),
-        authority_worker.clone(),
-        Arc::new(trogon_sandbox_protocol::NatsAuthorityOracle::new(
-            client.clone(),
-            authority_worker.clone(),
-        )),
-        Arc::new(DockerAuthorityHost {
-            docker_provider: Arc::clone(&docker_provider),
-            active: Arc::clone(&active),
-            grants: Arc::clone(&grants),
-            terminals: Arc::clone(&terminals),
-            client: client.clone(),
-        }),
-    );
+    let authority_guard =
+        docker_authority_host::authority_guard(&client, &authority_worker, &docker_provider, &active, &grants)?;
     tokio::spawn(authority_guard.run(cancel.clone()));
 
-    targeted::serve(
-        &client,
-        &docker_provider,
-        &active,
-        &grants,
-        &terminals,
-        &current_leases,
-        &cancel,
-    )
-    .await?;
+    let targeted = DockerTargetedHost {
+        docker: Arc::clone(&docker_provider),
+        active: Arc::clone(&active),
+        grants: Arc::clone(&grants),
+    };
+    trogon_sandbox_protocol::serve_targeted(&client, targeted, &cancel).await?;
     client.flush().await?;
     docker_provider.mark_intake_ready();
 
@@ -156,13 +135,12 @@ pub async fn run(
                 let provider_clone = Arc::clone(&provider);
                 let active_clone = Arc::clone(&active);
                 let grants_clone = Arc::clone(&grants);
-                let current_leases_clone = Arc::clone(&current_leases);
                 let lease_worker = authority_worker.clone();
                 let docker_provider = Arc::clone(&docker_provider);
 
                 tokio::spawn(async move {
                     if let Err(e) = handle_lease_msg(msg, client_clone, js_clone, provider_clone, active_clone, grants_clone,
-                        LeaseWorkerContext { worker_id: lease_worker, current_leases: current_leases_clone, docker_provider: Some(docker_provider) }).await {
+                        LeaseWorkerContext { worker_id: lease_worker, docker_provider: Some(docker_provider) }).await {
                         warn!(error = %e, "failed to handle lease request");
                     }
                 });
@@ -698,7 +676,6 @@ async fn handle_lease_msg(
 ) -> anyhow::Result<()> {
     let LeaseWorkerContext {
         worker_id,
-        current_leases,
         docker_provider,
     } = context;
     let reply = msg.reply.clone();
@@ -762,7 +739,6 @@ async fn handle_lease_msg(
     );
 
     // A redelivered dispatch gets the first grant instead of a second container.
-    current_leases.fetch_add(1, Ordering::Relaxed);
     let result = grants
         .get_or_launch(&payload.lease_id, || async {
             let mut grant = handle_lease_inner(&payload.request, &payload.lease_id, &js, &provider, &active).await?;
@@ -778,7 +754,6 @@ async fn handle_lease_msg(
             .map_err(ProviderError::backend),
         (result, _) => result,
     };
-    current_leases.fetch_sub(1, Ordering::Relaxed);
 
     if let Some(subj) = reply {
         let body = match &result {
@@ -834,51 +809,6 @@ async fn release_lease(
         warn!(lease_id = %lease_id, error = %e, "cancel failed");
     } else {
         info!(lease_id = %lease_id, "lease released");
-    }
-}
-
-/// What the authority guard needs from this worker.
-struct DockerAuthorityHost {
-    docker_provider: Arc<DockerWorkerProvider>,
-    active: ActiveLeases,
-    grants: Arc<RedispatchGuard>,
-    terminals: Arc<DockerTerminals>,
-    client: Client,
-}
-
-#[async_trait::async_trait]
-impl trogon_sandbox_protocol::AuthorityHost for DockerAuthorityHost {
-    async fn held_leases(&self) -> Result<Vec<trogon_sandbox_protocol::HeldLease>, AuthorityHostError> {
-        self.docker_provider.authority_held_leases().await
-    }
-
-    async fn freeze(
-        &self,
-        lease: &trogon_sandbox_protocol::HeldLease,
-    ) -> Result<trogon_sandbox_protocol::FreezeOutcome, AuthorityHostError> {
-        self.docker_provider.authority_freeze(lease).await
-    }
-
-    async fn thaw(
-        &self,
-        lease: &trogon_sandbox_protocol::HeldLease,
-    ) -> Result<trogon_sandbox_protocol::ThawOutcome, AuthorityHostError> {
-        self.docker_provider.authority_thaw(lease).await
-    }
-
-    async fn purge(
-        &self,
-        lease: &trogon_sandbox_protocol::HeldLease,
-    ) -> Result<trogon_sandbox_protocol::PurgeOutcome, AuthorityHostError> {
-        self.docker_provider
-            .authority_purge(lease, || async {
-                self.terminals.close_lease(&self.client, lease.lease_id()).await;
-                if let Some(token) = self.active.lock().await.remove(lease.lease_id()) {
-                    token.cancel();
-                }
-                self.grants.forget(lease.lease_id());
-            })
-            .await
     }
 }
 
@@ -941,7 +871,10 @@ async fn handle_checkpoint_running_msg(
 
     let outcome = match provider.checkpoint_for_lease(&request.lease_id, &request.target).await {
         Ok(receipt) => SnapshotExportOutcome::Ok(receipt),
-        Err(e) => SnapshotExportOutcome::Err(SnapshotExportError::Transient { message: e.to_string() }),
+        Err(e) => SnapshotExportOutcome::Err(
+            e.downcast::<SnapshotExportError>()
+                .unwrap_or_else(|e| SnapshotExportError::Transient { message: e.to_string() }),
+        ),
     };
 
     let body = serde_json::to_vec(&outcome)?;

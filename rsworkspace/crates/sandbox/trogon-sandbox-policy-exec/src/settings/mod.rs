@@ -19,8 +19,8 @@ use trogon_sandbox_contract::Port;
 use trogon_sandbox_contract::{AllowRange, DomainRule, DomainRuleAction, IpRange, NetworkPolicy, OpaqueTunnelPolicy};
 use trogon_sandbox_contract::{
     AllowedTlsTermination, CaFiles, DeniedDomainReasons, DenyReason, ExternalProxy, ExtraCaCertPaths, LoopbackNames,
-    MitmUnixSocket, NamesMatchedByName, NetworkOptions, NoProxy, ParentProxy, ParentProxyUrl, PatternTarget,
-    PlaintextHeaderSet, PrivateRangesByName, ReasonedRefusals, TlsExclusions, TunnelCap, UnlistedDestinations,
+    MitmUnixSocket, NamesMatchedByName, NetworkOptions, ParentProxyUrl, PatternTarget, PlaintextHeaderSet,
+    PrivateRangesByName, ReasonedRefusals, TlsExclusions, TunnelCap, UnlistedDestinations,
 };
 use trogon_sandbox_contract::{
     DeniedDomain, DomainPattern, FsPathEntry, FsPolicy, GlobPattern, LiteralPath, MachServiceName,
@@ -36,16 +36,19 @@ use crate::config::{FilesystemView, PolicyExecConfig, RuntimePolicy};
 use benign::{
     AmbiguousTarget, HandshakeTimeoutMs, HostMatch as HostMatchSetting, RipgrepSettings, SearchDepth, SeccompSettings,
 };
+use fs_lists::{resolve_deciding_list, resolve_list};
 pub use host_paths::HostPaths;
 use host_paths::{ListKind, ResolvedEntry, has_glob_chars, remove_trailing_glob_suffix};
 
 mod benign;
 mod constants;
 mod domain_rules;
+mod fs_lists;
 mod fs_path;
 mod host_paths;
 mod issue_wording;
 mod issues;
+mod network_checks;
 mod refine;
 #[cfg(any(windows, test))]
 pub(crate) mod windows_paths;
@@ -842,7 +845,7 @@ impl SandboxSettings {
             enforced,
             &mut warnings,
         )?;
-        let allow_write = resolve_list(
+        let allow_write = resolve_deciding_list(
             &filesystem.allow_write,
             "allowWrite",
             ListKind::Allow,
@@ -851,7 +854,7 @@ impl SandboxSettings {
             enforced,
             &mut warnings,
         )?;
-        let deny_write = resolve_list(
+        let deny_write = resolve_deciding_list(
             &filesystem.deny_write,
             "denyWrite",
             ListKind::Deny,
@@ -910,41 +913,6 @@ impl SandboxSettings {
         Ok(self)
     }
 
-    fn validate_network(&self) -> Result<(), SettingsError> {
-        let network = &self.network;
-        if network.tls_terminate.is_some() && network.mitm_proxy.is_some() {
-            return Err(SettingsError::new(
-                "",
-                "network.tlsTerminate and network.mitmProxy are mutually exclusive",
-            ));
-        }
-        if let Some(tls) = &network.tls_terminate
-            && tls.ca_cert_path.is_some() != tls.ca_key_path.is_some()
-        {
-            return Err(SettingsError::new(
-                "network.tlsTerminate",
-                "caCertPath and caKeyPath must be provided together",
-            ));
-        }
-        let external = network.http_proxy_port.is_some() && network.socks_proxy_port.is_some();
-        if external
-            && let Some(tls) = &network.tls_terminate
-            && (tls.ca_cert_path.is_some() || !tls.exclude_domains.is_empty() || !tls.extra_ca_cert_paths.is_empty())
-        {
-            return Err(SettingsError::new(
-                "network.tlsTerminate",
-                "tlsTerminate options need the runtime's own proxy, which httpProxyPort and socksProxyPort together replace",
-            ));
-        }
-        if external && self.credentials.is_some() {
-            return Err(SettingsError::new(
-                "credentials",
-                "credentials need the runtime's own proxy, which httpProxyPort and socksProxyPort together replace",
-            ));
-        }
-        Ok(())
-    }
-
     /// The proxy behaviour these settings ask for. Environment variables are
     /// read for the parent proxy only when `network.parentProxy` is present.
     pub fn network_options(&self) -> Result<NetworkOptions, SettingsError> {
@@ -961,12 +929,13 @@ impl SandboxSettings {
             options.unlisted = UnlistedDestinations::Refuse;
         }
         if let Some(parent) = &network.parent_proxy {
-            options.parent_proxy = resolve_parent_proxy(
+            options.parent_proxy = trogon_sandbox_protocol::resolve_parent_proxy(
                 parent.http.as_ref().map(|url| url.0.as_str()),
                 parent.https.as_ref().map(|url| url.0.as_str()),
                 parent.no_proxy.as_deref(),
-                env,
-            );
+                |name| env.var(name).ok(),
+            )
+            .map_err(|error| SettingsError::new("network.parentProxy", error.to_string()))?;
         }
         if let Some(mitm) = &network.mitm_proxy {
             options.mitm = Some(MitmUnixSocket {
@@ -1006,6 +975,7 @@ impl SandboxSettings {
         if let Some(mode) = &network.ambiguous_request_target {
             options.ambiguous_targets = mode.0;
         }
+        options.host_match = self.host_match().unwrap_or(options.host_match);
         if !network.strip_response_headers.is_empty() {
             options.strip_response_headers = ResponseHeaderStrip::new(network.strip_response_headers.iter().cloned());
         }
@@ -1128,9 +1098,8 @@ impl SandboxSettings {
         self.network.allow_local_binding
     }
 
-    /// The explicit `network.requireHostMatch`, when the settings give one. The
-    /// network options cannot carry it, so the caller applies it to the proxy's
-    /// request guard and picks its own default when this is `None`.
+    /// The explicit `network.requireHostMatch`, or `None` when the settings leave it
+    /// unset; the network options carry it too, defaulting to requiring the match.
     pub fn host_match(&self) -> Option<HostMatch> {
         self.network.require_host_match.as_ref().map(|host_match| host_match.0)
     }
@@ -1184,8 +1153,8 @@ impl SandboxSettings {
     /// key reaches, and the Linux scan for protected names three levels deep
     /// when the settings leave that unset. The filesystem is the host's when
     /// the settings were loaded for a host. Whether the Host header must match
-    /// the TLS server name is not a network option; read it with
-    /// [`Self::host_match`]. Pair the config with
+    /// the TLS server name is carried by the network options' `host_match`.
+    /// Pair the config with
     /// [`PolicyExecBuilder::tool_proxy_env_from`](crate::PolicyExecBuilder::tool_proxy_env_from)
     /// for the tool proxy variables, or use
     /// [`PolicyExec::standard_builder`](crate::PolicyExec::standard_builder).
@@ -1295,32 +1264,6 @@ impl SandboxSettings {
     }
 }
 
-/// Resolves explicit settings first and the environment second (`HTTP_PROXY`,
-/// `HTTPS_PROXY`, `NO_PROXY`, either case). `https` falls back to `http`. A URL
-/// that does not parse is ignored; with none left there is no parent proxy.
-fn resolve_parent_proxy(
-    http: Option<&str>,
-    https: Option<&str>,
-    no_proxy: Option<&str>,
-    env: &impl ReadEnv,
-) -> Option<ParentProxy> {
-    let lookup = |upper: &str, lower: &str| env.var(upper).ok().or_else(|| env.var(lower).ok());
-    let http = http.map(str::to_string).or_else(|| lookup("HTTP_PROXY", "http_proxy"));
-    let https = https
-        .map(str::to_string)
-        .or_else(|| lookup("HTTPS_PROXY", "https_proxy"))
-        .or_else(|| http.clone());
-    let no_proxy = no_proxy
-        .map(str::to_string)
-        .or_else(|| lookup("NO_PROXY", "no_proxy"))
-        .unwrap_or_default();
-    let parse = |raw: Option<String>| {
-        raw.filter(|raw| !raw.is_empty())
-            .and_then(|raw| ParentProxyUrl::new(&raw).ok())
-    };
-    ParentProxy::new(parse(http), parse(https), NoProxy::new(&no_proxy)).ok()
-}
-
 fn dropped_key(err: &serde_path_to_error::Error<serde_json::Error>) -> Option<(String, String)> {
     const LENIENT: [&str; 12] = [
         "",
@@ -1413,64 +1356,6 @@ fn rootless_read_globs(policy: &FsPolicy) -> Vec<String> {
         .into_iter()
         .map(|text| format!("Skipping glob read pattern on Linux, it has no directory to start from: {text}"))
         .collect()
-}
-
-fn resolve_list(
-    list: &[FsEntry],
-    name: &str,
-    kind: ListKind,
-    host: Option<&HostPaths>,
-    drop_globs: bool,
-    enforced: bool,
-    warnings: &mut Vec<String>,
-) -> Result<Vec<FsPathEntry>, SettingsError> {
-    let mut entries = Vec::new();
-    for (index, entry) in list.iter().enumerate() {
-        let mut resolved = entry
-            .resolve(host, kind)
-            .map_err(|err| SettingsError::new(format!("filesystem.{name}[{index}]"), err.to_string()))?;
-        warnings.append(&mut resolved.warnings);
-        if kind == ListKind::Deny {
-            let inert = resolved.entries.iter().find_map(|found| match found {
-                FsPathEntry::Glob { pattern } if pattern.ends_with_separator() => Some(pattern),
-                _ => None,
-            });
-            if let Some(pattern) = inert {
-                if enforced {
-                    return Err(SettingsError::new(
-                        format!("filesystem.{name}[{index}]"),
-                        inert_deny_glob_message(&entry.text, pattern.as_str()),
-                    ));
-                }
-                continue;
-            }
-        }
-        if drop_globs {
-            let before = resolved.entries.len();
-            resolved
-                .entries
-                .retain(|found| matches!(found, FsPathEntry::Literal { .. }));
-            if resolved.entries.is_empty() && before > 0 {
-                warnings.push(format!(
-                    "Skipping glob write pattern on Linux: {}",
-                    remove_trailing_glob_suffix(&entry.text)
-                ));
-            }
-        }
-        for found in resolved.entries {
-            if !entries.contains(&found) {
-                entries.push(found);
-            }
-        }
-    }
-    Ok(entries)
-}
-
-fn inert_deny_glob_message(spelled: &str, pattern: &str) -> String {
-    format!(
-        "Deny glob \"{spelled}\" ends in a separator, so as a pattern it can match no path. Write \"{}\", which is also read as the path of that name where it exists, or add a \"**\" segment to match at any depth.",
-        pattern.trim_end_matches('/'),
-    )
 }
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]

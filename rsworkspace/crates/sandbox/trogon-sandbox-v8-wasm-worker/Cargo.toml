@@ -36,11 +36,15 @@ trogon-sandbox-observability = { workspace = true }
 trogon-sandbox-protocol = { workspace = true }
 trogon-std = { workspace = true }
 uuid = { workspace = true }
-wasmtime = { workspace = true }
+wasmtime = { workspace = true, features = ["anyhow", "component-model", "cranelift", "parallel-compilation", "runtime", "std"] }
 wasmtime-wasi = { workspace = true }
 
 [dev-dependencies]
+reqwest = { workspace = true }
+rusqlite = { workspace = true }
+sha2 = { workspace = true }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["process", "rt-multi-thread", "macros", "test-util"] }
 trogon-nats = { workspace = true, features = ["test-support"] }
+trogon-sandbox-conformance = { workspace = true }
 wat = { workspace = true }

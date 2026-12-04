@@ -9,7 +9,7 @@ use trogon_sandbox_protocol::{queue_subscribe_verified, subjects};
 use crate::E2bWorkerProvider;
 use crate::worker::E2bWorkerError;
 use crate::worker::constants::{INVALID_NATIVE_SNAPSHOT_DELETE, NATIVE_SNAPSHOT_DELETE_QUEUE_GROUP};
-use crate::worker::reply::publish_json;
+use trogon_sandbox_protocol::publish_json;
 
 /// The refusal for a deletion request that does not decode.
 pub(crate) fn invalid_request(error: &serde_json::Error) -> NativeSnapshotDeleteResponse {

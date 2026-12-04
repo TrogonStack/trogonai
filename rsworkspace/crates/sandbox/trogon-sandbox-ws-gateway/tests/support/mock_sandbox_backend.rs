@@ -1,7 +1,30 @@
+#[path = "mock_log_events.rs"]
+mod log_events;
+#[path = "mock_terminal_output.rs"]
+mod terminal_output;
+
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
+use trogon_sandbox_contract::{
+    AccountLimits, CancelOperationRequest, CancelOperationResponse, CommandExecution, CommandOutput,
+    CreateCancellationSupport, CreateSandboxGroupResponse, CreateSandboxUserResponse, DeleteEntityResponse,
+    DeleteNamedSandboxResponse, DeleteSnapshotTagResponse, Digest, DriveId, DriveRecord, DriveStorage, EntityRef,
+    ExecutionId, FileOpRequest, FileOpResponse, GetEntityResponse, GetLeaseByNameResponse, GetSandboxDomainResponse,
+    GroupMembershipAction, GuestPreviewResponse, KillCommandResponse, LeaseCreation, LeaseError, LeaseGranted, LeaseId,
+    LeaseName, LeaseReleasedReason, LeaseRequest, LeaseStatus, LeaseUsage, ListEntitiesRequest, ListEntitiesResponse,
+    ListProcessesResponse, LogChunk, NativeHandleResponse, NativeSnapshotAcceptance, NetworkPolicy,
+    OperationCapabilities, OperationId, OperationRecord, PauseLeaseResponse, PollCommandResponse, PreviewHttpResult,
+    ProcessInfo, ProcessName, ProcessState, ProviderKind, ReadLogsRequest, ReadLogsResponse, ReadyPorts,
+    ReapLeasesRequest, ReapLeasesResponse, RestartCommandRequest, RestartCommandResponse, ResumeLeaseResponse,
+    RunCommandRequest, SandboxFileWrite, SandboxGroupName, SandboxTags, SandboxUserName, SnapshotDeleteResponse,
+    SnapshotGetResponse, SnapshotLeaseResponse, SnapshotTagHistoryResponse, SnapshotTagName, SnapshotTreeResponse,
+    SshAccessResponse, StdinChunk, StdinEof, StdinSeq, StopCommandRequest, StopCommandResponse, StopSignal,
+    SuspendLeaseResponse, SuspendLevel, SuspendRequestLevel, TenantId, TenantUsage, TerminalError, TerminalId,
+    TerminalOp, TerminalResponse, UnixSignal, WaitReadyResponse, WaitSandboxReadyResponse, WakeLeaseResponse,
+    WriteStdinResponse,
+};
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
@@ -9,27 +32,11 @@ use tempfile::TempDir;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 use trogon_sandbox_client::{ClientError, LogFollowEvent, TransportError};
-use trogon_sandbox_contract::{
-    AccountLimits, CancelOperationRequest, CancelOperationResponse, CommandExecution, CommandOutput,
-    CreateCancellationSupport, CreateSandboxGroupResponse, CreateSandboxUserResponse, DeleteEntityResponse,
-    DeleteNamedSandboxResponse, DeleteSnapshotTagResponse, Digest, DriveId, DriveRecord, DriveStorage, EntityRef,
-    ExecutionId, FileOpRequest, FileOpResponse, GetEntityResponse, GetLeaseByNameResponse, GetSandboxDomainResponse,
-    GroupMembershipAction, KillCommandResponse, LeaseCreation, LeaseError, LeaseGranted, LeaseId, LeaseName,
-    LeaseReleasedReason, LeaseRequest, LeaseStatus, LeaseUsage, ListEntitiesRequest, ListEntitiesResponse,
-    ListProcessesResponse, LogChunk, NativeHandleResponse, NativeSnapshotAcceptance, NetworkPolicy,
-    OperationCapabilities, OperationId, OperationRecord, PauseLeaseResponse, PollCommandResponse, ProcessInfo,
-    ProcessName, ProcessState, ProviderKind, ReadLogsRequest, ReadLogsResponse, ReadyPorts, ReapLeasesRequest,
-    ReapLeasesResponse, RestartCommandRequest, RestartCommandResponse, ResumeLeaseResponse, RunCommandRequest,
-    SandboxFileWrite, SandboxGroupName, SandboxTags, SandboxUserName, SnapshotDeleteResponse, SnapshotGetResponse,
-    SnapshotLeaseResponse, SnapshotTagHistoryResponse, SnapshotTagName, SnapshotTreeResponse, SshAccessResponse,
-    StdinChunk, StdinEof, StdinSeq, StopCommandRequest, StopCommandResponse, StopSignal, SuspendLeaseResponse,
-    SuspendLevel, SuspendRequestLevel, TenantId, TenantUsage, TerminalError, TerminalId, TerminalOp, TerminalResponse,
-    UnixSignal, WaitReadyResponse, WaitSandboxReadyResponse, WakeLeaseResponse, WriteStdinResponse,
-};
+
 use trogon_sandbox_file_ops::FsRoot;
 use trogon_sandbox_ws_gateway::{
     BackendError, CapabilitiesResponse, CapabilityRegistry, EventSender, RunCommandOutcome, SandboxBackend,
-    follow_logs_stream_id,
+    TerminalSubscription, follow_logs_stream_id,
 };
 
 type FileStore = BTreeMap<(String, String), Vec<u8>>;
@@ -69,7 +76,10 @@ pub struct MockSandboxBackend {
     terminal_ops: Mutex<Vec<TerminalCall>>,
     open_terminals: Mutex<HashMap<String, LeaseId>>,
     terminal_subscriptions: Mutex<Vec<String>>,
+    terminal_outputs: Mutex<HashMap<String, (EventSender, CancellationToken, tokio::sync::oneshot::Sender<()>)>>,
     terminal_unsupported: AtomicBool,
+    terminal_exit_held: AtomicBool,
+    terminal_close_burst: AtomicBool,
     terminal_fault: Mutex<Option<TerminalFault>>,
     domain_replies: Mutex<VecDeque<Result<GetSandboxDomainResponse, ClientError>>>,
     terminal_subscribe_error: Mutex<Option<String>>,
@@ -95,7 +105,10 @@ impl MockSandboxBackend {
             terminal_ops: Mutex::new(Vec::new()),
             open_terminals: Mutex::new(HashMap::new()),
             terminal_subscriptions: Mutex::new(Vec::new()),
+            terminal_outputs: Mutex::new(HashMap::new()),
             terminal_unsupported: AtomicBool::new(false),
+            terminal_exit_held: AtomicBool::new(false),
+            terminal_close_burst: AtomicBool::new(false),
             terminal_fault: Mutex::new(None),
             domain_replies: Mutex::new(VecDeque::new()),
             terminal_subscribe_error: Mutex::new(None),
@@ -132,30 +145,10 @@ impl MockSandboxBackend {
         locked(&self.operation_cancel_requests).clone()
     }
 
-    pub fn set_terminal_unsupported(&self, unsupported: bool) {
-        self.terminal_unsupported.store(unsupported, Ordering::SeqCst);
-    }
-
     /// Replies the next domain lookups return, in order. When none is queued the lookup answers with the endpoint
     /// from [`Self::set_domain_endpoint`].
     pub fn queue_domain_reply(&self, reply: Result<GetSandboxDomainResponse, ClientError>) {
         locked(&self.domain_replies).push_back(reply);
-    }
-
-    pub fn set_terminal_fault(&self, fault: Option<TerminalFault>) {
-        *locked(&self.terminal_fault) = fault;
-    }
-
-    pub fn fail_terminal_subscription(&self, message: &str) {
-        *locked(&self.terminal_subscribe_error) = Some(message.to_string());
-    }
-
-    pub fn terminal_ops(&self) -> Vec<TerminalCall> {
-        locked(&self.terminal_ops).clone()
-    }
-
-    pub fn terminal_subscriptions(&self) -> Vec<String> {
-        locked(&self.terminal_subscriptions).clone()
     }
 
     pub fn fail_evidence_subscription(&self, message: &str) {
@@ -425,6 +418,24 @@ impl SandboxBackend for MockSandboxBackend {
         Ok(())
     }
 
+    async fn delete_workspace_lease(
+        &self,
+        api_key: &str,
+        tenant: TenantId,
+        lease_id: &LeaseId,
+        _creation_key: &trogon_sandbox_contract::LeaseRequestKey,
+    ) -> Result<(), ClientError> {
+        self.delete_lease(api_key, tenant, lease_id).await
+    }
+
+    async fn delete_workspace_reservation(
+        &self,
+        _api_key: &str,
+        _request: &trogon_sandbox_contract::DeleteWorkspaceReservationRequest,
+    ) -> Result<LeaseId, ClientError> {
+        Ok(LeaseId::new("lease-evidence-1"))
+    }
+
     async fn extend_lease_timeout(
         &self,
         _api_key: &str,
@@ -679,6 +690,11 @@ impl SandboxBackend for MockSandboxBackend {
                 Some(_) => {
                     if op == TerminalOp::Close {
                         open.remove(terminal_id.as_str());
+                        if self.terminal_close_burst.load(Ordering::SeqCst) {
+                            self.release_terminal_exit_after_burst(terminal_id.as_str());
+                        } else if !self.terminal_exit_held.load(Ordering::SeqCst) {
+                            self.release_terminal_exit(terminal_id.as_str());
+                        }
                     }
                     TerminalResponse::Done
                 }
@@ -690,15 +706,17 @@ impl SandboxBackend for MockSandboxBackend {
         &self,
         terminal_id: TerminalId,
         tx: EventSender,
-        _stop: CancellationToken,
-    ) -> Result<(), BackendError> {
+        stop: CancellationToken,
+    ) -> Result<TerminalSubscription, BackendError> {
         if let Some(message) = locked(&self.terminal_subscribe_error).clone() {
             return Err(BackendError::Subscribe(Box::new(transport(message))));
         }
         locked(&self.terminal_subscriptions).push(terminal_id.as_str().to_string());
+        let (completed, completion) = tokio::sync::oneshot::channel();
+        locked(&self.terminal_outputs).insert(terminal_id.as_str().to_string(), (tx.clone(), stop, completed));
         let greeting = json!({"type": "data", "seq": 0, "data": "JCA="});
         let _ = tx.send((terminal_id.as_str().to_string(), greeting)).await;
-        Ok(())
+        Ok(TerminalSubscription::new(completion))
     }
 
     async fn write_files(
@@ -775,6 +793,20 @@ impl SandboxBackend for MockSandboxBackend {
         _action: GroupMembershipAction,
     ) -> Result<(), ClientError> {
         Ok(())
+    }
+
+    async fn preview_http(
+        &self,
+        _api_key: &str,
+        req: &trogon_sandbox_contract::GuestPreviewRequest,
+    ) -> Result<trogon_sandbox_contract::PreviewHttpResult, ClientError> {
+        let mut headers = req.headers.clone();
+        headers.push(("x-path".into(), req.path_and_query.clone()));
+        Ok(PreviewHttpResult::Completed(GuestPreviewResponse {
+            status: 201,
+            headers,
+            body: req.body.clone(),
+        }))
     }
 
     async fn get_sandbox_domain(
@@ -928,14 +960,14 @@ impl SandboxBackend for MockSandboxBackend {
         for chunk in chunks {
             next_seq = chunk.log_seq;
             let _ = tx
-                .send((stream_id.clone(), log_event(&LogFollowEvent::Chunk(chunk))))
+                .send((stream_id.clone(), log_events::log_event(&LogFollowEvent::Chunk(chunk))))
                 .await;
         }
         let end = LogFollowEvent::End {
             next_seq,
             truncated: false,
         };
-        let _ = tx.send((stream_id, log_event(&end))).await;
+        let _ = tx.send((stream_id, log_events::log_event(&end))).await;
         Ok(())
     }
 
@@ -957,21 +989,5 @@ impl SandboxBackend for MockSandboxBackend {
             let _ = tx.send((lease_id.as_str().to_string(), event)).await;
         }
         Ok(())
-    }
-}
-
-fn log_event(event: &LogFollowEvent) -> Value {
-    match event {
-        LogFollowEvent::Chunk(chunk) => json!({
-            "type": "chunk",
-            "log_seq": chunk.log_seq,
-            "stream": chunk.stream,
-            "seq": chunk.seq,
-            "data": chunk.data,
-        }),
-        LogFollowEvent::End { next_seq, truncated } => {
-            json!({"type": "end", "next_seq": next_seq, "truncated": truncated})
-        }
-        _ => json!({"type": "other"}),
     }
 }

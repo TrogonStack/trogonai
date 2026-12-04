@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::future::Future;
 
 use async_trait::async_trait;
 use trogon_sandbox_contract::{LeaseError, LeaseId, LeaseRequest, ProviderKind, ProviderLease, SandboxId};
@@ -17,12 +18,66 @@ use crate::sizing::resources_for;
 use crate::{NewSandbox, SandboxAndSession, VercelApiError, VercelProviderError, VercelWorkerProvider};
 
 impl VercelWorkerProvider {
-    async fn launch(&self, req: &LeaseRequest, lease_id: &LeaseId) -> Result<ProviderLease, VercelProviderError> {
+    pub(crate) async fn launch(
+        &self,
+        req: &LeaseRequest,
+        lease_id: &LeaseId,
+    ) -> Result<ProviderLease, VercelProviderError> {
+        self.launch_named(req, lease_id, None, || async { Ok(()) }).await
+    }
+
+    /// Creates the sandbox for `lease_id`, named `name` when given and named by Vercel otherwise. `before_create`
+    /// runs once the request is checked and right before Vercel is called, with the lease's gate held, so a request
+    /// that fails its checks never reaches it.
+    pub(crate) async fn launch_named<E, F, Fut>(
+        &self,
+        req: &LeaseRequest,
+        lease_id: &LeaseId,
+        name: Option<&str>,
+        before_create: F,
+    ) -> Result<ProviderLease, E>
+    where
+        E: From<VercelProviderError>,
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = Result<(), E>>,
+    {
         let gate = self.lease_gate(lease_id);
         let _held = gate.lock().await;
         if self.active.lock().await.contains_key(lease_id.as_str()) {
-            return Err(VercelProviderError::AlreadyHeld);
+            return Err(VercelProviderError::AlreadyHeld.into());
         }
+        let mut new = self.new_sandbox(req)?;
+        new.name = name.map(ToOwned::to_owned);
+        before_create().await?;
+        let SandboxAndSession {
+            sandbox,
+            session,
+            routes,
+        } = self.api.create_sandbox(&new).await.map_err(VercelProviderError::from)?;
+        let sandbox_id = SandboxId::new(sandbox.name.clone()).map_err(VercelProviderError::from)?;
+        self.active.lock().await.insert(
+            lease_id.as_str().to_owned(),
+            ActiveLease {
+                name: sandbox.name,
+                session_id: session.id,
+                routes: route_map(&routes),
+                persistent: sandbox.persistent,
+                region: session.region.or_else(|| req.region.clone()),
+                gate: gate.clone(),
+                stopped: false,
+            },
+        );
+        Ok(ProviderLease {
+            epoch: None,
+            sandbox_id,
+            evidence_subject: subjects::evidence_subject(lease_id),
+            worker_id: self.worker_id.get().cloned(),
+            attempt_id: None,
+        })
+    }
+
+    /// The create call `req` asks for, or why Vercel cannot serve it.
+    fn new_sandbox(&self, req: &LeaseRequest) -> Result<NewSandbox, VercelProviderError> {
         reject_unsupported_privileged(&req.spec, &PROFILE)?;
         if !req.spec.mounts().is_empty() {
             return Err(VercelProviderError::MountsUnsupported);
@@ -59,31 +114,7 @@ impl VercelWorkerProvider {
         new.env = req.spec.env().clone();
         new.region = req.region.clone();
         new.tags = tags;
-        let SandboxAndSession {
-            sandbox,
-            session,
-            routes,
-        } = self.api.create_sandbox(&new).await?;
-        let sandbox_id = SandboxId::new(sandbox.name.clone())?;
-        self.active.lock().await.insert(
-            lease_id.as_str().to_owned(),
-            ActiveLease {
-                name: sandbox.name,
-                session_id: session.id,
-                routes: route_map(&routes),
-                persistent: sandbox.persistent,
-                region: session.region.or_else(|| req.region.clone()),
-                gate: gate.clone(),
-                stopped: false,
-            },
-        );
-        Ok(ProviderLease {
-            epoch: None,
-            sandbox_id,
-            evidence_subject: subjects::evidence_subject(lease_id),
-            worker_id: self.worker_id.get().cloned(),
-            attempt_id: None,
-        })
+        Ok(new)
     }
 
     async fn release(&self, lease_id: &LeaseId) -> Result<(), VercelApiError> {
@@ -122,6 +153,10 @@ impl Provider for VercelWorkerProvider {
 
 #[async_trait]
 impl AuthorityHost for VercelWorkerProvider {
+    fn loss_ledger(&self) -> Option<std::sync::Arc<trogon_sandbox_protocol::AttemptLedger>> {
+        self.dispatch_ledger().cloned()
+    }
+
     async fn held_leases(&self) -> Result<Vec<HeldLease>, AuthorityHostError> {
         self.active
             .lock()

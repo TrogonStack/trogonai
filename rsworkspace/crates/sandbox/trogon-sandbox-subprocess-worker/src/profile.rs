@@ -29,6 +29,8 @@ pub(crate) fn base_profile() -> ProviderCapabilityProfile {
             supported_artifact_types: vec![],
             layered_deltas: off,
             supports_native_snapshots: off,
+            can_checkpoint: off,
+            can_reset: off,
             supports_in_place_rollback: off,
             max_snapshot_size_bytes: None,
         },
@@ -117,6 +119,8 @@ pub(crate) fn base_profile() -> ProviderCapabilityProfile {
         performance: PerformanceProfile {
             cold_start_p50_ms: 100,
             cold_restore_p50_ms: 100,
+            checkpoint_p50_us: None,
+            reset_p50_us: None,
             max_concurrent_sandboxes: Some(4),
         },
         resources: machine_resources(),
@@ -212,6 +216,7 @@ fn machine_resources() -> ResourceCapability {
         },
         disk_mib: None,
         reports_usage_gauges: CapabilitySupport::Unsupported,
+        enforces_cpu_time_limit: CapabilitySupport::Unsupported,
     }
 }
 

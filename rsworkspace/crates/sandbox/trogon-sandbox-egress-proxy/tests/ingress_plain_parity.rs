@@ -15,6 +15,7 @@ use trogon_sandbox_contract::{
     AllowRange, DomainRule, DomainRuleAction, IpRange, LeaseId, NetworkPolicy, SandboxId, TenantId,
 };
 use trogon_sandbox_egress_proxy::credential_source::UnconfiguredCredentialSource;
+use trogon_sandbox_egress_proxy::dial::UpstreamMarking;
 use trogon_sandbox_egress_proxy::ingress::{Ingress, IngressLimits, IngressOutcome, ProxyToken};
 use trogon_sandbox_egress_proxy::oidc_signer::OidcSigner;
 use trogon_sandbox_egress_proxy::proxy::{OidcIdentityContext, TlsInterceptContext};
@@ -64,7 +65,7 @@ fn policy() -> TestResult<NetworkPolicy> {
         allow_ranges: vec![AllowRange::new("127.0.0.0/8")?],
         deny_ranges: vec![IpRange::new("10.0.0.0/8")?],
         denied_domains: vec!["blocked.test".parse()?],
-        opaque_tunnels: Default::default(),
+        opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Allow,
         request_rules: vec![],
     })
 }
@@ -87,7 +88,8 @@ fn tls_context() -> TestResult<TlsInterceptContext> {
             tenant_id: TenantId::new("t")?,
             lease_id: LeaseId::new("l"),
         },
-    ))
+    )
+    .with_marking(UpstreamMarking::NotNeeded))
 }
 
 struct Harness {

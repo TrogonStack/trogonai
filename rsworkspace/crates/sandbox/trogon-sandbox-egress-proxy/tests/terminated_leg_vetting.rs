@@ -4,9 +4,10 @@
 //! for every request on the tunnel, a redial after the upstream closed an idle
 //! connection included.
 
+use std::collections::HashMap;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -15,6 +16,7 @@ use base64::engine::general_purpose::STANDARD;
 use rustls::pki_types::ServerName;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Semaphore;
 use tokio::time::{sleep, timeout};
 use tokio_rustls::TlsConnector;
 use trogon_sandbox_contract::Port;
@@ -24,7 +26,7 @@ use trogon_sandbox_egress_proxy::ingress::{ListenAddress, Listener, ProxyToken};
 use trogon_sandbox_egress_proxy::resolve::{NameLookup, SsrfFloor, VettingResolver};
 use trogon_sandbox_egress_proxy::server::{BoundAddress, ProxyServer};
 use trogon_sandbox_egress_proxy::tls_ca::{
-    PermittedDomains, SandboxCa, install_default_crypto_provider, server_config_for_leaf,
+    GeneratedCa, PermittedDomains, SandboxCa, generate_ca, install_default_crypto_provider, server_config_for_leaf,
 };
 use trogon_sandbox_egress_proxy::violation::{
     ViolationPublishError, ViolationRateLimit, ViolationReporter, ViolationSink,
@@ -73,6 +75,46 @@ fn record(recorded: &Mutex<Vec<Accepted>>, index: usize, value: Accepted) {
     }
 }
 
+/// Generating an RSA-2048 key costs seconds in a debug build, and more under
+/// load. The proxy gives a tunnel's handshake and first request a deadline, so
+/// every key a test needs is made before any connection exists, and the ones
+/// that do not depend on the test are made once per process.
+static PROXY_CA: OnceLock<GeneratedCa> = OnceLock::new();
+
+/// The certified key and root PEM of an upstream CA for `certified`.
+type UpstreamIdentity = (rustls::sign::CertifiedKey, String);
+
+static UPSTREAM_IDENTITIES: OnceLock<Mutex<HashMap<String, UpstreamIdentity>>> = OnceLock::new();
+
+fn upstream_identity(certified: &str) -> TestResult<UpstreamIdentity> {
+    let mut identities = UPSTREAM_IDENTITIES
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .map_err(|_| "the identity cache is poisoned")?;
+    if let Some((key, root)) = identities.get(certified) {
+        return Ok((key.clone(), root.clone()));
+    }
+    let rules = vec![DomainRule {
+        domain: certified.parse()?,
+        action: DomainRuleAction::PassThrough,
+    }];
+    let ca = SandboxCa::generate(PermittedDomains::from_rules(&rules)?)?;
+    let identity = (ca.mint_leaf_cert(certified)?, ca.root_cert_pem());
+    identities.insert(certified.to_owned(), identity.clone());
+    Ok(identity)
+}
+
+/// Marks that an upstream connection that carried requests is closed: it is
+/// dropped after the connection it watches, so the close has reached the
+/// kernel by the time it counts.
+struct ClosedGuard(Arc<Semaphore>);
+
+impl Drop for ClosedGuard {
+    fn drop(&mut self) {
+        self.0.add_permits(1);
+    }
+}
+
 type ClientTls = tokio_rustls::client::TlsStream<TcpStream>;
 
 struct Serve {
@@ -81,6 +123,7 @@ struct Serve {
     port: u16,
     roots: rustls::RootCertStore,
     accepted: Arc<Mutex<Vec<Accepted>>>,
+    closed: Arc<Semaphore>,
 }
 
 impl Serve {
@@ -93,12 +136,10 @@ impl Serve {
             domain: HOST.parse()?,
             action: DomainRuleAction::PassThrough,
         }];
-        let certified_rules = vec![DomainRule {
-            domain: certified.parse()?,
-            action: DomainRuleAction::PassThrough,
-        }];
-        let upstream_ca = SandboxCa::generate(PermittedDomains::from_rules(&certified_rules)?)?;
-        let acceptor = tokio_rustls::TlsAcceptor::from(server_config_for_leaf(upstream_ca.mint_leaf_cert(certified)?));
+        let (upstream_leaf, upstream_root) = upstream_identity(certified)?;
+        let acceptor = tokio_rustls::TlsAcceptor::from(server_config_for_leaf(upstream_leaf));
+        let closed = Arc::new(Semaphore::new(0));
+        let closing = Arc::clone(&closed);
         let upstream = TcpListener::bind("127.0.0.1:0").await?;
         let port = upstream.local_addr()?.port();
         let accepted = Arc::new(Mutex::new(Vec::new()));
@@ -107,6 +148,7 @@ impl Serve {
             while let Ok((stream, _)) = upstream.accept().await {
                 let acceptor = acceptor.clone();
                 let recorded = Arc::clone(&recorded);
+                let closing = Arc::clone(&closing);
                 tokio::spawn(async move {
                     let index = {
                         let Ok(mut accepted) = recorded.lock() else {
@@ -119,45 +161,44 @@ impl Serve {
                         record(&recorded, index, Accepted::Probe);
                         return;
                     }
-                    let Ok(mut tls) = acceptor.accept(stream).await else {
+                    let Ok(tls) = acceptor.accept(stream).await else {
                         record(&recorded, index, Accepted::Unverified);
                         return;
                     };
+                    let _closed = ClosedGuard(closing);
                     record(&recorded, index, Accepted::Served(Vec::new()));
-                    while let Some(head) = read_head(&mut tls).await {
-                        let path = head.split(' ').nth(1).map_or("", |part| part).to_owned();
-                        if let Ok(mut accepted) = recorded.lock()
-                            && let Some(Accepted::Served(paths)) = accepted.get_mut(index)
-                        {
-                            paths.push(path.clone());
-                        }
-                        if path == "/drop" {
-                            return;
-                        }
-                        if tls
-                            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
-                            .await
-                            .is_err()
-                            || path == "/bye"
-                        {
-                            return;
-                        }
-                    }
+                    serve_requests(tls, &recorded, index).await;
                 });
             }
         });
-        let ca = SandboxCa::generate(PermittedDomains::from_rules(&rules)?)?;
+        let proxy_ca = match PROXY_CA.get() {
+            Some(generated) => generated,
+            None => {
+                let generated = generate_ca(None, None)?;
+                PROXY_CA.get_or_init(|| generated)
+            }
+        };
+        let ca = SandboxCa::from_pem_pair(
+            &proxy_ca.cert_pem,
+            &proxy_ca.key_pem,
+            PermittedDomains::from_rules(&rules)?,
+            "test proxy CA",
+        )?
+        .permitting_every_name();
+        // The leaf key every minted certificate shares is made here, not on
+        // the first tunnel's handshake.
+        ca.mint_leaf_cert(HOST)?;
         let policy = NetworkPolicy::UserDefined {
             rules,
             allow_ranges: vec![AllowRange::new("127.0.0.0/8")?],
             deny_ranges: vec![],
             denied_domains: vec![],
-            opaque_tunnels: Default::default(),
+            opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Allow,
             request_rules: vec![],
         };
         let options = NetworkOptions {
             terminate_allowed_tls: AllowedTlsTermination::Enabled,
-            upstream_ca: UpstreamCaCertificates::new([upstream_ca.root_cert_pem()]),
+            upstream_ca: UpstreamCaCertificates::new([upstream_root]),
             ..NetworkOptions::default()
         };
         let server = ProxyServer::builder(policy, ca)
@@ -190,6 +231,7 @@ impl Serve {
             port,
             roots,
             accepted,
+            closed,
         })
     }
 
@@ -259,6 +301,15 @@ impl Serve {
         Ok((seen, ended.map_or_else(|error| error.kind(), |_| io::ErrorKind::Other)))
     }
 
+    /// Waits until the upstream has closed a connection that served requests.
+    async fn upstream_closed(&self) -> TestResult {
+        timeout(WAIT, self.closed.acquire())
+            .await
+            .map_err(|_| "the upstream never closed the connection")??
+            .forget();
+        Ok(())
+    }
+
     /// What the upstream accepted, once every connection has shown what it is.
     async fn accepted(&self, count: usize) -> TestResult<Vec<Accepted>> {
         let snapshot = || {
@@ -280,6 +331,34 @@ impl Serve {
         match settled {
             Ok(accepted) => Ok(accepted?),
             Err(_) => Ok(snapshot()?),
+        }
+    }
+}
+
+/// Answers requests on `tls` until the upstream closes it; the stream is dropped,
+/// and so closed, when this returns.
+async fn serve_requests(
+    mut tls: tokio_rustls::server::TlsStream<TcpStream>,
+    recorded: &Mutex<Vec<Accepted>>,
+    index: usize,
+) {
+    while let Some(head) = read_head(&mut tls).await {
+        let path = head.split(' ').nth(1).map_or("", |part| part).to_owned();
+        if let Ok(mut accepted) = recorded.lock()
+            && let Some(Accepted::Served(paths)) = accepted.get_mut(index)
+        {
+            paths.push(path.clone());
+        }
+        if path == "/drop" {
+            return;
+        }
+        if tls
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+            .await
+            .is_err()
+            || path == "/bye"
+        {
+            return;
         }
     }
 }
@@ -306,7 +385,7 @@ async fn a_named_leg_is_vetted_by_one_probe_and_redials_without_another() -> Tes
     let mut first = serve.session(HOST).await?;
     assert_eq!(serve.get(&mut first, "/a").await?, 200);
     assert_eq!(serve.get(&mut first, "/bye").await?, 200);
-    sleep(Duration::from_millis(100)).await;
+    serve.upstream_closed().await?;
     assert_eq!(serve.get(&mut first, "/b").await?, 200);
     let mut second = serve.session(HOST).await?;
     assert_eq!(serve.get(&mut second, "/c").await?, 200);
@@ -320,6 +399,23 @@ async fn a_named_leg_is_vetted_by_one_probe_and_redials_without_another() -> Tes
             served(&["/c"]),
         ]
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_literal_leg_is_dialed_as_given_without_a_probe() -> TestResult {
+    let serve = Serve::start(HOST).await?;
+    let mut session = serve.session("127.0.0.1").await?;
+    for path in ["/a", "/b"] {
+        session
+            .write_all(format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n", serve.port).as_bytes())
+            .await?;
+        timeout(WAIT, read_head(&mut session))
+            .await
+            .map_err(|_| "no answer came")?
+            .ok_or("the tunnel ended")?;
+    }
+    assert_eq!(serve.accepted(2).await?, [Accepted::Unverified, Accepted::Unverified]);
     Ok(())
 }
 

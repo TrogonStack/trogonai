@@ -2,24 +2,20 @@ use super::*;
 
 type TestResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;
 
+/// The worker's authority guard confirms a targeted lease only by the epoch its dispatch carried, so the dispatch
+/// carries the record's epoch whatever the worker's latest heartbeat says.
 #[tokio::test]
-async fn a_new_lease_mints_epoch_one_and_stamps_it_only_for_a_worker_that_supports_it() -> TestResult {
-    let (payload, record) = dispatch_to_worker_with_epoch_support(true).await?;
-    assert_eq!(payload["target"]["epoch"], 1);
-    assert_eq!(record.epoch, Some(trogon_sandbox_contract::LeaseEpoch::FIRST));
-    assert_eq!(
-        record.dispatch_attempt.as_ref().ok_or("dispatch attempt")?.epoch,
-        Some(trogon_sandbox_contract::LeaseEpoch::FIRST)
-    );
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_worker_without_the_capability_gets_no_epoch_on_the_wire() -> TestResult {
-    let (payload, record) = dispatch_to_worker_with_epoch_support(false).await?;
-    assert!(payload["target"].get("epoch").is_none());
-    assert_eq!(record.epoch, Some(trogon_sandbox_contract::LeaseEpoch::FIRST));
-    assert_eq!(record.dispatch_attempt.as_ref().ok_or("dispatch attempt")?.epoch, None);
+async fn a_targeted_dispatch_carries_the_epoch_its_record_holds() -> TestResult {
+    for advertised in [true, false] {
+        let (payload, record) = dispatch_to_worker_with_epoch_support(advertised).await?;
+        assert_eq!(payload["target"]["epoch"], 1, "advertised: {advertised}");
+        assert_eq!(record.epoch, Some(trogon_sandbox_contract::LeaseEpoch::FIRST));
+        assert_eq!(
+            record.dispatch_attempt.as_ref().ok_or("dispatch attempt")?.epoch,
+            record.epoch,
+            "advertised: {advertised}"
+        );
+    }
     Ok(())
 }
 

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import matter from "gray-matter";
+import type { MarkdownRenderer } from "vitepress";
 import { z } from "zod";
 
 const AdrFrontmatter = z.object({
@@ -249,4 +250,41 @@ export function toProductNavItem(record: ProductAreaRecord) {
 
 function isNonIndexMarkdownFile(fileName: string) {
   return path.extname(fileName) === ".md" && fileName !== "index.md";
+}
+
+const repositoryUrl = "https://github.com/TrogonStack/trogonai";
+
+/**
+ * Pages link to repository files outside `docs/` with plain relative paths, which GitHub resolves
+ * and the site cannot serve. The build turns those links into links to the same path on GitHub, so
+ * the source keeps no host or branch and VitePress never sees a dead link.
+ */
+export function linkRepositoryFiles(md: MarkdownRenderer, rootDir: string, ref: string): void {
+  const repoRoot = path.resolve(rootDir, "..");
+  md.core.ruler.push("repository_links", (state) => {
+    const page: string | undefined = state.env.relativePath;
+    if (!page) return;
+    for (const token of state.tokens) {
+      for (const child of token.children ?? []) {
+        if (child.type !== "link_open") continue;
+        const href = child.attrGet("href");
+        if (!href || /^[a-z][a-z0-9+.-]*:|^[#/]/i.test(href)) continue;
+        const hashAt = href.indexOf("#");
+        const beforeFragment = hashAt === -1 ? href : href.slice(0, hashAt);
+        const fragment = hashAt === -1 ? undefined : href.slice(hashAt + 1);
+        const queryAt = beforeFragment.indexOf("?");
+        const target = queryAt === -1 ? beforeFragment : beforeFragment.slice(0, queryAt);
+        const query = queryAt === -1 ? "" : beforeFragment.slice(queryAt);
+        const resolved = path.resolve(rootDir, path.dirname(page), target);
+        if (!path.relative(rootDir, resolved).startsWith("..")) continue;
+        const repoPath = path.relative(repoRoot, resolved);
+        if (repoPath.startsWith("..") || !fs.existsSync(resolved)) {
+          throw new Error(`${page}: ${href} does not point at a file in the repository`);
+        }
+        const kind = fs.statSync(resolved).isDirectory() ? "tree" : "blob";
+        const url = `${repositoryUrl}/${kind}/${ref}/${repoPath.split(path.sep).join("/")}${query}`;
+        child.attrSet("href", fragment === undefined ? url : `${url}#${fragment}`);
+      }
+    }
+  });
 }

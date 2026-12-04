@@ -64,3 +64,44 @@ fn root_helper_cannot_launch_a_jailed_vmm() {
         .map(|error| error.kind());
     assert_eq!(kind, Some(clap::error::ErrorKind::ArgumentConflict));
 }
+
+#[test]
+fn lease_telemetry_is_off_unless_asked_for() -> Result<(), clap::Error> {
+    assert_eq!(parse(&[])?.lease_telemetry, LeaseTelemetry::Off);
+    assert_eq!(
+        parse(&["--lease-telemetry", "hardware"])?.lease_telemetry,
+        LeaseTelemetry::Hardware
+    );
+    assert!(parse(&["--lease-telemetry", "pmu"]).is_err());
+    Ok(())
+}
+
+#[test]
+fn lease_telemetry_needs_the_jailer_cgroups() {
+    let jailer = PathBuf::from("/jailer");
+    assert!(require_jailer_for_telemetry(None, LeaseTelemetry::Off).is_ok());
+    assert!(require_jailer_for_telemetry(Some(&jailer), LeaseTelemetry::Hardware).is_ok());
+    let refused = require_jailer_for_telemetry(None, LeaseTelemetry::Cgroup)
+        .err()
+        .map(|error| error.to_string());
+    assert!(refused.is_some_and(|error| error.contains("--lease-telemetry cgroup") && error.contains("--jailer")));
+}
+
+#[test]
+fn lease_findings_are_off_unless_asked_for() -> Result<(), clap::Error> {
+    let args = parse(&[])?;
+    assert_eq!(args.lease_enforcement, LeaseEnforcement::Off);
+    assert_eq!(args.lease_shape_budget_seconds.seconds(), 600.0);
+    let args = parse(&["--lease-enforcement", "observe", "--lease-shape-budget-seconds", "120"])?;
+    assert_eq!(args.lease_enforcement, LeaseEnforcement::Observe);
+    assert_eq!(args.lease_shape_budget_seconds.seconds(), 120.0);
+    assert!(parse(&["--lease-shape-budget-seconds", "0"]).is_err());
+    Ok(())
+}
+
+#[test]
+fn lease_findings_need_hardware_counters() {
+    assert!(require_hardware_for_findings(LeaseTelemetry::Off, LeaseEnforcement::Off).is_ok());
+    assert!(require_hardware_for_findings(LeaseTelemetry::Hardware, LeaseEnforcement::Observe).is_ok());
+    assert!(require_hardware_for_findings(LeaseTelemetry::Cgroup, LeaseEnforcement::Observe).is_err());
+}

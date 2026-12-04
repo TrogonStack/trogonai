@@ -9,17 +9,14 @@ use trogon_sandbox_contract::{
 
 use crate::serve::reply::publish_json;
 use crate::serve::route_context::RouteContext;
-use crate::snapshot_tracker::{account_snapshot_published, handle_snapshot_deleted};
+use crate::snapshot_tracker::handle_snapshot_deleted;
 
 /// Charges a published snapshot to its tenant and, once it is live, tells the entity shadow.
 async fn account(context: &RouteContext, event: &SnapshotPublished) -> SnapshotAccountingResponse {
-    let response = account_snapshot_published(
-        context.live_snapshots.as_ref(),
-        context.quota.as_ref(),
-        context.default_snapshot_quota.clone(),
-        event,
-    )
-    .await;
+    let response = context
+        .broker
+        .account_snapshot_published(context.live_snapshots.as_ref(), event)
+        .await;
     if matches!(
         response,
         SnapshotAccountingResponse::Committed {

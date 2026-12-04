@@ -36,16 +36,24 @@ impl E2bWorkerProvider {
         lease_id: &LeaseId,
         sandbox_id: &str,
         lifetime: LeaseLifetime,
-    ) -> Result<(), ApiError> {
+    ) -> Result<(), E2bProviderError> {
+        let timeout = lifetime.remaining_seconds()?;
         let info = self
-            .api
-            .connect_sandbox(sandbox_id, lifetime.remaining_seconds()?)
+            .native_transition(
+                lease_id,
+                sandbox_id,
+                trogon_sandbox_contract::FreezeAction::Resume,
+                async {
+                    let info = self.api.connect_sandbox(sandbox_id, timeout).await?;
+                    if info.sandbox_id != sandbox_id {
+                        return Err(ApiError::Transport(
+                            "resume returned a different sandbox identity".into(),
+                        ));
+                    }
+                    Ok(info)
+                },
+            )
             .await?;
-        if info.sandbox_id != sandbox_id {
-            return Err(ApiError::Transport(
-                "resume returned a different sandbox identity".into(),
-            ));
-        }
         let mut active = self.active.lock().await;
         let lease = active
             .get_mut(lease_id.as_str())

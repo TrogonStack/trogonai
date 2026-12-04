@@ -82,10 +82,11 @@ impl Bus for ScriptedBus {
         &self,
         subject: &str,
         payload: Bytes,
-        _timeout: Duration,
+        timeout: Duration,
         _headers: Option<async_nats::HeaderMap>,
     ) -> Result<Option<Bytes>, BusError> {
         self.log.push(Sent {
+            timeout,
             subject: subject.to_string(),
             payload,
         });

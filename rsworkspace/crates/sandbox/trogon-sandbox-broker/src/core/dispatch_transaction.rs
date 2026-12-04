@@ -8,7 +8,7 @@ use trogon_sandbox_contract::{
 use super::dispatch_transaction_error::DispatchTransactionError;
 use super::lock::lock;
 use super::*;
-use crate::quota::{AttemptQuotaLimits, AttemptQuotaReservation};
+use crate::quota::{AttemptQuotaReservation, QuotaLimits};
 
 /// How a re-sent dispatch ended. See [`BrokerCore::send_stored_dispatch`].
 pub(super) enum StoredDispatchOutcome {
@@ -25,9 +25,6 @@ pub(super) struct TargetedAdmission {
     pub lease_id: LeaseId,
     pub provider: ProviderKind,
     pub target: DispatchTarget,
-    /// The target worker advertised `supports_lease_epoch`, so the minted
-    /// epoch is stamped on its dispatch and signed requests.
-    pub epoch_capable: bool,
     pub request: LeaseRequest,
     pub dispatch: LeaseRequest,
     pub drive_records: HashMap<DriveId, DriveRecord>,
@@ -36,6 +33,10 @@ pub(super) struct TargetedAdmission {
     /// Set when a durable operation drives this create: the payload is stored
     /// on it before the send so a re-drive can resend it.
     pub operation: Option<super::create_operation::OperationHandle>,
+    /// The pick of `target`'s worker, settled once the dispatch reached it.
+    pub reservation: Option<crate::worker_registry::WorkerReservation>,
+    /// Told the lease id once the attempt is journaled.
+    pub journaled: Option<tokio::sync::oneshot::Sender<LeaseId>>,
 }
 
 mod cancel;
@@ -44,6 +45,9 @@ mod preparation;
 mod reconciliation;
 mod redrive;
 mod reply;
+mod report_lost_lease;
+mod terminal;
+pub(super) use terminal::same_assignment;
 
 impl BrokerCore {
     pub(super) fn attempt_lock(&self, lease: &LeaseId) -> Arc<tokio::sync::Mutex<()>> {
@@ -57,11 +61,14 @@ impl BrokerCore {
         lock
     }
 
-    pub(super) fn quota_limits(&self) -> AttemptQuotaLimits {
-        AttemptQuotaLimits {
+    pub(super) fn quota_limits(&self) -> QuotaLimits {
+        QuotaLimits {
             cpu: self.config.default_cpu_cap,
             wall: self.config.default_wall_cap,
             active: self.config.default_active_lease_cap,
+            prewarm_count: self.config.default_prewarm_count_cap,
+            prewarm_cpu: self.config.default_prewarm_cpu_cap,
+            snapshot: self.config.default_snapshot_caps,
             max_lease_lifetime_seconds: self.lifetime.max_lease_lifetime_seconds,
         }
     }
@@ -92,6 +99,9 @@ impl BrokerCore {
         original: &LeaseRecord,
         updated: &LeaseRecord,
     ) -> Result<(), DispatchTransactionError> {
+        if !super::operation_fence::claim_held().await {
+            return Err(DispatchTransactionError::OperationClaimLost);
+        }
         if let Some(attempt) = &original.dispatch_attempt {
             let replaced = self
                 .idempotency
@@ -126,6 +136,13 @@ impl BrokerCore {
     }
 
     pub(super) async fn attempt_response(&self, record: LeaseRecord) -> LeaseResponse {
+        // Only a journaled dispatch is re-sent until it settles; one that never
+        // got that far waits for its deadline, so it is not "launching". The
+        // launch keeps the index itself, so a repeat writes nothing: a stale
+        // Pending put could land after the launch stored Running.
+        if record.status == LeaseStatus::Pending && dispatch_journaled(&record) {
+            return launching(record.lease_id);
+        }
         if let Err(error) = self.active_leases.put(&record).await {
             return LeaseResponse::Denied(LeaseError::Backend {
                 message: format!("dispatch journal index recovery failed: {error}"),

@@ -31,6 +31,7 @@ ipnet = { workspace = true }
 object_store = { workspace = true }
 prometheus = { workspace = true }
 regex = { workspace = true }
+reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
@@ -48,8 +49,18 @@ trogon-std = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
 
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+trogon-sandbox-workspace-slots = { path = "../trogon-sandbox-workspace-slots" }
+
 [dev-dependencies]
+criterion = { workspace = true }
+proptest = "1"
 trogon-nats = { workspace = true, features = ["test-support"] }
 trogon-std = { workspace = true, features = ["test-support"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util", "time"] }
+
+[[bench]]
+name = "admission"
+harness = false

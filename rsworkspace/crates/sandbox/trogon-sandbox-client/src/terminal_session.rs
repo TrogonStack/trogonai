@@ -30,15 +30,19 @@ impl SandboxClient {
         }
     }
 
-    /// Subscribes to a terminal's output frames. Frames that do not decode are skipped. The stream is live only:
-    /// nothing is replayed, and a gap in `seq` means this reader was too slow and lost frames.
+    /// Subscribes to a terminal's output frames. A frame that does not decode is yielded as
+    /// `ClientError::UndecodableTerminalFrame`, never skipped. The stream is live only: nothing is replayed, and a
+    /// gap in `seq` means this reader was too slow and lost frames.
     pub async fn terminal_output(
         &self,
         terminal_id: &TerminalId,
-    ) -> Result<BoxStream<'static, TerminalOutput>, ClientError> {
+    ) -> Result<BoxStream<'static, Result<TerminalOutput, ClientError>>, ClientError> {
         let raw = self.bus.subscribe(&subjects::terminal_output(terminal_id)).await?;
         Ok(raw
-            .filter_map(|message| async move { serde_json::from_slice::<TerminalOutput>(&message.payload).ok() })
+            .map(|message| {
+                serde_json::from_slice::<TerminalOutput>(&message.payload)
+                    .map_err(|error| ClientError::UndecodableTerminalFrame(error.to_string()))
+            })
             .boxed())
     }
 }

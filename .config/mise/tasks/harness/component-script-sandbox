@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+#MISE description="Build and validate target/components/trogonai-script-sandbox.wasm, the code-mode JavaScript engine"
+# QuickJS-NG is C, so this guest needs wasi-sdk (for its sysroot and clang)
+# and libclang (for rquickjs's bindings), which the other guests do not. It
+# is a standalone crate rather than a workspace member for that reason.
+#
+# wasi-sdk comes from mise. libclang is the host's: on macOS the one in the
+# Xcode Command Line Tools, on Linux the distribution's (libclang1 or
+# libclang-dev). Set LIBCLANG_PATH to the directory holding it to pick
+# another.
+set -euo pipefail
+
+ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
+cd "$ROOT/rsworkspace"
+
+crate=standalone/trogonai-harness-script-sandbox
+
+# The mise-pinned wasi-sdk unless the caller names another install. Rust's own
+# wasm32-wasip2 libc is built with wasi-sdk 30, so its headers match the libc
+# the guest links against.
+WASI_SDK_PATH="${WASI_SDK_PATH:-$(mise where github:WebAssembly/wasi-sdk)}"
+if [ ! -x "$WASI_SDK_PATH/bin/clang" ]; then
+  echo "component-script-sandbox: no wasi-sdk at $WASI_SDK_PATH; run mise install github:WebAssembly/wasi-sdk" >&2
+  exit 1
+fi
+
+wasm_tools_bin="$(mise which wasm-tools --tool "wasm-tools@$(mise current wasm-tools)")"
+sysroot="$WASI_SDK_PATH/share/wasi-sysroot"
+
+# rquickjs-sys downloads its own wasi-sdk unless WASI_SDK names one.
+export WASI_SDK="$WASI_SDK_PATH"
+export CC_wasm32_wasip2="$WASI_SDK_PATH/bin/clang"
+export AR_wasm32_wasip2="$WASI_SDK_PATH/bin/llvm-ar"
+export CFLAGS_wasm32_wasip2="--sysroot=$sysroot -D_WASI_EMULATED_SIGNAL"
+export BINDGEN_EXTRA_CLANG_ARGS_wasm32_wasip2="--sysroot=$sysroot --target=wasm32-wasip2 -D_WASI_EMULATED_SIGNAL"
+
+cargo build --locked --release --target wasm32-wasip2 --manifest-path "$crate/Cargo.toml"
+
+target_dir="$(cargo metadata --locked --format-version 1 --no-deps --manifest-path "$crate/Cargo.toml" |
+  python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')"
+
+mkdir -p target/components
+cp "$target_dir/wasm32-wasip2/release/trogonai_harness_script_sandbox.wasm" \
+  target/components/trogonai-script-sandbox.wasm
+"$wasm_tools_bin" validate --features cm-async target/components/trogonai-script-sandbox.wasm
+
+# The engine must reach nothing but its host's tool calls and the WASI basics
+# libc links against; a filesystem, socket or HTTP import is a regression.
+imports="$("$wasm_tools_bin" component wit target/components/trogonai-script-sandbox.wasm | grep -E '^\s*import ' || true)"
+if printf '%s\n' "$imports" | grep -Eq 'wasi:(filesystem|sockets|http)/'; then
+  echo "component-script-sandbox: the engine imports a filesystem, socket or HTTP interface:" >&2
+  printf '%s\n' "$imports" >&2
+  exit 1
+fi

@@ -7,8 +7,8 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use support::*;
 use trogon_sandbox_contract::{
-    CapabilitySupport, GetSandboxDomainResponse, LeaseError, LeaseId, LeaseRequest, ProviderCleanupRequest,
-    ProviderCleanupResponse, ProviderDispatchPayload, SnapshotExportError, SnapshotExportOutcome, WorkerId,
+    CapabilitySupport, GetSandboxDomainResponse, LeaseError, LeaseId, LeaseRequest, ProviderCleanupResponse,
+    SnapshotExportError, SnapshotExportOutcome, WorkerId,
 };
 use trogon_sandbox_fly_worker::{
     FlyApiError, FlyConfig, FlyConfigError, FlyPreviewNetwork, FlyProvider, FlyProviderError, FlyRegion,
@@ -63,31 +63,6 @@ fn set_owner(fly: &Fly, owner: &str) {
             machine["config"]["metadata"]["fly_worker_owner"] = json!(owner);
         }
     });
-}
-
-fn target_json(env: &Env, attempt: &str) -> Value {
-    json!({"worker_id": env.provider.dispatch_ledger().worker_id().as_str(), "attempt_id": attempt})
-}
-
-fn dispatch_payload(
-    env: &Env,
-    lease: &str,
-    attempt: Option<&str>,
-    request: Value,
-    drives: Vec<Value>,
-) -> Boxed<ProviderDispatchPayload> {
-    let mut wire = json!({"lease_id": lease, "request": request, "resolved_drives": drives});
-    if let Some(attempt) = attempt {
-        wire["target"] = target_json(env, attempt);
-    }
-    Ok(serde_json::from_value(wire)?)
-}
-
-fn cleanup_request(env: &Env, lease: &str, attempt: &str, intent: &str) -> Boxed<ProviderCleanupRequest> {
-    Ok(serde_json::from_value(json!({
-        "identity": {"lease_id": lease, "provider": "fly", "target": target_json(env, attempt)},
-        "intent": intent,
-    }))?)
 }
 
 fn drive_record(tenant: &str, name: &str, storage: Value) -> Value {
@@ -406,6 +381,10 @@ async fn recovery_records_the_machines_of_unfinished_dispatch_attempts() -> Test
     let env = env.restarted()?;
     assert_eq!(env.provider.recover().await?, 2);
     assert!(env.fly.machines().is_empty());
+    let lost = env.provider.dispatch_ledger().lost_leases().await?;
+    assert_eq!(lost.len(), 1);
+    assert_eq!(lost[0].identity.lease_id, lease_id("dispatched"));
+    assert!(lost[0].backend_cleaned, "the destroyed Machine is recorded gone");
     Ok(())
 }
 
@@ -539,14 +518,14 @@ async fn a_targeted_dispatch_receipt_names_the_worker_and_attempt() -> TestResul
     assert_eq!(receipt.attempt_id.as_ref().map(|id| id.as_str()), Some("attempt-a"));
     let release = cleanup_request(&env, "targeted", "attempt-a", "release")?;
     assert!(matches!(
-        env.provider.cleanup_dispatch(&release).await,
+        env.provider.cleanup_dispatch(&release, None).await,
         ProviderCleanupResponse::Cleaned { .. }
     ));
     assert!(env.fly.machines().is_empty());
     assert!(!env.provider.holds_lease(&lease_id("targeted")).await);
     let purge = cleanup_request(&env, "targeted", "attempt-a", "purge")?;
     assert!(matches!(
-        env.provider.cleanup_dispatch(&purge).await,
+        env.provider.cleanup_dispatch(&purge, None).await,
         ProviderCleanupResponse::Cleaned { .. }
     ));
     Ok(())
@@ -567,7 +546,7 @@ async fn cleanup_waits_for_an_inflight_create_then_fences_a_late_dispatch() -> T
     let release = cleanup_request(&env, "racing", "attempt-a", "release")?;
     let cleanup = {
         let provider = env.provider.clone();
-        tokio::spawn(async move { provider.cleanup_dispatch(&release).await })
+        tokio::spawn(async move { provider.cleanup_dispatch(&release, None).await })
     };
     within(async {
         loop {
@@ -600,7 +579,7 @@ async fn an_ambiguous_create_needs_proof_before_cleanup_succeeds() -> TestResult
     env.provider.recover().await?;
     let release = cleanup_request(&env, "ambiguous", "attempt-a", "release")?;
     assert!(matches!(
-        env.provider.cleanup_dispatch(&release).await,
+        env.provider.cleanup_dispatch(&release, None).await,
         ProviderCleanupResponse::Failed { .. }
     ));
     let config = env
@@ -619,13 +598,13 @@ async fn an_ambiguous_create_needs_proof_before_cleanup_succeeds() -> TestResult
             .push(json!({"id": "twin", "state": "started", "config": config}));
     });
     assert!(matches!(
-        env.provider.cleanup_dispatch(&release).await,
+        env.provider.cleanup_dispatch(&release, None).await,
         ProviderCleanupResponse::Failed { .. }
     ));
     env.fly
         .with(|state| state.machines.retain(|machine| machine["id"] != "twin"));
     assert!(matches!(
-        env.provider.cleanup_dispatch(&release).await,
+        env.provider.cleanup_dispatch(&release, None).await,
         ProviderCleanupResponse::Cleaned { .. }
     ));
     assert!(env.fly.machines().is_empty());
@@ -646,7 +625,7 @@ async fn cleanup_refuses_an_attempt_whose_machine_is_not_the_held_lease() -> Tes
     });
     let release = cleanup_request(&env, "shared", "attempt-b", "release")?;
     assert!(matches!(
-        env.provider.cleanup_dispatch(&release).await,
+        env.provider.cleanup_dispatch(&release, None).await,
         ProviderCleanupResponse::Failed { .. }
     ));
     assert!(env.provider.holds_lease(&lease_id("shared")).await);
@@ -814,10 +793,9 @@ async fn every_lease_the_worker_cannot_honor_is_refused_before_cloud_allocation(
         let request = request_with(|wire| match case {
             0 => wire["spec"]["network_policy"] = json!("deny_all"),
             1 => wire["spec"]["privileged"] = json!(true),
-            2 => wire["spec"]["workspace"] = json!({"host_mount": {"path": "/srv"}}),
+            2 => wire["spec"]["workspace"] = json!({"host_mount": {"path": "/srv", "readonly": false}}),
             3 => {
-                wire["spec"]["mounts"] =
-                    json!([{"source": {"backend": "s3", "bucket": "my-bucket", "prefix": ""}, "mount_path": "/m"}]);
+                wire["spec"]["mounts"] = json!([{"source": {"backend": "s3", "bucket": "my-bucket", "prefix": ""}, "mount_path": "/m", "readonly": false}]);
             }
             4 => wire["spec"]["user"] = json!("root"),
             5 => wire["ttl_seconds"] = json!(0),
@@ -948,55 +926,6 @@ async fn recover_sweeps_only_this_workers_orphaned_volumes() -> TestResult {
         .filter_map(|volume| volume["id"].as_str().map(str::to_owned))
         .collect();
     assert_eq!(left, vec!["vol_a2", "vol_a3", "vol_b1", "vol_b2"]);
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_native_snapshot_waits_for_the_volume_snapshot_and_names_region_and_image() -> TestResult {
-    let env = workspace_env(2000, 1000).await?;
-    let lease = lease_id("snapshotted");
-    env.provider.lease(&request()?, &lease).await?;
-    env.fly.with(|state| {
-        state.snapshot_polls_before_ready = 2;
-        state.retention_days = Some(7);
-        state.snapshot_status = Some("complete".to_owned());
-    });
-    let outcome = env.provider.native_snapshot(&lease).await.ok_or("not held")?;
-    let SnapshotExportOutcome::Native(receipt) = outcome else {
-        return Err(format!("unexpected {outcome:?}").into());
-    };
-    let expected = snapshot_id("iad", IMAGE, "vs_snap1")?;
-    assert_eq!(receipt.reference.id.as_str(), expected);
-    assert_eq!(receipt.bytes, Some(4096));
-    assert!(receipt.reference.expires_at.is_some());
-    assert!(env.fly.count("POST", "/exec") >= 2);
-    assert!(env.provider.native_snapshot(&lease_id("unknown")).await.is_none());
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_snapshot_that_never_completes_fails_as_transient() -> TestResult {
-    for case in 0..6 {
-        let env = workspace_env(300, 1000).await?;
-        let lease = lease_id("slow-snapshot");
-        env.provider.lease(&request()?, &lease).await?;
-        env.fly.with(|state| match case {
-            0 => state.snapshot_never_ready = true,
-            1 => state.snapshot_status = Some("failed".to_owned()),
-            2 => state.snapshot_status = Some("pending".to_owned()),
-            3 => state.exec_exit.push(("/bin/sync".to_owned(), 1)),
-            4 => state.snapshot_create_fails = true,
-            _ => state.snapshot_without_id = true,
-        });
-        let outcome = within(env.provider.native_snapshot(&lease)).await?.ok_or("not held")?;
-        assert!(
-            matches!(
-                outcome,
-                SnapshotExportOutcome::Err(SnapshotExportError::Transient { .. })
-            ),
-            "case {case}: {outcome:?}"
-        );
-    }
     Ok(())
 }
 
@@ -1245,3 +1174,6 @@ async fn recovery_stops_when_a_second_machine_claims_a_recorded_attempt() -> Tes
     assert!(env.provider.recover().await.is_err());
     Ok(())
 }
+
+#[path = "provider_lifecycle/snapshots.rs"]
+mod snapshots_tests;

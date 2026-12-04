@@ -12,9 +12,9 @@
 //! feature.
 
 mod constants;
+use constants::DRAIN_TIMEOUT;
 pub use constants::HEARTBEAT_INTERVAL;
-mod fit_output;
-mod replies;
+mod targeted_host;
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -30,16 +30,16 @@ use tracing::{info, warn};
 use trogon_sandbox_contract::{
     CapabilitySupport, CommandDeadline, CommandExecution, CommandOutputChunk, CreateSandboxGroupRequest,
     CreateSandboxGroupResponse, CreateSandboxUserRequest, CreateSandboxUserResponse, ExecutionId, KillCommandRequest,
-    KillCommandResponse, LeaseError, LeaseId, LeaseReleasedReason, LifecycleEvent, ModifyGroupMembershipRequest,
+    KillCommandResponse, LeaseError, LeaseId, LifecycleEvent, ModifyGroupMembershipRequest,
     ModifyGroupMembershipResponse, NetworkPolicyUpdateRequest, PollCommandRequest, PollCommandResponse,
-    ProviderCapabilityProfile, ProviderDispatchPayload, ProviderKind, ReadFileRequest, ReadFileResponse,
-    RunCommandRequest, RunCommandResponse, SandboxId, SnapshotExportError, SnapshotExportOutcome,
-    SnapshotExportRequest, WorkerCapabilities, WorkerId, WriteFilesRequest, WriteFilesResponse, WriteStdinRequest,
-    WriteStdinResponse,
+    ProviderCapabilityProfile, ProviderKind, ReadFileRequest, ReadFileResponse, RunCommandRequest, RunCommandResponse,
+    SandboxId, SnapshotExportError, SnapshotExportOutcome, SnapshotExportRequest, WorkerCapabilities, WorkerId,
+    WriteFilesRequest, WriteFilesResponse, WriteStdinRequest, WriteStdinResponse,
 };
 use trogon_sandbox_protocol::{
     AuthorityHostError, DETACHED_EXIT_POLL_FAILURES, DETACHED_EXIT_POLL_INTERVAL, await_detached_exit,
-    lifecycle_subject, publish_command_exit, spawn_heartbeat_loop, subjects, subscribe_verified,
+    encode_read_file_response_within, fit_poll_command_response, fit_run_command_response, lifecycle_subject,
+    publish_command_exit, spawn_heartbeat_loop, subjects, subscribe_verified,
 };
 use trogon_std::env::ReadEnv;
 
@@ -155,36 +155,26 @@ impl ChunkSink for NatsChunkSink {
     }
 }
 
-/// Reports a lease whose VM is gone the way a failed launch is reported, then asks the
-/// broker to release it as `Failed`, since the broker only learns a lease is over through a
-/// cancel or its TTL and would otherwise keep routing verbs and holding quota for it.
-pub struct NatsLeaseLoss {
-    client: Client,
+/// Reports a lease whose VM is gone the way a failed launch is reported. The broker learns the lease is over from
+/// the authority guard, which reports the attempts the dispatch ledger records lost.
+pub struct NatsLeaseLossEvents {
     js: jetstream::Context,
 }
 
-impl NatsLeaseLoss {
-    pub fn new(client: Client, js: jetstream::Context) -> Self {
-        Self { client, js }
+impl NatsLeaseLossEvents {
+    pub fn new(js: jetstream::Context) -> Self {
+        Self { js }
     }
 }
 
 #[async_trait]
-impl LeaseLossSink for NatsLeaseLoss {
+impl LeaseLossSink for NatsLeaseLossEvents {
     async fn lost(&self, lease_id: &LeaseId, loss: &LeaseLoss) {
         publish_lease_event(&self.js, lease_id, |sandbox_id| LifecycleEvent::Failed {
             sandbox_id,
             error: loss.to_string(),
         })
         .await;
-        let reason = serde_json::to_vec(&LeaseReleasedReason::Failed).unwrap_or_default();
-        if let Err(e) = self
-            .client
-            .publish(subjects::lease_cancel(lease_id), Bytes::from(reason))
-            .await
-        {
-            warn!(lease_id = %lease_id, error = %e, "asking the broker to release a lost lease failed");
-        }
     }
 }
 
@@ -198,7 +188,7 @@ pub async fn run(
 ) -> anyhow::Result<()> {
     let authority =
         trogon_sandbox_protocol::AuthorityConfig::new(trogon_sandbox_protocol::AuthorityMode::from_env(env)?);
-    let replay_bytes = trogon_sandbox_protocol::terminal_replay_bytes_from_env(env);
+    let replay_bytes = trogon_sandbox_protocol::terminal_replay_bytes_from_env(env)?;
     serve(client, js, provider, worker_id, cancel, authority, replay_bytes).await
 }
 
@@ -236,16 +226,12 @@ async fn serve(
         &worker_id == ledger.worker_id(),
         "worker ID differs from its durable dispatch ledger"
     );
-    let mut lease_sub = subscribe_verified(
-        &client,
-        subjects::worker_dispatch(ProviderKind::Firecracker, ledger.worker_id()),
-    )
-    .await?;
-    let mut cleanup_sub = subscribe_verified(
-        &client,
-        subjects::worker_cleanup(ProviderKind::Firecracker, ledger.worker_id()),
-    )
-    .await?;
+    let targeted = targeted_host::FirecrackerTargetedHost {
+        provider: Arc::clone(&provider),
+        ledger: Arc::clone(ledger),
+        js: js.clone(),
+    };
+    let targeted = trogon_sandbox_protocol::serve_targeted(&client, targeted, &cancel).await?;
     let mut run_command_sub = subscribe_verified(&client, verb_subject("run_command")).await?;
     let mut poll_command_sub = subscribe_verified(&client, verb_subject("poll_command")).await?;
     let mut kill_command_sub = subscribe_verified(&client, verb_subject("kill_command")).await?;
@@ -269,7 +255,7 @@ async fn serve(
         let provider = provider.clone();
         move |request: trogon_sandbox_contract::ProviderCleanupRequest| {
             let provider = provider.clone();
-            async move { Ok::<_, AuthorityHostError>(provider.cleanup_dispatch(&request).await) }
+            async move { Ok::<_, AuthorityHostError>(provider.cleanup_dispatch(&request, None).await) }
         }
     });
     let guard = trogon_sandbox_protocol::AuthorityGuard::new(
@@ -295,30 +281,6 @@ async fn serve(
             _ = cancel.cancelled() => {
                 info!("worker shutting down");
                 break;
-            }
-            maybe_msg = lease_sub.next() => {
-                let Some(msg) = maybe_msg else { break };
-                let client = client.clone();
-                let js = js.clone();
-                let provider = Arc::clone(&provider);
-                tasks.spawn(async move {
-                    if let Err(e) = handle_lease_msg(msg, client, js, provider).await {
-                        warn!(error = %e, "failed to handle lease request");
-                    }
-                });
-            }
-            Some(msg) = cleanup_sub.next() => {
-                let provider = Arc::clone(&provider);
-                let client = client.clone();
-                tasks.spawn(async move {
-                    let result = async {
-                        let request: trogon_sandbox_contract::ProviderCleanupRequest = serde_json::from_slice(&msg.payload)?;
-                        let response = provider.cleanup_dispatch(&request).await;
-                        if let Some(reply) = msg.reply { client.publish(reply, serde_json::to_vec(&response)?.into()).await?; }
-                        anyhow::Ok(())
-                    }.await;
-                    if let Err(error) = result { warn!(%error, "targeted cleanup request failed"); }
-                });
             }
             maybe_msg = run_command_sub.next() => {
                 let Some(msg) = maybe_msg else { break };
@@ -462,15 +424,16 @@ async fn serve(
     }
 
     cancel.cancel();
-    if tokio::time::timeout(std::time::Duration::from_secs(300), async {
-        while tasks.join_next().await.is_some() {}
-    })
-    .await
-    .is_err()
-    {
-        tasks.abort_all();
-        while tasks.join_next().await.is_some() {}
-    }
+    let requests_drained = async {
+        if tokio::time::timeout(DRAIN_TIMEOUT, async { while tasks.join_next().await.is_some() {} })
+            .await
+            .is_err()
+        {
+            tasks.abort_all();
+            while tasks.join_next().await.is_some() {}
+        }
+    };
+    tokio::join!(targeted.drain(DRAIN_TIMEOUT), requests_drained);
     Ok(())
 }
 
@@ -533,92 +496,9 @@ pub(crate) fn build_heartbeat(
         cached_digests,
         profile,
         warm_pool_population: std::collections::HashMap::new(),
-        dispatch_protocol: trogon_sandbox_contract::WorkerDispatchProtocol::TargetedV1,
+        dispatch_protocol: trogon_sandbox_protocol::announced_dispatch_protocol(true),
         native_volume_bindings: Default::default(),
     }
-}
-
-async fn handle_lease_msg(
-    msg: async_nats::Message,
-    client: Client,
-    js: jetstream::Context,
-    provider: Arc<FirecrackerProvider>,
-) -> anyhow::Result<()> {
-    let reply = msg.reply.clone();
-
-    let payload: ProviderDispatchPayload = match trogon_sandbox_protocol::decode_verified(&msg.payload, None) {
-        Ok(p) => p,
-        Err(e) => {
-            warn!(error = %e, "invalid dispatch payload");
-            if let Some(subject) = reply
-                && let Ok(body) = serde_json::to_vec(&replies::DecodeErrorReply {
-                    decode_error: &e.to_string(),
-                })
-            {
-                let _ = client.publish(subject, body.into()).await;
-            }
-            return Ok(());
-        }
-    };
-
-    info!(
-        lease_id = %payload.lease_id,
-        tenant = %payload.request.tenant,
-        "lease accepted"
-    );
-
-    publish_lease_event(&js, &payload.lease_id, |sandbox_id| LifecycleEvent::Started {
-        sandbox_id,
-    })
-    .await;
-
-    // Every phase in between is emitted by the provider itself, which is the only thing that
-    // knows which of them a given lease actually goes through.
-    let result = provider.lease_dispatch(&payload).await;
-
-    match &result {
-        Ok(lease) => {
-            info!(
-                lease_id = %payload.lease_id,
-                sandbox_id = %lease.sandbox_id,
-                tenant = %payload.request.tenant,
-                "sandbox launched"
-            );
-            publish_lifecycle(
-                &js,
-                &lifecycle_subject(&payload.lease_id),
-                &LifecycleEvent::Completed {
-                    sandbox_id: lease.sandbox_id.clone(),
-                },
-            )
-            .await;
-        }
-        Err(e) => {
-            warn!(
-                lease_id = %payload.lease_id,
-                tenant = %payload.request.tenant,
-                error = %e,
-                "sandbox launch failed"
-            );
-            publish_lease_event(&js, &payload.lease_id, |sandbox_id| LifecycleEvent::Failed {
-                sandbox_id,
-                error: e.to_string(),
-            })
-            .await;
-        }
-    }
-
-    if let Some(subject) = reply {
-        let body = match &result {
-            Ok(lease) => serde_json::to_vec(lease)?,
-            Err(e) => serde_json::to_vec(&replies::ProviderErrorReply {
-                provider_error: &e.to_string(),
-            })?,
-        };
-        client.publish(subject, body.into()).await?;
-    }
-
-    Ok(())
 }
 
 async fn handle_run_command_msg(
@@ -650,7 +530,7 @@ async fn handle_run_command_msg(
 
     let response = exec_streamed(&agent, js, &request).await;
 
-    let response = fit_output::fit_run(response, client.server_info().max_payload);
+    let response = fit_run_command_response(response, client.server_info().max_payload);
     respond(&client, reply, &response).await
 }
 
@@ -713,7 +593,7 @@ async fn handle_poll_command_msg(
         .await
         .unwrap_or_else(|e| PollCommandResponse::Denied(backend(&e)));
 
-    let response = fit_output::fit_poll(response, client.server_info().max_payload);
+    let response = fit_poll_command_response(response, client.server_info().max_payload);
     respond(&client, reply, &response).await
 }
 
@@ -866,7 +746,7 @@ async fn handle_read_file_msg(
         .await
         .unwrap_or_else(|e| ReadFileResponse::Denied(backend(&e)));
 
-    let body = fit_output::read_file_body(&response, &request.path, client.server_info().max_payload)?;
+    let body = encode_read_file_response_within(&response, &request.path, client.server_info().max_payload)?;
     trogon_sandbox_protocol::nats_transfer::respond(&client, reply.as_str(), body.into()).await?;
     Ok(())
 }

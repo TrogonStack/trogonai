@@ -63,7 +63,7 @@ async fn terminal_times_out_when_the_broker_is_silent() -> TestResult {
 }
 
 #[tokio::test]
-async fn terminal_output_decodes_frames_and_skips_garbage() -> TestResult {
+async fn terminal_output_decodes_frames_and_errors_on_garbage() -> TestResult {
     let subject = "sandbox.terminal.out.t-1".to_string();
     let frame = |output: &TerminalOutput| -> Result<BusMessage, serde_json::Error> {
         Ok(BusMessage {
@@ -89,6 +89,9 @@ async fn terminal_output_decodes_frames_and_skips_garbage() -> TestResult {
     ];
     let client = MockBus::with_subscribe_items(messages).into_client();
     let frames: Vec<_> = client.terminal_output(&TerminalId::new("t-1")?).await?.collect().await;
-    assert_eq!(frames, vec![prompt, exit]);
+    assert_eq!(frames.len(), 3);
+    assert_eq!(frames[0].as_ref().ok(), Some(&prompt));
+    assert!(matches!(frames[1], Err(ClientError::UndecodableTerminalFrame(_))));
+    assert_eq!(frames[2].as_ref().ok(), Some(&exit));
     Ok(())
 }

@@ -4,11 +4,26 @@ use trogon_sandbox_contract::CapabilityNeed;
 use trogon_sandbox_contract::NativeSnapshotDeleteResponse as Response;
 
 impl BrokerCore {
+    /// Charges a published snapshot to its tenant, checked against the configured snapshot caps.
+    pub(crate) async fn account_snapshot_published(
+        &self,
+        live: &dyn crate::snapshot_live::LiveSnapshotStore,
+        event: &trogon_sandbox_contract::SnapshotPublished,
+    ) -> trogon_sandbox_contract::SnapshotAccountingResponse {
+        crate::snapshot_tracker::account_snapshot_published(
+            live,
+            self.quota.as_ref(),
+            event,
+            self.quota_limits().snapshot,
+        )
+        .await
+    }
+
     pub async fn handle_native_snapshot_delete(
         &self,
         mut req: trogon_sandbox_contract::NativeSnapshotDeleteRequest,
     ) -> trogon_sandbox_contract::NativeSnapshotDeleteResponse {
-        if req.reference.provider != ProviderKind::E2b {
+        if !matches!(req.reference.provider, ProviderKind::E2b | ProviderKind::DarwinVm) {
             return Response::Unsupported;
         }
         let backend = |error: &dyn std::fmt::Display| {
@@ -323,6 +338,16 @@ impl BrokerCore {
         &self,
         record: &LeaseRecord,
     ) -> Result<CheckpointedSource, LeaseError> {
+        if record
+            .spec
+            .platform()
+            .guest
+            .is_some_and(|guest| guest.accelerator.is_some())
+        {
+            return Err(LeaseError::CheckpointRunningUnsupported {
+                provider: record.provider,
+            });
+        }
         let requirements = CapabilityRequirements {
             needs_checkpoint_running: CapabilityNeed::Required,
             ..Default::default()
@@ -450,13 +475,7 @@ impl BrokerCore {
                 let live = self.quota.snapshot_live_store().ok_or_else(|| LeaseError::Backend {
                     message: "snapshot live projection is unavailable".into(),
                 })?;
-                let confirmation = crate::snapshot_tracker::account_snapshot_published(
-                    live.as_ref(),
-                    self.quota.as_ref(),
-                    self.quota.snapshot_defaults(),
-                    &published,
-                )
-                .await;
+                let confirmation = self.account_snapshot_published(live.as_ref(), &published).await;
                 if !matches!(
                     confirmation,
                     trogon_sandbox_contract::SnapshotAccountingResponse::Committed {

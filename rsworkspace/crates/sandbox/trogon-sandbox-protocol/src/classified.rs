@@ -34,6 +34,9 @@ impl Classified for LeaseError {
             Self::NoWorkerCanRestoreSnapshot { .. } => {
                 ErrorClass::permanent("no worker can restore this snapshot; choose a provider that supports its format")
             }
+            Self::CommandConcurrencyLimit { .. } => {
+                ErrorClass::transient("wait for an active guest command to finish, then retry")
+            }
             Self::TooManyActiveLeases { .. } => {
                 ErrorClass::permanent("the tenant is at its active lease cap; release a lease before creating another")
             }
@@ -65,6 +68,10 @@ impl Classified for LeaseError {
             Self::CheckpointRunningUnsupported { .. } => {
                 ErrorClass::permanent("the provider cannot checkpoint a running lease; stop it first")
             }
+            Self::CheckpointUnsupported => ErrorClass::permanent("the assigned worker cannot checkpoint a lease"),
+            Self::ResetUnsupported => ErrorClass::permanent("the assigned worker cannot reset a lease"),
+            Self::CheckpointNotFound { .. } => ErrorClass::permanent("choose a checkpoint held by this lease"),
+            Self::CheckpointLimit { .. } => ErrorClass::permanent("this lease has reached its checkpoint limit"),
             Self::CheckpointRunningFailed { .. } => {
                 ErrorClass::transient("checkpointing the running lease failed; retry")
             }
@@ -113,6 +120,9 @@ impl Classified for LeaseError {
                 "the provider cannot suspend to that level; ask for auto or pick a supported level",
             ),
             Self::LeaseWaking { .. } => ErrorClass::transient("the lease is waking; retry after the hinted delay"),
+            Self::LeaseLaunching { .. } => ErrorClass::transient(
+                "the sandbox is still launching; retry with the same idempotency key after the hinted delay",
+            ),
             Self::SuspendArtifactLost { .. } => {
                 ErrorClass::permanent("the suspend artifact is gone, so the lease cannot wake; release it and recreate")
             }

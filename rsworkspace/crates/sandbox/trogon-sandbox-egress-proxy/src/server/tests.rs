@@ -26,6 +26,7 @@ use trogon_sandbox_contract::{EgressViolationReason, LeaseId, LiveFlowResweep, L
 
 use crate::decider::DeciderLimits;
 use crate::denial::Denial;
+#[cfg(unix)]
 use crate::ingress::ListenAddress;
 use crate::live_flows::FlowFacts;
 use crate::tls_intercept_error::TlsInterceptError;
@@ -37,7 +38,7 @@ fn user_defined() -> NetworkPolicy {
         allow_ranges: vec![],
         deny_ranges: vec![],
         denied_domains: vec![],
-        opaque_tunnels: Default::default(),
+        opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Allow,
         request_rules: vec![],
     }
 }
@@ -247,7 +248,7 @@ async fn a_replacement_outside_the_ca_constraints_is_rejected_and_keeps_the_old_
         allow_ranges: vec![],
         deny_ranges: vec![],
         denied_domains: vec![],
-        opaque_tunnels: Default::default(),
+        opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Allow,
         request_rules: vec![],
     };
     let result = handle.replace(outside).await;
@@ -318,7 +319,10 @@ async fn a_connection_that_was_not_redirected_is_closed_when_its_destination_can
     let _guard = tracing::subscriber::set_default(captured.subscriber());
     let transparent = plain_tcp().await?;
     let addr = transparent.local_addr()?;
-    let server = builder(NetworkPolicy::DenyAll)?.transparent(transparent).start()?;
+    let server = builder(NetworkPolicy::DenyAll)?
+        .transparent(transparent)
+        .marking(UpstreamMarking::NotNeeded)
+        .start()?;
 
     let mut client = TcpStream::connect(addr).await?;
     let mut buf = [0u8; 8];
@@ -332,7 +336,10 @@ async fn a_connection_that_was_not_redirected_is_closed_when_its_destination_can
 #[tokio::test]
 async fn waiting_returns_once_the_primary_listener_stops() -> TestResult {
     let transparent = plain_tcp().await?;
-    let server = builder(NetworkPolicy::DenyAll)?.transparent(transparent).start()?;
+    let server = builder(NetworkPolicy::DenyAll)?
+        .transparent(transparent)
+        .marking(UpstreamMarking::NotNeeded)
+        .start()?;
     server.shutdown.send(Some(Duration::ZERO))?;
 
     server.wait().await?;

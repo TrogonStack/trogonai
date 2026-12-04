@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use crate::args::{Args, ControlFd};
+use crate::args::{Args, ControlFd, UnknownSettingsKeys};
 use crate::option_scan::{Exit, Spec, parse_options, suggest_similar};
 
 #[derive(Debug, Eq, PartialEq)]
@@ -26,6 +26,7 @@ enum Flag {
     CommandString,
     ControlFd,
     GuestView,
+    AllowUnknownSettingsKeys,
     Plain,
 }
 
@@ -76,6 +77,7 @@ impl Invocation {
                 (Flag::CommandString, Some(text)) => args.command_string = Some(text),
                 (Flag::ControlFd, Some(text)) => args.control_fd = Some(control_fd(&text)?),
                 (Flag::GuestView, _) => args.guest_view = true,
+                (Flag::AllowUnknownSettingsKeys, _) => args.unknown_keys = UnknownSettingsKeys::Allow,
                 _ => {}
             }
             Ok(())
@@ -146,6 +148,6 @@ fn windows(specs: &[Spec<Flag>], help: &str, name: &str, unknown: &[String]) -> 
 mod constants;
 #[cfg(test)]
 mod tests;
-use constants::{
-    NOT_WINDOWS, ROOT, ROOT_HELP, WINDOWS_INSTALL, WINDOWS_INSTALL_HELP, WINDOWS_UNINSTALL, WINDOWS_UNINSTALL_HELP,
-};
+#[cfg(not(windows))]
+use constants::NOT_WINDOWS;
+use constants::{ROOT, ROOT_HELP, WINDOWS_INSTALL, WINDOWS_INSTALL_HELP, WINDOWS_UNINSTALL, WINDOWS_UNINSTALL_HELP};

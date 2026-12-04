@@ -12,6 +12,8 @@ use std::time::Duration;
 
 use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair, KeyUsagePurpose};
 
+use trogon_std::env::{ReadEnv as _, SystemEnv};
+
 use support::{Finished, Pipe, TestResult, collect, finish, hand_over, run, wait};
 
 const PINNED_HELLO: &[u8] = include_bytes!("fixtures/proxy-hello.json");
@@ -315,6 +317,10 @@ fn version_line() -> String {
 fn version_needs_nothing_from_the_environment_or_the_working_directory() -> TestResult {
     let mut command = Command::new(support::binary(env!("CARGO_BIN_EXE_trogon-sandbox-policy")));
     command.args(["proxy", "--version"]).env_clear().current_dir("/");
+    // Without it a coverage build writes its profile to the working directory, which here it may not.
+    if let Some(profile) = SystemEnv.var_os("LLVM_PROFILE_FILE") {
+        command.env("LLVM_PROFILE_FILE", profile);
+    }
     let done = finish(command)?;
     assert_eq!(done.code(), Some(0));
     assert_eq!(done.stdout, version_line());

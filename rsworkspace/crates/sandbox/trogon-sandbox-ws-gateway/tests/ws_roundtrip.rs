@@ -56,6 +56,18 @@ async fn sessions_and_lease_tools_round_trip() -> TestResult {
     let cases: Vec<(&str, Value, &str, Value)> = vec![
         ("sandbox_stop_lease", lease.clone(), "/outcome", json!("stopped")),
         ("sandbox_delete_lease", lease.clone(), "/outcome", json!("deleted")),
+        (
+            "sandbox_delete_lease",
+            json!({"lease_id": "lease-evidence-1", "creation_key": "workspace-create"}),
+            "/lease_id",
+            json!("lease-evidence-1"),
+        ),
+        (
+            "sandbox_delete_lease",
+            json!({"creation_key": "workspace-create", "workspace_path": "/srv/workspaces/slot"}),
+            "/lease_id",
+            json!("lease-evidence-1"),
+        ),
         ("sandbox_cancel", lease.clone(), "/cancelled", json!(true)),
         (
             "sandbox_pause_lease",
@@ -249,6 +261,14 @@ async fn sessions_and_lease_tools_round_trip() -> TestResult {
     assert_eq!(auto["error"]["kind"], "suspend_unsupported");
     let wake = call(&mut ws, "sandbox_wake_lease", json!({"lease_id": "l"})).await?;
     assert_eq!(wake["error"]["kind"], "lease_not_running");
+    for (tool, kind) in [
+        ("sandbox_checkpoint_lease", "checkpoint_unsupported"),
+        ("sandbox_reset_lease", "reset_unsupported"),
+    ] {
+        let response = call(&mut ws, tool, json!({"lease_id": "l"})).await?;
+        assert_eq!(response["error"]["code"], "lease_denied");
+        assert_eq!(response["error"]["kind"], kind);
+    }
     Ok(())
 }
 
@@ -256,6 +276,8 @@ async fn sessions_and_lease_tools_round_trip() -> TestResult {
 async fn invalid_payloads_are_refused_with_invalid_payload() -> TestResult {
     let mut ws = open_socket(Arc::new(MockSandboxBackend::new()), &api_key("invalid"), "tenant-test").await?;
     let cases: Vec<(&str, Value)> = vec![
+        ("sandbox_checkpoint_lease", json!({})),
+        ("sandbox_reset_lease", json!({"lease_id": "l", "checkpoint_id": ""})),
         ("sandbox_suspend_lease", json!({"lease_id": "l", "level": "ram"})),
         ("sandbox_ssh_access", json!({"lease_id": "l", "ttl_seconds": -1})),
         ("sandbox_write_stdin", json!({"lease_id": "l"})),

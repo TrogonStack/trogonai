@@ -52,7 +52,7 @@ impl FakeRegistry {
         Ok(OciClient::new(OciClientConfig {
             insecure_registries: vec![RegistryHost::new(&self.address)?],
             ..Default::default()
-        }))
+        })?)
     }
 }
 

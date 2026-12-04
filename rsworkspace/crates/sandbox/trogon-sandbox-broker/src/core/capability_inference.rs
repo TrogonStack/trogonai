@@ -1,6 +1,6 @@
 use trogon_sandbox_contract::{
-    CapabilityNeed, CapabilityRequirements, DomainRuleAction, EgressEnforcementLevel, FsPolicy, LeaseRequest, LeaseTtl,
-    NetworkPolicy, SandboxImage, SandboxSpec, SecretBinding, SecretMode, SecretTarget,
+    CapabilityNeed, CapabilityRequirements, DarwinGuestRelays, DomainRuleAction, EgressEnforcementLevel, FsPolicy,
+    LeaseRequest, LeaseTtl, NetworkPolicy, SandboxImage, SandboxSpec, SecretBinding, SecretMode, SecretTarget,
 };
 
 use crate::constants::PERSISTENT_RUNTIME_ENV;
@@ -170,7 +170,12 @@ pub(crate) fn infer_capability_requirements(req: &LeaseRequest) -> Option<Capabi
     if !spec.mounts().is_empty() {
         effective.needs_fuse_mounts = CapabilityNeed::Required;
     }
-    if let Some(policy) = network_policy {
+    if DarwinGuestRelays::requested_by(req).is_some() {
+        // GuestBootProfile checks the exact worker grant. This does not confer general CIDR support.
+        effective.min_egress_enforcement = effective
+            .min_egress_enforcement
+            .max(Some(EgressEnforcementLevel::Mandatory));
+    } else if let Some(policy) = network_policy {
         effective = with_network_policy(effective, policy);
     }
     if let Some(policy) = fs_policy {

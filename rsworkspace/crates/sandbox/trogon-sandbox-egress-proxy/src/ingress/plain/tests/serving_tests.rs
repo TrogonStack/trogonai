@@ -42,7 +42,8 @@ fn context() -> Result<TlsInterceptContext, Box<dyn std::error::Error>> {
         ),
         Arc::new(crate::credential_source::tests::FakeCredentialSource::new()),
         crate::proxy::OidcIdentityContext::unconfigured(crate::oidc_signer::OidcSigner::generate()?, "test")?,
-    ))
+    )
+    .with_marking(crate::dial::UpstreamMarking::NotNeeded))
 }
 
 fn ingress(lookup: Arc<dyn NameLookup>) -> Result<Ingress, Box<dyn std::error::Error>> {
@@ -420,7 +421,7 @@ fn forwarding_policy() -> Result<NetworkPolicy, Box<dyn std::error::Error>> {
         allow_ranges: vec![trogon_sandbox_contract::AllowRange::new("127.0.0.0/8")?],
         deny_ranges: vec![],
         denied_domains: vec![],
-        opaque_tunnels: Default::default(),
+        opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Allow,
         request_rules: vec![],
     })
 }

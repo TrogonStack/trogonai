@@ -32,7 +32,7 @@ impl ScriptRunner for ProcessScriptRunner {
             return Ok(ScriptOutcome::Succeeded);
         }
         Ok(ScriptOutcome::Failed {
-            code: output.status.code().unwrap_or(-1),
+            code: trogon_sandbox_contract::CommandOutput::process_exit_code(output.status).unwrap_or(-1),
             stderr: String::from_utf8_lossy(&output.stderr)
                 .trim()
                 .chars()

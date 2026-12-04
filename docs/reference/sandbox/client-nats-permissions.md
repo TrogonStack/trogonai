@@ -34,6 +34,8 @@ Treat NATS permissions as the isolation boundary between tenants. Give each tena
 | `sandbox.lease.delete.<id>`, `stop.<id>`, `pause.<id>`, `resume.<id>` | publish | broker | Lifecycle verbs. |
 | `sandbox.lease.suspend.<id>`, `wake.<id>` | publish | broker | Suspend a lease to memory or disk and wake it again. |
 | `sandbox.lease.snapshot.<id>` | publish | broker | Snapshot a running lease. |
+| `sandbox.lease.checkpoint.request` | publish | broker | Capture guest memory on the worker that owns the lease. |
+| `sandbox.lease.reset.request` | publish | broker | Reset the running guest to a saved checkpoint or its grant-time state. |
 | `sandbox.lease.rollback.<id>` | publish | broker | Roll a running lease back to one of the tenant's snapshots. |
 | `sandbox.lease.extend_timeout.<id>`, `tags.update.<id>`, `network_policy_update.<id>` | publish | broker | Change a running lease. |
 | `sandbox.lease.usage.<id>`, `sandbox.tenant.usage`, `sandbox.tenant.limits` | publish | broker | Read usage and limits. |
@@ -105,7 +107,8 @@ See [Open an interactive terminal](../../how-to/sandbox/open-an-interactive-term
 | --- | --- | --- |
 | `sandbox.provider.>` (dispatch, cancel, run_command and the other worker verbs) | broker and workers | Talking to a worker directly skips the broker's admission, tenant lookup and quota. Publishing here can act on any lease. |
 | `sandbox.worker.heartbeat.>` and `sandbox.worker.<id>.snapshot.export` | workers, broker, gateway | Heartbeats feed the worker registry; forged ones can steer placement. The gateway's own credential reads them for the dashboard. The export subject returns a disk capture of a lease, so publishing on it belongs to the snapshot builder and broker credentials alone; a worker credential subscribes only to its own `<id>`. |
-| `sandbox.egress.decide.*`, `sandbox.egress.request.*`, `sandbox.egress.violation.*`, `sandbox.fs.violation.*` | egress proxy, workers, decider and audit services | Policy decisions and violation reports for every lease. |
+| `sandbox.egress.decide.*`, `sandbox.egress.request.*`, `sandbox.egress.violation.*`, `sandbox.egress.record.*`, `sandbox.fs.violation.*` | egress proxy, workers, decider and audit services | Policy decisions, violation reports and records of allowed traffic for every lease. |
+| `sandbox.egress.held.>` | egress proxy (subscribes), decider (publishes) | Verdicts on held requests. Anyone who can publish here can release a request the decider meant to refuse. |
 | `sandbox.snapshot.published`, `sandbox.snapshot.deleted` | snapshot publishers, broker, gateway | Events for all tenants. A client could forge or read them. |
 | `sandbox.lease.failed.*` | broker | Broker output. |
 | `sandbox.credentials.>` and `sandbox.audit.>` | credential broker, auditors | Credential issue, rotate and revoke, and audit streams. |
@@ -136,6 +139,8 @@ authorization {
             "sandbox.lease.suspend.*",
             "sandbox.lease.wake.*",
             "sandbox.lease.snapshot.*",
+            "sandbox.lease.checkpoint.request",
+            "sandbox.lease.reset.request",
             "sandbox.lease.extend_timeout.*",
             "sandbox.lease.tags.update.*",
             "sandbox.lease.network_policy_update.*",

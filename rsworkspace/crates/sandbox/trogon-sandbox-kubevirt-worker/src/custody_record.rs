@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use trogon_sandbox_contract::{LeaseId, TenantId, WorkerId};
+use trogon_sandbox_contract::{DispatchTarget, LeaseId, TenantId, WorkerId};
 
 use crate::{BoundedName, CreateIntent, CustodyPhase, CustodyToken, LeaseResources};
 
@@ -13,6 +13,8 @@ pub struct CustodyRecord {
     pub(crate) namespace: BoundedName,
     pub(crate) generation: CustodyToken,
     pub tenant: TenantId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) target: Option<DispatchTarget>,
     pub phase: CustodyPhase,
     pub resources: LeaseResources,
     pub create: Option<CreateIntent>,

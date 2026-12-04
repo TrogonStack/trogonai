@@ -35,6 +35,6 @@ pub use dev_stack::{run, shutdown_signal};
 pub use docker_probe::docker_available;
 pub use plan_error::PlanError;
 pub use process_spec::ProcessSpec;
-pub use readiness::{wait_for_broker, wait_for_tcp};
+pub use readiness::{wait_for_authenticated_broker, wait_for_broker, wait_for_tcp};
 pub use running_process::{RunningProcess, first_exit, spawn};
 pub use worker_kind::WorkerKind;

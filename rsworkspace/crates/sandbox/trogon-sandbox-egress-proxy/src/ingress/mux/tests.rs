@@ -17,25 +17,7 @@ use super::super::token::ProxyToken;
 use crate::decider::{
     Decider, DeciderLimits, DeciderTransport, DeciderTransportError, LivePolicyAmender, PolicyPublisher,
 };
-use crate::held_writes::{HeldWrites, WAIT, expect_bytes};
 use crate::resolve::{NameLookup, SsrfFloor, VettingResolver};
-
-#[tokio::test]
-async fn bytes_written_ahead_of_a_splice_are_flushed_upstream_first() -> Result<(), Box<dyn std::error::Error>> {
-    let (mut client, proxy_client) = duplex(64 * 1024);
-    let (proxy_upstream, mut upstream) = duplex(64 * 1024);
-    let splice = tokio::spawn(super::splice_after(
-        proxy_client,
-        HeldWrites::new(proxy_upstream),
-        b"\x16\x03\x01hello",
-    ));
-    expect_bytes(&mut upstream, b"\x16\x03\x01hello", "the lead bytes").await;
-    client.shutdown().await?;
-    upstream.shutdown().await?;
-    let outcome = tokio::time::timeout(WAIT, splice).await??;
-    assert!(matches!(outcome, ProxyOutcome::Completed { .. }));
-    Ok(())
-}
 
 #[test]
 fn first_byte_dispatch() -> Result<(), Box<dyn std::error::Error>> {
@@ -166,7 +148,7 @@ fn user_policy(allow_ranges: &[&str]) -> Result<NetworkPolicy, Box<dyn std::erro
             .collect::<Result<Vec<_>, _>>()?,
         deny_ranges: vec![IpRange::new("10.0.0.0/8")?],
         denied_domains: vec!["blocked.test".parse()?],
-        opaque_tunnels: Default::default(),
+        opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Allow,
         request_rules: vec![],
     })
 }
@@ -380,7 +362,7 @@ fn name_matched_policy(allowed: &[&str], denied: &[&str]) -> Result<NetworkPolic
             .iter()
             .map(|domain| domain.parse())
             .collect::<Result<Vec<_>, _>>()?,
-        opaque_tunnels: Default::default(),
+        opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Allow,
         request_rules: vec![],
     })
 }
@@ -581,7 +563,7 @@ async fn an_address_a_deny_range_covers_is_denied_after_resolution() -> Result<(
         allow_ranges: vec![AllowRange::new("127.0.0.0/8")?],
         deny_ranges: vec![IpRange::new("203.0.113.0/24")?],
         denied_domains: vec![],
-        opaque_tunnels: Default::default(),
+        opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Allow,
         request_rules: vec![],
     };
     let f = fixture(policy, Ok(ALLOW_ONCE), covered, false)?;
@@ -626,7 +608,8 @@ fn serving_context() -> Result<TlsInterceptContext, Box<dyn std::error::Error>> 
         ),
         Arc::new(crate::credential_source::tests::FakeCredentialSource::new()),
         crate::proxy::OidcIdentityContext::unconfigured(crate::oidc_signer::OidcSigner::generate()?, "test")?,
-    ))
+    )
+    .with_marking(crate::dial::UpstreamMarking::NotNeeded))
 }
 
 fn tokened_ingress(lookup: Arc<dyn NameLookup>) -> Result<Ingress, Box<dyn std::error::Error>> {

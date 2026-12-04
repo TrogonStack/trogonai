@@ -1,24 +1,27 @@
 use trogon_sandbox_contract::{
-    CredentialProvider, Digest, ExecutionId, LeaseId, ProviderKind, SnapshotTagName, TenantId, TerminalId, WorkerId,
+    CredentialProvider, Digest, ExecutionId, HoldId, LeaseId, ProviderKind, SnapshotTagName, TenantId, TerminalId,
+    WorkerId,
 };
 
 pub use crate::constants::{
     CAPABILITY_LIST_REQUEST, CREDENTIAL_AUDIT_STREAM, CREDENTIAL_TOKEN_BUCKET, DELETE_NAMED_SANDBOX_REQUEST,
     DRIVE_CREATE_REQUEST, DRIVE_DELETE_REQUEST, DRIVE_KV_BUCKET, DRIVE_LIST_REQUEST, EGRESS_DECIDE_FILTER,
-    EGRESS_REQUEST_DECIDE_FILTER, EGRESS_VIOLATION_FILTER, ENTITY_DELETE_REQUEST, ENTITY_EVENT_STREAM,
-    ENTITY_EVENT_SUBJECT_PREFIX, ENTITY_GET_REQUEST, ENTITY_KV_BUCKET, ENTITY_LIST_REQUEST,
-    ENTITY_NAME_INDEX_KV_BUCKET, FS_VIOLATION_FILTER, LEASE_CANCEL_COMMAND_LAUNCH_FILTER, LEASE_CANCEL_FILTER,
-    LEASE_CREATE_GROUP_FILTER, LEASE_CREATE_USER_FILTER, LEASE_DELETE_FILTER, LEASE_EXTEND_TIMEOUT_FILTER,
-    LEASE_FILE_OP_FILTER, LEASE_FORK_REQUEST, LEASE_GET_BY_NAME_REQUEST, LEASE_GET_DOMAIN_FILTER,
-    LEASE_KILL_COMMAND_FILTER, LEASE_LIST_PROCESSES_FILTER, LEASE_LIST_REQUEST, LEASE_MODIFY_GROUP_MEMBERSHIP_FILTER,
-    LEASE_NAME_INDEX_KV_BUCKET, LEASE_NATIVE_HANDLE_FILTER, LEASE_NETWORK_POLICY_UPDATE_FILTER, LEASE_PAUSE_FILTER,
-    LEASE_PENDING_PURGE_KV_BUCKET, LEASE_PENDING_RELEASE_KV_BUCKET, LEASE_POLL_COMMAND_FILTER, LEASE_READ_FILE_FILTER,
-    LEASE_READ_LOGS_FILTER, LEASE_REAP_REQUEST, LEASE_RELEASED_FILTER, LEASE_REQUEST, LEASE_RESOLVED_DIGEST_KV_BUCKET,
-    LEASE_RESTART_COMMAND_FILTER, LEASE_RESUME_FILTER, LEASE_ROLLBACK_FILTER, LEASE_RUN_COMMAND_FILTER,
-    LEASE_SNAPSHOT_FILTER, LEASE_SSH_ACCESS_FILTER, LEASE_STOP_COMMAND_FILTER, LEASE_STOP_FILTER, LEASE_SUSPEND_FILTER,
-    LEASE_TAGS_UPDATE_FILTER, LEASE_TERMINAL_FILTER, LEASE_USAGE_FILTER, LEASE_USAGE_KV_BUCKET,
-    LEASE_WAIT_READY_FILTER, LEASE_WAIT_SANDBOX_READY_FILTER, LEASE_WAKE_FILTER, LEASE_WRITE_FILES_FILTER,
-    LEASE_WRITE_STDIN_FILTER, NATIVE_SNAPSHOT_DELETE_REQUEST, NATIVE_SNAPSHOT_KV_BUCKET, OPERATION_CANCEL_REQUEST,
+    EGRESS_HELD_VERDICT_FILTER, EGRESS_RECORD_FILTER, EGRESS_REQUEST_DECIDE_FILTER, EGRESS_VIOLATION_FILTER,
+    ENTITY_DELETE_REQUEST, ENTITY_EVENT_STREAM, ENTITY_EVENT_SUBJECT_PREFIX, ENTITY_GET_REQUEST, ENTITY_KV_BUCKET,
+    ENTITY_LIST_REQUEST, ENTITY_NAME_INDEX_KV_BUCKET, FS_VIOLATION_FILTER, LEASE_CANCEL_COMMAND_LAUNCH_FILTER,
+    LEASE_CANCEL_FILTER, LEASE_CHECKPOINT_REQUEST, LEASE_CREATE_GROUP_FILTER, LEASE_CREATE_USER_FILTER,
+    LEASE_DELETE_FILTER, LEASE_DELETE_WORKSPACE_RESERVATION_REQUEST, LEASE_EXTEND_TIMEOUT_FILTER, LEASE_FILE_OP_FILTER,
+    LEASE_FORK_REQUEST, LEASE_GET_BY_NAME_REQUEST, LEASE_GET_DOMAIN_FILTER, LEASE_KILL_COMMAND_FILTER,
+    LEASE_LIST_PROCESSES_FILTER, LEASE_LIST_REQUEST, LEASE_MODIFY_GROUP_MEMBERSHIP_FILTER, LEASE_NAME_INDEX_KV_BUCKET,
+    LEASE_NATIVE_HANDLE_FILTER, LEASE_NETWORK_POLICY_UPDATE_FILTER, LEASE_PAUSE_FILTER, LEASE_PENDING_PURGE_KV_BUCKET,
+    LEASE_PENDING_RELEASE_KV_BUCKET, LEASE_POLL_COMMAND_FILTER, LEASE_PREVIEW_HTTP_FILTER, LEASE_READ_FILE_FILTER,
+    LEASE_READ_LOGS_FILTER, LEASE_REAP_REQUEST, LEASE_RELEASE_STREAM, LEASE_RELEASED_FILTER, LEASE_REQUEST,
+    LEASE_RESET_REQUEST, LEASE_RESOLVED_DIGEST_KV_BUCKET, LEASE_RESTART_COMMAND_FILTER, LEASE_RESUME_FILTER,
+    LEASE_ROLLBACK_FILTER, LEASE_RUN_COMMAND_FILTER, LEASE_SNAPSHOT_FILTER, LEASE_SSH_ACCESS_FILTER,
+    LEASE_STOP_COMMAND_FILTER, LEASE_STOP_FILTER, LEASE_SUSPEND_FILTER, LEASE_TAGS_UPDATE_FILTER,
+    LEASE_TERMINAL_FILTER, LEASE_USAGE_FILTER, LEASE_USAGE_KV_BUCKET, LEASE_WAIT_READY_FILTER,
+    LEASE_WAIT_SANDBOX_READY_FILTER, LEASE_WAKE_FILTER, LEASE_WRITE_FILES_FILTER, LEASE_WRITE_STDIN_FILTER,
+    NATIVE_SNAPSHOT_DELETE_REQUEST, NATIVE_SNAPSHOT_KV_BUCKET, OPERATION_CANCEL_REQUEST,
     OPERATION_CAPABILITIES_REQUEST, OPERATION_GET_REQUEST, PREWARM_KV_BUCKET, SNAPSHOT_ACCOUNTING_REQUEST,
     SNAPSHOT_ARTIFACT_KV_BUCKET, SNAPSHOT_CAPTURE_STATUS_KV_BUCKET, SNAPSHOT_DELETE_REQUEST, SNAPSHOT_DELETED,
     SNAPSHOT_GET_REQUEST, SNAPSHOT_KV_BUCKET, SNAPSHOT_LAST_USED_KV_BUCKET, SNAPSHOT_LIVE_KV_BUCKET,
@@ -29,12 +32,44 @@ pub use crate::constants::{
 use crate::kv_key::{legacy_tenant_scoped_kv_key, tenant_scoped_kv_key};
 use crate::unknown_provider_kind_error::UnknownProviderKindError;
 
+/// Checkpoint guest memory on the assigned worker.
+pub fn worker_checkpoint(kind: ProviderKind, worker: &WorkerId, lease: &LeaseId) -> String {
+    format!(
+        "sandbox.provider.{}.worker.{worker}.checkpoint.{lease}",
+        provider_token(kind)
+    )
+}
+
+/// Reset guest memory on the assigned worker.
+pub fn worker_reset(kind: ProviderKind, worker: &WorkerId, lease: &LeaseId) -> String {
+    format!(
+        "sandbox.provider.{}.worker.{worker}.reset.{lease}",
+        provider_token(kind)
+    )
+}
+
 pub fn worker_dispatch(provider: ProviderKind, worker: &WorkerId) -> String {
     format!(
         "sandbox.provider.{}.worker.{}.lease",
         provider_token(provider),
         worker.as_str()
     )
+}
+
+pub fn worker_terminal_status(worker: &WorkerId) -> String {
+    format!(
+        "sandbox.provider.{}.worker.{}.terminal_status",
+        provider_token(ProviderKind::DarwinVm),
+        worker.as_str()
+    )
+}
+
+pub fn worker_workspace_slot_acquire(worker: &WorkerId) -> String {
+    format!("sandbox.workspace.slots.{worker}.acquire")
+}
+
+pub fn worker_workspace_slot_release(worker: &WorkerId) -> String {
+    format!("sandbox.workspace.slots.{worker}.release")
 }
 
 pub fn worker_cleanup(provider: ProviderKind, worker: &WorkerId) -> String {
@@ -96,6 +131,7 @@ pub fn provider_token(kind: ProviderKind) -> &'static str {
         ProviderKind::Daytona => "daytona",
         ProviderKind::Modal => "modal",
         ProviderKind::Hyperlight => "hyperlight",
+        ProviderKind::DarwinVm => "darwin_vm",
         ProviderKind::V8Wasm => "v8_wasm",
         ProviderKind::KubeVirt => "kubevirt",
         ProviderKind::AzureContainerApps => "azure_container_apps",
@@ -106,6 +142,8 @@ pub fn provider_token(kind: ProviderKind) -> &'static str {
         ProviderKind::E2b => "e2b",
         ProviderKind::Vercel => "vercel",
         ProviderKind::Space => "space",
+        ProviderKind::Agent37 => "agent37",
+        ProviderKind::Wasmcloud => "wasmcloud",
         ProviderKind::Mock => "mock",
     }
 }
@@ -297,6 +335,10 @@ pub fn lease_get_domain(lease: &LeaseId) -> String {
     format!("sandbox.lease.get_domain.{}", lease.as_str())
 }
 
+pub fn lease_preview_http(lease: &LeaseId) -> String {
+    format!("sandbox.lease.preview_http.{}", lease.as_str())
+}
+
 /// Client-facing request for the vendor's own handle on a lease (see
 /// [`trogon_sandbox_contract::NativeHandleRequest`]).
 pub fn lease_native_handle(lease: &LeaseId) -> String {
@@ -385,12 +427,46 @@ pub fn egress_request_decide(lease: &LeaseId) -> String {
     format!("sandbox.egress.request.{}", lease.as_str())
 }
 
+/// Request/reply a decider sends with its verdict on a request the lease's
+/// egress proxy holds under `hold` (see [`trogon_sandbox_contract::HoldTicket`]).
+/// The body is a [`trogon_sandbox_contract::RequestDecideResponse`] and the
+/// proxy answers with a [`trogon_sandbox_contract::HeldVerdictReply`]. Shaped
+/// `sandbox.egress.held.{lease_id}.{hold_id}`.
+pub fn egress_held_verdict(lease: &LeaseId, hold: &HoldId) -> String {
+    format!("sandbox.egress.held.{}.{}", lease.as_str(), hold.as_str())
+}
+
+/// The lease and hold an [`egress_held_verdict`] subject names, or `None`
+/// when the subject is not one.
+pub fn parse_egress_held_verdict(subject: &str) -> Option<(LeaseId, HoldId)> {
+    let (lease, hold) = subject.strip_prefix("sandbox.egress.held.")?.split_once('.')?;
+    if lease.is_empty() {
+        return None;
+    }
+    Some((LeaseId::new(lease), HoldId::new(hold).ok()?))
+}
+
+/// The subscription on which a lease's egress proxy takes the verdicts for
+/// every request it holds: `sandbox.egress.held.{lease_id}.*`.
+pub fn egress_held_verdicts(lease: &LeaseId) -> String {
+    format!("sandbox.egress.held.{}.*", lease.as_str())
+}
+
 /// Published by a lease's egress proxy once per denied connection, subject to
 /// per-lease rate limiting (see [`trogon_sandbox_contract::EgressViolation`]). Shaped
 /// `sandbox.egress.violation.{lease_id}` so alerting and audit subscribers can
 /// take every lease with [`EGRESS_VIOLATION_FILTER`].
 pub fn egress_violation(lease: &LeaseId) -> String {
     format!("sandbox.egress.violation.{}", lease.as_str())
+}
+
+/// Published by a lease's egress proxy once per connection and per read request it
+/// let through (see [`trogon_sandbox_contract::EgressRecord`]). Shaped
+/// `sandbox.egress.record.{lease_id}`, apart from [`egress_violation`] so
+/// violation subscribers and their rate limits are untouched, and taken for
+/// every lease with [`EGRESS_RECORD_FILTER`].
+pub fn egress_record(lease: &LeaseId) -> String {
+    format!("sandbox.egress.record.{}", lease.as_str())
 }
 
 /// Published by a lease's worker once per refused filesystem operation, subject
@@ -475,6 +551,14 @@ pub fn provider_get_domain(kind: ProviderKind, lease: &LeaseId) -> String {
     )
 }
 
+pub fn provider_preview_http(kind: ProviderKind, lease: &LeaseId) -> String {
+    format!(
+        "sandbox.provider.{}.preview_http.{}",
+        provider_token(kind),
+        lease.as_str()
+    )
+}
+
 /// Broadcast subject for reading the vendor's handle on a lease's sandbox.
 /// Routed like [`provider_run_command`].
 pub fn provider_native_handle(kind: ProviderKind, lease: &LeaseId) -> String {
@@ -490,6 +574,24 @@ pub fn provider_native_handle(kind: ProviderKind, lease: &LeaseId) -> String {
 pub fn provider_ssh_access(kind: ProviderKind, lease: &LeaseId) -> String {
     format!(
         "sandbox.provider.{}.ssh_access.{}",
+        provider_token(kind),
+        lease.as_str()
+    )
+}
+
+/// Read-only confirmation of the native pause for an exact sandbox.
+pub fn provider_inspect_pause(kind: ProviderKind, lease: &LeaseId) -> String {
+    format!(
+        "sandbox.provider.{}.inspect_pause.{}",
+        provider_token(kind),
+        lease.as_str()
+    )
+}
+
+/// Settle a manual pause whose caller did not receive confirmation.
+pub fn provider_settle_pause(kind: ProviderKind, lease: &LeaseId) -> String {
+    format!(
+        "sandbox.provider.{}.settle_pause.{}",
         provider_token(kind),
         lease.as_str()
     )
@@ -741,6 +843,7 @@ pub fn parse_provider_kind(s: &str) -> Result<ProviderKind, UnknownProviderKindE
         "daytona" | "daytona-io" => Ok(ProviderKind::Daytona),
         "modal" | "modal-com" | "modal-labs" => Ok(ProviderKind::Modal),
         "hyperlight" => Ok(ProviderKind::Hyperlight),
+        "darwin_vm" | "darwin-vm" => Ok(ProviderKind::DarwinVm),
         "v8_wasm" | "v8-wasm" | "v8wasm" => Ok(ProviderKind::V8Wasm),
         "kubevirt" => Ok(ProviderKind::KubeVirt),
         "azure_container_apps" | "azure-container-apps" | "aca" => Ok(ProviderKind::AzureContainerApps),
@@ -751,6 +854,8 @@ pub fn parse_provider_kind(s: &str) -> Result<ProviderKind, UnknownProviderKindE
         "e2b" | "e2b-dev" => Ok(ProviderKind::E2b),
         "vercel" | "vercel-sandbox" => Ok(ProviderKind::Vercel),
         "space" | "perplexity-space" => Ok(ProviderKind::Space),
+        "agent37" | "agent-37" => Ok(ProviderKind::Agent37),
+        "wasmcloud" | "wasm-cloud" | "cosmonic" => Ok(ProviderKind::Wasmcloud),
         "mock" => Ok(ProviderKind::Mock),
         other => Err(UnknownProviderKindError::new(other)),
     }

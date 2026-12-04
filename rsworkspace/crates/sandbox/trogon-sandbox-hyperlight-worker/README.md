@@ -55,9 +55,18 @@ crate, so the first build with the cfg rebuilds the dependency tree. The cfg is 
 | `--snapshot-registry` | `SANDBOX_SNAPSHOT_REGISTRY` | `127.0.0.1:5000` |
 | `--insecure-registries` | `SANDBOX_OCI_INSECURE_REGISTRIES` | none |
 | `--dispatch-fence-file` | `SANDBOX_DISPATCH_FENCE_FILE` | in memory |
+| `--guest-input-buffer-bytes` | `SANDBOX_HYPERLIGHT_GUEST_INPUT_BUFFER_BYTES` | `262144` (256 KiB) |
+| `--guest-output-buffer-bytes` | `SANDBOX_HYPERLIGHT_GUEST_OUTPUT_BUFFER_BYTES` | `262144` (256 KiB) |
+| `--guest-heap-bytes` | `SANDBOX_HYPERLIGHT_GUEST_HEAP_BYTES` | `1310720` (1.25 MiB) |
 
 The image of a lease is a logical name that resolves to a `.wasm` file under the component root. Names
 that are absolute or contain `..` are refused.
+
+The output buffer bounds what a guest can hand back in one return value or host-call argument;
+Hyperlight's own default is 16 KiB. A guest's Wasm linear memory, stack included, comes out of its
+heap, so a Rust guest built with the default 1 MiB stack barely fits 1.25 MiB. Link guests with a
+small stack and initial memory, as `tests/fixtures/passthrough-guest/build.rs` does
+(`-zstack-size=65536`, `--initial-memory=131072`), or raise `--guest-heap-bytes`.
 
 ## What a lease may ask for
 
@@ -65,16 +74,35 @@ A guest is a sealed Wasm component, so a lease is refused when it asks for `spec
 mount or S3 workspace, privileged access, or a provider-native snapshot. A snapshot image must be a
 `HyperlightSnapshotV1` artifact, and the broker resolves snapshot tags before dispatch.
 
+## Lease checkpoints and reset
+
+A running Hyperlight lease advertises `can_checkpoint` and `can_reset`. In the TypeScript SDK,
+`const saved = await sandbox.checkpoint()` captures guest memory on the owning worker.
+Use `await sandbox.reset(saved)` to return to that state, or `await sandbox.reset()` to return
+to the state at grant time. For a lease started from an OCI snapshot, that snapshot is its grant state.
+
+A lease can keep 16 named checkpoints in addition to its grant state. Each checkpoint can be
+restored repeatedly and expires with the guest. Reset keeps the lease ID, deadline and authority.
+Only guest memory rewinds. External effects, including prior network calls, persist.
+Both operations run entirely on the worker and require no registry.
+
+The performance profile reports a median of 880 µs for checkpoint and 309 µs for reset. These
+are worker-local estimates from 99 calls per operation using the passthrough guest on Linux KVM.
+The test changed guest memory before each call and excluded grant, broker and network time.
+To reproduce the measurement with the fixture below, run the ignored
+`measure_lease_checkpoint_and_reset_p50` test with `--release` and `--nocapture`.
+
 ## Running against a hypervisor
 
-`tests/wasm_backend.rs` holds the tests that need a real guest. They are ignored by default. Build the
-`echo_double` guest in `tests/fixtures/passthrough-guest`, compile it ahead of time as its README
-describes, and point `HYPERLIGHT_TEST_MODULE` at the result:
+The lease checkpoint test and the tests in `tests/wasm_backend.rs` run against a real guest.
+Build and compile the passthrough guest ahead of time as described in
+[`tests/fixtures/passthrough-guest`](tests/fixtures/passthrough-guest/README.md), then run
+the ignored tests with the compiled module.
 
 ```sh
 HYPERLIGHT_TEST_MODULE=/path/to/passthrough_guest.aot \
   RUSTC_BOOTSTRAP=1 RUSTFLAGS="--cfg trogon_hyperlight_wasm" \
-  cargo test -p trogon-sandbox-hyperlight-worker --test wasm_backend -- --ignored
+  cargo test -p trogon-sandbox-hyperlight-worker --lib --test wasm_backend -- --ignored
 ```
 
 Without the cfg the file compiles to nothing, so the plain test run skips it. With the cfg,

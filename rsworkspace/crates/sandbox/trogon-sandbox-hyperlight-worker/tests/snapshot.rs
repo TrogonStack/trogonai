@@ -79,7 +79,7 @@ async fn refuses_to_publish_what_it_cannot_snapshot() -> TestResult {
     assert!(matches!(
         &none,
         Err(ProviderError::Backend(source))
-            if matches!(source.downcast_ref::<HyperlightError>(), Some(HyperlightError::NoLease(id)) if id == "l1")
+            if matches!(source.downcast_ref::<HyperlightError>(), Some(HyperlightError::NoLease(id)) if id.as_str() == "l1")
     ));
 
     rig.provider.lease(&request("echo")?, &lease("l1")).await?;
@@ -153,4 +153,27 @@ fn labels_the_snapshot_layer() {
     let layer = snapshot_layer(vec![1, 2]);
     assert_eq!(layer.media_type, HYPERLIGHT_SNAPSHOT_MEDIA_TYPE);
     assert_eq!(layer.data, vec![1, 2]);
+}
+
+#[tokio::test]
+async fn a_full_checkpoint_set_keeps_its_oldest_checkpoint_until_release() -> TestResult {
+    let rig = Rig::start().await?;
+    let lease = lease("bounded");
+    let request = support::request("echo")?;
+    rig.provider.lease(&request, &lease).await?;
+    let first = rig.provider.checkpoint(&lease).await?;
+    for _ in 1..16 {
+        rig.provider.checkpoint(&lease).await?;
+    }
+    assert_eq!(
+        rig.provider.checkpoint(&lease).await,
+        Err(trogon_sandbox_contract::LeaseError::CheckpointLimit { limit: 16 })
+    );
+    rig.provider.reset(&lease, Some(first)).await?;
+    rig.provider.cancel(&lease).await?;
+    assert!(matches!(
+        rig.provider.reset(&lease, None).await,
+        Err(trogon_sandbox_contract::LeaseError::LeaseNotFound { .. })
+    ));
+    Ok(())
 }

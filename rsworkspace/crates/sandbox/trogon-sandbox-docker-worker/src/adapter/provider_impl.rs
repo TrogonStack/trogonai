@@ -11,6 +11,10 @@ impl Provider for DockerWorkerProvider {
         if self.active.lock().await.contains_key(lease_id.as_str()) {
             return Err(ProviderError::backend("lease assignment is still held or cleaning up"));
         }
+        let _slot = self
+            .reserve_lease_slot(lease_id)
+            .await
+            .map_err(ProviderError::backend)?;
         self.lease_locked(req, lease_id).await.map_err(into_provider_error)
     }
 
@@ -64,9 +68,8 @@ impl DockerWorkerProvider {
             .export_container_snapshot(&active.container_id, &push_target)
             .await?;
 
-        // A manual snapshot shuts the sandbox down automatically, matching
-        // Vercel's `snapshot()` semantics: the caller does not need to call
-        // `cancel()` separately afterward.
+        // A manual snapshot shuts the sandbox down automatically, so the
+        // caller does not need to call `cancel()` separately afterward.
         self.teardown_container(lease_id, &active.container_id, active.sidecar_id.as_deref())
             .await?;
         self.forget_executions(lease_id).await;
@@ -83,8 +86,7 @@ impl DockerWorkerProvider {
             digest: receipt.digest.clone(),
             artifact_type: receipt.artifact_type,
         };
-        self.refill_warm_pool(receipt.digest.clone(), fresh_reference, active.memory_mib, active.cpu)
-            .await;
+        self.request_warm_pool_refill(receipt.digest.clone(), fresh_reference, active.memory_mib, active.cpu);
 
         Ok(receipt)
     }

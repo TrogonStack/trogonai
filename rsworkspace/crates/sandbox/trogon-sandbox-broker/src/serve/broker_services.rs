@@ -49,15 +49,23 @@ impl BrokerServices {
         let leases = LeaseStores::open(cli, &jetstream).await?;
         let policies = TenantPolicies::open(cli, &jetstream).await?;
         let worker_registry = worker_registry_setup::open(cli, &nats, &jetstream, cancel).await?;
-        let bus = signing_bus::wrap_from_env(env, NatsBus::new(nats.clone()), &leases.active_leases)?;
+        let bus = signing_bus::wrap_from_env(
+            env,
+            cli.allow_unsigned_dispatch.into(),
+            NatsBus::new(nats.clone()),
+            &leases.active_leases,
+        )?;
         let snapshot_pins: Arc<dyn SnapshotPinStore> = BusSnapshotPinStore::new(Arc::clone(&bus));
         let live_snapshots: Arc<dyn LiveSnapshotStore> = NatsKvLiveSnapshotStore::open(jetstream.clone())
             .await
             .map_err(ServeError::opening("live snapshot store"))?;
-        let oci = Arc::new(OciClient::new(OciClientConfig {
-            insecure_registries: vec![],
-            ..Default::default()
-        }));
+        let oci = Arc::new(
+            OciClient::new(OciClientConfig {
+                insecure_registries: vec![],
+                ..Default::default()
+            })
+            .map_err(ServeError::opening("OCI client"))?,
+        );
         let durable = DurableStores::open(&jetstream, cli.jetstream_replicas).await?;
         let committed_policies = cli
             .committed_policies

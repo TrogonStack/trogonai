@@ -22,7 +22,7 @@ The worker dials a fresh vsock stream per call. A worker that does not hold a le
 - An ext4 root filesystem with `trogon-sandbox-actor-agent` installed and started at boot, listening on the vsock port (`SANDBOX_ACTOR_AGENT_VSOCK_PORT`, default `8110`).
 - NATS reachable from the worker.
 
-The guest agent learns its identity from `ate.actor_id=<lease id>` on the kernel command line. The worker appends it to the boot arguments for every lease, so the root filesystem does not need to be customised per VM.
+The guest agent learns its identity from `ate.actor_id=<lease id>` on the kernel command line. The worker appends it to the boot arguments for every lease, so the root filesystem does not need to be customised per VM. The guest init refuses to boot a command line that has no `ate.actor_id=`; an unbound guest must pass `ate.actor_id=unbound`.
 
 The crate ships helper scripts in `rsworkspace/crates/sandbox/trogon-sandbox-firecracker-worker/scripts`: `build-guest-rootfs.sh` builds a root filesystem that starts the agent at boot, `build-guest-kernel.sh` builds a guest kernel with container networking support, and `build-oci-rootfs.sh` converts an OCI image. Run `build-guest-rootfs.sh --agent-bin <path> --out <path>` on a Linux host with a statically linked musl build of the agent.
 
@@ -52,6 +52,9 @@ Every option is a flag and an environment variable.
 | `SANDBOX_FIRECRACKER_JAILER_UID_BASE` and `SANDBOX_FIRECRACKER_JAILER_GID_BASE` | Start of the reserved host UID and GID ranges. Default `200000`. Reserve one identity per concurrent lease. |
 | `SANDBOX_FIRECRACKER_JAILER_CGROUP_PARENT` | Parent within the unified cgroup hierarchy. Default `sandbox-fc`. |
 | `SANDBOX_FIRECRACKER_JAILER_MEMORY_OVERHEAD_MIB` | Host memory allowed for the VMM beyond guest RAM. Default `128`. |
+| `SANDBOX_FIRECRACKER_LEASE_TELEMETRY` | Per-lease resource metrics, read on the host from each lease's jailer cgroup: `off`, `cgroup` or `hardware`. Default `off`. Needs the jailer. See [Watch what a lease does with its resources](#watch-what-a-lease-does-with-its-resources). |
+| `SANDBOX_FIRECRACKER_LEASE_ENFORCEMENT` | What to do with leases whose vCPU counters spend a budget in a proof-of-work shape: `off` or `observe`. Default `off`. Needs `SANDBOX_FIRECRACKER_LEASE_TELEMETRY=hardware`. |
+| `SANDBOX_FIRECRACKER_LEASE_SHAPE_BUDGET_SECONDS` | CPU-seconds a lease may spend in one proof-of-work shape before it yields a finding. Default `600`. |
 | `SANDBOX_FIRECRACKER_KERNEL` | Guest kernel image. Required. |
 | `SANDBOX_FIRECRACKER_ROOTFS` | Base ext4 image. Each lease gets a sparse copy, so the state directory needs a filesystem with sparse files such as ext4, xfs or btrfs. Required. |
 | `SANDBOX_FIRECRACKER_STATE_DIR` | One subdirectory per lease. Default `/var/lib/sandbox-fc`. Keep the path short, because it holds Unix sockets and the socket path limit is about 100 bytes. |
@@ -61,7 +64,7 @@ Every option is a flag and an environment variable.
 | `SANDBOX_FIRECRACKER_AGENT_VSOCK_PORT` | Guest agent vsock port. Default `8110`. |
 | `SANDBOX_FIRECRACKER_BOOT_TIMEOUT` | Budget for the API socket to appear and, separately, for the agent to answer. Default `30` seconds. |
 | `SANDBOX_FIRECRACKER_MAX_CONCURRENT_LEASES` | Cap on live VMs. Default `8`. |
-| `SANDBOX_FIRECRACKER_SNAPSHOT_DIR` | Optional host-local checkpoint store, outside the state directory. |
+| `SANDBOX_FIRECRACKER_SNAPSHOT_DIR` | Optional host-local checkpoint store, outside the state directory. One worker owns it: a second worker started on the same directory fails to start. |
 | `SANDBOX_FIRECRACKER_MAX_SNAPSHOTS` | Host-local checkpoints retained. Default `4`. |
 | `SANDBOX_FIRECRACKER_SNAPSHOT_MAX_ROOTFS_BYTES` | Restored root disk budget. Default 4 GiB. |
 | `SANDBOX_FIRECRACKER_WARM_POOL_MAX_SNAPSHOTS` | Cached pristine snapshots. Default `0`, which disables the pool. |
@@ -130,6 +133,8 @@ A lease asking for something this worker cannot provide is refused with an `Inva
 
 A worker started with `--snapshot-dir` checkpoints running leases and restores new leases from those checkpoints. A checkpoint pauses the guest, writes its memory and device state, copies its root filesystem sparsely and resumes it. The worker keeps the newest `--max-snapshots` checkpoints and reports what it holds in its heartbeat, so the broker routes restores to it.
 
+Each worker needs its own snapshot directory. At startup the worker locks it and removes checkpoints a crashed writer left half written, so a second worker pointed at the same directory fails to start.
+
 Snapshots stay on the host that took them. With several workers for the provider, the broker picks the provider, not the worker, so a restore can land on a worker without the snapshot and is refused there. With the root helper, leases that have a network device are neither checkpointed nor restored.
 
 Use `FirecrackerSnapshotV1` as the artifact type for snapshot export. Restore with a digest-pinned snapshot image, request the same guest memory as the snapshot and use a worker with the same vCPU count and a compatible Firecracker version and CPU model. The guest must use `kvm-clock`. See [Capability profiles](../../architecture/sandbox/capability-profiles.md).
@@ -147,6 +152,31 @@ Set `--oci-guest-agent` and `--oci-guest-init` to statically linked Linux execut
 The files under `rsworkspace/crates/sandbox/trogon-sandbox-firecracker-worker/deploy` target a root-owned host with systemd and cgroup v2. Copy `worker.env.example` to `/etc/sandbox-fc/worker.env`, owned by root with mode `0600`, then configure NATS and the image paths. Install `sandbox-firecracker-worker.service` in `/etc/systemd/system`. Review its `CPUQuota`, `MemoryMax`, `TasksMax` and lease concurrency against the host's capacity before enabling it. Keep the configured cgroup parent aligned if you change the unit name or slice.
 
 After installation, check the service journal, the worker heartbeat, a lease with a command, and cgroup removal on the host before you treat the deployment as accepted.
+
+## Watch what a lease does with its resources
+
+The jailer caps each lease's CPU, memory and processes, but a lease can use everything it is allowed for its whole lifetime. Set `SANDBOX_FIRECRACKER_LEASE_TELEMETRY` to export what each lease does with that budget. Every value is read on the host, from the lease's cgroup and the VMM's vCPU threads, so nothing in the guest can switch it off or change it. The worker only exports the values and takes no action on them.
+
+- `cgroup` exports CPU time, time held back by the CPU limit, and CPU and memory pressure (PSI) per lease. A kernel without PSI exports no pressure series rather than zeros.
+- `hardware` adds cycles, instructions, and last-level cache references and misses, counted on the lease's `fc_vcpu` threads in guest user mode only: the guest kernel and the host's handling of VM exits are excluded. It is only verified on x86_64 Intel, where the kernel's generic cache events count the last-level cache; on AMD Zen they count L2 and on ARM64 L1D, so the worker refuses to start in `hardware` mode on other hosts. It also opens one counter group when it starts and refuses to start when the host cannot count, for example in a VM without a virtual PMU.
+
+Each series carries a `lease` label and disappears when the lease's cgroup is removed. Compute ratios at query time, for example instructions per cycle:
+
+```promql
+rate(sandbox_firecracker_lease_vcpu_instructions_total[1m])
+  / rate(sandbox_firecracker_lease_vcpu_cycles_total[1m])
+```
+
+Hardware counters are a hint, not proof. A guest `memcpy` that uses `rep movsb` retires one instruction per copy, so instruction-based ratios collapse for copy-heavy work. Ordinary database or graph workloads can also miss the last-level cache as often as a memory-hard hash does.
+
+### Find leases that look like proof-of-work
+
+With `SANDBOX_FIRECRACKER_LEASE_ENFORCEMENT=observe`, the worker reads every lease's signals every 5 seconds and adds up the CPU-seconds each lease spends in a proof-of-work counter shape:
+
+- `cache_bound_pow`: fewer than one instruction per cycle with almost no last-level cache misses, as a RandomX-style scratchpad does.
+- `memory_hard_pow`: almost no instructions per cycle with heavy last-level cache misses from dependent reads. Treat it as a hint: copy loops built on `rep movsb` look the same.
+
+A window that uses less than 0.3 CPUs counts toward nothing. Time is added up over the lease's whole life rather than requiring a saturated lease, so running at a low duty cycle or on fewer vCPUs only delays a finding. When a lease's total in a shape reaches `SANDBOX_FIRECRACKER_LEASE_SHAPE_BUDGET_SECONDS`, the worker logs a warning and increments `sandbox_firecracker_lease_findings_total`. Each lease is reported once per shape. Nothing is throttled, paused or released: run in `observe` first to learn what your own workloads look like.
 
 ## Limitations
 

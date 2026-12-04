@@ -1,8 +1,10 @@
 use super::*;
+use crate::request_filter::{RequestDecision, RequestView};
 use std::io;
 use std::pin::Pin;
 use std::task::{Context, Poll, Waker};
 use tokio::io::{DuplexStream, ReadBuf, duplex};
+use trogon_sandbox_contract::HttpMethod;
 use trogon_sandbox_contract::{DomainPattern, HeaderName, InjectHosts, ShortLivedToken};
 use trogon_sandbox_protocol::{RealValue, SentinelRegistry};
 
@@ -358,6 +360,7 @@ async fn a_proxied_header_that_substitution_makes_unfit_is_refused() -> TestResu
         headers: vec![("X-Key".to_string(), sentinel)],
         framing: Framing::None,
         forms,
+        substituted: BTreeSet::new(),
     };
     let outcome = substitute_proxied(&mut head, &scope).await;
     assert!(matches!(
@@ -541,7 +544,9 @@ async fn a_pending_body_without_a_scanner_is_rechunked_when_its_framing_changed(
     });
     let mut client: &[u8] = b"hello";
     let mut upstream = Vec::new();
-    let sent = relay_body_only(&mut client, &mut Vec::new(), &mut upstream, &request, None).await?;
+    let sent = relay_body_only(&mut client, &mut Vec::new(), &mut upstream, &request, None)
+        .await?
+        .sent;
     assert_eq!(upstream, b"5\r\nhello\r\n0\r\n\r\n");
     assert_eq!(sent, upstream.len() as u64);
     Ok(())
@@ -844,5 +849,34 @@ async fn a_pending_body_that_declares_no_framing_holds_nothing() -> TestResult<(
     });
     request.hold_body(&mut server, &mut buf, &guard).await?;
     assert!(request.pending.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_rule_method_matches_the_request_method_whatever_its_spelling() -> TestResult<()> {
+    let request = parsed(&get("/")).await?;
+    assert_eq!(request.method, "GET");
+    for spelling in ["GET", "get", "Get"] {
+        assert!(
+            matching(rule(vec![HttpMethod::new(spelling)?], Vec::new(), Vec::new()), &request)?,
+            "{spelling}"
+        );
+    }
+    assert!(!matching(
+        rule(vec![HttpMethod::new("post")?], Vec::new(), Vec::new()),
+        &request
+    )?);
+
+    let lowercase = b"get / HTTP/1.1\r\nHost: api.example.com\r\n\r\n";
+    let (mut client, mut server) = duplex(1024);
+    client.write_all(lowercase).await?;
+    client.shutdown().await?;
+    let outcome = read_request(&mut server, &mut Vec::new(), &guard()).await;
+    assert!(matches!(
+        outcome,
+        Err(HttpInterceptError::Refused(RefusalError::Unparsed(
+            HeadParseError::InvalidMethod
+        )))
+    ));
     Ok(())
 }

@@ -1,7 +1,8 @@
 //! Subject builders, filters and parsers.
 
 use trogon_sandbox_contract::{
-    CredentialProvider, Digest, ExecutionId, LeaseId, ProviderKind, SnapshotTagName, TenantId, TerminalId, WorkerId,
+    CredentialProvider, Digest, ExecutionId, HoldId, LeaseId, ProviderKind, SnapshotTagName, TenantId, TerminalId,
+    WorkerId,
 };
 use trogon_sandbox_protocol::UnknownProviderKindError;
 use trogon_sandbox_protocol::subjects::*;
@@ -78,6 +79,7 @@ fn lease_subjects_embed_the_lease_id() {
         (egress_decide(&l), "sandbox.egress.decide.01JTEST"),
         (egress_request_decide(&l), "sandbox.egress.request.01JTEST"),
         (egress_violation(&l), "sandbox.egress.violation.01JTEST"),
+        (egress_record(&l), "sandbox.egress.record.01JTEST"),
         (fs_violation(&l), "sandbox.fs.violation.01JTEST"),
         (lease_released(&l), "sandbox.lease.released.01JTEST"),
         (evidence_subject(&l), "sandbox.evidence.01JTEST.>"),
@@ -237,6 +239,7 @@ fn every_lease_filter_matches_its_subject_shape() -> TestResult {
         (egress_decide(&l), EGRESS_DECIDE_FILTER),
         (egress_request_decide(&l), EGRESS_REQUEST_DECIDE_FILTER),
         (egress_violation(&l), EGRESS_VIOLATION_FILTER),
+        (egress_record(&l), EGRESS_RECORD_FILTER),
         (fs_violation(&l), FS_VIOLATION_FILTER),
         (lease_released(&l), LEASE_RELEASED_FILTER),
     ];
@@ -247,6 +250,26 @@ fn every_lease_filter_matches_its_subject_shape() -> TestResult {
             .ok_or_else(|| format!("{filter} ends with a wildcard"))?;
         assert_eq!(subject, format!("{stem}01JTEST"));
     }
+    Ok(())
+}
+
+#[test]
+fn held_verdicts_are_addressed_per_lease_and_hold() -> TestResult {
+    let lease = LeaseId::new("01JTEST".to_string());
+    let hold = HoldId::new("h-1")?;
+    assert_eq!(egress_held_verdict(&lease, &hold), "sandbox.egress.held.01JTEST.h-1");
+    assert_eq!(egress_held_verdicts(&lease), "sandbox.egress.held.01JTEST.*");
+    let stem = EGRESS_HELD_VERDICT_FILTER
+        .strip_suffix('>')
+        .ok_or("the held verdict filter ends with >")?;
+    assert!(egress_held_verdict(&lease, &hold).starts_with(stem));
+    assert_eq!(
+        parse_egress_held_verdict(&egress_held_verdict(&lease, &hold)),
+        Some((lease.clone(), hold))
+    );
+    assert_eq!(parse_egress_held_verdict("sandbox.egress.held.01JTEST"), None);
+    assert_eq!(parse_egress_held_verdict("sandbox.egress.held.01JTEST.a.b"), None);
+    assert_eq!(parse_egress_held_verdict("sandbox.egress.record.01JTEST.h-1"), None);
     Ok(())
 }
 
@@ -303,6 +326,8 @@ fn provider_tokens_are_distinct_and_cover_every_kind() {
         (ProviderKind::E2b, "e2b"),
         (ProviderKind::Vercel, "vercel"),
         (ProviderKind::Space, "space"),
+        (ProviderKind::Agent37, "agent37"),
+        (ProviderKind::Wasmcloud, "wasmcloud"),
         (ProviderKind::Mock, "mock"),
     ];
     for (kind, token) in kinds {
@@ -324,6 +349,8 @@ fn provider_kind_aliases_parse() {
         ("modal-labs", ProviderKind::Modal),
         ("v8-wasm", ProviderKind::V8Wasm),
         ("v8wasm", ProviderKind::V8Wasm),
+        ("wasm-cloud", ProviderKind::Wasmcloud),
+        ("cosmonic", ProviderKind::Wasmcloud),
         ("aca", ProviderKind::AzureContainerApps),
         ("azure-container-apps", ProviderKind::AzureContainerApps),
         ("agent-substrate", ProviderKind::Substrate),
@@ -335,6 +362,7 @@ fn provider_kind_aliases_parse() {
         ("e2b-dev", ProviderKind::E2b),
         ("vercel-sandbox", ProviderKind::Vercel),
         ("perplexity-space", ProviderKind::Space),
+        ("agent-37", ProviderKind::Agent37),
     ];
     for (alias, kind) in aliases {
         assert_eq!(parse_provider_kind(alias).ok(), Some(kind), "{alias}");

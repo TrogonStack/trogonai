@@ -5,7 +5,6 @@ use trogon_sandbox_contract::ArtifactType;
 use crate::metric::Metric;
 
 pub(crate) const REPO_ANNOTATION: &str = "org.opencontainers.image.ref.name";
-pub(crate) const DEFAULT_REPOSITORY: &str = "imported";
 pub(crate) const EXPORT_DEADLINE: Duration = Duration::from_secs(120);
 pub(crate) const LAYOUT_MAX_CONFIG_BYTES: u64 = 1024 * 1024;
 pub(crate) const METADATA_DEADLINE: Duration = Duration::from_secs(120);
@@ -58,3 +57,6 @@ pub(crate) const ARTIFACT_TYPES: [ArtifactType; 6] = [
     ArtifactType::ScanReportV1,
 ];
 pub(crate) const OCI_LAYOUT_FILE: &str = r#"{"imageLayoutVersion":"1.0.0"}"#;
+pub(crate) const WASM_COMPONENT_LAYER_MEDIA_TYPE: &str = "application/wasm";
+/// WASI OS names, most preferred first.
+pub(crate) const WASM_OSES: [&str; 3] = ["wasip2", "wasi", "wasip1"];

@@ -14,8 +14,8 @@ use trogon_sandbox_hyperlight_worker::{
 };
 use trogon_sandbox_oci::{OciClient, OciClientConfig};
 
-fn client() -> Arc<OciClient> {
-    Arc::new(OciClient::new(OciClientConfig::default()))
+fn client() -> Result<Arc<OciClient>, trogon_sandbox_oci::OciError> {
+    Ok(Arc::new(OciClient::new(OciClientConfig::default())?))
 }
 
 fn image(value: serde_json::Value) -> Result<SandboxImage, serde_json::Error> {
@@ -116,14 +116,14 @@ fn an_unsupported_host_does_nothing() {
 fn the_runtime_needs_a_root_and_a_hypervisor() -> TestResult {
     let root = tempfile::tempdir()?;
     let missing = root.path().join("missing");
-    let refused = HyperlightRuntime::new(FakeHypervisor::default(), missing.clone(), 1, client(), "r".into());
+    let refused = HyperlightRuntime::new(FakeHypervisor::default(), missing.clone(), 1, client()?, "r".into());
     assert!(matches!(refused, Err(RuntimeError::ComponentRoot(path)) if path == missing));
     let hypervisor = FakeHypervisor::default();
     hypervisor.unavailable();
-    let refused = HyperlightRuntime::new(hypervisor, root.path().to_path_buf(), 1, client(), "r".into());
+    let refused = HyperlightRuntime::new(hypervisor, root.path().to_path_buf(), 1, client()?, "r".into());
     assert!(matches!(refused, Err(RuntimeError::NoHypervisor)));
     let hypervisor = FakeHypervisor::default();
-    let runtime = HyperlightRuntime::new(hypervisor, root.path().to_path_buf(), 2, client(), "r".into())?;
+    let runtime = HyperlightRuntime::new(hypervisor, root.path().to_path_buf(), 2, client()?, "r".into())?;
     assert_eq!(runtime.component_root(), root.path());
     assert_eq!(runtime.max_warm_sandboxes(), 2);
     assert_eq!(runtime.active_lease_count(), 0);
@@ -138,6 +138,9 @@ fn the_command_line_has_working_defaults() -> TestResult {
     assert_eq!(args.max_warm_sandboxes, 4);
     assert_eq!(args.snapshot_registry, "127.0.0.1:5000");
     assert_eq!(args.dispatch_fence_file, None);
+    assert_eq!(args.guest_input_buffer_bytes, 256 * 1024);
+    assert_eq!(args.guest_output_buffer_bytes, 256 * 1024);
+    assert_eq!(args.guest_heap_bytes, 1280 * 1024);
     assert!(WorkerArgs::try_parse_from(["worker"]).is_err());
     let args = WorkerArgs::try_parse_from([
         "worker",
@@ -147,9 +150,12 @@ fn the_command_line_has_working_defaults() -> TestResult {
         "a:5000,b:5000",
         "--max-warm-sandboxes",
         "0",
+        "--guest-output-buffer-bytes",
+        "1048576",
     ])?;
     assert_eq!(args.insecure_registries, ["a:5000", "b:5000"]);
     assert_eq!(args.max_warm_sandboxes, 0);
+    assert_eq!(args.guest_output_buffer_bytes, 1024 * 1024);
     Ok(())
 }
 

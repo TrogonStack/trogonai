@@ -1,5 +1,6 @@
 //! Opening a NATS connection from a single URL that may carry credentials.
 
+pub use trogon_nats::redact_server_userinfo;
 use trogon_nats::{CredentialValue, NatsAuth, NatsConfig, NatsTls, connect_once};
 
 use trogon_std::secret_string::SecretString;

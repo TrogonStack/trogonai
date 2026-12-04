@@ -78,7 +78,7 @@ impl Registry {
                 insecure_registries: vec![trogon_sandbox_oci::RegistryHost::new(self.address.clone())?],
                 ..Default::default()
             },
-        )))
+        )?))
     }
 }
 
@@ -425,7 +425,7 @@ async fn provider_config(
     config.default_image = OciImageRef::parse_unqualified("guest:release-test");
     config.default_memory = MemoryMib::new(1)?;
     edit(&mut config);
-    Ok(FirecrackerProvider::new(config, launcher).with_oci_client(registry.client()?))
+    Ok(FirecrackerProvider::new(config, launcher)?.with_oci_client(registry.client()?))
 }
 
 #[tokio::test]
@@ -725,7 +725,7 @@ async fn a_second_provider_cannot_create_dispatch_state_while_an_ordinary_lease_
         intent: CancelIntent::Purge,
     };
     assert!(matches!(
-        second.cleanup_dispatch(&cleanup).await,
+        second.cleanup_dispatch(&cleanup, None).await,
         trogon_sandbox_contract::ProviderCleanupResponse::Failed { .. }
     ));
     assert!(

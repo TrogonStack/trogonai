@@ -19,6 +19,41 @@ def _as_set(items):
 def _dep_key(dep):
     return dep.get("rename") or dep["name"]
 
+def _locked_versions(lockfile):
+    """Maps each package name in Cargo.lock to every version locked for it."""
+    versions = {}
+    for block in lockfile.split("[[package]]")[1:]:
+        name = None
+        version = None
+        for line in block.splitlines():
+            if line.startswith("name = "):
+                name = line.removeprefix("name = ").strip('"')
+            elif line.startswith("version = "):
+                version = line.removeprefix("version = ").strip('"')
+        if name and version:
+            versions.setdefault(name, []).append(version)
+    return versions
+
+def _external_label(package, dep, locked):
+    """The `@crates` label of an external dependency.
+
+    crate_universe drops the unversioned alias of a crate that workspace members
+    depend on at more than one version, and keeps only `<name>-<version>`, so
+    such a dependency names its version, which the exact requirement gives.
+    """
+    versions = locked.get(dep["name"], [])
+    if len(versions) < 2:
+        return "@crates//:" + _dep_key(dep)
+    exact = dep["req"].removeprefix("=")
+    if dep["req"].startswith("=") and exact in versions:
+        return "@crates//:{}-{}".format(dep["name"], exact)
+    fail("{} depends on {} {}, which Cargo.lock holds at {}; pin it exactly".format(
+        package["name"],
+        dep["name"],
+        dep["req"],
+        ", ".join(versions),
+    ))
+
 def _feature_closure(package, requested):
     """Resolves features the way Cargo does for one package.
 
@@ -110,18 +145,67 @@ def _is_component(package):
     cdylib = any(["cdylib" in target["crate_types"] for target in package["targets"]])
     return cdylib and "component" in (package.get("metadata") or {})
 
+def _guest_artifacts(package):
+    """The component artifacts of a harness guest, by name.
+
+    A guest is a member whose library is a cdylib and whose manifest has
+    `[package.metadata.wasm-guest.artifacts]`. Each entry is an artifact the
+    crate builds with `features`, and without its default features when
+    `no-default-features` is set. Cargo builds one wasm per feature set, so
+    each artifact is resolved on its own.
+    """
+    cdylib = any(["cdylib" in target["crate_types"] for target in package["targets"]])
+    guest = (package.get("metadata") or {}).get("wasm-guest")
+    if not cdylib or not guest:
+        return {}
+    return guest["artifacts"]
+
+def _artifact_features(package, artifact):
+    """The features Cargo requests for one guest artifact."""
+    features = list(artifact.get("features", []))
+    if not artifact.get("no-default-features") and "default" in package["features"]:
+        features.append("default")
+    return features
+
+# External crates whose library is itself a proc macro, which rules_rust wants
+# in `proc_macro_deps` and which run on the host.
+_EXTERNAL_PROC_MACROS = ["async-trait"]
+
+def _applies_to_wasm(dep):
+    """Whether a dependency's target cfg holds for wasm32-unknown-unknown.
+
+    Only the cfgs the workspace uses are understood; anything else fails
+    loudly rather than guessing.
+    """
+    target = dep.get("target")
+    if not target:
+        return True
+    if 'not(target_arch = "wasm32")' in target or target in ["cfg(unix)", "cfg(windows)"]:
+        return False
+    if 'target_arch = "wasm32"' in target:
+        return True
+    fail("unsupported target cfg {} on dependency {}".format(target, dep["name"]))
+
 def _wasm_features(packages, by_name, by_dir):
     """The features each crate gets when Cargo builds the wasm components.
 
     A component is a member whose library is a cdylib and whose manifest has
-    `[package.metadata.component]`. Cargo builds it for wasm32 on its own, so only the normal dependencies it
+    `[package.metadata.component]`, or a harness guest. Cargo builds it for wasm32 on its own, so only the normal dependencies it
     reaches count, with the features they ask for. Proc macros run on the host
-    and keep their workspace build.
+    and keep their workspace build. A guest asks for the union of its
+    artifacts' features, which is what its dependencies are built with.
     """
     wanted = {}
     for package in packages:
         if _is_component(package):
             wanted[package["name"]] = _as_set(["default"] if "default" in package["features"] else [])
+        artifacts = _guest_artifacts(package)
+        if artifacts:
+            requested = {}
+            for artifact in artifacts.values():
+                for feature in _artifact_features(package, artifact):
+                    requested[feature] = True
+            wanted[package["name"]] = requested
     for _ in range(len(packages) * 64):
         changed = False
         for name in list(wanted.keys()):
@@ -131,8 +215,8 @@ def _wasm_features(packages, by_name, by_dir):
                 key = _dep_key(dep)
                 if dep["kind"] or not dep.get("path") or (dep["optional"] and key not in closure.activated):
                     continue
-                if dep.get("target"):
-                    fail("{} has a platform-specific path dependency, which the wasm build does not support yet".format(name))
+                if not _applies_to_wasm(dep):
+                    continue
                 target = by_dir[dep["path"]]
                 if _is_proc_macro(target):
                     continue
@@ -167,8 +251,8 @@ def _wasm_crate(package, features, workspace_package, workspace_root, by_dir):
         key = _dep_key(dep)
         if dep["kind"] or (dep["optional"] and key not in closure.activated):
             continue
-        if dep.get("target"):
-            fail("{} has a platform-specific dependency, which the wasm build does not support yet".format(package["name"]))
+        if not _applies_to_wasm(dep):
+            continue
         if dep.get("path"):
             member = by_dir[dep["path"]]
             label = "//{}/{}:{}".format(workspace_package, _relative(_dirname(member["manifest_path"]), workspace_root), member["name"])
@@ -178,6 +262,9 @@ def _wasm_crate(package, features, workspace_package, workspace_root, by_dir):
             label = label + "_wasm"
         else:
             label = "@crates_wasm//:" + dep["name"]
+            if dep["name"] in _EXTERNAL_PROC_MACROS:
+                proc_macro_deps.append(label)
+                continue
         if dep.get("rename"):
             aliases[label] = dep["rename"].replace("-", "_")
         deps.append(label)
@@ -198,19 +285,20 @@ def _relative(path, root):
 def _dirname(path):
     return path.rpartition("/")[0]
 
-def _crate(package, workspace_package, workspace_root, by_dir, unified, wasm):
+def _crate(package, workspace_package, workspace_root, by_dir, unified, wasm, locked):
     manifest_dir = _dirname(package["manifest_path"])
     bazel_package = workspace_package + "/" + _relative(manifest_dir, workspace_root)
 
     library = None
     binaries = []
+    has_build_script = False
     integration_tests = []
     examples = []
     for target in package["targets"]:
         kind = target["kind"][0]
         if kind == "custom-build":
-            fail("{} has a build script, which workspace_crate does not support yet".format(package["name"]))
-        if kind == "proc-macro" or kind in _LIBRARY_KINDS:
+            has_build_script = True
+        elif kind == "proc-macro" or kind in _LIBRARY_KINDS:
             library = {
                 "crate_name": target["name"].replace("-", "_"),
                 "doctest": target["doctest"],
@@ -252,7 +340,7 @@ def _crate(package, workspace_package, workspace_root, by_dir, unified, wasm):
         elif dep["optional"] and key not in resolved.activated:
             # crate_universe's resolution leaves this optional dependency out
             # of all_crate_deps, so it is listed explicitly.
-            label = "@crates//:" + key
+            label = _external_label(package, dep, locked)
             proc_macro = False
         else:
             continue
@@ -281,6 +369,7 @@ def _crate(package, workspace_package, workspace_root, by_dir, unified, wasm):
         "dev_proc_macro_deps": deps["dev_proc_macro"],
         "edition": package["edition"],
         "examples": examples,
+        "has_build_script": has_build_script,
         "integration_tests": integration_tests,
         "library": library,
         "component": _is_component(package),
@@ -288,6 +377,10 @@ def _crate(package, workspace_package, workspace_root, by_dir, unified, wasm):
         "name": package["name"],
         "proc_macro_deps": deps["proc_macro"],
         "version": package["version"],
+        "guest_artifacts": {
+            name: _wasm_crate(package, _as_set(_artifact_features(package, artifact)), workspace_package, workspace_root, by_dir)
+            for name, artifact in _guest_artifacts(package).items()
+        },
         "wasm": _wasm_crate(package, wasm[package["name"]], workspace_package, workspace_root, by_dir) if package["name"] in wasm else None,
     }
 
@@ -329,6 +422,7 @@ def _cargo_workspace_impl(rctx):
     by_dir = {_dirname(package["manifest_path"]): package for package in packages}
     unified = _unified_features(packages, by_name)
     wasm = _wasm_features(packages, by_name, by_dir)
+    locked = _locked_versions(rctx.read(rctx.attr.lockfile))
 
     crates = {}
     watched_dirs = {}
@@ -346,7 +440,7 @@ def _cargo_workspace_impl(rctx):
         for target_dir in _TARGET_DIRS:
             watched_dirs[manifest_dir + "/" + target_dir] = True
 
-        bazel_package, crate = _crate(package, workspace_package, workspace_root, by_dir, unified, wasm)
+        bazel_package, crate = _crate(package, workspace_package, workspace_root, by_dir, unified, wasm, locked)
         crates[bazel_package] = crate
 
     for directory in sorted(watched_dirs.keys()):

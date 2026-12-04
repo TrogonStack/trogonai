@@ -57,7 +57,7 @@ use crate::digest_pinning::SnapshotPinStore;
 use crate::drive_purge::{DriveDataPurger, NoopDriveDataPurger};
 use crate::drive_store::{ClaimPage, DriveClaim, DriveStore, DriveStoreError};
 use crate::host_import_policy::HostImportPolicy;
-use crate::host_mount_policy::{HostMountAllowList, path_prefix_matches};
+use crate::host_mount_policy::HostMountAllowList;
 use crate::idempotency::IdempotencyStore;
 use crate::image_policy::ImageAllowList;
 use crate::image_readiness::{ImageReadinessChecker, NoopImageReadinessChecker};
@@ -75,7 +75,8 @@ use crate::snapshot_location::{SnapshotManifestProbe, locate_snapshot_repository
 use crate::snapshot_tag::{SnapshotTagStore, SnapshotTagStoreError};
 use crate::usage_store::{InMemoryLeaseUsageStore, LeaseUsageStore, UsageEntry};
 use crate::worker_registry::{
-    ProviderSelection, ProviderSelectionError, WorkerRegistry, WorkerSelectionConstraints, select_provider_in_regions,
+    ProviderSelection, ProviderSelectionError, WorkerRegistry, WorkerReservation, WorkerReservations,
+    WorkerSelectionConstraints, select_provider_in_regions,
 };
 use trogon_sandbox_contract::WorkspaceSource;
 use trogon_sandbox_oci::ImageReadiness;
@@ -96,7 +97,7 @@ mod in_memory_snapshot_kv_reader;
 mod in_memory_snapshot_tag_history_reader;
 mod jetstream_snapshot_tag_history_reader;
 mod lifetime_policy;
-mod lock;
+pub(crate) mod lock;
 mod nats_kv_snapshot_kv_reader;
 mod noop_snapshot_kv_reader;
 mod noop_snapshot_tag_history_reader;
@@ -129,18 +130,17 @@ pub use self::snapshot_tag_history_error::SnapshotTagHistoryError;
 pub use self::snapshot_tag_history_reader::SnapshotTagHistoryReader;
 
 use self::constants::{
-    LAUNCH_JOURNAL_MAX_REPLY_BYTES, LAUNCH_KEY_LOST_GRACE, LAUNCH_KEY_POLL_INTERVAL, LAUNCH_KEY_REPLAY_WINDOW,
-    MAX_SNAPSHOT_TREE_DEPTH, ORPHAN_CLAIM_RELEASES_PER_SWEEP, ORPHAN_CLAIM_SCAN_LIMIT, PORT_PROBE_MAX_OUTPUT_BYTES,
-    PORT_PROBE_NO_TOOL_EXIT, PORT_PROBE_SCRIPT, PORT_PROBE_TIMEOUT_SECONDS, PROVIDER_DETACHED_START_TIMEOUT,
-    PROVIDER_RUN_COMMAND_GRACE, PROVIDER_TERMINAL_TIMEOUT, PROVIDER_WRITE_STDIN_TIMEOUT, PURGE_NAMED_TIMEOUT,
-    PURGE_TAG_DELETE_ATTEMPTS, PURGE_TAG_DELETE_BACKOFF, SANDBOX_READY_POLL_INTERVAL,
-    SNAPSHOT_TAG_MUTATION_MAX_RETRIES,
+    LAUNCH_JOURNAL_MAX_REPLY_BYTES, LAUNCH_KEY_POLL_INTERVAL, LAUNCH_KEY_REPLAY_WINDOW, MAX_SNAPSHOT_TREE_DEPTH,
+    ORPHAN_CLAIM_RELEASES_PER_SWEEP, ORPHAN_CLAIM_SCAN_LIMIT, PORT_PROBE_MAX_OUTPUT_BYTES, PORT_PROBE_NO_TOOL_EXIT,
+    PORT_PROBE_SCRIPT, PORT_PROBE_TIMEOUT_SECONDS, PROVIDER_DETACHED_START_TIMEOUT, PROVIDER_RUN_COMMAND_GRACE,
+    PROVIDER_TERMINAL_TIMEOUT, PROVIDER_WRITE_STDIN_TIMEOUT, PURGE_NAMED_TIMEOUT, PURGE_TAG_DELETE_ATTEMPTS,
+    PURGE_TAG_DELETE_BACKOFF, SANDBOX_READY_POLL_INTERVAL, SNAPSHOT_TAG_MUTATION_MAX_RETRIES,
 };
 use self::helpers::{
-    announcement, backend, build_dispatch_payload, decode_dispatch_reply, detached_start_timeout, elapsed_at_least,
-    foreground_run_command_timeout, freeze_settle_backoff, is_no_responders, is_request_timeout, lease_summary,
-    lost_launch_reply, native_for_provider, region_order, retired_launch_reply, substrate_unsupported_spec_reason,
-    unkept_launch_reply, validate_regions, validate_spec,
+    announcement, backend, build_dispatch_payload, decode_dispatch_reply, dispatch_journaled, elapsed_at_least,
+    freeze_settle_backoff, is_no_responders, is_request_timeout, joined, launch_lost, launching, lease_summary,
+    lost_launch_reply, native_for_provider, region_order, retired_launch_reply, run_command_dispatch_timeout,
+    substrate_unsupported_spec_reason, unkept_launch_reply, validate_regions, validate_spec,
 };
 
 /// Claim identity to its first sighting and the scan cycle that last saw it.
@@ -170,6 +170,8 @@ mod entity_hooks;
 mod entity_intent;
 mod entity_reconciler;
 mod files;
+#[cfg(unix)]
+mod git_relay;
 
 mod assignment_epoch;
 mod capability_inference;
@@ -185,9 +187,11 @@ mod lease_listing;
 mod lease_mutations;
 mod lease_release_error;
 mod lease_request;
+mod local_checkpoints;
 mod operation_cleanup;
 mod operation_cleanup_error;
 mod operation_driver;
+mod operation_fence;
 mod pause_resume;
 mod region_error;
 mod release;
@@ -240,6 +244,8 @@ pub struct BrokerCore {
     hardening_override_policy: crate::hardening_override_policy::HardeningOverridePolicy,
     tenant_limits: Arc<dyn TenantLimits>,
     worker_registry: Arc<dyn WorkerRegistry>,
+    /// Workers this broker picked that their heartbeats may not count yet.
+    worker_reservations: WorkerReservations,
     snapshot_pins: Arc<dyn SnapshotPinStore>,
     tag_store: Arc<dyn SnapshotTagStore>,
     resolved_digests: Arc<dyn ResolvedDigestStore>,
@@ -269,6 +275,8 @@ pub struct BrokerCore {
     /// Where each lease's credential policy is committed for the credential
     /// broker's fence; `None` commits nothing.
     committed_policies: Option<Arc<dyn trogon_sandbox_credential_broker::CommittedPolicyWriter>>,
+    #[cfg(unix)]
+    git_relay: Option<Arc<crate::git_relay_service::GitRelayService>>,
     /// Which tenants may use vendor passthrough; denies everyone by default.
     native_policy: Arc<dyn NativePassthroughPolicy>,
     /// Shadow mirror into the persistent entity store; `None` when the mode
@@ -281,6 +289,8 @@ pub struct BrokerCore {
     lifetime: LifetimePolicy,
     metrics: BrokerMetrics,
     attempt_locks: std::sync::Mutex<std::collections::HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>>,
+    terminal_trust: Option<trogon_sandbox_protocol::terminal_receipt::TerminalTrust>,
+    terminal_cursor: std::sync::Mutex<String>,
     /// Dispatches whose outcome stayed unknown (reply lost or undecodable),
     /// keyed by lease id, so the reconciler can re-send the identical attempt.
     pending_redrives: std::sync::Mutex<std::collections::HashMap<String, PendingRedrive>>,
@@ -340,6 +350,7 @@ impl BrokerCore {
             host_import_policy,
             tenant_limits,
             worker_registry,
+            worker_reservations: WorkerReservations::new(config.provider_dispatch_timeout),
             snapshot_pins,
             tag_store,
             resolved_digests,
@@ -359,6 +370,8 @@ impl BrokerCore {
             pending_purges: Arc::new(InMemoryPendingPurgeStore::new()),
             pending_releases: Arc::new(InMemoryPendingReleaseStore::new()),
             committed_policies: None,
+            #[cfg(unix)]
+            git_relay: None,
             orphan_claim_grace: DEFAULT_ORPHAN_CLAIM_GRACE,
             orphan_claims_seen: Default::default(),
             orphan_claim_scan: Default::default(),
@@ -371,6 +384,8 @@ impl BrokerCore {
             lifetime: LifetimePolicy::default(),
             metrics,
             attempt_locks: std::sync::Mutex::new(std::collections::HashMap::new()),
+            terminal_trust: None,
+            terminal_cursor: Default::default(),
             pending_redrives: std::sync::Mutex::new(std::collections::HashMap::new()),
             operations: None,
             dispatch_signer: None,

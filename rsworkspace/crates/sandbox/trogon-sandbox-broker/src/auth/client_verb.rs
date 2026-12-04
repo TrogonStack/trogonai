@@ -19,11 +19,14 @@ pub enum ClientVerb {
     TenantUsage,
     TenantLimits,
     DeleteLease,
+    DeleteWorkspaceReservation,
     StopLease,
     PauseLease,
     ResumeLease,
     SuspendLease,
     WakeLease,
+    CheckpointLease,
+    ResetLease,
     RollbackLease,
     SnapshotLease,
     SnapshotDelete,
@@ -40,6 +43,7 @@ pub enum ClientVerb {
     WaitReady,
     WaitSandboxReady,
     GetDomain,
+    PreviewHttp,
     Terminal,
     NativeHandle,
     SshAccess,
@@ -82,11 +86,14 @@ impl ClientVerb {
         Self::TenantUsage,
         Self::TenantLimits,
         Self::DeleteLease,
+        Self::DeleteWorkspaceReservation,
         Self::StopLease,
         Self::PauseLease,
         Self::ResumeLease,
         Self::SuspendLease,
         Self::WakeLease,
+        Self::CheckpointLease,
+        Self::ResetLease,
         Self::RollbackLease,
         Self::SnapshotLease,
         Self::SnapshotDelete,
@@ -103,6 +110,7 @@ impl ClientVerb {
         Self::WaitReady,
         Self::WaitSandboxReady,
         Self::GetDomain,
+        Self::PreviewHttp,
         Self::Terminal,
         Self::NativeHandle,
         Self::SshAccess,
@@ -150,6 +158,7 @@ impl ClientVerb {
             | Self::WaitReady
             | Self::WaitSandboxReady
             | Self::GetDomain
+            | Self::PreviewHttp
             | Self::Terminal
             | Self::NativeHandle
             | Self::SshAccess
@@ -168,11 +177,14 @@ impl ClientVerb {
             | Self::TenantUsage
             | Self::TenantLimits
             | Self::DeleteLease
+            | Self::DeleteWorkspaceReservation
             | Self::StopLease
             | Self::PauseLease
             | Self::ResumeLease
             | Self::SuspendLease
             | Self::WakeLease
+            | Self::CheckpointLease
+            | Self::ResetLease
             | Self::RollbackLease
             | Self::SnapshotLease
             | Self::SnapshotDelete

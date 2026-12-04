@@ -129,7 +129,7 @@ async fn the_pool_fills_and_serves_claims_and_leases() -> TestResult {
     assert_eq!(pool.population().await.get(&artifact.digest), Some(&1));
 
     let request = lease_request_with(json!({
-        "image": {"kind": "snapshot", "reference": serde_json::to_value(&artifact)?},
+        "image": {"kind": "snapshot", "reference": serde_json::to_value(&artifact)?, "parent": {"registry": "registry.example", "repository": "sessions/python", "tag": "1.0"}},
         "memory_mib": 128,
     }))?;
     let grant = world.provider.lease(&request, &lease_id("lease-served")).await?;
@@ -137,8 +137,9 @@ async fn the_pool_fills_and_serves_claims_and_leases() -> TestResult {
     assert!(world.cluster.names("pods").contains(&grant.sandbox_id.to_string()));
     assert!(pool.population().await.is_empty());
 
-    let large =
-        lease_request_with(json!({"image": {"kind": "snapshot", "reference": serde_json::to_value(&artifact)?}}))?;
+    let large = lease_request_with(
+        json!({"image": {"kind": "snapshot", "reference": serde_json::to_value(&artifact)?, "parent": {"registry": "registry.example", "repository": "sessions/python", "tag": "1.0"}}}),
+    )?;
     world.provider.lease(&large, &lease_id("lease-large")).await?;
     assert_eq!(
         world.cluster.state().jobs_created,

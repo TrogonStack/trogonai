@@ -8,6 +8,9 @@ impl BrokerCore {
     /// image-allowlist, and capability checks as any other lease.
     #[tracing::instrument(skip_all, fields(source_lease_id = %req.source_lease_id))]
     pub async fn handle_fork_request(&self, req: LeaseForkRequest) -> LeaseResponse {
+        // The client's fork timeout covers the checkpoint too, so the acquire
+        // wait counts from here, not from the launch.
+        let until = tokio::time::Instant::now() + self.config.lease_acquire_wait;
         let record = match self.active_leases.get(&req.source_lease_id).await {
             Ok(Some(r)) => r,
             Ok(None) => {
@@ -56,7 +59,15 @@ impl BrokerCore {
             }
         };
         match self.idempotency.get_attempt(&req.tenant, &request_key).await {
-            Ok(Some(attempt)) => return self.attempt_response(attempt).await,
+            Ok(Some(attempt)) if super::lease_delete::is_managed_workspace_lease(&attempt) => {
+                return LeaseResponse::Denied(LeaseError::InvalidSpec {
+                    reason: "fork key is already bound to a host workspace".into(),
+                });
+            }
+            Ok(Some(attempt)) => {
+                let response = self.attempt_response(attempt).await;
+                return self.with_provider_capabilities(response).await;
+            }
             Ok(None) => (),
             Err(error) => {
                 return LeaseResponse::Denied(LeaseError::Backend {
@@ -119,7 +130,9 @@ impl BrokerCore {
             fallback_regions: Vec::new(),
         };
 
-        self.handle_lease_request(new_req).await
+        // The client repeats a fork with the same key, so it can be answered
+        // before a slow launch ends.
+        self.lease_request(new_req, Some(until)).await
     }
 
     /// Replaces the `network_policy` of an already-running lease in place. The
@@ -158,7 +171,9 @@ impl BrokerCore {
         };
         if !self.provider_satisfies(record.provider, &requirements).await {
             warn!(lease_id = %req.lease_id, provider = ?record.provider, "network policy update denied: provider cannot update a running policy");
-            return NetworkPolicyUpdateResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities { requirements });
+            return NetworkPolicyUpdateResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities {
+                requirements: Box::new(requirements),
+            });
         }
 
         let mut updated = record.clone();
@@ -169,10 +184,7 @@ impl BrokerCore {
 
         // Committed before the record and the worker see the new policy, so a
         // proxy refreshed by the dispatch finds the revision it is stamped with.
-        if let Err(e) = self
-            .commit_credential_policy(&updated.tenant, &updated.lease_id, &updated.spec)
-            .await
-        {
+        if let Err(e) = self.amend_credential_policy(&record, &updated).await {
             warn!(error = ?e, "network policy update denied: credential policy commit failed");
             return NetworkPolicyUpdateResponse::Denied(e);
         }

@@ -14,7 +14,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::time::timeout;
 use trogon_sandbox_contract::Host;
 use trogon_sandbox_contract::{
-    DecideMethod, DomainRuleAction, EgressViolationReason, HttpMethod, NetworkPolicy, RefusedRequest,
+    DecideMethod, DomainRuleAction, EgressCarriage, EgressViolationReason, HttpMethod, NetworkPolicy, RefusedRequest,
 };
 use trogon_sandbox_protocol::response_strip;
 
@@ -26,12 +26,13 @@ use super::ingress_core::Ingress;
 use super::unreachable::unreachable;
 use super::{ClientIo, ConnectTarget, IngressOutcome, IngressRejectionError};
 use crate::body_limit::BodyLimit;
+use crate::egress_record::AllowedDestination;
 use crate::framed_head::{AnsweredRequest, FramedAnswer, parsed_fields};
 use crate::framing::Framing;
 use crate::head_parse_error::HeadParseError;
 use crate::header_mutator::mutated;
 use crate::http_intercept::{
-    ProxiedHead, TargetMode, answer_denial, answer_refusal, bad_gateway_answer, buffered_message_len,
+    ProxiedHead, RelayedBody, TargetMode, answer_denial, answer_refusal, bad_gateway_answer, buffered_message_len,
     check_chunked_start, drain_body_whole, expects_continue, framing_after_continue, framing_of_refused_head,
     pipelined_error, read_proxied_head, read_ready, refused_target_parts, relay_rechunked_body_without_trailers,
     relay_request_body, relay_response_hops, relay_scanned_body_without_trailers, substitute_proxied,
@@ -215,7 +216,12 @@ impl Ingress {
                         &refusal.to_string(),
                     );
                     checks
-                        .report_denied(&target.host().to_string(), target.port().get(), refused)
+                        .report_denied(
+                            &target.host().to_string(),
+                            target.port().get(),
+                            refused,
+                            EgressViolationReason::RequestDenied,
+                        )
                         .await;
                 }
                 return Step::End(refuse(client, answered, refusal).await);
@@ -262,7 +268,8 @@ impl Ingress {
         #[rustfmt::skip]
         let Ok(method) = HttpMethod::new(&parsed.method) else { return Step::End(refuse(client, answered, RefusalError::Unparsed(HeadParseError::InvalidMethod)).await) };
 
-        let (dest, fallbacks) = match self.admit(policy, &target, DecideMethod::Http(method.clone())).await {
+        let (dest, fallbacks, allowed_by) = match self.admit(policy, &target, DecideMethod::Http(method.clone())).await
+        {
             Admission::Denied {
                 dest_ip,
                 reason,
@@ -318,10 +325,15 @@ impl Ingress {
                     keep_alive,
                 };
             }
-            Admission::Allowed { dest, fallbacks, .. } => (dest, fallbacks),
+            Admission::Allowed {
+                dest,
+                fallbacks,
+                allowed_by,
+                ..
+            } => (dest, fallbacks, allowed_by),
         };
 
-        {
+        if tls_intercept.network_options.host_match.is_required() {
             let canonical = match target.host().kind() {
                 HostKind::Ip(ip) => ip.to_string(),
                 HostKind::Domain(domain) => domain.as_str().to_string(),
@@ -345,7 +357,12 @@ impl Ingress {
                 )
                 .await;
                 return Step::Answered {
-                    outcome: denied_request(target, dest.reported_ip(), refused),
+                    outcome: denied_request(
+                        target,
+                        dest.reported_ip(),
+                        refused,
+                        EgressViolationReason::RequestDenied,
+                    ),
                     keep_alive,
                 };
             }
@@ -362,7 +379,7 @@ impl Ingress {
                 Some((path, query)) => (path, Some(query)),
                 None => (parsed.target.as_str(), None),
             };
-            let verdict = {
+            let (verdict, slot) = {
                 let source = StreamedBody::new(
                     &mut *client,
                     &mut *buffered,
@@ -394,7 +411,12 @@ impl Ingress {
                         let _ = answer_denial(client, answered, &denial).await;
                         drain_unread(client).await;
                         let refused = refused_request(&target, &method, &parsed.target, &denial);
-                        return Step::End(denied_request(target, dest.reported_ip(), refused));
+                        return Step::End(denied_request(
+                            target,
+                            dest.reported_ip(),
+                            refused,
+                            denial.violation_reason(),
+                        ));
                     }
                     allow.header_edits().apply(&mut parsed.headers);
                     response_hook = allow.response_hook().cloned();
@@ -403,13 +425,23 @@ impl Ingress {
                     let _ = answer_denial(client, answered, &denial).await;
                     drain_unread(client).await;
                     let refused = refused_request(&target, &method, &parsed.target, &denial);
-                    return Step::End(denied_request(target, dest.reported_ip(), refused));
+                    return Step::End(denied_request(
+                        target,
+                        dest.reported_ip(),
+                        refused,
+                        denial.violation_reason(),
+                    ));
                 }
                 RequestDecision::Deny => {
                     let _ = answer_refusal(client, answered, RefusalError::RequestDenied).await;
                     drain_unread(client).await;
                     let refused = refused_request(&target, &method, &parsed.target, &RequestDenial::new());
-                    return Step::End(denied_request(target, dest.reported_ip(), refused));
+                    return Step::End(denied_request(
+                        target,
+                        dest.reported_ip(),
+                        refused,
+                        EgressViolationReason::RequestDenied,
+                    ));
                 }
             }
             if let Some(mutator) = checks.plaintext_mutator() {
@@ -425,13 +457,24 @@ impl Ingress {
                     }
                 }
             }
+            if let Some(slot) = slot {
+                slot.commit();
+            }
         }
 
         if checks.is_none() {
             parsed.headers = framed_headers(&parsed.headers, &authority_for(&target));
         }
 
-        let scope = tls_intercept.plaintext_scope(&target.host().to_string(), target.port().get());
+        // Bindings scoped to a path or method are decided per request, as on a
+        // terminated tunnel; the connection-level scope alone never injects them.
+        let request_path = parsed
+            .target
+            .split_once('?')
+            .map_or(parsed.target.as_str(), |(path, _)| path);
+        let scope = tls_intercept
+            .plaintext_scope(&target.host().to_string(), target.port().get())
+            .map(|scope| scope.for_request(&parsed.method, request_path));
         let mut body_scan = None;
         if let Some(scope) = &scope {
             if expects_continue
@@ -512,13 +555,32 @@ impl Ingress {
                     .await
             }
             (_, Some(outgoing), _) => {
-                relay_rechunked_body_without_trailers(client, buffered, &mut upstream, parsed.framing, outgoing).await
+                relay_rechunked_body_without_trailers(client, buffered, &mut upstream, parsed.framing, outgoing)
+                    .await
+                    .map(RelayedBody::unscanned)
             }
-            _ => relay_request_body(client, buffered, &mut upstream, parsed.framing).await,
+            _ => relay_request_body(client, buffered, &mut upstream, parsed.framing)
+                .await
+                .map(RelayedBody::unscanned),
         };
         let relayed_body = flush_relayed_body(&mut upstream, relayed_body).await;
+        let records = tls_intercept.flow_records(
+            AllowedDestination::admitted(&target, &dest, *allowed_by),
+            EgressCarriage::Plain,
+        );
+        if let Some(records) = &records {
+            let streamed = relayed_body.as_ref().ok().map(|body| &body.substituted);
+            records
+                .request(method.as_str(), &parsed.target, &parsed.substituted, streamed, None)
+                .await;
+        }
         match relayed_body {
-            Ok(body) => sent += body,
+            Ok(body) => {
+                sent += body.sent;
+                if let Some(records) = &records {
+                    records.sent(sent);
+                }
+            }
             Err(HttpInterceptError::UpstreamWrite(err)) => {
                 return Step::End(bad_gateway(client, answered, target, dest.reported_ip(), err).await);
             }
@@ -795,8 +857,8 @@ async fn send_head<U: AsyncWrite + Unpin>(upstream: &mut U, head: &[u8]) -> io::
 /// The body's last record may still be buffered on a TLS parent proxy.
 async fn flush_relayed_body<U: AsyncWrite + Unpin>(
     upstream: &mut U,
-    relayed: Result<u64, HttpInterceptError>,
-) -> Result<u64, HttpInterceptError> {
+    relayed: Result<RelayedBody, HttpInterceptError>,
+) -> Result<RelayedBody, HttpInterceptError> {
     match relayed {
         Ok(body) => upstream
             .flush()

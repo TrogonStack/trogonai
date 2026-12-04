@@ -4,6 +4,9 @@ pub(super) struct SelectedLease {
     pub(super) dispatch_req: LeaseRequest,
     pub(super) tag_resolved_digest: Option<Digest>,
     pub(super) selection: ProviderSelection,
+    /// Set when the selection names a worker: that worker counts this lease
+    /// until the dispatch settles the reservation or drops it.
+    pub(super) reservation: Option<WorkerReservation>,
 }
 
 impl BrokerCore {
@@ -136,7 +139,8 @@ impl BrokerCore {
         // against worker profiles even when the registry is not enforced: an
         // unenforced registry only relaxes "a worker must be heartbeating", not
         // "the worker must be able to honour the egress policy".
-        let egress_gate = if self.config.enforce_worker_registry {
+        let verify_capabilities = self.config.enforce_worker_registry || req.spec.platform().guest.is_some();
+        let egress_gate = if verify_capabilities {
             None
         } else {
             required.and_then(egress_requirements_only)
@@ -177,7 +181,8 @@ impl BrokerCore {
                     worker.supports_lease_epoch.is_supported()
                         && worker.dispatch_protocol == trogon_sandbox_contract::WorkerDispatchProtocol::TargetedV1
                 });
-        let selection = if self.config.enforce_worker_registry
+        let mut reservation = None;
+        let selection = if verify_capabilities
             || egress_gate.is_some()
             || !region_order.is_empty()
             || !native_bindings.is_empty()
@@ -187,25 +192,41 @@ impl BrokerCore {
             || crate::worker_registry::requires_targeted_dispatch(preferred_provider)
             || targeted_e2b_available
         {
-            match select_provider_in_regions(
+            let pick = self.worker_reservations.begin_pick().await;
+            let selected = select_provider_in_regions(
                 self.worker_registry.as_ref(),
                 &provider_pref,
-                if self.config.enforce_worker_registry {
+                if verify_capabilities {
                     required
                 } else {
                     egress_gate.as_ref()
                 },
                 snapshot_digest,
                 WorkerSelectionConstraints {
+                    guest_spec: Some((&req.tenant, &dispatch_req.spec)),
+                    guest: req.spec.platform().guest,
+                    isolation_tier: req.isolation_tier,
                     native_volume_bindings: &native_bindings,
                     snapshot_input,
                     snapshot_output,
                     native_snapshot_input: native_snapshot_provider.is_some(),
+                    reserved: Some(pick.load()),
                 },
                 &region_order,
             )
-            .await
-            {
+            .await;
+            // Reserve, or let the next pick in, before any refund below awaits.
+            reservation = match &selected {
+                Ok((selection, _)) => selection
+                    .worker_id
+                    .clone()
+                    .map(|worker| pick.reserve(selection.provider, worker)),
+                Err(_) => {
+                    drop(pick);
+                    None
+                }
+            };
+            match selected {
                 Ok((selection, chosen_region)) => {
                     if chosen_region.is_some() {
                         dispatch_req.region = chosen_region;
@@ -243,7 +264,7 @@ impl BrokerCore {
                     self.metrics
                         .record_dispatch(tenant.as_str(), ProviderKind::Mock, "denied_capabilities");
                     return Err(LeaseResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities {
-                        requirements,
+                        requirements: Box::new(requirements),
                     }));
                 }
                 Err(ProviderSelectionError::NoProviderAvailable) => {
@@ -267,6 +288,7 @@ impl BrokerCore {
             dispatch_req,
             tag_resolved_digest,
             selection,
+            reservation,
         })
     }
 }

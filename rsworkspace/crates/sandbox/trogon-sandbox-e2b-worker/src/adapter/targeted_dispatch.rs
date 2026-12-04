@@ -1,9 +1,9 @@
 use async_nats::jetstream::Context;
 use trogon_sandbox_contract::{
-    CancelOwnedLeaseRequest, DispatchTarget, LeaseAttemptIdentity, LeaseError, LeaseId, LeaseRequest, LifecycleEvent,
-    ProviderCleanupRequest, ProviderCleanupResponse, ProviderKind, ProviderLease, SandboxId, SandboxPhase, TenantId,
+    CancelOwnedLeaseRequest, DispatchTarget, LeaseAttemptIdentity, LeaseError, LeaseId, LeaseRequest,
+    ProviderCleanupRequest, ProviderCleanupResponse, ProviderKind, ProviderLease, TenantId,
 };
-use trogon_sandbox_protocol::{AttemptPhase, PhaseTimer, VerifiedVerbScope, lifecycle_subject};
+use trogon_sandbox_protocol::{AttemptPhase, VerifiedVerbScope, with_lifecycle};
 
 use super::{E2bDispatchError, E2bWorkerProvider, LeaseAccess};
 use crate::LeaseSandbox;
@@ -113,52 +113,12 @@ impl E2bWorkerProvider {
             .reserve(&request.tenant, identity, Some(Recovery::from_request(request)))
             .await?;
         let receipt = ledger
-            .dispatch(identity, || async {
-                let subject = lifecycle_subject(&identity.lease_id);
-                // A lease id the protocol would not accept as a sandbox id has no lifecycle events to name it in.
-                let named = SandboxId::new(identity.lease_id.as_str()).ok();
-                if let Some(sandbox_id) = &named {
-                    crate::publish_lifecycle::publish_lifecycle(
-                        context,
-                        &subject,
-                        &LifecycleEvent::Started {
-                            sandbox_id: sandbox_id.clone(),
-                        },
-                    )
-                    .await;
-                }
-                let timer = PhaseTimer::start(SandboxPhase::Allocate);
-                crate::publish_lifecycle::publish_lifecycle(context, &subject, &timer.phase_started()).await;
-                let result = self.allocate_lease(request, &identity.lease_id, Some(identity)).await;
-                match &result {
-                    Ok(receipt) => {
-                        crate::publish_lifecycle::publish_lifecycle(context, &subject, &timer.complete()).await;
-                        crate::publish_lifecycle::publish_lifecycle(
-                            context,
-                            &subject,
-                            &LifecycleEvent::Completed {
-                                sandbox_id: receipt.sandbox_id.clone(),
-                            },
-                        )
-                        .await;
-                    }
-                    Err(error) => {
-                        crate::publish_lifecycle::publish_lifecycle(context, &subject, &timer.fail(error.to_string()))
-                            .await;
-                        if let Some(sandbox_id) = named {
-                            crate::publish_lifecycle::publish_lifecycle(
-                                context,
-                                &subject,
-                                &LifecycleEvent::Failed {
-                                    sandbox_id,
-                                    error: error.to_string(),
-                                },
-                            )
-                            .await;
-                        }
-                    }
-                }
-                result
+            .dispatch(identity, &request.tenant, || {
+                with_lifecycle(
+                    &identity.lease_id,
+                    context,
+                    self.allocate_lease(request, &identity.lease_id, Some(identity)),
+                )
             })
             .await?;
         let assignment = self
@@ -169,6 +129,9 @@ impl E2bWorkerProvider {
         Self::names_held(&assignment, &request.tenant, receipt.sandbox_id.as_str())
             .then_some(())
             .ok_or(E2bDispatchError::ReadyDispatchChanged)?;
+        if assignment.transition.is_some() {
+            return Err(crate::assignments::AssignmentsError::TransitionPending.into());
+        }
         Ok(receipt)
     }
 
@@ -192,8 +155,11 @@ impl E2bWorkerProvider {
             return failed(error.into());
         }
         ledger
-            .cleanup(request, |state| async move {
-                let receipt = state.receipt.ok_or(E2bDispatchError::CleanupWithoutReceipt)?;
+            .cleanup(request, Some(tenant), |state| async move {
+                let Some(receipt) = state.receipt else {
+                    return self.cleanup_unreceipted(tenant, &state.identity).await;
+                };
+                Self::verify_receipt_identity(&state.identity, &receipt)?;
                 self.assignments
                     .bind_native(&state.identity, receipt.sandbox_id.as_str())
                     .await?;
@@ -218,11 +184,7 @@ impl E2bWorkerProvider {
                     lease_id: state.identity.lease_id.clone(),
                     sandbox_id: receipt.sandbox_id,
                 };
-                let stored = self.cleanup_receipts.begin(&owned).await?;
-                if !stored.absent() {
-                    self.cancel_journaled_resource(&owned, stored).await?;
-                }
-                self.forget_exact(&owned.lease_id, owned.sandbox_id.as_str()).await;
+                self.teardown_owned(&owned).await?;
                 Ok::<(), E2bDispatchError>(())
             })
             .await

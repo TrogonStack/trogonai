@@ -8,20 +8,16 @@ use std::time::Duration;
 use async_trait::async_trait;
 use tokio::sync::{Mutex, OwnedMutexGuard};
 use tracing::{info, warn};
-use trogon_sandbox_actor_agent::{
-    BindLeaseRequest, MIN_AGENT_PROTOCOL_VERSION_ENV, MIN_SUPPORTED_AGENT_PROTOCOL_VERSION,
-    min_protocol_version_from_env,
-};
+use trogon_sandbox_actor_agent::BindLeaseRequest;
 use trogon_sandbox_contract::{
     CancelIntent, GetSandboxDomainResponse, IsolationTier, LeaseId, LeaseRequest, Port, ProviderKind, ProviderLease,
-    SandboxId, SandboxImage, SandboxPhase, SandboxSpec, TenantId, WorkerId, WorkspaceSource,
+    SandboxId, SandboxPhase, SandboxSpec, TenantId, WorkerId, WorkspaceSource,
 };
 use trogon_sandbox_protocol::subjects::evidence_subject;
 use trogon_sandbox_protocol::{
-    AuthorityHost, AuthorityHostError, AuthorityResourceId, AuthorityTaskCompletion, AuthorityTaskScope, HeldLease,
-    LifecycleEmitter, Provider, ProviderError, PurgeOutcome as AuthorityPurgeOutcome, lifecycle_subject, run_phase,
+    AuthorityResourceId, AuthorityTaskCompletion, AuthorityTaskScope, LifecycleEmitter, Provider, ProviderError,
+    held_lease_count, lifecycle_subject, run_phase,
 };
-use trogon_std::env::ReadEnv;
 
 use crate::actor_index::{ActorClaimId, ActorEntry, ActorIndex, ActorOwner, ActorUid, claim};
 use crate::agent::{ActorAgent, ActorTarget};
@@ -33,16 +29,24 @@ use crate::template::{TemplateKey, TemplateRegistry};
 use crate::workspace::{self, WORKSPACE_DIR};
 
 mod active_lease;
+mod authority_host;
 mod constants;
+mod image_reference;
 mod purge_outcome;
 mod retained_snapshot;
+mod substrate_dispatch_error;
 mod substrate_error;
+mod targeted_dispatch;
 
 pub use active_lease::ActiveLease;
 pub use purge_outcome::PurgeOutcome;
+pub use substrate_dispatch_error::SubstrateDispatchError;
 pub use substrate_error::SubstrateError;
 
 use constants::RESUME_POLL_INTERVAL;
+use image_reference::image_reference;
+pub(crate) use targeted_dispatch::SubstrateTargetedHost;
+use targeted_dispatch::{TargetedState, actor_address};
 
 /// Builds the per-lease lifecycle emitter.
 ///
@@ -75,16 +79,7 @@ pub struct SubstrateProvider {
     lifecycle: Option<EmitterFactory>,
     poll_interval: Duration,
     min_agent_protocol_version: u32,
-}
-
-/// An environment with no variables, so an agent built from it keeps its default settings
-/// until the provider applies the ones it resolved once at construction.
-struct EmptyEnv;
-
-impl ReadEnv for EmptyEnv {
-    fn var(&self, _key: &str) -> Result<String, std::env::VarError> {
-        Err(std::env::VarError::NotPresent)
-    }
+    targeted: TargetedState,
 }
 
 #[derive(Clone)]
@@ -150,8 +145,8 @@ impl SubstrateProvider {
         control: Arc<dyn Control>,
         templates: TemplateRegistry,
         index: Arc<dyn ActorIndex>,
-        env: &impl ReadEnv,
     ) -> Result<Self, SubstrateError> {
+        let min_agent_protocol_version = config.min_agent_protocol_version;
         Ok(Self {
             worker_id: WorkerId::new(format!("substrate-{}", ActorClaimId::generate().as_str()))?,
             config,
@@ -164,11 +159,8 @@ impl SubstrateProvider {
             actor_locks: Arc::new(Mutex::new(HashMap::new())),
             lifecycle: None,
             poll_interval: RESUME_POLL_INTERVAL,
-            min_agent_protocol_version: min_protocol_version_from_env(
-                env,
-                MIN_AGENT_PROTOCOL_VERSION_ENV,
-                MIN_SUPPORTED_AGENT_PROTOCOL_VERSION,
-            ),
+            min_agent_protocol_version,
+            targeted: TargetedState::default(),
         })
     }
 
@@ -233,7 +225,8 @@ impl SubstrateProvider {
     }
 
     pub async fn current_lease_count(&self) -> u32 {
-        u32::try_from(self.active.lock().await.len()).unwrap_or(u32::MAX)
+        let served: Vec<LeaseId> = self.active.lock().await.keys().map(LeaseId::new).collect();
+        u32::try_from(held_lease_count(self.dispatch_ledger().map(AsRef::as_ref), served).await).unwrap_or(u32::MAX)
     }
 
     /// Restores a lease this worker fleet already owns, without touching the control plane.
@@ -280,8 +273,11 @@ impl SubstrateProvider {
     /// broadcast routing rule: the broker sends `run_command` to every worker on the
     /// provider, and only the one holding the lease answers.
     fn actor_agent(&self, target: ActorTarget) -> ActorAgent {
-        let agent = ActorAgent::new(self.config.router_endpoint.clone(), target, &EmptyEnv)
-            .with_min_agent_protocol_version(self.min_agent_protocol_version);
+        let agent = ActorAgent::with_minimum(
+            self.config.router_endpoint.clone(),
+            target,
+            self.min_agent_protocol_version,
+        );
         match &self.config.router_tls {
             Some(tls) => agent.with_router_tls(tls.clone()),
             None => agent,
@@ -324,7 +320,7 @@ impl SubstrateProvider {
         self.config.validate()?;
         crate::resources::validate_image_digest(&image_reference(req.spec.image())?)?;
 
-        let atespace = Atespace::for_tenant(&req.tenant)?;
+        let (atespace, actor) = actor_address(req, lease_id)?;
         let class = self.sandbox_class_for(req)?;
         let memory_mib = req.spec.memory_mib().get();
         let selector = self.config.size_selector(memory_mib).ok_or_else(|| {
@@ -332,11 +328,6 @@ impl SubstrateProvider {
                 "memory_mib {memory_mib} exceeds the largest configured substrate size class"
             ))
         })?;
-
-        let actor = match &req.name {
-            Some(name) => ActorName::for_named_lease(&atespace, name.as_str()),
-            None => ActorName::for_lease(lease_id)?,
-        };
 
         self.ensure_atespace(&atespace).await?;
 
@@ -431,6 +422,7 @@ impl SubstrateProvider {
             self.verify_template(&actor_ref, &template_ref, &existing)?;
         }
         let mut ownership = claim(&atespace, &actor, lease_id);
+        ownership.disposable = req.name.is_some() && !req.persistent.is_persistent();
         ownership.owner = Some(ActorOwner {
             worker_id: self.worker_id.clone(),
             claim_id: ActorClaimId::generate(),
@@ -1089,46 +1081,6 @@ impl SubstrateProvider {
     }
 }
 
-#[async_trait]
-impl AuthorityHost for SubstrateProvider {
-    async fn held_leases(&self) -> Result<Vec<HeldLease>, AuthorityHostError> {
-        Ok(self
-            .custody
-            .lock()
-            .await
-            .values()
-            .filter(|held| held.phase.get() != ActorPhase::Preparing)
-            .map(|held| HeldLease::Provider {
-                lease_id: held.entry.lease_id.clone(),
-                provider: ProviderKind::Substrate,
-                resource_id: held.resource.clone(),
-            })
-            .collect())
-    }
-
-    async fn purge(&self, lease: &HeldLease) -> Result<AuthorityPurgeOutcome, AuthorityHostError> {
-        let HeldLease::Provider {
-            lease_id,
-            provider: ProviderKind::Substrate,
-            resource_id,
-        } = lease
-        else {
-            return Ok(AuthorityPurgeOutcome::Stale);
-        };
-        if self.completion.is_completed(lease_id, resource_id) {
-            return Ok(AuthorityPurgeOutcome::Settled);
-        }
-        match self
-            .cancel_expected(lease_id, CancelIntent::Purge, Some(resource_id))
-            .await
-        {
-            Ok(true) => Ok(AuthorityPurgeOutcome::Purged),
-            Ok(false) => Ok(AuthorityPurgeOutcome::Stale),
-            Err(error) => Err(AuthorityHostError::Failed(Box::new(error))),
-        }
-    }
-}
-
 fn actor_uid(actor: &proto::Actor) -> Result<ActorUid, SubstrateError> {
     actor
         .metadata
@@ -1172,23 +1124,6 @@ impl Provider for SubstrateProvider {
 /// not populated `status` at all (never observed in practice, but `status` is `optional`).
 fn actor_state(actor: &proto::Actor) -> proto::ActorState {
     actor.status.as_ref().map(|status| status.state()).unwrap_or_default()
-}
-
-/// The tenant image a template is built from.
-fn image_reference(image: &SandboxImage) -> Result<String, SubstrateError> {
-    // Every variant but a registry image means "start from an artifact we produced", and this
-    // provider cannot: an actor is created from a substrate `SnapshotRef` the control plane
-    // owns, never from an OCI artifact.
-    let kind = match image {
-        SandboxImage::Registry { reference, .. } => return Ok(reference.allowlist_string()),
-        SandboxImage::Snapshot { .. } => "a snapshot artifact",
-        SandboxImage::SnapshotTag { .. } => "a snapshot tag",
-        SandboxImage::HyperlightModule { .. } => "a hyperlight module",
-        SandboxImage::NativeSnapshot { .. } => "a native provider snapshot",
-    };
-    Err(SubstrateError::InvalidSpec(format!(
-        "the substrate provider starts actors from registry images only, got {kind}"
-    )))
 }
 
 /// The worker's own copy of the broker's pre-dispatch checks.

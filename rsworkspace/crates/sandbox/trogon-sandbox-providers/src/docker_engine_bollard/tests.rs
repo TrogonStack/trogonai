@@ -1,9 +1,11 @@
 use std::collections::{BTreeMap, HashMap};
 
 use bollard::models::{PortBinding, PortMap};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::UnixListener;
 
 use super::{BollardEngine, container_cpus, host_cpus, non_empty};
-use crate::{ContainerHardening, ContainerRunSpec};
+use crate::{ContainerHardening, ContainerRunSpec, DockerEngine, DockerError};
 
 fn spec() -> ContainerRunSpec {
     ContainerRunSpec {
@@ -151,4 +153,54 @@ fn port_endpoints_skip_unbound_ports() {
     let endpoints = BollardEngine::resolve_port_endpoints(&[80, 81, 82, 83, 84], &ports);
     assert_eq!(endpoints.len(), 1);
     assert_eq!(endpoints.get(&80).map(String::as_str), Some("127.0.0.1:32768"));
+}
+
+/// Kills a container through a daemon that answers the request with `status`.
+async fn kill_answered_with(status: &str) -> Result<Result<(), DockerError>, Box<dyn std::error::Error>> {
+    let dir = tempfile::tempdir()?;
+    let socket = dir.path().join("docker.sock");
+    let listener = UnixListener::bind(&socket)?;
+    let engine = BollardEngine::connect_unix(socket)?;
+    let body = r#"{"message":"daemon answer"}"#;
+    let reply = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let daemon = async {
+        let (mut stream, _) = listener.accept().await?;
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            let mut chunk = [0; 1024];
+            let count = stream.read(&mut chunk).await?;
+            if count == 0 {
+                break;
+            }
+            request.extend_from_slice(&chunk[..count]);
+        }
+        stream.write_all(reply.as_bytes()).await?;
+        stream.shutdown().await
+    };
+    let (killed, served) = tokio::join!(engine.kill("c1"), daemon);
+    served?;
+    Ok(killed)
+}
+
+#[tokio::test]
+async fn killing_a_container_that_is_gone_or_not_running_succeeds() -> Result<(), Box<dyn std::error::Error>> {
+    kill_answered_with("404 Not Found").await??;
+    kill_answered_with("409 Conflict").await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_kill_the_daemon_could_not_run_fails() -> Result<(), Box<dyn std::error::Error>> {
+    let killed = kill_answered_with("500 Internal Server Error").await?;
+    assert!(matches!(
+        killed,
+        Err(DockerError::Api {
+            operation: "kill_container",
+            ..
+        })
+    ));
+    Ok(())
 }

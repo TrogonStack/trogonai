@@ -21,6 +21,12 @@ pub enum AdminError {
         #[source]
         source: serde_json::Error,
     },
+    #[error("api key record {key} does not parse: {source}")]
+    UndecodableApiKey {
+        key: String,
+        #[source]
+        source: serde_json::Error,
+    },
     #[error("pattern must not be empty")]
     EmptyPattern,
     #[error("pattern '{pattern}' is invalid: wildcards are only allowed as a trailing suffix")]
@@ -47,10 +53,6 @@ pub enum AdminError {
     TagClearExhausted { attempts: u8 },
     #[error("no capture status recorded for lease {lease_id}")]
     NoCaptureStatus { lease_id: String },
-    #[error("{failed} credential(s) failed to migrate")]
-    MigrationFailed { failed: usize },
-    #[error("{remaining} legacy credential(s) remain")]
-    LegacyRemain { remaining: usize },
 }
 
 impl AdminError {

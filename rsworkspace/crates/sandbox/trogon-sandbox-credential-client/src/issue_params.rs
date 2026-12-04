@@ -8,5 +8,5 @@ pub struct IssueParams {
     pub pull_secret_id: PullSecretId,
     pub scope: CredentialScope,
     pub ttl_seconds: NonZeroU32,
-    pub requester: Option<ServiceAccountId>,
+    pub requester: ServiceAccountId,
 }

@@ -8,11 +8,15 @@ use std::time::Duration;
 use base64::Engine as _;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use trogon_sandbox_contract::{LeaseId, LeaseRequest};
+use trogon_sandbox_contract::{
+    CancelIntent, DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, LeaseId, LeaseRequest,
+    ProviderCleanupRequest, ProviderDispatchPayload, ProviderKind, WorkerId,
+};
 use trogon_sandbox_daytona_worker::{
     DaytonaApi, DaytonaApiKey, DaytonaConfig, DaytonaEndpoint, DaytonaExec, DaytonaOrganizationId,
     DaytonaWorkerProvider, Wait,
 };
+use trogon_sandbox_protocol::AttemptLedger;
 
 pub type Boxed = Box<dyn std::error::Error + Send + Sync>;
 pub type TestResult = Result<(), Boxed>;
@@ -228,6 +232,16 @@ pub fn record(state: &str) -> Value {
     json!({"id": SANDBOX, "state": state, "target": "us"})
 }
 
+/// The record of `SANDBOX` in `state`, labelled as the sandbox of `lease`'s attempt `attempt`.
+pub fn labelled_record(state: &str, lease: &str, attempt: &str) -> Value {
+    json!({
+        "id": SANDBOX,
+        "state": state,
+        "target": "us",
+        "labels": {"trogon.lease_id": lease, "trogon.attempt_id": attempt},
+    })
+}
+
 /// The capture script's output for a command that exited with `code` and printed `out` and `err`.
 pub fn frame(code: &str, out: &[u8], err: &[u8]) -> String {
     let encode = |bytes: &[u8]| base64::engine::general_purpose::STANDARD.encode(bytes);
@@ -242,6 +256,53 @@ pub fn frame(code: &str, out: &[u8], err: &[u8]) -> String {
 
 pub fn lease_id(value: &str) -> LeaseId {
     LeaseId::new(value)
+}
+
+/// The fake's route for the sandbox `SANDBOX`.
+pub fn sandbox_route() -> String {
+    format!("/sandbox/{SANDBOX}")
+}
+
+/// The dispatch ledger at `path`, kept for the worker `worker`, opened as the worker opens it: a ready attempt stays
+/// ready for recovery to adopt.
+pub fn open_ledger(path: &std::path::Path, worker: &str) -> Result<Arc<AttemptLedger>, Boxed> {
+    Ok(Arc::new(AttemptLedger::open_for_adoption(
+        path,
+        ProviderKind::Daytona,
+        Some(WorkerId::new(worker)?),
+    )?))
+}
+
+/// The attempt `attempt` of a dispatch addressed to the worker `worker`, at epoch 1.
+pub fn dispatch_target(worker: &str, attempt: &str) -> Result<DispatchTarget, Boxed> {
+    Ok(DispatchTarget {
+        worker_id: WorkerId::new(worker)?,
+        attempt_id: DispatchAttemptId::new(attempt)?,
+        epoch: Some(LeaseEpoch::new(1)?),
+    })
+}
+
+/// The targeted dispatch of `lease` to `worker` for `attempt`.
+pub fn targeted_dispatch(lease: &str, worker: &str, attempt: &str) -> Result<ProviderDispatchPayload, Boxed> {
+    Ok(ProviderDispatchPayload {
+        lease_id: lease_id(lease),
+        request: request()?,
+        correlation_id: None,
+        resolved_drives: Vec::new(),
+        target: Some(dispatch_target(worker, attempt)?),
+    })
+}
+
+/// The release of `lease` that `worker` served for `attempt`.
+pub fn targeted_cleanup(lease: &str, worker: &str, attempt: &str) -> Result<ProviderCleanupRequest, Boxed> {
+    Ok(ProviderCleanupRequest {
+        identity: LeaseAttemptIdentity {
+            lease_id: lease_id(lease),
+            provider: ProviderKind::Daytona,
+            target: dispatch_target(worker, attempt)?,
+        },
+        intent: CancelIntent::Release,
+    })
 }
 
 pub async fn within<T>(future: impl std::future::Future<Output = T>) -> Result<T, Boxed> {

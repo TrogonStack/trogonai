@@ -307,11 +307,17 @@ const CLIENT_SUBSCRIPTIONS: &[(&str, ClientVerb)] = &[
     ("TENANT_USAGE_REQUEST", ClientVerb::TenantUsage),
     ("TENANT_LIMITS_REQUEST", ClientVerb::TenantLimits),
     ("LEASE_DELETE_FILTER", ClientVerb::DeleteLease),
+    (
+        "LEASE_DELETE_WORKSPACE_RESERVATION_REQUEST",
+        ClientVerb::DeleteWorkspaceReservation,
+    ),
     ("LEASE_STOP_FILTER", ClientVerb::StopLease),
     ("LEASE_PAUSE_FILTER", ClientVerb::PauseLease),
     ("LEASE_RESUME_FILTER", ClientVerb::ResumeLease),
     ("LEASE_SUSPEND_FILTER", ClientVerb::SuspendLease),
     ("LEASE_WAKE_FILTER", ClientVerb::WakeLease),
+    ("LEASE_CHECKPOINT_REQUEST", ClientVerb::CheckpointLease),
+    ("LEASE_RESET_REQUEST", ClientVerb::ResetLease),
     ("LEASE_ROLLBACK_FILTER", ClientVerb::RollbackLease),
     ("LEASE_SNAPSHOT_FILTER", ClientVerb::SnapshotLease),
     ("SNAPSHOT_DELETE_REQUEST", ClientVerb::SnapshotDelete),
@@ -328,6 +334,7 @@ const CLIENT_SUBSCRIPTIONS: &[(&str, ClientVerb)] = &[
     ("LEASE_WAIT_READY_FILTER", ClientVerb::WaitReady),
     ("LEASE_WAIT_SANDBOX_READY_FILTER", ClientVerb::WaitSandboxReady),
     ("LEASE_GET_DOMAIN_FILTER", ClientVerb::GetDomain),
+    ("LEASE_PREVIEW_HTTP_FILTER", ClientVerb::PreviewHttp),
     ("LEASE_TERMINAL_FILTER", ClientVerb::Terminal),
     ("LEASE_NATIVE_HANDLE_FILTER", ClientVerb::NativeHandle),
     ("LEASE_SSH_ACCESS_FILTER", ClientVerb::SshAccess),
@@ -471,5 +478,42 @@ fn the_verb_table_has_no_duplicates() -> TestResult {
     for (i, a) in ClientVerb::ALL.iter().enumerate() {
         assert!(!ClientVerb::ALL[i + 1..].contains(a), "{a:?} listed twice");
     }
+    Ok(())
+}
+
+struct UnavailableAuthorizer;
+
+#[async_trait]
+impl Authorizer for UnavailableAuthorizer {
+    async fn authorize_sandbox_lease(&self, _req: &SandboxAuthzRequest) -> Result<(), AuthzError> {
+        Err(AuthzError::Backend(Box::new(std::io::Error::from(
+            std::io::ErrorKind::ConnectionRefused,
+        ))))
+    }
+}
+
+#[tokio::test]
+async fn authorization_backend_failure_remains_a_backend_outcome() -> TestResult {
+    let store = store_with_key("backend-outcome-token", "tenant-a").await?;
+    let ctx = ctx_with(store, Arc::new(UnavailableAuthorizer), true);
+    let headers = headers_with_bearer("backend-outcome-token");
+    let owner = tenant("tenant-a")?;
+    let denied = authorize_tenant(&ctx, Some(&headers), ClientVerb::OperationGet, &owner)
+        .await
+        .err()
+        .ok_or("unavailable authorization backend must fail closed")?;
+    let wire: LeaseError = denied.into();
+    assert!(matches!(wire, LeaseError::Backend { .. }), "{wire:?}");
+    let denied = authorize_lease(
+        &ctx,
+        Some(&headers),
+        ClientVerb::Cancel,
+        &lease_id("backend-outcome-lease"),
+        async { Some(owner) },
+    )
+    .await
+    .err()
+    .ok_or("unavailable authorization backend must fail closed")?;
+    assert!(matches!(denied, LeaseError::Backend { .. }), "{denied:?}");
     Ok(())
 }

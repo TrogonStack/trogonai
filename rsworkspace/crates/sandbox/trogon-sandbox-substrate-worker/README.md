@@ -41,18 +41,30 @@ serves any request.
 | `--snapshots-location` | `SANDBOX_SUBSTRATE_SNAPSHOTS_LOCATION` | empty |
 | `--template-build-timeout-seconds` | `SANDBOX_SUBSTRATE_TEMPLATE_BUILD_TIMEOUT` | `600` |
 | `--resume-timeout-seconds` | `SANDBOX_SUBSTRATE_RESUME_TIMEOUT` | `120` |
-| `--worker-id` | `SANDBOX_SUBSTRATE_WORKER_ID` | generated per process |
+| `--worker-id` | `SANDBOX_SUBSTRATE_WORKER_ID` | generated per process, or the dispatch ledger's |
 | `--max-concurrent-leases` | `SANDBOX_SUBSTRATE_MAX_CONCURRENT_LEASES` | `64` |
 | `--dispatch-fence-file` | `SANDBOX_DISPATCH_FENCE_FILE` | in memory |
+| `--dispatch-ledger-file` | `SANDBOX_SUBSTRATE_DISPATCH_LEDGER_FILE` | unset: legacy dispatch only |
+
+With a dispatch ledger and `SANDBOX_DISPATCH_VERIFY=require`, the worker takes targeted dispatch: the broker keeps a
+cancelled lease as cancelling and retries its cleanup until the worker confirms the actor deleted, or retained for a
+named persistent lease. The worker id comes from the ledger, so a restarted worker keeps it and startup recovery adopts
+the actors it held; `--worker-id` names the id a new ledger takes. Each attempt records its actor address before the
+actor exists, so a cleanup can name it after a failed allocation or a crash. A claim left without a confirmed actor UID
+is resolved against the control plane: the actor under its exclusively claimed name is deleted, or the claim dropped
+when none exists. A named lease's claim records whether it asked not to keep its state, so an unheld named actor
+is retained on release unless it is disposable; an entry from before that was recorded is kept. A cleanup runs only when signed for exactly its lease, worker, attempt and epoch, and heartbeats
+start only once every subject is served. Without required signatures the worker stays on legacy dispatch.
 
 The bearer token file is read on every call, so a rotated projected token is picked up without a restart.
 
 ## The wire contract
 
-`proto/ateapi.proto` is the pinned `substrate.ateapi.v1` contract. Its client-only bindings are checked in at
-`src/proto/substrate.ateapi.v1.rs`, and `ate_client` is the single place where `tonic::Status` is classified. To move
-to a newer contract, follow `proto/README.md`: replace the file, regenerate the bindings, rerun the tests, and re-read
-`ate_client` if a `Control` call changed shape.
+The `substrate.ateapi.v1` contract is pinned to an upstream release tag in `.config/buf/substrate-worker.buf.gen.yaml`.
+Its client-only bindings for the `Control` service are generated with buf and checked in under `src/proto/`, and
+`ate_client` is the single place where `tonic::Status` is classified. To move to a newer contract, change the tag, run
+`mise run proto:generate-substrate-worker`, rerun the tests, and re-read `ate_client` if a `Control` call changed
+shape. CI fails when the committed bindings differ from what the pinned schema generates.
 
 ## What a lease may not ask for
 

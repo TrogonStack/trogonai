@@ -1,11 +1,12 @@
-use super::constants::{FREEZE_SETTLE_BACKOFF_BASE, FREEZE_SETTLE_BACKOFF_MAX};
+use super::constants::{FREEZE_SETTLE_BACKOFF_BASE, FREEZE_SETTLE_BACKOFF_MAX, LAUNCH_KEY_LOST_GRACE};
 use super::region_error::RegionError;
 use super::spec_validation_error::SpecValidationError;
 use super::*;
 
 /// `Nats-Msg-Id` of a lease's `lease_released` event. A lease is released
 /// once, so every publish of its event, a retry or a reconciler's re-announce
-/// included, carries the same id and dedupes as one message.
+/// included, carries the same id, and the lease release stream keeps one
+/// within its duplicate window.
 pub fn lease_released_msg_id(lease_id: &LeaseId) -> String {
     format!("lease_released.{}", lease_id.as_str())
 }
@@ -20,6 +21,34 @@ pub(super) fn freeze_settle_backoff(attempts: u32) -> Duration {
 }
 
 /// Wraps any displayable failure as a backend lease error.
+/// The answer of a lease request task; a task that panicked is a backend
+/// failure.
+pub(super) fn joined(finished: Result<LeaseResponse, tokio::task::JoinError>) -> LeaseResponse {
+    finished.unwrap_or_else(|error| {
+        LeaseResponse::Denied(LeaseError::Backend {
+            message: format!("lease request task failed: {error}"),
+        })
+    })
+}
+
+/// Whether `record`'s dispatch is journaled, so the reconciler re-sends it
+/// until it settles.
+pub(super) fn dispatch_journaled(record: &LeaseRecord) -> bool {
+    record
+        .dispatch_attempt
+        .as_ref()
+        .is_some_and(|attempt| attempt.pending_dispatch.is_some())
+}
+
+/// The answer for a lease whose sandbox is still launching: the caller asks
+/// again with the same key after the usual delay.
+pub(super) fn launching(lease_id: LeaseId) -> LeaseResponse {
+    LeaseResponse::Denied(LeaseError::LeaseLaunching {
+        lease_id,
+        retry_after_ms: super::constants::LAUNCH_RETRY_AFTER_MS,
+    })
+}
+
 pub(super) fn backend(error: impl std::fmt::Display) -> LeaseError {
     LeaseError::Backend {
         message: error.to_string(),
@@ -61,6 +90,39 @@ pub(super) fn foreground_run_command_timeout(
     let command = Duration::from_secs(u64::from(timeout_seconds.max(1)));
     let lease_left = lease_deadline.duration_since(now).unwrap_or_default();
     command.min(lease_left) + PROVIDER_RUN_COMMAND_GRACE
+}
+
+/// How long the broker waits on the worker for a dispatch of `req` starting at `at`.
+pub(super) fn run_command_dispatch_timeout(
+    lease_deadline: SystemTime,
+    req: &RunCommandRequest,
+    at: SystemTime,
+) -> Duration {
+    if matches!(
+        req.execution,
+        trogon_sandbox_contract::CommandExecution::Detached { .. }
+    ) {
+        detached_start_timeout(lease_deadline, at)
+    } else {
+        foreground_run_command_timeout(req.timeout_seconds, lease_deadline, at)
+    }
+}
+
+/// Whether a pending launch is past any timeout its dispatch could still be
+/// inside. The timeout is the one its dispatch started with, at the claim's
+/// stamp, because a lease deadline caps one computed later by more.
+pub(super) fn launch_lost(
+    lease_deadline: SystemTime,
+    req: &RunCommandRequest,
+    launch: &CommandLaunch,
+    now: SystemTime,
+) -> bool {
+    launch.recorded_at.is_some_and(|at| {
+        launch.older_than(
+            run_command_dispatch_timeout(lease_deadline, req, at) + LAUNCH_KEY_LOST_GRACE,
+            now,
+        )
+    })
 }
 
 pub(super) fn retired_launch_reply() -> RunCommandResponse {
@@ -235,6 +297,10 @@ pub(super) fn decode_dispatch_reply(provider: ProviderKind, reply: &[u8]) -> Res
         Ok(ProviderDispatchReply::NativeRejected { native_error }) => Err(LeaseError::InvalidNativeOptions {
             provider,
             reason: native_error,
+        }),
+        // Not a refusal: the attempt stays pending and is sent again.
+        Ok(ProviderDispatchReply::Unavailable { unavailable }) => Err(LeaseError::Backend {
+            message: format!("worker could not act on the dispatch: {unavailable}"),
         }),
         Err(e) => Err(LeaseError::Backend {
             message: format!("provider reply decode failed: {e}"),

@@ -25,6 +25,7 @@ pub enum EgressViolationReason {
     SecretJwtClaimsUnmatched,
     OpaqueTunnelRefused,
     RequestDenied,
+    CallLimitReached,
     TunnelLimitReached,
     MalformedHost,
     PolicyUnavailable,

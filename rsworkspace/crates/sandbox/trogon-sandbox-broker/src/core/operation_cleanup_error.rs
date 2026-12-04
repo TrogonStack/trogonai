@@ -49,6 +49,8 @@ pub(super) enum OperationCleanupError {
     Bus { message: String },
     #[error("{message}")]
     SnapshotPin { message: String },
+    #[error("credential policy revoke: {0}")]
+    CredentialPolicyRevoke(#[from] trogon_sandbox_credential_broker::PolicyStoreError),
     #[error(transparent)]
     SandboxId(#[from] SandboxIdError),
     #[error(transparent)]

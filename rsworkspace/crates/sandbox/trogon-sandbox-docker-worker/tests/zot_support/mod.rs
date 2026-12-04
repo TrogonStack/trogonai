@@ -7,20 +7,19 @@ use std::time::Duration;
 
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_sandbox_contract::{
-    BootMode, LeaseId, LeaseRequest, LeaseRequestKey, OciArtifactRef, ProviderKind, SandboxImage, SandboxSpec,
-    SandboxSpecParts, SandboxTags, TenantId, WorkspaceSource,
+    BootMode, LeaseId, LeaseRequest, LeaseRequestKey, OciArtifactRef, OciImageRef, ProviderKind, SandboxImage,
+    SandboxSpec, SandboxSpecParts, SandboxTags, TenantId, WorkspaceSource,
 };
 use trogon_sandbox_docker_worker::adapter::{self, DockerWorkerProvider};
 use trogon_sandbox_docker_worker::digest_cache::DigestCache;
 use trogon_sandbox_docker_worker::snapshot::{gzip_tar, push_rootfs_artifact};
 use trogon_sandbox_docker_worker::warm_pool::WarmPoolConfig;
+use trogon_sandbox_docker_worker::{CheckpointKey, CheckpointKeys, CheckpointPolicy};
 use trogon_sandbox_oci::{OciClient, OciClientConfig, RegistryHost};
 use trogon_sandbox_providers::{BollardEngine, ContainerRunSpec, DockerEngine, LocalDockerProvider};
 use trogon_sandbox_volumes::VolumeRegion;
 
 use crate::docker_support::{ALPINE_IMAGE, Rig, TestResult, free_port, fresh_id};
-
-pub const ZOT_IMAGE: &str = "ghcr.io/project-zot/zot-linux-arm64:latest";
 
 /// A registry container that is removed when dropped, even if the test fails.
 pub struct Zot {
@@ -30,9 +29,14 @@ pub struct Zot {
 
 impl Zot {
     pub async fn start() -> TestResult<Self> {
+        let image = match std::env::consts::ARCH {
+            "x86_64" => "ghcr.io/project-zot/zot-linux-amd64:latest",
+            "aarch64" => "ghcr.io/project-zot/zot-linux-arm64:latest",
+            arch => return Err(format!("no Zot fixture configured for {arch}").into()),
+        };
         let port = free_port()?;
         let output = tokio::process::Command::new("docker")
-            .args(["run", "-d", "--rm", "-p", &format!("{port}:5000"), ZOT_IMAGE])
+            .args(["run", "-d", "--rm", "-p", &format!("{port}:5000"), image])
             .output()
             .await?;
         if !output.status.success() {
@@ -67,7 +71,7 @@ impl Zot {
         Ok(OciClient::new(OciClientConfig {
             insecure_registries: vec![self.host()?],
             ..Default::default()
-        }))
+        })?)
     }
 }
 
@@ -121,10 +125,18 @@ pub async fn push_test_snapshot(zot: &Zot, repository: &str) -> TestResult<OciAr
 }
 
 pub fn snapshot_lease_request(artifact_ref: &OciArtifactRef, tenant: &str) -> TestResult<LeaseRequest> {
+    snapshot_lease_with_parent(artifact_ref, tenant, None)
+}
+
+pub fn snapshot_lease_with_parent(
+    artifact_ref: &OciArtifactRef,
+    tenant: &str,
+    parent: Option<OciImageRef>,
+) -> TestResult<LeaseRequest> {
     let spec = SandboxSpec::new(SandboxSpecParts {
         image: SandboxImage::Snapshot {
             reference: artifact_ref.clone(),
-            parent: None,
+            parent,
         },
         workspace: WorkspaceSource::empty(),
         env: BTreeMap::new(),
@@ -175,13 +187,13 @@ pub async fn build_registry_provider(zot: &Zot, warm_pool_config: WarmPoolConfig
     let nats_url = server.address().to_string();
     let inner = LocalDockerProvider::with_default_engine("sandbox-egress-proxyd:dev".to_string())?
         .with_owner(format!("zot-test-{}", fresh_id()));
-    let provider = DockerWorkerProvider::new(
+    let mut provider = DockerWorkerProvider::new(
         inner,
         ALPINE_IMAGE.to_string(),
         server.jetstream().await,
         nats_url,
         format!("zot-test-{}-worker", fresh_id()),
-        adapter::build_oci_client(vec![zot.host()?]),
+        adapter::build_oci_client(vec![zot.host()?])?,
         zot.registry.clone(),
         None,
         Arc::new(DigestCache::new(32)),
@@ -189,6 +201,15 @@ pub async fn build_registry_provider(zot: &Zot, warm_pool_config: WarmPoolConfig
         None,
         warm_pool_config,
     )?;
+    // Checkpoints these lanes capture travel encrypted. Older plaintext ones,
+    // such as those pushed directly by a test, still restore.
+    let mut key = zeroize::Zeroizing::new([0u8; 32]);
+    rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, key.as_mut_slice());
+    provider.set_checkpoint_keys(CheckpointKeys::new(
+        Some(CheckpointKey::from_bytes(key)),
+        vec![],
+        CheckpointPolicy::AllowPlaintext,
+    )?);
     Ok(Rig {
         provider: Arc::new(provider),
         server,

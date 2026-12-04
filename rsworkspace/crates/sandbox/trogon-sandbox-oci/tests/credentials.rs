@@ -51,15 +51,19 @@ async fn authorization_for(
 ) -> Result<Option<String>, Box<dyn std::error::Error>> {
     let (address, task) = probe().await?;
     let directory = tempfile::tempdir()?;
-    if let Some(json) = config_json {
-        std::fs::write(
-            directory.path().join("config.json"),
-            json.replace("{key}", key).replace("{host}", &address),
-        )?;
-    }
+    let docker_config = match config_json {
+        Some(json) => {
+            std::fs::write(
+                directory.path().join("config.json"),
+                json.replace("{key}", key).replace("{host}", &address),
+            )?;
+            DockerConfigSource::Directory(directory.path().to_path_buf())
+        }
+        None => DockerConfigSource::Disabled,
+    };
     let mut config = OciClientConfig {
         insecure_registries: vec![RegistryHost::new(&address)?],
-        docker_config: DockerConfigSource::Directory(directory.path().to_path_buf()),
+        docker_config,
         credentials: BTreeMap::new(),
     };
     if overrides {
@@ -68,7 +72,7 @@ async fn authorization_for(
             RegistryCredentials::new("override", SecretString::from("wins")),
         );
     }
-    let client = OciClient::try_new(config)?;
+    let client = OciClient::new(config)?;
     let (artifact, _) = support::artifact(&address, b"x")?;
     client.delete_artifact(&artifact).await?;
     Ok(task.await?)
@@ -110,8 +114,11 @@ async fn stored_docker_credentials_are_used_for_matching_registries() -> TestRes
         authorization_for(Some(with_fields), "other.invalid", false).await?,
         None
     );
-    for unusable in [invalid, half, no_colon.as_str(), not_utf8.as_str(), "{}"] {
+    for unusable in [half, "{}"] {
         assert_eq!(authorization_for(Some(unusable), "{host}", false).await?, None);
+    }
+    for malformed in [invalid, no_colon.as_str(), not_utf8.as_str()] {
+        assert!(authorization_for(Some(malformed), "{host}", false).await.is_err());
     }
     assert_eq!(authorization_for(None, "{host}", false).await?, None);
     Ok(())
@@ -127,30 +134,118 @@ async fn configured_credentials_win_over_stored_ones() -> TestResult {
     Ok(())
 }
 
-#[tokio::test]
-async fn unreadable_docker_configs_fail_strictly_and_fall_back_leniently() -> TestResult {
+fn directory_config(directory: &std::path::Path) -> OciClientConfig {
+    OciClientConfig {
+        docker_config: DockerConfigSource::Directory(directory.to_path_buf()),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn a_malformed_docker_config_is_an_error_not_anonymous() -> TestResult {
     let directory = tempfile::tempdir()?;
     std::fs::write(directory.path().join("config.json"), "not json")?;
-    let config = || OciClientConfig {
-        docker_config: DockerConfigSource::Directory(directory.path().to_path_buf()),
-        ..Default::default()
-    };
-    assert!(matches!(OciClient::try_new(config()).err(), Some(OciError::Config(_))));
+    let error = OciClient::new(directory_config(directory.path())).err();
+    assert!(matches!(error, Some(OciError::Config(_))), "{error:?}");
+    Ok(())
+}
 
-    let lenient = OciClient::new(config());
+#[test]
+fn an_unreadable_docker_config_is_an_error_not_anonymous() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    std::fs::create_dir(directory.path().join("config.json"))?;
+    let error = OciClient::new(directory_config(directory.path())).err();
+    assert!(matches!(error, Some(OciError::Io(_))), "{error:?}");
+    Ok(())
+}
+
+#[test]
+fn an_explicit_docker_config_path_that_does_not_exist_is_an_error() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let error = OciClient::new(directory_config(&directory.path().join("absent"))).err();
+    assert!(matches!(error, Some(OciError::Config(_))), "{error:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_credential_store_without_an_inline_entry_fails_the_request_instead_of_going_anonymous() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    std::fs::write(directory.path().join("config.json"), r#"{"credsStore":"desktop"}"#)?;
     let registry = support::FakeRegistry::start().await?;
     let artifact = push_artifact(&registry, "repo", trogon_sandbox_contract::ArtifactType::SbomV1, b"x").await?;
-    // The lenient client still builds; it simply has no stored credentials.
-    assert!(lenient.delete_artifact(&artifact).await.is_err());
-
-    let unreadable = tempfile::tempdir()?;
-    std::fs::create_dir(unreadable.path().join("config.json"))?;
-    let source = DockerConfigSource::Directory(unreadable.path().to_path_buf());
-    let error = OciClient::try_new(OciClientConfig {
-        docker_config: source,
+    let client = OciClient::new(OciClientConfig {
+        docker_config: DockerConfigSource::Directory(directory.path().to_path_buf()),
         ..Default::default()
-    })
-    .err();
-    assert!(matches!(error, Some(OciError::Io(_))), "{error:?}");
+    })?;
+    let error = client.delete_artifact(&artifact).await.err();
+    assert!(matches!(error, Some(OciError::Config(_))), "{error:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_anonymous_fallback_goes_anonymous_when_a_credential_store_cannot_answer() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    std::fs::write(directory.path().join("config.json"), r#"{"credsStore":"osxkeychain"}"#)?;
+    let registry = support::FakeRegistry::start().await?;
+    let artifact = push_artifact(&registry, "repo", trogon_sandbox_contract::ArtifactType::SbomV1, b"x").await?;
+    let client = OciClient::new(OciClientConfig {
+        insecure_registries: vec![RegistryHost::new(&registry.address)?],
+        docker_config: DockerConfigSource::Directory(directory.path().to_path_buf()),
+        ..Default::default()
+    })?
+    .with_anonymous_fallback();
+    client.delete_artifact(&artifact).await?;
+    Ok(())
+}
+
+/// A Docker config whose `auths` entry would authenticate `registry`.
+fn stored_auths_for(registry: &str) -> Result<tempfile::TempDir, Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let encoded = base64::engine::general_purpose::STANDARD.encode("alice:s3cret");
+    std::fs::write(
+        directory.path().join("config.json"),
+        format!(r#"{{"auths": {{"{registry}": {{"auth": "{encoded}"}}}}}}"#),
+    )?;
+    Ok(directory)
+}
+
+fn loopback_client(directory: &tempfile::TempDir) -> Result<OciClient, Box<dyn std::error::Error>> {
+    Ok(OciClient::new(OciClientConfig {
+        docker_config: DockerConfigSource::Directory(directory.path().to_path_buf()),
+        ..Default::default()
+    })?
+    .allow_loopback_http())
+}
+
+#[tokio::test]
+async fn loopback_http_never_sends_stored_credentials() -> TestResult {
+    let (address, delete_seen) = probe().await?;
+    let directory = stored_auths_for(&address)?;
+    let (artifact, _) = support::artifact(&address, b"x")?;
+    loopback_client(&directory)?.delete_artifact(&artifact).await?;
+    assert_eq!(delete_seen.await?, None);
+
+    let (address, pull_seen) = probe().await?;
+    let directory = stored_auths_for(&address)?;
+    let image = support::image_ref(&address, "v1");
+    let _refused = loopback_client(&directory)?
+        .pull_wasm_component(&image, support::limits())
+        .await;
+    assert_eq!(pull_seen.await?, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_opted_in_delete_reaches_a_localhost_subdomain_through_the_pinned_address() -> TestResult {
+    let (address, seen) = probe().await?;
+    let port = address
+        .rsplit_once(':')
+        .map(|(_, port)| port)
+        .ok_or("probe address has a port")?;
+    let registry = format!("trogon-pin-probe.localhost:{port}");
+    let directory = stored_auths_for(&registry)?;
+    let (artifact, _) = support::artifact(&registry, b"x")?;
+    loopback_client(&directory)?.delete_artifact(&artifact).await?;
+    assert_eq!(seen.await?, None);
     Ok(())
 }

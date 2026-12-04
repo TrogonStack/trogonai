@@ -77,6 +77,7 @@ impl Lease {
         self.mounts = json!([{
             "source": { "backend": "s3", "bucket": "bucket-name", "prefix": "data" },
             "mount_path": "/mnt/data",
+            "readonly": false,
         }]);
         self
     }

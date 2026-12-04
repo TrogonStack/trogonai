@@ -33,27 +33,30 @@ fn policy(request_rules: Vec<RequestRule>) -> NetworkPolicy {
         allow_ranges: Vec::new(),
         deny_ranges: Vec::new(),
         denied_domains: Vec::new(),
-        opaque_tunnels: Default::default(),
+        opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Allow,
         request_rules,
     }
 }
 
 #[tokio::test]
 async fn a_policy_without_request_rules_has_no_filter() -> Result<(), Box<dyn std::error::Error>> {
-    assert!(PolicyRequestFilter::from_policy(&policy(Vec::new())).is_none());
-    assert!(PolicyRequestFilter::from_policy(&NetworkPolicy::AllowAll).is_none());
+    assert!(PolicyRequestFilter::from_policy(&policy(Vec::new()), &Arc::default()).is_none());
+    assert!(PolicyRequestFilter::from_policy(&NetworkPolicy::AllowAll, &Arc::default()).is_none());
     Ok(())
 }
 
 #[tokio::test]
 async fn the_policy_filter_applies_its_rules() -> Result<(), Box<dyn std::error::Error>> {
-    let filter = PolicyRequestFilter::from_policy(&policy(vec![RequestRule {
-        action: RequestRuleAction::Deny,
-        domains: Vec::new(),
-        methods: vec![HttpMethod::new("DELETE")?],
-        path_prefix: Some(PathPrefix::new("/admin")?),
-        headers: Vec::new(),
-    }]))
+    let filter = PolicyRequestFilter::from_policy(
+        &policy(vec![RequestRule {
+            action: RequestRuleAction::Deny,
+            domains: Vec::new(),
+            methods: vec![HttpMethod::new("DELETE")?],
+            path_prefix: Some(PathPrefix::new("/admin")?),
+            headers: Vec::new(),
+        }]),
+        &Arc::default(),
+    )
     .ok_or("expected a value")?;
     let host = Host::new("api.example.com")?;
     let delete = HttpMethod::new("DELETE")?;
@@ -128,10 +131,19 @@ async fn assembled_checks_combine_the_policy_rules_and_the_custom_filter() -> Re
         headers: Vec::new(),
     }]);
     let custom: Arc<dyn RequestFilter> = Arc::new(Fixed(RequestDecision::Allow));
-    assert!(RequestChecks::assembled(&policy(Vec::new()), None, None, false, None, None).is_none());
-    let alone = RequestChecks::assembled(&policy(Vec::new()), Some(&custom), None, false, None, None);
+    assert!(RequestChecks::assembled(&policy(Vec::new()), &Arc::default(), None, None, false, None, None).is_none());
+    let alone = RequestChecks::assembled(
+        &policy(Vec::new()),
+        &Arc::default(),
+        Some(&custom),
+        None,
+        false,
+        None,
+        None,
+    );
     assert!(alone.is_some());
-    let both = RequestChecks::assembled(&rules, Some(&custom), None, true, None, None).ok_or("expected checks")?;
+    let both = RequestChecks::assembled(&rules, &Arc::default(), Some(&custom), None, true, None, None)
+        .ok_or("expected checks")?;
     assert!(both.plaintext_header_set());
     assert_eq!(format!("{both:?}"), "RequestChecks { .. }");
     Ok(())
@@ -151,5 +163,150 @@ fn checks_carry_their_mutators_and_the_plaintext_switch() -> Result<(), Box<dyn 
     assert!(checks.plaintext_header_set());
     assert!(checks.mutator().is_some());
     assert!(checks.plaintext_mutator().is_some());
+    Ok(())
+}
+
+fn capped(maximum: u32, path: &str) -> Result<RequestRule, Box<dyn std::error::Error>> {
+    Ok(RequestRule {
+        action: RequestRuleAction::AllowUpTo(trogon_sandbox_contract::CallLimit::new(maximum, 3600)?),
+        domains: Vec::new(),
+        methods: vec![HttpMethod::new("POST")?],
+        path_prefix: Some(PathPrefix::new(path)?),
+        headers: Vec::new(),
+    })
+}
+
+#[tokio::test]
+async fn a_capped_rule_refuses_the_request_past_its_limit_with_its_own_reason() -> Result<(), Box<dyn std::error::Error>>
+{
+    let filter = PolicyRequestFilter::from_policy(&policy(vec![capped(2, "/upload")?]), &Arc::default())
+        .ok_or("expected a filter")?;
+    let host = Host::new("api.example.com")?;
+    let post = HttpMethod::new("POST")?;
+    let get = HttpMethod::new("GET")?;
+    for _ in 0..2 {
+        assert!(matches!(
+            filter.decide(&view(&host, &post, "/upload")).await,
+            RequestDecision::Allow
+        ));
+    }
+    assert!(
+        matches!(
+            filter.decide(&view(&host, &get, "/upload")).await,
+            RequestDecision::Allow
+        ),
+        "a request the rule does not match is not counted"
+    );
+    let RequestDecision::DenyWith(denial) = filter.decide(&view(&host, &post, "/upload")).await else {
+        return Err("the third request should be refused".into());
+    };
+    assert_eq!(denial.answer_status(), 429);
+    assert_eq!(
+        denial.violation_reason(),
+        trogon_sandbox_contract::EgressViolationReason::CallLimitReached
+    );
+    assert!(
+        denial.denial_reason().contains("2 requests in 3600 seconds"),
+        "{}",
+        denial.denial_reason()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_replaced_policy_keeps_the_count_of_a_rule_it_keeps() -> Result<(), Box<dyn std::error::Error>> {
+    let counters = Arc::default();
+    let host = Host::new("api.example.com")?;
+    let post = HttpMethod::new("POST")?;
+    let before =
+        PolicyRequestFilter::from_policy(&policy(vec![capped(1, "/upload")?]), &counters).ok_or("expected a filter")?;
+    assert!(matches!(
+        before.decide(&view(&host, &post, "/upload")).await,
+        RequestDecision::Allow
+    ));
+
+    let deny_admin = RequestRule {
+        action: RequestRuleAction::Deny,
+        domains: Vec::new(),
+        methods: Vec::new(),
+        path_prefix: Some(PathPrefix::new("/admin")?),
+        headers: Vec::new(),
+    };
+    let reordered = PolicyRequestFilter::from_policy(&policy(vec![deny_admin, capped(1, "/upload")?]), &counters)
+        .ok_or("expected a filter")?;
+    assert!(matches!(
+        reordered.decide(&view(&host, &post, "/upload")).await,
+        RequestDecision::DenyWith(_)
+    ));
+
+    let raised =
+        PolicyRequestFilter::from_policy(&policy(vec![capped(2, "/upload")?]), &counters).ok_or("expected a filter")?;
+    assert!(
+        matches!(
+            raised.decide(&view(&host, &post, "/upload")).await,
+            RequestDecision::Allow
+        ),
+        "a changed limit is a new rule with a new count"
+    );
+    Ok(())
+}
+
+/// Denies the first request it sees and allows the rest.
+struct DeniesFirst(std::sync::atomic::AtomicBool);
+
+#[async_trait]
+impl RequestFilter for DeniesFirst {
+    async fn decide(&self, _request: &RequestView<'_>) -> RequestDecision {
+        RequestDecision::from(self.0.swap(true, std::sync::atomic::Ordering::SeqCst))
+    }
+}
+
+#[tokio::test]
+async fn a_capped_request_the_custom_filter_refuses_leaves_the_window_unspent() -> Result<(), Box<dyn std::error::Error>>
+{
+    let host = Host::new("a.test")?;
+    let post = HttpMethod::new("POST")?;
+    let custom: Arc<dyn RequestFilter> = Arc::new(DeniesFirst(Default::default()));
+    let checks = RequestChecks::assembled(
+        &policy(vec![capped(1, "/limited")?]),
+        &Arc::default(),
+        Some(&custom),
+        None,
+        false,
+        None,
+        None,
+    )
+    .ok_or("expected checks")?;
+    let (refused, slot) = checks.decide(&view(&host, &post, "/limited")).await;
+    assert_eq!(refused, RequestDecision::Deny);
+    assert!(slot.is_none());
+    let (allowed, slot) = checks.decide(&view(&host, &post, "/limited")).await;
+    assert_eq!(allowed, RequestDecision::Allow, "the refused request was not counted");
+    slot.ok_or("expected the rule's place")?.commit();
+    let (spent, _) = checks.decide(&view(&host, &post, "/limited")).await;
+    assert!(matches!(spent, RequestDecision::DenyWith(_)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_capped_place_dropped_before_the_request_goes_out_is_given_back() -> Result<(), Box<dyn std::error::Error>> {
+    let host = Host::new("a.test")?;
+    let post = HttpMethod::new("POST")?;
+    let checks = RequestChecks::assembled(
+        &policy(vec![capped(1, "/limited")?]),
+        &Arc::default(),
+        None,
+        None,
+        false,
+        None,
+        None,
+    )
+    .ok_or("expected checks")?;
+    let (allowed, slot) = checks.decide(&view(&host, &post, "/limited")).await;
+    assert_eq!(allowed, RequestDecision::Allow);
+    drop(slot);
+    let (again, slot) = checks.decide(&view(&host, &post, "/limited")).await;
+    assert_eq!(again, RequestDecision::Allow);
+    assert!(slot.is_some());
     Ok(())
 }

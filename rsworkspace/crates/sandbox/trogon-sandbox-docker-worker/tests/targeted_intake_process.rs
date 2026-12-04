@@ -2,6 +2,7 @@
 
 #[path = "targeted_process_support/authority.rs"]
 mod authority;
+mod image_support;
 use authority::*;
 
 use std::collections::BTreeSet;
@@ -15,8 +16,9 @@ use trogon_sandbox_contract::{
     CancelIntent, LeaseId, ProviderDispatchPayload, ProviderKind, SandboxImage, TenantId, WorkerHeartbeat,
 };
 use trogon_sandbox_contract::{
-    DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, ProviderCleanupRequest,
-    ProviderCleanupResponse, ProviderDispatchReply, ProviderLease, WorkerDispatchProtocol, WorkerId,
+    DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, LifecycleEvent, ProviderCleanupRequest,
+    ProviderCleanupResponse, ProviderDispatchReply, ProviderLease, SandboxPhase, TerminalDimension, TerminalId,
+    TerminalOp, TerminalOutput, TerminalRequest, TerminalResponse, WorkerDispatchProtocol, WorkerId,
 };
 use trogon_sandbox_protocol::{AUTH_HEADER, DispatchSigner, OP_LEASE_DISPATCH, VerbScope};
 
@@ -75,6 +77,9 @@ fn granted(reply: ProviderDispatchReply) -> anyhow::Result<ProviderLease> {
         }
         ProviderDispatchReply::NativeRejected { .. } => {
             anyhow::bail!("actual worker rejected native options")
+        }
+        ProviderDispatchReply::Unavailable { .. } => {
+            anyhow::bail!("actual worker could not act on the dispatch")
         }
     }
 }
@@ -216,6 +221,73 @@ async fn retained(native: &Native, grant: &ProviderLease, lease: &LeaseId) -> an
     Ok(())
 }
 
+async fn open_terminal(
+    nats: &Nats,
+    signer: &DispatchSigner,
+    dispatch: &ProviderDispatchPayload,
+) -> anyhow::Result<TerminalId> {
+    let subject = trogon_sandbox_protocol::subjects::provider_terminal(ProviderKind::LocalDocker, &dispatch.lease_id);
+    let terminal_id = TerminalId::new(fresh_id())?;
+    let body = serde_json::to_vec(&TerminalRequest {
+        lease_id: dispatch.lease_id.clone(),
+        terminal_id: terminal_id.clone(),
+        op: TerminalOp::Open {
+            cols: TerminalDimension::new(80)?,
+            rows: TerminalDimension::new(24)?,
+            cmd: vec![],
+            env: Default::default(),
+            cwd: None,
+            resume_from: None,
+        },
+    })?;
+    let headers = headers(signer, &subject, &body, dispatch)?;
+    let reply = nats.client.request_with_headers(subject, headers, body.into()).await?;
+    ensure!(
+        serde_json::from_slice::<TerminalResponse>(&reply.payload)?
+            == TerminalResponse::Opened {
+                terminal_id: terminal_id.clone()
+            },
+        "the worker did not open the assigned lease's terminal"
+    );
+    Ok(terminal_id)
+}
+
+async fn assert_exit_before_reclaim(
+    mut events: async_nats::Subscriber,
+    lease_id: &LeaseId,
+    terminal_id: &TerminalId,
+) -> anyhow::Result<()> {
+    let output = trogon_sandbox_protocol::subjects::terminal_output(terminal_id);
+    let lifecycle = trogon_sandbox_protocol::lifecycle_subject(lease_id);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let mut exited = false;
+        while let Some(event) = events.next().await {
+            if event.subject.as_str() == output
+                && matches!(serde_json::from_slice(&event.payload)?, TerminalOutput::Exit { .. })
+            {
+                exited = true;
+            }
+            if event.subject.as_str() == lifecycle
+                && matches!(
+                    serde_json::from_slice(&event.payload)?,
+                    LifecycleEvent::PhaseStarted {
+                        phase: SandboxPhase::Reclaim,
+                        ..
+                    }
+                )
+            {
+                ensure!(
+                    exited,
+                    "Docker began reclaiming the container before the terminal received Exit"
+                );
+                return Ok(());
+            }
+        }
+        anyhow::bail!("event stream ended before Docker began reclaiming the container")
+    })
+    .await?
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn production_worker_adopts_exact_signed_targeted_assignment_once() -> anyhow::Result<()> {
     let nats = Nats::start().await?;
@@ -236,7 +308,7 @@ async fn production_worker_adopts_exact_signed_targeted_assignment_once() -> any
     nats.client.flush().await?;
     let mut worker = targeted_process_support::worker(&nats, &directory.path().join("state"), &owner, &signer)?;
     let observation = async {
-        let message = tokio::time::timeout(Duration::from_secs(15), heartbeats.next()).await?
+        let message = tokio::time::timeout(targeted_process_support::WORKER_READY_TIMEOUT, heartbeats.next()).await?
             .context("the actual owned Docker worker did not publish a heartbeat")?;
         let heartbeat: WorkerHeartbeat = serde_json::from_slice(&message.payload)?;
         ensure!(heartbeat.provider == ProviderKind::LocalDocker && worker.is_alive()?, "heartbeat did not come from the live owned Docker worker");
@@ -285,6 +357,7 @@ async fn production_worker_adopts_exact_signed_targeted_assignment_once() -> any
         ensure!(replay == grant, "same signed assignment must replay the exact first native grant");
         retained(&native, &grant, &targeted_lease).await?;
 
+        let terminal_id = open_terminal(&nats, &signer, &assigned).await?;
         let mut stale = assigned.clone();
         stale.target.as_mut().context("fixture state not prepared")?.epoch = Some(LeaseEpoch::FIRST);
         let mut foreign = assigned.clone();
@@ -314,10 +387,15 @@ async fn production_worker_adopts_exact_signed_targeted_assignment_once() -> any
                 "stale or foreign targeted cleanup was not explicitly rejected");
             retained(&native, &grant, &targeted_lease).await?;
         }
+        // Subscribe after the refusals. Only the accepted cleanup should close the terminal and start reclaim.
+        // One subscription preserves the publication order across the two subjects.
+        let events = nats.client.subscribe("sandbox.*.*.*").await?;
+        nats.client.flush().await?;
         let response: ProviderCleanupResponse = serde_json::from_value(cleanup(&nats, &signer, &assigned, &target.worker_id).await?)?;
         ensure!(matches!(response, ProviderCleanupResponse::Cleaned { ref identity, intent: CancelIntent::Release }
             if identity.lease_id == targeted_lease && identity.provider == ProviderKind::LocalDocker && identity.target == target),
             "targeted cleanup did not acknowledge the exact signed identity");
+        assert_exit_before_reclaim(events, &targeted_lease, &terminal_id).await?;
         native.wait_absent(grant.sandbox_id.as_str()).await?;
         ensure!(!matches!(dispatch(&nats, &signer, &subject, &assigned).await?, ProviderDispatchReply::Granted(_)), "cleaned assignment replay resurrected native ownership");
         ensure!(native.owned().await?.is_empty(), "cleaned assignment replay created another container");
@@ -361,7 +439,7 @@ async fn assigned_rollback_refuses_before_restoring_or_replacing_exact_native_cu
         let mut heartbeats = nats.client.subscribe(trogon_sandbox_protocol::subjects::worker_heartbeat_filter(ProviderKind::LocalDocker)).await?;
         nats.client.flush().await?;
         worker = Some(targeted_process_support::worker_with_registry(&nats, &state, &owner, &signer, &snapshot.reference.registry)?);
-        let message = tokio::time::timeout(Duration::from_secs(15), heartbeats.next()).await?
+        let message = tokio::time::timeout(targeted_process_support::WORKER_READY_TIMEOUT, heartbeats.next()).await?
             .context("actual assigned-rollback worker heartbeat absent")?;
         let heartbeat: WorkerHeartbeat = serde_json::from_slice(&message.payload)?;
         ensure!(worker.as_mut().context("fixture state not prepared")?.is_alive()? && heartbeat.provider == ProviderKind::LocalDocker
@@ -468,7 +546,7 @@ async fn assigned_rollback_refuses_before_restoring_or_replacing_exact_native_cu
         let native_mutations_unchanged = effects.checkpoint()? == before_effects;
         let cleanup_response: ProviderCleanupResponse = serde_json::from_value(cleanup(&nats, &signer, old, &worker_id).await?)?;
         let cleanup_accepted = exact_cleanup(&cleanup_response, old);
-        let cleanup_native_absent = native.absent(old_grant.sandbox_id.as_str()).await?;
+        let cleanup_native_absent = native.wait_absent(old_grant.sandbox_id.as_str()).await.is_ok();
         let cleanup_replay: ProviderCleanupResponse = serde_json::from_value(cleanup(&nats, &signer, old, &worker_id).await?)?;
         let cleanup_replayed = cleanup_replay == cleanup_response && exact_cleanup(&cleanup_replay, old);
         let sentinel_after_cleanup = sentinel_pin.verify(&native, &docker, &sentinel.lease_id).await.is_ok();
@@ -582,7 +660,7 @@ async fn assigned_lease_cleanup_survives_canonical_fence_loss_without_restoring_
     let mut grants: Vec<(ProviderDispatchPayload, ProviderLease)> = Vec::new();
     let mut fault: Option<CanonicalFenceFault> = None;
     let observed = std::panic::AssertUnwindSafe(async {
-        let message = tokio::time::timeout(Duration::from_secs(15), heartbeats.next()).await?
+        let message = tokio::time::timeout(targeted_process_support::WORKER_READY_TIMEOUT, heartbeats.next()).await?
             .context("actual cleanup-fixture worker heartbeat absent")?;
         let heartbeat: WorkerHeartbeat = serde_json::from_slice(&message.payload)?;
         ensure!(worker.is_alive()? && heartbeat.provider == ProviderKind::LocalDocker
@@ -656,7 +734,7 @@ async fn assigned_lease_cleanup_survives_canonical_fence_loss_without_restoring_
         let foreign_authority_unchanged = before_foreign == before_cleanup;
         let response: ProviderCleanupResponse = serde_json::from_value(cleanup(&nats, &signer, &old, &worker_id).await?)?;
         let cleanup_accepted = exact_cleanup(&response, &old);
-        let old_absent_under_fault = native.absent(old_grant.sandbox_id.as_str()).await?;
+        let old_absent_under_fault = native.wait_absent(old_grant.sandbox_id.as_str()).await.is_ok();
         let replay: ProviderCleanupResponse = serde_json::from_value(cleanup(&nats, &signer, &old, &worker_id).await?)?;
         let exact_cleanup_replayed = exact_cleanup(&replay, &old) && replay == response;
         let sentinel_preserved = sentinel_pin.verify(&native, &docker, &sentinel.lease_id).await.is_ok();
@@ -687,7 +765,7 @@ async fn assigned_lease_cleanup_survives_canonical_fence_loss_without_restoring_
                 .is_ok_and(|response| exact_cleanup(&response, assigned)),
             Err(_) => false,
         };
-        let absent = native.absent(grant.sandbox_id.as_str()).await.unwrap_or(false);
+        let absent = native.wait_absent(grant.sandbox_id.as_str()).await.is_ok();
         physical_cleanup_ok &= cleaned && absent;
     }
     let stopped = worker.stop_gracefully().await;

@@ -1,5 +1,7 @@
 #![cfg(target_os = "linux")]
 
+mod support;
+
 use std::collections::BTreeMap;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -16,7 +18,6 @@ use trogon_sandbox_subprocess_worker::isolation::relay::{RELAY_EXIT_CODE, RelayE
 use trogon_sandbox_subprocess_worker::isolation::{BubblewrapBackend, IsolationBackend};
 use trogon_sandbox_subprocess_worker::lease_proxy::LeaseProxy;
 use trogon_sandbox_subprocess_worker::{EgressPolicy, LaunchSpec};
-use trogon_std::env::{ReadEnv as _, SystemEnv};
 
 fn literal(raw: &str) -> Result<FsPathEntry, Box<dyn std::error::Error>> {
     Ok(FsPathEntry::Literal {
@@ -84,29 +85,7 @@ with open("/workspace/probe.txt", "w") as f:
 "#;
 
 fn tools_available() -> bool {
-    which::which("bwrap").is_ok() && which::which("python3").is_ok()
-}
-
-fn proxy_binary() -> Result<PathBuf, Box<dyn std::error::Error>> {
-    if let Ok(path) = SystemEnv.var("SANDBOX_EGRESS_PROXYD") {
-        return Ok(PathBuf::from(path));
-    }
-    let exe = std::env::current_exe()?;
-    let profile_dir = exe.parent().and_then(Path::parent).ok_or("target profile directory")?;
-    let candidate = profile_dir.join("trogon-sandbox-egress-proxyd");
-    if !candidate.exists() {
-        let status = std::process::Command::new(env!("CARGO"))
-            .args([
-                "build",
-                "-p",
-                "trogon-sandbox-egress-proxy",
-                "--bin",
-                "trogon-sandbox-egress-proxyd",
-            ])
-            .status()?;
-        assert!(status.success(), "building trogon-sandbox-egress-proxyd failed");
-    }
-    Ok(candidate)
+    which::which("bwrap").is_ok() && support::guest_visible_python().is_some()
 }
 
 async fn upstream() -> Result<u16, Box<dyn std::error::Error>> {
@@ -134,7 +113,7 @@ async fn upstream() -> Result<u16, Box<dyn std::error::Error>> {
 fn relay_egress(proxy: &LeaseProxy) -> RelayEgress {
     RelayEgress {
         proxy_socket: proxy.socket().to_path_buf(),
-        relay_binary: PathBuf::from(env!("CARGO_BIN_EXE_trogon-sandbox-subprocess-worker")),
+        relay_binary: support::absolute(env!("CARGO_BIN_EXE_trogon-sandbox-subprocess-worker")),
     }
 }
 
@@ -144,7 +123,7 @@ fn allow_loopback_policy() -> Result<NetworkPolicy, Box<dyn std::error::Error>> 
         allow_ranges: vec![AllowRange::new("127.0.0.1/32")?],
         deny_ranges: vec![],
         denied_domains: vec![],
-        opaque_tunnels: Default::default(),
+        opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Allow,
         request_rules: vec![],
     })
 }
@@ -188,12 +167,12 @@ async fn run_script(
 ) -> Result<BTreeMap<String, String>, Box<dyn std::error::Error>> {
     let ws = tempfile::tempdir()?;
     let port = upstream().await?;
-    let proxy = LeaseProxy::spawn(&proxy_binary()?, &allow_loopback_policy()?).await?;
+    let proxy = LeaseProxy::spawn(&support::proxy_binary()?, &allow_loopback_policy()?).await?;
     let relay = relay_egress(&proxy);
     let backend = BubblewrapBackend::new(which::which("bwrap")?);
     let launch = spec(
         ws.path(),
-        which::which("python3")?,
+        support::guest_visible_python().ok_or("python3")?,
         vec![
             "-c".to_string(),
             script.to_string(),
@@ -362,7 +341,7 @@ async fn relay_death_ends_the_lease() -> Result<(), Box<dyn std::error::Error>> 
         return Ok(());
     }
     let ws = tempfile::tempdir()?;
-    let proxy = LeaseProxy::spawn(&proxy_binary()?, &allow_loopback_policy()?).await?;
+    let proxy = LeaseProxy::spawn(&support::proxy_binary()?, &allow_loopback_policy()?).await?;
     let relay = relay_egress(&proxy);
     let backend = BubblewrapBackend::new(which::which("bwrap")?);
     let launch = spec(ws.path(), which::which("sleep")?, vec!["300".to_string()], relay, None);
@@ -396,7 +375,7 @@ async fn relay_death_ends_the_lease() -> Result<(), Box<dyn std::error::Error>> 
 
 #[tokio::test]
 async fn the_lease_proxy_is_private_to_its_owner() -> Result<(), Box<dyn std::error::Error>> {
-    let proxy = LeaseProxy::spawn(&proxy_binary()?, &allow_loopback_policy()?).await?;
+    let proxy = LeaseProxy::spawn(&support::proxy_binary()?, &allow_loopback_policy()?).await?;
     let socket_mode = std::fs::metadata(proxy.socket())?.permissions().mode() & 0o777;
     let dir_mode = std::fs::metadata(proxy.socket().parent().ok_or("socket directory")?)?
         .permissions()
@@ -414,7 +393,7 @@ async fn denied_writes_are_reported_while_the_payload_runs_behind_the_relay() ->
         return Ok(());
     }
     let ws = tempfile::tempdir()?;
-    let proxy = LeaseProxy::spawn(&proxy_binary()?, &allow_loopback_policy()?).await?;
+    let proxy = LeaseProxy::spawn(&support::proxy_binary()?, &allow_loopback_policy()?).await?;
     let (denials, mut receiver) = FsDenialSink::channel();
     let mut launch = spec(
         ws.path(),
@@ -427,8 +406,9 @@ async fn denied_writes_are_reported_while_the_payload_runs_behind_the_relay() ->
         Some(fs_policy()?),
     );
     launch.fs_denials = Some(denials);
-    let backend = BubblewrapBackend::new(which::which("bwrap")?)
-        .with_observer(PathBuf::from(env!("CARGO_BIN_EXE_trogon-sandbox-subprocess-worker")));
+    let backend = BubblewrapBackend::new(which::which("bwrap")?).with_observer(support::absolute(env!(
+        "CARGO_BIN_EXE_trogon-sandbox-subprocess-worker"
+    )));
 
     let launched = backend.launch(&launch).await?;
     drop(launch);

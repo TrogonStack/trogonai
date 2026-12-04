@@ -10,6 +10,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
+use tower::ServiceExt;
 use trogon_sandbox_actor_agent::{
     AGENT_MIN_PROTOCOL_VERSION_HEADER, AGENT_PROTOCOL_VERSION_HEADER, ActorIdentity, ActorIdentitySource, AgentState,
     BIND_PATH, BindLeaseResponse, EXEC_PATH, EntropyReseeder, ExecFrame, FILES_READ_PATH, FILES_WRITE_PATH,
@@ -38,10 +39,14 @@ impl Drop for Agent {
 
 impl Agent {
     async fn start(state: AgentState) -> Result<Self, Box<dyn Error>> {
+        Self::start_with(router(Arc::new(state))).await
+    }
+
+    async fn start_with(app: axum::Router) -> Result<Self, Box<dyn Error>> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let base = format!("http://{}", listener.local_addr()?);
         let cancel = CancellationToken::new();
-        tokio::spawn(serve(listener, router(Arc::new(state)), cancel.clone()));
+        tokio::spawn(serve(listener, app, cancel.clone()));
         Ok(Self {
             base,
             client: Client::new(),
@@ -369,13 +374,36 @@ async fn unmatched_paths_reverse_proxy_to_the_exposed_port() -> TestResult {
     let agent = Agent::with_identity(dir.path().join("actor-id")).await?;
     let upstream = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let port = upstream.local_addr()?.port();
-    let app = axum::Router::new().route("/hello", axum::routing::get(|| async { "from the workload" }));
+    let app = axum::Router::new().fallback(|| async { "from the workload" });
     tokio::spawn(serve(upstream, app, agent.cancel.clone()));
     let body = json!({"lease_id": "01J0", "exposed_port": port});
     assert_eq!(agent.post(BIND_PATH, &body).await?.status(), 204);
     let proxied = agent.get("/hello").await?;
     assert_eq!(proxied.status(), 200);
     assert_eq!(proxied.text().await?, "from the workload");
+    for path in ["/_sandbox", "/_sandbox/unknown"] {
+        assert_eq!(agent.get(path).await?.status(), 404);
+    }
+    let control = AgentState::new(ActorIdentitySource::new(dir.path().join("actor-id")));
+    let control = Agent::start_with(trogon_sandbox_actor_agent::vsock_router(Arc::new(control))).await?;
+    assert_eq!(control.post(BIND_PATH, &body).await?.status(), 204);
+    assert_eq!(control.get("/hello").await?.status(), 404);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_upload_declared_over_the_control_limit_is_refused_before_reading() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let agent = AgentState::new(ActorIdentitySource::new(directory.path().join("actor-id")));
+    let request = axum::http::Request::post(FILES_WRITE_PATH)
+        .header(WORKER_PROTOCOL_VERSION_HEADER, GUEST_PROTOCOL_VERSION)
+        .header(
+            axum::http::header::CONTENT_LENGTH,
+            trogon_sandbox_protocol::nats_transfer::MAX_TRANSFER_BYTES + 1,
+        )
+        .body(axum::body::Body::empty())?;
+    let response = router(Arc::new(agent)).oneshot(request).await?;
+    assert_eq!(response.status(), axum::http::StatusCode::PAYLOAD_TOO_LARGE);
     Ok(())
 }
 
@@ -440,6 +468,25 @@ async fn a_malformed_version_header_is_refused() -> TestResult {
         .client
         .get(&url)
         .header(WORKER_PROTOCOL_VERSION_HEADER, "abc")
+        .send()
+        .await?;
+    assert_eq!(response.status(), 426);
+    let failure = GuestCallFailure::from_http(426, &response.bytes().await?);
+    assert_eq!(failure, GuestCallFailure::Refused(GuestProtocolError::VersionMalformed));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_version_header_that_is_not_text_is_refused_even_when_nothing_is_required() -> TestResult {
+    let (agent, _dir) = agent_requiring(0).await?;
+    let url = format!("{}{IDENTITY_PATH}", agent.base);
+    let response = agent
+        .client
+        .get(&url)
+        .header(
+            WORKER_PROTOCOL_VERSION_HEADER,
+            reqwest::header::HeaderValue::from_bytes(&[0xff, 0xfe])?,
+        )
         .send()
         .await?;
     assert_eq!(response.status(), 426);

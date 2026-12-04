@@ -6,10 +6,11 @@ use crate::host_kind::{HostClassification, HostKind};
 use std::net::IpAddr;
 
 use ipnet::IpNet;
-use trogon_sandbox_contract::{AllowRange, DomainRule, DomainRuleAction, IpRange, NetworkPolicy};
+use trogon_sandbox_contract::{AllowRange, DomainRule, DomainRuleAction, EgressAllowance, IpRange, NetworkPolicy};
 use trogon_sandbox_contract::{DeniedDomain, DomainPattern, Host, Port};
 use trogon_sandbox_protocol::{denied_domain_matches, exact_denied_domain, exact_pattern, pattern_matches};
 
+use crate::fold_mapped::fold_mapped;
 use crate::resolve::embedded_ipv4;
 
 /// Outcome of evaluating a [`NetworkPolicy`] against a connection attempt.
@@ -25,12 +26,13 @@ impl Decision {
     }
 }
 
-/// What a policy says about a destination. `Unlisted` means no rule allows
+/// What a policy says about a destination. `Allow` carries the matched
+/// domain rule's action and what let the destination through. `Unlisted` means no rule allows
 /// it and none denies it: the default deny applies unless a decider rules on
 /// it. `Deny` is final, whoever is asking.
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub enum Ruling {
-    Allow(Option<DomainRuleAction>),
+    Allow(Option<DomainRuleAction>, Box<EgressAllowance>),
     Deny,
     Unlisted,
 }
@@ -38,7 +40,7 @@ pub enum Ruling {
 impl Ruling {
     fn default_deny(self) -> (Decision, Option<DomainRuleAction>) {
         match self {
-            Ruling::Allow(action) => (Decision::Allow, action),
+            Ruling::Allow(action, _) => (Decision::Allow, action),
             Ruling::Deny | Ruling::Unlisted => (Decision::Deny, None),
         }
     }
@@ -70,7 +72,7 @@ pub fn decide_with_action(
 /// tell a destination the policy forbids from one it simply does not list.
 pub fn rule(policy: &NetworkPolicy, sni: Option<&str>, dest_ip: IpAddr, dest_port: u16) -> Ruling {
     match policy {
-        NetworkPolicy::AllowAll => Ruling::Allow(None),
+        NetworkPolicy::AllowAll => Ruling::Allow(None, Box::new(EgressAllowance::AllowAll)),
         NetworkPolicy::DenyAll => Ruling::Deny,
         NetworkPolicy::UserDefined {
             rules,
@@ -98,12 +100,10 @@ pub fn rule(policy: &NetworkPolicy, sni: Option<&str>, dest_ip: IpAddr, dest_por
 /// deny ranges and allow ranges apply. An IP literal is decided in full here.
 pub fn decide_host(policy: &NetworkPolicy, host: &Host, port: u16) -> Decision {
     match rule_host(policy, host, port) {
-        Ruling::Allow(_) => Decision::Allow,
+        Ruling::Allow(..) => Decision::Allow,
         Ruling::Deny => Decision::Deny,
-        Ruling::Unlisted => match (policy, host.kind()) {
-            (NetworkPolicy::UserDefined { allow_ranges, .. }, HostKind::Domain(_)) if !allow_ranges.is_empty() => {
-                Decision::Allow
-            }
+        Ruling::Unlisted => match host.kind() {
+            HostKind::Domain(_) if allows_by_address(policy, port) => Decision::Allow,
             _ => Decision::Deny,
         },
     }
@@ -113,7 +113,7 @@ pub fn decide_host(policy: &NetworkPolicy, host: &Host, port: u16) -> Decision {
 /// leniency for names: a name no rule lists is `Unlisted`.
 pub fn rule_host(policy: &NetworkPolicy, host: &Host, port: u16) -> Ruling {
     match policy {
-        NetworkPolicy::AllowAll => Ruling::Allow(None),
+        NetworkPolicy::AllowAll => Ruling::Allow(None, Box::new(EgressAllowance::AllowAll)),
         NetworkPolicy::DenyAll => Ruling::Deny,
         NetworkPolicy::UserDefined {
             rules,
@@ -130,7 +130,7 @@ pub fn rule_host(policy: &NetworkPolicy, host: &Host, port: u16) -> Ruling {
                 {
                     Ruling::Deny
                 } else if let Some(rule) = rules.iter().find(|rule| domain_matches(&rule.domain, host, port)) {
-                    Ruling::Allow(Some(rule.action.clone()))
+                    allowed_by_rule(rule)
                 } else {
                     Ruling::Unlisted
                 }
@@ -140,9 +140,15 @@ pub fn rule_host(policy: &NetworkPolicy, host: &Host, port: u16) -> Ruling {
 }
 
 /// Whether resolving a name the policy does not list can still end in an
-/// allow, because an allow range might cover the address it resolves to.
-pub fn allows_by_address(policy: &NetworkPolicy) -> bool {
-    matches!(policy, NetworkPolicy::UserDefined { allow_ranges, .. } if !allow_ranges.is_empty())
+/// allow on `port`, because an allow range open on that port might cover the
+/// address it resolves to. When none can, the name is refused unresolved: a
+/// DNS query for a name about to be denied would carry the name, and anything
+/// a workload encoded in it, to whoever answers for its zone.
+pub fn allows_by_address(policy: &NetworkPolicy, port: u16) -> bool {
+    matches!(
+        policy,
+        NetworkPolicy::UserDefined { allow_ranges, .. } if allow_ranges.iter().any(|range| range.allows_port(port))
+    )
 }
 
 /// Whether the policy forbids dialing `addr` on `port` whatever name led
@@ -159,7 +165,7 @@ pub fn refuses_address(policy: &NetworkPolicy, addr: IpAddr, port: u16) -> bool 
     let carried = embedded_ipv4(addr).map(IpAddr::V4);
     std::iter::once(addr).chain(carried).any(|candidate| {
         let host = Host::from(candidate);
-        any_range_contains(deny_ranges, candidate)
+        addresses_contain(deny_ranges, candidate)
             || denied_domains
                 .iter()
                 .any(|denied| denied_domain_matches(denied, &host, port))
@@ -225,7 +231,7 @@ fn decide_user_defined(
     dest_ip: IpAddr,
     dest_port: u16,
 ) -> Ruling {
-    if any_range_contains(deny_ranges, dest_ip) {
+    if addresses_contain(deny_ranges, dest_ip) {
         return Ruling::Deny;
     }
 
@@ -245,17 +251,25 @@ fn decide_user_defined(
     }
 
     if let Some(rule) = first_matching_rule(rules, sni_host.as_ref(), &dest_host, dest_port) {
-        return Ruling::Allow(Some(rule.action.clone()));
+        return allowed_by_rule(rule);
     }
 
-    if allow_ranges
+    match allow_ranges
         .iter()
-        .any(|range| range.allows_port(dest_port) && ip_range_contains(range.cidr(), dest_ip))
+        .find(|range| range.allows_port(dest_port) && ip_range_contains(range.cidr(), dest_ip))
     {
-        return Ruling::Allow(None);
+        Some(range) => Ruling::Allow(None, Box::new(EgressAllowance::AllowRange { range: range.clone() })),
+        None => Ruling::Unlisted,
     }
+}
 
-    Ruling::Unlisted
+fn allowed_by_rule(rule: &DomainRule) -> Ruling {
+    Ruling::Allow(
+        Some(rule.action.clone()),
+        Box::new(EgressAllowance::DomainRule {
+            domain: rule.domain.clone(),
+        }),
+    )
 }
 
 fn first_matching_rule<'a>(
@@ -284,13 +298,6 @@ pub fn allow_rests_on_sni(policy: &NetworkPolicy, sni: Option<&str>, dest_ip: Ip
         .is_some_and(|rule| domain_matches(&rule.domain, &sni_host, dest_port))
 }
 
-/// Whether any of `ranges` covers `ip`, read as the IPv4 address it spells
-/// when it is an IPv4-mapped IPv6 address.
-pub fn addresses_contain(ranges: &[IpRange], ip: IpAddr) -> bool {
-    let folded = crate::fold_mapped::fold_mapped(ip);
-    any_range_contains(ranges, ip) || any_range_contains(ranges, folded)
-}
-
 /// Whether the policy names `ip` itself as allowed on `port`: an allow range of
 /// exactly that one address, or an exact rule for the address literal. An allow like
 /// that does not depend on which name the client presented.
@@ -301,7 +308,7 @@ pub fn address_allowed_exactly(policy: &NetworkPolicy, ip: IpAddr, port: u16) ->
     else {
         return matches!(policy, NetworkPolicy::AllowAll);
     };
-    let ip = crate::fold_mapped::fold_mapped(ip);
+    let ip = fold_mapped(ip);
     let single = allow_ranges.iter().any(|range| {
         let cidr = range.cidr();
         range.allows_port(port)
@@ -314,12 +321,17 @@ pub fn address_allowed_exactly(policy: &NetworkPolicy, ip: IpAddr, port: u16) ->
             .any(|rule| domain_matches(&rule.domain, &Host::from(ip), port))
 }
 
-fn any_range_contains(ranges: &[IpRange], ip: IpAddr) -> bool {
+/// Whether any of `ranges` covers `ip`; see [`ip_range_contains`].
+pub fn addresses_contain(ranges: &[IpRange], ip: IpAddr) -> bool {
     ranges.iter().any(|range| ip_range_contains(range, ip))
 }
 
+/// Whether `range` covers `ip`, reading an IPv4-mapped IPv6 address as the
+/// IPv4 address it spells. An IPv4-mapped range is already the IPv4 range it
+/// spells (see [`IpRange`]), so `::ffff:10.0.0.0/104` holds `10.0.0.5` and
+/// `10.0.0.0/8` holds `::ffff:10.0.0.5`.
 fn ip_range_contains(range: &IpRange, ip: IpAddr) -> bool {
-    IpNet::new(range.address(), range.prefix_len()).is_ok_and(|net| net.contains(&ip))
+    IpNet::new(range.address(), range.prefix_len()).is_ok_and(|net| net.contains(&ip) || net.contains(&fold_mapped(ip)))
 }
 
 /// Matches a pattern against a canonical destination host and port. A pattern
@@ -331,5 +343,7 @@ pub fn domain_matches(pattern: &DomainPattern, host: &Host, port: u16) -> bool {
     pattern_matches(pattern, host, port)
 }
 
+#[cfg(test)]
+mod amended_tests;
 #[cfg(test)]
 mod tests;

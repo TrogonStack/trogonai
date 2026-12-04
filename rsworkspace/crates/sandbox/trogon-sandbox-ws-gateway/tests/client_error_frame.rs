@@ -48,6 +48,10 @@ fn every_client_failure_has_a_stable_code() -> TestResult {
         ),
         (ClientError::FileNotFound("/a".to_string()), "not_found"),
         (
+            ClientError::UndecodableTerminalFrame("bad frame".to_string()),
+            "undecodable_terminal_frame",
+        ),
+        (
             ClientError::EditRejected {
                 occurrences: 2,
                 expected: 1,
@@ -74,6 +78,15 @@ fn a_denial_carries_its_lease_provider_and_retry_delay() -> TestResult {
     assert_eq!(waking["retry_after_ms"], 250);
     assert!(waking["kind"].is_string());
     assert!(waking["retryable"].is_boolean());
+
+    let launching = error_of(&ClientError::Denied(LeaseError::LeaseLaunching {
+        lease_id: LeaseId::new("lease-2"),
+        retry_after_ms: 1000,
+    }))?;
+    assert_eq!(launching["lease_id"], "lease-2");
+    assert_eq!(launching["retry_after_ms"], 1000);
+    assert_eq!(launching["kind"], "lease_launching");
+    assert_eq!(launching["retryable"], true);
 
     let rejected = error_of(&ClientError::Denied(LeaseError::ProviderRejectedDispatch {
         provider: ProviderKind::Fly,

@@ -12,6 +12,7 @@ use trogon_sandbox_contract::{
 use trogon_sandbox_protocol::AttemptLedger;
 use trogon_sandbox_protocol::{AUTH_HEADER, DispatchSigner, OP_LEASE_DISPATCH, VerbScope};
 
+mod image_support;
 mod inspect_failure_support;
 mod targeted_process_support;
 use inspect_failure_support::{Proxy, Worker};
@@ -37,7 +38,7 @@ async fn heartbeat(
     sub: &mut async_nats::Subscriber,
     worker: &mut Worker,
 ) -> anyhow::Result<WorkerHeartbeat> {
-    let message = tokio::time::timeout(Duration::from_secs(15), sub.next())
+    let message = tokio::time::timeout(targeted_process_support::WORKER_READY_TIMEOUT, sub.next())
         .await?
         .context("actual fault-fixture worker heartbeat absent")?;
     let heartbeat: WorkerHeartbeat = serde_json::from_slice(&message.payload)?;

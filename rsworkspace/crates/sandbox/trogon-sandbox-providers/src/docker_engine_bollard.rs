@@ -14,13 +14,9 @@ use bollard::query_parameters::{
 use bollard::{API_DEFAULT_VERSION, Docker, body_full};
 use bytes::Bytes;
 use futures::StreamExt;
-use http_body_util::{BodyExt, Full};
-use hyper::{Method, Request};
-use hyper_util::client::legacy::Client;
-use hyper_util::rt::TokioExecutor;
-use hyperlocal::UnixConnector;
+use trogon_std::env::{ReadEnv, SystemEnv};
 
-use crate::docker::constants::{DEFAULT_DOCKER_SOCKET, ENGINE_API_VERSION, REQUEST_TIMEOUT_SECS};
+use crate::docker::constants::{DEFAULT_DOCKER_SOCKET, REQUEST_TIMEOUT_SECS};
 use crate::{
     CheckpointCreateSpec, CheckpointRestoreSpec, ContainerRunSpec, ContainerStartResult, DockerEngine, DockerError,
     InspectStatus,
@@ -45,17 +41,22 @@ where
 
 pub struct BollardEngine {
     client: Docker,
-    socket_path: PathBuf,
+    socket_path: Option<PathBuf>,
+    checkpoint_mount_root: PathBuf,
 }
 
 impl BollardEngine {
     /// Connects the way the Docker CLI does (`DOCKER_HOST`, then the default socket).
-    /// Checkpoint restores always go to the default socket.
     pub fn connect() -> Result<Self, DockerError> {
-        let client = Docker::connect_with_defaults().map_err(DockerError::Connect)?;
+        let host = SystemEnv
+            .var("DOCKER_HOST")
+            .unwrap_or_else(|_| format!("unix://{DEFAULT_DOCKER_SOCKET}"));
+        let socket_path = host.strip_prefix("unix://").map(PathBuf::from);
+        let client = Docker::connect_with_host(&host).map_err(DockerError::Connect)?;
         Ok(Self {
             client,
-            socket_path: PathBuf::from(DEFAULT_DOCKER_SOCKET),
+            socket_path,
+            checkpoint_mount_root: std::env::temp_dir(),
         })
     }
 
@@ -68,7 +69,17 @@ impl BollardEngine {
         })?;
         let client =
             Docker::connect_with_unix(path, REQUEST_TIMEOUT_SECS, API_DEFAULT_VERSION).map_err(DockerError::Connect)?;
-        Ok(Self { client, socket_path })
+        Ok(Self {
+            client,
+            socket_path: Some(socket_path),
+            checkpoint_mount_root: std::env::temp_dir(),
+        })
+    }
+
+    /// The worker can keep restore mounts under its own private state directory.
+    pub fn with_checkpoint_mount_root(mut self, root: PathBuf) -> Self {
+        self.checkpoint_mount_root = root;
+        self
     }
 
     pub fn client(&self) -> &Docker {
@@ -173,51 +184,25 @@ impl BollardEngine {
         let info = self.client.info().await.map_err(DockerError::api("info"))?;
         Ok(info.experimental_build.unwrap_or(false))
     }
-
-    /// POST `/containers/{id}/start?checkpoint=...&checkpoint-dir=...`
-    async fn start_container_with_checkpoint(
-        &self,
-        container_id: &str,
-        spec: &CheckpointRestoreSpec,
-    ) -> Result<(), DockerError> {
-        let query = serde_urlencoded::to_string([
-            ("checkpoint", spec.checkpoint_id.as_str()),
-            ("checkpoint-dir", spec.checkpoint_dir.as_str()),
-        ])
-        .map_err(DockerError::CheckpointQuery)?;
-        let path = format!("/{ENGINE_API_VERSION}/containers/{container_id}/start?{query}");
-
-        let client: Client<UnixConnector, Full<Bytes>> = Client::builder(TokioExecutor::new()).build(UnixConnector);
-        let request = Request::builder()
-            .method(Method::POST)
-            .uri(hyperlocal::Uri::new(&self.socket_path, &path))
-            .body(Full::new(Bytes::new()))
-            .map_err(DockerError::CheckpointRequestBuild)?;
-
-        let response = client.request(request).await.map_err(DockerError::CheckpointRequest)?;
-        let status = response.status();
-        if !status.is_success() {
-            let body = response
-                .into_body()
-                .collect()
-                .await
-                .map(|b| String::from_utf8_lossy(&b.to_bytes()).into_owned())
-                .unwrap_or_default();
-            return Err(DockerError::CheckpointRejected { status, body });
-        }
-        Ok(())
-    }
 }
+
+mod checkpoint;
 
 #[async_trait]
 impl DockerEngine for BollardEngine {
     async fn create_and_start(&self, spec: ContainerRunSpec) -> Result<ContainerStartResult, DockerError> {
         let exposed_ports = spec.exposed_ports.clone();
         let container_id = self.create_container_stopped(spec).await?;
-        self.client
+        if let Err(source) = self
+            .client
             .start_container(&container_id, None::<StartContainerOptions>)
             .await
-            .map_err(DockerError::api("start_container"))?;
+        {
+            if let Err(cleanup) = self.remove(&container_id).await {
+                tracing::warn!(%container_id, %cleanup, "failed to remove container after start failure");
+            }
+            return Err(DockerError::api("start_container")(source));
+        }
 
         let port_endpoints = if exposed_ports.is_empty() {
             HashMap::new()
@@ -240,6 +225,23 @@ impl DockerEngine for BollardEngine {
         })
     }
 
+    async fn ensure_image(&self, image: &str) -> Result<(), DockerError> {
+        match self.client.inspect_image(image).await {
+            Ok(_) => Ok(()),
+            Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => {
+                // The Engine API, unlike `docker run`, never pulls on its own. The daemon pulls through
+                // its own registry mirror and credentials.
+                let options = CreateImageOptionsBuilder::default().from_image(image).build();
+                let mut stream = self.client.create_image(Some(options), None, None);
+                while let Some(progress) = stream.next().await {
+                    progress.map_err(DockerError::api("create_image pull"))?;
+                }
+                Ok(())
+            }
+            Err(error) => Err(DockerError::api("inspect_image")(error)),
+        }
+    }
+
     async fn create_container_stopped(&self, spec: ContainerRunSpec) -> Result<String, DockerError> {
         let options = CreateContainerOptionsBuilder::default().name(&spec.name).build();
 
@@ -250,6 +252,10 @@ impl DockerEngine for BollardEngine {
             .map_err(DockerError::api("create_container"))?;
 
         Ok(create.id)
+    }
+
+    async fn create_checkpoint_target(&self, spec: ContainerRunSpec) -> Result<String, DockerError> {
+        self.create_restore_target(spec).await
     }
 
     async fn inspect(&self, container_id: &str) -> Result<InspectStatus, DockerError> {
@@ -281,13 +287,17 @@ impl DockerEngine for BollardEngine {
             .await
         {
             Ok(()) => Ok(()),
-            Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => Ok(()),
+            // 409: the container exists but is not running, so there is nothing left to kill.
+            Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 404 | 409, ..
+            }) => Ok(()),
             Err(error) => Err(DockerError::api("kill_container")(error)),
         }
     }
 
-    async fn list_by_label(&self, key: &str, value: &str) -> Result<Vec<String>, DockerError> {
-        let filters = HashMap::from([("label".to_string(), vec![format!("{key}={value}")])]);
+    async fn list_by_labels(&self, labels: &[(&str, &str)]) -> Result<Vec<String>, DockerError> {
+        let wanted = labels.iter().map(|(key, value)| format!("{key}={value}")).collect();
+        let filters = HashMap::from([("label".to_string(), wanted)]);
         let options = ListContainersOptionsBuilder::default()
             .all(true)
             .filters(&filters)
@@ -300,10 +310,11 @@ impl DockerEngine for BollardEngine {
         Ok(listed
             .into_iter()
             .filter(|c| {
-                c.labels
-                    .as_ref()
-                    .and_then(|labels| labels.get(key))
-                    .is_some_and(|v| v == value)
+                c.labels.as_ref().is_some_and(|carried| {
+                    labels
+                        .iter()
+                        .all(|(key, value)| carried.get(*key).is_some_and(|v| v == value))
+                })
             })
             .filter_map(|c| c.id)
             .collect())
@@ -367,6 +378,9 @@ impl DockerEngine for BollardEngine {
         container_id: &str,
         spec: &CheckpointCreateSpec,
     ) -> Result<(), DockerError> {
+        if self.socket_path.is_none() {
+            return Err(DockerError::CheckpointDaemonNotLocal);
+        }
         std::fs::create_dir_all(&spec.checkpoint_dir).map_err(|source| DockerError::CheckpointDir {
             dir: spec.checkpoint_dir.clone(),
             source,

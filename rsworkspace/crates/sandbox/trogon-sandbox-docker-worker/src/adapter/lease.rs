@@ -5,14 +5,30 @@ impl DockerWorkerProvider {
         &'a self,
         lease_id: &'a LeaseId,
     ) -> futures::future::BoxFuture<'a, anyhow::Result<()>> {
+        self.cancel_locked_with(lease_id, super::deferred_removal::Removal::Confirm)
+    }
+
+    /// Releases `lease_id`, tearing its container down by `removal`. A warm-pool
+    /// recycle resets the container in place and never removes it.
+    pub(super) fn cancel_locked_with<'a>(
+        &'a self,
+        lease_id: &'a LeaseId,
+        removal: super::deferred_removal::Removal,
+    ) -> futures::future::BoxFuture<'a, anyhow::Result<()>> {
         Box::pin(async move {
             let Some(active) = self.active.lock().await.get(lease_id.as_str()).cloned() else {
                 return Ok(());
             };
-            if self.container_is_paused(&active.container_id).await.unwrap_or(false) {
-                self.docker.unpause_container(&active.container_id).await?;
+            // A container that will not unpause is still torn down, never recycled,
+            // so a stuck pause cannot keep the lease registered.
+            let mut recyclable = active.warm_pool_eligible;
+            if self.container_is_paused(&active.container_id).await.unwrap_or(false)
+                && let Err(error) = self.docker.unpause_container(&active.container_id).await
+            {
+                warn!(lease_id = %lease_id, %error, "could not unpause container before teardown");
+                recyclable = false;
             }
-            let result = if active.warm_pool_eligible {
+            let result = if recyclable {
                 if let (Some(digest), Some(reference)) =
                     (active.snapshot_digest.clone(), active.snapshot_reference.clone())
                 {
@@ -31,17 +47,19 @@ impl DockerWorkerProvider {
                     )
                     .await
                 } else {
-                    self.teardown_container(lease_id, &active.container_id, active.sidecar_id.as_deref())
+                    self.teardown_container_with(lease_id, &active.container_id, active.sidecar_id.as_deref(), removal)
                         .await
                 }
             } else {
-                self.teardown_container(lease_id, &active.container_id, active.sidecar_id.as_deref())
+                self.teardown_container_with(lease_id, &active.container_id, active.sidecar_id.as_deref(), removal)
                     .await
             };
             if result.is_ok() {
                 self.forget_executions(lease_id).await;
                 self.rollback_state.forget(lease_id).await;
                 self.active.lock().await.remove(lease_id.as_str());
+                // After the lease is gone: the exit watcher reads the mark first.
+                self.tearing_down.lock().await.remove(&active.container_id);
                 self.authority_paused
                     .lock()
                     .await
@@ -62,6 +80,10 @@ impl DockerWorkerProvider {
         assignment: Option<&trogon_sandbox_contract::LeaseAttemptIdentity>,
     ) -> anyhow::Result<ProviderLease> {
         trogon_sandbox_protocol::reject_unsupported_privileged(&req.spec, &crate::profile::PROFILE)?;
+        #[cfg(unix)]
+        if let Some(slots) = &self.workspace_slots {
+            slots.check_external_mount(req.spec.workspace())?;
+        }
         // Refuse bad native options before any image pull or container work.
         let native_hardening = hardening_with_native(self.inner.hardening(), req.native.as_ref())?;
         let browser = crate::browser::admit_browser(req, self.browser_support.as_ref(), self.inner.hardening())?;
@@ -115,11 +137,12 @@ impl DockerWorkerProvider {
                 ActiveDockerLease {
                     runtime_mount: None,
                     registration_id,
-                    dispatch_target: None,
+                    dispatch_target: assignment.map(|identity| identity.target.clone()),
                     dispatch_target_bound: false,
                     container_id: warm.container_id.clone(),
                     snapshot_digest: Some(reference.digest.clone()),
                     snapshot_reference: Some(reference.clone()),
+                    checkpoint_image: None,
                     memory_mib: req.spec.memory_mib().get(),
                     cpu,
                     policy_file_path: None,
@@ -182,6 +205,19 @@ impl DockerWorkerProvider {
         let cpu = lease_cpus(&req.spec);
 
         let mut spec = translate_lease_request_to_sandbox_spec(&prepared, lease_id)?;
+        #[cfg(unix)]
+        let reservation = match &self.workspace_slots {
+            Some(slots) => slots.prepare(req, assignment, &self.docker).await?,
+            None => None,
+        };
+        #[cfg(unix)]
+        if let Some(reservation) = &reservation {
+            spec.clone = None;
+            spec.host_mount = Some(trogon_sandbox_providers::HostMount {
+                path: reservation.path.clone(),
+                access: HostMountAccess::ReadOnly,
+            });
+        }
         if let Some(browser) = browser.as_ref() {
             spec.image = trogon_sandbox_providers::ImageRef::new(browser.image_id.clone());
             spec.user = Some(browser.user.clone());
@@ -199,6 +235,14 @@ impl DockerWorkerProvider {
             (handles, binds)
         };
         spec.extra_binds = fuse_binds;
+        #[cfg(unix)]
+        if let Some(objects) = reservation.as_ref().and_then(|slot| slot.shared_objects.as_ref()) {
+            spec.extra_binds.push(format!(
+                "{}:{}:ro",
+                objects.display(),
+                trogon_sandbox_workspace_slots::SHARED_OBJECTS_MOUNT_PATH
+            ));
+        }
         if let Some(mount) = &runtime_mount {
             spec.extra_binds.push(mount.binding());
         }
@@ -217,7 +261,8 @@ impl DockerWorkerProvider {
         let inner = self
             .inner
             .with_lifecycle_emitter(Some(Arc::clone(&lifecycle) as _))
-            .with_hardening(hardening);
+            .with_hardening(hardening)
+            .with_attempt(assignment.map(|identity| identity.target.attempt_id.clone()));
         let requested_boot_mode = spec.boot_mode;
         let launched = crate::launch_guard::launch_alive(requested_boot_mode, |boot_mode| {
             let mut spec = spec.clone();
@@ -265,15 +310,16 @@ impl DockerWorkerProvider {
             ActiveDockerLease {
                 runtime_mount: runtime_mount.clone(),
                 registration_id: registration_id.clone(),
-                dispatch_target: None,
+                dispatch_target: assignment.map(|identity| identity.target.clone()),
                 dispatch_target_bound: false,
                 container_id: sandbox_id.clone(),
                 snapshot_digest: snapshot_digest.clone(),
                 snapshot_reference: snapshot_meta.map(|(_, reference)| reference),
+                checkpoint_image: None,
                 memory_mib: req.spec.memory_mib().get(),
                 cpu,
                 policy_file_path,
-                sidecar_id,
+                sidecar_id: sidecar_id.clone(),
                 exposed_port_endpoints,
                 warm_pool_eligible,
                 request: Box::new(req.clone()),
@@ -283,12 +329,29 @@ impl DockerWorkerProvider {
             lease_id,
             &registration_id,
             &sandbox_id,
-            self.inner.owner_labels("workload", Some(lease_id.as_str())),
+            self.inner.owner_labels(
+                "workload",
+                Some(lease_id.as_str()),
+                assignment.map(|identity| identity.target.attempt_id.as_str()),
+            ),
             req.spec.memory_mib().get(),
             cpu,
             snapshot_digest,
         )
         .await?;
+        #[cfg(unix)]
+        if let (Some(slots), Some(reservation), Some(assignment)) = (&self.workspace_slots, reservation, assignment) {
+            slots
+                .record_launch(
+                    &self.docker,
+                    assignment,
+                    &req.tenant,
+                    &reservation,
+                    &sandbox_id,
+                    sidecar_id.as_deref(),
+                )
+                .await?;
+        }
         let receipt = self
             .retain_allocated_assignment(lease_id, &sandbox_id, assignment)
             .await?;

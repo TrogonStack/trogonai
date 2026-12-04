@@ -1,6 +1,6 @@
 # Run a sandbox on Agent Substrate v1
 
-This guide targets Agent Substrate `v1.0.0`, the `substrate.ateapi.v1` contract pinned in `rsworkspace/crates/sandbox/trogon-sandbox-substrate-worker/proto`. It describes the adapter configuration. Validate it against your intended cluster before rollout. The contract the adapter relies on is in [Agent Substrate v1 adapter contract](../../reference/sandbox/substrate-v1-contract.md).
+This guide targets Agent Substrate `v1.0.1`, the `substrate.ateapi.v1` contract pinned in `.config/buf/substrate-worker.buf.gen.yaml`. It describes the adapter configuration. Validate it against your intended cluster before rollout. The contract the adapter relies on is in [Agent Substrate v1 adapter contract](../../reference/sandbox/substrate-v1-contract.md).
 
 ## Prepare the cluster and images
 
@@ -51,16 +51,19 @@ cargo run -p trogon-sandbox-substrate-worker -- \
 
 The TLS flags use the environment names shown in the command above. Explicit worker identity uses `SANDBOX_SUBSTRATE_WORKER_ID`; durable dispatch fencing uses `SANDBOX_DISPATCH_FENCE_FILE`. Scheduling relies on matching class and size labels.
 
+To have failed cancels retried, set `SANDBOX_SUBSTRATE_DISPATCH_LEDGER_FILE` on storage that survives a restart, one file per worker, together with `SANDBOX_DISPATCH_VERIFY=require` and the broker's public keys. The worker then announces targeted dispatch and takes its id from the ledger, so a restart keeps the id and recovery adopts the actors it held. Without required signatures it stays on legacy dispatch, whose cancels are not retried.
+
 ## Select resources and prebuild templates
 
 The worker rounds requested memory up to the smallest fitting configured class and uses that class's declared MiB as the template memory limit. A 3 GiB request with the default ladder gets 8 GiB. A request above the ladder is refused. MicroVM classes require at least 128 MiB. CPU capacity must be positive and below 1,000,000 millicores. The worker does not advertise per-lease CPU sizing. A lease that explicitly sets `vcpu_millis` is refused; configure actor capacity with the worker flag.
 
-Prebuild per tenant, image, class and concrete resources:
+Prebuild per tenant, image, class and concrete resources. Set `SANDBOX_WORKLOAD_IMAGE` to the digest-pinned workload image reference, for example `<registry>/<repository>@sha256:<digest>`. The admin command reaches NATS through its global `--nats-url` flag (`NATS_URL`).
 
 ```sh
 cargo run -p trogon-sandbox-admin -- substrate prebuild \
   --tenant acme \
-  --image "<registry>/<repository>@sha256:<digest>" \
+  --image "$SANDBOX_WORKLOAD_IMAGE" \
+  --nats-url "$SANDBOX_NATS_URL" \
   --ate-api-endpoint "$SANDBOX_SUBSTRATE_API_ENDPOINT" \
   --tls-ca-file "$SANDBOX_SUBSTRATE_TLS_CA_FILE" \
   --bearer-token-file "$SANDBOX_SUBSTRATE_BEARER_TOKEN_FILE" \

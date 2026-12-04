@@ -6,12 +6,16 @@ use trogon_sandbox_contract::SnapshotAccountingRefusal;
 use super::*;
 
 fn seeded_record(cpu: u32, wall: u32, active: u32, reservation: &AttemptQuotaReservation) -> QuotaRecord {
-    let mut record = new_attempt_record(&attempt_limits());
-    record.cpu_seconds_used = cpu;
-    record.wall_seconds_used = wall;
-    record.active_leases = active;
-    record.prewarm.total_cpu_seconds = u64::from(reservation.cpu_seconds);
-    record
+    QuotaRecord {
+        cpu_seconds_used: cpu,
+        wall_seconds_used: wall,
+        active_leases: active,
+        prewarm: PrewarmUsage {
+            total_cpu_seconds: u64::from(reservation.cpu_seconds),
+            ..PrewarmUsage::default()
+        },
+        ..QuotaRecord::default()
+    }
 }
 
 #[test]
@@ -217,7 +221,7 @@ async fn in_memory_attempts_report_typed_identity_and_record_errors() -> Result<
 async fn in_memory_quota_record_refuses_unreconciled_legacy_usage() -> Result<(), Box<dyn std::error::Error>> {
     let store = InMemoryQuotaStore::new();
     let acme = tenant("typed-legacy")?;
-    let mut old = QuotaRecord::new(3600, 7200);
+    let mut old = QuotaRecord::default();
     old.snapshot.count_used = 1;
     store
         .records
@@ -237,7 +241,7 @@ async fn the_default_store_has_no_atomic_dispatch_accounting() -> Result<(), Box
 
     #[async_trait::async_trait]
     impl QuotaStore for Bare {
-        async fn check_and_reserve(&self, _: &TenantId, _: u32, _: u32, _: u32, _: u32) -> Result<(), LeaseError> {
+        async fn check_and_reserve(&self, _: &TenantId, _: u32, _: u32, _: &QuotaLimits) -> Result<(), LeaseError> {
             Ok(())
         }
         async fn release(&self, _: &TenantId, _: u32, _: u32) -> Result<(), QuotaStoreError> {
@@ -246,7 +250,7 @@ async fn the_default_store_has_no_atomic_dispatch_accounting() -> Result<(), Box
         async fn active_lease_count(&self, _: &TenantId) -> Result<u32, QuotaStoreError> {
             Ok(0)
         }
-        async fn check_active_lease_cap(&self, _: &TenantId) -> Result<(), LeaseError> {
+        async fn check_active_lease_cap(&self, _: &TenantId, _: &QuotaLimits) -> Result<(), LeaseError> {
             Ok(())
         }
         async fn increment_active_leases(&self, _: &TenantId) -> Result<(), QuotaStoreError> {
@@ -255,13 +259,7 @@ async fn the_default_store_has_no_atomic_dispatch_accounting() -> Result<(), Box
         async fn decrement_active_leases(&self, _: &TenantId) -> Result<(), QuotaStoreError> {
             Ok(())
         }
-        async fn record_snapshot_published(&self, _: &TenantId, _: u64, _: SnapshotQuota) -> Result<(), LeaseError> {
-            Ok(())
-        }
-        async fn record_snapshot_deleted(&self, _: &TenantId, _: u64) -> Result<(), QuotaStoreError> {
-            Ok(())
-        }
-        async fn check_prewarm_dispatch(&self, _: &TenantId, _: u32) -> Result<(), LeaseError> {
+        async fn check_prewarm_dispatch(&self, _: &TenantId, _: u32, _: &QuotaLimits) -> Result<(), LeaseError> {
             Ok(())
         }
         async fn record_prewarm_dispatch(&self, _: &TenantId, _: u32) -> Result<(), QuotaStoreError> {
@@ -297,13 +295,7 @@ async fn nats_mutations_report_exhausted_retries() -> Result<(), Box<dyn std::er
         Err(QuotaStoreError::ReleaseCasRetriesExhausted)
     ));
     assert!(matches!(
-        store.check_and_reserve(&acme, 1, 1, 3600, 7200).await,
-        Err(LeaseError::Backend { .. })
-    ));
-    assert!(matches!(
-        store
-            .record_snapshot_published(&acme, 1, SnapshotQuota::default())
-            .await,
+        store.check_and_reserve(&acme, 1, 1, &QuotaLimits::built_in()).await,
         Err(LeaseError::Backend { .. })
     ));
     let held = reservation("typed-cas-attempt")?;
@@ -343,8 +335,8 @@ async fn nats_settlement_reports_its_own_failures() -> Result<(), Box<dyn std::e
 
     let advanced = reservation("typed-settle-advanced")?;
     let pending = pending_for(&advanced);
-    let mut record = new_attempt_record(&limits);
-    reserve_attempt_budget(&mut record, &advanced)?;
+    let mut record = QuotaRecord::default();
+    reserve_attempt_budget(&mut record, &advanced, &limits)?;
     record.pending_attempt = Some(pending.clone());
     store
         .kv
@@ -377,11 +369,11 @@ async fn nats_legacy_scan_refuses_an_unbounded_inventory() -> Result<(), Box<dyn
         .kv
         .create(
             &quota_kv_key_for_month(&acme, 2020, 1),
-            serde_json::to_vec(&QuotaRecord::new(3600, 7200))?.into(),
+            serde_json::to_vec(&QuotaRecord::default())?.into(),
         )
         .await?;
     assert!(matches!(
-        store.legacy_snapshot_quota(&acme).await,
+        store.legacy_snapshot_usage(&acme).await,
         Err(QuotaStoreError::LegacyInventoryTooLarge)
     ));
     Ok(())
@@ -391,7 +383,7 @@ async fn nats_legacy_scan_refuses_an_unbounded_inventory() -> Result<(), Box<dyn
 async fn nats_quota_record_refuses_unreconciled_legacy_usage() -> Result<(), Box<dyn std::error::Error>> {
     let (_server, store) = local_attempt_store().await?;
     let acme = tenant("typed-nats-legacy")?;
-    let mut old = QuotaRecord::new(3600, 7200);
+    let mut old = QuotaRecord::default();
     old.snapshot.bytes_used = 9;
     store
         .kv

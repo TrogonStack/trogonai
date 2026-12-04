@@ -1,3 +1,6 @@
+// Shared by several test binaries, and each one uses only part of it.
+#![allow(dead_code, reason = "shared test support; every binary uses a different subset")]
+
 //! A worker served over a throwaway NATS server, against a loopback fake of the Vercel API.
 
 use std::sync::atomic::{AtomicU16, AtomicU64, AtomicUsize, Ordering};
@@ -54,10 +57,13 @@ fn answer(state: &State, request: &Request) -> Reply {
         "POST" if route.ends_with("/v2/sandboxes") || route.ends_with("/v3/sandboxes") => {
             std::thread::sleep(Duration::from_millis(state.create_delay_ms.load(Ordering::SeqCst)));
             let number = state.creates.fetch_add(1, Ordering::SeqCst) + 1;
-            Reply::json(
-                state.create_status.load(Ordering::SeqCst),
-                sbx_json(&format!("sbx-{number}")),
-            )
+            // Vercel keeps a name the caller chose and picks one otherwise.
+            let name = request
+                .json()
+                .ok()
+                .and_then(|body| body.get("name").and_then(Value::as_str).map(str::to_owned))
+                .unwrap_or_else(|| format!("sbx-{number}"));
+            Reply::json(state.create_status.load(Ordering::SeqCst), sbx_json(&name))
         }
         "DELETE" => Reply::json(state.delete_status.load(Ordering::SeqCst), json!({})),
         "GET" => Reply::json(state.get_status.load(Ordering::SeqCst), sbx_json("sbx-1")),
@@ -117,8 +123,9 @@ impl Fake {
         self.count("POST", "/sandboxes")
     }
 
+    /// Sandbox deletes of any name: a targeted sandbox is named after its attempt, a legacy one by the fake.
     pub fn deletes(&self) -> usize {
-        self.count("DELETE", "/sbx-1")
+        self.count("DELETE", "")
     }
 
     pub fn create_status(&self, status: u16) {
@@ -226,11 +233,23 @@ pub fn dispatch_json(lease: &str) -> Value {
 
 impl Running {
     pub async fn start() -> Result<Self, Boxed> {
+        Self::start_with_ledger(None).await
+    }
+
+    /// A worker that keeps its targeted dispatches in the ledger at `ledger`, when one is given.
+    pub async fn start_with_ledger(ledger: Option<&std::path::Path>) -> Result<Self, Boxed> {
         let nats = Nats::start().await;
         let client = nats.client().await;
         let fake = Fake::start().await?;
         let provider = fake.provider()?;
         let worker_id = WorkerId::new("worker-1")?;
+        if let Some(path) = ledger {
+            provider.configure_dispatch_ledger(Arc::new(trogon_sandbox_protocol::AttemptLedger::open(
+                path,
+                trogon_sandbox_contract::ProviderKind::Vercel,
+                Some(worker_id.clone()),
+            )?))?;
+        }
         let cancel = CancellationToken::new();
         let task = tokio::spawn({
             let (client, provider, worker_id, cancel) =

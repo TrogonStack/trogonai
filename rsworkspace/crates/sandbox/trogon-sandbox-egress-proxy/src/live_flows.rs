@@ -133,7 +133,7 @@ impl LiveFlows {
         let sni = facts.sni.as_deref();
         if !facts.decider_allowed {
             match rule(policy, sni, facts.dest_ip, facts.dest_port) {
-                Ruling::Allow(_) => {}
+                Ruling::Allow(..) => {}
                 Ruling::Deny | Ruling::Unlisted => {
                     return Some(EgressViolationReason::PolicyDenied);
                 }
@@ -148,6 +148,7 @@ impl LiveFlows {
         match resolver.confirm_binding(&name, port, facts.dest_ip).await {
             Ok(()) => None,
             Err(NameBindingError::NotAnAnswer) => Some(EgressViolationReason::SniDestinationMismatch),
+            Err(NameBindingError::CarriesSentinel) => Some(EgressViolationReason::PolicyDenied),
             Err(NameBindingError::Unresolved(_)) => resolver
                 .bindings()
                 .is_bound(&name, facts.dest_ip)

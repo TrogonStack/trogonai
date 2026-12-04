@@ -18,6 +18,7 @@ use trogon_sandbox_ssh_gateway::TerminalHub;
 
 use crate::constants::{DEFAULT_DRAIN_TIMEOUT, LEASE_QUEUE_GROUP};
 use crate::run_warm_pool_loop::run_warm_pool_loop;
+use crate::targeted_handlers::{serve_cleanup, serve_dispatch, targeted_subjects};
 use crate::worker_authority_host::WorkerAuthorityHost;
 use crate::worker_handlers::{serve_cancel, serve_checkpoint, serve_get_domain, serve_lease};
 use crate::{KubeVirtWorkerError, WorkerProvider};
@@ -74,7 +75,9 @@ impl KubeVirtWorker {
         let mut domains = subscribe_verified(&client, subjects::provider_get_domain(kind, &LeaseId::new("*"))).await?;
         let mut checkpoints =
             subscribe_verified(&client, subjects::provider_checkpoint_running(kind, &LeaseId::new(">"))).await?;
+        let (mut dispatches, mut cleanups) = targeted_subjects(&client, &*provider, &worker_id).await?;
         client.flush().await?;
+        let protocol = trogon_sandbox_protocol::announced_dispatch_protocol(provider.targeted_dispatch().is_some());
         let stop = CancellationToken::new();
         let heartbeat_provider = provider.clone();
         let heartbeat_worker = worker_id.clone();
@@ -86,7 +89,7 @@ impl KubeVirtWorker {
             stop.clone(),
             move || {
                 let (provider, worker_id) = (heartbeat_provider.clone(), heartbeat_worker.clone());
-                async move { heartbeat(&*provider, worker_id).await }
+                async move { heartbeat(&*provider, worker_id, protocol).await }
             },
         );
         let grants = Arc::new(RedispatchGuard::new());
@@ -111,6 +114,12 @@ impl KubeVirtWorker {
                 Some(message) = leases.next() => {
                     tasks.spawn(serve_lease(client.clone(), provider.clone(), grants.clone(), message));
                 }
+                Some(message) = dispatches.next() => {
+                    tasks.spawn(serve_dispatch(client.clone(), provider.clone(), message));
+                }
+                Some(message) = cleanups.next() => {
+                    tasks.spawn(serve_cleanup(client.clone(), provider.clone(), terminals.clone(), message));
+                }
                 Some(message) = cancels.next() => {
                     tasks.spawn(serve_cancel(provider.clone(), grants.clone(), terminals.clone(), message));
                 }
@@ -134,6 +143,7 @@ impl KubeVirtWorker {
         cancels.unsubscribe().await?;
         domains.unsubscribe().await?;
         checkpoints.unsubscribe().await?;
+        drop((dispatches, cleanups));
         let drained = tokio::time::timeout(drain_timeout, async { while tasks.join_next().await.is_some() {} }).await;
         if drained.is_err() {
             tasks.abort_all();
@@ -143,11 +153,15 @@ impl KubeVirtWorker {
     }
 }
 
-async fn heartbeat(provider: &dyn WorkerProvider, worker_id: WorkerId) -> WorkerHeartbeat {
+async fn heartbeat(
+    provider: &dyn WorkerProvider,
+    worker_id: WorkerId,
+    dispatch_protocol: WorkerDispatchProtocol,
+) -> WorkerHeartbeat {
     let profile = provider.profile();
     WorkerHeartbeat {
         worker_id,
-        dispatch_protocol: WorkerDispatchProtocol::Legacy,
+        dispatch_protocol,
         native_volume_bindings: Vec::new(),
         provider: ProviderKind::KubeVirt,
         capacity: WorkerCapacity {

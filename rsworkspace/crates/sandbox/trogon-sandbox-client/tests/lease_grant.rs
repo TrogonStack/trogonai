@@ -1,3 +1,8 @@
+use trogon_sandbox_contract::{
+    CancelLeaseResponse, CapabilityNeed, CapabilityRequirements, ExtendLeaseTimeoutResponse, LeaseCreation, LeaseError,
+    LeaseResponse, NetworkPolicy, NetworkPolicyUpdateResponse, OperationId, SandboxTags, UpdateLeaseTagsResponse,
+};
+
 mod common;
 mod lease_support;
 
@@ -6,10 +11,6 @@ use std::time::Duration;
 use common::{MockBus, Reply, TestResult, client_replying, lease_id, tenant};
 use lease_support::{sample_granted, sample_request, unix};
 use trogon_sandbox_client::{ClientError, SandboxClient};
-use trogon_sandbox_contract::{
-    ExtendLeaseTimeoutResponse, LeaseError, LeaseResponse, NetworkPolicy, NetworkPolicyUpdateResponse, OperationId,
-    SandboxTags, UpdateLeaseTagsResponse,
-};
 
 #[tokio::test]
 async fn lease_returns_granted_when_broker_grants() -> TestResult {
@@ -21,6 +22,135 @@ async fn lease_returns_granted_when_broker_grants() -> TestResult {
     let sent = log.only()?;
     assert_eq!(sent.subject, "sandbox.lease.request");
     assert_eq!(sent.timeout, Duration::from_secs(5));
+    Ok(())
+}
+
+fn launching(retry_after_ms: u64) -> LeaseResponse {
+    LeaseResponse::Denied(LeaseError::LeaseLaunching {
+        lease_id: lease_id(),
+        retry_after_ms,
+    })
+}
+
+#[tokio::test]
+async fn lease_asks_again_with_the_same_request_while_the_sandbox_launches() -> TestResult {
+    let mut granted = sample_granted();
+    granted.created = LeaseCreation::Existing;
+    let bus = MockBus::scripted(vec![
+        Reply::json(&launching(10))?,
+        Reply::json(&launching(10))?,
+        Reply::json(&LeaseResponse::Granted(granted.clone()))?,
+    ]);
+    let log = bus.log();
+    let got = bus
+        .into_client()
+        .lease(&sample_request()?, Duration::from_secs(5))
+        .await?;
+    assert_eq!(got.lease_id, granted.lease_id);
+    let sent = log.all();
+    assert_eq!(sent.len(), 3);
+    assert!(sent.iter().all(|message| message.subject == "sandbox.lease.request"));
+    assert!(
+        sent.windows(2).all(|pair| pair[0].payload == pair[1].payload),
+        "every ask repeats the same request, idempotency key included"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn lease_reports_still_launching_when_its_timeout_runs_out() -> TestResult {
+    let bus = MockBus::scripted(vec![Reply::json(&launching(60_000))?]);
+    let log = bus.log();
+    let result = bus
+        .into_client()
+        .lease(&sample_request()?, Duration::from_millis(50))
+        .await;
+    assert!(
+        matches!(
+            result,
+            Err(ClientError::Denied(LeaseError::LeaseLaunching {
+                retry_after_ms: 60_000,
+                ..
+            }))
+        ),
+        "{result:?}"
+    );
+    assert_eq!(log.all().len(), 1, "no second ask fits before the timeout");
+    Ok(())
+}
+
+#[tokio::test]
+async fn strict_lease_cancels_a_grant_it_started_even_when_a_retry_reads_it_as_existing() -> TestResult {
+    let mut request = sample_request()?;
+    request.required_capabilities = Some(CapabilityRequirements {
+        needs_cpu_time_limit: CapabilityNeed::Required,
+        ..Default::default()
+    });
+    let mut grant = sample_granted();
+    grant.created = LeaseCreation::Existing;
+    let bus = MockBus::scripted(vec![
+        Reply::json(&launching(10))?,
+        Reply::json(&LeaseResponse::Granted(grant.clone()))?,
+        Reply::json(&CancelLeaseResponse::Cancelled)?,
+    ]);
+    let log = bus.log();
+    let result = bus.into_client().lease(&request, Duration::from_secs(5)).await;
+    assert!(matches!(result,
+        Err(ClientError::Transport(trogon_sandbox_client::TransportError::UnconfirmedCapabilityCleanup { lease_id }))
+        if lease_id == grant.lease_id
+    ));
+    assert_eq!(log.all()[2].subject, format!("sandbox.lease.cancel.{}", grant.lease_id));
+    Ok(())
+}
+
+#[tokio::test]
+async fn strict_lease_refuses_unproven_grants_and_cancels_only_created_leases() -> TestResult {
+    let mut request = sample_request()?;
+    request.required_capabilities = Some(CapabilityRequirements {
+        needs_cpu_time_limit: CapabilityNeed::Required,
+        ..Default::default()
+    });
+    for created in [LeaseCreation::Existing, LeaseCreation::Created] {
+        let mut grant = sample_granted();
+        grant.created = created;
+        let bus = MockBus::scripted(vec![
+            Reply::json(&LeaseResponse::Granted(grant.clone()))?,
+            Reply::json(&CancelLeaseResponse::Cancelled)?,
+        ]);
+        let log = bus.log();
+        let result = bus.into_client().lease(&request, Duration::from_secs(1)).await;
+        if created.is_created() {
+            assert!(matches!(result,
+                Err(ClientError::Transport(trogon_sandbox_client::TransportError::UnconfirmedCapabilityCleanup { lease_id }))
+                if lease_id == grant.lease_id
+            ));
+            assert_eq!(log.all().len(), 2);
+            assert_eq!(log.all()[1].subject, format!("sandbox.lease.cancel.{}", grant.lease_id));
+            let bus = MockBus::scripted(vec![
+                Reply::json(&LeaseResponse::Granted(grant.clone()))?,
+                Reply::Timeout,
+            ]);
+            let err = bus
+                .into_client()
+                .lease(&request, Duration::from_secs(1))
+                .await
+                .err()
+                .ok_or("unconfirmed capability cleanup should return an error")?;
+            assert!(
+                matches!(err, ClientError::Transport(trogon_sandbox_client::TransportError::UnconfirmedCapabilityCleanup { lease_id }) if lease_id == grant.lease_id)
+            );
+        } else {
+            assert!(matches!(
+                result,
+                Err(ClientError::Denied(LeaseError::NoWorkerSatisfiesCapabilities { .. }))
+            ));
+            assert_eq!(log.only()?.subject, "sandbox.lease.request");
+        }
+        grant.capabilities.push("cpu_time_limit".into());
+        let (client, log) = client_replying(&LeaseResponse::Granted(grant.clone()))?;
+        assert_eq!(client.lease(&request, Duration::from_secs(1)).await?, grant);
+        assert_eq!(log.only()?.subject, "sandbox.lease.request");
+    }
     Ok(())
 }
 
@@ -184,5 +314,46 @@ async fn a_scripted_timeout_then_a_reply_is_served_in_order() -> TestResult {
     let first = client.lease(&sample_request()?, Duration::from_secs(1)).await;
     assert!(matches!(first, Err(ClientError::Timeout(_))));
     client.lease(&sample_request()?, Duration::from_secs(1)).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn legacy_cancelled_ack_does_not_confirm_strict_cpu_cleanup() -> TestResult {
+    strict_cpu_cleanup_remains_unconfirmed(trogon_sandbox_contract::CancelLeaseResponse::Cancelled).await
+}
+
+#[tokio::test]
+async fn cancel_refusal_does_not_confirm_strict_cpu_cleanup() -> TestResult {
+    strict_cpu_cleanup_remains_unconfirmed(trogon_sandbox_contract::CancelLeaseResponse::Denied(
+        LeaseError::Backend {
+            message: "fixture cancellation refused".into(),
+        },
+    ))
+    .await
+}
+
+async fn strict_cpu_cleanup_remains_unconfirmed(cancel: trogon_sandbox_contract::CancelLeaseResponse) -> TestResult {
+    let mut request = sample_request()?;
+    request.required_capabilities = Some(CapabilityRequirements {
+        needs_cpu_time_limit: CapabilityNeed::Required,
+        ..Default::default()
+    });
+    let mut grant = sample_granted();
+    grant.created = LeaseCreation::Created;
+    let bus = MockBus::scripted(vec![
+        Reply::json(&LeaseResponse::Granted(grant.clone()))?,
+        Reply::json(&cancel)?,
+    ]);
+    let log = bus.log();
+    let result = bus.into_client().lease(&request, Duration::from_secs(1)).await;
+    assert!(
+        matches!(result,
+            Err(ClientError::Transport(trogon_sandbox_client::TransportError::UnconfirmedCapabilityCleanup { lease_id }))
+            if lease_id == grant.lease_id
+        ),
+        "a cancellation acknowledgement is not terminal release proof"
+    );
+    assert_eq!(log.all().len(), 2);
+    assert_eq!(log.all()[1].subject, format!("sandbox.lease.cancel.{}", grant.lease_id));
     Ok(())
 }

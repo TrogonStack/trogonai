@@ -178,10 +178,9 @@ async fn images_and_policies_the_provider_cannot_honor_are_refused_before_alloca
                     json!({"user_defined": {"rules": [], "allow_ranges": [], "deny_ranges": []}})
             }
             5 => {
-                wire["spec"]["mounts"] =
-                    json!([{"source": {"backend": "s3", "bucket": "my-bucket", "prefix": ""}, "mount_path": "/m"}]);
+                wire["spec"]["mounts"] = json!([{"source": {"backend": "s3", "bucket": "my-bucket", "prefix": ""}, "mount_path": "/m", "readonly": false}]);
             }
-            6 => wire["spec"]["workspace"] = json!({"host_mount": {"path": "/srv"}}),
+            6 => wire["spec"]["workspace"] = json!({"host_mount": {"path": "/srv", "readonly": false}}),
             _ => wire["spec"]["privileged"] = json!(true),
         }
         let error = refused(&env, wire, "lease-1").await?;

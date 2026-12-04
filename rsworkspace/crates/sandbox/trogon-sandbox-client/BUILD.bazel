@@ -8,20 +8,20 @@ workspace_crate(
         "nats_bus": {"tags": ["requires-network"]},
         # These reach a live sandbox stack (a broker and a worker on a real provider)
         # that a smoke script or the operator starts first. Every test is ignored, so
-        # Bazel only proves they build, and they run through Cargo with --ignored. They
-        # are not tagged manual, since the Cargo-only CI task needs a manual test to pass.
-        "docker_stack_smoke": {"tags": ["requires-network"]},
-        "firecracker_credential_smoke": {"tags": ["requires-network"]},
-        "firecracker_network_smoke": {"tags": ["requires-network"]},
-        "firecracker_stack_failures": {"tags": ["requires-network"]},
-        "firecracker_stack_smoke": {"tags": ["requires-network"]},
-        "firecracker_stack_snapshots": {"tags": ["requires-network"]},
-        "firecracker_stack_timings": {"tags": ["requires-network"]},
-        "hyperlight_stack_smoke": {"tags": ["requires-network"]},
-        "k8s_stack_live": {"tags": ["requires-network"]},
-        "provider_stack_smoke": {"tags": ["requires-network"]},
-        "proxmox_stack_smoke": {"tags": ["requires-network"]},
-        "stack_leak_sweep": {"tags": ["requires-network"]},
-        "substrate_stack_smoke": {"tags": ["requires-network"]},
+        # they run only through Cargo with --ignored.
+        "docker_stack_smoke": {"tags": ["manual", "live-stack", "requires-network"]},
+        "firecracker_credential_smoke": {"tags": ["manual", "live-stack", "requires-network"]},
+        "firecracker_dagger_demo": {"tags": ["manual", "live-stack", "requires-network"]},
+        "firecracker_network_smoke": {"tags": ["manual", "live-stack", "requires-network"]},
+        "firecracker_stack_failures": {"tags": ["manual", "live-stack", "requires-network"]},
+        "firecracker_stack_smoke": {"tags": ["manual", "live-stack", "requires-network"]},
+        "firecracker_stack_snapshots": {"tags": ["manual", "live-stack", "requires-network"]},
+        "firecracker_stack_timings": {"tags": ["manual", "live-stack", "requires-network"]},
+        "hyperlight_stack_smoke": {"tags": ["manual", "live-stack", "requires-network"]},
+        "k8s_stack_live": {"tags": ["manual", "live-stack", "requires-network"]},
+        "provider_stack_smoke": {"tags": ["manual", "live-stack", "requires-network"]},
+        "proxmox_stack_smoke": {"tags": ["manual", "live-stack", "requires-network"]},
+        "stack_leak_sweep": {"tags": ["manual", "live-stack", "requires-network"]},
+        "substrate_stack_smoke": {"tags": ["manual", "live-stack", "requires-network"]},
     },
 )

@@ -26,6 +26,7 @@ impl K8sWorkerProvider {
         &self,
         req: &LeaseRequest,
         lease_id: &LeaseId,
+        target: Option<&trogon_sandbox_contract::DispatchTarget>,
     ) -> Result<ProviderLease, K8sWorkerError> {
         self.worker_id()?;
         if self.active.lock().await.contains_key(lease_id) {
@@ -34,6 +35,14 @@ impl K8sWorkerProvider {
         if self.cleanup.lock().await.contains_key(lease_id) {
             return Err(K8sWorkerError::CleanupPending);
         }
+        let mut inner = self.inner.with_resource_receipts();
+        if let Some(store) = &self.dispatch_store {
+            if let Some(target) = target {
+                inner = inner.with_receipt_recorder(store.begin(lease_id, &req.tenant, target)?);
+            } else if store.assignment(lease_id)?.is_some() {
+                return Err(K8sWorkerError::CleanupPending);
+            }
+        }
         let lease_sandbox = SandboxId::new(lease_id.as_str())?;
         let lifecycle = NatsLifecycleEmitter::new(self.js.clone(), lifecycle_subject(lease_id));
         lifecycle
@@ -41,7 +50,6 @@ impl K8sWorkerProvider {
                 sandbox_id: lease_sandbox.clone(),
             })
             .await;
-        let inner = self.inner.with_resource_receipts();
         let result = run_phase(Some(&lifecycle), SandboxPhase::Allocate, None, || {
             self.allocate(req, lease_id, &inner)
         })
@@ -51,7 +59,7 @@ impl K8sWorkerProvider {
             if !resources.is_empty()
                 && let Err(error) = self.inner.release_resources(&resources).await
             {
-                self.cleanup.lock().await.insert(lease_id.clone(), resources);
+                self.retain_cleanup(lease_id, &resources).await;
                 tracing::warn!(%lease_id, %error, "retaining cleanup after failed Kubernetes allocation");
             }
         }
@@ -130,14 +138,13 @@ impl K8sWorkerProvider {
         let translate_req = lease_request_for_translate(req)?;
         let mut spec = translate_lease_request_to_sandbox_spec(&translate_req, lease_id)?;
         if let SandboxImage::Snapshot { parent, .. } = &req.spec.image() {
-            let image = parent
-                .as_ref()
-                .map_or_else(|| self.default_image.clone(), |p| p.allowlist_string());
-            spec.image = ImageRef::new(image);
+            let parent = parent.as_ref().ok_or(K8sWorkerError::SnapshotWithoutParentImage)?;
+            spec.image = ImageRef::new(parent.allowlist_string());
         }
 
         let predicted_job = job_name(&spec.repo.owner, &spec.repo.name, &spec.resolved_sha);
 
+        let mut workspace_secrets = Vec::new();
         let mut launch_opts = K8sLaunchOptions {
             lease_id: Some(lease_id.as_str().to_string()),
             tenant_id: Some(req.tenant.as_str().to_string()),
@@ -156,9 +163,7 @@ impl K8sWorkerProvider {
             }
             launch_opts.digest_label = Some(reference.digest.to_string());
             let secret = restore_secret_name(&predicted_job);
-            inner
-                .create_workspace_tar_secret(&secret, &predicted_job, &tar_bytes)
-                .await?;
+            workspace_secrets.push(inner.workspace_tar_secret(&secret, &predicted_job, &tar_bytes));
             launch_opts.restore_secret_name = Some(secret.clone());
         }
 
@@ -168,9 +173,7 @@ impl K8sWorkerProvider {
         {
             let tar_bytes = sync_s3_prefix_to_tar(&SystemEnv, bucket, prefix, *mode).await?;
             let secret = s3_volume_secret_name(&predicted_job);
-            inner
-                .create_workspace_tar_secret(&secret, &predicted_job, &tar_bytes)
-                .await?;
+            workspace_secrets.push(inner.workspace_tar_secret(&secret, &predicted_job, &tar_bytes));
             launch_opts.s3_volume_secret_name = Some(secret.clone());
         }
 
@@ -179,7 +182,7 @@ impl K8sWorkerProvider {
         let inner = inner
             .with_lifecycle_emitter(Some(lifecycle))
             .with_runtime_class_override(runtime_class);
-        let handle = inner.launch_with_options(spec, launch_opts).await?;
+        let handle = inner.launch_owned_lease(spec, launch_opts, workspace_secrets).await?;
         let sandbox_id = handle.id().to_string();
         let owner = inner
             .resource_receipts()
@@ -231,14 +234,20 @@ impl K8sWorkerProvider {
         .await
     }
 
-    pub(super) async fn cancel_locked(&self, lease_id: &LeaseId) -> Result<(), K8sWorkerError> {
+    pub(crate) async fn cancel_locked(&self, lease_id: &LeaseId) -> Result<(), K8sWorkerError> {
         let active = self.active.lock().await.get(lease_id).cloned();
         if let Some(active) = &active {
             let lifecycle = NatsLifecycleEmitter::new(self.js.clone(), lifecycle_subject(lease_id));
-            self.release(active, Some(&lifecycle)).await?;
+            if let Err(error) = self.release(active, Some(&lifecycle)).await {
+                self.retain_cleanup(lease_id, &active.resources).await;
+                return Err(error);
+            }
         }
-        let resources = self.cleanup.lock().await.get(lease_id).cloned();
-        if let Some(resources) = resources {
+        let resources = self.confirmed_cleanup(lease_id).await?;
+        if let Some(mut resources) = resources {
+            if let Some(active) = &active {
+                resources.retain(|receipt| !active.resources.contains(receipt));
+            }
             self.inner.release_resources(&resources).await?;
         }
         self.active.lock().await.remove(lease_id);
@@ -247,7 +256,17 @@ impl K8sWorkerProvider {
         Ok(())
     }
 
+    pub(super) async fn retain_cleanup(
+        &self,
+        lease_id: &LeaseId,
+        receipts: &[trogon_sandbox_providers::K8sResourceReceipt],
+    ) {
+        let mut cleanup = self.cleanup.lock().await;
+        cleanup.entry(lease_id.clone()).or_default().include(receipts);
+    }
+
     pub(super) async fn forget_lease_state(&self, lease_id: &LeaseId) {
+        self.grants.forget(lease_id);
         self.launches
             .lock()
             .await

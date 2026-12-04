@@ -6,28 +6,37 @@ use serde_json::Value;
 use std::time::SystemTime;
 use tokio_util::sync::CancellationToken;
 use trogon_sandbox_client::ClientError;
+use trogon_sandbox_contract::DeleteWorkspaceReservationRequest;
 use trogon_sandbox_contract::{
     AccountLimits, CancelCommandLaunchRequest, CancelCommandLaunchResponse, CancelOperationRequest,
-    CancelOperationResponse, CreateSandboxGroupResponse, CreateSandboxUserResponse, DeleteEntityResponse,
+    CancelOperationResponse, CheckpointId, CreateSandboxGroupResponse, CreateSandboxUserResponse, DeleteEntityResponse,
     DeleteNamedSandboxResponse, DeleteSnapshotTagResponse, Digest, DriveId, DriveRecord, DriveStorage, EntityRef,
     ExecutionId, FileOpRequest, FileOpResponse, GetEntityResponse, GetLeaseByNameResponse, GetSandboxDomainResponse,
-    GroupMembershipAction, KillCommandResponse, LeaseGranted, LeaseId, LeaseName, LeaseReleasedReason, LeaseRequest,
-    LeaseUsage, ListEntitiesRequest, ListEntitiesResponse, ListProcessesResponse, NativeHandleResponse,
-    NativeSnapshotAcceptance, NativeSnapshotDeleteResponse, NativeSnapshotRef, NetworkPolicy, OperationCapabilities,
-    OperationId, OperationRecord, PauseLeaseResponse, PollCommandResponse, ProcessName, ReadLogsRequest,
-    ReadLogsResponse, ReadyPorts, ReapLeasesRequest, ReapLeasesResponse, RestartCommandRequest, RestartCommandResponse,
-    ResumeLeaseResponse, RunCommandRequest, SandboxFileWrite, SandboxGroupName, SandboxTags, SandboxUserName,
-    SnapshotDeleteResponse, SnapshotGetResponse, SnapshotLeaseResponse, SnapshotTagHistoryResponse, SnapshotTagName,
-    SnapshotTreeResponse, SshAccessResponse, StdinChunk, StdinEof, StdinSeq, StopCommandRequest, StopCommandResponse,
-    SuspendLeaseResponse, SuspendRequestLevel, TenantId, TenantUsage, TerminalId, TerminalOp, TerminalResponse,
-    UnixSignal, WaitReadyResponse, WaitSandboxReadyResponse, WakeLeaseResponse, WriteStdinResponse,
+    GroupMembershipAction, KillCommandResponse, LeaseError, LeaseGranted, LeaseId, LeaseName, LeaseReleasedReason,
+    LeaseRequest, LeaseRequestKey, LeaseUsage, ListEntitiesRequest, ListEntitiesResponse, ListProcessesResponse,
+    NativeHandleResponse, NativeSnapshotAcceptance, NativeSnapshotDeleteResponse, NativeSnapshotRef, NetworkPolicy,
+    OperationCapabilities, OperationId, OperationRecord, PauseLeaseResponse, PollCommandResponse, ProcessName,
+    ReadLogsRequest, ReadLogsResponse, ReadyPorts, ReapLeasesRequest, ReapLeasesResponse, RestartCommandRequest,
+    RestartCommandResponse, ResumeLeaseResponse, RunCommandRequest, SandboxFileWrite, SandboxGroupName, SandboxTags,
+    SandboxUserName, SnapshotDeleteResponse, SnapshotGetResponse, SnapshotLeaseResponse, SnapshotTagHistoryResponse,
+    SnapshotTagName, SnapshotTreeResponse, SshAccessResponse, StdinChunk, StdinEof, StdinSeq, StopCommandRequest,
+    StopCommandResponse, SuspendLeaseResponse, SuspendRequestLevel, TenantId, TenantUsage, TerminalId, TerminalOp,
+    TerminalResponse, UnixSignal, WaitReadyResponse, WaitSandboxReadyResponse, WakeLeaseResponse, WriteStdinResponse,
 };
 
 use crate::empty_listing::empty_listing;
-use crate::{BackendError, CapabilitiesResponse, EventSender, RunCommandOutcome};
+use crate::{BackendError, CapabilitiesResponse, EventSender, RunCommandOutcome, TerminalSubscription};
 
 #[async_trait]
 pub trait SandboxBackend: Send + Sync {
+    async fn preview_http(
+        &self,
+        _api_key: &str,
+        _request: &trogon_sandbox_contract::GuestPreviewRequest,
+    ) -> Result<trogon_sandbox_contract::PreviewHttpResult, ClientError> {
+        Ok(trogon_sandbox_contract::PreviewHttpResult::Unsupported)
+    }
+
     async fn operation_capabilities(
         &self,
         api_key: &str,
@@ -96,6 +105,25 @@ pub trait SandboxBackend: Send + Sync {
         lease_id: &LeaseId,
     ) -> Result<WakeLeaseResponse, ClientError>;
 
+    async fn checkpoint_lease(
+        &self,
+        _api_key: &str,
+        _tenant: TenantId,
+        _lease_id: &LeaseId,
+    ) -> Result<CheckpointId, ClientError> {
+        Err(ClientError::Denied(LeaseError::CheckpointUnsupported))
+    }
+
+    async fn reset_lease(
+        &self,
+        _api_key: &str,
+        _tenant: TenantId,
+        _lease_id: &LeaseId,
+        _checkpoint_id: Option<CheckpointId>,
+    ) -> Result<(), ClientError> {
+        Err(ClientError::Denied(LeaseError::ResetUnsupported))
+    }
+
     /// Snapshots running `lease_id` without stopping it. `accept_native` lets a
     /// provider-native receipt come back; clients that omit it get `Unsupported` there.
     async fn snapshot_lease(
@@ -143,6 +171,20 @@ pub trait SandboxBackend: Send + Sync {
 
     /// Permanently deletes `lease_id`, purging any resumable state.
     async fn delete_lease(&self, api_key: &str, tenant: TenantId, lease_id: &LeaseId) -> Result<(), ClientError>;
+
+    async fn delete_workspace_lease(
+        &self,
+        api_key: &str,
+        tenant: TenantId,
+        lease_id: &LeaseId,
+        creation_key: &LeaseRequestKey,
+    ) -> Result<(), ClientError>;
+
+    async fn delete_workspace_reservation(
+        &self,
+        api_key: &str,
+        request: &DeleteWorkspaceReservationRequest,
+    ) -> Result<LeaseId, ClientError>;
 
     /// Extends `lease_id`'s wall-clock deadline by `additional_seconds`.
     async fn extend_lease_timeout(
@@ -285,7 +327,7 @@ pub trait SandboxBackend: Send + Sync {
         terminal_id: TerminalId,
         tx: EventSender,
         stop: CancellationToken,
-    ) -> Result<(), BackendError>;
+    ) -> Result<TerminalSubscription, BackendError>;
 
     async fn write_files(
         &self,

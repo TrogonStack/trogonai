@@ -8,6 +8,8 @@ use trogon_sandbox_cosign::CosignVerifier;
 use trogon_sandbox_oci::OciClient;
 use trogon_sandbox_providers::{K8sMicroVmProvider, K8sResourceReceipt};
 
+use self::pending_cleanup::PendingCleanup;
+
 use crate::active_k8s_lease::ActiveK8sLease;
 use crate::execution_tracker::ExecutionTracker;
 use crate::stored_launch::StoredLaunch;
@@ -20,13 +22,17 @@ mod commands;
 mod exec;
 mod lease_allocation;
 mod network_policy;
+mod pending_cleanup;
 mod provider_impl;
 mod recovery;
 mod rollback;
 mod ssh;
+mod targeted;
 mod terminal_backend;
+pub(crate) use targeted::K8sTargetedHost;
 
 pub struct K8sWorkerProvider {
+    pub(crate) dispatch_store: Option<Arc<crate::k8s_dispatch_store::K8sDispatchStore>>,
     pub inner: Arc<K8sMicroVmProvider>,
     pub default_image: String,
     pub js: jetstream::Context,
@@ -49,7 +55,8 @@ pub struct K8sWorkerProvider {
     /// survives a worker restart. Off by default: the request can carry env
     /// values.
     pub(crate) persist_rollback_state: bool,
-    pub(crate) cleanup: Arc<Mutex<HashMap<LeaseId, Vec<K8sResourceReceipt>>>>,
+    pub(crate) grants: Arc<trogon_sandbox_protocol::RedispatchGuard>,
+    cleanup: Mutex<HashMap<LeaseId, PendingCleanup>>,
     pub(crate) authority_gates: std::sync::Mutex<HashMap<LeaseId, Weak<Mutex<()>>>>,
 }
 impl K8sWorkerProvider {
@@ -63,6 +70,7 @@ impl K8sWorkerProvider {
         warm_pool: Option<Arc<crate::WarmPool>>,
     ) -> Self {
         Self {
+            dispatch_store: None,
             inner,
             default_image,
             js,
@@ -75,6 +83,7 @@ impl K8sWorkerProvider {
             executions: ExecutionTracker::default(),
             launches: Arc::new(Mutex::new(HashMap::new())),
             persist_rollback_state: false,
+            grants: Default::default(),
             cleanup: Default::default(),
             authority_gates: Default::default(),
         }
@@ -142,9 +151,27 @@ impl K8sWorkerProvider {
             .map(|lease| lease.pod_name.clone())
     }
 
-    /// How many leases this worker holds.
+    /// Capacity stays occupied until cleanup confirms that the lease's resources are gone.
+    ///
+    /// The in-memory leases are collected before the dispatch store is read, so neither map stays locked across that
+    /// read. A store that cannot be read is logged and leaves only those leases counted, as the shared
+    /// [`held_lease_count`](trogon_sandbox_protocol::held_lease_count) does, rather than taking the replica out of
+    /// rotation.
     pub async fn active_lease_count(&self) -> usize {
-        self.active.lock().await.len()
+        let mut leases: std::collections::HashSet<_> = {
+            let active = self.active.lock().await;
+            let cleanup = self.cleanup.lock().await;
+            active.keys().chain(cleanup.keys()).cloned().collect()
+        };
+        if let Some(store) = &self.dispatch_store {
+            match store.leases() {
+                Ok(held) => leases.extend(held),
+                Err(error) => {
+                    tracing::warn!(%error, "cannot read outstanding targeted assignments; counting only served leases");
+                }
+            }
+        }
+        leases.len()
     }
 
     /// Whether this worker holds `lease_id`.
@@ -166,10 +193,6 @@ impl K8sWorkerProvider {
         gate
     }
 
-    #[expect(
-        clippy::result_large_err,
-        reason = "K8sWorkerError carries the provider errors by value so callers can match on them"
-    )]
     pub fn worker_id(&self) -> Result<Option<WorkerId>, K8sWorkerError> {
         Ok(self.inner.worker_identity().map(WorkerId::new).transpose()?)
     }

@@ -8,6 +8,8 @@ pub enum SignedSubject {
         /// The lease id in the subject.
         lease: LeaseId,
     },
+    /// A checkpoint or reset sent to the one worker that owns the lease.
+    WorkerCheckpoint { worker: WorkerId, lease: LeaseId },
     /// `sandbox.provider.<provider>.worker.<worker>.command_readiness.<lease>`.
     WorkerCommandReadiness {
         /// The provider token in the subject.
@@ -19,6 +21,8 @@ pub enum SignedSubject {
     },
     /// `sandbox.provider.<provider>.worker.<worker>.cleanup`.
     Cleanup,
+    /// Read-only terminal receipt lookup on one registered worker.
+    TerminalStatus { worker: WorkerId },
     /// `sandbox.provider.<provider>.purge_named`: tenant-wide, no lease.
     PurgeNamed,
     /// `sandbox.ssh.attach.<lease>` or `sandbox.ssh.detach.<lease>`, sent by the ssh gateway on behalf of an

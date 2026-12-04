@@ -154,7 +154,7 @@ fn example_network_policy(
         allow_ranges: vec![],
         deny_ranges: vec![],
         denied_domains: denied,
-        opaque_tunnels: Default::default(),
+        opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Allow,
         request_rules: vec![],
     })
 }
@@ -213,6 +213,7 @@ pub(super) fn sized_resources() -> anyhow::Result<ResourceCapability> {
         vcpu_millis: Some(ResourceRange::new(250, 4000)?),
         disk_mib: None,
         reports_usage_gauges: CapabilitySupport::Unsupported,
+        enforces_cpu_time_limit: CapabilitySupport::Unsupported,
     })
 }
 
@@ -307,6 +308,8 @@ pub(super) fn restore_capable_profile(provider: ProviderKind) -> ProviderCapabil
             supported_artifact_types: vec![ArtifactType::HyperlightSnapshotV1],
             layered_deltas: no,
             supports_native_snapshots: no,
+            can_checkpoint: no,
+            can_reset: no,
             supports_in_place_rollback: no,
             max_snapshot_size_bytes: None,
         },
@@ -367,6 +370,8 @@ pub(super) fn restore_capable_profile(provider: ProviderKind) -> ProviderCapabil
         performance: PerformanceProfile {
             cold_start_p50_ms: 50,
             cold_restore_p50_ms: 100,
+            checkpoint_p50_us: None,
+            reset_p50_us: None,
             max_concurrent_sandboxes: Some(8),
         },
         resources: Default::default(),

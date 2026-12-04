@@ -1,0 +1,603 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#[path = "../src/test_support.rs"]
+mod common;
+
+use futures_util::TryStreamExt;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use trogon_audit::{AuditStream, ensure_audit_stream};
+
+use board_domain::{
+    board::{AccessContext, BoardAction, Permission, Principal},
+    schedule::{ScheduleSpec, ScheduleStatus, ScheduleTarget},
+    thread::{Content, Labels, ThreadAction},
+    watcher::{Target, Watcher},
+};
+use board_runtime::{
+    Store,
+    access::Caller,
+    feed::{EventFilter, Feed, FeedEvent},
+    schedules::Schedules,
+    watchers::{DeliveryOutcome, Watchers},
+};
+use futures_util::StreamExt;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const BOARD: &str = "brd-01jd0000000000000000000000";
+const THREAD: &str = "thr-01jd0000000000000000000001";
+const SCH: &str = "sch-01jd0000000000000000000002";
+
+fn caller() -> Caller {
+    Caller {
+        access: AccessContext {
+            github: None,
+            principal: Principal::Person("ada".to_owned().try_into().unwrap()),
+            groups: Default::default(),
+            role_cap: [
+                Permission::Read,
+                Permission::Post,
+                Permission::Label,
+                Permission::Manage,
+            ]
+            .into(),
+            delegated_cap: None,
+        },
+        profile_details: None,
+        credential_until: None,
+        can_create_board: true,
+        profile: Some("ops".into()),
+    }
+}
+fn content() -> Content {
+    Content {
+        markdown: "Review build".into(),
+        ..Default::default()
+    }
+}
+fn post() -> ThreadAction {
+    ThreadAction::Post {
+        channel: "dev".into(),
+        content: content(),
+        labels: Default::default(),
+    }
+}
+async fn setup() -> (common::Server, Store, Caller) {
+    let server = common::Server::start().await;
+    let store = Box::pin(Store::open(server.jetstream().await)).await.unwrap();
+    let who = caller();
+    store
+        .mutate_board(
+            BOARD,
+            &who,
+            BoardAction::Create {
+                name: "Engineering".into(),
+            },
+        )
+        .await
+        .unwrap();
+    (server, store, who)
+}
+
+#[tokio::test]
+async fn schedules_preserve_actor_bound_recurrence_and_stop_on_permission_loss() {
+    let (_server, store, who) = setup().await;
+    let schedules = Box::pin(Schedules::open(&store)).await.unwrap();
+    let past: u64 = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis()
+        .try_into()
+        .unwrap();
+    let spec = ScheduleSpec {
+        first_at_ms: past - 2000,
+        every_ms: 1.try_into().ok(),
+        times: 2.try_into().ok(),
+        until_ms: Some(past),
+        target: ScheduleTarget::Post {
+            channel: "dev".parse().unwrap(),
+        },
+        content: content(),
+        labels: Labels::new(),
+    };
+    schedules.create(BOARD, SCH, &who, spec.clone()).await.unwrap();
+    assert!(
+        schedules
+            .due()
+            .await
+            .unwrap()
+            .contains(&(BOARD.to_owned(), SCH.to_owned()))
+    );
+    let first = Box::pin(schedules.step(BOARD, SCH, async |_| Ok(Some(who.clone()))))
+        .await
+        .unwrap();
+    assert_eq!(first.delivered, 1);
+    assert!(matches!(first.status, ScheduleStatus::Pending { .. }));
+    let restarted = Box::pin(Schedules::open(&store)).await.unwrap();
+    let second = Box::pin(restarted.step(BOARD, SCH, async |_| Ok(Some(who.clone()))))
+        .await
+        .unwrap();
+    assert_eq!(second.status, ScheduleStatus::Finished);
+    assert_eq!(second.delivered, 2);
+    assert!(restarted.due().await.unwrap().is_empty());
+    let filter = EventFilter {
+        kinds: ["message.posted".into()].into(),
+        ..Default::default()
+    };
+    let posts = Box::pin(Feed::new(&store).read(BOARD, &who.access, None, &filter, 5))
+        .await
+        .unwrap();
+    assert_eq!(posts.len(), 2);
+    assert!(posts.iter().all(|event| event.actor.as_deref() == Some("ada+ops")));
+    let revoked = "sch-01jd0000000000000000000003";
+    restarted.create(BOARD, revoked, &who, spec).await.unwrap();
+    let mut denied = who.clone();
+    denied.access.role_cap.remove(&Permission::Post);
+    assert_eq!(
+        Box::pin(restarted.step(BOARD, revoked, async |_| Ok(Some(denied.clone()))))
+            .await
+            .unwrap()
+            .status,
+        ScheduleStatus::AccessRevoked
+    );
+}
+
+#[tokio::test]
+async fn watcher_delivers_to_nats_and_suppresses_its_authenticated_callback() {
+    let (server, store, who) = setup().await;
+    let js = server.jetstream().await;
+    let mut sink = js
+        .client()
+        .subscribe("board.watchers.targets.notifications")
+        .await
+        .unwrap();
+    let watchers = Watchers::open(&store).await.unwrap();
+    let watcher = Watcher {
+        id: "notifications".into(),
+        owner: who.owner(),
+        filter: EventFilter {
+            kinds: ["message.posted".into()].into(),
+            ..Default::default()
+        },
+        target: Target::Nats("board.watchers.targets.notifications".into()),
+    };
+    store
+        .mutate_board(BOARD, &who, BoardAction::RegisterWatcher(Box::new(watcher)))
+        .await
+        .unwrap();
+    store.write_message(BOARD, &who, THREAD, None, post()).await.unwrap();
+    let checks = std::sync::atomic::AtomicUsize::new(0);
+    let interrupted = watchers.step(
+        BOARD,
+        "notifications",
+        async |_| Ok((checks.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0).then(|| who.access.clone())),
+        1,
+        Duration::ZERO,
+    );
+    assert_eq!(Box::pin(interrupted).await.unwrap(), DeliveryOutcome::Idle);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), sink.next())
+            .await
+            .is_err()
+    );
+    let step = watchers.step(
+        BOARD,
+        "notifications",
+        async |_| Ok(Some(who.access.clone())),
+        1,
+        Duration::ZERO,
+    );
+    assert_eq!(Box::pin(step).await.unwrap(), DeliveryOutcome::Delivered);
+    let received = tokio::time::timeout(Duration::from_secs(2), sink.next())
+        .await
+        .unwrap()
+        .unwrap();
+    let event: FeedEvent = serde_json::from_slice(&received.payload).unwrap();
+    let headers = received.headers.unwrap();
+    assert_eq!(headers.get("Nats-Msg-Id").unwrap().as_str(), event.cursor.0);
+    assert_eq!(headers.get("Board-Watcher").unwrap().as_str(), "notifications");
+    store
+        .write_watcher_message(
+            BOARD,
+            &who,
+            "notifications",
+            "thr-01jd0000000000000000000002",
+            Some(event.cursor.0),
+            post(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        Box::pin(watchers.step(
+            BOARD,
+            "notifications",
+            async |_| Ok(Some(who.access.clone())),
+            1,
+            Duration::ZERO
+        ))
+        .await
+        .unwrap(),
+        DeliveryOutcome::Skipped
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), sink.next())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn failed_webhook_persists_retry_and_dead_letters_after_restart() {
+    let (server, store, who) = setup().await;
+    let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let address = listener.local_addr().unwrap();
+    // A closed loopback port deterministically refuses the test delivery.
+    drop(listener);
+    let watcher = Watcher {
+        id: "hook".into(),
+        owner: who.owner(),
+        filter: EventFilter {
+            kinds: ["message.posted".into()].into(),
+            ..Default::default()
+        },
+        target: Target::Http(format!("http://{address}/watch").parse().unwrap()),
+    };
+    store
+        .mutate_board(BOARD, &who, BoardAction::RegisterWatcher(Box::new(watcher)))
+        .await
+        .unwrap();
+    store.write_message(BOARD, &who, THREAD, None, post()).await.unwrap();
+    let origin = format!("http://{address}");
+    let policy = board_runtime::watchers::Egress::new(["board.watchers.targets"], [origin.as_str()]).unwrap();
+    let first = Watchers::with_egress(&store, policy.clone()).await.unwrap();
+    assert_eq!(
+        Box::pin(first.step(BOARD, "hook", async |_| Ok(Some(who.access.clone())), 1, Duration::ZERO))
+            .await
+            .unwrap(),
+        DeliveryOutcome::Retry
+    );
+    let resumed = Watchers::with_egress(&store, policy).await.unwrap();
+    assert_eq!(
+        Box::pin(resumed.step(BOARD, "hook", async |_| Ok(Some(who.access.clone())), 1, Duration::ZERO))
+            .await
+            .unwrap(),
+        DeliveryOutcome::DeadLettered
+    );
+    let dlq = server.jetstream().await.get_stream("BOARD_WATCHER_DLQ").await.unwrap();
+    let record = dlq
+        .get_last_raw_message_by_subject("board.v1.watchers.dlq.hook")
+        .await
+        .unwrap();
+    let failure: serde_json::Value = serde_json::from_slice(&record.payload).unwrap();
+    assert_eq!(failure["attempts"], 2);
+    assert!(failure["cursor"].is_string());
+    assert!(failure.get("content").is_none());
+}
+
+#[tokio::test]
+async fn trusted_http_origin_receives_the_same_cursor_as_the_event() {
+    let (_server, store, who) = setup().await;
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let sink = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut stream = BufReader::new(stream);
+        let mut head = String::new();
+        let mut cursor = None;
+        let mut bytes = 0;
+        loop {
+            head.clear();
+            assert!(stream.read_line(&mut head).await.unwrap() > 0);
+            if head == "\r\n" {
+                break;
+            }
+            if let Some((name, value)) = head.split_once(':') {
+                match name.to_ascii_lowercase().as_str() {
+                    "idempotency-key" => cursor = Some(value.trim().to_owned()),
+                    "content-length" => bytes = value.trim().parse().unwrap(),
+                    _ => {}
+                }
+            }
+        }
+        let mut body = vec![0; bytes];
+        stream.read_exact(&mut body).await.unwrap();
+        let event: FeedEvent = serde_json::from_slice(&body).unwrap();
+        stream
+            .get_mut()
+            .write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        assert_eq!(cursor.as_deref(), Some(event.cursor.0.as_str()));
+        event
+    });
+    let target = Target::Http(format!("{origin}/callback").parse().unwrap());
+    let watcher = Watcher {
+        id: "http".into(),
+        owner: who.owner(),
+        filter: EventFilter {
+            kinds: ["message.posted".into()].into(),
+            ..Default::default()
+        },
+        target,
+    };
+    store
+        .mutate_board(BOARD, &who, BoardAction::RegisterWatcher(Box::new(watcher)))
+        .await
+        .unwrap();
+    store.write_message(BOARD, &who, THREAD, None, post()).await.unwrap();
+    let policy = board_runtime::watchers::Egress::new(["board.watchers.targets"], [origin.as_str()]).unwrap();
+    let watchers = Watchers::with_egress(&store, policy).await.unwrap();
+    assert_eq!(
+        Box::pin(watchers.step(BOARD, "http", async |_| Ok(Some(who.access.clone())), 1, Duration::ZERO))
+            .await
+            .unwrap(),
+        DeliveryOutcome::Delivered
+    );
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(2), sink)
+            .await
+            .unwrap()
+            .unwrap()
+            .actor,
+        Some(who.actor())
+    );
+}
+
+#[tokio::test]
+async fn watcher_resumes_filtered_backlog_beyond_a_scan_batch() {
+    let (server, store, who) = setup().await;
+    store
+        .mutate_board(
+            BOARD,
+            &who,
+            BoardAction::CreateChannel {
+                path: "dev".parse().unwrap(),
+            },
+        )
+        .await
+        .unwrap();
+    let js = server.jetstream().await;
+    let subject = "board.watchers.targets.backlog";
+    let mut sink = js.client().subscribe(subject).await.unwrap();
+    let watcher = Watcher {
+        id: "backlog".into(),
+        owner: who.owner(),
+        filter: EventFilter {
+            text: Some("final match".to_owned()),
+            ..Default::default()
+        },
+        target: Target::Nats(subject.into()),
+    };
+    store
+        .mutate_board(BOARD, &who, BoardAction::RegisterWatcher(Box::new(watcher)))
+        .await
+        .unwrap();
+    futures_util::stream::iter(1u128..=134)
+        .map(|n| {
+            let (store, who) = (&store, &who);
+            async move {
+                let thread = format!("thr-{}", ulid::Ulid::from(n).to_string().to_lowercase());
+                Box::pin(store.write_message(BOARD, who, &thread, None, post()))
+                    .await
+                    .map(|_| ())
+            }
+        })
+        .buffer_unordered(8)
+        .try_collect::<Vec<()>>()
+        .await
+        .unwrap();
+    let action = ThreadAction::Post {
+        channel: "dev".into(),
+        content: Content {
+            markdown: "final match".into(),
+            ..Default::default()
+        },
+        labels: Default::default(),
+    };
+    store.write_message(BOARD, &who, THREAD, None, action).await.unwrap();
+    let first = Watchers::open(&store).await.unwrap();
+    assert_eq!(
+        Box::pin(first.step(
+            BOARD,
+            "backlog",
+            async |_| Ok(Some(who.access.clone())),
+            1,
+            Duration::ZERO
+        ))
+        .await
+        .unwrap(),
+        DeliveryOutcome::Skipped
+    );
+    drop(first);
+    let restarted = Watchers::open(&store).await.unwrap();
+    assert_eq!(
+        Box::pin(restarted.step(
+            BOARD,
+            "backlog",
+            async |_| Ok(Some(who.access.clone())),
+            1,
+            Duration::ZERO
+        ))
+        .await
+        .unwrap(),
+        DeliveryOutcome::Delivered
+    );
+    let message = tokio::time::timeout(Duration::from_secs(2), sink.next())
+        .await
+        .unwrap()
+        .unwrap();
+    let delivered: FeedEvent = serde_json::from_slice(&message.payload).unwrap();
+    let filter = EventFilter {
+        kinds: ["message.posted".into()].into(),
+        ..Default::default()
+    };
+    let feed = Feed::new(&store);
+    let mut after = None;
+    let mut cursors = std::collections::HashSet::new();
+    for expected in [37, 37, 37, 24, 0] {
+        let page = Box::pin(feed.read(BOARD, &who.access, after.as_ref(), &filter, 37))
+            .await
+            .unwrap();
+        assert_eq!(page.len(), expected);
+        for item in page {
+            assert!(cursors.insert(item.cursor.0.clone()));
+            after = Some(item.cursor);
+        }
+    }
+    assert_eq!(cursors.len(), 135);
+    assert_eq!(after.unwrap(), delivered.cursor);
+    assert_eq!(
+        Box::pin(restarted.step(
+            BOARD,
+            "backlog",
+            async |_| Ok(Some(who.access.clone())),
+            1,
+            Duration::ZERO
+        ))
+        .await
+        .unwrap(),
+        DeliveryOutcome::Idle
+    );
+}
+
+#[tokio::test]
+async fn platform_audit_gates_permits_and_records_refusals() {
+    let (server, store, who) = setup().await;
+    let js = server.jetstream().await;
+    let subject = "board.watchers.targets.audit";
+    let mut sink = js.client().subscribe(subject).await.unwrap();
+    for (id, destination) in [("permitted", subject), ("refused", "outside.output")] {
+        let watcher = Watcher {
+            id: id.into(),
+            owner: who.owner(),
+            filter: EventFilter {
+                kinds: ["message.posted".into()].into(),
+                ..Default::default()
+            },
+            target: Target::Nats(destination.into()),
+        };
+        store
+            .mutate_board(BOARD, &who, BoardAction::RegisterWatcher(Box::new(watcher)))
+            .await
+            .unwrap();
+    }
+    let watchers = Watchers::open(&store)
+        .await
+        .unwrap()
+        .with_platform_audit("tenant", "demo")
+        .unwrap();
+    store.write_message(BOARD, &who, THREAD, None, post()).await.unwrap();
+    assert_eq!(
+        Box::pin(watchers.step(
+            BOARD,
+            "permitted",
+            async |_| Ok(Some(who.access.clone())),
+            3,
+            Duration::ZERO
+        ))
+        .await
+        .unwrap(),
+        DeliveryOutcome::Retry
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(50), sink.next())
+            .await
+            .is_err()
+    );
+    let audit = ensure_audit_stream(&js, AuditStream::Audit, 1.try_into().unwrap())
+        .await
+        .unwrap();
+    watchers.drain_audit().await;
+    assert_eq!(
+        Box::pin(watchers.step(
+            BOARD,
+            "permitted",
+            async |_| Ok(Some(who.access.clone())),
+            3,
+            Duration::ZERO
+        ))
+        .await
+        .unwrap(),
+        DeliveryOutcome::Delivered
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_secs(2), sink.next())
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(
+        Box::pin(watchers.step(
+            BOARD,
+            "refused",
+            async |_| Ok(Some(who.access.clone())),
+            3,
+            Duration::ZERO
+        ))
+        .await
+        .unwrap(),
+        DeliveryOutcome::Retry
+    );
+    for terminal in ["allow", "deny"] {
+        let record = audit
+            .get_last_raw_message_by_subject(&format!("platform.v1.audit.decision.demo.{terminal}"))
+            .await
+            .unwrap();
+        let encoded = String::from_utf8_lossy(&record.payload);
+        assert!(encoded.contains("watcher.nats"));
+        for private in [subject, "outside.output", "Review build", THREAD] {
+            assert!(!encoded.contains(private));
+        }
+    }
+}
+
+#[tokio::test]
+async fn scheduled_reply_resolves_a_readable_message_to_its_thread() {
+    let (_server, store, who) = setup().await;
+    let message = "msg-01jd0000000000000000000010";
+    store.write_message(BOARD, &who, THREAD, None, post()).await.unwrap();
+    store
+        .write_message(
+            BOARD,
+            &who,
+            THREAD,
+            None,
+            ThreadAction::Reply {
+                no_sync: None,
+                reply_to: None,
+                id: message.into(),
+                after: None,
+                content: content(),
+                labels: Default::default(),
+            },
+        )
+        .await
+        .unwrap();
+    let schedules = Box::pin(Schedules::open(&store)).await.unwrap();
+    let spec = ScheduleSpec {
+        first_at_ms: 1,
+        every_ms: None,
+        times: None,
+        until_ms: None,
+        target: ScheduleTarget::Reply { thread: message.into() },
+        content: content(),
+        labels: Default::default(),
+    };
+    let view = Box::pin(schedules.create(BOARD, SCH, &who, spec)).await.unwrap();
+    assert_eq!(view.spec.target, ScheduleTarget::Reply { thread: THREAD.into() });
+    let result = Box::pin(schedules.step(BOARD, SCH, async |_| Ok(Some(who.clone()))))
+        .await
+        .unwrap();
+    assert_eq!(result.status, ScheduleStatus::Finished);
+    let filter = EventFilter {
+        thread: Some(message.into()),
+        ..Default::default()
+    };
+    let events = Box::pin(Feed::new(&store).read(BOARD, &who.access, None, &filter, 10))
+        .await
+        .unwrap();
+    assert_eq!(events.len(), 3);
+    let state = store.read_thread(BOARD, &who, THREAD).await.unwrap();
+    assert_eq!(state.message_order.len(), 3);
+    assert_eq!(state.messages[state.message_order.last().unwrap()].author, who.actor());
+}

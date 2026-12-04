@@ -36,6 +36,7 @@ fn stuck(id: &str, attempts: u32) -> Result<LeaseRecord, Box<dyn std::error::Err
         quota_reservation: None,
         last_activity_at: None,
         paused_remaining_seconds: None,
+        pause_confirmed_at: None,
         freeze_in_flight: Some(FreezeInFlight {
             action: FreezeAction::Resume,
             started_at: SystemTime::now() - Duration::from_secs(3600),
@@ -136,6 +137,7 @@ async fn a_dispatch_journalled_lease_keeps_its_journal_equal_to_its_record() -> 
         accounting: trogon_sandbox_contract::LeaseAccounting::Tenant,
         cleanup_reason: None,
         cleanup_started_at: None,
+        sandbox_lost: false,
         pending_dispatch: None,
     });
     let key = LeaseRequestKey::new("key")?;
@@ -171,6 +173,7 @@ async fn a_run_that_stopped_between_the_journal_and_the_record_finishes_on_rerun
         accounting: trogon_sandbox_contract::LeaseAccounting::Tenant,
         cleanup_reason: None,
         cleanup_started_at: None,
+        sandbox_lost: false,
         pending_dispatch: None,
     });
     let key = LeaseRequestKey::new("half-key")?;

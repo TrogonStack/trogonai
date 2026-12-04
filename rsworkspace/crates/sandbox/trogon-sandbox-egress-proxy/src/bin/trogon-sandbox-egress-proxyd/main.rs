@@ -38,21 +38,27 @@ use trogon_sandbox_egress_proxy::server::{
 };
 use trogon_sandbox_egress_proxy::tls_ca::{SandboxCa, install_default_crypto_provider};
 use trogon_sandbox_egress_proxy::violation::{NatsViolationSink, ViolationRateLimit, ViolationReporter};
+use trogon_sandbox_egress_proxy::{EgressRecorder, default_record_rate_limit};
 #[cfg(unix)]
 use trogon_sandbox_protocol::RegistryHandoff;
 use trogon_sandbox_protocol::SentinelRegistry;
-use trogon_std::env::{ReadEnv as _, SystemEnv};
+use trogon_std::env::{EnumerateEnv as _, ReadEnv as _, SystemEnv};
 
 mod constants;
+mod decider_limits_env;
+mod env_encoding;
+mod request_decider_config;
 use constants::{
-    CA_CERT_FILE_ENV_VAR, CA_KEY_FILE_ENV_VAR, CA_OUT_FILE_ENV_VAR, CREDENTIAL_BROKER_LEASE_ID_ENV_VAR,
-    CREDENTIAL_BROKER_NATS_URL_ENV_VAR, CREDENTIAL_BROKER_POLICY_REVISION_ENV_VAR, CREDENTIAL_BROKER_TENANT_ID_ENV_VAR,
-    DECIDER_MAX_IN_FLIGHT_ENV_VAR, DECIDER_TIMEOUT_MS_ENV_VAR, DEFAULT_LISTEN_ADDR, DEFAULT_MUX_LISTEN_ADDR,
-    EXEMPT_UID_ENV_VAR, LISTEN_ADDR_ENV_VAR, MUX_LISTEN_ADDR_ENV_VAR, MUX_TOKEN_ENV_VAR, OIDC_LEASE_ID_ENV_VAR,
-    OIDC_SIGNING_KEY_PEM_FILE_ENV_VAR, OIDC_SUBJECT_ENV_VAR, OIDC_TENANT_ID_ENV_VAR, POLICY_FILE_ENV_VAR,
-    POLICY_RELOAD_POLL_INTERVAL, SECRETS_FD_ENV_VAR, TRANSPARENT_LISTENER_OFF, VIOLATION_LEASE_ID_ENV_VAR,
-    VIOLATION_NATS_URL_ENV_VAR,
+    ALLOW_NON_LOOPBACK_LISTEN_ENV_VAR, CA_CERT_FILE_ENV_VAR, CA_KEY_FILE_ENV_VAR, CA_OUT_FILE_ENV_VAR,
+    CREDENTIAL_BROKER_LEASE_ID_ENV_VAR, CREDENTIAL_BROKER_NATS_URL_ENV_VAR, CREDENTIAL_BROKER_POLICY_REVISION_ENV_VAR,
+    CREDENTIAL_BROKER_TENANT_ID_ENV_VAR, DECIDER_MAX_IN_FLIGHT_ENV_VAR, DECIDER_TIMEOUT_MS_ENV_VAR,
+    DEFAULT_LISTEN_ADDR, EXEMPT_UID_ENV_VAR, LISTEN_ADDR_ENV_VAR, MUX_LISTEN_ADDR_ENV_VAR, MUX_TOKEN_ENV_VAR,
+    OIDC_LEASE_ID_ENV_VAR, OIDC_SIGNING_KEY_PEM_FILE_ENV_VAR, OIDC_SUBJECT_ENV_VAR, OIDC_TENANT_ID_ENV_VAR,
+    POLICY_FILE_ENV_VAR, POLICY_RELOAD_POLL_INTERVAL, SECRETS_FD_ENV_VAR, TRANSPARENT_LISTENER_OFF,
+    VIOLATION_LEASE_ID_ENV_VAR, VIOLATION_NATS_URL_ENV_VAR,
 };
+use decider_limits_env::decider_limits;
+use request_decider_config::RequestDeciderConfig;
 
 /// Fully resolved startup configuration for the proxy daemon.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,15 +72,47 @@ struct Config {
     oidc_identity: Option<OidcIdentityConfig>,
     violation_events: Option<ViolationEventsConfig>,
     decider: Option<DeciderConfig>,
+    request_decider: Option<RequestDeciderConfig>,
     mux: Option<MuxConfig>,
     secrets_fd: Option<i32>,
     upstream_exemption: UpstreamExemption,
     network_options: NetworkOptions,
+    allow_non_loopback_listen: bool,
+}
+
+impl Config {
+    /// Refuses a non-loopback TCP listen address unless the operator opted in,
+    /// because such a listener is reachable by every host on that network.
+    fn require_loopback_listeners(&self) -> Result<(), String> {
+        if self.allow_non_loopback_listen {
+            return Ok(());
+        }
+        let mux = self.mux.as_ref().filter(|mux| mux.inherited_fd.is_none());
+        let candidates = [
+            (LISTEN_ADDR_ENV_VAR, self.listen_addr.as_deref()),
+            (
+                MUX_LISTEN_ADDR_ENV_VAR,
+                match mux.map(|mux| &mux.listen_addr) {
+                    Some(ListenAddress::Tcp(addr)) => Some(addr.as_str()),
+                    _ => None,
+                },
+            ),
+        ];
+        for (name, addr) in candidates {
+            if let Some(addr) = addr
+                && !is_loopback_listen(addr)
+            {
+                return Err(format!(
+                    "{name} \"{addr}\" is not a loopback address (127.0.0.0/8, [::1] or localhost); pass --allow-non-loopback-listen or set {ALLOW_NON_LOOPBACK_LISTEN_ENV_VAR}=true to bind it anyway"
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct DeciderConfig {
-    nats_url: String,
     lease_id: LeaseId,
     limits: DeciderLimits,
 }
@@ -90,7 +128,7 @@ struct MuxConfig {
 struct ListenFlags {
     listen_fd: Option<i32>,
     listen: Option<String>,
-    any_interface: bool,
+    allow_non_loopback_listen: bool,
 }
 
 impl ListenFlags {
@@ -111,7 +149,7 @@ impl ListenFlags {
                 "--listen" => {
                     flags.listen = Some(args.next().ok_or("--listen needs an address")?);
                 }
-                "--listen-any-interface" => flags.any_interface = true,
+                "--allow-non-loopback-listen" => flags.allow_non_loopback_listen = true,
                 other => return Err(format!("unknown argument \"{other}\"")),
             }
         }
@@ -121,14 +159,13 @@ impl ListenFlags {
         Ok(flags)
     }
 
-    fn is_empty(&self) -> bool {
-        *self == Self::default()
-    }
-
     fn apply(&self, mut config: Config, token: impl Fn(&str) -> Option<String>) -> Result<Config, String> {
-        if self.is_empty() {
-            return Ok(config);
-        }
+        config.allow_non_loopback_listen |= self.allow_non_loopback_listen;
+        let (listen_addr, inherited_fd) = match (&self.listen, self.listen_fd) {
+            (Some(raw), _) => (ListenAddress::parse(raw), None),
+            (None, Some(fd)) => (ListenAddress::Tcp(format!("fd:{fd}")), Some(fd)),
+            (None, None) => return Ok(config),
+        };
         let mux_token = match &config.mux {
             Some(mux) => mux.token.clone(),
             None => {
@@ -137,26 +174,6 @@ impl ListenFlags {
                 })?;
                 ProxyToken::new(&raw).map_err(|err| format!("{MUX_TOKEN_ENV_VAR} is unusable: {err}"))?
             }
-        };
-        let previous = config.mux.as_ref().map(|mux| mux.listen_addr.clone());
-        let (listen_addr, inherited_fd) = match (&self.listen, self.listen_fd) {
-            (Some(raw), _) => {
-                let address = ListenAddress::parse(raw);
-                if let ListenAddress::Tcp(addr) = &address
-                    && !self.any_interface
-                    && !is_loopback_listen(addr)
-                {
-                    return Err(format!(
-                        "--listen \"{raw}\" is not a loopback address (127.0.0.0/8, [::1] or localhost); pass --listen-any-interface to bind it anyway"
-                    ));
-                }
-                (address, None)
-            }
-            (None, Some(fd)) => (ListenAddress::Tcp(format!("fd:{fd}")), Some(fd)),
-            (None, None) => (
-                previous.unwrap_or_else(|| ListenAddress::Tcp(DEFAULT_MUX_LISTEN_ADDR.to_string())),
-                None,
-            ),
         };
         config.mux = Some(MuxConfig {
             listen_addr,
@@ -233,7 +250,9 @@ fn policy_has_forward_rule(policy: &NetworkPolicy) -> bool {
 /// Reads and parses environment-driven configuration.
 ///
 /// The listen address comes from `EGRESS_PROXY_LISTEN_ADDR`, defaulting to
-/// `0.0.0.0:3128` when unset. The network policy is read from the JSON file
+/// `127.0.0.1:3128` when unset. A non-loopback address is refused unless
+/// `EGRESS_PROXY_ALLOW_NON_LOOPBACK_LISTEN=true` or `--allow-non-loopback-listen`
+/// says so. The network policy is read from the JSON file
 /// path in `EGRESS_PROXY_POLICY_FILE`, which is required: a sidecar container
 /// with no policy configured is not a safe default, so this fails fast
 /// instead of silently falling back to allow-all or deny-all.
@@ -336,38 +355,22 @@ fn load_config(
         }
     };
 
-    let decider = match get_env(DECIDER_TIMEOUT_MS_ENV_VAR) {
+    let decider = match decider_limits(&get_env, DECIDER_TIMEOUT_MS_ENV_VAR, DECIDER_MAX_IN_FLIGHT_ENV_VAR)? {
         None => None,
-        Some(raw_timeout) => {
+        Some(limits) => {
             let Some(events) = &violation_events else {
                 return Err(format!(
                     "{DECIDER_TIMEOUT_MS_ENV_VAR} needs {VIOLATION_NATS_URL_ENV_VAR} and {VIOLATION_LEASE_ID_ENV_VAR}"
                 ));
             };
-            let timeout_ms = raw_timeout
-                .parse::<u64>()
-                .ok()
-                .filter(|ms| *ms > 0)
-                .ok_or_else(|| format!("{DECIDER_TIMEOUT_MS_ENV_VAR} must be a positive number of milliseconds"))?;
-            let defaults = DeciderLimits::default();
-            let max_in_flight = match get_env(DECIDER_MAX_IN_FLIGHT_ENV_VAR) {
-                None => defaults.max_in_flight,
-                Some(raw) => raw
-                    .parse::<usize>()
-                    .ok()
-                    .filter(|n| *n > 0)
-                    .ok_or_else(|| format!("{DECIDER_MAX_IN_FLIGHT_ENV_VAR} must be a positive number"))?,
-            };
             Some(DeciderConfig {
-                nats_url: events.nats_url.clone(),
                 lease_id: events.lease_id.clone(),
-                limits: DeciderLimits {
-                    timeout: Duration::from_millis(timeout_ms),
-                    max_in_flight,
-                },
+                limits,
             })
         }
     };
+
+    let request_decider = RequestDeciderConfig::from_env(&get_env, violation_events.as_ref())?;
 
     let mux = match (get_env(MUX_LISTEN_ADDR_ENV_VAR), get_env(MUX_TOKEN_ENV_VAR)) {
         (Some(listen_addr), Some(token)) => Some(MuxConfig {
@@ -404,6 +407,16 @@ fn load_config(
 
     let network_options = network_env::options_from_env(&get_env).map_err(|err| err.to_string())?;
 
+    let allow_non_loopback_listen = match get_env(ALLOW_NON_LOOPBACK_LISTEN_ENV_VAR).as_deref() {
+        None | Some("false") => false,
+        Some("true") => true,
+        Some(other) => {
+            return Err(format!(
+                "{ALLOW_NON_LOOPBACK_LISTEN_ENV_VAR} must be \"true\" or \"false\" (got \"{other}\")"
+            ));
+        }
+    };
+
     Ok(Config {
         listen_addr,
         policy_file,
@@ -414,10 +427,12 @@ fn load_config(
         oidc_identity,
         violation_events,
         decider,
+        request_decider,
         mux,
         secrets_fd,
         upstream_exemption,
         network_options,
+        allow_non_loopback_listen,
     })
 }
 
@@ -629,42 +644,70 @@ async fn run(config: Config) -> io::Result<()> {
         .network_options(config.network_options.clone());
     let policy_handle = builder.policy_handle();
 
-    let decider = match &config.decider {
-        Some(decider) => {
-            let client = trogon_sandbox_protocol::nats_connect::connect(&decider.nats_url)
+    // Both deciders share one connection, apart from the violation events', so
+    // a backlog of events cannot hold up a question. Configuring either one
+    // needs the violation events, whose server they ask.
+    let deciders = match (
+        &config.violation_events,
+        config.decider.is_some() || config.request_decider.is_some(),
+    ) {
+        (Some(events), true) => Some(
+            trogon_sandbox_protocol::nats_connect::connect(&events.nats_url)
                 .await
-                .map_err(|err| io::Error::other(format!("failed to connect for decider: {err}")))?;
+                .map_err(|err| io::Error::other(format!("failed to connect for the deciders: {err}")))?,
+        ),
+        _ => None,
+    };
+
+    let decider = match (&config.decider, &deciders) {
+        (Some(decider), Some(client)) => {
+            let client = client.clone();
             let amender = LivePolicyAmender::new(
                 decider.lease_id.clone(),
                 policy_handle.shared(),
                 Arc::new(NatsPolicyPublisher::new(client.clone())),
             );
-            Some(Arc::new(Decider::new(
-                decider.lease_id.clone(),
-                Arc::new(NatsDeciderTransport::new(client)),
-                Arc::new(amender),
-                decider.limits,
-            )))
+            Some(Arc::new(
+                Decider::new(
+                    decider.lease_id.clone(),
+                    Arc::new(NatsDeciderTransport::new(client)),
+                    Arc::new(amender),
+                    decider.limits,
+                )
+                .with_activity(builder.activity_log()),
+            ))
         }
-        None => None,
+        _ => None,
     };
 
-    let violations = match &config.violation_events {
+    let (violations, records) = match &config.violation_events {
         Some(events) => {
             let client = trogon_sandbox_protocol::nats_connect::connect(&events.nats_url)
                 .await
                 .map_err(|err| io::Error::other(format!("failed to connect for violation events: {err}")))?;
-            Some(Arc::new(ViolationReporter::new(
-                events.lease_id.clone(),
-                Arc::new(NatsViolationSink::new(client)),
-                ViolationRateLimit::default(),
-            )))
+            let sink = Arc::new(NatsViolationSink::new(client));
+            (
+                Some(Arc::new(ViolationReporter::new(
+                    events.lease_id.clone(),
+                    sink.clone(),
+                    ViolationRateLimit::default(),
+                ))),
+                Some(Arc::new(EgressRecorder::new(
+                    events.lease_id.clone(),
+                    sink,
+                    default_record_rate_limit(),
+                ))),
+            )
         }
-        None => None,
+        None => (None, None),
     };
 
     if let Some(decider) = decider {
         builder = builder.decider(decider);
+    }
+    if let (Some(request_decider), Some(client)) = (&config.request_decider, deciders) {
+        let decider = request_decider.start(client, builder.activity_log()).await?;
+        builder = builder.request_filter(Arc::new(decider));
     }
     if let Some(fd) = config.secrets_fd {
         let registry = read_secret_registry(fd)?;
@@ -677,6 +720,9 @@ async fn run(config: Config) -> io::Result<()> {
     }
     if let Some(violations) = violations {
         builder = builder.violations(violations);
+    }
+    if let Some(records) = records {
+        builder = builder.records(records);
     }
 
     spawn_policy_reload_task(config.policy_file.clone(), policy_handle, POLICY_RELOAD_POLL_INTERVAL);
@@ -720,6 +766,7 @@ async fn serve(
 ) -> i32 {
     let config = match ListenFlags::parse(args)
         .and_then(|flags| load_config(&get_env, read_file).and_then(|config| flags.apply(config, &get_env)))
+        .and_then(|config| config.require_loopback_listeners().map(|()| config))
     {
         Ok(config) => config,
         Err(err) => {
@@ -738,6 +785,10 @@ async fn serve(
 #[tokio::main]
 async fn main() {
     tracing_subscriber::fmt::init();
+    if let Err(err) = env_encoding::reject_non_unicode(SystemEnv.vars_os()) {
+        tracing::error!(error = %err, "invalid configuration");
+        std::process::exit(1);
+    }
     std::process::exit(serve(std::env::args().skip(1), process_env, read_policy_file).await);
 }
 

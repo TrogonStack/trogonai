@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
 publish = false
-description = "Sandbox protocol behavior: subjects, dispatch authentication, ledgers, policy evaluation, redaction, and sequencing"
+description = "Sandbox protocol behavior: subjects, dispatch authentication, ledgers, targeted serving, lifecycle events, policy evaluation, redaction, and sequencing"
 
 [lints]
 workspace = true
@@ -20,8 +20,9 @@ regress = { workspace = true }
 rusqlite = { workspace = true }
 secrecy = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }
+serde_json = { workspace = true, features = ["preserve_order"] }
 sha2 = { workspace = true }
+zeroize = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt", "time", "macros", "sync"] }
 tokio-util = { workspace = true }
@@ -35,5 +36,6 @@ uuid = { workspace = true }
 [dev-dependencies]
 tempfile = { workspace = true }
 trogon-nats = { workspace = true, features = ["test-support"] }
+trogon-std = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["rt", "time", "macros", "sync", "test-util"] }
 tracing-subscriber = { workspace = true }

@@ -8,11 +8,11 @@ use axum::response::{IntoResponse, Response};
 use futures::StreamExt;
 use tokio_stream::wrappers::ReceiverStream;
 use trogon_sandbox_contract::{
-    CreateSandboxGroupRequest, CreateSandboxGroupResponse, CreateSandboxUserRequest, CreateSandboxUserResponse,
-    KillCommandRequest, KillCommandResponse, LeaseError, LeaseId, ModifyGroupMembershipRequest,
-    ModifyGroupMembershipResponse, PollCommandRequest, PollCommandResponse, ReadFileRequest, ReadFileResponse,
-    RunCommandRequest, RunCommandResponse, TerminalRequest, TerminalResponse, WriteFilesRequest, WriteFilesResponse,
-    WriteStdinRequest, WriteStdinResponse,
+    CommandExecution, CreateSandboxGroupRequest, CreateSandboxGroupResponse, CreateSandboxUserRequest,
+    CreateSandboxUserResponse, KillCommandRequest, KillCommandResponse, LeaseError, LeaseId,
+    ModifyGroupMembershipRequest, ModifyGroupMembershipResponse, PollCommandRequest, PollCommandResponse,
+    ReadFileRequest, ReadFileResponse, RunCommandRequest, RunCommandResponse, StreamedOutput, TerminalRequest,
+    TerminalResponse, WriteFilesRequest, WriteFilesResponse, WriteStdinRequest, WriteStdinResponse,
 };
 
 use crate::ndjson::{encode_line, ndjson_stream, single_frame};
@@ -43,29 +43,60 @@ pub(crate) async fn readyz() -> StatusCode {
     StatusCode::OK
 }
 
-pub(crate) async fn bind(State(state): Shared, Json(request): Json<BindLeaseRequest>) -> Response {
-    let applied = request
+pub(crate) fn bind_receipt(
+    state: &AgentState,
+    request: &BindLeaseRequest,
+) -> Result<Option<BindLeaseResponse>, crate::EntropyReseedError> {
+    Ok(request
         .entropy_seed
         .as_ref()
         .map(|seed| apply_seed(state.entropy_reseeder.as_ref(), seed))
-        .transpose();
-    let receipt = match applied {
+        .transpose()?
+        .map(|entropy_reseed| BindLeaseResponse {
+            lease_id: request.lease_id.clone(),
+            entropy_reseed,
+        }))
+}
+
+pub(crate) async fn bind(State(state): Shared, Json(request): Json<BindLeaseRequest>) -> Response {
+    #[cfg(target_os = "macos")]
+    let Some(_startup) = state.binding.allow_binding(&request.lease_id).await else {
+        return StatusCode::CONFLICT.into_response();
+    };
+    let receipt = match bind_receipt(&state, &request) {
         Ok(receipt) => receipt,
         Err(error) => return (StatusCode::SERVICE_UNAVAILABLE, error.to_string()).into_response(),
     };
-    let lease_id = request.lease_id.clone();
     state.binding.bind(LeaseBinding::from(request)).await;
     match receipt {
-        Some(entropy_reseed) => Json(BindLeaseResponse {
-            lease_id,
-            entropy_reseed,
-        })
-        .into_response(),
+        Some(receipt) => Json(receipt).into_response(),
         None => StatusCode::NO_CONTENT.into_response(),
     }
 }
 
-pub(crate) async fn exec(State(state): Shared, Json(request): Json<RunCommandRequest>) -> Response {
+pub(crate) async fn exec(State(state): Shared, Json(mut request): Json<RunCommandRequest>) -> Response {
+    if matches!(request.execution, CommandExecution::Detached { .. }) {
+        // Legacy workers treat Started as the only response to detached requests.
+        request.stream_output = StreamedOutput::Disabled;
+    }
+    exec_frames(&state, request).await
+}
+
+pub(crate) async fn exec_detached_stream(State(state): Shared, Json(request): Json<RunCommandRequest>) -> Response {
+    if !matches!(request.execution, CommandExecution::Detached { .. }) || !request.stream_output.is_enabled() {
+        return single_frame(&ExecFrame::Response(RunCommandResponse::Denied(
+            crate::lease_fault::invalid_spec("detached stream requires detached execution and stream_output".into()),
+        )));
+    }
+    if !request.redact_values.is_empty() {
+        return single_frame(&ExecFrame::Response(RunCommandResponse::Denied(
+            crate::lease_fault::invalid_spec("detached stream does not support output redaction".into()),
+        )));
+    }
+    exec_frames(&state, request).await
+}
+
+async fn exec_frames(state: &AgentState, request: RunCommandRequest) -> Response {
     match state.binding.resolve(&request.lease_id).await {
         Ok(binding) => {
             let frames = state.executions.run(request, binding).await;
@@ -181,6 +212,10 @@ pub(crate) async fn identity(State(state): Shared) -> Response {
 
 /// Everything outside the agent's own paths goes to the workload the lease exposes.
 pub(crate) async fn proxy(State(state): Shared, request: Request) -> Response {
+    let path = request.uri().path();
+    if path == crate::RESERVED_PATH_PREFIX.trim_end_matches('/') || path.starts_with(crate::RESERVED_PATH_PREFIX) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     match state.binding.exposed_port().await {
         Some(port) => state.proxy.forward(port, request).await,
         None => (

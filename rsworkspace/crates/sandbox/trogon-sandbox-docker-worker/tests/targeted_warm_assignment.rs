@@ -11,6 +11,7 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_protocol::DispatchSigner;
 
+mod image_support;
 #[path = "targeted_process_support/snapshot.rs"]
 mod snapshot;
 mod targeted_process_support;
@@ -210,7 +211,7 @@ async fn initial_assigned_snapshot_adopts_the_exact_legacy_warm_native_custody()
             _ => false,
         };
         let provenance_refusal = matches!(&reply, ProviderDispatchReply::LaunchFailed { provider_error } if provider_error.contains("does not match its running owned native lease"));
-        let outcome = match &reply { ProviderDispatchReply::Granted(_) => "granted", ProviderDispatchReply::LaunchFailed { .. } => "launch_failed", ProviderDispatchReply::DispatchRejected { .. } => "dispatch_rejected", ProviderDispatchReply::NativeRejected { .. } => "native_rejected" };
+        let outcome = match &reply { ProviderDispatchReply::Granted(_) => "granted", ProviderDispatchReply::LaunchFailed { .. } => "launch_failed", ProviderDispatchReply::DispatchRejected { .. } => "dispatch_rejected", ProviderDispatchReply::NativeRejected { .. } => "native_rejected", ProviderDispatchReply::Unavailable { .. } => "unavailable" };
         let exact_native_pin = birth_pin.verify(&docker, &native).await.is_ok();
         let allocations_unchanged = native.owned().await?.into_iter().collect::<BTreeSet<_>>() == before;
         let replay = targeted_warm_support::dispatch(&nats, &signer, &assigned_subject, &assigned).await?;
@@ -259,7 +260,7 @@ async fn initial_assigned_snapshot_adopts_the_exact_legacy_warm_native_custody()
         let sentinel_preserved = sentinel_pin.verify(&docker, &native).await.is_ok();
         let cleanup = targeted_warm_support::cleanup(&nats, &signer, &assigned, &worker_id).await?;
         let exact_cleanup = targeted_warm_support::exact_cleanup(&cleanup, &assigned);
-        let exact_native_absent = native.absent(&birth_pin.id).await?;
+        let exact_native_absent = native.wait_absent(&birth_pin.id).await.is_ok();
         let cleanup_replay = targeted_warm_support::cleanup(&nats, &signer, &assigned, &worker_id).await?;
         let exact_cleanup_replay = cleanup_replay == cleanup && targeted_warm_support::exact_cleanup(&cleanup_replay, &assigned);
         let post_cleanup_refused = !matches!(targeted_warm_support::dispatch(&nats, &signer, &assigned_subject, &assigned).await?, ProviderDispatchReply::Granted(_));

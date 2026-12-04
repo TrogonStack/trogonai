@@ -12,6 +12,16 @@ fn domain_rule(domain: &str) -> Result<DomainRule, Box<dyn std::error::Error>> {
     })
 }
 
+/// What `rule` says about a destination the pass-through rule for `domain` allows.
+fn passes(domain: &str) -> Result<Ruling, Box<dyn std::error::Error>> {
+    Ok(Ruling::Allow(
+        Some(DomainRuleAction::PassThrough),
+        Box::new(EgressAllowance::DomainRule {
+            domain: domain.parse()?,
+        }),
+    ))
+}
+
 fn ip4(s: &str) -> Result<IpAddr, Box<dyn std::error::Error>> {
     Ok(IpAddr::V4(s.parse::<Ipv4Addr>()?))
 }
@@ -52,7 +62,7 @@ fn user_defined(
             .collect::<Result<_, _>>()?,
         deny_ranges: deny_ranges.iter().map(|r| IpRange::new(*r)).collect::<Result<_, _>>()?,
         denied_domains: denied.iter().map(|d| d.parse()).collect::<Result<_, _>>()?,
-        opaque_tunnels: Default::default(),
+        opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Allow,
         request_rules: vec![],
     })
 }
@@ -364,7 +374,7 @@ fn user_defined_allows_matching_sni_domain() -> Result<(), Box<dyn std::error::E
         allow_ranges: vec![],
         deny_ranges: vec![],
         denied_domains: vec![],
-        opaque_tunnels: Default::default(),
+        opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Allow,
         request_rules: vec![],
     };
     assert_eq!(
@@ -385,7 +395,7 @@ fn user_defined_allows_matching_ip_range() -> Result<(), Box<dyn std::error::Err
         allow_ranges: vec![AllowRange::new("10.0.0.0/8")?],
         deny_ranges: vec![],
         denied_domains: vec![],
-        opaque_tunnels: Default::default(),
+        opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Allow,
         request_rules: vec![],
     };
     assert_eq!(decide(&policy, None, ip4("10.1.2.3")?, 5432), Decision::Allow);
@@ -400,7 +410,7 @@ fn an_allow_range_with_a_port_allows_that_port_only() -> Result<(), Box<dyn std:
         allow_ranges: vec![AllowRange::new("10.0.0.5:5432")?, AllowRange::new("[fc00::1]:9")?],
         deny_ranges: vec![],
         denied_domains: vec![],
-        opaque_tunnels: Default::default(),
+        opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Allow,
         request_rules: vec![],
     };
     assert_eq!(decide(&policy, None, ip4("10.0.0.5")?, 5432), Decision::Allow);
@@ -421,7 +431,7 @@ fn deny_ranges_take_precedence_over_allow_ranges() -> Result<(), Box<dyn std::er
         allow_ranges: vec![AllowRange::new("10.0.0.0/8")?],
         deny_ranges: vec![IpRange::new("10.1.0.0/16")?],
         denied_domains: vec![],
-        opaque_tunnels: Default::default(),
+        opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Allow,
         request_rules: vec![],
     };
     // In both ranges: deny wins.
@@ -438,7 +448,7 @@ fn deny_ranges_take_precedence_over_matching_sni() -> Result<(), Box<dyn std::er
         allow_ranges: vec![],
         deny_ranges: vec![IpRange::new("203.0.113.0/24")?],
         denied_domains: vec![],
-        opaque_tunnels: Default::default(),
+        opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Allow,
         request_rules: vec![],
     };
     assert_eq!(
@@ -455,7 +465,7 @@ fn user_defined_denies_by_default_with_no_sni_and_no_range_match() -> Result<(),
         allow_ranges: vec![AllowRange::new("10.0.0.0/8")?],
         deny_ranges: vec![],
         denied_domains: vec![],
-        opaque_tunnels: Default::default(),
+        opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Allow,
         request_rules: vec![],
     };
     assert_eq!(decide(&policy, None, ip4("198.51.100.7")?, 443), Decision::Deny);
@@ -469,7 +479,7 @@ fn decide_with_action_returns_pass_through_action_on_domain_match() -> Result<()
         allow_ranges: vec![],
         deny_ranges: vec![],
         denied_domains: vec![],
-        opaque_tunnels: Default::default(),
+        opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Allow,
         request_rules: vec![],
     };
     let (decision, action) = decide_with_action(&policy, Some("api.example.com"), ip4("203.0.113.5")?, 443);
@@ -488,7 +498,7 @@ fn decide_with_action_returns_transform_action_on_domain_match() -> Result<(), B
         allow_ranges: vec![],
         deny_ranges: vec![],
         denied_domains: vec![],
-        opaque_tunnels: Default::default(),
+        opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Allow,
         request_rules: vec![],
     };
     let (decision, action) = decide_with_action(&policy, Some("api.example.com"), ip4("203.0.113.5")?, 443);
@@ -511,7 +521,7 @@ fn decide_with_action_returns_forward_action_on_domain_match() -> Result<(), Box
         allow_ranges: vec![],
         deny_ranges: vec![],
         denied_domains: vec![],
-        opaque_tunnels: Default::default(),
+        opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Allow,
         request_rules: vec![],
     };
     let (decision, action) = decide_with_action(&policy, Some("api.example.com"), ip4("203.0.113.5")?, 443);
@@ -527,7 +537,7 @@ fn decide_with_action_returns_none_on_ip_range_match() -> Result<(), Box<dyn std
         allow_ranges: vec![AllowRange::new("10.0.0.0/8")?],
         deny_ranges: vec![],
         denied_domains: vec![],
-        opaque_tunnels: Default::default(),
+        opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Allow,
         request_rules: vec![],
     };
     let (decision, action) = decide_with_action(&policy, None, ip4("10.1.2.3")?, 443);
@@ -552,7 +562,7 @@ fn decide_with_action_returns_none_on_deny() -> Result<(), Box<dyn std::error::E
         allow_ranges: vec![],
         deny_ranges: vec![],
         denied_domains: vec![],
-        opaque_tunnels: Default::default(),
+        opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Allow,
         request_rules: vec![],
     };
     let (decision, action) = decide_with_action(&policy, Some("other.example.net"), ip4("203.0.113.5")?, 443);
@@ -600,7 +610,7 @@ fn sni_policy(allow_ranges: &[&str]) -> Result<NetworkPolicy, Box<dyn std::error
             .collect::<Result<_, _>>()?,
         deny_ranges: vec![],
         denied_domains: vec![],
-        opaque_tunnels: Default::default(),
+        opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Allow,
         request_rules: vec![],
     })
 }
@@ -642,7 +652,7 @@ fn an_allow_through_an_address_rule_does_not_rest_on_the_sni() -> Result<(), Box
         allow_ranges: vec![],
         deny_ranges: vec![],
         denied_domains: vec![],
-        opaque_tunnels: Default::default(),
+        opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Allow,
         request_rules: vec![],
     };
     assert!(!allow_rests_on_sni(
@@ -664,7 +674,7 @@ fn rule_separates_a_forbidden_destination_from_an_unlisted_one() -> Result<(), B
     assert_eq!(rule(&policy, Some("unknown.test"), ip4("10.1.1.1")?, 443), Ruling::Deny);
     assert_eq!(
         rule(&policy, Some("allowed.test"), public, 443),
-        Ruling::Allow(Some(DomainRuleAction::PassThrough))
+        passes("allowed.test")?
     );
     Ok(())
 }
@@ -682,7 +692,10 @@ fn rule_treats_a_malformed_sni_as_a_final_deny() -> Result<(), Box<dyn std::erro
 #[test]
 fn rule_covers_the_trivial_policies() -> Result<(), Box<dyn std::error::Error>> {
     let public = ip4("203.0.113.5")?;
-    assert_eq!(rule(&NetworkPolicy::AllowAll, None, public, 1), Ruling::Allow(None));
+    assert_eq!(
+        rule(&NetworkPolicy::AllowAll, None, public, 1),
+        Ruling::Allow(None, Box::new(EgressAllowance::AllowAll))
+    );
     assert_eq!(rule(&NetworkPolicy::DenyAll, None, public, 1), Ruling::Deny);
     Ok(())
 }
@@ -693,12 +706,17 @@ fn rule_host_leaves_an_unlisted_name_unlisted_and_denies_the_denied() -> Result<
     let host = |name: &str| Host::new(name);
     assert_eq!(rule_host(&policy, &host("other.test")?, 443), Ruling::Unlisted);
     assert_eq!(rule_host(&policy, &host("blocked.test")?, 443), Ruling::Deny);
-    assert_eq!(
-        rule_host(&policy, &host("allowed.test")?, 443),
-        Ruling::Allow(Some(DomainRuleAction::PassThrough))
-    );
+    assert_eq!(rule_host(&policy, &host("allowed.test")?, 443), passes("allowed.test")?);
     assert_eq!(rule_host(&policy, &host("198.51.100.1")?, 443), Ruling::Unlisted);
-    assert_eq!(rule_host(&policy, &host("203.0.113.9")?, 443), Ruling::Allow(None));
+    assert_eq!(
+        rule_host(&policy, &host("203.0.113.9")?, 443),
+        Ruling::Allow(
+            None,
+            Box::new(EgressAllowance::AllowRange {
+                range: AllowRange::new("203.0.113.0/24")?,
+            })
+        )
+    );
     Ok(())
 }
 
@@ -711,10 +729,29 @@ fn rule_host_denies_a_deny_range_ip_literal() -> Result<(), Box<dyn std::error::
 
 #[test]
 fn allows_by_address_needs_a_user_defined_policy_with_allow_ranges() -> Result<(), Box<dyn std::error::Error>> {
-    assert!(allows_by_address(&user_defined(&[], &[], &["10.0.0.0/8"], &[])?));
-    assert!(!allows_by_address(&user_defined(&[], &[], &[], &[])?));
-    assert!(!allows_by_address(&NetworkPolicy::AllowAll));
-    assert!(!allows_by_address(&NetworkPolicy::DenyAll));
+    assert!(allows_by_address(&user_defined(&[], &[], &["10.0.0.0/8"], &[])?, 443));
+    assert!(!allows_by_address(&user_defined(&[], &[], &[], &[])?, 443));
+    assert!(!allows_by_address(&NetworkPolicy::AllowAll, 443));
+    assert!(!allows_by_address(&NetworkPolicy::DenyAll, 443));
+    Ok(())
+}
+
+#[test]
+fn allows_by_address_needs_an_allow_range_open_on_the_port() -> Result<(), Box<dyn std::error::Error>> {
+    let policy = user_defined(&[], &[], &["203.0.113.7:8443"], &[])?;
+    assert!(allows_by_address(&policy, 8443));
+    assert!(!allows_by_address(&policy, 443));
+    assert!(!allows_by_address(&policy, 80));
+    Ok(())
+}
+
+#[test]
+fn decide_host_denies_an_unlisted_name_no_allow_range_could_admit_on_its_port() -> Result<(), Box<dyn std::error::Error>>
+{
+    let policy = user_defined(&[], &[], &["203.0.113.7:8443"], &[])?;
+    let name = Host::new("data.attacker.example")?;
+    assert_eq!(decide_host(&policy, &name, 443), Decision::Deny);
+    assert_eq!(decide_host(&policy, &name, 8443), Decision::Allow);
     Ok(())
 }
 
@@ -727,14 +764,11 @@ fn amended_adds_an_exact_pass_through_rule_that_then_matches() -> Result<(), Box
     let policy = user_defined(&["allowed.test"], &[], &[], &[])?;
     let host = Host::new("new.test")?;
     let next = amended(&policy, &host, port(443)?, Decision::Allow).ok_or("expected a value")?;
-    assert_eq!(
-        rule_host(&next, &host, 443),
-        Ruling::Allow(Some(DomainRuleAction::PassThrough))
-    );
+    assert_eq!(rule_host(&next, &host, 443), passes("new.test:443")?);
     assert_eq!(rule_host(&next, &host, 8443), Ruling::Unlisted);
     assert_eq!(
         rule_host(&next, &Host::new("allowed.test")?, 443),
-        Ruling::Allow(Some(DomainRuleAction::PassThrough))
+        passes("allowed.test")?
     );
     Ok(())
 }
@@ -785,7 +819,7 @@ fn only_an_exact_address_counts_as_an_exact_address_allow() -> Result<(), Box<dy
             allow_ranges: ranges.iter().map(|r| AllowRange::new(*r)).collect::<Result<_, _>>()?,
             deny_ranges: vec![],
             denied_domains: vec![],
-            opaque_tunnels: Default::default(),
+            opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Allow,
             request_rules: vec![],
         })
     };
@@ -809,5 +843,81 @@ fn only_allow_is_an_allow_and_only_a_closed_policy_refuses_every_address() -> Re
     let addr = ip4("203.0.113.9")?;
     assert!(refuses_address(&NetworkPolicy::DenyAll, addr, 443));
     assert!(!refuses_address(&NetworkPolicy::AllowAll, addr, 443));
+    Ok(())
+}
+
+#[test]
+fn an_allow_names_the_first_rule_then_the_range_that_let_it_through() -> Result<(), Box<dyn std::error::Error>> {
+    let policy = user_defined(&["*.example.com", "api.example.com"], &[], &["10.0.0.0/8"], &[])?;
+    assert_eq!(
+        rule(&policy, Some("api.example.com"), ip4("10.0.0.5")?, 443),
+        passes("*.example.com")?
+    );
+    assert_eq!(
+        rule(&policy, Some("other.test"), ip4("10.0.0.5")?, 443),
+        Ruling::Allow(
+            None,
+            Box::new(EgressAllowance::AllowRange {
+                range: AllowRange::new("10.0.0.0/8")?,
+            })
+        )
+    );
+    Ok(())
+}
+
+/// Every address allowed on every port, apart from `deny`.
+fn open_but(deny: &[&str]) -> Result<NetworkPolicy, Box<dyn std::error::Error>> {
+    user_defined(&[], &[], &["0.0.0.0/0", "::/0"], deny)
+}
+
+// An IPv6 address or range that spells an IPv4 one is that IPv4 one, for
+// deny ranges as for everything else.
+
+#[test]
+fn a_mapped_destination_is_held_by_an_ipv4_deny_range() -> Result<(), Box<dyn std::error::Error>> {
+    let policy = open_but(&["203.0.113.0/24"])?;
+    for dest in ["203.0.113.5", "::ffff:203.0.113.5"] {
+        assert!(
+            matches!(rule(&policy, None, dest.parse()?, 443), Ruling::Deny),
+            "{dest} got through the deny range"
+        );
+    }
+    assert!(matches!(
+        rule(&policy, None, "::ffff:198.51.100.5".parse()?, 443),
+        Ruling::Allow(..)
+    ));
+    Ok(())
+}
+
+#[test]
+fn an_ipv4_destination_is_held_by_a_mapped_deny_range() -> Result<(), Box<dyn std::error::Error>> {
+    let policy = open_but(&["::ffff:203.0.113.0/120"])?;
+    for dest in ["203.0.113.5", "::ffff:203.0.113.5"] {
+        assert!(
+            matches!(rule(&policy, None, dest.parse()?, 443), Ruling::Deny),
+            "{dest} got through the deny range"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_mapped_deny_range_refuses_a_resolved_ipv4_address() -> Result<(), Box<dyn std::error::Error>> {
+    // The explicit path refuses resolved addresses before dialing; they are
+    // already folded to IPv4 by then.
+    let policy = open_but(&["::ffff:203.0.113.0/120"])?;
+    assert!(refuses_address(&policy, "203.0.113.5".parse()?, 443));
+    assert!(!refuses_address(&policy, "198.51.100.5".parse()?, 443));
+    Ok(())
+}
+
+#[test]
+fn a_wide_ipv6_range_still_holds_only_what_it_spells() -> Result<(), Box<dyn std::error::Error>> {
+    let policy = open_but(&["2001:db8::/32"])?;
+    assert!(matches!(rule(&policy, None, "2001:db8::5".parse()?, 443), Ruling::Deny));
+    assert!(matches!(
+        rule(&policy, None, "203.0.113.5".parse()?, 443),
+        Ruling::Allow(..)
+    ));
     Ok(())
 }

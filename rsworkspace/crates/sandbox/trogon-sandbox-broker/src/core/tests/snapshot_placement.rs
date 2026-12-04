@@ -1,5 +1,5 @@
 use super::*;
-use crate::quota::{QuotaRecord, SnapshotQuota};
+use crate::quota::QuotaRecord;
 use std::time::SystemTime;
 use trogon_sandbox_contract::{
     ArtifactType, EgressEnforcementLevel, IsolationCapability, IsolationTier, LifecycleCapability, OciImageRef,
@@ -225,6 +225,8 @@ async fn snapshot_without_restore_worker_returns_typed_error() -> TestResult {
             supported_artifact_types: vec![],
             layered_deltas: false.into(),
             supports_native_snapshots: false.into(),
+            can_checkpoint: false.into(),
+            can_reset: false.into(),
             supports_in_place_rollback: false.into(),
             max_snapshot_size_bytes: None,
         },
@@ -285,6 +287,8 @@ async fn snapshot_without_restore_worker_returns_typed_error() -> TestResult {
         performance: PerformanceProfile {
             cold_start_p50_ms: 5000,
             cold_restore_p50_ms: 10000,
+            checkpoint_p50_us: None,
+            reset_p50_us: None,
             max_concurrent_sandboxes: Some(4),
         },
         resources: Default::default(),
@@ -337,7 +341,7 @@ async fn active_lease_cap_denies_new_leases() -> TestResult {
             &tenant,
             QuotaRecord {
                 active_leases: 1,
-                ..QuotaRecord::with_snapshot_quota(3600, 7200, SnapshotQuota::new(100, 1_000_000_000), 1)
+                ..QuotaRecord::default()
             },
         )
         .await;
@@ -359,7 +363,10 @@ async fn active_lease_cap_denies_new_leases() -> TestResult {
         default_resolved_digests(),
         default_drive_store(),
         default_named_leases(),
-        default_config(),
+        BrokerConfig {
+            default_active_lease_cap: 1,
+            ..default_config()
+        },
         BrokerMetrics::new()?,
     );
 

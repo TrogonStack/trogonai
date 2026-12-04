@@ -3,6 +3,7 @@ import { defineConfig } from "vitepress";
 import {
   readAdrRecords,
   readGlossaryRecords,
+  linkRepositoryFiles,
   readProductAreaRecords,
   toAdrSidebarItem,
   toGlossarySidebarGroups,
@@ -28,6 +29,9 @@ export default async () => {
     cleanUrls: true,
     lastUpdated: true,
     ignoreDeadLinks: false,
+    markdown: {
+      config: (md) => linkRepositoryFiles(md, rootDir, "main"),
+    },
     head: [["link", { rel: "icon", href: `${base}brand/logo@500x500.png` }]],
     themeConfig: {
       logo: "/brand/logo@500x500.png",
@@ -36,6 +40,7 @@ export default async () => {
       },
       nav: [
         { text: "Product", activeMatch: "^/product/", items: productItems },
+        { text: "Stack", link: "/stack" },
         { text: "Releases", link: "/releases/" },
         {
           text: "Docs",
@@ -57,6 +62,7 @@ export default async () => {
             items: [
               { text: "Overview", link: "/releases/" },
               { text: "Release channels", link: "/releases/channels" },
+              { text: "Unreleased", link: "/releases/unreleased" },
             ],
           },
         ],
@@ -95,6 +101,17 @@ export default async () => {
             ],
           },
           {
+            text: "Board",
+            collapsed: true,
+            items: [
+              { text: "Product Overview", link: "/product/board" },
+              { text: "Architecture", link: "/architecture/board" },
+              { text: "Run Board for a Tenant", link: "/how-to/board/run-for-a-tenant" },
+              { text: "Package and Verify Board", link: "/how-to/board/package-and-verify" },
+              { text: "Protocol Compatibility", link: "/how-to/board/protocol-compatibility" },
+            ],
+          },
+          {
             text: "Sandbox",
             collapsed: true,
             items: [
@@ -127,6 +144,7 @@ export default async () => {
                   { text: "SPACE Worker", link: "/how-to/sandbox/space-worker" },
                   { text: "V8 and Wasm Worker", link: "/how-to/sandbox/v8-wasm-worker" },
                   { text: "Vercel Sandbox Worker", link: "/how-to/sandbox/vercel-worker" },
+                  { text: "wasmCloud Worker", link: "/how-to/sandbox/wasmcloud-worker" },
                   { text: "Agent Substrate Sandbox", link: "/how-to/sandbox/run-a-substrate-sandbox" },
                   { text: "Native Passthrough and Regions", link: "/how-to/sandbox/native-passthrough-and-regions" },
                   { text: "Build an Agent Image", link: "/how-to/sandbox/build-an-agent-image" },
@@ -151,6 +169,7 @@ export default async () => {
                   { text: "Isolation Tiers and Runtimes", link: "/architecture/sandbox/isolation-runtimes" },
                   { text: "Subprocess Isolation", link: "/architecture/sandbox/subprocess-isolation" },
                   { text: "Capability Profiles", link: "/architecture/sandbox/capability-profiles" },
+                  { text: "wasmCloud Provider", link: "/architecture/sandbox/wasmcloud-provider" },
                   { text: "Exec Semantics", link: "/architecture/sandbox/exec-semantics" },
                   { text: "Egress DNS Binding", link: "/architecture/sandbox/egress-dns-binding" },
                   { text: "Volumes", link: "/architecture/sandbox/volumes" },
@@ -167,6 +186,7 @@ export default async () => {
                 text: "Reference",
                 items: [
                   { text: "Documentation Map", link: "/reference/sandbox/documentation-map" },
+                  { text: "Sandbox Providers", link: "/reference/sandbox-providers" },
                   { text: "Provider Option Matrix", link: "/reference/sandbox/provider-option-matrix" },
                   { text: "OCI Media Types", link: "/reference/sandbox/media-types" },
                   { text: "Client NATS Permissions", link: "/reference/sandbox/client-nats-permissions" },
@@ -176,6 +196,55 @@ export default async () => {
                   { text: "E2B Runtime Contract", link: "/reference/sandbox/e2b-runtime" },
                   { text: "Agent Substrate v1 Contract", link: "/reference/sandbox/substrate-v1-contract" },
                   { text: "Testing Policy", link: "/reference/sandbox/testing-policy" },
+                ],
+              },
+            ],
+          },
+          {
+            text: "Harness",
+            collapsed: true,
+            items: [
+              {
+                text: "How-to",
+                items: [
+                  { text: "Validate a Release", link: "/how-to/harness/validate-release" },
+                  { text: "Capture HTTP", link: "/how-to/harness/capture-http" },
+                  { text: "Verify an Embedded Session", link: "/how-to/harness/embed-session" },
+                  { text: "Run Headless Commands in Docker", link: "/how-to/harness/docker-execution" },
+                  { text: "Trust an Extra CA", link: "/how-to/harness/trust-an-extra-ca" },
+                  { text: "Measure Worker Lifetimes", link: "/how-to/harness/measure-worker-lifetimes" },
+                  { text: "Run Fuzzing Locally", link: "/how-to/harness/run-fuzzing-locally" },
+                  { text: "Turn a Fuzz Crash into a Seed", link: "/how-to/harness/turn-a-fuzz-crash-into-a-seed" },
+                  { text: "Fix a Stale Fuzz Seed", link: "/how-to/harness/fix-a-stale-fuzz-seed" },
+                  { text: "Add a Fuzz Target", link: "/how-to/harness/add-a-fuzz-target" },
+                ],
+              },
+              {
+                text: "Reference",
+                items: [
+                  { text: "Documentation Map", link: "/reference/harness/documentation-map" },
+                  { text: "Behavior Decisions", link: "/reference/harness/divergences" },
+                  { text: "Session and Settings Formats", link: "/reference/harness/formats" },
+                  { text: "ACP and MCP Capabilities", link: "/reference/harness/protocols" },
+                  { text: "Headless Output", link: "/reference/harness/headless-output" },
+                  { text: "Release Surface", link: "/reference/harness/release" },
+                  { text: "HTTP Recording Format", link: "/reference/harness/http-recordings" },
+                  { text: "Typed Session Embedding", link: "/reference/harness/embedding" },
+                  { text: "Session Host", link: "/reference/harness/session-host" },
+                  { text: "External Work Profile", link: "/reference/harness/external-work-profile" },
+                  { text: "Egress Policy", link: "/reference/harness/egress" },
+                  { text: "Component Evidence", link: "/reference/harness/component-evidence" },
+                  { text: "Component Delivery", link: "/reference/harness/component-delivery" },
+                  { text: "Telemetry Export", link: "/reference/harness/telemetry" },
+                  { text: "Fuzzing", link: "/reference/harness/fuzzing" },
+                ],
+              },
+              {
+                text: "Explanation",
+                items: [
+                  { text: "Harness Architecture", link: "/architecture/harness" },
+                  { text: "How Fuzzing Works", link: "/architecture/harness/fuzzing" },
+                  { text: "Seed-Driven Fuzzing", link: "/architecture/harness/fuzzing-seed-driven-alternative" },
                 ],
               },
             ],
@@ -356,6 +425,7 @@ export default async () => {
                   { text: "Federation Inventory", link: "/research/workload-identity/federation-inventory" },
                   { text: "JWT-SVID Issuer Spike", link: "/research/workload-identity/jwt-svid-issuer-spike" },
                   { text: "Identity & KMS Adapter Roadmap", link: "/research/workload-identity/adapter-roadmap" },
+                  { text: "Zero Trust Customer Identity", link: "/research/customer-identity/README" },
                 ],
               },
             ],

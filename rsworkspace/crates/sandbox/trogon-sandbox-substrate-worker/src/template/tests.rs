@@ -40,6 +40,7 @@ pub(super) fn config() -> Result<SubstrateConfig, Box<dyn Error>> {
         max_concurrent_leases: 64,
         router_tls: None,
         actor_cpu_millicores: 1000,
+        min_agent_protocol_version: SubstrateConfig::DEFAULT_MIN_AGENT_PROTOCOL_VERSION,
     })
 }
 

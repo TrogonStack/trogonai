@@ -2,8 +2,10 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::Parser;
+use trogon_sandbox_actor_agent::{MIN_AGENT_PROTOCOL_VERSION_ENV, try_min_protocol_version_from_env};
 use trogon_sandbox_contract::{SubstrateSizeClasses, WorkerId};
 use trogon_sandbox_observability::ObservabilityArgs;
+use trogon_std::env::ReadEnv;
 
 use crate::ate_client::{BearerTokenFile, ConnectSecurity, TlsTrust};
 use crate::config::{DEFAULT_ROUTER_ENDPOINT, RouterEndpoint, SandboxClass, SubstrateConfig};
@@ -25,6 +27,12 @@ pub struct WorkerArgs {
     /// dispatch fence survives a restart. Unset keeps it in memory.
     #[arg(long, env = "SANDBOX_DISPATCH_FENCE_FILE")]
     pub dispatch_fence_file: Option<PathBuf>,
+
+    /// Dispatch ledger. With it, and dispatch signatures required, the worker takes the dispatches and cleanups
+    /// addressed to it alone. Its worker id comes from the ledger, so recovery adopts the actors a previous run held;
+    /// `--worker-id` names the id a new ledger takes.
+    #[arg(long, env = "SANDBOX_SUBSTRATE_DISPATCH_LEDGER_FILE")]
+    pub dispatch_ledger_file: Option<PathBuf>,
 
     #[arg(long, env = "SANDBOX_NATS_URL", default_value = "nats://127.0.0.1:4222")]
     pub nats_url: String,
@@ -164,7 +172,7 @@ impl WorkerArgs {
     }
 
     /// The validated provider configuration these arguments describe.
-    pub fn substrate_config(&self) -> Result<SubstrateConfig, ServeError> {
+    pub fn substrate_config(&self, env: &impl ReadEnv) -> Result<SubstrateConfig, ServeError> {
         let config = SubstrateConfig {
             ate_api_endpoint: self.ate_api_endpoint.clone(),
             router_endpoint: self.router_endpoint.clone(),
@@ -178,6 +186,11 @@ impl WorkerArgs {
             max_concurrent_leases: self.max_concurrent_leases,
             router_tls: self.router_tls()?,
             actor_cpu_millicores: self.actor_cpu_millicores,
+            min_agent_protocol_version: try_min_protocol_version_from_env(
+                env,
+                MIN_AGENT_PROTOCOL_VERSION_ENV,
+                SubstrateConfig::DEFAULT_MIN_AGENT_PROTOCOL_VERSION,
+            )?,
         };
         config.validate()?;
         Ok(config)

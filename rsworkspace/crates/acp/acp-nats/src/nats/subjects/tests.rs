@@ -57,6 +57,14 @@ fn agent_session_list() {
 }
 
 #[test]
+fn agent_session_options() {
+    assert_eq!(
+        global::SessionOptionsSubject::new(&p("acp")).to_string(),
+        "acp.v1.global.agent.session.options"
+    );
+}
+
+#[test]
 fn agent_providers_list() {
     assert_eq!(
         global::ProvidersListSubject::new(&p("acp")).to_string(),
@@ -84,7 +92,7 @@ fn agent_providers_disable() {
 fn agent_ext() {
     assert_eq!(
         global::ExtSubject::new(&p("acp"), &method("my_tool")).to_string(),
-        "acp.v1.global.agent.ext.my_tool"
+        "acp.v1.global.agent.ext._my_tool"
     );
 }
 
@@ -92,7 +100,7 @@ fn agent_ext() {
 fn agent_ext_dotted() {
     assert_eq!(
         global::ExtSubject::new(&p("acp"), &method("vendor.op")).to_string(),
-        "acp.v1.global.agent.ext.vendor.op"
+        "acp.v1.global.agent.ext._vendor.op"
     );
 }
 
@@ -419,6 +427,7 @@ fn stream_assignments() {
     assert_eq!(global::LogoutSubject::STREAM, Some(AcpStream::Global));
     assert_eq!(global::SessionNewSubject::STREAM, Some(AcpStream::Global));
     assert_eq!(global::SessionListSubject::STREAM, None);
+    assert_eq!(global::SessionOptionsSubject::STREAM, None);
     assert_eq!(global::ProvidersListSubject::STREAM, None);
     assert_eq!(global::ProvidersSetSubject::STREAM, None);
     assert_eq!(global::ProvidersDisableSubject::STREAM, None);
@@ -429,26 +438,23 @@ fn stream_assignments() {
     assert_eq!(responses::ExtReadySubject::STREAM, Some(AcpStream::Responses));
     assert_eq!(responses::ResponseSubject::STREAM, Some(AcpStream::Responses));
 
-    assert_eq!(client_ops::FsReadTextFileSubject::STREAM, Some(AcpStream::ClientOps));
-    assert_eq!(client_ops::FsWriteTextFileSubject::STREAM, Some(AcpStream::ClientOps));
-    assert_eq!(
-        client_ops::SessionRequestPermissionSubject::STREAM,
-        Some(AcpStream::ClientOps)
-    );
+    // Only the client notifications are stored; the requests (and extension
+    // calls, which share a subject with extension notifications) stay core,
+    // so no stream answers a request first.
     assert_eq!(client_ops::SessionUpdateSubject::STREAM, Some(AcpStream::ClientOps));
-    assert_eq!(client_ops::ElicitationCreateSubject::STREAM, Some(AcpStream::ClientOps));
     assert_eq!(
         client_ops::ElicitationCompleteSubject::STREAM,
         Some(AcpStream::ClientOps)
     );
-    assert_eq!(client_ops::TerminalCreateSubject::STREAM, Some(AcpStream::ClientOps));
-    assert_eq!(client_ops::TerminalKillSubject::STREAM, Some(AcpStream::ClientOps));
-    assert_eq!(client_ops::TerminalOutputSubject::STREAM, Some(AcpStream::ClientOps));
-    assert_eq!(client_ops::TerminalReleaseSubject::STREAM, Some(AcpStream::ClientOps));
-    assert_eq!(
-        client_ops::TerminalWaitForExitSubject::STREAM,
-        Some(AcpStream::ClientOps)
-    );
+    assert_eq!(client_ops::FsReadTextFileSubject::STREAM, None);
+    assert_eq!(client_ops::FsWriteTextFileSubject::STREAM, None);
+    assert_eq!(client_ops::SessionRequestPermissionSubject::STREAM, None);
+    assert_eq!(client_ops::ElicitationCreateSubject::STREAM, None);
+    assert_eq!(client_ops::TerminalCreateSubject::STREAM, None);
+    assert_eq!(client_ops::TerminalKillSubject::STREAM, None);
+    assert_eq!(client_ops::TerminalOutputSubject::STREAM, None);
+    assert_eq!(client_ops::TerminalReleaseSubject::STREAM, None);
+    assert_eq!(client_ops::TerminalWaitForExitSubject::STREAM, None);
 
     assert_eq!(subscriptions::AllAgentSubject::STREAM, None);
     assert_eq!(subscriptions::AllAgentExtSubject::STREAM, None);
@@ -637,7 +643,7 @@ fn to_subject_produces_correct_nats_subject() {
     // ExtNotifySubject doesn't impl ToSubject — verify via Display
     assert_eq!(
         global::ExtNotifySubject::new(&prefix, &method("my_tool")).to_string(),
-        "acp.v1.global.agent.ext.my_tool"
+        "acp.v1.global.agent.ext._my_tool"
     );
 
     // Subscription subjects

@@ -11,7 +11,7 @@ use support::{Rig, TestResult, cleanup_request, dispatch_json};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use trogon_sandbox_contract::ProviderKind;
-use trogon_sandbox_protocol::{AuthorityConfig, AuthorityMode, subjects};
+use trogon_sandbox_protocol::{AuthorityConfig, AuthorityMode, INVALID_CLEANUP_SCOPE, subjects};
 use trogon_sandbox_space_worker::{SpaceWorker, SpaceWorkerError};
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -96,7 +96,34 @@ async fn serves_dispatches_cleanups_and_operations() -> TestResult {
             &serde_json::to_value(cleanup_request(&rig, "lease-1", "attempt-1", "release")?)?,
         )
         .await?;
-    assert!(cleaned.to_string().to_lowercase().contains("clean"));
+    // An unsigned cleanup carries no authority, so the shared serve loop refuses it and the sandbox stays.
+    assert_eq!(cleaned["message"], INVALID_CLEANUP_SCOPE, "{cleaned}");
+    assert_eq!(rig.space.state().sandboxes.len(), 1);
+    running.finish().await
+}
+
+#[tokio::test]
+async fn answers_a_dispatch_it_cannot_grant_with_the_reason() -> TestResult {
+    let rig = Rig::start().await?;
+    let running = Running::start(&rig, Duration::from_secs(5)).await?;
+    let worker = rig.worker();
+    let subject = subjects::worker_dispatch(ProviderKind::Space, rig.provider.dispatch_ledger().worker_id());
+
+    let undecodable = running.ask(subject.clone(), &json!({"not": "a dispatch"})).await?;
+    assert!(undecodable.get("decode_error").is_some(), "{undecodable}");
+
+    let untargeted = running.ask(subject.clone(), &dispatch_json("lease-1", None)).await?;
+    assert_eq!(
+        untargeted["provider_error"], "targeted dispatch identity is required",
+        "{untargeted}"
+    );
+
+    rig.space.state().create_status = Some(400);
+    let failed = running
+        .ask(subject, &dispatch_json("lease-2", Some((&worker, "attempt-2"))))
+        .await?;
+    assert!(failed.get("provider_error").is_some(), "{failed}");
+    assert!(rig.space.state().sandboxes.is_empty());
     running.finish().await
 }
 

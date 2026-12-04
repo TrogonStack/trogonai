@@ -3,6 +3,8 @@ use std::sync::Arc;
 use async_nats::jetstream;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
+use trogon_sandbox_contract::ProviderKind;
+use trogon_sandbox_protocol::AttemptLedger;
 use trogon_std::env::ReadEnv;
 
 use crate::actor_index::NatsActorIndex;
@@ -17,7 +19,7 @@ use super::{ServeError, WorkerArgs, run, spawn_heartbeat_task};
 /// Connects to NATS and the control plane, recovers what a previous run left behind, and serves
 /// leases until `cancel` fires.
 pub async fn serve(args: &WorkerArgs, env: &impl ReadEnv, cancel: CancellationToken) -> Result<(), ServeError> {
-    let config = args.substrate_config()?;
+    let config = args.substrate_config(env)?;
     let security = args.connect_security()?;
 
     let nats = async_nats::connect(&args.nats_url)
@@ -39,11 +41,25 @@ pub async fn serve(args: &WorkerArgs, env: &impl ReadEnv, cancel: CancellationTo
     let index = Arc::new(NatsActorIndex::new(js.clone()).await?);
 
     let provider =
-        SubstrateProvider::new(config, Arc::new(control), templates, index, env)?.with_lifecycle_stream(js.clone());
-    let provider = Arc::new(match &args.worker_id {
-        Some(worker_id) => provider.with_worker_id(worker_id.clone()),
-        None => provider,
-    });
+        SubstrateProvider::new(config, Arc::new(control), templates, index)?.with_lifecycle_stream(js.clone());
+    // A dispatch ledger fixes the worker id across restarts, so recovery adopts the actors this worker held.
+    let provider = match &args.dispatch_ledger_file {
+        Some(path) => {
+            let ledger = Arc::new(AttemptLedger::open_for_adoption(
+                path,
+                ProviderKind::Substrate,
+                args.worker_id.clone(),
+            )?);
+            let provider = provider.with_worker_id(ledger.worker_id().clone());
+            provider.configure_dispatch_ledger(ledger)?;
+            provider
+        }
+        None => match &args.worker_id {
+            Some(worker_id) => provider.with_worker_id(worker_id.clone()),
+            None => provider,
+        },
+    };
+    let provider = Arc::new(provider);
     let worker_id = provider.worker_id().clone();
 
     // Before the first subscription, so no lease or exec request is served while the active
@@ -53,6 +69,9 @@ pub async fn serve(args: &WorkerArgs, env: &impl ReadEnv, cancel: CancellationTo
     tokio::spawn(recovery::reap_loop(Arc::clone(&provider), recovery::REAP_INTERVAL));
     spawn_heartbeat_task(nats.clone(), Arc::clone(&provider), cancel.clone());
 
+    let health = args.observability.health();
+    health.started_with_nats(&nats);
+    health.shutdown_when(cancel.clone().cancelled_owned());
     info!(%worker_id, "sandbox-substrate-worker starting");
     Ok(run(nats, js, provider, worker_id, cancel, env).await?)
 }

@@ -167,6 +167,7 @@ pub fn serve(op: FileOp) -> Result<FileOpResponse, Box<dyn std::error::Error>> {
             FileOpResponse::SearchResults {
                 matches,
                 truncated: FileResultTruncation::Complete,
+                skipped: vec![],
                 files_scanned: 0,
             }
         }

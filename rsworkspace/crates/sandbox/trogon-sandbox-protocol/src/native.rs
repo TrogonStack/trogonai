@@ -8,6 +8,7 @@
 use serde_json::{Map, Value};
 use trogon_sandbox_contract::{ProviderDispatchReply, ProviderKind};
 
+use crate::ledger_failure::LedgerFailure;
 use crate::native_options_error::NativeOptionsError;
 use crate::provider_error::ProviderError;
 use crate::subjects::provider_token;
@@ -92,6 +93,21 @@ pub fn optional_bool(options: &Map<String, Value>, key: &str) -> Result<Option<b
         .as_bool()
         .map(Some)
         .ok_or_else(|| NativeOptionsError::new(format!("native option '{key}' must be a boolean")))
+}
+
+/// The reply a targeted worker sends when a dispatch ended without a grant. A ledger failure that is not the
+/// attempt's own outcome (see [`AttemptLedgerError::is_attempt_outcome`](crate::AttemptLedgerError::is_attempt_outcome)) left the attempt as it was, so it answers
+/// `Unavailable`: the broker sends the dispatch again instead of tearing down an attempt that may be running, such as
+/// one whose first reply was lost. Anything else is a launch failure.
+pub fn targeted_failure_reply(error: &(impl std::fmt::Display + LedgerFailure + ?Sized)) -> ProviderDispatchReply {
+    match error.ledger_failure() {
+        Some(ledger) if !ledger.is_attempt_outcome() => ProviderDispatchReply::Unavailable {
+            unavailable: error.to_string(),
+        },
+        _ => ProviderDispatchReply::LaunchFailed {
+            provider_error: error.to_string(),
+        },
+    }
 }
 
 /// The reply a worker sends back when [`Provider::lease`](crate::Provider::lease) fails:

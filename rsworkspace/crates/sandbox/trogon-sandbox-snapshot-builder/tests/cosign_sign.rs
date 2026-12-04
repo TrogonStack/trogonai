@@ -20,7 +20,9 @@ use trogon_sandbox_cosign::{
     CosignError, CosignVerifier, verify_snapshot_signature, verify_snapshot_signature_with_annotations,
 };
 use trogon_sandbox_oci::{Layer, OciClient, OciClientConfig, RegistryHost, build_push_target};
-use trogon_sandbox_snapshot_builder::security::{SecurityConfig, SecurityError, run_security_pipeline};
+use trogon_sandbox_snapshot_builder::security::{
+    SbomRequirement, SecurityConfig, SecurityError, UnscoredFindings, run_security_pipeline,
+};
 use trogon_std::env::{ReadEnv, SystemEnv};
 
 type Boxed<T> = Result<T, Box<dyn std::error::Error>>;
@@ -75,7 +77,7 @@ impl Registry {
         Ok(OciClient::new(OciClientConfig {
             insecure_registries: vec![self.host()?],
             ..Default::default()
-        }))
+        })?)
     }
 
     /// Pushes a rootfs snapshot whose manifest carries `annotations`, as a worker export would.
@@ -146,6 +148,9 @@ fn signing_config(registry: &Registry, key: &Path) -> Boxed<SecurityConfig> {
         cosign_kms_uri: Some(key.to_str().ok_or("the key path is not UTF-8")?.to_string()),
         scan_cvss_threshold: 7.0,
         require_scan_pass: false,
+        unscored_findings: UnscoredFindings::Refuse,
+        // The signing scenario does not need `syft` on the path.
+        sbom: SbomRequirement::Optional,
         preparation: Default::default(),
     })
 }

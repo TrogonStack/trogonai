@@ -46,7 +46,7 @@ pub async fn handle_socket(
             Some((stream_id, event)) = event_rx.recv() => connection.send(&WsFrame::event(stream_id, event)).await,
             message = ws_rx.next() => {
                 let Some(Ok(message)) = message else { break };
-                connection.on_message(message).await
+                connection.on_message(message, &mut event_rx).await
             }
         };
         if !alive {

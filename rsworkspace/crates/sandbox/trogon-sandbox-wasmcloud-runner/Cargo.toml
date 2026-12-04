@@ -1,0 +1,17 @@
+[package]
+name = "trogon-sandbox-wasmcloud-runner"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Guest component serving POST /run for the wasmCloud sandbox: runs the composed wasi:cli/run guest once and returns its captured output"
+
+[lib]
+name = "trogon_sandbox_wasmcloud_runner"
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+wit-bindgen = { workspace = true, features = ["async-spawn", "inter-task-wakeup"] }

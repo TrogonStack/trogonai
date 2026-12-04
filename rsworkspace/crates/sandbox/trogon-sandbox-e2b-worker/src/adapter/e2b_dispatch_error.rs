@@ -34,6 +34,8 @@ pub enum E2bDispatchError {
     LedgerAlreadyConfigured,
     #[error("targeted dispatch is not configured")]
     NotConfigured,
+    #[error("targeted dispatch requires an assignment")]
+    Untargeted,
     #[error("targeted dispatch does not match this worker assignment")]
     TargetMismatch,
     #[error("targeted cleanup is not configured")]
@@ -48,8 +50,6 @@ pub enum E2bDispatchError {
     RecoveryTenantMismatch,
     #[error("retained native receipt changed assignment")]
     ReceiptChangedAssignment,
-    #[error("unsettled native allocation must retain nonready custody")]
-    UnsettledNotRetained,
     #[error("ready assignment lacks a native receipt")]
     ReadyLacksReceipt,
     #[error("ready assignment lacks durable ownership")]
@@ -60,6 +60,10 @@ pub enum E2bDispatchError {
     AdoptionLacksRecovery,
     #[error("exact native identity or running state could not be confirmed")]
     NativeIdentityUnconfirmed,
+    #[error("the native sandbox no longer exists")]
+    NativeSandboxGone,
+    #[error("the native sandbox is paused")]
+    NativeSandboxPaused,
     #[error("native recovery has no access token")]
     RecoveryLacksToken,
     #[error("native recovery would replace an already held lease")]
@@ -68,12 +72,21 @@ pub enum E2bDispatchError {
     ReadyDispatchLacksAssignment,
     #[error("ready dispatch changed tenant or native identity")]
     ReadyDispatchChanged,
-    #[error("allocation began without a retained native receipt")]
-    CleanupWithoutReceipt,
+    #[error("a sandbox created for an attempt without a receipt is still listed after its deletion")]
+    CleanupMatchesRemain,
     #[error("native cleanup lacks durable assignment ownership")]
     CleanupLacksOwnership,
     #[error("native cleanup tenant or resource authority changed")]
     CleanupAuthorityChanged,
     #[error("native cleanup does not match the held lease")]
     CleanupDoesNotMatchHeld,
+}
+
+impl trogon_sandbox_protocol::LedgerFailure for E2bDispatchError {
+    fn ledger_failure(&self) -> Option<&trogon_sandbox_protocol::AttemptLedgerError> {
+        match self {
+            Self::Ledger(error) => Some(error),
+            _ => None,
+        }
+    }
 }

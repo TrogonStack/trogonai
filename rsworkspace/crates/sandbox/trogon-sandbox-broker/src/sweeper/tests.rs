@@ -18,6 +18,7 @@ use crate::bus::BrokerBus;
 use crate::idle::tests::spec;
 use crate::idle::{IdleAction, IdlePauser};
 use crate::metrics::BrokerMetrics;
+use crate::quota::QuotaLimits;
 use crate::quota::{InMemoryQuotaStore, QuotaStore};
 
 type Published = Arc<Mutex<Vec<(String, Bytes)>>>;
@@ -81,6 +82,7 @@ fn sample_record(
         quota_reservation: None,
         last_activity_at: None,
         paused_remaining_seconds: None,
+        pause_confirmed_at: None,
         freeze_in_flight: None,
         auto_paused_at: None,
         idle_pause_retry: None,
@@ -113,7 +115,7 @@ async fn normal_cancel_deletes_record_and_refunds() -> Result<(), Box<dyn std::e
 
     // Pre-charge quota
     quota
-        .check_and_reserve(&TenantId::new("t")?, 60, 300, 3600, 7200)
+        .check_and_reserve(&TenantId::new("t")?, 60, 300, &QuotaLimits::built_in())
         .await?;
 
     let record = sample_record(
@@ -144,7 +146,7 @@ async fn sweeper_reclaims_expired_lease_and_publishes_event() -> Result<(), Box<
 
     // Pre-charge quota
     quota
-        .check_and_reserve(&TenantId::new("t")?, 60, 300, 3600, 7200)
+        .check_and_reserve(&TenantId::new("t")?, 60, 300, &QuotaLimits::built_in())
         .await?;
 
     // Insert an already-expired record
@@ -183,6 +185,60 @@ async fn sweeper_reclaims_expired_lease_and_publishes_event() -> Result<(), Box<
     let event: LeaseReleased = serde_json::from_slice(payload)?;
     assert_eq!(event.reason, LeaseReleasedReason::Expired);
     assert_eq!(event.lease_id.as_str(), "lease-expired");
+    Ok(())
+}
+/// A bus whose lease release stream does not store anything.
+struct UnstoredReleaseBus;
+
+#[async_trait]
+impl BrokerBus for UnstoredReleaseBus {
+    async fn request(&self, _subject: &str, _payload: Bytes) -> anyhow::Result<Bytes> {
+        Ok(Bytes::new())
+    }
+
+    async fn publish(&self, _subject: &str, _payload: Bytes) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    async fn publish_with_msg_id(&self, _subject: &str, _msg_id: &str, _payload: Bytes) -> anyhow::Result<()> {
+        anyhow::bail!("no stream stored the release")
+    }
+}
+
+#[tokio::test]
+async fn sweeper_keeps_an_expired_lease_whose_release_was_not_stored() -> Result<(), Box<dyn std::error::Error>> {
+    let store = Arc::new(InMemoryActiveLeaseStore::new());
+    let leases = store.clone() as Arc<dyn ActiveLeaseStore>;
+    let quota: Arc<dyn QuotaStore> = Arc::new(InMemoryQuotaStore::new());
+    let metrics = BrokerMetrics::new()?;
+    let usage = test_usage();
+    let pauser = Arc::new(crate::idle::NoIdlePause) as Arc<dyn IdlePauser>;
+    let record = sample_record(
+        "lease-unstored",
+        "t",
+        SystemTime::now() - Duration::from_secs(1),
+        60,
+        300,
+    )?;
+    store.put(&record).await?;
+
+    let unstored: Arc<dyn BrokerBus> = Arc::new(UnstoredReleaseBus);
+    sweep_once(&leases, &quota, &unstored, &metrics, &usage, &pauser).await;
+    assert!(
+        store.get(&record.lease_id).await?.is_some(),
+        "a lease whose release was not stored is kept for the next sweep"
+    );
+
+    let (bus, published) = CaptureBus::new();
+    let bus: Arc<dyn BrokerBus> = Arc::new(bus);
+    sweep_once(&leases, &quota, &bus, &metrics, &usage, &pauser).await;
+    assert!(store.get(&record.lease_id).await?.is_none());
+    let announced = published
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .any(|(subject, _)| subject.contains("sandbox.lease.released.lease-unstored"));
+    assert!(announced, "the next sweep announces the release");
     Ok(())
 }
 #[tokio::test]
@@ -231,7 +287,9 @@ async fn concurrent_sweepers_refund_an_expired_lease_once() -> Result<(), Box<dy
     // Two leases hold a slot; only one expires, so a double decrement
     // would drive the counter to zero.
     for _ in 0..2 {
-        quota.check_and_reserve(&tenant, 60, 300, 3600, 7200).await?;
+        quota
+            .check_and_reserve(&tenant, 60, 300, &QuotaLimits::built_in())
+            .await?;
         quota.increment_active_leases(&tenant).await?;
     }
     store

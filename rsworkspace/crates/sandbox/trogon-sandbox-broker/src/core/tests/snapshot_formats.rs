@@ -129,13 +129,14 @@ fn snapshot_tag_images_and_tagged_exports_infer_needs_named_tags() -> TestResult
     );
 
     let export_only = make_request(vec![ProviderKind::Mock])?;
+    let saved = SnapshotTagName::new("saved")?;
     let export_only = edit_request_spec(export_only, |parts| {
         parts.snapshot_out = Some(trogon_sandbox_contract::SnapshotPolicy {
             artifact_type: ArtifactType::SandboxRootfsV1,
             target_repository: "snapshots/test-tenant".into(),
             retention: None,
             prewarm: None,
-            tag_name: Some("saved".into()),
+            tag_name: Some(saved),
         });
     })?;
     assert!(

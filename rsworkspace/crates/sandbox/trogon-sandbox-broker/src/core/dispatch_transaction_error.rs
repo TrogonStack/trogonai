@@ -6,12 +6,15 @@ use crate::idempotency::IdempotencyStoreError;
 use crate::operations::OperationsError;
 use crate::quota::QuotaStoreError;
 use crate::resolved_digest::ResolvedDigestError;
+use crate::usage_store::UsageStoreError;
 
 /// Why a step of a targeted dispatch, or of tearing one down, failed.
 #[derive(Debug, thiserror::Error)]
 pub enum DispatchTransactionError {
     #[error("lease has no dispatch attempt")]
     MissingAttempt,
+    #[error("credential policy revoke: {0}")]
+    CredentialPolicyRevoke(#[from] trogon_sandbox_credential_broker::PolicyStoreError),
     #[error("target worker missing")]
     MissingTargetWorker,
     #[error("lease changed during update")]
@@ -20,7 +23,7 @@ pub enum DispatchTransactionError {
     PreparationFenced,
     #[error("credential policy commit failed: {message}")]
     CredentialPolicy { message: String },
-    #[error("operation claim was lost before the dispatch was stored")]
+    #[error("operation claim was taken over; the lease was left alone")]
     OperationClaimLost,
     #[error("cleanup attempt identity changed")]
     CleanupIdentityChanged,
@@ -46,6 +49,8 @@ pub enum DispatchTransactionError {
     Quota(#[from] QuotaStoreError),
     #[error(transparent)]
     ResolvedDigest(#[from] ResolvedDigestError),
+    #[error(transparent)]
+    Usage(#[from] UsageStoreError),
     #[error(transparent)]
     Operations(#[from] OperationsError),
     #[error(transparent)]

@@ -204,7 +204,7 @@ fn a_full_spec_round_trips_against_literal_json() -> TestResult {
             "rules": [{ "domain": "*.example.com", "action": "pass_through" }],
             "allow_ranges": [],
             "deny_ranges": [],
-            "denied_domains": ["admin.example.com"],
+            "denied_domains": ["admin.example.com"], "opaque_tunnels": "refuse",
         } },
         "mounts": [{
             "source": { "backend": "s3", "bucket": "team-data", "prefix": "inputs/" },
@@ -411,8 +411,7 @@ fn snapshot_output_needs_snapshot_capture() -> TestResult {
 
 #[test]
 fn remote_mount_paths_must_be_distinct() -> TestResult {
-    let mount =
-        |path: &str| json!({ "source": { "backend": "s3", "bucket": "team-data", "prefix": "" }, "mount_path": path });
+    let mount = |path: &str| json!({ "source": { "backend": "s3", "bucket": "team-data", "prefix": "" }, "mount_path": path, "readonly": false });
     rejected(
         json!({ "mounts": [mount("/mnt/a"), mount("/mnt/a")] }),
         &SandboxSpecError::DuplicateMountPath(MountPath::new("/mnt/a")?),
@@ -802,7 +801,7 @@ fn image_variants_round_trip_and_only_an_empty_registry_image_is_unspecified() -
 }
 
 #[test]
-fn remote_mounts_default_to_writable_and_validate_their_parts() -> TestResult {
+fn remote_mounts_require_their_access_and_validate_their_parts() -> TestResult {
     let wire = json!({
         "source": { "backend": "s3", "bucket": "team-data", "prefix": "inputs/" },
         "mount_path": "/mnt/inputs",
@@ -819,16 +818,15 @@ fn remote_mounts_default_to_writable_and_validate_their_parts() -> TestResult {
         }
     );
     assert_eq!(serde_json::to_value(&mount)?, wire);
-    let omitted: RemoteMount = serde_json::from_value(json!({
+    rejects::<RemoteMount>(json!({
         "source": { "backend": "s3", "bucket": "team-data", "prefix": "" },
         "mount_path": "/mnt/inputs",
     }))?;
-    assert_eq!(omitted.access, MountAccess::ReadWrite);
     for bad in [
-        json!({ "source": { "backend": "s3", "bucket": "UP", "prefix": "" }, "mount_path": "/mnt/a" }),
-        json!({ "source": { "backend": "s3", "bucket": "team-data", "prefix": "" }, "mount_path": "mnt/a" }),
-        json!({ "source": { "backend": "s3", "bucket": "team-data", "prefix": "" }, "mount_path": "/" }),
-        json!({ "source": { "backend": "gcs", "bucket": "team-data", "prefix": "" }, "mount_path": "/mnt/a" }),
+        json!({ "source": { "backend": "s3", "bucket": "UP", "prefix": "" }, "mount_path": "/mnt/a", "readonly": false }),
+        json!({ "source": { "backend": "s3", "bucket": "team-data", "prefix": "" }, "mount_path": "mnt/a", "readonly": false }),
+        json!({ "source": { "backend": "s3", "bucket": "team-data", "prefix": "" }, "mount_path": "/", "readonly": false }),
+        json!({ "source": { "backend": "gcs", "bucket": "team-data", "prefix": "" }, "mount_path": "/mnt/a", "readonly": false }),
     ] {
         rejects::<RemoteMount>(bad)?;
     }
@@ -882,10 +880,7 @@ fn wasi_preopens_and_egress_rules_enforce_their_fields() -> TestResult {
     let wire = json!({ "host_dir": "/tmp/scratch", "guest_path": "/data", "readonly": true });
     assert_eq!(serde_json::to_value(&preopen)?, wire);
     assert_eq!(serde_json::from_value::<WasiPreopenSpec>(wire)?, preopen);
-    assert_eq!(
-        serde_json::from_value::<WasiPreopenSpec>(json!({ "host_dir": "/tmp", "guest_path": "/" }))?.access(),
-        MountAccess::ReadWrite
-    );
+    rejects::<WasiPreopenSpec>(json!({ "host_dir": "/tmp", "guest_path": "/" }))?;
     for (host_dir, guest_path, expected, message) in [
         (
             "",
@@ -911,7 +906,7 @@ fn wasi_preopens_and_egress_rules_enforce_their_fields() -> TestResult {
             expected
         );
         assert_eq!(expected.to_string(), message);
-        rejects::<WasiPreopenSpec>(json!({ "host_dir": host_dir, "guest_path": guest_path }))?;
+        rejects::<WasiPreopenSpec>(json!({ "host_dir": host_dir, "guest_path": guest_path, "readonly": false }))?;
     }
 
     let rule = WasiEgressRule::new("example.com", Port::new(443)?)?;

@@ -1,6 +1,13 @@
 //! Shared NATS infrastructure for integration tests.
 
+mod configured_fixture;
+mod configured_fixture_startup_error;
+mod configured_fixture_startup_stage_error;
 mod tls_cluster;
+
+pub use configured_fixture::{ConfiguredFixtureError, ConfiguredFixtureOwnership};
+pub use configured_fixture_startup_error::ConfiguredFixtureStartupError;
+pub use configured_fixture_startup_stage_error::ConfiguredFixtureStartupStageError;
 
 pub use tls_cluster::TlsJetStreamCluster;
 
@@ -13,12 +20,14 @@ use rcgen::{
 };
 use tempfile::TempDir;
 use testcontainers_modules::nats::{Nats, NatsServerCmd};
-use testcontainers_modules::testcontainers::{ContainerAsync, ContainerRequest, ImageExt, runners::AsyncRunner};
+use testcontainers_modules::testcontainers::{
+    ContainerAsync, ContainerRequest, ImageExt, core::IntoContainerPort, runners::AsyncRunner,
+};
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpStream;
 use trogon_std::env::SystemEnv;
 
-use crate::auth::NatsConfig;
+use crate::auth::{NatsAuth, NatsConfig};
 use crate::connect::build_options;
 use crate::telemetry::fixture_diagnostics::FixtureDiagnostics;
 use crate::tls::NatsTls;
@@ -46,9 +55,11 @@ fn image(command: impl IntoIterator<Item = impl Into<String>>) -> ContainerReque
 /// features the test needs. Every public server wraps one of these so the
 /// image tag, the published port, and the connect timeout are decided once.
 struct TestServer {
-    _container: ContainerAsync<Nats>,
+    container: ContainerAsync<Nats>,
     address: String,
     diagnostics: Option<FixtureDiagnostics>,
+    admin_auth: NatsAuth,
+    configured: Option<configured_fixture::ConfiguredFixture>,
 }
 
 impl TestServer {
@@ -67,14 +78,16 @@ impl TestServer {
         wait_until_greeted(&address).await;
 
         Self {
-            _container: container,
+            container,
             address,
             diagnostics,
+            admin_auth: NatsAuth::None,
+            configured: None,
         }
     }
 
     async fn client(&self) -> async_nats::Client {
-        let config = NatsConfig::from_url(&self.address).with_tls(NatsTls::Disabled);
+        let config = NatsConfig::new(vec![self.address.clone()], self.admin_auth.clone()).with_tls(NatsTls::Disabled);
         build_options(&config, &SystemEnv)
             .await
             .expect("build NATS testcontainer client options")
@@ -113,6 +126,27 @@ async fn greets(address: &str) -> bool {
 pub struct JetStreamTestServer(TestServer);
 
 impl JetStreamTestServer {
+    /// Requires a fresh process, its first testcontainers use, and an explicit local Unix Docker socket.
+    pub async fn start_configured(
+        configuration: &str,
+        environment: Vec<(String, trogon_std::secret_string::SecretString)>,
+        admin_auth: NatsAuth,
+        fixture_name: &str,
+    ) -> Result<Self, ConfiguredFixtureError> {
+        configured_fixture::start(configuration, environment, admin_auth, fixture_name)
+            .await
+            .map(Self)
+    }
+
+    pub async fn configured_ownership(&self) -> Result<Option<ConfiguredFixtureOwnership>, ConfiguredFixtureError> {
+        match &self.0.configured {
+            Some(configured) => configured_fixture::ownership(&self.0.container, configured)
+                .await
+                .map(Some),
+            None => Ok(None),
+        }
+    }
+
     /// The mapped host and port for clients that manage their own connections.
     /// The server does not speak TLS, so a configuration that connects here
     /// has to disable it.
@@ -155,7 +189,7 @@ impl JetStreamTestServer {
             .diagnostics
             .as_ref()
             .expect("plain JetStream fixture diagnostics")
-            .capture(&self.0._container)
+            .capture(&self.0.container)
             .await
     }
 }
@@ -198,6 +232,57 @@ impl CoreTestServer {
     /// does not speak TLS, so that configuration has to disable it.
     pub fn address(&self) -> &str {
         &self.0.address
+    }
+}
+
+/// A NATS server that a test can stop and start again, to see what its
+/// clients do while the server is gone and after it is back.
+///
+/// The server is published on a host port chosen once, so it comes back on the
+/// same address and clients reconnect on their own, as they would to a
+/// restarted production server.
+pub struct RestartableTestServer(TestServer);
+
+impl RestartableTestServer {
+    /// Starts the pinned NATS image and waits until it accepts client connections.
+    pub async fn start() -> Self {
+        Self::start_with(NatsServerCmd::default()).await
+    }
+
+    /// Starts the pinned NATS image with JetStream on. Its store lives in the
+    /// container, so what the streams held is still there after
+    /// [`Self::restart`], as on a production server that restarted.
+    pub async fn start_with_jetstream() -> Self {
+        Self::start_with(NatsServerCmd::default().with_jetstream()).await
+    }
+
+    async fn start_with(command: NatsServerCmd) -> Self {
+        let port = std::net::TcpListener::bind(("127.0.0.1", 0))
+            .and_then(|listener| listener.local_addr())
+            .expect("pick a free host port")
+            .port();
+        Self(TestServer::start(image(&command).with_mapped_port(port, NATS_CLIENT_PORT.tcp())).await)
+    }
+
+    /// The `host:port` this server is reachable on, across restarts.
+    pub fn address(&self) -> &str {
+        &self.0.address
+    }
+
+    /// Stops the server at once; its clients see the connection drop.
+    pub async fn stop(&self) {
+        self.0
+            .container
+            .stop_with_timeout(Some(0))
+            .await
+            .expect("stop NATS testcontainer");
+    }
+
+    /// Starts the stopped server again and waits until it accepts client
+    /// connections. Clients still have to reconnect, on their own schedule.
+    pub async fn restart(&self) {
+        self.0.container.start().await.expect("restart NATS testcontainer");
+        wait_until_greeted(&self.0.address).await;
     }
 }
 

@@ -1,5 +1,5 @@
 use std::num::NonZeroU32;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,9 +14,14 @@ use trogon_sandbox_firecracker_worker::config::{
     BaseRootfs, EgressProxyBinary, FirecrackerBinary, FirecrackerConfig, KernelImage, MemoryMib, NetnsHelper,
     NetnsPrefix, NetworkConfig, RelayBinary, SnapshotConfig, SnapshotDir, StateDir, VcpuCount, VsockPort,
 };
+use trogon_sandbox_firecracker_worker::findings::{FindingMetrics, LeaseEnforcement, ShapeBudget, observe_leases};
 use trogon_sandbox_firecracker_worker::jailer::{JailerConfig, JailerLauncher};
 use trogon_sandbox_firecracker_worker::process::{DirectLauncher, VmLauncher};
+use trogon_sandbox_firecracker_worker::telemetry::{LeaseTelemetry, LeaseUsageCollector};
 use trogon_sandbox_firecracker_worker::worker;
+
+mod constants;
+use constants::CGROUP_MOUNT;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -220,12 +225,48 @@ struct Args {
     cosign_public_key: Option<std::path::PathBuf>,
 
     /// What a restore does when that verification fails: `off`, `warn` (log and restore
-    /// anyway) or `require` (refuse). `require` needs a public key.
-    #[arg(long, env = "SANDBOX_COSIGN_VERIFY", default_value = "warn")]
+    /// anyway) or `require` (refuse). `require` is the default and needs a public key; `warn`
+    /// and `off` apply only when written explicitly.
+    #[arg(long, env = "SANDBOX_COSIGN_VERIFY", default_value = "require")]
     cosign_verify: trogon_sandbox_cosign::VerifyMode,
+
+    /// Per-lease resource signals on the metrics endpoint, read on the host from each
+    /// lease's jailer cgroup: `off`, `cgroup` (CPU usage, throttling and pressure) or
+    /// `hardware` (also cycles, instructions and last-level cache counters on the vCPU
+    /// threads). Needs `--jailer`.
+    #[arg(long, env = "SANDBOX_FIRECRACKER_LEASE_TELEMETRY", default_value = "off")]
+    lease_telemetry: LeaseTelemetry,
+
+    /// What to do with leases whose vCPU counters spend a budget of CPU-seconds in a
+    /// proof-of-work shape: `off`, or `observe` (log and count them, nothing else). Needs
+    /// `--lease-telemetry hardware`.
+    #[arg(long, env = "SANDBOX_FIRECRACKER_LEASE_ENFORCEMENT", default_value = "off")]
+    lease_enforcement: LeaseEnforcement,
+
+    /// CPU-seconds a lease may spend in one proof-of-work shape before it yields a finding.
+    #[arg(long, env = "SANDBOX_FIRECRACKER_LEASE_SHAPE_BUDGET_SECONDS", default_value = "600")]
+    lease_shape_budget_seconds: ShapeBudget,
 
     #[command(flatten)]
     observability: trogon_sandbox_observability::ObservabilityArgs,
+}
+
+/// Findings are computed from hardware counters, so they need hardware telemetry.
+fn require_hardware_for_findings(telemetry: LeaseTelemetry, enforcement: LeaseEnforcement) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        telemetry.reads_hardware_counters() || !enforcement.computes_findings(),
+        "--lease-enforcement {enforcement} reads vCPU hardware counters, so it needs --lease-telemetry hardware"
+    );
+    Ok(())
+}
+
+/// Lease telemetry reads the cgroups the jailer creates, so it has nothing to read without one.
+fn require_jailer_for_telemetry(jailer: Option<&PathBuf>, telemetry: LeaseTelemetry) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        jailer.is_some() || !telemetry.reads_cgroups(),
+        "--lease-telemetry {telemetry} reads each lease's jailer cgroup, so it needs --jailer"
+    );
+    Ok(())
 }
 
 /// The jailer is what confines a compromised VMM, so a worker without one only starts
@@ -257,6 +298,8 @@ pub async fn main() -> anyhow::Result<()> {
     )?;
 
     require_jailer(args.jailer.as_ref(), args.insecure_dev)?;
+    require_jailer_for_telemetry(args.jailer.as_ref(), args.lease_telemetry)?;
+    require_hardware_for_findings(args.lease_telemetry, args.lease_enforcement)?;
 
     trogon_sandbox_protocol::register_state_dir(&args.state_dir);
     let mut config = FirecrackerConfig::new(
@@ -338,6 +381,7 @@ pub async fn main() -> anyhow::Result<()> {
         _ => anyhow::bail!("both OCI guest agent and guest init must be configured"),
     };
 
+    config.apply_min_agent_protocol_version(&trogon_std::env::SystemEnv)?;
     config.cpu_template = args.cpu_template;
     config.restore_signature = trogon_sandbox_firecracker_worker::restore_signature::RestoreSignature {
         verifier: args
@@ -371,6 +415,7 @@ pub async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("failed to connect to NATS at {}", args.nats_url))?;
     let js = jetstream::new(nats.clone());
 
+    let lease_cgroups = Path::new(CGROUP_MOUNT).join(&args.jailer_cgroup_parent);
     let launcher: Arc<dyn VmLauncher> = match args.jailer {
         Some(binary) => Arc::new(JailerLauncher::new(
             JailerConfig {
@@ -384,6 +429,15 @@ pub async fn main() -> anyhow::Result<()> {
         )?),
         None => Arc::new(DirectLauncher::new(config.binary.clone())),
     };
+    // After the launcher, which has validated the cgroup parent.
+    let lease_signals = LeaseUsageCollector::register(&registry, lease_cgroups, args.lease_telemetry)?;
+    let finding_metrics = match &lease_signals {
+        Some(_) if args.lease_enforcement.computes_findings() => Some(FindingMetrics::register(&registry)?),
+        _ => None,
+    };
+    if args.lease_telemetry.reads_cgroups() {
+        info!(lease_telemetry = %args.lease_telemetry, "exporting per-lease resource signals");
+    }
     let committed_fence = if config.injects_credentials() {
         Some(trogon_sandbox_credential_broker::CommittedFence::new(
             Arc::new(trogon_sandbox_credential_broker::NatsKvCommittedPolicies::new(
@@ -394,7 +448,7 @@ pub async fn main() -> anyhow::Result<()> {
     } else {
         None
     };
-    let mut provider = FirecrackerProvider::new(config, launcher);
+    let mut provider = FirecrackerProvider::new(config, launcher)?;
     if let Some(fence) = committed_fence {
         provider = provider.with_committed_fence(fence);
     }
@@ -405,9 +459,9 @@ pub async fn main() -> anyhow::Result<()> {
                     insecure_registries: args.insecure_registries,
                     ..Default::default()
                 },
-            )))
+            )?))
             .with_lifecycle_stream(js.clone())
-            .with_loss_sink(Arc::new(worker::NatsLeaseLoss::new(nats.clone(), js.clone()))),
+            .with_loss_sink(Arc::new(worker::NatsLeaseLossEvents::new(js.clone()))),
     );
 
     let cleaned = provider.recover_stale().await?;
@@ -422,6 +476,23 @@ pub async fn main() -> anyhow::Result<()> {
         }
     });
 
+    if let (Some(signals), Some(metrics)) = (lease_signals, finding_metrics) {
+        info!(
+            lease_enforcement = %args.lease_enforcement,
+            budget_seconds = args.lease_shape_budget_seconds.seconds(),
+            "watching leases for proof-of-work counter shapes"
+        );
+        tokio::spawn(observe_leases(
+            signals,
+            args.lease_shape_budget_seconds,
+            metrics,
+            cancel.clone(),
+        ));
+    }
+
+    let health = args.observability.health();
+    health.started_with_nats(&nats);
+    health.shutdown_when(cancel.clone().cancelled_owned());
     info!(%worker_id, "trogon-sandbox-firecracker-worker starting");
     let result = worker::run(
         nats,

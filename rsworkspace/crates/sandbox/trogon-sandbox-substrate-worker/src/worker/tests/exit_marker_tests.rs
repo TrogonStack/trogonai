@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use async_nats::jetstream::consumer::{AckPolicy, pull};
 use axum::Router;
 use axum::routing::post;
 use futures::StreamExt;
@@ -18,33 +19,48 @@ fn detached_request() -> Result<RunCommandRequest, Box<dyn std::error::Error>> {
 }
 
 /// Runs `request` against an agent answering with `router` and returns the subjects
-/// published on the lease's evidence stream, in order, with each exit marker.
+/// stored on the lease's evidence stream, in stream order, with each exit marker.
+///
+/// The stream is read rather than a core subscription: a subscriber only sees what is
+/// published while its connection is up, so a connection that drops under load loses
+/// messages the worker did publish and stored, while the stream keeps them in order.
 async fn evidence(
     router: Router,
     request: RunCommandRequest,
 ) -> Result<Vec<(String, Option<CommandExitMarker>)>, Box<dyn std::error::Error>> {
     let server = JetStreamTestServer::start().await;
-    let client = server.client().await;
     let js = server.jetstream().await;
     create_evidence_stream(&js).await?;
-    let mut evidence = client.subscribe(format!("sandbox.evidence.{HELD}.>")).await?;
-    client.flush().await?;
 
     let agent = serve(target()?, router).await?;
-    exec_streamed(&agent, js, &request).await;
+    exec_streamed(&agent, js.clone(), &request).await;
 
+    let consumer = js
+        .get_stream("EVIDENCE")
+        .await?
+        .create_consumer(pull::Config {
+            filter_subject: format!("sandbox.evidence.{HELD}.>"),
+            ack_policy: AckPolicy::None,
+            ..Default::default()
+        })
+        .await?;
     let mut seen = Vec::new();
-    while let Ok(Some(msg)) = tokio::time::timeout(Duration::from_secs(30), evidence.next()).await {
-        let subject = msg.subject.to_string();
-        let marker = if subject.contains(".command_exit.") {
-            Some(serde_json::from_slice(&msg.payload)?)
-        } else {
-            None
-        };
-        let done = marker.is_some();
-        seen.push((subject, marker));
-        if done {
-            break;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    while tokio::time::Instant::now() < deadline {
+        let mut batch = consumer.fetch().expires(Duration::from_millis(200)).messages().await?;
+        while let Some(message) = batch.next().await {
+            let message = message.map_err(|error| error.to_string())?;
+            let subject = message.subject.to_string();
+            let marker = if subject.contains(".command_exit.") {
+                Some(serde_json::from_slice(&message.payload)?)
+            } else {
+                None
+            };
+            let done = marker.is_some();
+            seen.push((subject, marker));
+            if done {
+                return Ok(seen);
+            }
         }
     }
     Ok(seen)

@@ -3,6 +3,8 @@
 //! A lease with secret bindings: upstream sees the real value, the payload
 //! only ever holds sentinels, and a rule that matches nothing refuses the lease.
 
+mod support;
+
 use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -20,7 +22,6 @@ use trogon_sandbox_contract::{
 };
 use trogon_sandbox_subprocess_worker::lease_secrets::FixedCredentialSources;
 use trogon_sandbox_subprocess_worker::{FuseConfig, IsolationBackendKind, SubprocessWorker, WorkerConfig};
-use trogon_std::env::{ReadEnv, SystemEnv};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -81,31 +82,7 @@ os.rename("/workspace/report.json.tmp", "/workspace/report.json")
 "#;
 
 fn tools_available() -> bool {
-    ["bwrap", "python3", "bash"]
-        .iter()
-        .all(|tool| which::which(tool).is_ok())
-}
-
-fn proxy_binary() -> Result<PathBuf, Box<dyn Error>> {
-    if let Ok(path) = SystemEnv.var("SANDBOX_EGRESS_PROXYD") {
-        return Ok(PathBuf::from(path));
-    }
-    let exe = std::env::current_exe()?;
-    let profile_dir = exe.parent().and_then(Path::parent).ok_or("target profile directory")?;
-    let candidate = profile_dir.join("trogon-sandbox-egress-proxyd");
-    if !candidate.exists() {
-        let status = std::process::Command::new(env!("CARGO"))
-            .args([
-                "build",
-                "-p",
-                "trogon-sandbox-egress-proxy",
-                "--bin",
-                "trogon-sandbox-egress-proxyd",
-            ])
-            .status()?;
-        assert!(status.success(), "building trogon-sandbox-egress-proxyd failed");
-    }
-    Ok(candidate)
+    ["bwrap", "bash"].iter().all(|tool| which::which(tool).is_ok())
 }
 
 struct TestPki {
@@ -238,7 +215,7 @@ fn policy() -> Result<NetworkPolicy, Box<dyn Error>> {
         allow_ranges: vec![AllowRange::new("127.0.0.1/32")?],
         deny_ranges: vec![],
         denied_domains: vec![],
-        opaque_tunnels: Default::default(),
+        opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Allow,
         request_rules: vec![],
     })
 }
@@ -249,8 +226,10 @@ fn worker(workspace_root: &Path, upstream_ca: &Path) -> Result<SubprocessWorker,
         workspace_root: workspace_root.to_path_buf(),
         isolation_backend: IsolationBackendKind::Bubblewrap,
         bwrap_binary_path: None,
-        egress_proxy_binary_path: Some(proxy_binary()?),
-        relay_binary_path: Some(PathBuf::from(env!("CARGO_BIN_EXE_trogon-sandbox-subprocess-worker"))),
+        egress_proxy_binary_path: Some(support::proxy_binary()?),
+        relay_binary_path: Some(support::absolute(env!(
+            "CARGO_BIN_EXE_trogon-sandbox-subprocess-worker"
+        ))),
         fuse: FuseConfig {
             enabled: false,
             mount_s3_binary: PathBuf::from("mount-s3"),
@@ -311,7 +290,7 @@ async fn wait_for_file(path: &Path) {
 
 #[tokio::test]
 async fn upstream_sees_the_real_value_and_the_payload_only_ever_holds_sentinels() -> TestResult {
-    if !tools_available() {
+    if !tools_available() || support::guest_visible_python().is_none() {
         return Ok(());
     }
     let pki = test_pki()?;

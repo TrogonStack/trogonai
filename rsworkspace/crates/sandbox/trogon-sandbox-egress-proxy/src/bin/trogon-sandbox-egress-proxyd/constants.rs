@@ -1,6 +1,17 @@
 use std::time::Duration;
 
-pub(super) const DEFAULT_LISTEN_ADDR: &str = "0.0.0.0:3128";
+/// Prefix shared by every variable the daemon reads, checked for valid Unicode at startup.
+pub(super) const ENV_VAR_PREFIX: &str = "EGRESS_PROXY_";
+
+/// Loopback: the transparent redirect of a sidecar lands on 127.0.0.1, so
+/// nothing needs this port reachable from another host.
+pub(super) const DEFAULT_LISTEN_ADDR: &str = "127.0.0.1:3128";
+
+/// `true` lets the transparent or explicit listener bind a non-loopback
+/// address, where anything that can reach the port uses the proxy. Unset, a
+/// non-loopback address is refused at startup. The flag is
+/// `--allow-non-loopback-listen`.
+pub(super) const ALLOW_NON_LOOPBACK_LISTEN_ENV_VAR: &str = "EGRESS_PROXY_ALLOW_NON_LOOPBACK_LISTEN";
 
 /// `TRANSPARENT_LISTENER_OFF` here runs the explicit proxy alone, for a
 /// per-lease instance that must not open a second, unauthenticated port.
@@ -69,7 +80,7 @@ pub(super) const OIDC_SUBJECT_ENV_VAR: &str = "EGRESS_PROXY_OIDC_SUBJECT";
 /// `SandboxCa`'s own leaf-signing key already uses in this process.
 pub(super) const OIDC_SIGNING_KEY_PEM_FILE_ENV_VAR: &str = "EGRESS_PROXY_OIDC_SIGNING_KEY_PEM_FILE";
 
-/// Optional: NATS URL egress violation events are published to. Requires
+/// Optional: NATS URL egress violation events and egress records are published to. Requires
 /// `VIOLATION_LEASE_ID_ENV_VAR`.
 pub(super) const VIOLATION_NATS_URL_ENV_VAR: &str = "EGRESS_PROXY_VIOLATION_NATS_URL";
 
@@ -98,6 +109,30 @@ pub(super) const DECIDER_TIMEOUT_MS_ENV_VAR: &str = "EGRESS_PROXY_DECIDER_TIMEOU
 /// `DECIDER_TIMEOUT_MS_ENV_VAR`.
 pub(super) const DECIDER_MAX_IN_FLIGHT_ENV_VAR: &str = "EGRESS_PROXY_DECIDER_MAX_IN_FLIGHT";
 
+/// Optional: how long, in milliseconds, to wait for the request decider's
+/// reply before refusing. Setting it asks the decider over NATS about each
+/// HTTP request the proxy reads, on the lease and NATS server of
+/// `VIOLATION_LEASE_ID_ENV_VAR` and `VIOLATION_NATS_URL_ENV_VAR`.
+pub(super) const REQUEST_DECIDER_TIMEOUT_MS_ENV_VAR: &str = "EGRESS_PROXY_REQUEST_DECIDER_TIMEOUT_MS";
+
+/// Optional: how many requests may be awaiting the request decider at once.
+/// Only read alongside `REQUEST_DECIDER_TIMEOUT_MS_ENV_VAR`.
+pub(super) const REQUEST_DECIDER_MAX_IN_FLIGHT_ENV_VAR: &str = "EGRESS_PROXY_REQUEST_DECIDER_MAX_IN_FLIGHT";
+
+/// Optional: how long, in milliseconds, a request the request decider holds
+/// waits for its verdict before it is refused. Setting it lets the decider
+/// answer `hold` and send the verdict later. Requires
+/// `REQUEST_DECIDER_TIMEOUT_MS_ENV_VAR`.
+pub(super) const HOLD_TIMEOUT_MS_ENV_VAR: &str = "EGRESS_PROXY_HOLD_TIMEOUT_MS";
+
+/// Optional: how many requests may be held at once. Only read alongside
+/// `HOLD_TIMEOUT_MS_ENV_VAR`.
+pub(super) const MAX_HELD_ENV_VAR: &str = "EGRESS_PROXY_MAX_HELD";
+
+/// Optional: how many request body bytes the held requests may keep in
+/// memory together. Only read alongside `HOLD_TIMEOUT_MS_ENV_VAR`.
+pub(super) const MAX_HELD_BYTES_ENV_VAR: &str = "EGRESS_PROXY_MAX_HELD_BYTES";
+
 /// File descriptor number of an inherited pipe carrying the sentinel registry
 /// (real credential values included). Read to EOF before anything is served.
 /// A descriptor rather than an env var, argv entry or file so the values are
@@ -110,7 +145,5 @@ pub(super) const SECRETS_FD_ENV_VAR: &str = "EGRESS_PROXY_SECRETS_FD";
 /// unless this process runs as exactly this uid. When unset, upstream
 /// sockets are marked instead.
 pub(super) const EXEMPT_UID_ENV_VAR: &str = "EGRESS_PROXY_EXEMPT_UID";
-
-pub(super) const DEFAULT_MUX_LISTEN_ADDR: &str = "127.0.0.1:3128";
 
 pub(super) const POLICY_RELOAD_POLL_INTERVAL: Duration = Duration::from_secs(1);

@@ -14,6 +14,10 @@ pub fn claim(atespace: &Atespace, actor: &ActorName, lease_id: &LeaseId) -> Acto
         lease_id: lease_id.clone(),
         named: actor.is_named_lease(),
         retained: false,
+        disposable: false,
         owner: None,
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -11,11 +11,10 @@ use trogon_sandbox_contract::{
     SandboxFreezeResponse, SandboxSuspendRequest, SandboxSuspendResponse, SandboxWakeRequest, SandboxWakeResponse,
     SnapshotExportError, SnapshotExportOutcome, SuspendLevel, WriteFilesRequest, WriteStdinRequest,
 };
-use trogon_sandbox_protocol::nats_transfer;
+use trogon_sandbox_protocol::{encode_read_file_response_within, fit_poll_command_response, nats_transfer};
 
 use crate::worker::E2bWorkerError;
 use crate::worker::constants as subjects;
-use crate::worker::fit_output::{fit_poll, fit_read_file};
 use crate::worker::respond_if_held::serve;
 use crate::{E2bWorkerProvider, LeaseSandbox};
 
@@ -37,7 +36,7 @@ async fn poll_command(e2b: Provider, sandbox: LeaseSandbox, request: PollCommand
         .exec()
         .handle_poll_command(&sandbox, request.lease_id.as_str(), request.execution_id.as_str())
         .await;
-    encode(&fit_poll(reply, max))
+    encode(&fit_poll_command_response(reply, max))
 }
 
 async fn list_processes(e2b: Provider, sandbox: LeaseSandbox, request: ListProcessesRequest, _max: usize) -> Reply {
@@ -66,11 +65,11 @@ async fn write_files(e2b: Provider, sandbox: LeaseSandbox, request: WriteFilesRe
 
 async fn read_file(e2b: Provider, sandbox: LeaseSandbox, request: ReadFileRequest, _max: usize) -> Reply {
     let response = e2b.exec().handle_read_file(&sandbox, &request).await;
-    encode(&fit_read_file(
-        response,
+    Ok(encode_read_file_response_within(
+        &response,
         &request.path,
         nats_transfer::MAX_TRANSFER_BYTES,
-    ))
+    )?)
 }
 
 async fn file_op(e2b: Provider, sandbox: LeaseSandbox, request: FileOpRequest, _max: usize) -> Reply {
@@ -82,6 +81,24 @@ async fn get_domain(e2b: Provider, sandbox: LeaseSandbox, request: GetSandboxDom
         &e2b.get_domain_for_lease(&request.lease_id, &sandbox, request.port)
             .await,
     )
+}
+
+async fn settle_pause(
+    e2b: Provider,
+    _sandbox: LeaseSandbox,
+    request: trogon_sandbox_contract::ExactSandboxFreezeRequest,
+    _max: usize,
+) -> Reply {
+    encode(&e2b.settle_interrupted_pause(&request).await)
+}
+
+async fn inspect_pause(
+    e2b: Provider,
+    _sandbox: LeaseSandbox,
+    request: trogon_sandbox_contract::ExactSandboxFreezeRequest,
+    _max: usize,
+) -> Reply {
+    encode(&e2b.inspect_pause_for_lease(&request).await)
 }
 
 async fn pause(e2b: Provider, _sandbox: LeaseSandbox, request: SandboxFreezeRequest, _max: usize) -> Reply {
@@ -193,6 +210,8 @@ pub(crate) async fn serve_lease_verbs(
     serve(client, e2b, cancel, subjects::READ_FILE, true, read_file).await?;
     serve(client, e2b, cancel, subjects::FILE_OP, true, file_op).await?;
     serve(client, e2b, cancel, subjects::GET_DOMAIN, false, get_domain).await?;
+    serve(client, e2b, cancel, subjects::SETTLE_PAUSE, false, settle_pause).await?;
+    serve(client, e2b, cancel, subjects::INSPECT_PAUSE, false, inspect_pause).await?;
     serve(client, e2b, cancel, subjects::PAUSE, false, pause).await?;
     serve(client, e2b, cancel, subjects::RESUME, false, resume).await?;
     serve(client, e2b, cancel, subjects::SUSPEND, false, suspend).await?;

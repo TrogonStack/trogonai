@@ -14,6 +14,7 @@ pub mod default_writes;
 mod diagnostics;
 #[cfg(target_os = "macos")]
 mod exit_cleanup;
+#[cfg(unix)]
 mod factory;
 #[cfg(any(windows, all(test, target_os = "macos")))]
 pub mod fenced;
@@ -63,6 +64,8 @@ pub mod win_command;
 
 #[cfg(target_os = "linux")]
 pub use bubblewrap::BubblewrapBackend;
+#[cfg(target_os = "linux")]
+pub(crate) use constants::ROOT_SYSTEM_DIRS;
 #[cfg(unix)]
 pub use host_view::HostView;
 #[cfg(unix)]

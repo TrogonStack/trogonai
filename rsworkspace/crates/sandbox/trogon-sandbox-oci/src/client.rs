@@ -2,46 +2,41 @@ use oci_client::Reference;
 use oci_client::client::{Client, ClientConfig, ClientProtocol};
 use oci_client::secrets::RegistryAuth;
 use tokio::time::Instant;
-use tracing::warn;
 use trogon_std::env::SystemEnv;
 
 use crate::auth::AuthResolver;
 use crate::constants::METADATA_DEADLINE;
+use crate::loopback::is_loopback_registry;
+use crate::registry_route::RegistryRoute;
 use crate::transport::BoundedRegistry;
 use crate::{OciClientConfig, OciError, OciMetrics, RegistryHost};
 
 /// A digest-verifying client for OCI registries.
 ///
 /// Push, pull, referrer, readiness, container-image, and tag operations are implemented in
-/// separate modules and share this handle.
+/// separate modules and share this handle. Cloning is cheap: the HTTP clients share their pools.
+#[derive(Clone)]
 pub struct OciClient {
     inner: Client,
     auth: AuthResolver,
     pub(crate) metrics: Option<OciMetrics>,
     pub(crate) http: reqwest::Client,
     insecure_registries: Vec<RegistryHost>,
+    loopback_http: bool,
 }
 
 impl OciClient {
-    /// A client that falls back to anonymous access when stored Docker credentials cannot be
-    /// read, logging the reason.
-    pub fn new(config: OciClientConfig) -> Self {
+    /// A client that fails when the Docker config cannot be read or parsed, or when a path that
+    /// was configured explicitly does not exist. Only a missing config at the default location
+    /// yields a client without stored credentials.
+    pub fn new(config: OciClientConfig) -> Result<Self, OciError> {
         Self::with_metrics(config, None)
     }
 
     /// Like [`Self::new`], recording transfer metrics when `metrics` is set.
-    pub fn with_metrics(config: OciClientConfig, metrics: Option<OciMetrics>) -> Self {
-        let auth = AuthResolver::new(&config, &SystemEnv).unwrap_or_else(|error| {
-            warn!(%error, "ignoring unreadable docker credentials");
-            AuthResolver::default()
-        });
-        Self::assemble(config, auth, metrics)
-    }
-
-    /// A client that fails when stored Docker credentials cannot be read.
-    pub fn try_new(config: OciClientConfig) -> Result<Self, OciError> {
+    pub fn with_metrics(config: OciClientConfig, metrics: Option<OciMetrics>) -> Result<Self, OciError> {
         let auth = AuthResolver::new(&config, &SystemEnv)?;
-        Ok(Self::assemble(config, auth, None))
+        Ok(Self::assemble(config, auth, metrics))
     }
 
     fn assemble(config: OciClientConfig, auth: AuthResolver, metrics: Option<OciMetrics>) -> Self {
@@ -60,7 +55,31 @@ impl OciClient {
             metrics,
             http: reqwest::Client::new(),
             insecure_registries: config.insecure_registries,
+            loopback_http: false,
         }
+    }
+
+    /// Reaches loopback registries (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`) over plain
+    /// HTTP, in addition to the configured insecure registries. Other registries stay HTTPS-only.
+    /// Applies to the bounded transport and to deletes, which cover pulls of guests and images.
+    ///
+    /// Requests on this path are always anonymous: stored or explicit credentials are never sent
+    /// over plain HTTP. `*.localhost` names are pinned to the loopback addresses on this path only.
+    /// A loopback registry that is also listed in the configured insecure registries keeps the
+    /// operator's setting and its credentials.
+    #[must_use]
+    pub fn allow_loopback_http(mut self) -> Self {
+        self.loopback_http = true;
+        self
+    }
+
+    /// Sends requests anonymously when the Docker config delegates a registry to a credential
+    /// helper or store that this client cannot run, instead of failing. The helper error is logged
+    /// as a warning. A registry that needs credentials then answers 401, which is reported as such.
+    #[must_use]
+    pub fn with_anonymous_fallback(mut self) -> Self {
+        self.auth.anonymous_on_helper_error = true;
+        self
     }
 
     pub(crate) fn transport(
@@ -69,24 +88,46 @@ impl OciClient {
         auth: RegistryAuth,
         deadline: Instant,
     ) -> Result<BoundedRegistry, OciError> {
-        BoundedRegistry::new(reference, auth, &self.insecure_registries, deadline)
+        let registry = reference.resolve_registry();
+        if self.route(registry) == RegistryRoute::LoopbackHttp {
+            let mut insecure = self.insecure_registries.clone();
+            insecure.push(RegistryHost::new(registry)?);
+            return BoundedRegistry::new(reference, RegistryAuth::Anonymous, &insecure, deadline, true);
+        }
+        BoundedRegistry::new(reference, auth, &self.insecure_registries, deadline, false)
     }
 
     pub(crate) fn inner(&self) -> &Client {
         &self.inner
     }
 
-    pub(crate) fn auth(&self) -> &AuthResolver {
-        &self.auth
+    /// The credentials for `registry`, or anonymous when the request will go over loopback HTTP.
+    /// Skips the credential lookup entirely on that route.
+    pub(crate) fn registry_auth(&self, registry: &str) -> Result<RegistryAuth, OciError> {
+        if self.route(registry) == RegistryRoute::LoopbackHttp {
+            return Ok(RegistryAuth::Anonymous);
+        }
+        self.auth.auth_for_registry(registry)
     }
 
-    pub(crate) fn is_insecure(&self, registry: &str) -> bool {
-        self.insecure_registries
+    pub(crate) fn route(&self, registry: &str) -> RegistryRoute {
+        if self
+            .insecure_registries
             .iter()
             .any(|insecure| insecure.as_str() == registry)
+        {
+            RegistryRoute::ConfiguredHttp
+        } else if self.loopback_http && is_loopback_registry(registry) {
+            RegistryRoute::LoopbackHttp
+        } else {
+            RegistryRoute::Https
+        }
     }
 }
 
 pub(crate) fn metadata_deadline() -> Instant {
     Instant::now() + METADATA_DEADLINE
 }
+
+#[cfg(test)]
+mod tests;

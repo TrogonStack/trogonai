@@ -45,7 +45,7 @@ impl SessionStore for NatsKvSessionStore {
             return Ok(None);
         };
         let record: SessionRecord = serde_json::from_slice(&bytes)?;
-        if record.is_expired() {
+        if record.is_expired()? {
             self.kv.delete(token_hash).await.map_err(SessionStoreError::backend)?;
             return Ok(None);
         }

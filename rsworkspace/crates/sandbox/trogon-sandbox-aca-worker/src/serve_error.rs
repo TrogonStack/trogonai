@@ -1,7 +1,8 @@
 use async_nats::ConnectError;
 use trogon_sandbox_contract::TokenError;
+use trogon_sandbox_protocol::AttemptLedgerError;
 
-use crate::WorkerError;
+use crate::{AcaDispatchError, WorkerError};
 
 /// Why the worker process could not serve.
 #[derive(Debug, thiserror::Error)]
@@ -16,6 +17,12 @@ pub enum ServeError {
     /// The generated worker id was rejected.
     #[error(transparent)]
     WorkerId(#[from] TokenError),
+    /// The dispatch ledger could not be opened.
+    #[error(transparent)]
+    Ledger(#[from] AttemptLedgerError),
+    /// The dispatch ledger could not be attached to the provider.
+    #[error(transparent)]
+    Dispatch(#[from] AcaDispatchError),
     /// The worker loop failed.
     #[error(transparent)]
     Worker(#[from] WorkerError),

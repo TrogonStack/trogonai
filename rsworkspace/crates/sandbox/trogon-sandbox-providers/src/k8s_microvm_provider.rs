@@ -28,6 +28,7 @@ pub struct K8sMicroVmProvider {
     /// Successful image `USER` lookups, so a burst of launches from one image
     /// asks the registry once. Shared by the clones a launch makes.
     pub(crate) image_user_cache: ImageUserCache,
+    pub(crate) recorder: Option<Arc<dyn crate::K8sReceiptRecorder>>,
     pub(crate) receipts: Option<Arc<Mutex<Vec<K8sResourceReceipt>>>>,
 }
 
@@ -43,6 +44,7 @@ impl K8sMicroVmProvider {
             owner_absence: Default::default(),
             image_user_resolver: None,
             image_user_cache: Default::default(),
+            recorder: None,
             receipts: None,
         }
     }
@@ -87,6 +89,7 @@ impl K8sMicroVmProvider {
             owner_absence: Arc::clone(&self.owner_absence),
             image_user_resolver: self.image_user_resolver.clone(),
             image_user_cache: Arc::clone(&self.image_user_cache),
+            recorder: self.recorder.clone(),
             receipts: self.receipts.clone(),
         }
     }
@@ -105,6 +108,7 @@ impl K8sMicroVmProvider {
             owner_absence: Arc::clone(&self.owner_absence),
             image_user_resolver: self.image_user_resolver.clone(),
             image_user_cache: Arc::clone(&self.image_user_cache),
+            recorder: self.recorder.clone(),
             receipts: self.receipts.clone(),
         }
     }

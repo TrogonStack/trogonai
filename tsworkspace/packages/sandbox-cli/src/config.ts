@@ -6,6 +6,7 @@ export interface ProfileConfig {
   gatewayHttp?: string;
   gatewayWs?: string;
   apiKey?: string;
+  apiKeyFromEnvironment?: boolean;
   tenant?: string;
   sshGateway?: string;
 }

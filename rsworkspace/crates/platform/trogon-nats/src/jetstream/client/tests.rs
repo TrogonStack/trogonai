@@ -13,11 +13,12 @@ use testcontainers_modules::testcontainers::{ContainerAsync, ImageExt, runners::
 use super::NatsJetStreamClient;
 use crate::jetstream::message::{JsAck, JsAckWith, JsDoubleAck, JsDoubleAckWith, JsMessageRef};
 use crate::jetstream::traits::{
-    JetStreamConsumer, JetStreamContext, JetStreamCreateConsumer, JetStreamCreateKeyValue, JetStreamGetKeyValue,
-    JetStreamGetRawMessage, JetStreamGetStream, JetStreamGetStreamInfo, JetStreamKeyValueCreateWithTtl,
-    JetStreamKeyValueDeleteExpectRevision, JetStreamKeyValueStatus, JetStreamKeyValueUpdate, JetStreamKvCreate,
-    JetStreamKvEntry, JetStreamKvGet, JetStreamKvKeys, JetStreamLastRawMessageBySubject, JetStreamPublishMessage,
-    JetStreamPublisher, JetStreamSubjectPurger, ProvisionedStreamField, PurgeOutcome,
+    DeletedSequences, JetStreamConsumer, JetStreamContext, JetStreamCreateConsumer, JetStreamCreateKeyValue,
+    JetStreamDeletedSequences, JetStreamGetKeyValue, JetStreamGetRawMessage, JetStreamGetStream,
+    JetStreamGetStreamInfo, JetStreamKeyValueCreateWithTtl, JetStreamKeyValueDeleteExpectRevision,
+    JetStreamKeyValueStatus, JetStreamKeyValueUpdate, JetStreamKvCreate, JetStreamKvEntry, JetStreamKvGet,
+    JetStreamKvKeys, JetStreamLastRawMessageBySubject, JetStreamPublishMessage, JetStreamPublisher,
+    JetStreamSubjectPurger, ProvisionedStreamField, PurgeOutcome,
 };
 
 struct Broker {
@@ -527,4 +528,51 @@ async fn acknowledgement_traits_control_redelivery_and_ack_floor() {
     .expect("ordinary ack must advance the broker ack floor");
     assert_eq!(info.num_ack_pending, 0);
     assert_eq!(info.ack_floor.stream_sequence, 3);
+}
+
+#[tokio::test]
+async fn deleted_sequences_report_acked_work_queue_messages() {
+    let broker = Broker::start().await;
+    let js = jetstream::new(broker.connection.clone());
+    let stream = js
+        .create_stream(stream::Config {
+            name: "WORK".into(),
+            subjects: vec!["work.>".into()],
+            retention: stream::RetentionPolicy::WorkQueue,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    for i in 1..=4 {
+        js.publish(format!("work.{i}"), Bytes::new())
+            .await
+            .unwrap()
+            .await
+            .unwrap();
+    }
+    let consumer = stream
+        .create_consumer(pull::Config {
+            durable_name: Some("WORKER".into()),
+            ack_policy: AckPolicy::Explicit,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let mut messages = consumer.messages().await.unwrap();
+    let mut delivered = Vec::new();
+    for _ in 1..=4 {
+        delivered.push(receive(&mut messages).await);
+    }
+    // Acking deletes: 1 moves the first sequence, 3 leaves a gap.
+    delivered[0].double_ack().await.unwrap();
+    delivered[2].double_ack().await.unwrap();
+
+    let stream = broker.client.get_stream("WORK").await.unwrap();
+    assert_eq!(
+        stream.deleted_sequences().await.unwrap(),
+        DeletedSequences {
+            first_sequence: 2,
+            deleted: vec![3],
+        }
+    );
 }

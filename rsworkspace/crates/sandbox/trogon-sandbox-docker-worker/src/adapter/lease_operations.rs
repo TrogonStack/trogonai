@@ -26,6 +26,26 @@ pub(super) fn gauges_from_stats(
     }
 }
 
+/// Whether an exit of `container_id` would be a crash of `lease_id` rather than a
+/// teardown the worker asked for. A release drops the lease before it clears the
+/// teardown mark, so the mark is read first: a mark already cleared by a release
+/// then implies a lease that is already gone.
+pub(super) async fn exit_is_reportable(
+    active: &Mutex<HashMap<String, ActiveDockerLease>>,
+    tearing_down: &Mutex<HashSet<String>>,
+    lease_id: &str,
+    container_id: &str,
+) -> bool {
+    if tearing_down.lock().await.contains(container_id) {
+        return false;
+    }
+    active
+        .lock()
+        .await
+        .get(lease_id)
+        .is_some_and(|lease| lease.container_id == container_id)
+}
+
 impl DockerWorkerProvider {
     pub async fn export_for_lease(
         &self,
@@ -68,9 +88,19 @@ impl DockerWorkerProvider {
         lease_id: &LeaseId,
         target: &SnapshotPushTarget,
     ) -> anyhow::Result<SnapshotReceipt> {
-        let _gate = self.authority_gate(lease_id).lock_owned().await;
+        let gate = self.authority_gate(lease_id).lock_owned().await;
         let active = self.active_registration(lease_id).await?;
-        self.checkpoint_container(&active.container_id, target).await
+        let result = self.checkpoint_container(active.container_id, target, gate).await;
+        if let Err(error) = &result
+            && error.is::<super::checkpoint_capture::SourceThawError>()
+        {
+            // The capture task already stopped the paused source. Retire its lease
+            // so the registration does not outlive the container.
+            if let Err(retire) = Provider::cancel(self, lease_id).await {
+                tracing::warn!(lease = %lease_id.as_str(), %retire, "could not retire lease after failed thaw");
+            }
+        }
+        result
     }
 
     /// Pushes an updated `NetworkPolicy` to `lease_id`'s running egress
@@ -141,19 +171,15 @@ impl DockerWorkerProvider {
         lifecycle: Arc<NatsLifecycleEmitter>,
     ) {
         let active = Arc::clone(&self.active);
+        let tearing_down = Arc::clone(&self.tearing_down);
         let lease_id = lease_id.as_str().to_owned();
         tokio::spawn(async move {
             let tracked = || {
                 let active = Arc::clone(&active);
+                let tearing_down = Arc::clone(&tearing_down);
                 let lease_id = lease_id.clone();
                 let container_id = container_id.clone();
-                async move {
-                    active
-                        .lock()
-                        .await
-                        .get(&lease_id)
-                        .is_some_and(|lease| lease.container_id == container_id)
-                }
+                async move { exit_is_reportable(&active, &tearing_down, &lease_id, &container_id).await }
             };
             crate::launch_guard::report_exit(
                 handle.as_ref(),
@@ -287,7 +313,7 @@ impl DockerWorkerProvider {
     }
 
     /// Resolves a reachable endpoint for `port` on `lease_id`'s container,
-    /// mirroring Vercel Sandbox's `sandbox.domain(port)`.
+    /// which backs the client's `sandbox.domain(port)`.
     pub async fn get_sandbox_domain_for_lease(
         &self,
         lease_id: &LeaseId,

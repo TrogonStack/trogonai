@@ -41,6 +41,7 @@ In a second terminal:
 ```bash
 SANDBOX_AUTHZ_ENFORCE=false \
 SANDBOX_ENFORCE_WORKER_REGISTRY=false \
+SANDBOX_ALLOW_UNSIGNED_DISPATCH=true \
 trogon-sandbox-broker \
   --nats-url nats://127.0.0.1:4222 \
   --jetstream-replicas 1
@@ -48,7 +49,7 @@ trogon-sandbox-broker \
 
 The broker enforces three checks by default: bearer-key authorization, the per-tenant image allowlist and the worker registry. Authorization needs a SpiceDB server (`SPICEDB_ENDPOINT` and `SPICEDB_TOKEN`), and the worker registry needs registered worker identities, so this tutorial turns both off. The image allowlist stays on, so you will configure it in the next step. The broker creates its buckets with three replicas by default; a single `nats-server` has no cluster, so `--jetstream-replicas 1` lowers that.
 
-`--insecure-dev` turns off all three checks in one switch. Do not use either form outside a development machine.
+`--insecure-dev` turns off all three checks in one switch. The broker also refuses to start without a dispatch signing key, so this tutorial sets `SANDBOX_ALLOW_UNSIGNED_DISPATCH=true` to send lease dispatches unsigned. Do not use any of these forms outside a development machine.
 
 Leave the broker running.
 

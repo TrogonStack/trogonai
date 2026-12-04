@@ -12,12 +12,12 @@ use support::{Reply, ScriptedBus, TestResult, lease_request};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use trogon_nats::test_support::JetStreamTestServer;
-use trogon_sandbox_client::{BusMessage, ClientError};
+use trogon_sandbox_client::{BusMessage, ClientError, TransportError};
 use trogon_sandbox_contract::{
     CancelOperationRequest, Digest, ExecutionId, GroupMembershipAction, LeaseError, LeaseId, LeaseName,
-    NativeSnapshotAcceptance, NetworkPolicy, OperationId, ProcessName, ReadLogsRequest, ReadyPorts, RunCommandRequest,
-    RunCommandResponse, SandboxFileWrite, SandboxGroupName, SandboxTags, SandboxUserName, SnapshotTagName, StdinChunk,
-    StdinEof, StdinSeq, SuspendRequestLevel, TenantId, TerminalId, TerminalOp, UnixSignal,
+    LeaseRequestKey, NativeSnapshotAcceptance, NetworkPolicy, OperationId, ProcessName, ReadLogsRequest, ReadyPorts,
+    RunCommandRequest, RunCommandResponse, SandboxFileWrite, SandboxGroupName, SandboxTags, SandboxUserName,
+    SnapshotTagName, StdinChunk, StdinEof, StdinSeq, SuspendRequestLevel, TenantId, TerminalId, TerminalOp, UnixSignal,
 };
 use trogon_sandbox_protocol::subjects::{SNAPSHOT_KV_BUCKET, SNAPSHOT_LIVE_KV_BUCKET, SNAPSHOT_TAG_KV_BUCKET};
 use trogon_sandbox_ws_gateway::{
@@ -80,6 +80,38 @@ async fn forwarder_gone(probe: &mpsc::Sender<(String, Value)>) -> TestResult {
 }
 
 #[tokio::test]
+async fn managed_workspace_delete_requires_the_brokers_exact_confirmation() -> TestResult {
+    let bus = ScriptedBus::answering_json(&json!({"outcome": "deleted", "confirmed_lease_id": "lease-1"}))?
+        .then(reply(&json!({"outcome": "deleted"}))?)
+        .then(reply(
+            &json!({"outcome": "deleted", "confirmed_lease_id": "other-lease"}),
+        )?)
+        .then(reply(
+            &json!({"outcome": "denied", "kind": "lease_not_found", "lease_id": "lease-1"}),
+        )?);
+    let (backend, _server) = backend_over(bus).await?;
+    let key = LeaseRequestKey::new("workspace-create")?;
+    for _ in 0..2 {
+        assert!(matches!(
+            backend.delete_workspace_lease(KEY, tenant()?, &lease(), &key).await,
+            Err(ClientError::Transport(TransportError::UnexpectedReply { .. }))
+        ));
+    }
+    assert!(matches!(
+        backend.delete_workspace_lease(KEY, tenant()?, &lease(), &key).await,
+        Err(ClientError::Denied(LeaseError::LeaseNotFound { .. }))
+    ));
+    backend.delete_workspace_lease(KEY, tenant()?, &lease(), &key).await?;
+    let reservation = trogon_sandbox_contract::DeleteWorkspaceReservationRequest {
+        tenant: tenant()?,
+        creation_key: key,
+        workspace_path: "/srv/workspaces/slot".into(),
+    };
+    assert_eq!(backend.delete_workspace_reservation(KEY, &reservation).await?, lease());
+    Ok(())
+}
+
+#[tokio::test]
 async fn every_forwarded_call_reaches_the_bus_and_surfaces_its_failure() -> TestResult {
     let (backend, _server) = backend_over(ScriptedBus::silent()).await?;
     let key = KEY;
@@ -132,6 +164,8 @@ async fn every_forwarded_call_reaches_the_bus_and_surfaces_its_failure() -> Test
             .snapshot_lease(key, tenant()?, &lease, NativeSnapshotAcceptance::Declined)
             .await,
     )?;
+    unanswered(backend.checkpoint_lease(key, tenant()?, &lease).await)?;
+    unanswered(backend.reset_lease(key, tenant()?, &lease, None).await)?;
     unanswered(backend.snapshot_delete(key, tenant()?, digest()?).await)?;
     unanswered(
         backend
@@ -335,7 +369,7 @@ async fn terminal_output_is_forwarded_until_the_exit_frame() -> TestResult {
     ]);
     let (backend, _server) = backend_over(bus).await?;
     let (tx, mut rx) = mpsc::channel(8);
-    backend
+    let mut output = backend
         .subscribe_terminal(TerminalId::new("term-1")?, tx, CancellationToken::new())
         .await?;
     let first = tokio::time::timeout(WAIT, rx.recv()).await?.ok_or("no first frame")?;
@@ -343,6 +377,8 @@ async fn terminal_output_is_forwarded_until_the_exit_frame() -> TestResult {
     assert_eq!(first.1["type"], "data");
     let second = tokio::time::timeout(WAIT, rx.recv()).await?.ok_or("no exit frame")?;
     assert_eq!(second.1["type"], "exit");
+    assert_eq!(output.wait_for_exit().await, Ok(()));
+    assert_eq!(output.wait_for_exit().await, Ok(()));
     assert!(
         tokio::time::timeout(WAIT, rx.recv()).await?.is_none(),
         "forwarding stops at exit"

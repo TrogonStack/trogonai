@@ -52,7 +52,7 @@ impl OciClient {
 
     async fn pull_artifact_inner(&self, target: &OciArtifactRef) -> Result<PulledArtifact, OciError> {
         let reference = digest_reference(target)?;
-        let auth = self.auth().auth_for(target);
+        let auth = self.registry_auth(&target.registry)?;
         self.inner()
             .store_auth_if_needed(reference.resolve_registry(), &auth)
             .await;
@@ -60,8 +60,7 @@ impl OciClient {
 
         let (manifest, _) = self.inner().pull_image_manifest(&reference, &auth).await?;
 
-        let artifact_type = manifest_artifact_type(manifest.artifact_type.as_deref(), &manifest.config.media_type)
-            .unwrap_or(target.artifact_type);
+        let artifact_type = requested_artifact_type(&manifest, target)?;
 
         let mut layers = Vec::with_capacity(manifest.layers.len());
         for descriptor in &manifest.layers {
@@ -75,7 +74,7 @@ impl OciClient {
             });
         }
 
-        let summary = manifest_summary_from(&manifest, target.digest.clone(), artifact_type);
+        let summary = manifest_summary_from(&manifest, target.digest.clone(), artifact_type)?;
         Ok(PulledArtifact {
             reference: OciArtifactRef {
                 registry: target.registry.clone(),
@@ -101,7 +100,7 @@ impl OciClient {
     ) -> Result<PulledArtifact, OciError> {
         tokio::time::timeout(limits.timeout, self.pull_artifact_bounded_inner(target, limits))
             .await
-            .map_err(|_| OciError::RegistryRejected("bounded OCI artifact pull timed out".into()))?
+            .map_err(|_| OciError::Unreachable("bounded OCI artifact pull timed out".into()))?
     }
 
     async fn pull_artifact_bounded_inner(
@@ -110,7 +109,7 @@ impl OciClient {
         limits: ArtifactPullLimits,
     ) -> Result<PulledArtifact, OciError> {
         let reference = digest_reference(target)?;
-        let auth = self.auth().auth_for(target);
+        let auth = self.registry_auth(&target.registry)?;
         let mut transport = self.transport(&reference, auth, tokio::time::Instant::now() + limits.timeout)?;
         let (raw, _) = transport.manifest(target.digest.as_str()).await?;
         let manifest: OciImageManifest =
@@ -125,6 +124,7 @@ impl OciClient {
         check_layer_budget(&manifest, limits)?;
         let layers = pull_layers(&mut transport, &manifest, limits).await?;
         let annotations = manifest.annotations.clone().unwrap_or_default();
+        let layer_annotations = layer_annotations(&manifest);
         Ok(PulledArtifact {
             reference: target.clone(),
             layers,
@@ -135,6 +135,7 @@ impl OciClient {
                 media_type: manifest.media_type.unwrap_or_else(|| OCI_IMAGE_MEDIA_TYPE.into()),
                 size: raw.len() as u64,
                 annotations,
+                layer_annotations,
             },
         })
     }
@@ -145,17 +146,18 @@ impl OciClient {
         let reference = digest_reference(target)?;
         let mut transport = self.transport(
             &reference,
-            self.auth().auth_for(target),
+            self.registry_auth(&target.registry)?,
             crate::client::metadata_deadline(),
         )?;
         let (raw, digest) = transport.manifest(target.digest.as_str()).await?;
         let manifest: OciImageManifest =
             serde_json::from_slice(&raw).map_err(|_| OciError::Layout("invalid artifact manifest".into()))?;
-        Ok(manifest_summary_from(&manifest, digest, target.artifact_type))
+        let artifact_type = requested_artifact_type(&manifest, target)?;
+        manifest_summary_from(&manifest, digest, artifact_type)
     }
 }
 
-fn check_layer_budget(manifest: &OciImageManifest, limits: ArtifactPullLimits) -> Result<(), OciError> {
+pub(crate) fn check_layer_budget(manifest: &OciImageManifest, limits: ArtifactPullLimits) -> Result<(), OciError> {
     if manifest.layers.len() > limits.max_layers {
         return Err(OciError::Config("OCI artifact exceeds layer-count limit".into()));
     }
@@ -179,7 +181,7 @@ fn check_layer_budget(manifest: &OciImageManifest, limits: ArtifactPullLimits) -
     Ok(())
 }
 
-async fn pull_layers(
+pub(crate) async fn pull_layers(
     transport: &mut BoundedRegistry,
     manifest: &OciImageManifest,
     limits: ArtifactPullLimits,
@@ -202,21 +204,43 @@ async fn pull_layers(
     Ok(layers)
 }
 
+/// The artifact type the manifest declares, which must be the one the reference asks for.
+fn requested_artifact_type(
+    manifest: &OciImageManifest,
+    target: &OciArtifactRef,
+) -> Result<trogon_sandbox_contract::ArtifactType, OciError> {
+    let artifact_type = manifest_artifact_type(manifest.artifact_type.as_deref(), &manifest.config.media_type)
+        .ok_or_else(|| OciError::UnsupportedMediaType("artifact type is missing or unknown".into()))?;
+    if artifact_type != target.artifact_type {
+        return Err(OciError::UnsupportedMediaType(
+            "artifact type differs from requested reference".into(),
+        ));
+    }
+    Ok(artifact_type)
+}
+
 fn manifest_summary_from(
     manifest: &OciImageManifest,
     digest: Digest,
-    fallback_type: trogon_sandbox_contract::ArtifactType,
-) -> ManifestSummary {
-    let artifact_type =
-        manifest_artifact_type(manifest.artifact_type.as_deref(), &manifest.config.media_type).unwrap_or(fallback_type);
-    ManifestSummary {
+    artifact_type: trogon_sandbox_contract::ArtifactType,
+) -> Result<ManifestSummary, OciError> {
+    Ok(ManifestSummary {
         digest,
         artifact_type,
         media_type: manifest
             .media_type
             .clone()
             .unwrap_or_else(|| IMAGE_MANIFEST_MEDIA_TYPE.to_string()),
-        size: u64::try_from(manifest.config.size).unwrap_or_default(),
+        size: descriptor_size(&manifest.config)?,
         annotations: manifest.annotations.clone().unwrap_or_default(),
-    }
+        layer_annotations: layer_annotations(manifest),
+    })
+}
+
+fn layer_annotations(manifest: &OciImageManifest) -> Vec<crate::Annotations> {
+    manifest
+        .layers
+        .iter()
+        .map(|layer| layer.annotations.clone().unwrap_or_default())
+        .collect()
 }

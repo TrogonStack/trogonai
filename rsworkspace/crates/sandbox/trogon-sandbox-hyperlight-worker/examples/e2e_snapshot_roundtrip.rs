@@ -88,7 +88,7 @@ async fn run() -> anyhow::Result<()> {
     let client = OciClient::new(OciClientConfig {
         insecure_registries: vec![RegistryHost::new(args.registry.as_str())?],
         ..Default::default()
-    });
+    })?;
     let (artifact, bytes) = push_snapshot_artifact(&client, &args.registry, &args.repository, blob).await?;
     writeln!(stdout, "pushed {bytes} bytes as {}", artifact.digest)?;
 

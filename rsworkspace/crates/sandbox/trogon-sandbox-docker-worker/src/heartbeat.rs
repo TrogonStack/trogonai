@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::SystemTime;
 
 use tokio_util::sync::CancellationToken;
@@ -31,13 +30,17 @@ pub fn spawn_warm_pool_sweeper(provider: Arc<DockerWorkerProvider>, cancel: Canc
     });
 }
 
+/// Runs the warm-pool refills releases ask for until `cancel` fires.
+pub fn spawn_warm_pool_refiller(provider: Arc<DockerWorkerProvider>, cancel: CancellationToken) {
+    tokio::spawn(async move { provider.run_warm_pool_refills(&cancel).await });
+}
+
 /// Publishes this worker's heartbeat on its subject until `cancel` fires, starting once intake is open.
 pub fn spawn_heartbeat_task(
     client: async_nats::Client,
     worker_id: WorkerId,
     machine_resources: ResourceCapability,
     max_concurrent_leases: u32,
-    current_leases: Arc<AtomicU32>,
     provider: Arc<DockerWorkerProvider>,
     cancel: CancellationToken,
 ) {
@@ -57,10 +60,11 @@ pub fn spawn_heartbeat_task(
                 &worker_id,
                 machine_resources,
                 max_concurrent_leases,
-                current_leases.load(Ordering::Relaxed),
+                provider.occupied_lease_slots().await,
                 provider.cached_digests(),
                 provider.warm_pool_population().await,
                 provider.browser_support(),
+                provider.live_checkpoint_support(),
             );
             if provider.dispatch_ledger().is_some() {
                 heartbeat.profile.snapshot.supports_in_place_rollback = CapabilitySupport::Unsupported;
@@ -82,6 +86,7 @@ pub fn spawn_heartbeat_task(
 }
 
 /// The heartbeat this worker publishes.
+#[allow(clippy::too_many_arguments)]
 pub fn build_heartbeat(
     worker_id: &WorkerId,
     machine_resources: ResourceCapability,
@@ -90,8 +95,10 @@ pub fn build_heartbeat(
     cached_digests: Vec<Digest>,
     warm_pool_population: HashMap<Digest, u32>,
     browser_support: Option<&browser::BrowserSupport>,
+    live_checkpoint: CapabilitySupport,
 ) -> WorkerHeartbeat {
-    let profile = browser::profile_with_browser(machine_resources, browser_support);
+    let mut profile = browser::profile_with_browser(machine_resources, browser_support);
+    profile.snapshot.can_checkpoint_running = live_checkpoint;
     WorkerHeartbeat {
         supports_lease_epoch: CapabilitySupport::Unsupported,
         worker_id: worker_id.clone(),

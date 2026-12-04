@@ -104,9 +104,14 @@ impl DispatchVerifier {
         transferred: bool,
     ) -> Result<(), DispatchAuthError> {
         match kind {
-            SignedSubject::WorkerCommandReadiness { worker, lease, .. } => {
+            SignedSubject::WorkerCheckpoint { worker, lease }
+            | SignedSubject::WorkerCommandReadiness { worker, lease, .. } => {
                 if transferred {
-                    return Err(DispatchMalformedError::ReadinessTransfer.into());
+                    return Err(match kind {
+                        SignedSubject::WorkerCheckpoint { .. } => DispatchMalformedError::CheckpointTransfer,
+                        _ => DispatchMalformedError::ReadinessTransfer,
+                    }
+                    .into());
                 }
                 if &auth.lease_id != lease {
                     return Err(DispatchAuthError::LeaseMismatch);
@@ -120,6 +125,15 @@ impl DispatchVerifier {
                             .map(|found| found.as_str().to_owned())
                             .unwrap_or_default(),
                     });
+                }
+                if matches!(kind, SignedSubject::WorkerCheckpoint { .. }) {
+                    let body = body_value(payload)?;
+                    if pointer_str(&body, "/lease_id") != Some(lease.as_str()) {
+                        return Err(DispatchAuthError::LeaseMismatch);
+                    }
+                    if pointer_str(&body, "/tenant") != Some(auth.tenant.as_str()) {
+                        return Err(DispatchAuthError::TenantMismatch);
+                    }
                 }
                 self.check_verb_fence(lease, auth)
             }
@@ -160,6 +174,24 @@ impl DispatchVerifier {
                     }
                 }
                 self.check_verb_fence(lease, auth)
+            }
+            SignedSubject::TerminalStatus { worker } => {
+                let request: crate::terminal_receipt::TerminalQuery =
+                    serde_json::from_slice(payload).map_err(json_error)?;
+                let target = &request.identity.target;
+                if transferred
+                    || request.identity.provider != trogon_sandbox_contract::ProviderKind::DarwinVm
+                    || &target.worker_id != worker
+                    || auth.worker_id.as_ref() != Some(worker)
+                    || auth.lease_id != request.identity.lease_id
+                    || auth.tenant != request.tenant
+                    || auth.attempt_id.as_ref() != Some(&target.attempt_id)
+                    || target.epoch.is_none()
+                    || auth.epoch != target.epoch
+                {
+                    return Err(DispatchAuthError::StaleAttempt);
+                }
+                Ok(())
             }
             SignedSubject::Cleanup => {
                 let body = body_value(payload)?;

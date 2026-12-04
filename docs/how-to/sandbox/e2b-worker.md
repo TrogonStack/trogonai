@@ -96,7 +96,20 @@ with that size and name it as the image.
 
 Pause maps to E2B's memory-preserving pause, so running processes and files both
 survive. Resume maps to the connect call, which also refreshes the sandbox's
-access token. Pausing an already paused sandbox is treated as done.
+access token. After a conflicting pause, the worker checks the exact sandbox
+for a completed memory snapshot. E2B can report `state: paused` during the
+transition. A completed snapshot also reports `pauseMode: full`. If E2B rolls
+back to running, the broker can correct a previously acknowledged pause on
+its next reconciliation pass.
+
+For a targeted lease, the worker records each outgoing pause or connect on its
+durable assignment. A lost reply can leave that lease held for cleanup across
+worker restarts. Release the affected lease through the broker and create a new
+lease if work must continue. Release deletes the old sandbox. Other leases keep
+their own transition records.
+
+When upgrading, drain outstanding lifecycle calls on older E2B workers before
+replacing them. Only calls issued by an upgraded worker carry a durable marker.
 
 ## Capture and restore a native snapshot
 
@@ -135,8 +148,10 @@ Deploy the worker, broker and gateway together before using native retirement.
 
 The worker refuses these with `InvalidNetworkPolicy`: denied domains, request
 rules, a policy that refuses opaque tunnels, any rule that is not pass-through,
-and any rule that names a port. Changing the policy of a running lease is
-refused, because E2B takes it at create time.
+and any rule that names a port. A user defined policy refuses opaque tunnels
+unless it sets `"opaque_tunnels": "allow"`, so one sent to this worker has to
+say so. Changing the policy of a running lease is refused, because E2B takes it
+at create time.
 
 Blocked TCP connections can appear open without delivering application traffic.
 A successful `connect()` or `nc -z` alone does not show a deny-all violation.
@@ -206,6 +221,26 @@ cargo test -p trogon-sandbox-e2b-worker
 The default suite uses local provider protocol fixtures, owned filesystem
 helpers and throwaway NATS servers. Hosted tests need a real `E2B_API_KEY` and
 `nats-server` on `PATH`, and run only when explicitly enabled.
+
+### Run the live suites
+
+The live suites create real sandboxes, so each is ignored and opts in with its own
+variable. Each deletes the sandboxes it creates and proves they are gone.
+
+| Test binary | Opt-in variable | What it needs |
+| --- | --- | --- |
+| `hosted_conformance` | `SANDBOX_E2B_HOSTED_TEST=1` | `E2B_API_KEY`, a same-account worker on `SANDBOX_CONFORMANCE_NATS_URL`, and `SANDBOX_CONFORMANCE_WORKER_ID`. `SANDBOX_CONFORMANCE_IMAGE` defaults to `base`. |
+| `hosted_live_provider` | `SANDBOX_E2B_HOSTED_TEST=1` | `E2B_API_KEY`. |
+| `hosted_file_events` | `SANDBOX_E2B_HOSTED_TEST=1` | `E2B_API_KEY`. |
+| `hosted_native_snapshot` | `SANDBOX_E2B_HOSTED_SNAPSHOT_TEST=1` | `E2B_API_KEY` and `nats-server` on `PATH`. It serves its own worker and creates one persistent snapshot. |
+| `hosted_egress_diagnostic` | `SANDBOX_E2B_EGRESS_DIAGNOSTIC_TEST=1` | `E2B_API_KEY`. |
+
+`SANDBOX_E2B_TEMPLATE` selects the template the suites boot, `base` by default, and
+`E2B_API_URL` and `E2B_DOMAIN` point them at a self-hosted endpoint. Run one suite with:
+
+```sh
+SANDBOX_E2B_HOSTED_TEST=1 cargo test -p trogon-sandbox-e2b-worker --test hosted_file_events -- --ignored
+```
 
 ## Related
 

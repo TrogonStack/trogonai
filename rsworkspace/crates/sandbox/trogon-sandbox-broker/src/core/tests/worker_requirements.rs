@@ -1,23 +1,34 @@
+use trogon_sandbox_contract::{
+    CapabilityNeed, CapabilityRequirements, EgressEnforcementLevel, ExtraCapability, FsPathEntry, FsPolicy,
+    GuestAccelerator, GuestArchitecture, GuestExecutionMode, GuestOs, GuestRuntime, GuestTarget, InjectHosts,
+    IsolationTier, LeaseTtl, LiteralPath, NetworkPolicy, Port, PrivilegedAccess, SecretBinding, SecretBindingParts,
+    SecretBindings, SecretMode, WorkerId,
+};
+
 use super::*;
 
 use crate::core::capability_inference::infer_capability_requirements;
 use crate::placement_gate::egress_requirements_only;
 use crate::profile_satisfaction::ProfileSatisfies;
-use trogon_sandbox_contract::{
-    CapabilityNeed, CapabilityRequirements, EgressEnforcementLevel, ExtraCapability, FsPathEntry, FsPolicy,
-    InjectHosts, IsolationTier, LeaseTtl, LiteralPath, NetworkPolicy, Port, PrivilegedAccess, SecretBinding,
-    SecretBindingParts, SecretBindings, SecretMode,
-};
 
 #[tokio::test]
-async fn enforce_true_zero_workers_returns_no_provider_available_and_refunds_quota() -> TestResult {
+async fn no_legacy_worker_refunds_the_initial_quota_reservation() -> TestResult {
+    assert_no_worker_quota(ProviderKind::Subprocess, 1).await
+}
+
+#[tokio::test]
+async fn no_kubernetes_worker_denies_before_reserving_quota() -> TestResult {
+    assert_no_worker_quota(ProviderKind::K8sMicroVm, 0).await
+}
+
+async fn assert_no_worker_quota(provider: ProviderKind, expected_reservations: u32) -> TestResult {
     let registry = InMemoryWorkerRegistry::new(Duration::from_secs(30));
     let quota = Arc::new(InMemoryQuotaStore::new());
 
-    // Counting wrapper so we can assert refund happened
     struct TrackingQuota {
         inner: Arc<InMemoryQuotaStore>,
-        released: Arc<AtomicU32>,
+        reserved: AtomicU32,
+        released: AtomicU32,
     }
 
     #[async_trait::async_trait]
@@ -27,10 +38,11 @@ async fn enforce_true_zero_workers_returns_no_provider_available_and_refunds_quo
             tenant: &TenantId,
             cpu: u32,
             ttl: u32,
-            cpu_cap: u32,
-            wall_cap: u32,
+            limits: &QuotaLimits,
         ) -> Result<(), LeaseError> {
-            self.inner.check_and_reserve(tenant, cpu, ttl, cpu_cap, wall_cap).await
+            self.inner.check_and_reserve(tenant, cpu, ttl, limits).await?;
+            self.reserved.fetch_add(1, Ordering::SeqCst);
+            Ok(())
         }
 
         async fn release(&self, tenant: &TenantId, cpu: u32, ttl: u32) -> Result<(), crate::quota::QuotaStoreError> {
@@ -42,8 +54,8 @@ async fn enforce_true_zero_workers_returns_no_provider_available_and_refunds_quo
             self.inner.active_lease_count(tenant).await
         }
 
-        async fn check_active_lease_cap(&self, tenant: &TenantId) -> Result<(), LeaseError> {
-            self.inner.check_active_lease_cap(tenant).await
+        async fn check_active_lease_cap(&self, tenant: &TenantId, limits: &QuotaLimits) -> Result<(), LeaseError> {
+            self.inner.check_active_lease_cap(tenant, limits).await
         }
 
         async fn increment_active_leases(&self, tenant: &TenantId) -> Result<(), crate::quota::QuotaStoreError> {
@@ -54,27 +66,13 @@ async fn enforce_true_zero_workers_returns_no_provider_available_and_refunds_quo
             self.inner.decrement_active_leases(tenant).await
         }
 
-        async fn record_snapshot_published(
+        async fn check_prewarm_dispatch(
             &self,
             tenant: &TenantId,
-            bytes: u64,
-            default_snapshot: crate::quota::SnapshotQuota,
+            cpu_seconds: u32,
+            limits: &QuotaLimits,
         ) -> Result<(), LeaseError> {
-            self.inner
-                .record_snapshot_published(tenant, bytes, default_snapshot)
-                .await
-        }
-
-        async fn record_snapshot_deleted(
-            &self,
-            tenant: &TenantId,
-            bytes: u64,
-        ) -> Result<(), crate::quota::QuotaStoreError> {
-            self.inner.record_snapshot_deleted(tenant, bytes).await
-        }
-
-        async fn check_prewarm_dispatch(&self, tenant: &TenantId, cpu_seconds: u32) -> Result<(), LeaseError> {
-            self.inner.check_prewarm_dispatch(tenant, cpu_seconds).await
+            self.inner.check_prewarm_dispatch(tenant, cpu_seconds, limits).await
         }
 
         async fn record_prewarm_dispatch(
@@ -94,17 +92,17 @@ async fn enforce_true_zero_workers_returns_no_provider_available_and_refunds_quo
         }
     }
 
-    let released = Arc::new(AtomicU32::new(0));
     let tracking_quota = Arc::new(TrackingQuota {
         inner: Arc::clone(&quota),
-        released: Arc::clone(&released),
+        reserved: AtomicU32::new(0),
+        released: AtomicU32::new(0),
     });
 
     let core = BrokerCore::new(
         Arc::new(MockBus {
             provider_response: mock_provider_response()?,
         }),
-        tracking_quota,
+        tracking_quota.clone(),
         Arc::new(InMemoryIdempotencyStore::new()),
         Arc::new(InMemoryActiveLeaseStore::new()),
         Arc::new(InMemoryImageAllowList::new()),
@@ -118,30 +116,20 @@ async fn enforce_true_zero_workers_returns_no_provider_available_and_refunds_quo
         default_drive_store(),
         default_named_leases(),
         BrokerConfig {
-            default_cpu_cap: 3600,
-            default_wall_cap: 7200,
-            enforce_image_allowlist: false,
             enforce_worker_registry: true,
-            default_max_cpu_per_request: 3600,
-            default_max_memory_mib_per_request: 8192,
-            default_active_lease_cap: 50,
-            snapshot_registry: "snapshots.trogon.internal".to_string(),
-            provider_dispatch_timeout: Duration::from_secs(600),
+            ..default_config()
         },
         BrokerMetrics::new()?,
     );
 
-    let req = make_request(vec![ProviderKind::K8sMicroVm])?;
+    let req = make_request(vec![provider])?;
     let response = core.handle_lease_request(req).await;
     assert!(
         matches!(response, LeaseResponse::Denied(LeaseError::NoProviderAvailable)),
         "expected NoProviderAvailable, got {response:?}"
     );
-    assert_eq!(
-        released.load(Ordering::SeqCst),
-        1,
-        "quota must be refunded when no workers available"
-    );
+    assert_eq!(tracking_quota.reserved.load(Ordering::SeqCst), expected_reservations);
+    assert_eq!(tracking_quota.released.load(Ordering::SeqCst), expected_reservations);
     Ok(())
 }
 
@@ -171,7 +159,7 @@ fn thirty_second_registry() -> Arc<InMemoryWorkerRegistry> {
 /// naming what came back instead.
 fn unsatisfied(response: LeaseResponse) -> Result<CapabilityRequirements, Box<dyn Error>> {
     match response {
-        LeaseResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities { requirements }) => Ok(requirements),
+        LeaseResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities { requirements }) => Ok(*requirements),
         other => Err(format!("expected NoWorkerSatisfiesCapabilities, got {other:?}").into()),
     }
 }
@@ -767,5 +755,84 @@ async fn provider_fallback_picks_subprocess_when_k8s_has_no_workers() -> TestRes
         matches!(response, LeaseResponse::Granted(ref g) if g.provider == ProviderKind::Subprocess),
         "expected grant on Subprocess, got {response:?}"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn explicit_guest_never_uses_unverified_provider_fallback() -> TestResult {
+    let registry = InMemoryWorkerRegistry::with_always_available(Duration::from_secs(30));
+    let core = make_core_with_registry(mock_provider_response()?, registry, false)?;
+    let req = edit_request_spec(make_request(vec![ProviderKind::K8sMicroVm])?, |parts| {
+        parts.platform.guest = Some(GuestTarget {
+            os: GuestOs::Darwin,
+            architecture: GuestArchitecture::Arm64,
+            execution_mode: Some(GuestExecutionMode::Native),
+            accelerator: None,
+        });
+    })?;
+    let result = core.handle_lease_request(req).await;
+    assert!(
+        matches!(
+            result,
+            LeaseResponse::Denied(LeaseError::NoProviderAvailable | LeaseError::NoWorkerSatisfiesCapabilities { .. })
+        ),
+        "{result:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn guest_metal_requires_an_attached_device_on_named_and_idempotent_reuse() -> TestResult {
+    let cpu = GuestTarget {
+        os: GuestOs::Darwin,
+        architecture: GuestArchitecture::Arm64,
+        execution_mode: Some(GuestExecutionMode::Native),
+        accelerator: None,
+    };
+    let metal = GuestTarget {
+        accelerator: Some(GuestAccelerator::Metal),
+        ..cpu
+    };
+    let mut profile = default_capability_profile();
+    profile.provider = ProviderKind::DarwinVm;
+    profile.placement.guest = Some(GuestRuntime {
+        os: cpu.os,
+        architecture: cpu.architecture,
+        execution_mode: GuestExecutionMode::Native,
+        accelerator: metal.accelerator,
+    });
+    let registry = thirty_second_registry();
+    inject_worker(&registry, "gpu-host", ProviderKind::DarwinVm, profile).await?;
+    let core = make_core_with_registry(mock_provider_response()?, registry, true)?;
+    let mut request = edit_request_spec(make_request(vec![ProviderKind::DarwinVm])?, |parts| {
+        parts.platform.guest = Some(metal);
+    })?;
+    let mut record = running_source_record(&request.tenant, &LeaseId::new("cpu-lease"))?;
+    record.spec = with_spec_parts(record.spec, |parts| parts.platform.guest = Some(cpu))?;
+    record.worker_id = Some(WorkerId::new("gpu-host")?);
+    record.provider = ProviderKind::DarwinVm;
+    record.dispatch_attempt = Some(serde_json::from_value(serde_json::json!({
+        "id":"cpu-attempt", "epoch":1, "idempotency_key":request.idempotency_key, "accounting":"tenant"
+    }))?);
+    core.active_leases.put(&record).await?;
+    let mut pending = record.clone();
+    pending.status = LeaseStatus::Pending;
+    core.idempotency
+        .begin_attempt(&request.tenant, &request.idempotency_key, &pending)
+        .await?;
+    core.idempotency
+        .replace_attempt(&request.tenant, &request.idempotency_key, &pending, &record)
+        .await?;
+    core.named_leases
+        .set(&request.tenant, "cpu-workspace", &record.lease_id)
+        .await?;
+    request.name = Some(LeaseName::new("cpu-workspace")?);
+    for key in [request.idempotency_key.clone(), LeaseRequestKey::new("reopen")?] {
+        request.idempotency_key = key;
+        let result = core.handle_lease_request(request.clone()).await;
+        assert!(
+            matches!(result, LeaseResponse::Denied(LeaseError::InvalidSpec { reason }) if reason.contains("requested guest platform"))
+        );
+    }
     Ok(())
 }

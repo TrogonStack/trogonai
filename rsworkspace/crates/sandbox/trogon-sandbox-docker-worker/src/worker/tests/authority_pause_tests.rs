@@ -1,6 +1,6 @@
 //! Authority reclaim must never resume a container the user paused.
 
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -13,6 +13,7 @@ use trogon_sandbox_protocol::{AuthorityConfig, AuthorityGuard, AuthorityMode, Au
 use super::docker_lease::{docker_provider, node_lease_request};
 use super::*;
 use crate::fresh_id::fresh_id;
+use crate::worker::docker_authority_host::DockerAuthorityHost;
 
 /// Answers that the worker owns every lease it asks about once `assigned` is set, and none before.
 struct DockerAuthorityOracle {
@@ -37,6 +38,7 @@ impl AuthorityOracle for DockerAuthorityOracle {
         Ok(WorkerAuthorityResponse {
             owned,
             not_assigned: Vec::new(),
+            lost: Vec::new(),
         })
     }
 }
@@ -80,8 +82,6 @@ async fn docker_manual_pause_is_preserved(preexisting_pause: bool) -> anyhow::Re
             docker_provider: provider.clone(),
             active,
             grants: Arc::new(RedispatchGuard::new()),
-            terminals: Arc::new(DockerTerminals::with_replay_bytes(0)),
-            client: client.clone(),
         });
         let mut config = AuthorityConfig::new(AuthorityMode::Enforce);
         config.min_lease_age = Duration::ZERO;

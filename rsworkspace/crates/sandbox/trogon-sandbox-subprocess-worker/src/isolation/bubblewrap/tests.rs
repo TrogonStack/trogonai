@@ -162,7 +162,9 @@ fn allow_all_adds_share_net() -> Result<(), Box<dyn std::error::Error>> {
 #[test]
 fn seccomp_filters_are_non_empty() -> Result<(), Box<dyn std::error::Error>> {
     let programs = build_sandbox_filters(super::super::seccomp::SeccompOptions::default())?;
-    assert_eq!(programs.len(), 2);
+    // x86_64 also refuses x32 system calls.
+    let expected = if cfg!(target_arch = "x86_64") { 3 } else { 2 };
+    assert_eq!(programs.len(), expected);
     assert!(programs.iter().all(|bytes| !bytes.is_empty()));
     Ok(())
 }

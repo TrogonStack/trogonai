@@ -92,7 +92,12 @@ impl CommandLaunchStore for FailingStore {
         self.inner.cancellation_authority(lease, key).await
     }
 
-    async fn finish(&self, lease: &LeaseId, key: &LaunchKey, launch: &CommandLaunch) -> Result<(), CommandLaunchError> {
+    async fn finish(
+        &self,
+        lease: &LeaseId,
+        key: &LaunchKey,
+        launch: &CommandLaunch,
+    ) -> Result<bool, CommandLaunchError> {
         self.inner.finish(lease, key, launch).await
     }
 
@@ -420,10 +425,10 @@ async fn retain(
 ) -> TestResult<CommandCancellationAuthority> {
     let launch_key = key(launch_key)?;
     let fingerprint = fingerprint(&command(&record.lease_id, launch_key.as_str())?)?;
-    assert_eq!(
+    assert!(matches!(
         store.claim(&record.lease_id, &launch_key, &fingerprint).await?,
-        Claim::Claimed
-    );
+        Claim::Claimed(_)
+    ));
     let authority = CommandCancellationAuthority::for_launch(record, &launch_key, &fingerprint)
         .context("the assigned record yields cancellation authority")?;
     assert_eq!(
@@ -472,12 +477,12 @@ async fn real_jetstream_reconstruction_keeps_custody_after_reply_cleanup() -> Te
         Some(authority.clone())
     );
     reopened.forget(&record.lease_id, &first).await?;
-    assert_eq!(
+    assert!(matches!(
         reopened
             .claim(&record.lease_id, &first, &launch_fingerprint(&record, "first-launch")?)
             .await?,
-        Claim::Claimed
-    );
+        Claim::Claimed(_)
+    ));
     assert_eq!(
         reopened.cancellation_authority(&record.lease_id, &first).await?,
         Some(authority.clone())
@@ -494,7 +499,7 @@ async fn real_jetstream_reconstruction_keeps_custody_after_reply_cleanup() -> Te
     reopened.forget_lease(&record.lease_id).await?;
     for launch_key in ["first-launch", "second-launch", "third-launch"] {
         let launch_key_id = key(launch_key)?;
-        assert_eq!(
+        assert!(matches!(
             reopened
                 .claim(
                     &record.lease_id,
@@ -502,8 +507,8 @@ async fn real_jetstream_reconstruction_keeps_custody_after_reply_cleanup() -> Te
                     &launch_fingerprint(&record, launch_key)?
                 )
                 .await?,
-            Claim::Claimed
-        );
+            Claim::Claimed(_)
+        ));
         let authority = reopened
             .cancellation_authority(&record.lease_id, &launch_key_id)
             .await?
@@ -541,7 +546,7 @@ async fn both_stores_keep_custody_when_reply_records_expire() -> TestResult {
             .cancellation_authority(&record.lease_id, &expiring)
             .await?
             .context("custody outlives the reply record")?;
-        assert_eq!(
+        assert!(matches!(
             store
                 .claim(
                     &record.lease_id,
@@ -549,8 +554,8 @@ async fn both_stores_keep_custody_when_reply_records_expire() -> TestResult {
                     &launch_fingerprint(&record, "expiring-launch")?
                 )
                 .await?,
-            Claim::Claimed
-        );
+            Claim::Claimed(_)
+        ));
         assert_eq!(
             store
                 .retain_cancellation_authority(&record.lease_id, &expiring, &authority)
@@ -650,7 +655,10 @@ async fn cached_custody_handles_refuse_live_unsafe_policy_without_rewriting_it()
         let new_name = format!("new-{}", policy.name());
         let new_key = key(&new_name)?;
         let fp = launch_fingerprint(&record, &new_name)?;
-        assert_eq!(store.claim(&record.lease_id, &new_key, &fp).await?, Claim::Claimed);
+        assert!(matches!(
+            store.claim(&record.lease_id, &new_key, &fp).await?,
+            Claim::Claimed(_)
+        ));
         let new = CommandCancellationAuthority::for_launch(&record, &new_key, &fp)
             .context("the assigned record yields cancellation authority")?;
         assert!(
@@ -691,7 +699,10 @@ async fn an_existing_unsafe_custody_bucket_blocks_strong_operations_without_bloc
     let store = NatsKvCommandLaunchStore::new(js.clone(), "unsafe-authority", 1).await?;
     let owned = key("owned-launch")?;
     let fp = launch_fingerprint(&record, "owned-launch")?;
-    assert_eq!(store.claim(&record.lease_id, &owned, &fp).await?, Claim::Claimed);
+    assert!(matches!(
+        store.claim(&record.lease_id, &owned, &fp).await?,
+        Claim::Claimed(_)
+    ));
     let authority = CommandCancellationAuthority::for_launch(&record, &owned, &fp)
         .context("the assigned record yields cancellation authority")?;
     assert!(
@@ -724,5 +735,48 @@ async fn ordinary_custody_lookup_does_not_provision_a_missing_namespace() -> Tes
         matches!(error.kind(), jetstream::context::GetStreamErrorKind::JetStream(ref server)
         if server.error_code() == jetstream::ErrorCode::STREAM_NOT_FOUND)
     );
+    Ok(())
+}
+/// A reply recorded after its key was forgotten, or after a retry settled the
+/// key as lost, must not rewrite what the key already answers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_late_reply_cannot_rewrite_a_key_that_is_no_longer_pending() -> TestResult {
+    let (harness, record) = fixture(Arc::new(InMemoryCommandLaunchStore::new())).await?;
+    let memory = InMemoryCommandLaunchStore::new();
+    let durable = NatsKvCommandLaunchStore::new(jetstream::new(harness.client.clone()), "late-reply", 1).await?;
+    let lease = &record.lease_id;
+    let launch = key("late-launch")?;
+    let print = launch_fingerprint(&record, "late-launch")?;
+    let reply = |execution: &str| -> TestResult<CommandLaunch> {
+        Ok(CommandLaunch::new(
+            print.clone(),
+            LaunchState::Done {
+                response: serde_json::from_value(
+                    json!({"outcome":"started", "execution_id": execution, "origin":"created"}),
+                )?,
+            },
+        ))
+    };
+    for store in [&memory as &dyn CommandLaunchStore, &durable as &dyn CommandLaunchStore] {
+        assert!(matches!(store.claim(lease, &launch, &print).await?, Claim::Claimed(_)));
+        store.forget_lease(lease).await?;
+        assert!(!store.finish(lease, &launch, &reply("after-the-lease-ended")?).await?);
+        assert!(
+            matches!(store.claim(lease, &launch, &print).await?, Claim::Claimed(_)),
+            "the late reply brought the forgotten key back"
+        );
+        let Claim::Existing(pending) = store.claim(lease, &launch, &print).await? else {
+            return Err("the claimed key must read back as pending".into());
+        };
+        let lost = reply("settled-as-lost")?;
+        assert!(store.replace(lease, &launch, &pending, &lost).await?);
+        assert!(!store.finish(lease, &launch, &reply("the-first-dispatch")?).await?);
+        assert_eq!(
+            store.claim(lease, &launch, &print).await?,
+            Claim::Existing(lost),
+            "the late reply replaced the answer retries already gave"
+        );
+        store.forget_lease(lease).await?;
+    }
     Ok(())
 }

@@ -10,7 +10,7 @@ use std::num::NonZeroU32;
 use async_trait::async_trait;
 use trogon_sandbox_contract::{
     AwsCredentialPairs, AwsCredentialPairsError, CredentialProvider, CredentialRequest, EgressViolationReason, Extract,
-    PolicyFence, SecretBindings, SecretMode, SecretName, ShortLivedToken, TenantId,
+    PolicyFence, SecretBindings, SecretMode, SecretName, ServiceAccountId, ShortLivedToken, TenantId,
 };
 use trogon_sandbox_credential_client::{ClientError, CredentialClient, IssueParams};
 use trogon_sandbox_protocol::{
@@ -201,7 +201,10 @@ impl CredentialSource for BrokerCredentialSource {
                 pull_secret_id: request.pull_secret_id.clone(),
                 scope: request.scope.clone(),
                 ttl_seconds,
-                requester: request.requester.clone(),
+                requester: request
+                    .requester
+                    .clone()
+                    .unwrap_or_else(|| ServiceAccountId::new("egress-proxy")),
             })
             .await?;
         Ok(response.token)

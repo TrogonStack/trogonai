@@ -992,7 +992,7 @@ impl FakeCluster {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    async fn handle(&self, request: Request<Body>) -> Result<Response<Full<Bytes>>, io::Error> {
+    pub(crate) async fn handle(&self, request: Request<Body>) -> Result<Response<Full<Bytes>>, io::Error> {
         let (parts, body) = request.into_parts();
         let bytes = body.collect_bytes().await.map_err(io::Error::other)?;
         let outcome = match parse_request(&parts, &bytes) {

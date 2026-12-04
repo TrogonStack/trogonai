@@ -55,7 +55,7 @@ fn issue_payload(secret: &str) -> Result<Vec<u8>, Box<dyn Error>> {
             repository_glob: "r/*".to_string(),
         },
         ttl_seconds: NonZeroU32::new(60).ok_or("ttl")?,
-        requester: None,
+        requester: trogon_sandbox_contract::ServiceAccountId::new("client"),
         fence: None,
     })?)
 }

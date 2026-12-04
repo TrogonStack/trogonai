@@ -1,6 +1,87 @@
 use super::*;
 
 impl BrokerCore {
+    pub(in crate::core) async fn check_existing_guest(
+        &self,
+        req: &LeaseRequest,
+        record: &LeaseRecord,
+    ) -> Result<(), LeaseResponse> {
+        let workspace = req.spec.workspace();
+        let previous_workspace = record.spec.workspace();
+        if (matches!(workspace, WorkspaceSource::HostMount { .. })
+            || matches!(previous_workspace, WorkspaceSource::HostMount { .. }))
+            && (workspace != previous_workspace || !req.provider_pref.contains(&record.provider))
+        {
+            return Err(LeaseResponse::Denied(LeaseError::InvalidSpec {
+                reason: "existing lease does not match the requested host workspace".into(),
+            }));
+        }
+        if super::super::lease_delete::is_managed_workspace_lease(record) {
+            match self.active_leases.get(&record.lease_id).await {
+                Ok(Some(indexed))
+                    if !super::super::dispatch_transaction::same_assignment(&indexed, record)
+                        || indexed.spec.workspace() != previous_workspace
+                        || (!indexed.sandbox_id.is_empty() && indexed.sandbox_id != record.sandbox_id) =>
+                {
+                    return Err(LeaseResponse::Denied(LeaseError::InvalidSpec {
+                        reason: "active workspace lease does not match the original dispatch attempt".into(),
+                    }));
+                }
+                Ok(_) => {}
+                Err(error) => return Err(LeaseResponse::Denied(backend(error))),
+            }
+        }
+        if record.provider == ProviderKind::DarwinVm
+            && let Some(requirements) = req
+                .required_capabilities
+                .as_ref()
+                .filter(|r| r.needs_cpu_time_limit.is_required())
+        {
+            return Err(LeaseResponse::Denied(LeaseError::NoWorkerSatisfiesCapabilities {
+                requirements: Box::new(requirements.clone()),
+            }));
+        }
+        let previous = record.spec.platform().guest;
+        let desired = req.spec.platform().guest;
+        let incompatible = || {
+            LeaseResponse::Denied(LeaseError::InvalidSpec {
+                reason: "existing lease does not satisfy the requested guest platform".into(),
+            })
+        };
+        let Some(requested) = desired else {
+            return Ok(());
+        };
+        let previous = previous.ok_or_else(incompatible)?;
+        if previous.os != requested.os
+            || previous.architecture != requested.architecture
+            || previous.accelerator != requested.accelerator
+        {
+            return Err(incompatible());
+        }
+        if requested.execution_mode.is_none() || requested.execution_mode == previous.execution_mode {
+            return Ok(());
+        }
+        if previous.execution_mode.is_some() {
+            return Err(incompatible());
+        }
+        let worker = record.worker_id.as_ref().ok_or_else(incompatible)?;
+        let heartbeat = self
+            .worker_registry
+            .current_worker(record.provider, worker)
+            .await
+            .ok_or_else(incompatible)?;
+        if heartbeat
+            .profile
+            .placement
+            .guest
+            .is_some_and(|runtime| requested.matches(runtime))
+        {
+            Ok(())
+        } else {
+            Err(incompatible())
+        }
+    }
+
     pub(super) async fn preflight_lease_request(
         &self,
         req: &mut LeaseRequest,
@@ -27,7 +108,10 @@ impl BrokerCore {
 
         let request_key = req.idempotency_key.clone();
         match self.idempotency.get_attempt(&req.tenant, &request_key).await {
-            Ok(Some(record)) => return Err(self.attempt_response(record).await),
+            Ok(Some(record)) => {
+                self.check_existing_guest(req, &record).await?;
+                return Err(self.attempt_response(record).await);
+            }
             Ok(None) => (),
             Err(error) => {
                 return Err(LeaseResponse::Denied(LeaseError::Backend {
@@ -131,6 +215,7 @@ impl BrokerCore {
                             && record.lease_id == existing_lease_id
                             && !self.purge_pending(&existing_lease_id).await =>
                     {
+                        self.check_existing_guest(req, &record).await?;
                         info!(
                             tenant = %req.tenant,
                             name = %name,
@@ -190,6 +275,7 @@ impl BrokerCore {
                     self.worker_registry.as_ref(),
                     &req.provider_pref,
                     artifact_type,
+                    req.spec.platform().guest,
                 )
                 .await
                 {
@@ -231,7 +317,9 @@ impl BrokerCore {
         // Idempotency check: short-circuit on cache hit
         match self.idempotency.get(&req.tenant, req.idempotency_key.as_str()).await {
             Ok(Some(cached)) => {
-                if crate::worker_registry::requires_targeted_dispatch(cached.provider) {
+                if req.spec.platform().guest.is_some()
+                    || crate::worker_registry::requires_targeted_dispatch(cached.provider)
+                {
                     return Err(LeaseResponse::Denied(LeaseError::Backend {
                         message: "modern cached grant has no exact request journal; inspect its lease before retrying"
                             .into(),
@@ -239,7 +327,7 @@ impl BrokerCore {
                 }
                 info!(
                     tenant = %req.tenant,
-                    idempotency_key = %req.idempotency_key,
+                    idempotency_key = %request_key_for_log(req),
                     lease_id = %cached.lease_id,
                     "idempotent lease request: returning cached grant"
                 );

@@ -6,22 +6,23 @@ use serde_json::Value;
 use std::time::SystemTime;
 use tokio_util::sync::CancellationToken;
 use trogon_sandbox_client::ClientError;
+use trogon_sandbox_contract::DeleteWorkspaceReservationRequest;
 use trogon_sandbox_contract::{
     AccountLimits, CancelCommandLaunchRequest, CancelCommandLaunchResponse, CancelOperationRequest,
-    CancelOperationResponse, CommandExecution, CreateSandboxGroupResponse, CreateSandboxUserResponse,
+    CancelOperationResponse, CheckpointId, CommandExecution, CreateSandboxGroupResponse, CreateSandboxUserResponse,
     DeleteEntityResponse, DeleteNamedSandboxResponse, DeleteSnapshotTagResponse, Digest, DriveId, DriveRecord,
     DriveStorage, EntityRef, ExecutionId, FileOpRequest, FileOpResponse, GetEntityResponse, GetLeaseByNameResponse,
     GetSandboxDomainResponse, GroupMembershipAction, KillCommandResponse, LeaseError, LeaseGranted, LeaseId, LeaseName,
-    LeaseReleasedReason, LeaseRequest, LeaseUsage, ListEntitiesRequest, ListEntitiesResponse, ListProcessesResponse,
-    NativeHandleResponse, NativeSnapshotAcceptance, NativeSnapshotDeleteResponse, NativeSnapshotRef, NetworkPolicy,
-    OperationCapabilities, OperationId, OperationRecord, OutputRetention, PauseLeaseResponse, PollCommandResponse,
-    ProcessName, ReadLogsRequest, ReadLogsResponse, ReadyPorts, ReapLeasesRequest, ReapLeasesResponse,
-    RestartCommandRequest, RestartCommandResponse, ResumeLeaseResponse, RunCommandRequest, RunCommandResponse,
-    SandboxFileWrite, SandboxGroupName, SandboxTags, SandboxUserName, SnapshotDeleteResponse, SnapshotGetResponse,
-    SnapshotLeaseResponse, SnapshotTagHistoryResponse, SnapshotTagName, SnapshotTreeResponse, SshAccessResponse,
-    StdinChunk, StdinEof, StdinSeq, StopCommandRequest, StopCommandResponse, SuspendLeaseResponse, SuspendRequestLevel,
-    TenantId, TenantUsage, TerminalId, TerminalOp, TerminalOutput, TerminalResponse, UnixSignal, WaitReadyResponse,
-    WaitSandboxReadyResponse, WakeLeaseResponse, WriteStdinResponse,
+    LeaseReleasedReason, LeaseRequest, LeaseRequestKey, LeaseUsage, ListEntitiesRequest, ListEntitiesResponse,
+    ListProcessesResponse, NativeHandleResponse, NativeSnapshotAcceptance, NativeSnapshotDeleteResponse,
+    NativeSnapshotRef, NetworkPolicy, OperationCapabilities, OperationId, OperationRecord, OutputRetention,
+    PauseLeaseResponse, PollCommandResponse, ProcessName, ReadLogsRequest, ReadLogsResponse, ReadyPorts,
+    ReapLeasesRequest, ReapLeasesResponse, RestartCommandRequest, RestartCommandResponse, ResumeLeaseResponse,
+    RunCommandRequest, RunCommandResponse, SandboxFileWrite, SandboxGroupName, SandboxTags, SandboxUserName,
+    SnapshotDeleteResponse, SnapshotGetResponse, SnapshotLeaseResponse, SnapshotTagHistoryResponse, SnapshotTagName,
+    SnapshotTreeResponse, SshAccessResponse, StdinChunk, StdinEof, StdinSeq, StopCommandRequest, StopCommandResponse,
+    SuspendLeaseResponse, SuspendRequestLevel, TenantId, TenantUsage, TerminalId, TerminalOp, TerminalOutput,
+    TerminalResponse, UnixSignal, WaitReadyResponse, WaitSandboxReadyResponse, WakeLeaseResponse, WriteStdinResponse,
 };
 
 use std::sync::Arc;
@@ -35,7 +36,7 @@ use crate::log_follow_body::LogFollowBody;
 use crate::shared_bus::SharedBus;
 use crate::{
     BackendError, CapabilitiesResponse, CapabilityRegistry, EventSender, NatsObservability, RunCommandOutcome,
-    SandboxBackend, follow_logs_stream_id,
+    SandboxBackend, TerminalSubscription, follow_logs_stream_id,
 };
 
 /// A [`SandboxBackend`] that forwards every call to the broker over a message bus.
@@ -173,6 +174,27 @@ impl SandboxBackend for NatsSandboxBackend {
         self.client_with_key(api_key).wake_lease(tenant, lease_id).await
     }
 
+    async fn checkpoint_lease(
+        &self,
+        api_key: &str,
+        tenant: TenantId,
+        lease_id: &LeaseId,
+    ) -> Result<CheckpointId, ClientError> {
+        self.client_with_key(api_key).checkpoint_lease(tenant, lease_id).await
+    }
+
+    async fn reset_lease(
+        &self,
+        api_key: &str,
+        tenant: TenantId,
+        lease_id: &LeaseId,
+        checkpoint_id: Option<CheckpointId>,
+    ) -> Result<(), ClientError> {
+        self.client_with_key(api_key)
+            .reset_lease(tenant, lease_id, checkpoint_id)
+            .await
+    }
+
     async fn snapshot_lease(
         &self,
         api_key: &str,
@@ -233,6 +255,28 @@ impl SandboxBackend for NatsSandboxBackend {
 
     async fn delete_lease(&self, api_key: &str, tenant: TenantId, lease_id: &LeaseId) -> Result<(), ClientError> {
         self.client_with_key(api_key).delete_lease(tenant, lease_id).await
+    }
+
+    async fn delete_workspace_lease(
+        &self,
+        api_key: &str,
+        tenant: TenantId,
+        lease_id: &LeaseId,
+        creation_key: &LeaseRequestKey,
+    ) -> Result<(), ClientError> {
+        self.client_with_key(api_key)
+            .delete_workspace_lease(tenant, lease_id, creation_key)
+            .await
+    }
+
+    async fn delete_workspace_reservation(
+        &self,
+        api_key: &str,
+        request: &DeleteWorkspaceReservationRequest,
+    ) -> Result<LeaseId, ClientError> {
+        self.client_with_key(api_key)
+            .delete_workspace_reservation(request)
+            .await
     }
 
     async fn extend_lease_timeout(
@@ -444,15 +488,17 @@ impl SandboxBackend for NatsSandboxBackend {
         terminal_id: TerminalId,
         tx: EventSender,
         stop: CancellationToken,
-    ) -> Result<(), BackendError> {
+    ) -> Result<TerminalSubscription, BackendError> {
         let stream = self.client().terminal_output(&terminal_id).await?;
+        let (completed, completion) = tokio::sync::oneshot::channel();
         tokio::spawn(forward_terminal_output(
             stream,
             terminal_id.as_str().to_string(),
             tx,
             stop,
+            completed,
         ));
-        Ok(())
+        Ok(TerminalSubscription::new(completion))
     }
 
     async fn write_files(
@@ -521,6 +567,14 @@ impl SandboxBackend for NatsSandboxBackend {
         port: u16,
     ) -> Result<GetSandboxDomainResponse, ClientError> {
         self.client_with_key(api_key).get_sandbox_domain(lease_id, port).await
+    }
+
+    async fn preview_http(
+        &self,
+        api_key: &str,
+        request: &trogon_sandbox_contract::GuestPreviewRequest,
+    ) -> Result<trogon_sandbox_contract::PreviewHttpResult, ClientError> {
+        self.client_with_key(api_key).preview_http(request).await
     }
 
     async fn native_handle(&self, api_key: &str, lease_id: &LeaseId) -> Result<NativeHandleResponse, ClientError> {
@@ -684,10 +738,11 @@ impl SandboxBackend for NatsSandboxBackend {
 }
 
 async fn forward_terminal_output(
-    mut stream: BoxStream<'static, TerminalOutput>,
+    mut stream: BoxStream<'static, Result<TerminalOutput, ClientError>>,
     stream_id: String,
     tx: EventSender,
     stop: CancellationToken,
+    completed: tokio::sync::oneshot::Sender<()>,
 ) {
     loop {
         let frame = tokio::select! {
@@ -695,11 +750,22 @@ async fn forward_terminal_output(
             frame = stream.next() => frame,
         };
         let Some(frame) = frame else { break };
+        let frame = match frame {
+            Ok(frame) => frame,
+            Err(error) => {
+                tracing::error!(%error, stream_id, "terminal output stream failed; closing the subscription");
+                break;
+            }
+        };
         let ended = matches!(frame, TerminalOutput::Exit { .. });
         let event = serde_json::to_value(&frame);
         let Ok(event) = event else { continue };
-        if tx.send((stream_id.clone(), event)).await.is_err() || ended {
+        if tx.send((stream_id.clone(), event)).await.is_err() {
             break;
+        }
+        if ended {
+            let _ = completed.send(());
+            return;
         }
     }
 }

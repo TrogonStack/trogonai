@@ -1829,17 +1829,15 @@ fn literal_paths(entries: &[FsPathEntry]) -> Vec<String> {
 
 #[test]
 fn host_paths_expand_home_and_the_working_directory() -> TestResult {
-    let fs = host_policy(r#"["~", "~/.cache", ".", "./out", "build", "/abs//x/./y/"]"#)?;
+    let fs = host_policy(r#"["~", ".", "/abs//x/./y/"]"#)?;
     assert_eq!(
         literal_paths(fs.allow_write()),
-        [
-            "/home/me",
-            "/home/me/.cache",
-            "/work/project",
-            "/work/project/out",
-            "/work/project/build",
-            "/abs/x/y"
-        ]
+        ["/home/me", "/work/project", "/abs/x/y"]
+    );
+    let fs = host_policy(r#"["~/.cache", "./out", "build"]"#)?;
+    assert_eq!(
+        literal_paths(fs.allow_write()),
+        ["/home/me/.cache", "/work/project/out", "/work/project/build"]
     );
     Ok(())
 }
@@ -1966,8 +1964,8 @@ fn real_dir() -> Result<(tempfile::TempDir, std::path::PathBuf), Box<dyn std::er
 
 #[test]
 fn a_dir_globstar_suffix_covers_the_directory_itself() -> TestResult {
-    let fs = host_policy(r#"["/data/**", "/"]"#)?;
-    assert_eq!(literal_paths(fs.allow_write()), ["/data", "/"]);
+    let fs = host_policy(r#"["/data/**", "/srv"]"#)?;
+    assert_eq!(literal_paths(fs.allow_write()), ["/data", "/srv"]);
     assert!(
         fs.allow_write()
             .iter()
@@ -2122,25 +2120,6 @@ fn drop_linux_write_globs_is_an_accepted_boolean_that_defaults_to_off() -> TestR
 fn a_document_without_the_network_key_is_refused_so_no_restriction_is_silently_skipped() -> TestResult {
     let err = refused(r#"{"filesystem": {"denyRead": [], "allowWrite": [], "denyWrite": []}}"#)?;
     assert!(err.path().starts_with("network"), "{}", err.path());
-    Ok(())
-}
-
-#[test]
-fn require_host_match_false_turns_matching_off_without_a_warning() -> TestResult {
-    let settings = accepted(&with_network_extra("requireHostMatch", "false"))?;
-    assert!(settings.warnings().is_empty(), "{:?}", settings.warnings());
-    assert_eq!(
-        accepted(&with_network_extra_pairs(r#""requireHostMatch": false"#))?.host_match(),
-        Some(HostMatch::NotRequired)
-    );
-    assert_eq!(
-        accepted(&with_network_extra_pairs(r#""requireHostMatch": true"#))?.host_match(),
-        Some(HostMatch::Required)
-    );
-    assert_eq!(
-        accepted(&with_network_extra_pairs(r#""allowPlaintextHeaderSet": false"#))?.host_match(),
-        None
-    );
     Ok(())
 }
 
@@ -3357,3 +3336,5 @@ fn several_serde_issues_are_all_reported_in_one_message() -> TestResult {
     assert_eq!(text.matches("; ").count(), 2, "{text}");
     Ok(())
 }
+mod host_match_tests;
+mod parent_proxy_env_tests;

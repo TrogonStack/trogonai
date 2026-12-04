@@ -1,15 +1,47 @@
 use trogon_sandbox_contract::{
-    DeleteLeaseRequest, DeleteLeaseResponse, LeaseId, OciArtifactRef, OperationId, PauseLeaseRequest,
-    PauseLeaseResponse, ResumeLeaseRequest, ResumeLeaseResponse, RollbackLeaseRequest, RollbackLeaseResponse,
-    StopLeaseRequest, StopLeaseResponse, SuspendLeaseRequest, SuspendLeaseResponse, SuspendRequestLevel, TenantId,
-    WakeLeaseRequest, WakeLeaseResponse,
+    CheckpointId, CheckpointLeaseRequest, CheckpointLeaseResponse, DeleteLeasePayload, DeleteLeaseReply,
+    DeleteLeaseRequest, DeleteLeaseResponse, DeleteWorkspaceReservationRequest, LeaseId, LeaseRequestKey,
+    OciArtifactRef, OperationId, PauseLeaseRequest, PauseLeaseResponse, ResetLeaseRequest, ResetLeaseResponse,
+    ResumeLeaseRequest, ResumeLeaseResponse, RollbackLeaseRequest, RollbackLeaseResponse, StopLeaseRequest,
+    StopLeaseResponse, SuspendLeaseRequest, SuspendLeaseResponse, SuspendRequestLevel, TenantId, WakeLeaseRequest,
+    WakeLeaseResponse,
 };
 use trogon_sandbox_protocol::subjects;
 
 use crate::constants::{QUICK_VERB_TIMEOUT, SLOW_VERB_TIMEOUT};
-use crate::{ClientError, SandboxClient};
+use crate::{ClientError, SandboxClient, TransportError};
 
 impl SandboxClient {
+    /// Captures worker-local guest memory. The returned ID belongs to this lease.
+    pub async fn checkpoint_lease(&self, tenant: TenantId, lease_id: &LeaseId) -> Result<CheckpointId, ClientError> {
+        let request = CheckpointLeaseRequest {
+            tenant,
+            lease_id: lease_id.clone(),
+        };
+        match self.send_default(subjects::LEASE_CHECKPOINT_REQUEST, &request).await? {
+            CheckpointLeaseResponse::Checkpointed { checkpoint_id } => Ok(checkpoint_id),
+            CheckpointLeaseResponse::Denied(error) => Err(ClientError::Denied(error)),
+        }
+    }
+
+    /// Rewinds this lease in place. Omit the checkpoint to restore its grant state.
+    pub async fn reset_lease(
+        &self,
+        tenant: TenantId,
+        lease_id: &LeaseId,
+        checkpoint_id: Option<CheckpointId>,
+    ) -> Result<(), ClientError> {
+        let request = ResetLeaseRequest {
+            tenant,
+            lease_id: lease_id.clone(),
+            checkpoint_id,
+        };
+        match self.send_default(subjects::LEASE_RESET_REQUEST, &request).await? {
+            ResetLeaseResponse::Reset => Ok(()),
+            ResetLeaseResponse::Denied(error) => Err(ClientError::Denied(error)),
+        }
+    }
+
     /// Permanently deletes `lease_id`, purging anything that would let it be resumed later.
     /// Distinct from [`Self::cancel`], which preserves resumable state.
     pub async fn delete_lease(&self, tenant: TenantId, lease_id: &LeaseId) -> Result<(), ClientError> {
@@ -35,6 +67,59 @@ impl SandboxClient {
             .await?
         {
             DeleteLeaseResponse::Deleted { .. } => Ok(()),
+            DeleteLeaseResponse::Denied(error) => Err(ClientError::Denied(error)),
+        }
+    }
+
+    /// Deletes a managed workspace lease or confirms teardown for its exact creation attempt.
+    pub async fn delete_workspace_lease(
+        &self,
+        tenant: TenantId,
+        lease_id: &LeaseId,
+        creation_key: &LeaseRequestKey,
+    ) -> Result<(), ClientError> {
+        let payload = DeleteLeasePayload {
+            request: DeleteLeaseRequest {
+                tenant,
+                lease_id: lease_id.clone(),
+                operation_id: None,
+            },
+            creation_key: Some(creation_key.clone()),
+        };
+        let reply: DeleteLeaseReply = self
+            .send(&subjects::lease_delete(lease_id), &payload, QUICK_VERB_TIMEOUT)
+            .await?;
+        match reply.response {
+            DeleteLeaseResponse::Deleted { .. } if reply.confirmed_lease_id.as_ref() == Some(lease_id) => Ok(()),
+            DeleteLeaseResponse::Deleted { .. } => Err(TransportError::UnexpectedReply {
+                operation: "managed workspace delete",
+                reply: "missing confirmation for the requested lease".into(),
+            }
+            .into()),
+            DeleteLeaseResponse::Denied(error) => Err(ClientError::Denied(error)),
+        }
+    }
+
+    /// Deletes the exact targeted assignment matched by an original workspace reservation.
+    pub async fn delete_workspace_reservation(
+        &self,
+        request: &DeleteWorkspaceReservationRequest,
+    ) -> Result<LeaseId, ClientError> {
+        let reply: DeleteLeaseReply = self
+            .send(
+                subjects::LEASE_DELETE_WORKSPACE_RESERVATION_REQUEST,
+                request,
+                QUICK_VERB_TIMEOUT,
+            )
+            .await?;
+        match reply.response {
+            DeleteLeaseResponse::Deleted { .. } => reply.confirmed_lease_id.ok_or_else(|| {
+                TransportError::UnexpectedReply {
+                    operation: "managed workspace reservation delete",
+                    reply: "missing confirmation for the matched lease".into(),
+                }
+                .into()
+            }),
             DeleteLeaseResponse::Denied(error) => Err(ClientError::Denied(error)),
         }
     }

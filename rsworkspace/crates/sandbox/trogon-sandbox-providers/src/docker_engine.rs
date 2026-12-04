@@ -6,8 +6,17 @@ use crate::{
 
 #[async_trait]
 pub trait DockerEngine: Send + Sync {
+    /// Makes sure the daemon has `image`, pulling it when it does not.
+    ///
+    /// The Engine API never pulls on a create. Only callers that have already decided the image may run
+    /// (admission and policy happen before the worker is asked to create anything) should call this,
+    /// because it fetches from a registry. The default does nothing.
+    async fn ensure_image(&self, _image: &str) -> Result<(), DockerError> {
+        Ok(())
+    }
     async fn create_and_start(&self, spec: ContainerRunSpec) -> Result<ContainerStartResult, DockerError>;
     async fn inspect(&self, container_id: &str) -> Result<InspectStatus, DockerError>;
+    /// Kills one container by id. A container that is gone or no longer running is not an error.
     async fn kill(&self, container_id: &str) -> Result<(), DockerError>;
     async fn commit(&self, container_id: &str, repo: &str, tag: &str) -> Result<String, DockerError>;
     async fn export_rootfs(&self, container_id: &str) -> Result<Vec<u8>, DockerError>;
@@ -19,8 +28,16 @@ pub trait DockerEngine: Send + Sync {
     ) -> Result<(), DockerError>;
     async fn start_from_checkpoint(&self, container_id: &str, spec: &CheckpointRestoreSpec) -> Result<(), DockerError>;
     async fn create_container_stopped(&self, spec: ContainerRunSpec) -> Result<String, DockerError>;
+    /// Creates the target for a live restore, including any runtime-specific offline mounts.
+    async fn create_checkpoint_target(&self, spec: ContainerRunSpec) -> Result<String, DockerError> {
+        self.create_container_stopped(spec).await
+    }
     /// Ids of every container, running or not, whose label `key` equals `value`.
-    async fn list_by_label(&self, key: &str, value: &str) -> Result<Vec<String>, DockerError>;
+    async fn list_by_label(&self, key: &str, value: &str) -> Result<Vec<String>, DockerError> {
+        self.list_by_labels(&[(key, value)]).await
+    }
+    /// Ids of every container, running or not, that carries every one of `labels` with its value.
+    async fn list_by_labels(&self, labels: &[(&str, &str)]) -> Result<Vec<String>, DockerError>;
     /// Force-removes one container by id. A container that is already gone is not an error.
     async fn remove(&self, container_id: &str) -> Result<(), DockerError>;
 }

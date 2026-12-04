@@ -32,12 +32,17 @@ pub const FAIL_WAIT: &str = "fail-wait";
 pub const EMPTY_WAIT: &str = "empty-wait";
 pub const NO_STATE: &str = "no-state";
 pub const FAIL_RESTORE: &str = "fail-restore";
+/// Images under this prefix are absent from the daemon until something pulls them.
+pub const UNPULLED_IMAGE_PREFIX: &str = "unpulled/";
 /// The repository name an import fails for.
 pub const FAIL_IMPORT_REPO: &str = "fail-import";
 /// The label key listing fails for.
 pub const FAIL_LIST_LABEL: &str = "fail-list";
 
 pub const EXPORT_BYTES: &[u8] = b"rootfs-tar-bytes";
+
+/// Where the egress sidecar writes its readiness marker once its rules are installed.
+const SIDECAR_READY_PATH: &str = "/etc/sandbox-egress-proxy-ready";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordedRequest {
@@ -53,14 +58,18 @@ struct Container {
     status: String,
     exit_code: i64,
     ports: Vec<String>,
+    config: Value,
 }
 
 #[derive(Default)]
 struct State {
+    data_root: PathBuf,
     containers: BTreeMap<String, Container>,
     requests: Vec<RecordedRequest>,
     checkpoints: Vec<String>,
+    pulled: Vec<String>,
     fail_sidecars: bool,
+    fail_sidecar_rules: bool,
     fail_kills: bool,
     fail_creates: bool,
 }
@@ -108,7 +117,10 @@ impl FakeDocker {
         let dir = tempfile::tempdir()?;
         let socket_path = dir.path().join("docker.sock");
         let listener = UnixListener::bind(&socket_path)?;
-        let state = Arc::new(Mutex::new(State::default()));
+        let state = Arc::new(Mutex::new(State {
+            data_root: dir.path().to_owned(),
+            ..State::default()
+        }));
         let served = Arc::clone(&state);
         let task = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
@@ -160,6 +172,12 @@ impl FakeDocker {
         lock(&self.state).fail_sidecars = true;
     }
 
+    /// Makes every `*-egress-proxy` container exit at start, as its shell does when a firewall rule fails, without
+    /// writing its readiness marker.
+    pub fn fail_sidecar_rules(&self) {
+        lock(&self.state).fail_sidecar_rules = true;
+    }
+
     /// Makes every kill fail.
     pub fn fail_kills(&self) {
         lock(&self.state).fail_kills = true;
@@ -168,6 +186,11 @@ impl FakeDocker {
     /// Makes every create fail.
     pub fn fail_creates(&self) {
         lock(&self.state).fail_creates = true;
+    }
+
+    /// The images pulled so far, in arrival order.
+    pub fn pulled_images(&self) -> Vec<String> {
+        lock(&self.state).pulled.clone()
     }
 
     /// Bodies of the `containers/create` requests, in arrival order, with the `name` query.
@@ -205,6 +228,7 @@ impl FakeDocker {
                 status: "running".to_string(),
                 exit_code: 0,
                 ports: vec![],
+                config: Value::Null,
             },
         );
     }
@@ -232,7 +256,7 @@ async fn handle(state: Arc<Mutex<State>>, request: Request<Incoming>) -> Respons
     });
 
     let path = parts.uri.path();
-    let path = match path.strip_prefix("/v") {
+    let path = match path.strip_prefix("/v1.") {
         Some(rest) => rest.find('/').map_or("", |index| &rest[index..]),
         None => path,
     };
@@ -247,7 +271,19 @@ async fn handle(state: Arc<Mutex<State>>, request: Request<Incoming>) -> Respons
     let segments: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
 
     match (&parts.method, segments.as_slice()) {
-        (&Method::GET, ["info"]) => json_reply(StatusCode::OK, &json!({ "ExperimentalBuild": true })),
+        (&Method::GET, ["images", rest @ .., "json"]) if !rest.is_empty() => {
+            let image = rest.join("/");
+            if image.starts_with(UNPULLED_IMAGE_PREFIX) && !lock(&state).pulled.contains(&image) {
+                error_reply(StatusCode::NOT_FOUND, &format!("No such image: {image}"))
+            } else {
+                json_reply(StatusCode::OK, &json!({ "Id": "sha256:present" }))
+            }
+        }
+        (&Method::GET, ["version"]) => json_reply(StatusCode::OK, &json!({ "ApiVersion": "1.47" })),
+        (&Method::GET, ["info"]) => json_reply(
+            StatusCode::OK,
+            &json!({ "ExperimentalBuild": true, "DockerRootDir": lock(&state).data_root }),
+        ),
         (&Method::POST, ["containers", "create"]) => create(&state, &query_value("name"), &body),
         (&Method::GET, ["containers", "json"]) => list(&state, &query_value("filters")),
         (&Method::GET, ["containers", id, "json"]) => inspect(&state, id),
@@ -259,6 +295,13 @@ async fn handle(state: Arc<Mutex<State>>, request: Request<Incoming>) -> Respons
         (&Method::POST, ["containers", id, "checkpoints"]) => create_checkpoint(&state, id, &body),
         (&Method::GET, ["containers", id, "checkpoints"]) => list_checkpoints(&state, id),
         (&Method::POST, ["commit"]) => commit(&query_value("container")),
+        (&Method::POST, ["images", "create"]) if !query_value("fromImage").is_empty() => {
+            lock(&state).pulled.push(query_value("fromImage"));
+            reply(
+                StatusCode::OK,
+                "{\"status\":\"Pulling\"}\r\n{\"status\":\"Downloaded\"}\r\n",
+            )
+        }
         (&Method::POST, ["images", "create"]) => import(&query_value("repo")),
         _ => error_reply(StatusCode::NOT_FOUND, "no such route"),
     }
@@ -287,7 +330,15 @@ fn create(state: &Mutex<State>, name: &str, body: &str) -> Response<Full<Bytes>>
         .as_object()
         .map(|ports| ports.keys().cloned().collect())
         .unwrap_or_default();
-    let id = format!("id-{name}");
+    let id = match name {
+        "restored" => "a".repeat(64),
+        FAIL_RESTORE => "b".repeat(64),
+        _ => format!("id-{name}"),
+    };
+    let parent = lock(state).data_root.join("containers").join(&id).join("checkpoints");
+    if std::fs::create_dir_all(parent).is_err() {
+        return error_reply(StatusCode::INTERNAL_SERVER_ERROR, "create container directory failed");
+    }
     lock(state).containers.insert(
         id.clone(),
         Container {
@@ -296,6 +347,7 @@ fn create(state: &Mutex<State>, name: &str, body: &str) -> Response<Full<Bytes>>
             status: "created".to_string(),
             exit_code: 0,
             ports,
+            config,
         },
     );
     json_reply(StatusCode::CREATED, &json!({ "Id": id, "Warnings": [] }))
@@ -303,6 +355,19 @@ fn create(state: &Mutex<State>, name: &str, body: &str) -> Response<Full<Bytes>>
 
 fn start(state: &Mutex<State>, id: &str, checkpoint: &str) -> Response<Full<Bytes>> {
     let mut state = lock(state);
+    if !checkpoint.is_empty() {
+        let image = state
+            .data_root
+            .join("containers")
+            .join(id)
+            .join("checkpoints")
+            .join(checkpoint)
+            .join("inventory.img");
+        if std::fs::read(image).as_deref().ok() != Some(b"mock process image".as_slice()) {
+            return error_reply(StatusCode::NOT_FOUND, "checkpoint image missing");
+        }
+    }
+    let fail_sidecar_rules = state.fail_sidecar_rules;
     let Some(container) = state.containers.get_mut(id) else {
         return error_reply(StatusCode::NOT_FOUND, "no such container");
     };
@@ -310,7 +375,38 @@ fn start(state: &Mutex<State>, id: &str, checkpoint: &str) -> Response<Full<Byte
         return error_reply(StatusCode::INTERNAL_SERVER_ERROR, "start refused");
     }
     container.status = "running".to_string();
+    if container.name.ends_with("-egress-proxy") {
+        if fail_sidecar_rules {
+            container.status = "exited".to_string();
+            container.exit_code = 1;
+        } else {
+            write_sidecar_ready_marker(&container.config);
+        }
+    }
     no_content()
+}
+
+/// Plays the sidecar shell's last step before the proxy starts: the nonce its command writes to the readiness
+/// marker lands in the host file bound there.
+fn write_sidecar_ready_marker(config: &Value) {
+    let target = format!(":{SIDECAR_READY_PATH}");
+    let host_path = config["HostConfig"]["Binds"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .find_map(|bind| bind.strip_suffix(&target));
+    let script = config["Cmd"]
+        .as_array()
+        .and_then(|cmd| cmd.last())
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let nonce = script
+        .split_once(&format!(" > {SIDECAR_READY_PATH}"))
+        .and_then(|(before, _)| before.rsplit(' ').next());
+    if let (Some(host_path), Some(nonce)) = (host_path, nonce) {
+        let _ = std::fs::write(host_path, nonce);
+    }
 }
 
 fn inspect(state: &Mutex<State>, id: &str) -> Response<Full<Bytes>> {
@@ -432,6 +528,13 @@ fn create_checkpoint(state: &Mutex<State>, id: &str, body: &str) -> Response<Ful
     }
     let options: Value = serde_json::from_str(body).unwrap_or(Value::Null);
     if let Some(name) = options["CheckpointID"].as_str() {
+        let path = PathBuf::from(options["CheckpointDir"].as_str().unwrap_or("")).join(name);
+        if std::fs::create_dir_all(&path)
+            .and_then(|()| std::fs::write(path.join("inventory.img"), b"mock process image"))
+            .is_err()
+        {
+            return error_reply(StatusCode::INTERNAL_SERVER_ERROR, "create checkpoint image failed");
+        }
         state.checkpoints.push(name.to_string());
     }
     reply(StatusCode::CREATED, Bytes::new())

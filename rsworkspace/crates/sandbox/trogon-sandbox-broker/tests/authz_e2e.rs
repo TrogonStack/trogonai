@@ -99,6 +99,7 @@ fn lease_of(tenant: &TenantId, lease_id: &LeaseId) -> Result<LeaseRecord, Box<dy
         quota_reservation: None,
         last_activity_at: None,
         paused_remaining_seconds: None,
+        pause_confirmed_at: None,
         freeze_in_flight: None,
         auto_paused_at: None,
         idle_pause_retry: None,
@@ -172,6 +173,7 @@ async fn a_key_for_one_tenant_is_refused_on_another_tenants_lease_and_account() 
             .env("SPICEDB_ENDPOINT", format!("http://{spicedb}"))
             .env("SPICEDB_TOKEN", "unused")
             .env("SANDBOX_ACTIVE_LEASE_BUCKET", ACTIVE_LEASE_BUCKET)
+            .env("SANDBOX_ALLOW_UNSIGNED_DISPATCH", "true")
             .env("SANDBOX_JETSTREAM_REPLICAS", "1")
             .env("SANDBOX_METRICS_ADDR", "127.0.0.1:0")
             .stdout(Stdio::null())
@@ -248,6 +250,7 @@ async fn the_default_configuration_refuses_an_unauthenticated_request() -> TestR
             .env("NATS_URL", &url)
             .env("SPICEDB_ENDPOINT", format!("http://{spicedb}"))
             .env("SPICEDB_TOKEN", "unused")
+            .env("SANDBOX_ALLOW_UNSIGNED_DISPATCH", "true")
             .env("SANDBOX_JETSTREAM_REPLICAS", "1")
             .env("SANDBOX_METRICS_ADDR", "127.0.0.1:0")
             .stdout(Stdio::null())

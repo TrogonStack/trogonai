@@ -8,7 +8,7 @@ import {
   retainCommandLaunchAuthority,
 } from './command-launch.ts';
 import type { CancelCommandLaunchResponse } from './command-launch.ts';
-import { errorFromCode, SandboxWsError, TimeoutError, TransportError } from './errors.ts';
+import { errorFromCode, LeaseDeniedError, SandboxWsError, TimeoutError, TransportError } from './errors.ts';
 import {
   base64ToBytes,
   bytesToBase64,
@@ -20,7 +20,7 @@ import {
   parseFileOpResponse,
   throwOnRefusal,
 } from './fileops.ts';
-import type { Digest, ExecutionId, LeaseId, StdinSeq } from './ids.ts';
+import type { CheckpointId, Digest, ExecutionId, LeaseId, StdinSeq } from './ids.ts';
 import { parseNativeSnapshotDeleteResponse, parseNativeSnapshotReference } from './native-snapshots.ts';
 import type {
   CancelOperationOptions,
@@ -133,6 +133,7 @@ import type {
   WireFileStat,
   WireFileWatchEvent,
   WireSearchMatch,
+  WireSkippedFile,
   TerminalOpenRequest,
   TerminalOutputEvent,
 } from './wire.ts';
@@ -274,6 +275,8 @@ const SERVER_DEFAULT_WAIT_SECONDS: Readonly<Record<string, number>> = {
   sandbox_resume_lease: 30,
   sandbox_suspend_lease: 30,
   sandbox_wake_lease: 30,
+  sandbox_checkpoint_lease: 30,
+  sandbox_reset_lease: 30,
   sandbox_snapshot_lease: 30,
   sandbox_snapshot_delete: 30,
   sandbox_native_snapshot_delete: 30,
@@ -596,10 +599,41 @@ export class SandboxWsClient {
 
   async lease(request: LeaseRequest, opts?: { timeoutSeconds?: number }): Promise<LeaseGranted> {
     const payload: Record<string, unknown> = { ...request };
-    if (opts?.timeoutSeconds !== undefined) {
-      payload.timeout_seconds = opts.timeoutSeconds;
+    // A cold ARM64 guest can use the broker's full provider dispatch budget.
+    const timeoutSeconds = opts?.timeoutSeconds ?? (request.spec?.platform?.guest?.os === 'darwin' ? 600 : undefined);
+    if (timeoutSeconds !== undefined) {
+      payload.timeout_seconds = timeoutSeconds;
     }
-    return this.dispatch<LeaseGranted>('sandbox_lease', payload);
+    const grant = await this.dispatch<LeaseGranted>('sandbox_lease', payload);
+    if (
+      request.required_capabilities?.needs_cpu_time_limit &&
+      !(Array.isArray(grant.capabilities) && grant.capabilities.includes('cpu_time_limit'))
+    ) {
+      const details = { variant: 'no_worker_satisfies_capabilities', leaseId: grant.lease_id };
+      if (grant.created === true) {
+        try {
+          await this.cancel(grant.lease_id);
+        } catch (cause) {
+          throw new LeaseDeniedError(
+            'The lease lacks the required CPU time limit and its cancellation was not confirmed',
+            {
+              ...details,
+              outcomeUnknown: true,
+              hint: 'Check the lease before retrying.',
+              cause,
+            },
+          );
+        }
+        // Older gateways acknowledged cancellation before the broker confirmed it.
+        throw new LeaseDeniedError('The lease lacks the required CPU time limit and cancellation was requested', {
+          ...details,
+          outcomeUnknown: true,
+          hint: 'Check that the lease was released before retrying.',
+        });
+      }
+      throw new LeaseDeniedError('The lease lacks the required CPU time limit', details);
+    }
+    return grant;
   }
 
   async cancel(leaseId: LeaseId): Promise<void> {
@@ -951,6 +985,7 @@ export class SandboxWsClient {
   ): Promise<{
     matches: WireSearchMatch[];
     truncated: boolean;
+    skipped: WireSkippedFile[];
     filesScanned: number;
   }> {
     const reply = await this.fileOp(
@@ -971,6 +1006,7 @@ export class SandboxWsClient {
     return {
       matches: reply.matches,
       truncated: reply.truncated,
+      skipped: reply.skipped,
       filesScanned: reply.files_scanned,
     };
   }
@@ -1676,10 +1712,29 @@ export class SandboxWsClient {
     });
   }
 
-  async deleteLease(leaseId: LeaseId): Promise<DeleteLeaseResponse> {
-    return this.dispatch<DeleteLeaseResponse>('sandbox_delete_lease', {
+  async deleteLease(leaseId: LeaseId, opts: { creationKey?: string } = {}): Promise<DeleteLeaseResponse> {
+    const reply = await this.dispatch<DeleteLeaseResponse>('sandbox_delete_lease', {
       lease_id: leaseId,
+      ...(opts.creationKey === undefined ? {} : { creation_key: opts.creationKey }),
     });
+    if (opts.creationKey !== undefined && (reply.outcome !== 'deleted' || reply.lease_id !== leaseId)) {
+      throw new SandboxWsError('invalid_response', 'invalid workspace deletion receipt', { outcomeUnknown: true });
+    }
+    return reply;
+  }
+
+  async deleteWorkspaceReservation(
+    creationKey: string,
+    workspacePath: string,
+  ): Promise<{ outcome: 'deleted'; lease_id: LeaseId }> {
+    const reply = await this.dispatch<DeleteLeaseResponse>('sandbox_delete_lease', {
+      creation_key: creationKey,
+      workspace_path: workspacePath,
+    });
+    if (reply.outcome !== 'deleted' || typeof reply.lease_id !== 'string' || reply.lease_id.length === 0) {
+      throw new SandboxWsError('invalid_response', 'invalid workspace deletion receipt', { outcomeUnknown: true });
+    }
+    return { outcome: reply.outcome, lease_id: reply.lease_id };
   }
 
   async extendLeaseTimeout(leaseId: LeaseId, additionalSeconds: number): Promise<ExtendLeaseTimeoutResponse> {
@@ -1817,6 +1872,26 @@ export class SandboxWsClient {
       lease_id: leaseId,
       ...(opts?.acceptNative === true ? { accept_native: true } : {}),
     });
+  }
+
+  async checkpointLease(leaseId: LeaseId): Promise<CheckpointId> {
+    const response = await this.dispatch<unknown>('sandbox_checkpoint_lease', { lease_id: leaseId });
+    const parsed = z
+      .object({ outcome: z.literal('checkpointed'), checkpoint_id: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/) })
+      .safeParse(response);
+    if (!parsed.success)
+      throw new SandboxWsError('invalid_response', 'invalid checkpoint receipt', { outcomeUnknown: true });
+    return parsed.data.checkpoint_id as CheckpointId;
+  }
+
+  async resetLease(leaseId: LeaseId, checkpointId?: CheckpointId): Promise<void> {
+    const response = await this.dispatch<unknown>('sandbox_reset_lease', {
+      lease_id: leaseId,
+      ...(checkpointId === undefined ? {} : { checkpoint_id: checkpointId }),
+    });
+    if (!z.object({ outcome: z.literal('reset') }).safeParse(response).success) {
+      throw new SandboxWsError('invalid_response', 'invalid reset receipt', { outcomeUnknown: true });
+    }
   }
 
   /** Deletes a snapshot by digest. A repeat resolves `{ outcome: 'not_found' }`. */

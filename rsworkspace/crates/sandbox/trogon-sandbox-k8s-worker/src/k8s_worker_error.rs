@@ -9,6 +9,8 @@ use crate::{SnapshotTransferError, VolumeSyncError, WarmPoolError};
 #[derive(Debug, thiserror::Error)]
 pub enum K8sWorkerError {
     #[error(transparent)]
+    Dispatch(#[from] crate::K8sDispatchError),
+    #[error(transparent)]
     Provider(#[from] K8sProviderError),
     #[error(transparent)]
     Ops(#[from] K8sOpsError),
@@ -18,8 +20,9 @@ pub enum K8sWorkerError {
     Pull(#[from] SnapshotPullError),
     #[error(transparent)]
     Volume(#[from] VolumeSyncError),
+    /// Boxed because `WarmPoolError` alone would push every `K8sWorkerError` past clippy's large-error limit.
     #[error(transparent)]
-    WarmPool(#[from] WarmPoolError),
+    WarmPool(Box<WarmPoolError>),
     #[error(transparent)]
     Lease(#[from] LeaseError),
     #[error(transparent)]
@@ -42,6 +45,8 @@ pub enum K8sWorkerError {
     CleanupPending,
     #[error("warm claim has no confirmed Kubernetes pod UID")]
     WarmClaimWithoutReceipt,
+    #[error("a snapshot image names no parent image to restore onto")]
+    SnapshotWithoutParentImage,
     #[error("created Kubernetes Job has no ownership receipt")]
     JobWithoutReceipt,
     #[error("command exceeded its deadline; termination is unconfirmed")]
@@ -54,4 +59,25 @@ pub enum K8sWorkerError {
         exit_code: i32,
         stderr: String,
     },
+}
+
+impl From<WarmPoolError> for K8sWorkerError {
+    fn from(error: WarmPoolError) -> Self {
+        Self::WarmPool(Box::new(error))
+    }
+}
+
+impl From<trogon_sandbox_protocol::AttemptLedgerError> for K8sWorkerError {
+    fn from(error: trogon_sandbox_protocol::AttemptLedgerError) -> Self {
+        Self::Dispatch(crate::K8sDispatchError::Ledger(error))
+    }
+}
+
+impl trogon_sandbox_protocol::LedgerFailure for K8sWorkerError {
+    fn ledger_failure(&self) -> Option<&trogon_sandbox_protocol::AttemptLedgerError> {
+        match self {
+            Self::Dispatch(crate::K8sDispatchError::Ledger(error)) => Some(error),
+            _ => None,
+        }
+    }
 }

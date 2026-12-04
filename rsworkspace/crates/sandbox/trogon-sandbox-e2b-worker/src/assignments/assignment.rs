@@ -16,6 +16,10 @@ pub(crate) struct Assignment {
     pub identity: LeaseAttemptIdentity,
     pub sandbox_id: Option<String>,
     pub recovery: Option<Recovery>,
+    /// An issued native lifecycle request whose response has not been recorded.
+    /// Only the issuing request can clear its KV revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transition: Option<trogon_sandbox_contract::FreezeAction>,
 }
 
 impl Assignment {
@@ -25,6 +29,7 @@ impl Assignment {
             tenant,
             identity,
             sandbox_id: None,
+            transition: None,
             recovery,
         }
     }
@@ -35,6 +40,9 @@ impl Assignment {
         }
         if self.identity.provider != ProviderKind::E2b || self.identity.target.epoch.is_none() {
             return Err(AssignmentsError::NotExact);
+        }
+        if self.transition.is_some() && self.sandbox_id.is_none() {
+            return Err(AssignmentsError::LacksOwnership);
         }
         if let Some(id) = &self.sandbox_id {
             validate_sandbox_id(id)?;

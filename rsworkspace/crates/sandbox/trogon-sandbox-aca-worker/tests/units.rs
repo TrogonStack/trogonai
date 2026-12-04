@@ -5,12 +5,13 @@ use clap::Parser;
 use trogon_nats::AdvancedMockNatsClient;
 use trogon_sandbox_aca_worker::{
     AcaError, AzureVolumeBackends, BrokerCredentialIssuer, CredentialIssuer, ServicePrincipal, SessionIdentifier,
-    SessionStatus, VolumeBackends, VolumeCredential, WorkerArgs, build_heartbeat, credential_ttl_seconds,
-    extract_cancel_lease_id,
+    SessionStatus, SessionStatusError, VolumeBackends, VolumeCredential, WorkerArgs, build_heartbeat,
+    credential_ttl_seconds, extract_cancel_lease_id,
 };
 use trogon_sandbox_contract::{
     CapabilitySupport, CredentialIssueOutcome, CredentialIssueResponse, CredentialProvider, CredentialScope,
-    LeaseError, LeaseId, ProviderKind, PullSecretId, ShortLivedToken, TenantId, TokenId, WorkerId,
+    LeaseError, LeaseId, ProviderKind, PullSecretId, ShortLivedToken, TenantId, TokenId, WorkerDispatchProtocol,
+    WorkerId,
 };
 use trogon_sandbox_volumes::{StoreResourceName, VolumeBackend};
 
@@ -46,17 +47,26 @@ fn session_statuses_ignore_case() {
 }
 
 #[test]
-fn a_session_body_names_its_status_in_properties_first() {
-    assert!(!SessionStatus::from_body(r#"{"properties":{"status":"Creating"},"status":"Ready"}"#).is_ready());
-    assert!(SessionStatus::from_body(r#"{"properties":{},"status":"Ready"}"#).is_ready());
-    assert!(!SessionStatus::from_body(r#"{"status":"Creating"}"#).is_ready());
+fn a_session_body_names_its_status_in_properties_first() -> TestResult {
+    assert!(!SessionStatus::from_body(r#"{"properties":{"status":"Creating"},"status":"Ready"}"#)?.is_ready());
+    assert!(SessionStatus::from_body(r#"{"properties":{},"status":"Ready"}"#)?.is_ready());
+    assert!(!SessionStatus::from_body(r#"{"status":"Creating"}"#)?.is_ready());
+    Ok(())
 }
 
 #[test]
-fn a_body_that_names_no_status_describes_a_ready_session() {
-    assert!(SessionStatus::from_body("{}").is_ready());
-    assert!(SessionStatus::from_body("").is_ready());
-    assert!(SessionStatus::from_body("not json").is_ready());
+fn a_body_that_does_not_state_a_status_is_an_error_not_a_ready_session() {
+    assert_eq!(SessionStatus::from_body(""), Err(SessionStatusError::EmptyBody));
+    assert_eq!(SessionStatus::from_body("  \n"), Err(SessionStatusError::EmptyBody));
+    assert_eq!(SessionStatus::from_body("{}"), Err(SessionStatusError::NoStatus));
+    assert_eq!(
+        SessionStatus::from_body(r#"{"properties":{}}"#),
+        Err(SessionStatusError::NoStatus)
+    );
+    assert!(matches!(
+        SessionStatus::from_body("not json"),
+        Err(SessionStatusError::NotJson(_))
+    ));
 }
 
 #[test]
@@ -94,10 +104,12 @@ fn a_volume_credential_takes_an_account_and_a_key() -> TestResult {
     assert_eq!(plain.account, "account");
     assert_eq!(plain.key.expose_secret(), "key");
     assert_eq!(with_session.key.expose_secret(), "key");
-    assert!(matches!(
-        VolumeCredential::parse(&ShortLivedToken::new("account")),
-        Err(AcaError::VolumeCredentialFormat)
-    ));
+    for malformed in ["account", "account:", ":key", ":"] {
+        assert!(matches!(
+            VolumeCredential::parse(&ShortLivedToken::new(malformed)),
+            Err(AcaError::VolumeCredentialFormat)
+        ));
+    }
     Ok(())
 }
 
@@ -161,8 +173,8 @@ fn a_cancel_subject_names_its_lease_in_the_last_segment() {
 fn a_heartbeat_advertises_the_region_when_there_is_one() -> TestResult {
     let worker = WorkerId::new("worker-1")?;
 
-    let placed = build_heartbeat(&worker, 4, 1, Some("westeurope"));
-    let unplaced = build_heartbeat(&worker, 4, 0, None);
+    let placed = build_heartbeat(&worker, 4, 1, Some("westeurope"), WorkerDispatchProtocol::Legacy);
+    let unplaced = build_heartbeat(&worker, 4, 0, None, WorkerDispatchProtocol::Legacy);
 
     assert_eq!(placed.worker_id, worker);
     assert_eq!(placed.provider, ProviderKind::AzureContainerApps);
@@ -171,6 +183,17 @@ fn a_heartbeat_advertises_the_region_when_there_is_one() -> TestResult {
     assert_eq!(placed.supports_lease_epoch, CapabilitySupport::Unsupported);
     assert_eq!(placed.profile.placement.regions, vec!["westeurope".to_owned()]);
     assert!(unplaced.profile.placement.regions.is_empty());
+    assert_eq!(placed.dispatch_protocol, WorkerDispatchProtocol::Legacy);
+    Ok(())
+}
+
+#[test]
+fn a_heartbeat_announces_its_dispatch_protocol() -> TestResult {
+    let worker = WorkerId::new("worker-1")?;
+
+    let beat = build_heartbeat(&worker, 4, 0, None, WorkerDispatchProtocol::TargetedV1);
+
+    assert_eq!(beat.dispatch_protocol, WorkerDispatchProtocol::TargetedV1);
     Ok(())
 }
 

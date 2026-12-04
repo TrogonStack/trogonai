@@ -117,6 +117,16 @@ impl RequestClient for FakeSecretsService {
         tokio::time::sleep(delay).await;
         replied
     }
+
+    async fn request_with_headers_and_timeout<S: ToSubject + Send>(
+        &self,
+        subject: S,
+        headers: HeaderMap,
+        payload: Bytes,
+        _timeout: std::time::Duration,
+    ) -> Result<Message, FakeRequestError> {
+        RequestClient::request_with_headers(self, subject, headers, payload).await
+    }
 }
 
 #[cfg(test)]

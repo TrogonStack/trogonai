@@ -1,3 +1,4 @@
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 use clap::Parser;
@@ -6,6 +7,7 @@ use trogon_sandbox_oci::{RegistryHost, RegistryHostError};
 use trogon_sandbox_protocol::DispatchSigner;
 
 use crate::BuilderConfig;
+use crate::security::{SbomRequirement, UnscoredFindings};
 
 /// Command line and environment configuration of the snapshot builder.
 #[derive(Parser, Debug)]
@@ -19,8 +21,8 @@ pub struct SnapshotBuilderArgs {
     pub nats_url: String,
 
     /// Most snapshots processed at once.
-    #[arg(long, env = "SANDBOX_SNAPSHOT_BUILDER_MAX_CONCURRENT", default_value_t = 4)]
-    pub max_concurrent: usize,
+    #[arg(long, env = "SANDBOX_SNAPSHOT_BUILDER_MAX_CONCURRENT", default_value = "4")]
+    pub max_concurrent: NonZeroUsize,
 
     #[arg(long, env = "SANDBOX_REGISTRY_URL", default_value = "127.0.0.1:5000")]
     pub registry_url: String,
@@ -39,6 +41,25 @@ pub struct SnapshotBuilderArgs {
         action = clap::ArgAction::Set
     )]
     pub require_scan_pass: bool,
+
+    /// Lets vulnerabilities without a CVSS score pass the scan gate. Unset, the gate refuses them.
+    #[arg(
+        long,
+        env = "SANDBOX_ALLOW_UNSCORED_FINDINGS",
+        default_value_t = false,
+        action = clap::ArgAction::Set
+    )]
+    pub allow_unscored_findings: bool,
+
+    /// Lets a snapshot publish when its bill of materials cannot be generated. Unset, the failure fails the
+    /// pipeline.
+    #[arg(
+        long,
+        env = "SANDBOX_ALLOW_MISSING_SBOM",
+        default_value_t = false,
+        action = clap::ArgAction::Set
+    )]
+    pub allow_missing_sbom: bool,
 
     #[arg(long, env = "SANDBOX_OCI_INSECURE_REGISTRIES", value_delimiter = ',')]
     pub oci_insecure_registries: Vec<String>,
@@ -66,6 +87,8 @@ impl SnapshotBuilderArgs {
             cosign_kms_uri: self.cosign_kms_uri.clone(),
             scan_cvss_threshold: self.scan_cvss_threshold,
             require_scan_pass: self.require_scan_pass,
+            unscored_findings: UnscoredFindings::from_allow(self.allow_unscored_findings),
+            sbom: SbomRequirement::from_allow_missing(self.allow_missing_sbom),
             oci_insecure_registries,
             dispatch_signer,
         })

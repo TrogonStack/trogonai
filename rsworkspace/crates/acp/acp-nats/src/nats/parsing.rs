@@ -1,5 +1,6 @@
 use crate::constants::{EXT_SUBJECT_PREFIX, SESSION_AGENT_MARKER, SESSION_CLIENT_MARKER, SESSION_PREFIX};
 use crate::ext_method_name::ExtMethodName;
+use crate::nats::{AcpStream, StreamAssignment, client_ops};
 use crate::session_id::AcpSessionId;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -10,6 +11,7 @@ pub enum GlobalAgentMethod {
     Logout,
     SessionNew,
     SessionList,
+    SessionOptions,
     ProvidersList,
     ProvidersSet,
     ProvidersDisable,
@@ -43,6 +45,7 @@ impl GlobalAgentMethod {
             Self::Logout => "logout".to_string(),
             Self::SessionNew => "session.new".to_string(),
             Self::SessionList => "session.list".to_string(),
+            Self::SessionOptions => "session.options".to_string(),
             Self::ProvidersList => "providers.list".to_string(),
             Self::ProvidersSet => "providers.set".to_string(),
             Self::ProvidersDisable => "providers.disable".to_string(),
@@ -51,18 +54,19 @@ impl GlobalAgentMethod {
     }
 
     /// ACP protocol method for the canonical JSON-RPC body (ADR#0056).
-    pub fn protocol_method(&self) -> String {
+    pub fn protocol_method(&self) -> &str {
         match self {
-            Self::Initialize => "initialize".to_string(),
-            Self::Authenticate => "authenticate".to_string(),
-            Self::AuthStatus => "auth/status".to_string(),
-            Self::Logout => "logout".to_string(),
-            Self::SessionNew => "session/new".to_string(),
-            Self::SessionList => "session/list".to_string(),
-            Self::ProvidersList => "providers/list".to_string(),
-            Self::ProvidersSet => "providers/set".to_string(),
-            Self::ProvidersDisable => "providers/disable".to_string(),
-            Self::Ext(name) => format!("_{}", name.as_str()),
+            Self::Initialize => "initialize",
+            Self::Authenticate => "authenticate",
+            Self::AuthStatus => "auth/status",
+            Self::Logout => "logout",
+            Self::SessionNew => "session/new",
+            Self::SessionList => "session/list",
+            Self::SessionOptions => "session/options",
+            Self::ProvidersList => "providers/list",
+            Self::ProvidersSet => "providers/set",
+            Self::ProvidersDisable => "providers/disable",
+            Self::Ext(name) => name.protocol_method(),
         }
     }
 
@@ -74,6 +78,7 @@ impl GlobalAgentMethod {
             "logout" => Some(Self::Logout),
             "session.new" => Some(Self::SessionNew),
             "session.list" => Some(Self::SessionList),
+            "session.options" => Some(Self::SessionOptions),
             "providers.list" => Some(Self::ProvidersList),
             "providers.set" => Some(Self::ProvidersSet),
             "providers.disable" => Some(Self::ProvidersDisable),
@@ -193,28 +198,68 @@ pub enum ClientMethod {
     TerminalWaitForExit,
     ElicitationCreate,
     ElicitationComplete,
-    Ext(String),
+    Ext(ExtMethodName),
 }
 
 impl ClientMethod {
     /// ACP protocol method for the canonical JSON-RPC body (ADR#0056).
     ///
-    /// Subject terminals are the dotted projection of this string (except
-    /// [`Self::Ext`], which projects to `ext.{name}` while the body uses `_{name}`).
-    pub fn protocol_method(&self) -> String {
+    /// Subject terminals are the dotted projection of this string, except
+    /// [`Self::Ext`], whose subject is `ext.{name}` with the same stored name.
+    pub fn protocol_method(&self) -> &str {
         match self {
-            Self::FsReadTextFile => "fs/read_text_file".to_string(),
-            Self::FsWriteTextFile => "fs/write_text_file".to_string(),
-            Self::SessionRequestPermission => "session/request_permission".to_string(),
-            Self::SessionUpdate => "session/update".to_string(),
-            Self::TerminalCreate => "terminal/create".to_string(),
-            Self::TerminalKill => "terminal/kill".to_string(),
-            Self::TerminalOutput => "terminal/output".to_string(),
-            Self::TerminalRelease => "terminal/release".to_string(),
-            Self::TerminalWaitForExit => "terminal/wait_for_exit".to_string(),
-            Self::ElicitationCreate => "elicitation/create".to_string(),
-            Self::ElicitationComplete => "elicitation/complete".to_string(),
-            Self::Ext(name) => format!("_{name}"),
+            Self::FsReadTextFile => "fs/read_text_file",
+            Self::FsWriteTextFile => "fs/write_text_file",
+            Self::SessionRequestPermission => "session/request_permission",
+            Self::SessionUpdate => "session/update",
+            Self::TerminalCreate => "terminal/create",
+            Self::TerminalKill => "terminal/kill",
+            Self::TerminalOutput => "terminal/output",
+            Self::TerminalRelease => "terminal/release",
+            Self::TerminalWaitForExit => "terminal/wait_for_exit",
+            Self::ElicitationCreate => "elicitation/create",
+            Self::ElicitationComplete => "elicitation/complete",
+            Self::Ext(name) => name.protocol_method(),
+        }
+    }
+
+    /// Whether a message for this method is a notification: it expects no answer,
+    /// so the client proxy delivers it in arrival order instead of concurrently.
+    ///
+    /// Ext methods are notifications exactly when sent without a reply subject.
+    pub fn is_notification(&self, has_reply: bool) -> bool {
+        match self {
+            Self::SessionUpdate | Self::ElicitationComplete => true,
+            Self::Ext(_) => !has_reply,
+            Self::FsReadTextFile
+            | Self::FsWriteTextFile
+            | Self::SessionRequestPermission
+            | Self::TerminalCreate
+            | Self::TerminalKill
+            | Self::TerminalOutput
+            | Self::TerminalRelease
+            | Self::TerminalWaitForExit
+            | Self::ElicitationCreate => false,
+        }
+    }
+
+    /// The stream that stores this method's messages: the one its subject's
+    /// [`StreamAssignment`] names. A stored method reaches the client from
+    /// that stream, not core NATS.
+    pub fn stream(&self) -> Option<AcpStream> {
+        match self {
+            Self::FsReadTextFile => client_ops::FsReadTextFileSubject::STREAM,
+            Self::FsWriteTextFile => client_ops::FsWriteTextFileSubject::STREAM,
+            Self::SessionRequestPermission => client_ops::SessionRequestPermissionSubject::STREAM,
+            Self::SessionUpdate => client_ops::SessionUpdateSubject::STREAM,
+            Self::TerminalCreate => client_ops::TerminalCreateSubject::STREAM,
+            Self::TerminalKill => client_ops::TerminalKillSubject::STREAM,
+            Self::TerminalOutput => client_ops::TerminalOutputSubject::STREAM,
+            Self::TerminalRelease => client_ops::TerminalReleaseSubject::STREAM,
+            Self::TerminalWaitForExit => client_ops::TerminalWaitForExitSubject::STREAM,
+            Self::ElicitationCreate => client_ops::ElicitationCreateSubject::STREAM,
+            Self::ElicitationComplete => client_ops::ElicitationCompleteSubject::STREAM,
+            Self::Ext(_) => client_ops::ExtSubject::STREAM,
         }
     }
 
@@ -233,8 +278,7 @@ impl ClientMethod {
             "elicitation.complete" => Some(Self::ElicitationComplete),
             other => {
                 let ext_name = other.strip_prefix(EXT_SUBJECT_PREFIX)?;
-                ExtMethodName::new(ext_name).ok()?;
-                Some(Self::Ext(ext_name.to_string()))
+                ExtMethodName::new(ext_name).ok().map(Self::Ext)
             }
         }
     }

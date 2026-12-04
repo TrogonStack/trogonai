@@ -10,10 +10,11 @@ use std::time::Duration;
 use async_trait::async_trait;
 use tokio::sync::Notify;
 use trogon_sandbox_contract::{
-    LeaseName, LeasePersistence, LeasePrewarm, LeaseRequest, LeaseRequestKey, OciImageRef, ProviderKind, SandboxImage,
-    SandboxSpec, SandboxSpecParts, SandboxTags, SubstrateSizeClasses, TenantId, WorkspaceSource,
+    CancelIntent, DispatchAttemptId, DispatchTarget, LeaseAttemptIdentity, LeaseEpoch, LeaseId, LeaseName,
+    LeasePersistence, LeasePrewarm, LeaseRequest, LeaseRequestKey, OciImageRef, ProviderCleanupRequest, ProviderKind,
+    SandboxImage, SandboxSpec, SandboxSpecParts, SandboxTags, SubstrateSizeClasses, TenantId, WorkerId,
+    WorkspaceSource,
 };
-use trogon_std::env::InMemoryEnv;
 
 use super::SubstrateProvider;
 use crate::actor_index::{ActorEntry, ActorIndex, ActorIndexError, ActorIndexResult};
@@ -93,6 +94,41 @@ pub(crate) fn lease_request(name: Option<&str>, persistent: bool) -> Result<Leas
     })
 }
 
+pub(crate) use super::constants::TARGETED_ATTEMPT;
+
+/// A dispatch ledger in `directory` for `worker`, opened as the worker opens its own.
+pub(crate) fn test_ledger(
+    directory: &std::path::Path,
+    worker: &WorkerId,
+) -> Result<Arc<trogon_sandbox_protocol::AttemptLedger>, Box<dyn Error>> {
+    Ok(Arc::new(trogon_sandbox_protocol::AttemptLedger::open_for_adoption(
+        directory.join("ledger.sqlite3"),
+        ProviderKind::Substrate,
+        Some(worker.clone()),
+    )?))
+}
+
+/// [`TARGETED_ATTEMPT`] of `worker`, at epoch 1.
+pub(crate) fn attempt_target(worker: &WorkerId) -> Result<DispatchTarget, Box<dyn Error>> {
+    Ok(DispatchTarget {
+        worker_id: worker.clone(),
+        attempt_id: DispatchAttemptId::new(TARGETED_ATTEMPT)?,
+        epoch: Some(LeaseEpoch::new(1)?),
+    })
+}
+
+/// A release cleanup of `lease`'s [`attempt_target`] on `worker`.
+pub(crate) fn cleanup_request(worker: &WorkerId, lease: &LeaseId) -> Result<ProviderCleanupRequest, Box<dyn Error>> {
+    Ok(ProviderCleanupRequest {
+        identity: LeaseAttemptIdentity {
+            lease_id: lease.clone(),
+            provider: ProviderKind::Substrate,
+            target: attempt_target(worker)?,
+        },
+        intent: CancelIntent::Release,
+    })
+}
+
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -164,6 +200,10 @@ impl FakeControl {
 
     pub(crate) fn fail_delete_with(&self, error: AteError) {
         *locked(&self.delete_error) = Some(error);
+    }
+
+    pub(crate) fn recover_deletes(&self) {
+        *locked(&self.delete_error) = None;
     }
 
     pub(crate) fn fail_atespace_with(&self, error: AteError) {
@@ -459,6 +499,7 @@ pub(crate) fn config() -> Result<SubstrateConfig, Box<dyn Error>> {
         max_concurrent_leases: 64,
         router_tls: None,
         actor_cpu_millicores: 1000,
+        min_agent_protocol_version: SubstrateConfig::DEFAULT_MIN_AGENT_PROTOCOL_VERSION,
     })
 }
 
@@ -481,7 +522,6 @@ pub(crate) fn provider_over(
         control,
         TemplateRegistry::new(Arc::new(WarmTemplates)).with_poll_interval(Duration::from_millis(1)),
         index,
-        &InMemoryEnv::new(),
     )
     .map(|provider| provider.with_poll_interval(Duration::from_millis(1)))
 }

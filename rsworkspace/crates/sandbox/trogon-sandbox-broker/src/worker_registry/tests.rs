@@ -1,6 +1,10 @@
 use std::collections::HashMap;
+use std::num::NonZeroU32;
+
+use serde_json::json;
 use std::time::{Duration, SystemTime};
 use tokio_util::sync::CancellationToken;
+use trogon_sandbox_contract::{GuestBootProfile, GuestModelRelayGrant, GuestRuntime, SandboxSpec};
 
 use trogon_sandbox_contract::{
     CapabilityRequirements, CapabilitySupport, Digest, ProviderCapabilityProfile, ProviderKind, WorkerCapabilities,
@@ -19,7 +23,7 @@ use trogon_sandbox_protocol::subjects;
 use super::*;
 use crate::worker_fence::{WorkerFence, WorkerPlacementState};
 
-fn hb(
+pub(super) fn hb(
     worker_id: &str,
     provider: ProviderKind,
     current_leases: u32,
@@ -89,6 +93,104 @@ async fn a_fenced_worker_takes_no_new_placements() -> Result<(), Box<dyn std::er
 
     reg.fences().replace(&[]);
     assert_eq!(reg.available_for(ProviderKind::K8sMicroVm).await.len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn darwin_model_relay_placement_requires_the_exact_worker_and_tenant_grant()
+-> Result<(), Box<dyn std::error::Error>> {
+    let reg = InMemoryWorkerRegistry::new(Duration::from_secs(30));
+    let tenant = TenantId::new("relay-tenant")?;
+    let provider = ProviderKind::DarwinVm;
+    let guest = json!({"os":"darwin","architecture":"arm64","execution_mode":"native"});
+    let image =
+        json!({"registry":"registry.example.test","repository":"guest","digest":format!("sha256:{}", "a".repeat(64))});
+    let wire = json!({"image":{"kind":"registry","reference":image},"workspace":{"empty":{}},"env":{},
+        "memory_mib":256,"cpu_seconds":30,"platform":{"guest":guest},
+        "network_policy":{"user_defined":{"rules":[],"allow_ranges":["192.0.2.1:8180"],"deny_ranges":[],"opaque_tunnels":"allow"}}});
+    let spec: SandboxSpec = serde_json::from_value(wire.clone())?;
+    let mut plain = hb("a-plain", provider, 0, 2, Duration::from_secs(1))?;
+    plain.profile.provider = provider;
+    plain.dispatch_protocol = WorkerDispatchProtocol::TargetedV1;
+    plain.supports_lease_epoch = CapabilitySupport::Supported;
+    plain.profile.isolation.egress = EgressCapability::DENY_ONLY;
+    plain.profile.isolation.egress_enforcement = EgressEnforcementLevel::Mandatory;
+    plain.profile.placement.guest = Some(serde_json::from_value::<GuestRuntime>(guest)?);
+    let mut boot = GuestBootProfile {
+        image: serde_json::from_value(image)?,
+        max_cpus: NonZeroU32::MIN,
+        max_memory_mib: NonZeroU32::new(512).ok_or("zero memory")?,
+        disk_mib: None,
+        shares: vec![],
+        model_relay: None,
+        git_relay: None,
+    };
+    plain.profile.placement.guest_boot = Some(boot.clone());
+    reg.inject(plain.clone()).await;
+    fn constraints<'a>(tenant: &'a TenantId, spec: &'a SandboxSpec) -> WorkerSelectionConstraints<'a> {
+        WorkerSelectionConstraints {
+            guest_spec: Some((tenant, spec)),
+            guest: spec.platform().guest,
+            ..Default::default()
+        }
+    }
+    let requirements = CapabilityRequirements {
+        min_egress_enforcement: Some(EgressEnforcementLevel::Mandatory),
+        ..Default::default()
+    };
+    assert!(
+        select_provider_with_constraints(
+            &*reg,
+            &[provider],
+            Some(&requirements),
+            None,
+            constraints(&tenant, &spec)
+        )
+        .await
+        .is_err()
+    );
+
+    boot.model_relay = Some(GuestModelRelayGrant::for_tenant(&tenant));
+    let mut relay = plain;
+    relay.worker_id = WorkerId::new("b-relay")?;
+    relay.profile.placement.guest_boot = Some(boot);
+    reg.inject(relay.clone()).await;
+    let selected = select_provider_with_constraints(
+        &*reg,
+        &[provider],
+        Some(&requirements),
+        None,
+        constraints(&tenant, &spec),
+    )
+    .await
+    .map_err(|error| format!("{error:?}"))?;
+    assert_eq!(selected.worker_id.as_ref(), Some(&relay.worker_id));
+    let other = TenantId::new("another-tenant")?;
+    assert!(
+        select_provider_with_constraints(
+            &*reg,
+            &[provider],
+            Some(&requirements),
+            None,
+            constraints(&other, &spec)
+        )
+        .await
+        .is_err()
+    );
+    let mut other_policy = wire;
+    other_policy["network_policy"]["user_defined"]["allow_ranges"] = json!(["192.0.2.1:8181"]);
+    let other_policy = serde_json::from_value::<SandboxSpec>(other_policy)?;
+    assert!(
+        select_provider_with_constraints(
+            &*reg,
+            &[provider],
+            Some(&requirements),
+            None,
+            constraints(&tenant, &other_policy)
+        )
+        .await
+        .is_err()
+    );
     Ok(())
 }
 
@@ -680,6 +782,8 @@ fn restore_capable_profile(provider: ProviderKind) -> ProviderCapabilityProfile 
             supported_artifact_types: vec![ArtifactType::HyperlightSnapshotV1],
             layered_deltas: no,
             supports_native_snapshots: no,
+            can_checkpoint: no,
+            can_reset: no,
             supports_in_place_rollback: no,
             max_snapshot_size_bytes: None,
         },
@@ -740,10 +844,64 @@ fn restore_capable_profile(provider: ProviderKind) -> ProviderCapabilityProfile 
         performance: PerformanceProfile {
             cold_start_p50_ms: 50,
             cold_restore_p50_ms: 100,
+            checkpoint_p50_us: None,
+            reset_p50_us: None,
             max_concurrent_sandboxes: Some(8),
         },
         resources: Default::default(),
         placement: Default::default(),
         ingress: Default::default(),
     }
+}
+
+/// Every provider part way through moving to targeted dispatch sends a lease to a targeted worker when one can take
+/// it, and to its legacy workers otherwise.
+#[tokio::test]
+async fn providers_moving_to_targeted_dispatch_prefer_a_target_and_keep_legacy_workers()
+-> Result<(), Box<dyn std::error::Error>> {
+    for provider in [
+        ProviderKind::AzureContainerApps,
+        ProviderKind::Daytona,
+        ProviderKind::E2b,
+        ProviderKind::K8sMicroVm,
+        ProviderKind::KubeVirt,
+        ProviderKind::LocalDocker,
+        ProviderKind::Modal,
+        ProviderKind::Substrate,
+        ProviderKind::Vercel,
+    ] {
+        assert!(prefers_targeted_dispatch(provider), "{provider:?}");
+        let registry = InMemoryWorkerRegistry::new(Duration::from_secs(30));
+        let mut legacy = hb("legacy", provider, 0, 4, Duration::ZERO)?;
+        legacy.profile.provider = provider;
+        registry.inject(legacy).await;
+        let only_legacy = select_provider(registry.as_ref(), &[provider], None, None)
+            .await
+            .map_err(|error| format!("{error:?}"))?;
+        assert_eq!(only_legacy.provider, provider);
+        assert!(
+            only_legacy.worker_id.is_none(),
+            "{provider:?} falls back to legacy dispatch"
+        );
+
+        let mut targeted = hb("targeted", provider, 1, 4, Duration::ZERO)?;
+        targeted.profile.provider = provider;
+        targeted.supports_lease_epoch = CapabilitySupport::Supported;
+        targeted.dispatch_protocol = WorkerDispatchProtocol::TargetedV1;
+        registry.inject(targeted).await;
+        let selected = select_provider(registry.as_ref(), &[provider], None, None)
+            .await
+            .map_err(|error| format!("{error:?}"))?;
+        assert_eq!(
+            selected.worker_id.as_ref().map(|worker| worker.as_str()),
+            Some("targeted"),
+            "{provider:?} prefers the targeted worker"
+        );
+    }
+    assert!(!prefers_targeted_dispatch(ProviderKind::Hyperlight));
+    assert!(
+        !prefers_targeted_dispatch(ProviderKind::Fly),
+        "fly requires targeted dispatch outright"
+    );
+    Ok(())
 }

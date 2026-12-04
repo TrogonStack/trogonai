@@ -4,8 +4,8 @@ use anyhow::{Context, bail};
 use trogon_sandbox_contract::{
     CredentialInjection, CredentialProvider, CredentialRequest, CredentialScope, CredentialTransform, DomainPattern,
     DomainRule, DriveId, DriveMount, DriveName, EnvVarName, ForwardUrl, FsPathEntry, FsPolicy, HeaderName,
-    HostMountAccess, InjectHosts, LeasePersistence, LeasePrewarm, LeaseRequestKey, LiteralPath, MountPath, OciImageRef,
-    ProviderKind, PullSecretId, RemoteMount, RemoteMountSource, RequestForward, S3BucketName, SandboxSpec,
+    HostMountAccess, InjectHosts, LeasePersistence, LeasePrewarm, LeaseRequestKey, LiteralPath, MountAccess, MountPath,
+    OciImageRef, ProviderKind, PullSecretId, RemoteMount, RemoteMountSource, RequestForward, S3BucketName, SandboxSpec,
     SandboxSpecParts, SandboxTags, SecretBinding, SecretBindingParts, SecretBindings, SecretMode, SecretName,
     SecretTarget, TenantId,
 };
@@ -111,7 +111,7 @@ fn allow_list(action: DomainRuleAction) -> anyhow::Result<NetworkPolicy> {
         allow_ranges: vec![],
         deny_ranges: vec![],
         denied_domains: vec![],
-        opaque_tunnels: Default::default(),
+        opaque_tunnels: trogon_sandbox_contract::OpaqueTunnelPolicy::Allow,
         request_rules: vec![],
     })
 }
@@ -261,7 +261,7 @@ fn mounts_drives_and_ports_are_refused() -> anyhow::Result<()> {
                     prefix: "p".into(),
                 },
                 mount_path: MountPath::new("/mnt")?,
-                access: Default::default(),
+                access: MountAccess::ReadWrite,
             }];
             Ok(())
         },

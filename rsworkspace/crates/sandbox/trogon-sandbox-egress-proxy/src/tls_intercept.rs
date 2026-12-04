@@ -26,11 +26,12 @@ use tokio::time::timeout_at;
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 use trogon_sandbox_contract::NetworkOptions;
 use trogon_sandbox_contract::ResponseHeaderStrip;
-use trogon_sandbox_contract::{CredentialTransform, LeaseId, RequestForward, SandboxId, TenantId};
+use trogon_sandbox_contract::{CredentialTransform, EgressCredential, LeaseId, RequestForward, SandboxId, TenantId};
 
 use crate::credential_source::CredentialSource;
 use crate::dial::{self, UpstreamMarking};
 use crate::early_answer::UpstreamAfter;
+use crate::egress_record::FlowRecords;
 use crate::http_intercept::{
     self, BodyLimit, CheckedRead, ClientBody, CompiledMatchRules, FirstHead, HttpInterceptError, Injection, NextHead,
     OriginalDestination, RequestGuard, TlsTarget, UpstreamRequest,
@@ -48,6 +49,7 @@ use crate::tunnel_deadlines::{
     DeadlineStream, GRACE_AFTER_FLUSH, SharedQueueBudget, StalledWrites, TunnelDeadlines, close_after_flush,
 };
 use crate::upstream_leg::{AfterDiscard, UpstreamLeg};
+use trogon_sandbox_contract::HostMatch;
 
 mod constants;
 use constants::{MAX_CLIENT_HELLO_RECORD, TLS_HANDSHAKE_RECORD, TLS_RECORD_HEADER_LEN};
@@ -225,6 +227,7 @@ where
         None,
         None,
         None,
+        None,
     )
     .await
 }
@@ -249,9 +252,10 @@ where
 
 /// [`terminate_and_forward_with_secrets`] that also runs `checks` on each
 /// decrypted request, answering a denied one with 403 before anything
-/// reaches the upstream.
+/// reaches the upstream, and records each request it sends upstream to
+/// `records`.
 #[allow(clippy::too_many_arguments)]
-pub async fn terminate_and_forward_checked<S>(
+pub(crate) async fn terminate_and_forward_checked<S>(
     client_stream: PrefixedStream<S>,
     sni_host: &str,
     ca: &SandboxCa,
@@ -266,6 +270,7 @@ pub async fn terminate_and_forward_checked<S>(
     network_strip: Option<Arc<ResponseHeaderStrip>>,
     shared_queue: Option<SharedQueueBudget>,
     network_options: Option<&NetworkOptions>,
+    records: Option<FlowRecords>,
 ) -> Result<(u64, u64), TlsInterceptError>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send,
@@ -281,10 +286,13 @@ where
         .with_substitution(secrets.and_then(|secrets| secrets.scope_for(&target)))
         .with_request_checks(checks)
         .with_network_strip(network_strip)
+        .with_records(records)
         .with_keep_alive(deadlines.keep_alive);
     let mut guard = match network_options {
         Some(options) => {
-            let guard = guard.with_ambiguous_targets(options.ambiguous_targets);
+            let guard = guard
+                .with_ambiguous_targets(options.ambiguous_targets)
+                .with_host_match(options.host_match);
             match options.request_body_cap {
                 Some(cap) => guard.with_body_limit(BodyLimit::new(cap.bytes())),
                 None => guard,
@@ -305,7 +313,10 @@ where
         .map_err(TlsInterceptError::ClientHandshake)?;
     let hello_at = tokio::time::Instant::now();
     let server_name = ClientServerName::of_client_hello(&hello);
-    let leaf_name = sni_host.to_owned();
+    let leaf_name = match (&server_name, guard.host_match) {
+        (ClientServerName::Name(name), HostMatch::NotRequired) => name.clone(),
+        _ => sni_host.to_owned(),
+    };
     guard = guard.with_client_server_name(server_name);
     let client_stream = PrefixedStream::new(client_stream, hello);
 
@@ -518,6 +529,9 @@ where
             // here would never reach the upstream.
             target.flush().await.map_err(TlsInterceptError::UpstreamConnect)?;
             counts_client_to_upstream += outgoing.len() as u64;
+            guard
+                .record(&request, &request, None, Some(EgressCredential::OidcToken))
+                .await;
 
             let relayed = http_intercept::relay_response_or_bad_gateway(
                 target,
@@ -569,7 +583,7 @@ where
                 continue;
             }
             counts_client_to_upstream += to_upstream.raw_bytes().len() as u64;
-            let exchanged = match http_intercept::exchange(
+            let exchanged = http_intercept::exchange(
                 &mut client_tls,
                 &mut client_buf,
                 original_upstream_tls,
@@ -582,8 +596,9 @@ where
                 request.answered(),
                 stream_use,
             )
-            .await
-            {
+            .await;
+            guard.record(&request, to_upstream, Some(&exchanged), None).await;
+            let exchanged = match exchanged {
                 Ok(exchanged) => exchanged,
                 Err(HttpInterceptError::Refused(refusal)) => {
                     http_intercept::answer_refusal(&mut client_tls, request.answered(), refusal).await?;

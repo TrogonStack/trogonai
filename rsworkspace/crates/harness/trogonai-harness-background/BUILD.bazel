@@ -1,0 +1,6 @@
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+workspace_crate(
+    # sound.rs embeds the cue recordings with include_bytes!.
+    compile_data = ["assets/**"],
+)
