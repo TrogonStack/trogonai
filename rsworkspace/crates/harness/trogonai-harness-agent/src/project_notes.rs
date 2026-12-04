@@ -9,7 +9,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use trogonai_harness_host::fs::FileSystem;
+use trogonai_harness_host::fs::{FileSystem, FsError};
 use trogonai_harness_text::boundary::prefix_by_bytes;
 use trogonai_harness_types::path::path_inside;
 
@@ -57,11 +57,14 @@ impl ProjectNotes {
     /// workspace. A link out of it could show the model a file the user never
     /// meant to share, and a pipe or device would never finish reading.
     pub async fn read(&self) -> Kept {
-        let Ok(target) = self.files.canonicalize(&self.root.join(NOTES_PATH)).await else {
-            return Kept::Missing;
-        };
         let Ok(root) = self.files.canonicalize(&self.root).await else {
             return Kept::Refused;
+        };
+        let path = self.root.join(NOTES_PATH);
+        let target = match self.files.canonicalize(&path).await {
+            Ok(target) => target,
+            Err(FsError::NotFound(_)) if self.can_be_created(&root, &path).await => return Kept::Missing,
+            Err(_) => return Kept::Refused,
         };
         if !path_inside(&root, &target) {
             return Kept::Refused;
@@ -76,6 +79,23 @@ impl ProjectNotes {
             .read_to_string(&target)
             .await
             .map_or(Kept::Refused, Kept::Text)
+    }
+
+    /// Whether notes that are not there yet would be written inside the
+    /// workspace. A dangling link, at the file or at its directory, would
+    /// carry the agent's write somewhere else.
+    async fn can_be_created(&self, root: &Path, path: &Path) -> bool {
+        if !matches!(self.files.read_link(path).await, Ok(None)) {
+            return false;
+        }
+        let Some(directory) = path.parent() else {
+            return false;
+        };
+        match self.files.canonicalize(directory).await {
+            Ok(directory) => path_inside(root, &directory),
+            Err(FsError::NotFound(_)) => matches!(self.files.read_link(directory).await, Ok(None)),
+            Err(_) => false,
+        }
     }
 }
 

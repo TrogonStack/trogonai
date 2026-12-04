@@ -9,6 +9,11 @@ fn notes_in(files: &MemoryFileSystem) -> ProjectNotes {
     ProjectNotes::under(Arc::new(files.clone()), Path::new(ROOT))
 }
 
+/// A workspace with nothing in it yet.
+fn workspace() -> MemoryFileSystem {
+    MemoryFileSystem::new().with_directory(ROOT)
+}
+
 fn notes_path() -> PathBuf {
     Path::new(ROOT).join(NOTES_PATH)
 }
@@ -27,12 +32,12 @@ fn notes_are_read_through_the_host() {
         block_on(notes_in(&files).read()),
         Kept::Text("exit 3 on user errors".into())
     );
-    assert_eq!(block_on(notes_in(&MemoryFileSystem::new()).read()), Kept::Missing);
+    assert_eq!(block_on(notes_in(&workspace()).read()), Kept::Missing);
 }
 
 #[test]
 fn a_turn_that_wrote_files_but_not_the_notes_is_asked_once() {
-    let files = MemoryFileSystem::new();
+    let files = workspace();
     let mut check = block_on(NotesCheck::start(notes_in(&files)));
     assert!(!block_on(check.asks()), "nothing written yet");
     check.stepped(true);
@@ -42,7 +47,7 @@ fn a_turn_that_wrote_files_but_not_the_notes_is_asked_once() {
 
 #[test]
 fn a_turn_that_updated_the_notes_is_not_asked() {
-    let files = MemoryFileSystem::new();
+    let files = workspace();
     let mut check = block_on(NotesCheck::start(notes_in(&files)));
     check.stepped(true);
     block_on(files.write(&notes_path(), b"rules")).expect("the notes are written");
@@ -60,8 +65,7 @@ fn long_notes_are_cut_on_a_character_boundary() {
 
 #[test]
 fn notes_linked_out_of_the_workspace_are_neither_read_nor_asked_for() {
-    let files = MemoryFileSystem::new()
-        .with_directory(ROOT)
+    let files = workspace()
         .with_file("/home/me/.aws/credentials", "secret")
         .with_link(notes_path(), "/home/me/.aws/credentials");
     let mut check = block_on(NotesCheck::start(notes_in(&files)));
@@ -89,4 +93,24 @@ fn notes_too_large_to_be_notes_are_refused() {
     let huge = vec![b'a'; usize::try_from(NOTES_CEILING_BYTES).expect("fits") + 1];
     let files = MemoryFileSystem::new().with_bytes(notes_path(), huge);
     assert_eq!(block_on(notes_in(&files).read()), Kept::Refused);
+}
+
+#[test]
+fn a_dangling_notes_link_is_refused_rather_than_written_through() {
+    let files = workspace().with_link(notes_path(), "/home/me/.bashrc");
+    assert_eq!(block_on(notes_in(&files).read()), Kept::Refused);
+}
+
+#[test]
+fn a_dangling_notes_directory_link_is_refused() {
+    let files = workspace().with_link("/w/.memory", "/home/me/elsewhere");
+    assert_eq!(block_on(notes_in(&files).read()), Kept::Refused);
+}
+
+#[test]
+fn notes_not_written_yet_under_a_directory_linked_inside_the_workspace_are_missing() {
+    let files = MemoryFileSystem::new()
+        .with_directory("/w/kept")
+        .with_link("/w/.memory", "/w/kept");
+    assert_eq!(block_on(notes_in(&files).read()), Kept::Missing);
 }
