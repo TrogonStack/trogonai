@@ -41,14 +41,10 @@ MARKER = "// fix-proof: "
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 # Panics that usually mean the test lost its setup, not that an assertion caught the behaviour.
 SETUP_PANIC = re.compile(r"called `(?:Option|Result)::unwrap\(\)` on|index out of bounds|attempt to \w+ with overflow")
-STOPPING = {"deferring": False, "pending": None}
-
-
-def on_stop(signum: int, _frame: object) -> None:
-    if STOPPING["deferring"]:
-        STOPPING["pending"] = signum
-    else:
-        sys.exit(128 + signum)
+# A stop signal never raises in the handler, which could fire anywhere, even
+# halfway through restoring the files. It records the signal and kills the
+# running cargo; prove() then stops at the next safe point.
+STOPPING: dict = {"pending": None, "process": None}
 PROVEN, NOT_PROVEN, USAGE, INCONCLUSIVE = 0, 1, 2, 3
 
 
@@ -127,6 +123,9 @@ def cargo(args: list[str], timeout: float | None = None) -> Run:
         env={**os.environ, "CARGO_TERM_COLOR": "never"},
         start_new_session=True,
     )
+    STOPPING["process"] = process
+    if STOPPING["pending"] is not None:
+        kill_group(process)
     try:
         output, _ = process.communicate(timeout=timeout)
         return Run(process.returncode, output)
@@ -138,6 +137,19 @@ def cargo(args: list[str], timeout: float | None = None) -> Run:
         kill_group(process)
         process.wait()
         raise
+    finally:
+        STOPPING["process"] = None
+
+
+def on_stop(signum: int, _frame: object) -> None:
+    STOPPING["pending"] = signum
+    if STOPPING["process"] is not None:
+        kill_group(STOPPING["process"])
+
+
+def stop_if_asked() -> None:
+    if STOPPING["pending"] is not None:
+        sys.exit(128 + STOPPING["pending"])
 
 
 def kill_group(process: subprocess.Popen) -> None:
@@ -158,7 +170,17 @@ def test(crate: str, test_filter: str, timeout: float) -> Run:
 
 
 def tests_with(output: str, outcome: str) -> list[str]:
-    return re.findall(rf"^test (.+?) \.\.\. {outcome}$", output, re.MULTILINE)
+    """Tests with this outcome, named by test binary too, since two binaries can share a test name."""
+    found, binary = [], ""
+    for line in output.splitlines():
+        running = re.match(r"^\s*Running (.+?) \(", line)
+        if running:
+            binary = running.group(1)
+            continue
+        result = re.match(rf"^test (.+?) \.\.\. {outcome}$", line)
+        if result:
+            found.append(f"{binary}: {result.group(1)}" if binary else result.group(1))
+    return found
 
 
 def compile_errors(output: str) -> str:
@@ -203,17 +225,17 @@ def report(verdict: str, detail: str) -> None:
 
 
 def prove(crate: str, test_filter: str, targets: list[Target], timeout: float) -> int:
-    # Turn a hangup or terminate into SystemExit before the first cargo run, so
-    # cargo's process group is killed and the files are restored.
-    for stop in (signal.SIGTERM, signal.SIGHUP):
+    for stop in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
         signal.signal(stop, on_stop)
     print(f"fix-proof: building {crate} with the fix")
     built = build(crate)
+    stop_if_asked()
     if built.code != 0:
         report("ERROR: the crate does not build with the fix", compile_errors(built.output))
         return USAGE
     print(f"fix-proof: running tests matching '{test_filter}' with the fix")
     with_fix = test(crate, test_filter, timeout)
+    stop_if_asked()
     passed = tests_with(with_fix.output, "ok")
     if with_fix.timed_out or with_fix.code != 0:
         report("ERROR: the tests do not pass with the fix", failures(with_fix.output) or with_fix.output[-2000:])
@@ -228,21 +250,20 @@ def prove(crate: str, test_filter: str, targets: list[Target], timeout: float) -
         for target in targets:
             comment_out(target)
             print(f"fix-proof: commented out {target.path}:{target.start}-{target.end}")
+        stop_if_asked()
         print(f"fix-proof: building {crate} without the fix")
         built = build(crate)
+        stop_if_asked()
         if built.code == 0:
             print(f"fix-proof: running tests matching '{test_filter}' without the fix")
             without_fix = test(crate, test_filter, timeout)
+            stop_if_asked()
     finally:
-        # Hold a hangup or terminate until every file is back and checked.
-        STOPPING["deferring"] = True
         for path, original in originals.items():
             path.write_bytes(original)
         restored = all(path.read_bytes() == original for path, original in originals.items())
         print(f"fix-proof: restored {len(originals)} file(s)" if restored else "fix-proof: RESTORE FAILED")
-        STOPPING["deferring"] = False
-        if STOPPING["pending"] is not None:
-            sys.exit(128 + STOPPING["pending"])
+    stop_if_asked()
     if not restored:
         return USAGE
 
