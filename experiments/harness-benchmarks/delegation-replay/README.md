@@ -40,7 +40,7 @@ REPLAY_SETTINGS=/path/to/settings.json REPLAY_OUT=/path/outside/the/repo \
 ```
 
 - `REPLAY_SETTINGS` is a trogonai-agent `settings.json` that selects the provider.
-- `REPLAY_PASS_ENV` names the variables holding the provider's key (default `AGENTGATEWAY_KEY`). Each agent gets them and nothing else from the environment.
+- `REPLAY_PASS_ENV` names the variables holding the provider's key (default `AGENTGATEWAY_KEY`). Each agent gets them and nothing else from the environment, and the build steps run with them removed, so a failing build cannot print the key.
 - `REPLAY_MODEL` (default `qwen3.6-35b-a3b`), `REPLAY_ATTEMPTS` (default 3) and `REPLAY_TAG` label the run. Extra arguments go to `run.py`, for example `--case peer-exchange`.
 
 The task builds trogonai-agent with its components, `trogon-peer-mcp` and the
