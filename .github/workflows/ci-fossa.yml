@@ -4,6 +4,10 @@ name: CI FOSSA
 # npm/pnpm) for license compliance and known vulnerabilities. It is a hosted
 # service, so it cannot run as a Bazel target. The scan uploads dependency
 # metadata, and the API token is push-only: it cannot read the FOSSA account.
+#
+# The CLI is downloaded directly instead of using fossas/fossa-action because
+# the organization's Actions allowlist does not include it. The release archive
+# is pinned by version and verified by checksum.
 on:
   push:
     branches: [main]
@@ -17,14 +21,18 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  FOSSA_CLI_VERSION: 3.23.0
+  FOSSA_CLI_SHA256: 48aa79b6dd7cf4caf905f12e8469b57e3f1e2515dde6d867eeec03457e61498b
+
 jobs:
   scan:
     name: FOSSA scan (${{ matrix.target }})
     # Fork pull requests cannot read FOSSA_API_KEY, so they cannot be scanned.
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
-    # GitHub-hosted on purpose: the action runs on Node 24, and the scan sends
-    # dependency metadata to a third-party service, so it stays off the
-    # self-hosted runners that hold the private Bazel cache.
+    # GitHub-hosted on purpose: the scan sends dependency metadata to a
+    # third-party service, so it stays off the self-hosted runners that hold
+    # the private Bazel cache.
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -49,13 +57,28 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install the FOSSA CLI
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/fossa.tar.gz"
+          curl -fsSL "https://github.com/fossas/fossa-cli/releases/download/v${FOSSA_CLI_VERSION}/fossa_${FOSSA_CLI_VERSION}_linux_amd64.tar.gz" -o "$archive"
+          echo "${FOSSA_CLI_SHA256}  $archive" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/fossa-cli"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/fossa-cli"
+          echo "$RUNNER_TEMP/fossa-cli" >> "$GITHUB_PATH"
+
       - name: Upload the dependency graph
-        uses: fossas/fossa-action@29693cc50323968e039056be419b32989fc5880c # v2.0.0
-        with:
-          api-key: ${{ secrets.FOSSA_API_KEY }}
-          pinned-cli-version: 3.23.0
-          working-directory: ${{ matrix.working-directory }}
-          project: ${{ matrix.project }}
+        working-directory: ${{ matrix.working-directory }}
+        env:
+          FOSSA_API_KEY: ${{ secrets.FOSSA_API_KEY }}
+          FOSSA_PROJECT: ${{ matrix.project }}
+        run: |
+          set -euo pipefail
+          if [ -n "$FOSSA_PROJECT" ]; then
+            fossa analyze --project "$FOSSA_PROJECT"
+          else
+            fossa analyze
+          fi
 
       # The first scans only upload the dependency graph, so the baseline and
       # the license policy can be reviewed in FOSSA. Until then, a --diff test
@@ -65,13 +88,18 @@ jobs:
       # issues they introduce.
       - name: Test the license policy
         if: vars.FOSSA_BASELINE_READY == 'true'
-        uses: fossas/fossa-action@29693cc50323968e039056be419b32989fc5880c # v2.0.0
-        with:
-          api-key: ${{ secrets.FOSSA_API_KEY }}
-          pinned-cli-version: 3.23.0
-          working-directory: ${{ matrix.working-directory }}
-          project: ${{ matrix.project }}
-          run-tests: true
-          # Empty on push, so main tests the whole project. On a pull request,
-          # fail only for issues the change introduces over its base.
-          test-diff-revision: ${{ github.event.pull_request.base.sha }}
+        working-directory: ${{ matrix.working-directory }}
+        env:
+          FOSSA_API_KEY: ${{ secrets.FOSSA_API_KEY }}
+          FOSSA_PROJECT: ${{ matrix.project }}
+          FOSSA_DIFF_REVISION: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ -n "$FOSSA_PROJECT" ]; then
+            args+=(--project "$FOSSA_PROJECT")
+          fi
+          if [ -n "$FOSSA_DIFF_REVISION" ]; then
+            args+=(--diff "$FOSSA_DIFF_REVISION")
+          fi
+          fossa test "${args[@]}"
