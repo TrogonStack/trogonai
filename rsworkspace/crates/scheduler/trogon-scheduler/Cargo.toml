@@ -81,3 +81,7 @@ required-features = ["postgres"]
 name = "postgres_projector_e2e"
 path = "tests/postgres_projector_e2e.rs"
 required-features = ["postgres"]
+
+# The watchdog removes this crate's test containers when a test run is killed; it builds only on Unix.
+[target.'cfg(unix)'.dev-dependencies]
+testcontainers-modules = { workspace = true, features = ["watchdog"] }
