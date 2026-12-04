@@ -39,7 +39,7 @@ fn a_turn_opens_with_the_notes_earlier_sessions_kept() {
 
 #[test]
 fn an_answer_after_changes_that_left_the_notes_alone_goes_back_once() {
-    let files = MemoryFileSystem::new();
+    let files = MemoryFileSystem::new().with_directory("/w");
     let (rig, requests) = run(&keeping(&files), vec![changed(), done("all done"), done("still done")]);
 
     assert_eq!(mentions(&requests, &update_note()), [0, 0, 1]);
@@ -50,7 +50,7 @@ fn an_answer_after_changes_that_left_the_notes_alone_goes_back_once() {
 
 #[test]
 fn a_turn_that_changed_nothing_is_not_asked_for_notes() {
-    let files = MemoryFileSystem::new();
+    let files = MemoryFileSystem::new().with_directory("/w");
     let (rig, requests) = run(&keeping(&files), vec![done("hello")]);
 
     assert_eq!(requests.len(), 1);

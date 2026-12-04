@@ -112,6 +112,22 @@ fn tool_call(span: u8, outcome: ToolOutcome) -> Record {
         call_id: "call-1".to_owned(),
         kind: ToolKind::Builtin,
         outcome,
+        skill: None,
+    })
+}
+
+/// A `skill` call that loaded `code-review`, or read `resource` of it.
+fn skill_call(span: u8, resource: Option<&str>) -> Record {
+    let Record::ToolCall(call) = tool_call(span, ToolOutcome::Succeeded) else {
+        unreachable!("a tool call");
+    };
+    Record::ToolCall(ToolCall {
+        tool: "skill".to_owned(),
+        skill: Some(crate::model::SkillUse {
+            name: "code-review".to_owned(),
+            resource: resource.map(str::to_owned),
+        }),
+        ..call
     })
 }
 
@@ -246,6 +262,7 @@ fn a_turn_becomes_one_trace_of_a_root_a_request_and_a_tool_call() {
         string(&tool.attributes, "gen_ai.tool.type").as_deref(),
         Some("function")
     );
+    assert_eq!(string(&tool.attributes, "gen_ai.skill.name"), None);
 
     let request = ExportTraceServiceRequest::decode(outgoing.traces[0].0.as_slice()).unwrap();
     let resource = request.resource_spans[0].resource.as_ref().unwrap();
@@ -256,6 +273,61 @@ fn a_turn_becomes_one_trace_of_a_root_a_request_and_a_tool_call() {
     let scope = &request.resource_spans[0].scope_spans[0];
     assert_eq!(scope.scope.as_ref().unwrap().name, "trogonai-harness");
     assert_eq!(scope.schema_url, crate::conventions::SCHEMA_URL);
+}
+
+#[test]
+fn a_call_that_loaded_a_skill_is_named_for_it_and_carries_its_name() {
+    let mut exporter = Exporter::new(config(), 0);
+
+    let outgoing = exporter.take(vec![skill_call(3, None)], SECOND);
+
+    let spans = spans_of(&outgoing);
+    assert_eq!(spans.len(), 1);
+    assert_eq!(spans[0].name, "execute_tool skill code-review");
+    assert_eq!(
+        string(&spans[0].attributes, "gen_ai.skill.name").as_deref(),
+        Some("code-review")
+    );
+    assert_eq!(string(&spans[0].attributes, "gen_ai.skill.resource.name"), None);
+    assert_eq!(
+        string(&spans[0].attributes, "gen_ai.tool.name").as_deref(),
+        Some("skill")
+    );
+    // The conventions put the skill's name on the span only, not on the metric.
+    let metrics = metrics_of(&outgoing);
+    let duration = named(&metrics, "gen_ai.execute_tool.duration");
+    let Some(metric::Data::Histogram(histogram)) = &duration.data else {
+        unreachable!("the duration is a histogram");
+    };
+    assert!(
+        histogram
+            .data_points
+            .iter()
+            .flat_map(|point| &point.attributes)
+            .all(|pair| pair.key != "gen_ai.skill.name")
+    );
+}
+
+#[test]
+fn a_read_of_a_skill_resource_is_named_for_the_skill_and_the_resource() {
+    let mut exporter = Exporter::new(config(), 0);
+
+    let outgoing = exporter.take(vec![skill_call(3, Some("references/review_policy.md"))], SECOND);
+
+    let spans = spans_of(&outgoing);
+    assert_eq!(spans.len(), 1);
+    assert_eq!(
+        spans[0].name, "execute_tool skill code-review references/review_policy.md",
+        "the conventions' `read_skill_resource` refinement never names it for the skill alone"
+    );
+    assert_eq!(
+        string(&spans[0].attributes, "gen_ai.skill.name").as_deref(),
+        Some("code-review")
+    );
+    assert_eq!(
+        string(&spans[0].attributes, "gen_ai.skill.resource.name").as_deref(),
+        Some("references/review_policy.md")
+    );
 }
 
 #[test]

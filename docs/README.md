@@ -4,6 +4,9 @@ Browse the [documentation home](./index.md) for the full project navigation.
 Documents distinguish proposed architecture, normative contract reference and
 runtime acceptance evidence.
 
+Explore [the TrogonAI stack](./stack.md) for the tools that model behavior,
+execute decisions, store events, deploy services, and observe them.
+
 ## Protocols
 
 - Understand [how A2A, ACP and MCP fit together](./architecture/agent-protocols.md).
@@ -25,7 +28,8 @@ contract that other systems consume.
 
 ## Board
 
-- Explore the [Board product](./product/board.md).
+- See how a release team uses [Board](./product/board.md) to triage issues and review worker results.
+- [Hand an issue to a worker](./get-started/board/first-worker-handoff.md) and read its answer in the issue discussion.
 - See how Board uses [JetStream and tenant identity](./architecture/board.md).
 - Follow the [tenant setup and authenticated smoke test](./how-to/board/run-for-a-tenant.md).
 - Configure the [protocol compatibility mount](./how-to/board/protocol-compatibility.md).

@@ -18,6 +18,7 @@ pub mod nats;
 pub mod req_id;
 pub mod session_id;
 pub(crate) mod telemetry;
+pub(crate) mod update_feed_handle;
 pub mod wire;
 
 pub use acp_prefix::{AcpPrefix, AcpPrefixError};

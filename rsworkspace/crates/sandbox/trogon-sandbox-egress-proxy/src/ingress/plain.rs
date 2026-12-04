@@ -564,17 +564,23 @@ impl Ingress {
                 .map(RelayedBody::unscanned),
         };
         let relayed_body = flush_relayed_body(&mut upstream, relayed_body).await;
-        if let Some(records) = tls_intercept.flow_records(
+        let records = tls_intercept.flow_records(
             AllowedDestination::admitted(&target, &dest, *allowed_by),
             EgressCarriage::Plain,
-        ) {
+        );
+        if let Some(records) = &records {
             let streamed = relayed_body.as_ref().ok().map(|body| &body.substituted);
             records
                 .request(method.as_str(), &parsed.target, &parsed.substituted, streamed, None)
                 .await;
         }
         match relayed_body {
-            Ok(body) => sent += body.sent,
+            Ok(body) => {
+                sent += body.sent;
+                if let Some(records) = &records {
+                    records.sent(sent);
+                }
+            }
             Err(HttpInterceptError::UpstreamWrite(err)) => {
                 return Step::End(bad_gateway(client, answered, target, dest.reported_ip(), err).await);
             }

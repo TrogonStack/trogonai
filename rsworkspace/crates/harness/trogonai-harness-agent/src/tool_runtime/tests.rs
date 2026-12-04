@@ -5,7 +5,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures_executor::block_on;
 use trogonai_harness_contracts::{
-    AllowAll, PermissionMode, PermissionTarget, Tool, ToolError, ToolObservations, ToolOutcome, ToolRisk, ToolSpec,
+    AllowAll, ModelContentKind, PermissionMode, PermissionTarget, Tool, ToolError, ToolObservations, ToolOutcome,
+    ToolRisk, ToolSpec,
 };
 use trogonai_harness_host::Host;
 use trogonai_harness_host::memory::{FixedClock, MemoryFileSystem, memory_host};
@@ -384,6 +385,15 @@ fn what_a_call_reported_on_its_way_out_is_read_off_the_result() {
         !result.finish_turn,
         "a call that reported something is still an ordinary step"
     );
+}
+
+#[test]
+fn a_complete_skill_reaches_the_transcript_builder_as_one() {
+    let fixtures = Fixtures::with(Probe::new("probe").answering(ToolOutcome::text("the skill").as_complete_skill()));
+
+    let result = run(&fixtures, "probe", &[]);
+
+    assert_eq!(result.model_content_kind, ModelContentKind::CompleteSkill);
 }
 
 #[test]

@@ -351,14 +351,23 @@ fn replaced_directory_is_left_untouched_for_operator_recovery() -> TestResult {
     let proof = reservation.path.join("retained");
     fs::write(&proof, "replacement directory")?;
 
-    assert!(matches!(
-        pool.release(reservation.id),
-        Err(SlotError::DirectoryChanged(_))
-    ));
-    assert!(matches!(
-        pool.hold_for_mount(&reservation.path, reservation.id),
-        Err(SlotError::DirectoryChanged(_))
-    ));
+    let identity = |path: &Path| {
+        fs::metadata(path).map(|metadata| (metadata.dev(), metadata.ino(), metadata.uid(), metadata.mode()))
+    };
+    let released = pool.release(reservation.id);
+    assert!(
+        matches!(&released, Err(SlotError::DirectoryChanged(_))),
+        "release returned {released:?}; original (dev, ino, uid, mode)={:?}; replacement={:?}",
+        identity(&original),
+        identity(&reservation.path)
+    );
+    let mounted = pool.hold_for_mount(&reservation.path, reservation.id).map(|_| ());
+    assert!(
+        matches!(&mounted, Err(SlotError::DirectoryChanged(_))),
+        "hold_for_mount returned {mounted:?}; original (dev, ino, uid, mode)={:?}; replacement={:?}",
+        identity(&original),
+        identity(&reservation.path)
+    );
     assert!(proof.is_file());
     assert!(original.join(".git").is_dir());
     Ok(())

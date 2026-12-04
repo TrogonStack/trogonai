@@ -137,7 +137,8 @@ impl<D: 'static> StreamProducer<D> for NativeEventProducer {
         mut destination: Destination<'a, Self::Item, Self::Buffer>,
         finish: bool,
     ) -> Poll<Result<StreamResult, wasmtime::Error>> {
-        let capacity = destination.remaining(&mut store).unwrap_or(1);
+        // `None` is a host reader, which takes whatever is written.
+        let capacity = destination.remaining(&mut store)?.unwrap_or(1);
         match self.poll_step(cx, capacity, finish) {
             Poll::Pending => Poll::Pending,
             Poll::Ready(ProducerStep::Item(item)) => {

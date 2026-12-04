@@ -89,6 +89,7 @@ const fn purpose_in(purpose: types::ModelPurpose) -> ModelPurpose {
         types::ModelPurpose::Vision => ModelPurpose::Vision,
         types::ModelPurpose::Title => ModelPurpose::Title,
         types::ModelPurpose::PermissionReview => ModelPurpose::PermissionReview,
+        types::ModelPurpose::WebSearch => ModelPurpose::WebSearch,
         types::ModelPurpose::Auxiliary => ModelPurpose::Auxiliary,
     }
 }
@@ -180,6 +181,11 @@ fn record_in(record: types::TelemetryRecord) -> Option<TelemetryRecord> {
             call_id: ToolCallId::new(call.call_id).ok()?,
             kind: kind_in(call.kind),
             outcome: tool_outcome_in(call.outcome),
+            // What the component reports leaves the machine: only names a
+            // skill could have are kept, never a host path.
+            skill: call
+                .skill
+                .and_then(|skill| trogonai_harness_skills::skill_use(&skill.name, skill.resource.as_deref())),
         }),
         types::TelemetryRecord::NetworkCall(call) => {
             TelemetryRecord::NetworkCall(NetworkCallRecord {

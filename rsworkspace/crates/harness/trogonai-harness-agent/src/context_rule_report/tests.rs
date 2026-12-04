@@ -3,7 +3,7 @@ use std::path::Path;
 use super::relative_path;
 
 const ROOT: &str = "/home/dev/repo";
-const HOME: Option<&str> = Some("/home/dev");
+const HOME: &[&str] = &["/home/dev"];
 
 #[test]
 fn a_file_inside_the_workspace_is_relative_to_it() {
@@ -39,10 +39,7 @@ fn a_file_anywhere_else_keeps_only_its_name() {
         relative_path("/srv/build/AGENTS.md", Path::new(ROOT), HOME),
         "AGENTS.md"
     );
-    assert_eq!(
-        relative_path("/srv/build/AGENTS.md", Path::new(ROOT), None),
-        "AGENTS.md"
-    );
+    assert_eq!(relative_path("/srv/build/AGENTS.md", Path::new(ROOT), &[]), "AGENTS.md");
 }
 
 #[test]
@@ -76,7 +73,7 @@ fn a_relative_or_climbing_path_keeps_only_its_name() {
 #[test]
 fn a_root_home_or_workspace_names_no_location() {
     assert_eq!(
-        relative_path("/srv/build/AGENTS.md", Path::new(ROOT), Some("/")),
+        relative_path("/srv/build/AGENTS.md", Path::new(ROOT), &["/"]),
         "AGENTS.md"
     );
     assert_eq!(relative_path("/srv/build/AGENTS.md", Path::new("/"), HOME), "AGENTS.md");
@@ -85,4 +82,17 @@ fn a_root_home_or_workspace_names_no_location() {
 #[test]
 fn home_itself_is_a_tilde() {
     assert_eq!(relative_path("/home/dev", Path::new(ROOT), HOME), "~");
+}
+
+#[test]
+fn a_file_under_any_spelling_of_home_starts_at_home() {
+    let homes = ["/private/home/dev", "/home/dev"];
+    assert_eq!(
+        relative_path(
+            "/private/home/dev/.trogonai-agent/AGENTS.md",
+            Path::new("/srv/repo"),
+            &homes
+        ),
+        "~/.trogonai-agent/AGENTS.md"
+    );
 }

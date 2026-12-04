@@ -23,10 +23,10 @@ NAMES = [
     "reference-mcp-server", "herdr-hook", "otlp-exporter", "wasi-p3-proof", "script-sandbox",
 ]
 # TASK is .config/mise/tasks/github/workflows/ci-cargo/<task>; the product
-# list must match what the build task ships.
+# list must match what the build task (harness:components-build) ships.
 built_names = set(re.findall(
     r"target/components/(trogonai-[a-z0-9-]+\.wasm)",
-    (TASK.parents[3] / "harness/components").read_text(),
+    (TASK.parents[3] / "harness/components-build").read_text(),
 ))
 expected_names = {"trogonai-" + name + ".wasm" for name in NAMES}
 assert built_names == expected_names, (

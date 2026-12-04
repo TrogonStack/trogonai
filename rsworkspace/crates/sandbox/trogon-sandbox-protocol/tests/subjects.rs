@@ -1,7 +1,8 @@
 //! Subject builders, filters and parsers.
 
 use trogon_sandbox_contract::{
-    CredentialProvider, Digest, ExecutionId, LeaseId, ProviderKind, SnapshotTagName, TenantId, TerminalId, WorkerId,
+    CredentialProvider, Digest, ExecutionId, HoldId, LeaseId, ProviderKind, SnapshotTagName, TenantId, TerminalId,
+    WorkerId,
 };
 use trogon_sandbox_protocol::UnknownProviderKindError;
 use trogon_sandbox_protocol::subjects::*;
@@ -249,6 +250,26 @@ fn every_lease_filter_matches_its_subject_shape() -> TestResult {
             .ok_or_else(|| format!("{filter} ends with a wildcard"))?;
         assert_eq!(subject, format!("{stem}01JTEST"));
     }
+    Ok(())
+}
+
+#[test]
+fn held_verdicts_are_addressed_per_lease_and_hold() -> TestResult {
+    let lease = LeaseId::new("01JTEST".to_string());
+    let hold = HoldId::new("h-1")?;
+    assert_eq!(egress_held_verdict(&lease, &hold), "sandbox.egress.held.01JTEST.h-1");
+    assert_eq!(egress_held_verdicts(&lease), "sandbox.egress.held.01JTEST.*");
+    let stem = EGRESS_HELD_VERDICT_FILTER
+        .strip_suffix('>')
+        .ok_or("the held verdict filter ends with >")?;
+    assert!(egress_held_verdict(&lease, &hold).starts_with(stem));
+    assert_eq!(
+        parse_egress_held_verdict(&egress_held_verdict(&lease, &hold)),
+        Some((lease.clone(), hold))
+    );
+    assert_eq!(parse_egress_held_verdict("sandbox.egress.held.01JTEST"), None);
+    assert_eq!(parse_egress_held_verdict("sandbox.egress.held.01JTEST.a.b"), None);
+    assert_eq!(parse_egress_held_verdict("sandbox.egress.record.01JTEST.h-1"), None);
     Ok(())
 }
 

@@ -52,6 +52,7 @@ pub mod recovery;
 pub mod result;
 pub mod secret;
 pub mod service_tier;
+pub mod skill_use;
 pub mod span;
 pub mod subagent;
 pub mod subagent_status;

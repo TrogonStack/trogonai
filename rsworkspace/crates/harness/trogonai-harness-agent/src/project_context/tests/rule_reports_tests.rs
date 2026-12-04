@@ -150,3 +150,20 @@ fn a_rule_dropped_for_the_total_limit_does_not_make_a_later_pass_deliver_again()
 
     assert_eq!(again.content, None, "everything that fit was already shown");
 }
+
+#[test]
+fn a_global_rule_under_a_linked_home_still_starts_at_home() {
+    let files = MemoryFileSystem::new()
+        .with_file("/data/dev/.trogonai-agent/AGENTS.md", "Always sign your commits.\n")
+        .with_file("/data/dev/repo/AGENTS.md", "Run the tests before pushing.\n")
+        .with_link("/home/dev", "/data/dev");
+
+    let context = gather(files, Some(HOME), &[], &ContextLimits::default());
+
+    assert_eq!(
+        paths(&context.rule_reports)[0],
+        ("~/.trogonai-agent/AGENTS.md", "loaded"),
+        "{:?}",
+        context.rule_reports
+    );
+}

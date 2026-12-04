@@ -143,6 +143,19 @@ impl WasiHttpHooks for CollectorGrant {
     }
 }
 
+/// Makes the workspace's TLS provider the process default, unless one is set.
+///
+/// The exporter's HTTPS goes through `wasmtime-wasi-http`, which builds its
+/// client from the process default. Two providers are compiled in (`ureq`
+/// brings `ring`, the workspace `aws-lc-rs`), so rustls will not pick one on
+/// its own and the first HTTPS export panicked.
+fn install_tls_provider() {
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        // Losing a race to another installer leaves a default all the same.
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    }
+}
+
 /// Where and how the exporter sends.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExporterConfig {
@@ -511,6 +524,7 @@ impl OtlpExport {
     /// [`OtlpExportError::Thread`] when the thread cannot start.
     pub fn start(bytes: Vec<u8>, config: ExporterConfig, tracer: Arc<Tracer>) -> Result<Arc<Self>, OtlpExportError> {
         CollectorGrant::for_endpoints(config.endpoints()).map_err(OtlpExportError::Endpoint)?;
+        install_tls_provider();
         let engine = exporter_engine()?;
         let (queue, records) = tokio::sync::mpsc::channel(BUFFERED_RECORDS);
         let counts = Arc::new(ExportCounts::default());
@@ -794,6 +808,7 @@ const fn purpose_out(purpose: ModelPurpose) -> types::ModelPurpose {
         ModelPurpose::Vision => types::ModelPurpose::Vision,
         ModelPurpose::Title => types::ModelPurpose::Title,
         ModelPurpose::PermissionReview => types::ModelPurpose::PermissionReview,
+        ModelPurpose::WebSearch => types::ModelPurpose::WebSearch,
         ModelPurpose::Auxiliary => types::ModelPurpose::Auxiliary,
     }
 }
@@ -885,6 +900,10 @@ pub fn record_out(record: &TelemetryRecord) -> types::TelemetryRecord {
             call_id: call.call_id.as_str().to_owned(),
             kind: kind_out(call.kind),
             outcome: tool_outcome_out(call.outcome),
+            skill: call.skill.as_ref().map(|skill| types::SkillUse {
+                name: skill.name.clone(),
+                resource: skill.resource.clone(),
+            }),
         }),
         TelemetryRecord::NetworkCall(call) => types::TelemetryRecord::NetworkCall(types::NetworkCall {
             span: position_out(&call.span),

@@ -7,4 +7,12 @@ pub enum NetworkPolicyValidationError {
         #[source]
         source: regex::Error,
     },
+    #[error("the policy has {count} {list}, more than the {max} allowed")]
+    TooManyEntries {
+        list: &'static str,
+        count: usize,
+        max: usize,
+    },
+    #[error("{0}. Remove it.")]
+    ShadowedRule(trogon_sandbox_contract::ShadowedRule),
 }

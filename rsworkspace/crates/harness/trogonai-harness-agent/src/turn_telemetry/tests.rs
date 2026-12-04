@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 use trogonai_harness_host::memory::FixedClock;
 use trogonai_harness_telemetry::CapturingTelemetrySink;
-use trogonai_harness_types::{ToolCallId, ToolName};
+use trogonai_harness_types::{ToolCallId, ToolName, ToolUsage};
 
 use super::*;
 use trogonai_harness_types::web::{ToolNetworkCall, ToolNetworkCallKind};
@@ -76,7 +76,7 @@ fn a_tool_served_by_an_mcp_server_is_reported_as_one() {
     let mcp = call("searched");
 
     turn.tool_started(&mcp);
-    turn.tool_finished(&mcp, ToolOutcome::Succeeded, TraceContext::new());
+    turn.tool_finished(&mcp, ToolOutcome::Succeeded, None, TraceContext::new());
 
     let TelemetryRecord::ToolCall(record) = &sink.records()[0] else {
         unreachable!("the only record is the call");
@@ -143,7 +143,7 @@ fn the_span_a_tool_call_hands_on_is_the_span_its_record_carries() {
 
     let handed_on = turn.tool_started(&traced);
     assert_eq!(turn.tool_span(&traced.id), Some(handed_on));
-    turn.tool_finished(&traced, ToolOutcome::Succeeded, TraceContext::new());
+    turn.tool_finished(&traced, ToolOutcome::Succeeded, None, TraceContext::new());
 
     let TelemetryRecord::ToolCall(record) = &sink.records()[0] else {
         unreachable!("the only record is the call");
@@ -218,7 +218,7 @@ fn a_request_a_tool_sent_hangs_under_its_call_even_after_the_call_ended() {
     let (turn, sink) = turn();
     let fetch = call("fetch");
     let tool_span = turn.tool_started(&fetch);
-    turn.tool_finished(&fetch, ToolOutcome::Succeeded, TraceContext::new());
+    turn.tool_finished(&fetch, ToolOutcome::Succeeded, None, TraceContext::new());
     let mut sent = ToolNetworkCall::new(
         ToolNetworkCallKind::WebFetch,
         SystemTime::UNIX_EPOCH,
@@ -324,4 +324,58 @@ fn a_file_left_out_is_reported_once_a_turn_however_many_steps_find_it() {
     };
     turn.context_rules(&[capped], ContextRuleLoadReason::ToolTarget, TraceContext::new());
     assert_eq!(sink.records().len(), 5, "a new reason for the same file is reported");
+}
+
+#[test]
+fn a_search_a_model_answered_is_also_reported_as_a_web_search_model_call() {
+    let (turn, sink) = turn();
+    let search = call("web_search");
+    let tool_span = turn.tool_started(&search);
+    let mut sent = ToolNetworkCall::new(
+        ToolNetworkCallKind::WebSearch,
+        SystemTime::UNIX_EPOCH,
+        Duration::from_millis(900),
+    );
+    sent.status = Some(200);
+    sent.model = Some("search-worker".to_owned());
+    sent.usage = Some(ToolUsage {
+        input_tokens: 40,
+        output_tokens: 12,
+        web_search_requests: 1,
+    });
+    sent.stop_reason = Some("end_turn".to_owned());
+
+    turn.network_call(&search.id, &sent, TraceContext::new());
+
+    let records = sink.records();
+    let [TelemetryRecord::ModelCall(model), TelemetryRecord::NetworkCall(request)] = records.as_slice() else {
+        unreachable!("a model call and a network call were reported: {records:?}");
+    };
+    assert_eq!(model.purpose, SpanPurpose::WebSearch);
+    assert_eq!(model.requested_model, "search-worker");
+    assert_eq!(model.span.parent, Some(tool_span.span_id));
+    assert_ne!(model.span.context.span_id, request.span.context.span_id);
+    assert_eq!(model.finish_reason.as_deref(), Some("end_turn"));
+    let usage = model.usage.expect("the worker's usage is reported");
+    assert_eq!((usage.input_tokens, usage.output_tokens), (Some(40), Some(12)));
+}
+
+#[test]
+fn a_request_no_model_answered_is_only_a_network_call() {
+    let (turn, sink) = turn();
+    let fetch = call("fetch");
+    turn.tool_started(&fetch);
+    let sent = ToolNetworkCall::new(
+        ToolNetworkCallKind::WebFetch,
+        SystemTime::UNIX_EPOCH,
+        Duration::from_millis(40),
+    );
+
+    turn.network_call(&fetch.id, &sent, TraceContext::new());
+
+    let records = sink.records();
+    assert!(
+        matches!(records.as_slice(), [TelemetryRecord::NetworkCall(_)]),
+        "{records:?}"
+    );
 }
