@@ -1,0 +1,73 @@
+use std::time::{Duration, SystemTime};
+
+use bytes::Bytes;
+use trogon_sandbox_contract::SnapshotDeleted;
+use trogon_sandbox_protocol::subjects::SNAPSHOT_DELETED;
+
+use super::remove_accounted_snapshot::finish_deletion;
+use crate::bus::BrokerBus;
+use crate::snapshot_accounting::SnapshotAccountingStore;
+use crate::snapshot_accounting::SnapshotDeletionClaim;
+use crate::snapshot_catalog::ArtifactDeleter;
+use crate::snapshot_live::LiveSnapshotStore;
+
+/// Finishes the snapshot deletions whose claim has been pending `stale_after`: the broker that claimed one crashed, or
+/// its registry delete got no answer, and until it finishes the tenant can capture no snapshot. `stale_after` must
+/// outlast any registry delete still in flight, so a delete that lands late cannot hit a digest pushed again.
+/// Returns how many it finished.
+pub async fn resume_stale_deletions(
+    accounting: &SnapshotAccountingStore,
+    live: &dyn LiveSnapshotStore,
+    deleter: &dyn ArtifactDeleter,
+    bus: &dyn BrokerBus,
+    now: SystemTime,
+    stale_after: Duration,
+) -> usize {
+    let stale = match accounting.stale_deletions(now, stale_after).await {
+        Ok(stale) => stale,
+        Err(refusal) => {
+            tracing::warn!(error = ?refusal, "could not read stale snapshot deletions");
+            return 0;
+        }
+    };
+    let mut finished = 0;
+    for claim in stale {
+        let (tenant, digest) = (claim.tenant.clone(), claim.reference.digest.clone());
+        // Another broker sweeps the same claims; only the one whose takeover lands may delete.
+        let claim = match accounting.take_over_deletion(&claim, now).await {
+            Ok(Some(claim)) => claim,
+            Ok(None) => continue,
+            Err(refusal) => {
+                tracing::warn!(tenant = %tenant.as_str(), digest = %digest, error = ?refusal, "could not take over a stale snapshot deletion");
+                continue;
+            }
+        };
+        match finish_deletion(accounting, live, deleter, claim).await {
+            Ok(completed) => {
+                finished += 1;
+                publish_snapshot_deleted(bus, &completed).await;
+            }
+            Err(error) => {
+                tracing::warn!(tenant = %tenant.as_str(), digest = %digest, %error, "stale snapshot deletion remains pending");
+            }
+        }
+    }
+    finished
+}
+
+/// Announces a finished snapshot deletion so other brokers drop it from their catalogs and live sets.
+pub(crate) async fn publish_snapshot_deleted(bus: &dyn BrokerBus, claim: &SnapshotDeletionClaim) {
+    let event = SnapshotDeleted {
+        digest: claim.reference.digest.clone(),
+        tenant: claim.tenant.clone(),
+        bytes: claim.entry.bytes,
+        generation: Some(claim.generation.clone()),
+    };
+    let published = match serde_json::to_vec(&event) {
+        Ok(payload) => bus.publish(SNAPSHOT_DELETED, Bytes::from(payload)).await,
+        Err(error) => Err(error.into()),
+    };
+    if let Err(error) = published {
+        tracing::warn!(tenant = %claim.tenant.as_str(), digest = %claim.reference.digest, %error, "could not publish snapshot_deleted");
+    }
+}

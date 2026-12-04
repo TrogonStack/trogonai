@@ -268,3 +268,108 @@ async fn a_deletion_that_got_no_answer_keeps_its_claim() -> Result<(), Box<dyn s
     );
     Ok(())
 }
+
+/// Records the subjects it was asked to publish.
+#[derive(Default)]
+struct PublishedSubjects(std::sync::Mutex<Vec<String>>);
+
+#[async_trait::async_trait]
+impl crate::bus::BrokerBus for PublishedSubjects {
+    async fn request(&self, _subject: &str, _payload: bytes::Bytes) -> anyhow::Result<bytes::Bytes> {
+        Err(anyhow::anyhow!("no requests expected"))
+    }
+
+    async fn publish(&self, subject: &str, _payload: bytes::Bytes) -> anyhow::Result<()> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(subject.to_owned());
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_deletion_left_pending_is_finished_once_it_is_stale() -> Result<(), Box<dyn std::error::Error>> {
+    let live = InMemoryLiveSnapshotStore::new();
+    let quota = InMemoryQuotaStore::new();
+    let event = sample_event(&quota, 500).await?;
+    handle_snapshot_published(live.as_ref(), &quota, event.clone(), SnapshotCaps::default()).await;
+    let store = quota.snapshot_store().ok_or("snapshot store")?;
+    let deleter = FlakyDeleter(AtomicBool::new(true), || {
+        trogon_sandbox_oci::OciError::Unanswered("timed out".to_owned())
+    });
+    let bus = PublishedSubjects::default();
+    let stale_after = std::time::Duration::from_secs(600);
+    let first = remove_accounted_snapshot(&store, live.as_ref(), &deleter, &event.tenant, &event.digest).await;
+    assert!(first.is_err(), "{first:?}");
+
+    // A fresh claim may still have its delete in flight, so it is left alone.
+    let now = std::time::SystemTime::now();
+    assert_eq!(
+        resume_stale_deletions(&store, live.as_ref(), &deleter, &bus, now, stale_after).await,
+        0
+    );
+    assert!(
+        store
+            .reserve(&event.tenant, &LeaseId::new("next"), "early")
+            .await
+            .is_err()
+    );
+
+    let later = now + stale_after;
+    assert_eq!(
+        resume_stale_deletions(&store, live.as_ref(), &deleter, &bus, later, stale_after).await,
+        1
+    );
+    assert!(live.get(&event.digest).await?.is_none());
+    let record = quota.quota_record(&event.tenant).await?.ok_or("not found")?;
+    assert_eq!((record.snapshot.count_used, record.snapshot.bytes_used), (0, 0));
+    assert!(
+        store
+            .reserve(&event.tenant, &LeaseId::new("next"), "after")
+            .await
+            .is_ok()
+    );
+    assert_eq!(
+        *bus.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+        vec![trogon_sandbox_protocol::subjects::SNAPSHOT_DELETED.to_owned()]
+    );
+    assert_eq!(
+        resume_stale_deletions(&store, live.as_ref(), &deleter, &bus, later, stale_after).await,
+        0
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_one_broker_takes_over_a_stale_deletion() -> Result<(), Box<dyn std::error::Error>> {
+    let live = InMemoryLiveSnapshotStore::new();
+    let quota = InMemoryQuotaStore::new();
+    let event = sample_event(&quota, 500).await?;
+    handle_snapshot_published(live.as_ref(), &quota, event.clone(), SnapshotCaps::default()).await;
+    let store = quota.snapshot_store().ok_or("snapshot store")?;
+    let claim = store
+        .claim_delete(&event.tenant, &event.digest)
+        .await
+        .accepted()?
+        .ok_or("no claim")?;
+    let later = claim.claimed_at + std::time::Duration::from_secs(600);
+
+    let taken = store
+        .take_over_deletion(&claim, later)
+        .await
+        .accepted()?
+        .ok_or("not taken")?;
+    assert_eq!(taken.claimed_at, later);
+    // A second broker that read the same stale claim loses: its copy no longer matches.
+    assert!(store.take_over_deletion(&claim, later).await.accepted()?.is_none());
+    // The takeover restarts the stale window, so the claim is not stale again yet.
+    assert!(
+        store
+            .stale_deletions(later, std::time::Duration::from_secs(600))
+            .await
+            .accepted()?
+            .is_empty()
+    );
+    Ok(())
+}

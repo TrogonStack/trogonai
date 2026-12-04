@@ -2,11 +2,9 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use bytes::Bytes;
 use tokio::sync::Mutex;
 use tracing::{info, warn};
-use trogon_sandbox_contract::{Digest, SnapshotDeleted, SnapshotKvRecord, TenantId};
-use trogon_sandbox_protocol::subjects::SNAPSHOT_DELETED;
+use trogon_sandbox_contract::{Digest, SnapshotKvRecord, TenantId};
 
 use super::artifact_deleter::ArtifactDeleter;
 use super::artifact_lister::ArtifactLister;
@@ -165,19 +163,6 @@ impl CatalogSweeper {
     }
 
     async fn publish_deleted(&self, claim: &crate::snapshot_accounting::SnapshotDeletionClaim) {
-        let tenant = &claim.tenant;
-        let digest = &claim.reference.digest;
-        let event = SnapshotDeleted {
-            digest: digest.clone(),
-            tenant: tenant.clone(),
-            bytes: claim.entry.bytes,
-            generation: Some(claim.generation.clone()),
-        };
-        let Ok(payload) = serde_json::to_vec(&event) else {
-            return;
-        };
-        if let Err(e) = self.bus.publish(SNAPSHOT_DELETED, Bytes::from(payload)).await {
-            warn!(tenant = %tenant.as_str(), digest = %digest, error = %e, "snapshot catalog sweep: failed to publish snapshot_deleted");
-        }
+        crate::snapshot_tracker::publish_snapshot_deleted(self.bus.as_ref(), claim).await;
     }
 }

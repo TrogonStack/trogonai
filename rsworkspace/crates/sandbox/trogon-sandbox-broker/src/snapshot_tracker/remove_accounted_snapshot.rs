@@ -32,6 +32,16 @@ pub async fn remove_accounted_snapshot(
     if claim.reference.repository != trogon_sandbox_protocol::snapshot_repository_for_tenant(tenant) {
         return Err(SnapshotRemovalError::LegacyRepository);
     }
+    finish_deletion(accounting, live, deleter, claim).await.map(Some)
+}
+
+/// Deletes a claimed snapshot from the registry, then completes its accounting and drops it from the live set.
+pub(super) async fn finish_deletion(
+    accounting: &SnapshotAccountingStore,
+    live: &dyn LiveSnapshotStore,
+    deleter: &dyn ArtifactDeleter,
+    claim: SnapshotDeletionClaim,
+) -> Result<SnapshotDeletionClaim, SnapshotRemovalError> {
     if let Err(error) = deleter.delete(&claim.reference).await {
         // A delete the registry refused, or never received, did not happen, so the claim is released: holding it would
         // refuse every later deletion of this digest and every capture for the tenant. A delete that got no answer
@@ -39,7 +49,7 @@ pub async fn remove_accounted_snapshot(
         if !error.may_have_applied()
             && let Err(refusal) = accounting.release_delete(&claim).await
         {
-            tracing::warn!(error = ?refusal, digest = %digest, "could not release a failed snapshot deletion claim");
+            tracing::warn!(error = ?refusal, digest = %claim.reference.digest, "could not release a failed snapshot deletion claim");
         }
         return Err(error.into());
     }
@@ -47,7 +57,7 @@ pub async fn remove_accounted_snapshot(
         .complete_delete(&claim)
         .await
         .map_err(SnapshotRemovalError::CompletionPending)?;
-    live.remove_at(digest, &completed.entry, completed.projection_revision)
+    live.remove_at(&claim.reference.digest, &completed.entry, completed.projection_revision)
         .await?;
-    Ok(Some(completed))
+    Ok(completed)
 }

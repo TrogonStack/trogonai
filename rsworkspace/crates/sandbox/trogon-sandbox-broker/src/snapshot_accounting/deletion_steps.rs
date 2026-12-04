@@ -1,3 +1,5 @@
+use std::time::{Duration, SystemTime};
+
 use trogon_sandbox_contract::{
     Digest, LiveSnapshotEntry, SnapshotAccountingRefusal as Refusal, SnapshotDeleted, TenantId,
 };
@@ -72,6 +74,7 @@ impl SnapshotAccountingStore {
                 generation: capture.reservation.generation.clone(),
                 lease_id: capture.reservation.lease_id.clone(),
                 claim_id: claim_id.clone(),
+                claimed_at: SystemTime::now(),
                 sequence: row.next()?,
                 entry,
                 charged,
@@ -144,6 +147,26 @@ impl SnapshotAccountingStore {
         .await
     }
 
+    /// Takes over a stale deletion claim by restamping it with `now`, so exactly one caller resumes it and every other
+    /// caller waits out a fresh stale window. `None` when the claim was finished, released or taken over meanwhile.
+    pub async fn take_over_deletion(
+        &self,
+        claim: &SnapshotDeletionClaim,
+        now: SystemTime,
+    ) -> Result<Option<SnapshotDeletionClaim>> {
+        self.mutate(&claim.tenant, |row| {
+            let Some(stored) = row.deletions.get_mut(&claim.claim_id) else {
+                return Ok(None);
+            };
+            if *stored != *claim {
+                return Ok(None);
+            }
+            stored.claimed_at = now;
+            Ok(Some(stored.clone()))
+        })
+        .await
+    }
+
     pub async fn deleted_receipt(&self, event: &SnapshotDeleted) -> Result<SnapshotDeletionClaim> {
         let generation = event.generation.as_ref().ok_or(Refusal::LegacyUnconfirmed)?;
         let row = self.read(&event.tenant).await?.ok_or(Refusal::UnknownGeneration)?;
@@ -162,12 +185,19 @@ impl SnapshotAccountingStore {
         Ok(claim)
     }
 
-    pub async fn pending_deletions(&self, tenant: &TenantId) -> Result<Vec<SnapshotDeletionClaim>> {
-        Ok(self
-            .read(tenant)
-            .await?
-            .map(|row| row.deletions.into_values().filter(|claim| !claim.completed).collect())
-            .unwrap_or_default())
+    /// Every tenant's deletion claims still pending `stale_after` past when they were claimed: their holder crashed,
+    /// or its registry delete got no answer, and nothing else will finish them.
+    pub async fn stale_deletions(&self, now: SystemTime, stale_after: Duration) -> Result<Vec<SnapshotDeletionClaim>> {
+        let mut stale = Vec::new();
+        for tenant in self.tenants().await? {
+            let Some(row) = self.read(&tenant).await? else {
+                continue;
+            };
+            stale.extend(row.deletions.into_values().filter(|claim| {
+                !claim.completed && now.duration_since(claim.claimed_at).is_ok_and(|age| age >= stale_after)
+            }));
+        }
+        Ok(stale)
     }
 
     pub async fn projection(

@@ -1,3 +1,5 @@
+use std::time::SystemTime;
+
 use serde::{Deserialize, Serialize};
 use trogon_sandbox_contract::{LeaseId, LiveSnapshotEntry, OciArtifactRef, SnapshotGeneration, TenantId};
 
@@ -8,6 +10,8 @@ pub struct SnapshotDeletionClaim {
     pub generation: SnapshotGeneration,
     pub lease_id: LeaseId,
     pub claim_id: String,
+    /// When the deletion was claimed; a claim still pending long after this was abandoned by its holder.
+    pub claimed_at: SystemTime,
     pub sequence: u64,
     pub entry: LiveSnapshotEntry,
     pub charged: bool,
