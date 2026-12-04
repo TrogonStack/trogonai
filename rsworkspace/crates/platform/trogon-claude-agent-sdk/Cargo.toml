@@ -1,0 +1,62 @@
+[package]
+name = "trogon-claude-agent-sdk"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Async Rust library for the Claude Code subprocess protocol"
+exclude = [".config/**"]
+
+[lints]
+workspace = true
+
+[features]
+default = []
+test-support = []
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["float_roundtrip", "raw_value", "unbounded_depth"] }
+indexmap = { version = "=2.14.0", features = ["serde"] }
+thiserror = { workspace = true }
+trogon-std = { workspace = true, features = ["tls"] }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "process", "rt", "sync", "time"] }
+tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
+tokio-util = { workspace = true, features = ["rt"] }
+jsonschema = { workspace = true }
+url = { workspace = true }
+regex = { workspace = true }
+regress = { workspace = true }
+reqwest = { workspace = true }
+hyper = { workspace = true, features = ["client", "http1"] }
+uuid = { workspace = true }
+sha2 = { workspace = true }
+icu_collator = "=2.4.0"
+unicode-normalization = { workspace = true }
+unicode-general-category = "=1.1.0"
+futures-util = { workspace = true, features = ["sink"] }
+tracing = { workspace = true }
+rustls = { workspace = true, features = ["tls12"] }
+rustls-native-certs = { workspace = true }
+typed-arena = "=2.0.2"
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
+
+[dev-dependencies]
+http = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["net", "rt-multi-thread", "test-util"] }
+
+[[bin]]
+name = "claude-sdk-fixture"
+path = "tests/support/fixture_cli.rs"
+required-features = ["test-support"]
+test = false
+bench = false
+
+[[bin]]
+name = "claude-sdk-relay"
+path = "tests/support/relay.rs"
+required-features = ["test-support"]
+test = false
+bench = false

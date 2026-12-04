@@ -1,0 +1,45 @@
+[package]
+name = "trogonai-harness-tooling"
+description = "Tool registry and dispatch for the trogonai core."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+
+[dependencies]
+async-trait = { workspace = true }
+futures-channel = { workspace = true }
+futures-executor = { workspace = true }
+futures-util = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+trogonai-harness-contracts = { workspace = true }
+trogonai-harness-gateway = { workspace = true }
+trogonai-harness-host = { workspace = true }
+trogonai-harness-images = { workspace = true }
+trogonai-harness-mcp = { workspace = true }
+trogonai-harness-permissions = { workspace = true }
+trogonai-harness-text = { workspace = true }
+trogonai-harness-types = { workspace = true }
+trogonai-harness-workspace = { workspace = true }
+
+[dev-dependencies]
+criterion = { workspace = true }
+trogonai-harness-host = { workspace = true, features = ["memory"] }
+trogonai-harness-host-native = { workspace = true }
+trogonai-harness-telemetry = { workspace = true }
+tempfile = { workspace = true }
+
+[[bench]]
+name = "registry"
+harness = false
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

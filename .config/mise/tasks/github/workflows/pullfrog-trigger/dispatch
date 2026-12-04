@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+#MISE description="Dispatch a Pullfrog review of a pull request on main"
+#MISE tools={"aqua:cli/cli"="2.104.0"}
+set -euo pipefail
+
+: "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
+: "${PR_NUMBER:?PR_NUMBER is required}"
+
+# The prompt is built only from the number, never from text the author
+# controls such as the title, body or branch name.
+[[ "$PR_NUMBER" =~ ^[0-9]+$ ]] || { echo "::error::PR_NUMBER is not a number"; exit 1; }
+
+gh workflow run pullfrog.yml \
+  --repo "$GITHUB_REPOSITORY" \
+  --ref main \
+  -f pull_request="$PR_NUMBER" \
+  -f name="Review #$PR_NUMBER" \
+  -f prompt="Review pull request #$PR_NUMBER in $GITHUB_REPOSITORY and leave the review on it."

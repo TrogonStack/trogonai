@@ -1,0 +1,99 @@
+[package]
+name = "trogonai-harness-wasmtime-host"
+description = "Wasmtime Preview 3 host for trogonai components."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+publish = false
+
+[dependencies]
+trogonai-harness-tool-text = { workspace = true }
+trogonai-harness-acp = { workspace = true }
+trogonai-harness-subagent = { workspace = true }
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+trogonai-harness-config = { workspace = true }
+trogonai-harness-agent = { workspace = true }
+trogonai-harness-auth = { workspace = true }
+trogonai-harness-contracts = { workspace = true }
+trogonai-harness-gateway = { workspace = true }
+trogonai-harness-host = { workspace = true }
+trogonai-harness-host-native = { workspace = true }
+trogonai-harness-images = { workspace = true }
+trogonai-harness-mcp = { workspace = true }
+trogonai-harness-output = { workspace = true }
+trogonai-harness-permissions = { workspace = true }
+trogonai-harness-session = { workspace = true }
+trogonai-harness-skills = { workspace = true }
+trogonai-harness-telemetry = { workspace = true }
+trogonai-harness-text = { workspace = true }
+trogonai-harness-tool-roles = { workspace = true }
+trogonai-harness-tools = { workspace = true }
+trogonai-harness-tooling = { workspace = true }
+trogonai-harness-types = { workspace = true }
+trogonai-harness-usage = { workspace = true }
+trogonai-harness-workspace = { workspace = true }
+futures-executor = { workspace = true }
+futures-util = { workspace = true }
+bytes = { workspace = true }
+http = { workspace = true }
+http-body-util = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+# The Wasmtime defaults this host relies on; it never configures the disk cache.
+wasmtime = { workspace = true, features = [
+    "anyhow",
+    "async",
+    "backtrace",
+    "gc",
+    "gc-copying",
+    "gc-drc",
+    "gc-null",
+    "wat",
+    "profiling",
+    "parallel-compilation",
+    "cranelift",
+    "winch",
+    "pooling-allocator",
+    "demangle",
+    "addr2line",
+    "coredump",
+    "debug-builtins",
+    "runtime",
+    "component-model",
+    "component-model-async",
+    "threads",
+    "stack-switching",
+    "std",
+    "debug",
+    "compile-time-builtins",
+    "wit-parser",
+] }
+wasmparser = { workspace = true }
+wasmtime-wasi = { workspace = true, features = ["p3"] }
+wasmtime-wasi-http = { workspace = true, features = ["default-send-request", "p3"] }
+
+[dev-dependencies]
+trogonai-harness-lsp = { workspace = true }
+# The second code-mode engine, held to the same claims as the QuickJS component.
+trogonai-harness-script-djs = { workspace = true }
+# Decodes what the OTLP exporter component posts, independently of its encoder.
+opentelemetry-proto = { workspace = true, features = ["gen-tonic-messages", "trace", "metrics", "logs"] }
+prost = { workspace = true }
+tempfile = { workspace = true }
+trogonai-harness-terminal = { workspace = true }
+trogonai-harness-host = { workspace = true, features = ["memory"] }
+rustix = { workspace = true }
+wat = { workspace = true }
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(dylint_lib, values(any()))'] }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

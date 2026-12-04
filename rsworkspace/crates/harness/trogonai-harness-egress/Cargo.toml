@@ -1,0 +1,28 @@
+[package]
+name = "trogonai-harness-egress"
+description = "Host-owned, policy-filtered HTTPS egress for isolated trogonai commands."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+
+[dependencies]
+trogonai-harness-host-native = { workspace = true }
+trogonai-harness-tools = { workspace = true }
+httparse = { workspace = true }
+rcgen = { workspace = true, features = ["ring", "crypto"] }
+rustls = { workspace = true, features = ["ring", "tls12"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+ureq = { workspace = true }
+url = { workspace = true }
+zeroize = { workspace = true, features = ["alloc"] }
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

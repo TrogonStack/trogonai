@@ -90,7 +90,7 @@ services:
   slack-bot:
     build:
       context: .
-      dockerfile: crates/slack-bot/Dockerfile
+      dockerfile: crates/channel/slack-bot/Dockerfile
     environment:
       SLACK_BOT_TOKEN: ${SLACK_BOT_TOKEN}
       SLACK_APP_TOKEN: ${SLACK_APP_TOKEN}
@@ -128,7 +128,7 @@ services:
   slack-agent:
     build:
       context: .
-      dockerfile: crates/slack-agent/Dockerfile
+      dockerfile: crates/channel/slack-agent/Dockerfile
     environment:
       NATS_URL: nats://nats:4222
       NATS_TOKEN: ${NATS_TOKEN:-}
@@ -194,7 +194,7 @@ services:
   llm-anthropic:
     build:
       context: .
-      dockerfile: crates/llm-anthropic/Dockerfile
+      dockerfile: crates/llm/llm-anthropic/Dockerfile
     environment:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
       ANTHROPIC_DEFAULT_MODEL: ${ANTHROPIC_DEFAULT_MODEL:-claude-sonnet-4-6}
@@ -213,7 +213,7 @@ services:
   llm-openai:
     build:
       context: .
-      dockerfile: crates/llm-openai/Dockerfile
+      dockerfile: crates/llm/llm-openai/Dockerfile
     profiles: [openai]
     environment:
       OPENAI_API_KEY: ${OPENAI_API_KEY}
@@ -233,7 +233,7 @@ services:
   llm-gemini:
     build:
       context: .
-      dockerfile: crates/llm-gemini/Dockerfile
+      dockerfile: crates/llm/llm-gemini/Dockerfile
     profiles: [gemini]
     environment:
       GEMINI_API_KEY: ${GEMINI_API_KEY}
@@ -253,7 +253,7 @@ services:
   llm-deepseek:
     build:
       context: .
-      dockerfile: crates/llm-deepseek/Dockerfile
+      dockerfile: crates/llm/llm-deepseek/Dockerfile
     profiles: [deepseek]
     environment:
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY}

@@ -1,0 +1,16 @@
+package trogonstack:trogonai@0.1.0;
+
+interface guest-journal {
+  enum journal-error { unauthorized, fenced, conflicting-append, unavailable, too-large, invalid, blobs-unsupported }
+  record cursor { epoch: u64, sequence: u64 }
+  record journal-load { position: cursor, snapshot: option<list<u8>>, events: list<list<u8>> }
+  resource host-journal {
+    load: async func(max-bytes: u32, max-events: u32) -> result<journal-load, journal-error>;
+    append: async func(expected: cursor, event: list<u8>) -> result<cursor, journal-error>;
+    checkpoint: async func(expected: cursor, snapshot: list<u8>) -> result<_, journal-error>;
+    put-blob: async func(digest: list<u8>, bytes: list<u8>) -> result<_, journal-error>;
+    get-blob: async func(digest: list<u8>) -> result<option<list<u8>>, journal-error>;
+  }
+  /// The host must first grant this exact session its journal authority.
+  open: async func(session-id: string) -> result<host-journal, journal-error>;
+}

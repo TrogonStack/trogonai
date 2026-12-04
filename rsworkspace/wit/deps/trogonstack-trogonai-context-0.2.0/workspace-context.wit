@@ -1,0 +1,175 @@
+//@ async = true
+package trogonstack:trogonai-context@0.2.0;
+
+/// Host-owned instruction discovery and transient workspace observations.
+/// An opened turn is bound to the instance's primary workspace and host
+/// profile. No operation accepts a native root, home path, or instruction
+/// filename from the guest.
+interface workspace-context {
+  variant context-error {
+    unavailable,
+    disabled,
+    invalid-target,
+    conflict,
+    limit-exceeded,
+    cancelled,
+    failed,
+  }
+
+  record revision { value: list<u8> }
+  record relative-path { value: string }
+
+  enum target-kind { file, directory }
+  record instruction-target { path: relative-path, kind: target-kind }
+
+  record instruction-source {
+    /// Opaque within this host policy and instruction turn.
+    id: string,
+    /// Bounded, escaped, and safe to present. Never a private native path.
+    label: string,
+  }
+
+  variant instruction-scope {
+    global,
+    ancestor(u32),
+    workspace,
+    subtree(relative-path),
+  }
+
+  record instruction-limits {
+    file-bytes: u64,
+    total-bytes: u64,
+    scoped-files: u32,
+    diagnostic-records: u32,
+  }
+
+  record instruction-policy {
+    revision: revision,
+    enabled: bool,
+    /// Host-configured and read-only. The current policy contains only
+    /// `AGENTS.md`; the guest cannot request another name or ordering.
+    filename-order: list<string>,
+    limits: instruction-limits,
+  }
+
+  record text-span { start-byte: u64, end-byte: u64 }
+  record included-instruction {
+    source: instruction-source,
+    scope: instruction-scope,
+    content-revision: revision,
+    span: text-span,
+    /// Bytes of the file's own text in `span`, without the markup around it.
+    included-bytes: u64,
+  }
+
+  enum omission-reason {
+    home-unavailable,
+    workspace-outside-home,
+    unsafe-target,
+    unreadable,
+    oversized,
+    non-regular,
+    symlink,
+    selection-cap,
+    total-limit,
+  }
+
+  enum diagnostic-origin { discovery, upstream }
+  record instruction-omission {
+    source: instruction-source,
+    reason: omission-reason,
+    origin: diagnostic-origin,
+  }
+  record omission-count { reason: omission-reason, count: u64 }
+  record omission-summary { counts: list<omission-count>, digest: revision }
+  record origin-summary { origin: diagnostic-origin, summary: omission-summary }
+  record upstream-omission { source-label: string, reason: omission-reason }
+  record initial-instruction-request {
+    targets: list<instruction-target>,
+    upstream-omissions: list<upstream-omission>,
+    upstream-omission-overflow: option<omission-summary>,
+  }
+  record instruction-truncation {
+    source: instruction-source,
+    observed-bytes: u64,
+    included-bytes: u64,
+  }
+
+  record instruction-source-stamp {
+    source-id: string,
+    content-revision: revision,
+  }
+  record later-instruction-request {
+    targets: list<instruction-target>,
+    prior-source-stamps: list<instruction-source-stamp>,
+  }
+
+  record instruction-batch {
+    /// Delivery-ledger revision against which acknowledgment commits.
+    based-on: revision,
+    /// Exact bounded instruction text admitted onto a trusted conversation carrier.
+    model-context: option<string>,
+    /// Only sources whose spans are present in `model-context`.
+    included: list<included-instruction>,
+    /// Targets accounted for even when no instruction text was produced.
+    evaluated-targets: list<instruction-target>,
+    /// Prior admitted sources confirmed missing under the current host policy.
+    unavailable-sources: list<instruction-source-stamp>,
+    omissions: list<instruction-omission>,
+    omission-overflow: list<origin-summary>,
+    truncations: list<instruction-truncation>,
+    notices: list<string>,
+  }
+
+  resource instruction-selection {
+    /// Repeated reads return the same frozen selection.
+    read: func() -> result<instruction-batch, context-error>;
+    /// Idempotent. Commits only against the current `based-on` revision.
+    acknowledge: func() -> result<revision, context-error>;
+  }
+
+  resource instruction-turn {
+    /// Captured at open; later host revocation still applies.
+    policy: func() -> instruction-policy;
+    /// Initial selection must be acknowledged before later selections.
+    gather-initial: async func(request: initial-instruction-request) -> result<instruction-selection, context-error>;
+    /// Targets are normalized beneath the bound primary workspace. Additional
+    /// admitted roots never contribute project instructions.
+    select-for-targets: async func(request: later-instruction-request) -> result<instruction-selection, context-error>;
+  }
+
+  /// Drop before acknowledgment commits nothing. Resume reconstructs a new
+  /// turn under bounded host policy instead of persisting WIT handles.
+  open-instructions: async func() -> result<instruction-turn, context-error>;
+
+  variant repository-head {
+    branch(string),
+    reference(string),
+    detached(string),
+  }
+  enum worktree-observation { dirty, unknown }
+  record repository-identity { host: string, owner: string, name: string }
+  record repository-facts {
+    head: option<repository-head>,
+    worktree: worktree-observation,
+    identity: option<repository-identity>,
+  }
+  variant repository-observation {
+    available(repository-facts),
+    not-applicable,
+    unavailable,
+  }
+  record turn-facts {
+    /// Cwd relative to the host-admitted primary workspace.
+    cwd: relative-path,
+    operating-system: string,
+    shell: option<string>,
+    ephemeral: bool,
+    repository: repository-observation,
+    notices: list<string>,
+  }
+
+  /// Fresh bounded host facts for one model request. Permission, UI, date,
+  /// additional-root, stale-handle, and verification guidance stay independent.
+  read-turn-facts: async func() -> result<turn-facts, context-error>;
+}

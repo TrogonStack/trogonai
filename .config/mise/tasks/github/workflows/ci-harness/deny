@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+#MISE description="Check the harness dependency graphs' bans, licenses and sources"
+set -euo pipefail
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+
+# Advisories run nightly in deny-advisories: the advisory database changes
+# without any change here, so it cannot gate a pull request.
+exec .config/mise/tasks/harness/deny bans licenses sources

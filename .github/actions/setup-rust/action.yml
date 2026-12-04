@@ -1,0 +1,30 @@
+name: Setup Rust
+description: Install the mise-pinned Rust toolchain and required rustup components
+
+inputs:
+  install-args:
+    description: Job-specific tools to install from the mise config
+    required: false
+    default: rust
+  dylint-toolchain-dir:
+    description: Directory containing the rust-toolchain.toml for repo Dylint rules
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
+      with:
+        install_args: ${{ inputs.install-args }}
+        cache_save: ${{ github.ref == 'refs/heads/main' }}
+
+    - name: Install Rust components
+      shell: bash
+      run: mise run --skip-tools github:actions:setup-rust:rust-components
+
+    - name: Install Dylint Rust components
+      shell: bash
+      env:
+        DYLINT_TOOLCHAIN_DIR: ${{ inputs.dylint-toolchain-dir }}
+      run: mise run --skip-tools github:actions:setup-rust:rust-dylint-toolchain

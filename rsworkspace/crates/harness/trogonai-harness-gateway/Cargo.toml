@@ -1,0 +1,47 @@
+[package]
+name = "trogonai-harness-gateway"
+description = "The AI Gateway boundary: turning a provider's error body into something a person and a retry policy can both read."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+
+[dependencies]
+async-trait = { workspace = true }
+bytes = { workspace = true }
+futures-core = { workspace = true }
+futures-util = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+trogonai-harness-auth = { workspace = true }
+trogonai-harness-contracts = { workspace = true }
+trogonai-harness-host = { workspace = true }
+trogonai-harness-images = { workspace = true }
+trogonai-harness-permissions = { workspace = true }
+trogonai-harness-text = { workspace = true }
+trogonai-harness-types = { workspace = true }
+trogonai-harness-upgrade = { workspace = true }
+
+[dev-dependencies]
+criterion = { workspace = true }
+futures-executor = { workspace = true }
+trogon-std = { workspace = true }
+trogonai-harness-host = { workspace = true, features = ["memory"] }
+
+[[bench]]
+name = "gateway"
+harness = false
+
+[[bench]]
+name = "text"
+harness = false
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

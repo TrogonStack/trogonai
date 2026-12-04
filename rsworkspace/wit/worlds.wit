@@ -1,0 +1,132 @@
+package trogonstack:trogonai@0.1.0;
+
+interface core-lifecycle {
+  enum lifecycle-error {
+    already-initialized,
+    not-initialized,
+    invalid-configuration,
+    cancelled,
+    failed,
+  }
+
+  record initialization {
+    configuration: option<list<u8>>,
+  }
+
+  initialize: async func(options: initialization) -> result<_, lifecycle-error>;
+  run: async func() -> result<_, lifecycle-error>;
+  shutdown: async func() -> result<_, lifecycle-error>;
+}
+
+interface terminal-lifecycle {
+  use types.{terminal-size};
+
+  enum terminal-run-error {
+    already-initialized,
+    not-initialized,
+    invalid-configuration,
+    terminal-unavailable,
+    cancelled,
+    failed,
+  }
+
+  record initialization {
+    configuration: option<list<u8>>,
+    initial-size: option<terminal-size>,
+  }
+
+  initialize: async func(options: initialization) -> result<_, terminal-run-error>;
+  run: async func() -> result<_, terminal-run-error>;
+  shutdown: async func() -> result<_, terminal-run-error>;
+}
+
+/// Headless ACP service. Requests and responses use newline framing over the
+/// standard WASI input and output streams.
+world core {
+  import wasi:cli/environment@0.3.0;
+  import wasi:cli/stdin@0.3.0;
+  import wasi:cli/stdout@0.3.0;
+  import wasi:cli/stderr@0.3.0;
+  import wasi:clocks/system-clock@0.3.0;
+  import wasi:clocks/monotonic-clock@0.3.0;
+  import wasi:random/random@0.3.0;
+  import wasi:http/client@0.3.0;
+  import host-tools;
+  import host-mutations;
+  import result-store;
+  import workspace;
+  import config-store;
+  import prompt-history;
+  import session-store;
+  import guest-journal;
+  import authority-reads;
+  import scheduler-transactions;
+  import relationship-records;
+  import manager-services;
+  import session-writers;
+  import trogonstack:trogonai-provider/host-provider@0.1.0;
+  import trogonstack:trogonai-mcp/client@0.2.0;
+  import clipboard;
+  import url-opener;
+  import script-runs;
+  import language-sessions;
+  import trogonstack:trogonai-context/workspace-context@0.2.0;
+  import trogonstack:trogonai-invocation/capability-discovery@0.1.0;
+  import trogonstack:trogonai-telemetry/sink@0.1.0;
+
+  export core-lifecycle;
+}
+
+/// Interactive terminal service, with the core host capabilities plus a
+/// host-owned terminal surface and standard WASI terminal streams.
+world terminal {
+  import wasi:cli/stdin@0.3.0;
+  import wasi:cli/stdout@0.3.0;
+  import wasi:cli/stderr@0.3.0;
+  import wasi:cli/terminal-stdin@0.3.0;
+  import wasi:cli/terminal-stdout@0.3.0;
+  import wasi:cli/terminal-stderr@0.3.0;
+  import wasi:clocks/system-clock@0.3.0;
+  import wasi:clocks/monotonic-clock@0.3.0;
+  import wasi:random/random@0.3.0;
+  import wasi:http/client@0.3.0;
+
+  import host-tools;
+  import host-mutations;
+  import result-store;
+  import workspace;
+  import config-store;
+  import prompt-history;
+  import session-store;
+  import authority-reads;
+  import scheduler-transactions;
+  import relationship-records;
+  import manager-services;
+  import session-writers;
+  import trogonstack:trogonai-provider/host-provider@0.1.0;
+  import clipboard;
+  import url-opener;
+  import terminal-host;
+  import artifacts;
+  import images;
+  import trogonstack:trogonai-mcp/client@0.2.0;
+  import trogonstack:trogonai-context/workspace-context@0.2.0;
+  import trogonstack:trogonai-invocation/capability-discovery@0.1.0;
+  // The shared guest runtime records through the same sink `core` imports.
+  import trogonstack:trogonai-telemetry/sink@0.1.0;
+  import script-runs;
+
+  export terminal-lifecycle;
+}
+
+/// Scoped artifact and image services for independently hosted component roles.
+world artifact-services {
+  import artifacts;
+  import images;
+}
+
+/// Host-side credential store. Active core, terminal, and embed guests do not
+/// import this interface and cannot read the records it holds.
+world oauth-storage {
+  import oauth-store;
+}

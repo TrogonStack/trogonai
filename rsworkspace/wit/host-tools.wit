@@ -1,0 +1,89 @@
+package trogonstack:trogonai@0.1.0;
+
+interface host-tools {
+  use types.{field};
+  use trogonstack:trogonai-tool/types@0.2.0.{definition, file-read, read-coverage, tool-usage, host-replay-policy};
+
+  enum tool-error {
+    unavailable,
+    invalid-request,
+    denied,
+    cancelled,
+    deadline,
+    failed,
+  }
+
+  record tool-call {
+    session-id: string,
+    turn-id: u64,
+    id: string,
+    name: string,
+    input-json: string,
+    workspace-ids: list<string>,
+    input-byte-length: u64,
+    max-result-bytes: u64,
+    deadline-after-nanos: option<u64>,
+    cancelled: bool,
+    replay-policy: host-replay-policy,
+    metadata: list<field>,
+  }
+
+  record image-content {
+    media-type: string,
+    data: list<u8>,
+    alt: option<string>,
+  }
+
+  record resource-content {
+    uri: string,
+    media-type: option<string>,
+    text: option<string>,
+  }
+
+  variant rich-content {
+    text(string),
+    json(string),
+    image(image-content),
+    linked-resource(resource-content),
+  }
+
+  /// A large value held by the host instead of crossing the component boundary.
+  record spill-reference {
+    id: string,
+    byte-length: u64,
+    media-type: option<string>,
+    preview: option<string>,
+  }
+
+  record tool-result {
+    call-id: string,
+    is-error: bool,
+    content: list<rich-content>,
+    spill: option<spill-reference>,
+    touched-paths: list<string>,
+    coverage: option<read-coverage>,
+    read: option<file-read>,
+    usage: option<tool-usage>,
+    metadata: list<field>,
+  }
+
+  list-tools: async func() -> result<list<definition>, tool-error>;
+  call: async func(request: tool-call) -> result<tool-result, tool-error>;
+}
+
+interface result-store {
+  use host-tools.{spill-reference, tool-result};
+
+  enum result-store-error {
+    unavailable,
+    not-found,
+    too-large,
+    invalid-offset,
+    conflict,
+    failed,
+  }
+
+  put: async func(value: tool-result) -> result<spill-reference, result-store-error>;
+  read: async func(id: string, offset: u64, max-bytes: u32) -> result<list<u8>, result-store-error>;
+  remove: async func(id: string) -> result<_, result-store-error>;
+}

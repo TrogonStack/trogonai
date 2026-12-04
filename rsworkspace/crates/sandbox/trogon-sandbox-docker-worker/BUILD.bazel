@@ -1,0 +1,19 @@
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+workspace_crate(
+    # Bazel gives tests a clean PATH, so the fixtures that start their own NATS get the binary by path.
+    data = ["@mise//tools/nats-server"],
+    env = {"SANDBOX_TEST_NATS_SERVER": "$(rootpath @mise//tools/nats-server)"},
+    # Unit tests start a NATS server in a container through Docker.
+    unit_test_tags = ["requires-network"],
+    integration_tests = {
+        # Test binaries share the `*_support` module directories through `#[path]` and `mod` items.
+        "*": {
+            "compile_data": [
+                "tests/*/mod.rs",
+                "tests/*_support/**/*.rs",
+            ],
+            "tags": ["requires-network"],
+        },
+    },
+)

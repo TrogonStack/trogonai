@@ -1,0 +1,2 @@
+pub(super) const VERCEL_WAKE_API_TOKEN: &str = "BOARD_VERCEL_WAKE_API_TOKEN";
+pub(super) const VERCEL_WAKE_PROJECTS: &str = "BOARD_VERCEL_WAKE_PROJECTS";

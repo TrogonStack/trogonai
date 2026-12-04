@@ -1,0 +1,169 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
+
+#[allow(clippy::all)]
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        acyclic_modules,
+        reason = "buffa-codegen emits each message's view module beside the message it views, so the generated tree is cyclic by construction and is not edited here"
+    )
+)]
+#[cfg(any(
+    feature = "gateway",
+    feature = "schedules",
+    feature = "decider",
+    feature = "peers",
+    feature = "grpc-nats-micro",
+    feature = "policy",
+    feature = "model-access",
+    feature = "audit",
+    feature = "secrets-exchange",
+    feature = "evaluation"
+))]
+mod r#gen;
+
+#[cfg(any(feature = "gateway", feature = "schedules", feature = "peers"))]
+mod codec;
+
+pub mod constants;
+
+#[cfg(feature = "session-contracts")]
+#[allow(clippy::all)]
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        acyclic_modules,
+        reason = "Buffa emits message and view modules that reference each other"
+    )
+)]
+mod session_gen;
+
+#[cfg(feature = "session-contracts")]
+pub mod session_contracts;
+
+#[cfg(feature = "chrono")]
+pub mod convert;
+
+#[cfg(feature = "gateway")]
+pub mod gateway;
+
+#[cfg(feature = "schedules")]
+pub mod scheduler;
+
+#[cfg(feature = "decider")]
+pub mod decider;
+
+#[cfg(feature = "peers")]
+pub mod peers;
+
+#[cfg(feature = "schedules")]
+pub use crate::r#gen::trogon::content;
+
+#[cfg(feature = "grpc-nats-micro")]
+pub use crate::r#gen::trogon::nats;
+
+#[cfg(any(
+    feature = "schedules",
+    feature = "decider",
+    feature = "grpc-nats-micro",
+    feature = "policy"
+))]
+pub mod google;
+
+#[cfg(any(feature = "policy", feature = "evaluation"))]
+pub use crate::r#gen::trogonai::policy;
+
+#[cfg(feature = "model-access")]
+pub use crate::r#gen::trogonai::model_access;
+
+#[cfg(feature = "audit")]
+pub use crate::r#gen::trogonai::platform;
+
+#[cfg(any(feature = "audit", feature = "evaluation"))]
+pub use crate::r#gen::trogonai::session;
+
+#[cfg(feature = "secrets-exchange")]
+pub use crate::r#gen::trogonai::secrets;
+
+#[cfg(feature = "evaluation")]
+pub mod evaluation;
+
+#[cfg(any(feature = "policy", feature = "model-access"))]
+pub use crate::r#gen::trogonai::connections;
+
+#[cfg(any(feature = "policy", feature = "model-access"))]
+pub use crate::r#gen::trogonai::projects;
+
+#[cfg(any(feature = "policy", feature = "model-access", feature = "evaluation"))]
+pub use crate::r#gen::trogon::hierarchy;
+
+#[cfg(any(feature = "policy", feature = "model-access", feature = "evaluation"))]
+pub use crate::r#gen::trogonai::agents;
+
+#[cfg(feature = "grpc-nats-micro")]
+pub use crate::r#gen::trogonai::grpc_nats_micro;
+
+/// Failure decoding a registered event payload to canonical JSON.
+#[cfg(feature = "schedules")]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum EventDecodeError {
+    #[error("failed to decode '{type_url}' payload as json: {message}")]
+    Json { type_url: String, message: String },
+}
+
+/// Decodes a wire-format event payload into its canonical JSON text, keyed by
+/// the event's protobuf type (full name or `type.googleapis.com/` URL).
+///
+/// Protobuf wire encoding is not canonical, so two semantically identical
+/// messages can serialize to different bytes. Comparing the decoded JSON sidesteps
+/// that, which lets conformance tooling assert event equality by meaning rather
+/// than by raw bytes.
+///
+/// Returns `Ok(None)` only for unregistered types; a registered type whose payload
+/// fails to decode returns `Err`, so malformed output of a known event is never
+/// mistaken for an unknown type.
+#[cfg(feature = "schedules")]
+pub fn decode_event_to_json(type_url: &str, payload: &[u8]) -> Result<Option<String>, EventDecodeError> {
+    static REGISTRY: std::sync::OnceLock<buffa::type_registry::TypeRegistry> = std::sync::OnceLock::new();
+
+    let registry = REGISTRY.get_or_init(|| {
+        let mut registry = buffa::type_registry::TypeRegistry::new();
+        #[cfg(feature = "schedules")]
+        r#gen::trogonai::scheduler::schedules::v1::register_types(&mut registry);
+        registry
+    });
+
+    let normalized = if type_url.starts_with("type.googleapis.com/") {
+        std::borrow::Cow::Borrowed(type_url)
+    } else {
+        std::borrow::Cow::Owned(format!("type.googleapis.com/{type_url}"))
+    };
+
+    let Some(entry) = registry.json_any_by_url(&normalized) else {
+        return Ok(None);
+    };
+    (entry.to_json)(payload)
+        .map(|value| Some(value.to_string()))
+        .map_err(|message| EventDecodeError::Json {
+            type_url: normalized.into_owned(),
+            message,
+        })
+}
+
+#[cfg(all(test, feature = "schedules"))]
+mod tests;
+
+#[cfg(all(
+    test,
+    any(
+        feature = "schedules",
+        feature = "decider",
+        feature = "grpc-nats-micro",
+        feature = "policy",
+        feature = "model-access",
+        feature = "audit",
+        feature = "secrets-exchange",
+        feature = "evaluation"
+    )
+))]
+mod codec_conformance_tests;

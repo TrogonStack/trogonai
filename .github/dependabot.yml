@@ -4,6 +4,10 @@ updates:
     directory: /rsworkspace
     schedule:
       interval: monthly
+    ignore:
+      # kube pins the k8s-openapi minor it builds against; move both together.
+      - dependency-name: "k8s-openapi"
+        update-types: ["version-update:semver-minor"]
     groups:
       rust-dependencies:
         patterns:

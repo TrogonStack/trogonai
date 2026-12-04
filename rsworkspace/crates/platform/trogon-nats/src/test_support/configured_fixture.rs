@@ -1,0 +1,292 @@
+use std::collections::BTreeSet;
+#[cfg(unix)]
+use std::os::unix::fs::{FileTypeExt as _, OpenOptionsExt as _};
+use std::{
+    ffi::OsStr,
+    io,
+    path::{Path, PathBuf},
+};
+
+use serde::Serialize;
+use sha2::{Digest as _, Sha256};
+use testcontainers_modules::nats::Nats;
+use testcontainers_modules::testcontainers::{
+    ContainerAsync, ImageExt as _,
+    core::{IntoContainerPort as _, client::docker_client_instance},
+    runners::AsyncRunner as _,
+};
+use trogon_std::env::{ReadEnv as _, SystemEnv};
+use trogon_std::secret_string::SecretString;
+
+use crate::{NatsAuth, NatsConfig, NatsTls, connect_once};
+
+use super::{CONNECT_TIMEOUT, ConfiguredFixtureStartupError, NATS_CLIENT_PORT, NATS_IMAGE_TAG, TestServer, image};
+
+const LABEL: &str = "trogonai.fixture";
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfiguredFixtureError {
+    #[error("invalid configured NATS fixture inputs")]
+    Configuration,
+    #[error("configured NATS fixture startup failed: {0}")]
+    Startup(#[from] ConfiguredFixtureStartupError),
+    #[error("configured NATS fixture ownership or loopback binding could not be verified")]
+    Ownership,
+    #[error("configured NATS fixture administrator authentication or readiness failed")]
+    Authentication,
+}
+
+#[derive(Clone, Serialize)]
+pub struct ConfiguredFixtureOwnership {
+    pub schema: &'static str,
+    pub container_id: String,
+    pub image_id: String,
+    pub requested_image: String,
+    pub fixture: String,
+    pub host_ip: String,
+    pub host_port: u16,
+    pub container_port: u16,
+    pub config_sha256: String,
+    pub environment_names: Vec<String>,
+}
+
+pub(super) struct ConfiguredFixture {
+    fixture: String,
+    config_sha256: String,
+    environment_names: Vec<String>,
+}
+
+pub(super) async fn start(
+    configuration: &str,
+    environment: Vec<(String, SecretString)>,
+    admin_auth: NatsAuth,
+    fixture_name: &str,
+) -> Result<TestServer, ConfiguredFixtureError> {
+    let suffix = fixture_name
+        .strip_prefix("nats-role-fixture-")
+        .ok_or(ConfiguredFixtureError::Configuration)?;
+    if suffix.len() != 32
+        || !suffix
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        || configuration.len() > 131_072
+        || configuration.is_empty()
+        || matches!(admin_auth, NatsAuth::None)
+    {
+        return Err(ConfiguredFixtureError::Configuration);
+    }
+    let mut names = BTreeSet::new();
+    for (name, _) in &environment {
+        if !name.starts_with("TROGON_SANDBOX_TEST_NATS_")
+            || !name.ends_with("_PASSWORD")
+            || !name.bytes().all(|byte| byte.is_ascii_uppercase() || byte == b'_')
+            || !names.insert(name.clone())
+        {
+            return Err(ConfiguredFixtureError::Configuration);
+        }
+    }
+    let diagnostic_path = SystemEnv
+        .var_os("TROGON_SANDBOX_TEST_NATS_STARTUP_DIAGNOSTIC_PATH")
+        .map(PathBuf::from);
+    if let Some(path) = &diagnostic_path {
+        let mode = std::env::args_os().nth(1);
+        if !matches!(mode.as_deref(), Some(value) if value == OsStr::new("--auth-fixture-preflight-only") || value == OsStr::new("--nats-role-preflight-only"))
+        {
+            return Err(ConfiguredFixtureError::Configuration);
+        }
+        let root = PathBuf::from(
+            SystemEnv
+                .var_os("TROGON_SANDBOX_TEST_CUSTODY_ROOT")
+                .ok_or(ConfiguredFixtureError::Configuration)?,
+        );
+        if !root.is_absolute()
+            || root.canonicalize().ok().as_ref() != Some(&root)
+            || path != &root.join("nats-startup-diagnostic.json")
+        {
+            return Err(ConfiguredFixtureError::Configuration);
+        }
+    }
+    let diagnostic_secrets = if diagnostic_path.is_some() {
+        environment.iter().map(|(_, value)| value.clone()).collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    local_docker_configuration()?;
+    let configured = ConfiguredFixture {
+        fixture: fixture_name.to_owned(),
+        config_sha256: Sha256::digest(configuration.as_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect(),
+        environment_names: names.into_iter().collect(),
+    };
+    let mut request = image(["--jetstream", "--config", "/etc/nats/role.conf"])
+        .with_container_name(fixture_name)
+        .with_label(LABEL, fixture_name)
+        .with_copy_to("/etc/nats/role.conf", configuration.as_bytes().to_vec())
+        .with_mapped_port(0, NATS_CLIENT_PORT.tcp())
+        .with_host_config_modifier(|host| {
+            host.publish_all_ports = Some(false);
+            if let Some(bindings) = host.port_bindings.as_mut() {
+                for mappings in bindings.values_mut().flatten() {
+                    for mapping in mappings {
+                        mapping.host_ip = Some("127.0.0.1".to_owned());
+                    }
+                }
+            }
+        });
+    for (name, value) in environment {
+        request = request.with_env_var(name, value.as_str());
+    }
+    let container = match request.start().await {
+        Ok(container) => container,
+        Err(cause) => {
+            let error = ConfiguredFixtureStartupError::from(cause);
+            if let Some(path) = diagnostic_path {
+                let logs = error.redacted_startup_logs(&diagnostic_secrets);
+                if let Err(failure) = retain_startup_diagnostic(&path, &error, logs) {
+                    tracing::warn!(kind = ?failure.kind(), "configured NATS startup diagnostic was not retained");
+                }
+            }
+            return Err(error.into());
+        }
+    };
+    let host = container
+        .get_host()
+        .await
+        .map_err(|_| ConfiguredFixtureError::Ownership)?
+        .to_string();
+    if !matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1" | "[::1]") {
+        return Err(ConfiguredFixtureError::Ownership);
+    }
+    let selected = ownership(&container, &configured).await?;
+    let address = format!("127.0.0.1:{}", selected.host_port);
+    let config = NatsConfig::new(vec![address.clone()], admin_auth.clone()).with_tls(NatsTls::Disabled);
+    let administrator = connect_once(&config, admin_auth.clone(), CONNECT_TIMEOUT)
+        .await
+        .map_err(|_| ConfiguredFixtureError::Authentication)?;
+    administrator
+        .flush()
+        .await
+        .map_err(|_| ConfiguredFixtureError::Authentication)?;
+    Ok(TestServer {
+        container,
+        address,
+        diagnostics: None,
+        admin_auth,
+        configured: Some(configured),
+    })
+}
+
+fn retain_startup_diagnostic(
+    path: &Path,
+    error: &ConfiguredFixtureStartupError,
+    logs: Option<String>,
+) -> io::Result<()> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let file = options.open(path)?;
+    let diagnostic = serde_json::json!({"schema":"native-role-nats-startup-diagnostic-v1", "stage":error.to_string(), "redacted_logs":logs, "text_limit_bytes":16_384});
+    serde_json::to_writer(&file, &diagnostic).map_err(io::Error::other)?;
+    file.sync_all()
+}
+
+pub(super) async fn ownership(
+    container: &ContainerAsync<Nats>,
+    configured: &ConfiguredFixture,
+) -> Result<ConfiguredFixtureOwnership, ConfiguredFixtureError> {
+    let docker = docker_client_instance()
+        .await
+        .map_err(|_| ConfiguredFixtureError::Ownership)?;
+    let inspected = docker
+        .inspect_container(container.id(), None)
+        .await
+        .map_err(|_| ConfiguredFixtureError::Ownership)?;
+    let expected_image = format!("nats:{NATS_IMAGE_TAG}");
+    let selected_config = inspected.config.as_ref().ok_or(ConfiguredFixtureError::Ownership)?;
+    if inspected.id.as_deref() != Some(container.id())
+        || inspected.name.as_deref().and_then(|name| name.strip_prefix('/')) != Some(configured.fixture.as_str())
+        || selected_config.image.as_deref() != Some(expected_image.as_str())
+        || selected_config.labels.as_ref().and_then(|labels| labels.get(LABEL)) != Some(&configured.fixture)
+        || inspected.state.as_ref().and_then(|state| state.running) != Some(true)
+    {
+        return Err(ConfiguredFixtureError::Ownership);
+    }
+    let image_id = inspected.image.ok_or(ConfiguredFixtureError::Ownership)?;
+    if image_id.len() != 71
+        || !image_id.starts_with("sha256:")
+        || !image_id[7..].bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err(ConfiguredFixtureError::Ownership);
+    }
+    let ports = inspected
+        .network_settings
+        .and_then(|settings| settings.ports)
+        .ok_or(ConfiguredFixtureError::Ownership)?;
+    let mappings = ports
+        .get("4222/tcp")
+        .and_then(Option::as_ref)
+        .ok_or(ConfiguredFixtureError::Ownership)?;
+    if mappings.len() != 1 || ports.values().filter_map(Option::as_ref).map(Vec::len).sum::<usize>() != 1 {
+        return Err(ConfiguredFixtureError::Ownership);
+    }
+    let binding = &mappings[0];
+    if binding.host_ip.as_deref() != Some("127.0.0.1") {
+        return Err(ConfiguredFixtureError::Ownership);
+    }
+    let host_port = binding
+        .host_port
+        .as_deref()
+        .and_then(|port| port.parse::<u16>().ok())
+        .filter(|port| *port != 0)
+        .ok_or(ConfiguredFixtureError::Ownership)?;
+    Ok(ConfiguredFixtureOwnership {
+        schema: "configured-nats-fixture-ownership-v1",
+        container_id: container.id().to_owned(),
+        image_id,
+        requested_image: expected_image,
+        fixture: configured.fixture.clone(),
+        host_ip: "127.0.0.1".to_owned(),
+        host_port,
+        container_port: NATS_CLIENT_PORT,
+        config_sha256: configured.config_sha256.clone(),
+        environment_names: configured.environment_names.clone(),
+    })
+}
+
+#[cfg(unix)]
+fn local_docker_configuration() -> Result<(), ConfiguredFixtureError> {
+    let host = SystemEnv
+        .var("DOCKER_HOST")
+        .map_err(|_| ConfiguredFixtureError::Configuration)?;
+    let socket = host
+        .strip_prefix("unix://")
+        .map(std::path::Path::new)
+        .filter(|path| path.is_absolute())
+        .ok_or(ConfiguredFixtureError::Configuration)?;
+    if !std::fs::metadata(socket).is_ok_and(|metadata| metadata.file_type().is_socket()) {
+        return Err(ConfiguredFixtureError::Configuration);
+    }
+    let home = SystemEnv.var_os("HOME").ok_or(ConfiguredFixtureError::Configuration)?;
+    if std::path::Path::new(&home)
+        .join(".testcontainers.properties")
+        .try_exists()
+        .map_err(|_| ConfiguredFixtureError::Configuration)?
+    {
+        return Err(ConfiguredFixtureError::Configuration);
+    }
+    if SystemEnv
+        .var_os("TESTCONTAINERS_HOST_OVERRIDE")
+        .is_some_and(|host| !matches!(host.to_str(), Some("localhost" | "127.0.0.1" | "::1" | "[::1]")))
+    {
+        return Err(ConfiguredFixtureError::Configuration);
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn local_docker_configuration() -> Result<(), ConfiguredFixtureError> {
+    Err(ConfiguredFixtureError::Configuration)
+}

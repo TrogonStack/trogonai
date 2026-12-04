@@ -1,0 +1,54 @@
+[package]
+name = "trogonai-harness-render"
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+description = "Turns what trogonai has to say into the rows and columns of one frame."
+
+[dependencies]
+trogonai-harness-auth = { workspace = true }
+trogonai-harness-commands = { workspace = true }
+trogonai-harness-config = { workspace = true }
+trogonai-harness-contracts = { workspace = true }
+trogonai-harness-gateway = { workspace = true }
+trogonai-harness-host = { workspace = true }
+trogonai-harness-images = { workspace = true }
+trogonai-harness-input = { workspace = true }
+trogonai-harness-output = { workspace = true }
+trogonai-harness-permissions = { workspace = true }
+trogonai-harness-session = { workspace = true }
+trogonai-harness-skills = { workspace = true }
+trogonai-harness-subagent = { workspace = true }
+trogonai-harness-terminal = { workspace = true }
+trogonai-harness-text = { workspace = true }
+trogonai-harness-tooling = { workspace = true }
+trogonai-harness-tools = { workspace = true }
+trogonai-harness-types = { workspace = true }
+trogonai-harness-usage = { workspace = true }
+trogonai-harness-workspace = { workspace = true }
+futures-executor = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+criterion = { workspace = true }
+trogonai-harness-host = { workspace = true, features = ["memory"] }
+trogonai-harness-terminal = { workspace = true }
+trogonai-harness-types = { workspace = true }
+
+[[bench]]
+name = "frame"
+harness = false
+
+[[bench]]
+name = "transcript"
+harness = false
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

@@ -1,0 +1,34 @@
+//! The `trogonai` command line: the non-interactive command surface, the headless
+//! `trogonai-agent ask` runner, and the entry point that dispatches the launcher, capture,
+//! control, and explicit `trogonai-agent tui` modes before the command surface runs.
+
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    expect(
+        acyclic_modules,
+        reason = "the `ask`, `entry` and `surface` modules name one another's seams and value types (`ask` -> `entry` -> `surface` -> `ask`), and inside `ask` the run, bridge, MCP, subagent and presenter modules share the run context and call back into one another, so the coupling runs both ways by design"
+    )
+)]
+
+pub mod ask;
+pub mod builtins;
+pub mod check_component;
+pub mod command_shell;
+mod constants;
+mod contract_approver_selection;
+mod contract_checker_selection;
+pub mod doctor;
+pub mod entry;
+mod execution_backend;
+pub mod hook_component_selection;
+pub mod host_context;
+pub mod http_capture;
+mod json_object;
+pub mod lsp_component_selection;
+pub mod otlp_export_selection;
+pub mod replay;
+pub mod script_sandbox_selection;
+pub mod session_seams;
+pub mod surface;
+mod tls_roots_selection;
+pub mod tool_component_selection;

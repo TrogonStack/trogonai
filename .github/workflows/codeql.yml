@@ -1,0 +1,93 @@
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened]
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+concurrency:
+  # Keyed by event too, so a merge to main cannot cancel the nightly Rust run.
+  group: codeql-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  changes:
+    name: Select CodeQL languages
+    uses: ./.github/workflows/ci-selection.yml
+    permissions:
+      contents: read
+      pull-requests: read
+      # GitHub checks every job of the called workflow against this, even the
+      # runner job this workflow skips, and refuses to start without it.
+      id-token: write
+    with:
+      filters: .github/filters/codeql.yml
+  analyze:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.changes != '[]') }}
+    name: Analyze (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Rust is analysed once a night, or on a manual run. A Rust analysis of
+        # this workspace takes 2.5 to 3.5 hours on a hosted runner, so on a pull
+        # request it held the required CodeQL result for hours, and on main the
+        # next merge cancelled it before it could finish.
+        language: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && fromJSON('["go","javascript-typescript","rust"]') || fromJSON('["go","javascript-typescript"]') }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@2892aa5e19bbd11bc0cff5427e3b750a04d9e3c2 # v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.language == 'go' && 'autobuild' || 'none' }}
+          queries: security-and-quality
+          # The hosted runner has 16 GB. The extractor needs memory beyond this
+          # limit, and at 12 GB the runner itself was starved and lost.
+          ram: ${{ matrix.language == 'rust' && '10240' || '' }}
+          threads: ${{ matrix.language == 'rust' && '2' || '' }}
+
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@2892aa5e19bbd11bc0cff5427e3b750a04d9e3c2 # v4
+        with:
+          category: '/language:${{ matrix.language }}'
+  result:
+    # Languages without changes have no matrix entry and never report a check,
+    # so branch rules require this job instead of each language.
+    name: CodeQL result
+    needs: [changes, analyze]
+    if: ${{ always() }}
+    runs-on: ubuntu-slim
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .config/mise
+
+      - name: Install mise
+        uses: jdx/mise-action@9149ea85001c7435d5a66bb127d6a1b6227cb0a5 # v5.0.0
+        with:
+          version: '2026.11.14'
+          install: false
+          cache: false
+
+      - name: Check CodeQL analysis
+        env:
+          SELECTION_RESULT: ${{ needs.changes.result }}
+          SELECTED: ${{ needs.changes.outputs.changes != '[]' }}
+          JOB_RESULTS: ${{ needs.analyze.result }}
+        run: mise run --skip-tools github:workflows:codeql:result

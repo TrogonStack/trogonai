@@ -1,0 +1,216 @@
+load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+# The interactive binary in trogonai-harness-tui-app compiles these binary
+# modules into itself by path.
+filegroup(
+    name = "binary_sources",
+    srcs = [
+        "src/binary.rs",
+        "src/launcher.rs",
+        "src/launcher/tests.rs",
+        "src/terminal_modes.rs",
+        "src/terminal_modes/tests.rs",
+    ],
+    visibility = ["//rsworkspace/crates/harness/trogonai-harness-tui-app:__pkg__"],
+)
+
+# The terminal tests in trogonai-harness-tui-app include these helpers by path.
+filegroup(
+    name = "test_support",
+    srcs = glob(["tests/support/**/*.rs"]),
+    visibility = ["//rsworkspace/crates/harness/trogonai-harness-tui-app:__pkg__"],
+)
+
+# The MCP servers the tests start, shared with trogonai-harness-tui-app.
+filegroup(
+    name = "test_fixtures",
+    srcs = glob(["tests/fixtures/**"]),
+    visibility = ["//rsworkspace/crates/harness/trogonai-harness-tui-app:__pkg__"],
+)
+
+# An optimized build is the release build, and it carries the tool components
+# the way a release does; every other build leaves them out, as `cargo build`
+# does before `mise run harness:components` has run.
+config_setting(
+    name = "release_build",
+    values = {"compilation_mode": "opt"},
+)
+
+_RELEASE_COMPONENTS = "//rsworkspace/crates/harness:release_tool_components"
+
+cargo_build_script(
+    name = "trogonai-harness-cli_bs",
+    crate_root = "build.rs",
+    build_script_env = select({
+        ":release_build": {"TROGONAI_AGENT_EMBED_TOOL_COMPONENTS": "$(execpath {})".format(_RELEASE_COMPONENTS)},
+        "//conditions:default": {},
+    }),
+    data = select({
+        ":release_build": [_RELEASE_COMPONENTS],
+        "//conditions:default": [],
+    }),
+    srcs = [
+        "build.rs",
+        "src/constants.rs",
+    ],
+    edition = "2024",
+)
+
+workspace_crate(
+    build_script = ":trogonai-harness-cli_bs",
+    compile_data = select({
+        ":release_build": [_RELEASE_COMPONENTS],
+        "//conditions:default": [],
+    }),
+    data = ["tests/fixtures/**"],
+    integration_tests = {
+        # These run the trogonai-agent binary. Bazel builds it without the file-tool
+        # components (`mise run harness:components` builds them, with cargo), so it
+        # warns on stderr and offers no file tools, and the tests start it from a
+        # scratch directory where its runfiles-relative path does not resolve.
+        # `mise run github:workflows:ci-cargo:bazel-manual-tests` runs them under
+        # cargo after building the components.
+        "acp_host_tools": {"tags": ["manual"]},
+        "anthropic_messages_wire": {"tags": ["manual"]},
+        "ask_agent_trace": {"tags": ["manual"]},
+        "ask_exit_codes": {"tags": ["manual"]},
+        "ask_loaded_files": {"tags": ["manual"]},
+        "ask_native_images": {"tags": ["manual"]},
+        "configured_provider_throttling": {"tags": ["manual"]},
+        "configured_session_header": {"tags": ["manual"]},
+        "crash_resume_kill9": {"tags": ["manual"]},
+        "headless_build": {"tags": ["manual"]},
+        "interrupted_tool_acp": {"tags": ["manual"]},
+        "mcp_stale_tool_identity": {"tags": ["manual"]},
+        "model_discovery_details": {"tags": ["manual"]},
+        "native_ask_cache_usage": {"tags": ["manual"]},
+        "native_child_output": {"tags": ["manual"]},
+        "native_code_mode": {"tags": ["manual"]},
+        "native_config_overrides": {"tags": ["manual"]},
+        "native_config_surface": {"tags": ["manual"]},
+        "native_context_assembly": {
+            # The paired format-resume experiment writes this fixture into its
+            # workspace with `include_bytes!`.
+            "compile_data": ["tests/fixtures/format_receipt.py"],
+            "tags": ["manual"],
+        },
+        "native_lsp_approval": {"tags": ["manual"]},
+        "native_mcp_absent": {"tags": ["manual"]},
+        "native_mcp_approval": {"tags": ["manual"]},
+        "native_mcp_large_results": {"tags": ["manual"]},
+        "native_mcp_profile_safety": {"tags": ["manual"]},
+        "native_mcp_shared_refresh": {"tags": ["manual"]},
+        "native_mcp_slow_tools": {"tags": ["manual"]},
+        "native_mcp_trace": {"tags": ["manual"]},
+        "native_profile_selection": {"tags": ["manual"]},
+        "native_prompt_cache": {"tags": ["manual"]},
+        "native_protocol_wire": {"tags": ["manual"]},
+        "native_quota_exhaustion": {"tags": ["manual"]},
+        "native_reply_usage": {"tags": ["manual"]},
+        "native_request_budget": {"tags": ["manual"]},
+        "native_settings_errors": {"tags": ["manual"]},
+        "native_tool_components": {"tags": ["manual"]},
+        "openai_responses_wire": {"tags": ["manual"]},
+        "opencode_built_in": {"tags": ["manual"]},
+        "openrouter_built_in": {"tags": ["manual"]},
+        "operation_replay_acp": {"tags": ["manual"]},
+        "policy_enforcement_entry": {"tags": ["manual"]},
+        "production_auth_entry_point": {"tags": ["manual"]},
+        "prompt_hooks_acp": {"tags": ["manual"]},
+        "session_title_route": {"tags": ["manual"]},
+        "sessions_local_time": {"tags": ["manual"]},
+        "shell_approval_state_backend_refusals": {"tags": ["manual"]},
+        "shell_output_presentation": {"tags": ["manual"]},
+        "shell_startup_snapshot": {"tags": ["manual"]},
+        "steering_replay_acp": {"tags": ["manual"]},
+        "terminal_host_contracts": {"tags": ["manual"]},
+        "tty_cancel_acp": {"tags": ["manual"]},
+        # This keeps its session evidence under the checkout's .trogonai directory,
+        # which the Bazel sandbox does not let a test write. It passes under
+        # `cargo test`.
+        "native_session_commit_concurrency": {"tags": ["manual"]},
+        "configured_provider_routing": {
+            "args": [
+                # These start the agent under a nested sandbox-exec profile, which
+                # the Bazel sandbox on macOS refuses. They pass under `cargo test`.
+                "--skip",
+                "a_native_acp_prompt_completes_without_an_extra_client_frame_or_stdin_eof",
+                "--skip",
+                "a_native_ask_retries_a_cut_connection_without_leaving_a_token_request_open",
+                "--skip",
+                "native_ask_accepts_a_bound_no_auth_configured_route_without_a_bearer",
+                "--skip",
+                "native_ask_uses_the_bound_configured_chat_completions_endpoint_not_gateway",
+                "--skip",
+                "trogonai_usage_shows_what_a_native_ask_on_a_configured_provider_recorded",
+                "--skip",
+                "trogonai_usage_shows_what_an_acp_prompt_on_a_configured_provider_recorded",
+            ],
+        },
+        "herdr_socket_policy": {
+            "args": [
+                # These start the agent under a nested sandbox-exec profile, which
+                # the Bazel sandbox on macOS refuses. They pass under `cargo test`.
+                "--skip",
+                "an_explicit_fixture_grant_never_admits_the_unrelated_existing_unix_socket",
+                "--skip",
+                "an_explicit_owned_fixture_endpoint_is_reachable_under_the_actual_policy",
+                "--skip",
+                "ordinary_command_ignores_a_dedicated_policy_even_when_the_variable_is_present",
+                "--skip",
+                "ordinary_driver_discards_ambient_herdr_and_dedicated_policy_variables",
+            ],
+        },
+    },
+    # The tests drive the whole agent on one thread, deeper than the default
+    # stack allows; `cargo test` runs them with the same stack size.
+    env = {"RUST_MIN_STACK": "67108864"},
+    # The tests start the fixture servers through CARGO_MANIFEST_DIR, relative
+    # to the runfiles root.
+    rustc_env = {"CARGO_MANIFEST_DIR": "{package}"},
+    unit_test_args = [
+        # These run the file tools, which are components Bazel does not build
+        # (`mise run harness:components` does, with cargo). Under `cargo test`
+        # they run against them, and fail naming `mise run harness:components`
+        # when they are missing.
+        "--skip",
+        "ask::run::tests::a_read_file_call_with_no_rule_or_grant_is_admitted_through_the_real_ask_gate",
+        "--skip",
+        "ask::run::tests::a_run_advertises_and_dispatches_through_the_registry_it_was_given",
+        "--skip",
+        "ask::run::tests::a_run_advertises_the_tools_the_product_ships",
+        "--skip",
+        "ask::run::tests::a_write_file_call_with_no_rule_or_grant_does_not_reach_disk",
+        "--skip",
+        "ask::run::tests::tools_all_offers_what_an_unattended_run_holds_back",
+        "--skip",
+        "ask::subagent_child::outcome_tests::a_child_commits_write_and_edit_through_the_canonical_mutation_path",
+        "--skip",
+        "ask::subagent_child::outcome_tests::a_child_stops_at_its_own_step_cap_while_the_run_has_none",
+        "--skip",
+        "ask::subagent_child::outcome_tests::a_child_that_exhausts_its_steps_preserves_partial_work_without_claiming_completion",
+        "--skip",
+        "ask::subagent_child::outcome_tests::a_child_whose_tool_steps_stop_producing_evidence_reports_the_stall",
+        "--skip",
+        "ask::subagent_child::outcome_tests::a_child_with_steps_to_spare_under_both_caps_finishes_its_work",
+        "--skip",
+        "ask::subagent_child::outcome_tests::a_childs_action_that_needs_approval_is_reported_to_the_person_running_ask",
+        "--skip",
+        "ask::subagent_child::outcome_tests::a_childs_action_that_needs_no_approval_reports_nothing",
+        "--skip",
+        "ask::subagent_child::outcome_tests::a_looser_child_step_cap_does_not_lift_the_runs_own",
+        "--skip",
+        "ask::subagent_child::outcome_tests::an_absolute_path_into_the_parent_s_checkout_is_outside_an_isolated_child_s_workspace",
+        "--skip",
+        "ask::subagent_child::outcome_tests::an_isolated_child_s_file_tools_read_and_edit_its_worktree_not_its_parent_s_checkout",
+        "--skip",
+        "ask::subagent_child::outcome_tests::an_isolated_child_whose_file_tools_cannot_be_rebound_runs_no_turn",
+        "--skip",
+        "ask::subagent_child::tests::a_child_sees_tool_images_when_its_parent_resolves_native_vision",
+        "--skip",
+        "ask::subagent_child::tests::a_child_withholds_tool_images_when_its_parent_has_not_confirmed_vision",
+        "--skip",
+        "ask::subagent_child::tests::a_native_subagents_tool_call_names_itself_in_the_rendered_trace_report_not_just_the_recorded_journal",
+    ],
+)

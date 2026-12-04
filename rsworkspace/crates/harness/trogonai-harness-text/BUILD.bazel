@@ -1,0 +1,6 @@
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+workspace_crate(
+    # The parity tests compare against recorded JSON fixtures.
+    compile_data = ["tests/parity/*.json"],
+)

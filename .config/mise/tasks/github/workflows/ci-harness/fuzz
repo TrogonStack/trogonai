@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+#MISE description="Fuzz the harness target FUZZ_TARGET for FUZZ_SECONDS from its committed seeds and the cached corpus"
+set -euo pipefail
+
+seconds="${FUZZ_SECONDS:-900}"
+# The job has 60 minutes, and the build, minimization and cache save need
+# their share of it.
+if ! [[ "$seconds" =~ ^[0-9]+$ ]] || (( seconds < 1 || seconds > 3000 )); then
+  echo "::error::FUZZ_SECONDS must be a whole number of seconds from 1 to 3000, got '${seconds}'" >&2
+  exit 1
+fi
+export FUZZ_SECONDS="$seconds"
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+
+exec .config/mise/tasks/harness/fuzz-run

@@ -1,0 +1,272 @@
+groups:
+  - id: registry.trogonai
+    type: attribute_group
+    display_name: trogonai harness attributes
+    brief: Attributes the harness defines for its own turns, requests and tool calls.
+    attributes:
+      - id: trogonai.turn.number
+        type: int
+        stability: development
+        brief: The turn's number within its session.
+        examples: [1, 7]
+      - id: trogonai.turn.outcome
+        type:
+          members:
+            - id: completed
+              value: completed
+              stability: development
+              brief: The model finished its answer, or the work moved to the background or to a steering turn.
+            - id: interrupted
+              value: interrupted
+              stability: development
+              brief: A person or the caller stopped the turn.
+            - id: failed
+              value: failed
+              stability: development
+              brief: The turn could not continue.
+            - id: paused
+              value: paused
+              stability: development
+              brief: The turn is waiting on a person and will resume.
+        stability: development
+        brief: How a turn ended.
+      - id: trogonai.turn.abandoned
+        type: boolean
+        stability: development
+        brief: Set on a turn the process ended before the turn did.
+      - id: trogonai.step
+        type: int
+        stability: development
+        brief: The step of the turn a model request or tool call belongs to.
+        examples: [3]
+      - id: trogonai.subagent
+        type: int
+        stability: development
+        brief: The subagent a turn, request or tool call belongs to, numbered within the process.
+        examples: [2]
+      - id: trogonai.model.purpose
+        type:
+          members:
+            - id: agent
+              value: agent
+              stability: development
+              brief: The conversation itself.
+            - id: compaction
+              value: compaction
+              stability: development
+              brief: Summarising older turns.
+            - id: vision
+              value: vision
+              stability: development
+              brief: Describing an image for a text-only model.
+            - id: title
+              value: title
+              stability: development
+              brief: Naming the session.
+            - id: permission_review
+              value: permission_review
+              stability: development
+              brief: Reviewing a permission request.
+            - id: auxiliary
+              value: auxiliary
+              stability: development
+              brief: Any other request.
+        stability: development
+        brief: Why a model request was made.
+      - id: trogonai.attempt
+        type: int
+        stability: development
+        brief: Which request of its step a model request was, counting from one, so a retry is the second.
+        examples: [1, 2]
+      - id: trogonai.network.kind
+        type:
+          members:
+            - id: web_search
+              value: web_search
+              stability: development
+              brief: A search sent on the model's behalf.
+            - id: web_fetch
+              value: web_fetch
+              stability: development
+              brief: A page fetched for the model to read.
+        stability: development
+        brief: What a tool's HTTP request was for.
+      - id: trogonai.billed_usd_micros
+        type: int
+        stability: development
+        brief: What the provider reported billing for a request, in millionths of a US dollar.
+        examples: [1500]
+      - id: trogonai.context.rule.path
+        type: string
+        stability: development
+        brief: A project instruction file, relative to the workspace, `~/` under home or `../` above the workspace; never absolute.
+        examples: ["AGENTS.md", "crates/parser/AGENTS.md", "~/.trogonai-agent/AGENTS.md"]
+      - id: trogonai.context.rule.scope
+        type:
+          members:
+            - id: global
+              value: global
+              stability: development
+              brief: The user's own rules, for every project.
+            - id: ancestor
+              value: ancestor
+              stability: development
+              brief: Rules in a directory above the workspace.
+            - id: workspace
+              value: workspace
+              stability: development
+              brief: The workspace's own rules.
+            - id: subtree
+              value: subtree
+              stability: development
+              brief: Rules in a directory inside the workspace, applying below it.
+        stability: development
+        brief: Which rules an instruction file holds.
+      - id: trogonai.context.rule.load_reason
+        type:
+          members:
+            - id: turn_start
+              value: turn_start
+              stability: development
+              brief: The context gathered before the turn's first request.
+            - id: tool_target
+              value: tool_target
+              stability: development
+              brief: A tool call was about a path under the file's directory.
+        stability: development
+        brief: Why an instruction file was looked for.
+      - id: trogonai.context.rule.action
+        type:
+          members:
+            - id: loaded
+              value: loaded
+              stability: development
+              brief: Shown to the model whole.
+            - id: truncated
+              value: truncated
+              stability: development
+              brief: Shown to the model cut short.
+            - id: omitted
+              value: omitted
+              stability: development
+              brief: Not shown.
+        stability: development
+        brief: What became of an instruction file.
+      - id: trogonai.context.rule.omission_reason
+        type:
+          members:
+            - id: home_unavailable
+              value: home_unavailable
+              stability: development
+              brief: The host would not say where home is.
+            - id: home_outside_workspace
+              value: home_outside_workspace
+              stability: development
+              brief: The project is not below home, so the global rules do not reach it.
+            - id: unsafe_target
+              value: unsafe_target
+              stability: development
+              brief: The path resolved somewhere the runtime will not read.
+            - id: unreadable
+              value: unreadable
+              stability: development
+              brief: The file would not read.
+            - id: oversized
+              value: oversized
+              stability: development
+              brief: The file is longer than one may be.
+            - id: non_regular
+              value: non_regular
+              stability: development
+              brief: The entry is not a plain file.
+            - id: symlink
+              value: symlink
+              stability: development
+              brief: The entry is a symlink, which the runtime does not follow for rules.
+            - id: selection_cap
+              value: selection_cap
+              stability: development
+              brief: There were more candidates than may be selected.
+            - id: total_limit
+              value: total_limit
+              stability: development
+              brief: The rendered instructions were longer than the total byte budget.
+        stability: development
+        brief: Why an instruction file was left out.
+      - id: trogonai.context.rule.bytes
+        type: int
+        stability: development
+        brief: The bytes of an instruction file's own text shown to the model, without the markup around it.
+        examples: [412]
+      - id: trogonai.context.rule.observed_bytes
+        type: int
+        stability: development
+        brief: The bytes an instruction file held before it was cut short.
+        examples: [70000]
+      - id: trogonai.context.rule.revision
+        type: string
+        stability: development
+        brief: The SHA-256 of the instruction file as admitted, as lowercase hex, naming the version the model saw.
+        examples: ["9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"]
+
+  - id: event.trogonai.first_output
+    type: event
+    name: trogonai.first_output
+    stability: development
+    brief: Marks when a model request's first output arrived, the latency a person feels.
+
+  - id: event.trogonai.context.rule
+    type: event
+    name: trogonai.context.rule
+    stability: development
+    brief: A project instruction file was shown to the model, cut short, or left out. Emitted as a log record under the turn's span; never carries the file's text.
+    attributes:
+      - ref: trogonai.context.rule.path
+        requirement_level: required
+      - ref: trogonai.context.rule.load_reason
+        requirement_level: required
+      - ref: trogonai.context.rule.action
+        requirement_level: required
+      - ref: trogonai.context.rule.scope
+        requirement_level:
+          conditionally_required: when the file was loaded or truncated; an omitted file has no scope
+      - ref: trogonai.context.rule.omission_reason
+        requirement_level:
+          conditionally_required: when the action is `omitted`
+      - ref: trogonai.context.rule.bytes
+        requirement_level:
+          conditionally_required: when the file was shown
+      - ref: trogonai.context.rule.observed_bytes
+        requirement_level:
+          conditionally_required: when the action is `truncated`
+      - ref: trogonai.context.rule.revision
+        requirement_level:
+          conditionally_required: when the file was shown
+
+  - id: metric.trogonai.inference.billed
+    type: metric
+    metric_name: trogonai.inference.billed
+    stability: development
+    brief: What providers reported billing, in millionths of a US dollar.
+    instrument: counter
+    unit: "{usd_micro}"
+    attributes:
+      - ref: gen_ai.request.model
+        requirement_level: required
+      - ref: gen_ai.provider.name
+        requirement_level:
+          conditionally_required: when the provider is known
+
+  - id: metric.trogonai.inference.unreported_usage
+    type: metric
+    metric_name: trogonai.inference.unreported_usage
+    stability: development
+    brief: Model requests whose usage the provider did not report.
+    instrument: counter
+    unit: "{request}"
+    attributes:
+      - ref: gen_ai.request.model
+        requirement_level: required
+      - ref: gen_ai.provider.name
+        requirement_level:
+          conditionally_required: when the provider is known

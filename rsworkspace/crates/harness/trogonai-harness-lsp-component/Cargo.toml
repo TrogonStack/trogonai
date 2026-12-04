@@ -1,0 +1,33 @@
+[package]
+name = "trogonai-harness-lsp-component"
+description = "language-server role guest: the Language Server Protocol client behind the trogonstack:trogonai-lsp interface."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+publish = false
+
+[lib]
+name = "trogonai_harness_lsp_component"
+crate-type = ["cdylib"]
+
+[dependencies]
+async-trait = { workspace = true }
+futures-util = { workspace = true, features = ["std"] }
+serde_json = { workspace = true }
+trogonai-harness-host = { workspace = true }
+trogonai-harness-lsp = { workspace = true }
+trogonai-harness-types = { workspace = true }
+wit-bindgen = { workspace = true, features = ["async-spawn", "inter-task-wakeup"] }
+
+[package.metadata.wasm-guest.artifacts]
+trogonai-lsp = {}
+
+[lints.rust]
+unsafe_code = "deny"
+unexpected_cfgs = { level = "deny", check-cfg = ['cfg(coverage)', 'cfg(coverage_nightly)', 'cfg(dylint_lib, values(any()))'] }
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+#MISE description="Local mirror of the rsworkspace PR CI gate (fmt + clippy + tests + coverage diff vs main)"
+#
+# Usage: mise run rust-pr-check <crate-name>
+#
+# Runs with Cargo, on a single crate, the checks CI runs through Bazel
+# (.github/workflows/ci-bazel.yml), so most failures show up before you push.
+# Each step prints PASS/FAIL on its own
+# line so the failing gate is unambiguous before pushing.
+set -u
+set -o pipefail
+
+CRATE="${1:-}"
+if [[ -z "$CRATE" ]]; then
+    echo "usage: mise run rust-pr-check <crate-name>" >&2
+    exit 2
+fi
+
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
+RSWS="$ROOT/rsworkspace"
+# shellcheck source=../lib/rustup-path.sh
+source "$ROOT/.config/mise/lib/rustup-path.sh"
+
+if ! cargo pkgid --manifest-path "$RSWS/Cargo.toml" "$CRATE" >/dev/null 2>&1; then
+    echo "FAIL: crate '$CRATE' is not a package in $RSWS" >&2
+    exit 2
+fi
+
+cd "$RSWS"
+
+step() {
+    local name="$1"; shift
+    echo
+    echo "================================================================"
+    echo "STEP: $name"
+    echo "  cmd: $*"
+    echo "================================================================"
+    if "$@"; then
+        echo "  RESULT: PASS — $name"
+    else
+        local rc=$?
+        echo "  RESULT: FAIL — $name (exit $rc)"
+        echo
+        echo "OVERALL: FAIL ($name)"
+        exit "$rc"
+    fi
+}
+
+# 1. fmt --check — mirrors CI 'Check formatting'.
+step "fmt-check" cargo fmt --all -- --check
+
+# 2. Repo-owned policy lints.
+mapfile -t DYLINT_TOOLCHAIN_CONFIG < <(
+    TOOLCHAIN_FILE="dylints/trogonai_dylint/rust-toolchain.toml" python -c 'import os, sys, tomllib; toolchain = tomllib.load(open(os.environ["TOOLCHAIN_FILE"], "rb"))["toolchain"]; sys.stdout.write("\n".join([toolchain["channel"], *toolchain.get("components", [])]) + "\n")'
+)
+DYLINT_TOOLCHAIN="${DYLINT_TOOLCHAIN_CONFIG[0]}"
+DYLINT_COMPONENTS=("${DYLINT_TOOLCHAIN_CONFIG[@]:1}")
+
+step "repo-rust-policy-lint-toolchain" rustup toolchain install "$DYLINT_TOOLCHAIN" --profile minimal
+if [[ ${#DYLINT_COMPONENTS[@]} -gt 0 ]]; then
+    step "repo-rust-policy-lint-components" rustup component add "${DYLINT_COMPONENTS[@]}" --toolchain "$DYLINT_TOOLCHAIN"
+fi
+step "repo-rust-policy-lint-tests" bash -c 'cd dylints/trogonai_dylint && rustup run "$1" cargo test' _ "$DYLINT_TOOLCHAIN"
+step "repo-rust-policy-lints" env -u RUSTUP_TOOLCHAIN PATH="$(rustup_proxy_path)" RUSTC_WRAPPER="" CARGO_BUILD_RUSTC_WRAPPER="" DYLINT_RUSTFLAGS='-Derror-string-comparison' rustup run "$DYLINT_TOOLCHAIN" cargo dylint --all --workspace --no-deps -- --all-features
+
+# 3. clippy from a clean cache — workspace lints (deny warnings, unwrap_used,
+#    expect_used, panic) only fire on a real rebuild; cached builds skip them.
+step "clean-crate" cargo clean -p "$CRATE"
+step "clippy" cargo clippy -p "$CRATE" --all-targets --all-features
+
+# 4. Unit tests.
+step "test" cargo test -p "$CRATE" --all-targets
+
+# 5. doc tests — CI runs these too.
+step "doc-test" cargo test -p "$CRATE" --doc
+
+# 6. Coverage gate — delegate to rust-coverage-check which runs cargo cov +
+#    pycobertura diff against the main baseline (same comparison CI uses for
+#    the "new uncovered statements" failure mode).
+cd "$ROOT"
+step "coverage-diff-vs-main" mise run rust-coverage-check
+
+echo
+echo "================================================================"
+echo "OVERALL: PASS — all CI-mirrored gates green for $CRATE"
+echo "================================================================"

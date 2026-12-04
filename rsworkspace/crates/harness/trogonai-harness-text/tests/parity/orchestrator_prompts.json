@@ -1,0 +1,14 @@
+{
+  "unit": "orchestrator_prompts",
+  "generator": "cargo xtask parity-fixtures orchestrator_prompts; regenerate conformance fixtures rather than editing them by hand",
+  "source_commit": "d6c7b89d7fdea00c56a94fba62c228421ae067ff",
+  "literals": {
+    "assistant_prefill_recovery_prompt": "Continue from the preceding tool result.",
+    "continue_response_recovery_prompt": "The previous response was interrupted. Restart that response from the beginning using the completed tool results above. Do not repeat completed tool actions.",
+    "regenerate_tool_recovery_prompt": "The previous response ended during an incomplete tool call. trogonai did not execute that call. Recreate it only if it is still needed.",
+    "continue_after_confirmed_tool_recovery_prompt": "Continue from the confirmed tool result above without repeating the tool.",
+    "reconcile_tool_recovery_prompt": "Reconcile the available tool evidence above before continuing. Do not repeat the tool unless the evidence proves it is safe.",
+    "repeated_shell_execution_failure_notice": "Repeated identical shell failures stopped the tool loop. The failed action was not retried again; inspect the environment or change the action before continuing.",
+    "repeated_malformed_arguments_notice": "Repeated malformed tool arguments stopped the agent loop. The invalid calls were not executed. Continue with a follow-up prompt if needed."
+  }
+}

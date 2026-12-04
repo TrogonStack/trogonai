@@ -1,0 +1,79 @@
+[package]
+name = "trogonai-harness-tui-app"
+description = "The interactive terminal application, as the trogonai-tui binary."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+
+[[bin]]
+name = "trogonai-tui"
+path = "src/main.rs"
+
+[dependencies]
+async-trait = { workspace = true }
+trogonai-harness-acp = { workspace = true }
+trogonai-harness-agent = { workspace = true }
+trogonai-harness-auth = { workspace = true }
+trogonai-harness-background = { workspace = true }
+trogonai-harness-commands = { workspace = true }
+trogonai-harness-config = { workspace = true }
+trogonai-harness-contracts = { workspace = true }
+trogonai-harness-gateway = { workspace = true }
+trogonai-harness-host = { workspace = true }
+trogonai-harness-exec-docker = { workspace = true }
+trogonai-harness-egress = { workspace = true }
+trogonai-harness-host-native = { workspace = true }
+trogonai-harness-lsp = { workspace = true }
+trogonai-harness-images = { workspace = true }
+trogonai-harness-input = { workspace = true }
+trogonai-harness-interaction = { workspace = true }
+trogonai-harness-mcp = { workspace = true }
+trogonai-harness-output = { workspace = true }
+trogonai-harness-permissions = { workspace = true }
+trogonai-harness-session = { workspace = true }
+trogonai-harness-skills = { workspace = true }
+trogonai-harness-subagent = { workspace = true }
+trogonai-harness-terminal = { workspace = true }
+trogonai-harness-text = { workspace = true }
+trogonai-harness-tool-roles = { workspace = true }
+trogonai-harness-tooling = { workspace = true }
+trogonai-harness-tools = { workspace = true }
+trogonai-harness-types = { workspace = true }
+trogonai-harness-upgrade = { workspace = true }
+trogonai-harness-usage = { workspace = true }
+trogonai-harness-usage-ledger = { workspace = true }
+trogonai-harness-workspace = { workspace = true }
+futures-channel = { workspace = true }
+futures-executor = { workspace = true }
+futures-util = { workspace = true, features = ["std"] }
+rustix = { workspace = true }
+self_cell = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+signal-hook = { workspace = true }
+thiserror = { workspace = true }
+zeroize = { workspace = true }
+trogonai-harness-cli = { workspace = true }
+trogonai-harness-core = { workspace = true }
+trogonai-harness-render = { workspace = true }
+trogonai-harness-tui = { workspace = true }
+
+[dev-dependencies]
+async-trait = { workspace = true }
+# Generates a CA certificate for the extra-roots selection tests.
+rcgen = { workspace = true, features = ["crypto", "ring", "pem"] }
+futures-util = { workspace = true, features = ["std"] }
+trogonai-harness-composition = { workspace = true }
+trogonai-harness-host = { workspace = true, features = ["memory"] }
+trogonai-harness-tool-roles = { workspace = true, features = ["test-components"] }
+trogonai-harness-cli = { workspace = true, features = ["test-support"] }
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(dylint_lib, values(any()))'] }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

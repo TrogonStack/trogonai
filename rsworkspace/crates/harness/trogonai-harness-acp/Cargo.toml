@@ -1,0 +1,62 @@
+[package]
+name = "trogonai-harness-acp"
+description = "Agent Client Protocol: the JSON-RPC framing an editor speaks to trogonai over, and the sessions it opens across that wire."
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.90"
+license = "Apache-2.0"
+repository = "https://github.com/TrogonStack/trogonai"
+
+[dependencies]
+self_cell = { workspace = true }
+async-trait = { workspace = true }
+futures-channel = { workspace = true }
+futures-executor = { workspace = true }
+futures-util = { workspace = true, features = ["std"] }
+trogonai-harness-agent = { workspace = true }
+trogonai-harness-auth = { workspace = true }
+trogonai-harness-config = { workspace = true }
+trogonai-harness-contracts = { workspace = true }
+trogonai-harness-gateway = { workspace = true }
+trogonai-harness-host = { workspace = true, features = ["memory"] }
+trogonai-harness-images = { workspace = true }
+trogonai-harness-mcp = { workspace = true }
+trogonai-harness-output = { workspace = true }
+trogonai-harness-permissions = { workspace = true }
+trogonai-harness-session = { workspace = true }
+trogonai-harness-skills = { workspace = true }
+trogonai-harness-subagent = { workspace = true }
+trogonai-harness-telemetry = { workspace = true }
+trogonai-harness-terminal = { workspace = true }
+trogonai-harness-tools = { workspace = true }
+trogonai-harness-tooling = { workspace = true }
+trogonai-harness-text = { workspace = true }
+trogonai-harness-types = { workspace = true }
+trogonai-harness-usage = { workspace = true }
+trogonai-harness-workspace = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+# The upstream wire types, for tests only: they read what this crate writes by
+# hand, so a drift from the published v1 or v2 schema fails a test rather
+# than a client. Pinned exactly because a schema release can change what
+# conforms, and v2 is still a preview behind `unstable_protocol_v2`.
+agent-client-protocol-schema = { workspace = true, features = ["unstable_end_turn_token_usage", "unstable_protocol_v2"] }
+trogonai-harness-composition = { workspace = true }
+trogonai-harness-host = { workspace = true, features = ["memory"] }
+trogonai-harness-images = { workspace = true }
+
+[target.'cfg(unix)'.dev-dependencies]
+trogonai-harness-host-native = { workspace = true }
+tempfile = { workspace = true }
+
+[lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(dylint_lib, values(any()))'] }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
