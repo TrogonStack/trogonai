@@ -21,6 +21,7 @@ export class ModuleWorker {
 
 if (parentPort) {
   globalThis.self = {
+    location: { origin: 'https://sandbox.test' },
     postMessage(message, transfer) {
       parentPort.postMessage(message, transfer);
     },
@@ -29,5 +30,5 @@ if (parentPort) {
     },
   };
   await import('../src/worker.js');
-  parentPort.on('message', (data) => self.onmessage({ data }));
+  parentPort.on('message', (data) => self.onmessage({ data, origin: '' }));
 }

@@ -44,7 +44,6 @@ async function resolvePinned(input, url, exclusive) {
   } catch (error) {
     if (error.name !== 'NotFoundError') throw error;
   }
-  // codeql[js/client-side-request-forgery] The caller explicitly grants this asset endpoint; downloads omit credentials, reject redirects and verify pinned size and digest.
   const response = await fetch(url, { credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer' });
   if (!response.ok || !response.body) throw new Error('Pinned asset download failed');
   const reader = response.body.getReader();
