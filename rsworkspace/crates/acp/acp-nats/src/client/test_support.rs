@@ -19,3 +19,29 @@ pub fn encode_wire_notification<Req: serde::Serialize>(method: &str, params: &Re
     .unwrap();
     (encoded.headers, encoded.body.to_vec())
 }
+
+/// A text chunk for `session_id`, as the `CLIENT_OPS` stream delivers it at
+/// `sequence` to a consumer's `delivered`th delivery.
+pub fn stored_update(
+    session_id: &str,
+    sequence: u64,
+    delivered: u64,
+    text: &str,
+) -> Result<trogon_nats::jetstream::MockJsMessage, trogon_nats::mocks::MockError> {
+    use agent_client_protocol::v1::schema::{ContentBlock, ContentChunk, SessionNotification, SessionUpdate};
+
+    let notification = SessionNotification::new(
+        session_id.to_string(),
+        SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::from(text.to_string()))),
+    );
+    let (headers, payload) = encode_wire_notification("session/update", &notification);
+    Ok(trogon_nats::jetstream::MockJsMessage::new(async_nats::Message {
+        subject: format!("acp.v1.session.{session_id}.client.session.update").into(),
+        reply: Some(format!("$JS.ACK.ACP_CLIENT_OPS.feed.1.{sequence}.{delivered}.0.0").into()),
+        length: payload.len(),
+        payload: payload.into(),
+        headers: Some(headers),
+        status: None,
+        description: None,
+    }))
+}

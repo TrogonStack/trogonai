@@ -37,6 +37,9 @@ where
     let prefix = bridge.config.acp_prefix_ref();
 
     let result = handle_js(bridge, bridge.js(), &args, &session_id, prefix, &req_id).await;
+    if result.is_ok() {
+        bridge.updates_caught_up(&session_id).await;
+    }
 
     bridge
         .metrics
@@ -59,8 +62,9 @@ where
     trogon_nats::jetstream::JsMessageOf<JS>: JsRequestMessage,
 {
     // Mid-prompt `session/update` progress is not consumed here: it is a client-directed
-    // notification and reaches the local client through the client-op proxy
-    // (`...client.session.update`), which covers every operation rather than just prompts.
+    // notification and reaches the local client through the client-op proxy's update
+    // feed (`...client.session.update`), which covers every operation rather than just
+    // prompts. `handle` waits for that feed before answering.
     publish_and_await(
         js,
         commands::PromptSubject::new(prefix, session_id),

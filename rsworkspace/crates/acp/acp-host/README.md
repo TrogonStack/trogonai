@@ -142,11 +142,13 @@ than in the spec. `Debug` output of the spec prints env names, never values.
   agent side runs each JetStream command in its own task, so commands for one
   session are not guaranteed to run in the order they were sent; that is not
   specific to shutdown and is not addressed here.
-- **Streams.** The host creates only `COMMANDS` and `RESPONSES`, which the
-  JetStream prompt path needs. `GLOBAL`, `GLOBAL_EXT` and `CLIENT_OPS` capture
-  subjects that are also used for core request/reply; if any of them exists,
-  JetStream answers those requests with its publish ack first and the
-  requester takes it as the reply. See `src/streams.rs`.
+- **Streams.** The host creates `COMMANDS` and `RESPONSES`, which the
+  JetStream prompt path needs, and `CLIENT_OPS`, which keeps each
+  `session/update` for an hour so a client bridge reads it even if it was sent
+  while NATS restarted. `GLOBAL` and `GLOBAL_EXT` capture subjects that are
+  also used for core request/reply; if either exists, JetStream answers those
+  requests with its publish ack first and the requester takes it as the reply.
+  See `src/streams.rs`.
 - **Losing JetStream storage.** The host creates its streams at startup, and
   again whenever the NATS side ends serving with an error of any kind. That
   run ends, and the next one (after the restart delay, with a fresh child)
@@ -164,8 +166,14 @@ than in the spec. `Debug` output of the spec prints env names, never values.
   for up to `ACP_HOST_CLIENT_RETRY_WINDOW_SECS` (default 10s); a request made
   while the host itself is disconnected first waits up to as long for the
   connection. A timeout is never retried, since the client may have the
-  request. Notifications (`session/update`) published while either side is
-  disconnected are still lost: core NATS does not keep them.
+  request. A `session/update` is stored in `CLIENT_OPS` instead, and sent again
+  until the stream acknowledges it (stored once, by its `Nats-Msg-Id`); the
+  client bridge reads the stream after the last update it delivered, so an
+  outage loses, repeats and reorders none. A prompt or other session command answers
+  only once the bridge has handed the client every update stored for the
+  session (waiting at most 5s). `elicitation/complete` and extension
+  notifications are still core NATS, and lost if sent while either side is
+  disconnected.
 
 ## Configuration
 

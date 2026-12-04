@@ -11,6 +11,7 @@ pub(crate) mod terminal_kill;
 pub(crate) mod terminal_output;
 pub(crate) mod terminal_release;
 pub(crate) mod terminal_wait_for_exit;
+pub(crate) mod update_feed;
 
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -29,6 +30,9 @@ use futures::StreamExt;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tracing::{Span, error, info, instrument, warn};
+use trogon_nats::jetstream::{
+    JetStreamGetStream, JetStreamGetStreamInfo, JetStreamLastRawMessageBySubject, JsMessageOf, JsMessageRef,
+};
 use trogon_semconv::attribute::SESSION_ID;
 use trogon_semconv::span::DISPATCH_CLIENT_METHOD;
 
@@ -57,9 +61,13 @@ async fn publish_backpressure_error_reply<N: PublishClient + FlushClient>(
 
 /// Runs the client proxy, subscribing to client subjects and dispatching to handlers.
 ///
-/// Notifications (`session/update`, `elicitation/complete`, ext notifications) are
-/// delivered to the client inline, one at a time, in the order NATS delivered them, so
-/// a streamed reply reaches the client in the order the agent sent it. That makes the
+/// `session/update` comes from the `CLIENT_OPS` stream rather than the core
+/// subscription (see [`update_feed`]), so updates sent while NATS restarted or
+/// while this bridge reconnected still arrive, once each and in order; the
+/// core copy of each is ignored. Other notifications (`elicitation/complete`, ext
+/// notifications) are delivered to the client inline, one at a time, in the order
+/// NATS delivered them, so a streamed reply reaches the client in the order the
+/// agent sent it. That makes the
 /// [`ClientHandler`] notification methods part of this loop: they must hand the
 /// message off, not wait on the client. A slow handler slows intake instead of
 /// dropping updates; core NATS buffers behind it and reports a slow consumer if the
@@ -74,13 +82,15 @@ pub async fn run<
     N: SubscribeClient + RequestClient + PublishClient + FlushClient,
     Cl: ClientHandler + Send + Sync + 'static,
     C: trogon_std::time::GetElapsed + Send + Sync + 'static,
-    J: Send + Sync + 'static,
+    J: JetStreamGetStream,
 >(
     nats: N,
     client: Arc<Cl>,
     bridge: Arc<Bridge<N, C, J>>,
 ) where
     C::Instant: Send,
+    J::Stream: JetStreamGetStreamInfo + JetStreamLastRawMessageBySubject,
+    JsMessageOf<J>: JsMessageRef,
 {
     let wildcard = crate::nats::subscriptions::AllClientSubject::new(bridge.config.acp_prefix_ref());
     info!(subject = %wildcard, "Starting client proxy");
@@ -93,14 +103,49 @@ pub async fn run<
         }
     };
 
+    let (feed, read_updates) = update_feed::start(
+        bridge.js().clone(),
+        bridge.config.acp_prefix_ref().clone(),
+        client.clone(),
+        bridge.metrics.clone(),
+    );
+    let _feed = FeedRegistration::new(&bridge.update_feed, feed);
+
     let in_flight = Arc::new(AtomicUsize::new(0));
     let max_concurrent = bridge.config.max_concurrent_client_tasks();
+    let serve_core = async {
+        while let Some(msg) = subscriber.next().await {
+            process_message(msg, &nats, &client, &bridge, &in_flight, max_concurrent).await;
+        }
+    };
 
-    while let Some(msg) = subscriber.next().await {
-        process_message(msg, &nats, &client, &bridge, &in_flight, max_concurrent).await;
+    // The feed only ends with the run; the core subscription ending ends both.
+    tokio::select! {
+        () = serve_core => {}
+        () = read_updates => {}
     }
 
     info!("Client proxy subscriber ended");
+}
+
+/// Offers a feed to the bridge for as long as the run reading it lasts, so a
+/// prompt never waits on a feed nobody is reading.
+struct FeedRegistration<'a>(&'a std::sync::Mutex<Option<update_feed::UpdateFeedHandle>>);
+
+impl<'a> FeedRegistration<'a> {
+    fn new(
+        slot: &'a std::sync::Mutex<Option<update_feed::UpdateFeedHandle>>,
+        feed: update_feed::UpdateFeedHandle,
+    ) -> Self {
+        *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(feed);
+        Self(slot)
+    }
+}
+
+impl Drop for FeedRegistration<'_> {
+    fn drop(&mut self) {
+        *self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
 }
 
 async fn process_message<
@@ -129,6 +174,11 @@ async fn process_message<
             return;
         }
     };
+
+    // The update feed delivers these from the stream; this is the core copy.
+    if parsed.method == ClientMethod::SessionUpdate {
+        return;
+    }
 
     let payload = msg.payload.clone();
     let reply = msg.reply.as_ref().map(|r| r.to_string());
@@ -234,9 +284,8 @@ async fn dispatch_client_method<
             )
             .await;
         }
-        ClientMethod::SessionUpdate => {
-            session_update::handle(headers, &payload, ctx.client, reply.is_some(), &ctx.bridge.metrics).await;
-        }
+        // Read from the stream by [`update_feed`]; `process_message` drops the core copy.
+        ClientMethod::SessionUpdate => {}
         ClientMethod::ElicitationCreate => {
             elicitation_create::handle(
                 headers,
