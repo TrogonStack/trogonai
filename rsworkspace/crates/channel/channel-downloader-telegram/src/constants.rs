@@ -1,23 +1,12 @@
-/// Durable consumer identity on the raw stream, its own beside the bridge's so
-/// a slow download never holds a reply back (ADR#0044). A literal, like the
-/// bridge's: JetStream keys the ack floor by it.
+use std::num::NonZeroU64;
+
+use channel_downloader::MaxBytes;
+
+/// This downloader's durable on the raw Telegram stream (see
+/// `channel_downloader::Platform::durable`).
 pub const INBOUND_DURABLE: &str = "channel-downloader-telegram";
 
-/// How many updates are settled at once. Each holds at most one file in
-/// memory, so this also bounds what the downloads hold together. The rest of
-/// what the consumer has handed over waits, marked in progress meanwhile.
-pub const CONCURRENT_DOWNLOADS: usize = 4;
-
-/// How long the first retry of a failed fetch, or of a file in a chat the
-/// bridge may yet open, waits. Doubling over the
-/// consumer's deliveries, it gives a platform that is having a bad minute over
-/// a minute, and a reader still hears of the failure while it can matter.
-pub const RETRY_PAUSE: std::time::Duration = std::time::Duration::from_secs(5);
-
-/// How long one Bot API request may take, a file's download included. A fetch
-/// holds a slot and keeps its update marked in progress, so nothing else would
-/// end one that stalls. Long enough for the largest file the public Bot API
-/// serves over a slow link.
-pub const REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
-
-pub const MAX_BYTES_VAR: &str = "CHANNEL_MEDIA_MAX_BYTES";
+/// The largest file fetched by default: the most the public Bot API serves to
+/// a bot. A larger limit means something only against a self-hosted Bot API
+/// server.
+pub const BOT_API_MAX_BYTES: MaxBytes = MaxBytes::new(NonZeroU64::MIN.saturating_add(20 * 1024 * 1024 - 1));

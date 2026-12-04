@@ -138,6 +138,7 @@ trogon-policy-cel = { path = "crates/policy/trogon-policy-cel" }
 trogon-channel = { path = "crates/channel/trogon-channel" }
 channel-acp-port = { path = "crates/channel/channel-acp-port" }
 channel-bridge-telegram = { path = "crates/channel/channel-bridge-telegram" }
+channel-downloader = { path = "crates/channel/channel-downloader" }
 channel-telegram = { path = "crates/channel/channel-telegram" }
 trogon-credential-aggregate = { path = "crates/credential/trogon-credential-aggregate" }
 trogon-credential-domain = { path = "crates/credential/trogon-credential-domain" }

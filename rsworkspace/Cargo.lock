@@ -2142,7 +2142,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "channel-downloader-telegram"
+name = "channel-downloader"
 version = "0.1.0"
 dependencies = [
  "acp-nats",
@@ -2150,6 +2150,23 @@ dependencies = [
  "async-nats",
  "bytes",
  "channel-acp-port",
+ "futures",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "trogon-channel",
+ "trogon-nats",
+ "trogon-std",
+]
+
+[[package]]
+name = "channel-downloader-telegram"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "channel-acp-port",
+ "channel-downloader",
  "channel-telegram",
  "futures",
  "serde_json",
@@ -2158,7 +2175,6 @@ dependencies = [
  "tokio",
  "tracing",
  "trogon-channel",
- "trogon-nats",
  "trogon-std",
  "trogon-telemetry",
  "wiremock",
