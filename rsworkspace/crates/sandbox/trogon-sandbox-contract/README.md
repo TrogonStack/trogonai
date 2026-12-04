@@ -335,7 +335,12 @@ query and fragment of its target on deserialization too. `DeniedDomain` exposes
 its `target` and `port` rather than a `DomainPattern`, and `PortAccess` and
 `SshAccess` redact secrets in `Debug`. `DecideRequest` and `DecideResponse` carry a
 connection verdict, and `RequestDecideRequest` and `RequestDecideResponse` carry
-a per-request one, whose `Debug` shows header names but never values.
+a per-request one, whose `Debug` shows header names but never values. Both
+questions may carry a `LeaseActivity`, a bounded list of `DestinationActivity`
+that names bindings but never values. A `RequestDecideRequest` may offer a
+`HoldTicket`, whose `HoldId` is one NATS subject token, so the decider can answer
+`hold` and send its verdict later; the proxy answers that verdict with a
+`HeldVerdictReply`.
 `EgressViolation` and `FsViolation` report a refusal, using a `SecretName` or a
 canonical `LiteralPath`. `EgressRecord` reports a connection or a request the
 egress proxy let through: the `EgressAllowance` that let it (a domain rule's

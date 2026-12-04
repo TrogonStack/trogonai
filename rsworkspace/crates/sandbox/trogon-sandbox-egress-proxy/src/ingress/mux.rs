@@ -23,7 +23,7 @@ use super::unreachable::unreachable;
 use super::{ClientIo, ConnectTarget, IngressOutcome, IngressRejectionError};
 use crate::deny_explanation::{deny_explanation, opaque_tunnels};
 use crate::dial::{LegAddresses, LegVetting};
-use crate::egress_record::AllowedDestination;
+use crate::egress_record::{AllowedDestination, FlowRecords};
 use crate::opaque_tunnel::{self, would_splice_unread};
 use crate::proxy::{Denial, ProxyOutcome, TlsInterceptContext, forward_decided, interception_for, splices_opaquely};
 use crate::resolve::{VettedAddr, VettedEndpoint};
@@ -405,12 +405,13 @@ impl Ingress {
             .await
         {
             Ok(upstream) => {
-                tls_intercept
+                let records = tls_intercept
                     .record_connection(destination, EgressCarriage::Spliced)
                     .await;
                 socks5::reply(&mut client, Reply::Succeeded).await;
+                let outcome = FlowRecords::finish(records.as_ref(), splice(client, upstream).await);
                 IngressOutcome::Proxied {
-                    outcome: splice(client, upstream).await,
+                    outcome,
                     target,
                     dest_ip: dest.reported_ip(),
                 }
@@ -454,13 +455,13 @@ impl Ingress {
                 };
             }
         };
-        tls_intercept
+        let records = tls_intercept
             .record_connection(destination, EgressCarriage::Spliced)
             .await;
         if let Err(err) = connect::respond_established(&mut client).await {
             return IngressOutcome::Rejected(IngressRejectionError::Io(err));
         }
-        let outcome = splice_after(client, upstream, &early_bytes).await;
+        let outcome = FlowRecords::finish(records.as_ref(), splice_after(client, upstream, &early_bytes).await);
         IngressOutcome::Proxied {
             target,
             dest_ip: dest.reported_ip(),
@@ -485,10 +486,10 @@ impl Ingress {
         let name = target.host().to_string();
         let outcome = match tls_intercept.dial_routed_any(Some(&name), true, &endpoints).await {
             Ok(upstream) => {
-                tls_intercept
+                let records = tls_intercept
                     .record_connection(destination, EgressCarriage::Spliced)
                     .await;
-                splice_after(client, upstream, &prefix).await
+                FlowRecords::finish(records.as_ref(), splice_after(client, upstream, &prefix).await)
             }
             Err(err) => ProxyOutcome::UpstreamConnectFailed(err),
         };
