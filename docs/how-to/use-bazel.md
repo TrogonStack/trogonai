@@ -27,11 +27,13 @@ CodeQL, title validation, DCO and the FOSSA license scan keep their own checks.
 security policy violations. The root workspace, the harness fuzz workspace and
 the script sandbox component each upload as their own FOSSA project. The
 workflow needs the `FOSSA_API_KEY` repository secret, a push-only token that
-can upload results but cannot read the FOSSA account. The first scans only
-upload the dependency graph, so the baseline and the license policy can be
-reviewed in FOSSA. After that review, set the `FOSSA_BASELINE_READY`
-repository variable to `true` to turn on policy testing: `main` then tests the
-whole project, and pull requests test only the issues they introduce.
+can upload results but cannot read the FOSSA account. It downloads the pinned
+FOSSA CLI directly because the organization's Actions allowlist does not
+include the FOSSA action. The first scans only upload the dependency graph, so
+the baseline and the license policy can be reviewed in FOSSA. After that
+review, set the `FOSSA_BASELINE_READY` repository variable to `true` to turn
+on policy testing: `main` then tests the whole project, and pull requests test
+only the issues they introduce.
 
 On full PR runs, fork coverage comparison also gates `Bazel result` using a read-only job in
 `CI Bazel`. See the [fork coverage contract](../reference/bazel-fork-coverage.md)
