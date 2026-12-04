@@ -1,10 +1,11 @@
 use crate::constants::EDIT_INTERVAL;
 use crate::constants::TEXT_CHUNK_LIMIT;
 use channel_acp_port::{EditText, SendText, SendTyping, chunk_utf16};
+use channel_discord::DiscordHttpError;
 use std::time::Duration;
 use twilight_http::Client;
 use twilight_http::request::channel::message::{CreateMessage, UpdateMessage};
-use twilight_http::response::{DeserializeBodyError, Response};
+use twilight_http::response::Response;
 use twilight_model::channel::Message;
 use twilight_model::channel::message::AllowedMentions;
 use twilight_model::id::Id;
@@ -40,16 +41,6 @@ impl SendTyping<Id<ChannelMarker>> for DiscordOutbound {
     async fn typing(&self, channel: Id<ChannelMarker>) -> Result<Self::Output, Self::Error> {
         self.http.create_typing_trigger(channel).await
     }
-}
-
-/// Why a Discord API call failed: the request itself, or reading back what
-/// Discord answered (a sent message's id, a looked-up channel).
-#[derive(Debug, thiserror::Error)]
-pub enum DiscordHttpError {
-    #[error(transparent)]
-    Http(#[from] twilight_http::Error),
-    #[error("Discord answered, but its answer could not be read")]
-    Body(#[from] DeserializeBodyError),
 }
 
 /// Not a pure passthrough, unlike the other outbound operations: sending reads

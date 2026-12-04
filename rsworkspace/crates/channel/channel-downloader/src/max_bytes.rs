@@ -3,6 +3,11 @@ mod tests;
 
 use std::num::NonZeroU64;
 
+use channel_acp_port::non_blank_var;
+use trogon_std::env::ReadEnv;
+
+use crate::constants::MAX_BYTES_VAR;
+
 /// The largest file a downloader fetches (`CHANNEL_MEDIA_MAX_BYTES`). A file
 /// over it is recorded as failed without being fetched. Each platform picks
 /// its own default, the most it serves to a bot.
@@ -33,5 +38,17 @@ impl std::str::FromStr for MaxBytes {
 
     fn from_str(raw: &str) -> Result<Self, Self::Err> {
         raw.parse().map(Self)
+    }
+}
+
+impl MaxBytes {
+    /// The limit `CHANNEL_MEDIA_MAX_BYTES` sets, or `default` when it is unset.
+    pub fn from_env(env: &impl ReadEnv, default: Self) -> anyhow::Result<Self> {
+        match non_blank_var(env, MAX_BYTES_VAR) {
+            Some(raw) => raw
+                .parse()
+                .map_err(|e| anyhow::anyhow!("{MAX_BYTES_VAR} must be a positive number of bytes: {e}")),
+            None => Ok(default),
+        }
     }
 }

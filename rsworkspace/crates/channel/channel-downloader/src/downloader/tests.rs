@@ -1,6 +1,6 @@
 use super::{Downloader, Handled, Settled};
 use crate::fetch::{FetchError, FetchFile};
-use crate::media_message::{MediaMessage, ParseMedia};
+use crate::media_message::{MediaFile, MediaMessage, ParseMedia};
 use async_nats::jetstream::consumer::{PullConsumer, pull};
 use channel_acp_port::{DeliveryLimit, GroupAdmission};
 use futures::StreamExt;
@@ -67,7 +67,13 @@ impl Files {
 impl FetchFile for Files {
     type Error = ScriptedError;
 
-    async fn fetch(&self, handle: &PlatformRef, _max: u64) -> Result<Vec<u8>, FetchError<Self::Error>> {
+    async fn fetch(&self, file: &MediaFile, _max: u64) -> Result<Vec<u8>, FetchError<Self::Error>> {
+        assert_eq!(
+            file.source,
+            format!("https://files.test/{}", file.attachment.platform_ref),
+            "the fetch is handed the source the platform read"
+        );
+        let handle = &file.attachment.platform_ref;
         self.asked.set(self.asked.get() + 1);
         let answer = self.answers.borrow_mut().pop_front().expect("an unscripted fetch");
         match answer {
@@ -118,21 +124,27 @@ impl ParseMedia for Media {
             return Err(ScriptedError);
         }
         let raw: serde_json::Value = serde_json::from_slice(body).expect("a test message");
-        let attachments = raw["files"]
+        let files = raw["files"]
             .as_array()
             .into_iter()
             .flatten()
-            .map(|file| Attachment {
-                kind: AttachmentKind::Document,
-                mime: MimeType::new("application/pdf").expect("mime"),
-                size: file["size"].as_u64(),
-                platform_ref: PlatformRef::new(file["ref"].as_str().expect("a ref")).expect("valid handle"),
+            .map(|file| {
+                let handle = file["ref"].as_str().expect("a ref");
+                MediaFile {
+                    attachment: Attachment {
+                        kind: AttachmentKind::Document,
+                        mime: MimeType::new("application/pdf").expect("mime"),
+                        size: file["size"].as_u64(),
+                        platform_ref: PlatformRef::new(handle).expect("valid handle"),
+                    },
+                    source: format!("https://files.test/{handle}"),
+                }
             })
             .collect();
         Ok(Some(MediaMessage {
             chat: SafeToken::from(raw["chat"].as_i64().expect("a chat")),
             sender: raw["from"].as_u64().map(PlatformUserId::from),
-            attachments,
+            files,
         }))
     }
 }

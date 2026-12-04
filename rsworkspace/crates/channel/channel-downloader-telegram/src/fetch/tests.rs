@@ -1,11 +1,12 @@
 use super::{TelegramFetchError, TelegramFiles, bot};
 use crate::constants::BOT_API_MAX_BYTES;
+use channel_downloader::MediaFile;
 use channel_downloader::{FetchError, FetchFile};
 use std::io::{Read as _, Write as _};
 use std::net::TcpListener;
 use std::time::Duration;
 use teloxide::{ApiError, Bot, DownloadError, RequestError};
-use trogon_channel::PlatformRef;
+use trogon_channel::{Attachment, AttachmentKind, MimeType, PlatformRef};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -26,8 +27,16 @@ async fn bot_api(status: u16, answer: &str) -> (MockServer, TelegramFiles) {
     (server, files)
 }
 
-fn doc() -> PlatformRef {
-    PlatformRef::new("doc").expect("handle")
+fn doc() -> MediaFile {
+    MediaFile {
+        attachment: Attachment {
+            kind: AttachmentKind::Document,
+            mime: MimeType::new("application/pdf").expect("mime"),
+            size: None,
+            platform_ref: PlatformRef::new("doc").expect("handle"),
+        },
+        source: "doc".to_owned(),
+    }
 }
 
 /// The Bot API may leave `file_size` out; the download is bounded all the same.

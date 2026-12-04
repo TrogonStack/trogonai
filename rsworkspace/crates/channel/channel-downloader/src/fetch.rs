@@ -3,8 +3,8 @@ mod tests;
 
 use std::time::Duration;
 
+use crate::media_message::MediaFile;
 use futures::{Stream, TryStreamExt as _};
-use trogon_channel::PlatformRef;
 
 /// Why a file could not be fetched, sorted by whether trying again could help.
 #[derive(Debug, thiserror::Error)]
@@ -44,14 +44,14 @@ impl<E: std::error::Error + 'static> FetchError<E> {
     }
 }
 
-/// Redeem a platform handle for its bytes, up to `max` of them. One
+/// Fetch a file's bytes, up to `max` of them, from its `source`. One
 /// operation: the only thing the downloader asks of a platform besides
 /// reading its messages.
 #[allow(async_fn_in_trait)]
 pub trait FetchFile {
     type Error: std::error::Error + 'static;
 
-    async fn fetch(&self, handle: &PlatformRef, max: u64) -> Result<Vec<u8>, FetchError<Self::Error>>;
+    async fn fetch(&self, file: &MediaFile, max: u64) -> Result<Vec<u8>, FetchError<Self::Error>>;
 }
 
 /// Read `body` whole, or stop at the chunk that takes it past `max`. The

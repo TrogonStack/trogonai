@@ -3,7 +3,7 @@ mod tests;
 
 use std::convert::Infallible;
 
-use channel_downloader::{MediaMessage, ParseMedia};
+use channel_downloader::{MediaFile, MediaMessage, ParseMedia};
 use channel_telegram::media_of;
 use teloxide::types::{Update, UpdateKind};
 use tracing::warn;
@@ -34,7 +34,11 @@ impl ParseMedia for TelegramMedia {
         Ok(Some(MediaMessage {
             chat: SafeToken::from(message.chat.id.0),
             sender: message.from.as_ref().map(|from| PlatformUserId::from(from.id.0)),
-            attachments: vec![attachment],
+            files: vec![MediaFile {
+                // A `file_id` is redeemed as it is.
+                source: attachment.platform_ref.as_str().to_owned(),
+                attachment,
+            }],
         }))
     }
 }

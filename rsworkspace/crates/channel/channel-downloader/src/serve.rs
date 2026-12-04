@@ -22,6 +22,9 @@ pub struct Platform<'a, P, F> {
     /// Redeems a file's handle with its credential.
     pub files: &'a F,
     pub max_bytes: MaxBytes,
+    /// The raw stream's subjects to read, when it carries more than messages,
+    /// as the bridge filters them. Empty reads the whole stream.
+    pub filter_subjects: &'a [String],
 }
 
 /// Read the platform's raw stream until a shutdown signal, fetching each file
@@ -43,7 +46,7 @@ pub async fn serve<P: ParseMedia, F: FetchFile>(
         claims,
         messages,
         limit,
-    } = open_inbound(&js, settings, platform.durable, &[]).await?;
+    } = open_inbound(&js, settings, platform.durable, platform.filter_subjects).await?;
     let downloader = Downloader {
         store: &store,
         claims: &claims,

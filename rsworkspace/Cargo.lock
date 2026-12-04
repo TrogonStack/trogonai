@@ -2063,6 +2063,7 @@ dependencies = [
  "agent-client-protocol",
  "anyhow",
  "channel-acp-port",
+ "channel-discord",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
@@ -2118,6 +2119,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "channel-discord"
+version = "0.1.0"
+dependencies = [
+ "channel-acp-port",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "trogon-channel",
+ "trogon-std",
+ "twilight-http",
+ "twilight-model",
+]
+
+[[package]]
 name = "channel-downloader"
 version = "0.1.0"
 dependencies = [
@@ -2134,6 +2149,27 @@ dependencies = [
  "trogon-channel",
  "trogon-nats",
  "trogon-std",
+]
+
+[[package]]
+name = "channel-downloader-discord"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "channel-acp-port",
+ "channel-discord",
+ "channel-downloader",
+ "reqwest 0.12.28",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "trogon-channel",
+ "trogon-std",
+ "trogon-telemetry",
+ "twilight-http",
+ "twilight-model",
+ "wiremock",
 ]
 
 [[package]]

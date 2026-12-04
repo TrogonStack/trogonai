@@ -3,13 +3,12 @@ mod tests;
 
 use std::time::Duration;
 
-use channel_downloader::{FetchError, FetchFile, collect};
+use channel_downloader::{FetchError, FetchFile, MediaFile, collect};
 use futures::TryStreamExt as _;
 use teloxide::net::{Download as _, default_reqwest_settings};
 use teloxide::requests::Requester as _;
 use teloxide::types::FileId;
 use teloxide::{ApiError, Bot, RequestError};
-use trogon_channel::PlatformRef;
 
 use channel_telegram::reported_size;
 
@@ -44,8 +43,8 @@ impl TelegramFiles {
 impl FetchFile for TelegramFiles {
     type Error = TelegramFetchError;
 
-    async fn fetch(&self, handle: &PlatformRef, max: u64) -> Result<Vec<u8>, FetchError<Self::Error>> {
-        let file = match self.bot.get_file(FileId(handle.as_str().to_string())).await {
+    async fn fetch(&self, media: &MediaFile, max: u64) -> Result<Vec<u8>, FetchError<Self::Error>> {
+        let file = match self.bot.get_file(FileId(media.source.clone())).await {
             Ok(file) => file,
             Err(e @ RequestError::Api(ApiError::Unknown(_))) => return Err(transient(e)),
             Err(e @ RequestError::Api(_)) => return Err(FetchError::Refused(e.into())),

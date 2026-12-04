@@ -1,9 +1,9 @@
-use super::BridgeConfig;
+use super::DiscordConfig;
 use trogon_std::env::InMemoryEnv;
 
-fn load(env: &InMemoryEnv) -> BridgeConfig {
+fn load(env: &InMemoryEnv) -> DiscordConfig {
     env.set("DISCORD_BOT_TOKEN", "secret-token");
-    let Ok(config) = BridgeConfig::from_env(env) else {
+    let Ok(config) = DiscordConfig::from_env(env) else {
         panic!("this environment configures the bridge");
     };
     config
