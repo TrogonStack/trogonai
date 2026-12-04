@@ -15,10 +15,10 @@
       "import": "./src/index.js"
     }
   },
-  "devDependencies": {
-    "ws": "8.23.0"
-  },
   "scripts": {
     "test": "node --test tests/*.test.js"
+  },
+  "devDependencies": {
+    "ws": "8.23.0"
   }
 }

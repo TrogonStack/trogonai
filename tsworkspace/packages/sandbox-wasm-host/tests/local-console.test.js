@@ -19,9 +19,17 @@ test('selected image core takes precedence over the bundled browser core', async
     Object.defineProperty(blob, 'webkitRelativePath', { value: 'image/' + name });
     return blob;
   }
-  const disk = imageFile('disk.json', JSON.stringify({
-    version: 1, totalBytes: 4096, chunkSize: 4096, compression: 'raw', presentChunks: [], chunkPathTemplate: 'chunks/{idx}.bin',
-  }));
+  const disk = imageFile(
+    'disk.json',
+    JSON.stringify({
+      version: 1,
+      totalBytes: 4096,
+      chunkSize: 4096,
+      compression: 'raw',
+      presentChunks: [],
+      chunkPathTemplate: 'chunks/{idx}.bin',
+    }),
+  );
   const selected = imageFile('runtime.wasm', 'operator-core');
   const requests = [];
   t.mock.method(globalThis, 'fetch', async (url) => {
@@ -51,11 +59,24 @@ async function checkpointDiskDigest(input) {
 
 async function resumeInTerminal(binary, imageDirectory, input, output) {
   const invocation = promisify(execFile)(binary, [
-    '--module', join(imageDirectory, 'runtime.wasm'), '--disk', join(imageDirectory, 'disk.json'),
-    '--disk-sha256', await checkpointDiskDigest(input), '--save', output,
-    '--expect', 'native-resumed', '--timeout-seconds', '180', 'restore', input,
+    '--module',
+    join(imageDirectory, 'runtime.wasm'),
+    '--disk',
+    join(imageDirectory, 'disk.json'),
+    '--disk-sha256',
+    await checkpointDiskDigest(input),
+    '--save',
+    output,
+    '--expect',
+    'native-resumed',
+    '--timeout-seconds',
+    '180',
+    'restore',
+    input,
   ]);
-  invocation.child.stdin.end("test \"$(cat /tmp/console-file)\" = console-saved && printf '%s-%s\\n' native resumed >/tmp/console-file && sync && cat /tmp/console-file\r");
+  invocation.child.stdin.end(
+    'test "$(cat /tmp/console-file)" = console-saved && printf \'%s-%s\\n\' native resumed >/tmp/console-file && sync && cat /tmp/console-file\r',
+  );
   await invocation;
 }
 
@@ -113,7 +134,12 @@ async function withConsole(t, exercise) {
   }
   let unexpectedRequests = 0;
   const server = createServer(async (req, res) => {
-    if (req.method !== 'GET' || !staticPaths.has(req.url) || Number(req.headers['content-length'] ?? 0) !== 0 || req.headers['transfer-encoding']) {
+    if (
+      req.method !== 'GET' ||
+      !staticPaths.has(req.url) ||
+      Number(req.headers['content-length'] ?? 0) !== 0 ||
+      req.headers['transfer-encoding']
+    ) {
       unexpectedRequests++;
     }
     const path = req.url === '/console/' ? '/console/index.html' : req.url;
@@ -163,7 +189,12 @@ async function withConsole(t, exercise) {
     const { sessionId } = await call('Target.attachToTarget', { targetId, flatten: true });
     const page = (method, params = {}) => call(method, params, sessionId);
     const value = async (expression) => {
-      const reply = await page('Runtime.evaluate', { expression, returnByValue: true, userGesture: true, awaitPromise: true });
+      const reply = await page('Runtime.evaluate', {
+        expression,
+        returnByValue: true,
+        userGesture: true,
+        awaitPromise: true,
+      });
       if (reply.exceptionDetails) throw new Error(reply.exceptionDetails.text);
       return reply.result.value;
     };
@@ -172,11 +203,16 @@ async function withConsole(t, exercise) {
       const { nodeId } = await page('DOM.querySelector', { nodeId: root.nodeId, selector });
       await page('DOM.setFileInputFiles', { nodeId, files: [path] });
       const selected = JSON.stringify(basename(path));
-      await until(() => value(`(() => {
+      await until(
+        () =>
+          value(`(() => {
         const picker = document.querySelector(${JSON.stringify(selector)});
         const file = picker.files[0];
         return picker.webkitdirectory ? file?.webkitRelativePath.split('/')[0] === ${selected} : file?.name === ${selected};
-      })()`), 'file picker selection', 10000);
+      })()`),
+        'file picker selection',
+        10000,
+      );
     }
     async function start(source) {
       await value(
@@ -248,56 +284,72 @@ test(
 const firmware = process.env.SANDBOX_ARM64_FIRMWARE;
 const core = process.env.SANDBOX_ARM64_CORE;
 
-test('local console can fork, switch and stop independent machines', {
-  skip: !(chrome && core && firmware) && 'requires Chromium, first-party core and console firmware',
-  timeout: 180_000,
-}, async (t) => {
-  await withConsole(t, async ({ dir, value, choose, start, command, unexpectedRequests }) => {
-    const fixture = join(dir, 'firmware');
-    await mkdir(join(fixture, 'chunks'), { recursive: true });
-    await Promise.all([
-      copyFile(firmware, join(fixture, 'kernel')),
-      writeFile(join(fixture, 'initrd.cpio.gz'), gzipSync(Buffer.alloc(1))),
-      writeFile(join(fixture, 'chunks/0.bin'), Buffer.alloc(4096, 68)),
-      writeFile(join(fixture, 'disk.json'), JSON.stringify({
-        version: 1, totalBytes: 8192, chunkSize: 4096, compression: 'raw',
-        presentChunks: [0], chunkPathTemplate: 'chunks/{idx}.bin',
-      })),
-    ]);
-    await choose('#directory', fixture);
-    await value('memory.value=2');
-    await start('cold');
-    await until(() => value("transcript.textContent.includes('A64 ready')"), 'firmware boot');
-    assert.equal(await value("!!document.querySelector('#fork:enabled')"), true, 'fork control is available');
-    await value("document.querySelector('#fork').click()");
-    await until(() => value("document.querySelector('#machines').options.length===2 && !input.disabled"), 'fork');
-    await command('copy', 'COPY');
-    await value("input.value='unfinished copy command'");
-    await value("save.click()");
-    const checkpoint = await until(
-      async () => (await readdir(dir)).find((name) => name.endsWith('.trgvm')),
-      'fork checkpoint download',
-    );
-    await value("const picker=document.querySelector('#machines');picker.selectedIndex=0;picker.dispatchEvent(new Event('change'))");
-    assert.equal(await value("transcript.textContent.includes('COPY')"), false);
-    assert.equal(await value('input.value'), '');
-    await command('original', 'ORIGINAL');
-    await value("picker.selectedIndex=1;picker.dispatchEvent(new Event('change'))");
-    assert.equal(await value('input.value'), 'unfinished copy command');
-    assert.equal(await value("transcript.textContent.includes('COPY') && !transcript.textContent.includes('ORIGINAL')"), true);
-    await value("window.confirm=()=>true;document.querySelector('#stop').click()");
-    await until(() => value("picker.options.length===1 && !input.disabled"), 'original machine');
-    await command('alive', 'ALIVE');
-    await value("document.querySelector('#stop').click()");
-    await until(() => value('!configuration.disabled'), 'last machine stopped');
-    await choose('#checkpoint', join(dir, checkpoint));
-    await start('checkpoint');
-    await command('restored', 'RESTORED');
-    await value("document.querySelector('#stop').click()");
-    await until(() => value('!configuration.disabled'), 'restored machine stopped');
-    assert.equal(unexpectedRequests(), 0, 'the console origin received only static asset reads');
-  });
-});
+test(
+  'local console can fork, switch and stop independent machines',
+  {
+    skip: !(chrome && core && firmware) && 'requires Chromium, first-party core and console firmware',
+    timeout: 180_000,
+  },
+  async (t) => {
+    await withConsole(t, async ({ dir, value, choose, start, command, unexpectedRequests }) => {
+      const fixture = join(dir, 'firmware');
+      await mkdir(join(fixture, 'chunks'), { recursive: true });
+      await Promise.all([
+        copyFile(firmware, join(fixture, 'kernel')),
+        writeFile(join(fixture, 'initrd.cpio.gz'), gzipSync(Buffer.alloc(1))),
+        writeFile(join(fixture, 'chunks/0.bin'), Buffer.alloc(4096, 68)),
+        writeFile(
+          join(fixture, 'disk.json'),
+          JSON.stringify({
+            version: 1,
+            totalBytes: 8192,
+            chunkSize: 4096,
+            compression: 'raw',
+            presentChunks: [0],
+            chunkPathTemplate: 'chunks/{idx}.bin',
+          }),
+        ),
+      ]);
+      await choose('#directory', fixture);
+      await value('memory.value=2');
+      await start('cold');
+      await until(() => value("transcript.textContent.includes('A64 ready')"), 'firmware boot');
+      assert.equal(await value("!!document.querySelector('#fork:enabled')"), true, 'fork control is available');
+      await value("document.querySelector('#fork').click()");
+      await until(() => value("document.querySelector('#machines').options.length===2 && !input.disabled"), 'fork');
+      await command('copy', 'COPY');
+      await value("input.value='unfinished copy command'");
+      await value('save.click()');
+      const checkpoint = await until(
+        async () => (await readdir(dir)).find((name) => name.endsWith('.trgvm')),
+        'fork checkpoint download',
+      );
+      await value(
+        "const picker=document.querySelector('#machines');picker.selectedIndex=0;picker.dispatchEvent(new Event('change'))",
+      );
+      assert.equal(await value("transcript.textContent.includes('COPY')"), false);
+      assert.equal(await value('input.value'), '');
+      await command('original', 'ORIGINAL');
+      await value("picker.selectedIndex=1;picker.dispatchEvent(new Event('change'))");
+      assert.equal(await value('input.value'), 'unfinished copy command');
+      assert.equal(
+        await value("transcript.textContent.includes('COPY') && !transcript.textContent.includes('ORIGINAL')"),
+        true,
+      );
+      await value("window.confirm=()=>true;document.querySelector('#stop').click()");
+      await until(() => value('picker.options.length===1 && !input.disabled'), 'original machine');
+      await command('alive', 'ALIVE');
+      await value("document.querySelector('#stop').click()");
+      await until(() => value('!configuration.disabled'), 'last machine stopped');
+      await choose('#checkpoint', join(dir, checkpoint));
+      await start('checkpoint');
+      await command('restored', 'RESTORED');
+      await value("document.querySelector('#stop').click()");
+      await until(() => value('!configuration.disabled'), 'restored machine stopped');
+      assert.equal(unexpectedRequests(), 0, 'the console origin received only static asset reads');
+    });
+  },
+);
 
 test(
   'standalone console displays the faulting PC and opcode from a cold guest',
@@ -316,15 +368,27 @@ test(
       } else {
         await writeFile(join(fixture, 'kernel'), kernel);
         await writeFile(join(fixture, 'initrd.cpio.gz'), gzipSync(Buffer.alloc(1)));
-        await writeFile(join(fixture, 'disk.json'), JSON.stringify({
-          version: 1, totalBytes: 8192, chunkSize: 4096, compression: 'raw',
-          presentChunks: [], chunkPathTemplate: 'chunks/{idx}.bin',
-        }));
+        await writeFile(
+          join(fixture, 'disk.json'),
+          JSON.stringify({
+            version: 1,
+            totalBytes: 8192,
+            chunkSize: 4096,
+            compression: 'raw',
+            presentChunks: [],
+            chunkPathTemplate: 'chunks/{idx}.bin',
+          }),
+        );
       }
       await choose('#directory', fixture);
       await until(() => value('directory.files.length > 0'), 'synthetic image selection');
-      await value('source.value="cold"; source.dispatchEvent(new Event("change")); memory.value=2; setup.requestSubmit()');
-      const feedback = await until(() => value('document.querySelector("#feedback").innerText'), 'guest halt diagnostic');
+      await value(
+        'source.value="cold"; source.dispatchEvent(new Event("change")); memory.value=2; setup.requestSubmit()',
+      );
+      const feedback = await until(
+        () => value('document.querySelector("#feedback").innerText'),
+        'guest halt diagnostic',
+      );
       assert.equal(feedback, 'Guest halted (2) at PC 0x4008004c after 4 instructions (opcode 0xffffffff).');
       assert.equal(await value('transcript.innerText'), 'H');
       assert.equal(await value('document.querySelector("#status").innerText'), 'Stopped');
@@ -461,8 +525,21 @@ test(
         const saved = join(dir, checkpoint);
         const returned = join(dir, 'gpu-terminal.trgvm');
         const child = promisify(execFile)(process.env.SANDBOX_CONSOLE_NATIVE, [
-          '--module', core, '--disk', join(fixture, 'disk.json'), '--disk-sha256', await checkpointDiskDigest(saved),
-          '--metal', '--expect', 'AA', '--save', returned, '--timeout-seconds', '30', 'restore', saved,
+          '--module',
+          core,
+          '--disk',
+          join(fixture, 'disk.json'),
+          '--disk-sha256',
+          await checkpointDiskDigest(saved),
+          '--metal',
+          '--expect',
+          'AA',
+          '--save',
+          returned,
+          '--timeout-seconds',
+          '30',
+          'restore',
+          saved,
         ]);
         child.child.stdin.end('a?');
         assert.match((await child).stdout, /AA/);

@@ -7,7 +7,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
+
 import { WebSocketServer } from 'ws';
+
 import { installNetworkRelay } from './network-relay.js';
 
 const run = promisify(execFile);
