@@ -5,7 +5,6 @@ use serde::Deserialize;
 use trogon_channel::{Attachment, AttachmentKind, MimeType, PlatformRef};
 
 use crate::constants::UNTYPED;
-use crate::event::SlackEvent;
 
 /// A file object in a message event. Only the fields a Slack consumer reads.
 #[derive(Deserialize)]
@@ -45,16 +44,15 @@ impl std::fmt::Debug for SlackFile {
     }
 }
 
-/// Every file in `event` Slack holds and serves, in the order it lists them.
+/// Every file in `files` Slack holds and serves, in the order it lists them.
 ///
 /// Left out: a link to a file kept elsewhere, whose URL is not Slack's and
 /// must never be sent the bot token; one deleted or hidden by a free
 /// workspace's limit; and one whose event names it without saying where it
 /// is (`file_access: check_file_info`, as in some Slack Connect channels),
 /// which only `files.info` could find.
-pub fn files_of(event: &SlackEvent) -> Vec<SlackFile> {
-    event
-        .files
+pub(crate) fn served(files: &[FileWire]) -> Vec<SlackFile> {
+    files
         .iter()
         .filter(|file| {
             !file.is_external && !matches!(file.mode.as_deref(), Some("external" | "tombstone" | "hidden_by_limit"))

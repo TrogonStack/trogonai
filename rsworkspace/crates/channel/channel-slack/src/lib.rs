@@ -16,7 +16,7 @@ mod slack_ts;
 
 pub use auth::{AuthError, identify_bot};
 pub use config::SlackConfig;
-pub use event::{Addressed, SlackEvent, peer};
-pub use files::{SlackFile, files_of};
+pub use event::{Addressed, SlackEvent, files_of, peer};
+pub use files::SlackFile;
 pub use slack_channel_id::{SlackChannelId, SlackChannelIdError};
 pub use slack_ts::{SlackTs, SlackTsError};

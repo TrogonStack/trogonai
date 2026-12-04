@@ -2,7 +2,7 @@
 mod tests;
 
 use channel_acp_port::BotToken;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use trogon_channel::{EndpointError, PlatformUserId};
 
 /// Why the bot could not be identified.
@@ -17,6 +17,10 @@ pub enum AuthError {
     #[error("Slack named this bot with an id that cannot be an endpoint")]
     BotId(#[source] EndpointError),
 }
+
+/// The body of a call that takes no arguments, such as `auth.test`.
+#[derive(Serialize)]
+struct EmptyWire {}
 
 #[derive(Deserialize)]
 struct AuthTestWire {
@@ -35,7 +39,7 @@ pub async fn identify_bot(
     let bytes = http
         .post(format!("{api_base}/auth.test"))
         .bearer_auth(token.as_str())
-        .json(&serde_json::json!({}))
+        .json(&EmptyWire {})
         .send()
         .await?
         .error_for_status()?
