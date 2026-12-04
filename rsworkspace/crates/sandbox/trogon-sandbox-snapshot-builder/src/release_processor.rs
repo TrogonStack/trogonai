@@ -67,11 +67,7 @@ impl ReleaseProcessor {
                     Err(reason) => ExportError::AbandonDeferred(format!("{reason:?}")),
                 });
             }
-            Err(reason) => {
-                return Err(ExportError::Permanent(format!(
-                    "snapshot reservation refused: {reason:?}"
-                )));
-            }
+            Err(reason) => return Err(accounting_failure("snapshot reservation refused", reason)),
         };
 
         let receipt = match self.export_and_bind(event, policy, &reservation, correlation_id).await {
@@ -127,11 +123,12 @@ impl ReleaseProcessor {
         };
         {
             let span = tracing::info_span!(SPAN_SNAPSHOT_KV_WRITE, lease_id, digest = %receipt.digest, correlation_id);
-            self.kv
-                .put(&record)
-                .instrument(span)
-                .await
-                .map_err(|error| ExportError::Permanent(format!("failed to write snapshot KV record: {error}")))?;
+            self.kv.put(&record).instrument(span).await.map_err(|error| {
+                settle_or_defer(
+                    error.is_transient(),
+                    format!("failed to write snapshot KV record: {error}"),
+                )
+            })?;
         }
 
         let published = SnapshotPublished {
@@ -152,14 +149,14 @@ impl ReleaseProcessor {
         self.accounting
             .stage_publication(&published)
             .await
-            .map_err(|reason| ExportError::Permanent(format!("snapshot seal refused: {reason:?}")))?;
+            .map_err(|reason| accounting_failure("snapshot seal refused", reason))?;
         {
             let span = tracing::info_span!(SPAN_SNAPSHOT_PUBLISHED, lease_id, digest = %receipt.digest, correlation_id);
             self.accounting
                 .enqueue(&published)
                 .instrument(span)
                 .await
-                .map_err(|reason| ExportError::Permanent(format!("failed to persist SnapshotPublished: {reason:?}")))?;
+                .map_err(|reason| accounting_failure("failed to persist SnapshotPublished", reason))?;
         }
 
         let tag_failure = self.move_tag(event, policy, &receipt, &published, observed_at).await;
@@ -256,6 +253,25 @@ impl ReleaseProcessor {
             }
             Ok(_) => None,
         }
+    }
+}
+
+/// An accounting refusal as an export failure. An unavailable store is retried by the release's next delivery, which
+/// resumes from the capture's record: nothing is reserved before the reservation, and a bound capture is not exported
+/// again. Any other refusal is final.
+fn accounting_failure(step: &str, reason: SnapshotAccountingRefusal) -> ExportError {
+    settle_or_defer(
+        reason == SnapshotAccountingRefusal::Backend,
+        format!("{step}: {reason:?}"),
+    )
+}
+
+/// A failure the release's next delivery can finish defers it; any other is final.
+fn settle_or_defer(transient: bool, reason: String) -> ExportError {
+    if transient {
+        ExportError::Deferred(reason)
+    } else {
+        ExportError::Permanent(reason)
     }
 }
 
